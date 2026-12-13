@@ -123,6 +123,11 @@ class LavaMoatRspackPlugin {
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
       if (compilation.compiler !== compiler) return;
 
+      // Reset per-compilation state so watch-mode failed rebuilds never leak prior mappings
+      store.moduleAnalysis = null;
+      store.identifierLookup = null;
+      store.runtimeOptimizedPolicy = null;
+
       let analyzed = false;
       const runtimeInjectedChunks = new WeakSet();
 

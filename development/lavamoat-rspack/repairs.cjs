@@ -238,6 +238,14 @@ const MESSAGE_EVENT_REPAIR = `
           listener,
           true,
         );
+        const signal =
+          typeof options === 'object' && options !== null
+            ? options.signal
+            : undefined;
+        const isAborted = Boolean(signal && signal.aborted);
+        if (isAborted) {
+          return originalListener.call(realGlobal, type, listener, options);
+        }
         let wrappedListener = bucket.get(capture);
         const created = !wrappedListener;
         if (!wrappedListener) {
@@ -266,6 +274,18 @@ const MESSAGE_EVENT_REPAIR = `
         const res = originalListener.call(realGlobal, type, wrappedListener, options);
         if (created) {
           bucket.set(capture, wrappedListener);
+          if (signal && typeof signal.addEventListener === 'function') {
+            const currentWrapper = wrappedListener;
+            signal.addEventListener(
+              'abort',
+              () => {
+                if (bucket.get(capture) === currentWrapper) {
+                  bucket.delete(capture);
+                }
+              },
+              { once: true },
+            );
+          }
         }
         return res;
       }

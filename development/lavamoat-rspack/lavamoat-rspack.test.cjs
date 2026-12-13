@@ -1229,3 +1229,129 @@ test('runtime-kernel fails closed when SES (repairIntrinsics and Compartment) is
     /Fail-Closed[\s\S]*SES runtime/,
   );
 });
+
+test('wrapChunkAssets removes strict directives from unary and sequence minified IIFEs', () => {
+  const assets = {
+    'unary.js': makeRawAsset(
+      '!function(){"use strict";var __webpack_modules__={701(module){module.exports=1}}}();',
+    ),
+    'seq.js': makeRawAsset(
+      '0,function(){"use strict";var __webpack_modules__={702(module){module.exports=2}}}();',
+    ),
+  };
+  const compilation = makeMockCompilation(assets);
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([701, 702]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([
+      [701, { moduleId: 701, isEsm: false }],
+      [702, { moduleId: 702, isEsm: false }],
+    ]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([
+      [701, 'pkg-a'],
+      [702, 'pkg-a'],
+    ]),
+  };
+
+  wrapChunkAssets({ compilation, assets, moduleAnalysis, identifierLookup });
+  const updated = compilation.getUpdated();
+  // Both wrapped scripts must parse cleanly in non-strict script mode (with statements allowed)
+  assert.doesNotThrow(() => new Function(updated['unary.js']));
+  assert.doesNotThrow(() => new Function(updated['seq.js']));
+});
+
+test('message listener repair stays in sync with pre-aborted and active AbortSignal', () => {
+  const repairSource = buildRepairs({
+    resources: { pkgA: { globals: { addEventListener: true } } },
+  });
+  const nativeListeners = [];
+  class FakeMessageEvent {
+    constructor(type) {
+      this.type = type;
+    }
+  }
+  const realGlobal = {
+    MessageEvent: FakeMessageEvent,
+    Compartment: class FakeCompartment {
+      constructor() {
+        this.globalThis = {};
+      }
+    },
+    addEventListener(type, fn, opts) {
+      if (opts && opts.signal && opts.signal.aborted) return;
+      nativeListeners.push({ type, fn });
+      if (opts && opts.signal) {
+        opts.signal.addEventListener(
+          'abort',
+          () => {
+            const idx = nativeListeners.findIndex(
+              (l) => l.type === type && l.fn === fn,
+            );
+            if (idx >= 0) nativeListeners.splice(idx, 1);
+          },
+          { once: true },
+        );
+      }
+    },
+    removeEventListener(type, fn) {
+      const idx = nativeListeners.findIndex(
+        (l) => l.type === type && l.fn === fn,
+      );
+      if (idx >= 0) nativeListeners.splice(idx, 1);
+    },
+  };
+  realGlobal.window = realGlobal;
+  const exportsObj = {};
+  new Function(
+    'globalThis',
+    'MessageEvent',
+    'Compartment',
+    'exports',
+    repairSource,
+  )(realGlobal, FakeMessageEvent, realGlobal.Compartment, exportsObj);
+
+  const comp = { name: 'compAbort' };
+  const endowments = {
+    addEventListener: realGlobal.addEventListener,
+    removeEventListener: realGlobal.removeEventListener,
+  };
+  exportsObj.addEventListener(endowments, realGlobal, comp);
+  exportsObj.removeEventListener(endowments, realGlobal, comp);
+
+  const cb = () => {};
+  // 1. Pre-aborted once:true must NOT pollute wrapper cache
+  const preAborted = new AbortController();
+  preAborted.abort();
+  endowments.addEventListener('message', cb, {
+    once: true,
+    signal: preAborted.signal,
+  });
+  assert.equal(nativeListeners.length, 0);
+
+  // 2. Re-register with once:false; firing must keep wrapper cached so removeEventListener works
+  endowments.addEventListener('message', cb, { once: false });
+  assert.equal(nativeListeners.length, 1);
+  nativeListeners[0].fn(new FakeMessageEvent('message'));
+  endowments.removeEventListener('message', cb);
+  assert.equal(nativeListeners.length, 0);
+
+  // 3. Active signal abort evicts cache so subsequent registration with once:false gets a fresh wrapper
+  const activeCtrl = new AbortController();
+  endowments.addEventListener('message', cb, {
+    once: true,
+    signal: activeCtrl.signal,
+  });
+  assert.equal(nativeListeners.length, 1);
+  activeCtrl.abort();
+  assert.equal(nativeListeners.length, 0);
+  endowments.addEventListener('message', cb, { once: false });
+  assert.equal(nativeListeners.length, 1);
+  nativeListeners[0].fn(new FakeMessageEvent('message'));
+  endowments.removeEventListener('message', cb);
+  assert.equal(nativeListeners.length, 0);
+});

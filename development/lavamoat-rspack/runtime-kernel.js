@@ -443,6 +443,12 @@ const lavamoatRuntimeWrapper = function lavamoatRuntimeWrapper(
     }
   }
 
+  overrides.__import__ = freeze((specifier) => {
+    throw Error(
+      `LavaMoatRspackPlugin: Dynamic native import(${String(specifier)}) is not permitted in compartment "${resourceId}".`,
+    );
+  });
+
   const runtimeHandler = assign(create(null), runtimeKit, overrides);
 
   defineProperty(runtimeHandler, 'module', {

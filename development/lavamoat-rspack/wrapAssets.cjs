@@ -584,16 +584,19 @@ function wrapChunkAssets({
         }
       }
 
-      // Also check if top-level IIFE (inline runtime chunk) has "use strict";
-      for (const stmt of program.body) {
-        if (
-          stmt.type === 'ExpressionStatement' &&
-          stmt.expression?.type === 'CallExpression'
-        ) {
-          let callee = stmt.expression.callee;
-          while (callee?.type === 'ParenthesizedExpression') {
-            callee = callee.expression;
+      // Also check if top-level IIFE (including unary/sequence minified forms) has "use strict";
+      const collectIifeStrictDirectives = (expr) => {
+        if (!expr) return;
+        const unwrapped = unwrapExpr(expr);
+        if (!unwrapped) return;
+        if (unwrapped.type === 'SequenceExpression') {
+          for (const item of unwrapped.expressions || []) {
+            collectIifeStrictDirectives(item);
           }
+          return;
+        }
+        if (unwrapped.type === 'CallExpression') {
+          const callee = unwrapExpr(unwrapped.callee);
           if (
             (callee?.type === 'ArrowFunctionExpression' ||
               callee?.type === 'FunctionExpression') &&
@@ -607,6 +610,11 @@ function wrapChunkAssets({
               replacement: '',
             });
           }
+        }
+      };
+      for (const stmt of program.body) {
+        if (stmt.type === 'ExpressionStatement') {
+          collectIifeStrictDirectives(stmt.expression);
         }
       }
 
