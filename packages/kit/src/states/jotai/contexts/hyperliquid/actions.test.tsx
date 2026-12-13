@@ -34,6 +34,7 @@ import {
   perpsTradingPreferencesAtom,
   spotActiveAssetAtom,
   spotActiveAssetCtxAtom,
+  spotActiveOpenOrdersAtom,
   spotAssetCtxsMapAtom,
   tradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -122,6 +123,10 @@ const mockRefreshHyperLiquidAgentPasswordStatus = jest.fn<
   []
 >();
 const mockCheckPerpsAccountStatus = jest.fn<Promise<void>, []>();
+const mockChangeActivePerpsAccount = jest.fn<
+  Promise<IPerpsActiveAccountAtom>,
+  []
+>();
 const mockPromptHyperLiquidAgentPasswordSetupOrVerify = jest.fn<
   Promise<void>,
   []
@@ -340,6 +345,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockPlaceTwapOrder(params),
     },
     serviceHyperliquid: {
+      changeActivePerpsAccount: () => mockChangeActivePerpsAccount(),
       getSymbolsMetaMap: (params: { coins: string[] }) =>
         mockGetSymbolsMetaMap(params),
       getMarketOrderReferencePrice: (coin: string) =>
@@ -2771,6 +2777,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
   } satisfies IPerpsActiveAccountAtom;
 
   beforeEach(() => {
+    mockChangeActivePerpsAccount.mockReset();
     mockGetTwapStates.mockReset();
     mockGetTwapHistory.mockReset().mockResolvedValue([]);
     mockGetTwapSliceFills.mockReset().mockResolvedValue([]);
@@ -3018,6 +3025,39 @@ describe('useHyperliquidActions.loadTwapData', () => {
       );
     },
   );
+
+  it('returns the selected account while TWAP orders are still loading', async () => {
+    const pending =
+      createDeferred<Pick<HL.IWsWebData2, 'user' | 'twapStates'>>();
+    jest.spyOn(spotActiveOpenOrdersAtom, 'get').mockResolvedValue({
+      accountAddress,
+      openOrders: [],
+    });
+    mockChangeActivePerpsAccount.mockResolvedValue(activeAccount);
+    mockGetTwapStates.mockReturnValue(pending.promise);
+    const { store, result } = setup();
+
+    const onSelected = jest.fn();
+    await act(async () => {
+      void result.current.current
+        .changeActivePerpsAccount({
+          accountId: null,
+          indexedAccountId: null,
+          walletId: null,
+          deriveType: 'default',
+        })
+        .then(onSelected);
+    });
+    expect(mockGetTwapStates).toHaveBeenCalledTimes(1);
+    expect(onSelected).toHaveBeenCalledWith(activeAccount);
+
+    pending.resolve({ user: accountAddress, twapStates: [[3, state]] });
+    await waitFor(() =>
+      expect(store.get(perpsActiveTwapOrdersAtom()).twapOrders[0].twapId).toBe(
+        3,
+      ),
+    );
+  });
 
   it('accepts checksum-cased identity and preserves other-dex orders', async () => {
     mockGetTwapStates.mockResolvedValue({
