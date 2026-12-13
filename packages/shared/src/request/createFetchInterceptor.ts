@@ -48,6 +48,13 @@ function getUrlFromResource(resource: RequestInfo | URL | string) {
   return resource.url;
 }
 
+// Users export the request log, and a query or a fragment can hold user input
+// and account identifiers: a log line holds the URL up to the end of its path.
+function getRequestLogUrl(url: string) {
+  // Not a string when the caller passed neither a string, a URL nor a Request.
+  return isString(url) ? url.split(/[?#]/, 1)[0] : url;
+}
+
 type IFetchTransport = (
   resource: RequestInfo | URL,
   options?: RequestInit,
@@ -125,8 +132,14 @@ export function createFetchInterceptor(
       options.headers = Object.fromEntries(requestHeaders.entries());
     }
 
+    const logUrl = getRequestLogUrl(url);
     if (isEnableLogNetwork(url)) {
-      defaultLogger.app.network.start('fetch', options.method, url, requestId);
+      defaultLogger.app.network.start(
+        'fetch',
+        options.method,
+        logUrl,
+        requestId,
+      );
     }
 
     const availabilityTiming =
@@ -154,7 +167,7 @@ export function createFetchInterceptor(
             defaultLogger.app.network.end({
               requestType: 'fetch',
               method: options?.method as string,
-              path: url,
+              path: logUrl,
               statusCode: res.status,
               requestId,
             });
@@ -182,16 +195,20 @@ export function createFetchInterceptor(
         .catch((e: unknown) => {
           reportApiAvailabilityError(availabilityTiming, e, abortSignal);
           if (e) {
+            const errorMessage: unknown =
+              typeof e === 'object' && 'message' in e ? e.message : String(e);
             defaultLogger.app.network.error({
               requestType: 'fetch',
               method: options?.method as string,
-              path: url,
+              path: logUrl,
               statusCode:
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
+              // Chromium names the URL it was given in the message of a request
+              // it refuses to send.
               errorMessage:
-                typeof e === 'object' && 'message' in e
-                  ? (e.message as string)
-                  : String(e),
+                isString(errorMessage) && url !== logUrl
+                  ? errorMessage.split(url).join(logUrl)
+                  : (errorMessage as string),
               requestId,
             });
           }
