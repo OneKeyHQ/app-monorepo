@@ -7,7 +7,11 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  type ISharedAsyncRead,
+  memoizee,
+  shareAsyncRead,
+} from '@onekeyhq/shared/src/utils/cacheUtils';
 import { resolveMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAssetVariant';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { generateLocalIndexedIdFunc } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -114,7 +118,7 @@ class ServiceMarket extends ServiceBase {
 
   private marketAssetDetailInFlight = new Map<
     string,
-    Promise<IMarketAssetDetailData>
+    ISharedAsyncRead<IMarketAssetDetailData>
   >();
 
   _fetchCategories = memoizee(
@@ -321,17 +325,9 @@ class ServiceMarket extends ServiceBase {
     const inFlightKey = `${cacheKey}|${
       params.autoHandleError === false ? 'silent' : 'default'
     }`;
-    const inFlight = this.marketAssetDetailInFlight.get(inFlightKey);
-    if (inFlight) {
-      return inFlight;
-    }
-    const request = this.requestMarketAssetDetail(params).finally(() => {
-      if (this.marketAssetDetailInFlight.get(inFlightKey) === request) {
-        this.marketAssetDetailInFlight.delete(inFlightKey);
-      }
-    });
-    this.marketAssetDetailInFlight.set(inFlightKey, request);
-    return request;
+    return shareAsyncRead(this.marketAssetDetailInFlight, inFlightKey, () =>
+      this.requestMarketAssetDetail(params),
+    );
   }
 
   private rememberMarketAssetDetail(
