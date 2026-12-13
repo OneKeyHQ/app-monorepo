@@ -1,9 +1,3 @@
----
-description: OneKey verification by change type and regression risk
-globs:
-alwaysApply: true
----
-
 # Self-testing
 
 Apply the checks relevant to the change. Keep section numbers stable for case studies.
@@ -46,7 +40,7 @@ Apply the checks relevant to the change. Keep section numbers stable for case st
 
 ## 7. Lint & Type Check
 
-- [ ] Follow the [repository gates](../../CLAUDE.md#git-and-checks) for commits and PR readiness. Avoid auto-fixes in read-only tasks.
+- [ ] Follow the [repository gates](../../../../CLAUDE.md#git-and-checks) for commits and PR readiness. Avoid auto-fixes in read-only tasks.
 
 ## 8. Manual Verification
 
@@ -65,9 +59,9 @@ Ordinary bug fixes do **not** require a case study. Record a case only when it a
 - Skip cases that merely repeat an existing lesson without adding useful diagnostic or prevention detail.
 - Reviewers must not flag a missing case study for ordinary fixes or request a skip explanation. When requesting a case study, identify the specific reusable lesson worth preserving.
 
-For qualifying cases, append to `.claude/skills/1k-retrospective/references/case-studies.md`:
+For qualifying cases, append to [case-studies.md](case-studies.md) (`.skillshare/skills/1k-retrospective/references/case-studies.md`):
 
-```
+```markdown
 ## Case: [Title]
 **Date**: YYYY-MM-DD | **Platforms**: [affected]
 **Symptom**: [what the user saw]

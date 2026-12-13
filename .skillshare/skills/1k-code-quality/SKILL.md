@@ -30,3 +30,4 @@ npx oxlint --tsconfig ./tsconfig.json --type-aware "$FILE" --deny-warnings
 - Check the installed compiler before writing AST tools. For native TypeScript
   builds use `oxc-parser`, `@babel/parser` or `@swc/core` instead of the classic TS API.
 - For skills, run `yarn lint:agent-context`. See [discovery and budget settings](../../../development/lint/agent-context.config.json).
+- For change-based self-testing and selective bug-fix case recording, see [self-testing checklist](../1k-retrospective/references/self-testing.md).

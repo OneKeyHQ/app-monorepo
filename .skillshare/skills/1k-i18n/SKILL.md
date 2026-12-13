@@ -14,6 +14,7 @@ writes and verification. The model selects scope, judges reuse, writes copy and 
 ## Rules
 
 - Never manually edit generated locale JSON, `translations.ts` or `localeJsonMap.ts`.
+- Check [getDefaultLocale](../../../packages/shared/src/locale/getDefaultLocale.ts) for platform locale fallbacks.
 - Before writing or reviewing English source copy, read
   `.skillshare/skills/ui-copy/SKILL.md` and follow its rules.
 - Runtime translations come from bundled locale JSON (`localeLoaders.ts`). Deleting
