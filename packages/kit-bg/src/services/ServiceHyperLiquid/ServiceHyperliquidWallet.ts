@@ -136,6 +136,7 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
     backgroundApi: IBackgroundApi,
     readonly expectedUserAddress?: string,
     private readonly assertBeforeSign?: (signerAddress: string) => void,
+    private readonly verifyAgentApproval?: (name: string) => Promise<void>,
   ) {
     this.accountId = accountId;
     this.backgroundApi = backgroundApi;
@@ -212,6 +213,13 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
 
     // A hardware prompt may outlive the selected account or signing mode.
     this.assertBeforeSign?.(address);
+    if (
+      primaryType === 'HyperliquidTransaction:ApproveAgent' &&
+      this.verifyAgentApproval
+    ) {
+      await this.verifyAgentApproval(String(value.agentName ?? ''));
+      this.assertBeforeSign?.(address);
+    }
     this._tempSignature =
       primaryType === 'HyperliquidTransaction:ApproveAgent'
         ? { value, signatureHex: result, signerAddress: address }
@@ -278,14 +286,16 @@ export default class ServiceHyperliquidWallet extends ServiceBase {
     userAccountId: string;
     expectedUserAddress?: string;
     assertBeforeSign?: (signerAddress: string) => void;
+    verifyAgentApproval?: (name: string) => Promise<void>;
   }): Promise<WalletHyperliquidOnekey> {
     const expectedUserAddress = params.expectedUserAddress?.toLowerCase();
-    if (params.assertBeforeSign) {
+    if (params.assertBeforeSign || params.verifyAgentApproval) {
       return new WalletHyperliquidOnekey(
         params.userAccountId,
         this.backgroundApi,
         expectedUserAddress,
         params.assertBeforeSign,
+        params.verifyAgentApproval,
       );
     }
     let wallet = this.onekeyWalletCache.get(params.userAccountId);

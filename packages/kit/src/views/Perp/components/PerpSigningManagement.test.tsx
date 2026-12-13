@@ -24,6 +24,8 @@ const mockList = jest.fn<Promise<typeof agents>, [unknown]>();
 const mockRevoke = jest.fn<Promise<void>, [unknown]>();
 let mockMode: 'main' | 'agent' = 'agent';
 let mockFunded = true;
+let mockSelecting = false;
+let mockAccountId = 'hd-1';
 let mockContent: React.JSX.Element;
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -86,6 +88,10 @@ jest.mock('@onekeyhq/components', () => {
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => undefined,
     useDeferredPromise: () => ({ resolve: jest.fn(), reset: jest.fn() }),
+    buildDeferredPromise: jest.requireActual<
+      typeof import('@onekeyhq/components/src/hooks/useDeferredPromise')
+    >('../../../../../components/src/hooks/useDeferredPromise')
+      .buildDeferredPromise,
     useNetInfo: () => ({}),
   };
 });
@@ -118,7 +124,7 @@ jest.mock('../../Onboarding/hooks/useToOnBoardingPage', () => ({
   useToOnBoardingPage: jest.fn(),
 }));
 jest.mock('../hooks/usePerpsAccountScopedCacheAddress', () => ({
-  useIsPerpsAccountSelectionResolved: () => true,
+  useIsPerpsAccountSelectionResolved: () => !mockSelecting,
 }));
 jest.mock('../PerpsAccountSelectorProviderMirror', () => ({
   PerpsAccountSelectorProviderMirror: 'div',
@@ -136,7 +142,7 @@ jest.mock('../hooks/useEnableTradingWithDepositFallback', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsActiveAccountAtom: () => [
-    { accountId: 'hd-1', accountAddress: '0xabc' },
+    { accountId: mockAccountId, accountAddress: '0xabc' },
   ],
   usePerpsActiveAccountStatusAtom: () => [
     {
@@ -144,7 +150,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
       details: { activatedOk: mockFunded, signingMode: mockMode },
     },
   ],
-  usePerpsAccountLoadingInfoAtom: () => [{}],
+  usePerpsAccountLoadingInfoAtom: () => [
+    { selectAccountLoading: mockSelecting },
+  ],
   useHyperLiquidAgentPasswordStatusAtom: () => [{}],
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -178,18 +186,26 @@ function open() {
   return render(<RawIntlProvider value={intl}>{mockContent}</RawIntlProvider>);
 }
 async function switchAndRevoke() {
-  open();
+  const { rerender } = open();
   fireEvent.click(screen.getByText('main'));
   const revoke = await screen.findByTestId('perp-signing-switch-revoke');
   await act(async () => {
     fireEvent.click(revoke);
   });
+  return (selecting: boolean) => {
+    mockSelecting = selecting;
+    rerender(
+      <RawIntlProvider value={{ ...intl }}>{mockContent}</RawIntlProvider>,
+    );
+  };
 }
 
 describe('Perps trading signer dialog', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     mockMode = 'agent';
+    mockSelecting = false;
+    mockAccountId = 'hd-1';
     mockFunded = true;
     mockList.mockResolvedValue(agents);
     mockEnable.mockResolvedValue({
@@ -324,6 +340,30 @@ describe('Perps trading signer dialog', () => {
     expect(mockClose).not.toHaveBeenCalled();
     expect(screen.getByTestId('perp-signing-switch-revoke')).toBeTruthy();
   });
+
+  it.each(['same', 'different'])(
+    'pauses the batch during selection and resolves to the %s account',
+    async (account) => {
+      const first = Promise.withResolvers<void>();
+      mockRevoke.mockReturnValueOnce(first.promise);
+      const select = await switchAndRevoke();
+      expect(mockRevoke).toHaveBeenCalledTimes(1);
+      select(true);
+      await act(async () => first.resolve());
+      expect(mockRevoke).toHaveBeenCalledTimes(1);
+      if (account === 'different') mockAccountId = 'hd-2';
+      mockList.mockResolvedValue([]);
+      await act(async () => select(false));
+      if (account === 'different') {
+        expect(mockRevoke).toHaveBeenCalledTimes(1);
+        expect(mockClose).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() => expect(mockClose).toHaveBeenCalledTimes(1));
+        expect(mockRevoke).toHaveBeenCalledTimes(agents.length);
+        expect(mockList).toHaveBeenCalledTimes(2);
+      }
+    },
+  );
 
   it('waits for main signing, revokes in sequence and checks the live list before closing', async () => {
     const switched = Promise.withResolvers<void>();

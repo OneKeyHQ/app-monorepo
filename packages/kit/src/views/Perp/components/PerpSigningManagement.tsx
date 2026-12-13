@@ -20,6 +20,7 @@ import {
   Dialog,
   Divider,
   HeightTransition,
+  type IDeferredPromise,
   Icon,
   SegmentControl,
   SizableText,
@@ -28,6 +29,7 @@ import {
   Toast,
   XStack,
   YStack,
+  buildDeferredPromise,
   useDialogInstance,
   useMedia,
 } from '@onekeyhq/components';
@@ -232,9 +234,18 @@ function PerpSigningManagementContent({
     !activeAccount.ready ||
     selectAccountLoading ||
     (!selectionResolved && !unavailable);
+  const accountKey = `${accountId}:${accountAddress}`;
+  const resolvedKey = useRef<string | undefined>(undefined);
+  const refreshing = selectAccountLoading && resolvedKey.current === accountKey;
+  useLayoutEffect(() => {
+    if (!refreshing) {
+      resolvedKey.current =
+        !resolving && selectionResolved ? accountKey : undefined;
+    }
+  }, [accountKey, refreshing, resolving, selectionResolved]);
   const header = <Dialog.Header title={getSigningTitle(intl)} />;
 
-  if (resolving) {
+  if (resolving && !refreshing) {
     return (
       <>
         {header}
@@ -244,7 +255,7 @@ function PerpSigningManagementContent({
   }
 
   if (
-    selectionResolved &&
+    (selectionResolved || refreshing) &&
     accountId &&
     accountAddress &&
     !accountStatus.accountNotSupport
@@ -293,7 +304,8 @@ function PerpSigningManagementContent({
     }
     return (
       <PerpSigningManagementAccountContent
-        key={`${accountId}:${accountAddress}`}
+        key={accountKey}
+        refreshing={refreshing}
         accountId={accountId}
         accountAddress={accountAddress}
         accountStatus={accountStatus}
@@ -391,12 +403,14 @@ function PerpSigningManagementContent({
 function PerpSigningManagementAccountContent({
   accountId,
   accountAddress,
+  refreshing,
   accountStatus,
   statusPending,
   isDialogClosedRef,
 }: {
   accountId: string;
   accountAddress: IHex;
+  refreshing: boolean;
   accountStatus: IPerpsActiveAccountStatusAtom;
   statusPending: boolean;
   isDialogClosedRef: ISigningDialogRef;
@@ -418,6 +432,20 @@ function PerpSigningManagementAccountContent({
   const needsDeposit = accountStatus.details?.activatedOk === false;
   const [agentsExpanded, setAgentsExpanded] = useState(false);
   const [batch, setBatch] = useState<IRevocationBatch>();
+  // Selection refreshes also happen for the same wallet. Keep its batch mounted
+  // but never advance to another signature until the account key is confirmed.
+  const selectionGate = useRef<IDeferredPromise<boolean> | undefined>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    if (refreshing) {
+      selectionGate.current = buildDeferredPromise<boolean>();
+    } else {
+      selectionGate.current?.resolve(true);
+      selectionGate.current = undefined;
+    }
+  }, [refreshing]);
+  useLayoutEffect(() => () => selectionGate.current?.resolve(false), []);
   const nextPressAt = useRef(0);
   const stopRevoking = useRef(false);
   const [view, setView] = useState<ISigningView>('main');
@@ -592,7 +620,10 @@ function PerpSigningManagementAccountContent({
   const inlineBatch = view === 'main' ? batch : undefined;
   const showAgentPanel = showAgentChoices || Boolean(inlineBatch);
   const revocationVerified =
-    batch?.phase === 'done' && !waitingForAgents && !extraAgentsResult?.error;
+    !refreshing &&
+    batch?.phase === 'done' &&
+    !waitingForAgents &&
+    !extraAgentsResult?.error;
   const closeAfterRevoke = Boolean(
     inlineBatch && revocationVerified && agents.length === 0,
   );
@@ -762,9 +793,15 @@ function PerpSigningManagementAccountContent({
     let completed = 0;
     let interruption: IRevocationBatch['interruption'];
     const closed = () => !isMounted.current || isDialogClosedRef.current;
+    const canContinue = async () => {
+      while (selectionGate.current) {
+        if (!(await selectionGate.current.promise)) return false;
+      }
+      return !closed();
+    };
     try {
       for (const item of items) {
-        if (closed() || stopRevoking.current) break;
+        if (!(await canContinue()) || stopRevoking.current) break;
         setBatch({ items, completed, phase: 'signing' });
         await revokeAgent(item);
         completed += 1;
@@ -776,7 +813,7 @@ function PerpSigningManagementAccountContent({
         ? 'canceled'
         : 'failed';
     } finally {
-      if (!closed()) {
+      if (await canContinue()) {
         setBatch({ items, completed, phase: 'checking' });
         await Promise.all([refreshExtraAgents(), run()]);
         if (!closed())
@@ -879,6 +916,15 @@ function PerpSigningManagementAccountContent({
       </Button>
     </XStack>
   ) : null;
+
+  if (refreshing && (!batch || batch.phase === 'done')) {
+    return (
+      <>
+        {dialogHeader}
+        <Spinner size="small" />
+      </>
+    );
+  }
 
   let batchBody: ReactNode;
   let batchActions: ReactNode;

@@ -456,6 +456,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     agentCredential?: IHyperLiquidAgentCredentialInfo;
     checkSeq?: number;
     assertBeforeSign?: (signerAddress: string) => void;
+    verifyAgentApproval?: (name: string) => Promise<void>;
   }): Promise<void> {
     try {
       const { hyperliquidBuilderAddress, hyperliquidMaxBuilderFee } =
@@ -497,6 +498,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       // wallet record, signing mode or agent must still replace the client.
       if (
         !params.assertBeforeSign &&
+        !params.verifyAgentApproval &&
         this._exchangeClient &&
         this._userAccountId === userAccountId &&
         this._userAddress?.toLowerCase() === userAddress.toLowerCase() &&
@@ -532,6 +534,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
             userAccountId,
             expectedUserAddress: userAddress,
             assertBeforeSign: assertCurrentSigner,
+            verifyAgentApproval: params.verifyAgentApproval,
           });
         account = userAddress;
       } else {

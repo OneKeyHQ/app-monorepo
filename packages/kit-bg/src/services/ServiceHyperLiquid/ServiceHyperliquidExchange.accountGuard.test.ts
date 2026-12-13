@@ -15,6 +15,7 @@ import type {
 import type { IBuilderFeeRequest } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
+  perpsAccountLoadingInfoAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
   perpsActiveAccountStatusInfoAtom,
@@ -29,6 +30,7 @@ import ServiceHyperliquidWallet, {
 
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type {
+  IPerpsAccountLoadingInfo,
   IPerpsActiveAccountStatusInfoAtom,
   IPerpsUserConfigPersistAtom,
 } from '../../states/jotai/atoms';
@@ -55,6 +57,7 @@ interface IMockExchangeClient {
 const mockExchangeClients: IMockExchangeClient[] = [];
 type IUserSettings = Pick<IPerpsUserConfigPersistAtom, 'signingModeByAddress'>;
 let mockUserSettings: IUserSettings;
+const mockPersistSettings = jest.fn<Promise<void>, []>();
 const mockUserRole = jest.fn<Promise<{ role: string }>, []>();
 const mockExtraAgents = jest.fn<Promise<unknown>, [{ user: string }]>();
 const mockAgentApprovalResponse = jest.fn<
@@ -68,6 +71,10 @@ type IStatusUpdate =
       previous: IPerpsActiveAccountStatusInfoAtom,
     ) => IPerpsActiveAccountStatusInfoAtom);
 const mockStatusWrite = jest.fn<Promise<void>, [IStatusUpdate]>();
+const mockLoadingWrite = jest.fn<
+  Promise<void>,
+  [(prev: IPerpsAccountLoadingInfo) => IPerpsAccountLoadingInfo]
+>();
 const mockTradingStatus = jest.fn<
   Promise<{
     canTrade?: boolean | null;
@@ -149,6 +156,7 @@ jest.mock('../../states/jotai/atoms', () => ({
     get: async () => mockUserSettings,
     set: async (update: (prev: IUserSettings) => IUserSettings) => {
       mockUserSettings = update(mockUserSettings);
+      await mockPersistSettings();
     },
   },
   spotBalancesAtom: { set: jest.fn() },
@@ -160,7 +168,11 @@ jest.mock('../../states/jotai/atoms', () => ({
   perpsActiveAccountStatusAtom: {
     get: () => mockTradingStatus(),
   },
-  perpsAccountLoadingInfoAtom: { set: jest.fn() },
+  perpsAccountLoadingInfoAtom: {
+    set: (
+      update: (prev: IPerpsAccountLoadingInfo) => IPerpsAccountLoadingInfo,
+    ) => mockLoadingWrite(update),
+  },
   perpsActiveAccountStatusInfoAtom: {
     set: (update: IStatusUpdate) => mockStatusWrite(update),
   },
@@ -298,7 +310,10 @@ describe('ServiceHyperliquidExchange account guard', () => {
   beforeEach(async () => {
     globalThis.$onekeyIsInBackground = true;
     jest.clearAllMocks();
+    mockLoadingWrite.mockReset();
+    mockStatusWrite.mockReset();
     mockUserSettings = {};
+    mockPersistSettings.mockReset().mockResolvedValue(undefined);
     mockUserRole.mockReset().mockResolvedValue({ role: 'user' });
     mockExtraAgents.mockReset();
     mockTradingStatus.mockResolvedValue({
@@ -749,6 +764,17 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expect(claim).not.toHaveBeenCalled();
   });
 
+  function mockTradingPrerequisites(checker: ServiceHyperliquid) {
+    Object.assign(checker, {
+      fetchUserAbstraction: async () => 'unifiedAccount',
+      getBuilderFeeConfig: async () => ({
+        expectBuilderAddress: ADDRESS_B,
+        expectMaxBuilderFee: 10,
+      }),
+      getUserApprovedMaxBuilderFeeWithCache: async () => 10,
+    });
+  }
+
   it('persists main signing for one account, survives refresh and reuses only a confirmed local agent', async () => {
     const store = createAccountStatusStore();
     selectAccount(ADDRESS_A);
@@ -774,14 +800,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
       },
     };
     const checker = createAccountChecker(api);
-    Object.assign(checker, {
-      fetchUserAbstraction: async () => 'unifiedAccount',
-      getBuilderFeeConfig: async () => ({
-        expectBuilderAddress: ADDRESS_B,
-        expectMaxBuilderFee: 10,
-      }),
-      getUserApprovedMaxBuilderFeeWithCache: async () => 10,
-    });
+    mockTradingPrerequisites(checker);
     mockTradingStatus.mockImplementation(async () =>
       store.get(perpsActiveAccountStatusAtom.atom()),
     );
@@ -844,6 +863,8 @@ describe('ServiceHyperliquidExchange account guard', () => {
 
       mockExtraAgents.mockResolvedValue([
         { name: credential.agentName, address: credential.agentAddress },
+        { name: 'second', address: ADDRESS_A },
+        { name: 'third', address: ADDRESS_B },
       ]);
       await checker.enableTrading({ ...account, mode: 'agent' });
       expect(await service.getAccount()).toBe(credential.agentAddress);
@@ -859,6 +880,114 @@ describe('ServiceHyperliquidExchange account guard', () => {
       mockStatusWrite.mockReset();
     }
   });
+
+  function prepareModeSwitch() {
+    selectAccount(ADDRESS_A);
+    const store = createAccountStatusStore();
+    mockLoadingWrite.mockImplementation(async (update) => {
+      store.set(perpsAccountLoadingInfoAtom.atom(), update);
+    });
+    mockStatusWrite.mockImplementation(async (update) => {
+      store.set(perpsActiveAccountStatusInfoAtom.atom(), update);
+    });
+    mockTradingStatus.mockImplementation(async () =>
+      store.get(perpsActiveAccountStatusAtom.atom()),
+    );
+    const api = {
+      ...backgroundApi,
+      serviceHyperliquidExchange: service,
+      serviceAccount: {
+        getAccountDeviceSafe: async () => undefined,
+        getHyperLiquidAgentCredentialInfo: jest.fn(),
+      },
+      servicePassword: {
+        ensureHyperLiquidAgentPasswordSessionReady: jest.fn(),
+      },
+    };
+    const checker = createAccountChecker(api);
+    mockTradingPrerequisites(checker);
+    const account = { accountId: ADDRESS_A, accountAddress: ADDRESS_A };
+    return { checker, account, api, store };
+  }
+
+  it.each([
+    ['other', 'second', 'third'],
+    ['OneKeyAgent1', 'OneKeyAgent2', 'OneKeyAgent3'],
+    ['OneKeyAgent1', 'OneKeyAgent2', 'OneKeyAgent3', 'other'],
+  ])(
+    'keeps main signing when switching would displace %s or another grant (%#)',
+    async (...names) => {
+      const { checker, account, api } = prepareModeSwitch();
+      mockUserSettings = { signingModeByAddress: { [ADDRESS_A]: 'main' } };
+      mockExtraAgents.mockResolvedValue(
+        names.map((name) => ({ name, address: ADDRESS_B })),
+      );
+      await checker.checkPerpsAccountStatus();
+      await expect(
+        checker.enableTrading({ ...account, mode: 'agent' }),
+      ).rejects.toThrow(/revoke/i);
+      expect(
+        api.servicePassword.ensureHyperLiquidAgentPasswordSessionReady,
+      ).not.toHaveBeenCalled();
+      expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
+      expect(mockPersistSettings).not.toHaveBeenCalled();
+      expect(await service.getAccount()).toBe(ADDRESS_A);
+    },
+  );
+
+  it.each(['main', 'agent'] as const)(
+    'restores the prior signer and permits another switch to %s after storage rejects the in-memory update',
+    async (mode) => {
+      const { checker, account, api, store } = prepareModeSwitch();
+      const credential = credentialFor(ADDRESS_A);
+      mockExtraAgents.mockResolvedValue([
+        { name: credential.agentName, address: credential.agentAddress },
+      ]);
+      api.serviceAccount.getHyperLiquidAgentCredentialInfo.mockResolvedValue(
+        credential,
+      );
+      const previous = mode === 'agent' ? 'main' : undefined;
+      mockUserSettings = previous
+        ? { signingModeByAddress: { [ADDRESS_A]: previous } }
+        : {};
+      await checker.checkPerpsAccountStatus();
+      mockPersistSettings.mockImplementationOnce(async () => {
+        expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe(mode);
+        mockUserSettings.signingModeByAddress = {
+          ...mockUserSettings.signingModeByAddress,
+          [ADDRESS_B]: 'main',
+        };
+        throw new OneKeyLocalError('write failed');
+      });
+      await expect(checker.enableTrading({ ...account, mode })).rejects.toThrow(
+        'write failed',
+      );
+      expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe(previous);
+      expect(mockUserSettings.signingModeByAddress?.[ADDRESS_B]).toBe('main');
+      await flush();
+      expect(store.get(perpsAccountLoadingInfoAtom.atom())).toMatchObject({
+        enableTradingStatusPending: false,
+        enableTradingLoading: false,
+      });
+      expect(store.get(perpsActiveAccountStatusAtom.atom())).toMatchObject({
+        canTrade: true,
+        details: { signingMode: previous ?? 'agent' },
+      });
+      expect(await service.getAccount()).toBe(
+        previous ? ADDRESS_A : credential.agentAddress,
+      );
+      await expect(
+        checker.enableTrading({ ...account, mode }),
+      ).resolves.toMatchObject({
+        canTrade: true,
+        details: { signingMode: mode },
+      });
+      expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe(mode);
+      expect(await service.getAccount()).toBe(
+        previous ? credential.agentAddress : ADDRESS_A,
+      );
+    },
+  );
 
   it('saves either mode before the first deposit without signing or creating an agent', async () => {
     const address = '0xcccccccccccccccccccccccccccccccccccccccc';
@@ -1156,6 +1285,37 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expect(result).toMatchObject({ message: accountChangedMessage });
   });
 
+  it('blocks a newly occupied agent name after signing a main-to-agent switch', async () => {
+    const { api, request, signMessage } = prepareSignerLookup(ADDRESS_A);
+    api.serviceAccount.getAccount
+      .mockReset()
+      .mockResolvedValue({ address: ADDRESS_A });
+    const checker = createAccountChecker(
+      Object.assign(api, {
+        servicePassword: {
+          ensureHyperLiquidAgentPasswordSessionReady: jest.fn(),
+        },
+      }),
+    );
+    mockTradingPrerequisites(checker);
+    mockUserSettings = { signingModeByAddress: { [ADDRESS_A]: 'main' } };
+    mockExtraAgents
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([
+        { name: EHyperLiquidAgentName.OneKeyAgent1, address: ADDRESS_B },
+      ]);
+    await expect(
+      checker.enableTrading({
+        accountId: ADDRESS_A,
+        accountAddress: ADDRESS_A,
+        mode: 'agent',
+      }),
+    ).rejects.toThrow(ETranslations.perp_active_agent_changed__msg);
+    expect(signMessage).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalled();
+    expect(await service.getAccount()).toBe(ADDRESS_A);
+  });
+
   it.each([
     [
       'the selected wallet ID changes',
@@ -1203,6 +1363,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
         userAccountId: ADDRESS_A,
         expectedUserAddress: ADDRESS_A,
         assertBeforeSign: expect.any(Function),
+        verifyAgentApproval: expect.any(Function),
       });
       expect(api.serviceAccount.getAccount).toHaveBeenCalledTimes(2);
       expect(signMessage).not.toHaveBeenCalled();
@@ -1288,12 +1449,49 @@ describe('ServiceHyperliquidExchange account guard', () => {
         mockExtraAgents
           .mockResolvedValueOnce([row])
           .mockResolvedValueOnce([row])
+          .mockResolvedValueOnce([row])
+          .mockResolvedValueOnce([row])
           .mockResolvedValue([]);
         await expect(revoke()).resolves.toBeUndefined();
         expect(wait.mock.calls).toEqual([[500]]);
         expect(signMessage).toHaveBeenCalledTimes(2);
         expect(request).toHaveBeenCalledTimes(2);
-        expect(mockExtraAgents).toHaveBeenCalledTimes(3);
+        expect(mockExtraAgents).toHaveBeenCalledTimes(5);
+      },
+    );
+
+    it.each([hd, 'hw-1--0', 'external--60--test'])(
+      'withholds the signature if the named grant changes during confirmation for %s',
+      async (accountId) => {
+        const { revoke, request, signMessage } = prepareRemoval(accountId);
+        mockExtraAgents
+          .mockResolvedValueOnce([row])
+          .mockResolvedValue([{ ...row, address: ADDRESS_B }]);
+        await expect(revoke()).rejects.toThrow(
+          ETranslations.perp_active_agent_changed__msg,
+        );
+        expect(signMessage).toHaveBeenCalledTimes(1);
+        expect(request).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['lock', 'account', 'offline'])(
+      'does not submit the signature after %s during the final grant lookup',
+      async (change) => {
+        const { checker, revoke, request, signMessage } = prepareRemoval();
+        mockExtraAgents
+          .mockResolvedValueOnce([row])
+          .mockImplementationOnce(async () => {
+            if (change === 'lock') await checker.disposeExchangeClients();
+            if (change === 'account') selectAccount(ADDRESS_B);
+            if (change === 'offline') throw new OneKeyLocalError('offline');
+            return [row];
+          });
+        await expect(revoke()).rejects.toThrow(
+          change === 'offline' ? 'offline' : accountChangedMessage,
+        );
+        expect(signMessage).toHaveBeenCalledTimes(1);
+        expect(request).not.toHaveBeenCalled();
       },
     );
 
