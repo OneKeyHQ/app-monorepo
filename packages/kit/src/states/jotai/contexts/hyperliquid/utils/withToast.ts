@@ -75,9 +75,9 @@ async function resolveErrorToastTitle(
             errorMessage,
           },
         });
-        // Pass isEnableTradingTrigger to trigger full agent re-creation if needed
+        // The order may belong to a previous account. Never authorize on error.
         void backgroundApiProxy.serviceHyperliquid
-          .checkPerpsAccountStatus({ isEnableTradingTrigger: true })
+          .checkPerpsAccountStatus({ refreshAgentOnly: true })
           .catch((e: unknown) => {
             defaultLogger.perp.agentLifeCycle.trackReason({
               reason: 'runtime_invalid_agent_recovery_failed',

@@ -9,11 +9,12 @@ jest.mock('@onekeyhq/components', () => ({
   },
 }));
 
+const mockCheckStatus = jest.fn<Promise<void>, [unknown]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHyperliquid: {
-      checkPerpsAccountStatus: jest.fn(),
+      checkPerpsAccountStatus: (params: unknown) => mockCheckStatus(params),
     },
   },
 }));
@@ -49,6 +50,17 @@ describe('withToast', () => {
 
   it('localizes the trading-not-enabled guard message', () => {
     expect(getPerpsTradingNotEnabledMessage()).toBe('perp.error_enable');
+  });
+
+  it('requests a read-only refresh without retrying a rejected order', async () => {
+    mockCheckStatus.mockResolvedValueOnce(undefined);
+    const error = new Error('User or API Wallet does not exist');
+    const submit = jest.fn().mockRejectedValue(error);
+    await expect(
+      withToast({ actionType: EActionType.PLACE_ORDER, asyncFn: submit }),
+    ).rejects.toBe(error);
+    expect(mockCheckStatus).toHaveBeenCalledWith({ refreshAgentOnly: true });
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 
   it.each([true, false])(

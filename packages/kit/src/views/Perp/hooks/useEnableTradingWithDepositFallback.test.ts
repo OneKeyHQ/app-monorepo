@@ -163,6 +163,20 @@ describe('useRequestEnableTradingWithDepositFallback', () => {
     expect(mockShowDepositWithdrawModal).toHaveBeenCalledTimes(1);
   });
 
+  it('does not open a deposit on a signing-mode request that returns an unfunded status', async () => {
+    mockEnableTrading.mockResolvedValue(buildPerpsAccountStatus(false));
+    const { result } = renderHook(() =>
+      useRequestEnableTradingWithDepositFallback(),
+    );
+    await act(async () => {
+      const response = await result.current({
+        signing: { accountId: 'hd-1', accountAddress: '0xabc', mode: 'main' },
+      });
+      expect(response.shouldContinue).toBe(false);
+    });
+    expect(mockShowDepositWithdrawModal).not.toHaveBeenCalled();
+  });
+
   it('allows a new request after the previous request settles', async () => {
     mockEnableTrading.mockResolvedValue(buildPerpsAccountStatus(true));
     const { result } = renderHook(() =>
@@ -244,6 +258,22 @@ describe('useEnableTradingWithDepositFallback', () => {
       shouldContinue: false,
       status: mockLatestPerpsAccountStatus,
     });
+  });
+
+  it('uses the requested agent mode even if main trading is already enabled', async () => {
+    const status = buildPerpsAccountStatus(true);
+    if (status.details) status.details.signingMode = 'main';
+    mockLatestPerpsAccountStatus = status;
+    const { result } = renderHook(() => useEnableTradingWithDepositFallback());
+    await act(async () => {
+      await result.current({
+        signing: { accountId: 'hd-1', accountAddress: '0xabc', mode: 'agent' },
+      });
+    });
+    expect(mockShowEnableTradingStepsDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ accountStatus: status, signingMode: 'agent' }),
+    );
+    expect(mockEnableTrading).not.toHaveBeenCalled();
   });
 
   it('shows the enable-trading steps dialog when password verification is required', async () => {

@@ -132,7 +132,6 @@ const mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
 >({});
-const isAgentReady = true;
 const quoteFresh = true;
 let dialogContent: ReactNode;
 const closeSettings = jest.fn();
@@ -503,7 +502,10 @@ const mocks = {
       get: async () => testStore.get(publishedFrameAtom) ?? buildAssetData(),
     },
     perpsActiveAccountStatusAtom: {
-      get: async () => ({ canTrade: true, details: { agentOk: true } }),
+      get: async () => ({
+        canTrade: true,
+        details: { signingMode: 'main', agentOk: false },
+      }),
     },
     perpsCommonConfigPersistAtom: { get: async () => ({ perpConfigCommon }) },
     perpsActiveAccountAtom: {
@@ -518,9 +520,8 @@ const mocks = {
       get: async () => ({ mobileTradingMode: mobileMode }),
     },
     usePerpsCommonConfigPersistAtom: () => [{ perpConfigCommon }],
-    usePerpsActiveAccountStatusAtom: () => [{}],
+    usePerpsActiveAccountStatusAtom: () => [{ canTrade: true }],
     usePerpsActiveAccountEnableTradingModeAtom: () => [{}],
-    usePerpsActiveAccountIsAgentReadyAtom: () => [{ isAgentReady }],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     usePerpsActiveAccountAtom: () => [
       { accountId: 'wallet-a', accountAddress: activeAddress },

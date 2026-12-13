@@ -4,6 +4,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   type IPerpsActiveAccountStatusAtom,
+  type IPerpsSigningMode,
   perpsActiveAccountStatusAtom,
   usePerpsActiveAccountAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -23,6 +24,13 @@ export type IEnableTradingWithDepositFallbackResult = {
 };
 
 export type IRequestEnableTradingWithDepositFallbackOptions = {
+  signing?: {
+    accountId: string;
+    accountAddress: NonNullable<
+      IPerpsActiveAccountStatusAtom['accountAddress']
+    >;
+    mode: IPerpsSigningMode;
+  };
   beforeDeposit?: () => void;
   shouldIgnoreResult?: () => boolean;
 };
@@ -81,17 +89,20 @@ export function useConfirmHyperliquidTerms() {
 }
 
 export function useRequestEnableTrading() {
-  return useCallback(async (): Promise<
-    IPerpsActiveAccountStatusAtom | undefined
-  > => {
-    try {
-      return await errorToastUtils.withErrorAutoToast(() =>
-        backgroundApiProxy.serviceHyperliquid.enableTrading(),
-      );
-    } catch {
-      return undefined;
-    }
-  }, []);
+  return useCallback(
+    async (
+      signing?: IRequestEnableTradingWithDepositFallbackOptions['signing'],
+    ): Promise<IPerpsActiveAccountStatusAtom | undefined> => {
+      try {
+        return await errorToastUtils.withErrorAutoToast(() =>
+          backgroundApiProxy.serviceHyperliquid.enableTrading(signing),
+        );
+      } catch {
+        return undefined;
+      }
+    },
+    [],
+  );
 }
 
 export function useHandleEnableTradingPostStatus() {
@@ -111,7 +122,12 @@ export function useHandleEnableTradingPostStatus() {
       }
 
       const decision = getEnableTradingDialogConfirmDecision(status);
-      if (decision === 'deposit' && perpsAccount.accountAddress && accountId) {
+      if (
+        decision === 'deposit' &&
+        !options?.signing &&
+        perpsAccount.accountAddress &&
+        accountId
+      ) {
         options?.beforeDeposit?.();
         await showDepositWithdrawModal('deposit');
         return { shouldContinue: false, status };
@@ -138,7 +154,7 @@ export function useRequestEnableTradingWithDepositFallback() {
         return Promise.resolve({ shouldContinue: false, status: undefined });
       }
       return runAccountScopedRequest(async (isRequestCurrent) => {
-        const status = await requestEnableTrading();
+        const status = await requestEnableTrading(options?.signing);
         if (!isRequestCurrent() || options?.shouldIgnoreResult?.()) {
           return { shouldContinue: false, status };
         }
@@ -167,16 +183,25 @@ export function useEnableTradingWithDepositFallback() {
         status: undefined,
       };
       try {
-        const passwordStatus =
-          await backgroundApiProxy.servicePassword.refreshHyperLiquidAgentPasswordStatus();
         const accountStatus = await perpsActiveAccountStatusAtom.get();
+        const mode =
+          options?.signing?.mode ?? accountStatus?.details?.signingMode;
         if (
-          passwordStatus.requiresPasswordSetupOrVerify &&
+          mode !== 'main' &&
           accountStatus &&
-          getEnableTradingDialogConfirmDecision(accountStatus) === 'stop'
+          (getEnableTradingDialogConfirmDecision(accountStatus) === 'stop' ||
+            (options?.signing?.mode === 'agent' &&
+              accountStatus.details?.signingMode === 'main' &&
+              accountStatus.details.activatedOk)) &&
+          (
+            await errorToastUtils.withErrorAutoToast(() =>
+              backgroundApiProxy.servicePassword.refreshHyperLiquidAgentPasswordStatus(),
+            )
+          ).requiresPasswordSetupOrVerify
         ) {
           const result = await showEnableTradingStepsDialog({
             accountStatus,
+            signingMode: options?.signing?.mode,
             onConfirm: async ({ closeDialog }) => {
               if (options?.shouldIgnoreResult?.()) {
                 return stopResult;
@@ -196,8 +221,7 @@ export function useEnableTradingWithDepositFallback() {
           });
           return result ?? stopResult;
         }
-      } catch (error) {
-        errorToastUtils.toastIfError(error);
+      } catch {
         return stopResult;
       }
 

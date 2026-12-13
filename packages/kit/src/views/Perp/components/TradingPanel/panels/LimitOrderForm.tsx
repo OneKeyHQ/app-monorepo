@@ -39,7 +39,6 @@ import {
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
-  usePerpsActiveAccountIsAgentReadyAtom,
   usePerpsActiveAccountStatusAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveAssetCtxAtom,
@@ -197,7 +196,6 @@ export function LimitOrderForm({
   const [perpsAccountStatus] = usePerpsActiveAccountStatusAtom();
   const [enableTradingMode] = usePerpsActiveAccountEnableTradingModeAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
-  const [{ isAgentReady }] = usePerpsActiveAccountIsAgentReadyAtom();
   const perpsPositions = usePerpsAccountScopedActivePositions();
   const { midPrice, midPriceBN } = useTradingPrice();
   const marketDataFreshness = usePerpsOrderFormMarketDataFreshness();
@@ -602,8 +600,8 @@ export function LimitOrderForm({
   }, [displayName, resolvedSizeInputUnit, sideStats, szDecimals]);
 
   const shouldShowEnableTrading = useMemo(
-    () => isAgentReady === false || !perpsAccountStatus.canTrade,
-    [isAgentReady, perpsAccountStatus.canTrade],
+    () => !perpsAccountStatus.canTrade,
+    [perpsAccountStatus.canTrade],
   );
   const isTradingActionLoading = Boolean(
     perpsAccountLoading.selectAccountLoading ||

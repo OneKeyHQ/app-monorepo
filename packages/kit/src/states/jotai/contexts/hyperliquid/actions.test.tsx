@@ -23,7 +23,6 @@ import { usePerpsAccountScopedPositionsState } from '@onekeyhq/kit/src/views/Per
 import { PerpsRootProvider } from '@onekeyhq/kit/src/views/Perp/PerpsProvider';
 import {
   perpsActiveAccountAtom,
-  perpsActiveAccountIsAgentReadyAtom,
   perpsActiveAccountStatusAtom,
   perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
@@ -2677,9 +2676,6 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
     const enabledStatus = buildPerpsAccountStatus(true);
     const callOrder: string[] = [];
     jest
-      .spyOn(perpsActiveAccountIsAgentReadyAtom, 'get')
-      .mockResolvedValue({ isAgentReady: false });
-    jest
       .spyOn(perpsActiveAccountStatusAtom, 'get')
       .mockResolvedValue(buildPerpsAccountStatus(false));
     mockCheckPerpsAccountStatus.mockImplementation(async () => {
@@ -3258,8 +3254,8 @@ describe('position owner and foreground session', () => {
     jest.clearAllMocks();
     mockGetScopedAccountAddress.mockReturnValue(owner);
     jest
-      .spyOn(perpsActiveAccountIsAgentReadyAtom, 'get')
-      .mockResolvedValue({ isAgentReady: true });
+      .spyOn(perpsActiveAccountStatusAtom, 'get')
+      .mockResolvedValue(buildPerpsAccountStatus(true));
     mockDialogShow.mockReturnValue({
       close: mockDialogClose,
       getForm: () => undefined,
@@ -3545,7 +3541,7 @@ describe('position owner and foreground session', () => {
         .mockResolvedValue({ ...initialAccount, accountAddress: '0xbeef' });
       jest.spyOn(perpsActiveAccountStatusAtom, 'get').mockResolvedValue({
         canTrade: true,
-        details: { agentOk: true },
+        details: { signingMode: 'main', agentOk: false },
       } as IPerpsActiveAccountStatusAtom);
       const exchange = createPerpsTestExchange();
       await exchange.setup({

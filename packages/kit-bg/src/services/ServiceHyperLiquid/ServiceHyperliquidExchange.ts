@@ -223,6 +223,10 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   // The signer can be an agent; order guards must compare the user it serves.
   private _userAddress: string | null = null;
 
+  private _userAccountId?: string;
+
+  private _agentName?: string;
+
   private _exchangeClient: ExchangeClient | null = null;
 
   private _wallet: WalletHyperliquidProxy | WalletHyperliquidOnekey | null =
@@ -462,58 +466,100 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         );
       }
 
-      const transport = new HttpTransport();
+      const { userAccountId, userAddress, agentCredential, checkSeq } = params;
+      if (
+        agentCredential &&
+        agentCredential.userAddress.toLowerCase() !== userAddress.toLowerCase()
+      ) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.perp_agent_signer_mismatch__msg,
+          }),
+        );
+      }
+      const isCurrent = () =>
+        checkSeq === undefined ||
+        this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
+          checkSeq,
+        );
+      if (!isCurrent()) return;
+      const builderFeeInfo =
+        hyperliquidBuilderAddress &&
+        isNumber(hyperliquidMaxBuilderFee) &&
+        !Number.isNaN(hyperliquidMaxBuilderFee)
+          ? {
+              b: hyperliquidBuilderAddress.toLowerCase() as IHex,
+              f: hyperliquidMaxBuilderFee,
+            }
+          : undefined;
+
+      // Keep in-flight signatures valid across a passive refresh. A different
+      // wallet record, signing mode or agent must still replace the client.
+      if (
+        !params.assertBeforeSign &&
+        this._exchangeClient &&
+        this._userAccountId === userAccountId &&
+        this._userAddress?.toLowerCase() === userAddress.toLowerCase() &&
+        this._agentName === agentCredential?.agentName &&
+        this._account?.toLowerCase() ===
+          (agentCredential?.agentAddress ?? userAddress).toLowerCase()
+      ) {
+        this._builderFeeInfo = builderFeeInfo;
+        return;
+      }
 
       let wallet: WalletHyperliquidProxy | WalletHyperliquidOnekey;
       let account: string;
+      const assertCurrentSigner = (address: string) => {
+        if (this._wallet !== wallet) {
+          throw new OneKeyLocalError(
+            appLocale.intl.formatMessage({
+              id: ETranslations.active_trading_account_changed__msg,
+            }),
+          );
+        }
+        if (userAccountId) {
+          this.assertCurrentAccount(userAccountId, userAddress);
+        } else {
+          this._assertSelectedAccountAddress(userAddress);
+        }
+        params.assertBeforeSign?.(address);
+      };
 
-      if (params.userAccountId) {
+      if (userAccountId && !agentCredential) {
         wallet =
           await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
-            userAccountId: params.userAccountId,
-            expectedUserAddress: params.userAddress,
-            assertBeforeSign: params.assertBeforeSign,
+            userAccountId,
+            expectedUserAddress: userAddress,
+            assertBeforeSign: assertCurrentSigner,
           });
-        account = params.userAddress;
+        account = userAddress;
       } else {
         const proxyWallet =
           await this.backgroundApi.serviceHyperliquidWallet.getProxyWallet({
-            agentCredential: params.agentCredential,
+            agentCredential,
+            assertBeforeSign: assertCurrentSigner,
           });
         wallet = proxyWallet.wallet;
         account = proxyWallet.address;
       }
 
       // A newer account check can finish while either wallet is being prepared.
-      if (
-        params.checkSeq !== undefined &&
-        !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
-          params.checkSeq,
-        )
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
 
-      if (
-        hyperliquidBuilderAddress &&
-        !Number.isNaN(hyperliquidMaxBuilderFee) &&
-        isNumber(hyperliquidMaxBuilderFee)
-      ) {
-        this._builderFeeInfo = {
-          b: hyperliquidBuilderAddress.toLowerCase() as `0x${string}`,
-          f: hyperliquidMaxBuilderFee,
-        };
-      }
+      this._builderFeeInfo = builderFeeInfo;
       this._exchangeClient = this._createLoggedExchangeClient(
         new ExchangeClient({
-          transport,
+          transport: new HttpTransport(),
           wallet,
           signatureChainId: PERPS_EVM_CHAIN_ID_HEX,
         }),
       );
 
       this._account = account;
-      this._userAddress = params.userAddress;
+      this._userAddress = userAddress;
+      this._userAccountId = userAccountId;
+      this._agentName = agentCredential?.agentName;
       this._wallet = wallet;
     } catch (error) {
       throw new OneKeyLocalError(
@@ -522,39 +568,29 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
-  /**
-   * Check if agent is ready based on local status only
-   */
-  private async _ensureAgentReady(): Promise<boolean> {
-    const accountStatus = await perpsActiveAccountStatusAtom.get();
-    const isAtomReady = Boolean(
-      accountStatus?.details?.agentOk && accountStatus?.canTrade,
-    );
-    if (isAtomReady) {
-      return true;
-    }
-
-    return false;
-  }
-
-  /**
-   * Get exchange client for trading operations with automatic agent authorization
-   */
   private async getExchangeClientForTrading(
     options: IOrderAccountGuardOptions = {},
   ): Promise<ExchangeClient> {
-    const isReady = await this._ensureAgentReady();
-
-    if (!isReady) {
+    const status = await perpsActiveAccountStatusAtom.get();
+    if (!status?.canTrade) {
       throw new OneKeyLocalError(
-        'Agent authorization required. Please enable trading first.',
+        appLocale.intl.formatMessage({ id: ETranslations.perp_error_enable }),
       );
     }
 
-    // Take the client and verify its owner in one synchronous step so a
-    // concurrent setup() for another account cannot swap it in between.
+    // Never let a previous ready status authorize a different signer.
     const client = this.exchangeClient;
     this._assertExchangeUserAddress(options.expectedAccountAddress);
+    this._assertExchangeUserAddress(status.accountAddress ?? undefined);
+    const mainSigner =
+      this._account?.toLowerCase() === this._userAddress?.toLowerCase();
+    if (mainSigner !== (status.details?.signingMode === 'main')) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
     return client;
   }
 
@@ -672,7 +708,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   async setReferrerCode(
     params: ISetReferrerRequest,
     options: IOrderAccountGuardOptions & {
-      expectedAgentAddress?: string;
+      expectedSignerAddress?: string;
     } = {},
   ) {
     await this.checkAccountCanTrade();
@@ -685,9 +721,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       throw createStaleReferrerBindingError();
     }
     if (
-      options.expectedAgentAddress &&
+      options.expectedSignerAddress &&
       this._account?.toLowerCase() !==
-        options.expectedAgentAddress.toLowerCase()
+        options.expectedSignerAddress.toLowerCase()
     ) {
       throw createStaleReferrerBindingError();
     }
@@ -1253,6 +1289,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   async dispose(): Promise<void> {
     this._account = null;
     this._userAddress = null;
+    this._userAccountId = undefined;
+    this._agentName = undefined;
     this._exchangeClient = null;
     this._builderFeeInfo = undefined;
     this._wallet = null;

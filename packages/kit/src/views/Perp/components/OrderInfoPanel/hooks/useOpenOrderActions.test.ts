@@ -117,7 +117,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     get: async () => ({ accountAddress: mockAddress }),
   },
   perpsActiveAccountStatusAtom: {
-    get: async () => ({ canTrade: true, details: { agentOk: true } }),
+    get: async () => ({
+      canTrade: true,
+      details: { signingMode: 'main', agentOk: false },
+    }),
   },
   usePerpsActiveAccountAtom: () => [{ accountAddress: mockAddress }],
   usePerpsCustomSettingsAtom: () => [

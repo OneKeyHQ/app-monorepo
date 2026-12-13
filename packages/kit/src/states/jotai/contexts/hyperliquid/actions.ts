@@ -13,7 +13,7 @@ import { buildPerpsAssetCtxsByDexFromAllDexsSnapshot } from '@onekeyhq/kit/src/v
 import {
   appIsLocked,
   perpsActiveAccountAtom,
-  perpsActiveAccountIsAgentReadyAtom,
+  perpsActiveAccountStatusAtom,
   perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
   perpsActiveAssetDataAtom,
@@ -4631,8 +4631,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
   ensureTradingEnabled = contextAtomMethod(
     async (_get, _set, runEnableTradingFlow: IRunEnableTradingFlow) => {
-      const info = await perpsActiveAccountIsAgentReadyAtom.get();
-      if (info.isAgentReady === false) {
+      const info = await perpsActiveAccountStatusAtom.get();
+      if (!info.canTrade) {
         await runEnableTradingFlow();
         throw new OneKeyLocalError(getPerpsTradingNotEnabledMessage());
       }

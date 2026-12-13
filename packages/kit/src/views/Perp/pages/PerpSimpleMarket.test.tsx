@@ -238,7 +238,10 @@ const mocks = {
       get: async () => ({ accountAddress }),
     },
     perpsActiveAccountStatusAtom: {
-      get: async () => ({ canTrade: true, details: { agentOk: true } }),
+      get: async () => ({
+        canTrade: true,
+        details: { signingMode: 'main', agentOk: false },
+      }),
     },
     usePerpsActiveAccountAtom: () => [
       { accountId: externalId, accountAddress },
