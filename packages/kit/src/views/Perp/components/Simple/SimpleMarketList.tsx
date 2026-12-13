@@ -10,6 +10,7 @@ import {
 import Animated, { useEvent } from 'react-native-reanimated';
 
 import {
+  Spinner,
   YStack,
   useScrollContentTabBarOffset,
   useTheme,
@@ -220,7 +221,7 @@ export function SimpleMarketList({
     [indexDecimal],
   );
 
-  return (
+  const pager = (
     <AnimatedMarketPager
       ref={pagerRef}
       testID="perps-simple-market-pager"
@@ -338,5 +339,22 @@ export function SimpleMarketList({
         </View>
       ))}
     </AnimatedMarketPager>
+  );
+
+  return (
+    <>
+      {pager}
+      {!isPagerVisible ? (
+        <YStack
+          position="absolute"
+          inset={0}
+          alignItems="center"
+          justifyContent="center"
+          pointerEvents="none"
+        >
+          <Spinner size="large" testID="perps-simple-market-list-loading" />
+        </YStack>
+      ) : null}
+    </>
   );
 }

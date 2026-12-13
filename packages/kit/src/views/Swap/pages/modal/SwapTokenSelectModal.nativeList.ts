@@ -18,7 +18,44 @@ import type {
   ValueTextSegment,
 } from '@onekeyfe/react-native-native-list';
 
-type ISwapTokenItem = ISwapToken | IFuseResult<ISwapToken>;
+// How far a group's tokens are set in from its header.
+const GROUP_MEMBER_INSET = 36;
+// The star is drawn at the size Market gives its own.
+const FAVORITE_STAR_SIZE = 16;
+// What a row's star takes before the token image: the star and the gap.
+const FAVORITE_STAR_WIDTH = FAVORITE_STAR_SIZE + 12;
+// As many logos as Market shows for a stock's tokens.
+const GROUP_HOVER_LOGO_LIMIT = 4;
+const GROUP_ROW_KEY_PREFIX = 'group:';
+
+/** A row that stands for several tokens, listed under it while expanded. */
+export type ISwapTokenListGroup = {
+  kind: 'group';
+  key: string;
+  symbol: string;
+  name: string;
+  logoURI?: string;
+  expanded: boolean;
+  members: { token: ISwapToken; subtitle?: string }[];
+};
+
+type ISwapTokenItem =
+  | ISwapToken
+  | IFuseResult<ISwapToken>
+  | ISwapTokenListGroup;
+
+function isSwapTokenListGroup(
+  item: ISwapTokenItem,
+): item is ISwapTokenListGroup {
+  return (item as ISwapTokenListGroup).kind === 'group';
+}
+
+/** The key of the group a row key is the header of. */
+export function getSwapTokenListGroupKey(rowKey: string) {
+  return rowKey.startsWith(GROUP_ROW_KEY_PREFIX)
+    ? rowKey.slice(GROUP_ROW_KEY_PREFIX.length)
+    : undefined;
+}
 
 type IBuildSwapTokenNativeListParams = {
   tokens: ISwapTokenItem[];
@@ -40,6 +77,17 @@ type IBuildSwapTokenNativeListParams = {
     selectedNetwork: string;
     otherNetworks: string;
   };
+  // A native token has no contract actions; its menu opens only when the
+  // selector adds one that applies to it.
+  nativeTokenMenuEnabled?: boolean;
+  // Set where every row is a favorite: each row leads with a star in this
+  // color that takes it out of the favorites (action `unfavorite`).
+  favoriteStarColor?: string;
+  // Names the change of rows to animate: a group the user opened or closed.
+  structuralTransitionId?: string;
+  // Words the count of a group's tokens. With it a closed group shows, under
+  // the pointer, the count and its tokens' logos in place of its name.
+  formatGroupTokenCount?: (count: number) => string;
 };
 
 function formatSwapListAmount(
@@ -82,20 +130,166 @@ export function buildSwapTokenNativeListSnapshot({
   warningText,
   warningIconColor,
   searchSectionTitles,
+  nativeTokenMenuEnabled = false,
+  favoriteStarColor,
+  structuralTransitionId,
+  formatGroupTokenCount,
 }: IBuildSwapTokenNativeListParams): {
   snapshot: NativeListSnapshot;
   tokensByKey: Map<string, ISwapToken>;
+  // The group a token row is listed under.
+  groupKeysByRowKey: Map<string, string>;
 } {
   const rows: RowModel[] = [];
   const tokensByKey = new Map<string, ISwapToken>();
-  tokens.forEach((item, index) => {
+  const groupKeysByRowKey = new Map<string, string>();
+  const rowBoxStyle = {
+    // iOS uses the default leading inset and compensates the trailing
+    // button's internal padding when horizontalPadding is omitted.
+    ...(isNativeIOS && !isDesktopSelector ? {} : { horizontalPadding: 12 }),
+    leadingGap: 12,
+    trailingGap: 8,
+    image: { width: 40, height: 40, shape: 'circle' },
+    title: { fontSize: 16, lineHeight: 24, fontWeight: 'medium' },
+    subtitle: { fontSize: 14, lineHeight: 20 },
+  } as const;
+  const favoriteStar = favoriteStarColor
+    ? ({
+        kind: 'icon',
+        name: 'StarSolid',
+        buttonStyle: 'tertiary',
+        actionKey: 'unfavorite',
+        tintColor: favoriteStarColor,
+      } as const)
+    : undefined;
+  const favoriteStarStyle = favoriteStar
+    ? { leadingActionSize: FAVORITE_STAR_SIZE }
+    : {};
+  // A group's tokens have no star of their own: they stand under the group's.
+  const groupMemberInset =
+    GROUP_MEMBER_INSET + (favoriteStar ? FAVORITE_STAR_WIDTH : 0);
+  // An expanded group is one card: its rows share a fill and take their
+  // corners from their place in the group.
+  const groupContainerStyle = { backgroundColor: theme.subduedBackground };
+  const tokenFallback = (symbol: string) =>
+    getNativeListTokenFallback({
+      symbol,
+      size: 40,
+      theme: tokenFallbackTheme ?? {},
+      fallbackIcon: {
+        name: 'CryptoCoinOutline',
+        tintColor: theme.iconSubdued,
+      },
+    });
+  const pushRows = (
+    item: ISwapTokenItem,
+    index: number,
+    // Set for a token listed under its group.
+    member?: {
+      key: string;
+      subtitle?: string;
+      group: { groupId: string; groupPosition: 'middle' | 'last' };
+    },
+  ) => {
+    if (isSwapTokenListGroup(item)) {
+      const groupId = `${GROUP_ROW_KEY_PREFIX}${item.key}`;
+      const heldValue = item.members.reduce(
+        (total, { token }) => total.plus(new BigNumber(token.fiatValue || 0)),
+        new BigNumber(0),
+      );
+      const formattedValue =
+        heldValue.isFinite() && !heldValue.isZero()
+          ? formatSwapListAmount(heldValue.toFixed(), 'value', currencySymbol)
+          : undefined;
+      rows.push({
+        key: groupId,
+        type: 'identity',
+        height: 60,
+        heightRounding: 'nearest',
+        ...(item.expanded ? { groupId, groupPosition: 'first' } : {}),
+        ...(favoriteStar ? { leadingAction: favoriteStar } : {}),
+        leading: {
+          kind: 'token',
+          image: item.logoURI
+            ? { uri: item.logoURI, width: 40, height: 40 }
+            : undefined,
+          ...tokenFallback(item.symbol),
+        },
+        title: item.symbol,
+        titleIcon: {
+          // Points right while closed and down while open.
+          name: item.expanded
+            ? 'ChevronDownSmallOutline'
+            : 'ChevronRightSmallOutline',
+          tintColor: theme.iconSubdued,
+        },
+        subtitle: item.name,
+        ...(formatGroupTokenCount && !item.expanded
+          ? {
+              hoverSubtitle: {
+                text: formatGroupTokenCount(item.members.length),
+                images: item.members
+                  .flatMap(({ token }) =>
+                    token.logoURI
+                      ? [{ uri: token.logoURI, width: 16, height: 16 }]
+                      : [],
+                  )
+                  .slice(0, GROUP_HOVER_LOGO_LIMIT),
+              },
+            }
+          : {}),
+        trailing: [
+          {
+            kind: 'valuePair',
+            primary: formattedValue?.text ?? '',
+            secondary: '',
+            primaryTextSegments: formattedValue?.segments,
+          },
+          {
+            kind: 'icon',
+            name: 'DotVerSolid',
+            buttonStyle: 'tertiary',
+            actionKey: 'menu',
+            // A group has no actions of its own: its star removes it.
+            disabled: true,
+          },
+        ],
+        style: {
+          container: item.expanded
+            ? groupContainerStyle
+            : TOKEN_ROW_CONTAINER_STYLE,
+          ...favoriteStarStyle,
+          ...rowBoxStyle,
+        },
+      });
+      if (item.expanded) {
+        item.members.forEach(({ token, subtitle }, memberIndex) => {
+          const memberKey = `token:${token.networkId}:${token.contractAddress}:${index}.${memberIndex}`;
+          groupKeysByRowKey.set(memberKey, item.key);
+          pushRows(token, index, {
+            key: memberKey,
+            subtitle,
+            group: {
+              groupId,
+              groupPosition:
+                memberIndex === item.members.length - 1 ? 'last' : 'middle',
+            },
+          });
+        });
+      }
+      return;
+    }
     const token = (item as IFuseResult<ISwapToken>).item
       ? (item as IFuseResult<ISwapToken>).item
       : (item as ISwapToken);
-    const key = `token:${token.networkId}:${token.contractAddress}:${index}`;
+    const key =
+      member?.key ??
+      `token:${token.networkId}:${token.contractAddress}:${index}`;
     tokensByKey.set(key, token);
     let sectionTitle: string | undefined;
-    if (index === otherNetworkStartIndex) {
+    if (member) {
+      // A group's tokens stay under its header.
+    } else if (index === otherNetworkStartIndex) {
       sectionTitle = searchSectionTitles?.otherNetworks;
     } else if (index === 0) {
       sectionTitle = searchSectionTitles?.selectedNetwork;
@@ -120,7 +314,7 @@ export function buildSwapTokenNativeListSnapshot({
         },
       });
     }
-    if (index === warningIndex) {
+    if (!member && index === warningIndex) {
       if (!isDesktopSelector) {
         rows.push({
           key: 'warning-gap-before',
@@ -214,6 +408,8 @@ export function buildSwapTokenNativeListSnapshot({
       // take Android's legacy sub-400dp 0.9 row scale (OK-66072).
       heightRounding: 'nearest',
       opacity: disabled ? 0.5 : 1,
+      ...member?.group,
+      ...(favoriteStar && !member ? { leadingAction: favoriteStar } : {}),
       leading: {
         kind: 'token',
         image: token.logoURI
@@ -222,19 +418,11 @@ export function buildSwapTokenNativeListSnapshot({
         networkImage: token.networkLogoURI
           ? { uri: token.networkLogoURI, width: 16, height: 16 }
           : undefined,
-        ...getNativeListTokenFallback({
-          symbol: token.symbol,
-          size: 40,
-          theme: tokenFallbackTheme ?? {},
-          fallbackIcon: {
-            name: 'CryptoCoinOutline',
-            tintColor: theme.iconSubdued,
-          },
-        }),
+        ...tokenFallback(token.symbol),
       },
       title: token.symbol,
       titleMatch,
-      subtitle: token.name,
+      subtitle: member?.subtitle ?? token.name,
       tertiary: searchKeyword ? address : undefined,
       badges: badgeText
         ? [{ key: 'fee', text: badgeText, tone: 'success' }]
@@ -252,19 +440,14 @@ export function buildSwapTokenNativeListSnapshot({
           name: 'DotVerSolid',
           buttonStyle: 'tertiary',
           actionKey: 'menu',
-          disabled: token.isNative,
+          disabled: token.isNative && !nativeTokenMenuEnabled,
         },
       ],
       style: {
-        container: TOKEN_ROW_CONTAINER_STYLE,
-        // iOS uses the default leading inset and compensates the trailing
-        // button's internal padding when horizontalPadding is omitted.
-        ...(isNativeIOS && !isDesktopSelector ? {} : { horizontalPadding: 12 }),
-        leadingGap: 12,
-        trailingGap: 8,
-        image: { width: 40, height: 40, shape: 'circle' },
-        title: { fontSize: 16, lineHeight: 24, fontWeight: 'medium' },
-        subtitle: { fontSize: 14, lineHeight: 20 },
+        // A grouped row takes its corners from its place in the group.
+        container: member ? groupContainerStyle : TOKEN_ROW_CONTAINER_STYLE,
+        ...rowBoxStyle,
+        ...(member ? { leadingInset: groupMemberInset } : favoriteStarStyle),
         tertiary: {
           fontSize: 14,
           lineHeight: 20,
@@ -272,11 +455,15 @@ export function buildSwapTokenNativeListSnapshot({
         },
       },
     });
-  });
+  };
+  tokens.forEach((item, index) => pushRows(item, index));
   return {
     snapshot: {
       schemaVersion: 1,
       generation: 1,
+      ...(structuralTransitionId
+        ? { structuralTransition: { id: structuralTransitionId } }
+        : {}),
       layout: {
         kind: 'linear',
         contentPaddingHorizontal: SWAP_TOKEN_LIST_CONTENT_INSET,
@@ -286,5 +473,6 @@ export function buildSwapTokenNativeListSnapshot({
       rows,
     },
     tokensByKey,
+    groupKeysByRowKey,
   };
 }
