@@ -130,11 +130,49 @@ const MESSAGE_EVENT_REPAIR = `
   const sourceProxyCacheByGlobal = new WeakMap();
   const BLOCKED_SOURCE_PROPS = new Set(['top', 'parent', 'opener', 'frames', 'document', 'frameElement']);
   const SANITIZED_EVENT_PROPS = new Set(['target', 'currentTarget', 'srcElement', 'relatedTarget', 'view']);
-  const NATIVE_EVENT_METHODS = new Set([
-    'preventDefault', 'stopPropagation', 'stopImmediatePropagation',
-    'initEvent', 'initCustomEvent', 'initMessageEvent', 'initUIEvent',
-    'initMouseEvent', 'initKeyboardEvent', 'initCompositionEvent', 'getModifierState',
-  ]);
+  const CAPTURED_NATIVE_METHODS = new Map();
+  const captureProtoMethods = (ctor, names) => {
+    const proto = ctor && ctor.prototype;
+    if (!proto) return;
+    for (const name of names) {
+      if (!CAPTURED_NATIVE_METHODS.has(name) && typeof proto[name] === 'function') {
+        CAPTURED_NATIVE_METHODS.set(name, proto[name]);
+      }
+    }
+  };
+  captureProtoMethods(
+    theRealGlobalThis.Event || (typeof Event === 'function' ? Event : null),
+    ['preventDefault', 'stopPropagation', 'stopImmediatePropagation', 'composedPath', 'initEvent'],
+  );
+  captureProtoMethods(theRealGlobalThis.CustomEvent, ['initCustomEvent']);
+  captureProtoMethods(
+    theRealGlobalThis.MessageEvent || (typeof MessageEvent === 'function' ? MessageEvent : null),
+    ['initMessageEvent'],
+  );
+  captureProtoMethods(theRealGlobalThis.UIEvent, ['initUIEvent']);
+  captureProtoMethods(theRealGlobalThis.MouseEvent, ['initMouseEvent', 'getModifierState']);
+  captureProtoMethods(theRealGlobalThis.KeyboardEvent, ['initKeyboardEvent', 'getModifierState']);
+  captureProtoMethods(theRealGlobalThis.CompositionEvent, ['initCompositionEvent']);
+  const abortSignalCtor =
+    theRealGlobalThis.AbortSignal ||
+    (typeof AbortSignal === 'function' ? AbortSignal : null);
+  const abortSignalProto = abortSignalCtor && abortSignalCtor.prototype;
+  const rawSignalAbortedDesc = abortSignalProto
+    ? Object.getOwnPropertyDescriptor(abortSignalProto, 'aborted')
+    : null;
+  const rawSignalAbortedGetter =
+    rawSignalAbortedDesc && rawSignalAbortedDesc.get ? call.bind(rawSignalAbortedDesc.get) : null;
+  const isNativeSignalAborted = (signal) => {
+    if (!signal || typeof signal !== 'object') return false;
+    if (rawSignalAbortedGetter) {
+      try {
+        return Boolean(rawSignalAbortedGetter(signal));
+      } catch {
+        return false;
+      }
+    }
+    return Boolean(signal.aborted);
+  };
   const getSafeSourceRef = (val, target, realGlobal, pkgGlobal, hasDoc) => {
     if (val === null || (typeof val !== 'object' && typeof val !== 'function')) return val;
     if (isHostWindow(val, realGlobal)) return pkgGlobal;
@@ -198,13 +236,23 @@ const MESSAGE_EVENT_REPAIR = `
           return getSafeSourceRef(val, target, realGlobal, pkgGlobal, hasDoc);
         }
         const val = Reflect.get(target, prop, target);
+        const nativeMethod =
+          typeof prop === 'string' ? CAPTURED_NATIVE_METHODS.get(prop) : undefined;
         if (prop === 'composedPath' && typeof val === 'function') {
-          return () => val.call(target).map(sanitize);
+          const isCapturedNative = Boolean(nativeMethod && val === nativeMethod);
+          const fn = isCapturedNative ? nativeMethod : val;
+          const thisArg = isCapturedNative ? target : receiver;
+          return () => {
+            const pathList = fn.call(thisArg);
+            return Array.isArray(pathList) ? pathList.map(sanitize) : sanitize(pathList);
+          };
         }
         if (typeof val === 'function') {
-          const thisArg = typeof prop === 'string' && NATIVE_EVENT_METHODS.has(prop) ? target : receiver;
+          const isCapturedNative = Boolean(nativeMethod && val === nativeMethod);
+          const fn = isCapturedNative ? nativeMethod : val;
+          const thisArg = isCapturedNative ? target : receiver;
           return (...args) => {
-            const res = val.apply(thisArg, args);
+            const res = fn.apply(thisArg, args);
             return res === target ? proxy : sanitize(res);
           };
         }
@@ -231,30 +279,38 @@ const MESSAGE_EVENT_REPAIR = `
         (typeof listener === 'object' && listener !== null)
       ) {
         const eventType = String(type);
-        const capture = getCaptureFlag(options);
+        const isObjOpts = typeof options === 'object' && options !== null;
+        const capture = Boolean(isObjOpts ? options.capture : options);
+        const isOnce = Boolean(isObjOpts && options.once);
+        const signal = isObjOpts ? options.signal : undefined;
+        const normalizedOptions = isObjOpts
+          ? {
+              capture,
+              once: isOnce,
+              ...(options.passive !== undefined ? { passive: Boolean(options.passive) } : {}),
+              ...(signal !== undefined ? { signal } : {}),
+            }
+          : capture;
         const bucket = getListenerBucket(
           packageCompartmentGlobal,
           eventType,
           listener,
           true,
         );
-        const signal =
-          typeof options === 'object' && options !== null
-            ? options.signal
-            : undefined;
-        const isAborted = Boolean(signal && signal.aborted);
-        if (isAborted) {
-          return originalListener.call(realGlobal, type, listener, options);
-        }
-        let wrappedListener = bucket.get(capture);
-        const created = !wrappedListener;
-        if (!wrappedListener) {
-          const isOnce = Boolean(
-            typeof options === 'object' && options !== null && options.once,
-          );
-          wrappedListener = (event) => {
+        const existingEntry = bucket.get(capture);
+        let entry = existingEntry;
+        const created = !entry;
+        if (!entry) {
+          const newEntry = { wrapper: null, cleanupAbort: null };
+          newEntry.wrapper = (event) => {
             if (isOnce) {
-              bucket.delete(capture);
+              if (bucket.get(capture) === newEntry) {
+                bucket.delete(capture);
+              }
+              if (newEntry.cleanupAbort) {
+                newEntry.cleanupAbort();
+                newEntry.cleanupAbort = null;
+              }
             }
             const safeEvent = wrapEventForCompartment(
               event,
@@ -270,21 +326,29 @@ const MESSAGE_EVENT_REPAIR = `
             }
             return undefined;
           };
+          entry = newEntry;
         }
-        const res = originalListener.call(realGlobal, type, wrappedListener, options);
-        if (created) {
-          bucket.set(capture, wrappedListener);
+        const res = originalListener.call(
+          realGlobal,
+          type,
+          entry.wrapper,
+          normalizedOptions,
+        );
+        if (created && !isNativeSignalAborted(signal)) {
+          bucket.set(capture, entry);
           if (signal && typeof signal.addEventListener === 'function') {
-            const currentWrapper = wrappedListener;
-            signal.addEventListener(
-              'abort',
-              () => {
-                if (bucket.get(capture) === currentWrapper) {
-                  bucket.delete(capture);
-                }
-              },
-              { once: true },
-            );
+            const onAbort = () => {
+              if (bucket.get(capture) === entry) {
+                bucket.delete(capture);
+              }
+              entry.cleanupAbort = null;
+            };
+            signal.addEventListener('abort', onAbort, { once: true });
+            entry.cleanupAbort = () => {
+              if (typeof signal.removeEventListener === 'function') {
+                signal.removeEventListener('abort', onAbort);
+              }
+            };
           }
         }
         return res;
@@ -308,10 +372,14 @@ const MESSAGE_EVENT_REPAIR = `
           listener,
           false,
         );
-        const wrappedListener = bucket && bucket.get(capture);
-        if (wrappedListener) {
+        const entry = bucket && bucket.get(capture);
+        if (entry) {
           bucket.delete(capture);
-          return originalRemove.call(realGlobal, type, wrappedListener, options);
+          if (entry.cleanupAbort) {
+            entry.cleanupAbort();
+            entry.cleanupAbort = null;
+          }
+          return originalRemove.call(realGlobal, type, entry.wrapper, options);
         }
       }
       return originalRemove.call(packageCompartmentGlobal, type, listener, options);

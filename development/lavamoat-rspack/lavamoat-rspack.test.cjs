@@ -1354,4 +1354,143 @@ test('message listener repair stays in sync with pre-aborted and active AbortSig
   nativeListeners[0].fn(new FakeMessageEvent('message'));
   endowments.removeEventListener('message', cb);
   assert.equal(nativeListeners.length, 0);
+
+  // 4. Spoofed options.signal getter must only be read once and NEVER bypass wrappedListener;
+  //    and overriding event.preventDefault must NOT receive raw native event as `this`
+  let signalReads = 0;
+  let receivedEv;
+  const fakeNonAbortSignal = {
+    get aborted() {
+      return false;
+    },
+    addEventListener() {},
+  };
+  const spoofedOpts = {
+    get signal() {
+      signalReads += 1;
+      return fakeNonAbortSignal;
+    },
+  };
+  endowments.addEventListener(
+    'message',
+    (ev) => {
+      receivedEv = ev;
+    },
+    spoofedOpts,
+  );
+  assert.equal(signalReads, 1);
+  assert.equal(nativeListeners.length, 1);
+  const rawEv = new FakeMessageEvent('message');
+  rawEv.currentTarget = realGlobal;
+  nativeListeners[0].fn(rawEv);
+  assert.notEqual(receivedEv, rawEv);
+  assert.equal(receivedEv.currentTarget, comp);
+
+  let leakedThis;
+  receivedEv.preventDefault = function customPrevent() {
+    leakedThis = this;
+  };
+  receivedEv.preventDefault();
+  assert.notEqual(leakedThis, rawEv);
+  assert.equal(leakedThis, receivedEv);
+
+  // 5. Removing or firing a `once` listener detaches its abort listener from the AbortSignal
+  let abortRemoveCount = 0;
+  const trackedSignal = {
+    aborted: false,
+    addEventListener() {},
+    removeEventListener() {
+      abortRemoveCount += 1;
+    },
+  };
+  const leakCb = () => {};
+  endowments.addEventListener('message', leakCb, {
+    once: false,
+    signal: trackedSignal,
+  });
+  endowments.removeEventListener('message', leakCb);
+  assert.equal(abortRemoveCount, 1);
+});
+
+test('wrapChunkAssets ignores chunk-state objects with overlapping IDs and preserves strict mode in unrelated IIFEs', () => {
+  const assets = {
+    'overlap.js': makeRawAsset(
+      [
+        '!function(){"use strict";globalThis.__strictCheck=(function(){return this;})()}();',
+        '!function(){"use strict";var c={0:0};var m={0(module,exports,r){exports.ok=c[0]===0}}}();',
+      ].join('\n'),
+    ),
+  };
+  const compilation = makeMockCompilation(assets);
+  const moduleAnalysis = {
+    protectableModuleIds: new Set([0]),
+    excludedModuleIds: new Set(),
+    nonJsModuleIds: new Set(),
+    unenforceableModuleIds: [],
+    contextModules: [],
+    moduleIdToMeta: new Map([[0, { moduleId: 0, isEsm: false }]]),
+  };
+  const identifierLookup = {
+    moduleIdToResourceId: new Map([[0, 'pkg-a']]),
+  };
+
+  wrapChunkAssets({ compilation, assets, moduleAnalysis, identifierLookup });
+  const updated = compilation.getUpdated()['overlap.js'];
+  const sandbox = {};
+  new Function('globalThis', updated)(sandbox);
+  // Unrelated IIFE kept its "use strict", so plain function `this` is undefined
+  assert.equal(sandbox.__strictCheck, undefined);
+});
+
+test('runtime-kernel __import__ rejects asynchronously so .catch() handlers catch denied dynamic imports', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const hostGlobal = {
+    Object,
+    Proxy,
+    Math,
+    Date,
+    Error,
+    repairIntrinsics: () => {},
+    LAVAMOAT: {
+      root: '$root$',
+      options: { lockdown: {} },
+      policy: { resources: { pkgA: {} } },
+      idmap: [],
+      ENUM: {
+        NAME_globalThis: 'gt',
+        NAME_scopeTerminator: 'st',
+        NAME_runtimeHandler: 'rh',
+      },
+      endowmentsToolkit: () => ({
+        getEndowmentsForConfig: () => ({}),
+        copyWrappedGlobals: () => {},
+        getBuiltinForConfig: () => ({}),
+      }),
+    },
+  };
+  hostGlobal.globalThis = hostGlobal;
+  class FakeCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  }
+  new Function(
+    'globalThis',
+    'LAVAMOAT',
+    'Compartment',
+    'hardenIntrinsics',
+    kernelSrc,
+  )(hostGlobal, hostGlobal.LAVAMOAT, FakeCompartment, () => {});
+  const ctx = hostGlobal.LAVAMOAT.defaultExport('pkgA', {});
+  const caught = await ctx.rh.__import__('optional-pkg').catch((err) => err);
+  assert.ok(caught instanceof Error);
+  assert.match(
+    caught.message,
+    /Dynamic native import\(optional-pkg\) is not permitted/,
+  );
 });

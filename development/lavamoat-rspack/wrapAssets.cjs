@@ -224,7 +224,7 @@ function collectModuleObjectsFromExpr(expr, protectableModuleIds, results) {
   ) {
     const elements = unwrapped.arguments[0].elements;
     if (elements.length >= 2 && elements[1]?.type === 'ObjectExpression') {
-      results.push(elements[1]);
+      results.push({ objExpr: elements[1], enclosingIife: null });
       return;
     }
   }
@@ -245,11 +245,17 @@ function collectModuleObjectsFromExpr(expr, protectableModuleIds, results) {
             const init = unwrapExpr(decl.init);
             if (init?.type !== 'ObjectExpression') continue;
             const isNamedModules = decl.id.name === '__webpack_modules__';
-            const hasProtectableKey =
+            const hasProtectableFactory =
               !isNamedModules &&
               protectableModuleIds &&
               init.properties.some((p) => {
                 if (p.type !== 'Property') return false;
+                if (
+                  p.value?.type !== 'FunctionExpression' &&
+                  p.value?.type !== 'ArrowFunctionExpression'
+                ) {
+                  return false;
+                }
                 const k = getPropertyKeyId(p.key);
                 return (
                   k !== null &&
@@ -258,8 +264,8 @@ function collectModuleObjectsFromExpr(expr, protectableModuleIds, results) {
                     protectableModuleIds.has(String(k)))
                 );
               });
-            if (isNamedModules || hasProtectableKey) {
-              results.push(init);
+            if (isNamedModules || hasProtectableFactory) {
+              results.push({ objExpr: init, enclosingIife: callee });
             }
           }
         }
@@ -498,9 +504,11 @@ function wrapChunkAssets({
 
     const edits = [];
     let assetWrappedAny = false;
+    const wrappedIifes = new Set();
 
     const rewriteStart = performance.now();
-    for (const objExpr of moduleObjects) {
+    for (const { objExpr, enclosingIife } of moduleObjects) {
+      let tableWrappedAny = false;
       for (const prop of objExpr.properties) {
         if (prop.type !== 'Property') {
           throw new Error(
@@ -547,6 +555,7 @@ function wrapChunkAssets({
           }
           wrappedModuleIds.add(matchedId);
           assetWrappedAny = true;
+          tableWrappedAny = true;
           continue;
         }
 
@@ -567,6 +576,9 @@ function wrapChunkAssets({
           );
         }
       }
+      if (tableWrappedAny && enclosingIife) {
+        wrappedIifes.add(enclosingIife);
+      }
     }
 
     if (assetWrappedAny) {
@@ -584,37 +596,19 @@ function wrapChunkAssets({
         }
       }
 
-      // Also check if top-level IIFE (including unary/sequence minified forms) has "use strict";
-      const collectIifeStrictDirectives = (expr) => {
-        if (!expr) return;
-        const unwrapped = unwrapExpr(expr);
-        if (!unwrapped) return;
-        if (unwrapped.type === 'SequenceExpression') {
-          for (const item of unwrapped.expressions || []) {
-            collectIifeStrictDirectives(item);
-          }
-          return;
-        }
-        if (unwrapped.type === 'CallExpression') {
-          const callee = unwrapExpr(unwrapped.callee);
-          if (
-            (callee?.type === 'ArrowFunctionExpression' ||
-              callee?.type === 'FunctionExpression') &&
-            callee.body?.type === 'BlockStatement' &&
-            callee.body.body.length > 0 &&
-            isUseStrictDirective(callee.body.body[0])
-          ) {
-            edits.push({
-              start: callee.body.body[0].start,
-              end: callee.body.body[0].end,
-              replacement: '',
-            });
-          }
-        }
-      };
-      for (const stmt of program.body) {
-        if (stmt.type === 'ExpressionStatement') {
-          collectIifeStrictDirectives(stmt.expression);
+      // Remove "use strict"; only from IIFEs that actually contain wrapped module tables,
+      // preserving strict mode for unrelated top-level IIFEs in the same asset.
+      for (const callee of wrappedIifes) {
+        if (
+          callee.body?.type === 'BlockStatement' &&
+          callee.body.body.length > 0 &&
+          isUseStrictDirective(callee.body.body[0])
+        ) {
+          edits.push({
+            start: callee.body.body[0].start,
+            end: callee.body.body[0].end,
+            replacement: '',
+          });
         }
       }
 
