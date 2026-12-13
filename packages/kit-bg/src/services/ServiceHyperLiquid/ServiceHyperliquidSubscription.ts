@@ -1463,7 +1463,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       return false;
     }
     console.log('updateSubscriptions__force_reconnect_closed_socket');
-    await this._forceReconnectTransport();
+    await this._reconnectTransportOnce();
     return true;
   }
 
@@ -1601,7 +1601,8 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
   }
 
-  // Foreground refresh and order book recovery share the same socket.
+  // The closing socket stays visible to connect and update until disposal
+  // finishes. All recovery paths must join the same replacement.
   private async _reconnectTransportOnce(): Promise<void> {
     if (!this._reconnectTransportPromise) {
       this._reconnectTransportPromise = this._forceReconnectTransport().finally(
@@ -1624,7 +1625,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
 
     if (params?.forceReconnect) {
       console.log('resumeSubscriptions__force_reconnect_transport__requested');
-      await this._forceReconnectTransport();
+      await this._reconnectTransportOnce();
       return;
     }
 
@@ -1946,7 +1947,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         return;
       }
       if (this._isSocketDisconnected(params.client)) {
-        await this._forceReconnectTransport();
+        await this._reconnectTransportOnce();
         return;
       }
 
@@ -1978,7 +1979,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         console.log(
           `updateSubscriptions__force_reconnect_not_open__${params.reason}`,
         );
-        await this._forceReconnectTransport();
+        await this._reconnectTransportOnce();
       }
     })().finally(() => {
       this._subscriptionUpdateRecoveryPromise = null;
@@ -2031,7 +2032,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         console.log(
           `post_open_data_check__force_reconnect (${this._postOpenDataCheckRetries}/${ServiceHyperliquidSubscription.POST_OPEN_DATA_CHECK_MAX_RETRIES})`,
         );
-        await this._forceReconnectTransport();
+        await this._reconnectTransportOnce();
       } else {
         this._postOpenDataCheckRetries = 0;
       }

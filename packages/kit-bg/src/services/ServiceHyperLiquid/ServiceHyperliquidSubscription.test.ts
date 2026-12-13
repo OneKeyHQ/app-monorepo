@@ -776,6 +776,7 @@ describe('ServiceHyperliquidSubscription ping measurement', () => {
 
 describe('ServiceHyperliquidSubscription resume stream liveness', () => {
   type IResumeInternals = {
+    _client: unknown;
     _lastMessageAt: number | null;
     _lastFrameAt: number | null;
     _socketOpenedAt: number | null;
@@ -863,6 +864,29 @@ describe('ServiceHyperliquidSubscription resume stream liveness', () => {
       expect(internals._client).toBe(currentClient);
     },
   );
+
+  it('joins a pending reconnect when connect and update see a closing socket', async () => {
+    const { service, internals, force } = setupOpenSocketService();
+    const client = { transport: { socket: { readyState: WebSocket.CLOSING } } };
+    internals._client = client;
+    jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    force.mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+    });
+
+    const resume = service.resumeSubscriptions();
+    await started.promise;
+    const current = [resume, service.connect(), service.updateSubscriptions()];
+    release.resolve();
+    await Promise.all(current);
+    expect(force).toHaveBeenCalledTimes(1);
+
+    await service.connect();
+    expect(force).toHaveBeenCalledTimes(2);
+  });
 
   it('forces a reconnect when the open socket stream went stale', async () => {
     const { service, internals, force, reconcile } = setupOpenSocketService();
