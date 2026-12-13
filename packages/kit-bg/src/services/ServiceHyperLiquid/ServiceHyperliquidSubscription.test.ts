@@ -1116,6 +1116,52 @@ describe('ServiceHyperliquidSubscription liveness recovery', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it.each(['preflight', 'reconcile'])(
+    'only applies the latest account when a pause interrupts resume during %s',
+    async (stage) => {
+      globalJotaiStorageReadyHandler.resolveReady(true);
+      const service = createService();
+      const internals = service as unknown as {
+        _watchSubscriptionAtoms: () => void;
+        _executeSubscriptionChanges: () => Promise<void>;
+        _currentState: { currentUser: string | null };
+      };
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const plan = (currentUser: `0x${string}`) => ({
+        params: { currentUser, currentSymbol: 'BTC', isConnected: true },
+        requiredSubSpecsMap: {},
+      });
+      const build = jest.spyOn(service, 'buildRequiredSubscriptionsMap');
+      if (stage === 'reconcile') build.mockResolvedValueOnce(plan('0xaaaa'));
+      build
+        .mockImplementationOnce(async () => {
+          started.resolve();
+          await release.promise;
+          return plan('0xaaaa');
+        })
+        .mockResolvedValue(plan('0xbbbb'));
+      jest
+        .spyOn(internals, '_watchSubscriptionAtoms')
+        .mockImplementation(() => {});
+      const applied: (string | null)[] = [];
+      jest
+        .spyOn(internals, '_executeSubscriptionChanges')
+        .mockImplementation(async () => {
+          applied.push(internals._currentState.currentUser);
+        });
+
+      await service.disableSubscriptionsHandler();
+      const first = service.resumeSubscriptions();
+      await started.promise;
+      await service.pauseSubscriptions();
+      const second = service.resumeSubscriptions();
+      release.resolve();
+      await Promise.all([first, second]);
+      expect(applied).toEqual(['0xbbbb']);
+    },
+  );
+
   it('rejects a proof older than the latest disable', async () => {
     const service = createService();
     const update = jest

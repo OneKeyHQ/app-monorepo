@@ -924,15 +924,28 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     );
   }
 
+  // A pause followed by another resume can re-enable the handler while a
+  // previous plan is still being read. Only the latest foreground can apply it.
+  private _isSubscriptionHandlerCurrent(disabledCount: number): boolean {
+    return (
+      !this.subscriptionsHandlerDisabled &&
+      this.subscriptionsHandlerDisabledCount === disabledCount
+    );
+  }
+
   private async _updateSubscriptionsCore(
     preparedRequiredSubInfo?: IRequiredSubscriptionInfo,
   ) {
     if (this.subscriptionsHandlerDisabled) {
       return;
     }
+    const disabledCount = this.subscriptionsHandlerDisabledCount;
     const requiredSubInfo =
       preparedRequiredSubInfo ?? (await this.buildRequiredSubscriptionsMap());
-    if (!requiredSubInfo) {
+    if (
+      !requiredSubInfo ||
+      !this._isSubscriptionHandlerCurrent(disabledCount)
+    ) {
       return;
     }
 
@@ -952,6 +965,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       this._hasInitialSubscription = false;
       await this._cleanupAllSubscriptions();
       await timerUtils.wait(50);
+      if (!this._isSubscriptionHandlerCurrent(disabledCount)) return;
     }
 
     this.allSubSpecsMap = {
@@ -1371,6 +1385,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
 
     this._resumeRecoveryPromise = (async () => {
+      const disabledCount = this.subscriptionsHandlerDisabledCount;
       if (this._needsResumeSnapshots) {
         this._needsResumeSnapshots = false;
         this._hasInitialSubscription = false;
@@ -1395,12 +1410,14 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
           }
         }
         const removed = await Promise.all(removals);
+        if (!this._isSubscriptionHandlerCurrent(disabledCount)) return;
         if (removed.includes(false)) {
           await this._reconnectTransportOnce();
           return;
         }
       }
       const requiredSubInfo = await this.buildRequiredSubscriptionsMap();
+      if (!this._isSubscriptionHandlerCurrent(disabledCount)) return;
       if (
         this._shouldRebuildOpenSocketSubscriptionsOnResume({
           ...params,
@@ -1416,6 +1433,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         this._hasInitialSubscription = false;
         await this._cleanupAllSubscriptions();
         await timerUtils.wait(50);
+        if (!this._isSubscriptionHandlerCurrent(disabledCount)) return;
       }
       // Keep socket recovery outside this single-flight to avoid re-entering it.
       this._hasInitialSubscription = true;
