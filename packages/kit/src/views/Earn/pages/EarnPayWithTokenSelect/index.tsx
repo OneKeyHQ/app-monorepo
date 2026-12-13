@@ -757,17 +757,35 @@ function EarnPayWithTokenSelectPage() {
   // through: no other token, and no lookup.
   const fullList =
     requestKeyword || isAllNetworksView ? undefined : requestTokens;
+  // While the switch is off, the list shows only those of the wallet's DeFi
+  // tokens that Pay with offers. A match by contract follows the same rule.
+  const offeredHeldDeFiTokens = useMemo(
+    () =>
+      heldDeFiTokens &&
+      listWithPayTokens({
+        list: NO_TOKENS,
+        candidates: heldDeFiTokens,
+        payTokenAddresses: scopedPayTokenAddresses,
+      }),
+    [heldDeFiTokens, scopedPayTokenAddresses],
+  );
   const contractKnownTokenSources = useMemo(
     () =>
       requestLpToken
         ? [fullList]
         : [
             heldSwapTokens.filter((token) => token.networkId === networkId),
-            heldDeFiTokens,
+            offeredHeldDeFiTokens,
             fullList,
             swapPopularTokens[networkId],
           ],
-    [fullList, heldDeFiTokens, heldSwapTokens, networkId, requestLpToken],
+    [
+      fullList,
+      heldSwapTokens,
+      networkId,
+      offeredHeldDeFiTokens,
+      requestLpToken,
+    ],
   );
   const contractLookupNetworks = useMemo(
     () =>

@@ -19,6 +19,7 @@ let mockScreenName = 'picker';
 let mockNetworkId = 'evm--1';
 let mockLpFilterShown = false;
 let mockShowLpTokensOnly = false;
+let mockPayTokenAddresses: string[] | undefined;
 const mockListeners = new Set<() => void>();
 const mockBlurListeners = new Set<() => void>();
 const mockScreenNavigation = {
@@ -36,6 +37,7 @@ const mockPopStack = jest.fn();
 const mockPush = jest.fn();
 const mockReadAddress = jest.fn<Promise<string | undefined>, [unknown]>();
 const mockReadTokens = jest.fn<Promise<ISwapToken[]>, [unknown]>();
+const mockReadHeldDeFiTokens = jest.fn<Promise<ISwapToken[]>, [unknown]>();
 const mockCheckRisk = jest.fn<Promise<boolean>, [unknown]>();
 const mockVerifyOwner = jest.fn<Promise<boolean>, []>();
 const mockOwner = {
@@ -171,6 +173,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
       acrossNetworks: mockAcrossNetworks,
       accountIdByNetwork: { 'evm--8453': 'external--wc--test--0' },
       externalOwner: mockOwner,
+      payTokenAddresses: mockPayTokenAddresses,
       onSelect: mockOnSelect,
     },
   }),
@@ -311,7 +314,8 @@ jest.mock('../EarnRouter/earnPayWithPickerData', () => {
     readPayWithPickerAccountAddress: jest.fn(),
     readVerifiedPayWithPickerAccountAddress: (args: unknown) =>
       mockReadAddress(args),
-    readPayWithPickerHeldDeFiTokens: jest.fn(),
+    readPayWithPickerHeldDeFiTokens: (args: unknown) =>
+      mockReadHeldDeFiTokens(args),
     readPayWithPickerNetwork: async (networkId: string) => ({
       ...network,
       networkId,
@@ -327,6 +331,7 @@ beforeEach(() => {
   mockNetworkId = 'evm--1';
   mockLpFilterShown = false;
   mockShowLpTokensOnly = false;
+  mockPayTokenAddresses = undefined;
   mockListeners.clear();
   mockBlurListeners.clear();
   mockOnSelect.mockReset();
@@ -337,6 +342,7 @@ beforeEach(() => {
   });
   mockReadAddress.mockReset().mockResolvedValue('0xaaa');
   mockReadTokens.mockReset().mockResolvedValue([mockToken]);
+  mockReadHeldDeFiTokens.mockReset().mockResolvedValue([]);
   mockCheckRisk.mockReset().mockResolvedValue(false);
   mockVerifyOwner.mockReset().mockImplementation(async () => mockCurrent);
 });
@@ -549,6 +555,42 @@ describe('search text that is 32-byte hex', () => {
       await search(popular?.contractAddress ?? '');
       expect(screen.queryByTestId('picker-token')).toBeNull();
       expect(screen.queryByTestId('contract-lookup')).toBeNull();
+    });
+  });
+
+  describe('with the DeFi tokens switch off', () => {
+    const otherContract = `0x${'0'.repeat(63)}2`;
+    const heldDeFi: ISwapToken = {
+      networkId: 'aptos--1',
+      contractAddress: contract,
+      symbol: 'DEFI',
+      decimals: 8,
+      price: '1',
+      balanceParsed: '3',
+    };
+
+    beforeEach(() => {
+      mockLpFilterShown = true;
+      mockReadHeldDeFiTokens.mockResolvedValue([heldDeFi]);
+    });
+
+    it('shows a DeFi token the wallet holds that Pay with offers', async () => {
+      mockPayTokenAddresses = [contract];
+      await search(contract);
+      expect((await screen.findByTestId('picker-token')).textContent).toBe(
+        'DEFI',
+      );
+      expect(screen.queryByTestId('contract-lookup')).toBeNull();
+    });
+
+    it('shows no DeFi token the wallet holds that Pay with does not offer', async () => {
+      mockPayTokenAddresses = [otherContract];
+      await search(contract);
+      expect((await screen.findByTestId('contract-lookup')).textContent).toBe(
+        'aptos--1',
+      );
+      expect(mockReadHeldDeFiTokens).toHaveBeenCalled();
+      expect(screen.queryByTestId('picker-token')).toBeNull();
     });
   });
 
