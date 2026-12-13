@@ -43,35 +43,39 @@ function getTabLocation() {
   return { top, main, tab: tabs?.routes[tabs.index ?? 0]?.name };
 }
 
+type IPerpsRouteWaitResult = 'ready' | 'cancelled' | 'timeout';
+
 function waitForPerpsRoute(
   isReady: () => boolean,
   stillLeaving: () => boolean,
-): Promise<boolean> {
+): Promise<IPerpsRouteWaitResult> {
   return new Promise((resolve) => {
     let finished = false;
     const cleanup: {
       unsubscribe?: () => void;
       timeout?: ReturnType<typeof setTimeout>;
     } = {};
-    const finish = (ready: boolean) => {
+    const finish = (result: IPerpsRouteWaitResult) => {
       if (finished) return;
       finished = true;
       cleanup.unsubscribe?.();
       clearTimeout(cleanup.timeout);
-      resolve(ready);
+      resolve(result);
     };
-    const check = () => {
+    const check = (atDeadline = false) => {
       if (isReady()) {
-        finish(true);
+        finish('ready');
       } else if (!stillLeaving()) {
-        finish(false);
+        finish('cancelled');
+      } else if (atDeadline) {
+        finish('timeout');
       }
     };
-    cleanup.unsubscribe = rootNavigationRef.current?.addListener(
-      'state',
-      check,
+    cleanup.unsubscribe = rootNavigationRef.current?.addListener('state', () =>
+      check(),
     );
-    cleanup.timeout = setTimeout(() => finish(false), 1500);
+    // A new request can supersede this one without a navigation event.
+    cleanup.timeout = setTimeout(() => check(true), 1500);
     check();
   });
 }
@@ -103,22 +107,30 @@ export async function navigateToPerps({
   perpTabShowWeb: boolean | undefined;
   intl: IntlShape;
 }) {
+  const targetTab = perpTabShowWeb
+    ? ETabRoutes.WebviewPerpTrade
+    : ETabRoutes.Perp;
+  const logTimeout = (stage: 'selector' | 'easy-tab') => {
+    if (isCurrentRequest()) {
+      defaultLogger.app.error.log(
+        `Perps route timeout stage=${stage} targetTab=${targetTab} splitView=${splitView}`,
+      );
+    }
+  };
   if (closingSelectorKey) {
     // popStack can return while the selector still owns focus.
-    const ready = await waitForPerpsRoute(
+    const result = await waitForPerpsRoute(
       isCurrentNavigation,
       () =>
         isCurrentRequest() &&
         rootNavigationRef.current?.getCurrentRoute()?.key ===
           closingSelectorKey,
     );
-    if (!ready) return;
+    if (result === 'timeout') logTimeout('selector');
+    if (result !== 'ready') return;
   }
   return perpsNavigationMutex.runExclusive(async () => {
     if (!isCurrentNavigation()) return;
-    const targetTab = perpTabShowWeb
-      ? ETabRoutes.WebviewPerpTrade
-      : ETabRoutes.Perp;
     if (!coin) {
       setPerpPageEnterSource(source ?? EPerpPageEnterSource.MarketList);
       await switchTabAsync(targetTab, { shouldContinue: isCurrentRequest });
@@ -259,7 +271,7 @@ export async function navigateToPerps({
         // Popping the entry modal can expose Main before its tabs mount.
         // A different modal or a user-selected tab cancels the request.
         if (!isCurrentTarget()) {
-          const ready = await waitForPerpsRoute(isCurrentTarget, () => {
+          const result = await waitForPerpsRoute(isCurrentTarget, () => {
             if (!isCurrentRequest() || !origin) return false;
             const { top, main, tab } = getTabLocation();
             if (!main || main.key !== origin.main?.key) return false;
@@ -269,7 +281,8 @@ export async function navigateToPerps({
               !!top?.key && top.key === origin.top?.key && isCurrentNavigation()
             );
           });
-          if (!ready || !isCurrentTarget()) {
+          if (result === 'timeout') logTimeout('easy-tab');
+          if (result !== 'ready' || !isCurrentTarget()) {
             await clearPreparedTarget();
             return;
           }
