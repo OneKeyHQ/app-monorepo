@@ -208,6 +208,10 @@ export function useChartOrderLineActions({
             }
           },
         });
+        // isExist() is false until a dialog has mounted, so the slot can still
+        // hold a chart form that was only asked for. Close it, or it appears
+        // with no handle left to close it by.
+        void dialogRef.current?.close();
         dialogRef.current = confirmation;
         confirmationRef.current = confirmation;
         hasUnansweredDialogRef.current = true;

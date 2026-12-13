@@ -185,7 +185,10 @@ beforeEach(() => {
   generationRef = { current: 0 };
   mockShowDialog.mockImplementation(() => {
     isDialogOpen = true;
-    return { isExist: () => isDialogOpen } as unknown as IDialogInstance;
+    return {
+      isExist: () => isDialogOpen,
+      close: jest.fn(),
+    } as unknown as IDialogInstance;
   });
   mockGetChartOrder.mockResolvedValue(appOrder);
   mockGetSymbolMeta.mockResolvedValue({
@@ -544,7 +547,11 @@ describe('dialog slot and context', () => {
     // A dialog reads as open only once it has mounted.
     beforeEach(() => {
       mockShowDialog.mockImplementation(
-        () => ({ isExist: () => false }) as unknown as IDialogInstance,
+        () =>
+          ({
+            isExist: () => false,
+            close: jest.fn(),
+          }) as unknown as IDialogInstance,
       );
     });
 
@@ -595,6 +602,51 @@ describe('dialog slot and context', () => {
 
       expect(mockShowDialog).toHaveBeenCalledTimes(2);
       expect(lastDialog().newPrice).toBe('96000');
+    });
+
+    describe('with a chart form in the slot that has not mounted either', () => {
+      const closeForm = jest.fn();
+      const form = {
+        isExist: () => false,
+        close: closeForm,
+      } as unknown as IDialogInstance;
+
+      // The form is asked for while the request's lookup is still running.
+      async function finishLookupAfterTheFormWasAskedFor() {
+        let finishLookup: (meta: unknown) => void = () => undefined;
+        mockGetSymbolMeta.mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              finishLookup = resolve;
+            }),
+        );
+        const { result } = renderActions();
+        act(() => result.current.onOrderCancel(cancelRequest));
+        await flush();
+        dialogRef.current = form;
+        finishLookup({ isSpot: false, universe: { szDecimals: 5 } });
+        await flush();
+      }
+
+      it('closes the form and puts its confirmation in the slot', async () => {
+        await finishLookupAfterTheFormWasAskedFor();
+
+        expect(mockShowDialog).toHaveBeenCalledTimes(1);
+        expect(closeForm).toHaveBeenCalledTimes(1);
+        expect(dialogRef.current).toBe(mockShowDialog.mock.results[0]?.value);
+        expect(dialogRef.current).not.toBe(form);
+      });
+
+      it('keeps the form when the confirmation cannot open', async () => {
+        mockShowDialog.mockImplementationOnce(() => {
+          throw new TypeError('no dialog host');
+        });
+
+        await finishLookupAfterTheFormWasAskedFor();
+
+        expect(closeForm).not.toHaveBeenCalled();
+        expect(dialogRef.current).toBe(form);
+      });
     });
   });
 
