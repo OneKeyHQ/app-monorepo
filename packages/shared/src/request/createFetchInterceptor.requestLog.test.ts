@@ -297,6 +297,17 @@ describe('the request log of a request whose URL holds a query', () => {
     const REFUSAL =
       "Failed to execute 'fetch' on 'WorkerGlobalScope': Request cannot be constructed from a URL that includes credentials: ";
     const [{ url: LOGIN_URL, logged: LOGIN_URL_LOGGED }] = LOGGED_URL_CASES;
+    // As Expo's fetch words a URL that `java.net.URL` refuses on Android, with
+    // the authority that the parser names. The lines around the parser's
+    // message are read in the sources of Expo; no device ran this.
+    const androidRefusal = (authority: string) =>
+      new Error(
+        [
+          "fetch failed: Call to function 'NativeRequest.start' has been rejected.",
+          '→ Caused by: The 2nd argument cannot be cast to type class java.net.URL (received class java.lang.String)',
+          `→ Caused by: java.net.MalformedURLException: Invalid authority field: ${authority}`,
+        ].join('\n'),
+      );
     // As JsonRPCRequest sends the check of a custom RPC.
     const post = (url: string) =>
       axios({ url, method: 'POST', data: '{}' }).catch(() => undefined);
@@ -402,17 +413,10 @@ describe('the request log of a request whose URL holds a query', () => {
       // A tab between an IPv6 host and its port. The URL parser of the log
       // removes it. `java.net.URL`, which gets the URL from Expo's fetch on
       // Android, refuses it and names the login: Java 17's parser ran this
-      // URL, and Android 35 has the same code. The lines around its message
-      // are read in the sources of Expo; no device ran this.
-      const url = `http://${LOGIN}@[::1]\t:8545${RPC_PATH}?${QUERY}`;
-      const logged = `http://[::1]:8545${RPC_PATH}`;
-      const failure = new Error(
-        [
-          "fetch failed: Call to function 'NativeRequest.start' has been rejected.",
-          '→ Caused by: The 2nd argument cannot be cast to type class java.net.URL (received class java.lang.String)',
-          `→ Caused by: java.net.MalformedURLException: Invalid authority field: ${LOGIN}@[::1]\t:8545`,
-        ].join('\n'),
-      );
+      // URL, and Android 35 has the same code.
+      const url = `https://${LOGIN}@[::1]\t:8545${RPC_PATH}?${QUERY}`;
+      const logged = `https://[::1]:8545${RPC_PATH}`;
+      const failure = androidRefusal(`${LOGIN}@[::1]\t:8545`);
       stubFetch.mockRejectedValue(failure);
 
       await expect(fetch(url)).rejects.toBe(failure);
@@ -441,6 +445,25 @@ describe('the request log of a request whose URL holds a query', () => {
       expect(await requestLogLines()).toEqual([
         `fetch:GET:https://${RPC_HOST}${RPC_PATH}, requestId: `,
         `fetch:GET:https://${RPC_HOST}${RPC_PATH}:-1, requestId: , responseCode: 0, errorMessage: Error: ${token}`,
+      ]);
+      expectNoLoginInTheLog();
+    });
+
+    it('holds the name alone when the URL holds a word of a known cause', async () => {
+      // `dns` is a word of the cause table, here in the login that
+      // `java.net.URL` names. No name lookup failed.
+      const login = `dns-${LOGIN}`;
+      const logged = `https://[::1]:8545${RPC_PATH}`;
+      const failure = androidRefusal(`${login}@[::1]\t:8545`);
+      stubFetch.mockRejectedValue(failure);
+
+      await expect(
+        fetch(`https://${login}@[::1]\t:8545${RPC_PATH}`),
+      ).rejects.toBe(failure);
+
+      expect(await requestLogLines()).toEqual([
+        `fetch:GET:${logged}, requestId: `,
+        `fetch:GET:${logged}:-1, requestId: , responseCode: 0, errorMessage: Error`,
       ]);
       expectNoLoginInTheLog();
     });

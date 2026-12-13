@@ -70,11 +70,15 @@ const REQUEST_LOG_ERROR_NAMES = new Set([
 // An engine can name the URL it was given, or a part of it, in the message of
 // a failed request. The error line holds fixed words only: the name of the
 // error and, when the cause is a known one, its token. Never the message.
-function getRequestLogErrorMessage(e: unknown) {
+function getRequestLogErrorMessage(e: unknown, url: unknown) {
   const name = (e as { name?: unknown } | null)?.name;
   const errorName =
     isString(name) && REQUEST_LOG_ERROR_NAMES.has(name) ? name : 'Error';
-  const cause = getNetworkCauseToken(e);
+  // A word of the request's own URL, repeated in the message, must not pass
+  // for the cause: a URL that holds such a word gets the name alone.
+  const cause = getNetworkCauseToken({ message: url })
+    ? undefined
+    : getNetworkCauseToken(e);
   return cause ? `${errorName}: ${cause}` : errorName;
 }
 
@@ -224,7 +228,7 @@ export function createFetchInterceptor(
               path: logUrl,
               statusCode:
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
-              errorMessage: getRequestLogErrorMessage(e),
+              errorMessage: getRequestLogErrorMessage(e, url),
               requestId,
             });
           }
