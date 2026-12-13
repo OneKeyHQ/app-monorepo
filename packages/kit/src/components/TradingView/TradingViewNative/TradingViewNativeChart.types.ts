@@ -9,12 +9,14 @@ import type {
 } from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
 import type { IDrawingColorRestorer } from './drawings/model';
+import type { IIndicatorPanePreferencesCache } from './indicatorPanes/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
+  ITradingViewNativeDrawingToolsCollapse,
   ITradingViewNativeInitialRightOffset,
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
@@ -39,6 +41,13 @@ export interface ITradingViewNativeChartProps {
    * change with the token. Falls back to `drawingStorageKey`.
    */
   indicatorPanesStorageKey?: string;
+  /**
+   * The panes' order and heights as the chart last read or saved them, kept
+   * by the owner across the chart's remounts, e.g. the one web does on every
+   * interval change. The new chart's first frame then keeps the user's pane
+   * heights instead of the defaults it shows until storage answers.
+   */
+  indicatorPanesCache?: IIndicatorPanePreferencesCache;
   loadDrawingHistory?: IDrawingHistoryLoader;
   /**
    * The hex color to show for a drawing color that was saved as a theme
@@ -46,8 +55,11 @@ export interface ITradingViewNativeChartProps {
    */
   restoreDrawingColor?: IDrawingColorRestorer;
   enableDrawings?: boolean;
+  /** Web: the drawing tools column's collapse state, kept by the host. */
+  drawingToolsCollapse?: ITradingViewNativeDrawingToolsCollapse;
   enableNavigationControls?: boolean;
   prioritizePageScroll?: boolean;
+  holdToInspect?: boolean;
   /** Owned by the data controller so native presentation changes retain the viewport. */
   runtimeRef?: RefObject<{
     runtime: SharedValue<ITradingViewNativeChartRuntime>;
@@ -96,6 +108,7 @@ export interface ITradingViewNativeChartProps {
   locale: string;
   priceAxisFontSize?: number;
   priceAxisTickCount?: number;
+  compactPriceLabels?: boolean;
   marketDetailLayout?: boolean;
   showLegend?: boolean;
   /**

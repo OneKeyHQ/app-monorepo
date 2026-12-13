@@ -13,24 +13,17 @@ export {
   isStockTokenVariantTradable,
 } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 
-/**
- * The variant a stock detail opens on: the tradable variant the route names,
- * otherwise the stock's default tradable variant.
- */
-export function resolveStockTokenVariantSelection({
+// The tradable variant a route names, if it names one.
+export function findStockRouteTokenVariant({
   variants,
-  defaultTokenId,
   routeNetworkId,
   routeTokenAddress,
-  preferredIssuer,
 }: {
   variants: IMarketStockTokenVariant[];
-  defaultTokenId?: string;
   routeNetworkId?: string;
   routeTokenAddress?: string;
-  preferredIssuer?: string;
 }) {
-  const routeToken = variants.find(
+  return variants.find(
     (item) =>
       isStockTokenVariantTradable(item) &&
       equalTokenNoCaseSensitive({
@@ -44,9 +37,40 @@ export function resolveStockTokenVariantSelection({
         },
       }),
   );
+}
+
+/**
+ * The variant a stock detail opens on: the tradable variant the route names,
+ * otherwise the stock's default tradable variant. `fundedNetworkIds` only
+ * shapes that default; a route's own token is never second-guessed.
+ */
+export function resolveStockTokenVariantSelection({
+  variants,
+  defaultTokenId,
+  routeNetworkId,
+  routeTokenAddress,
+  preferredIssuer,
+  fundedNetworkIds,
+}: {
+  variants: IMarketStockTokenVariant[];
+  defaultTokenId?: string;
+  routeNetworkId?: string;
+  routeTokenAddress?: string;
+  preferredIssuer?: string;
+  fundedNetworkIds?: ReadonlySet<string>;
+}) {
   return (
-    routeToken ??
-    getDefaultStockTokenVariant(variants, defaultTokenId, preferredIssuer)
+    findStockRouteTokenVariant({
+      variants,
+      routeNetworkId,
+      routeTokenAddress,
+    }) ??
+    getDefaultStockTokenVariant(
+      variants,
+      defaultTokenId,
+      preferredIssuer,
+      fundedNetworkIds,
+    )
   );
 }
 /**

@@ -137,11 +137,13 @@ describe('Hyperliquid native calendar provider', () => {
     'passes the rate-limit options of a %s request to the gateway',
     async (value) => {
       const onRateLimitRetry = jest.fn();
+      const onRateLimitWait = jest.fn();
       await createTradingViewNativeHyperliquidDataProvider(source).fetchHistory(
         {
           followsLatest: true,
           interval: interval(value),
           onRateLimitRetry,
+          onRateLimitWait,
           rateLimitRetries: { used: 3 },
           signal: new AbortController().signal,
           timeFrom: ts('2026-10-08'),
@@ -153,6 +155,7 @@ describe('Hyperliquid native calendar provider', () => {
         expect.objectContaining({
           followsLatest: true,
           onRateLimitRetry,
+          onRateLimitWait,
           rateLimitRetries: { used: 3 },
           waitOutRateLimit: false,
         }),

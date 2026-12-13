@@ -113,7 +113,7 @@ import { buildKeyboardPressProps } from '../../components/desktopHome/earnDeskto
 import { EasedSection } from '../../components/desktopHome/EarnEasedSection';
 import { EarnPageContainer } from '../../components/EarnPageContainer';
 import { EarnEarningsPeriodProvider } from '../../components/EarnTotalEarned/EarnEarningsPeriodContext';
-import { useIsEarnPhoneSheet } from '../../earnPhoneRollout';
+import { useEarnPhonePhase, useIsEarnPhoneSheet } from '../../earnPhoneRollout';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
 import { EarnNavigation, EarnNetworkUtils } from '../../earnUtils';
 import {
@@ -126,6 +126,7 @@ import {
 } from '../../hooks/useEarnLayout';
 import { useEarnServerOrderRefresh } from '../../hooks/useEarnServerOrderRefresh';
 import { useStakingPendingTxs } from '../../hooks/useStakingPendingTxs';
+import { shouldHandEarnWindowsToExpandTab } from '../../openExtensionEarnHomeInExpandTab';
 import { getEarnProtocol } from '../../protocols';
 import { isEarnDepositOffer } from '../../utils/availableAssetsUtils';
 import {
@@ -1559,6 +1560,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   const detailRedeemPolicy = earnProtocol.getDetailRedeemPolicy();
   const stakeAction = earnProtocol.getStakePresentation().action;
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
   const showWideCampaignBonus =
     isEarnDesktopDesign &&
     earnUtils.isEtherFiProvider({ providerName: provider });
@@ -1686,6 +1688,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     accountId: protocolInfo?.earnAccount?.accountId,
     networkId,
     indexedAccountId,
+    enabled: isEarnDesktopDesign || isSheetsPhaseOn,
   });
 
   // The portfolio tab needs the account-scoped response, so it stays hidden
@@ -2016,7 +2019,10 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   // vault's own form stays only for a vault the offers do not list
   // (withdraw-only, no rate) or have not been read for
   const handleOpenDeposit = useCallback(() => {
-    if (isEarnPhoneSheet && panelOfferKey) {
+    if (
+      (isEarnPhoneSheet || shouldHandEarnWindowsToExpandTab()) &&
+      panelOfferKey
+    ) {
       EarnNavigation.pushToEarnOffersDeposit(appNavigation, {
         symbol,
         networkId,

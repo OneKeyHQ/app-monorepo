@@ -23,6 +23,10 @@ import {
 import { getTradingViewNativeViewportPointRange } from '../utils/chartViewport';
 
 import {
+  getChartVisibilityState,
+  onChartVisibilityStateChange,
+} from './chartVisibility';
+import {
   HISTORY_RETRY_DELAYS,
   areKLinePointsEqual,
   createRealtimePricePoint,
@@ -100,9 +104,6 @@ const MAX_VIEWPORT_HISTORY_BOUNDARY_SEARCH_COUNT = 32;
 const MAX_REALTIME_BUFFER_CANDLES = 160;
 const REALTIME_SELF_HEAL_INTERVAL = 30_000;
 const REALTIME_STALE_THRESHOLD = 60_000;
-// A desktop window next to another focused app still shows the chart, so it
-// keeps streaming until the window is hidden or minimized.
-const CHART_VISIBILITY_OPTIONS = { ignoreDesktopFocus: true };
 // Focus of the desktop window; elsewhere the same as visibility. Fullscreen
 // toggles report an unknown state while the window keeps focus.
 const CHART_FOCUS_OPTIONS = { ignoreUnknownDesktopState: true };
@@ -594,10 +595,12 @@ async function fetchRequiredHistoryPage({
 }
 
 function prefetchHistoryBoundaryPage({
+  autoHandleError,
   historyProvider,
   requestAttemptBudget,
   seriesKey,
 }: {
+  autoHandleError?: boolean;
   historyProvider: ITradingViewNativeDataProvider;
   requestAttemptBudget?: IHistoryRequestAttemptBudget;
   seriesKey: string;
@@ -607,7 +610,10 @@ function prefetchHistoryBoundaryPage({
   if (existingPage) {
     return Promise.resolve(existingPage);
   }
-  const existingRequest = historyBoundaryPrefetchRequests.get(cacheKey);
+  // A caller that joined a silent prefetch would lose its error toast.
+  const requestKey =
+    autoHandleError === false ? `${cacheKey}:silent` : cacheKey;
+  const existingRequest = historyBoundaryPrefetchRequests.get(requestKey);
   if (existingRequest) {
     return existingRequest.promise;
   }
@@ -632,6 +638,7 @@ function prefetchHistoryBoundaryPage({
         const data = await fetchRequiredHistoryPage({
           historyProvider,
           request: {
+            autoHandleError,
             interval: coarsestInterval,
             signal: abortController.signal,
             timeFrom,
@@ -704,6 +711,7 @@ function prefetchHistoryBoundaryPage({
       const dailyData = await fetchRequiredHistoryPage({
         historyProvider,
         request: {
+          autoHandleError,
           interval: dailyInterval,
           signal: abortController.signal,
           timeFrom: dailyTimeFrom,
@@ -757,12 +765,12 @@ function prefetchHistoryBoundaryPage({
       return null;
     })
     .finally(() => {
-      const request = historyBoundaryPrefetchRequests.get(cacheKey);
+      const request = historyBoundaryPrefetchRequests.get(requestKey);
       if (request?.abortController === abortController) {
-        historyBoundaryPrefetchRequests.delete(cacheKey);
+        historyBoundaryPrefetchRequests.delete(requestKey);
       }
     });
-  historyBoundaryPrefetchRequests.set(cacheKey, {
+  historyBoundaryPrefetchRequests.set(requestKey, {
     abortController,
     promise,
   });
@@ -770,6 +778,7 @@ function prefetchHistoryBoundaryPage({
 }
 
 async function recoverOlderHistoryFromBoundary({
+  autoHandleError,
   historyProvider,
   initialConsecutiveEmptyWindowCount = 0,
   interval,
@@ -780,6 +789,7 @@ async function recoverOlderHistoryFromBoundary({
   targetPointCount,
   timeTo,
 }: {
+  autoHandleError?: boolean;
   historyProvider: ITradingViewNativeDataProvider;
   initialConsecutiveEmptyWindowCount?: number;
   interval: ITradingViewNativeKLineInterval;
@@ -790,12 +800,12 @@ async function recoverOlderHistoryFromBoundary({
   targetPointCount: number;
   timeTo: number;
 }): Promise<IHistoryGapRecoveryResult | null> {
-  const boundaryPage = await (getHistoryBoundaryPrefetchPage(seriesKey) ??
-    prefetchHistoryBoundaryPage({
-      historyProvider,
-      requestAttemptBudget,
-      seriesKey,
-    }));
+  const boundaryPage = await prefetchHistoryBoundaryPage({
+    autoHandleError,
+    historyProvider,
+    requestAttemptBudget,
+    seriesKey,
+  });
   if (
     signal.aborted ||
     !boundaryPage ||
@@ -857,6 +867,7 @@ async function recoverOlderHistoryFromBoundary({
       data = await fetchRequiredHistoryPage({
         historyProvider,
         request: {
+          autoHandleError,
           interval,
           signal,
           timeFrom: rangeTimeFrom,
@@ -1615,12 +1626,18 @@ function getDataState({
 
 export function useTradingViewNativeKLine({
   active = true,
+  hostDocument,
+  isCovered = false,
   onRealtimePoint,
   panelId,
   source,
   storageNamespace,
 }: {
   active?: boolean;
+  /** The document that shows the chart, when it is not the app's own. */
+  hostDocument?: Document;
+  /** The chart is out of sight inside the app, which holds its timed refresh. */
+  isCovered?: boolean;
   onRealtimePoint?: (point: IMarketTokenKLineDataPoint) => void;
   /** Split-view panel whose interval is remembered separately. */
   panelId?: string;
@@ -1704,7 +1721,9 @@ export function useTradingViewNativeKLine({
     historyPointTypeScopeState.historyProvider === rawHistoryProvider
       ? historyPointTypeScopeState.scopes
       : undefined;
-  const historyProvider = useMemo<ITradingViewNativeDataProvider>(() => {
+  const historyProvider = useMemo<
+    ITradingViewNativeDataProvider & { resetRateLimitRetries: () => void }
+  >(() => {
     let selectedHistoryDataSource: IHistoryDataSource | undefined;
     const historyPointTypeScopes = new Map<
       string,
@@ -1715,6 +1734,9 @@ export function useTradingViewNativeKLine({
     const rateLimitRetries: ITradingViewNativeRateLimitRetries = { used: 0 };
     return {
       ...rawHistoryProvider,
+      resetRateLimitRetries: () => {
+        rateLimitRetries.used = 0;
+      },
       subscribeRealtime: (request) =>
         rawHistoryProvider.subscribeRealtime({ ...request, rateLimitRetries }),
       fetchHistory: async (request) => {
@@ -1738,9 +1760,28 @@ export function useTradingViewNativeKLine({
             readRevision = candleSequence.current;
           };
           startRead();
+          // One event per retry pace, not per retry: a rate limit can last.
+          let reportedRetryDelayMs: number | undefined;
           const data = await rawHistoryProvider.fetchHistory({
             ...request,
             onRateLimitRetry: startRead,
+            onRateLimitWait: (retryDelayMs) => {
+              if (retryDelayMs === reportedRetryDelayMs) {
+                return;
+              }
+              reportedRetryDelayMs = retryDelayMs;
+              emitTradingViewNativeDebugEvent({
+                details: {
+                  durationMs: Date.now() - startedAt,
+                  interval: request.interval.value,
+                  providerKey: seriesKey,
+                  requestId: debugRequestId,
+                  retryDelayMs,
+                },
+                level: 'warning',
+                name: 'history.request.rate-limited',
+              });
+            },
             rateLimitRetries,
           });
           const responseDataSource: IHistoryDataSource =
@@ -1907,6 +1948,13 @@ export function useTradingViewNativeKLine({
     interval: ITradingViewNativeChartInterval;
     seriesKey: string;
   } | null>(null);
+  // Set when the next load only refreshes this chart: the user came back to
+  // it, or the timer of a chart without a realtime feed ticked.
+  const historyRefreshRef = useRef<{
+    interval: ITradingViewNativeChartInterval;
+    reason: 'return' | 'timer';
+    seriesKey: string;
+  } | null>(null);
   const chartDataRef = useRef<IChartData | null>(null);
   const realtimeSubscriptionRef =
     useRef<ITradingViewNativeRealtimeSubscription | null>(null);
@@ -2033,7 +2081,7 @@ export function useTradingViewNativeKLine({
     setHistoryBoundaryAvailableTimeRange,
   ] = useState<IHistoryBoundaryAvailableTimeRange | null>(null);
   const [isAppVisible, setIsAppVisible] = useState(() =>
-    getCurrentVisibilityState(CHART_VISIBILITY_OPTIONS),
+    getChartVisibilityState(hostDocument),
   );
   const isVisible = active && isAppVisible;
   const isVisibleRef = useRef(isVisible);
@@ -2042,6 +2090,8 @@ export function useTradingViewNativeKLine({
   // A chart without a realtime feed refreshes once per return to the window,
   // whether the window is shown first or focused first.
   const refreshedOnShowRef = useRef(false);
+  // A timed refresh came due while the chart was covered.
+  const heldPollRef = useRef(false);
   const supportsRealtimeRef = useRef(supportsRealtime);
   const [historyRefreshRevision, setHistoryRefreshRevision] = useState(0);
   const [realtimeRetryRevision, setRealtimeRetryRevision] = useState(0);
@@ -2053,6 +2103,11 @@ export function useTradingViewNativeKLine({
     new Map<number, IMarketTokenKLineDataPoint>(),
   );
   const realtimeScopeRef = useRef({ interval: activeInterval, seriesKey });
+  const refreshHistory = useCallback((reason: 'return' | 'timer') => {
+    heldPollRef.current = false;
+    historyRefreshRef.current = { ...realtimeScopeRef.current, reason };
+    setHistoryRefreshRevision((current) => current + 1);
+  }, []);
   const historyCoverageRef = useRef<IHistoryCoverageState>({
     gapToleranceIntervals: fixedHyperliquidCandles ? 1 : 2,
     interval: activeInterval,
@@ -2108,9 +2163,7 @@ export function useTradingViewNativeKLine({
   }, [intervalStorageNamespace, restoredActiveInterval]);
 
   useEffect(() => {
-    const currentVisibility = getCurrentVisibilityState(
-      CHART_VISIBILITY_OPTIONS,
-    );
+    const currentVisibility = getChartVisibilityState(hostDocument);
     emitTradingViewNativeDebugEvent({
       details: { visible: currentVisibility },
       name: 'visibility.initial',
@@ -2118,11 +2171,10 @@ export function useTradingViewNativeKLine({
     isAppVisibleRef.current = currentVisibility;
     setIsAppVisible(currentVisibility);
     isFocusedRef.current = getCurrentVisibilityState();
-    const refreshHistory = () =>
-      setHistoryRefreshRevision((current) => current + 1);
     // Showing the window again refreshes through the isVisible effect below,
     // which also covers a chart without a realtime feed.
-    const removeVisibilityListener = onVisibilityStateChange(
+    const removeVisibilityListener = onChartVisibilityStateChange(
+      hostDocument,
       (nextVisibility) => {
         const wasVisible = isAppVisibleRef.current;
         emitTradingViewNativeDebugEvent({
@@ -2132,8 +2184,10 @@ export function useTradingViewNativeKLine({
         isAppVisibleRef.current = nextVisibility;
         setIsAppVisible(nextVisibility);
       },
-      CHART_VISIBILITY_OPTIONS,
     );
+    // The app window's focus says nothing of another window that shows the
+    // chart, e.g. a floating one: only its visibility counts there.
+    if (hostDocument) return removeVisibilityListener;
     // Nothing updates a chart without a realtime feed, so it also refreshes
     // when the user comes back to a desktop window that stayed on screen.
     const removeFocusListener = onVisibilityStateChange((nextFocus) => {
@@ -2150,7 +2204,7 @@ export function useTradingViewNativeKLine({
         if (refreshedOnShowRef.current) {
           refreshedOnShowRef.current = false;
         } else {
-          refreshHistory();
+          refreshHistory('return');
         }
       }
     }, CHART_FOCUS_OPTIONS);
@@ -2158,17 +2212,17 @@ export function useTradingViewNativeKLine({
       removeVisibilityListener();
       removeFocusListener();
     };
-  }, []);
+  }, [hostDocument, refreshHistory]);
 
   useEffect(() => {
     if (!isVisibleRef.current && isVisible) {
       // Pre-blur ticks must not override the completed candles in fresh history.
       realtimePointBufferRef.current.clear();
       refreshedOnShowRef.current = true;
-      setHistoryRefreshRevision((current) => current + 1);
+      refreshHistory('return');
     }
     isVisibleRef.current = isVisible;
-  }, [isVisible]);
+  }, [isVisible, refreshHistory]);
 
   useEffect(() => {
     realtimeScopeRef.current = { interval: activeInterval, seriesKey };
@@ -4241,25 +4295,38 @@ export function useTradingViewNativeKLine({
     supportsRealtime,
   ]);
 
-  useInterval(
-    () => {
-      if (initialHistoryAbortControllerRef.current) {
-        emitTradingViewNativeDebugEvent({
-          details: { providerKey: seriesKey },
-          name: 'history.poll.skipped.in-flight',
-        });
-        return;
-      }
+  const pollHistory = useCallback(() => {
+    heldPollRef.current = isCovered;
+    if (isCovered) return;
+    // Next to a time navigation, a failed refresh would undo its interval.
+    if (
+      initialHistoryAbortControllerRef.current ||
+      viewportHistoryAbortControllerRef.current
+    ) {
       emitTradingViewNativeDebugEvent({
         details: { providerKey: seriesKey },
-        name: 'history.poll.requested',
+        name: 'history.poll.skipped.in-flight',
       });
-      setHistoryRefreshRevision((current) => current + 1);
-    },
+      return;
+    }
+    emitTradingViewNativeDebugEvent({
+      details: { providerKey: seriesKey },
+      name: 'history.poll.requested',
+    });
+    refreshHistory('timer');
+  }, [isCovered, refreshHistory, seriesKey]);
+
+  useInterval(
+    pollHistory,
     providerIsReady && isVisible && !supportsRealtime
       ? historyRefreshInterval
       : null,
   );
+
+  useEffect(() => {
+    // Back in view: catch up, unless the return to the app already did.
+    if (isVisible && !isCovered && heldPollRef.current) pollHistory();
+  }, [isCovered, isVisible, pollHistory]);
 
   useInterval(
     () => {
@@ -4338,6 +4405,8 @@ export function useTradingViewNativeKLine({
   useEffect(() => {
     const skippedRequest = skipNextRequestRef.current;
     skipNextRequestRef.current = null;
+    const refresh = historyRefreshRef.current;
+    historyRefreshRef.current = null;
     if (
       skippedRequest?.seriesKey === seriesKey &&
       skippedRequest.interval === activeInterval
@@ -4368,6 +4437,9 @@ export function useTradingViewNativeKLine({
     let isCancelled = false;
     const abortController = new AbortController();
     initialHistoryAbortControllerRef.current = abortController;
+    // Each load, e.g. an interval switch or a retry, has all of the chart's
+    // rate-limit retries, whatever the loads before it used.
+    historyProvider.resetRateLimitRetries();
     const requestedInterval =
       getTradingViewNativeKLineInterval(activeInterval) ??
       TRADING_VIEW_NATIVE_KLINE_INTERVALS[4];
@@ -4388,13 +4460,24 @@ export function useTradingViewNativeKLine({
       intervalSeconds: requestedInterval.seconds,
       timeTo,
     });
-    setHistoryState((current) => ({
-      interval: activeInterval,
-      lastUpdatedAt:
-        current.seriesKey === seriesKey ? current.lastUpdatedAt : undefined,
-      seriesKey,
-      status: 'loading',
-    }));
+    const refreshReason =
+      refresh?.seriesKey === seriesKey && refresh.interval === activeInterval
+        ? refresh.reason
+        : undefined;
+    // Nobody waits for a timer refresh: it tries once, the next tick is its
+    // retry, and all of its requests ask for no error toast.
+    const isTimerRefresh = refreshReason === 'timer';
+    const autoHandleError = isTimerRefresh ? false : undefined;
+    // A refresh leaves what is on screen, also the view without data.
+    if (!refreshReason) {
+      setHistoryState((current) => ({
+        interval: activeInterval,
+        lastUpdatedAt:
+          current.seriesKey === seriesKey ? current.lastUpdatedAt : undefined,
+        seriesKey,
+        status: 'loading',
+      }));
+    }
 
     const rollbackInterval = (error: unknown) => {
       if (isCancelled || latestRequestIdRef.current !== requestId) {
@@ -4464,13 +4547,17 @@ export function useTradingViewNativeKLine({
       ) {
         try {
           consumeHistoryRequestAttempt(requestAttemptBudget);
+          // The chart shows nothing new without these candles, so a rate
+          // limit is waited out for as long as this load is wanted.
           let data = await historyProvider.fetchHistory({
             ...(sourceKind === 'stock' ? { allowEarlierHistory: true } : {}),
+            autoHandleError,
             followsLatest: true,
             interval: requestedInterval,
             signal: abortController.signal,
             timeFrom,
             timeTo,
+            waitOutRateLimit: 'untilAborted',
           });
           if (
             data &&
@@ -4483,11 +4570,13 @@ export function useTradingViewNativeKLine({
             timeFrom = fullHistoryTimeFrom;
             consumeHistoryRequestAttempt(requestAttemptBudget);
             data = await historyProvider.fetchHistory({
+              autoHandleError,
               followsLatest: true,
               interval: requestedInterval,
               signal: abortController.signal,
               timeFrom,
               timeTo,
+              waitOutRateLimit: 'untilAborted',
             });
           }
           if (isCancelled || latestRequestIdRef.current !== requestId) {
@@ -4513,7 +4602,9 @@ export function useTradingViewNativeKLine({
             return;
           }
           lastError = error;
-          const retryDelay = HISTORY_RETRY_DELAYS[attempt];
+          const retryDelay = isTimerRefresh
+            ? undefined
+            : HISTORY_RETRY_DELAYS[attempt];
           if (retryDelay === undefined) {
             break;
           }
@@ -4636,7 +4727,12 @@ export function useTradingViewNativeKLine({
         if (pagination.earliestTimestamp === undefined) {
           pagination.hasMore = hasMoreHistory;
         }
-        pagination.earliestTimestamp = nextPoints[0]?.t;
+        // A cursor before the first candle has passed windows without candles,
+        // which a refresh must not send the next pan back to.
+        pagination.earliestTimestamp = Math.min(
+          pagination.earliestTimestamp ?? Infinity,
+          nextPoints[0].t,
+        );
         pagination.hasMoreAfter = false;
         pagination.newerCursorTimestamp = timeTo;
       }
@@ -4696,6 +4792,7 @@ export function useTradingViewNativeKLine({
           const olderData = await fetchRequiredHistoryPage({
             historyProvider,
             request: {
+              autoHandleError,
               interval: requestedInterval,
               signal: abortController.signal,
               timeFrom: fullHistoryTimeFrom,
@@ -4789,6 +4886,7 @@ export function useTradingViewNativeKLine({
       });
       try {
         const recovery = await recoverOlderHistoryFromBoundary({
+          autoHandleError,
           historyProvider,
           interval: requestedInterval,
           onProgress: applyRecoveryProgress,

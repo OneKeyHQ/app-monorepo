@@ -342,6 +342,9 @@ export function MyPortfolioPage({
     currencyId,
   );
   const homeNetWorth = homeFigures?.value;
+  const usesTotalEarned = Boolean(
+    (tableLayout && !platformEnv.isNative) || isPortfolioPhaseOn,
+  );
   // Total earned (PORT-01) for the networks the page is filtered to: with no
   // filter, the home's own read of the account
   const {
@@ -357,6 +360,7 @@ export function MyPortfolioPage({
       activeAccount.indexedAccount?.id,
     accountScope,
     networkIds: selectedNetworkIds,
+    enabled: usesTotalEarned,
   });
   // The holdings read their own figures once there is an answer (state B)
   const positionEarnings = useMemo(

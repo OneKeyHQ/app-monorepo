@@ -5,6 +5,7 @@ import type {
   KeyboardEventHandler,
   PropsWithChildren,
   ReactNode,
+  Ref,
 } from 'react';
 
 import {
@@ -154,11 +155,8 @@ jest.mock('../utils/pickSupportImage', () => ({
   pickSupportImage: jest.fn(),
   cleanSupportImage: jest.fn(async () => {}),
 }));
-let mockStackIndex = 1;
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => mockRoute,
-  useNavigationState: <T,>(selector: (state: { index: number }) => T) =>
-    selector({ index: mockStackIndex }),
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -179,14 +177,23 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [mockLocked],
 }));
+let mockPrime: {
+  isLoggedIn: boolean;
+  onekeyUserId?: string;
+  primeSubscription?: { isActive: boolean };
+} = { isLoggedIn: false };
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/prime', () => ({
-  usePrimePersistAtom: () => [{ isLoggedIn: false }],
+  usePrimePersistAtom: () => [mockPrime],
 }));
+// A web IME candidate reaches the field but not the search.
+let mockSearchComposing = false;
 jest.mock('../../WebView/utils/webViewNavigation', () => ({
   openWebView: jest.fn(),
 }));
 jest.mock('react-native', () => ({
   View: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  StyleSheet: { hairlineWidth: 1 },
+  Keyboard: { dismiss: jest.fn() },
   AppState: {
     currentState: 'active',
     addEventListener: () => ({ remove: jest.fn() }),
@@ -221,14 +228,27 @@ jest.mock('@onekeyhq/components', () => {
     onPress,
     numberOfLines,
     color,
+    ref,
+    tabIndex,
+    onKeyDown,
   }: PropsWithChildren<{
     testID?: string;
     onPress?: () => void;
     numberOfLines?: number;
     color?: string;
+    ref?: Ref<HTMLButtonElement>;
+    tabIndex?: number;
+    onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
   }>) =>
     onPress ? (
-      <button type="button" data-testid={testID} onClick={onPress}>
+      <button
+        type="button"
+        ref={ref}
+        data-testid={testID}
+        tabIndex={tabIndex}
+        onKeyDown={onKeyDown}
+        onClick={onPress}
+      >
         {children}
       </button>
     ) : (
@@ -294,6 +314,8 @@ jest.mock('@onekeyhq/components', () => {
     }),
     Button,
     IconButton: Button,
+    GlassButtonCapsule: ({ children }: PropsWithChildren) => children,
+    isLiquidGlassAvailable: () => false,
     HeaderIconButton: Button,
     YStack: View,
     XStack: View,
@@ -314,6 +336,7 @@ jest.mock('@onekeyhq/components', () => {
     LinearGradient: View,
     SizableText: View,
     Skeleton: Object.assign(View, {
+      BodySm: View,
       BodyMd: View,
       BodyLg: View,
       HeadingMd: View,
@@ -347,7 +370,9 @@ jest.mock('@onekeyhq/components', () => {
     }) => (
       <div>
         {title}
-        <Button {...buttonProps} testID={buttonProps?.testID} />
+        {buttonProps ? (
+          <Button {...buttonProps} testID={buttonProps.testID} />
+        ) : null}
       </div>
     ),
     Input: ({
@@ -368,6 +393,26 @@ jest.mock('@onekeyhq/components', () => {
         onChange={(event) => onChangeText(event.target.value)}
       />
     ),
+    SearchBar: ({
+      value,
+      onChangeText,
+      onSearchTextChange,
+      testID,
+    }: {
+      value: string;
+      onChangeText: (text: string) => void;
+      onSearchTextChange?: (text: string) => void;
+      testID: string;
+    }) => (
+      <input
+        data-testid={testID}
+        value={value}
+        onChange={(event) => {
+          onChangeText(event.target.value);
+          if (!mockSearchComposing) onSearchTextChange?.(event.target.value);
+        }}
+      />
+    ),
     TextArea: ({
       value,
       onChangeText,
@@ -375,10 +420,12 @@ jest.mock('@onekeyhq/components', () => {
       onCompositionStart,
       onCompositionEnd,
       editable,
+      maxLength,
       testID,
     }: {
       value: string;
       onChangeText: (text: string) => void;
+      maxLength?: number;
       onKeyPress?: KeyboardEventHandler<HTMLTextAreaElement>;
       onCompositionStart?: CompositionEventHandler<HTMLTextAreaElement>;
       onCompositionEnd?: CompositionEventHandler<HTMLTextAreaElement>;
@@ -389,6 +436,7 @@ jest.mock('@onekeyhq/components', () => {
         data-testid={testID}
         value={value}
         disabled={!editable}
+        maxLength={maxLength}
         onChange={(event) => onChangeText(event.target.value)}
         // RN-web maps onKeyPress to keydown.
         onKeyDown={onKeyPress}
@@ -656,7 +704,8 @@ beforeEach(() => {
   mockFailRefresh = false;
   mockFocused = true;
   mockUnread = 0;
-  mockStackIndex = 1;
+  mockPrime = { isLoggedIn: false };
+  mockSearchComposing = false;
   mockLiveSession = undefined;
   mockResponses.clear();
   mockRoute.name = 'IntercomConversation';
@@ -739,10 +788,14 @@ it('opens the RN home, message list and an existing conversation', async () => {
   expect(openUrlExternal).toHaveBeenCalledWith(
     'https://help.onekey.so/en/articles/456',
   );
+  // The message list is a tab of the same screen, not a pushed page.
   fireEvent.click(screen.getByTestId('support-message-history'));
-  expect(mockNavigation.push).toHaveBeenCalledWith('IntercomMessages', {
-    userId: null,
-  });
+  await screen.findByTestId('support-messages-title');
+  expect(screen.queryByTestId('support-home-header')).toBeNull();
+  expect(mockNavigation.push).not.toHaveBeenCalledWith(
+    'IntercomMessages',
+    expect.anything(),
+  );
   fireEvent.click(screen.getByTestId('support-conversation-42'));
   expect(mockNavigation.push).toHaveBeenCalledWith('IntercomConversation', {
     userId: null,
@@ -990,6 +1043,39 @@ it('retries with the same UUID after a failed send', async () => {
   expect(attempts[1][1]).toEqual(first);
 });
 
+it('keeps what was typed meanwhile when a failed message is discarded', async () => {
+  mockFailSend = true;
+  render(<SupportScreen />);
+  await enterMessage('Hello support');
+  await screen.findByTestId('support-retry-send');
+  // Typing goes on while a message is out.
+  fireEvent.change(screen.getByTestId('support-message-input'), {
+    target: { value: 'One more thing' },
+  });
+  fireEvent.click(screen.getByTestId('support-discard-send'));
+  expect(
+    (screen.getByTestId('support-message-input') as HTMLTextAreaElement).value,
+  ).toBe('Hello support\nOne more thing');
+});
+
+it('keeps all of a discarded message that runs past the length limit', async () => {
+  mockFailSend = true;
+  render(<SupportScreen />);
+  const long = 'a'.repeat(9990);
+  await enterMessage(long);
+  await screen.findByTestId('support-retry-send');
+  const meanwhile = 'b'.repeat(100);
+  fireEvent.change(screen.getByTestId('support-message-input'), {
+    target: { value: meanwhile },
+  });
+  fireEvent.click(screen.getByTestId('support-discard-send'));
+  const input = screen.getByTestId(
+    'support-message-input',
+  ) as HTMLTextAreaElement;
+  expect(input.value).toBe(`${long}\n${meanwhile}`);
+  expect(input.maxLength).toBeGreaterThanOrEqual(input.value.length);
+});
+
 it('does not offer to resend an acknowledged message when its refresh fails', async () => {
   mockFailRefresh = true;
   render(<SupportScreen />);
@@ -1148,24 +1234,135 @@ it('does not acknowledge cached unread data again until a fresh foreground respo
   await waitFor(() => expect(readCount()).toBe(2));
 });
 
-it.each([
-  ['pushed above support home', 1],
-  ['opened first for unread replies', 0],
-])('returns Home from the message list %s', async (_, stackIndex) => {
+it('shows the priority note only to Prime members', async () => {
+  mockRoute.name = 'IntercomHome';
+  const view = render(<SupportScreen />);
+  await screen.findByTestId('support-conversation-42');
+  expect(screen.queryByTestId('support-home-prime-note')).toBeNull();
+  view.unmount();
+  mockPrime = {
+    isLoggedIn: true,
+    onekeyUserId: 'user-1',
+    primeSubscription: { isActive: true },
+  };
+  mockRoute.params = { userId: 'user-1' };
+  render(<SupportScreen />);
+  await screen.findByTestId('support-home-prime-note');
+});
+
+it('keeps the suggestions while a web IME candidate is composed', async () => {
+  mockRoute.name = 'IntercomHelp';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-help-suggested');
+  mockSearchComposing = true;
+  fireEvent.change(screen.getByTestId('support-help-search-input'), {
+    target: { value: 'zhu' },
+  });
+  expect(screen.getByTestId('support-help-suggested')).toBeTruthy();
+  expect(screen.queryByTestId('support-help-contact')).toBeNull();
+  expect(mockRequest).not.toHaveBeenCalledWith(
+    'articles/search',
+    expect.anything(),
+  );
+});
+
+it('opens a new conversation on the team greeting', async () => {
+  const original = mockRequest.getMockImplementation();
+  mockRequest.mockImplementation(async (path, parameters) =>
+    path === 'new_conversation_content'
+      ? {
+          new_conversation: {
+            cta: { text: 'Start a conversation' },
+            team_intro: 'Ask us anything, or share your feedback.',
+          },
+          request_id: 'open-1',
+        }
+      : original?.(path, parameters),
+  );
+  render(<SupportScreen />);
+  const intro = await screen.findByTestId('support-chat-intro');
+  expect(intro.textContent).toContain(
+    'Ask us anything, or share your feedback.',
+  );
+});
+
+it('greets a new conversation with the home introduction without a welcome', async () => {
+  const original = mockRequest.getMockImplementation();
+  mockRequest.mockImplementation(async (path, parameters) =>
+    path === 'new_conversation_content'
+      ? {
+          new_conversation: { cta: { text: 'Start a conversation' } },
+          messenger_configuration: {
+            home: {
+              header: {
+                content: { introduction: { content: 'How can we help?' } },
+              },
+            },
+          },
+          request_id: 'open-1',
+        }
+      : original?.(path, parameters),
+  );
+  render(<SupportScreen />);
+  const intro = await screen.findByTestId('support-chat-intro');
+  expect(intro.textContent).toContain('How can we help?');
+});
+
+it('switches support tabs from the keyboard on web', async () => {
+  mockRoute.name = 'IntercomHome';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-home-header');
+  const home = screen.getByTestId('support-home');
+  const messages = screen.getByTestId('support-message-history');
+  // Tab reaches only the selected tab.
+  expect(home.tabIndex).toBe(0);
+  expect(messages.tabIndex).toBe(-1);
+  home.focus();
+  fireEvent.keyDown(home, { key: 'ArrowRight' });
+  await screen.findByTestId('support-messages-title');
+  expect(document.activeElement).toBe(messages);
+  expect(messages.tabIndex).toBe(0);
+  expect(home.tabIndex).toBe(-1);
+  fireEvent.keyDown(messages, { key: 'ArrowRight' });
+  await screen.findByTestId('support-home-header');
+  expect(document.activeElement).toBe(home);
+});
+
+it('closes support from the same button on both tabs', async () => {
   mockRoute.name = 'IntercomMessages';
-  mockStackIndex = stackIndex;
+  render(<SupportScreen />);
+  await screen.findByTestId('support-messages-title');
+  // One close button per screen, drawn by whichever tab is showing.
+  expect(screen.getAllByTestId('support-close')).toHaveLength(1);
+  fireEvent.click(screen.getByTestId('support-home'));
+  await screen.findByTestId('support-home-header');
+  expect(screen.getAllByTestId('support-close')).toHaveLength(1);
+  fireEvent.click(screen.getByTestId('support-close'));
+  expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+});
+
+it('leaves refreshing the message list to the pull gesture in the apps', async () => {
+  const restore = setPlatform('isNative');
+  try {
+    mockRoute.name = 'IntercomMessages';
+    render(<SupportScreen />);
+    await screen.findByTestId('support-conversation-42');
+    expect(screen.queryByTestId('support-refresh')).toBeNull();
+  } finally {
+    restore();
+  }
+});
+
+it('switches from the message list to Home in place', async () => {
+  // Unread replies open the message list as the first support screen.
+  mockRoute.name = 'IntercomMessages';
   render(<SupportScreen />);
   fireEvent.click(await screen.findByTestId('support-home'));
-  if (stackIndex === 0) {
-    // Popping the only support screen would close support instead.
-    expect(mockNavigation.replace).toHaveBeenCalledWith('IntercomHome', {
-      userId: null,
-    });
-    expect(mockNavigation.pop).not.toHaveBeenCalled();
-  } else {
-    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
-    expect(mockNavigation.replace).not.toHaveBeenCalled();
-  }
+  await screen.findByTestId('support-home-header');
+  expect(screen.queryByTestId('support-messages-title')).toBeNull();
+  expect(mockNavigation.pop).not.toHaveBeenCalled();
+  expect(mockNavigation.replace).not.toHaveBeenCalled();
+  expect(mockNavigation.push).not.toHaveBeenCalled();
 });
 
 it('keeps loaded inbox pages when focus changes', async () => {
@@ -1665,6 +1862,30 @@ it('paints a reopened support home from the live session and refreshes it in pla
   expect(screen.queryByText('Loading')).toBeNull();
 });
 
+it('checks a remembered empty message list before calling it empty', async () => {
+  mockRoute.name = 'IntercomMessages';
+  const original = mockRequest.getMockImplementation();
+  mockRequest.mockImplementation(async (path, parameters) =>
+    path === 'conversations'
+      ? { conversation_page: { conversations: [] } }
+      : original?.(path, parameters),
+  );
+  const view = render(<SupportScreen />);
+  await screen.findByTestId('support-messages-empty');
+  view.unmount();
+  mockLiveSession = mockSession;
+  mockRequest.mockImplementation(original);
+  // The first message may have been sent since the empty list was cached.
+  const session = deferred<IIntercomMessengerSession>();
+  mockCreateSession.mockReturnValueOnce(session.promise);
+  render(<SupportScreen />);
+  expect(screen.getByTestId('support-conversation-list-skeleton')).toBeTruthy();
+  expect(screen.queryByTestId('support-messages-empty')).toBeNull();
+  await act(async () => session.resolve(mockSession));
+  await screen.findByTestId('support-conversation-42');
+  expect(screen.queryByTestId('support-messages-empty')).toBeNull();
+});
+
 it('shows placeholders on reopen when no live session can be reused', async () => {
   await openSupportHomeOnce();
   mockLiveSession = undefined;
@@ -1803,6 +2024,37 @@ it('keeps cached help suggestions with a retry when their refresh fails', async 
   expect(homeRequests).toBe(2);
 });
 
+it.each([true, false])(
+  'offers a conversation on no help results only while new ones are taken (%s)',
+  async (open) => {
+    mockRoute.name = 'IntercomHelp';
+    const original = mockRequest.getMockImplementation();
+    mockRequest.mockImplementation(async (path, parameters) => {
+      if (path === 'articles/search') return { articles: [] };
+      if (path === 'new_conversation_content')
+        return {
+          new_conversation: { cta: { text: 'Start a conversation' } },
+          inbound_conversations_disabled: !open,
+          request_id: 'open-1',
+        };
+      return original?.(path, parameters);
+    });
+    render(<SupportScreen />);
+    await screen.findByTestId('support-help-result-123');
+    fireEvent.change(screen.getByTestId('support-help-search-input'), {
+      target: { value: 'nothing' },
+    });
+    await waitFor(() =>
+      expect(screen.queryByTestId('support-help-result-123')).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(mockRequest).toHaveBeenCalledWith('new_conversation_content'),
+    );
+    if (open) await screen.findByTestId('support-help-contact');
+    else expect(screen.queryByTestId('support-help-contact')).toBeNull();
+  },
+);
+
 it('shows only a retry when a help search fails', async () => {
   mockRoute.name = 'IntercomHelp';
   render(<SupportScreen />);
@@ -1882,9 +2134,9 @@ it('shows conversation placeholders until the inbox answers, then its empty stat
   render(<SupportScreen />);
   // An inbox that has not answered yet is loading, not empty.
   expect(screen.getByTestId('support-conversation-list-skeleton')).toBeTruthy();
-  expect(screen.queryByText('No data')).toBeNull();
+  expect(screen.queryByTestId('support-messages-empty')).toBeNull();
   await act(async () => session.resolve(mockSession));
-  await screen.findByText('No data');
+  await screen.findByTestId('support-messages-empty');
   expect(screen.queryByTestId('support-conversation-list-skeleton')).toBeNull();
 });
 

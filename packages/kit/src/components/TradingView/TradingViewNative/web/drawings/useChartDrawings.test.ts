@@ -7,6 +7,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
+import { getDefaultDrawingLevels } from '../../drawings/fibonacci';
 import { getDrawingGeometry } from '../../drawings/geometry';
 import { getDrawingLabelLayout } from '../../drawings/labelLayout';
 import { getTradingViewNativeChartLayout } from '../../utils/chartLayout';
@@ -34,6 +35,7 @@ function setup(
   storageKey = 'ASTER',
   enabled = true,
   restoreColor?: IDrawingColorRestorer,
+  ownerDocument: Document = document,
 ) {
   const points = Array.from({ length: 50 }, (_, index) => ({
     t: 1_700_000_000 + index * 60,
@@ -62,8 +64,8 @@ function setup(
     interval: 60,
     viewport: createTradingViewNativeChartRuntimeState({}).viewport,
   };
-  const canvas = document.createElement('canvas');
-  const root = document.createElement('div');
+  const canvas = ownerDocument.createElement('canvas');
+  const root = ownerDocument.createElement('div');
   root.append(canvas);
   Object.defineProperties(canvas, {
     setPointerCapture: { value: jest.fn() },
@@ -389,6 +391,52 @@ it.each([false, true])(
     expect(hook.result.current.state.history.present).toEqual([first, second]);
   },
 );
+
+it('keeps the zero line of a retracement when a level of the circles selected with it is edited', async () => {
+  const points = [
+    { time: 1_700_000_600, price: 110 },
+    { time: 1_700_001_200, price: 100 },
+  ];
+  const fib: IDrawing = {
+    ...DEFAULT_DRAWING_STYLE,
+    id: 'retracement',
+    tool: 'fib',
+    points,
+    locked: false,
+  };
+  const circles: IDrawing = {
+    ...fib,
+    id: 'circles',
+    tool: 'fibCircles',
+  };
+  stored.set(
+    'trading-view-web-drawings:v1:mixed-levels',
+    JSON.stringify([fib, circles]),
+  );
+  const hook = setup('mixed-levels');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  act(() => hook.result.current.selectDrawing(fib.id));
+  act(() => hook.result.current.selectDrawing(circles.id, true));
+
+  // The settings of the drawing selected last save its whole level list, to
+  // every selected drawing: here with the second level hidden.
+  act(() =>
+    hook.result.current.changeStyle({
+      levels: getDefaultDrawingLevels('fibCircles').map((level, index) =>
+        index === 1 ? { ...level, visible: false } : level,
+      ),
+    }),
+  );
+  await waitFor(() => expect(setItem).toHaveBeenCalled());
+  hook.unmount();
+
+  const reopened = setup('mixed-levels');
+  await waitFor(() => expect(reopened.result.current.state.ready).toBe(true));
+  const [saved] = reopened.result.current.state.history.present;
+  expect(saved.id).toBe(fib.id);
+  expect(saved.levels?.[0]).toMatchObject({ value: 0, visible: true });
+  expect(saved.levels?.[1]).toMatchObject({ value: 0.236, visible: false });
+});
 
 it('keeps edited text out of defaults, new drawings and selected non-text tools', async () => {
   const hook = setup('text-style');
@@ -748,6 +796,117 @@ it('gives a key press to the chart under the pointer, otherwise the focused one'
 
   focusedRoot.remove();
   hoveredRoot.remove();
+});
+
+it('takes the keys of the window that shows the chart, but not what is typed there', async () => {
+  // Another window of the page, e.g. the floating chart's, with DOM classes of
+  // its own, as an iframe has them.
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const frameWindow = frame.contentWindow as
+    | (Window & typeof globalThis)
+    | null;
+  if (!frameWindow) throw new OneKeyLocalError('Missing frame window');
+  const frameDocument = frameWindow.document;
+  const chart = setup('floating', true, undefined, frameDocument);
+  await waitFor(() => expect(chart.result.current.state.ready).toBe(true));
+  const root = chart.options.rootRef.current;
+  frameDocument.body.append(root);
+  jest.spyOn(root, 'matches').mockReturnValue(true);
+  act(() => {
+    chart.result.current.onPointerMove(chart.event('pointermove', 200, 180));
+  });
+  const press = (target: EventTarget, EventClass: typeof KeyboardEvent) =>
+    act(() => {
+      target.dispatchEvent(
+        new EventClass('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  // A key pressed in the app's own page is for the charts there.
+  press(document, KeyboardEvent);
+  expect(chart.result.current.state.history.present).toHaveLength(0);
+  press(frameDocument, frameWindow.KeyboardEvent);
+  expect(chart.result.current.state.history.present).toHaveLength(1);
+
+  // A field of that window, e.g. a drawing's name, keeps the keys typed into
+  // it, though it is no instance of the page's own classes.
+  const field = frameDocument.createElement('input');
+  root.append(field);
+  expect(field instanceof HTMLElement).toBe(false);
+  press(field, frameWindow.KeyboardEvent);
+  expect(chart.result.current.state.history.present).toHaveLength(1);
+
+  chart.unmount();
+  frame.remove();
+});
+
+it('leaves a key to the focused chart when the pointer is over a chart of another window', async () => {
+  // The page's chart and one in another window of the page, e.g. the floating
+  // chart's: a key reaches only the window that has the keyboard.
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const frameWindow = frame.contentWindow as
+    | (Window & typeof globalThis)
+    | null;
+  if (!frameWindow) throw new OneKeyLocalError('Missing frame window');
+  const frameDocument = frameWindow.document;
+  const page = setup('page');
+  const floating = setup('floating', true, undefined, frameDocument);
+  await waitFor(() => expect(page.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(floating.result.current.state.ready).toBe(true));
+  const pageRoot = page.options.rootRef.current;
+  const floatingRoot = floating.options.rootRef.current;
+  document.body.append(pageRoot);
+  frameDocument.body.append(floatingRoot);
+  const focus = (root: HTMLElement) => {
+    const canvas = root.querySelector('canvas');
+    if (!canvas) throw new OneKeyLocalError('Missing chart canvas');
+    canvas.tabIndex = 0;
+    canvas.focus();
+  };
+  for (const chart of [page, floating]) {
+    act(() => {
+      chart.result.current.onPointerMove(chart.event('pointermove', 200, 180));
+    });
+  }
+  const press = (target: Document, EventClass: typeof KeyboardEvent) =>
+    act(() => {
+      target.dispatchEvent(
+        new EventClass('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          altKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  // The floating window has the keyboard, the pointer is over the page.
+  focus(floatingRoot);
+  const isPageHovered = jest.spyOn(pageRoot, 'matches').mockReturnValue(true);
+  press(frameDocument, frameWindow.KeyboardEvent);
+  expect(floating.result.current.state.history.present).toHaveLength(1);
+  expect(page.result.current.state.history.present).toHaveLength(0);
+
+  // And the other way round.
+  isPageHovered.mockReturnValue(false);
+  focus(pageRoot);
+  jest.spyOn(floatingRoot, 'matches').mockReturnValue(true);
+  press(document, KeyboardEvent);
+  expect(page.result.current.state.history.present).toHaveLength(1);
+  expect(floating.result.current.state.history.present).toHaveLength(1);
+
+  page.unmount();
+  floating.unmount();
+  pageRoot.remove();
+  frame.remove();
 });
 
 it('counts drawing tools placed outside the chart as part of it for key presses', async () => {

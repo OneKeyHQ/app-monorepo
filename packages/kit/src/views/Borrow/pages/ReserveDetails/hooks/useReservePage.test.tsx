@@ -21,6 +21,7 @@ let mockRoute: { name: string; params: Record<string, unknown> };
 let mockOpener: string | undefined;
 let mockIsModal = false;
 let mockIsNative = false;
+let mockIsWide = true;
 let mockPosition: Record<string, unknown>;
 let mockDevSettings: {
   enabled: boolean;
@@ -82,6 +83,7 @@ jest.mock('../../../../Earn/earnWindowReturn', () => ({
 }));
 jest.mock('../../../../Earn/hooks/useEarnLayout', () => ({
   isEarnDesktopDesignPlatform: () => !mockIsNative,
+  useIsEarnDesktopDesign: () => !mockIsNative && mockIsWide,
   useIsEarnWindowColumns: () => true,
 }));
 jest.mock('../../../../Earn/pages/EarnLoanRouter/loanRouter.utils', () => ({
@@ -182,6 +184,7 @@ beforeEach(() => {
   mockOpener = undefined;
   mockIsModal = false;
   mockIsNative = false;
+  mockIsWide = true;
   mockPosition = nothingHeld;
   mockDevSettings = { enabled: false };
 });
@@ -430,4 +433,42 @@ it('asks for the supply’s Total earned only where no loan leads the position',
   mockPosition = nothingHeld;
   rerender();
   expect(mockUseReserveTotalEarned.mock.lastCall?.[0].enabled).toBe(false);
+});
+
+it('keeps narrow web (< 768 px) on classic 2-tab BorrowManagePosition and skips redesign position queries while sheets/loans are off', () => {
+  mockIsWide = false;
+  mockPosition = {
+    ...nothingHeld,
+    hasSupplied: true,
+    supplied: { token: { symbol: 'USDC' }, balance: { fiatValue: '10' } },
+  };
+  const { result } = renderHook(() => useReservePage());
+  expect(mockUseReserveTotalEarned).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false }),
+  );
+
+  act(() => result.current.handleAction('supply'));
+  expect(mockPushToBorrowManagePosition).toHaveBeenLastCalledWith(
+    mockNavigation,
+    {
+      accountId: 'account',
+      indexedAccountId: 'indexed',
+      networkId: 'evm--1',
+      provider: 'aave',
+      marketAddress: '0xMarket',
+      reserveAddress: '0xusdc-reserve',
+      symbol: 'USDC',
+      logoURI: 'usdc.png',
+      providerDisplayName: 'Aave Core',
+      providerLogoURI: 'aave.png',
+      type: EManagePositionType.Supply,
+    },
+  );
+
+  act(() => result.current.handleAction('borrow'));
+  expect(mockPushToEarnLoanRouter).not.toHaveBeenCalled();
+  expect(mockPushToBorrowManagePosition).toHaveBeenLastCalledWith(
+    mockNavigation,
+    expect.objectContaining({ type: EManagePositionType.Borrow }),
+  );
 });
