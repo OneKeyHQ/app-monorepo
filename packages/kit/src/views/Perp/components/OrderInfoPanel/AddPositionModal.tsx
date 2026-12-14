@@ -560,6 +560,7 @@ const AddPositionForm = memo(
       }
       setIsSubmitting(true);
       try {
+        const expectedSigner = actions.current.captureOrderSigner();
         await ensureTradingEnabled();
         const latestTargetData = await fetchTargetAssetData();
         const latestAssetData = latestTargetData.data;
@@ -635,6 +636,7 @@ const AddPositionForm = memo(
         const orderParams = {
           coin,
           expectedAccountAddress: accountAddress,
+          expectedSigner,
           isBuy,
           size: latestValidation.size,
           price: latestPrice,

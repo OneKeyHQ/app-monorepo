@@ -239,6 +239,7 @@ export function useOpenOrderActions(
 
       await runTask(async () => {
         const { coin, oid } = order;
+        const expectedSigner = actions.current.captureOrderSigner();
         const meta = await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
           coin,
         });
@@ -272,6 +273,7 @@ export function useOpenOrderActions(
               newPrice: target.price,
               expiresAfter: target.time + PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS,
               expectedAccountAddress,
+              expectedSigner,
             })
             .catch(() => undefined);
           return result !== 'expired';

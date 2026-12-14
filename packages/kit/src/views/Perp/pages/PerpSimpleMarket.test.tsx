@@ -59,6 +59,7 @@ let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
 const sdkOrder = perpsTestSdk.order;
 const ordersClose = jest.fn();
+const getMarketOrderReferencePrice = jest.fn().mockResolvedValue('50000');
 const getOrderSigner = jest.fn();
 const cancelOrder = jest.fn();
 const getSymbolsMetaMap = jest.fn();
@@ -317,7 +318,7 @@ const mocks = {
       serviceHyperliquidExchange: { ordersClose },
       serviceHyperliquid: {
         getSymbolsMetaMap,
-        getMarketOrderReferencePrice: async () => '50000',
+        getMarketOrderReferencePrice,
         updateTokenSelectorFavorite,
       },
     },
@@ -810,6 +811,12 @@ it.each(['Easy', 'Pro'] as const)(
       const dialog = render(<>{closeContent}</>);
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
+      getMarketOrderReferencePrice.mockClear();
+      getOrderSigner.mockReturnValue(undefined);
+      await act(async () => confirm());
+      expect(getMarketOrderReferencePrice).not.toHaveBeenCalled();
+      const mainSigner = { accountId: externalId, mode: 'main' };
+      getOrderSigner.mockReturnValue(mainSigner);
       await exchange.setup({
         userAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         userAccountId: externalId,
@@ -824,6 +831,17 @@ it.each(['Easy', 'Pro'] as const)(
         userAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         userAccountId: externalId,
       });
+      getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'agent' });
+      getMarketOrderReferencePrice.mockImplementationOnce(async () => {
+        getOrderSigner.mockReturnValue(mainSigner);
+        return '50000';
+      });
+      await act(async () => {
+        await expect(confirm()).rejects.toThrow(
+          'active_trading_account_changed__msg',
+        );
+      });
+      expect(sdkOrder).not.toHaveBeenCalled();
       await act(async () => confirm());
       expect(sdkOrder).toHaveBeenCalledTimes(1);
       expect(sdkOrder).toHaveBeenCalledWith(

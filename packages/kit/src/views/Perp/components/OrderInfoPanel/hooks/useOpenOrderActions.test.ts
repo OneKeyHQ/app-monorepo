@@ -259,6 +259,7 @@ describe('Chase exchange deadline', () => {
     jest.useFakeTimers({ now: exchangeTime + 2000 });
     globalThis.$onekeyIsInBackground = true;
     mockSkipOrderConfirm = false;
+    mockCaptureSigner.mockReturnValue({ accountId: 'wallet', mode: 'main' });
     const service = createPerpsTestExchange(
       backgroundApiProxy.serviceHyperliquid,
     );
@@ -349,6 +350,36 @@ describe('Chase exchange deadline', () => {
         }),
         { expiresAfter: exchangeTime + 30_000 },
       );
+    },
+  );
+
+  it.each([true, false])(
+    'keeps the original signer through Chase pricing with skipOrderConfirm=%s',
+    async (skip) => {
+      mockSkipOrderConfirm = skip;
+      const signer = { accountId: 'wallet', mode: 'agent' };
+      mockCaptureSigner.mockReturnValue(signer);
+      mockFetchBook.mockImplementationOnce(async () => {
+        mockCaptureSigner.mockReturnValue({ ...signer, mode: 'main' });
+        return {
+          levels: [[{ px: '100' }], [{ px: '101' }]],
+          time: exchangeTime,
+        };
+      });
+      await openChase();
+      if (!skip) {
+        const [{ renderContent, onConfirm }] = jest.mocked(Dialog.show).mock
+          .calls[0];
+        render(renderContent);
+        jest.advanceTimersByTime(PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS + 1);
+        await act(async () => onConfirm?.(dialogInstance));
+        expect(mockAmend).not.toHaveBeenCalled();
+        await act(async () => onConfirm?.(dialogInstance));
+      }
+      expect(mockAmend).toHaveBeenCalledWith(
+        expect.objectContaining({ expectedSigner: signer }),
+      );
+      expect(mockModify).not.toHaveBeenCalled();
     },
   );
 

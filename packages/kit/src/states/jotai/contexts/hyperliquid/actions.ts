@@ -103,6 +103,7 @@ import {
   EPerpsSizeInputMode,
   ETriggerOrderType,
   type IL2BookOptions,
+  type IOrderCloseParams,
   type IOrderOpenParams,
   type IPerpOrderBookTickOptionPersist,
   type IPerpsPositionSession,
@@ -3476,13 +3477,16 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
   );
 
   placeOrderByCoin = contextAtomMethod(
-    async (_get, _set, params: IPlaceOrderByCoinParams) => {
+    async (
+      _get,
+      _set,
+      params: IPlaceOrderByCoinParams & { expectedSigner: IPerpsOrderSigner },
+    ) => {
       return withToast({
         asyncFn: () =>
-          backgroundApiProxy.serviceHyperliquidExchange.placeOrderByCoin({
-            ...params,
-            expectedSigner: captureOrderSigner(),
-          }),
+          backgroundApiProxy.serviceHyperliquidExchange.placeOrderByCoin(
+            params,
+          ),
         actionType: EActionType.ORDER_OPEN,
       });
     },
@@ -4260,34 +4264,20 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
   ordersClose = contextAtomMethod(
     async (
-      get,
-      set,
-      params: {
-        assetId: number;
-        isBuy: boolean;
-        size: string;
-        midPx?: string;
-        limitPx?: string;
-        slippage?: number;
-      }[],
-      analyticsContext: IPerpsTradeAnalyticsContext & {
-        expectedAccountAddress?: string;
-        expectedSigner?: IPerpsOrderSigner;
-      } = {},
+      _get,
+      _set,
+      params: IOrderCloseParams[],
+      context: IPerpsTradeAnalyticsContext & {
+        expectedAccountAddress: string;
+        expectedSigner: IPerpsOrderSigner;
+      },
     ) => {
       return withToast({
-        asyncFn: async () => {
-          const result =
-            await backgroundApiProxy.serviceHyperliquidExchange.ordersClose(
-              params,
-              {
-                ...analyticsContext,
-                expectedSigner:
-                  analyticsContext.expectedSigner ?? captureOrderSigner(),
-              },
-            );
-          return result;
-        },
+        asyncFn: () =>
+          backgroundApiProxy.serviceHyperliquidExchange.ordersClose(
+            params,
+            context,
+          ),
         actionType: params[0]?.limitPx
           ? EActionType.LIMIT_ORDER_CLOSE
           : EActionType.ORDERS_CLOSE,
@@ -4363,11 +4353,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         newPrice: string;
         expiresAfter: number;
         expectedAccountAddress: string;
+        expectedSigner: IPerpsOrderSigner;
       },
     ) => {
       return withToast({
         asyncFn: async () => {
-          const expectedSigner = captureOrderSigner();
           const existing = await this.findChartOrder(
             get,
             params.oid,
@@ -4410,7 +4400,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               amendKind,
               cloid: existing.cloid,
               expectedAccountAddress: params.expectedAccountAddress,
-              expectedSigner,
+              expectedSigner: params.expectedSigner,
             })
             .catch((error: unknown) => {
               if (

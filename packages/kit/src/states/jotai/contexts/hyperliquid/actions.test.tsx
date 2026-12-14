@@ -103,6 +103,10 @@ const mockRequestPositionSnapshot = jest.fn<
   Promise<void>,
   [IPerpsPositionSession]
 >();
+const mockPlaceOrderByCoin = jest.fn<
+  Promise<unknown>,
+  Parameters<ReturnType<typeof createPerpsTestExchange>['placeOrderByCoin']>
+>();
 const mockOrdersClose = jest.fn<
   Promise<unknown>,
   Parameters<ReturnType<typeof createPerpsTestExchange>['ordersClose']>
@@ -339,6 +343,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHyperliquidExchange: {
+      placeOrderByCoin: (...args: Parameters<typeof mockPlaceOrderByCoin>) =>
+        mockPlaceOrderByCoin(...args),
       ordersClose: (...args: Parameters<typeof mockOrdersClose>) =>
         mockOrdersClose(...args),
       amendOrderPriceByOid: (...args: unknown[]) =>
@@ -3237,6 +3243,22 @@ describe('useHyperliquidActions open orders', () => {
     return { result, order, store };
   }
 
+  it('forwards the original Main signer for an add or reverse order after switching to Agent', async () => {
+    const { result, order } = setup();
+    mockPlaceOrderByCoin.mockResolvedValueOnce({ status: 'ok' });
+    const params = {
+      coin: order.coin,
+      expectedAccountAddress: accountAddress,
+      expectedSigner: { ...pageSigner, mode: 'main' },
+      isBuy: true,
+      size: order.sz,
+      price: order.limitPx,
+      orderType: 'market',
+    } as const;
+    await result.current.current.placeOrderByCoin(params);
+    expect(mockPlaceOrderByCoin).toHaveBeenCalledWith(params);
+  });
+
   it('keeps current DEX orders when a previous account sends a late frame', async () => {
     const { result, order, store } = setup();
     jest.spyOn(spotActiveOpenOrdersAtom, 'set').mockResolvedValue(undefined);
@@ -3272,6 +3294,7 @@ describe('useHyperliquidActions open orders', () => {
     'chases %s at %s only when price or TIF changes',
     async (tif, newPrice, shouldAmend) => {
       const { result, order } = setup({ tif });
+      const expectedSigner = { ...pageSigner, mode: 'main' } as const;
       await act(async () => {
         await result.current.current.chaseOrder({
           coin: order.coin,
@@ -3279,6 +3302,7 @@ describe('useHyperliquidActions open orders', () => {
           expiresAfter: Date.now() + 30_000,
           newPrice,
           expectedAccountAddress: accountAddress,
+          expectedSigner,
         });
       });
 
@@ -3290,7 +3314,7 @@ describe('useHyperliquidActions open orders', () => {
         expect(mockAmendOrderPriceByOid).toHaveBeenCalledWith(
           expect.objectContaining({
             newPrice,
-            expectedSigner: pageSigner,
+            expectedSigner,
             amendKind: { kind: 'limit', tif: 'Alo' },
           }),
         );
@@ -3315,6 +3339,7 @@ describe('useHyperliquidActions open orders', () => {
           oid: order.oid,
           expiresAfter: Date.now() + 30_000,
           newPrice: '100.00',
+          expectedSigner: pageSigner,
           expectedAccountAddress:
             scenario === 'changed account' ? '0xdef0' : accountAddress,
         }),
