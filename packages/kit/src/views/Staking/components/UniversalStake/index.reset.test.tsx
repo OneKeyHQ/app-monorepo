@@ -416,6 +416,13 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
+// The in-app keypad is native only, so these renders never show it
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountKeypad: () => null,
+  AmountKeypadPanel: () => null,
+  AmountKeypadShortcut: () => null,
+  AmountRejectShake: () => null,
+}));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
   calcPercentBalance: jest.fn(),
@@ -603,6 +610,7 @@ jest.mock('../StakingAmountInput', () => ({
   },
   useOnBlurAmountValue: () => jest.fn(),
 }));
+jest.mock('../TradeOrBuy', () => ({ TradeOrBuy: () => null }));
 
 const token = {
   uniqueKey: 'usdt',
@@ -7551,14 +7559,13 @@ describe('EtherFi USDT approval reset', () => {
     }
   });
 
-  // The phone design gets the same row (P499, P483), whether its panel has
-  // shipped or not: the row is the form's only way to a short balance
-  // (WAYS-02)
+  // The phone design gets the same row (P499, P483) once its panel phase is
+  // active; while the phase is off, native keeps TradeOrBuy instead
   it.each([
     { isPhoneSheet: true, showsWays: true },
-    { isPhoneSheet: false, showsWays: true },
+    { isPhoneSheet: false, showsWays: false },
   ])(
-    'runs the ways on native, the phone panel shipped or not: $isPhoneSheet',
+    'runs the ways on native only when the phone panel phase is on: $isPhoneSheet',
     ({ isPhoneSheet, showsWays }) => {
       const initialNative = platformEnv.isNative;
       platformEnv.isNative = true;

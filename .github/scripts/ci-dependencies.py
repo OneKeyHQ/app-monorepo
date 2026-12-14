@@ -61,6 +61,44 @@ def dependency_inputs(root, ref=None, legacy=False):
         yield name, data
 
 
+NON_INSTALL_MANIFEST_FIELDS = frozenset({
+    'description', 'keywords', 'author', 'contributors',
+    'homepage', 'repository', 'bugs', 'license', 'lint-staged',
+})
+INSTALL_SCRIPT_KEYS = frozenset({
+    'preinstall', 'install', 'postinstall', 'prepare',
+    'preprepare', 'postprepare', 'prepack', 'postpack',
+    'prepublish', 'prepublishOnly', 'dependencies',
+    'setup:dependencies', 'setup:env', 'copy:inject', 'fonts:sync',
+})
+
+
+def normalize_package_manifest(data, *, compatible=False):
+    try:
+        manifest = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(manifest, dict):
+        return data
+    for field in NON_INSTALL_MANIFEST_FIELDS:
+        manifest.pop(field, None)
+    scripts = manifest.get('scripts')
+    if isinstance(scripts, dict):
+        install_scripts = {
+            key: value for key, value in scripts.items()
+            if key in INSTALL_SCRIPT_KEYS or key.startswith('postinstall')
+        }
+        if install_scripts:
+            manifest['scripts'] = install_scripts
+        else:
+            manifest.pop('scripts', None)
+    if compatible:
+        for field in ['dependencies', 'devDependencies', 'optionalDependencies',
+                      'peerDependencies', 'resolutions']:
+            manifest.pop(field, None)
+    return json.dumps(manifest, sort_keys=True).encode()
+
+
 def fingerprint(root, runtime, compatible=False, ref=None, legacy=False):
     # Source-dependent postinstall outputs are regenerated on every checkout.
     digest = hashlib.sha256(json.dumps(runtime, sort_keys=True).encode())
@@ -74,7 +112,9 @@ def fingerprint(root, runtime, compatible=False, ref=None, legacy=False):
                            or name == '.github/scripts/ci-dependencies.py'
                            or name.startswith('.github/actions/install-dependencies/')):
             continue
-        if compatible and Path(name).name == 'package.json':
+        if not legacy and Path(name).name == 'package.json':
+            data = normalize_package_manifest(data, compatible=compatible)
+        elif compatible and Path(name).name == 'package.json':
             manifest = json.loads(data)
             for field in ['dependencies', 'devDependencies', 'optionalDependencies',
                           'peerDependencies', 'resolutions']:

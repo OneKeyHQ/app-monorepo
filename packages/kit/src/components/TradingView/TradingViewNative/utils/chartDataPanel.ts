@@ -1,7 +1,7 @@
 import {
+  TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE as FONT_SIZE,
   TRADING_VIEW_NATIVE_DATA_PANEL_HORIZONTAL_PADDING as HORIZONTAL_PADDING,
   TRADING_VIEW_NATIVE_DATA_PANEL_LABEL_VALUE_GAP as LABEL_VALUE_GAP,
-  TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE as LEGEND_FONT_SIZE,
   TRADING_VIEW_NATIVE_DATA_PANEL_MARGIN as MARGIN,
   TRADING_VIEW_NATIVE_DATA_PANEL_MIN_WIDTH as MIN_WIDTH,
   TRADING_VIEW_NATIVE_DATA_PANEL_RADIUS as RADIUS,
@@ -30,7 +30,8 @@ export interface ITradingViewNativeDataPanelLayout {
 /**
  * Places the panel in the top corner of the plot away from the crosshair: at
  * the left while the crosshair is in the right half, at the right otherwise,
- * so the candle it describes stays in view.
+ * so the candle it describes stays in view. `measureTextWidth` measures with
+ * the panel's own font (`dataPanel`).
  */
 export function getTradingViewNativeDataPanelLayout({
   crosshairX,
@@ -93,7 +94,7 @@ export function getTradingViewNativeDataPanelLayout({
         y +
         VERTICAL_PADDING +
         index * ROW_HEIGHT +
-        (ROW_HEIGHT + LEGEND_FONT_SIZE) / 2 -
+        (ROW_HEIGHT + FONT_SIZE) / 2 -
         2,
       valueX: x + width - HORIZONTAL_PADDING - valueWidths[index],
     })),
@@ -131,18 +132,19 @@ export function appendTradingViewNativeDataPanelCommands({
       y: rect.y + 0.5,
     },
   );
+  // Labels and values share one color; only the change rows take the trend's.
   for (const row of layout.rows) {
     commands.push(
       {
-        font: 'legend',
+        font: 'dataPanel',
         kind: 'text',
-        paint: 'axisText',
+        paint: 'dataPanelText',
         text: row.label,
         x: row.labelX,
         y: row.textBaselineY,
       },
       {
-        font: 'legend',
+        font: 'dataPanel',
         kind: 'text',
         paint:
           row.valueColorRole === 'trend' ? trendValuePaint : 'dataPanelText',

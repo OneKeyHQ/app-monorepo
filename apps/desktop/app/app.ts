@@ -1060,7 +1060,9 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     if (isFloatingChartWindowRequest(details)) {
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: getFloatingChartWindowOptions(),
+        overrideBrowserWindowOptions: getFloatingChartWindowOptions(
+          details.features,
+        ),
       };
     }
     void openExternalUrl(details.url);

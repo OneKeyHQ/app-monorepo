@@ -441,9 +441,32 @@ describe('useWithdrawOrderInWindow', () => {
     expect(result.current('Babylon')).toBe(false);
   });
 
-  it('lists them off native whatever the phase', () => {
+  it('lists them off native on wide screens whatever the phase', () => {
     platformEnv.isNative = false;
     const { result } = renderHook(() => useWithdrawOrderInWindow());
     expect(result.current('Stakefish')).toBe(true);
+  });
+
+  it('keeps narrow web (< 768 px) on the order picker until sheets are on', () => {
+    platformEnv.isNative = false;
+    const originalMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+    }));
+    try {
+      const offHook = renderHook(() => useWithdrawOrderInWindow());
+      expect(offHook.result.current('Stakefish')).toBe(false);
+      offHook.unmount();
+
+      mockDevSettings.enabled = true;
+      mockDevSettings.settings = { earnPhonePhases: { sheets: true } };
+      const onHook = renderHook(() => useWithdrawOrderInWindow());
+      expect(onHook.result.current('Stakefish')).toBe(true);
+    } finally {
+      globalThis.matchMedia = originalMatchMedia;
+    }
   });
 });

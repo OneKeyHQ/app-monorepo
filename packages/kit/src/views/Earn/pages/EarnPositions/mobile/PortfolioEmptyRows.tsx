@@ -1,4 +1,5 @@
 import { Empty, Stack, XStack, YStack } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnEmptyState } from '../../../components/EarnEmptyState';
 import {
@@ -73,7 +74,7 @@ export function PortfolioListEmpty({
 }) {
   const isTableLayout = usePortfolioTableLayout();
   const isPhoneDesign = usePortfolioPhoneDesign();
-  if (isTableLayout) {
+  if (isTableLayout && !platformEnv.isNative) {
     return <PortfolioEmptyRows title={title} testID={testID} />;
   }
   if (isPhoneDesign) {

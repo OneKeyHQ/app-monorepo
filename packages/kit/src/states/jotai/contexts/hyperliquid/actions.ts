@@ -7,6 +7,7 @@ import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ContextJotaiActionsBase } from '@onekeyhq/kit/src/states/jotai/utils/ContextJotaiActionsBase';
+import { readPerpsMarketSnapshot } from '@onekeyhq/kit/src/views/Perp/utils/perpsCachedData';
 import { isPerpsOrderFormDataOfInstrument } from '@onekeyhq/kit/src/views/Perp/utils/perpsMarketDataFreshness';
 import { buildPerpsAssetCtxsByDexFromAllDexsSnapshot } from '@onekeyhq/kit/src/views/Perp/utils/tokenSelectorInitialListCache';
 import {
@@ -35,7 +36,6 @@ import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { makeTimeoutPromise } from '@onekeyhq/shared/src/background/backgroundUtils';
 import { PERPS_FILTERED_LEDGER_TYPES } from '@onekeyhq/shared/src/consts/perp';
 import {
-  PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS,
   PERPS_L2_BOOK_SNAPSHOT_CACHE_WRITE_INTERVAL_MS,
   PERPS_L2_BOOK_SWR_CACHE_MAX_AGE_MS,
 } from '@onekeyhq/shared/src/consts/perpCache';
@@ -44,6 +44,7 @@ import { normalizeErrorProps } from '@onekeyhq/shared/src/errors/utils/errorUtil
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { redactErrorMessageForLocalLog } from '@onekeyhq/shared/src/logger/utils/redactErrorMessage';
 import {
   markPerpsColdStartPerf,
   markPerpsColdStartPerfOnce,
@@ -658,6 +659,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           await backgroundApiProxy.serviceHyperliquidSubscription.recoverSubscriptionsAfterLivenessProof(
             {
               disabledCount: params.subscriptionRecoveryProof.disabledCount,
+              switchingToCoin: params.instrument.coin,
             },
           );
         if (recovered) {
@@ -1172,10 +1174,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     }
 
     markPerpsColdStartPerf('favorites_bar_all_dexs_asset_ctxs_cache_start');
-    const entry =
-      await backgroundApiProxy.simpleDb.perp.getAllDexsAssetCtxsSnapshotCache({
-        maxAgeMs: PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS,
-      });
+    const entry = await readPerpsMarketSnapshot();
     if (!entry?.data) {
       markPerpsColdStartPerf('favorites_bar_all_dexs_asset_ctxs_cache_miss');
       return false;
@@ -2764,7 +2763,13 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         }
       }
 
-      await this.loadTwapData.call(set);
+      // Let the caller check account status while TWAP data loads.
+      void this.loadTwapData.call(set).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        defaultLogger.app.error.log(
+          `Failed to load TWAP data after account selection: ${redactErrorMessageForLocalLog(message)}`,
+        );
+      });
       return account;
     },
   );

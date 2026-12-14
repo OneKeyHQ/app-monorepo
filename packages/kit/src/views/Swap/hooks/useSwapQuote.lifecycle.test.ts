@@ -7,6 +7,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
+import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   EProtocolOfExchange,
   ESwapApproveTransactionStatus,
@@ -868,26 +869,32 @@ describe.each([false, true])(
 
     it('resumes native Pro market input even when generic Swap amounts are empty', () => {
       if (!isNative) return;
-      (globalThis as unknown as { __swapQuoteType?: string }).__swapQuoteType =
-        'limit';
-      (
-        globalThis as unknown as { __swapQuoteProTradeType?: string }
-      ).__swapQuoteProTradeType = 'market';
-      (
-        globalThis as unknown as { __swapQuoteProAmount?: string }
-      ).__swapQuoteProAmount = '1';
-      const { result, rerender, unmount } = renderHook(() => {
-        useSwapQuote();
-        return useSwapActions().current;
-      });
-      act(() => getTabFocusCallback()(true, false));
-      jest.mocked(result.current.resumeQuoteAction).mockClear();
-      lockFixture.__swapQuoteLocked = true;
-      rerender(undefined);
-      lockFixture.__swapQuoteLocked = false;
-      rerender(undefined);
-      expect(result.current.resumeQuoteAction).toHaveBeenCalledTimes(1);
-      unmount();
+      swapProFeatureConfig.enabled = true;
+      try {
+        (
+          globalThis as unknown as { __swapQuoteType?: string }
+        ).__swapQuoteType = 'limit';
+        (
+          globalThis as unknown as { __swapQuoteProTradeType?: string }
+        ).__swapQuoteProTradeType = 'market';
+        (
+          globalThis as unknown as { __swapQuoteProAmount?: string }
+        ).__swapQuoteProAmount = '1';
+        const { result, rerender, unmount } = renderHook(() => {
+          useSwapQuote();
+          return useSwapActions().current;
+        });
+        act(() => getTabFocusCallback()(true, false));
+        jest.mocked(result.current.resumeQuoteAction).mockClear();
+        lockFixture.__swapQuoteLocked = true;
+        rerender(undefined);
+        lockFixture.__swapQuoteLocked = false;
+        rerender(undefined);
+        expect(result.current.resumeQuoteAction).toHaveBeenCalledTimes(1);
+        unmount();
+      } finally {
+        swapProFeatureConfig.enabled = false;
+      }
     });
 
     it('removes listeners when a focused route is unmounted without a blur', () => {

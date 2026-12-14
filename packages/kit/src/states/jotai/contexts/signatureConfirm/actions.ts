@@ -198,6 +198,7 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isInsufficientTokenBalance?: boolean;
         fillUpTokenBalance?: string;
         isSubmitting?: boolean;
+        isSubsidyLoginPending?: boolean;
         isSendNativeTokenOnly?: boolean;
         fillUpNativeBalance?: string;
         maxFeeNative?: string;

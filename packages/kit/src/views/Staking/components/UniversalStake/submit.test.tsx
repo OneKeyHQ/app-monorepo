@@ -218,6 +218,13 @@ jest.mock('@onekeyhq/kit/src/utils/botWalletWarningDialog', () => ({}));
 jest.mock('@onekeyhq/kit/src/utils/waitForTxFinalStatus', () => ({
   waitForTxFinalStatus: async () => EOnChainHistoryTxStatus.Success,
 }));
+// The in-app keypad is native only, so these renders never show it
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountKeypad: () => null,
+  AmountKeypadPanel: () => null,
+  AmountKeypadShortcut: () => null,
+  AmountRejectShake: () => null,
+}));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
 }));
@@ -288,6 +295,7 @@ jest.mock('../StakeProgress', () => ({
   StakeProgress: () => null,
   StakeTaskProgress: () => null,
 }));
+jest.mock('../TradeOrBuy', () => ({ TradeOrBuy: () => null }));
 jest.mock('../ManagePageV2ReceiveInput', () => ({
   ManagePageV2ReceiveInput: () => null,
 }));

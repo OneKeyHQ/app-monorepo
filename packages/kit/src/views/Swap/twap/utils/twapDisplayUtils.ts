@@ -1,0 +1,512 @@
+import BigNumber from 'bignumber.js';
+
+import type { IBadgeType } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
+import { formatBalance } from '@onekeyhq/shared/src/utils/numberUtils';
+import {
+  formatSwapTwapDuration,
+  getSwapTwapOrderProgress,
+  isSwapTwapOrderEnded,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+  SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MIN_PARTS,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderPart,
+  ISwapTwapOrderState,
+  ISwapTwapQuoteResult,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+export const COW_SWAP_PROVIDER_NAME = 'Cow Swap';
+export const COW_SWAP_DEFAULT_LOGO_URI =
+  'https://uni.onekey-asset.com/static/logo/CowSwapLogo.png';
+
+const USD_STABLE_SYMBOLS = new Set([
+  'USDC',
+  'USDT',
+  'DAI',
+  'USDS',
+  'USDE',
+  'PYUSD',
+  'FDUSD',
+  'USDC.E',
+  'USDBC',
+]);
+
+export function isTwapUsdStableToken(symbol?: string): boolean {
+  if (!symbol) return false;
+  return USD_STABLE_SYMBOLS.has(symbol.trim().toUpperCase());
+}
+
+export function formatTwapNumber(
+  value: BigNumber.Value | undefined,
+  decimals = 6,
+): string {
+  const bn = new BigNumber(value ?? '');
+  if (!bn.isFinite()) return '0';
+  if (bn.isZero()) return '0';
+  const rounded = bn.decimalPlaces(decimals, BigNumber.ROUND_HALF_UP);
+  const formatted = formatBalance(rounded.toFixed());
+  return formatted.formattedValue || rounded.toFixed();
+}
+
+export function formatTwapAtomAmount(
+  atomAmount: string | undefined,
+  decimals: number,
+  displayDecimals = 6,
+): string {
+  const bn = new BigNumber(atomAmount ?? '0').shiftedBy(-decimals);
+  return formatTwapNumber(bn, displayDecimals);
+}
+
+export function resolveTwapFromToRate({
+  fromToken,
+  toToken,
+  instantRate,
+  fromAmount,
+  toAmount,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  instantRate?: string;
+  fromAmount?: string;
+  toAmount?: string;
+}): BigNumber | undefined {
+  const directRate = new BigNumber(instantRate ?? '');
+  if (directRate.isFinite() && directRate.gt(0)) {
+    return directRate;
+  }
+  const fromBN = new BigNumber(fromAmount ?? '');
+  const toBN = new BigNumber(toAmount ?? '');
+  if (fromBN.isFinite() && fromBN.gt(0) && toBN.isFinite() && toBN.gt(0)) {
+    return toBN.dividedBy(fromBN);
+  }
+  const fromPrice = new BigNumber(fromToken?.price ?? '');
+  const toPrice = new BigNumber(toToken?.price ?? '');
+  if (
+    fromPrice.isFinite() &&
+    fromPrice.gt(0) &&
+    toPrice.isFinite() &&
+    toPrice.gt(0)
+  ) {
+    return fromPrice.dividedBy(toPrice);
+  }
+  return undefined;
+}
+
+export function formatTwapCurrentRate({
+  fromToken,
+  toToken,
+  instantRate,
+  fromAmount,
+  toAmount,
+  inverted,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  instantRate?: string;
+  fromAmount?: string;
+  toAmount?: string;
+  inverted?: boolean;
+}): string | undefined {
+  if (!fromToken || !toToken) return undefined;
+  const fromToRate = resolveTwapFromToRate({
+    fromToken,
+    toToken,
+    instantRate,
+    fromAmount,
+    toAmount,
+  });
+  if (!fromToRate || !fromToRate.isFinite() || fromToRate.lte(0)) {
+    return undefined;
+  }
+  const defaultBaseIsTo =
+    isTwapUsdStableToken(fromToken.symbol) &&
+    !isTwapUsdStableToken(toToken.symbol);
+  const showToAsBase = inverted ? !defaultBaseIsTo : defaultBaseIsTo;
+  if (showToAsBase) {
+    const inverse = new BigNumber(1).dividedBy(fromToRate);
+    return `1 ${toToken.symbol} = ${formatTwapNumber(inverse, 6)} ${fromToken.symbol}`;
+  }
+  return `1 ${fromToken.symbol} = ${formatTwapNumber(fromToRate, 6)} ${toToken.symbol}`;
+}
+
+export interface ITwapSchedulePreviewRow {
+  partNumber: number;
+  offsetLabel?: string;
+  sellAmountText: string;
+  buyEstimateText?: string;
+}
+
+export function buildTwapSchedulePreviewRows({
+  fromToken,
+  toToken,
+  fromAmount,
+  toAmount,
+  instantRate,
+  quote,
+  numberOfParts,
+  intervalSeconds,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  fromAmount?: string;
+  toAmount?: string;
+  instantRate?: string;
+  quote?: ISwapTwapQuoteResult;
+  numberOfParts: number;
+  intervalSeconds: number;
+}): ITwapSchedulePreviewRow[] {
+  const safeParts = Math.max(
+    SWAP_TWAP_MIN_PARTS,
+    Math.min(
+      SWAP_TWAP_MAX_PARTS,
+      Number.isInteger(numberOfParts) ? numberOfParts : SWAP_TWAP_MIN_PARTS,
+    ),
+  );
+  const cowTwap = quote?.quoteResultCtx?.cowTwap;
+  const hasMatchingServerSchedule = Boolean(
+    cowTwap &&
+    cowTwap.numberOfParts === safeParts &&
+    cowTwap.timeBetweenParts === intervalSeconds,
+  );
+
+  const sellSymbol = fromToken?.symbol ?? quote?.fromTokenInfo?.symbol ?? '';
+  const buySymbol = toToken?.symbol ?? quote?.toTokenInfo?.symbol ?? '';
+
+  if (hasMatchingServerSchedule && cowTwap) {
+    const serverParts = cowTwap.numberOfParts;
+    const serverIntervalSeconds = cowTwap.timeBetweenParts;
+    const fromDecimals =
+      quote?.fromTokenInfo?.decimals ?? fromToken?.decimals ?? 0;
+    const toDecimals = quote?.toTokenInfo?.decimals ?? toToken?.decimals ?? 0;
+
+    const partSellText = `${formatTwapAtomAmount(
+      cowTwap.partSellAmount,
+      fromDecimals,
+      6,
+    )} ${sellSymbol}`.trim();
+
+    let serverPartBuy: BigNumber | null = null;
+    const totalBuyAtoms = new BigNumber(
+      quote?.quoteResultCtx?.cowSwapQuoteToAmount ?? '',
+    );
+    const totalBuyDecimal = new BigNumber(quote?.toAmount ?? toAmount ?? '');
+    if (totalBuyAtoms.isFinite() && totalBuyAtoms.gt(0)) {
+      serverPartBuy = totalBuyAtoms
+        .dividedBy(serverParts)
+        .shiftedBy(-toDecimals);
+    } else if (totalBuyDecimal.isFinite() && totalBuyDecimal.gt(0)) {
+      serverPartBuy = totalBuyDecimal.dividedBy(serverParts);
+    }
+    const partBuyText =
+      serverPartBuy && buySymbol
+        ? `${formatTwapNumber(serverPartBuy, 6)} ${buySymbol}`
+        : undefined;
+
+    return Array.from({ length: serverParts }, (_, index) => ({
+      partNumber: index + 1,
+      offsetLabel:
+        index === 0
+          ? undefined
+          : `+${formatSwapTwapDuration(index * serverIntervalSeconds)}`,
+      sellAmountText: partSellText,
+      buyEstimateText: partBuyText,
+    }));
+  }
+
+  // Fallback only when the server quote did not generate `cowTwap` (e.g. while
+  // loading or when `/swap/v1/quote` returned an error without schedule data).
+  const totalSell = new BigNumber(quote?.fromAmount ?? fromAmount ?? '0');
+  const validSell = totalSell.isFinite() && totalSell.gt(0) ? totalSell : null;
+  const resolvedToAmount = quote?.toAmount ?? toAmount;
+  const resolvedInstantRate = quote?.instantRate ?? instantRate;
+  const rate = resolveTwapFromToRate({
+    fromToken,
+    toToken,
+    instantRate: resolvedInstantRate,
+    fromAmount: quote?.fromAmount ?? fromAmount,
+    toAmount: resolvedToAmount,
+  });
+  const totalBuy = new BigNumber(resolvedToAmount ?? '');
+  let resolvedTotalBuy: BigNumber | null = null;
+  if (totalBuy.isFinite() && totalBuy.gt(0)) {
+    resolvedTotalBuy = totalBuy;
+  } else if (validSell && rate) {
+    resolvedTotalBuy = validSell.multipliedBy(rate);
+  }
+
+  const partSellText =
+    validSell && sellSymbol
+      ? `${formatTwapNumber(validSell.dividedBy(safeParts), 6)} ${sellSymbol}`
+      : `0 ${sellSymbol}`.trim();
+  const partBuyText =
+    resolvedTotalBuy && buySymbol
+      ? `${formatTwapNumber(resolvedTotalBuy.dividedBy(safeParts), 6)} ${buySymbol}`
+      : undefined;
+
+  return Array.from({ length: safeParts }, (_, index) => ({
+    partNumber: index + 1,
+    offsetLabel:
+      index === 0
+        ? undefined
+        : `+${formatSwapTwapDuration(index * intervalSeconds)}`,
+    sellAmountText: partSellText,
+    buyEstimateText: partBuyText,
+  }));
+}
+
+export function formatTwapTimeHHmm(unixSeconds: number): string {
+  return formatDate(new Date(unixSeconds * 1000), {
+    onlyTime: true,
+    hideSeconds: true,
+  });
+}
+
+export function formatTwapEndedDate(unixSeconds: number): string {
+  if (!unixSeconds || !Number.isFinite(unixSeconds)) return '--';
+  return formatDate(new Date(unixSeconds * 1000), {
+    hideYear: true,
+    hideSeconds: true,
+  });
+}
+
+export function formatTwapNextPartCountdown({
+  validFromSeconds,
+  nowMs = Date.now(),
+}: {
+  validFromSeconds?: number;
+  nowMs?: number;
+}): string {
+  if (!validFromSeconds || !Number.isFinite(validFromSeconds)) {
+    return '--';
+  }
+  const timeStr = formatTwapTimeHHmm(validFromSeconds);
+  const diffSeconds = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
+  if (diffSeconds < 60) {
+    return `${timeStr} · in <1 min`;
+  }
+  const totalMinutes = Math.ceil(diffSeconds / 60);
+  if (totalMinutes < 60) {
+    return `${timeStr} · in ${totalMinutes} min`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const remMinutes = totalMinutes % 60;
+  if (hours < 24) {
+    return remMinutes > 0
+      ? `${timeStr} · in ${hours}h ${remMinutes}m`
+      : `${timeStr} · in ${hours}h`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0
+    ? `${timeStr} · in ${days}d ${remHours}h`
+    : `${timeStr} · in ${days}d`;
+}
+
+export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
+  badgeType: IBadgeType;
+  labelKey: ETranslations;
+} {
+  switch (status) {
+    case ESwapTwapOrderStatus.FILLED:
+      return {
+        badgeType: 'success',
+        labelKey: ETranslations.Limit_order_status_filled,
+      };
+    case ESwapTwapOrderStatus.PARTIALLY_FILLED:
+      return {
+        badgeType: 'warning',
+        labelKey: ETranslations.Limit_order_history_status_partially_filled,
+      };
+    case ESwapTwapOrderStatus.EXPIRED:
+      return {
+        badgeType: 'warning',
+        labelKey: ETranslations.Limit_order_status_expired,
+      };
+    case ESwapTwapOrderStatus.CANCELLED:
+      return {
+        badgeType: 'critical',
+        labelKey: ETranslations.Limit_order_status_cancelled,
+      };
+    case ESwapTwapOrderStatus.OPEN:
+    default:
+      return {
+        badgeType: 'info',
+        labelKey: ETranslations.Limit_order_status_open,
+      };
+  }
+}
+
+export function getTwapPartStatusBadgeConfig(
+  status: ESwapTwapPartStatus,
+  hasWarning = false,
+): {
+  badgeType: IBadgeType;
+  labelKey: ETranslations;
+} {
+  switch (status) {
+    case ESwapTwapPartStatus.FILLED:
+      return {
+        badgeType: 'success',
+        labelKey: ETranslations.Limit_order_status_filled,
+      };
+    case ESwapTwapPartStatus.SKIPPED:
+      return {
+        badgeType: 'warning',
+        labelKey: ETranslations.label_skipped,
+      };
+    case ESwapTwapPartStatus.OPEN:
+      return {
+        badgeType: 'info',
+        labelKey: ETranslations.Limit_order_status_open,
+      };
+    case ESwapTwapPartStatus.CANCELLED:
+      return {
+        badgeType: 'default',
+        labelKey: ETranslations.Limit_order_status_cancelled,
+      };
+    case ESwapTwapPartStatus.PENDING:
+    default:
+      return {
+        badgeType: hasWarning ? 'warning' : 'default',
+        labelKey: ETranslations.global_pending,
+      };
+  }
+}
+
+export interface ITwapNextPartWarning {
+  kind: 'balance' | 'allowance';
+  partNumber: number;
+  validFrom: number;
+  timeText: string;
+  deficitDisplayAmount: string;
+  requiredApproveAmount: string;
+}
+
+export function evaluateTwapNextPartWarning({
+  order,
+  walletBalance,
+  allowance,
+}: {
+  order: ISwapTwapLocalOrder;
+  walletBalance?: string;
+  allowance?: string;
+}): ITwapNextPartWarning | undefined {
+  const state = order.lastState;
+  if (!state || isSwapTwapOrderEnded(state.status) || order.cancelTxId) {
+    return undefined;
+  }
+  const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
+    (part) => part.status === ESwapTwapPartStatus.PENDING,
+  );
+  if (!nextPendingPart) {
+    return undefined;
+  }
+  const decimals = order.fromToken.decimals;
+  const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
+    -decimals,
+  );
+  if (!partSellDecimal.isFinite() || partSellDecimal.lte(0)) {
+    return undefined;
+  }
+  const { unsoldSellAmount } = getSwapTwapOrderProgress(state);
+  const unsoldDecimal = BigNumber.max(
+    new BigNumber(unsoldSellAmount).shiftedBy(-decimals),
+    partSellDecimal,
+  );
+
+  if (walletBalance !== undefined && walletBalance !== '') {
+    const balanceBN = new BigNumber(walletBalance);
+    if (balanceBN.isFinite() && balanceBN.lt(partSellDecimal)) {
+      const deficit = partSellDecimal.minus(BigNumber.max(balanceBN, 0));
+      return {
+        kind: 'balance',
+        partNumber: nextPendingPart.index,
+        validFrom: nextPendingPart.validFrom,
+        timeText: formatTwapTimeHHmm(nextPendingPart.validFrom),
+        deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
+        requiredApproveAmount: unsoldDecimal.toFixed(),
+      };
+    }
+  }
+
+  if (
+    !order.fromToken.isNative &&
+    allowance !== undefined &&
+    allowance !== ''
+  ) {
+    const allowanceBN = new BigNumber(allowance);
+    if (allowanceBN.isFinite() && allowanceBN.lt(partSellDecimal)) {
+      return {
+        kind: 'allowance',
+        partNumber: nextPendingPart.index,
+        validFrom: nextPendingPart.validFrom,
+        timeText: formatTwapTimeHHmm(nextPendingPart.validFrom),
+        deficitDisplayAmount: `${formatTwapNumber(unsoldDecimal, 6)} ${order.fromToken.symbol}`,
+        requiredApproveAmount: unsoldDecimal.toFixed(),
+      };
+    }
+  }
+
+  return undefined;
+}
+
+export function resolveTwapEffectiveOrderState(
+  order: ISwapTwapLocalOrder,
+): ISwapTwapOrderState {
+  if (order.lastState) {
+    return order.lastState;
+  }
+  const totalAtoms = new BigNumber(order.fromTokenAmount || '0')
+    .shiftedBy(order.fromToken.decimals)
+    .integerValue(BigNumber.ROUND_FLOOR);
+  const safeTotal =
+    totalAtoms.isFinite() && totalAtoms.gt(0) ? totalAtoms : new BigNumber(0);
+  const partAtoms = safeTotal.dividedToIntegerBy(
+    Math.max(1, order.numberOfParts),
+  );
+  const t0 = Math.floor(order.createdAt / 1000);
+  const parts: ISwapTwapOrderPart[] = Array.from(
+    { length: order.numberOfParts },
+    (_, idx) => ({
+      index: idx + 1,
+      validFrom: t0 + idx * order.timeBetweenParts,
+      validTo: t0 + (idx + 1) * order.timeBetweenParts,
+      orderUid: '',
+      status:
+        idx === 0 ? ESwapTwapPartStatus.OPEN : ESwapTwapPartStatus.PENDING,
+      sellAmount: partAtoms.toFixed(0),
+      buyAmount: '0',
+      executedSellAmount: '0',
+      executedBuyAmount: '0',
+    }),
+  );
+  return {
+    singleOrderHash: order.id,
+    active: true,
+    status: order.cancelTxId
+      ? ESwapTwapOrderStatus.CANCELLED
+      : ESwapTwapOrderStatus.OPEN,
+    numberOfParts: order.numberOfParts,
+    timeBetweenParts: order.timeBetweenParts,
+    filledParts: 0,
+    totalSellAmount: safeTotal.toFixed(0),
+    executedSellAmount: '0',
+    executedBuyAmount: '0',
+    partSellAmount: partAtoms.toFixed(0),
+    minPartLimit: '0',
+    t0,
+    endTime: t0 + order.numberOfParts * order.timeBetweenParts,
+    sellToken: order.fromToken.contractAddress,
+    buyToken: order.toToken.contractAddress,
+    receiver: order.userAddress,
+    parts,
+  };
+}
