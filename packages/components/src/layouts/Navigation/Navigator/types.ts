@@ -6,7 +6,10 @@ import type { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.e
 import type { IActionListSection } from '../../../actions';
 import type { IKeyOfIcons } from '../../../primitives';
 import type { RouteProp } from '@react-navigation/core';
-import type { ParamListBase } from '@react-navigation/routers';
+import type {
+  ParamListBase,
+  StackNavigationState,
+} from '@react-navigation/routers';
 import type {
   Animated,
   ImageSourcePropType,
@@ -48,6 +51,15 @@ export interface ITabSubNavigatorConfig<
   disable?: boolean;
 }
 
+// Wraps a tab's own stack navigator (React Navigation's navigator `layout`),
+// so a tab can lay a second column beside its screens. Only the props both
+// the native and the JS stack pass are typed, since type checking resolves
+// the JS stack while native builds run the native one.
+export type ITabStackNavigatorLayout = (props: {
+  state: StackNavigationState<ParamListBase>;
+  children: ReactNode;
+}) => ReactElement;
+
 export interface ITabNavigatorConfig<RouteName extends string> {
   name: RouteName;
   tabBarIcon: (focused?: boolean) => IKeyOfIcons;
@@ -56,6 +68,8 @@ export interface ITabNavigatorConfig<RouteName extends string> {
   translationId: ETranslations;
   collapseSideBarTranslationId?: ETranslations;
   children: ITabSubNavigatorConfig<any, any>[] | null;
+  /** Native only: wraps the tab's stack navigator. */
+  navigatorLayout?: ITabStackNavigatorLayout;
   freezeOnBlur?: boolean;
   disable?: boolean;
   hidden?: boolean;
@@ -102,6 +116,8 @@ export interface ITabSubStackNavigatorProps {
   // Set only on a tab's root stack. Stacks nested in a modal already sit inside
   // the modal's own horizontal safe area, so this would inset them twice.
   applyHorizontalSafeArea?: boolean;
+  /** Native only: wraps this stack navigator. */
+  navigatorLayout?: ITabStackNavigatorLayout;
 }
 
 export interface ITabNavigatorExtraConfig<RouteName extends string> {

@@ -1,11 +1,8 @@
-import { isNativeTablet } from '@onekeyhq/components';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/settings';
-
-// Returns true when the device can render the split-view layout AND the user
-// has not opted out. `enableSplitView` is default-on: undefined / true → on,
-// only an explicit `false` disables it. Toggling the setting requires an app
-// restart, so this hook's value is effectively stable per session.
+// Tablets render only the single-panel layout. Trade, Perps and Market split
+// into two columns inside their own pages instead (see useIsInPageTwoColumn).
+// The legacy split-view container, its settings switch and its first-launch
+// prompt stay in the codebase for now and are removed once the single-panel
+// layout has shipped for a release or two; this hook keeps them unreachable.
 export function useShouldUseSplitView(): boolean {
-  const [{ enableSplitView }] = useSettingsPersistAtom();
-  return isNativeTablet() && enableSplitView !== false;
+  return false;
 }

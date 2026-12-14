@@ -97,7 +97,6 @@ import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../components/AccountSelector/AccountSelectorProvider';
 import { AppUpdateForeground } from '../components/AppUpdate';
 import { useDesktopUpdateMenu } from '../components/AppUpdate/useDesktopUpdateMenu';
-import { SplitViewPrompt } from '../components/SplitViewPrompt';
 import useAppNavigation from '../hooks/useAppNavigation';
 import { useHandleAppStateActive } from '../hooks/useHandleAppStateActive';
 import { useOnLock } from '../hooks/useOnLock';
@@ -1109,7 +1108,6 @@ export function Bootstrap() {
       <AppUpdateForeground />
       <PrivacyChainForeground />
       <IntercomSessionSync />
-      <SplitViewPrompt />
       {LazyExtensionMarketTokenDetailHashNavigation ? (
         <Suspense fallback={null}>
           <LazyExtensionMarketTokenDetailHashNavigation />
