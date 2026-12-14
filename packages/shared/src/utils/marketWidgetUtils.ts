@@ -291,3 +291,27 @@ export function createMarketWidgetConfigurationWriter({
     },
   };
 }
+
+export function shouldShowMarketWidgetBindingHint({
+  isNativeIOS,
+  kind,
+  routeProfileId,
+  editorSession,
+  instanceNumber,
+  unboundCounts,
+}: {
+  isNativeIOS: boolean;
+  kind: IMarketWidgetKind;
+  routeProfileId?: string;
+  editorSession?: string;
+  instanceNumber?: number;
+  unboundCounts?: Partial<Record<IMarketWidgetKind, number>>;
+}): boolean {
+  return (
+    isNativeIOS &&
+    !routeProfileId &&
+    !editorSession &&
+    !instanceNumber &&
+    (unboundCounts?.[kind] ?? 0) > 1
+  );
+}

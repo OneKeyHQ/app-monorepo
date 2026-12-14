@@ -65,20 +65,20 @@ enum MarketWidgetConfigurationOptions {
       return [.defaultConfiguration, .newConfiguration()]
     }
   }
+
+  static func entities(for identifiers: [String], kind: MarketWidgetKind,
+                       store: MarketWidgetStore = MarketWidgetStore()) -> [MarketWidgetConfigurationEntity] {
+    guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else { return [] }
+    return identifiers.map { MarketWidgetConfigurationEntity.existing(id: $0, kind: kind, store: store) }
+  }
 }
 
 @available(iOS 17.0, *)
 struct MarketSingleConfigurationQuery: EntityQuery {
-  func defaultResult() async -> MarketWidgetConfigurationEntity? {
-    .defaultConfiguration
-  }
-
+  func defaultResult() async -> MarketWidgetConfigurationEntity? { .defaultConfiguration }
   func entities(for identifiers: [String]) async throws -> [MarketWidgetConfigurationEntity] {
-    let store = MarketWidgetStore()
-    guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else { return [] }
-    return identifiers.map { MarketWidgetConfigurationEntity.existing(id: $0, kind: .single, store: store) }
+    MarketWidgetConfigurationOptions.entities(for: identifiers, kind: .single)
   }
-
   func suggestedEntities() async throws -> [MarketWidgetConfigurationEntity] {
     await MarketWidgetConfigurationOptions.suggestedEntities(for: .single)
   }
@@ -86,16 +86,10 @@ struct MarketSingleConfigurationQuery: EntityQuery {
 
 @available(iOS 17.0, *)
 struct MarketWatchlistConfigurationQuery: EntityQuery {
-  func defaultResult() async -> MarketWidgetConfigurationEntity? {
-    .defaultConfiguration
-  }
-
+  func defaultResult() async -> MarketWidgetConfigurationEntity? { .defaultConfiguration }
   func entities(for identifiers: [String]) async throws -> [MarketWidgetConfigurationEntity] {
-    let store = MarketWidgetStore()
-    guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else { return [] }
-    return identifiers.map { MarketWidgetConfigurationEntity.existing(id: $0, kind: .list, store: store) }
+    MarketWidgetConfigurationOptions.entities(for: identifiers, kind: .list)
   }
-
   func suggestedEntities() async throws -> [MarketWidgetConfigurationEntity] {
     await MarketWidgetConfigurationOptions.suggestedEntities(for: .list)
   }

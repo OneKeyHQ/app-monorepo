@@ -1027,11 +1027,11 @@ describe('market widget editor native snapshot lifecycle', () => {
   it('updates unbound widget counts on silent configuration sync refreshes', async () => {
     mockGetEditorState
       .mockResolvedValueOnce({
-        ...createState('initial'),
+        ...createState('a'),
         unboundCounts: { single: 1 },
       })
       .mockResolvedValueOnce({
-        ...createState('synced'),
+        ...createState('b'),
         unboundCounts: { single: 2 },
       });
     const { result } = renderHook(useMarketWidgetEditorState);

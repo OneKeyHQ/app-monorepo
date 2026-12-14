@@ -31,6 +31,7 @@ import type {
   IMarketWidgetSource,
 } from '@onekeyhq/shared/src/modules/MarketWidget/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { shouldShowMarketWidgetBindingHint } from '@onekeyhq/shared/src/utils/marketWidgetUtils';
 
 import {
   getMarketWidgetAddressCollisions,
@@ -297,12 +298,14 @@ const MarketWidgetEditorForm = ({
 
   const isReady = !!editor.state && !editor.privacyMasked;
   const showFooter = isReady && !isPickingAsset;
-  const showBindingHint =
-    platformEnv.isNativeIOS &&
-    !routeProfileId &&
-    !editorSession &&
-    !settings?.instanceNumber &&
-    (editor.state?.unboundCounts?.[kind] ?? 0) > 1;
+  const showBindingHint = shouldShowMarketWidgetBindingHint({
+    isNativeIOS: platformEnv.isNativeIOS,
+    kind,
+    routeProfileId,
+    editorSession,
+    instanceNumber: settings?.instanceNumber,
+    unboundCounts: editor.state?.unboundCounts,
+  });
   let title = kind === 'single' ? copy.singleCoin : copy.marketList;
   if (isPickingAsset) title = copy.coin;
   else if (settings?.instanceNumber)

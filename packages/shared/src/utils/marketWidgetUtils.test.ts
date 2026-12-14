@@ -3,6 +3,7 @@ import {
   createMarketWidgetConfigurationSync,
   createMarketWidgetConfigurationWriter,
   parseMarketWidgetLinkUrl,
+  shouldShowMarketWidgetBindingHint,
 } from './marketWidgetUtils';
 
 import type { IMarketWidgetConfiguration } from '../modules/MarketWidget/types';
@@ -337,6 +338,33 @@ describe('market widget deep link identity', () => {
       parseMarketWidgetLinkUrl('onekey-wallet://market_widget_config?setup=1')
         .target,
     ).toEqual({ kind: 'editor' });
+  });
+
+  it('shows the iOS binding hint only for multiple unbound widgets of the active kind', () => {
+    const base = {
+      isNativeIOS: true,
+      kind: 'single' as const,
+      unboundCounts: { single: 2, list: 1 },
+    };
+    expect(shouldShowMarketWidgetBindingHint(base)).toBe(true);
+    expect(shouldShowMarketWidgetBindingHint({ ...base, kind: 'list' })).toBe(
+      false,
+    );
+    expect(
+      shouldShowMarketWidgetBindingHint({
+        ...base,
+        unboundCounts: { single: 1 },
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowMarketWidgetBindingHint({ ...base, routeProfileId: 'id' }),
+    ).toBe(false);
+    expect(
+      shouldShowMarketWidgetBindingHint({ ...base, instanceNumber: 1 }),
+    ).toBe(false);
+    expect(
+      shouldShowMarketWidgetBindingHint({ ...base, isNativeIOS: false }),
+    ).toBe(false);
   });
 
   it('opens the editor for the list identified by the tapped gear', () => {

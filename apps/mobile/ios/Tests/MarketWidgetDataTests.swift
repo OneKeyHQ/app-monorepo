@@ -875,27 +875,21 @@ struct MarketWidgetDataTests {
       "A capped five-minute response keeps the App's day series visible and pins the live price")
     let nativeBtc = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "btc--0",
       contractAddress: "", isNative: true, symbol: "BTC", name: "Bitcoin")
-    let nativeRows = (0..<199).map { index in
-      "{\"t\":\(nowSeconds - 15 - (199 - index) * 300),\"c\":\(index == 198 ? 47_887.9 : 47_800)}"
-    } + ["{\"t\":\(nowSeconds - 15),\"c\":47575.4}"]
+    let nativeRows = (0..<199).map { "{\"t\":\(nowSeconds - 15 - (199 - $0) * 300),\"c\":\($0 == 198 ? 47_887.9 : 47_800)}" }
+      + ["{\"t\":\(nowSeconds - 15),\"c\":47575.4}"]
     let nativeChart = try MarketWidgetService.decodeChart(
-      json("{\"code\":0,\"data\":{\"points\":[\(nativeRows.joined(separator: ","))]}}"),
-      asset: nativeBtc, now: now)
-    expect(nativeChart.count == 96 && nativeChart.last?.value == 47_887.9,
-      "Decode drops still-open trailing buckets before downsampling")
-    let legacyCachedOpenTail = MarketWidgetQuote(asset: nativeBtc, price: "47893", change24h: "0.05",
-      fetchedAt: now, chart: [
-        MarketWidgetChartPoint(timestamp: Double(nowSeconds - 615), value: 47_880),
-        MarketWidgetChartPoint(timestamp: Double(nowSeconds - 315), value: 47_887.9),
-        MarketWidgetChartPoint(timestamp: Double(nowSeconds - 15), value: 47_575.4),
-      ], chartFetchedAt: now, chartUsesSimpleDay: true)
-    let healedPoints = legacyCachedOpenTail.plotPoints
-    expect(healedPoints?.count == 3 && healedPoints?[1].value == 47_887.9 && healedPoints?.last?.value == 47_893,
-      "Plot points strip cached open tail buckets and append the live quote")
-    let olderPriceQuote = MarketWidgetQuote(asset: nativeBtc, price: "47000", change24h: "-1",
+      json("{\"code\":0,\"data\":{\"points\":[\(nativeRows.joined(separator: ","))]}}"), asset: nativeBtc, now: now)
+    expect(nativeChart.count == 96 && nativeChart.last?.value == 47_887.9, "Decode drops open trailing buckets before downsampling")
+    let healed = MarketWidgetQuote(asset: nativeBtc, price: "47893", change24h: "0.05", fetchedAt: now, chart: [
+      .init(timestamp: Double(nowSeconds - 615), value: 47_880),
+      .init(timestamp: Double(nowSeconds - 315), value: 47_887.9),
+      .init(timestamp: Double(nowSeconds - 15), value: 47_575.4),
+    ], chartFetchedAt: now, chartUsesSimpleDay: true).plotPoints
+    let olderPrice = MarketWidgetQuote(asset: nativeBtc, price: "47000", change24h: "-1",
       fetchedAt: now.addingTimeInterval(-600), chart: nativeChart, chartFetchedAt: now, chartUsesSimpleDay: true)
-    expect(olderPriceQuote.plotPoints?.last?.value == 47_887.9,
-      "Plot points do not append a quote older than the last closed candle")
+    expect(healed?.count == 3 && healed?[1].value == 47_887.9 && healed?.last?.value == 47_893
+      && olderPrice.plotPoints?.last?.value == 47_887.9,
+      "Plot points strip cached open tail buckets and only append quotes newer than the last closed candle")
     let withExpiredChart = dailyQuote.withFreshChart(at: now.addingTimeInterval(3600))
     expect(withExpiredChart.chart == nil && withExpiredChart.change24h == "2.55402",
       "The fetched day change is available independently of the chart")
