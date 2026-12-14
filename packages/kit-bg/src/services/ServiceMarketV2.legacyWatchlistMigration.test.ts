@@ -338,6 +338,23 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
     ).resolves.toEqual({ migratedKeys: [], unresolvedKeys: [] });
     expect(tombstoned.addMarketWatchListV2).not.toHaveBeenCalled();
 
+    // A newer Cloud Sync deletion on the listing prevents local restoration while cleaning the legacy row.
+    const deletedListing = createWatchlistService([legacyXrp], {
+      'xrp--0:': { isDeleted: false, dataTime: 100 },
+      'asset:xrp': { isDeleted: true, dataTime: 200 },
+    });
+    deletedListing.resolveNativeMarketAssetId.mockResolvedValue('xrp');
+    deletedListing.getCanonicalNativeWatchlistNetworkId.mockResolvedValue(
+      'xrp--0',
+    );
+    await expect(
+      deletedListing.service.migrateLegacyNativeWatchListItemsV2({
+        items: [legacyXrp],
+      }),
+    ).resolves.toEqual({ migratedKeys: ['xrp--0:'], unresolvedKeys: [] });
+    expect(deletedListing.addMarketWatchListV2).not.toHaveBeenCalled();
+    expect(deletedListing.getStored()).toEqual([]);
+
     const raced = createWatchlistService([legacyXrp]);
     raced.resolveNativeMarketAssetId.mockResolvedValue('xrp');
     raced.getCanonicalNativeWatchlistNetworkId.mockResolvedValue('xrp--0');

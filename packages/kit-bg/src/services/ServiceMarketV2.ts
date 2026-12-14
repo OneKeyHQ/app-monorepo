@@ -1221,7 +1221,21 @@ class ServiceMarketV2 extends ServiceBase {
                 sortIndex: existing.sortIndex,
               };
               const listingKey = getMarketWatchlistKey(listingItem);
-              if (!latestKeys.has(listingKey) && !toAddByKey.has(listingKey)) {
+              const listingSyncItem =
+                await this._getMarketWatchListCloudSyncItem(listingItem);
+              // Do not write a listing locally when Cloud Sync already holds a
+              // newer deletion for it (the sync pool would reject the older add).
+              const listingHasNewerDeletion = Boolean(
+                listingSyncItem?.isDeleted &&
+                (existingSyncItem?.dataTime === undefined ||
+                  (listingSyncItem.dataTime !== undefined &&
+                    listingSyncItem.dataTime >= existingSyncItem.dataTime)),
+              );
+              if (
+                !listingHasNewerDeletion &&
+                !latestKeys.has(listingKey) &&
+                !toAddByKey.has(listingKey)
+              ) {
                 toAddByKey.set(listingKey, listingItem);
                 if (existingSyncItem?.dataTime !== undefined) {
                   historicalDataTimeByKey.set(
