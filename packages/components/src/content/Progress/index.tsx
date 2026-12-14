@@ -24,22 +24,25 @@ export type IProgressProps = {
 const DEFAULT_MAX = 100;
 
 const INDICATOR_DELAY = 300;
-const useLazyShowIndicator: (value: number) => [boolean, number] =
-  platformEnv.isNative
-    ? (value: number) => [true, value]
-    : (value: number) => {
-        const [showIndicator, setIsShowIndicator] = useState(false);
-        const [rawValue, setRawValue] = useState(0);
-        useEffect(() => {
+const useLazyShowIndicator: (
+  value: number,
+  animated?: boolean,
+) => [boolean, number] = platformEnv.isNative
+  ? (value: number) => [true, value]
+  : (value, animated) => {
+      const [showIndicator, setIsShowIndicator] = useState(false);
+      const [rawValue, setRawValue] = useState(0);
+      useEffect(() => {
+        if (animated === false) return;
+        setTimeout(() => {
+          setIsShowIndicator(true);
           setTimeout(() => {
-            setIsShowIndicator(true);
-            setTimeout(() => {
-              setRawValue(value);
-            }, INDICATOR_DELAY);
+            setRawValue(value);
           }, INDICATOR_DELAY);
-        }, [value]);
-        return [showIndicator, rawValue];
-      };
+        }, INDICATOR_DELAY);
+      }, [animated, value]);
+      return animated === false ? [true, value] : [showIndicator, rawValue];
+    };
 
 export function Progress({
   size,
@@ -57,7 +60,7 @@ export function Progress({
     () => (Number(value) > DEFAULT_MAX ? DEFAULT_MAX : value || 0),
     [value],
   );
-  const [showIndicator, progressValue] = useLazyShowIndicator(val);
+  const [showIndicator, progressValue] = useLazyShowIndicator(val, animated);
   const [width, setWidth] = useState(0);
   const onLayout = useCallback(
     (event: LayoutChangeEvent) => {

@@ -69,23 +69,31 @@ export function getSwapTwapTotalDurationSeconds({
   return numberOfParts * intervalSeconds;
 }
 
-// Compact duration used across the TWAP copy, e.g. `5m`, `1h`, `2d`, `1w`.
-export function formatSwapTwapDuration(seconds: number) {
-  const units: [number, string][] = [
-    [WEEK, 'w'],
-    [DAY, 'd'],
-    [HOUR, 'h'],
-    [MINUTE, 'm'],
+export type ISwapTwapDurationUnit = 'minute' | 'hour' | 'day' | 'week';
+
+// Largest whole unit that fits, with at most one decimal (e.g. 1.5 hours).
+// Callers localize the unit; anything under a minute is shown in minutes.
+export function getSwapTwapDuration(seconds: number): {
+  count: string;
+  unit: ISwapTwapDurationUnit;
+} {
+  const units: [number, ISwapTwapDurationUnit][] = [
+    [WEEK, 'week'],
+    [DAY, 'day'],
+    [HOUR, 'hour'],
   ];
-  for (const [size, unit] of units) {
-    if (seconds >= size) {
-      const value = new BigNumber(seconds)
-        .dividedBy(size)
-        .decimalPlaces(1, BigNumber.ROUND_HALF_UP);
-      return `${value.toFixed()}${unit}`;
-    }
-  }
-  return `${Math.max(0, Math.round(seconds))}s`;
+  const safeSeconds = Math.max(0, seconds);
+  const [size, unit] = units.find(([unitSize]) => safeSeconds >= unitSize) ?? [
+    MINUTE,
+    'minute',
+  ];
+  return {
+    count: new BigNumber(safeSeconds)
+      .dividedBy(size)
+      .decimalPlaces(1, BigNumber.ROUND_HALF_UP)
+      .toFixed(),
+    unit,
+  };
 }
 
 export enum ESwapTwapFormError {

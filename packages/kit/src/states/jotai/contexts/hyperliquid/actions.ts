@@ -1032,7 +1032,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         return;
       }
       if (activeAccountAddress !== dataUser) {
-        this.resetOpenOrdersByDexCache();
+        // A late frame from the previous account must not erase live DEX orders.
+        this.ensureOpenOrdersCacheAccount(activeAccountAddress);
         const activeOpenOrders = get(perpsActiveOpenOrdersAtom());
         if (
           normalizePerpsAccountAddress(activeOpenOrders?.accountAddress) !==

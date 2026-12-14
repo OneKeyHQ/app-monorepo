@@ -12,6 +12,7 @@ import { debounce, throttle } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   EAppEventBusNames,
@@ -559,6 +560,12 @@ export interface IUseEarnPortfolioReturn {
   refresh: (options?: IRefreshOptions) => Promise<void>;
 }
 
+// How long a complete read answers a return to the page. Coming back from
+// another tab read every scope again and spun the refresh button, with
+// nothing asked for and nothing changed (QA 042). The refresh button, a
+// settled transaction and an account update read at once all the same
+const AUTOMATIC_READ_FRESH_MS = timerUtils.getTimeDurationMs({ minute: 1 });
+
 export const useEarnPortfolio = ({
   isActive = true,
 }: {
@@ -588,6 +595,17 @@ export const useEarnPortfolio = ({
   useLayoutEffect(() => {
     committedPortfolioScopeRef.current = accountScope;
   }, [accountScope]);
+  // What a complete read is of: the account, in the currency its figures
+  // are stated in
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const readKey = JSON.stringify([accountScope, currencyInfo?.id]);
+  const readKeyRef = useRef(readKey);
+  useLayoutEffect(() => {
+    readKeyRef.current = readKey;
+  }, [readKey]);
+  const lastCompleteReadRef = useRef<{ key: string; at: number } | undefined>(
+    undefined,
+  );
 
   const storedOverviewData =
     earnAccountKey && earnAccount ? earnAccount[earnAccountKey] : undefined;
@@ -707,6 +725,8 @@ export const useEarnPortfolio = ({
       principalReadRef.current = undefined;
       setPrincipalSnapshot(undefined);
       latestFullKeysRef.current = undefined;
+      // What was read is cleared here: nothing answers for it any more
+      lastCompleteReadRef.current = undefined;
       startNewRequest(true);
       setIsLoading(true);
     }
@@ -725,6 +745,9 @@ export const useEarnPortfolio = ({
 
       const isPartialRefresh = Boolean(options);
       const requestId = startNewRequest(hasAccountChanged(), !isPartialRefresh);
+      const requestReadKey = readKeyRef.current;
+      // Fresh again only once this read has landed whole
+      if (!isPartialRefresh) lastCompleteReadRef.current = undefined;
 
       if (!accountIdValue && !indexedAccountIdValue) {
         if (isMountedRef.current) {
@@ -1206,6 +1229,10 @@ export const useEarnPortfolio = ({
             setSettledScope(accountScope);
             finishLoadingNewAccount();
             setIsLoading(false);
+            lastCompleteReadRef.current =
+              status === 'complete'
+                ? { key: requestReadKey, at: Date.now() }
+                : undefined;
           } else if (isPartialRefresh && isEarnDesktopDesignPlatform()) {
             const previous = principalReadRef.current;
             // A partial read may recover its source once a full read has
@@ -1324,6 +1351,14 @@ export const useEarnPortfolio = ({
     const pending = automaticFetchRef.current;
     if (pending?.fetch === fetchAndUpdateInvestments) {
       return pending.promise;
+    }
+    const lastRead = lastCompleteReadRef.current;
+    if (
+      isEarnDesktopDesignPlatform() &&
+      lastRead?.key === readKeyRef.current &&
+      Date.now() - lastRead.at < AUTOMATIC_READ_FRESH_MS
+    ) {
+      return Promise.resolve();
     }
 
     const promise = fetchAndUpdateInvestments();

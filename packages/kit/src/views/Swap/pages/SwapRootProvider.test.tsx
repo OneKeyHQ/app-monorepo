@@ -536,6 +536,60 @@ describe('one pair for the Trade tab and the Home trade column', () => {
     ).__ONEKEY_CTX_ATOM_SNAPSHOT__;
   });
 
+  it.each([
+    EJotaiContextStoreNames.swapHomeTradePanel,
+    EJotaiContextStoreNames.swapModal,
+  ])(
+    'only leaves the column pair intact on an unsupported Home network event in %s',
+    async (storeName) => {
+      const view = render(<SwapModalRootProvider storeName={storeName} />);
+      const store = jotaiContextStore.getOrCreateStore({ storeName });
+      await act(async () => {
+        store.set(swapNetworks(), [
+          {
+            networkId: 'evm--1',
+            name: 'Ethereum',
+            symbol: 'ETH',
+            backendIndex: true,
+            supportSingleSwap: true,
+            supportCrossChainSwap: false,
+            supportLimit: false,
+            supportStock: false,
+            isDeFiEnabled: true,
+          },
+        ]);
+        store.set(swapNetworkConfigStatusAtom(), 'success');
+        store.set(swapInitialSelectedTokensSyncedAtom(), true);
+        store.set(swapSelectFromTokenAtom(), fromToken);
+        store.set(swapSelectToTokenAtom(), toToken);
+        store.set(swapSelectedTokensColdStartContextAtom(), automaticContext);
+      });
+      expect(store.get(swapSelectToTokenAtom())).toEqual(toToken);
+      await act(async () => {
+        appEventBus.emit(
+          EAppEventBusNames.AccountSelectorSelectedAccountUpdate,
+          {
+            sceneName: EAccountSelectorSceneName.home,
+            num: 0,
+            selectedAccount: {
+              ...mockHomeSelectedAccount,
+              networkId: 'evm--1313161554',
+            },
+            selectedAccountUpdatedAt: Date.now(),
+          },
+        );
+      });
+      const isColumn = storeName === EJotaiContextStoreNames.swapHomeTradePanel;
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(
+        isColumn ? fromToken : undefined,
+      );
+      expect(store.get(swapSelectToTokenAtom())).toEqual(
+        isColumn ? toToken : undefined,
+      );
+      view.unmount();
+    },
+  );
+
   it('hands a pair change to the other form while both stores are in use', async () => {
     setSnapshot({ ...automaticContext, defaultTokenSeed: undefined });
     const view = render(

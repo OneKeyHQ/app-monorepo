@@ -17,8 +17,6 @@ export type ILoanMarketsSheet = {
   isSettled: boolean;
   currency: string;
   emptyText: string;
-  // What the cards' rate is worked out for: the plan, or a reference loan
-  netApyLabel: string;
   // Markets whose reserves didn't load, each a card that names it
   failedMarkets?: IBorrowMarketItem[];
   onRetryFailed?: () => Promise<void>;

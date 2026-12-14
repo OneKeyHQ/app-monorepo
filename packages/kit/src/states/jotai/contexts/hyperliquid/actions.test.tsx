@@ -3124,7 +3124,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
   });
 });
 
-describe('useHyperliquidActions.chaseOrder', () => {
+describe('useHyperliquidActions open orders', () => {
   const accountAddress = '0xabcd';
 
   afterEach(() => jest.restoreAllMocks());
@@ -3170,8 +3170,35 @@ describe('useHyperliquidActions.chaseOrder', () => {
     const { result } = renderHook(() => useHyperliquidActions(), {
       wrapper: createWrapper(store),
     });
-    return { result, order };
+    return { result, order, store };
   }
+
+  it('keeps current DEX orders when a previous account sends a late frame', async () => {
+    const { result, order, store } = setup();
+    jest.spyOn(spotActiveOpenOrdersAtom, 'set').mockResolvedValue(undefined);
+    const update = result.current.current.updateOpenOrders;
+    const dexOrder = { ...order, coin: 'xyz:BTC', oid: 2 };
+    await update({ user: accountAddress, dex: '', orders: [order] });
+    await update({ user: accountAddress, dex: 'xyz', orders: [dexOrder] });
+    await update({ user: '0xdef0', dex: '', orders: [] });
+    await update({ user: accountAddress, dex: '', orders: [] });
+    expect(store.get(perpsActiveOpenOrdersAtom()).openOrders).toEqual([
+      dexOrder,
+    ]);
+
+    jest.mocked(perpsActiveAccountAtom.get).mockResolvedValue({
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+      accountAddress: '0xdef0',
+    });
+    await update({ user: accountAddress, dex: 'xyz', orders: [dexOrder] });
+    expect(store.get(perpsActiveOpenOrdersAtom())).toMatchObject({
+      accountAddress: '0xdef0',
+      openOrders: [],
+      openOrdersByCoin: {},
+    });
+  });
 
   it.each([
     ['Alo', '100.00', false],

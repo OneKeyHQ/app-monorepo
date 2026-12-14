@@ -669,7 +669,11 @@ export function positionMatured(
  * isn't an amount reads as no gain.
  */
 export function isPositiveAmountText(text: string): boolean {
-  const match = /^([+-]?)\s*<?\s*([+-]?)\s*([\d,]*\.?\d+)/.exec(text.trim());
+  // A small amount comes with its zeros counted ("0.0₅182"): read as written
+  // it was "0.0", and a gain kept the plain color (QA 094)
+  const match = /^([+-]?)\s*<?\s*([+-]?)\s*([\d,]*\.?\d+)/.exec(
+    earnUtils.expandCountedZeros(text.trim()),
+  );
   if (!match || match[1] === '-' || match[2] === '-') {
     return false;
   }

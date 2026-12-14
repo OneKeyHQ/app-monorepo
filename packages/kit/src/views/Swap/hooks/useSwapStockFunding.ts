@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import {
   swapFromTokenAmountAtom,
@@ -20,6 +21,11 @@ import { resolveSwapStockFundingPrefill } from '../utils/swapStockFundingEntryUt
 
 import { useSwapTokenRiskCheck } from './useSwapTokenRiskCheck';
 
+// The pay side waits this long at most for the source. After that the user
+// picks one, and an answer that comes later is dropped rather than filled in
+// under them.
+const SOURCE_LOADING_MAX_MS = 10_000;
+
 export function useSwapStockFunding(params?: ISwapInitParams) {
   const { stockFunding, stockFundingTopUp, importToToken, fromAmount } =
     params ?? {};
@@ -35,19 +41,45 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
     sourceLoadingSeeded.current = true;
     store.set(swapStockFundingSourceLoadingAtom(), true);
   }
+  // The source belongs to the account the opener named. While another one is
+  // selected nothing is looked up; selecting it again looks it up again.
+  const { selectedAccount } = useSelectedAccount({ num: 0 });
+  const selectedAccountKey =
+    buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+      selectedAccount,
+    );
+  const accountSwitched =
+    Boolean(stockFunding) &&
+    selectedAccountKey !== undefined &&
+    selectedAccountKey !== stockFunding?.accountKey;
+
+  // Once From changes, on this account or while another one is selected, it
+  // is the user's and is never filled in.
+  useEffect(() => {
+    if (!stockFunding || !importToToken || !store) return;
+    return store.sub(swapSelectFromTokenAtom(), () => {
+      fromSelectionChanged.current = true;
+      store.set(swapStockFundingSourceLoadingAtom(), false);
+    });
+  }, [stockFunding, importToToken, store]);
 
   useEffect(() => {
     if (!stockFunding || !importToToken || !store) return;
-    let cancelled = false;
     const setSourceLoading = (loading: boolean) =>
       store.set(swapStockFundingSourceLoadingAtom(), loading);
+    if (accountSwitched) {
+      setSourceLoading(false);
+      return;
+    }
+    let cancelled = false;
     // Set synchronously: the token selector preload, an effect later in the
     // same commit, reads it to stay out of this lookup's way.
     setSourceLoading(!fromSelectionChanged.current);
-    const unsubscribe = store.sub(swapSelectFromTokenAtom(), () => {
-      fromSelectionChanged.current = true;
+    let timedOut = false;
+    const loadingTimer = setTimeout(() => {
+      timedOut = true;
       setSourceLoading(false);
-    });
+    }, SOURCE_LOADING_MAX_MS);
     void (async () => {
       const { serviceSwap } = backgroundApiProxy;
       const token = stockFundingTopUp
@@ -71,6 +103,7 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
         : undefined;
       if (
         cancelled ||
+        timedOut ||
         fromSelectionChanged.current ||
         store.get(swapSelectFromTokenAtom()) ||
         store.get(swapTypeSwitchAtom()) !== ESwapTabSwitchType.SWAP ||
@@ -115,12 +148,13 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
     })()
       .catch(() => undefined)
       .finally(() => {
+        clearTimeout(loadingTimer);
         // A cancelled run was already cleared, and a newer run may own it now.
         if (!cancelled) setSourceLoading(false);
       });
     return () => {
       cancelled = true;
-      unsubscribe();
+      clearTimeout(loadingTimer);
       setSourceLoading(false);
     };
   }, [
@@ -128,6 +162,7 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
     stockFundingTopUp,
     importToToken,
     fromAmount,
+    accountSwitched,
     store,
     getSelectedAccount,
     selectFromToken,

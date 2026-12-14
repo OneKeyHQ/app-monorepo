@@ -186,6 +186,12 @@ const ReserveDetailsPage = () => {
     [symbol, logoURI],
   );
 
+  // Each holding's way out, on its own row of Your position (12-11)
+  const exits = useMemo(() => {
+    const exitOf = (side: 'supply' | 'borrow') =>
+      railSides.find((item) => item.side === side)?.exit;
+    return { withdraw: exitOf('supply'), repay: exitOf('borrow') };
+  }, [railSides]);
   // The wide page's Your position; the phone design draws its own
   const positionBlock = useMemo(
     () =>
@@ -198,9 +204,13 @@ const ReserveDetailsPage = () => {
           health={health}
           totalEarned={totalEarned}
           onOpenPortfolio={handleOpenPortfolio}
+          exits={exits}
+          onAction={handleAction}
         />
       ) : null,
     [
+      exits,
+      handleAction,
       handleOpenPortfolio,
       hasPosition,
       health,
@@ -285,6 +295,8 @@ const ReserveDetailsPage = () => {
                 <ReserveSideRail
                   sides={railSides}
                   rates={rates}
+                  userInfo={details?.userInfo}
+                  symbol={symbol}
                   onAction={handleAction}
                 />
               </YStack>

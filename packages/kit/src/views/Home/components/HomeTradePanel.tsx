@@ -61,6 +61,7 @@ type IEmbeddedSwapProps = {
   swapInitParams?: ISwapInitParams;
   reviewContextKey?: string;
   draftOwnerKey?: string;
+  draftNetworkName?: string;
   draftNetworkId?: string;
 };
 
@@ -279,10 +280,12 @@ type ITradeHandoff = {
 
 function HomeTradePanel({
   handoff,
+  homeNetworkName,
   homeNetworkId,
   importAccountKey,
 }: {
   handoff?: ITradeHandoff;
+  homeNetworkName?: string;
   homeNetworkId?: string;
   importAccountKey?: string;
 }) {
@@ -298,7 +301,7 @@ function HomeTradePanel({
   );
   // A row's hand-off, another home account or another home network starts the
   // form over. Another account alone keeps the pair it finds in the store;
-  // another network loads that network's default pair.
+  // a supported network loads that network's default pair.
   const formKey = `${importAccountKey}:${homeNetworkId}:${handoff?.at ?? 0}`;
   const { width: windowWidth } = useWindowDimensions();
   return (
@@ -345,6 +348,7 @@ function HomeTradePanel({
                   // clear the amounts it left. The pair stays, until the home
                   // network changes.
                   draftOwnerKey={importAccountKey}
+                  draftNetworkName={homeNetworkName}
                   draftNetworkId={homeNetworkId}
                 />
               </ErrorBoundarySimple>
@@ -425,6 +429,7 @@ export function HomeTradeDock({
         {showPanel ? (
           <HomeTradePanel
             handoff={activeHandoff}
+            homeNetworkName={activeAccount.network?.name}
             homeNetworkId={homeNetworkId}
             importAccountKey={importAccountKey}
           />
