@@ -6210,6 +6210,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
 
 const createActions = memoFn(() => new ContentJotaiActionsSwap());
 
+export const getInvalidateSwapSourceAccountQuoteAtom = () =>
+  createActions().invalidateSourceAccountQuote.atom();
+
 export const getSwapTypeSwitchActionAtom = () =>
   createActions().swapTypeSwitchAction.atom();
 
