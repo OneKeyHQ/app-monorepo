@@ -48,6 +48,33 @@ const transactionHistoryOnlyValues: IClearCacheOnAppState = {
 };
 
 describe('ServiceSetting.clearCacheOnApp', () => {
+  it('propagates an unconfirmed Perps clear after clearing the runtime cache', async () => {
+    const error = new OneKeyLocalError('Unable to confirm Perps cache removal');
+    const clearRuntime = jest.fn(async () => undefined);
+    const clearRawData = jest
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(undefined);
+    const clearOneKeyIdLocalAuthCache = jest.fn(async () => undefined);
+    const service = new ServiceSetting({
+      backgroundApi: {
+        simpleDb: { appStatus: {}, perp: { clearRawData } },
+        serviceWebviewPerp: {
+          clearPerpsDepositTokenListRuntimeCache: clearRuntime,
+        },
+        servicePrime: { clearOneKeyIdLocalAuthCache },
+      },
+    });
+    const values = { ...oneKeyIdOnlyValues, perpsData: true };
+    await expect(service.clearCacheOnApp(values)).rejects.toBe(error);
+    expect(error.autoToast).toBe(true);
+    expect(clearRuntime.mock.invocationCallOrder[0]).toBeLessThan(
+      clearRawData.mock.invocationCallOrder[0],
+    );
+    expect(clearOneKeyIdLocalAuthCache).not.toHaveBeenCalled();
+    await expect(service.clearCacheOnApp(values)).resolves.toBeUndefined();
+    expect(clearOneKeyIdLocalAuthCache).toHaveBeenCalledTimes(1);
+  });
   it('clears history caches without touching privacy-chain scan data', async () => {
     const clearTransactionHistoryCache = jest.fn().mockResolvedValue(undefined);
     const clearLocalWalletCaches = jest.fn().mockResolvedValue(undefined);

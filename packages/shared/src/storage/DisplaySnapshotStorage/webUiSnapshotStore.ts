@@ -15,8 +15,14 @@
  */
 import { OneKeyLocalError } from '../../errors';
 import { IndexedDBPromised } from '../../IndexedDBPromised';
+import {
+  parseSnapshotCacheManifest,
+  planSnapshotCacheSweep,
+  serializeSnapshotCacheManifest,
+} from '../SnapshotCache/snapshotCacheManifest';
 
 import type { IDisplaySnapshotStorageSyncBackend } from './types';
+import type { INamespacedSnapshotCacheConfig } from '../SnapshotCache/types';
 
 const DB_NAME = 'onekey-ui-snapshot';
 const DB_VERSION = 1;
@@ -54,6 +60,14 @@ const dirtyNamespaces = new Set<string>();
 /** Namespaces cleared this session. A database read that started before the
  *  clear still carries their old records, so priming has to skip them. */
 const clearedNamespaces = new Set<string>();
+// These caches own their hydration, including the manifest. A generic
+// startup read can predate their local removals or a reset.
+const managedHydrationNamespaces = new Set<string>();
+const pendingHydrations = new Map<
+  string,
+  { keys: Set<string>; removedKeys: Set<string>; removedPrefixes: Set<string> }
+>();
+let hydrationRevision = 0;
 /** While a reset is in flight every write is dropped, so a writer that is
  *  mid-flush cannot put back what the reset is removing. */
 let isClearing = false;
@@ -100,6 +114,11 @@ function scheduleFlush(key: string) {
   if (isClearing) {
     return;
   }
+  const pending = pendingHydrations.get(namespaceOfRecordKey(key));
+  if (pending) {
+    pending.keys.add(key);
+    return;
+  }
   dirtyKeys.add(key);
   // A fresh write earns the store another round of attempts: this is the
   // point a previously unreachable database is worth trying again.
@@ -127,14 +146,15 @@ function namespaceOfRecordKey(key: string) {
  * allowed to run when the quota is exhausted, and which runs even when the
  * write before it failed — that is when it matters.
  *
- * Resolves `true` only when this batch reached the database. A failure is not
- * thrown: the page is served from the map either way, and no caller can mend
- * a database that will not open. But it is also not silence — a caller that
- * waited in order to be sure (a wallet deletion, before the surface that asked
- * for it can close) has to be able to tell a commit from a retry that is now
- * scheduled on a timer this runtime may not live to see.
+ * Resolves `true` when the queued batch reached the database and no writes
+ * are deferred behind hydration. Callers that only write to the queue can
+ * ask for its result with `queuedOnly`. The boolean lets a caller waiting for
+ * a durable change distinguish a commit from a retry scheduled on a timer
+ * that may be lost when the surface closes.
  */
-export function flushUiSnapshotStoreNow(): Promise<boolean> {
+export function flushUiSnapshotStoreNow({
+  queuedOnly = false,
+} = {}): Promise<boolean> {
   if (flushPromise) {
     // The in-flight flush took its key list when it started, so it does not
     // carry what the caller just wrote. Waiting on it alone would report the
@@ -144,10 +164,14 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
     // The chained pass is the one that answers the caller: a failure in the
     // flush ahead of it re-queued its keys, so they are in this pass's batch
     // too and its verdict covers both.
-    return flushPromise.then(() => flushUiSnapshotStoreNow());
+    return flushPromise.then(() => flushUiSnapshotStoreNow({ queuedOnly }));
   }
+  // The partial manifest cannot reach disk until hydration has merged it.
+  const hasDeferredWrites =
+    !queuedOnly &&
+    [...pendingHydrations.values()].some(({ keys }) => keys.size > 0);
   if (dirtyKeys.size === 0 && dirtyNamespaces.size === 0) {
-    return Promise.resolve(true);
+    return Promise.resolve(!hasDeferredWrites);
   }
   const keys = [...dirtyKeys];
   dirtyKeys.clear();
@@ -270,7 +294,7 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
     }
     if (failedKeys.length === 0 && failedNamespaces.length === 0) {
       flushFailureStreak = 0;
-      return true;
+      return !hasDeferredWrites;
     }
     // Re-queue so the next flush tries again. A cache that cannot reach
     // disk still serves the page from the map.
@@ -318,10 +342,143 @@ export function primeWebUiSnapshotStore(entries: Iterable<[string, string]>) {
   for (const [key, value] of entries) {
     // The read behind these entries may predate a clear, and priming them
     // would put back what a wallet deletion removed.
-    if (!map.has(key) && !clearedNamespaces.has(namespaceOfRecordKey(key))) {
+    const namespace = namespaceOfRecordKey(key);
+    if (
+      !map.has(key) &&
+      !clearedNamespaces.has(namespace) &&
+      !managedHydrationNamespaces.has(namespace)
+    ) {
       map.set(key, value);
     }
   }
+}
+
+export function getWebUiSnapshotHydrationRevision() {
+  return hydrationRevision;
+}
+
+export function hasPendingWebUiSnapshotHydration(namespace: string) {
+  return pendingHydrations.has(namespace);
+}
+
+export function discardPendingWebUiSnapshotPrefix(
+  namespace: string,
+  prefix: string,
+) {
+  pendingHydrations.get(namespace)?.removedPrefixes.add(prefix);
+}
+
+export function beginWebUiSnapshotHydration(
+  { namespace, maxAgeMs, maxEntries }: INamespacedSnapshotCacheConfig,
+  {
+    selectEvictions,
+    preferPersistedRecord,
+  }: {
+    selectEvictions: (keys: string[]) => string[];
+    preferPersistedRecord?: (
+      key: string,
+      persisted: string,
+      local: string,
+    ) => boolean;
+  },
+) {
+  managedHydrationNamespaces.add(namespace);
+  if (isClearing || clearedNamespaces.has(namespace)) {
+    return () => undefined;
+  }
+  const pending = pendingHydrations.get(namespace) ?? {
+    keys: new Set<string>(),
+    removedKeys: new Set<string>(),
+    removedPrefixes: new Set<string>(),
+  };
+  pendingHydrations.set(namespace, pending);
+  return (entries: ReadonlyMap<string, string>) => {
+    if (pendingHydrations.get(namespace) !== pending) {
+      return;
+    }
+    const map = getMap();
+    const dataPrefix = buildUiSnapshotRecordKey(namespace, 'd:');
+    const marker = buildUiSnapshotRecordKey(namespace, 'manifest');
+    const manifest = parseSnapshotCacheManifest(entries.get(marker));
+    const local = parseSnapshotCacheManifest(map.get(marker));
+    const changes = pending.keys;
+    const removedPrefixes = [...pending.removedPrefixes];
+    const wasPrefixRemoved = (key: string) =>
+      removedPrefixes.some((prefix) => key.startsWith(prefix));
+    const now = Date.now();
+    const remove = (key: string) => {
+      delete manifest.e[key];
+      map.delete(`${dataPrefix}${key}`);
+      changes.add(`${dataPrefix}${key}`);
+    };
+    for (const key of map.keys()) {
+      if (key.startsWith(dataPrefix) && !changes.has(key)) {
+        map.delete(key);
+      }
+    }
+    // Overlay the session before importing untouched payloads. A removed key
+    // has no local payload, but still owns its absence in the merged manifest.
+    for (const key of changes) {
+      if (key.startsWith(dataPrefix)) {
+        const cacheKey = key.slice(dataPrefix.length);
+        const localRecord = map.get(key);
+        const localTimestamp = local.e[cacheKey];
+        if (localRecord !== undefined && localTimestamp !== undefined) {
+          const persisted = entries.get(key);
+          const persistedTimestamp = manifest.e[cacheKey];
+          if (
+            preferPersistedRecord &&
+            persisted !== undefined &&
+            persistedTimestamp !== undefined &&
+            now - persistedTimestamp < maxAgeMs &&
+            !pending.removedKeys.has(key) &&
+            !wasPrefixRemoved(cacheKey) &&
+            preferPersistedRecord(cacheKey, persisted, localRecord)
+          ) {
+            map.set(key, persisted);
+          } else {
+            manifest.e[cacheKey] = localTimestamp;
+          }
+        } else {
+          delete manifest.e[cacheKey];
+        }
+      }
+    }
+    entries.forEach((value, key) => {
+      if (!key.startsWith(dataPrefix) || changes.has(key)) {
+        return;
+      }
+      const cacheKey = key.slice(dataPrefix.length);
+      if (wasPrefixRemoved(cacheKey)) {
+        remove(cacheKey);
+      } else {
+        map.set(key, value);
+      }
+    });
+    if (changes.size > 0) {
+      const freshKeys = Object.keys(manifest.e).filter(
+        (key) => now - manifest.e[key] < maxAgeMs,
+      );
+      selectEvictions(freshKeys).forEach(remove);
+    }
+    const plan = planSnapshotCacheSweep({
+      manifest,
+      config: { maxAgeMs, maxEntries },
+      now,
+    });
+    plan.removeKeys.forEach(remove);
+    pendingHydrations.delete(namespace);
+    if (changes.size) {
+      map.set(marker, serializeSnapshotCacheManifest(plan.manifest));
+      changes.add(marker);
+      changes.forEach(scheduleFlush);
+    } else {
+      const diskMarker = entries.get(marker);
+      if (diskMarker === undefined) map.delete(marker);
+      else map.set(marker, diskMarker);
+    }
+    hydrationRevision += 1;
+  };
 }
 
 /**
@@ -418,6 +575,8 @@ export async function resetWebUiSnapshotStore(): Promise<void> {
     }
     dirtyKeys.clear();
     dirtyNamespaces.clear();
+    pendingHydrations.clear();
+    hydrationRevision += 1;
     flushFailureStreak = 0;
     getMap().clear();
     await flushPromise?.catch(() => undefined);
@@ -466,6 +625,7 @@ export function createWebUiSnapshotSyncBackend(
       return;
     }
     getMap().delete(key);
+    pendingHydrations.get(namespace)?.removedKeys.add(key);
     scheduleFlush(key);
   };
 
@@ -485,6 +645,9 @@ export function createWebUiSnapshotSyncBackend(
       return result;
     },
     commit(input) {
+      if (isClearing) {
+        return false;
+      }
       if (input.expectedCommitMarker) {
         const current = getMap().get(recordKey(input.expectedCommitMarker.key));
         if (current !== input.expectedCommitMarker.value) {
@@ -501,11 +664,14 @@ export function createWebUiSnapshotSyncBackend(
       input.removeKeys?.forEach((key) => drop(recordKey(key)));
     },
     remove(keys) {
+      if (isClearing) {
+        return false;
+      }
       keys.forEach((key) => drop(recordKey(key)));
     },
     clearNamespace() {
       if (isClearing) {
-        return;
+        return false;
       }
       // The map holds only what this runtime has read, so naming its keys
       // would leave the rest on disk for the late prime to load back. This
@@ -515,6 +681,7 @@ export function createWebUiSnapshotSyncBackend(
       [...map.keys()]
         .filter((key) => key.startsWith(prefix))
         .forEach((key) => map.delete(key));
+      pendingHydrations.delete(namespace);
       scheduleNamespaceClear(namespace);
     },
     compact() {
@@ -532,6 +699,9 @@ export function __resetWebUiSnapshotStoreForTests() {
   dirtyKeys.clear();
   dirtyNamespaces.clear();
   clearedNamespaces.clear();
+  managedHydrationNamespaces.clear();
+  pendingHydrations.clear();
+  hydrationRevision = 0;
   flushPromise = undefined;
   databasePromise = undefined;
   isClearing = false;

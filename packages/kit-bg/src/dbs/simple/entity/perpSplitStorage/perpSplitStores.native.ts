@@ -2,7 +2,7 @@ import { createNamespacedSnapshotCache } from '@onekeyhq/shared/src/storage/Snap
 
 import { PERP_SPLIT_STORE_CONFIGS } from './perpSplitStoreConfig';
 
-import type { IPerpSplitStores } from './perpSplitStorage';
+import type { IPerpSplitStoreName, IPerpSplitStores } from './perpSplitStorage';
 
 let stores: IPerpSplitStores | undefined;
 
@@ -34,3 +34,16 @@ export function preparePerpSplitStores(): Promise<void> {
 export function flushPerpSplitStores(): Promise<boolean> {
   return Promise.resolve(true);
 }
+
+export function getPerpSplitRevision() {
+  return 0;
+}
+
+export function isPerpSplitHydrationPending() {
+  return false;
+}
+
+export function discardPendingPerpSplitPrefix(
+  _store: IPerpSplitStoreName,
+  _prefix: string,
+) {}

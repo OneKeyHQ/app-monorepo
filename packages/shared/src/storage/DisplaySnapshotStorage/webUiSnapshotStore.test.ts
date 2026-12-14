@@ -113,6 +113,7 @@ jest.mock('../../IndexedDBPromised', () => ({
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {
   __resetWebUiSnapshotStoreForTests,
+  beginWebUiSnapshotHydration,
   createWebUiSnapshotSyncBackend,
   flushUiSnapshotStoreNow,
   primeWebUiSnapshotStore,
@@ -420,6 +421,34 @@ describe('webUiSnapshotStore write-behind', () => {
     await expect(flushUiSnapshotStoreNow()).resolves.toBe(true);
     // Nothing pending is a commit too, not a failure.
     await expect(flushUiSnapshotStoreNow()).resolves.toBe(true);
+  });
+
+  it('reports a queued wallet deletion independently of deferred Perps writes', async () => {
+    openShouldFail = false;
+    keyDeleteShouldFail = true;
+    beginWebUiSnapshotHydration(
+      { namespace: 'perps-meta', maxAgeMs: 60_000, maxEntries: 8 },
+      { selectEvictions: () => [] },
+    );
+    createWebUiSnapshotSyncBackend('perps-meta').commit({
+      entries: [{ key: 'd:universe', value: 'pending' }],
+      commitMarker: { key: 'manifest', value: 'partial' },
+    });
+    const wallet = createWebUiSnapshotSyncBackend('swr-wallet-list');
+    wallet.remove(['d:wallet-1']);
+    await expect(flushUiSnapshotStoreNow({ queuedOnly: true })).resolves.toBe(
+      false,
+    );
+
+    keyDeleteShouldFail = false;
+    await expect(flushUiSnapshotStoreNow({ queuedOnly: true })).resolves.toBe(
+      true,
+    );
+    expect(operations).toContain('delete:swr-wallet-list:d:wallet-1');
+    wallet.remove(['d:wallet-2']);
+    await expect(flushUiSnapshotStoreNow()).resolves.toBe(false);
+    expect(operations).toContain('delete:swr-wallet-list:d:wallet-2');
+    expect(putCalls).toEqual([]);
   });
 
   it('reports the database that never opened', async () => {

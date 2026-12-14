@@ -41,6 +41,22 @@ export class CommonScene extends BaseScene {
     return params;
   }
 
+  @LogToLocal({ level: 'warn' })
+  public assetCtxsSnapshotRequestFailed({
+    stage,
+    errorName,
+  }: {
+    stage: 'mount' | 'patchMismatch';
+    errorName:
+      | 'AbortError'
+      | 'TimeoutError'
+      | 'TypeError'
+      | 'Error'
+      | 'Unknown';
+  }) {
+    return { stage, errorName };
+  }
+
   /** Track opening the mode selector, including visits without a switch. */
   @LogToServer()
   @LogToLocal({ level: 'info' })

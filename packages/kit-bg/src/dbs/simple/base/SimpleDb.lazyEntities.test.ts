@@ -177,4 +177,45 @@ describe('SimpleDb lazy entities', () => {
       'simpleDb@customTokens.getRawData',
     );
   });
+
+  test('exposes inherited clearRawData on both RPC paths and keeps its hook private', async () => {
+    const { createLazyServiceProxy, getLocalBackgroundServiceMethod } =
+      await import('../../../apis/lazyServiceProxy');
+    const { SimpleDbEntityBrowserTabs } =
+      await import('../entity/SimpleDbEntityBrowserTabs');
+    const storage = {
+      getItem: jest.fn(async () => null),
+      setItem: jest.fn(async () => undefined),
+      removeItem: jest.fn(async () => undefined),
+    };
+    const realEntity = new SimpleDbEntityBrowserTabs(storage);
+    const tabs = createLazyServiceProxy({
+      serviceName: 'browserTabs',
+      loader: async () => realEntity,
+    });
+    const resolveLocal = (methodName: string) =>
+      getLocalBackgroundServiceMethod({
+        serviceApi: tabs,
+        methodName,
+        backgroundMethodName: `INTERNAL_${methodName}`,
+      });
+    await expect(resolveLocal('clearRawData')?.()).resolves.toBeUndefined();
+    const remoteClear = Reflect.get(
+      tabs,
+      'INTERNAL_clearRawData',
+    ) as () => Promise<void>;
+    await expect(remoteClear()).resolves.toBeUndefined();
+    await expect(resolveLocal('onClearRawDataLocked')?.()).rejects.toThrow(
+      'Background method not support',
+    );
+    const remoteHook = Reflect.get(
+      tabs,
+      'INTERNAL_onClearRawDataLocked',
+    ) as () => Promise<void>;
+    await expect(remoteHook()).rejects.toThrow('Background method not support');
+    expect(
+      Reflect.get(realEntity, 'INTERNAL_onClearRawDataLocked'),
+    ).toBeUndefined();
+    expect(storage.removeItem).toHaveBeenCalledTimes(2);
+  });
 });

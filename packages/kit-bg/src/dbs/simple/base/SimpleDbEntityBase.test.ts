@@ -114,6 +114,48 @@ describe('SimpleDbEntityBase request commit guard', () => {
     expect(setItem).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])(
+    'holds reads through record removal, with deletion failure = %s',
+    async (fail) => {
+      const entity = new TestEntity({ enableCache: true });
+      let release!: () => void;
+      let onRemove!: () => void;
+      const removing = new Promise<void>((resolve) => {
+        onRemove = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let stored: string | null = JSON.stringify({
+        updatedAt: 1,
+        data: { v: 9 },
+      });
+      const error = new Error('delete failed');
+      entity.appStorage = {
+        getItem: jest.fn(async () => stored),
+        setItem: jest.fn(async () => undefined),
+        async removeItem() {
+          onRemove();
+          await gate;
+          if (fail) throw error;
+          stored = null;
+        },
+      };
+      const clearing = entity.clearRawData();
+      await removing;
+      const read = entity.getRawData();
+      await Promise.resolve();
+      expect(entity.appStorage.getItem).not.toHaveBeenCalled();
+      release();
+      if (fail) {
+        await expect(clearing).rejects.toBe(error);
+      } else {
+        await expect(clearing).resolves.toBeUndefined();
+      }
+      await expect(read).resolves.toEqual(fail ? { v: 9 } : null);
+    },
+  );
+
   it('rechecks after a pending read before building or writing', async () => {
     const entity = new TestEntity();
     let releaseRead!: (value: null) => void;
@@ -957,6 +999,61 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
 
     // The stale value must not have been cached — a fresh read sees the clear.
     await expect(entity.getRawData()).resolves.toBeNull();
+  });
+
+  test('an old read finishing after clear keeps the replacement read in flight', async () => {
+    const entity = new TestEntity({ enableCache: true });
+    let resolveOld!: (value: string) => void;
+    let resolveNew!: (value: null) => void;
+    const oldRead = new Promise<string>((resolve) => {
+      resolveOld = resolve;
+    });
+    const newRead = new Promise<null>((resolve) => {
+      resolveNew = resolve;
+    });
+    let onOldRead!: () => void;
+    let onNewRead!: () => void;
+    const oldStarted = new Promise<void>((resolve) => {
+      onOldRead = resolve;
+    });
+    const newStarted = new Promise<void>((resolve) => {
+      onNewRead = resolve;
+    });
+    const getItem = jest
+      .fn()
+      .mockImplementationOnce(() => {
+        onOldRead();
+        return oldRead;
+      })
+      .mockImplementationOnce(() => {
+        onNewRead();
+        return newRead;
+      })
+      .mockResolvedValue(null);
+    entity.appStorage = {
+      getItem,
+      setItem: async () => undefined,
+      removeItem: async () => undefined,
+    };
+    const original = entity.getRawData();
+    await oldStarted;
+    await entity.clearRawData();
+    const replacement = entity.getRawData();
+    await newStarted;
+    resolveOld(JSON.stringify({ data: { v: 9 }, updatedAt: 1 }));
+    await expect(original).resolves.toEqual({ v: 9 });
+    const shared = entity.getRawData();
+    // Let the shared read reach the storage admission path before completing
+    // the replacement, which yields null and therefore won't cache a value.
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    resolveNew(null);
+    await expect(Promise.all([replacement, shared])).resolves.toEqual([
+      null,
+      null,
+    ]);
+    expect(getItem).toHaveBeenCalledTimes(2);
   });
 
   test('a slow read finishing after a save cannot revert the cached value', async () => {

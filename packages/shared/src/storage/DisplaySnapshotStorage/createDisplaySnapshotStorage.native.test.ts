@@ -2,6 +2,7 @@ import { createMMKV } from 'react-native-mmkv';
 
 import { OneKeyLocalError } from '../../errors';
 import resetUtils from '../../utils/resetUtils';
+import { createSnapshotCacheSync } from '../SnapshotCache/createSnapshotCacheSync';
 
 import { createDisplaySnapshotStorage } from './createDisplaySnapshotStorage.native';
 
@@ -30,7 +31,11 @@ jest.mock('react-native-mmkv', () => ({
       },
       remove(key: string) {
         state.operations.push(`remove:${key}`);
-        state.values.delete(key);
+        return state.values.delete(key);
+      },
+      contains(key: string) {
+        state.operations.push(`contains:${key}`);
+        return state.values.has(key);
       },
       clearAll() {
         state.operations.push('clear');
@@ -97,6 +102,7 @@ describe('DisplaySnapshotStorage MMKV backend', () => {
       // Removals precede the writes and the marker: see the resurrection
       // test below for why the order is load-bearing.
       'remove:manifest/retired',
+      'contains:manifest/retired',
       'set:chunk/a',
       'set:manifest/a',
       'set:route/a',
@@ -180,6 +186,46 @@ describe('DisplaySnapshotStorage MMKV backend', () => {
     expect(getMockState().values.get('route/a')).toBe('generation-1');
   });
 
+  it.each([false, true])(
+    'reports removal failure and retries a retained record with manifest entry = %s',
+    (listed) => {
+      const storage = createDisplaySnapshotStorage({
+        namespace: 'home-native-remove-test',
+        maxRecordBytes: 1024,
+        maxReadBatchSize: 4,
+      });
+      const config = {
+        storage,
+        retention: { maxAgeMs: 1000, maxEntries: 4 },
+        now: () => 1,
+      };
+      const cache = createSnapshotCacheSync<string>(config);
+      cache.set('wallet-list', 'stale-wallets');
+      const { values } = getMockState();
+      if (!listed) {
+        values.delete('manifest');
+      }
+      const marker = storage.read('manifest');
+      const remove = jest.spyOn(values, 'delete').mockReturnValue(false);
+      try {
+        expect(cache.tryRemove('wallet-list')).toBe(false);
+        expect(storage.read('manifest')).toBe(marker);
+        expect(
+          createSnapshotCacheSync<string>(config).get('wallet-list')?.data,
+        ).toBe('stale-wallets');
+      } finally {
+        remove.mockRestore();
+      }
+
+      expect(cache.tryRemove('wallet-list')).toBe(true);
+      expect(cache.tryRemove('wallet-list')).toBe(true);
+      expect(
+        createSnapshotCacheSync<string>(config).get('wallet-list'),
+      ).toBeUndefined();
+      expect(cache.keys()).toEqual([]);
+    },
+  );
+
   it('blocks native snapshot commits while allowing reset to clear storage', () => {
     const storage = createDisplaySnapshotStorage({
       namespace: 'home-native-reset-test',
@@ -194,7 +240,7 @@ describe('DisplaySnapshotStorage MMKV backend', () => {
     resetUtils.startResetting();
     try {
       storage.clearNamespace();
-      storage.commit(snapshot);
+      expect(storage.commit(snapshot)).toBe(false);
       expect(storage.read('wallet-list')).toBeUndefined();
       expect(storage.read('manifest')).toBeUndefined();
     } finally {
@@ -209,8 +255,15 @@ describe('DisplaySnapshotStorage MMKV backend', () => {
       maxReadBatchSize: 4,
     });
     storage.remove(['chunk/retired']);
-    expect(getMockState().operations).toEqual(['remove:chunk/retired']);
+    expect(getMockState().operations).toEqual([
+      'remove:chunk/retired',
+      'contains:chunk/retired',
+    ]);
     storage.compact();
-    expect(getMockState().operations).toEqual(['remove:chunk/retired', 'trim']);
+    expect(getMockState().operations).toEqual([
+      'remove:chunk/retired',
+      'contains:chunk/retired',
+      'trim',
+    ]);
   });
 });

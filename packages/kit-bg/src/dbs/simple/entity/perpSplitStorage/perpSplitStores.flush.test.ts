@@ -6,7 +6,8 @@ jest.mock(
   '@onekeyhq/shared/src/storage/DisplaySnapshotStorage/webUiSnapshotStore',
   () => ({
     flushUiSnapshotStoreNow: () => mockFlushUiSnapshotStoreNow(),
-    primeWebUiSnapshotStore: jest.fn(),
+    beginWebUiSnapshotHydration: jest.fn(),
+    getWebUiSnapshotHydrationRevision: jest.fn(),
     readWebUiSnapshotEntriesFromIdb: jest.fn(async () => new Map()),
   }),
 );

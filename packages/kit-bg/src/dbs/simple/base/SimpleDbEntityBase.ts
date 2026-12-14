@@ -127,6 +127,10 @@ abstract class SimpleDbEntityBase<T> {
   // flight cannot re-publish a stale value into the memory cache afterwards.
   private readGeneration = 0;
 
+  protected clearGeneration = 0;
+
+  private clearReadBarrier: Promise<void> | undefined;
+
   // Stays protected and sync: both call sites need the cache cleared within the
   // same tick, and SimpleDbEntityAsyncMethods requires every *public* entity
   // method to be async — widening this would break that contract.
@@ -162,7 +166,12 @@ abstract class SimpleDbEntityBase<T> {
     };
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
-      operation: () => this.getRawDataInner(readAdmissionSnapshot),
+      operation: async () => {
+        while (this.clearReadBarrier) {
+          await this.clearReadBarrier;
+        }
+        return this.getRawDataInner(readAdmissionSnapshot);
+      },
       onBlocked: () => null,
     });
   }
@@ -180,7 +189,7 @@ abstract class SimpleDbEntityBase<T> {
     if (this.cachedRawDataPromise) {
       return this.cachedRawDataPromise;
     }
-    this.cachedRawDataPromise = (async () => {
+    const pendingRead = (async () => {
       dbPerfMonitor.logSimpleDbCall('getRawData', this.entityName);
       const writeSeqBefore = readAdmissionSnapshot?.writeSeq ?? this.writeSeq;
       const pendingWritesBefore =
@@ -212,7 +221,8 @@ abstract class SimpleDbEntityBase<T> {
           shouldDelete: () =>
             pendingWritesBefore === 0 &&
             this.pendingWrites === 0 &&
-            this.writeSeq === writeSeqBefore,
+            this.writeSeq === writeSeqBefore &&
+            this.readGeneration === readGenerationBefore,
           onDelete: async () => {
             await this.appStorage
               .removeItem(this.entityKey)
@@ -260,18 +270,23 @@ abstract class SimpleDbEntityBase<T> {
       if (savedDataStr !== null && savedDataStr !== undefined) {
         this.validateStoredData(data);
       }
-      this.updatedAt = updatedAt ?? 0;
       // Skip the cache when clearRawData ran while this read was in flight,
       // otherwise the stale value would resurrect the just-cleared record on
       // the next builder-based write.
-      if (this.enableCache && this.readGeneration === readGenerationBefore) {
-        this.cachedRawData = data;
+      if (this.readGeneration === readGenerationBefore) {
+        this.updatedAt = updatedAt ?? 0;
+        if (this.enableCache) {
+          this.cachedRawData = data;
+        }
       }
       return data;
     })().finally(() => {
-      this.cachedRawDataPromise = null;
+      if (this.cachedRawDataPromise === pendingRead) {
+        this.cachedRawDataPromise = null;
+      }
     });
-    return this.cachedRawDataPromise;
+    this.cachedRawDataPromise = pendingRead;
+    return pendingRead;
   }
 
   @backgroundMethod()
@@ -290,8 +305,8 @@ abstract class SimpleDbEntityBase<T> {
   protected async setRawDataWithCommitGuard(
     dataOrBuilder:
       | T
-      | ((rawData: T | null | undefined) => T)
-      | ((rawData: T | null | undefined) => Promise<T>),
+      | ((rawData: T | null | undefined) => T | undefined)
+      | ((rawData: T | null | undefined) => Promise<T | undefined>),
     assertCanCommit?: () => void,
     // Runs under the entity mutex only after storage accepted the write.
     onCommitted?: (data: T) => void,
@@ -308,6 +323,9 @@ abstract class SimpleDbEntityBase<T> {
             const rawData = await this.getRawDataInner();
             assertCanCommit?.();
             data = await dataOrBuilder(rawData);
+            if (data === undefined) {
+              return undefined;
+            }
             if (
               this.enableReferenceEqualityWriteSkip &&
               rawData !== null &&
@@ -363,6 +381,10 @@ abstract class SimpleDbEntityBase<T> {
             );
             await this.appStorage.setItem(this.entityKey, serialized);
             stopWriteTimer();
+          } catch (error) {
+            // A rejected write cannot be used as the next builder's base.
+            this.clearRawDataCache();
+            throw error;
           } finally {
             this.pendingWrites -= 1;
           }
@@ -541,11 +563,11 @@ abstract class SimpleDbEntityBase<T> {
     });
   }
 
-  @backgroundMethod()
   // Entities that keep data outside their record clear it here, under the
   // same mutex as the record removal.
   protected async onClearRawDataLocked(): Promise<void> {}
 
+  @backgroundMethod()
   async clearRawData(): Promise<void> {
     // Share the entity mutex with setRawData so a "Clear cache" can't interleave
     // with an in-flight setRawData. Without it, a setRawData builder that already
@@ -560,11 +582,20 @@ abstract class SimpleDbEntityBase<T> {
     return environment.persistence.run({
       operation: () =>
         this.mutex.runExclusive(async () => {
-          if (this.enableCache) {
-            this.clearRawDataCache();
+          let release!: () => void;
+          this.clearReadBarrier = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          this.clearGeneration += 1;
+          this.clearRawDataCache();
+          try {
+            await this.onClearRawDataLocked();
+            await this.appStorage.removeItem(this.entityKey);
+            this.updatedAt = 0;
+          } finally {
+            this.clearReadBarrier = undefined;
+            release();
           }
-          await this.onClearRawDataLocked();
-          return this.appStorage.removeItem(this.entityKey);
         }),
       onBlocked: () => undefined,
     });

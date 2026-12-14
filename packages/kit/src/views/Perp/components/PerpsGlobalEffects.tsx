@@ -110,6 +110,7 @@ import {
 
 import {
   buildInitialTradeInstrumentSwitchParams,
+  requestPerpsAssetCtxsSnapshot,
   resolveInitialPreferredInstrument,
   shouldCheckPerpsAccountStatusOnFocus,
   shouldRunPerpsAccountSelect,
@@ -318,7 +319,6 @@ const HIGH_FREQ_CHANNEL_THROTTLE_MS = 50;
 
 // ALL_DEXS_ASSET_CTXS fires ~every 500ms; 1s coalesces token-selector row re-renders.
 const ASSET_CTXS_THROTTLE_MS = 1000;
-const ASSET_CTXS_RESYNC_RETRY_MS = 5000;
 
 function armThrottledDispatchTimer<T>(
   dirtyRef: { current: T | null },
@@ -368,7 +368,11 @@ function useHyperliquidEventBusListener() {
   const assetCtxsDirtyRef = useRef<IWsAllDexsAssetCtxs | null>(null);
   // Snapshot rebuilt from bg's full/patch pushes; see perpsAllDexsAssetCtxsSync.
   const assetCtxsSyncRef = useRef<IPerpsAllDexsAssetCtxsSyncState | null>(null);
-  const assetCtxsResyncRequestedAtRef = useRef(0);
+  const assetCtxsResyncRef = useRef<{ requestedAt: number; loggedAt?: number }>(
+    {
+      requestedAt: 0,
+    },
+  );
 
   const previousL2BookRef = useRef<IBook | null>(null);
   const l2BookTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -379,14 +383,15 @@ function useHyperliquidEventBusListener() {
   const allMidsDirtyRef = useRef<IWsAllMids | null>(null);
 
   useEffect(() => {
-    const requestAssetCtxsSnapshot = () => {
-      // A rejected request is retried by the next unmatched patch once the
-      // retry window has passed, so a failing bridge cannot turn every
-      // patch into a request.
-      assetCtxsResyncRequestedAtRef.current = Date.now();
-      void backgroundApiProxy.serviceHyperliquidSubscription
-        .requestAllDexsAssetCtxsSnapshot()
-        .catch(() => undefined);
+    const requestAssetCtxsSnapshot = (stage: 'mount' | 'patchMismatch') => {
+      void requestPerpsAssetCtxsSnapshot({
+        state: assetCtxsResyncRef.current,
+        stage,
+        request: () =>
+          backgroundApiProxy.serviceHyperliquidSubscription.requestAllDexsAssetCtxsSnapshot(),
+        reportFailure: (params) =>
+          defaultLogger.perp.common.assetCtxsSnapshotRequestFailed(params),
+      });
     };
     const dispatchL2Book = (book: IBook) => {
       recordPerpsCensus(`main.dispatch.${ESubscriptionType.L2_BOOK}`);
@@ -469,14 +474,7 @@ function useHyperliquidEventBusListener() {
               update,
             );
             if (!nextSync) {
-              // Ask again only if an earlier request went unanswered.
-              const now = Date.now();
-              if (
-                now - assetCtxsResyncRequestedAtRef.current >=
-                ASSET_CTXS_RESYNC_RETRY_MS
-              ) {
-                requestAssetCtxsSnapshot();
-              }
+              requestAssetCtxsSnapshot('patchMismatch');
               break;
             }
             assetCtxsSyncRef.current = nextSync;
@@ -618,7 +616,7 @@ function useHyperliquidEventBusListener() {
     // bg only sends patches after its first push; a listener that mounts
     // later needs the current snapshot to apply them to.
     assetCtxsSyncRef.current = null;
-    requestAssetCtxsSnapshot();
+    requestAssetCtxsSnapshot('mount');
 
     // Capture actions at effect setup so the cleanup path does not access
     // ref.current directly (react-hooks lint). The store-recreation case

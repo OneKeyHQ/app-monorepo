@@ -69,6 +69,27 @@ describe('perpSplitStorage', () => {
     expect(loadPerpSplitData(stores)).toEqual({ l2BookSnapshotCache: { b } });
   });
 
+  it('does not require deleting a legacy key the snapshot store could never accept', () => {
+    const { stores } = createFakePerpSplitStores();
+    const coin = 'x'.repeat(481);
+    const split = { l2BookSnapshotCache: { [coin]: { updatedAt: 1 } } };
+    expect(
+      persistPerpSplitDiff(stores, {}, split, { requireConfirmation: true })
+        .accepted,
+    ).toBe(false);
+    const result = persistPerpSplitDiff(
+      stores,
+      {},
+      {},
+      {
+        requireConfirmation: true,
+        previousDesired: split,
+      },
+    );
+    expect(result.accepted).toBe(true);
+    expect(result.removals).toEqual([]);
+  });
+
   it('rewrites a metadata group only when one of its fields changed', () => {
     const { stores, commits } = createFakePerpSplitStores();
     const universes = [[{ name: 'BTC' }]];
