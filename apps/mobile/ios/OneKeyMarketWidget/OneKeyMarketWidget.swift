@@ -91,9 +91,11 @@ struct MarketLockScreenChartWidget: Widget {
 }
 
 @available(iOS 17.0, *)
-private enum MarketHomeWidgetBinding {
-  static func boundID(_ id: UUID?, isWatchlist: Bool, preview: Bool) -> UUID? {
-    guard !preview, let id else { return nil }
+struct MarketHomeWidgetProvider: AppIntentTimelineProvider {
+  let isWatchlist: Bool
+  func placeholder(in context: Context) -> MarketWidgetEntry { .preview(isWatchlist: isWatchlist) }
+  private func boundID(_ configuration: MarketWidgetInstanceIntent, preview: Bool) -> UUID? {
+    guard !preview, let id = configuration.instanceID else { return nil }
     let binding = MarketWidgetInstanceBinding(id: id, kind: isWatchlist ? .list : .single)
     do {
       try MarketWidgetStore().bindInstance(binding)
@@ -103,33 +105,12 @@ private enum MarketHomeWidgetBinding {
       return nil
     }
   }
-}
-
-@available(iOS 17.0, *)
-struct MarketSingleWidgetProvider: AppIntentTimelineProvider {
-  func placeholder(in context: Context) -> MarketWidgetEntry { .preview(isWatchlist: false) }
-  func snapshot(for configuration: MarketSingleInstanceIntent, in context: Context) async -> MarketWidgetEntry {
-    if context.isPreview { return .preview(isWatchlist: false) }
-    return await .loadedSnapshot(isWatchlist: false,
-      instanceID: MarketHomeWidgetBinding.boundID(configuration.instanceID, isWatchlist: false, preview: false))
+  func snapshot(for configuration: MarketWidgetInstanceIntent, in context: Context) async -> MarketWidgetEntry {
+    if context.isPreview { return .preview(isWatchlist: isWatchlist) }
+    return await .loadedSnapshot(isWatchlist: isWatchlist, instanceID: boundID(configuration, preview: false))
   }
-  func timeline(for configuration: MarketSingleInstanceIntent, in context: Context) async -> Timeline<MarketWidgetEntry> {
-    await MarketWidgetEntry.timeline(isWatchlist: false,
-      instanceID: MarketHomeWidgetBinding.boundID(configuration.instanceID, isWatchlist: false, preview: context.isPreview))
-  }
-}
-
-@available(iOS 17.0, *)
-struct MarketWatchlistWidgetProvider: AppIntentTimelineProvider {
-  func placeholder(in context: Context) -> MarketWidgetEntry { .preview(isWatchlist: true) }
-  func snapshot(for configuration: MarketWatchlistInstanceIntent, in context: Context) async -> MarketWidgetEntry {
-    if context.isPreview { return .preview(isWatchlist: true) }
-    return await .loadedSnapshot(isWatchlist: true,
-      instanceID: MarketHomeWidgetBinding.boundID(configuration.instanceID, isWatchlist: true, preview: false))
-  }
-  func timeline(for configuration: MarketWatchlistInstanceIntent, in context: Context) async -> Timeline<MarketWidgetEntry> {
-    await MarketWidgetEntry.timeline(isWatchlist: true,
-      instanceID: MarketHomeWidgetBinding.boundID(configuration.instanceID, isWatchlist: true, preview: context.isPreview))
+  func timeline(for configuration: MarketWidgetInstanceIntent, in context: Context) async -> Timeline<MarketWidgetEntry> {
+    await MarketWidgetEntry.timeline(isWatchlist: isWatchlist, instanceID: boundID(configuration, preview: context.isPreview))
   }
 }
 
@@ -137,7 +118,7 @@ struct MarketWatchlistWidgetProvider: AppIntentTimelineProvider {
 struct MarketSingleWidget: Widget {
   let kind = "OneKeyMarketSingle"
   var body: some WidgetConfiguration {
-    AppIntentConfiguration(kind: kind, intent: MarketSingleInstanceIntent.self, provider: MarketSingleWidgetProvider()) {
+    AppIntentConfiguration(kind: kind, intent: MarketWidgetInstanceIntent.self, provider: MarketHomeWidgetProvider(isWatchlist: false)) {
       MarketWidgetView(entry: $0)
     }
     .configurationDisplayName("market_widget_single__title")
@@ -163,7 +144,7 @@ struct LegacyMarketSingleWidget: Widget {
 struct MarketWatchlistWidget: Widget {
   let kind = "OneKeyMarketWatchlist"
   var body: some WidgetConfiguration {
-    AppIntentConfiguration(kind: kind, intent: MarketWatchlistInstanceIntent.self, provider: MarketWatchlistWidgetProvider()) {
+    AppIntentConfiguration(kind: kind, intent: MarketWidgetInstanceIntent.self, provider: MarketHomeWidgetProvider(isWatchlist: true)) {
       MarketWidgetView(entry: $0)
     }
     .configurationDisplayName("market_widget_list__title")

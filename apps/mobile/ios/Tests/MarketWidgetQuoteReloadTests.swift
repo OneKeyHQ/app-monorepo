@@ -24,12 +24,12 @@ struct MarketWidgetQuoteReloadTests {
     try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
 
     func homeList(_ assets: [MarketWidgetAsset]) throws -> InstalledWidget {
-      let options = MarketWidgetConfigurationOptions.suggestedEntities(
-        for: .list, installedKinds: [MarketWidgetKind.list.timelineKind, MarketWidgetKind.list.timelineKind])
-      precondition(options.count == 2 && options.first?.id == MarketWidgetConfigurationEntity.defaultID,
+      let options = MarketWidgetInstanceOptions.items(
+        installedKinds: [MarketWidgetKind.list.timelineKind, MarketWidgetKind.list.timelineKind])
+      precondition(options.count == 2 && options.first?.value == MarketWidgetInstanceOptions.defaultID,
         "Multiple same-kind widgets offer default and new configuration options")
-      let intent = MarketWatchlistInstanceIntent()
-      intent.configuration = options.last
+      let intent = MarketWidgetInstanceIntent()
+      intent.configurationID = options.last?.value
       guard let id = intent.instanceID else { preconditionFailure("A new configuration must resolve to a UUID") }
       let binding = MarketWidgetInstanceBinding(id: id, kind: .list)
       try store.bindInstance(binding)
@@ -68,24 +68,22 @@ struct MarketWidgetQuoteReloadTests {
     precondition(kinds([otherBTC], widgets) == [compact], "Same symbol with a different asset identity")
     let legacy = InstalledWidget(kind: MarketWidgetKind.single.timelineKind, intent: nil)
     precondition(kinds([btc], [legacy]) == [legacy.kind] && kinds([sol], [legacy]).isEmpty, "Legacy default single selection")
-    let singleOpts = MarketWidgetConfigurationOptions.suggestedEntities(
-      for: .single, installedKinds: [MarketWidgetKind.single.timelineKind, MarketWidgetKind.list.timelineKind])
-    let multiOpts = MarketWidgetConfigurationOptions.suggestedEntities(
-      for: .single, installedKinds: [MarketWidgetKind.single.timelineKind, MarketWidgetKind.single.timelineKind])
-    precondition(singleOpts.map(\.id) == [MarketWidgetConfigurationEntity.defaultID]
-      && multiOpts.count == 2 && UUID(uuidString: multiOpts[1].id) != nil,
+    let singleOpts = MarketWidgetInstanceOptions.items(
+      installedKinds: [MarketWidgetKind.single.timelineKind, MarketWidgetKind.list.timelineKind])
+    let multiOpts = MarketWidgetInstanceOptions.items(
+      installedKinds: [MarketWidgetKind.single.timelineKind, MarketWidgetKind.single.timelineKind])
+    precondition(singleOpts.map(\.value) == [MarketWidgetInstanceOptions.defaultID]
+      && multiOpts.count == 2 && UUID(uuidString: multiOpts[1].value) != nil,
       "Only multiple same-kind widgets offer a new configuration option")
-    let unboundSingle = InstalledWidget(kind: MarketWidgetKind.single.timelineKind, intent: MarketSingleInstanceIntent())
-    let unboundList = InstalledWidget(kind: MarketWidgetKind.list.timelineKind, intent: MarketWatchlistInstanceIntent())
+    let defaultIntent = MarketWidgetInstanceIntent()
+    defaultIntent.configurationID = MarketWidgetInstanceOptions.defaultID
+    let unboundSingle = InstalledWidget(kind: MarketWidgetKind.single.timelineKind, intent: defaultIntent)
+    let unboundList = InstalledWidget(kind: MarketWidgetKind.list.timelineKind, intent: MarketWidgetInstanceIntent())
     precondition(
       MarketWidgetQuoteReloader.unboundHomeWidgetCounts(configurations: [unboundSingle, first, second, spot(chart, btc)]) == ["single": 1]
         && MarketWidgetQuoteReloader.unboundHomeWidgetCounts(configurations: [unboundSingle, legacy, unboundList, first, second]) == ["single": 2, "list": 1],
-      "Count unbound and legacy default widgets per kind while ignoring bound and lock screen widgets"
+      "Count unbound, default, and legacy widgets per kind while ignoring bound and lock screen widgets"
     )
-    let firstID = MarketWidgetQuoteReloader.homeInstanceID(for: first)!.uuidString
-    precondition(String(localized: MarketWidgetConfigurationEntity.existing(id: firstID, kind: .list, store: store).title) == "#1"
-      && String(localized: MarketWidgetConfigurationEntity.existing(id: firstID, kind: .single, store: store).title) == "#1",
-      "Bound configuration entity resolves its assigned instance number across default query lookups")
     // The removed widget is the sole owner of this token's cached quote.
     let removed = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
     try store.bindInstance(removed)
@@ -120,11 +118,10 @@ struct MarketWidgetQuoteReloadTests {
       "Manual refresh removes App overrides while preserving detail cache fallback")
     try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
     precondition(kinds([btc, eth, sol, otherBTC], widgets).isEmpty, "A masked widget displays no quote")
-    let maskedOptions = await MarketWidgetConfigurationOptions.suggestedEntities(for: .list, store: store)
-    precondition(String(localized: MarketWidgetConfigurationEntity.existing(id: firstID, kind: .list, store: store).title) != "#1"
-      && maskedOptions.map(\.id) == [MarketWidgetConfigurationEntity.defaultID]
+    let maskedOptions = await MarketWidgetInstanceOptions.items(store: store)
+    precondition(maskedOptions.map(\.value) == [MarketWidgetInstanceOptions.defaultID]
       && !MarketWidgetRefreshIntent.performRefresh(kindRawValue: "single", store: store),
-      "Travel Mode suppresses instance numbers, new configuration options, and manual refresh")
+      "Travel Mode suppresses new configuration options and manual refresh")
     let masked = MarketWidgetQuoteReloader.assetsForForegroundRefresh(configurations: widgets, store: store)
     precondition(masked.isEmpty && !store.permitsRequests(for: otherBTC),
       "Foreground preparation cannot restore Lock Screen permissions while privacy is masked")

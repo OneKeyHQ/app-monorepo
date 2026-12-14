@@ -202,16 +202,9 @@ final class MarketWidgetQuoteReloader {
   // Returns nil if the intent could not be read; returns .some(nil) for an unbound default widget.
   @available(iOS 17.0, *)
   nonisolated static func homeIntentState<C: MarketWidgetQuoteConfiguration>(for info: C) -> UUID?? {
-    switch info.kind {
-    case MarketWidgetKind.single.timelineKind:
-      guard let intent = info.widgetConfigurationIntent(of: MarketSingleInstanceIntent.self) else { return nil }
-      return .some(intent.instanceID)
-    case MarketWidgetKind.list.timelineKind:
-      guard let intent = info.widgetConfigurationIntent(of: MarketWatchlistInstanceIntent.self) else { return nil }
-      return .some(intent.instanceID)
-    default:
-      return nil
-    }
+    guard info.kind == MarketWidgetKind.single.timelineKind || info.kind == MarketWidgetKind.list.timelineKind,
+          let intent = info.widgetConfigurationIntent(of: MarketWidgetInstanceIntent.self) else { return nil }
+    return .some(intent.instanceID)
   }
 
   @available(iOS 17.0, *)

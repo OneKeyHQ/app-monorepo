@@ -299,7 +299,7 @@ const MarketWidgetEditorForm = ({
   const isReady = !!editor.state && !editor.privacyMasked;
   const showFooter = isReady && !isPickingAsset;
   const showBindingHint = shouldShowMarketWidgetBindingHint({
-    isNativeIOS: platformEnv.isNativeIOS,
+    isNativeIOS: Boolean(platformEnv.isNativeIOS),
     kind,
     routeProfileId,
     editorSession,

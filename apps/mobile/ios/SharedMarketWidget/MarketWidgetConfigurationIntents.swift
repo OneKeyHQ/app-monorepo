@@ -3,118 +3,56 @@ import Foundation
 import WidgetKit
 
 @available(iOS 17.0, *)
-struct MarketWidgetConfigurationEntity: AppEntity {
+struct MarketWidgetInstanceOptions: DynamicOptionsProvider {
   static let defaultID = "default"
-  static var typeDisplayRepresentation: TypeDisplayRepresentation = "market_widget_configuration__title"
-  static var defaultQuery = MarketSingleConfigurationQuery()
-  let id: String
-  let title: LocalizedStringResource
 
-  var displayRepresentation: DisplayRepresentation {
-    DisplayRepresentation(title: title)
+  static func allowsNewConfiguration(installedKinds: [String]) -> Bool {
+    let singleCount = installedKinds.filter { $0 == MarketWidgetKind.single.timelineKind }.count
+    let listCount = installedKinds.filter { $0 == MarketWidgetKind.list.timelineKind }.count
+    return singleCount > 1 || listCount > 1
   }
 
-  static var defaultConfiguration: Self {
-    Self(id: defaultID, title: "global.default")
+  static func items(installedKinds: [String]) -> [IntentItem<String>] {
+    var result = [IntentItem(defaultID, title: "global.default")]
+    if allowsNewConfiguration(installedKinds: installedKinds) {
+      result.append(IntentItem(UUID().uuidString, title: "market_widget_new_configuration__title"))
+    }
+    return result
   }
 
-  // Generate the identifier for an explicit picker choice, never for a shared default intent.
-  static func newConfiguration() -> Self {
-    Self(id: UUID().uuidString, title: "market_widget_new_configuration__title")
-  }
-
-  static func existing(id: String, kind: MarketWidgetKind,
-                       store: MarketWidgetStore = MarketWidgetStore()) -> Self {
-    if id == defaultID { return .defaultConfiguration }
+  static func items(store: MarketWidgetStore = MarketWidgetStore()) async -> [IntentItem<String>] {
     guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else {
-      return Self(id: id, title: "market_widget_configuration__title")
-    }
-    if let uuid = UUID(uuidString: id),
-       let profile = store.instanceSettings(for: MarketWidgetInstanceBinding(id: uuid, kind: kind))
-         ?? (try? store.storedInstanceSettings())?.first(where: { $0.id == uuid.uuidString.lowercased() }),
-       let number = profile.instanceNumber {
-      return Self(id: id, title: LocalizedStringResource(stringLiteral: "#\(number)"))
-    }
-    return Self(id: id, title: "market_widget_new_configuration__title")
-  }
-}
-
-@available(iOS 17.0, *)
-enum MarketWidgetConfigurationOptions {
-  static func suggestedEntities(for kind: MarketWidgetKind,
-                                installedKinds: [String]) -> [MarketWidgetConfigurationEntity] {
-    var items = [MarketWidgetConfigurationEntity.defaultConfiguration]
-    if installedKinds.filter({ $0 == kind.timelineKind }).count > 1 {
-      items.append(.newConfiguration())
-    }
-    return items
-  }
-
-  static func suggestedEntities(for kind: MarketWidgetKind,
-                                store: MarketWidgetStore = MarketWidgetStore()) async -> [MarketWidgetConfigurationEntity] {
-    guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else {
-      return [.defaultConfiguration]
+      return [IntentItem(defaultID, title: "global.default")]
     }
     do {
       let widgets: [WidgetInfo] = try await withCheckedThrowingContinuation { continuation in
         WidgetCenter.shared.getCurrentConfigurations { continuation.resume(with: $0) }
       }
-      return suggestedEntities(for: kind, installedKinds: widgets.map(\.kind))
+      return items(installedKinds: widgets.map(\.kind))
     } catch {
       MarketWidgetDiagnostics.event("instance.options_failed", error: error)
-      return [.defaultConfiguration, .newConfiguration()]
+      return [
+        IntentItem(defaultID, title: "global.default"),
+        IntentItem(UUID().uuidString, title: "market_widget_new_configuration__title"),
+      ]
     }
   }
 
-  static func entities(for identifiers: [String], kind: MarketWidgetKind,
-                       store: MarketWidgetStore = MarketWidgetStore()) -> [MarketWidgetConfigurationEntity] {
-    guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else { return [] }
-    return identifiers.map { MarketWidgetConfigurationEntity.existing(id: $0, kind: kind, store: store) }
+  func defaultResult() async -> String? { Self.defaultID }
+
+  // Generate the identifier for an explicit picker choice, never for a shared default intent.
+  func results() async throws -> IntentItemCollection<String> {
+    IntentItemCollection(sections: [IntentItemSection(items: await Self.items())])
   }
 }
 
 @available(iOS 17.0, *)
-struct MarketSingleConfigurationQuery: EntityQuery {
-  func defaultResult() async -> MarketWidgetConfigurationEntity? { .defaultConfiguration }
-  func entities(for identifiers: [String]) async throws -> [MarketWidgetConfigurationEntity] {
-    MarketWidgetConfigurationOptions.entities(for: identifiers, kind: .single)
-  }
-  func suggestedEntities() async throws -> [MarketWidgetConfigurationEntity] {
-    await MarketWidgetConfigurationOptions.suggestedEntities(for: .single)
-  }
-}
-
-@available(iOS 17.0, *)
-struct MarketWatchlistConfigurationQuery: EntityQuery {
-  func defaultResult() async -> MarketWidgetConfigurationEntity? { .defaultConfiguration }
-  func entities(for identifiers: [String]) async throws -> [MarketWidgetConfigurationEntity] {
-    MarketWidgetConfigurationOptions.entities(for: identifiers, kind: .list)
-  }
-  func suggestedEntities() async throws -> [MarketWidgetConfigurationEntity] {
-    await MarketWidgetConfigurationOptions.suggestedEntities(for: .list)
-  }
-}
-
-@available(iOS 17.0, *)
-struct MarketSingleInstanceIntent: WidgetConfigurationIntent {
+struct MarketWidgetInstanceIntent: WidgetConfigurationIntent {
   static var title: LocalizedStringResource = "market_widget_configuration__title"
-  @Parameter(title: "market_widget_configuration__title", query: MarketSingleConfigurationQuery())
-  var configuration: MarketWidgetConfigurationEntity?
+  @Parameter(title: "market_widget_configuration__title", optionsProvider: MarketWidgetInstanceOptions())
+  var configurationID: String?
 
-  var instanceID: UUID? { configuration.flatMap { UUID(uuidString: $0.id) } }
-
-  init() { configuration = .defaultConfiguration }
-}
-
-@available(iOS 17.0, *)
-struct MarketWatchlistInstanceIntent: WidgetConfigurationIntent {
-  static var title: LocalizedStringResource = "market_widget_configuration__title"
-  @Parameter(title: "market_widget_configuration__title", query: MarketWatchlistConfigurationQuery())
-  var configuration: MarketWidgetConfigurationEntity?
-
-  var instanceID: UUID? { configuration.flatMap { UUID(uuidString: $0.id) } }
-
-  init() { configuration = .defaultConfiguration }
+  var instanceID: UUID? { configurationID.flatMap(UUID.init(uuidString:)) }
 }
 
 @available(iOS 17.0, *)
