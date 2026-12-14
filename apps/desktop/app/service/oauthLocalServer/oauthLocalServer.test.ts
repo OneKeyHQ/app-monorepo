@@ -1,9 +1,16 @@
+import { get } from 'http';
+
 import {
   KEYLESS_SUPABASE_PROJECT_URL,
+  OAUTH_CALLBACK_DESKTOP_PATH,
   SUPABASE_PROJECT_URL,
 } from '@onekeyhq/shared/src/consts/authConsts';
 
-import { openOAuthBrowser } from './oauthLocalServer';
+import {
+  openOAuthBrowser,
+  startOAuthServer,
+  stopOAuthServer,
+} from './oauthLocalServer';
 
 const mockOpenExternal = jest.fn<Promise<void>, [string]>(async () => {});
 
@@ -52,4 +59,43 @@ test('rejects OAuth URLs containing ASCII control characters', async () => {
     openOAuthBrowser(`${SUPABASE_PROJECT_URL}/auth/v1/authorize\r\n`),
   ).rejects.toThrow();
   expect(mockOpenExternal).not.toHaveBeenCalled();
+});
+
+describe('desktop OAuth completion redirect', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ['nextTick'] });
+  });
+
+  afterEach(async () => {
+    await stopOAuthServer();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  test.each([
+    [false, 'https://login.onekey.so/?locale=en'],
+    [true, 'https://login.onekeytest.com/?locale=en'],
+  ])('test endpoint %s redirects to %s', async (useTestEndpoint, expected) => {
+    const { port } = await startOAuthServer(useTestEndpoint);
+    const result = await new Promise<{
+      status: number | undefined;
+      location: string | undefined;
+    }>((resolve, reject) => {
+      get(
+        `http://127.0.0.1:${port}${OAUTH_CALLBACK_DESKTOP_PATH}?code=fixture&state=fixture`,
+        { agent: false },
+        (response) => {
+          response.on('error', reject);
+          response.on('end', () =>
+            resolve({
+              status: response.statusCode,
+              location: response.headers.location,
+            }),
+          );
+          response.resume();
+        },
+      ).on('error', reject);
+    });
+    expect(result).toEqual({ status: 302, location: expected });
+  });
 });

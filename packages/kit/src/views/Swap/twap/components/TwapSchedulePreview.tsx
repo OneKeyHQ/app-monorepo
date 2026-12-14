@@ -18,7 +18,10 @@ import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
 } from '../../utils/swapDesktopCardShadow';
-import { buildTwapSchedulePreviewRows } from '../utils/twapDisplayUtils';
+import {
+  buildTwapSchedulePreviewRows,
+  formatTwapDuration,
+} from '../utils/twapDisplayUtils';
 
 import type { ITwapSchedulePreviewRow } from '../utils/twapDisplayUtils';
 
@@ -31,6 +34,10 @@ interface ITwapSchedulePreviewProps {
   quote?: ISwapTwapQuoteResult;
   numberOfParts: number;
   intervalSeconds: number;
+}
+
+function hasMarketEstimate(rows: ITwapSchedulePreviewRow[]) {
+  return rows.some((row) => Boolean(row.buyEstimateText));
 }
 
 function TwapSchedulePreviewList({
@@ -50,33 +57,32 @@ function TwapSchedulePreviewList({
             gap="$3"
           >
             <YStack gap="$0.5">
-              <SizableText size="$bodyMdMedium" color="$text">
+              <SizableText size="$bodyLgMedium" color="$text">
                 {intl.formatMessage(
                   { id: ETranslations.swap_twap_part_number__title },
                   { number: row.partNumber },
                 )}
               </SizableText>
-              <SizableText size="$bodySm" color="$textSubdued">
-                {row.offsetLabel ??
-                  intl.formatMessage({
-                    id: ETranslations.swap_twap_right_after_setup__desc,
-                  })}
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {row.offsetSeconds === undefined
+                  ? intl.formatMessage({
+                      id: ETranslations.swap_twap_right_after_setup__desc,
+                    })
+                  : `+${formatTwapDuration(intl, row.offsetSeconds)}`}
               </SizableText>
             </YStack>
             <YStack gap="$0.5" alignItems="flex-end" flexShrink={1}>
-              <SizableText size="$bodyMd" color="$text" numberOfLines={1}>
+              <SizableText size="$bodyLgMedium" color="$text" numberOfLines={1}>
                 {row.sellAmountText}
               </SizableText>
               {row.buyEstimateText ? (
                 <SizableText
-                  size="$bodySm"
+                  size="$bodyMd"
                   color="$textSubdued"
                   numberOfLines={1}
                 >
-                  {intl.formatMessage(
-                    { id: ETranslations.swap_twap_part_estimate__desc },
-                    { amount: row.buyEstimateText },
-                  )}
+                  {/* "Estimated at market rate" is stated once above the list. */}
+                  {`≈ ${row.buyEstimateText}`}
                 </SizableText>
               ) : null}
             </YStack>
@@ -127,12 +133,31 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
       style={SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
     >
-      <XStack px="$5" pt="$5" pb="$3" alignItems="center">
+      <XStack
+        px="$5"
+        pt="$5"
+        pb="$3"
+        alignItems="center"
+        justifyContent="space-between"
+        gap="$3"
+      >
         <SizableText size="$headingMd" color="$text">
           {intl.formatMessage({
             id: ETranslations.swap_twap_schedule_preview__title,
           })}
         </SizableText>
+        {hasMarketEstimate(rows) ? (
+          <SizableText
+            size="$bodyMd"
+            color="$textSubdued"
+            numberOfLines={1}
+            flexShrink={1}
+          >
+            {intl.formatMessage({
+              id: ETranslations.swap_twap_estimated_at_market__desc,
+            })}
+          </SizableText>
+        ) : null}
       </XStack>
       <Divider />
       <ScrollView px="$5" pt="$1" pb="$3" showsVerticalScrollIndicator={false}>
@@ -143,11 +168,15 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
 });
 
 export function showTwapSchedulePreviewSheet(
-  props: ITwapSchedulePreviewProps & { title: string },
+  props: ITwapSchedulePreviewProps & {
+    title: string;
+    marketEstimateNote: string;
+  },
 ) {
   const rows = buildTwapSchedulePreviewRows(props);
   return Dialog.show({
     title: props.title,
+    description: hasMarketEstimate(rows) ? props.marketEstimateNote : undefined,
     // Internal ScrollView requires disableDrag on iOS sheets to avoid gesture conflicts.
     disableDrag: true,
     showFooter: false,

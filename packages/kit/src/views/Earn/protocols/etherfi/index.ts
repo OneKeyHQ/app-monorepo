@@ -102,8 +102,8 @@ export class EtherFiEarnProtocol extends EarnProtocol {
     return tokenSymbol || protocolSymbol || '';
   }
 
-  override getWithdrawAmountUnit(): 'shares' | 'asset' {
-    return 'shares';
+  override getWithdrawShareSource() {
+    return 'approval' as const;
   }
 
   override getWithdrawUiPolicy(): IEarnWithdrawUiPolicy {
