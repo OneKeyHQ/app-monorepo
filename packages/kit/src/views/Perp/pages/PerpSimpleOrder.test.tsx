@@ -245,6 +245,7 @@ const switchTradeInstrument = jest.fn(async () => true);
 const actions = {
   current: {
     submitOrder,
+    getOrderSigner: jest.fn(),
     updateLeverage,
     switchTradeInstrument,
     refreshAllPerpsData: jest.fn(),
@@ -1037,6 +1038,9 @@ describe('Easy orders at the exchange SDK', () => {
       response: { type: 'default' },
     });
     updateLeverage.mockImplementation(result.current.current.updateLeverage);
+    actions.current.getOrderSigner.mockImplementation(
+      result.current.current.getOrderSigner,
+    );
     submitOrder.mockImplementation(result.current.current.submitOrder);
     sdkOrder.mockResolvedValue({
       status: 'ok',
@@ -1108,6 +1112,32 @@ describe('Easy orders at the exchange SDK', () => {
       expect(sdkOrder).toHaveBeenCalledTimes(veto === 'none' ? 0 : 1);
     },
   );
+
+  it('keeps the direct signer from the click while an Easy quote is pending', async () => {
+    skipOrderConfirm = true;
+    const quote = Promise.withResolvers<string>();
+    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+    testStore.set(activeSignerAtom, {
+      accountId: 'wallet-a',
+      signingMode: 'agent',
+    });
+    const page = render(<PerpSimpleOrder />);
+    fireEvent.click(page.getByTestId('perps-simple-submit'));
+    expect(getMarketOrderReferencePrice).toHaveBeenCalledTimes(1);
+    act(() =>
+      testStore.set(activeSignerAtom, {
+        accountId: 'wallet-a',
+        signingMode: 'main',
+      }),
+    );
+    await act(async () => quote.resolve('49000'));
+    expect(orderOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedSigner: { accountId: 'wallet-a', mode: 'agent' },
+      }),
+    );
+    expect(sdkOrder).not.toHaveBeenCalled();
+  });
 
   it('discards a pending market quote after switching coins', async () => {
     skipOrderConfirm = true;

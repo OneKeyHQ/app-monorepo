@@ -895,6 +895,7 @@ export function LimitOrderForm({
   const handlePlace = useCallback(
     async (pressedSide: ITradeSide) => {
       const expectedAccountAddress = perpsAccount?.accountAddress ?? undefined;
+      const expectedSigner = hyperliquidActions.current.getOrderSigner();
       setSide(pressedSide);
       const isTradingReady = await ensureEnableTrading();
       if (!isTradingReady) {
@@ -1101,6 +1102,7 @@ export function LimitOrderForm({
         await hyperliquidActions.current.submitOrder({
           assetId: activeTradeInstrument.assetId,
           expectedAccountAddress,
+          expectedSigner,
           formData: builtFormData,
           price: resolvedPrice,
         });

@@ -2956,6 +2956,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
           await result.current.current.submitOrder({
             assetId: 0,
             expectedAccountAddress: accountAddress,
+            expectedSigner: result.current.current.getOrderSigner(),
             price: '100',
             formData: {
               ...store.get(tradingFormAtom()),
@@ -3021,6 +3022,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
         await result.current.current.submitOrder({
           assetId: 0,
           expectedAccountAddress: accountAddress,
+          expectedSigner: result.current.current.getOrderSigner(),
           price: '100',
           formData: {
             ...store.get(tradingFormAtom()),

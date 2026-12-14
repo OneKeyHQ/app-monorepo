@@ -108,6 +108,8 @@ function useOrderConfirmWithMarketDataFreshness({
 
   const handleConfirm = useCallback(
     async (overrideSide?: 'long' | 'short') => {
+      const expectedSigner =
+        options.expectedSigner ?? hyperliquidActions.current.getOrderSigner();
       const expectedAccountAddress =
         options.expectedAccountAddress ??
         currentUser?.accountAddress ??
@@ -207,7 +209,7 @@ function useOrderConfirmWithMarketDataFreshness({
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
             expectedAccountAddress,
-            expectedSigner: options.expectedSigner,
+            expectedSigner,
             formData: formDataSnapshot,
             price: '0', // not used for trigger orders
           });
@@ -358,7 +360,7 @@ function useOrderConfirmWithMarketDataFreshness({
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
             expectedAccountAddress,
-            expectedSigner: options.expectedSigner,
+            expectedSigner,
             formData: effectiveFormData,
             price: referencePrice.toFixed(),
           });
@@ -551,7 +553,7 @@ function useOrderConfirmWithMarketDataFreshness({
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
             expectedAccountAddress,
-            expectedSigner: options.expectedSigner,
+            expectedSigner,
             formData: effectiveFormData,
             price: twapReferencePriceBN.toFixed(),
             twapTriggerAbove: triggerAbove,
@@ -637,7 +639,7 @@ function useOrderConfirmWithMarketDataFreshness({
         await hyperliquidActions.current.submitOrder({
           assetId: activeTradeInstrument.assetId,
           expectedAccountAddress,
-          expectedSigner: options.expectedSigner,
+          expectedSigner,
           formData: effectiveFormData,
           price:
             effectiveFormData.type === 'market'

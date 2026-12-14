@@ -187,6 +187,8 @@ export function useSubmitReviewedPerpsOrder(
       expectedSigner?: IPerpsOrderSigner;
       tradingUiMode?: IPerpsTradingUiMode;
     }) => {
+      const expectedSigner =
+        order.expectedSigner ?? actions.current.getOrderSigner();
       let price = order.price;
       if (
         order.tradingUiMode === 'simple' &&
@@ -270,6 +272,7 @@ export function useSubmitReviewedPerpsOrder(
       onDispatch?.();
       await actions.current.submitOrder({
         ...order,
+        expectedSigner,
         price,
         reviewedMarket: reviewedLeverage && {
           coin,

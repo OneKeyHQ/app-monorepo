@@ -253,14 +253,19 @@ type ITwapDataLoadPromises = {
 
 // Read this page's selection before any asynchronous pricing or order lookup.
 // Another extension page may already have switched the background signer.
-function captureOrderSigner(): IPerpsOrderSigner {
+function getOrderSigner(): IPerpsOrderSigner | undefined {
   const { accountId } = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
   const mode = jotaiDefaultStore.get(perpsActiveAccountStatusAtom.atom())
     .details?.signingMode;
-  if (!accountId || !mode) {
+  return accountId && mode ? { accountId, mode } : undefined;
+}
+
+function captureOrderSigner(): IPerpsOrderSigner {
+  const signer = getOrderSigner();
+  if (!signer) {
     throw new OneKeyLocalError(getPerpsActiveAccountChangedMessage());
   }
-  return { accountId, mode };
+  return signer;
 }
 
 function resolveSubmitOrderTradeInstrument({
@@ -4048,7 +4053,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress: string | undefined;
-        expectedSigner?: IPerpsOrderSigner;
+        expectedSigner: IPerpsOrderSigner | undefined;
         reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
@@ -4060,14 +4065,13 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       const formData = params.formData || get(tradingFormAtom());
       // Dispatchers below own exchange feedback. Only wrap preflight here so
       // callers also see failures that occur before an order is dispatched.
-      const { tradingMode: mode, expectedSigner } = await withToast({
+      const submitInstrument = await withToast({
         actionType: EActionType.ORDER_OPEN,
         shouldShowSuccess: () => false,
         asyncFn: async () => {
-          if (!params.expectedAccountAddress) {
+          if (!params.expectedAccountAddress || !params.expectedSigner) {
             throw new OneKeyLocalError(getPerpsActiveAccountChangedMessage());
           }
-          const signer = params.expectedSigner ?? captureOrderSigner();
           const activeTradeInstrument = get(activeTradeInstrumentAtom());
           const instrument = resolveSubmitOrderTradeInstrument({
             activeTradeInstrument,
@@ -4108,13 +4112,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               'This order type is not supported in spot mode',
             );
           }
-          return { tradingMode, expectedSigner: signer };
+          return instrument;
         },
       });
+      const tradingMode = submitInstrument.mode;
       const order = {
         assetId: params.assetId,
         expectedAccountAddress: params.expectedAccountAddress,
-        expectedSigner,
+        expectedSigner: params.expectedSigner,
         formData,
       };
 
@@ -4130,7 +4135,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         return this.placeScaleOrder.call(set, order);
       }
 
-      if (mode === 'spot') {
+      if (tradingMode === 'spot') {
         return this.placeSpotOrder.call(set, {
           ...order,
           slippage: params.slippage,
@@ -5103,6 +5108,7 @@ export function useHyperliquidActions() {
     triggerOrder,
     placeScaleOrder,
     placeTwapOrder,
+    getOrderSigner,
     submitOrder,
     updateLeverage,
     updateIsolatedMargin,
