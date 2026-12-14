@@ -182,6 +182,7 @@ export const TradingViewNativeChart = memo(
     locale,
     drawingStorageKey,
     indicatorPanesStorageKey,
+    indicatorPanesCache,
     loadDrawingHistory,
     restoreDrawingColor,
     enableDrawings: drawingsEnabled = false,
@@ -239,6 +240,7 @@ export const TradingViewNativeChart = memo(
       inputSubIndicatorPanes,
       indicatorPanesStorageKey ?? drawingStorageKey,
       measuredChartHeight,
+      indicatorPanesCache,
     );
     const { panes: subIndicatorPanes } = indicatorPanes;
     const subIndicatorWheelHandlers = useMemo(
@@ -568,7 +570,7 @@ export const TradingViewNativeChart = memo(
           priceDecimalPlaces,
         ),
         compareColumns: (compareSeries ?? [])
-          .filter((series) => series.mode === 'priceScale')
+          .filter((series) => series.mode === 'priceScale' && !series.hidden)
           .map(getTradingViewNativeCompareAxisColumnLabel),
         currentPrice: chartSettings.options.latestPrice
           ? currentPriceLabel

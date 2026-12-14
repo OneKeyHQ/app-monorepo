@@ -33,7 +33,19 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpsAssetCtx } from '@onekeyhq/shared/types/hyperliquid';
 
+import { getSimpleMarketQuote } from '../utils/simpleDisplay';
+
 import type { LayoutChangeEvent } from 'react-native';
+
+jest.mock('../utils/simpleDisplay', () => {
+  const actual = jest.requireActual<typeof import('../utils/simpleDisplay')>(
+    '../utils/simpleDisplay',
+  );
+  return {
+    ...actual,
+    getSimpleMarketQuote: jest.fn(actual.getSimpleMarketQuote),
+  };
+});
 
 const loadingQuote = ETranslations.tray_loading_title;
 const pushModal = jest.fn();
@@ -66,7 +78,8 @@ let homeFocused = true;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
-const activePositions = [position];
+let activePositions = [position];
+const renderPosition = jest.fn();
 const getOrderDisplayLeverage = jest.fn(async () => 12);
 const order = {
   oid: 1,
@@ -391,9 +404,10 @@ const mocks = {
   '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
-    SimplePositionSummary: ({ onPress }: { onPress: () => void }) => (
-      <Box testID="position" onPress={onPress} />
-    ),
+    SimplePositionSummary: ({ onPress }: { onPress: () => void }) => {
+      renderPosition();
+      return <Box testID="position" onPress={onPress} />;
+    },
   },
   '../components/Simple/SimpleTwapEntry': { SimpleTwapEntry: Empty },
 };
@@ -539,6 +553,30 @@ it('masks the account balance when privacy is enabled', () => {
     expect(balance.textContent).toBe('****');
   } finally {
     hideValue = false;
+  }
+});
+
+it('skips covered position rows and opens the latest position on return', () => {
+  const view = render(<PerpSimpleLayout />);
+  try {
+    homeFocused = false;
+    view.rerender(<PerpSimpleLayout />);
+    renderPosition.mockClear();
+    activePositions = [{ position: { coin: 'BTC', leverage: { value: 3 } } }];
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).not.toHaveBeenCalled();
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    fireEvent.click(view.getByTestId('position'));
+    expect(pushModal).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({ coin: 'BTC' }),
+      }),
+    );
+  } finally {
+    homeFocused = true;
+    activePositions = [position];
   }
 });
 
@@ -819,6 +857,25 @@ function mockMarketList(names: string[]) {
         : { run: refresh },
   );
 }
+
+it('reuses unchanged markets after a refresh and still handles new quotes', () => {
+  try {
+    mockMarketList(['BTC']);
+    publishQuotes({ markPx: '51' });
+    const view = render(<PerpSimpleLayout />);
+    expect(view.getByText('$51.00')).toBeTruthy();
+    jest.mocked(getSimpleMarketQuote).mockClear();
+
+    mockMarketList(['BTC']);
+    view.rerender(<PerpSimpleLayout />);
+    expect(getSimpleMarketQuote).not.toHaveBeenCalled();
+
+    publishQuotes({ markPx: '52' });
+    expect(view.getByText('$52.00')).toBeTruthy();
+  } finally {
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
 
 it('shows only ready quote fields and preserves confirmed zero volume and change', () => {
   mockMarketList(['BTC']);

@@ -374,6 +374,81 @@ describe('useSwapAddressInfo recipient validation context', () => {
     },
   );
 
+  it('resolves an address created on another network without changing the selected source account', async () => {
+    // "Enable trading on {network}" creates the address while the selected
+    // account, and so every input of the lookup, stays the same (OK-69130).
+    const walletId = 'hd--wallet';
+    const indexedAccountId = 'hd--wallet--0';
+    mockAccounts[0] = {
+      ...mockAccounts[0],
+      wallet: { id: walletId } as IAccountSelectorActiveAccountInfo['wallet'],
+      indexedAccount: {
+        id: indexedAccountId,
+      } as IAccountSelectorActiveAccountInfo['indexedAccount'],
+    };
+    mockGetNetworkAccount.mockResolvedValue(undefined);
+    const { result } = renderAddressContexts();
+    await waitFor(() =>
+      expect(result.current.execution.isAddressInfoReady).toBe(true),
+    );
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+    expect(result.current.execution.address).toBeUndefined();
+
+    const created = {
+      ...buildNetworkAccount('created-tron', 'created-tron-address'),
+      indexedAccountId,
+      impl: 'tron',
+    };
+    mockGetNetworkAccount.mockResolvedValue(created);
+    // Another account of the wallet, another wallet and another chain family
+    // do not concern this lookup.
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [{ ...created, indexedAccountId: 'hd--wallet--1' }],
+      });
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId: 'hd--other',
+        accounts: [created],
+      });
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [{ ...created, impl: 'sol' }],
+      });
+    });
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [created],
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.execution.address).toBe('created-tron-address');
+      expect(result.current.validation.address).toBe('created-tron-address');
+    });
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks the receive side as entered by the user only while "send to another address" is on', () => {
+    const { result, rerender } = renderHook(
+      ({ type }: { type: ESwapDirectionType }) => useSwapAddressInfo(type),
+      { initialProps: { type: ESwapDirectionType.TO } },
+    );
+    expect(result.current.usesCustomRecipient).toBe(false);
+
+    mockSettings = { swapToAnotherAccountSwitchOn: true };
+    rerender({ type: ESwapDirectionType.TO });
+    // No recipient is saved for the target network yet: the address is empty
+    // and the wallet must not be asked to create one.
+    expect(result.current.address).toBeUndefined();
+    expect(result.current.usesCustomRecipient).toBe(true);
+
+    rerender({ type: ESwapDirectionType.FROM });
+    expect(result.current.usesCustomRecipient).toBe(false);
+  });
+
   it('preserves the prior custom recipient on native LIMIT when the active account network remains compatible', () => {
     Object.assign(platformEnv, { isNative: true });
     swapProFeatureConfig.enabled = true;
