@@ -121,6 +121,7 @@ import {
 } from './cloudSyncCheckUtils';
 import {
   extractSafeCloudSyncErrorInfo,
+  extractSafeReconciliationContractFields,
   logCloudSyncApplyTiming,
   logCloudSyncCheckFailed,
   logCloudSyncCheckSummary,
@@ -1484,13 +1485,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       isKeylessCheck,
       reconciliationRequested: Boolean(requestOptions.reconciliation),
       hasServerReconciliationContract: Boolean(responseData.reconciliation),
-      ...(responseData.reconciliation
-        ? {
-            serverHasMore: responseData.reconciliation.hasMore,
-            serverMaxItems: responseData.reconciliation.maxItems,
-            serverMaxBytes: responseData.reconciliation.maxBytes,
-          }
-        : {}),
+      ...extractSafeReconciliationContractFields(responseData.reconciliation),
       durationMs: Math.max(0, Date.now() - startedWall),
       localItemCount: items.length,
       onlyCheckLocalDataTypeCount: onlyCheckLocalDataType?.length ?? 0,
@@ -3439,6 +3434,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     isCurrent,
     skipLastSyncTime = false,
     tieState,
+    onTiming,
   }: {
     deletedItemIds: string[];
     requestItems: IDBCloudSyncItem[];
@@ -3448,6 +3444,10 @@ class ServicePrimeCloudSync extends ServiceBase {
     isCurrent?: () => boolean;
     skipLastSyncTime?: boolean;
     tieState?: IWalletTieState;
+    onTiming?: (timing: {
+      dbWriteDurationMs?: number;
+      sceneSyncDurationMs?: number;
+    }) => void;
   }) {
     // A bare deletion ACK only applies to the version sent in that request.
     // Preserve that version and compare it atomically inside the DB write.
@@ -3471,6 +3471,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       isCurrent,
       skipLastSyncTime,
       tieState,
+      onTiming,
     });
   }
 

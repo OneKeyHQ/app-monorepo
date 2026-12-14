@@ -1221,6 +1221,7 @@ export async function runReconciliationApply({
       serverPwdHash: response.pwdHash,
       isCurrent: operationIsCurrent,
       tieState,
+      onTiming,
     });
   const accountIssues = await readIssues();
   const issues =

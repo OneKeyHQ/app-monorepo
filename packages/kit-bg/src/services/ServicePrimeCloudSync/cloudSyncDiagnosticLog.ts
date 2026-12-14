@@ -1,4 +1,3 @@
-import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
   ICloudSyncApplyTimingLog,
@@ -17,6 +16,11 @@ import { isSupportedCloudSyncDataType } from './cloudSyncCheckUtils';
 
 const SAFE_ERROR_NAME_REGEX = /^[A-Za-z0-9_]{1,64}$/;
 const SAFE_ERROR_CODE_REGEX = /^[A-Z0-9_]{1,40}$/;
+
+// Match client upper bounds in runCloudSyncReconciliation so untrusted server
+// metadata cannot inject arbitrary strings or out-of-range values into logs.
+const MAX_CONTRACT_ITEMS_BOUND = 500;
+const MAX_CONTRACT_BYTES_BOUND = 4 * 1024 * 1024;
 
 const DIAGNOSTIC_WINDOW_MS = 5 * 60_000;
 const MAX_EVENTS_PER_WINDOW = 10;
@@ -120,10 +124,7 @@ export function extractSafeCloudSyncErrorInfo(error: unknown): {
       errorCode = raw.code;
     }
 
-    const timeout =
-      errorCode === 'ECONNABORTED' ||
-      errorCode === 'ETIMEDOUT' ||
-      errorClass === EOneKeyErrorClassNames.AxiosNetworkError;
+    const timeout = errorCode === 'ECONNABORTED' || errorCode === 'ETIMEDOUT';
 
     return {
       ...(httpStatus !== undefined ? { httpStatus } : {}),
@@ -134,6 +135,46 @@ export function extractSafeCloudSyncErrorInfo(error: unknown): {
   } catch {
     return { timeout: false };
   }
+}
+
+export function extractSafeReconciliationContractFields(
+  reconciliation: unknown,
+): {
+  serverHasMore?: boolean;
+  serverMaxItems?: number;
+  serverMaxBytes?: number;
+} {
+  if (!reconciliation || typeof reconciliation !== 'object') return {};
+  const value = reconciliation as {
+    hasMore?: unknown;
+    maxItems?: unknown;
+    maxBytes?: unknown;
+  };
+  const result: {
+    serverHasMore?: boolean;
+    serverMaxItems?: number;
+    serverMaxBytes?: number;
+  } = {};
+  if (typeof value.hasMore === 'boolean') {
+    result.serverHasMore = value.hasMore;
+  }
+  if (
+    typeof value.maxItems === 'number' &&
+    Number.isSafeInteger(value.maxItems) &&
+    value.maxItems >= 1 &&
+    value.maxItems <= MAX_CONTRACT_ITEMS_BOUND
+  ) {
+    result.serverMaxItems = value.maxItems;
+  }
+  if (
+    typeof value.maxBytes === 'number' &&
+    Number.isSafeInteger(value.maxBytes) &&
+    value.maxBytes >= 1 &&
+    value.maxBytes <= MAX_CONTRACT_BYTES_BOUND
+  ) {
+    result.serverMaxBytes = value.maxBytes;
+  }
+  return result;
 }
 
 export function summarizeCloudSyncServerItems(

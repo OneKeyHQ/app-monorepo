@@ -6,6 +6,7 @@ import type { ICloudSyncCheckServerStatusResult } from '@onekeyhq/shared/types/p
 
 import {
   extractSafeCloudSyncErrorInfo,
+  extractSafeReconciliationContractFields,
   logCloudSyncApplyTiming,
   logCloudSyncCheckSummary,
   logCloudSyncReconciliationFinished,
@@ -116,12 +117,56 @@ describe('cloudSyncDiagnosticLog', () => {
 
     expect(
       extractSafeCloudSyncErrorInfo({
+        className: EOneKeyErrorClassNames.AxiosNetworkError,
+        code: 'ERR_NETWORK',
+        message: 'Network Error',
+      }),
+    ).toEqual({
+      errorClass: EOneKeyErrorClassNames.AxiosNetworkError,
+      errorCode: 'ERR_NETWORK',
+      timeout: false,
+    });
+
+    expect(
+      extractSafeCloudSyncErrorInfo({
         name: 'Error with spaces and secret',
         code: 'unsafe-code-with-secret',
         httpStatusCode: 999,
       }),
     ).toEqual({
       timeout: false,
+    });
+  });
+
+  it('validates and bounds server reconciliation contract fields before logging', () => {
+    expect(
+      extractSafeReconciliationContractFields({
+        hasMore: true,
+        maxItems: 500,
+        maxBytes: 1024 * 1024,
+      }),
+    ).toEqual({
+      serverHasMore: true,
+      serverMaxItems: 500,
+      serverMaxBytes: 1024 * 1024,
+    });
+
+    expect(
+      extractSafeReconciliationContractFields({
+        hasMore: 'wallet-secret-token',
+        maxItems: 999_999,
+        maxBytes: 'echoed-credential',
+      }),
+    ).toEqual({});
+
+    expect(
+      extractSafeReconciliationContractFields({
+        hasMore: false,
+        maxItems: 0,
+        maxBytes: 4 * 1024 * 1024 + 1,
+      }),
+    ).toEqual({
+      serverHasMore: false,
     });
   });
 
