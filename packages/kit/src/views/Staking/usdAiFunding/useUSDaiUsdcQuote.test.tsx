@@ -19,7 +19,7 @@ const mockMetadata = jest.fn<
 >();
 const mockAssets = jest.fn<Promise<string>, [string]>();
 const mockProjection = jest.fn(async (_params: unknown) => ({ rewards: [] }));
-const mockQuote = jest.fn(async (_options: unknown) => ({
+const mockQuote = jest.fn(async (_options: { usdAiRoute?: string }) => ({
   info: { provider: 'SwapLifi' },
   toAmount: '4.8',
   fee: { estimatedFeeFiatValue: 0.42 },
@@ -40,7 +40,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({}));
 jest.mock('../../Earn/pages/EarnRouter/earnRouterSwapHistory', () => ({}));
 jest.mock('../../Earn/pages/EarnRouter/earnRouterSwap', () => ({
-  fetchEarnSwapQuote: (options: unknown) => mockQuote(options),
+  fetchEarnSwapQuote: (options: { usdAiRoute?: string }) => mockQuote(options),
 }));
 jest.mock('../../Earn/pages/EarnRouter/earnRouter.utils', () => ({
   ...jest.requireActual<
@@ -79,6 +79,10 @@ it('drops stale previews immediately, including when the payer changes at the sa
   expect(result.current.receiveShareAmount).toBe('4.8');
   expect(result.current.estimatedFeeFiat).toBe(0.42);
   expect(mockQuote).toHaveBeenCalledTimes(2);
+  expect(mockQuote.mock.calls.map(([options]) => options.usdAiRoute)).toEqual([
+    'route_a_direct_susdai',
+    'route_c_pyusd_mint',
+  ]);
   for (const [options] of mockQuote.mock.calls)
     expect(options).toMatchObject({ source: 'earn' });
   rerender({ ...initialProps, preferredRoute: 'route_c_pyusd_mint' });

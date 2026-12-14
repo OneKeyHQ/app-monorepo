@@ -4301,3 +4301,91 @@ it.each([true, false])(
     }
   },
 );
+
+it.each([
+  ['evm--42161', '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', 'USDT'],
+  ['evm--42161', '0x1111111111111111111111111111111111111111', 'USDC'],
+  ['evm--1', ArbitrumUSDC, 'USDC'],
+])(
+  'prevents unchecked funding from %s %s (%s) for USD.AI',
+  async (source, address, symbol) => {
+    const networkId = 'evm--42161';
+    const asset = {
+      ...tokenInfo.token,
+      networkId,
+      address: ArbitrumUSDai,
+      symbol: 'USDai',
+      name: 'USDai',
+      isNative: false,
+      decimals: 18,
+    };
+    const deposit = {
+      key: 'deposit',
+      token: { ...asset, $key: 'deposit' },
+      networkId,
+      accountId: 'account-1',
+      amount: '100',
+      fiatValueUsd: '100',
+      priceUsd: '1',
+      isDepositToken: true,
+    };
+    const other = {
+      ...deposit,
+      key: 'other',
+      networkId: source,
+      token: {
+        ...deposit.token,
+        $key: 'other',
+        networkId: source,
+        address,
+        symbol,
+        decimals: 6,
+      },
+      isDepositToken: false,
+    };
+    mockPayToken = other;
+    mockPayHeldTokens = [other, deposit];
+    mockAvailablePayTokens = mockPayHeldTokens;
+    mockGetEarnAssetsList.mockResolvedValue({ assets: [item(asset)] });
+    const onSelectedKeyChange = jest.fn();
+    const form = (selectedKey?: string) => (
+      <StakeSection
+        accountId="account-1"
+        networkId={networkId}
+        tokenInfo={{ ...tokenInfo, token: asset }}
+        protocolInfo={{
+          ...nativeProtocol,
+          networkId,
+          provider: 'usdai',
+          vault: ArbitrumSUSDai,
+          symbol: 'USDai',
+        }}
+        payWith={{ acrossNetworks: true, selectedKey, onSelectedKeyChange }}
+      />
+    );
+    const view = render(form(other.key));
+    await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
+    expect(mockUsdRender).not.toHaveBeenCalled();
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ supportsSwapFunding: false }),
+    );
+    act(() => mockSwapRender.mock.lastCall?.[0].onOpenPayWith?.());
+    const params = mockPushModal.mock.lastCall?.[1].params;
+    expect(params).toMatchObject({ usdAiOnly: true, acrossNetworks: false });
+    await act(async () =>
+      params?.onSelect({
+        networkId: source,
+        contractAddress: address,
+        symbol,
+        decimals: 6,
+        isNative: false,
+      }),
+    );
+    expect(onSelectedKeyChange).not.toHaveBeenCalled();
+    expect(mockRememberPickedPayToken).not.toHaveBeenCalled();
+    await act(async () => view.rerender(form()));
+    await waitFor(() =>
+      expect(screen.getByTestId('stake-form').textContent).toBe('USDai'),
+    );
+  },
+);

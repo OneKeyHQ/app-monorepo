@@ -11,6 +11,10 @@ const mockBeforeSwap = jest.fn(async () => true);
 const mockValidate = jest.fn(async () => true);
 const mockSuccess = jest.fn();
 const mockBalance = jest.fn<Promise<string | undefined>, [unknown]>();
+const mockQuote = jest.fn(async (_route: string) => ({
+  minToAmount: '88',
+  toAmount: '90',
+}));
 const mockSwap = jest.fn(async () => ({ signedTx: { txid: 'swap' } }));
 const mockSend = jest.fn(async ({ kind }: { kind: string }) => ({
   txId: kind,
@@ -46,7 +50,8 @@ jest.mock('../../Earn/pages/EarnRouter/earnRouterSwapHistory', () => ({
 }));
 jest.mock('../../Earn/pages/EarnRouter/earnRouterSwap', () => ({
   readEarnSwapBalance: (params: unknown) => mockBalance(params),
-  fetchEarnSwapQuote: async () => ({ minToAmount: '88', toAmount: '90' }),
+  fetchEarnSwapQuote: ({ usdAiRoute }: { usdAiRoute: string }) =>
+    mockQuote(usdAiRoute),
   prepareEarnSwap: async () => ({}),
   confirmEarnSwap: () => mockSwap(),
 }));
@@ -107,6 +112,7 @@ it('keeps the risk gate without checking direct sUSDai shares as a deposit', asy
   expect(mockSwap).not.toHaveBeenCalled();
   await act(submit);
   expect(mockBeforeSwap).toHaveBeenCalledWith();
+  expect(mockQuote).toHaveBeenCalledWith('route_a_direct_susdai');
   expect(mockSwap).toHaveBeenCalledTimes(1);
   expect(mockValidate).not.toHaveBeenCalled();
   expect(mockSend).not.toHaveBeenCalled();
@@ -123,6 +129,7 @@ it('keeps the risk gate without checking direct sUSDai shares as a deposit', asy
 it('checks each settled route C input, even when no approval is needed', async () => {
   const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
   await act(() => result.current.execute({ route, amount }));
+  expect(mockQuote).toHaveBeenCalledWith('route_c_pyusd_mint');
   expect(mockValidate.mock.calls).toEqual([
     ['89.012345', { stakeType: 'mint', inputTokenAddress: pyusd }],
     [

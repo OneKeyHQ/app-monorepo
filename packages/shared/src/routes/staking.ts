@@ -211,6 +211,8 @@ export type IModalStakingParamList = {
   [EModalStakingRoutes.EarnPayWithTokenSelect]: {
     accountId: string;
     networkId: string;
+    // USD.AI supports only Arbitrum USDC for funding or USDai for direct deposits.
+    usdAiOnly?: boolean;
     // Pay with's own tokens by address, listed also where Swap files them
     // under DeFi tokens
     payTokenAddresses?: string[];

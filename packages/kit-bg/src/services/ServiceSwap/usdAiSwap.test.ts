@@ -131,6 +131,33 @@ function approval(amount: string, spender = router) {
 }
 
 describe('USD.AI USDC swaps', () => {
+  it('never loosens the 1% cap and keeps stricter LI.FI or build tolerances', () => {
+    const { request } = fixture();
+    const quote = { ...request.quote, autoSuggestedSlippage: 3 };
+    expect(verifyUSDaiSwap({ ...request, quote }).spender).toBe(router);
+    const { estimate } = quote.quoteResultCtx.lifiQuoteResultCtx.stepInfo;
+    const stricter = {
+      ...quote,
+      quoteResultCtx: {
+        lifiQuoteResultCtx: {
+          stepInfo: { estimate, action: { slippage: 0.005 } },
+        },
+      },
+    };
+    expect(() => verifyUSDaiSwap({ ...request, quote: stricter })).toThrow();
+    expect(() =>
+      verifyUSDaiSwap({
+        ...request,
+        build: { ...request.build, slippage: 0.5 },
+      }),
+    ).toThrow();
+    const safe = fixture({ minimum: '995000' }).request;
+    expect(verifyUSDaiSwap({ ...safe, quote: stricter }).spender).toBe(router);
+    const loose = fixture({ minimum: '970000' }).request;
+    estimate.toAmountMin = '970000';
+    expect(() => verifyUSDaiSwap({ ...loose, quote })).toThrow();
+  });
+
   it.each([false, true])(
     'accepts both verified targets and exact approval batches (direct: %s)',
     (direct) => {

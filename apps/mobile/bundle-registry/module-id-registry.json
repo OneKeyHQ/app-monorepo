@@ -29528,6 +29528,7 @@
     "packages/shared/src/utils/txActionUtils.ts": 15774,
     "packages/shared/src/utils/unifoldDepositUtils.ts": 18014,
     "packages/shared/src/utils/uriUtils.ts": 15234,
+    "packages/shared/src/utils/usdAiSwapSlippage.ts": 4136,
     "packages/shared/src/utils/walletBackupUtils.ts": 19083,
     "packages/shared/src/utils/walletPresenceHintUtils.ts": 4901,
     "packages/shared/src/utils/walletXfpUtils.ts": 5001,

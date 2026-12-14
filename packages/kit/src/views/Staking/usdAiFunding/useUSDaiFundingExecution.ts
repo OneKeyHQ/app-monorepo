@@ -390,6 +390,7 @@ export function useUSDaiUsdcQuote({
           : fetchEarnSwapQuote({
               fromToken: usdcSwapToken,
               toToken: sUSDaiSwapToken,
+              usdAiRoute: 'route_a_direct_susdai',
               amount: parsedAmount,
               account: swapAccount,
               source: USD_AI_FUNDING_SWAP_SOURCE,
@@ -404,6 +405,7 @@ export function useUSDaiUsdcQuote({
           : fetchEarnSwapQuote({
               fromToken: usdcSwapToken,
               toToken: pyusdSwapToken,
+              usdAiRoute: 'route_c_pyusd_mint',
               amount: parsedAmount,
               account: swapAccount,
               source: USD_AI_FUNDING_SWAP_SOURCE,
@@ -888,6 +890,7 @@ export function useUSDaiFundingExecution({
           const quote = await fetchEarnSwapQuote({
             ...params,
             signal,
+            usdAiRoute: route,
             acceptQuote: isLifiSwapQuote,
           });
           check();

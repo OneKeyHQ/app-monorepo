@@ -10,8 +10,11 @@ import {
   ArbitrumUSDC,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
-import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
+import { getUSDaiSwapSlippage } from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
+import type {
+  IFetchBuildTxResult,
+  IFetchQuoteResult,
+} from '@onekeyhq/shared/types/swap/types';
 
 import {
   buildErc20ApproveEncodedTx,
@@ -38,7 +41,7 @@ export type IUSDaiSwapRequest = {
   owner: string;
   amount: string;
   quote: IFetchQuoteResult;
-  build: IFetchQuoteResult;
+  build: IFetchBuildTxResult;
   encodedTx: unknown;
 };
 
@@ -50,10 +53,14 @@ function isAddress(value: unknown, address: string) {
   return typeof value === 'string' && isSameEvmAddress(value, address);
 }
 
-function minimumOutput(result: IFetchQuoteResult, decimals: number) {
+function minimumOutput(
+  result: IFetchQuoteResult,
+  decimals: number,
+  slippage: number,
+) {
   const expected = new BigNumber(result.toAmount ?? '').shiftedBy(decimals);
   const minimum = expected
-    .times(100 - swapSlippageAutoValue)
+    .times(new BigNumber(100).minus(slippage))
     .shiftedBy(-2)
     .integerValue(BigNumber.ROUND_DOWN);
   if (!expected.isInteger() || !minimum.gt(0) || expected.gte('1e78'))
@@ -144,12 +151,13 @@ export function verifyUSDaiSwap({
   const { name, args } = decodeSwap(data);
   const [, integrator, , receiver, minAmountOut, swaps] = args;
   const output = new BigNumber(String(minAmountOut));
+  const slippage = getUSDaiSwapSlippage(quote, build.slippage);
   if (
     integrator !== 'onekey' ||
     !isAddress(receiver, owner) ||
     output.lt(minimum) ||
-    output.lt(minimumOutput(quote, decimals)) ||
-    output.lt(minimumOutput(build, decimals))
+    output.lt(minimumOutput(quote, decimals, slippage)) ||
+    output.lt(minimumOutput(build, decimals, slippage))
   )
     return rejectSwap();
 

@@ -1619,6 +1619,69 @@ it('checks the USD.AI executable transaction before preparing a token approval',
   expect(mockCheckAllowance).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['route_a_direct_susdai', 0.01, 3, 1],
+  ['route_c_pyusd_mint', 0.005, 1, 0.5],
+  ['route_c_pyusd_mint', 0.01, 0.25, 0.25],
+] as const)(
+  'pins USD.AI quotes to 1%% and honors stricter confirmation limits for %s (%s, %s)',
+  async (usdAiRoute, ratio, returned, expected) => {
+    const params = {
+      fromToken,
+      toToken,
+      amount: '1',
+      account: payer,
+      usdAiRoute,
+    };
+    const controller = new AbortController();
+    const request = fetchEarnSwapQuote({
+      ...params,
+      signal: controller.signal,
+    });
+    expect(mockFetchQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        autoSlippage: false,
+        slippagePercentage: 1,
+      }),
+    );
+    controller.abort();
+    await expect(request).rejects.toMatchObject({ reason: 'cancelled' });
+    const fixture = prepareSwapFixture();
+    const quote = {
+      ...fixture.buildRes.result,
+      fromAmount: '1',
+      toAmount: '4',
+      autoSuggestedSlippage: 3,
+      quoteResultCtx: {
+        lifiQuoteResultCtx: { stepInfo: { action: { slippage: ratio } } },
+      },
+      approvedInfo: { isApproved: true },
+    };
+    const { buildMarketExecutionPayload: buildExecution } = jest.requireActual<
+      typeof import('@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils')
+    >(
+      '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils',
+    );
+    jest.mocked(buildMarketExecutionPayload).mockImplementation(buildExecution);
+    mockBuildSwap.mockResolvedValue({
+      result: { ...quote, slippage: returned },
+      tx: fixture.execution.encodedTx,
+    });
+    mockVerifyUSDaiSwap.mockResolvedValue({ spender: '0xspender' });
+    mockCheckAllowance.mockResolvedValue({ isApproved: true });
+    const prepared = await prepareEarnSwap({ ...params, quote });
+    expect(mockBuildSwap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        slippagePercentage: ratio * 100,
+        quoteResultCtx: quote.quoteResultCtx,
+      }),
+    );
+    expect(prepared.execution.swapInfo.swapBuildResData.result.slippage).toBe(
+      expected,
+    );
+  },
+);
+
 it('carries the Earn source, payer and amount into both quote and build', async () => {
   const params = {
     fromToken,
@@ -1636,6 +1699,9 @@ it('carries the Earn source, payer and amount into both quote and build', async 
     fromTokenAmount: '1',
   });
   expect(mockFetchQuote).toHaveBeenCalledWith(expected);
+  expect(mockFetchQuote).toHaveBeenCalledWith(
+    expect.objectContaining({ autoSlippage: true }),
+  );
   controller.abort();
   await expect(request).rejects.toMatchObject({ reason: 'cancelled' });
   const fixture = prepareSwapFixture();
@@ -1643,6 +1709,7 @@ it('carries the Earn source, payer and amount into both quote and build', async 
     ...fixture.buildRes.result,
     fromAmount: '1',
     toAmount: '4',
+    autoSuggestedSlippage: 3,
     allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
   };
   mockBuildSwap.mockResolvedValue({ result: quote });
@@ -1650,6 +1717,9 @@ it('carries the Earn source, payer and amount into both quote and build', async 
   jest.mocked(buildMarketExecutionPayload).mockResolvedValue(fixture.execution);
   const prepared = await prepareEarnSwap({ ...params, quote });
   expect(mockBuildSwap).toHaveBeenCalledWith(expected);
+  expect(mockBuildSwap).toHaveBeenCalledWith(
+    expect.objectContaining({ slippagePercentage: 3 }),
+  );
   expect(prepared.approvesInfo).toMatchObject([
     {
       amount: '1',

@@ -1,5 +1,8 @@
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
+import {
+  ArbitrumUSDC,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
@@ -12,6 +15,24 @@ export const DEFAULT_ARBITRUM_USDC_LOGO =
 
 // Navigation carries a token preference only. Resolve the payer at the destination.
 export const USD_AI_USDC_PAY_KEY = 'usdai-usdc';
+
+export function getUSDaiPaymentToken({
+  networkId,
+  address,
+  isNative,
+}: {
+  networkId?: string;
+  address?: string;
+  isNative?: boolean;
+}): 'USDC' | 'USDai' | undefined {
+  if (networkId !== getNetworkIdsMap().arbitrum || isNative || !address) {
+    return undefined;
+  }
+  const token = address.toLowerCase();
+  if (token === ArbitrumUSDC.toLowerCase()) return 'USDC';
+  if (token === ArbitrumUSDai.toLowerCase()) return 'USDai';
+  return undefined;
+}
 
 export function getUSDaiUsdcToken(): IEarnPayWithToken {
   return {

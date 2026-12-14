@@ -19,6 +19,10 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  USD_AI_SWAP_MAX_SLIPPAGE_PERCENT,
+  getUSDaiSwapSlippage,
+} from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
 import type {
   IEarnFundingState,
   IEarnSwapRecovery,
@@ -127,6 +131,7 @@ export function fetchEarnSwapQuote({
   distinguishQuoteErrors,
   acceptQuote,
   source,
+  usdAiRoute,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -141,6 +146,7 @@ export function fetchEarnSwapQuote({
   distinguishQuoteErrors?: boolean;
   acceptQuote?: (quote: IFetchQuoteResult) => boolean;
   source?: ESwapQuoteSource;
+  usdAiRoute?: IUSDaiSwapRequest['route'];
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
   // A same-network swap funds the next step only with an output its receipt
@@ -286,8 +292,10 @@ export function fetchEarnSwapQuote({
         userAddress: account?.address,
         receivingAddress: receiver?.address,
         accountId: account?.accountId,
-        slippagePercentage: swapSlippageAutoValue,
-        autoSlippage: true,
+        slippagePercentage: usdAiRoute
+          ? USD_AI_SWAP_MAX_SLIPPAGE_PERCENT
+          : swapSlippageAutoValue,
+        autoSlippage: !usdAiRoute,
         kind: ESwapQuoteKind.SELL,
         protocol: isBridge
           ? ESwapTabSwitchType.BRIDGE
@@ -735,8 +743,10 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('unsupported');
   }
   await assertEarnSwapAccounts(account, receiver);
-  const slippage = getEarnSwapSlippage(quote);
-  const buildRes = await backgroundApiProxy.serviceSwap.fetchBuildTx({
+  const slippage = usdAiRoute
+    ? getUSDaiSwapSlippage(quote)
+    : getEarnSwapSlippage(quote);
+  const response = await backgroundApiProxy.serviceSwap.fetchBuildTx({
     fromToken,
     toToken,
     fromTokenAmount: amount,
@@ -752,9 +762,19 @@ export async function prepareEarnSwap({
     kind: ESwapQuoteKind.SELL,
     tradeSource: ESwapTradeSource.SWAP_BRIDGE,
   });
-  if (!buildRes) {
+  if (!response) {
     throw new EarnSwapError('noRoute');
   }
+  // Confirmation prefers the build's slippage over the requested value.
+  const buildRes = usdAiRoute
+    ? {
+        ...response,
+        result: {
+          ...response.result,
+          slippage: getUSDaiSwapSlippage(quote, response.result.slippage),
+        },
+      }
+    : response;
   const approvalQuote =
     buildRes.result.allowanceResult || buildRes.result.approvedInfo
       ? buildRes.result
@@ -832,7 +852,7 @@ export async function prepareEarnSwap({
         owner: account.address,
         amount,
         quote,
-        build: buildRes.result,
+        build: response.result,
         encodedTx: execution.encodedTx,
       })
     : undefined;
