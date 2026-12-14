@@ -221,27 +221,48 @@ jobs:
       - name: Write dispatch summary
         if: always() && steps.paths.outcome == 'success'
         env:
+          DISPATCH_JOB_STATUS: ${{ job.status }}
           CHECK_WEB_EMBED: ${{ steps.paths.outputs.check_web_embed }}
-          RUN_WEB_EMBED: ${{ steps.web-embed.outputs.run || 'false' }}
+          OUTCOME_WEB_EMBED: ${{ steps.web-embed.outcome }}
+          RUN_WEB_EMBED: ${{ steps.web-embed.outputs.run }}
           TAG_WEB_EMBED: ${{ steps.web-embed.outputs.tag || '-' }}
           CHECK_METRO: ${{ steps.paths.outputs.check_metro }}
-          RUN_METRO: ${{ steps.metro.outputs.run || 'false' }}
+          OUTCOME_METRO: ${{ steps.metro.outcome }}
+          RUN_METRO: ${{ steps.metro.outputs.run }}
           TAG_METRO: ${{ steps.metro.outputs.tag || '-' }}
           CHECK_ANDROID: ${{ steps.paths.outputs.check_android }}
-          RUN_ANDROID: ${{ steps.android.outputs.run || 'false' }}
+          OUTCOME_ANDROID: ${{ steps.android.outcome }}
+          RUN_ANDROID: ${{ steps.android.outputs.run }}
           TAG_ANDROID: ${{ steps.android.outputs.tag || '-' }}
           CHECK_IOS: ${{ steps.paths.outputs.check_ios }}
-          RUN_IOS: ${{ steps.ios.outputs.run || 'false' }}
+          OUTCOME_IOS: ${{ steps.ios.outcome }}
+          RUN_IOS: ${{ steps.ios.outputs.run }}
           TAG_IOS: ${{ steps.ios.outputs.tag || '-' }}
         run: |
+          write_row() {
+            local artifact="$1" matched="$2" outcome="$3" run="$4" tag="$5"
+            local status
+            case "$matched:$outcome:$run:$DISPATCH_JOB_STATUS" in
+              false:*) status="Path not matched" ;;
+              true:failure:*) status="Lookup failed" ;;
+              true:cancelled:*|true:skipped:*:cancelled) status="Lookup cancelled" ;;
+              true:skipped:*) status="Lookup skipped (setup failed)" ;;
+              true:success:false:*) status="Cache hit" ;;
+              true:success:true:cancelled) status="Dispatch cancelled" ;;
+              true:success:true:*) status="Build scheduled" ;;
+              *) status="Unknown lookup result" ;;
+            esac
+            printf "| %s | %s | \`%s\` |\n" "$artifact" "$status" "$tag"
+          }
+
           {
             echo "### Dev Artifacts Dispatch"
-            echo "| Artifact | Path matched | Build scheduled | Resolved tag |"
-            echo "|---|---|---|---|"
-            echo "| Web Embed Prebundle | \`$CHECK_WEB_EMBED\` | \`$RUN_WEB_EMBED\` | \`$TAG_WEB_EMBED\` |"
-            echo "| Metro Dev Prebundle | \`$CHECK_METRO\` | \`$RUN_METRO\` | \`$TAG_METRO\` |"
-            echo "| Mobile Dev Shell Android | \`$CHECK_ANDROID\` | \`$RUN_ANDROID\` | \`$TAG_ANDROID\` |"
-            echo "| Mobile Dev Shell iOS Simulator | \`$CHECK_IOS\` | \`$RUN_IOS\` | \`$TAG_IOS\` |"
+            echo "| Artifact | Status | Resolved tag |"
+            echo "|---|---|---|"
+            write_row "Web Embed Prebundle" "$CHECK_WEB_EMBED" "$OUTCOME_WEB_EMBED" "$RUN_WEB_EMBED" "$TAG_WEB_EMBED"
+            write_row "Metro Dev Prebundle" "$CHECK_METRO" "$OUTCOME_METRO" "$RUN_METRO" "$TAG_METRO"
+            write_row "Mobile Dev Shell Android" "$CHECK_ANDROID" "$OUTCOME_ANDROID" "$RUN_ANDROID" "$TAG_ANDROID"
+            write_row "Mobile Dev Shell iOS Simulator" "$CHECK_IOS" "$OUTCOME_IOS" "$RUN_IOS" "$TAG_IOS"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Unmount dependency image
