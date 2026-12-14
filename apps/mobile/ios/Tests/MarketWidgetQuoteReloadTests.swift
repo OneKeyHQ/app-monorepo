@@ -109,13 +109,19 @@ struct MarketWidgetQuoteReloadTests {
       "Prune only removed configurations and exclusively owned cached quotes")
     try store.rememberLockScreenAssets([otherBTC])
     try store.saveQuote(MarketWidgetQuote(asset: btc, price: "65000", change24h: "1.2", fetchedAt: now))
-    _ = try store.syncQuote(json: #"{"currency":"usd","quote":{"asset":{"kind":"asset","assetId":"btc","symbol":"BTC","name":"Bitcoin"},"price":"64000","change24h":"0.5","fetchedAt":\#(Int(now.timeIntervalSince1970 * 1000)),"chartMode":"simple"}}"#)
-    precondition(store.quoteSnapshot(for: btc, fallback: nil, mode: .simple, at: now).appQuote != nil
-      && MarketWidgetRefreshIntent.performRefresh(kindRawValue: "single", store: store),
-      "Manual refresh clears App quote overrides when privacy mask is off")
+    let nowMs = Int(now.timeIntervalSince1970 * 1000)
+    _ = try store.syncQuote(json: #"{"currency":"usd","quote":{"asset":{"kind":"asset","assetId":"btc","symbol":"BTC","name":"Bitcoin"},"price":"64000","change24h":"0.5","fetchedAt":\#(nowMs),"chartMode":"simple"}}"#)
+    _ = try store.syncQuote(json: #"{"currency":"usd","quote":{"asset":{"kind":"asset","assetId":"eth","symbol":"ETH","name":"Ethereum"},"price":"3200","change24h":"1.0","fetchedAt":\#(nowMs),"chartMode":"simple"}}"#)
+    precondition(MarketWidgetRefreshIntent.performRefresh(kindRawValue: "single", instanceID: nil, store: store, at: now)
+      && store.quoteSnapshot(for: btc, fallback: nil, mode: .simple, at: now).appQuote != nil
+      && !store.consumeManualRefresh(kind: .list, instanceID: nil, at: now)
+      && store.consumeManualRefresh(kind: .single, instanceID: nil, at: now),
+      "Manual refresh scopes the marker to the tapped widget without deleting quotes before a live fetch succeeds")
+    store.clearAppQuotes(for: btc, olderThan: now)
     let refreshedSnapshot = store.quoteSnapshot(for: btc, fallback: nil, mode: .simple, at: now)
-    precondition(refreshedSnapshot.appQuote == nil && refreshedSnapshot.detail?.price == "65000",
-      "Manual refresh removes App overrides while preserving detail cache fallback")
+    precondition(refreshedSnapshot.appQuote == nil && refreshedSnapshot.detail?.price == "65000"
+      && store.quoteSnapshot(for: eth, fallback: nil, mode: .simple, at: now).appQuote?.price == "3200",
+      "Clearing a refreshed asset removes its stale App override while preserving its detail cache and unrelated widgets")
     try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
     precondition(kinds([btc, eth, sol, otherBTC], widgets).isEmpty, "A masked widget displays no quote")
     let maskedOptions = await MarketWidgetInstanceOptions.items(store: store)

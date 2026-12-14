@@ -886,10 +886,10 @@ struct MarketWidgetDataTests {
       .init(timestamp: Double(nowSeconds - 15), value: 47_575.4),
     ], chartFetchedAt: now, chartUsesSimpleDay: true).plotPoints
     let olderPrice = MarketWidgetQuote(asset: nativeBtc, price: "47000", change24h: "-1",
-      fetchedAt: now.addingTimeInterval(-600), chart: nativeChart, chartFetchedAt: now, chartUsesSimpleDay: true)
+      fetchedAt: now.addingTimeInterval(-120), chart: nativeChart, chartFetchedAt: now, chartUsesSimpleDay: true)
     expect(healed?.count == 3 && healed?[1].value == 47_887.9 && healed?.last?.value == 47_893
       && olderPrice.plotPoints?.last?.value == 47_887.9,
-      "Plot points strip cached open tail buckets and only append quotes newer than the last closed candle")
+      "Plot points strip cached open tail buckets and reject quotes earlier than the last candle close")
     let withExpiredChart = dailyQuote.withFreshChart(at: now.addingTimeInterval(3600))
     expect(withExpiredChart.chart == nil && withExpiredChart.change24h == "2.55402",
       "The fetched day change is available independently of the chart")

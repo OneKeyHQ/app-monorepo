@@ -690,7 +690,7 @@ public final class MarketWidgetContractTest {
         assertEquals(25, withLive.prices.size());
         assertEquals(0, new BigDecimal("0.000014").compareTo(withLive.prices.get(24)));
         assertEquals(now, (long) withLive.times.get(24));
-        MarketWidgetData.Quote staleQuote = new MarketWidgetData.Quote(new BigDecimal("0.000001"), null, "BTC", "Bitcoin", fetchedAt - 2 * 3600_000L);
+        MarketWidgetData.Quote staleQuote = new MarketWidgetData.Quote(new BigDecimal("0.000001"), null, "BTC", "Bitcoin", fetchedAt - 1800_000L);
         assertEquals(24, history.withLivePrice(staleQuote).prices.size());
         try {
             MarketWidgetClient.decodeHistory(points, fetchedAt + 48 * 3600_000L);

@@ -315,7 +315,7 @@ struct MarketWidgetView: View {
   @ViewBuilder private var refreshButton: some View {
     if #available(iOS 17.0, *), !entry.isGalleryPreview,
        entry.configuration?.privacyMasked != true {
-      Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single)) {
+      Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single, instanceID: entry.profileID)) {
         Image(systemName: "arrow.clockwise")
           .font(.system(size: 13, weight: .medium))
           .frame(width: 18, height: 18)
@@ -335,7 +335,7 @@ struct MarketWidgetView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     if #available(iOS 17.0, *), !entry.isGalleryPreview,
        entry.configuration?.privacyMasked != true {
-      Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single)) {
+      Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single, instanceID: entry.profileID)) {
         content
       }
       .buttonStyle(.borderless)

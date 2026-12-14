@@ -274,21 +274,30 @@ struct MarketWidgetRefreshIntent: AppIntent {
 
   @Parameter(title: "market_widget_configuration__title")
   var kindRawValue: String?
+  @Parameter(title: "market_widget_configuration__title")
+  var instanceID: String?
 
   init() {}
-  init(kind: MarketWidgetKind) { self.kindRawValue = kind.rawValue }
+  init(kind: MarketWidgetKind, instanceID: String? = nil) {
+    self.kindRawValue = kind.rawValue
+    self.instanceID = instanceID
+  }
 
   @discardableResult
-  static func performRefresh(kindRawValue: String?, store: MarketWidgetStore = MarketWidgetStore()) -> Bool {
+  static func performRefresh(kindRawValue: String?, instanceID: String? = nil,
+                             store: MarketWidgetStore = MarketWidgetStore(),
+                             at now: Date = Date()) -> Bool {
     guard store.configuration().configuration?.privacyMasked != true else { return false }
-    // Clear recent App-synced overrides so WidgetKit's reload shows the freshly fetched live quote.
-    store.clearAppQuotes()
-    MarketWidgetDiagnostics.event("widget.manual_refresh", ["kind": kindRawValue ?? "all"])
+    let kind = kindRawValue.flatMap(MarketWidgetKind.init(rawValue:)) ?? .single
+    let bindingID = instanceID.flatMap(UUID.init(uuidString:))
+    // Mark only the tapped widget so timeline() clears stale App overrides exclusively for successful live rows.
+    store.markManualRefresh(kind: kind, instanceID: bindingID, at: now)
+    MarketWidgetDiagnostics.event("widget.manual_refresh", ["kind": kind.rawValue])
     return true
   }
 
   func perform() async throws -> some IntentResult {
-    Self.performRefresh(kindRawValue: kindRawValue)
+    Self.performRefresh(kindRawValue: kindRawValue, instanceID: instanceID)
     return .result()
   }
 }
