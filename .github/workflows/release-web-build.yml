@@ -203,29 +203,35 @@ jobs:
           restore-keys: |
             node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
 
-      - name: Setup ENV
+      - &resolve-build-versions
+        name: Resolve build number and bundle version
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
         run: |
-          pkg_version=$(node -p "require('./apps/web/package.json').version")
-          echo "pkg_version=$pkg_version"
-          printf 'PKG_VERSION=%s\n' "$pkg_version" >> "$GITHUB_ENV"
+          # Shared Env runs from checkout_ref, which can be an older revision.
+          build_number=${INPUT_BUILD_NUMBER:-$BUILD_NUMBER}
+          bundle_version=${INPUT_BUILD_BUNDLE_VERSION:-$BUILD_BUNDLE_VERSION}
+          if [[ ! "$build_number" =~ ^[0-9]+$ || ! "$bundle_version" =~ ^[0-9]+$ ]]; then
+            echo "::error::Build number and bundle version must contain only digits."
+            exit 1
+          fi
+          if [[ -n "$INPUT_BUILD_NUMBER" || -n "$INPUT_BUILD_BUNDLE_VERSION" ]]; then
+            sed -i -e "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=$bundle_version/" \
+              -e "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=$build_number/" .env
+            printf 'BUILD_NUMBER=%s\nBUILD_BUNDLE_VERSION=%s\n' \
+              "$build_number" "$bundle_version" >> "$GITHUB_ENV"
+          fi
 
-          # For test environment, use GitHub Pages URL
-          echo "PUBLIC_URL=https://${{ env.TEST_ENDPOINT }}/" >> $GITHUB_ENV
-
-      - name: Override params from caller
-        if: ${{ inputs.build_number }}
-        run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
-
-      - name: Resolve branch and commit
+      - &resolve-source
+        name: Resolve branch and commit
         env:
           INPUT_BRANCH: ${{ inputs.branch }}
           INPUT_COMMIT: ${{ inputs.commit }}
           WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_REF_NAME: ${{ github.ref_name }}
+          DISPATCH_SHA: ${{ github.sha }}
         run: |
           if [ -n "$INPUT_BRANCH" ]; then
             BRANCH="$INPUT_BRANCH"
@@ -234,8 +240,8 @@ jobs:
             BRANCH="$WR_BRANCH"
             COMMIT="$WR_COMMIT"
           else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
+            BRANCH="$DISPATCH_REF_NAME"
+            COMMIT="$DISPATCH_SHA"
           fi
           # Validate commit SHA format to prevent env injection
           if [[ ! "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
@@ -244,31 +250,44 @@ jobs:
           fi
           DELIMITER=$(uuidgen)
           {
-            echo "BRANCH<<${DELIMITER}"
-            echo "$BRANCH"
-            echo "${DELIMITER}"
+            printf 'BRANCH<<%s\n%s\n%s\n' "$DELIMITER" "$BRANCH" "$DELIMITER"
+            printf 'COMMIT<<%s\n%s\n%s\n' "$DELIMITER" "$COMMIT" "$DELIMITER"
           } >> "$GITHUB_ENV"
-          {
-            echo "COMMIT<<${DELIMITER}"
-            echo "$COMMIT"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
+
+      - &setup-build-env
+        name: Set up Web build metadata
+        run: |
+          pkg_version=$(node -e '
+            const { version } = require("./apps/web/package.json");
+            if (typeof version !== "string" || /[\r\n]/.test(version)) {
+              console.error("::error::Expected a single-line Web package version.");
+              process.exit(1);
+            }
+            process.stdout.write(version);
+          ')
           COMMIT_MESSAGE=$(git log -1 --pretty=%s "$COMMIT" 2>/dev/null || echo "")
+          DELIMITER=$(uuidgen)
           {
-            echo "COMMIT_MESSAGE<<${DELIMITER}"
-            echo "$COMMIT_MESSAGE"
-            echo "${DELIMITER}"
+            printf 'PKG_VERSION=%s\n' "$pkg_version"
+            printf 'COMMIT_MESSAGE<<%s\n%s\n%s\n' "$DELIMITER" "$COMMIT_MESSAGE" "$DELIMITER"
+            # WORKFLOW_GITHUB_SHA takes priority over the runner's GITHUB_SHA in platformEnv.
+            printf 'GITHUB_SHA=%s\nWORKFLOW_GITHUB_SHA=%s\n' "$COMMIT" "$COMMIT"
           } >> "$GITHUB_ENV"
-          # Override commit SHA for the build. GITHUB_SHA is a built-in GitHub Actions
-          # env var that cannot be reliably overridden via $GITHUB_ENV. Instead, set
-          # WORKFLOW_GITHUB_SHA which takes priority in platformEnv.githubSHA.
           sed -i "s/^GITHUB_SHA=.*/GITHUB_SHA=$COMMIT/" .env
-          echo "GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
-          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
-          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> .env
-          # Override PUBLIC_URL with resolved commit for bundle releases (like production)
-          if [ -n "${{ inputs.build_number }}" ]; then
-            echo "PUBLIC_URL=https://${TEST_ENDPOINT}/${COMMIT}-${{ env.BUILD_NUMBER }}/" >> "$GITHUB_ENV"
+          printf 'WORKFLOW_GITHUB_SHA=%s\n' "$COMMIT" >> .env
+
+      - name: Set preview URL
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          if [[ ! "$TEST_ENDPOINT" =~ ^[a-zA-Z0-9.-]+$ ]]; then
+            echo "::error::Expected a preview hostname."
+            exit 1
+          fi
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            printf 'PUBLIC_URL=https://%s/%s-%s/\n' "$TEST_ENDPOINT" "$COMMIT" "$BUILD_NUMBER" >> "$GITHUB_ENV"
+          else
+            printf 'PUBLIC_URL=https://%s/\n' "$TEST_ENDPOINT" >> "$GITHUB_ENV"
           fi
 
       - name: Get yarn cache directory path
@@ -325,7 +344,7 @@ jobs:
             echo "uploaded=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          RELEASE="${{ env.BUILD_APP_VERSION }} (${{ env.BUILD_NUMBER }})"
+          RELEASE="$BUILD_APP_VERSION ($BUILD_NUMBER)"
           node_modules/.bin/sentry-cli releases new "$RELEASE" || true
           # IMPORTANT: do NOT run `sourcemaps inject` here. inject rewrites the
           # built .js files in place (prepends a _sentryDebugIds IIFE + appends
@@ -368,17 +387,38 @@ jobs:
             echo "Sourcemap upload skipped/failed — keeping .map files in artifact as fallback."
           fi
 
+      - name: Prepare preview artifact
+        id: prepare-preview-artifact
+        run: |
+          artifact_dir=$(mktemp -d "$RUNNER_TEMP/web-preview.XXXXXX")
+          rsync --recursive --prune-empty-dirs \
+            --include='/.well-known/' \
+            --exclude='/.well-known/apple-app-site-association/' \
+            --exclude='/.well-known/assetlinks.json/' \
+            --include='/.well-known/apple-app-site-association' \
+            --include='/.well-known/assetlinks.json' \
+            --exclude='/.well-known/*' \
+            --exclude='.*' \
+            ./apps/web/web-build/ "$artifact_dir/"
+          printf 'name=app-monorepo-test-%s-%s\npath=%s\n' \
+            "$COMMIT" "$BUILD_NUMBER" "$artifact_dir" >> "$GITHUB_OUTPUT"
+
       - name: Upload Artifacts
+        id: upload-preview-artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: app-monorepo-test-${{ env.COMMIT }}-${{ env.BUILD_NUMBER }}
-          path: |
-            ./apps/web/web-build/
+          name: ${{ steps.prepare-preview-artifact.outputs.name }}
+          path: ${{ steps.prepare-preview-artifact.outputs.path }}
+          include-hidden-files: true
+          if-no-files-found: error
 
       - name: Export preview artifact metadata
         id: test-artifact-meta
+        if: ${{ steps.upload-preview-artifact.outcome == 'success' && steps.upload-preview-artifact.outputs.artifact-id != '' }}
+        env:
+          ARTIFACT_NAME: ${{ steps.prepare-preview-artifact.outputs.name }}
         run: |
-          echo "artifact_name=app-monorepo-test-${COMMIT}-${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          printf 'artifact_name=%s\n' "$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Unmount dependency image
         if: always() && steps.dependencies.outcome != 'skipped'
@@ -491,71 +531,13 @@ jobs:
           restore-keys: |
             node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
 
-      - name: Setup ENV
-        run: |
-          pkg_version=$(node -p "require('./apps/web/package.json').version")
-          echo "pkg_version=$pkg_version"
-          printf 'PKG_VERSION=%s\n' "$pkg_version" >> "$GITHUB_ENV"
+      - *resolve-build-versions
+      - *resolve-source
+      - *setup-build-env
 
-          # For production environment, use production URL
-          echo "PUBLIC_URL=https://app-assets.onekey.so/${{ github.sha }}-${{ env.BUILD_NUMBER }}/" >> $GITHUB_ENV
-
-      - name: Override params from caller
-        if: ${{ inputs.build_number }}
+      - name: Set production URL
         run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
-
-      - name: Resolve branch and commit
-        env:
-          INPUT_BRANCH: ${{ inputs.branch }}
-          INPUT_COMMIT: ${{ inputs.commit }}
-          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          if [ -n "$INPUT_BRANCH" ]; then
-            BRANCH="$INPUT_BRANCH"
-            COMMIT="$INPUT_COMMIT"
-          elif [ -n "$WR_COMMIT" ]; then
-            BRANCH="$WR_BRANCH"
-            COMMIT="$WR_COMMIT"
-          else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
-          fi
-          # Validate commit SHA format to prevent env injection
-          if [[ ! "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
-            echo "::error::Invalid commit SHA format: $COMMIT"
-            exit 1
-          fi
-          DELIMITER=$(uuidgen)
-          {
-            echo "BRANCH<<${DELIMITER}"
-            echo "$BRANCH"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
-          {
-            echo "COMMIT<<${DELIMITER}"
-            echo "$COMMIT"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
-          COMMIT_MESSAGE=$(git log -1 --pretty=%s "$COMMIT" 2>/dev/null || echo "")
-          {
-            echo "COMMIT_MESSAGE<<${DELIMITER}"
-            echo "$COMMIT_MESSAGE"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
-          # Override commit SHA for the build. GITHUB_SHA is a built-in GitHub Actions
-          # env var that cannot be reliably overridden via $GITHUB_ENV. Instead, set
-          # WORKFLOW_GITHUB_SHA which takes priority in platformEnv.githubSHA.
-          sed -i "s/^GITHUB_SHA=.*/GITHUB_SHA=$COMMIT/" .env
-          echo "GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
-          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
-          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> .env
-          # Override PUBLIC_URL with resolved commit (replaces github.sha set by Setup ENV)
-          echo "PUBLIC_URL=https://app-assets.onekey.so/${COMMIT}-${{ env.BUILD_NUMBER }}/" >> $GITHUB_ENV
+          printf 'PUBLIC_URL=https://app-assets.onekey.so/%s-%s/\n' "$COMMIT" "$BUILD_NUMBER" >> "$GITHUB_ENV"
 
       - name: Get yarn cache directory path
         id: yarn-cache-dir-path
@@ -612,7 +594,7 @@ jobs:
             echo "uploaded=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          RELEASE="${{ env.BUILD_APP_VERSION }} (${{ env.BUILD_NUMBER }})"
+          RELEASE="$BUILD_APP_VERSION ($BUILD_NUMBER)"
           node_modules/.bin/sentry-cli releases new "$RELEASE" || true
           # IMPORTANT: do NOT run `sourcemaps inject` here. inject rewrites the
           # built .js files in place (prepends a _sentryDebugIds IIFE + appends
@@ -731,49 +713,10 @@ jobs:
       - name: Setup ENV
         run: |
           artifacts_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          echo "ARTIFACTS_URL=$artifacts_url" >> $GITHUB_ENV
+          echo "ARTIFACTS_URL=$artifacts_url" >> "$GITHUB_ENV"
 
-      - name: Override params from caller
-        if: ${{ inputs.build_number }}
-        run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
-
-      - name: Resolve branch and commit
-        env:
-          INPUT_BRANCH: ${{ inputs.branch }}
-          INPUT_COMMIT: ${{ inputs.commit }}
-          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          if [ -n "$INPUT_BRANCH" ]; then
-            BRANCH="$INPUT_BRANCH"
-            COMMIT="$INPUT_COMMIT"
-          elif [ -n "$WR_COMMIT" ]; then
-            BRANCH="$WR_BRANCH"
-            COMMIT="$WR_COMMIT"
-          else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
-          fi
-          # Validate commit SHA format to prevent env injection
-          if [[ ! "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
-            echo "::error::Invalid commit SHA format: $COMMIT"
-            exit 1
-          fi
-          DELIMITER=$(uuidgen)
-          {
-            echo "BRANCH<<${DELIMITER}"
-            echo "$BRANCH"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
-          {
-            echo "COMMIT<<${DELIMITER}"
-            echo "$COMMIT"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
+      - *resolve-build-versions
+      - *resolve-source
 
       - name: 'Notify to Slack'
         uses: onekeyhq/actions/slack-notify-webhook@86ad045e18da7958f659995ee2f9df375dd03ef4 # pin to SHA
