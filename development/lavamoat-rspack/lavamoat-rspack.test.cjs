@@ -1771,3 +1771,50 @@ test('runtime-kernel guards nullish nested-path endowment shells so optional cha
   assert.equal(ctx.gt.expo?.isRunningOnQuest, true);
   assert.equal(ctx.gt.expo?.secretToken, undefined);
 });
+
+test('timer repair keeps setTimeout/setInterval callbacks inside compartment and blocks string code', () => {
+  const repairCode = buildRepairs({
+    resources: { pkg: { globals: { setTimeout: true, setInterval: true } } },
+  });
+  const exportsObj = {};
+  new Function('exports', repairCode)(exportsObj);
+  assert.equal(typeof exportsObj.setTimeout, 'function');
+  assert.equal(typeof exportsObj.setInterval, 'function');
+
+  const realGlobal = { isRealWindow: true };
+  const compartmentGlobal = { isCompartment: true };
+  const scheduled = [];
+  const endowments = {
+    setTimeout(fn, delay, ...args) {
+      const id = scheduled.length + 1;
+      scheduled.push({ id, fn, delay, args });
+      return id;
+    },
+  };
+
+  exportsObj.setTimeout(endowments, realGlobal, compartmentGlobal);
+
+  // String callbacks must be rejected
+  assert.throws(() => endowments.setTimeout('alert(1)', 0), TypeError);
+
+  // Sloppy-mode function callback must receive compartmentGlobal as `this`, never realGlobal
+  let observedThis;
+  let observedArg;
+  const sloppyCb = new Function(
+    'capture',
+    'return function(arg) { capture(this, arg); };',
+  )((selfVal, arg) => {
+    observedThis = selfVal;
+    observedArg = arg;
+  });
+
+  const timerId = endowments.setTimeout(sloppyCb, 25, 'hello');
+  assert.equal(timerId, 1);
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].delay, 25);
+
+  // Simulate host browser invoking callback with realGlobal as receiver
+  scheduled[0].fn.apply(realGlobal, scheduled[0].args);
+  assert.equal(observedThis, compartmentGlobal);
+  assert.equal(observedArg, 'hello');
+});

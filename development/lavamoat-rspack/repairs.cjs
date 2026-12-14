@@ -388,12 +388,46 @@ const MESSAGE_EVENT_REPAIR = `
 })();
 `;
 
+const TIMER_CALLBACK_REPAIR = `
+(() => {
+  const { Reflect, TypeError } = globalThis;
+
+  function wrapTimerMethod(timerName) {
+    return (endowments, realGlobal, packageCompartmentGlobal) => {
+      const originalTimer = endowments[timerName];
+      if (typeof originalTimer !== 'function') return;
+      endowments[timerName] = function compartmentTimer(callback, delay, ...args) {
+        if (typeof callback !== 'function') {
+          throw new TypeError(
+            'LavaMoatRspackPlugin: ' + timerName + ' only accepts function callbacks inside a compartment.',
+          );
+        }
+        const wrappedCallback = (...cbArgs) =>
+          Reflect.apply(callback, packageCompartmentGlobal, cbArgs);
+        return Reflect.apply(originalTimer, realGlobal, [
+          wrappedCallback,
+          delay,
+          ...args,
+        ]);
+      };
+    };
+  }
+
+  exports.setTimeout = wrapTimerMethod('setTimeout');
+  exports.setInterval = wrapTimerMethod('setInterval');
+})();
+`;
+
 const REPAIRS = [
   { target: ['event'], source: EVENT_SETTER_REPAIR },
   { target: ['globalThis'], source: GLOBAL_THIS_REPAIR },
   {
     target: ['MessageEvent', 'addEventListener', 'removeEventListener'],
     source: MESSAGE_EVENT_REPAIR,
+  },
+  {
+    target: ['setTimeout', 'setInterval'],
+    source: TIMER_CALLBACK_REPAIR,
   },
 ];
 
