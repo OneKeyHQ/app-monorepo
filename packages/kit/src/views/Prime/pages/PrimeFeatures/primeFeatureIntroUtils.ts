@@ -292,11 +292,9 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
     id: EPrimeFeatures.PrioritySupport,
     listIcon: 'HelpSupportOutline',
     // TODO(i18n): switch to prime_feature_priority_support__title / __desc /
-    // _cta__action once they are released from onekey-i18n.
+    // _cta__action once onekey-i18n#179 is released.
     title: { text: 'Priority support' },
-    description: {
-      text: 'Your support conversations are picked up and handled with priority.',
-    },
+    description: { text: 'Get priority handling when you contact support.' },
     media: {
       type: 'video',
       getSource: () =>
