@@ -238,7 +238,7 @@ describe('Perps trading signer dialog', () => {
     mockList.mockResolvedValue(agents.slice(1));
     await act(async () => first.resolve());
     await screen.findByTestId('perp-signing-continue-revoke');
-    expect(screen.getByText(/已停止.*1\/3/)).toBeTruthy();
+    expect(screen.getByText(/Stopped.*1\/3/)).toBeTruthy();
     expect(mockRevoke).toHaveBeenCalledTimes(1);
   });
 
@@ -283,13 +283,13 @@ describe('Perps trading signer dialog', () => {
   });
 
   it.each([
-    ['device', new UserCancel(), '已取消'],
-    ['external', { code: 4001 }, '已取消'],
-    ['WalletConnect', { code: 5000 }, '已取消'],
+    ['device', new UserCancel(), 'Canceled'],
+    ['external', { code: 4001 }, 'Canceled'],
+    ['WalletConnect', { code: 5000 }, 'Canceled'],
     [
       'pending removal',
       new OneKeyLocalError('User has pending agent removal'),
-      '未完成',
+      'Incomplete',
     ],
   ] as const)(
     'stops on %s and reports the interruption',
@@ -314,13 +314,13 @@ describe('Perps trading signer dialog', () => {
     await switchAndRevoke();
     const retry = await screen.findByTestId('perp-signing-main-list-retry');
     expect(screen.getByTestId('perp-signing-progress').textContent).toBe(
-      '核验失败',
+      'Unable to verify',
     );
     expect(screen.queryByTestId('perp-signing-continue-revoke')).toBeNull();
     fireEvent.click(retry);
     await screen.findByTestId('perp-signing-continue-revoke');
     expect(screen.getByTestId('perp-signing-progress').textContent).toContain(
-      '已取消',
+      'Canceled',
     );
     expect(mockRevoke).toHaveBeenCalledTimes(1);
   });

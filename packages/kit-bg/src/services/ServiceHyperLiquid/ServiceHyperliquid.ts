@@ -298,6 +298,14 @@ function isPendingAgentRemoval(error: unknown) {
   );
 }
 
+function canAutoRetryPendingAgentRemoval(accountId?: string | null) {
+  return Boolean(
+    accountId &&
+    (accountUtils.isHdAccount({ accountId }) ||
+      accountUtils.isImportedAccount({ accountId })),
+  );
+}
+
 function agentRotationKey({
   accountId,
   accountAddress,
@@ -4345,19 +4353,6 @@ export default class ServiceHyperliquid extends ServiceBase {
             userAddress: accountAddress,
             userAccountId,
             checkSeq,
-            verifyAgentApproval: useAgent
-              ? async (signedName) => {
-                  const [name] = signedName.split(' valid_until ');
-                  const rows = await this.readFreshAgents(accountAddress);
-                  if (!name || rows.some((row) => row.name === name)) {
-                    throw new OneKeyLocalError(
-                      appLocale.intl.formatMessage({
-                        id: ETranslations.perp_active_agent_changed__msg,
-                      }),
-                    );
-                  }
-                }
-              : undefined,
             assertBeforeSign: () =>
               this.exchangeService.assertCurrentAccount(
                 userAccountId,
@@ -4374,9 +4369,7 @@ export default class ServiceHyperliquid extends ServiceBase {
           approvalExchange,
           statusDetails,
         };
-        if (!useAgent || !approvalExchange) {
-          await this.checkBuilderFeeStatus(approvalParams);
-        }
+        await this.checkBuilderFeeStatus(approvalParams);
 
         // Perps no longer gates account status on the legacy rebate batch-check
         // result. Keep bind-wallet reporting in reportAgentApprovalToBackend,
@@ -4396,12 +4389,7 @@ export default class ServiceHyperliquid extends ServiceBase {
               user: accountAddress,
             });
           }
-          const agentCheck = this.checkAgentStatus({
-            ...approvalParams,
-            checkBuilderFee: approvalExchange
-              ? () => this.checkBuilderFeeStatus(approvalParams)
-              : undefined,
-          });
+          const agentCheck = this.checkAgentStatus(approvalParams);
           if (approvalExchange)
             this.pendingAgentApprovals.set(accountAddress, agentCheck);
           try {
@@ -4650,11 +4638,9 @@ export default class ServiceHyperliquid extends ServiceBase {
     await this.withAgentChange(
       params,
       async (exchange) => {
-        const maxAttempts =
-          accountUtils.isHdAccount(params) ||
-          accountUtils.isImportedAccount(params)
-            ? AGENT_REMOVAL_MAX_ATTEMPTS
-            : 1;
+        const maxAttempts = canAutoRetryPendingAgentRemoval(params.accountId)
+          ? AGENT_REMOVAL_MAX_ATTEMPTS
+          : 1;
         let reply: IApiRequestResult | undefined;
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
           // Hyperliquid removes by name, so a retry must never target a replacement.
@@ -4958,7 +4944,6 @@ export default class ServiceHyperliquid extends ServiceBase {
     checkSeq,
     accountId,
     approvalExchange,
-    checkBuilderFee,
     statusDetails,
     replaceAgent,
     includeExpiringAgent = Boolean(replaceAgent),
@@ -4967,7 +4952,6 @@ export default class ServiceHyperliquid extends ServiceBase {
     checkSeq?: number;
     accountId: string | null;
     approvalExchange?: ServiceHyperliquidExchange;
-    checkBuilderFee?: () => Promise<boolean>;
     statusDetails: IPerpsActiveAccountStatusDetails;
     includeExpiringAgent?: boolean;
     replaceAgent?: IAgentRotationParams;
@@ -5104,51 +5088,15 @@ export default class ServiceHyperliquid extends ServiceBase {
       EHyperLiquidAgentName.OneKeyAgent2,
       EHyperLiquidAgentName.OneKeyAgent3,
     ];
+    if (!agentCredential && extraAgents?.length === 3) {
+      statusDetails.requiresAgentRemovalSignature = extraAgents.some(
+        (agent) =>
+          !onekeyAgentNames.includes(agent.name as EHyperLiquidAgentName),
+      );
+    }
     if (!isCurrent()) return undefined;
-    let agentNameToApprove: string | undefined;
     if (approvalExchange && (!agentCredential || replaceAgent)) {
-      // Only an explicit rotation can reuse an occupied name.
-      agentNameToApprove = replaceAgent
-        ? replaceAgent.agentName
-        : onekeyAgentNames.find(
-            (name) => !extraAgents.some((agent) => agent.name === name),
-          );
-      if (!agentNameToApprove || (!replaceAgent && extraAgents.length >= 3)) {
-        throw new OneKeyLocalError(
-          appLocale.getLocale() === 'zh-CN'
-            ? '请先在「管理所有代理钱包」中撤销一个授权，再切换'
-            : 'Revoke an agent in Manage all agent wallets before switching.',
-        );
-      }
-    }
-    // A fee grant survives a failed switch. Require a reusable agent or a free
-    // slot before requesting it, then keep the final name check at submission.
-    if (checkBuilderFee) {
-      const feeJustApproved = await checkBuilderFee();
-      if (!isCurrent()) return undefined;
-      // Another device can revoke or replace the selected grant during signing.
-      if (feeJustApproved && agentCredential) {
-        const { agentName, agentAddress } = agentCredential;
-        void this.fetchExtraAgentsWithCache.delete({ user: accountAddress });
-        const rows = await this.readFreshAgents(accountAddress);
-        if (!isCurrent()) return undefined;
-        if (
-          !rows.some(
-            (row) =>
-              row.name === agentName &&
-              row.address.toLowerCase() === agentAddress.toLowerCase() &&
-              (row.validUntil ?? Number.MAX_SAFE_INTEGER) > validThreshold,
-          )
-        ) {
-          throw new OneKeyLocalError(
-            appLocale.intl.formatMessage({
-              id: ETranslations.perp_active_agent_changed__msg,
-            }),
-          );
-        }
-      }
-    }
-    if (approvalExchange && agentNameToApprove) {
+      const replacementName = replaceAgent && agentCredential?.agentName;
       await this.backgroundApi.servicePassword.ensureHyperLiquidAgentPasswordSessionReady();
       const { ethers } = await import('ethersV6');
       if (!isCurrent()) return undefined;
@@ -5165,6 +5113,93 @@ export default class ServiceHyperliquid extends ServiceBase {
         const agentAddress =
           candidate?.nextAgentAddress ??
           (new ethers.Wallet(privateKeyHex).address as IHex);
+
+        let agentNameToApprove = replacementName;
+        if (!replaceAgent && extraAgents.length === 3) {
+          const nonOneKeyAgents = extraAgents.filter(
+            (agent) =>
+              !onekeyAgentNames.includes(agent.name as EHyperLiquidAgentName),
+          );
+          const agentToRemove = (
+            nonOneKeyAgents.length ? nonOneKeyAgents : extraAgents
+          ).toSorted(
+            (a, b) =>
+              (a.validUntil ?? Number.MAX_SAFE_INTEGER) -
+              (b.validUntil ?? Number.MAX_SAFE_INTEGER),
+          )?.[0];
+          const agentNameToRemove = agentToRemove?.name as
+            | EHyperLiquidAgentName
+            | undefined;
+          if (agentToRemove) {
+            if (
+              agentNameToRemove &&
+              onekeyAgentNames.includes(agentNameToRemove)
+            ) {
+              agentNameToApprove = agentNameToRemove;
+            } else {
+              const removeAgentResult = await approvalExchange.removeAgent(
+                {
+                  agentName: agentNameToRemove || undefined,
+                },
+                signingOptions,
+              );
+              if (!isCurrent()) return undefined;
+              defaultLogger.perp.agentLifeCycle.trackReason({
+                reason: 'agent_removed_for_slot_recovery',
+                accountAddress,
+                accountId,
+                isEnableTradingTrigger,
+                statusDetails: {
+                  ...statusDetails,
+                  agentName: agentNameToRemove,
+                  removeResultStatus: removeAgentResult?.status,
+                },
+              });
+              // Poll to verify agent removal instead of fixed delay
+              const pollStartTime = Date.now();
+              const pollTimeoutMs = 10_000;
+              const requestTimeoutMs = 3000;
+              const { infoClient } = hyperLiquidApiClients;
+
+              while (Date.now() - pollStartTime < pollTimeoutMs) {
+                if (!isCurrent()) return undefined;
+                try {
+                  const currentExtraAgents = await pTimeout(
+                    infoClient.extraAgents({
+                      user: accountAddress,
+                    }),
+                    {
+                      milliseconds: requestTimeoutMs,
+                    },
+                  );
+
+                  if (
+                    !currentExtraAgents.some(
+                      (agent) => agent.name === agentNameToRemove,
+                    )
+                  ) {
+                    break;
+                  }
+                } catch (error) {
+                  console.error('Polling request failed:', error);
+                }
+
+                await timerUtils.wait(AGENT_REMOVAL_RETRY_DELAY_MS);
+              }
+            }
+          }
+        }
+        if (!agentNameToApprove) {
+          for (const agentName of onekeyAgentNames) {
+            if (!extraAgents.some((agent) => agent.name === agentName)) {
+              agentNameToApprove = agentName;
+              break;
+            }
+          }
+        }
+        if (!agentNameToApprove) {
+          agentNameToApprove = EHyperLiquidAgentName.OneKeyAgent1;
+        }
 
         const { agentTTL = HYPERLIQUID_AGENT_TTL_DEFAULT } =
           await this.backgroundApi.simpleDb.perp.getPerpData();
@@ -5183,7 +5218,11 @@ export default class ServiceHyperliquid extends ServiceBase {
             },
             signingOptions,
           );
-        let retryTimes = replaceAgent ? 0 : AGENT_REMOVAL_MAX_ATTEMPTS;
+        // Only software wallets auto-retry pending removal to avoid repeated HW prompts.
+        let retryTimes =
+          !replaceAgent && canAutoRetryPendingAgentRemoval(accountId)
+            ? AGENT_REMOVAL_MAX_ATTEMPTS
+            : 0;
         let approveAgentResult: IApiRequestResult | undefined;
         let approvalResponseLost = false;
         while (retryTimes >= 0) {
@@ -5382,7 +5421,6 @@ export default class ServiceHyperliquid extends ServiceBase {
     return { walletId, referenceAddress, referenceNetworkId };
   }
 
-  // Returns true only for a new approval. Existing grants update statusDetails only.
   private async checkBuilderFeeStatus({
     accountAddress,
     checkSeq,
@@ -5405,7 +5443,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         userAddress: accountAddress,
         builderAddress: expectBuilderAddress,
       });
-      if (!this.isAccountStatusCheckCurrent(checkSeq)) return false;
+      if (!this.isAccountStatusCheckCurrent(checkSeq)) return;
       if (maxBuilderFee === expectMaxBuilderFee) {
         statusDetails.builderFeeOk = true;
       } else {
@@ -5439,11 +5477,9 @@ export default class ServiceHyperliquid extends ServiceBase {
           approveBuilderFeeResult.response.type === 'default'
         ) {
           statusDetails.builderFeeOk = true;
-          return true;
         }
       }
     }
-    return false;
   }
 
   async getUserApprovedMaxBuilderFee({

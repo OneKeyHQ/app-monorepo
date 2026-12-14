@@ -127,9 +127,7 @@ function SigningStep({
 }
 
 const getSigningTitle = (intl: IntlShape) =>
-  intl.locale === 'zh-CN'
-    ? '交易签名'
-    : intl.formatMessage({ id: ETranslations.perp_trade_signing__title });
+  intl.formatMessage({ id: ETranslations.perp_trade_signing__title });
 
 const agentKey = (name: string, address: string) =>
   `${name}:${address.toLowerCase()}`;
@@ -633,7 +631,6 @@ function PerpSigningManagementAccountContent({
   useEffect(() => {
     if (closeAfterRevoke && !isDialogClosedRef.current) void close();
   }, [close, closeAfterRevoke, isDialogClosedRef]);
-  const isZhCN = intl.locale === 'zh-CN';
   const enableDisabled =
     statusPending ||
     pending ||
@@ -910,28 +907,23 @@ function PerpSigningManagementAccountContent({
       .slice(completed)
       .filter((item) => remaining.includes(item));
     const verifiedCount = items.length - remaining.length;
+    // TODO: replace hardcoded English signing batch copy with i18n keys after product review.
     if (phase === 'switching') {
-      batchProgress = isZhCN ? '切换中…' : 'Switching…';
+      batchProgress = 'Switching…';
     } else if (phase === 'checking' || (finished && waitingForAgents)) {
       batchProgress = intl.formatMessage({ id: ETranslations.global_checking });
     } else if (finished && !revocationVerified) {
-      batchProgress = isZhCN ? '核验失败' : 'Unable to verify';
+      batchProgress = 'Unable to verify';
     } else if (revocationVerified) {
       const count = `${verifiedCount}/${items.length}`;
       if (remaining.length && batch.interruption === 'canceled') {
-        batchProgress = isZhCN
-          ? `已取消 · 已撤销 ${count}`
-          : `Canceled · ${count}`;
+        batchProgress = `Canceled · ${count}`;
       } else if (remaining.length && batch.interruption === 'stopped') {
-        batchProgress = isZhCN
-          ? `已停止 · 已撤销 ${count}`
-          : `Stopped · ${count}`;
+        batchProgress = `Stopped · ${count}`;
       } else if (remaining.length && batch.interruption === 'failed') {
-        batchProgress = isZhCN
-          ? `未完成 · 已撤销 ${count}`
-          : `Incomplete · ${count}`;
+        batchProgress = `Incomplete · ${count}`;
       } else if (inlineBatch) {
-        batchProgress = isZhCN ? `已撤销 ${count}` : `Revoked ${count}`;
+        batchProgress = `Revoked ${count}`;
       } else {
         batchProgress = intl.formatMessage(
           { id: ETranslations.perp_agents_revoked_count__msg },
@@ -958,13 +950,11 @@ function PerpSigningManagementAccountContent({
           id: ETranslations.perp_authorized_agents__desc,
         });
         if (inlineBatch) {
-          remainingLabel = isZhCN
-            ? `已切换到主钱包，仍有 ${agents.length} 个代理钱包可交易`
-            : `Switched to the main wallet. ${agents.length} agent wallets still have access.`;
-          if (!isZhCN && agents.length === 1) {
-            remainingLabel =
-              'Switched to the main wallet. One agent wallet still has access.';
-          }
+          // TODO: replace hardcoded English copy with i18n keys after product review.
+          remainingLabel =
+            agents.length === 1
+              ? 'Switched to the main wallet. One agent wallet still has access.'
+              : `Switched to the main wallet. ${agents.length} agent wallets still have access.`;
         }
         batchBody = agents.length ? (
           <YStack gap="$3">
@@ -992,9 +982,8 @@ function PerpSigningManagementAccountContent({
               variant="secondary"
               onPress={() => void handleRevokeAll(retryable)}
             >
-              {isZhCN
-                ? `继续撤销（${retryable.length}）`
-                : `Continue revoking (${retryable.length})`}
+              {/* TODO: replace hardcoded English copy with i18n key after product review. */}
+              {`Continue revoking (${retryable.length})`}
             </Button>
           ) : null}
           <Button
@@ -1012,9 +1001,10 @@ function PerpSigningManagementAccountContent({
       );
     } else if (isListing && !finished) {
       const canStop = phase === 'signing' && completed + 1 < items.length;
-      let stopLabel = isZhCN ? '停止后续撤销' : 'Stop after this wallet';
+      // TODO: replace hardcoded English copy with i18n keys after product review.
+      let stopLabel = 'Stop after this wallet';
       if (phase === 'stopping') {
-        stopLabel = isZhCN ? '正在停止…' : 'Stopping…';
+        stopLabel = 'Stopping…';
       } else if (!canStop) {
         stopLabel = intl.formatMessage({ id: ETranslations.global_confirming });
       }
@@ -1531,6 +1521,7 @@ function PerpSigningManagementAccountContent({
         id: ETranslations.perp_agent_expired__msg,
       });
     } else if (!agent && extraAgentsResult && !extraAgentsResult.error) {
+      // TODO: replace hardcoded English copy with i18n key after product review.
       agentNotice = agents.length
         ? 'No agent wallet is ready to sign on this device.'
         : intl.formatMessage({
@@ -1546,13 +1537,10 @@ function PerpSigningManagementAccountContent({
   let agentOptions = null;
   if (showAgentPanel) {
     const expanded = agentsExpanded || Boolean(inlineBatch);
-    let hint = isZhCN
-      ? '未撤销的代理钱包仍可交易'
-      : 'Authorized agent wallets can still trade after switching.';
+    // TODO: replace hardcoded English copy with i18n keys after product review.
+    let hint = 'Authorized agent wallets can still trade after switching.';
     if (accountUtils.isHwAccount({ accountId })) {
-      hint = isZhCN
-        ? `仅切换会保留授权，撤销需在设备上确认 ${agents.length} 次`
-        : `Switch keeps access. Revoking requires ${agents.length} device confirmation${agents.length === 1 ? '' : 's'}.`;
+      hint = `Switch keeps access. Revoking requires ${agents.length} device confirmation${agents.length === 1 ? '' : 's'}.`;
     }
     agentOptions = (
       <YStack>
@@ -2034,7 +2022,8 @@ function PerpSigningManagementAccountContent({
                 opacity={checkingMainSwitch ? 1 : undefined}
                 onPress={() => handleEnable(true)}
               >
-                {isZhCN ? '撤销全部并切换' : 'Revoke all & switch'}
+                {/* TODO: replace hardcoded English copy with i18n key after product review. */}
+                Revoke all & switch
               </Button>
             ) : null}
             <Button
