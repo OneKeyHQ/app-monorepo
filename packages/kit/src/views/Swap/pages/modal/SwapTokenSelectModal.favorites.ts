@@ -73,12 +73,20 @@ export type ISwapFavoriteListing = {
 export function buildSwapFavoriteAssetListing({
   asset,
   variants,
-}: Pick<IMarketAssetDetailData, 'asset' | 'variants'>): ISwapFavoriteListing {
+  selectedVariant,
+}: Pick<IMarketAssetDetailData, 'asset' | 'variants'> &
+  Partial<
+    Pick<IMarketAssetDetailData, 'selectedVariant'>
+  >): ISwapFavoriteListing {
+  let resolvedVariants = variants;
+  if (resolvedVariants.length === 0 && selectedVariant) {
+    resolvedVariants = [selectedVariant];
+  }
   return {
     symbol: asset.symbol,
     name: asset.name,
     logoURI: asset.logoUrl || undefined,
-    tokens: variants.map((variant) => ({
+    tokens: resolvedVariants.map((variant) => ({
       favorite: {
         chainId: variant.networkId,
         contractAddress: variant.tokenAddress,

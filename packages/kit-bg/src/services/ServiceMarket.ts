@@ -15,6 +15,7 @@ import {
 import { resolveMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAssetVariant';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { generateLocalIndexedIdFunc } from '@onekeyhq/shared/src/utils/miscUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   PROMISE_CONCURRENCY_LIMIT,
   createTimeoutPromise,
@@ -192,10 +193,16 @@ class ServiceMarket extends ServiceBase {
         }),
         SEARCH_ASSET_RESOLUTION_TIMEOUT_MS,
       );
+      const fallbackVariantCount = detail.selectedVariant ? 1 : 0;
+      const totalVariantCount =
+        detail.variants.length > 0
+          ? detail.variants.length
+          : fallbackVariantCount;
       return {
         assetId: detail.asset.assetId,
         selectedVariant: detail.selectedVariant,
         variants: detail.variants.filter((variant) => variant.isNative),
+        totalVariantCount,
       };
     },
     {
@@ -251,6 +258,48 @@ class ServiceMarket extends ServiceBase {
       max: 100,
     },
   );
+
+  @backgroundMethod()
+  async resolveNativeMarketAssetId({
+    networkId,
+    symbol,
+  }: {
+    networkId: string;
+    symbol?: string;
+  }): Promise<string | undefined> {
+    const network = networkUtils.getLocalNetworkInfo(networkId);
+    if (network?.isTestnet) return undefined;
+    const normalizedSymbol = (symbol ?? network?.symbol ?? '')
+      .trim()
+      .toUpperCase();
+    if (!networkId || !normalizedSymbol) return undefined;
+    return this._resolveNativeMarketAssetId(networkId, normalizedSymbol);
+  }
+
+  @backgroundMethod()
+  async getCanonicalNativeWatchlistNetworkId({
+    assetId,
+  }: {
+    assetId: string;
+  }): Promise<string | undefined> {
+    const normalizedAssetId = assetId.trim();
+    if (!normalizedAssetId) return undefined;
+    const detail =
+      await this._fetchMarketAssetNativeVariants(normalizedAssetId);
+    if (
+      detail.selectedVariant?.isNative &&
+      detail.selectedVariant.networkId.trim()
+    ) {
+      return detail.selectedVariant.networkId;
+    }
+    if (
+      detail.totalVariantCount === 1 &&
+      detail.variants[0]?.networkId.trim()
+    ) {
+      return detail.variants[0].networkId;
+    }
+    return undefined;
+  }
 
   async resolveSearchTokenAssets(tokens: IMarketSearchV2Token[]) {
     return Promise.all(
