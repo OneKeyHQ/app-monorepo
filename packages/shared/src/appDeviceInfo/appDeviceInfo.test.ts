@@ -17,50 +17,13 @@ jest.mock('./utils/uaParser', () => ({
   }),
 }));
 
-const originalDesktopApi = Object.getOwnPropertyDescriptor(
-  globalThis,
-  'desktopApi',
-);
-const originalDesktopApiProxy = Object.getOwnPropertyDescriptor(
-  globalThis,
-  'desktopApiProxy',
-);
+const systemInfo = {
+  system: { manufacturer: 'Apple', model: 'MacBook Pro', version: 'Mac15,3' },
+  os: { distro: 'macOS', release: '15.4.1', arch: 'arm64' },
+};
 
 describe('MAS device info', () => {
-  const getSystemInfo = jest.fn();
-
-  beforeEach(() => {
-    getSystemInfo.mockReset();
-    Object.defineProperty(globalThis, 'desktopApiProxy', {
-      configurable: true,
-      value: { system: { getSystemInfo } },
-    });
-  });
-
-  afterEach(() => {
-    if (originalDesktopApi) {
-      Object.defineProperty(globalThis, 'desktopApi', originalDesktopApi);
-    } else {
-      Reflect.deleteProperty(globalThis, 'desktopApi');
-    }
-    if (originalDesktopApiProxy) {
-      Object.defineProperty(
-        globalThis,
-        'desktopApiProxy',
-        originalDesktopApiProxy,
-      );
-    } else {
-      Reflect.deleteProperty(globalThis, 'desktopApiProxy');
-    }
-  });
-
-  it('uses user-agent device info in the tray without invoking main-window IPC', async () => {
-    Object.defineProperty(globalThis, 'desktopApi', {
-      configurable: true,
-      value: { sendTrayReady: jest.fn() },
-    });
-    getSystemInfo.mockRejectedValue(new Error('Tray IPC denied'));
-
+  it('uses user-agent device info when no system information probe is registered', async () => {
     await jest.isolateModulesAsync(async () => {
       const { default: appDeviceInfo } = await import('./appDeviceInfo');
       await expect(appDeviceInfo.getDeviceInfo()).resolves.toMatchObject({
@@ -68,21 +31,47 @@ describe('MAS device info', () => {
         os: { name: 'macOS' },
       });
     });
-    expect(getSystemInfo).not.toHaveBeenCalled();
   });
 
-  it('still invokes main-window IPC and propagates a real failure', async () => {
-    Object.defineProperty(globalThis, 'desktopApi', {
-      configurable: true,
-      value: {},
-    });
-    const error = new Error('Main-window IPC failed');
-    getSystemInfo.mockRejectedValue(error);
+  it('prefers the macOS system version for the model and caches the result', async () => {
+    const getSystemInfo = jest.fn().mockResolvedValue(systemInfo);
 
     await jest.isolateModulesAsync(async () => {
+      const { registerDesktopSystemInfoProbe } =
+        await import('./desktopSystemInfoProbe');
       const { default: appDeviceInfo } = await import('./appDeviceInfo');
-      await expect(appDeviceInfo.getDeviceInfo()).rejects.toBe(error);
+      registerDesktopSystemInfoProbe(getSystemInfo);
+
+      const deviceInfo = await appDeviceInfo.getDeviceInfo();
+      expect(deviceInfo).toMatchObject({
+        displayName: 'Mac15,3',
+        device: { model: 'Mac15,3', vendor: 'Apple' },
+        os: { name: 'macOS', version: '15.4.1' },
+        cpu: { architecture: ['arm64'] },
+      });
+      await expect(appDeviceInfo.getDeviceInfo()).resolves.toBe(deviceInfo);
     });
     expect(getSystemInfo).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates a real probe failure and retries on the next read', async () => {
+    const error = new Error('Main-window IPC failed');
+    const getSystemInfo = jest
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(systemInfo);
+
+    await jest.isolateModulesAsync(async () => {
+      const { registerDesktopSystemInfoProbe } =
+        await import('./desktopSystemInfoProbe');
+      const { default: appDeviceInfo } = await import('./appDeviceInfo');
+      registerDesktopSystemInfoProbe(getSystemInfo);
+
+      await expect(appDeviceInfo.getDeviceInfo()).rejects.toBe(error);
+      await expect(appDeviceInfo.getDeviceInfo()).resolves.toMatchObject({
+        displayName: 'Mac15,3',
+      });
+    });
+    expect(getSystemInfo).toHaveBeenCalledTimes(2);
   });
 });

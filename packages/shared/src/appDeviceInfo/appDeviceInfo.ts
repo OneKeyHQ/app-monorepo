@@ -1,10 +1,9 @@
 import { uniq } from 'lodash';
 
-import type { IDesktopSystemInfo } from '@onekeyhq/desktop/app/config';
-
 import appGlobals from '../appGlobals';
 import platformEnv from '../platformEnv';
 
+import { getDesktopSystemInfo } from './desktopSystemInfoProbe';
 import { getExpoDeviceResult } from './utils/expoDevice';
 import { getUAParserResult } from './utils/uaParser';
 
@@ -20,12 +19,9 @@ const appDeviceInfo: IAppDeviceInfo = {
 
     const uaResult = await getUAParserResult();
     const ExpoDevice = getExpoDeviceResult();
-    let desktopSystemInfo: IDesktopSystemInfo | undefined;
-    // The tray renderer has its own IPC channels and can use the UA fallback.
-    if (platformEnv.isDesktop && !globalThis.desktopApi?.sendTrayReady) {
-      desktopSystemInfo =
-        await globalThis.desktopApiProxy?.system?.getSystemInfo();
-    }
+    const desktopSystemInfo = platformEnv.isDesktop
+      ? await getDesktopSystemInfo()
+      : undefined;
 
     let deviceModel: string | undefined =
       desktopSystemInfo?.system.model ||

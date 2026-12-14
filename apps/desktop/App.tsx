@@ -6,6 +6,7 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 
 import type { KitProvider as IKitProvider } from '@onekeyhq/kit';
 
+import { isTrayRenderer } from './isTrayRenderer';
 import {
   flushDesktopWatchdogBreadcrumbs,
   installDesktopWatchdog,
@@ -129,11 +130,7 @@ const AgentationDev =
     : () => null;
 
 // Runs at module load so splash is gone before React mounts.
-if (
-  typeof globalThis !== 'undefined' &&
-  typeof globalThis.location !== 'undefined' &&
-  new URLSearchParams(globalThis.location.search).get('render') === 'tray'
-) {
+if (isTrayRenderer()) {
   const splash = document.querySelector('.onekey-index-html-preload-image');
   if (splash) splash.remove();
 }
@@ -183,12 +180,7 @@ function TrayPanelApp() {
 }
 
 export default function App(props: ComponentProps<typeof IKitProvider>) {
-  const isTrayPanel =
-    typeof globalThis !== 'undefined' &&
-    typeof globalThis.location !== 'undefined' &&
-    new URLSearchParams(globalThis.location.search).get('render') === 'tray';
-
-  if (isTrayPanel) {
+  if (isTrayRenderer()) {
     return <TrayPanelApp />;
   }
 

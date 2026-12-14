@@ -1,8 +1,5 @@
 import { EDesktopIpcChannel } from '@onekeyhq/shared/src/consts/desktopIpcChannels';
 
-import type { Contexts } from '@sentry/core';
-import type { Systeminformation } from 'systeminformation';
-
 export const cspRules = [
   "default-src 'self'",
   "script-src 'self'",
@@ -17,13 +14,6 @@ export const cspRules = [
   "base-uri 'self'",
   "form-action 'self'",
 ];
-
-export type IDesktopSystemInfo = {
-  system: Systeminformation.SystemData;
-  cpu: Systeminformation.CpuData;
-  os: Systeminformation.OsData;
-  sentryContexts: Contexts | undefined;
-};
 
 export type IDesktopIAPGetProductsParams = {
   productIDs: string[];
