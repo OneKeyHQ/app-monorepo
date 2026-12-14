@@ -80,7 +80,9 @@ import perpsUtils, {
   isHyperLiquidAbstractionModeEnabled,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
@@ -320,6 +322,9 @@ type ISpotMetaSnapshot = {
 
 const HIDE_SELECT_ACCOUNT_LOADING_DELAY_MS = timerUtils.getTimeDurationMs({
   seconds: 0.3,
+});
+const SPOT_CONTEXTS_REFRESH_TIMEOUT_MS = timerUtils.getTimeDurationMs({
+  seconds: 3,
 });
 const PERPS_ACTIVE_ASSET_CTX_DISPLAY_THROTTLE_MS = 500;
 
@@ -3355,6 +3360,54 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   private refreshSpotMetaPromise: Promise<void> | undefined = undefined;
+
+  // The refresh whose timeout was logged last, so the lists that wait on one
+  // refresh log its timeout once.
+  private spotContextsRefreshTimedOut: Promise<void> | undefined;
+
+  /**
+   * The spot contexts, fetched again first when none came in within
+   * `maxAgeMs`: nothing streams them while no spot market is in view, so their
+   * 24h volumes can be as old as the page. The cached ones when the fetch
+   * fails or is slow.
+   */
+  @backgroundMethod()
+  async getRecentSpotAssetCtxsMap({
+    maxAgeMs,
+  }: {
+    maxAgeMs: number;
+  }): Promise<Record<string, ISpotAssetCtxEntry>> {
+    if (Date.now() - this.spotContextsReceivedAt > maxAgeMs) {
+      const waiting = this.refreshSpotMeta();
+      // `refreshSpotMeta` gives each caller its own promise; this is the
+      // refresh they share.
+      const refresh = this.refreshSpotMetaPromise;
+      const settled = await resolveBeforeTimeout(
+        waiting
+          .catch((error: unknown) => {
+            defaultLogger.app.error.log(
+              `Failed to refresh spot contexts: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          })
+          .then(() => true),
+        SPOT_CONTEXTS_REFRESH_TIMEOUT_MS,
+      );
+      if (!settled && this.spotContextsRefreshTimedOut !== refresh) {
+        this.spotContextsRefreshTimedOut = refresh;
+        const ageMs = this.spotContextsReceivedAt
+          ? Date.now() - this.spotContextsReceivedAt
+          : 'none';
+        const empty = !this.latestSpotContexts?.length;
+        defaultLogger.app.error.log(
+          `Spot contexts refresh timed out after ${SPOT_CONTEXTS_REFRESH_TIMEOUT_MS} ms; using cached contexts (ageMs=${ageMs}, empty=${empty})`,
+        );
+      }
+    }
+    // Not the atom, which takes up to a second to catch up.
+    return { ...this._spotPriceCache };
+  }
 
   private async _refreshSpotMeta() {
     markPerpsColdStartPerf('service_refresh_spot_meta_start');
