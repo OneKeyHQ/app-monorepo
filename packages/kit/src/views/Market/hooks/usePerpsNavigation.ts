@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 
 import { findFocusedRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
@@ -25,7 +25,12 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const splitVisible = useIsSplitView();
+  const splitVisibleRef = useRef(splitVisible);
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
+
+  useLayoutEffect(() => {
+    splitVisibleRef.current = splitVisible;
+  }, [splitVisible]);
 
   const navigateToPerpsAsync = useCallback(
     async (
@@ -75,7 +80,8 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
           isCurrentRequest,
           isCurrentNavigation,
           navigation,
-          splitView: splitVisible && !!tabletMainViewNavigationRef.current,
+          isSplitView: () =>
+            splitVisibleRef.current && !!tabletMainViewNavigationRef.current,
           source,
           perpTabShowWeb,
           intl,
@@ -92,7 +98,7 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
         );
       }
     },
-    [intl, navigation, source, perpDisabled, perpTabShowWeb, splitVisible],
+    [intl, navigation, source, perpDisabled, perpTabShowWeb],
   );
 
   const navigateToPerps = useCallback(

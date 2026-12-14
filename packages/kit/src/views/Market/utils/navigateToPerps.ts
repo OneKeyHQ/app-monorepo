@@ -89,7 +89,7 @@ export async function navigateToPerps({
   isCurrentRequest,
   isCurrentNavigation,
   navigation,
-  splitView,
+  isSplitView,
   source,
   perpTabShowWeb,
   intl,
@@ -102,7 +102,7 @@ export async function navigateToPerps({
   isCurrentRequest: () => boolean;
   isCurrentNavigation: () => boolean;
   navigation: ReturnType<typeof useAppNavigation>;
-  splitView: boolean;
+  isSplitView: () => boolean;
   source?: EPerpPageEnterSource;
   perpTabShowWeb: boolean | undefined;
   intl: IntlShape;
@@ -113,7 +113,7 @@ export async function navigateToPerps({
   const logTimeout = (stage: 'selector' | 'easy-tab') => {
     if (isCurrentRequest()) {
       defaultLogger.app.error.log(
-        `Perps route timeout stage=${stage} targetTab=${targetTab} splitView=${splitView}`,
+        `Perps route timeout stage=${stage} targetTab=${targetTab} splitView=${isSplitView()}`,
       );
     }
   };
@@ -141,7 +141,7 @@ export async function navigateToPerps({
     if (simpleMode) {
       // Both the modal navigator and its screen are lazy on first entry.
       // Warm them during target preparation without blocking navigation.
-      if (!splitView) void preloadModalNavigator().catch(() => undefined);
+      if (!isSplitView()) void preloadModalNavigator().catch(() => undefined);
       void MobilePerpSimpleMarketPage.preload().catch(() => undefined);
     }
     // Prepare the target before mounting the tab. Web Perps requires this
@@ -291,7 +291,7 @@ export async function navigateToPerps({
           screen: EModalPerpRoutes.MobilePerpSimpleMarket,
           params: { coin },
         } as const;
-        if (splitView) {
+        if (isSplitView()) {
           rootNavigationRef.current?.navigate(ERootRoutes.Main, {
             screen: ETabRoutes.Perp,
             params: { ...details, initial: false },

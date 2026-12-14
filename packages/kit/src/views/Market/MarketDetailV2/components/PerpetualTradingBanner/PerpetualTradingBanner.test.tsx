@@ -476,6 +476,29 @@ it.each([
   },
 );
 
+it.each([true, false])(
+  'opens Easy in the current pane after resizing during preparation (split at open: %s)',
+  async (splitAtOpen) => {
+    jest.useFakeTimers();
+    mockSimpleMode.mockResolvedValueOnce(true);
+    mockSplitVisible = !splitAtOpen;
+    mockRouteKey = 'market-list';
+    setTabState(ETabRoutes.Market);
+    const preparation = Promise.withResolvers<void>();
+    mockPendingInstrument.mockReturnValueOnce(preparation.promise);
+    const { result, rerender } = renderHook(() => usePerpsNavigation());
+    const pending = result.current.navigateToPerpsAsync('BTC');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockPendingInstrument).toHaveBeenCalledTimes(1);
+    mockSplitVisible = splitAtOpen;
+    rerender();
+    preparation.resolve();
+    await pending;
+    expect(mockNavigate).toHaveBeenCalledTimes(splitAtOpen ? 1 : 0);
+    expect(mockPushModal).toHaveBeenCalledTimes(splitAtOpen ? 0 : 1);
+  },
+);
+
 it('opens Easy on the Perp stack in the visible detail pane without preparing Pro actions', async () => {
   jest.useFakeTimers();
   mockSimpleMode.mockResolvedValueOnce(true);
