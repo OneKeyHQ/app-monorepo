@@ -132,10 +132,10 @@ const KEY_COPY = {
   placeholder: 'pk_…',
   checking: 'Checking…',
   connected: 'Connected. The map shows live data.',
-  secretKey:
+  wrongKind:
     'This is a secret key. Enter a publishable key, which starts with pk_.',
   malformed: 'A publishable key starts with pk_.',
-  unknownKey: 'Hydromancer doesn’t recognize this key.',
+  unrecognized: 'Hydromancer doesn’t recognize this key.',
   originNotAllowed: 'This key isn’t registered for this site: {origin}',
   unreachable: 'Couldn’t reach Hydromancer. Try again later.',
 };
@@ -158,7 +158,7 @@ function getKeyStatus({
 }): IKeyStatus | undefined {
   if (!draftKey) return undefined;
   if (isPerpLiquidationMapSecretKey(draftKey)) {
-    return { tone: 'critical', text: KEY_COPY.secretKey };
+    return { tone: 'critical', text: KEY_COPY.wrongKind };
   }
   if (!isPerpLiquidationMapPublishableKey(draftKey)) {
     return { tone: 'critical', text: KEY_COPY.malformed };
@@ -170,7 +170,7 @@ function getKeyStatus({
     case 'connected':
       return { tone: 'success', text: KEY_COPY.connected };
     case 'unknownKey':
-      return { tone: 'critical', text: KEY_COPY.unknownKey };
+      return { tone: 'critical', text: KEY_COPY.unrecognized };
     case 'originNotAllowed':
       return {
         tone: 'critical',
