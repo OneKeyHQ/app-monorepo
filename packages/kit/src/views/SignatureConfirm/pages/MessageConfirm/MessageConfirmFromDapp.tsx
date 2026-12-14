@@ -7,7 +7,10 @@ import { Page, Spinner, Stack } from '@onekeyhq/components';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
 import useDappQuery from '@onekeyhq/kit/src/hooks/useDappQuery';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  getDevSettingsNewConfirmLayout,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -138,7 +141,7 @@ function MessageConfirmFromDapp() {
   ]);
 
   const [devSettings] = useDevSettingsPersistAtom();
-  if (devSettings.enabled && devSettings.settings?.newConfirmLayout) {
+  if (getDevSettingsNewConfirmLayout(devSettings)) {
     return (
       <SignatureConfirmOpeningPage
         kind="message"

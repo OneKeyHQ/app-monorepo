@@ -43,17 +43,14 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils', () => ({
-  GasAccountSubmitCancelledError: function GasAccountSubmitCancelledError() {
-    const error = new Error('Gas Account submit cancelled');
-    error.name = 'GasAccountSubmitCancelledError';
-    return error;
-  },
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils')
+  >('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils'),
   MAX_GAS_ACCOUNT_RETRY_ATTEMPTS: 3,
   abortableWait: jest.fn().mockResolvedValue(undefined),
   getGasAccountErrorCode: (error: { code?: number }) => error.code,
   getGasAccountRetryAfterSec: (error: { retryAfterSec?: number }) =>
     error.retryAfterSec,
-  isGasAccountSubmitCancelledError: () => false,
   shouldDeepRetryGasAccount: ({
     code,
     retryAfterSec,
@@ -127,6 +124,11 @@ import {
 } from '@onekeyhq/shared/types/tx';
 // eslint-disable-next-line import-js/order, import/first
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
+// eslint-disable-next-line import-js/order, import/first
+import {
+  type IBroadcastRecordsDb,
+  SimpleDbEntityBroadcastRecords,
+} from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
 // eslint-disable-next-line import-js/order, import/first
 import type { ITransferPayload } from '../vaults/types';
 // eslint-disable-next-line import-js/order, import/first
@@ -371,6 +373,7 @@ function signAndSend(
     reviewQuoteValidUntil?: number;
     beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
     gasAccountUiState?: IGasAccountUiState;
+    gasAccountSubmitId?: string;
     transferPayload?: ITransferPayload;
     preserveBroadcastTxIdOnError?: boolean;
   } = {},
@@ -746,6 +749,178 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     ).rejects.toBe(rejection);
     expect(getBroadcastTxContext(rejection, networkId)).toBeUndefined();
   });
+
+  test('never broadcasts a Gas Account submit cancelled while it was being signed', async () => {
+    const { service, vault } = makeService();
+    const signing = createDeferred<ISignedTxPro>();
+    vault.signTransaction.mockReturnValue(signing.promise);
+
+    const send = signAndSend(service, {
+      gasAccountSubmitId: 'left-while-signing',
+      gasAccountUiState: {
+        selectedPayer: 'gasAccount',
+        gasAccountQuote: { quoteId: 'quote-1' },
+      } as IGasAccountUiState,
+    });
+    // The page is left, and its request refused, before the signature is back.
+    await service.abortGasAccountSubmit('left-while-signing');
+    // However many other requests are refused while the device is waited for.
+    for (let i = 0; i < 25; i += 1) {
+      await service.abortGasAccountSubmit(`another-submit-${i}`);
+    }
+    signing.resolve(signedTx);
+
+    await expect(send).rejects.toMatchObject({
+      name: 'GasAccountSubmitCancelledError',
+    });
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+  });
+
+  test('keeps no record of a signed payload for a Gas Account submit cancelled while it was being signed', async () => {
+    const gasAccountUiState = {
+      selectedPayer: 'gasAccount',
+      gasAccountQuote: { quoteId: 'quote-1' },
+    } as IGasAccountUiState;
+    const spyOnRecord = (service: ServiceSend) =>
+      jest.spyOn(
+        service as unknown as {
+          rememberBroadcastAttempt: () => Promise<void>;
+        },
+        'rememberBroadcastAttempt',
+      );
+
+    // A submit that goes out is recorded before its request leaves.
+    const sent = makeService();
+    const sentRecord = spyOnRecord(sent.service);
+    await signAndSend(sent.service, {
+      gasAccountSubmitId: 'sent',
+      gasAccountUiState,
+    });
+    expect(sentRecord).toHaveBeenCalledTimes(1);
+
+    // One left while the device was waited for sends nothing, so there is nothing to ask the chain about later.
+    const { service, vault } = makeService();
+    const record = spyOnRecord(service);
+    const signing = createDeferred<ISignedTxPro>();
+    vault.signTransaction.mockReturnValue(signing.promise);
+    const send = signAndSend(service, {
+      gasAccountSubmitId: 'left-while-signing',
+      gasAccountUiState,
+    });
+    await service.abortGasAccountSubmit('left-while-signing');
+    signing.resolve(signedTx);
+    await expect(send).rejects.toMatchObject({
+      name: 'GasAccountSubmitCancelledError',
+    });
+    expect(vault.broadcastTransaction).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  test('broadcasts a Gas Account submit when only another one was cancelled', async () => {
+    const { service, vault } = makeService();
+    await service.abortGasAccountSubmit('an-earlier-submit');
+
+    await expect(
+      signAndSend(service, {
+        gasAccountSubmitId: 'this-submit',
+        gasAccountUiState: {
+          selectedPayer: 'gasAccount',
+          gasAccountQuote: { quoteId: 'quote-1' },
+        } as IGasAccountUiState,
+      }),
+    ).resolves.toMatchObject({ txid: '0xtxid' });
+    expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['its first request', 1, 0, false],
+    ['a replacement for an ambiguous payload', 1, 0, true],
+    ['a retry', 2, 1, false],
+  ] as const)(
+    'sends nothing for a Gas Account submit cancelled while %s was being prepared',
+    async (_name, cancelledOnAttempt, expectedPosts, hasPrevious) => {
+      const { service, vault, backgroundApi } = makeService();
+      const uuid = 'left-before-dispatch';
+      const broadcastRecords = new SimpleDbEntityBroadcastRecords();
+      let data: IBroadcastRecordsDb = { records: {} };
+      jest
+        .spyOn(broadcastRecords, 'getRawData')
+        .mockImplementation(async () => data);
+      jest
+        .spyOn(broadcastRecords, 'setRawData')
+        .mockImplementation(async (update) => {
+          data = typeof update === 'function' ? await update(data) : update;
+          return data;
+        });
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      const previous = {
+        uuid,
+        networkId,
+        accountId,
+        signedTx: { ...signedTx, rawTx: 'earlier' },
+        supersededSignedTxs: [{ ...signedTx, rawTx: 'oldest' }],
+        attemptedAt: 123,
+        isBroadcast: false,
+        isSettled: false,
+      };
+      if (hasPrevious) {
+        await broadcastRecords.upsertRecord(previous);
+      }
+      const post = jest
+        .fn()
+        .mockRejectedValue({ code: 90_212, retryAfterSec: 1 });
+      let attempt = 0;
+      Object.assign(service, {
+        getClient: jest.fn().mockResolvedValue({ post }),
+      });
+      Object.assign(backgroundApi, {
+        serviceGas: {
+          // The page is left while the request headers are read: after the
+          // retry loop last looked, before the signed payload is posted.
+          getGasAccountRequestHeaders: jest.fn(async () => {
+            attempt += 1;
+            if (attempt === cancelledOnAttempt) {
+              await service.abortGasAccountSubmit('left-before-dispatch');
+            }
+            return {};
+          }),
+        },
+      });
+      // The vault hands the request to the service's transport, as VaultBase does.
+      vault.broadcastTransaction.mockImplementation(
+        async (params: Parameters<ServiceSend['broadcastTransaction']>[0]) => ({
+          txid: await service.broadcastTransaction(params),
+        }),
+      );
+
+      await expect(
+        service.signAndSendTransaction({
+          accountId,
+          networkId,
+          unsignedTx: { ...unsignedTx, uuid },
+          signOnly: false,
+          skipBroadcastRecordCheck: true,
+          hasEarlierAmbiguousAttempt: hasPrevious,
+          gasAccountSubmitId: 'left-before-dispatch',
+          gasAccountUiState: {
+            selectedPayer: 'gasAccount',
+            gasAccountQuote: { quoteId: 'quote-1' },
+          } as IGasAccountUiState,
+        }),
+      ).rejects.toMatchObject({ name: 'GasAccountSubmitCancelledError' });
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(
+        cancelledOnAttempt,
+      );
+      expect(post).toHaveBeenCalledTimes(expectedPosts);
+      const record = await broadcastRecords.getRecord(uuid);
+      if (expectedPosts) {
+        // The vault could not rule out the first POST.
+        expect(record?.signedTx).toEqual(signedTx);
+      } else {
+        expect(record).toEqual(hasPrevious ? previous : undefined);
+      }
+    },
+  );
 
   test('verifies and durably claims a native ETH payment before broadcasting', async () => {
     const { service, vault, backgroundApi } = makeService();
