@@ -1,3 +1,4 @@
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -174,6 +175,7 @@ export async function saveEncryptedLocalWalletViewingKey({
     dataEncoding: 'utf8',
     aad: buildEncryptionAad({ storageKey, networkId, vkFp }),
     dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+    ...getPbkdf2KdfParamsForNonDbTx(),
   });
   await backgroundApi.simpleDb.privacyChainKeys.saveKey({
     accountId,
@@ -226,6 +228,7 @@ export async function getDecryptedLocalWalletViewingKey({
       vkFp: record.vkFp,
     }),
     dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+    ...getPbkdf2KdfParamsForNonDbTx(),
   });
   return { value: plaintext, vkFp: record.vkFp };
 }
@@ -264,6 +267,7 @@ export async function reEncryptLocalWalletViewingKeys({
       vkFp: parsed.vkFp,
     });
     try {
+      const kdfParams = getPbkdf2KdfParamsForNonDbTx();
       // eslint-disable-next-line no-await-in-loop
       const plaintext = await decryptStringAsync({
         password: oldPassword,
@@ -271,6 +275,7 @@ export async function reEncryptLocalWalletViewingKeys({
         resultEncoding: 'utf8',
         aad,
         dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+        ...kdfParams,
       });
       // eslint-disable-next-line no-await-in-loop
       const reEncrypted = await encryptStringAsync({
@@ -279,6 +284,7 @@ export async function reEncryptLocalWalletViewingKeys({
         dataEncoding: 'utf8',
         aad,
         dataType: PRIVACY_VIEWING_KEY_DATA_TYPE,
+        ...kdfParams,
       });
       nextUpdates.push([
         storageKey,
