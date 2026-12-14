@@ -10,8 +10,8 @@ import type { IFetchLimitOrderRes } from '@onekeyhq/shared/types/swap/types';
 
 import LimitOrderList from '../pages/components/LimitOrderList';
 import {
-  SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  SWAP_PANE_CARD_SHADOW_NATIVE_STYLE,
 } from '../utils/swapDesktopCardShadow';
 
 type ILimitPanelTab = 'open' | 'history';
@@ -87,7 +87,7 @@ function LimitDesktopOrderPanel({
       maxHeight={654}
       elevationAndroid="$1"
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
-      style={SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
+      style={SWAP_PANE_CARD_SHADOW_NATIVE_STYLE}
     >
       <XStack gap="$1" alignItems="center">
         <TabPill
