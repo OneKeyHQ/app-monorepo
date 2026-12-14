@@ -1,5 +1,8 @@
+import { EDeviceType } from '@onekeyfe/hd-shared';
+
 import {
   WALLET_TYPE_HD,
+  WALLET_TYPE_HW,
   WALLET_TYPE_QR,
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import {
@@ -10,13 +13,18 @@ import {
   ESkanMilestone,
   markSkanMilestones,
 } from '@onekeyhq/shared/src/modules/SkanConversion';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import type { IPrimeTransferPublicData } from '@onekeyhq/shared/types/prime/primeTransferTypes';
 
 import localDb from '../../dbs/local/localDb';
 
 import ServiceAccount from './ServiceAccount';
 
-import type { IDBCreateQRWalletParams, IDBWallet } from '../../dbs/local/types';
+import type {
+  IDBCreateHwWalletParams,
+  IDBCreateQRWalletParams,
+  IDBWallet,
+} from '../../dbs/local/types';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
@@ -41,6 +49,7 @@ jest.mock('@onekeyhq/shared/src/modules/SkanConversion', () => ({
 jest.mock('../../dbs/local/localDb', () => ({
   __esModule: true,
   default: {
+    createHwWallet: jest.fn(),
     createQrWallet: jest.fn(),
     updateWalletsBackupStatus: jest.fn(),
   },
@@ -75,6 +84,10 @@ function makePublicData(...fingerprints: string[]): IPrimeTransferPublicData {
 }
 
 describe('ServiceAccount SKAN milestones', () => {
+  const activationMilestones = [
+    ESkanMilestone.WalletActivated,
+    ESkanMilestone.HardwareWalletConnected,
+  ];
   const persistBackupStatus = jest.spyOn(localDb, 'updateWalletsBackupStatus');
   const persistQrWallet = jest.spyOn(localDb, 'createQrWallet');
   let service: ServiceAccount;
@@ -217,6 +230,153 @@ describe('ServiceAccount SKAN milestones', () => {
     });
   });
 
+  describe('hardware wallets created through the SDK service', () => {
+    const params: IDBCreateHwWalletParams = {
+      device: {
+        connectId: 'test-connect',
+        deviceId: 'test-device',
+        deviceType: EDeviceType.Pro,
+        name: 'Test device',
+        uuid: 'test-uuid',
+      },
+      features: {
+        deviceId: 'test-device',
+      } as IDBCreateHwWalletParams['features'],
+      vendor: EHardwareVendor.onekey,
+    };
+    const deviceState = {
+      protocol: 'V1',
+      identity: { deviceId: 'test-device' },
+      status: { mode: 'normal' },
+    } as const;
+    const result = {
+      wallet: makeWallet({ id: 'hw-wallet', type: WALLET_TYPE_HW }),
+      indexedAccount: undefined,
+      device: undefined,
+      isOverrideWallet: false,
+    };
+    const persistHwWallet = jest.spyOn(localDb, 'createHwWallet');
+    const getDeviceState = jest.fn();
+    const buildHwWalletXfp = jest.fn();
+
+    beforeEach(() => {
+      getDeviceState.mockReset().mockResolvedValue(deviceState);
+      buildHwWalletXfp.mockReset().mockResolvedValue('test-xfp');
+      persistHwWallet.mockReset().mockResolvedValue(result);
+      Object.assign(service, {
+        backgroundApi: {
+          serviceHardware: {
+            getCompatibleConnectId: jest.fn().mockResolvedValue('test-connect'),
+            getDeviceState,
+            buildHwWalletXfp,
+          },
+        },
+      });
+      jest.spyOn(service, 'getWallet').mockResolvedValue(result.wallet);
+    });
+
+    it.each([
+      { scenario: 'a migrated standard wallet', options: {} },
+      {
+        scenario: 'a migrated hidden wallet',
+        options: { passphraseState: 'hidden-state' },
+      },
+      {
+        scenario: 'a wallet with SDK fingerprint reads disabled',
+        options: { fillingXfpByCallingSdk: false },
+      },
+      {
+        scenario: 'a simulated wallet',
+        options: {
+          fillingXfpByCallingSdk: true,
+          isMockedStandardHwWallet: true,
+        },
+      },
+    ] satisfies {
+      scenario: string;
+      options: Partial<IDBCreateHwWalletParams>;
+    }[])(
+      'persists $scenario without attributing a connection',
+      async ({ options }) => {
+        await expect(
+          service.createHWWalletBase({ ...params, ...options }),
+        ).resolves.toBe(result);
+        expect(persistHwWallet).toHaveBeenCalledWith(
+          expect.objectContaining({
+            passphraseState: options.passphraseState ?? '',
+            xfp: undefined,
+          }),
+        );
+        expect(buildHwWalletXfp).not.toHaveBeenCalled();
+        expect(markSkanMilestones).not.toHaveBeenCalled();
+        expect(emit).toHaveBeenCalledTimes(1);
+        expect(emit).toHaveBeenCalledWith(
+          EAppEventBusNames.WalletUpdate,
+          undefined,
+        );
+      },
+    );
+
+    it.each([
+      ['standard wallet', undefined, 'test-xfp'],
+      ['hidden wallet', 'hidden-state', 'test-xfp'],
+      ['wallet with no fingerprint returned by the SDK', undefined, undefined],
+    ] as const)(
+      'attributes the connection once after successfully creating an interactive %s',
+      async (_scenario, passphraseState, xfp) => {
+        buildHwWalletXfp.mockResolvedValueOnce(xfp);
+        persistHwWallet.mockImplementationOnce(async () => {
+          await Promise.resolve();
+          expect(markSkanMilestones).not.toHaveBeenCalled();
+          return result;
+        });
+
+        await expect(
+          service.createHWWalletBase({
+            ...params,
+            passphraseState,
+            fillingXfpByCallingSdk: true,
+          }),
+        ).resolves.toBe(result);
+        expect(buildHwWalletXfp).toHaveBeenCalledWith(
+          expect.objectContaining({
+            passphraseState,
+            withUserInteraction: true,
+          }),
+        );
+        expect(markSkanMilestones).toHaveBeenCalledTimes(1);
+        expect(markSkanMilestones).toHaveBeenCalledWith(
+          ...activationMilestones,
+        );
+        expect(emit).toHaveBeenCalledWith(
+          EAppEventBusNames.WalletUpdate,
+          undefined,
+        );
+      },
+    );
+
+    it.each([
+      ['device state read', getDeviceState],
+      ['SDK fingerprint read', buildHwWalletXfp],
+      ['database write', persistHwWallet],
+    ] as const)(
+      'does not report activation when the %s fails',
+      async (_step, fail) => {
+        const error = new Error('wallet creation failed');
+        fail.mockRejectedValueOnce(error);
+
+        await expect(
+          service.createHWWalletBase({
+            ...params,
+            fillingXfpByCallingSdk: true,
+          }),
+        ).rejects.toThrow(error);
+        expect(markSkanMilestones).not.toHaveBeenCalled();
+        expect(emit).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('QR hardware wallets', () => {
     const qrDevice: IDBCreateQRWalletParams['qrDevice'] = {
       deviceId: 'qr-device',
@@ -225,10 +385,6 @@ describe('ServiceAccount SKAN milestones', () => {
       version: '1',
       buildBy: 'multiAccounts',
     };
-    const activationMilestones = [
-      ESkanMilestone.WalletActivated,
-      ESkanMilestone.HardwareWalletConnected,
-    ];
 
     it.each([
       ['first connection', undefined],

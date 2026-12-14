@@ -4308,8 +4308,10 @@ class ServiceAccount extends ServiceBase {
       params.features = { ...params.features, deviceId: liveDeviceId };
     }
 
+    const isInteractiveHardwareConnection =
+      fillingXfpByCallingSdk && !isMockedStandardHwWallet;
     let xfp: string | undefined;
-    if (fillingXfpByCallingSdk && !isMockedStandardHwWallet) {
+    if (isInteractiveHardwareConnection) {
       xfp = await this.backgroundApi.serviceHardware.buildHwWalletXfp({
         connectId: hardwareCallConnectId,
         deviceId,
@@ -4411,7 +4413,7 @@ class ServiceAccount extends ServiceBase {
       }
     }
 
-    if (!isMockedStandardHwWallet) {
+    if (isInteractiveHardwareConnection) {
       this.markSkanHardwareWalletConnected();
     }
     appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
