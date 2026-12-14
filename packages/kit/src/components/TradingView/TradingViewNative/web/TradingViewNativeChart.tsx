@@ -2409,6 +2409,9 @@ export const TradingViewNativeChart = memo(
           <canvas
             ref={compareAxisCanvasRef}
             data-testid={`${testID ?? 'trading-view-native-canvas'}-compare-axis`}
+            // Not the plot: on its own it is no picture of the chart for a
+            // layout switch to keep.
+            data-chart-axis=""
             style={{
               display: 'block',
               flexShrink: 0,

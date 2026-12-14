@@ -25,9 +25,13 @@ export interface ITradingViewNativeChartsPicture {
   show: (host: HTMLElement) => () => void;
 }
 
+// A chart marks the canvases it draws beside its plot, e.g. the price scales
+// of compared symbols. Any other canvas is a chart's plot.
+const BESIDE_PLOT_SELECTOR = '[data-chart-axis]';
+
 /**
  * Copies the charts in `charts` as they are drawn now, canvases included, or
- * returns null where there is nothing drawn to copy.
+ * returns null where no chart's plot is there to copy.
  */
 export function copyTradingViewNativeChartsPicture(
   charts: HTMLElement | null,
@@ -40,6 +44,7 @@ export function copyTradingViewNativeChartsPicture(
   // A canvas that cannot be read, or has no memory for its copy, stays blank
   // in the picture.
   let blankCount = 0;
+  let plotCount = 0;
   let copyError: unknown;
   copy.querySelectorAll('canvas').forEach((canvas, index) => {
     const source = canvases[index];
@@ -47,7 +52,10 @@ export function copyTradingViewNativeChartsPicture(
     try {
       const context = canvas.getContext('2d');
       context?.drawImage(source, 0, 0);
-      if (context) return;
+      if (context) {
+        if (!source.matches(BESIDE_PLOT_SELECTOR)) plotCount += 1;
+        return;
+      }
     } catch (error) {
       copyError = error;
     }
@@ -67,6 +75,10 @@ export function copyTradingViewNativeChartsPicture(
       )}`,
     );
   }
+  // No plot in the picture, e.g. none could be copied or none has a size
+  // yet: it would be empty charts under controls that do nothing, where the
+  // loading state says what the page does.
+  if (!plotCount) return null;
   // A clone starts at its scroll origin, e.g. a controls row scrolled to its
   // end.
   const scrolled: [index: number, left: number, top: number][] = [];

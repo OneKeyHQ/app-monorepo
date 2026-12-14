@@ -45,13 +45,18 @@ let switchView: ISwitchView;
 let settled: Record<string, boolean> = {};
 let rerenderCharts: () => void = () => undefined;
 const drawImage = jest.fn();
+// How wide each chart's canvas is: 0 for charts that have no size yet.
+let canvasWidth = 20;
+const failToRead = () => {
+  throw new DOMException('The BTC chart is tainted', 'SecurityError');
+};
 
 function Chart({ label }: { label: string }) {
   useTradingViewNativeChartSettled(Boolean(settled[label]));
   return (
     <div data-testid={`chart-${label}`}>
       <span>{label}</span>
-      <canvas width={20} height={10} />
+      <canvas width={canvasWidth} height={10} />
     </div>
   );
 }
@@ -116,6 +121,7 @@ const passFrames = () => act(() => jest.advanceTimersByTime(40));
 beforeEach(() => {
   jest.useFakeTimers();
   settled = {};
+  canvasWidth = 20;
   mockLog.mockClear();
   drawImage.mockReset();
   jest
@@ -190,15 +196,73 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
     expect(liveChart('BTC')).not.toBeNull();
   });
 
+  it.each([
+    [
+      'gets nothing to draw on',
+      () =>
+        jest
+          .spyOn(HTMLCanvasElement.prototype, 'getContext')
+          .mockReturnValue(null),
+      '{"blankCount":2,"canvasCount":2}',
+    ],
+    [
+      'cannot be read',
+      () => drawImage.mockImplementation(failToRead),
+      '{"blankCount":2,"canvasCount":2,"error":{"code":18,"name":"SecurityError"}}',
+    ],
+  ])(
+    'shows the loading state at once when every copy %s',
+    (_, failCopies, logged) => {
+      failCopies();
+      render(<Page charts={['BTC', 'ETH']} />);
+      act(() => switchView.hideCharts());
+      expect(liveChart('BTC')).toBeNull();
+      // Without a chart in it, the picture is empty plots under controls that
+      // do nothing.
+      expect(cover()?.textContent).toBe('');
+      expect(screen.queryByTestId(LOADING)).not.toBeNull();
+      expect(mockLog.mock.calls).toEqual([
+        [`[TradingViewNativeLayouts] charts picture incomplete: ${logged}`],
+      ]);
+      // Nothing covers the charts once they are back: they show as they load.
+      act(() => switchView.returnCharts());
+      expect(cover()).toBeNull();
+      expect(liveChart('BTC')).not.toBeNull();
+    },
+  );
+
+  it('shows the loading state at once when no chart has a size to copy', () => {
+    canvasWidth = 0;
+    render(<Page charts={['BTC', 'ETH']} />);
+    act(() => switchView.hideCharts());
+    expect(cover()?.textContent).toBe('');
+    expect(screen.queryByTestId(LOADING)).not.toBeNull();
+    // No copy was tried, so none failed.
+    expect(drawImage).not.toHaveBeenCalled();
+    expect(mockLog).not.toHaveBeenCalled();
+  });
+
+  it('keeps the picture when one of several charts could not be copied', () => {
+    drawImage.mockImplementationOnce(failToRead);
+    render(<Page charts={['BTC', 'ETH', 'SOL']} />);
+    act(() => switchView.hideCharts());
+    // The other charts are still what the page showed.
+    expect(cover()?.textContent).toBe('BTCETHSOL');
+    expect(screen.queryByTestId(LOADING)).toBeNull();
+    // It covers the opened charts until they have drawn, as a whole one does.
+    act(() => switchView.returnCharts());
+    expect(chartsElement('BTC')?.style.visibility).toBe('hidden');
+    expect(cover()?.textContent).toBe('BTCETHSOL');
+    expect(screen.queryByTestId(LOADING)).toBeNull();
+  });
+
   it('logs a blank picture and charts that never settle, once each', () => {
-    // The first canvas gets nothing to draw its copy on; the others cannot be
-    // read.
+    // The first canvas gets nothing to draw its copy on and the second cannot
+    // be read; the third is copied.
     jest
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockReturnValueOnce(null);
-    drawImage.mockImplementation(() => {
-      throw new DOMException('The BTC chart is tainted', 'SecurityError');
-    });
+    drawImage.mockImplementationOnce(failToRead);
     render(<Page charts={['BTC', 'ETH', 'SOL']} />);
     act(() => switchView.hideCharts());
     expect(cover()?.textContent).toBe('BTCETHSOL');
@@ -212,7 +276,7 @@ describe('useTradingViewNativeLayoutSwitchView', () => {
     // Counts, the time and the kind of error: no symbol, no text of an error.
     expect(mockLog.mock.calls).toEqual([
       [
-        '[TradingViewNativeLayouts] charts picture incomplete: {"blankCount":3,"canvasCount":3,"error":{"code":18,"name":"SecurityError"}}',
+        '[TradingViewNativeLayouts] charts picture incomplete: {"blankCount":2,"canvasCount":3,"error":{"code":18,"name":"SecurityError"}}',
       ],
       [
         '[TradingViewNativeLayouts] charts not settled in time: {"elapsedMs":2500,"notSettledCount":2}',
@@ -507,5 +571,28 @@ describe('copyTradingViewNativeChartsPicture', () => {
     charts.innerHTML = '<span>Loading</span>';
     expect(copyTradingViewNativeChartsPicture(charts)).toBeNull();
     expect(copyTradingViewNativeChartsPicture(null)).toBeNull();
+  });
+
+  it('takes no picture of a blank plot beside a canvas that is not one', () => {
+    const charts = document.createElement('div');
+    // A chart's plot, then the price scales of the symbols compared on it.
+    charts.innerHTML =
+      '<canvas width="20" height="10"></canvas><canvas data-chart-axis width="5" height="10"></canvas>';
+    const [plot, scales] = charts.querySelectorAll('canvas');
+    const getContext = jest.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    getContext.mockReturnValueOnce(null);
+    expect(copyTradingViewNativeChartsPicture(charts)).toBeNull();
+    // The scales were copied, and show no chart on their own.
+    expect(drawImage.mock.calls).toEqual([[scales, 0, 0]]);
+
+    // A plot without its scales is still the chart.
+    drawImage.mockClear();
+    drawImage.mockImplementationOnce(() => undefined);
+    drawImage.mockImplementationOnce(failToRead);
+    expect(copyTradingViewNativeChartsPicture(charts)).not.toBeNull();
+    expect(drawImage.mock.calls).toEqual([
+      [plot, 0, 0],
+      [scales, 0, 0],
+    ]);
   });
 });
