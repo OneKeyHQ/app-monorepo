@@ -19,11 +19,12 @@ import { EarnTestIDs } from '../../../testIDs';
 import {
   LendingAlerts,
   LendingCardScope,
-  LendingCollateralLine,
+  LendingCollateralControl,
   LendingHealthLine,
   LendingHistoryButton,
   LendingMarketLoadFailedCard,
   LendingPlatformBonusAction,
+  useHasLendingCollateral,
   useLendingCardRewards,
   useLendingPlatformBonus,
 } from '../EarnLendingActions';
@@ -53,6 +54,7 @@ import {
 } from '../mobile/myPortfolio.utils';
 
 import {
+  POSITION_COLLATERAL_SLOT_WIDTH,
   PROTOCOL_TABLE_COLUMN_GAP,
   TOTAL_CHEVRON_SLOT,
   positionTableColumns,
@@ -69,37 +71,20 @@ import type {
 import type { IEarnHoldingRowAction } from '../mobile/myPortfolio.utils';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
-// Where a row's text starts past its token (sm, $6) and their gap ($2): the
-// lines hung under a row start here
-const ROW_TEXT_INSET = '$8';
-
-/** The row's button or Pending badge, at the end of its first column */
-function HoldingRowAction({
-  asset,
-  action,
-  redeem,
-}: {
-  asset: IEarnPositionSectionAsset;
-  action: IEarnHoldingRowAction | undefined;
-  redeem?: IEarnHoldingRedeem;
-}) {
-  const button = rowButtonOf(action);
-  if (button) {
-    return <RowAction action={button} symbol={asset.symbol} redeem={redeem} />;
-  }
-  return action?.kind === 'pending' ? <PendingBadge asset={asset} /> : null;
-}
 
 function HoldingTableRow({
   asset,
   action,
   columns,
+  hasCollateral,
   redeem,
   reveal,
 }: {
   asset: IEarnPositionSectionAsset;
   action: IEarnHoldingRowAction | undefined;
   columns: IPositionTableColumns;
+  /** a lending card with supplies that count as collateral or not */
+  hasCollateral: boolean;
   redeem?: IEarnHoldingRedeem;
   /** the stake that was activating now earns: its day gives way to Withdraw */
   reveal?: IEarnActivationReveal;
@@ -112,75 +97,101 @@ function HoldingTableRow({
   // Lista's reward is unknown until Check reveals it: the name alone
   const isCheck = isCheckRow(asset);
   const unlockAt = upcomingUnlockAt(asset.unlockAt);
-  const actionNode = action ? (
-    <HoldingRowAction asset={asset} action={action} redeem={redeem} />
+  // The row's button is its last cell; a Pending mark only says something of
+  // the row, and stays with its name
+  const button = rowButtonOf(action);
+  const actionNode = button ? (
+    <RowAction action={button} symbol={asset.symbol} redeem={redeem} />
   ) : null;
+  const status =
+    action?.kind === 'pending' ? <PendingBadge asset={asset} /> : null;
   // Once played, the change keeps the slot around the Withdraw it brought
   // in, so the button is not mounted again
   const slotReveal =
     reveal?.step === 'done' && !actionNode ? undefined : reveal;
   return (
-    <YStack {...columns.inset} py="$2" gap="$1">
-      <XStack ai="center" minHeight={36} gap={PROTOCOL_TABLE_COLUMN_GAP}>
-        <XStack {...columns.first} ai="center" gap="$2">
-          <Token size="sm" tokenImageUri={asset.meta?.logoUrl} />
-          <SizableText
-            size="$bodyMdMedium"
-            numberOfLines={1}
-            flex={1}
-            minWidth={0}
+    <XStack
+      {...columns.inset}
+      py="$2"
+      ai="center"
+      minHeight={52}
+      gap={PROTOCOL_TABLE_COLUMN_GAP}
+    >
+      <XStack {...columns.first} ai="center" gap="$2">
+        <Token size="sm" tokenImageUri={asset.meta?.logoUrl} />
+        <SizableText
+          size="$bodyMdMedium"
+          numberOfLines={1}
+          flexShrink={1}
+          minWidth={0}
+        >
+          {asset.symbol}
+        </SizableText>
+        {/* A requested withdrawal: the day it frees up (G1.9) */}
+        {unlockAt ? <EstimatedDateText at={unlockAt} ml="$1" /> : null}
+        {status}
+        {/* The stake that starts earning as the page is open: its day gives
+            way to its Withdraw where the day stood (D393). On a later visit
+            the button is the row's last cell, as every row's */}
+        {slotReveal ? (
+          <XStack flexShrink={0} ml="$1">
+            <ActivationRevealSlot reveal={slotReveal} align="start">
+              {actionNode}
+            </ActivationRevealSlot>
+          </XStack>
+        ) : null}
+        {/* A stake still activating: the day it starts earning (D392) */}
+        {!actionNode && !slotReveal && asset.activatesAt ? (
+          <ActivationDateText activatesAt={asset.activatesAt} ml="$1" />
+        ) : null}
+        {/* A supply's collateral switch, at the column's end under its
+            title: on the row it belongs to, and the amounts after it start
+            where every table's do (QA 112: hung under the name, it left the
+            row's middle empty) */}
+        {hasCollateral ? (
+          <XStack
+            ml="auto"
+            w={POSITION_COLLATERAL_SLOT_WIDTH}
+            flexShrink={0}
+            ai="center"
+            jc="flex-end"
           >
-            {asset.symbol}
-          </SizableText>
-          {/* A requested withdrawal: the day it frees up, beside its Cancel
-              where it has one (G1.9) */}
-          {unlockAt ? <EstimatedDateText at={unlockAt} ml="$1" /> : null}
-          {actionNode || slotReveal ? (
-            <XStack flexShrink={0} ml="$1">
-              {slotReveal ? (
-                <ActivationRevealSlot reveal={slotReveal} align="start">
-                  {actionNode}
-                </ActivationRevealSlot>
-              ) : (
-                actionNode
-              )}
-            </XStack>
-          ) : null}
-          {/* A stake still activating: the day it starts earning, where its
-              Withdraw goes once it does (D392) */}
-          {!actionNode && asset.activatesAt ? (
-            <ActivationDateText activatesAt={asset.activatesAt} ml="$1" />
-          ) : null}
-        </XStack>
-        <YStack {...columns.second}>
-          {isCheck ? null : (
-            // The amount alone: the Value column beside it has the figure
-            <ProtocolAssetBalanceText
-              asset={asset}
-              currencySymbol={currencyInfo.symbol}
-              priceUnavailableLabel={priceUnavailableLabel}
-              showFiatValue={false}
-            />
-          )}
-        </YStack>
-        <Stack {...columns.value}>
-          {isCheck ? null : (
-            <ProtocolValueCell
-              value={asset.value}
-              currencySymbol={currencyInfo.symbol}
-              priceUnavailableLabel={priceUnavailableLabel}
-              isUnavailable={isProtocolAssetValueUnavailable(asset)}
-              size="$bodyMdMedium"
-              textAlign="right"
-              justifyContent="flex-end"
-              numberOfLines={1}
-              fontVariant={TABULAR_NUMS}
-            />
-          )}
-        </Stack>
+            <LendingCollateralControl asset={asset} />
+          </XStack>
+        ) : null}
       </XStack>
-      <LendingCollateralLine asset={asset} pl={ROW_TEXT_INSET} />
-    </YStack>
+      <YStack {...columns.second}>
+        {isCheck ? null : (
+          // The amount alone: the Value column beside it has the figure
+          <ProtocolAssetBalanceText
+            asset={asset}
+            currencySymbol={currencyInfo.symbol}
+            priceUnavailableLabel={priceUnavailableLabel}
+            showFiatValue={false}
+          />
+        )}
+      </YStack>
+      <Stack {...columns.value}>
+        {isCheck ? null : (
+          <ProtocolValueCell
+            value={asset.value}
+            currencySymbol={currencyInfo.symbol}
+            priceUnavailableLabel={priceUnavailableLabel}
+            isUnavailable={isProtocolAssetValueUnavailable(asset)}
+            size="$bodyMdMedium"
+            textAlign="right"
+            justifyContent="flex-end"
+            numberOfLines={1}
+            fontVariant={TABULAR_NUMS}
+          />
+        )}
+      </Stack>
+      {columns.action ? (
+        <XStack {...columns.action} ai="center" jc="flex-end">
+          {slotReveal ? null : actionNode}
+        </XStack>
+      ) : null}
+    </XStack>
   );
 }
 
@@ -189,11 +200,14 @@ function SectionStrip({
   title,
   columns,
   isFirst,
+  hasCollateral = false,
   reveal,
 }: {
   title: string;
   columns: IPositionTableColumns;
   isFirst: boolean;
+  /** a panel of supplies that can be collateral: the switch's column is named */
+  hasCollateral?: boolean;
   /** Deposited, the moment the stake that was activating earns (D393) */
   reveal?: IEarnActivationReveal;
 }) {
@@ -214,7 +228,7 @@ function SectionStrip({
       bg="$bgSubdued"
       gap={PROTOCOL_TABLE_COLUMN_GAP}
     >
-      <Stack {...columns.first}>
+      <XStack {...columns.first} ai="center" gap="$2">
         {reveal ? (
           <ActivationRevealTitle
             reveal={reveal}
@@ -228,11 +242,25 @@ function SectionStrip({
             size="$bodySmMedium"
             color="$textSubdued"
             numberOfLines={1}
+            flexShrink={1}
+            minWidth={0}
           >
             {title}
           </SizableText>
         )}
-      </Stack>
+        {/* Over the supplies' switches, at the column's end */}
+        {hasCollateral ? (
+          <SizableText
+            ml="auto"
+            size="$bodySmMedium"
+            color="$textSubdued"
+            numberOfLines={1}
+            flexShrink={0}
+          >
+            {intl.formatMessage({ id: ETranslations.defi_collateral })}
+          </SizableText>
+        ) : null}
+      </XStack>
       {/* The columns are named once, over the position's first panel: the
           panels under it hold the same columns, and naming them on every
           strip outweighed the rows (11-10) */}
@@ -258,6 +286,7 @@ function SectionStrip({
           </SizableText>
         ) : null}
       </Stack>
+      {columns.action ? <Stack {...columns.action} /> : null}
     </XStack>
   );
 }
@@ -306,14 +335,11 @@ function LendingRewardsTableSection({
               <SizableText
                 size="$bodyMdMedium"
                 numberOfLines={1}
-                flex={1}
+                flexShrink={1}
                 minWidth={0}
               >
                 {row.symbol}
               </SizableText>
-              <XStack flexShrink={0} ml="$1">
-                <LendingRewardAction row={row} rewards={rewards} />
-              </XStack>
             </XStack>
             <YStack {...columns.second}>
               <EarnText
@@ -336,6 +362,11 @@ function LendingRewardsTableSection({
                 />
               ) : null}
             </Stack>
+            {columns.action ? (
+              <XStack {...columns.action} ai="center" jc="flex-end">
+                <LendingRewardAction row={row} rewards={rewards} />
+              </XStack>
+            ) : null}
           </XStack>
         ))}
         {bonus ? (
@@ -361,12 +392,14 @@ function LendingRewardsTableSection({
               <SizableText
                 size="$bodyMdMedium"
                 numberOfLines={1}
-                flex={1}
+                flexShrink={1}
                 minWidth={0}
               >
                 {bonus.title}
               </SizableText>
-              <XStack flexShrink={0} ml="$1">
+              {/* Its explanation, right after the words it explains (QA 043:
+                  at the column's end it read as another row's) */}
+              <XStack flexShrink={0}>
                 <LendingPlatformBonusAction />
               </XStack>
             </XStack>
@@ -380,6 +413,7 @@ function LendingRewardsTableSection({
               />
             </YStack>
             <Stack {...columns.value} />
+            {columns.action ? <Stack {...columns.action} /> : null}
           </XStack>
         ) : null}
       </YStack>
@@ -432,16 +466,27 @@ export function HoldingSectionsTable({
       })),
     [position.sections, redeem],
   );
+  // A lending market's supplies that count as collateral or not: their
+  // switch has a column of its own
+  const hasCollateral = useHasLendingCollateral(
+    useMemo(
+      () => position.sections.flatMap((section) => section.assets),
+      [position.sections],
+    ),
+  );
   const columns = positionTableColumns({
     // A stake still activating keeps the room its Withdraw takes once it
-    // earns, so its row stays in place when it does (D393)
-    hasActions: sections.some(({ section, rows }) =>
-      rows.some(
-        ({ action, asset }) =>
-          Boolean(action) ||
-          (section.kind === 'pendingActivation' && !asset.isReadOnly),
+    // earns, so its row stays in place when it does (D393). A Pending mark
+    // is no button and keeps no room
+    hasActions:
+      hasLendingRewards ||
+      sections.some(({ section, rows }) =>
+        rows.some(
+          ({ action, asset }) =>
+            Boolean(rowButtonOf(action)) ||
+            (section.kind === 'pendingActivation' && !asset.isReadOnly),
+        ),
       ),
-    ),
     endInset,
   });
   return (
@@ -452,6 +497,7 @@ export function HoldingSectionsTable({
             title={section.title}
             columns={columns}
             isFirst={sectionIndex === 0}
+            hasCollateral={hasCollateral && section.kind === 'supplied'}
             reveal={section.kind === 'deposited' ? reveal : undefined}
           />
           {rows.map(({ asset, action }, index) => (
@@ -460,6 +506,7 @@ export function HoldingSectionsTable({
               asset={asset}
               action={action}
               columns={columns}
+              hasCollateral={hasCollateral && section.kind === 'supplied'}
               redeem={redeem}
               reveal={
                 section.kind === 'deposited' && index === 0 ? reveal : undefined

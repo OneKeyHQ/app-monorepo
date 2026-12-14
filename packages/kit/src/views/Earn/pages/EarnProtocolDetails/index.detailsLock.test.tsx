@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 
 import EarnProtocolDetails from '.';
 
-import { act, render } from '@testing-library/react';
+import { render } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -354,29 +354,21 @@ describe('wide vault page details lock', () => {
     expect(mockForm?.footerActionOverride).toEqual(
       lockFor(ETranslations.earn_deposit),
     );
-    // The lock does not disable Deposit, which would turn the form to
-    // Withdraw
-    expect(mockForm?.defaultTab).toBe('deposit');
-
-    act(() => {
-      mockForm?.onTabChange?.('withdraw');
-    });
-    expect(mockForm?.defaultTab).toBe('withdraw');
-    expect(mockForm?.footerActionOverride).toEqual(
-      lockFor(ETranslations.global_withdraw),
-    );
+    // The vault's way in alone (12-11): the lock leaves it on Deposit, with
+    // no other side to turn to
+    expect(mockForm?.depositOnly).toBe(true);
 
     mockDetailInfo = loadedDetail;
     view.rerender(<EarnProtocolDetails route={route} />);
     expect(mockForm?.footerActionOverride).toBeUndefined();
-    expect(mockForm?.defaultTab).toBe('withdraw');
+    expect(mockForm?.depositOnly).toBe(true);
 
     mockIsError = true;
     view.rerender(<EarnProtocolDetails route={route} />);
     expect(mockForm?.footerActionOverride).toEqual(
-      lockFor(ETranslations.global_withdraw),
+      lockFor(ETranslations.earn_deposit),
     );
-    expect(mockForm?.defaultTab).toBe('withdraw');
+    expect(mockForm?.depositOnly).toBe(true);
   });
 
   it('locks Deposit when the first details read fails', () => {
@@ -385,13 +377,11 @@ describe('wide vault page details lock', () => {
     expect(mockForm?.footerActionOverride).toEqual(
       lockFor(ETranslations.earn_deposit),
     );
-    expect(mockForm?.defaultTab).toBe('deposit');
 
     mockIsError = false;
     mockDetailInfo = loadedDetail;
     view.rerender(<EarnProtocolDetails route={route} />);
     expect(mockForm?.footerActionOverride).toBeUndefined();
-    expect(mockForm?.defaultTab).toBe('deposit');
   });
 
   // SIMP-4: a wide native screen (iPad, the iOS app on a Mac) once paired the
@@ -465,74 +455,47 @@ describe('Withdraw for a stake still activating', () => {
     });
   });
 
-  // The form's Withdraw tab hands a per-stake provider to the stake picker
-  // itself, never through the page, so only a form without that tab keeps
-  // it from the empty picker
-  it('gives the wide form Deposit alone until part of the stake earns', () => {
-    mockDetailInfo = { ...loadedDetail, actions: [withdrawOrder] };
+  // The wide form is the vault's way in alone (12-11): taking out opens
+  // from the position's own row, so a stake still activating never meets a
+  // Withdraw side here, and neither does one that earns
+  it('gives the wide form Deposit alone, the stake activating or earning', () => {
+    const deposit = {
+      type: 'deposit',
+      disabled: false,
+      text: { text: 'Deposit' },
+    } as unknown as IEarnWithdrawOrderActionIcon;
+    mockDetailInfo = { ...loadedDetail, actions: [deposit, withdrawOrder] };
     mockHolding = holding;
     mockIsActivating = true;
     const view = render(<EarnProtocolDetails route={everstakeRoute} />);
     expect(mockForm?.depositOnly).toBe(true);
-    expect(mockForm?.defaultTab).toBe('deposit');
     // Deposit stays open
     expect(mockForm?.footerActionOverride).toBeUndefined();
 
     mockIsActivating = false;
     view.rerender(<EarnProtocolDetails route={everstakeRoute} />);
-    expect(mockForm?.depositOnly).toBe(false);
-    expect(mockForm?.defaultTab).toBe('deposit');
+    expect(mockForm?.depositOnly).toBe(true);
     expect(mockForm?.footerActionOverride).toBeUndefined();
   });
 
-  // STAKE-01 follow-up: the positions read can land after the form is in
-  // use (no cached holding, arriving from the Earn home). It takes Withdraw
-  // away from a form not used yet, never from under a side the user picked.
-  it('takes Withdraw from a form not used yet when a late positions read finds nothing earning', () => {
+  it('keeps Deposit alone before the server names its actions, and when a positions read lands late', () => {
     mockDetailInfo = loadedDetail;
     const view = render(<EarnProtocolDetails route={everstakeEthRoute} />);
-    expect(mockForm?.depositOnly).toBe(false);
+    expect(mockForm?.depositOnly).toBe(true);
 
     mockHolding = holding;
     mockIsActivating = true;
     view.rerender(<EarnProtocolDetails route={everstakeEthRoute} />);
     expect(mockForm?.depositOnly).toBe(true);
-    expect(mockForm?.defaultTab).toBe('deposit');
   });
 
-  it('keeps the side the user picked when the holding turns out to be all activating', () => {
-    mockDetailInfo = loadedDetail;
-    const view = render(<EarnProtocolDetails route={everstakeEthRoute} />);
-    act(() => {
-      mockForm?.onTabChange?.('withdraw');
-    });
-    expect(mockForm?.depositOnly).toBe(false);
-    expect(mockForm?.defaultTab).toBe('withdraw');
-
-    // The positions read lands with nothing earning yet
-    mockHolding = holding;
-    mockIsActivating = true;
-    view.rerender(<EarnProtocolDetails route={everstakeEthRoute} />);
-    expect(mockForm?.depositOnly).toBe(false);
-    expect(mockForm?.defaultTab).toBe('withdraw');
-
-    mockIsActivating = false;
-    view.rerender(<EarnProtocolDetails route={everstakeEthRoute} />);
-    expect(mockForm?.depositOnly).toBe(false);
-    expect(mockForm?.defaultTab).toBe('withdraw');
-  });
-
-  it('leaves a withdraw-only vault with an earning stake (Babylon) on its Withdraw side', () => {
+  // A vault that takes nothing in has no way in to show: it keeps the form
+  // it had, which turns itself to its way out
+  it('leaves a vault that only takes out (Babylon) with the form it had', () => {
     mockDetailInfo = { ...loadedDetail, actions: [withdrawOrder] };
     mockHolding = holding;
-    const view = render(<EarnProtocolDetails route={babylonRoute} />);
-    // The form turns to Withdraw itself when Deposit is closed
-    act(() => {
-      mockForm?.onTabChange?.('withdraw');
-    });
-    view.rerender(<EarnProtocolDetails route={babylonRoute} />);
+    render(<EarnProtocolDetails route={babylonRoute} />);
     expect(mockForm?.depositOnly).toBe(false);
-    expect(mockForm?.defaultTab).toBe('withdraw');
     expect(mockForm?.footerActionOverride).toBeUndefined();
   });
 });

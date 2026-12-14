@@ -6,6 +6,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import type {
   IFetchQuoteResult,
+  ISwapNetwork,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
@@ -13,9 +14,11 @@ import type { IAccountToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 import {
   EARN_ROUTER_SWAP_IDLE,
   canFundEarnDepositOnNetwork,
+  canPayEarnDepositWithOtherTokens,
   canVerifyEarnSwapOutput,
   capEarnSwapCredit,
   earnRouterSwapReducer,
+  filterPayTokensBySwapNetworks,
   findOffer,
   findPayToken,
   getEarnBridgeStepAmount,
@@ -36,6 +39,7 @@ import {
   listEarnNetworkIds,
   listPayTokens,
   listPayTokensAcrossNetworks,
+  listPayWithPickerNetworks,
   listWithPayTokens,
   matchesPayTokenKeyword,
   mergePickedPayTokens,
@@ -1720,15 +1724,58 @@ describe('Pay with across networks (11-05)', () => {
     );
     // The largest holding there that a swap can turn into the deposit
     expect([start?.token.symbol, start?.networkId]).toEqual(['USDC', 'evm--1']);
-    // Where the protocol takes no swapped funds, the 10-21 rule stands
+    // Where the protocol runs the deposit itself the same holding starts
+    // it, the swap there a step of its own (12-10)
     const unswappable = pickDefaultPayTokenAcrossNetworks(tokens, 'WBTC', {
       ...wbtcFunding,
       supportsSwapFunding: false,
     });
     expect([unswappable?.token.symbol, unswappable?.networkId]).toEqual([
-      'ETH',
-      'evm--42161',
+      'USDC',
+      'evm--1',
     ]);
+  });
+
+  it('lets Pay with pick other tokens across networks, for a protocol that deposits itself too', () => {
+    const solFunding = {
+      depositNetworkId: 'sol--101',
+      depositToken: {
+        address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        decimals: 6,
+      },
+    };
+    // One network: no swap there whose output the form can check
+    expect(canPayEarnDepositWithOtherTokens(solFunding)).toBe(false);
+    // Across networks another network's token is bridged over first
+    expect(canPayEarnDepositWithOtherTokens(solFunding, true)).toBe(true);
+    // A protocol that runs the deposit itself takes another token in two
+    // steps across networks (12-10), never as one order on one network
+    expect(
+      canPayEarnDepositWithOtherTokens(
+        { ...solFunding, supportsSwapFunding: false },
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      canPayEarnDepositWithOtherTokens({
+        ...funding,
+        supportsSwapFunding: false,
+      }),
+    ).toBe(false);
+    // A token the provider takes in itself still pays
+    expect(
+      canPayEarnDepositWithOtherTokens(
+        {
+          ...solFunding,
+          supportsSwapFunding: false,
+          zapInputs: [
+            { address: 'So11111111111111111111111111111111111111112' },
+          ],
+        },
+        true,
+      ),
+    ).toBe(true);
+    expect(canPayEarnDepositWithOtherTokens(funding)).toBe(true);
   });
 
   it('tells which holdings pay for the deposit on its own network', () => {
@@ -1752,12 +1799,14 @@ describe('Pay with across networks (11-05)', () => {
     expect(canFundEarnDepositOnNetwork(ethUsdc, funding)).toBe(true);
     expect(canFundEarnDepositOnNetwork(ethUsdt, funding)).toBe(true);
     expect(canFundEarnDepositOnNetwork(arbUsdc, funding)).toBe(false);
+    // A protocol that runs the deposit itself is paid here too, the swap a
+    // step of its own (12-10)
     expect(
       canFundEarnDepositOnNetwork(ethUsdt, {
         ...funding,
         supportsSwapFunding: false,
       }),
-    ).toBe(false);
+    ).toBe(true);
     // A swap's output that its receipt can't prove: a native coin, or a
     // token whose decimals aren't known
     expect(
@@ -2095,5 +2144,91 @@ describe('getEarnBridgeStepAmount', () => {
         depositPriceUsd: undefined,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('Pay with across networks follows Swap networks', () => {
+  const swapNetworks: ISwapNetwork[] = [
+    {
+      networkId: 'evm--1',
+      name: 'Ethereum',
+      symbol: 'ETH',
+      supportCrossChainSwap: true,
+    },
+    {
+      networkId: 'evm--42161',
+      name: 'Arbitrum',
+      symbol: 'ETH',
+      supportCrossChainSwap: true,
+    },
+    {
+      networkId: 'aptos--1',
+      name: 'Aptos',
+      symbol: 'APT',
+      supportCrossChainSwap: true,
+    },
+    {
+      networkId: 'evm--59144',
+      name: 'Linea',
+      symbol: 'ETH',
+      supportCrossChainSwap: false,
+    },
+  ];
+  const on = (networkId: string) => ({ networkId });
+
+  it('drops tokens on a network Swap does not list', () => {
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens: [on('aptos--1'), on('zec--0'), on('evm--42161')],
+        depositNetworkId: 'aptos--1',
+        swapNetworks,
+      }),
+    ).toEqual([on('aptos--1'), on('evm--42161')]);
+  });
+
+  it('keeps only the deposit network when Swap bridges nothing into it', () => {
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens: [on('evm--59144'), on('evm--1')],
+        depositNetworkId: 'evm--59144',
+        swapNetworks,
+      }),
+    ).toEqual([on('evm--59144')]);
+  });
+
+  it('keeps the wallet list until Swap networks are known', () => {
+    const tokens = [on('zec--0'), on('aptos--1')];
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens,
+        depositNetworkId: 'aptos--1',
+        swapNetworks: undefined,
+      }),
+    ).toBe(tokens);
+    expect(
+      filterPayTokensBySwapNetworks({
+        tokens,
+        depositNetworkId: 'aptos--1',
+        swapNetworks: [],
+      }),
+    ).toBe(tokens);
+  });
+
+  it('lists the deposit network and the bridge networks the wallet pays from', () => {
+    expect(
+      listPayWithPickerNetworks({
+        swapNetworks: [
+          {
+            networkId: 'onekeyall--0',
+            name: 'All Networks',
+            symbol: '',
+            isAllNetworks: true,
+          },
+          ...swapNetworks,
+        ],
+        depositNetworkId: 'aptos--1',
+        heldTokens: [on('evm--42161'), on('evm--59144'), on('zec--0')],
+      }).map((item) => item.networkId),
+    ).toEqual(['evm--42161', 'aptos--1']);
   });
 });

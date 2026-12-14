@@ -295,6 +295,70 @@ export function buildEarnWays({
 }
 
 /**
+ * A whole payment from Pay with's token on another network (12-10): all of
+ * the typed amount goes to the need's network, whatever that network holds
+ * already, so `amount` is the whole of it and `held` the balance it lands
+ * in. Undefined while that balance is unknown
+ */
+export function buildEarnTransferNeed({
+  amount,
+  balance,
+  ...target
+}: Omit<IEarnWayNeed, 'amount' | 'held'> & {
+  /** The typed amount, in the need token's units */
+  amount: string | undefined;
+  /** What the need's account holds there now, in display units */
+  balance: string | undefined;
+}): IEarnWayNeed | undefined {
+  const whole = toPositive(amount);
+  const held = new BigNumber(balance ?? '');
+  if (!held.isFinite()) return undefined;
+  return {
+    ...target,
+    amount: whole ? ceilEarnWayAmount(whole, target.token.decimals) : '0',
+    held: held.toFixed(),
+  };
+}
+
+/**
+ * The one way a whole payment takes: exactly the typed amount of Pay with's
+ * token, with no margin, bridged where it is the need's own coin and swapped
+ * across otherwise, or swapped on the need's own network. None where Swap
+ * can't run it or the token doesn't hold the amount
+ */
+export function buildEarnTransferWays({
+  need,
+  source,
+  fromAmount,
+  support,
+}: {
+  need: IEarnWayNeed | undefined;
+  source: IEarnWaySource;
+  fromAmount: string;
+  support: IEarnWaysSupport;
+}): IEarnWay[] {
+  const sending = toPositive(fromAmount);
+  const held = toPositive(source.amount);
+  if (!need || !sending || !held || held.lt(sending)) return [];
+  // On the need's own network it is a swap there (a protocol that runs the
+  // deposit itself takes no combined order, 12-10)
+  const canRun =
+    source.networkId === need.networkId
+      ? support.canSwapOn(need.networkId)
+      : support.canBridge(source.networkId, need.networkId);
+  if (!canRun) return [];
+  const kind = isSameEarnWayCoin(source.token, need.token) ? 'bridge' : 'swap';
+  return [
+    {
+      key: `${kind}:${source.key}`,
+      kind,
+      source,
+      fromAmount: sending.toFixed(),
+    },
+  ];
+}
+
+/**
  * The row for an order already on its way to the short coin, e.g. a bridge
  * started before the form was closed: the way the row lists for the balance
  * it spends, or one built from that balance or from the order, put first
@@ -464,4 +528,23 @@ export function resolveEarnFeeRowState({
   const fee = new BigNumber(feeFiatValue ?? '');
   if (fee.isFinite() && fee.gte(0)) return 'amount';
   return isLoading ? 'loading' : 'dash';
+}
+
+/**
+ * Whether the fee row over a window's button has anything to show: a figure,
+ * one on its way, or what stands in for it (sponsored, short, a way bringing
+ * its coin). Before an amount, and for one that won't be sent, it would be
+ * its label over a dash: the row is left out (QA 048, 055). A zero estimate
+ * counts as none, as the row draws it.
+ */
+export function showsEarnFeeRow({
+  state,
+  feeFiatValue,
+}: {
+  state: IEarnFeeRowState;
+  feeFiatValue: string | undefined;
+}) {
+  if (state === 'dash') return false;
+  if (state === 'amount') return Number(feeFiatValue) > 0;
+  return true;
 }

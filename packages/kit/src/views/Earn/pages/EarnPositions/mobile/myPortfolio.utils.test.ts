@@ -115,6 +115,17 @@ describe('isPositiveAmountText', () => {
     expect(isPositiveAmountText('+< 0.0001 U')).toBe(true);
   });
 
+  // QA 094: "+0.0₅182 WBTC" kept the plain color beside the green ones
+  it('reads a small gain written with its zeros counted', () => {
+    expect(isPositiveAmountText('+0.0<subscripts>5</subscripts>182 WBTC')).toBe(
+      true,
+    );
+    expect(isPositiveAmountText('0.0₅182 WBTC')).toBe(true);
+    expect(isPositiveAmountText('-0.0<subscripts>5</subscripts>182 WBTC')).toBe(
+      false,
+    );
+  });
+
   it('reads a loss, a zero or no amount as no gain', () => {
     expect(isPositiveAmountText('-0.5 USDT')).toBe(false);
     expect(isPositiveAmountText('< -0.0001 U')).toBe(false);

@@ -144,6 +144,12 @@ function PositionTotalEarnedLine({
   );
 }
 
+// A server text that says something: not empty, and not its dashes for "no
+// figure" ("--", "–", "- -")
+function hasEarnFigure(text?: { text?: string }) {
+  return /[^\s\-–—]/.test(text?.text ?? '');
+}
+
 /**
  * The PnL under the card value (figma 30490-21077): "+$0.84 (+1.69%)", the
  * server's numbers written as every Earn earnings figure is (signed, cents
@@ -206,20 +212,32 @@ export function PositionPnlLine({
     );
   }
   const { netPnl, netPnlFiatValue, totalReward } = investment;
-  if (netPnl) {
+  // The server's stand-in for a figure it does not have ("--") is no figure:
+  // two of them read "-- --" under the value (QA 111). A holding with nothing
+  // to say there says nothing, as one with no PnL at all
+  const netPnlText = hasEarnFigure(netPnl) ? netPnl : undefined;
+  const netPnlFiatText = hasEarnFigure(netPnlFiatValue)
+    ? netPnlFiatValue
+    : undefined;
+  if (netPnlText || netPnlFiatText) {
     return (
       <XStack ai="center" gap="$1">
-        <EarnText
-          size="$bodySm"
-          text={
-            hideValue && netPnlFiatValue ? { text: '****' } : netPnlFiatValue
-          }
-        />
-        <EarnText size="$bodySm" text={hideValue ? { text: '****' } : netPnl} />
+        {netPnlFiatText ? (
+          <EarnText
+            size="$bodySm"
+            text={hideValue ? { text: '****' } : netPnlFiatText}
+          />
+        ) : null}
+        {netPnlText ? (
+          <EarnText
+            size="$bodySm"
+            text={hideValue ? { text: '****' } : netPnlText}
+          />
+        ) : null}
       </XStack>
     );
   }
-  if (totalReward && !earnings) {
+  if (totalReward && hasEarnFigure(totalReward.description) && !earnings) {
     // Named first, then the amount: green once something was earned, the
     // text's color for "+0" and a loss (D392, D391)
     return (
