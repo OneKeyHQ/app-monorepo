@@ -3,7 +3,10 @@ import {
   waitAsync,
 } from '@onekeyhq/shared/src/utils/promiseUtils';
 
-import { perpTokenSelectorTabsAtom } from '../../states/jotai/atoms';
+import {
+  perpTokenSelectorTabsAtom,
+  perpsUserConfigPersistAtom,
+} from '../../states/jotai/atoms';
 import { globalJotaiStorageReadyHandler } from '../../states/jotai/jotaiStorage';
 
 import ServiceHyperliquid from './ServiceHyperliquid';
@@ -70,6 +73,40 @@ it('restores the last server categories on restart, including a confirmed empty 
     expect(await perpTokenSelectorTabsAtom.get()).toEqual([]);
   } finally {
     await perpTokenSelectorTabsAtom.set(null);
+    globalThis.$onekeyIsInBackground = previousScope;
+  }
+});
+
+it('keeps explicit consent across Perps cache replacement and honors a later reset', async () => {
+  const previousScope = globalThis.$onekeyIsInBackground;
+  globalThis.$onekeyIsInBackground = true;
+  globalJotaiStorageReadyHandler.resolveReady(true);
+  const initial = await perpsUserConfigPersistAtom.get();
+  let saved: ISimpleDbPerpData = {};
+  const start = () =>
+    new ServiceHyperliquid({
+      backgroundApi: {
+        simpleDb: { perp: { getPerpData: async () => saved } },
+      },
+    });
+  try {
+    const service = start();
+    expect(await service.getHyperliquidTermsAccepted()).toBe(false);
+    saved = { hyperliquidTermsAccepted: true };
+    expect(await service.getHyperliquidTermsAccepted()).toBe(true);
+    saved = {};
+    const restarted = start();
+    expect(await restarted.getHyperliquidTermsAccepted()).toBe(true);
+    await restarted.setHyperliquidTermsAccepted(false);
+    saved = { hyperliquidTermsAccepted: true };
+    expect(await restarted.getHyperliquidTermsAccepted()).toBe(false);
+    await restarted.setHyperliquidTermsAccepted(true);
+    expect(await perpsUserConfigPersistAtom.get()).toEqual({
+      ...initial,
+      hyperliquidTermsAccepted: true,
+    });
+  } finally {
+    await perpsUserConfigPersistAtom.set(initial);
     globalThis.$onekeyIsInBackground = previousScope;
   }
 });
