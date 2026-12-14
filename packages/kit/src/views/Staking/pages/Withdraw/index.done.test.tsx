@@ -5,6 +5,7 @@ import WithdrawPage from '.';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { ArbitrumSUSDai } from '@onekeyhq/shared/src/consts/addresses';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
@@ -404,4 +405,53 @@ it('closes at once on native and narrow screens while the phone withdraw sheet p
   expect(mockOnSuccess).toHaveBeenCalledTimes(1);
   expect(mockDoneProps).not.toHaveBeenCalled();
   expect(mockPreventRemove.enabled).toBe(false);
+});
+
+it('submits sUSDai shares without requiring an approval or a receive asset selection', async () => {
+  const networkId = 'evm--42161';
+  const provider = 'usdai';
+  const vault = ArbitrumSUSDai;
+  mockRouteParams = orderParams({
+    networkId,
+    provider,
+    symbol: 'USDai',
+    identity: undefined,
+    protocolInfo: {
+      provider,
+      networkId,
+      symbol: 'USDai',
+      vault,
+      stakeTag: 'usdai',
+      providerDetail: { name: 'USD.AI', logoURI: '' },
+      maxUnstakeAmount: '25',
+    },
+    tokenInfo: {
+      networkId,
+      provider,
+      vault,
+      accountId: 'account-a',
+      balanceParsed: '25',
+      price: '1.1',
+      token: {
+        ...sol,
+        networkId,
+        address: vault,
+        isNative: false,
+        symbol: 'sUSDai',
+        name: 'Staked USDai',
+        decimals: 18,
+      },
+    },
+  });
+  render(<WithdrawPage />);
+  expect(mockFormDisabled).toHaveBeenLastCalledWith(false);
+  await confirmWithdrawal();
+  expect(mockHandleWithdraw).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount: '2.5',
+      symbol: 'USDai',
+      protocolVault: vault,
+      inputTokenAddress: vault,
+    }),
+  );
 });

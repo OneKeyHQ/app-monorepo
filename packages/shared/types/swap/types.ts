@@ -108,6 +108,7 @@ export enum ESwapQuoteKind {
 }
 
 export enum ESwapQuoteSource {
+  EARN = 'earn',
   MARKET = 'Market',
   SWEEP = 'Sweep',
 }
@@ -374,7 +375,9 @@ export interface IFetchTokensParams {
   isAllNetworkFetchAccountTokens?: boolean;
   throwOnError?: boolean;
   isTokenListPrefetch?: boolean;
-  tokenListPriority?: 'foreground' | 'background';
+  // 'unqueued' skips the shared token list queue. Only for reads asked once
+  // per network and account and shared through a cache.
+  tokenListPriority?: 'foreground' | 'background' | 'unqueued';
   lpToken?: boolean;
   currency?: string;
 }

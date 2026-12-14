@@ -480,13 +480,17 @@ export function UniversalWithdraw({
   const shouldUseLiveBalanceForMax = maxWithdrawAmountMode !== 'fixed';
   const isCancelWithdrawal = initialWithdrawType === 'cancel';
   const requiresConfirmedWithdrawal = Boolean(withdrawalSafetyPolicy);
+  const earnProtocol = useMemo(
+    () => getEarnProtocol(providerName ?? ''),
+    [providerName],
+  );
   const areWithdrawAssetsReady =
     isCancelWithdrawal ||
     amountUnit !== 'shares' ||
     (!!withdrawAssetsReady &&
       !!transactionInputTokenAddress &&
       transactionInputTokenAddress.toLowerCase() ===
-        protocolInfo?.withdrawApprove?.tokenAddress?.toLowerCase());
+        earnProtocol.getWithdrawShareAddress(protocolInfo)?.toLowerCase());
   const [typedAmountValue, setAmountValue] = useState(
     isCancelWithdrawal ? '0' : (initialAmount ?? ''),
   );
@@ -531,10 +535,6 @@ export function UniversalWithdraw({
   const transactionConfirmationRequestIdRef = useRef(0);
   const transactionConfirmationRequestKeyRef = useRef('');
 
-  const earnProtocol = useMemo(
-    () => getEarnProtocol(providerName ?? ''),
-    [providerName],
-  );
   const {
     allowNonQueuedApproval,
     requireCurrentQuoteAfterApproval,

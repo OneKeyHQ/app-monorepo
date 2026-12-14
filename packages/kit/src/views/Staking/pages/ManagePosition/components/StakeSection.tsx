@@ -87,11 +87,17 @@ import { EarnRouterSwapDepositForm } from '@onekeyhq/kit/src/views/Earn/pages/Ea
 import type { IEarnRouterSummaryRequest } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnRouterSwapDepositForm';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
+import {
+  USD_AI_USDC_PAY_KEY,
+  getUSDaiPaymentToken,
+  getUSDaiUsdcToken,
+} from '@onekeyhq/kit/src/views/Earn/utils/usdAiOtherStrategy';
 import type { IEarnStakeConfirmParams } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/types';
 import {
   useSettingsPersistAtom,
   useTokenSelectorFilterPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -139,6 +145,7 @@ import { useEtherFiStakeApproval } from '../../../hooks/useEtherFiStakeApproval'
 import { easeModalHeightChanges } from '../../../hooks/useFitModalHeight';
 import { useStakeAssets } from '../../../hooks/useStakeAssets';
 import { useUniversalStake } from '../../../hooks/useUniversalHooks';
+import { USDaiUsdcDepositForm } from '../../../usdAiFunding/USDaiUsdcDepositForm';
 import {
   resolveEarnStakeRequestSymbol,
   resolveEarnStakeType,
@@ -164,6 +171,7 @@ import type {
 } from './ManagePositionContent';
 import type { IWithdrawSuccessInfo } from './WithdrawSection';
 import type { IManagePageV2ReceiveInputConfig } from '../../../components/ManagePageV2ReceiveInput';
+import type { IUSDaiStakeInput } from '../../../usdAiFunding/types';
 
 function isSameStakeAsset(a: IEarnTokenItem, b: IEarnTokenItem) {
   return (
@@ -602,9 +610,23 @@ const StakeSectionContent = ({
   const protocolExecutesStake = earnUtils.isProtocolExecutedStake({
     providerName,
   });
+  const isUSDai = earnUtils.isUSDaiProvider({ providerName });
+  const prefersUsdAiUsdc =
+    payKey === USD_AI_USDC_PAY_KEY &&
+    networkId === getNetworkIdsMap().arbitrum &&
+    isUSDai;
   const payToken = useMemo(() => {
     if (!canPayWith) {
       return undefined;
+    }
+    if (prefersUsdAiUsdc) {
+      return toPickedPayToken({
+        token: getUSDaiUsdcToken(),
+        tokens: pay.tokens,
+        accountId,
+        depositSymbol,
+        depositNetworkId: networkId,
+      });
     }
     const picked = findPayToken(pay.tokens, payKey);
     if (picked) {
@@ -613,6 +635,20 @@ const StakeSectionContent = ({
     // Comparing a kind: the token Pay with stays on. Across networks, where
     // the wallet holds most of it, as a token's own default is (11-05)
     const preferSymbol = payWith?.preferSymbol?.toLowerCase();
+    if (isUSDai) {
+      const deposit = pay.tokens.find((item) => item.isDepositToken);
+      const usdc = pay.heldTokens.find(
+        (item) =>
+          item.networkId === networkId &&
+          getUSDaiPaymentToken({
+            networkId: item.networkId,
+            address: item.token.address,
+            isNative: item.token.isNative,
+          }) === 'USDC',
+      );
+      if (payWith?.preferDepositToken) return deposit;
+      return preferSymbol === 'usdc' ? (usdc ?? deposit) : (deposit ?? usdc);
+    }
     if (
       protocolExecutesStake &&
       (!preferSymbol || preferSymbol === depositSymbol.toLowerCase())
@@ -655,10 +691,14 @@ const StakeSectionContent = ({
     canPayWith,
     depositSymbol,
     isPayAcrossNetworks,
+    isUSDai,
     protocolExecutesStake,
     pay.defaultToken,
     pay.heldTokens,
     pay.tokens,
+    accountId,
+    networkId,
+    prefersUsdAiUsdc,
     payKey,
     payWith?.preferDepositToken,
     payWith?.preferSymbol,
@@ -667,7 +707,8 @@ const StakeSectionContent = ({
   const onPayTokenChange = payWith?.onTokenChange;
   const payTokenSymbol = payToken?.token.symbol;
   const payTokenNetworkId = payToken?.networkId || networkId;
-  const isPayTokenPicked = Boolean(findPayToken(pay.tokens, payKey));
+  const isPayTokenPicked =
+    prefersUsdAiUsdc || Boolean(findPayToken(pay.tokens, payKey));
   useEffect(() => {
     onPayTokenChange?.(
       payTokenSymbol
@@ -1099,6 +1140,7 @@ const StakeSectionContent = ({
     payPickerRevision.current += 1;
     const pickerRevision = payPickerRevision.current;
     const isPickerCurrent = payPickerScope.capture();
+    const acrossNetworks = isPayAcrossNetworks && !isUSDai;
     navigation.pushModal(EModalRoutes.StakingModal, {
       screen: EModalStakingRoutes.EarnPayWithTokenSelect,
       params: {
@@ -1112,14 +1154,15 @@ const StakeSectionContent = ({
               address: payToken.token.address,
               isNative: Boolean(payToken.token.isNative),
               networkId: payToken.networkId || networkId,
-              ...(isPayAcrossNetworks
+              ...(acrossNetworks
                 ? { payWithAccountId: payToken.accountId }
                 : undefined),
             }
           : undefined,
-        acrossNetworks: isPayAcrossNetworks,
+        acrossNetworks,
+        usdAiOnly: isUSDai,
         externalOwner: pay.owner,
-        ...(isPayAcrossNetworks
+        ...(acrossNetworks
           ? {
               heldTokens: pay.heldTokens.map((item) => ({
                 ...toPayTokenSwapToken(item),
@@ -1134,6 +1177,12 @@ const StakeSectionContent = ({
           : {}),
         onSelect: (token: IEarnPayWithToken) => {
           if (
+            (isUSDai &&
+              !getUSDaiPaymentToken({
+                networkId: token.networkId,
+                address: token.contractAddress,
+                isNative: token.isNative,
+              })) ||
             payPickerRevision.current !== pickerRevision ||
             !isPickerCurrent() ||
             (isExternalForm && !formOwnerCapability?.isCurrent()) ||
@@ -1179,6 +1228,7 @@ const StakeSectionContent = ({
     intl,
     isExternalForm,
     isPayAcrossNetworks,
+    isUSDai,
     navigation,
     networkId,
     pay.heldTokens,
@@ -1496,6 +1546,11 @@ const StakeSectionContent = ({
     stakeAssetsList.status === 'error',
   );
   const isStakeAssetReady =
+    earnProtocol.supportsStakeAsset({
+      networkId,
+      vault: protocolInfo?.vault,
+      token: effectiveStakeTokenInfo?.token,
+    }) &&
     (!canPayWith ||
       isSwapPath ||
       stakeAssetPolicy.selection === 'fixed' ||
@@ -2221,32 +2276,39 @@ const StakeSectionContent = ({
   );
 
   const ensureRiskAccepted = useEarnRiskWarningGate();
-  // Before a swap is sent: the provider's risk notice, then its own check of
-  // what will reach it, so swapped tokens are never left without a deposit
-  const handleBeforeSwap = useCallback(
-    async (expectedAmount: string) => {
-      if (protocolExecutesStake) {
-        Toast.error({
-          title: intl.formatMessage({ id: ETranslations.global_not_available }),
-        });
-        return false;
-      }
-      if (!destinationKey || (await refreshEarnFunding(destinationKey))) {
-        Toast.error({
-          title: intl.formatMessage({
-            id: ETranslations.earn_pending_transactions_data_out_of_sync,
-          }),
-        });
-        return false;
-      }
-      const isAccepted = await ensureRiskAccepted({
-        provider: providerName,
-        symbol: depositSymbol,
-        networkId,
+  const handleBeforeFunding = useCallback(async () => {
+    if (protocolExecutesStake) {
+      Toast.error({
+        title: intl.formatMessage({ id: ETranslations.global_not_available }),
       });
-      if (!isAccepted) {
-        return false;
-      }
+      return false;
+    }
+    if (!destinationKey || (await refreshEarnFunding(destinationKey))) {
+      Toast.error({
+        title: intl.formatMessage({
+          id: ETranslations.earn_pending_transactions_data_out_of_sync,
+        }),
+      });
+      return false;
+    }
+    return ensureRiskAccepted({
+      provider: providerName,
+      symbol: depositSymbol,
+      networkId,
+    });
+  }, [
+    depositSymbol,
+    destinationKey,
+    ensureRiskAccepted,
+    intl,
+    networkId,
+    protocolExecutesStake,
+    providerName,
+  ]);
+  // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
+  // and its provider checks the balance of each actual input after settlement.
+  const validateStakeAmount = useCallback(
+    async (expectedAmount: string, usdAiInput?: IUSDaiStakeInput) => {
       let failure: string | undefined;
       const failureMessage = (value: unknown) =>
         typeof value === 'string' && value.trim()
@@ -2276,7 +2338,7 @@ const StakeSectionContent = ({
           const response = await backgroundApiProxy.serviceStaking.checkAmount({
             accountId,
             networkId,
-            symbol: stakeRequestSymbol || depositSymbol,
+            symbol: usdAiInput ? 'USDai' : stakeRequestSymbol || depositSymbol,
             provider: providerName,
             action: ECheckAmountActionType.STAKING,
             amount: expectedAmount,
@@ -2286,7 +2348,10 @@ const StakeSectionContent = ({
               ? protocolInfo?.vault || ''
               : undefined,
             withdrawAll: false,
-            stakeType: stakeType,
+            stakeType: usdAiInput?.stakeType ?? stakeType,
+            ...(usdAiInput
+              ? { inputTokenAddress: usdAiInput.inputTokenAddress }
+              : {}),
             // Pendle's buy with the token the swap brings, checked as its own
             // form checks a buy
             ...(isPendleProvider && tokenInfo?.token
@@ -2324,21 +2389,23 @@ const StakeSectionContent = ({
       accountId,
       borrowApiCtx.borrowApiParams,
       depositSymbol,
-      destinationKey,
-      ensureRiskAccepted,
       intl,
       isBorrowStake,
       isPendleProvider,
       stakeType,
       networkId,
       pendleSlippage,
-      protocolExecutesStake,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
       stakeRequestSymbol,
       tokenInfo?.token,
     ],
+  );
+  const handleBeforeSwap = useCallback(
+    async (expectedAmount: string) =>
+      (await handleBeforeFunding()) && validateStakeAmount(expectedAmount),
+    [handleBeforeFunding, validateStakeAmount],
   );
   // The balance the swap left, read on chain, until the page's own catches up
   const handoffBalance = useMemo(() => {
@@ -2787,6 +2854,59 @@ const StakeSectionContent = ({
         id: ETranslations.swap_review_you_receive,
       });
     }
+    if (
+      isUSDai &&
+      payToken.networkId === networkId &&
+      getUSDaiPaymentToken({
+        networkId,
+        address: payToken.token.address,
+        isNative: payToken.token.isNative,
+      }) === 'USDC'
+    ) {
+      return renderPayForm(
+        <USDaiUsdcDepositForm
+          key={`usd-ai-usdc|${accountId}|${networkId}|${protocolInfo?.vault ?? ''}|${payToken.key}`}
+          accountId={accountId}
+          networkId={networkId}
+          vault={protocolInfo?.vault || undefined}
+          protocolLogoURI={protocolInfo?.providerDetail.logoURI}
+          depositTokenLogoURI={
+            depositTokenToBuy.logoURI || fallbackTokenImageUri
+          }
+          payToken={payToken}
+          onOpenPayWith={handleOpenPayWith}
+          payWithTrigger={payWithTrigger}
+          initialAmount={inputStartAmount}
+          onAmountChange={handleAmountChange}
+          onRefreshBalance={handleRefreshPayBalance}
+          beforeSwap={handleBeforeFunding}
+          validateStakeAmount={validateStakeAmount}
+          offerSwitch={offerSwitch}
+          isDisabled={
+            isDisabled ||
+            isPaymentSelectionBlocked ||
+            (pay.isExternalOwner && !pay.owner?.isCurrent()) ||
+            Boolean(payToken.accountId && payToken.accountId !== accountId) ||
+            Boolean(footerActionOverride) ||
+            (isExternalForm && !formOwnerCapability?.isCurrent())
+          }
+          isPaymentIntentCurrent={isPaymentIntentCurrent}
+          isInModalContext={isInModalContext}
+          onSuccess={(result) => {
+            onRefreshTokenInfo?.();
+            void refreshPayTokens();
+            onSuccess?.({
+              amount: result.amount,
+              symbol: result.symbol,
+              logoURI:
+                result.symbol === 'USDai'
+                  ? depositTokenToBuy.logoURI || fallbackTokenImageUri
+                  : payToken.token.logoURI,
+            });
+          }}
+        />,
+      );
+    }
     return renderPayForm(
       <EarnRouterSwapDepositForm
         // Another provider or token starts the form over
@@ -2812,7 +2932,9 @@ const StakeSectionContent = ({
         }
         actionLabel={actionLabel}
         depositLineLabel={depositLineLabel}
-        supportsSwapFunding={!protocolExecutesStake}
+        // A restored selection can still reconcile an existing order. New
+        // USD.AI swaps must go through the verified USDC form above.
+        supportsSwapFunding={!protocolExecutesStake && !isUSDai}
         isDisabled={
           isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
         }
