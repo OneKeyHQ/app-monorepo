@@ -116,6 +116,9 @@ interface ISwapSwapMbContainerProps {
   // The panel stays mounted but wraps under the form with no height, so the
   // form fills the row (an upright iPad, wide enough for both).
   providerPanelHidden?: boolean;
+  // The form and the panel share the row evenly (iPad) instead of the form
+  // keeping its folded-screen width.
+  evenPanes?: boolean;
   autoFocusFromInput?: boolean;
 }
 
@@ -149,6 +152,7 @@ const SwapSwapMbContainer = ({
   hideOrderTypeSelect,
   providerPanelCapable,
   providerPanelHidden,
+  evenPanes,
   autoFocusFromInput,
 }: ISwapSwapMbContainerProps) => {
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -305,7 +309,9 @@ const SwapSwapMbContainer = ({
                 The panel stays mounted while hidden, so unfolding fades it
                 in without a mount delay. */}
             <YStack
-              flexGrow={SWAP_TWO_PANE_PANEL_GROW}
+              flexGrow={
+                evenPanes ? SWAP_TWO_PANE_FORM_GROW : SWAP_TWO_PANE_PANEL_GROW
+              }
               flexShrink={1}
               width={
                 providerPanelHidden

@@ -108,6 +108,8 @@ interface ISwapTwapContainerProps {
   // The side pane wraps under the form with no content, so the form fills
   // the page (an upright iPad). The form keeps its parent either way.
   twoPaneHidden?: boolean;
+  // The form and the side pane share the row evenly (iPad).
+  evenPanes?: boolean;
 }
 
 const SwapTwapContainer = memo(function SwapTwapContainer({
@@ -129,6 +131,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   showThirdPartyNotice,
   twoPaneCapable,
   twoPaneHidden,
+  evenPanes,
 }: ISwapTwapContainerProps) {
   const intl = useIntl();
   const { gtLg } = useMedia();
@@ -540,7 +543,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
               {thirdPartyNotice}
             </YStack>
             <YStack
-              flexGrow={SWAP_TWO_PANE_PANEL_GROW}
+              flexGrow={
+                evenPanes ? SWAP_TWO_PANE_FORM_GROW : SWAP_TWO_PANE_PANEL_GROW
+              }
               flexShrink={1}
               width={
                 twoPaneHidden

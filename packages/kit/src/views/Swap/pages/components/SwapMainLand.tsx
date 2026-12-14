@@ -2367,6 +2367,7 @@ const SwapMainLoad = ({
     twapPane,
     hideSecondPane,
     capSinglePane,
+    evenPanes,
   } = getSwapTradePaneLayout({
     isFoldableIPhone: isFoldableIPhone(),
     isIPad: !!platformEnv.isNativeIOSPad,
@@ -2497,6 +2498,7 @@ const SwapMainLoad = ({
           showThirdPartyNotice={showThirdPartyNotice}
           chartPanelCapable={chartPane}
           chartPanelHidden={hideSecondPane}
+          evenPanes={evenPanes}
           ticketFirst={!!platformEnv.isNativeIOSPad}
         />
       );
@@ -2519,6 +2521,7 @@ const SwapMainLoad = ({
           showThirdPartyNotice={showThirdPartyNotice}
           twoPaneCapable={twapPane}
           twoPaneHidden={hideSecondPane}
+          evenPanes={evenPanes}
           headerContent={
             gtLg &&
             pageType !== EPageType.modal &&
@@ -2627,6 +2630,7 @@ const SwapMainLoad = ({
         hideOrderTypeSelect={swapBridgeOnly}
         providerPanelCapable={providerPane}
         providerPanelHidden={hideSecondPane}
+        evenPanes={evenPanes}
         autoFocusFromInput={autoFocusFromInput}
       />
     );
@@ -2676,6 +2680,7 @@ const SwapMainLoad = ({
     chartPane,
     twapPane,
     hideSecondPane,
+    evenPanes,
   ]);
 
   // Desktop: show provider panel on the right side, need wider layout

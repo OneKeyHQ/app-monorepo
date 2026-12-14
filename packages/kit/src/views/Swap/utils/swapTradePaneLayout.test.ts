@@ -45,6 +45,7 @@ describe('getSwapTradePaneLayout', () => {
       twapPane: false,
       hideSecondPane: false,
       capSinglePane: false,
+      evenPanes: true,
     });
   });
 
@@ -68,6 +69,26 @@ describe('getSwapTradePaneLayout', () => {
     expect(layout.hideSecondPane).toBe(false);
   });
 
+  // The form carries what matters, so on an iPad it takes half the row
+  // rather than the narrow width it keeps on a foldable's folded screen.
+  it.each([ESwapTabSwitchType.STOCK, ESwapTabSwitchType.TWAP])(
+    'iPad landscape %s splits the row evenly',
+    (swapTypeSwitch) => {
+      expect(
+        getSwapTradePaneLayout({ ...iPadLandscape, swapTypeSwitch }).evenPanes,
+      ).toBe(true);
+    },
+  );
+
+  it('foldable iPhone STOCK keeps the form at its folded width', () => {
+    expect(
+      getSwapTradePaneLayout({
+        ...foldable,
+        swapTypeSwitch: ESwapTabSwitchType.STOCK,
+      }).evenPanes,
+    ).toBe(false);
+  });
+
   // Portrait keeps the same panes mounted and only hides them, so turning
   // the iPad never swaps the form's parent and remounts it.
   it('iPad portrait SWAP keeps the pane but hides it and fills the page', () => {
@@ -83,6 +104,7 @@ describe('getSwapTradePaneLayout', () => {
       twapPane: false,
       hideSecondPane: true,
       capSinglePane: false,
+      evenPanes: true,
     });
   });
 
@@ -100,6 +122,7 @@ describe('getSwapTradePaneLayout', () => {
       twapPane: false,
       hideSecondPane: false,
       capSinglePane: false,
+      evenPanes: false,
     });
   });
 
@@ -113,6 +136,7 @@ describe('getSwapTradePaneLayout', () => {
         twapPane: false,
         hideSecondPane: false,
         capSinglePane: true,
+        evenPanes: false,
       });
     },
   );
@@ -157,6 +181,7 @@ describe('getSwapTradePaneLayout', () => {
       twapPane: false,
       hideSecondPane: false,
       capSinglePane: false,
+      evenPanes: false,
     });
   });
 });

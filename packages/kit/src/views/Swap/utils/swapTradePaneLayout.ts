@@ -16,6 +16,9 @@ export type ISwapTradePaneLayout = {
   // With no pane beside it the form is capped and centered (foldable
   // iPhones only).
   capSinglePane: boolean;
+  // The form and its pane share the row evenly (iPad). A foldable iPhone's
+  // form keeps its folded-screen width instead, so unfolding never resizes it.
+  evenPanes: boolean;
 };
 
 const NO_PANES: ISwapTradePaneLayout = {
@@ -25,6 +28,7 @@ const NO_PANES: ISwapTradePaneLayout = {
   twapPane: false,
   hideSecondPane: false,
   capSinglePane: false,
+  evenPanes: false,
 };
 
 export function getSwapTradePaneLayout({
@@ -58,6 +62,7 @@ export function getSwapTradePaneLayout({
       twapPane: swapTypeSwitch === ESwapTabSwitchType.TWAP,
       hideSecondPane: !isTwoColumnWindow,
       capSinglePane: false,
+      evenPanes: true,
     };
   }
   if (isFoldableIPhone) {
@@ -72,6 +77,7 @@ export function getSwapTradePaneLayout({
       twapPane: false,
       hideSecondPane: false,
       capSinglePane: !providerPane && !chartPane && !foldablePhoneWidth,
+      evenPanes: false,
     };
   }
   return NO_PANES;

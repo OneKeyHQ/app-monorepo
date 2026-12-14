@@ -217,6 +217,9 @@ interface ISwapStockDesktopContainerProps {
   // The ticket takes the first column, as the swap form does on an iPad, so
   // switching trade tabs never moves the form.
   ticketFirst?: boolean;
+  // The ticket and the chart share the row evenly (iPad) instead of the
+  // ticket keeping its folded-screen width.
+  evenPanes?: boolean;
 }
 
 type ISwapStockMobileContainerProps = ISwapStockDesktopContainerProps & {
@@ -1731,6 +1734,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     chartPanelCapable,
     chartPanelHidden,
     ticketFirst,
+    evenPanes,
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
@@ -1888,7 +1892,11 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
             >
               {ticketFirst ? stockTicketColumn : null}
               <YStack
-                flexGrow={STOCK_TWO_PANE_CHART_GROW}
+                flexGrow={
+                  evenPanes
+                    ? STOCK_TWO_PANE_TICKET_GROW
+                    : STOCK_TWO_PANE_CHART_GROW
+                }
                 flexShrink={1}
                 width={
                   chartPanelHidden
