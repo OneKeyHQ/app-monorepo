@@ -1903,3 +1903,83 @@ test('timer repair scopes clearTimeout/clearInterval to the scheduling compartme
   endB.clearInterval(compBIntervalId);
   assert.deepEqual(clearedIntervals, [compBIntervalId]);
 });
+
+test('timer repair tracks ownership for nested-path object grants like RxJS setTimeout.apply / setInterval.apply', () => {
+  const repairCode = buildRepairs({
+    resources: {
+      rxjs: {
+        globals: {
+          'setTimeout.apply': true,
+          'setInterval.apply': true,
+          clearTimeout: true,
+          clearInterval: true,
+        },
+      },
+    },
+  });
+  const exportsObj = {};
+  new Function('exports', repairCode)(exportsObj);
+
+  let nextId = 500;
+  const clearedTimeouts = [];
+  const clearedIntervals = [];
+  const realGlobal = {
+    setTimeout() {
+      nextId += 1;
+      return nextId;
+    },
+    setInterval() {
+      nextId += 1;
+      return nextId;
+    },
+    clearTimeout(id) {
+      clearedTimeouts.push(id);
+    },
+    clearInterval(id) {
+      clearedIntervals.push(id);
+    },
+  };
+
+  const rxjsComp = { name: 'rxjs' };
+  const endowments = {
+    setTimeout: {
+      apply: realGlobal.setTimeout.apply.bind(realGlobal.setTimeout),
+    },
+    setInterval: {
+      apply: realGlobal.setInterval.apply.bind(realGlobal.setInterval),
+    },
+    clearTimeout: realGlobal.clearTimeout,
+    clearInterval: realGlobal.clearInterval,
+  };
+
+  exportsObj.setTimeout(endowments, realGlobal, rxjsComp);
+  exportsObj.setInterval(endowments, realGlobal, rxjsComp);
+  exportsObj.clearTimeout(endowments, realGlobal, rxjsComp);
+  exportsObj.clearInterval(endowments, realGlobal, rxjsComp);
+
+  // Least-privilege: object endowments keep only granted method(s)
+  assert.equal(typeof endowments.setTimeout.apply, 'function');
+  assert.equal(endowments.setTimeout.call, undefined);
+  assert.throws(
+    () => endowments.setTimeout.apply(undefined, ['alert(1)', 0]),
+    TypeError,
+  );
+
+  // Timers scheduled via .apply acquire compartment ownership and can be cancelled
+  const timeoutId = endowments.setTimeout.apply(undefined, [() => {}, 50]);
+  const intervalId = endowments.setInterval.apply(undefined, [() => {}, 50]);
+  endowments.clearTimeout(timeoutId);
+  endowments.clearInterval(intervalId);
+  assert.deepEqual(clearedTimeouts, [timeoutId]);
+  assert.deepEqual(clearedIntervals, [intervalId]);
+
+  // Cross-compartment / wallet timer IDs remain blocked even via clearTimeout.apply
+  const clearApplyEndowments = {
+    clearTimeout: {
+      apply: realGlobal.clearTimeout.apply.bind(realGlobal.clearTimeout),
+    },
+  };
+  exportsObj.clearTimeout(clearApplyEndowments, realGlobal, rxjsComp);
+  clearApplyEndowments.clearTimeout.apply(undefined, [1]);
+  assert.deepEqual(clearedTimeouts, [timeoutId]);
+});
