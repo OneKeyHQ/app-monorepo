@@ -145,7 +145,7 @@ function SimpleHomeRows({ children }: { children: ReactElement[] }) {
       startTransition(() => setLimit((count) => count + PORTFOLIO_BATCH_SIZE));
     });
     return () => cancelAnimationFrame(frame);
-  }, [focused, remaining]);
+  }, [focused, limit, remaining]);
   // Keep the same fragment nesting on the final batch. Non-interactive
   // placeholders give a fast fling a visible target without mounting cards.
   const placeholderColor = useTheme().neutral3.val;

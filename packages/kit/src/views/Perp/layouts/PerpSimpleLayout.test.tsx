@@ -3,6 +3,7 @@
 import {
   Children,
   forwardRef,
+  startTransition,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -770,11 +771,13 @@ it('batches native portfolio rows even when the pager reports a fixed window off
   activePositions = Array.from({ length: 177 }, (_, index) => ({
     position: { ...position.position, coin: `POS-${index}` },
   }));
-  ordinaryOrders = Array.from({ length: 100 }, (_, index) => ({
+  const batchSize = 8;
+  const allOrders = Array.from({ length: 100 }, (_, index) => ({
     ...order,
     oid: index + 1,
     coin: `COIN-${index}`,
   }));
+  ordinaryOrders = allOrders.slice(0, -batchSize);
   getOrderDisplayLeverage.mockClear();
   const originalIdle = globalThis.requestIdleCallback;
   const originalCancel = globalThis.cancelIdleCallback;
@@ -791,7 +794,6 @@ it('batches native portfolio rows even when the pager reports a fixed window off
     expect(
       view.getByTestId('perps-simple-positions-tab').textContent,
     ).toContain('177');
-    const batchSize = 8;
     const firstScreen = view.getAllByTestId('position');
     expect(firstScreen).toHaveLength(batchSize);
     // Native pager scrolling can leave measureInWindow unchanged on iOS.
@@ -831,8 +833,15 @@ it('batches native portfolio rows even when the pager reports a fixed window off
       }),
     );
     fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
-    expect(view.queryByTestId('perps-simple-order-COIN-99')).toBeNull();
-    finishRows(ordinaryOrders.length);
+    expect(view.queryByTestId('perps-simple-order-COIN-8')).toBeNull();
+    // A live update and the next batch can commit with the same number of rows left.
+    act(() => {
+      jest.advanceTimersByTime(16);
+      ordinaryOrders = allOrders;
+      startTransition(() => view.rerender(<PerpSimpleLayout />));
+    });
+    expect(view.getByTestId('perps-simple-order-COIN-15')).toBeTruthy();
+    finishRows(ordinaryOrders.length - batchSize);
     expect(view.getByTestId('perps-simple-order-COIN-99')).toBeTruthy();
     measure.mockClear();
     await act(async () => {
