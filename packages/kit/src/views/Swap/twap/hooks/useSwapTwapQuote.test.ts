@@ -50,6 +50,15 @@ const ethToken: ISwapToken = {
   price: '1409.72',
 };
 
+const wethToken: ISwapToken = {
+  networkId: 'evm--1',
+  contractAddress: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+  symbol: 'WETH',
+  decimals: 18,
+};
+
+let mockFromToken = usdcToken;
+let mockToToken = ethToken;
 let mockFromAmount = '3';
 let mockNumberOfParts = 2;
 let mockIntervalSeconds = 3600;
@@ -93,8 +102,8 @@ const mockSetToTokenAmount = jest.fn(
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
-  useSwapSelectFromTokenAtom: () => [usdcToken],
-  useSwapSelectToTokenAtom: () => [ethToken],
+  useSwapSelectFromTokenAtom: () => [mockFromToken],
+  useSwapSelectToTokenAtom: () => [mockToToken],
   useSwapFromTokenAmountAtom: () => [{ value: mockFromAmount, isInput: true }],
   useSwapToTokenAmountAtom: () => [mockToTokenAmount, mockSetToTokenAmount],
   useSwapSelectedFromTokenBalanceAtom: () => ['13.5049'],
@@ -164,6 +173,8 @@ describe('useSwapTwapQuote', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockFromToken = usdcToken;
+    mockToToken = ethToken;
     mockFromAmount = '3';
     mockNumberOfParts = 2;
     mockIntervalSeconds = 3600;
@@ -206,6 +217,35 @@ describe('useSwapTwapQuote', () => {
     expect(result.current.quote?.toAmount).toBe('0.002128');
     expect(mockToTokenAmount.value).toBe('0.002128');
   });
+
+  it.each([
+    { fromToken: ethToken, toToken: wethToken },
+    { fromToken: wethToken, toToken: ethToken },
+  ])(
+    'requests $fromToken.symbol to $toToken.symbol and preserves the provider rejection',
+    async ({ fromToken, toToken }) => {
+      mockFromToken = fromToken;
+      mockToToken = toToken;
+      mockFetchTwapQuote.mockResolvedValue({
+        provider: SWAP_TWAP_PROVIDER,
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        errorMessage: 'Pair not supported',
+        raw: {},
+      });
+      const { result } = renderHook(() => useSwapTwapQuote());
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+      });
+
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+      expect(mockFetchTwapQuote).toHaveBeenCalledWith(
+        expect.objectContaining({ fromToken, toToken }),
+      );
+      expect(result.current.quoteError).toBe('Pair not supported');
+      expect(mockToTokenAmount.value).toBe('');
+    },
+  );
 
   it('surfaces PART_TOO_SMALL only when server quote returns a minimum amount error', async () => {
     mockNumberOfParts = 4;
