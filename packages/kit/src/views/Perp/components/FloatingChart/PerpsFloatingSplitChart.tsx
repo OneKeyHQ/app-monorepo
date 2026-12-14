@@ -162,7 +162,6 @@ export function PerpsFloatingSplitChart({
   firstPanel: IPerpsFloatingChartFirstPanel;
 }) {
   const [layout, onLayoutChange] = useFloatingChartLayout();
-  const [selectedPanelId, setSelectedPanelId] = useState<string>();
   const [indicatorSettings] = usePerpsTradingViewIndicatorSettingsPersistAtom();
   const activeDisplay = usePerpsActiveChartDisplay();
   const isVisible = useHostDocumentVisible();
@@ -214,8 +213,9 @@ export function PerpsFloatingSplitChart({
       onLayoutChange={onLayoutChange}
       activeSource={activeSource}
       hostSourcePanel="main"
-      selectedPanelId={selectedPanelId}
-      onSelectedPanelIdChange={setSelectedPanelId}
+      // No `selectedPanelId`: no other page shares this layout, so the grid
+      // takes the selected panel from it. One kept here would come from the
+      // single chart shown during a slow read, and replace the panel saved.
       onSelectPanel={firstPanel.selectSource}
       defaultIndicatorSettings={indicatorSettings}
       getDefaultPanelSource={getPerpsChartDefaultPanelSource}

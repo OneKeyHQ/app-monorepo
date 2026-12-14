@@ -1,8 +1,16 @@
 /** @jest-environment jsdom */
 
-import type { ComponentProps, ReactElement } from 'react';
+import { useContext } from 'react';
+import type { ComponentProps, ReactElement, ReactNode, Ref } from 'react';
 
-import { act, cleanup, render } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+import { createPortal } from 'react-dom';
 
 import type {
   ITradingViewNativeMultiChartPanel,
@@ -10,6 +18,7 @@ import type {
   ITradingViewNativeProps,
   ITradingViewNativeSource,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { TradingViewNativeMultiChartControlsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartPanelContext';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
 import type { ITradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
@@ -36,13 +45,56 @@ const mockSwitchTradeInstrument = jest.fn();
 const mockPageIndicatorSettings = createTradingViewNativeIndicatorSettings();
 const mockActiveDisplay = { label: 'BTCUSDC' };
 
-jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
-  TradingViewNativeMultiChart: (props: ITradingViewNativeMultiChartProps) => {
-    mockGridProps = props;
-    return <div data-testid="grid" />;
-  },
-  getTradingViewNativeSourceKey: (source: { coin: string }) => source.coin,
+// The grid is a stand-in that keeps its props, or the grid itself where a
+// test is about what it shows.
+let mockShowsGridItself = false;
+jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => {
+  const { TradingViewNativeMultiChart: Grid } = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChart')
+  >(
+    '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChart',
+  );
+  return {
+    TradingViewNativeMultiChart: (props: ITradingViewNativeMultiChartProps) => {
+      mockGridProps = props;
+      return mockShowsGridItself ? (
+        <Grid {...props} />
+      ) : (
+        <div data-testid="grid" />
+      );
+    },
+    getTradingViewNativeSourceKey: (source: { coin: string }) => source.coin,
+  };
+});
+// What the grid itself is built from.
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+jest.mock('@onekeyhq/components', () => ({
+  Stack: ({
+    children,
+    ref,
+    testID,
+    'data-selected': selected,
+  }: {
+    children?: ReactNode;
+    ref?: Ref<HTMLDivElement>;
+    testID?: string;
+    'data-selected'?: string;
+  }) => (
+    <div ref={ref} data-testid={testID} data-selected={selected}>
+      {children}
+    </div>
+  ),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartDivider',
+  () => ({ TradingViewNativeMultiChartDivider: () => null }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/TradingViewNativeMultiChartLayoutSelect',
+  () => ({ TradingViewNativeMultiChartLayoutSelect: () => null }),
+);
 jest.mock(
   '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartLocalStorage',
   () => ({
@@ -86,8 +138,28 @@ jest.mock('@onekeyhq/shared/src/utils/perpsUtils', () => ({
   isSpotInstrument: (coin?: string) =>
     Boolean(coin && (coin.startsWith('@') || coin.includes('/'))),
 }));
+// Stands in for a panel's chart. In the grid itself it places its controls
+// row and its drawing tools as the chart does: where the grid has room for
+// them, which is for the selected panel only.
+function MockPanelChart({
+  panel,
+}: {
+  panel: ITradingViewNativeMultiChartPanel;
+}) {
+  const slot = useContext(TradingViewNativeMultiChartControlsContext);
+  const tools = slot?.drawingTools.container;
+  return (
+    <>
+      {slot?.renderControls(<span data-testid={`controls-${panel.id}`} />)}
+      {tools
+        ? createPortal(<span data-testid={`tools-${panel.id}`} />, tools)
+        : null}
+      <span data-testid={`chart-${panel.id}`} />
+    </>
+  );
+}
 jest.mock('../PerpNativeCandles', () => ({
-  PerpNativeSplitPanel: () => null,
+  PerpNativeSplitPanel: MockPanelChart,
   getPerpsChartDefaultPanelSource: () => ({
     kind: 'hyperliquid',
     coin: 'SOL',
@@ -151,6 +223,7 @@ describe('split view of the Perps floating window', () => {
     jest.clearAllMocks();
     mockStorage.clear();
     mockGridProps = undefined;
+    mockShowsGridItself = false;
     mockVisible = true;
     mockVisibilityListeners.clear();
   });
@@ -300,6 +373,99 @@ describe('split view of the Perps floating window', () => {
           jest.advanceTimersByTime(1000);
         });
         expect(mockLogError).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('the selected panel, in the grid itself', () => {
+    const GRID = 'perp-floating-chart-window-split-view';
+    const saved: ITradingViewNativeMultiChartLayout = {
+      preset: '2h',
+      activePanelId: 'panel-2',
+      panels: { 'panel-2': { source: coin('ETH'), indicatorSettings } },
+    };
+    // The one controls row and the one drawing tools column are its chart's.
+    const expectSelected = (id: 'main' | 'panel-2') => {
+      const other = id === 'main' ? 'panel-2' : 'main';
+      const getPanel = (panelId: string) =>
+        screen.getByTestId(`${GRID}-panel-${panelId}`);
+      expect(getPanel(id).dataset.selected).toBe('true');
+      expect(getPanel(other).dataset.selected).toBeUndefined();
+      expect(
+        screen
+          .getByTestId(`${GRID}-controls`)
+          .contains(screen.getByTestId(`controls-${id}`)),
+      ).toBe(true);
+      expect(
+        screen
+          .getByTestId(`${GRID}-drawing-tools`)
+          .contains(screen.getByTestId(`tools-${id}`)),
+      ).toBe(true);
+      expect(screen.queryByTestId(`controls-${other}`)).toBeNull();
+      expect(screen.queryByTestId(`tools-${other}`)).toBeNull();
+    };
+    // Storage answers after the single chart is on screen.
+    const renderChartReadLate = async () => {
+      let answer: (value: string | null) => void = () => undefined;
+      mockRead.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      await renderChart();
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(screen.getByTestId('controls-main')).toBeTruthy();
+      expect(screen.queryByTestId(`${GRID}-panel-panel-2`)).toBeNull();
+      await act(async () => answer(JSON.stringify(saved)));
+    };
+    const originalPointerEvent = globalThis.PointerEvent;
+
+    beforeAll(() => {
+      // jsdom has no PointerEvent, and the grid reads the pressed button.
+      globalThis.PointerEvent =
+        MouseEvent as unknown as typeof globalThis.PointerEvent;
+    });
+    afterAll(() => {
+      globalThis.PointerEvent = originalPointerEvent;
+    });
+    beforeEach(() => {
+      jest.useFakeTimers();
+      mockShowsGridItself = true;
+      saveLayout(saved);
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('is the saved one when the split view is read at once', async () => {
+      await renderChart();
+
+      expectSelected('panel-2');
+      expect(mockWrite).not.toHaveBeenCalled();
+    });
+
+    it('is the saved one when the split view is read late, after the single chart', async () => {
+      await renderChartReadLate();
+
+      expectSelected('panel-2');
+      expect(mockWrite).not.toHaveBeenCalled();
+    });
+
+    it('moves to a panel pressed after a late read, and is saved with the split view', async () => {
+      await renderChartReadLate();
+
+      await act(async () => {
+        fireEvent.pointerDown(screen.getByTestId('chart-main'), { button: 0 });
+      });
+
+      expectSelected('main');
+      expect(mockWrite).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(mockWrite.mock.calls[0][1])).toMatchObject({
+        ...saved,
+        activePanelId: 'main',
       });
     });
   });
