@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { createPerpsTokenSelectorImagePrewarm } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
-import { PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
+import { readPerpsMarketSnapshot } from '../utils/perpsCachedData';
 import {
   type IPerpsTokenSelectorInitialListItem,
   buildPerpsAssetCtxsByDexFromAllDexsSnapshot,
@@ -30,11 +30,7 @@ function loadTokenSelectorInitialList() {
     tokenSelectorInitialListLoadPromise = Promise.all([
       backgroundApiProxy.serviceHyperliquid.getTradingUniverse(),
       backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
-      backgroundApiProxy.simpleDb.perp
-        .getAllDexsAssetCtxsSnapshotCache({
-          maxAgeMs: PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS,
-        })
-        .catch(() => undefined),
+      readPerpsMarketSnapshot().catch(() => undefined),
     ])
       .then(([{ universesByDex }, tokenSearchAliases, assetCtxsSnapshot]) => {
         const assetsByDex = universesByDex ?? [];
