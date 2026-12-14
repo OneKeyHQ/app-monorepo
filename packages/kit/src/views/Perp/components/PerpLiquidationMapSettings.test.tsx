@@ -686,5 +686,38 @@ describe('usePerpLiquidationMapSettingsSections', () => {
       });
       expect(getKeyField().value).toBe(KEY);
     });
+
+    // As when the saved settings are restored only after the dialog opened.
+    it('leaves alone a key saved after the dialog opened, unless it is edited', () => {
+      mockSettings = { showLiquidationMap: true };
+      const { ref, show } = renderSection();
+      mockSettings = {
+        showLiquidationMap: true,
+        liquidationMapPublishableKey: KEY,
+      };
+      show(true);
+
+      act(() => {
+        void ref.current?.reset();
+      });
+      expect(mockSettings).toEqual({
+        showLiquidationMap: false,
+        liquidationMapSettings: undefined,
+        liquidationMapPublishableKey: KEY,
+      });
+
+      fireEvent.click(screen.getByTestId(mode('standard')));
+      act(() => {
+        void ref.current?.confirm();
+      });
+      expect(mockSettings.showLiquidationMap).toBe(true);
+      expect(mockSettings.liquidationMapPublishableKey).toBe(KEY);
+
+      typeKey(OTHER_KEY);
+      act(() => {
+        void ref.current?.confirm();
+      });
+      expect(mockSettings.liquidationMapPublishableKey).toBe(OTHER_KEY);
+    });
   });
 });

@@ -233,7 +233,11 @@ export function usePerpsNativeChartLiquidationMap(
   const handlePriceUpdate = useCallback(
     ({ price }: ITradingViewNativePriceUpdateData) => {
       if (!Number.isFinite(price) || price <= 0) return;
-      const isFirstPrice = latestPriceRef.current?.coin !== coin;
+      const latestPrice = latestPriceRef.current;
+      const isFirstPrice = latestPrice?.coin !== coin;
+      // Where the price was until now, also while a snapshot was on its way.
+      const priceBefore =
+        latestPrice?.coin === coin ? latestPrice.price : price;
       latestPriceRef.current = { coin, price };
       if (isFirstPrice && isEnabled && !isLive) refreshSnapshot();
       const source = mapSourceRef.current;
@@ -247,8 +251,10 @@ export function usePerpsNativeChartLiquidationMap(
               ? current
               : {
                   coin,
-                  high: source.markPrice,
-                  low: source.markPrice,
+                  // A snapshot starts from its mark and from where the price
+                  // was when it arrived.
+                  high: Math.max(source.markPrice, priceBefore),
+                  low: Math.min(source.markPrice, priceBefore),
                   snapshotId: source.snapshot.snapshotId,
                 };
           if (price >= base.low && price <= base.high) return base;

@@ -1955,8 +1955,7 @@ export const TradingViewNativeChart = memo(
         const canvasRect = canvas.getBoundingClientRect();
         if (
           event.clientX >= canvasRect.right - measuredPriceAxisWidth &&
-          // Not over a liquidation rail's strip, as for the main axis.
-          event.clientX <= canvasRect.right - liquidationMapAxisInset &&
+          event.clientX <= canvasRect.right &&
           chartSettings.options.yAxis
         ) {
           const y = event.clientY - canvasRect.top;
@@ -2029,7 +2028,6 @@ export const TradingViewNativeChart = memo(
         chartSettings.options.yAxis,
         isReferenceLineInteracting,
         leadViewport,
-        liquidationMapAxisInset,
         measuredPriceAxisWidth,
         pointCount,
         priceAxisFontSize,

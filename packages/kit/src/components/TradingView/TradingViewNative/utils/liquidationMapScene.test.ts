@@ -248,6 +248,22 @@ describe('TradingViewNative liquidation map scene', () => {
       expect(opacities).toEqual([0.1875, 0.25, 0.75, 0.1875, 0.75]);
     });
 
+    it('fades what the price is already past before a traded range is in', () => {
+      const { paintOf, rectsOf, scene } = buildScene([
+        createMap([
+          // The price, at 150, is past these two.
+          { priceLow: 144, priceHigh: 148, side: 'short', notionalUsd: 500 },
+          { priceLow: 152, priceHigh: 156, side: 'long', notionalUsd: 500 },
+          { priceLow: 160, priceHigh: 170, side: 'short', notionalUsd: 500 },
+          { priceLow: 130, priceHigh: 140, side: 'long', notionalUsd: 500 },
+        ]),
+      ]);
+
+      expect(
+        rectsOf(scene.plotCommands).map((rect) => paintOf(rect)?.opacity),
+      ).toEqual([0.1875, 0.1875, 0.75, 0.75]);
+    });
+
     it('scales against what the pane shows', () => {
       const { rectsOf, scene } = buildScene([
         createMap([

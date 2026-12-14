@@ -575,19 +575,24 @@ function PerpLiquidationMapSettingsSection({
   const save = useCallback(
     (next: IDraft) => {
       const key = normalizePerpLiquidationMapKey(next.key);
+      // The key is written only when it was edited here: the one this dialog
+      // opened with can be older than the saved one.
+      const isKeyEdited =
+        key !== normalizePerpLiquidationMapKey(savedDraft.key);
       void setPerpsCustomSettings((current) => ({
         ...current,
         showLiquidationMap: next.isOn,
         liquidationMapSettings: next.settings,
         // Only a publishable key is ever saved; anything else typed leaves
         // the saved key as it was.
-        ...(key === '' || isPerpLiquidationMapPublishableKey(key)
+        ...(isKeyEdited &&
+        (key === '' || isPerpLiquidationMapPublishableKey(key))
           ? { liquidationMapPublishableKey: key || undefined }
           : {}),
       }));
       setSavedDraft(next);
     },
-    [setPerpsCustomSettings],
+    [savedDraft.key, setPerpsCustomSettings],
   );
   useImperativeHandle(
     ref,

@@ -434,7 +434,13 @@ export function getTradingViewNativeLiquidationMapScene({
               getTradingViewNativePriceY(bucket.priceLow, priceLayout),
             );
             const height = bottom - top;
-            const isFaded = isTradedThrough(bucket, tradedPriceRange);
+            // By the test the totals count with, so a bar and the totals
+            // agree, also before the traded range of a new snapshot is in.
+            const isFaded = !isTradingViewNativeLiquidationMapBucketOpen(
+              bucket,
+              hasReferencePrice ? referencePrice : undefined,
+              tradedPriceRange,
+            );
             if (height >= ROW_HEIGHT) {
               const gap = height >= MIN_HEIGHT_WITH_GAP ? BAR_GAP : 0;
               bars.push({

@@ -592,4 +592,23 @@ describe('fetchPerpLiquidationMap', () => {
 
     expect(await getFailure(readMap())).toBe('map invalidResponse');
   });
+
+  it.each([
+    ['a mark price that is not a number', { markAtSnapshot: 'NaN' }],
+    ['a mark price of zero', { markAtSnapshot: '0' }],
+    ['no mark price', { markAtSnapshot: '' }],
+    [
+      'a level width that is not a number',
+      { grid: { ...MAP.grid, levelWidth: 'n/a' } },
+    ],
+    ['a level width of zero', { grid: { ...MAP.grid, levelWidth: '0' } }],
+  ])('refuses a map with %s, and reads it again', async (_name, change) => {
+    let body = { ...MAP, ...change };
+    serveWithSession(() => ({ status: 200, body }));
+
+    expect(await getFailure(readMap())).toBe('map invalidResponse');
+    body = MAP;
+    await expect(readMap()).resolves.toEqual(MAP);
+    expect(calls(mapPath)).toHaveLength(2);
+  });
 });

@@ -338,14 +338,22 @@ export function fetchPerpLiquidationMapSnapshotIndex(
   return read.promise;
 }
 
+function isPositiveNumberText(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0;
+}
+
 function isLiquidationMap(body: unknown): body is IHydromancerLiquidationMap {
   return (
     isRecord(body) &&
     typeof body.market === 'string' &&
     typeof body.revision === 'string' &&
-    typeof body.markAtSnapshot === 'string' &&
+    // The chart places every level from these two: a map without them draws
+    // nothing, so it is not an answer to keep.
+    isPositiveNumberText(body.markAtSnapshot) &&
     isRecord(body.grid) &&
-    typeof body.grid.levelWidth === 'string' &&
+    isPositiveNumberText(body.grid.levelWidth) &&
     Array.isArray(body.grid.groupSizes) &&
     Array.isArray(body.tiers) &&
     isRecord(body.groups) &&

@@ -622,6 +622,32 @@ describe('with the provider client', () => {
     }
   });
 
+  it('does not draw a map it has no price to place by, and reads it again', async () => {
+    // The same revision, at first with a mark price that is not a number.
+    provider = (path) =>
+      path === mapPath('BTC', 'revision-0')
+        ? {
+            status: 200,
+            body: { ...makeMap('BTC', 'revision-0'), markAtSnapshot: 'NaN' },
+          }
+        : answer(path);
+    const { result } = renderLive();
+    await settle();
+
+    expect(result.current.status).toBe('error');
+    expect(result.current.errorReason).toBe('invalidResponse');
+    expect(result.current.map).toBeUndefined();
+    expect(logged()).toEqual([
+      failure({ read: 'map', reason: 'invalidResponse', step: 'map' }),
+    ]);
+
+    provider = answer;
+    await advance(30_000);
+    expect(result.current.status).toBe('ready');
+    expect(result.current.map?.markAtSnapshot).toBe('47219');
+    expect(requests(mapPath('BTC', 'revision-0'))).toBe(2);
+  });
+
   it('draws the map when the one before never arrives', async () => {
     const { result } = renderLive({ withPrevious: true });
     await settle();
