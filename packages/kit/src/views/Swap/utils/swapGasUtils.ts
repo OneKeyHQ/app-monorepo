@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import type { IGasAccountQuote } from '@onekeyhq/shared/types/fee';
 import type {
   IFetchBuildTxResponse,
   IFetchQuoteResult,
@@ -16,9 +17,22 @@ export function isSwapMegafuelSponsored(gasInfo?: ISwapGasInfo) {
   );
 }
 
-export function isSwapGasAccountSponsored(gasInfo?: ISwapGasInfo) {
+// The batch owner handles a definitive first-leg rejection. Retrying a
+// single transaction without its quote could silently charge the user.
+export class SwapSequenceReviewRequired extends Error {
+  constructor(readonly refreshSponsor: boolean) {
+    super('Review the updated swap network fee');
+  }
+}
+
+type ISwapGasAccountDecision = Pick<
+  ISwapGasInfo,
+  'payer' | 'gasAccountEligible' | 'gasAccountQuote'
+>;
+
+export function isSwapGasAccountSponsored(gasInfo?: ISwapGasAccountDecision) {
   return Boolean(
-    gasInfo?.gasAccountEligible &&
+    gasInfo?.gasAccountEligible === true &&
     gasInfo.payer === 'gasAccount' &&
     gasInfo.gasAccountQuote?.quoteId,
   );
@@ -30,31 +44,56 @@ export function isSwapGasSponsored(gasInfo?: ISwapGasInfo) {
   );
 }
 
-/**
- * Marks the later legs of an approve + swap sequence as funded by the Gas
- * Account quote on its first leg (OK-68612). The backend answers a sponsored
- * sequence with one quote on leg 0 and `payer: 'user'` on the rest, because
- * the single funding it sends covers the gas of every leg. Only a quote that
- * names the whole sequence counts; anything else leaves the legs user-paid.
- */
+export function getSwapGasAccountSequenceQuote(
+  fees: ISwapGasAccountDecision[],
+) {
+  const [approve] = fees;
+  if (
+    fees.length === 2 &&
+    isSwapGasAccountSponsored(approve) &&
+    approve.gasAccountQuote?.sequenceLegCount === 2
+  ) {
+    return approve.gasAccountQuote;
+  }
+  return undefined;
+}
+
+export function getSwapGasAccountDeadline(quote: IGasAccountQuote) {
+  const timestamp = Number(quote.expiresAt);
+  if (Number.isFinite(timestamp)) {
+    return timestamp > 1e12 ? timestamp : timestamp * 1000;
+  }
+  return Date.parse(quote.expiresAt);
+}
+
+// Only the approve can carry a quote. Remove incomplete decisions before
+// either the fee badge, the balance check or the signer can consume them.
 export function markSwapGasAccountSequenceFunding<T extends ISwapGasInfo>(
   gasInfos: T[],
+  requested = true,
 ): T[] {
-  const [firstLeg, ...laterLegs] = gasInfos;
+  const quote = requested && getSwapGasAccountSequenceQuote(gasInfos);
   if (
-    !laterLegs.length ||
-    !isSwapGasAccountSponsored(firstLeg) ||
-    firstLeg.gasAccountQuote?.sequenceLegCount !== gasInfos.length
+    !gasInfos.some(
+      (fee) =>
+        fee.gasAccountQuote ||
+        fee.gasAccountEligible ||
+        fee.payer === 'gasAccount' ||
+        fee.gasAccountSequenceFunded,
+    )
   ) {
     return gasInfos;
   }
-  return [
-    firstLeg,
-    ...laterLegs.map((gasInfo) => ({
-      ...gasInfo,
-      gasAccountSequenceFunded: true,
-    })),
-  ];
+  return gasInfos.map((fee, index) => {
+    if (quote && index === 0) return fee;
+    return {
+      ...fee,
+      payer: fee.payer === 'gasAccount' ? 'user' : fee.payer,
+      gasAccountEligible: undefined,
+      gasAccountQuote: undefined,
+      gasAccountSequenceFunded: quote ? true : undefined,
+    };
+  });
 }
 
 /**
@@ -145,6 +184,7 @@ export function canReuseSwapReviewGasInfo({
     cachedGasInfo &&
     !needFetchGas &&
     !isGasAccountEnabled &&
+    !cachedGasInfo.gasAccountSequenceFunded &&
     !isSwapGasAccountSponsored(cachedGasInfo),
   );
 }

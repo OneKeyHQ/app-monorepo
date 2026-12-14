@@ -500,19 +500,36 @@ describe('markSwapGasAccountSequenceFunding (OK-68612)', () => {
     );
   });
 
-  it('ignores a quote that does not name the whole sequence', () => {
-    const singleLegQuote: ISwapGasInfo = {
-      ...sponsoredApprove,
-      gasAccountQuote: { ...sequenceQuote, sequenceLegCount: undefined },
-    };
+  it.each([undefined, 1, 3])(
+    'clears both legs for an invalid sequence length (%s)',
+    (sequenceLegCount) => {
+      const singleLegQuote: ISwapGasInfo = {
+        ...sponsoredApprove,
+        gasAccountQuote: { ...sequenceQuote, sequenceLegCount },
+      };
 
-    const [, swap] = markSwapGasAccountSequenceFunding([
-      singleLegQuote,
-      userPaidSwap,
-    ]);
+      const [approve, swap] = markSwapGasAccountSequenceFunding([
+        singleLegQuote,
+        { ...userPaidSwap, gasAccountSequenceFunded: true },
+      ]);
 
-    expect(swap.gasAccountSequenceFunded).toBeUndefined();
-    expect(isSwapGasCoveredBySponsor(swap)).toBe(false);
+      expect(approve.gasAccountQuote).toBeUndefined();
+      expect(isSwapGasSponsored(approve)).toBe(false);
+      expect(swap.gasAccountSequenceFunded).toBeUndefined();
+      expect(isSwapGasCoveredBySponsor(swap)).toBe(false);
+    },
+  );
+
+  it('discards an unsolicited quote and never duplicates it on swap', () => {
+    const fees = [sponsoredApprove, sponsoredApprove];
+    const [, swap] = markSwapGasAccountSequenceFunding(fees);
+    expect(swap.gasAccountQuote).toBeUndefined();
+    expect(swap.gasAccountSequenceFunded).toBe(true);
+    expect(
+      markSwapGasAccountSequenceFunding(fees, false).some(
+        isSwapGasCoveredBySponsor,
+      ),
+    ).toBe(false);
   });
 
   it('does not mark anything when the first leg is not Gas Account sponsored', () => {
