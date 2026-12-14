@@ -219,16 +219,23 @@ jest.mock('@onekeyhq/components', () => ({
   Stack: () => <div data-testid="banner-space" />,
 }));
 
-function selectTab(tab: ETabRoutes) {
+function setTabState(tab?: ETabRoutes, modalKey?: string) {
+  const main = {
+    name: ERootRoutes.Main,
+    state: tab ? { index: 0, routes: [{ name: tab }] } : undefined,
+  };
   mockGetRootState.mockReturnValue({
-    index: 0,
-    routes: [
-      {
-        name: ERootRoutes.Main,
-        state: { index: 0, routes: [{ name: tab }] },
-      },
-    ],
+    index: modalKey ? 1 : 0,
+    routes: modalKey
+      ? [main, { name: ERootRoutes.Modal, key: modalKey }]
+      : [main],
   });
+}
+
+function expectRouteTimeout(stage: string, tab: ETabRoutes, split: boolean) {
+  expect(mockLogError.mock.calls).toEqual([
+    [`Perps route timeout stage=${stage} targetTab=${tab} splitView=${split}`],
+  ]);
 }
 
 beforeEach(() => {
@@ -245,7 +252,7 @@ beforeEach(() => {
   mockRouteName = undefined;
   mockDismissDiscoveryDetail.mockReturnValue('ready');
   mockGetRootState.mockReturnValue(undefined);
-  mockSwitchTab.mockImplementation(selectTab);
+  mockSwitchTab.mockImplementation((tab: ETabRoutes) => setTabState(tab));
   mockNavigationListeners.clear();
   mockPendingInstrument.mockResolvedValue(undefined);
   mockWebTarget.mockResolvedValue(undefined);
@@ -410,49 +417,25 @@ it('lets the focused Simple detail switch the contract without a background roun
 });
 
 it.each([
-  'ready',
-  'ready without an event',
-  'modal entry',
-  'cold Main',
-  'other tab',
-  'overlay',
-  'superseded',
-  'timeout',
+  { outcome: 'ready', tab: ETabRoutes.Perp },
+  { outcome: 'ready without an event', tab: ETabRoutes.Perp, noEvent: true },
+  { outcome: 'modal entry', tab: ETabRoutes.Perp, modal: true },
+  { outcome: 'cold Main', tab: ETabRoutes.Perp },
+  { outcome: 'other tab', tab: ETabRoutes.Home },
+  { outcome: 'overlay', modal: true },
+  { outcome: 'superseded', noEvent: true },
+  { outcome: 'timeout', noEvent: true },
 ])(
-  'waits for a delayed Easy tab switch and cleans up on %s',
-  async (outcome) => {
+  'waits for a delayed Easy tab switch and cleans up on $outcome',
+  async ({ outcome, tab, modal, noEvent }) => {
     jest.useFakeTimers();
     mockSimpleMode.mockResolvedValueOnce(true);
     mockSplitVisible = outcome === 'timeout';
     mockTicker = 'BTC';
-    const fromModal = outcome === 'modal entry' || outcome === 'overlay';
-    const shouldOpen =
-      outcome === 'ready' ||
-      outcome === 'ready without an event' ||
-      outcome === 'modal entry' ||
-      outcome === 'cold Main';
-    mockRouteKey = fromModal ? 'modal-detail' : 'market-list';
-    selectTab(ETabRoutes.Market);
-    const mainRoutes = mockGetRootState()?.routes ?? [];
-    if (fromModal) {
-      mockGetRootState.mockReturnValue({
-        index: 1,
-        routes: [
-          ...mainRoutes,
-          { name: ERootRoutes.Modal, key: 'modal-detail' },
-        ],
-      });
-    }
+    mockRouteKey = modal ? 'modal-detail' : 'market-list';
+    setTabState(ETabRoutes.Market, modal ? mockRouteKey : undefined);
     mockSwitchTab.mockImplementationOnce(() => {
-      if (fromModal) return;
-      if (outcome === 'cold Main') {
-        mockGetRootState.mockReturnValue({
-          index: 0,
-          routes: [{ name: ERootRoutes.Main }],
-        });
-      } else {
-        selectTab(ETabRoutes.Market);
-      }
+      if (outcome === 'cold Main') setTabState();
     });
     render(<PerpetualTradingBanner />);
     await act(async () => {
@@ -463,28 +446,11 @@ it.each([
     expect(mockClearPendingInstrument).not.toHaveBeenCalled();
     expect(mockNavigationListeners.size).toBe(1);
     await act(async () => {
-      if (outcome === 'timeout' || outcome === 'superseded') {
-        if (outcome === 'superseded') mockPress?.();
-        await jest.advanceTimersByTimeAsync(1500);
-      } else {
-        if (outcome === 'overlay') {
-          mockGetRootState.mockReturnValue({
-            index: 1,
-            routes: [
-              ...mainRoutes,
-              { name: ERootRoutes.Modal, key: 'new-modal' },
-            ],
-          });
-        } else {
-          selectTab(shouldOpen ? ETabRoutes.Perp : ETabRoutes.Home);
-        }
-        if (outcome === 'ready without an event') {
-          await jest.advanceTimersByTimeAsync(1500);
-        } else {
-          mockEmitNavigationState();
-          await jest.advanceTimersByTimeAsync(0);
-        }
-      }
+      if (tab) setTabState(tab);
+      if (outcome === 'overlay') setTabState(ETabRoutes.Market, 'new-modal');
+      if (outcome === 'superseded') mockPress?.();
+      if (!noEvent) mockEmitNavigationState();
+      await jest.advanceTimersByTimeAsync(noEvent ? 1500 : 0);
     });
     expect(mockNavigationListeners.size).toBe(0);
     expect(jest.getTimerCount()).toBe(0);
@@ -492,21 +458,17 @@ it.each([
     if (outcome === 'superseded')
       expect(mockPendingInstrument).toHaveBeenCalledTimes(2);
     if (outcome === 'timeout') {
-      expect(mockLogError.mock.calls).toEqual([
-        [
-          `Perps route timeout stage=easy-tab targetTab=${ETabRoutes.Perp} splitView=true`,
-        ],
-      ]);
-      expect(mockClearPendingInstrument).toHaveBeenCalledTimes(1);
+      expectRouteTimeout('easy-tab', ETabRoutes.Perp, true);
       expect(mockNavigate).not.toHaveBeenCalled();
     } else {
       expect(mockLogError).not.toHaveBeenCalled();
     }
-    if (shouldOpen) {
+    if (tab === ETabRoutes.Perp) {
       expect(mockPushModal).toHaveBeenCalledTimes(1);
       expect(mockClearPendingInstrument).not.toHaveBeenCalled();
     } else {
       expect(mockPushModal).not.toHaveBeenCalled();
+      expect(mockClearPendingInstrument).toHaveBeenCalledTimes(1);
       expect(mockClearPendingInstrument).toHaveBeenCalledWith({
         requestId: mockPendingInstrument.mock.calls[0][0].requestId,
       });
@@ -964,11 +926,7 @@ it('cleans up a selector wait that never completes', async () => {
     mockPress?.();
     await jest.advanceTimersByTimeAsync(1580);
   });
-  expect(mockLogError.mock.calls).toEqual([
-    [
-      `Perps route timeout stage=selector targetTab=${ETabRoutes.WebviewPerpTrade} splitView=false`,
-    ],
-  ]);
+  expectRouteTimeout('selector', ETabRoutes.WebviewPerpTrade, false);
   expect(mockWebTarget).not.toHaveBeenCalled();
   expect(mockNavigationListeners.size).toBe(0);
   expect(mockPendingInstrument).not.toHaveBeenCalled();

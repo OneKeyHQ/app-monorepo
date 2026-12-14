@@ -741,18 +741,26 @@ it.each([false, true])(
   },
 );
 
-it('keeps the slider, touch-down keys and action accessible as the form viewport resizes', () => {
+function renderAndroidForm() {
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+  measureSummary = undefined;
   const page = render(<PerpSimpleOrder />);
-  const viewport = page.getByTestId('scroll-viewport');
-  const body = page.getByTestId('order-body');
-  const action = () => page.getByTestId('perps-simple-submit');
   const resizeBody = (height: number, width = 390) =>
     act(() => {
       OrderBody.mock.lastCall?.[0].onLayout?.({
         nativeEvent: { layout: { height, width } },
       });
     });
+  const resizeSummary = (height: number, width = 350) =>
+    act(() => measureSummary?.({ nativeEvent: { layout: { width, height } } }));
+  return { page, resizeBody, resizeSummary };
+}
+
+it('keeps the slider, touch-down keys and action accessible as the form viewport resizes', () => {
+  const { page, resizeBody } = renderAndroidForm();
+  const viewport = page.getByTestId('scroll-viewport');
+  const body = page.getByTestId('order-body');
+  const action = () => page.getByTestId('perps-simple-submit');
 
   // The sheet can be shorter than the application window.
   resizeBody(180);
@@ -783,59 +791,39 @@ it('keeps the slider, touch-down keys and action accessible as the form viewport
 });
 
 it('allows for wrapped Android summary rows without oscillating after reducing padding', () => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
-  measureSummary = undefined;
-  const page = render(<PerpSimpleOrder />);
+  const { page, resizeBody, resizeSummary } = renderAndroidForm();
   const keys = page.getByText('Backspace');
-  act(() =>
-    OrderBody.mock.lastCall?.[0].onLayout?.({
-      nativeEvent: { layout: { width: 390, height: 646 } },
-    }),
-  );
+  // At 650dp, ignoring the 8dp padding change would switch back to default.
+  resizeBody(650);
   expect(keys.dataset.size).toBe('default');
-  act(() =>
-    measureSummary?.({ nativeEvent: { layout: { width: 350, height: 148 } } }),
-  );
+  resizeSummary(148);
   expect(keys.dataset.size).toBe('compact');
-  act(() =>
-    measureSummary?.({ nativeEvent: { layout: { width: 350, height: 140 } } }),
-  );
+  resizeSummary(140);
   expect(keys.dataset.size).toBe('compact');
-  act(() =>
-    measureSummary?.({ nativeEvent: { layout: { width: 350, height: 112 } } }),
-  );
+  resizeSummary(112);
   expect(keys.dataset.size).toBe('default');
 });
 
 it('moves the Android keypad on summary overflow and restores it when the pane grows', () => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
-  const page = render(<PerpSimpleOrder />);
+  const { page, resizeBody, resizeSummary } = renderAndroidForm();
   const hasColumns = () =>
     page
       .getByTestId('order-body')
       .contains(page.getByTestId('perps-simple-submit'));
-  const resizeBody = (height: number) =>
-    act(() => {
-      OrderBody.mock.lastCall?.[0].onLayout?.({
-        nativeEvent: { layout: { width: 390, height } },
-      });
-    });
-  const resizeSummary = (width: number, height: number) =>
-    act(() => measureSummary?.({ nativeEvent: { layout: { width, height } } }));
 
   resizeBody(500);
-  resizeSummary(350, 112);
+  resizeSummary(112);
   expect(hasColumns()).toBe(false);
-  resizeSummary(350, 140);
+  resizeSummary(140);
   expect(hasColumns()).toBe(true);
   resizeBody(548);
-  resizeSummary(167, 196);
+  resizeSummary(196, 167);
   expect(hasColumns()).toBe(true);
   // The narrower card wraps more lines. Only the full-width card determines fit.
   resizeBody(568);
   expect(hasColumns()).toBe(false);
   resizeBody(520);
-  resizeSummary(350, 140);
+  resizeSummary(140);
   expect(hasColumns()).toBe(false);
 });
 
@@ -1659,12 +1647,7 @@ describe('Easy orders at the exchange SDK', () => {
         ? { page: render(<PerpSimpleOrder />), dialog: undefined }
         : await reviewWithDialog();
       const amount = page.getByTestId('perps-simple-amount');
-      let finishDismiss: (() => void) | undefined;
-      if (!direct) {
-        closeSettings.mockImplementationOnce((onClose) => {
-          finishDismiss = onClose;
-        });
-      }
+      if (!direct) closeSettings.mockImplementationOnce(() => {});
       let atExit: string | null | undefined;
       navigation.replace.mockImplementationOnce(() => {
         atExit = amount.textContent;
@@ -1675,6 +1658,7 @@ describe('Easy orders at the exchange SDK', () => {
       await act(async () => fireEvent.click(button));
       expect(sdkOrder).toHaveBeenCalledTimes(1);
       if (!direct) {
+        const finishDismiss = closeSettings.mock.lastCall?.[0];
         expect(finishDismiss).toBeDefined();
         expect(navigation.replace).not.toHaveBeenCalled();
         expect(testStore.get(draftAtom())).toBeDefined();
@@ -1683,11 +1667,6 @@ describe('Easy orders at the exchange SDK', () => {
       expect(navigation.replace).toHaveBeenCalledTimes(1);
       expect(atExit).toBe('0');
       expect(amount.closest('[data-collapsable="false"]')).toBeTruthy();
-      if (!direct) {
-        expect(navigation.replace.mock.invocationCallOrder[0]).toBeGreaterThan(
-          closeSettings.mock.invocationCallOrder[0],
-        );
-      }
     },
   );
 

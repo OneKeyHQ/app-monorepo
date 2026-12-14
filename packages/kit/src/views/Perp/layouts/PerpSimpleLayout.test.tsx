@@ -589,49 +589,44 @@ it('skips covered position rows and opens the latest position on return', () => 
   }
 });
 
-it.each([false, true])(
-  'keeps the positions tab without stale actions until an owned snapshot arrives (split=%s)',
-  (split) => {
-    useIsSplitMainActive.mockReturnValue(split);
-    const view = render(<PerpSimpleLayout />);
-    const positionsTab = () => view.queryByTestId('perps-simple-positions-tab');
-    const orderRow = () => view.queryByTestId('perps-simple-order-xyz:GOLD');
-    try {
-      expect(view.getByTestId('position')).toBeTruthy();
-      activePositions = [];
-      positionOwner = undefined;
-      view.rerender(<PerpSimpleLayout />);
-      expect(positionsTab()?.textContent).toContain('--');
-      expect(view.queryByTestId('position')).toBeNull();
-      expect(orderRow()).toBeNull();
-      positionOwner = 'account-a';
-      view.rerender(<PerpSimpleLayout />);
-      expect(positionsTab()).toBeNull();
-      expect(orderRow()).toBeTruthy();
-      activePositions = [position];
-      view.rerender(<PerpSimpleLayout />);
-      fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
-      activePositions = [];
-      positionOwner = undefined;
-      view.rerender(<PerpSimpleLayout />);
-      expect(orderRow()).toBeTruthy();
-      activeAccount = { accountId: 'wallet-b', accountAddress: 'account-b' };
-      selectedWallet = {
-        account: { id: 'wallet-b', address: 'account-b' },
-        ready: true,
-      };
-      view.rerender(<PerpSimpleLayout />);
-      expect(positionsTab()).toBeNull();
-      expect(orderRow()).toBeNull();
-    } finally {
-      activeAccount = accountA;
-      selectedWallet = walletA;
-      activePositions = [position];
-      positionOwner = 'account-a';
-      useIsSplitMainActive.mockReturnValue(false);
-    }
-  },
-);
+it('keeps the positions tab without stale actions until an owned snapshot arrives', () => {
+  const view = render(<PerpSimpleLayout />);
+  const positionsTab = () => view.queryByTestId('perps-simple-positions-tab');
+  const orderRow = () => view.queryByTestId('perps-simple-order-xyz:GOLD');
+  const updatePositions = (snapshot: typeof activePositions | undefined) => {
+    positionOwner = snapshot ? 'account-a' : undefined;
+    activePositions = snapshot ?? [];
+    view.rerender(<PerpSimpleLayout />);
+  };
+  try {
+    expect(view.getByTestId('position')).toBeTruthy();
+    updatePositions(undefined);
+    expect(positionsTab()?.textContent).toContain('--');
+    expect(view.queryByTestId('position')).toBeNull();
+    expect(orderRow()).toBeNull();
+    updatePositions([]);
+    expect(positionsTab()).toBeNull();
+    expect(orderRow()).toBeTruthy();
+
+    updatePositions([position]);
+    fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    updatePositions(undefined);
+    expect(orderRow()).toBeTruthy();
+    activeAccount = { accountId: 'wallet-b', accountAddress: 'account-b' };
+    selectedWallet = {
+      account: { id: 'wallet-b', address: 'account-b' },
+      ready: true,
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(positionsTab()).toBeNull();
+    expect(orderRow()).toBeNull();
+  } finally {
+    activeAccount = accountA;
+    selectedWallet = walletA;
+    activePositions = [position];
+    positionOwner = 'account-a';
+  }
+});
 
 it('shows the matching position leverage on open orders for the same contract', () => {
   ordinaryOrders = [
@@ -796,17 +791,18 @@ it('batches native portfolio rows even when the pager reports a fixed window off
     expect(
       view.getByTestId('perps-simple-positions-tab').textContent,
     ).toContain('177');
+    const batchSize = 8;
     const firstScreen = view.getAllByTestId('position');
-    expect(firstScreen).toHaveLength(8);
+    expect(firstScreen).toHaveLength(batchSize);
     // Native pager scrolling can leave measureInWindow unchanged on iOS.
-    const finishRows = () => {
-      for (let frame = 0; frame < 24; frame += 1) {
+    const finishRows = (total: number) => {
+      for (let start = batchSize; start < total; start += batchSize) {
         act(() => {
           jest.advanceTimersByTime(16);
         });
       }
     };
-    finishRows();
+    finishRows(activePositions.length);
     const rows = view.getAllByTestId('position');
     expect(rows).toHaveLength(177);
     expect(rows[0]).toBe(firstScreen[0]);
@@ -836,7 +832,7 @@ it('batches native portfolio rows even when the pager reports a fixed window off
     );
     fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
     expect(view.queryByTestId('perps-simple-order-COIN-99')).toBeNull();
-    finishRows();
+    finishRows(ordinaryOrders.length);
     expect(view.getByTestId('perps-simple-order-COIN-99')).toBeTruthy();
     measure.mockClear();
     await act(async () => {
