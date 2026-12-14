@@ -28,10 +28,12 @@ const Box = ({
   testID,
   onPress,
   disabled,
+  'aria-hidden': hidden,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
+  'aria-hidden'?: boolean;
 }>) =>
   onPress ? (
     <button
@@ -43,7 +45,9 @@ const Box = ({
       {children}
     </button>
   ) : (
-    <div data-testid={testID}>{children}</div>
+    <div data-testid={testID} aria-hidden={hidden}>
+      {children}
+    </div>
   );
 const quotes = atom<Record<string, string>>({});
 const store = createStore();
@@ -110,7 +114,7 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: true },
+    default: { isNative: true, isNativeAndroid: false },
   },
   '@onekeyhq/kit/src/components/AmountKeypad': {
     AmountKeypadKeys: ({
@@ -253,3 +257,39 @@ it('edits at the native caret and replaces or deletes the selected range', () =>
   act(() => pressKey('backspace'));
   expect(input.value).toBe('34');
 });
+
+afterEach(() => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
+});
+
+it.each([false, true])(
+  'only reserves the corrected limit price error line on Android (android=%s)',
+  (android) => {
+    mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = android;
+    showSimpleOrderTypeDialog(
+      {
+        value: { type: 'limit', price: '87' },
+        side: 'long',
+        coin: 'BTC',
+        szDecimals: 2,
+        onConfirm: jest.fn(),
+      },
+      intl,
+    );
+    render(<>{content}</>);
+    const input = screen.getByRole('textbox');
+    const confirm = screen.getByTestId('perps-simple-order-type-confirm');
+    fireEvent.change(input, { target: { value: '0.00' } });
+    const message = input.nextElementSibling;
+    expect(message?.textContent).toBeTruthy();
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(input, { target: { value: '80' } });
+    if (android) {
+      expect(input.nextElementSibling).toBe(message);
+      expect(message?.getAttribute('aria-hidden')).toBe('true');
+    } else {
+      expect(message?.isConnected).toBe(false);
+    }
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+  },
+);

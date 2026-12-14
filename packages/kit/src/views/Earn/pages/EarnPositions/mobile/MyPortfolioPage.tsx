@@ -410,6 +410,7 @@ export function MyPortfolioPage({
   ]);
   const {
     rewards,
+    totals: rewardsTotals,
     isLoading: isRewardsLoading,
     isWaitingForFirstRead: isRewardsFirstReadPending,
     hasError: rewardsError,
@@ -778,12 +779,12 @@ export function MyPortfolioPage({
       sumRewardsHeaderFiat({
         ledgerRewardsFiatValue: rewardsError
           ? undefined
-          : rewards?.totals.rewards,
+          : rewardsTotals?.rewards,
         positionRewardsValue:
           sumEarnClaimableRewards(view.protocols) +
           sumEarnPendingRewards(view.protocols),
       }),
-    [rewards?.totals.rewards, rewardsError, view.protocols],
+    [rewardsTotals?.rewards, rewardsError, view.protocols],
   );
 
   // The card's header line opens the position's own detail page, landing on
@@ -984,8 +985,10 @@ export function MyPortfolioPage({
   );
   // The lending-market supplement only contributes principal. Ledger totals and
   // priced position rewards can be displayed independently of principal pricing.
+  // A stage still on its way leaves the figure whole once the wallet's
+  // totals are known: they are the same whatever the stage
   const rewardsIncomplete =
-    isRewardsFirstReadPending ||
+    (isRewardsFirstReadPending && !rewardsTotals) ||
     rewardsError ||
     isPositionsLoading ||
     positionsError;
@@ -1063,8 +1066,13 @@ export function MyPortfolioPage({
     retryPortfolioSources,
   ]);
 
+  // A read that failed is known once nothing is still on its way: while the
+  // first load runs, one source's failure (or the flag the last visit left)
+  // is no failed page yet. It read "Failed, Retry" over the spinner, and
+  // righted itself seconds later with nothing retried (QA 041)
+  const settledError = portfolioError && !isPositionListLoading;
   const totalsUnavailable =
-    portfolioError || view.principalValue.hasUnavailableValue;
+    settledError || view.principalValue.hasUnavailableValue;
   const hasPartialValue =
     totalsUnavailable && view.principalValue.hasAvailableValue;
   const isValueUnknown = totalsUnavailable && !hasPartialValue;
@@ -1132,7 +1140,7 @@ export function MyPortfolioPage({
           (isPhoneDesign || isEarnDesktopDesignPlatform()) &&
           view.protocols.length > 0
         }
-        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        isLoading={isFirstLoad && !hasPartialValue && !settledError}
         refreshButton={showsRefreshButton ? refreshButton : undefined}
       />
     ) : (
@@ -1142,7 +1150,7 @@ export function MyPortfolioPage({
         rewardsFiatValue={
           rewardsUnknown && rewardsReadFailed ? undefined : rewardsHeaderFiat
         }
-        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        isLoading={isFirstLoad && !hasPartialValue && !settledError}
         isRewardsLoading={isRewardsFigureLoading}
         totalEarned={totalEarned}
         isTotalEarnedPaused={!isFocused}
@@ -1194,7 +1202,7 @@ export function MyPortfolioPage({
                     under the same name (demo 10-29). A failed read keeps the
                     header, its figures unknown, above the one error line */}
                         {regularHeader}
-                        {portfolioError && !retryFromNetWorth ? (
+                        {settledError && !retryFromNetWorth ? (
                           <EarnAccountMarketsError
                             onRetry={retryPortfolioSources}
                           />
@@ -1293,6 +1301,14 @@ export function MyPortfolioPage({
                               isPositionsUnavailable={positionsError}
                               isPositionsLoading={shouldWaitForPositions}
                               onRetryLedger={refreshRewards}
+                              // The page's own failure line gives way to the
+                              // refresh beside Net Worth once protocols show:
+                              // the tab then says a failed read itself
+                              onRetryPositions={
+                                settledError && retryFromNetWorth
+                                  ? retryPortfolioSources
+                                  : undefined
+                              }
                               isLoadingMore={isRewardsLoadingMore}
                               claimableGroups={claimableGroups}
                               pendingGroups={pendingGroups}

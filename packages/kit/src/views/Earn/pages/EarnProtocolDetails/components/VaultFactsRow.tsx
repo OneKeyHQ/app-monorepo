@@ -40,6 +40,13 @@ function hasText(text?: IEarnText): text is IEarnText {
   return Boolean(text?.text?.trim());
 }
 
+// One name, however it is cased or dotted: "ether.fi", "EtherFi"
+function isSameName(a: string | undefined, b: string) {
+  const plain = (name?: string) =>
+    (name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return Boolean(plain(a)) && plain(a) === plain(b);
+}
+
 // The row keeps its own sizes; the server's text keeps its color. EarnText
 // lets the server's props win, so an absent color must not be passed at all
 function withoutSize({ text, color }: IEarnText): IEarnText {
@@ -87,6 +94,15 @@ export function buildVaultFacts({
   }
   (managers?.items ?? []).forEach((item, index) => {
     if (!hasText(item.description)) {
+      return;
+    }
+    // The protocol named again as its own manager ("ether.fi" beside
+    // "ether.fi Management") says nothing its pill has not (QA 059, 063)
+    if (
+      providerName &&
+      (isSameName(item.title?.text, providerName) ||
+        isSameName(item.description.text, providerName))
+    ) {
       return;
     }
     derived.push({
