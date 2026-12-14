@@ -567,3 +567,22 @@ export function buildSwapFavoriteListItems({
     };
   });
 }
+
+/**
+ * The icons the first `rowCount` Favorites rows show while their groups are
+ * closed: a token's logo and network badge, a group's logo.
+ */
+export function getSwapFavoriteRowImageUris(
+  entries: ISwapFavoriteEntry[],
+  rowCount: number,
+): string[] {
+  const uris = entries
+    .slice(0, rowCount)
+    .flatMap((entry) =>
+      entry.kind === 'token'
+        ? [entry.token.logoURI, entry.token.networkLogoURI]
+        : [entry.logoURI],
+    )
+    .filter((uri): uri is string => Boolean(uri));
+  return [...new Set(uris)];
+}

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import memoizee from 'memoizee';
 import { useIntl } from 'react-intl';
 
+import { Image } from '@onekeyhq/components';
 import type { IActionListItemProps } from '@onekeyhq/components';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -33,6 +34,7 @@ import {
   findSwapFavoriteToken,
   findSwapTokenFavorites,
   findSwapTokenListingFavorites,
+  getSwapFavoriteRowImageUris,
   getSwapFavoriteSuggestions,
   getSwapTokenFavoriteKey,
   getSwapWatchlistFavorites,
@@ -380,6 +382,28 @@ export function useSwapTokenSelectorFavorites({
     lookup: lookupToken,
     save: saveTokenDetails,
   });
+  // The first rows are mostly tokens of other networks, whose icons nothing
+  // else in the selector has loaded. Load them with the rows' data, or the
+  // view opens on blank icons that fill in only when they download.
+  const prefetchImageUris = useMemo(
+    () => getSwapFavoriteRowImageUris(entries, SWAP_FAVORITE_PREFETCH_ROWS),
+    [entries],
+  );
+  const preloadedImageUris = useRef(new Set<string>());
+  useEffect(() => {
+    if (!prefetching) {
+      return;
+    }
+    const uris = prefetchImageUris.filter(
+      (uri) => !preloadedImageUris.current.has(uri),
+    );
+    if (!uris.length) {
+      return;
+    }
+    uris.forEach((uri) => preloadedImageUris.current.add(uri));
+    // The token list draws the original images, not resized renditions.
+    void Image.preloadImages(uris.map((uri) => ({ uri, optimize: false })));
+  }, [prefetchImageUris, prefetching]);
 
   // The favorites that stand for a token: its own, and the asset or stock
   // favorites it is the one token of.

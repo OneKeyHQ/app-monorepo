@@ -19,6 +19,7 @@ import {
   findSwapTokenFavorite,
   findSwapTokenFavorites,
   findSwapTokenListingFavorites,
+  getSwapFavoriteRowImageUris,
   getSwapFavoriteSuggestions,
   getSwapWatchlistFavorites,
   resolveSwapFavoriteEntries,
@@ -1049,5 +1050,53 @@ describe('Swap token selector favorites', () => {
 
       expect(group).toMatchObject({ kind: 'group', expanded: true });
     });
+  });
+});
+
+describe('getSwapFavoriteRowImageUris', () => {
+  const tokenEntry = (token: ISwapToken): ISwapFavoriteEntry => ({
+    kind: 'token',
+    favorite: buildSwapFavoriteWatchlistItem(token),
+    aliases: [],
+    token,
+  });
+  const entries: ISwapFavoriteEntry[] = [
+    tokenEntry({
+      ...usdc,
+      logoURI: 'usdc.png',
+      networkLogoURI: 'eth-network.png',
+    }),
+    {
+      kind: 'group',
+      favorite: googlFavorite,
+      symbol: 'GOOGL',
+      name: 'Alphabet',
+      logoURI: 'googl.png',
+      members: [{ token: { ...googlX, logoURI: 'googlx.png' } }],
+    },
+    tokenEntry({
+      ...eth,
+      logoURI: 'eth.png',
+      networkLogoURI: 'eth-network.png',
+    }),
+    tokenEntry({ ...solUsdc, networkLogoURI: 'sol-network.png' }),
+  ];
+
+  it("lists each icon the first rows show once, without a closed group's tokens", () => {
+    expect(getSwapFavoriteRowImageUris(entries, 4)).toEqual([
+      'usdc.png',
+      'eth-network.png',
+      'googl.png',
+      'eth.png',
+      'sol-network.png',
+    ]);
+  });
+
+  it('stops at the given row', () => {
+    expect(getSwapFavoriteRowImageUris(entries, 2)).toEqual([
+      'usdc.png',
+      'eth-network.png',
+      'googl.png',
+    ]);
   });
 });
