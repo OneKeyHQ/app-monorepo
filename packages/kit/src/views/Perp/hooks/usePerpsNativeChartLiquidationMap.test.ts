@@ -8,13 +8,21 @@ import type {
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 
+import { getPerpLiquidationMapBucketGroups } from '../utils/perpLiquidationMap';
+
 import { usePerpsNativeChartLiquidationMap } from './usePerpsNativeChartLiquidationMap';
 
+import type { IPerpLiquidationMapLiveData } from './usePerpLiquidationMapLiveData';
 import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
+import type { IHydromancerLiquidationMap } from '../utils/perpLiquidationMap';
 
 let mockDevModeEnabled = true;
 let mockShowLiquidationMap: boolean | undefined;
 let mockSettings: IPerpsLiquidationMapSettings | undefined;
+let mockPublishableKey: string | undefined;
+let mockIsLiveDataSupported = true;
+let mockLive: IPerpLiquidationMapLiveData = { status: 'idle' };
+const mockLiveParams = jest.fn();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
   useDevSettingsPersistAtom: () => [{ enabled: mockDevModeEnabled }],
@@ -23,10 +31,23 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [
     {
+      liquidationMapPublishableKey: mockPublishableKey,
       liquidationMapSettings: mockSettings,
       showLiquidationMap: mockShowLiquidationMap,
     },
   ],
+}));
+
+jest.mock('./usePerpLiquidationMapLiveData', () => ({
+  usePerpLiquidationMapLiveData: (params: unknown) => {
+    mockLiveParams(params);
+    return mockLive;
+  },
+}));
+
+jest.mock('../utils/perpLiquidationMapClient', () => ({
+  getPerpLiquidationMapLiveKey: (key: string | undefined) =>
+    mockIsLiveDataSupported ? key : undefined,
 }));
 
 jest.mock('@onekeyhq/components', () => ({
@@ -132,6 +153,10 @@ beforeEach(() => {
   mockDevModeEnabled = true;
   mockShowLiquidationMap = true;
   mockSettings = undefined;
+  mockPublishableKey = undefined;
+  mockIsLiveDataSupported = true;
+  mockLive = { status: 'idle' };
+  mockLiveParams.mockClear();
   jest.useFakeTimers();
   jest.setSystemTime(NOW);
 });
@@ -361,5 +386,163 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
     expect(findWhatIfLine(result.current.chartComponents)).toBeUndefined();
     expect(result.current.whatIfLineId).toBeUndefined();
+  });
+
+  describe('with a publishable key', () => {
+    // A fixture in the form of the provider's key; it is not a key.
+    const KEY = 'pk_TEST_FIXTURE';
+    const MARK = 60_000;
+    // Grid levels right below and above the mark: 1.0005 ** 22_011 is 59,989.
+    const side = (levels: number[], notional: string[]) => ({
+      k: levels,
+      t0: notional,
+      count: levels.map(() => 3),
+      iso: levels.map(() => '0'),
+      max: notional,
+    });
+    const makeMap = (
+      revision: string,
+      longNotional: string[],
+    ): IHydromancerLiquidationMap => ({
+      market: 'BTC',
+      revision,
+      grid: { levelWidth: '0.0005', groupSizes: [1] },
+      szDecimals: 5,
+      collateral: 'USDC',
+      markAtSnapshot: String(MARK),
+      tiers: ['0'],
+      groups: {
+        '1': {
+          long: side([22_009, 22_010], longNotional),
+          short: side([22_013, 22_014], ['3000', '4000']),
+        },
+      },
+    });
+    const MAP = makeMap('revision-1', ['1000', '2000']);
+    const PREVIOUS_MAP = makeMap('revision-0', ['500', '2000']);
+    const SNAPSHOT = {
+      snapshotId: 'snapshot-1',
+      // Two minutes into a snapshot, as NOW is.
+      asOf: NOW - 2 * 60_000,
+      nextAtEstimate: NOW - 2 * 60_000 + SNAPSHOT_INTERVAL_MS,
+    };
+    const READY: IPerpLiquidationMapLiveData = {
+      status: 'ready',
+      coin: 'BTC',
+      snapshot: SNAPSHOT,
+      map: MAP,
+    };
+
+    beforeEach(() => {
+      mockPublishableKey = KEY;
+    });
+
+    it("draws the provider's map, without waiting for a price", () => {
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+
+      expect(mockLiveParams).toHaveBeenLastCalledWith({
+        coin: 'BTC',
+        isEnabled: true,
+        publishableKey: KEY,
+        withPrevious: false,
+      });
+      expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
+        getPerpLiquidationMapBucketGroups(MAP),
+      );
+      expect(result.current.card.groups).toEqual(
+        getPerpLiquidationMapBucketGroups(MAP),
+      );
+      expect(result.current.card.snapshotLabel).toBe(
+        'Updates every 12 min · next in ~10 min',
+      );
+
+      // It counts down as the sample map's label does.
+      act(() => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(result.current.card.snapshotLabel).toBe(
+        'Updates every 12 min · next in ~9 min',
+      );
+    });
+
+    it.each([
+      ['loading', { status: 'loading', coin: 'BTC' }],
+      ['refused', { status: 'error', errorReason: 'unknownKey', coin: 'BTC' }],
+      ['no map', { status: 'noMarket', coin: 'BTC', snapshot: SNAPSHOT }],
+      ['another coin', { ...READY, coin: 'ETH' }],
+    ] as const)('never draws sample data in its place: %s', (_, live) => {
+      mockLive = live;
+      const { result } = renderMap(BTC);
+      // A price is what brings the sample map up.
+      reportPrice(result, MARK);
+
+      expect(result.current.chartComponents).toEqual([]);
+      expect(result.current.card.groups).toEqual([]);
+      expect(result.current.card.snapshotLabel).toBeUndefined();
+    });
+
+    it('asks for the snapshot before only for change marks', () => {
+      mockLive = { ...READY, previousMap: PREVIOUS_MAP };
+      const { result, rerender } = renderMap(BTC);
+      const buckets = () =>
+        findMap(result.current.chartComponents)?.props.groups[0]?.buckets ?? [];
+      expect(buckets()[0]?.previousNotionalUsd).toBeUndefined();
+
+      mockSettings = { changes: true };
+      rerender(BTC);
+      expect(mockLiveParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ withPrevious: true }),
+      );
+      expect(buckets().map((bucket) => bucket.previousNotionalUsd)).toEqual([
+        500, 2000, 3000, 4000,
+      ]);
+    });
+
+    it('fades what the price went through since the snapshot was taken', () => {
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+      reportPrice(result, MARK * 1.002);
+
+      expect(
+        findMap(result.current.chartComponents)?.props.tradedPriceRange,
+      ).toEqual({ low: MARK, high: MARK * 1.002 });
+    });
+
+    it('starts the what-if line 1% above the price of the snapshot', () => {
+      mockSettings = { whatIf: true };
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+
+      expect(
+        findMap(result.current.chartComponents)?.props.whatIf?.price,
+      ).toBeCloseTo(MARK * 1.01, 6);
+    });
+
+    it('stays off the provider while the map is off', () => {
+      mockShowLiquidationMap = false;
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+
+      expect(mockLiveParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ isEnabled: false }),
+      );
+      expect(result.current.chartComponents).toEqual([]);
+    });
+
+    it('draws sample data where live data is not supported', () => {
+      mockIsLiveDataSupported = false;
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+      expect(mockLiveParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          isEnabled: false,
+          publishableKey: undefined,
+        }),
+      );
+
+      reportPrice(result, 50_000);
+      expectMapAround(result, 50_000);
+    });
   });
 });

@@ -1,16 +1,24 @@
-import { useCallback, useImperativeHandle, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
   ESwitchSize,
+  Input,
   SegmentControl,
   SizableText,
   Stack,
   Switch,
   XStack,
   YStack,
+  passwordManagerIgnoreProps,
 } from '@onekeyhq/components';
 import type { ISegmentControlLabelState } from '@onekeyhq/components';
 import type {
@@ -34,8 +42,17 @@ import {
   getPerpLiquidationMapPreset,
   getPerpLiquidationMapSettings,
 } from '../utils/perpLiquidationMap';
+import {
+  PerpLiquidationMapClientError,
+  checkPerpLiquidationMapKey,
+  isPerpLiquidationMapLiveDataSupported,
+  isPerpLiquidationMapPublishableKey,
+  isPerpLiquidationMapSecretKey,
+  normalizePerpLiquidationMapKey,
+} from '../utils/perpLiquidationMapClient';
 
 import type { IPerpLiquidationMapPreset } from '../utils/perpLiquidationMap';
+import type { IPerpLiquidationMapClientErrorReason } from '../utils/perpLiquidationMapClient';
 
 type ISettings = Required<IPerpsLiquidationMapSettings>;
 // The map's switch and its presets are one choice: off, a preset, or, once a
@@ -106,6 +123,72 @@ function useSettingsCopy() {
     };
   }, [intl]);
 }
+
+// The copy of the key field. English until the translation catalog has it.
+const KEY_COPY = {
+  title: 'Data source',
+  description:
+    'Enter a Hydromancer publishable key (pk_…) to show live data. Without a key, the map shows sample data.',
+  placeholder: 'pk_…',
+  checking: 'Checking…',
+  connected: 'Connected. The map shows live data.',
+  secretKey:
+    'This is a secret key. Enter a publishable key, which starts with pk_.',
+  malformed: 'A publishable key starts with pk_.',
+  unknownKey: 'Hydromancer doesn’t recognize this key.',
+  originNotAllowed: 'This key isn’t registered for this site: {origin}',
+  unreachable: 'Couldn’t reach Hydromancer. Try again later.',
+};
+// A pause in typing before a key is checked with the provider.
+const KEY_CHECK_DELAY_MS = 500;
+
+type IKeyCheckResult = 'connected' | IPerpLiquidationMapClientErrorReason;
+type IKeyStatus = {
+  tone: 'subdued' | 'success' | 'critical';
+  text: string;
+};
+
+function getKeyStatus({
+  checked,
+  draftKey,
+}: {
+  /** The last key checked with the provider, and how it went. */
+  checked: { key: string; result: IKeyCheckResult } | undefined;
+  draftKey: string;
+}): IKeyStatus | undefined {
+  if (!draftKey) return undefined;
+  if (isPerpLiquidationMapSecretKey(draftKey)) {
+    return { tone: 'critical', text: KEY_COPY.secretKey };
+  }
+  if (!isPerpLiquidationMapPublishableKey(draftKey)) {
+    return { tone: 'critical', text: KEY_COPY.malformed };
+  }
+  if (checked?.key !== draftKey) {
+    return { tone: 'subdued', text: KEY_COPY.checking };
+  }
+  switch (checked.result) {
+    case 'connected':
+      return { tone: 'success', text: KEY_COPY.connected };
+    case 'unknownKey':
+      return { tone: 'critical', text: KEY_COPY.unknownKey };
+    case 'originNotAllowed':
+      return {
+        tone: 'critical',
+        text: KEY_COPY.originNotAllowed.replace(
+          '{origin}',
+          globalThis.location?.origin ?? '',
+        ),
+      };
+    default:
+      return { tone: 'critical', text: KEY_COPY.unreachable };
+  }
+}
+
+const KEY_STATUS_COLORS = {
+  subdued: '$textSubdued',
+  success: '$textSuccess',
+  critical: '$textCritical',
+} as const satisfies Record<IKeyStatus['tone'], string>;
 
 // Grid steps per bar, 0.05% each, as select values.
 const GROUPING_STEP_LABELS = {
@@ -383,14 +466,15 @@ type IDraft = {
   isOn: boolean;
   /** Only what differs from the defaults, as it is saved. */
   settings: IPerpsLiquidationMapSettings | undefined;
+  /** The provider key as typed. */
+  key: string;
 };
-
-const RESET_DRAFT: IDraft = { isOn: false, settings: undefined };
 
 /**
  * The liquidation map's section of the chart settings dialog: off or a preset
- * first, then the settings, modeled on the provider's panel. Like the
- * dialog's own sections, edits stay in a draft until the dialog confirms.
+ * first, then the settings, modeled on the provider's panel, and on web the
+ * provider key that turns sample data into live data. Like the dialog's own
+ * sections, edits stay in a draft until the dialog confirms.
  */
 function PerpLiquidationMapSettingsSection({
   ref,
@@ -399,12 +483,17 @@ function PerpLiquidationMapSettingsSection({
 }: ITradingViewChartSettingsExtraSectionProps) {
   const copy = useSettingsCopy();
   const [
-    { liquidationMapSettings, showLiquidationMap = false },
+    {
+      liquidationMapPublishableKey,
+      liquidationMapSettings,
+      showLiquidationMap = false,
+    },
     setPerpsCustomSettings,
   ] = usePerpsCustomSettingsAtom();
   const [draft, setDraft] = useState<IDraft>(() => ({
     isOn: showLiquidationMap,
     settings: liquidationMapSettings,
+    key: liquidationMapPublishableKey ?? '',
   }));
   const [savedDraft, setSavedDraft] = useState(draft);
   const settings = useMemo(
@@ -435,6 +524,7 @@ function PerpLiquidationMapSettingsSection({
         return current.isOn ? current : { ...current, isOn: true };
       }
       return {
+        ...current,
         isOn: true,
         settings: {
           ...current.settings,
@@ -443,12 +533,57 @@ function PerpLiquidationMapSettingsSection({
       };
     });
   }, []);
+  const handleKeyChange = useCallback((key: string) => {
+    setDraft((current) => ({ ...current, key }));
+  }, []);
+  const isLiveDataSupported = isPerpLiquidationMapLiveDataSupported();
+  const draftKey = normalizePerpLiquidationMapKey(draft.key);
+  const isDraftKeyUsable = isPerpLiquidationMapPublishableKey(draftKey);
+  const [checkedKey, setCheckedKey] = useState<{
+    key: string;
+    result: IKeyCheckResult;
+  }>();
+  // Tells whether the key works on this site before the dialog confirms.
+  useEffect(() => {
+    if (!isSelected || !isLiveDataSupported || !isDraftKeyUsable) {
+      return undefined;
+    }
+    let isCurrent = true;
+    const timer = setTimeout(() => {
+      void checkPerpLiquidationMapKey(draftKey).then(
+        () => {
+          if (isCurrent) setCheckedKey({ key: draftKey, result: 'connected' });
+        },
+        (error: unknown) => {
+          if (isCurrent) {
+            setCheckedKey({
+              key: draftKey,
+              result:
+                error instanceof PerpLiquidationMapClientError
+                  ? error.reason
+                  : 'unexpected',
+            });
+          }
+        },
+      );
+    }, KEY_CHECK_DELAY_MS);
+    return () => {
+      isCurrent = false;
+      clearTimeout(timer);
+    };
+  }, [draftKey, isDraftKeyUsable, isLiveDataSupported, isSelected]);
   const save = useCallback(
     (next: IDraft) => {
+      const key = normalizePerpLiquidationMapKey(next.key);
       void setPerpsCustomSettings((current) => ({
         ...current,
         showLiquidationMap: next.isOn,
         liquidationMapSettings: next.settings,
+        // Only a publishable key is ever saved; anything else typed leaves
+        // the saved key as it was.
+        ...(key === '' || isPerpLiquidationMapPublishableKey(key)
+          ? { liquidationMapPublishableKey: key || undefined }
+          : {}),
       }));
       setSavedDraft(next);
     },
@@ -463,8 +598,14 @@ function PerpLiquidationMapSettingsSection({
         }
       },
       reset: () => {
-        setDraft(RESET_DRAFT);
-        save(RESET_DRAFT);
+        // The key is not a display setting: a reset keeps the saved one.
+        const next: IDraft = {
+          isOn: false,
+          settings: undefined,
+          key: savedDraft.key,
+        };
+        setDraft(next);
+        save(next);
       },
     }),
     [draft, save, savedDraft],
@@ -482,6 +623,7 @@ function PerpLiquidationMapSettingsSection({
   const testID = PerpTestIDs.LiquidationMapSettings;
   // The settings only matter while the map shows.
   const isLocked = disabled || !draft.isOn;
+  const keyStatus = getKeyStatus({ checked: checkedKey, draftKey });
   return (
     <YStack testID={`${testID}-section`}>
       <SettingsGroup title={copy.title}>
@@ -505,6 +647,43 @@ function PerpLiquidationMapSettingsSection({
           />
         </XStack>
       </SettingsGroup>
+
+      {/* Right under the switch: what the map shows depends on it. */}
+      {isLiveDataSupported ? (
+        <SettingsGroup
+          title={KEY_COPY.title}
+          description={KEY_COPY.description}
+        >
+          <YStack px={ROW_INSET} gap="$2">
+            {/* Masked like a password, so it stays out of screen shares. */}
+            <Input
+              testID={`${testID}-key`}
+              size="small"
+              value={draft.key}
+              placeholder={KEY_COPY.placeholder}
+              disabled={disabled}
+              error={keyStatus?.tone === 'critical'}
+              secureTextEntry
+              allowSecureTextEye
+              allowClear
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              {...passwordManagerIgnoreProps}
+              onChangeText={handleKeyChange}
+            />
+            {keyStatus ? (
+              <SizableText
+                testID={`${testID}-key-status`}
+                size="$bodyMd"
+                color={KEY_STATUS_COLORS[keyStatus.tone]}
+              >
+                {keyStatus.text}
+              </SizableText>
+            ) : null}
+          </YStack>
+        </SettingsGroup>
+      ) : null}
 
       <SettingsGroup title={copy.layout} description={copy.layoutHint}>
         <XStack px={ROW_INSET} pb="$2" gap="$2">
@@ -677,7 +856,7 @@ const LIQUIDATION_MAP_SECTION_ID = 'liquidationMap';
 
 /**
  * The chart settings sections the Perps chart adds: the liquidation map's, for
- * perp markets. Only dev mode offers it while the map draws mock data.
+ * perp markets. Only dev mode offers it for now.
  */
 export function usePerpLiquidationMapSettingsSections(isPerpMarket: boolean) {
   const intl = useIntl();

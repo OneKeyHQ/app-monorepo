@@ -26,12 +26,15 @@ import {
   getPerpLiquidationMapSnapshotMinutes,
   getPerpLiquidationMapWhatIf,
 } from '../utils/perpLiquidationMap';
+import { getPerpLiquidationMapLiveKey } from '../utils/perpLiquidationMapClient';
 
+import { usePerpLiquidationMapLiveData } from './usePerpLiquidationMapLiveData';
 import { useActivePerpsChartInstrument } from './usePerpsChartInstrument';
 
 import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 import type { IPerpLiquidationMapCardHandle } from '../components/PerpLiquidationMapCard';
 import type {
+  IHydromancerLiquidationMap,
   IHydromancerLiquidationMapSnapshot,
   IPerpLiquidationMapBucketGroup,
 } from '../utils/perpLiquidationMap';
@@ -64,8 +67,13 @@ function getSnapshotLabel(
 
 interface IMapSource {
   coin: string;
+  /** The price the snapshot was taken at. */
   markPrice: number;
   snapshot: IHydromancerLiquidationMapSnapshot;
+  /** The provider's map. Left out for sample data, which is built from the rest. */
+  map?: IHydromancerLiquidationMap;
+  /** The provider's map of the snapshot before, for change marks. */
+  previousMap?: IHydromancerLiquidationMap;
 }
 
 /**
@@ -99,8 +107,8 @@ export function usePerpLiquidationMapSideColors(
  * components that draw it and its what-if line, and what
  * `PerpLiquidationMapCard` needs to describe the range under the pointer.
  * Its section of the chart settings (`PerpLiquidationMapSettings`) switches
- * and sets it up; only dev mode offers it, and it is drawn from mock data
- * until the backend serves the real map.
+ * and sets it up; only dev mode offers it. It draws sample data, or, on web
+ * once the user has entered a publishable key there, the provider's live map.
  *
  * Defaults to the active trade instrument; a split-view panel passes its own.
  */
@@ -109,8 +117,13 @@ export function usePerpsNativeChartLiquidationMap(
 ) {
   const intl = useIntl();
   const [devSettings] = useDevSettingsPersistAtom();
-  const [{ liquidationMapSettings, showLiquidationMap = false }] =
-    usePerpsCustomSettingsAtom();
+  const [
+    {
+      liquidationMapPublishableKey,
+      liquidationMapSettings,
+      showLiquidationMap = false,
+    },
+  ] = usePerpsCustomSettingsAtom();
   const settings = useMemo(
     () => getPerpLiquidationMapSettings(liquidationMapSettings),
     [liquidationMapSettings],
@@ -122,8 +135,36 @@ export function usePerpsNativeChartLiquidationMap(
   const { coin, mode } = target ?? activeInstrument;
   const isOffered = devSettings.enabled && mode === 'perp' && !!coin;
   const isEnabled = isOffered && showLiquidationMap;
+  const publishableKey = getPerpLiquidationMapLiveKey(
+    liquidationMapPublishableKey,
+  );
+  // With a key the map is the provider's, and sample data is never drawn in
+  // its place: a key that fails leaves the chart without a map.
+  const isLive = !!publishableKey;
+  const live = usePerpLiquidationMapLiveData({
+    coin,
+    isEnabled: isEnabled && isLive,
+    publishableKey,
+    withPrevious: settings.changes,
+  });
+  const liveSource = useMemo((): IMapSource | undefined => {
+    if (live.status !== 'ready' || !live.coin || !live.map || !live.snapshot) {
+      return undefined;
+    }
+    const markPrice = Number(live.map.markAtSnapshot);
+    return Number.isFinite(markPrice) && markPrice > 0
+      ? {
+          coin: live.coin,
+          map: live.map,
+          markPrice,
+          previousMap: live.previousMap,
+          snapshot: live.snapshot,
+        }
+      : undefined;
+  }, [live]);
 
-  const [mapSource, setMapSource] = useState<IMapSource>();
+  const [mockSource, setMockSource] = useState<IMapSource>();
+  const mapSource = isLive ? liveSource : mockSource;
   // For price updates, which arrive outside of rendering.
   const mapSourceRef = useRef(mapSource);
   useEffect(() => {
@@ -157,7 +198,7 @@ export function usePerpsNativeChartLiquidationMap(
     const latestPrice = latestPriceRef.current;
     if (latestPrice?.coin !== coin) return;
     // A snapshot stays anchored on the price at the time it was taken.
-    setMapSource((current) =>
+    setMockSource((current) =>
       current?.coin === coin &&
       current.snapshot.snapshotId === snapshot.snapshotId
         ? current
@@ -165,11 +206,27 @@ export function usePerpsNativeChartLiquidationMap(
     );
   }, [coin, intl]);
   useEffect(() => {
-    if (!isEnabled) return undefined;
+    if (!isEnabled || isLive) return undefined;
     refreshSnapshot();
     const timer = setInterval(refreshSnapshot, SNAPSHOT_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [isEnabled, refreshSnapshot]);
+  }, [isEnabled, isLive, refreshSnapshot]);
+  // Never the label of one coin's snapshot on the chart of another.
+  const liveSnapshot =
+    liveSource?.coin === coin ? liveSource.snapshot : undefined;
+  useEffect(() => {
+    if (!isEnabled || !isLive) return undefined;
+    if (!liveSnapshot) {
+      setSnapshotLabel(undefined);
+      return undefined;
+    }
+    // Counts down to the next snapshot, minute by minute.
+    const updateLabel = () =>
+      setSnapshotLabel(getSnapshotLabel(intl, liveSnapshot, Date.now()));
+    updateLabel();
+    const timer = setInterval(updateLabel, SNAPSHOT_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [intl, isEnabled, isLive, liveSnapshot]);
 
   const isWhatIfShown = isEnabled && settings.whatIf;
   const handlePriceUpdate = useCallback(
@@ -177,7 +234,7 @@ export function usePerpsNativeChartLiquidationMap(
       if (!Number.isFinite(price) || price <= 0) return;
       const isFirstPrice = latestPriceRef.current?.coin !== coin;
       latestPriceRef.current = { coin, price };
-      if (isFirstPrice && isEnabled) refreshSnapshot();
+      if (isFirstPrice && isEnabled && !isLive) refreshSnapshot();
       const source = mapSourceRef.current;
       if (isEnabled && source?.coin === coin) {
         // Updates only when the price reaches a new low or high, so most
@@ -211,7 +268,7 @@ export function usePerpsNativeChartLiquidationMap(
         );
       }
     },
-    [coin, isEnabled, isWhatIfShown, refreshSnapshot],
+    [coin, isEnabled, isLive, isWhatIfShown, refreshSnapshot],
   );
 
   // The chart hands the hovered range straight to the card, so a pointer move
@@ -234,13 +291,19 @@ export function usePerpsNativeChartLiquidationMap(
   const isCurrentSource = isEnabled && mapSource?.coin === coin;
   const groups = useMemo(() => {
     if (!isCurrentSource || !mapSource) return EMPTY_GROUPS;
+    if (mapSource.map) {
+      return getPerpLiquidationMapBucketGroups(
+        mapSource.map,
+        settings.changes ? mapSource.previousMap : undefined,
+      );
+    }
     const map = getMockPerpLiquidationMap({
       coin: mapSource.coin,
       markPrice: mapSource.markPrice,
       snapshotId: mapSource.snapshot.snapshotId,
     });
-    // Mock only: the snapshot before comes from the same seeded mock. The
-    // real map compares with the snapshot it saw before.
+    // Sample data only: the snapshot before comes from the same seeded mock.
+    // The live map compares with the snapshot this page saw before.
     const previousMap = settings.changes
       ? getMockPerpLiquidationMap({
           coin: mapSource.coin,
