@@ -20,6 +20,24 @@
         "reason": "Browser shim for node-fetch delegates directly to native Fetch API globals."
       }
     },
+    "@onekeyhq/shared>posthog-js": {
+      "globals": {
+        "addEventListener": true,
+        "removeEventListener": true
+      },
+      "meta": {
+        "reason": "posthog-js registers lifecycle listeners through a window alias parameter that static policy inference cannot trace."
+      }
+    },
+    "external:../../node_modules/engine.io-client/build/esm/util.js": {
+      "globals": {
+        "clearTimeout": true,
+        "setTimeout": true
+      },
+      "meta": {
+        "reason": "engine.io-client installTimerFunctions binds globalThis.setTimeout and clearTimeout dynamically."
+      }
+    },
     "external:../../node_modules/react-native-web/dist/exports/Dimensions/index.js": {
       "globals": {
         "devicePixelRatio": true,
@@ -28,6 +46,15 @@
       },
       "meta": {
         "reason": "react-native-web Dimensions reads screen dimensions and devicePixelRatio on Web."
+      }
+    },
+    "external:../../node_modules/react-native-web/dist/modules/modality/index.js": {
+      "globals": {
+        "addEventListener": true,
+        "removeEventListener": true
+      },
+      "meta": {
+        "reason": "react-native-web modality passes window to addEventListener(window, ...) helper indirectly, which static policy inference cannot trace."
       }
     },
     "external:../../node_modules/react-virtualized/dist/es/vendor/detectElementResize.js": {

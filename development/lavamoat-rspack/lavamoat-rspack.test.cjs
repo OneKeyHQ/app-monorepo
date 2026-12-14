@@ -1627,3 +1627,147 @@ test('wrapChunkAssets injects _LR delta registration into async webpackChunk.pus
   assert.ok(out, 'async chunk asset should be rewritten');
   assert.match(out, /function\(__lr\)\{__lr\._LR\(JSON\.parse\(/);
 });
+
+test('runtime-kernel allows reassigning minified module/exports params (e.g. t = e.nmd(t)) while keeping require read-only', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const hostGlobal = {
+    Object,
+    Proxy,
+    Math,
+    Date,
+    Error,
+    repairIntrinsics: () => {},
+    LAVAMOAT: {
+      root: '0',
+      options: { lockdown: {} },
+      policy: { resources: { 1: {} } },
+      idmap: [['1', [100]]],
+      ENUM: {
+        NAME_globalThis: 'gt',
+        NAME_scopeTerminator: 'st',
+        NAME_runtimeHandler: 'rh',
+      },
+      endowmentsToolkit: () => ({
+        getEndowmentsForConfig: () => ({}),
+        copyWrappedGlobals: () => {},
+        getBuiltinForConfig: () => ({}),
+      }),
+    },
+  };
+  hostGlobal.globalThis = hostGlobal;
+  class FakeCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  }
+  new Function(
+    'globalThis',
+    'LAVAMOAT',
+    'Compartment',
+    'hardenIntrinsics',
+    kernelSrc,
+  )(hostGlobal, hostGlobal.LAVAMOAT, FakeCompartment, () => {});
+
+  const modObj = { exports: {} };
+  const fakeRequire = () => ({});
+  fakeRequire.nmd = (m) => ({ ...m, loaded: true });
+
+  const ctx = hostGlobal.LAVAMOAT.defaultExport.call(
+    fakeRequire,
+    '1',
+    { t: modObj, r: modObj.exports, e: fakeRequire },
+    modObj,
+  );
+
+  // Simulate strict-mode minified module body executing `t = e.nmd(t)`
+  const fn = new Function(
+    'with(this.st)with(this.rh)with(this.gt){return (()=>{"use strict";t=e.nmd(t);r={ok:true};return {t,r};})()}',
+  );
+  const result = fn.call(ctx);
+  assert.equal(result.t.loaded, true);
+  assert.deepEqual(result.r, { ok: true });
+
+  // Policy require alias `e` must remain read-only after freeze(runtimeHandler)
+  assert.throws(() => {
+    new Function(
+      'with(this.st)with(this.rh)with(this.gt){(()=>{"use strict";e=null;})()}',
+    ).call(ctx);
+  }, TypeError);
+});
+
+test('runtime-kernel guards nullish nested-path endowment shells so optional chaining works', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const makeEndowmentsToolkit = require('lavamoat-core/src/endowmentsToolkit');
+  const hostGlobal = {
+    Object,
+    Proxy,
+    Math,
+    Date,
+    Error,
+    repairIntrinsics: () => {},
+    LAVAMOAT: {
+      root: '0',
+      options: { lockdown: {} },
+      policy: {
+        resources: {
+          1: { globals: { 'expo.isRunningOnQuest': true } },
+          2: { globals: { expo: 'write' } },
+        },
+      },
+      idmap: [],
+      ENUM: {
+        NAME_globalThis: 'gt',
+        NAME_scopeTerminator: 'st',
+        NAME_runtimeHandler: 'rh',
+      },
+      endowmentsToolkit: (opts) => {
+        const tk = makeEndowmentsToolkit(opts);
+        return {
+          ...tk,
+          copyWrappedGlobals: (src, dst) => {
+            Object.defineProperty(dst, 'expo', {
+              get: () => src.expo,
+              set: (v) => {
+                src.expo = v;
+              },
+              enumerable: true,
+              configurable: true,
+            });
+          },
+        };
+      },
+    },
+  };
+  hostGlobal.globalThis = hostGlobal;
+  class FakeCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  }
+  new Function(
+    'globalThis',
+    'LAVAMOAT',
+    'Compartment',
+    'hardenIntrinsics',
+    kernelSrc,
+  )(hostGlobal, hostGlobal.LAVAMOAT, FakeCompartment, () => {});
+
+  const ctx = hostGlobal.LAVAMOAT.defaultExport('1', {});
+  // When hostGlobal.expo is undefined, optional chaining must return undefined
+  assert.equal(ctx.gt.expo?.isRunningOnQuest, undefined);
+
+  // When hostGlobal.expo becomes defined later, only the granted leaf is exposed
+  hostGlobal.expo = { isRunningOnQuest: true, secretToken: 'nope' };
+  assert.equal(ctx.gt.expo?.isRunningOnQuest, true);
+  assert.equal(ctx.gt.expo?.secretToken, undefined);
+});

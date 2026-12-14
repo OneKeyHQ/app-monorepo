@@ -94,6 +94,7 @@ export function createWebConfig({
         enableSri: false,
         splitAsyncPolicy: true,
         staticShims: [
+          path.resolve(__dirname, 'lavamoat-shims/web-intrinsics.js'),
           path.resolve(__dirname, 'lavamoat-shims/lit-symbol-metadata.js'),
         ],
       });

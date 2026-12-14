@@ -108,7 +108,10 @@ export function applyLavaMoatToRspackConfig(
     // stub so initial bundles do not ship a duplicate ~190 KiB copy of `ses`.
     new rspack.NormalModuleReplacementPlugin(
       /[/\\]security[/\\]sesHarden[/\\]loadSes(?:\.[jt]s)?$/,
-      path.resolve(__dirname, 'lavamoat-shims/load-ses-noop.js'),
+      path.resolve(
+        REPO_ROOT,
+        'packages/shared/src/security/sesHarden/loadSesNoop.ts',
+      ),
     ),
   );
 

@@ -525,8 +525,15 @@ async function waitForMarketListReady(cdp, timeoutMs) {
     cdp,
     () => {
       const perfGlobal = globalThis;
-      const readyAt = Number(perfGlobal.__onekeyMarketListReadyAt);
-      const readyCount = Number(perfGlobal.__onekeyMarketListReadyCount);
+      const dataset = document.documentElement?.dataset;
+      const readyAt = Number(
+        perfGlobal.__onekeyMarketListReadyAt ??
+          dataset?.onekeyMarketListReadyAt,
+      );
+      const readyCount = Number(
+        perfGlobal.__onekeyMarketListReadyCount ??
+          dataset?.onekeyMarketListReadyCount,
+      );
       if (
         Number.isFinite(readyAt) &&
         readyAt > 0 &&
@@ -545,8 +552,14 @@ async function waitForMarketListReady(cdp, timeoutMs) {
 
   return evaluateViaCdp(cdp, () => {
     const perfGlobal = globalThis;
-    const readyAt = Number(perfGlobal.__onekeyMarketListReadyAt);
-    const readyCount = Number(perfGlobal.__onekeyMarketListReadyCount);
+    const dataset = document.documentElement?.dataset;
+    const readyAt = Number(
+      perfGlobal.__onekeyMarketListReadyAt ?? dataset?.onekeyMarketListReadyAt,
+    );
+    const readyCount = Number(
+      perfGlobal.__onekeyMarketListReadyCount ??
+        dataset?.onekeyMarketListReadyCount,
+    );
     const domTokenItemCount = document.querySelectorAll(
       '[data-testid^="market-token-item-"]',
     ).length;

@@ -298,6 +298,18 @@ const rootGlobalAliases = [
 ];
 const repairsAvailable = keys(LAVAMOAT.repairs || {});
 
+const createNullishShellDescriptor = (rootKey, shell) => ({
+  get() {
+    const hostVal = rootCompartmentGlobalThis[rootKey];
+    if (hostVal === undefined || hostVal === null) {
+      return hostVal;
+    }
+    return shell;
+  },
+  enumerable: true,
+  configurable: true,
+});
+
 const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
   allCompartmentGlobals.add(packageCompartmentGlobal);
   if (resourceId === LAVAMOAT.root) {
@@ -364,6 +376,36 @@ const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
       create(null),
       getOwnPropertyDescriptors(endowments),
     );
+    // Guard synthetic nested-path endowment shells when the host root global
+    // is nullish or writable (e.g. `globalThis.expo?.isRunningOnQuest` on Web).
+    // Applying on `descriptors` avoids redefining non-configurable properties
+    // such as `document` on `endowments`.
+    const policyGlobalKeys = keys(packagePolicy.globals);
+    for (let i = 0; i < policyGlobalKeys.length; i += 1) {
+      const gKey = policyGlobalKeys[i];
+      const dotIdx = gKey.indexOf('.');
+      if (dotIdx > 0) {
+        const rootKey = gKey.slice(0, dotIdx);
+        if (
+          !Object.prototype.hasOwnProperty.call(packagePolicy.globals, rootKey)
+        ) {
+          const existingDesc = descriptors[rootKey];
+          const shell =
+            existingDesc && 'value' in existingDesc
+              ? existingDesc.value
+              : undefined;
+          if (
+            shell &&
+            typeof shell === 'object' &&
+            (rootCompartmentGlobalThis[rootKey] === undefined ||
+              rootCompartmentGlobalThis[rootKey] === null ||
+              knownWritableFields.has(rootKey))
+          ) {
+            descriptors[rootKey] = createNullishShellDescriptor(rootKey, shell);
+          }
+        }
+      }
+    }
     for (let i = 0; i < globalAliases.length; i += 1) {
       descriptors[globalAliases[i]] = { value: packageCompartmentGlobal };
     }
@@ -494,10 +536,24 @@ const lavamoatRuntimeWrapper = function lavamoatRuntimeWrapper(
 
   const runtimeHandler = assign(create(null), runtimeKit, overrides);
 
-  defineProperty(runtimeHandler, 'module', {
-    get: () => module,
-    set: () => {},
-  });
+  const reqKeys = new Set(['__webpack_require__']);
+  if (__webpack_require__) {
+    const kitKeys = keys(runtimeKit);
+    for (let i = 0; i < kitKeys.length; i += 1) {
+      if (runtimeKit[kitKeys[i]] === __webpack_require__) {
+        reqKeys.add(kitKeys[i]);
+      }
+    }
+  }
+
+  let moduleReference = module;
+  const moduleDescriptor = {
+    get: () => moduleReference,
+    set: (value) => {
+      moduleReference = value;
+    },
+  };
+  defineProperty(runtimeHandler, 'module', moduleDescriptor);
 
   let exportsReference = runtimeHandler.exports;
   defineProperty(runtimeHandler, 'exports', {
@@ -506,6 +562,28 @@ const lavamoatRuntimeWrapper = function lavamoatRuntimeWrapper(
       exportsReference = value;
     },
   });
+
+  // Minified module wrappers rename `(module, exports, __webpack_require__)`
+  // to short identifiers like `(t, r, e)`. Preserve parameter reassignment
+  // semantics (e.g. `t = e.nmd(t)` in lodash/isBuffer) after freeze() while
+  // keeping policyRequire keys read-only.
+  const allKitKeys = keys(runtimeKit);
+  for (let i = 0; i < allKitKeys.length; i += 1) {
+    const key = allKitKeys[i];
+    if (key === 'module' || key === 'exports' || reqKeys.has(key)) {
+      // handled above or kept frozen for policyRequire
+    } else if (rawModule !== undefined && runtimeKit[key] === rawModule) {
+      defineProperty(runtimeHandler, key, moduleDescriptor);
+    } else {
+      let paramRef = runtimeKit[key];
+      defineProperty(runtimeHandler, key, {
+        get: () => paramRef,
+        set: (value) => {
+          paramRef = value;
+        },
+      });
+    }
+  }
 
   freeze(runtimeHandler);
 

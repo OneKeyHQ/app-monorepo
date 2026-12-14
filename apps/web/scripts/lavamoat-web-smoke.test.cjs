@@ -15,6 +15,10 @@ const REPO_ROOT = path.resolve(__dirname, '../../..');
 const WEB_DIR = path.resolve(__dirname, '..');
 const WEB_BUILD_DIR = path.join(WEB_DIR, 'web-build');
 const POLICY_LOCATION = path.join(REPO_ROOT, 'lavamoat/rspack/web');
+const WEB_INTRINSICS_SHIM = path.join(
+  REPO_ROOT,
+  'development/rspack/lavamoat-shims/web-intrinsics.js',
+);
 const LIT_SYMBOL_METADATA_SHIM = path.join(
   REPO_ROOT,
   'development/rspack/lavamoat-shims/lit-symbol-metadata.js',
@@ -104,8 +108,8 @@ test('default production Web Rspack config enables LavaMoat without duplicating 
   );
   assert.deepEqual(
     lavamoatPlugin?.options?.staticShims,
-    [LIT_SYMBOL_METADATA_SHIM],
-    'LavaMoatRspackPlugin must register the Lit Symbol.metadata pre-harden shim',
+    [WEB_INTRINSICS_SHIM, LIT_SYMBOL_METADATA_SHIM],
+    'LavaMoatRspackPlugin must register Web intrinsics and Lit Symbol.metadata pre-harden shims',
   );
 });
 
@@ -132,6 +136,41 @@ test('ONEKEY_LAVAMOAT=0 kill-switch disables LavaMoat in production Web Rspack c
     true,
     'kill-switch Web build must still keep InjectManifest',
   );
+});
+
+test('web-intrinsics staticShim installs missing Array.prototype.toSorted/toReversed before hardenIntrinsics()', () => {
+  const shimSource = fs.readFileSync(WEB_INTRINSICS_SHIM, 'utf8');
+  const script = `
+    require('ses');
+    delete Array.prototype.toSorted;
+    delete Array.prototype.toReversed;
+    repairIntrinsics({
+      consoleTaming: 'unsafe',
+      errorTaming: 'unsafe',
+      evalTaming: 'no-eval',
+      overrideTaming: 'severe',
+      stackFiltering: 'concise',
+    });
+    ${shimSource}
+    hardenIntrinsics();
+    if (!Object.isFrozen(Array.prototype)) {
+      throw new Error('Array.prototype must be frozen after hardenIntrinsics()');
+    }
+    const sorted = [3, 1, 2].toSorted((a, b) => a - b);
+    if (sorted.join(',') !== '1,2,3') {
+      throw new Error('toSorted shim failed');
+    }
+    const reversed = [1, 2, 3].toReversed();
+    if (reversed.join(',') !== '3,2,1') {
+      throw new Error('toReversed shim failed');
+    }
+    // Re-running app bootstrap webIntrinsics.js after freeze must be a no-op.
+    require('./packages/shared/src/polyfills/webIntrinsics.js');
+  `;
+  execFileSync(process.execPath, ['-e', script], {
+    cwd: REPO_ROOT,
+    stdio: 'pipe',
+  });
 });
 
 test('lit-symbol-metadata staticShim warms up Symbol.metadata before hardenIntrinsics()', () => {

@@ -75,7 +75,12 @@ function toCompactId(id) {
 }
 
 function emitJsonParse(value) {
-  return `JSON.parse(${JSON.stringify(stableStringify(value))})`;
+  const escapedLiteral = JSON.stringify(stableStringify(value))
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  return `JSON.parse(${escapedLiteral})`;
 }
 
 function createGlobalStringTable(initialGlobals = []) {
