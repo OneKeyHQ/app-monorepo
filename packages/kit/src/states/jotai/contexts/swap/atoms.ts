@@ -562,6 +562,7 @@ export const {
   address?: string;
   receivingAddress?: string;
   quoteRequestId?: string;
+  streamStartedAt?: number;
   manualRefresh?: boolean;
   hasMultiplierMismatch?: boolean;
   multiplierMismatch?: { from: boolean; to: boolean };

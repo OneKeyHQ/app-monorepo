@@ -37,11 +37,13 @@ export function SimpleMarketPortfolio({
   coin,
   position,
   positionAccountAddress,
+  entry,
   initialTab,
 }: {
   coin: string;
   position?: IPerpsAssetPosition;
   positionAccountAddress?: string;
+  entry?: object;
   initialTab?: IPerpSimplePortfolioTab;
 }) {
   const intl = useIntl();
@@ -121,13 +123,19 @@ export function SimpleMarketPortfolio({
         return `${label}${separator}${formatLocalizedNumberString(price)}`;
       },
     );
-  if (!position && orders.length === 0 && twapOrders.length === 0) return null;
+  let positionCount: number | undefined = position ? 1 : 0;
+  if (!position && accountAddress && !positionAccountAddress)
+    positionCount = undefined;
+  if (positionCount === 0 && orders.length === 0 && twapOrders.length === 0)
+    return null;
   return (
     <YStack gap="$3">
       <SimplePortfolioTabs
-        positionCount={position ? 1 : 0}
+        key={accountAddress}
+        positionCount={positionCount}
         orderCount={orders.length + twapOrders.length}
         testIDPrefix="perps-simple-market"
+        entry={entry}
         initialTab={initialTab}
       >
         {(activePortfolioTab) => (
