@@ -2587,19 +2587,28 @@ export default class ServiceSwap extends ServiceBase {
     );
     // An early answer leaves this read with no one waiting on it.
     void holdings.catch(() => undefined);
-    try {
-      const early = await this.decideStockTopUpSourceOnPayNetwork({
+    // Whichever lands first decides: an early pick is always the one the read
+    // of every network would make, so a stalled pay network read never holds
+    // back a full read that is already in.
+    const early = await Promise.race([
+      this.decideStockTopUpSourceOnPayNetwork({
         stockFunding,
         targetNetworkId,
         neededUsd,
         scan,
-      });
-      // With nothing picked, the full read below still falls back to the pay
-      // network's native token.
-      if (early?.settled && early.token) return early.token;
-    } catch {
-      // The read of every network below decides instead.
-    }
+      }).then(
+        (pick) => (pick?.settled ? pick.token : undefined),
+        // The read of every network below decides instead.
+        () => undefined,
+      ),
+      holdings.then(
+        () => undefined,
+        () => undefined,
+      ),
+    ]);
+    // With nothing picked, the full read below still falls back to the pay
+    // network's native token.
+    if (early) return early;
     const [{ canSwapOnTargetNetwork }, read] = await Promise.all([
       scan,
       holdings,
@@ -2875,11 +2884,6 @@ export default class ServiceSwap extends ServiceBase {
                 STOCK_FUNDING_SOURCE_MIN_USD,
               ))),
       );
-      // A choice with a shortfall asks for the fee reserve of every network
-      // holding a native token. It is memoized, so ask for it now.
-      if (tokens.some((token) => token.isNative)) {
-        void this.fetchSwapNativeTokenConfig({ networkId: account.networkId });
-      }
       return tokens;
     },
     {

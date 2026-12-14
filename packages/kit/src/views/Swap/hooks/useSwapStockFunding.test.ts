@@ -163,6 +163,22 @@ it('retains manual edit ownership if risk settings change during discovery', asy
   expect(mockSelectFromToken).not.toHaveBeenCalled();
 });
 
+it('leaves From to the user after a pick then clear on another account', async () => {
+  const { rerender } = renderHook(() => useSwapStockFunding(params));
+  const opener = mockAccount;
+  mockAccount = { ...opener, indexedAccountId: 'other' };
+  rerender();
+  act(() => {
+    mockStore.set(swapSelectFromTokenAtom(), toToken);
+    mockStore.set(swapSelectFromTokenAtom(), undefined);
+  });
+  mockAccount = opener;
+  rerender();
+  expect(mockStore.get(swapStockFundingSourceLoadingAtom())).toBe(false);
+  await act(async () => resolve(fromToken));
+  expect(mockSelectFromToken).not.toHaveBeenCalled();
+});
+
 it('fills From while preserving an amount typed during discovery', async () => {
   renderHook(() => useSwapStockFunding(params));
   mockStore.set(swapFromTokenAmountAtom(), { value: '10', isInput: true });

@@ -53,6 +53,16 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
     selectedAccountKey !== undefined &&
     selectedAccountKey !== stockFunding?.accountKey;
 
+  // Once From changes, on this account or while another one is selected, it
+  // is the user's and is never filled in.
+  useEffect(() => {
+    if (!stockFunding || !importToToken || !store) return;
+    return store.sub(swapSelectFromTokenAtom(), () => {
+      fromSelectionChanged.current = true;
+      store.set(swapStockFundingSourceLoadingAtom(), false);
+    });
+  }, [stockFunding, importToToken, store]);
+
   useEffect(() => {
     if (!stockFunding || !importToToken || !store) return;
     const setSourceLoading = (loading: boolean) =>
@@ -65,10 +75,6 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
     // Set synchronously: the token selector preload, an effect later in the
     // same commit, reads it to stay out of this lookup's way.
     setSourceLoading(!fromSelectionChanged.current);
-    const unsubscribe = store.sub(swapSelectFromTokenAtom(), () => {
-      fromSelectionChanged.current = true;
-      setSourceLoading(false);
-    });
     let timedOut = false;
     const loadingTimer = setTimeout(() => {
       timedOut = true;
@@ -149,7 +155,6 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
     return () => {
       cancelled = true;
       clearTimeout(loadingTimer);
-      unsubscribe();
       setSourceLoading(false);
     };
   }, [

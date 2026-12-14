@@ -594,14 +594,12 @@ describe('stock top-up source', () => {
     expect(checkStable).toHaveBeenCalledWith({
       list: [{ networkId: 'evm--1', contractAddressList: ['0xusdc'] }],
     });
-    // A network holding its native token has its fee reserve read ahead of
-    // a choice that names a shortfall; one without has it never read.
-    expect(reserve).toHaveBeenCalledWith({ networkId: 'evm--56' });
-    expect(reserve).not.toHaveBeenCalledWith({ networkId: 'evm--1' });
     // The pay token list's own swap entry still only looks elsewhere.
     await expect(service.getStockFundingFromToken(params)).resolves.toEqual(
       usdc,
     );
+    // Fee reserves are read only for a choice that names a shortfall.
+    expect(reserve).not.toHaveBeenCalled();
   });
 
   it('prefers a holding that covers what the buy is short of', async () => {
@@ -742,6 +740,27 @@ describe('stock top-up source', () => {
       });
       expect(await settles(source)).toBe(false);
       release();
+      await expect(source).resolves.toEqual(ethUsdc);
+    });
+
+    it('answers from every network when a read only the early pick needs stalls', async () => {
+      const { service, fetchTokens, release } = createPayFirstService(
+        [{ ...bnb, balanceParsed: '0.02', fiatValue: '12' }],
+        'stale-account',
+      );
+      const payNetworkRead = fetchTokens.getMockImplementation();
+      fetchTokens.mockImplementation(async (request) =>
+        request.accountId === 'stale-account'
+          ? new Promise<never>(() => undefined)
+          : (payNetworkRead?.(request) ?? []),
+      );
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        neededUsd: '9',
+      });
+      release();
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(await settles(source)).toBe(true);
       await expect(source).resolves.toEqual(ethUsdc);
     });
 
