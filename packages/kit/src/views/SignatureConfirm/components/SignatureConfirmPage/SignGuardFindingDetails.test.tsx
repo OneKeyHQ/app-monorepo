@@ -19,13 +19,7 @@ import type { ISignGuardLine, ISignGuardVerdict } from './signGuardVerdict';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({
-      id,
-      defaultMessage,
-    }: {
-      id: string;
-      defaultMessage?: string;
-    }) => defaultMessage ?? id,
+    formatMessage: ({ id }: { id: string }) => id,
   }),
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -242,7 +236,7 @@ describe('useSignGuardFindingDetails', () => {
     ).toEqual([
       `GoPlus: ${ETranslations.global_malicious}`,
       `Blockaid: ${ETranslations.global_malicious}`,
-      'Scam Sniffer: No record',
+      `Scam Sniffer: ${ETranslations.sign_guard_source_no_record__title}`,
     ]);
     fireEvent.click(screen.getByText('back'));
     expect(screen.queryByTestId('sign-guard-site-details')).toBeNull();
