@@ -618,6 +618,7 @@ export function useTokenListReactivePipeline(
                     fiat?.balanceMultiplier ?? token.balanceMultiplier,
                 },
                 balanceParsed: isLive ? fiat?.balanceParsed : undefined,
+                fiatValue: isLive ? fiat?.fiatValue : undefined,
               };
             });
         });
