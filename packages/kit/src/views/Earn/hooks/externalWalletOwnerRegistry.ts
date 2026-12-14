@@ -98,6 +98,34 @@ function collectSelected(
   );
 }
 
+// The address each key resolves to, by VaultBase's rules: the key's own
+// pick, else the chain family's pick or first address, else the key's first
+// address. With no pick a wallet that reorders its addresses resolves another
+function collectResolved(
+  selected?: Record<string, number>,
+  connected?: Record<string, string>,
+) {
+  if (!connected) return undefined;
+  const pick = (key: string, fallbackIndex: number) => {
+    const addresses = connected[key]?.split(',').filter(Boolean) ?? [];
+    return (
+      addresses[selected?.[key] ?? fallbackIndex] ||
+      addresses[fallbackIndex] ||
+      ''
+    );
+  };
+  return collectAddresses(
+    Object.fromEntries(
+      Object.keys(connected).map((key) => {
+        const impl = key.includes('--')
+          ? networkUtils.getNetworkImpl({ networkId: key })
+          : key;
+        return [key, pick(key, -1) || pick(impl, 0) || pick(key, 0)];
+      }),
+    ),
+  );
+}
+
 function isStringRecord(value: unknown): value is Record<string, string> {
   return Boolean(
     value &&
@@ -160,6 +188,7 @@ export function getExternalAccountIdentity(
     collectAddresses(addresses),
     collectAddresses(connected),
     collectSelected(selected, connected),
+    collectResolved(selected, connected),
   ]);
 }
 
@@ -215,12 +244,4 @@ export function hasExternalWalletOwner(token: string) {
   return [...owners.values()].some((byIdentity) =>
     [...byIdentity.values()].includes(token),
   );
-}
-
-export function matchesExternalWalletOwner(
-  accountId: string,
-  identity: string | undefined,
-  token: string,
-) {
-  return Boolean(identity && owners.get(accountId)?.get(identity) === token);
 }
