@@ -4,11 +4,27 @@ import type { PropsWithChildren } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { TwapScheduleControls } from './TwapFormControls';
+import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import {
+  TwapProviderAndActionSection,
+  TwapScheduleControls,
+} from './TwapFormControls';
+import { showTwapSchedulePreviewSheet } from './TwapSchedulePreview';
 
 jest.mock('@onekeyhq/components', () => {
-  function MockBox({ children }: PropsWithChildren) {
-    return <div>{children}</div>;
+  function MockBox({
+    children,
+    onPress,
+  }: PropsWithChildren<{ onPress?: () => void }>) {
+    return onPress ? (
+      <div role="button" tabIndex={0} onClick={onPress} onKeyDown={onPress}>
+        {children}
+      </div>
+    ) : (
+      <div>{children}</div>
+    );
   }
   function MockText({ children }: PropsWithChildren) {
     return <span>{children}</span>;
@@ -61,6 +77,7 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) => id,
+    formatNumber: (value: number) => String(value),
   }),
 }));
 
@@ -83,7 +100,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapRecipientAddressSetting: () => undefined,
+  useSwapRecipientAddressSetting: () => [false],
 }));
 
 jest.mock('../../hooks/useSwapAccount', () => ({
@@ -263,5 +280,46 @@ describe('TwapScheduleControls parts input', () => {
       />,
     );
     expect(input.value).toBe('4');
+  });
+});
+
+describe('TwapProviderAndActionSection schedule sheet', () => {
+  const usdc = {
+    networkId: 'evm--1',
+    contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    symbol: 'USDC',
+    decimals: 6,
+  } as ISwapToken;
+  const eth = {
+    networkId: 'evm--1',
+    contractAddress: '',
+    symbol: 'ETH',
+    decimals: 18,
+    isNative: true,
+  } as ISwapToken;
+
+  it('estimates the parts from the "to" amount the form shows while a new quote is on its way', () => {
+    render(
+      <TwapProviderAndActionSection
+        fromToken={usdc}
+        toToken={eth}
+        fromAmount="6"
+        numberOfParts={2}
+        intervalSeconds={3600}
+        totalDurationSeconds={7200}
+        quote={undefined}
+        displayToAmount="0.004"
+        quoteLoading
+        formError={ESwapTwapFormError.NONE}
+        showMobileScheduleRow
+        onReviewPress={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('swap_twap_schedule__title'));
+
+    expect(showTwapSchedulePreviewSheet).toHaveBeenCalledWith(
+      expect.objectContaining({ fromAmount: '6', toAmount: '0.004' }),
+    );
   });
 });
