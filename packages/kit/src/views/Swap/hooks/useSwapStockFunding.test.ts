@@ -17,7 +17,11 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import { useSwapStockFunding } from './useSwapStockFunding';
 
 let mockStore = createStore();
-let mockAccount = {
+let mockAccount: {
+  walletId?: string;
+  indexedAccountId?: string;
+  deriveType?: string;
+} = {
   walletId: 'wallet',
   indexedAccountId: 'account',
   deriveType: 'default',
@@ -44,6 +48,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockReserveGas(params),
     },
   },
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useSelectedAccount: () => ({ selectedAccount: mockAccount }),
 }));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions',
@@ -332,6 +339,65 @@ describe('pay side while the source is looked up', () => {
     expect(loading()).toBe(false);
     await act(async () => resolve(fromToken));
     expect(loading()).toBe(false);
+  });
+
+  it('stops loading after 10 seconds and drops an answer that comes later', async () => {
+    jest.useFakeTimers();
+    try {
+      renderHook(() => useSwapStockFunding(params));
+      act(() => {
+        jest.advanceTimersByTime(9999);
+      });
+      expect(loading()).toBe(true);
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(loading()).toBe(false);
+      await act(async () => resolve(fromToken));
+      expect(mockSelectFromToken).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('stops loading as soon as another account is selected', () => {
+    const { rerender } = renderHook(() => useSwapStockFunding(params));
+    expect(loading()).toBe(true);
+    mockAccount = { ...mockAccount, indexedAccountId: 'other' };
+    rerender();
+    expect(loading()).toBe(false);
+  });
+
+  it('looks the source up again when the account is selected again', async () => {
+    const { rerender } = renderHook(() => useSwapStockFunding(params));
+    const opener = mockAccount;
+    mockAccount = { ...opener, indexedAccountId: 'other' };
+    rerender();
+    expect(loading()).toBe(false);
+    mockAccount = opener;
+    rerender();
+    expect(loading()).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    await act(async () => resolve(fromToken));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken),
+    );
+    expect(mockSelectFromToken).toHaveBeenCalledTimes(1);
+    expect(loading()).toBe(false);
+  });
+
+  it('looks nothing up while another account is selected', () => {
+    mockAccount = { ...mockAccount, indexedAccountId: 'other' };
+    renderHook(() => useSwapStockFunding(params));
+    expect(loading()).toBe(false);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps loading while the selected account is being read again', () => {
+    const { rerender } = renderHook(() => useSwapStockFunding(params));
+    mockAccount = {};
+    rerender();
+    expect(loading()).toBe(true);
   });
 
   it('does not load for other Swap entries', () => {
