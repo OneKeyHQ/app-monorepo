@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import type { EPageType, IElement } from '@onekeyhq/components';
+import type { EPageType } from '@onekeyhq/components';
 import {
   BUTTON_DISABLED_COLORS,
   Button,
@@ -122,7 +122,10 @@ import { isQuoteRequestForStockTrade } from '../../utils/swapStockTradeControl';
 
 import SwapActionsState from './SwapActionsState';
 import { SwapAmountKeypad } from './SwapAmountKeypad';
-import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
+import {
+  useSwapAmountKeypadPane,
+  useSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import {
   SwapSettingsHeaderButton,
   SwapStockHeaderRightActionContainer,
@@ -1738,17 +1741,15 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
-  // Where this page's column is on screen, so the pay amount's keypad keeps
-  // to it (an iPad split view's left column)
-  const paneRef = useRef<IElement | null>(null);
-  const measurePane = useCallback(() => {
-    paneRef.current?.measureInWindow((x, _y, width) => {
-      amountKeypadStore?.setState({
-        paneX: Math.round(x),
-        paneWidth: Math.round(width),
-      });
-    });
-  }, [amountKeypadStore]);
+  // The pay amount's keypad keeps to this page's column, or beside the chart
+  // on an iPad to the ticket's
+  const {
+    pageRef: paneRef,
+    formRef: ticketColumnRef,
+    measurePane,
+  } = useSwapAmountKeypadPane(
+    !!evenPanes && !!chartPanelCapable && !chartPanelHidden && !embedded,
+  );
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -1820,6 +1821,8 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
 
   const stockTicketColumn = (
     <YStack
+      ref={ticketColumnRef}
+      onLayout={measurePane}
       flexGrow={STOCK_TWO_PANE_TICKET_GROW}
       flexShrink={1}
       flexBasis={SWAP_TWO_PANE_FORM_WIDTH}

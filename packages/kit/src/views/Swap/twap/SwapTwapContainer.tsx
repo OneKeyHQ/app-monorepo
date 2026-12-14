@@ -48,6 +48,7 @@ import type {
 
 import { SwapThirdPartyNotice } from '../components/SwapThirdPartyNotice';
 import { useSwapAddressInfo } from '../hooks/useSwapAccount';
+import { useSwapAmountKeypadPane } from '../pages/components/SwapAmountKeypadContext';
 import SwapHeaderRightActionContainer from '../pages/components/SwapHeaderRightActionContainer';
 import { useSwapHistoryScrollToTop } from '../pages/components/SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from '../pages/components/SwapProTabListContainer';
@@ -141,6 +142,16 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const desktopScrollViewRef = useRef<ScrollViewInstance>(null);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const tabBarOffset = useScrollContentTabBarOffset();
+  // The pay amount's keypad keeps to this page's column, or beside the side
+  // pane on an iPad to the form's
+  const {
+    hasKeypad,
+    pageRef: keypadPageRef,
+    formRef: keypadFormRef,
+    measurePane,
+  } = useSwapAmountKeypadPane(
+    !!evenPanes && !!twoPaneCapable && !twoPaneHidden,
+  );
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [forceOrdersPanel, setForceOrdersPanel] = useState(false);
@@ -492,7 +503,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const twoPaneShown = !!twoPaneCapable && !twoPaneHidden;
   const mobileFormControls = renderFormControls(!twoPaneShown);
 
-  return (
+  const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
@@ -533,6 +544,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         {twoPaneCapable ? (
           <XStack flexWrap="wrap" columnGap={SWAP_TWO_PANE_GAP}>
             <YStack
+              ref={keypadFormRef}
+              onLayout={measurePane}
               flexGrow={SWAP_TWO_PANE_FORM_GROW}
               flexShrink={1}
               flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
@@ -623,6 +636,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         {twoPaneCapable ? null : thirdPartyNotice}
       </YStack>
     </Keyboard.AwareScrollView>
+  );
+  if (!hasKeypad) return page;
+  return (
+    <YStack flex={1} ref={keypadPageRef} onLayout={measurePane}>
+      {page}
+    </YStack>
   );
 });
 

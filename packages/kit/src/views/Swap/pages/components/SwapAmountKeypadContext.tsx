@@ -1,8 +1,16 @@
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { Keyboard } from 'react-native';
 
+import type { IElement } from '@onekeyhq/components';
 import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
@@ -103,6 +111,48 @@ export const SwapAmountKeypadContext = createContext<
 
 export function useSwapAmountKeypadStore() {
   return useContext(SwapAmountKeypadContext);
+}
+
+// The trade pages' horizontal padding ($5), in points.
+const SWAP_PAGE_PADDING_X = 20;
+
+// The column the keypad keeps to, from a measured view: the page itself, or
+// the form beside a second pane widened by the page's padding on both sides,
+// which runs from the window's edge to where the pane starts.
+export function toSwapAmountKeypadPane(
+  rect: { x: number; width: number },
+  { pagePaddingX }: { pagePaddingX: number },
+): Pick<ISwapAmountKeypadState, 'paneX' | 'paneWidth'> {
+  return {
+    paneX: Math.round(rect.x - pagePaddingX),
+    paneWidth: Math.round(rect.width + pagePaddingX * 2),
+  };
+}
+
+// Tells the keypad which column it keeps to. Beside a second pane (an iPad
+// in landscape) that's the form's column, so the keys and the button over
+// them never cover the pane; otherwise the page's.
+export function useSwapAmountKeypadPane(keepToForm: boolean) {
+  const store = useSwapAmountKeypadStore();
+  const pageRef = useRef<IElement | null>(null);
+  const formRef = useRef<IElement | null>(null);
+  const measurePane = useCallback(() => {
+    const target = keepToForm ? formRef.current : pageRef.current;
+    target?.measureInWindow((x, _y, width) => {
+      store?.setState(
+        toSwapAmountKeypadPane(
+          { x, width },
+          { pagePaddingX: keepToForm ? SWAP_PAGE_PADDING_X : 0 },
+        ),
+      );
+    });
+  }, [keepToForm, store]);
+  // The column changes without a layout of the measured view when a pane
+  // comes or goes beside an unchanged form
+  useEffect(() => {
+    measurePane();
+  }, [measurePane]);
+  return { hasKeypad: Boolean(store), pageRef, formRef, measurePane };
 }
 
 // Swap & Bridge types the pay amount on the in-app keypad; Limit keeps the

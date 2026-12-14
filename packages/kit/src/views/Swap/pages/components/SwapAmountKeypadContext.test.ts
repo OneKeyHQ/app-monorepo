@@ -2,7 +2,10 @@
 // while it is up and only when the touch didn't start on the pay card, and a
 // drag of the page does the same; the button is measured by whichever
 // measurer registered last.
-import { createSwapAmountKeypadStore } from './SwapAmountKeypadContext';
+import {
+  createSwapAmountKeypadStore,
+  toSwapAmountKeypadPane,
+} from './SwapAmountKeypadContext';
 
 import type { GestureResponderEvent } from 'react-native';
 
@@ -101,4 +104,22 @@ it('the slot button puts the raised keypad away as it acts, and leaves a lowered
   store.setRaised(true);
   store.lower();
   expect(dismiss).toHaveBeenCalledTimes(1);
+});
+
+describe('toSwapAmountKeypadPane', () => {
+  // iPad landscape: the form column starts 20pt in (the page padding) and
+  // the pane beside it starts 20pt after the form (the gap). The keys run from
+  // the window's edge to where the pane starts, so they never cover the pane
+  // and the button over them lines up with the form.
+  it('keeps the keys to the form column, padded like the page', () => {
+    expect(
+      toSwapAmountKeypadPane({ x: 20, width: 646 }, { pagePaddingX: 20 }),
+    ).toEqual({ paneX: 0, paneWidth: 686 });
+  });
+
+  it('spans the measured page when there is no pane beside the form', () => {
+    expect(
+      toSwapAmountKeypadPane({ x: 0, width: 1372.4 }, { pagePaddingX: 0 }),
+    ).toEqual({ paneX: 0, paneWidth: 1372 });
+  });
 });

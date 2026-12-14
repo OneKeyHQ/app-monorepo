@@ -30,6 +30,11 @@ import {
 import { fitSwapAmountKeypad } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountKeypadFit';
 import { getSwapDisplayDecimals } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  createHideTabBarOwnerId,
+  releaseHideTabBar,
+  requestHideTabBar,
+} from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
 import { SwapTestIDs } from '../../testIDs';
 
@@ -234,7 +239,7 @@ export function SwapAmountKeypad({
   const handleRef = useRef<IImperativeOverlayMountHandle | undefined>(
     undefined,
   );
-  const { height } = useWindowDimensions();
+  const { width: windowWidth, height } = useWindowDimensions();
   const fit = useSwapAmountKeypadSelector(store, (state) => state);
   const shortcutBarCover = useIpadShortcutBarCover();
   const bottomInset = Math.max(WINDOW_BOTTOM_INSET, shortcutBarCover);
@@ -303,6 +308,22 @@ export function SwapAmountKeypad({
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
   const { paneX, paneWidth } = fit;
+  // Kept to the form's column on an iPad in landscape, the keys would leave
+  // the floating tab bar half covered beside them; it steps aside while they
+  // are up, as the keys cover it on a phone.
+  const keepsToColumn =
+    !!platformEnv.isNativeIOSPad &&
+    visible &&
+    !!paneWidth &&
+    paneWidth < windowWidth;
+  useEffect(() => {
+    if (!keepsToColumn) return undefined;
+    const ownerId = createHideTabBarOwnerId('swap-amount-keypad');
+    requestHideTabBar(ownerId);
+    return () => {
+      releaseHideTabBar(ownerId);
+    };
+  }, [keepsToColumn]);
   // Asked again as the keypad rises and as the page's column moves (an iPad
   // turning), so the offset matches the sheet as it is now
   useEffect(() => {

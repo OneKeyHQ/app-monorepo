@@ -8,7 +8,6 @@ import {
   YStack,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import type { IElement } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
@@ -35,7 +34,10 @@ import { isProviderListBesideForm } from '../../utils/swapTradePaneLayout';
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
-import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
+import {
+  useSwapAmountKeypadPane,
+  useSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
 import SwapQuoteInput from './SwapQuoteInput';
@@ -173,17 +175,13 @@ const SwapSwapMbContainer = ({
   const showProviderPanel = !!providerPanelCapable && panelVisible;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
-  // Where this page's column is on screen, so the pay amount's keypad keeps
-  // to it (an iPad split view's left column)
-  const paneRef = useRef<IElement | null>(null);
-  const measurePane = useCallback(() => {
-    paneRef.current?.measureInWindow((x, _y, width) => {
-      amountKeypadStore?.setState({
-        paneX: Math.round(x),
-        paneWidth: Math.round(width),
-      });
-    });
-  }, [amountKeypadStore]);
+  // The pay amount's keypad keeps to this page's column, or beside the panel
+  // on an iPad to the form's
+  const {
+    pageRef: paneRef,
+    formRef,
+    measurePane,
+  } = useSwapAmountKeypadPane(!!evenPanes && panelVisible);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -296,6 +294,8 @@ const SwapSwapMbContainer = ({
             onLayout={handleRowLayout}
           >
             <YStack
+              ref={formRef}
+              onLayout={measurePane}
               flexGrow={SWAP_TWO_PANE_FORM_GROW}
               flexShrink={1}
               flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
