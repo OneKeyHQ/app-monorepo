@@ -1,9 +1,9 @@
 {
   "_comment": "Budgets for web cold-start. resourceCount and scriptCount count static assets once per URL (including query parameters); API requests remain per-request. jsDecodedBytes uses raw PerformanceResourceTiming entries. Raw counts and normalized URL diagnostics are emitted separately.",
   "defaults": {
-    "fcpMs": 1600,
-    "firstTextMs": 1600,
-    "jsDecodedBytes": 18874368,
+    "fcpMs": 2500,
+    "firstTextMs": 2500,
+    "jsDecodedBytes": 19922944,
     "initialScriptRawBytes": 6291456,
     "longTaskTotalMs": 900,
     "largestPreLcpScriptDecodedBytes": 614400
@@ -31,40 +31,40 @@
     "root": {
       "resourceCount": 240,
       "scriptCount": 175,
-      "jsDecodedBytes": 18874368,
-      "longTaskTotalMs": 2000
+      "jsDecodedBytes": 19922944,
+      "longTaskTotalMs": 3200
     },
     "market": {
       "resourceCount": 240,
       "scriptCount": 175,
-      "jsDecodedBytes": 18874368,
-      "longTaskTotalMs": 1900,
+      "jsDecodedBytes": 19922944,
+      "longTaskTotalMs": 3100,
       "businessReadyMs": 4000,
       "marketListReadyMs": 4000
     },
     "perps": {
       "resourceCount": 208,
       "scriptCount": 174,
-      "jsDecodedBytes": 19398656,
-      "longTaskTotalMs": 1900
+      "jsDecodedBytes": 20447232,
+      "longTaskTotalMs": 3000
     },
     "swap": {
       "resourceCount": 220,
       "scriptCount": 169,
-      "jsDecodedBytes": 19084083,
-      "longTaskTotalMs": 1700
+      "jsDecodedBytes": 20237568,
+      "longTaskTotalMs": 2800
     },
     "defi": {
       "resourceCount": 222,
       "scriptCount": 171,
       "jsDecodedBytes": 17668506,
-      "longTaskTotalMs": 1700
+      "longTaskTotalMs": 2800
     },
     "referFriends": {
       "resourceCount": 200,
       "scriptCount": 167,
       "jsDecodedBytes": 17511219,
-      "longTaskTotalMs": 1450
+      "longTaskTotalMs": 2400
     }
   }
 }

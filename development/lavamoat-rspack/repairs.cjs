@@ -390,9 +390,19 @@ const MESSAGE_EVENT_REPAIR = `
 
 const TIMER_CALLBACK_REPAIR = `
 (() => {
-  const { Reflect, TypeError } = globalThis;
+  const { Reflect, Set, TypeError, WeakMap } = globalThis;
+  const compartmentTimers = new WeakMap();
 
-  function wrapTimerMethod(timerName) {
+  function getOwnedTimers(packageCompartmentGlobal, create) {
+    let owned = compartmentTimers.get(packageCompartmentGlobal);
+    if (!owned && create) {
+      owned = new Set();
+      compartmentTimers.set(packageCompartmentGlobal, owned);
+    }
+    return owned;
+  }
+
+  function wrapTimerMethod(timerName, isOneShot) {
     return (endowments, realGlobal, packageCompartmentGlobal) => {
       const originalTimer = endowments[timerName];
       if (typeof originalTimer !== 'function') return;
@@ -402,19 +412,50 @@ const TIMER_CALLBACK_REPAIR = `
             'LavaMoatRspackPlugin: ' + timerName + ' only accepts function callbacks inside a compartment.',
           );
         }
-        const wrappedCallback = (...cbArgs) =>
-          Reflect.apply(callback, packageCompartmentGlobal, cbArgs);
-        return Reflect.apply(originalTimer, realGlobal, [
+        const owned = getOwnedTimers(packageCompartmentGlobal, true);
+        let timerId;
+        let settled = false;
+        const wrappedCallback = (...cbArgs) => {
+          if (isOneShot) {
+            settled = true;
+            if (timerId !== undefined) {
+              owned.delete(timerId);
+            }
+          }
+          return Reflect.apply(callback, packageCompartmentGlobal, cbArgs);
+        };
+        timerId = Reflect.apply(originalTimer, realGlobal, [
           wrappedCallback,
           delay,
           ...args,
         ]);
+        if (!settled && timerId !== undefined) {
+          owned.add(timerId);
+        }
+        return timerId;
       };
     };
   }
 
-  exports.setTimeout = wrapTimerMethod('setTimeout');
-  exports.setInterval = wrapTimerMethod('setInterval');
+  function wrapClearTimerMethod(clearName) {
+    return (endowments, realGlobal, packageCompartmentGlobal) => {
+      const originalClear = endowments[clearName];
+      if (typeof originalClear !== 'function') return;
+      endowments[clearName] = function compartmentClearTimer(timerId) {
+        const owned = getOwnedTimers(packageCompartmentGlobal, false);
+        if (!owned || !owned.has(timerId)) {
+          return undefined;
+        }
+        owned.delete(timerId);
+        return Reflect.apply(originalClear, realGlobal, [timerId]);
+      };
+    };
+  }
+
+  exports.setTimeout = wrapTimerMethod('setTimeout', true);
+  exports.setInterval = wrapTimerMethod('setInterval', false);
+  exports.clearTimeout = wrapClearTimerMethod('clearTimeout');
+  exports.clearInterval = wrapClearTimerMethod('clearInterval');
 })();
 `;
 
@@ -426,7 +467,7 @@ const REPAIRS = [
     source: MESSAGE_EVENT_REPAIR,
   },
   {
-    target: ['setTimeout', 'setInterval'],
+    target: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'],
     source: TIMER_CALLBACK_REPAIR,
   },
 ];

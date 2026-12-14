@@ -1818,3 +1818,88 @@ test('timer repair keeps setTimeout/setInterval callbacks inside compartment and
   assert.equal(observedThis, compartmentGlobal);
   assert.equal(observedArg, 'hello');
 });
+
+test('timer repair scopes clearTimeout/clearInterval to the scheduling compartment', () => {
+  const repairCode = buildRepairs({
+    resources: {
+      pkg: {
+        globals: {
+          setTimeout: true,
+          clearTimeout: true,
+          setInterval: true,
+          clearInterval: true,
+        },
+      },
+    },
+  });
+  const exportsObj = {};
+  new Function('exports', repairCode)(exportsObj);
+  assert.equal(typeof exportsObj.clearTimeout, 'function');
+  assert.equal(typeof exportsObj.clearInterval, 'function');
+
+  const realGlobal = { isRealWindow: true };
+  const compA = { name: 'compA' };
+  const compB = { name: 'compB' };
+  let nextId = 100;
+  const scheduled = new Map();
+  const clearedTimeouts = [];
+  const clearedIntervals = [];
+
+  const makeEndowments = (compGlobal) => {
+    const endowments = {
+      setTimeout(fn) {
+        nextId += 1;
+        scheduled.set(nextId, fn);
+        return nextId;
+      },
+      clearTimeout(id) {
+        clearedTimeouts.push(id);
+        scheduled.delete(id);
+      },
+      setInterval(fn) {
+        nextId += 1;
+        scheduled.set(nextId, fn);
+        return nextId;
+      },
+      clearInterval(id) {
+        clearedIntervals.push(id);
+        scheduled.delete(id);
+      },
+    };
+    exportsObj.setTimeout(endowments, realGlobal, compGlobal);
+    exportsObj.clearTimeout(endowments, realGlobal, compGlobal);
+    exportsObj.setInterval(endowments, realGlobal, compGlobal);
+    exportsObj.clearInterval(endowments, realGlobal, compGlobal);
+    return endowments;
+  };
+
+  const endA = makeEndowments(compA);
+  const endB = makeEndowments(compB);
+
+  // Host/wallet timer ID (e.g. ServicePassword expiry timer) not owned by any compartment
+  const walletTimerId = 1;
+  const compATimeoutId = endA.setTimeout(() => {}, 100);
+  const compBTimeoutId = endB.setTimeout(() => {}, 100);
+  const compBIntervalId = endB.setInterval(() => {}, 100);
+
+  // Compartment A cannot cancel wallet timer or Compartment B timers
+  endA.clearTimeout(walletTimerId);
+  endA.clearTimeout(compBTimeoutId);
+  endA.clearInterval(compBIntervalId);
+  assert.deepEqual(clearedTimeouts, []);
+  assert.deepEqual(clearedIntervals, []);
+
+  // Compartment A can cancel its own timer
+  endA.clearTimeout(compATimeoutId);
+  assert.deepEqual(clearedTimeouts, [compATimeoutId]);
+
+  // One-shot setTimeout cleans up ownership after firing
+  const oneShotId = endB.setTimeout(() => {}, 10);
+  scheduled.get(oneShotId)();
+  endB.clearTimeout(oneShotId);
+  assert.deepEqual(clearedTimeouts, [compATimeoutId]);
+
+  // Compartment B can cancel its own interval
+  endB.clearInterval(compBIntervalId);
+  assert.deepEqual(clearedIntervals, [compBIntervalId]);
+});
