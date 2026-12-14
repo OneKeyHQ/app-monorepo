@@ -336,7 +336,7 @@ describe('market widget deep link identity', () => {
     expect(
       parseMarketWidgetLinkUrl('onekey-wallet://market_widget_config?setup=1')
         .target,
-    ).toEqual({ kind: 'editor', needsBinding: true });
+    ).toEqual({ kind: 'editor' });
   });
 
   it('opens the editor for the list identified by the tapped gear', () => {

@@ -297,6 +297,12 @@ const MarketWidgetEditorForm = ({
 
   const isReady = !!editor.state && !editor.privacyMasked;
   const showFooter = isReady && !isPickingAsset;
+  const showBindingHint =
+    platformEnv.isNativeIOS &&
+    !routeProfileId &&
+    !editorSession &&
+    !settings?.instanceNumber &&
+    (editor.state?.unboundCounts?.[kind] ?? 0) > 1;
   let title = kind === 'single' ? copy.singleCoin : copy.marketList;
   if (isPickingAsset) title = copy.coin;
   else if (settings?.instanceNumber)
@@ -435,6 +441,13 @@ const MarketWidgetEditorForm = ({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ px: '$5', gap: '$5', pb: '$5' }}
           >
+            {showBindingHint ? (
+              <Notice
+                testID="market-widget-binding-hint"
+                type="info"
+                title={copy.bindingHint}
+              />
+            ) : null}
             {displaySlots.map((asset, index) => (
               <YStack key={index} gap="$2">
                 <SizableText size="$bodyMdMedium">

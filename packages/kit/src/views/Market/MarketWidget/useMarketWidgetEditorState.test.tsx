@@ -1024,6 +1024,28 @@ describe('market widget editor native snapshot lifecycle', () => {
     expect(result.current.state).toBeUndefined();
   });
 
+  it('updates unbound widget counts on silent configuration sync refreshes', async () => {
+    mockGetEditorState
+      .mockResolvedValueOnce({
+        ...createState('initial'),
+        unboundCounts: { single: 1 },
+      })
+      .mockResolvedValueOnce({
+        ...createState('synced'),
+        unboundCounts: { single: 2 },
+      });
+    const { result } = renderHook(useMarketWidgetEditorState);
+    await waitFor(() =>
+      expect(result.current.state?.unboundCounts).toEqual({ single: 1 }),
+    );
+    await act(async () => {
+      mockConfigurationSynced?.();
+    });
+    await waitFor(() =>
+      expect(result.current.state?.unboundCounts).toEqual({ single: 2 }),
+    );
+  });
+
   it('removes the lifecycle subscription and invalidates in-flight work on unmount', async () => {
     const pending = createPendingState();
     mockGetEditorState.mockReturnValue(pending.promise);

@@ -83,7 +83,6 @@ export type IMarketWidgetLinkTarget =
       profileId?: string;
       widgetKind?: IMarketWidgetKind;
       editorSession?: string;
-      needsBinding?: true;
     }
   | Pick<Extract<IMarketWidgetAsset, { kind: 'asset' }>, 'kind' | 'assetId'>
   | Pick<Extract<IMarketWidgetAsset, { kind: 'stock' }>, 'kind' | 'stockId'>
@@ -190,7 +189,7 @@ export function parseMarketWidgetLinkUrl(url: string): {
       if (params.setup === '1') {
         return {
           matches: true,
-          target: { kind: 'editor', needsBinding: true },
+          target: { kind: 'editor' },
         };
       }
       if (params.editorSession && uuid.test(params.editorSession)) {

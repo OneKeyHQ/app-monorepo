@@ -167,7 +167,10 @@ struct MarketWidgetQuote: Codable {
   var plotPoints: [MarketWidgetChartPoint]? {
     guard asset.kind == .stock else {
       guard let chart else { return nil }
-      if chartUsesSimpleDay == true { return chart }
+      if chartUsesSimpleDay == true {
+        return Self.mergingLivePrice(into: chart, livePrice: price, liveAt: fetchedAt,
+          chartFetchedAt: chartFetchedAt, bucketSeconds: Self.simpleDayBucketSeconds)
+      }
       guard chart.count >= 12, let first = chart.first, let last = chart.last,
             last.timestamp - first.timestamp >= 18 * 3600 else { return nil }
       return chart
@@ -177,6 +180,34 @@ struct MarketWidgetQuote: Codable {
     return withFreshChart().stockSparkline?.enumerated().map {
       MarketWidgetChartPoint(timestamp: Double($0.offset), value: $0.element)
     }
+  }
+
+  static func mergingLivePrice(
+    into chart: [MarketWidgetChartPoint],
+    livePrice: String,
+    liveAt: Date,
+    chartFetchedAt: Date?,
+    bucketSeconds: TimeInterval
+  ) -> [MarketWidgetChartPoint]? {
+    let cutoff = floor((chartFetchedAt ?? liveAt).timeIntervalSince1970)
+    var points = chart
+    // Drop still-open (or clock-ahead) trailing buckets that can carry stale backend prices.
+    while let last = points.last, last.timestamp > cutoff || last.timestamp + bucketSeconds > cutoff {
+      points.removeLast()
+    }
+    guard let lastClosed = points.last else { return nil }
+    let liveTimestamp = floor(liveAt.timeIntervalSince1970)
+    if let decimal = Self.decimal(livePrice), decimal > 0 {
+      let value = NSDecimalNumber(decimal: decimal).doubleValue
+      if value.isFinite, value > 0, liveTimestamp >= lastClosed.timestamp {
+        if liveTimestamp == lastClosed.timestamp {
+          points[points.count - 1] = MarketWidgetChartPoint(timestamp: liveTimestamp, value: value)
+        } else {
+          points.append(MarketWidgetChartPoint(timestamp: liveTimestamp, value: value))
+        }
+      }
+    }
+    return points.count >= 2 ? points : nil
   }
 
   func merging(_ other: MarketWidgetQuote?, at now: Date = Date()) -> MarketWidgetQuote {
@@ -361,6 +392,7 @@ struct MarketWidgetEditorState: Codable {
   var searchAssets: [MarketWidgetAsset]? = nil
   var searchResults: [MarketWidgetAsset]? = nil
   var searchIncomplete: Bool? = nil
+  var unboundCounts: [String: Int]? = nil
   static let masked = MarketWidgetEditorState(profiles: [], settings: [], watchlist: [], hot: [], privacyMasked: true)
 }
 
@@ -557,7 +589,7 @@ struct MarketWidgetStore {
     }
   }
 
-  private func instanceSettings(for binding: MarketWidgetInstanceBinding) -> MarketWidgetProfile? {
+  func instanceSettings(for binding: MarketWidgetInstanceBinding) -> MarketWidgetProfile? {
     let id = binding.id.uuidString.lowercased()
     return (try? storedInstanceSettings())?.first { $0.id == id && $0.kind == binding.kind }
   }
@@ -1227,6 +1259,20 @@ struct MarketWidgetStore {
     let digest = digest(asset.id)
     let suffix = mode.map { "-\($0.rawValue)" } ?? ""
     return directory?.appendingPathComponent("quote-\(digest)\(suffix).json")
+  }
+
+  func clearAppQuotes() {
+    guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return }
+    let suffixes = MarketWidgetChartMode.allCases.map { "-\($0.rawValue).json" }
+    try? coordinateWrite(at: directory) {
+      let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+      for file in files {
+        let name = file.lastPathComponent
+        if name.hasPrefix("quote-"), suffixes.contains(where: { name.hasSuffix($0) }) {
+          try? FileManager.default.removeItem(at: file)
+        }
+      }
+    }
   }
 }
 
