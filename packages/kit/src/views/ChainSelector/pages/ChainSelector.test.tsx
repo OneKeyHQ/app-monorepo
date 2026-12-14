@@ -34,13 +34,8 @@ function renderPage(params: IChainSelectorParams) {
   return { setParams, ...render(<ChainSelectorPage {...props} />) };
 }
 
-function deferred() {
-  let resolve: (values: Record<string, string> | undefined) => void = () => {};
-  const promise = new Promise<Record<string, string> | undefined>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
+const deferred = () =>
+  Promise.withResolvers<Record<string, string> | undefined>();
 
 describe('ChainSelectorPage network values request', () => {
   it('shows the values once the request settles with them', async () => {
