@@ -379,6 +379,16 @@ function useHyperliquidEventBusListener() {
   const allMidsDirtyRef = useRef<IWsAllMids | null>(null);
 
   useEffect(() => {
+    const requestAssetCtxsSnapshot = () => {
+      assetCtxsResyncRequestedAtRef.current = Date.now();
+      void backgroundApiProxy.serviceHyperliquidSubscription
+        .requestAllDexsAssetCtxsSnapshot()
+        .catch(() => {
+          // A rejected request lets the next unmatched patch ask again
+          // right away instead of waiting out the retry window.
+          assetCtxsResyncRequestedAtRef.current = 0;
+        });
+    };
     const dispatchL2Book = (book: IBook) => {
       recordPerpsCensus(`main.dispatch.${ESubscriptionType.L2_BOOK}`);
       void actions.current.updateL2Book(book);
@@ -466,8 +476,7 @@ function useHyperliquidEventBusListener() {
                 now - assetCtxsResyncRequestedAtRef.current >=
                 ASSET_CTXS_RESYNC_RETRY_MS
               ) {
-                assetCtxsResyncRequestedAtRef.current = now;
-                void backgroundApiProxy.serviceHyperliquidSubscription.requestAllDexsAssetCtxsSnapshot();
+                requestAssetCtxsSnapshot();
               }
               break;
             }
@@ -610,8 +619,7 @@ function useHyperliquidEventBusListener() {
     // bg only sends patches after its first push; a listener that mounts
     // later needs the current snapshot to apply them to.
     assetCtxsSyncRef.current = null;
-    assetCtxsResyncRequestedAtRef.current = Date.now();
-    void backgroundApiProxy.serviceHyperliquidSubscription.requestAllDexsAssetCtxsSnapshot();
+    requestAssetCtxsSnapshot();
 
     // Capture actions at effect setup so the cleanup path does not access
     // ref.current directly (react-hooks lint). The store-recreation case

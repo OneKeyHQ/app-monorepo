@@ -82,6 +82,39 @@ describe('buildPerpsAllDexsAssetCtxsPatch', () => {
   });
 });
 
+describe('buildPerpsAllDexsAssetCtxsPatch field swaps', () => {
+  it('asks for a full snapshot when a field is swapped for another one', () => {
+    const { premium: _premium, ...withoutPremium } = ctx();
+    const prev = snapshot([['', [ctx()]]]);
+    const next = snapshot([
+      ['', [{ ...withoutPremium, newField: '1' } as unknown as IPerpsAssetCtx]],
+    ]);
+
+    expect(buildPerpsAllDexsAssetCtxsPatch(prev, next)).toBeUndefined();
+  });
+
+  it('drops the removed field when a full snapshot replaces the state', () => {
+    const { premium: _premium, ...withoutPremium } = ctx();
+    const swapped = {
+      ...withoutPremium,
+      newField: '1',
+    } as unknown as IPerpsAssetCtx;
+    const state = reducePerpsAllDexsAssetCtxsUpdate(null, {
+      kind: 'full',
+      seq: 1,
+      snapshot: snapshot([['', [ctx()]]]),
+    });
+    const next = reducePerpsAllDexsAssetCtxsUpdate(state ?? null, {
+      kind: 'full',
+      seq: 2,
+      snapshot: snapshot([['', [swapped]]]),
+    });
+
+    expect(next?.snapshot.ctxs[0][1][0]).toEqual(swapped);
+    expect('premium' in (next?.snapshot.ctxs[0][1][0] ?? {})).toBe(false);
+  });
+});
+
 describe('applyPerpsAllDexsAssetCtxsPatch', () => {
   it('keeps unchanged dex lists and ctx objects by reference', () => {
     const base = snapshot([

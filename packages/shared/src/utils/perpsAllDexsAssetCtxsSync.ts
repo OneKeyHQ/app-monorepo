@@ -48,8 +48,11 @@ function diffAssetCtx(
   next: IPerpsAssetCtx,
 ): IPerpsAssetCtxFieldsPatch | null | undefined {
   const nextKeys = Object.keys(next) as Array<keyof IPerpsAssetCtx>;
-  if (Object.keys(prev).length > nextKeys.length) {
-    return undefined;
+  // A count check alone misses a field swapped for another one.
+  for (const key of Object.keys(prev)) {
+    if (!(key in next)) {
+      return undefined;
+    }
   }
   let changed: Record<string, IAssetCtxValue> | null = null;
   for (const key of nextKeys) {

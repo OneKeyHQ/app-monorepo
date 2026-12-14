@@ -12,6 +12,7 @@ import {
   perpsComputedAccountValueAtom,
   perpsLiquidationRiskInputsAtom,
 } from '../../states/jotai/atoms/perps';
+import { spotBalancesAtom } from '../../states/jotai/atoms/spot';
 import { globalJotaiStorageReadyHandler } from '../../states/jotai/jotaiStorage';
 
 import { invalidatePerpsLiquidationRiskInputs } from './liquidationRiskInputs';
@@ -524,5 +525,31 @@ describe('liquidation risk snapshot lifecycle', () => {
       (await perpsLiquidationRiskInputsAtom.get())
         ?.tokenToAvailableAfterMaintenance,
     ).toEqual({ 0: '100' });
+  });
+
+  it('does not publish an older spot frame that was superseded while it read the previous balances', async () => {
+    const withBalance = (total: string) => ({
+      user: USER,
+      spotState: {
+        balances: [{ coin: 'USDC', token: 0, total, hold: '0', entryNtl: '0' }],
+        tokenToAvailableAfterMaintenance: [[0, total]] as [number, string][],
+      },
+    });
+    const read = deferred<void>();
+    const realGet = spotBalancesAtom.get.bind(spotBalancesAtom);
+    jest.spyOn(spotBalancesAtom, 'get').mockImplementationOnce(async () => {
+      await read.promise;
+      return realGet();
+    });
+
+    const older = service.updateSpotBalances(withBalance('1'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await service.updateSpotBalances(withBalance('2'));
+    read.resolve();
+    await older;
+
+    expect(
+      (await spotBalancesAtom.get()).balances.map((balance) => balance.total),
+    ).toEqual(['2']);
   });
 });

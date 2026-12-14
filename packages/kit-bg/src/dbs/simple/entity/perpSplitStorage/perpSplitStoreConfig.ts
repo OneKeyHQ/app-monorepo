@@ -1,3 +1,4 @@
+import { PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import type { INamespacedSnapshotCacheConfig } from '@onekeyhq/shared/src/storage/SnapshotCache';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
@@ -20,7 +21,9 @@ export const PERP_SPLIT_STORE_CONFIGS: Record<
   },
   market: {
     namespace: 'perps-market-snapshot',
-    maxAgeMs: timerUtils.getTimeDurationMs({ day: 7 }),
+    // The favorites bar reads the all-dex quotes record up to a month old; each
+    // reader still applies its own, shorter freshness limit.
+    maxAgeMs: PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS,
     maxEntries: 64,
     maxRecordBytes: 4 * 1024 * 1024,
   },

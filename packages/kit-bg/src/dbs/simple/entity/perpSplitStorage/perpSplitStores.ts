@@ -1,4 +1,5 @@
 import {
+  flushUiSnapshotStoreNow,
   primeWebUiSnapshotStore,
   readWebUiSnapshotEntriesFromIdb,
 } from '@onekeyhq/shared/src/storage/DisplaySnapshotStorage/webUiSnapshotStore';
@@ -43,20 +44,30 @@ export function getPerpSplitStores(): IPerpSplitStores | undefined {
 export function preparePerpSplitStores(): Promise<void> {
   preparePromise ??= (async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = readWebUiSnapshotEntriesFromIdb({
+      namespaces: Object.values(PERP_SPLIT_STORE_CONFIGS).map(
+        ({ namespace }) => namespace,
+      ),
+    });
+    // A read that outlives the timeout still primes the map when it lands.
+    // Priming never overwrites this session's writes, so the map converges on
+    // what IndexedDB holds instead of leaving stale records unknown to it.
+    void read
+      .then((entries) => {
+        if (entries.size > 0) {
+          primeWebUiSnapshotStore(entries);
+        }
+      })
+      .catch(() => undefined);
     try {
-      const entries = await Promise.race([
-        readWebUiSnapshotEntriesFromIdb({
-          namespaces: Object.values(PERP_SPLIT_STORE_CONFIGS).map(
-            ({ namespace }) => namespace,
-          ),
-        }),
+      // The `then` above runs first, so an in-time read is primed before
+      // this resolves; a timeout lets reads go on with what the map has.
+      await Promise.race([
+        read,
         new Promise<undefined>((resolve) => {
           timer = setTimeout(() => resolve(undefined), PREPARE_TIMEOUT_MS);
         }),
       ]);
-      if (entries && entries.size > 0) {
-        primeWebUiSnapshotStore(entries);
-      }
     } catch {
       // No database (tests, private mode): an empty namespace is a cache miss.
     } finally {
@@ -66,4 +77,16 @@ export function preparePerpSplitStores(): Promise<void> {
     }
   })();
   return preparePromise;
+}
+
+/**
+ * Writes queued snapshot records to IndexedDB now. Callers that drop the
+ * legacy copy of a record, or report a clear as done, wait on this first.
+ */
+export async function flushPerpSplitStores(): Promise<boolean> {
+  try {
+    return await flushUiSnapshotStoreNow();
+  } catch {
+    return false;
+  }
 }

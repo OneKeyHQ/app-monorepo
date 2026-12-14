@@ -1,3 +1,4 @@
+import { defaultLogger } from '../logger/logger';
 import {
   LogLevel,
   NativeLogger,
@@ -95,8 +96,9 @@ function flushCensus() {
     } catch {
       // Diagnostic-only; never let logging affect the data path.
     }
+    return;
   }
-  console.log(line);
+  defaultLogger.perp.common.perpPerfCensus({ line });
 }
 
 function startLagSampler() {

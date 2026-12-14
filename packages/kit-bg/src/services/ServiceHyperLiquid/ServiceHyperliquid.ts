@@ -3020,6 +3020,9 @@ export default class ServiceHyperliquid extends ServiceBase {
     // Every bg write is broadcast to main as a new object, so skip the
     // spot state pushes that carry the same balances.
     const prevSpotBalances = await spotBalancesAtom.get();
+    // The read above yields; an account switch or a newer frame during it
+    // makes this frame stale, so check again right before publishing.
+    if (sequence !== this.spotBalanceSequence) return;
     if (
       !prevSpotBalances.isLoaded ||
       !isEqual(prevSpotBalances.balances, balances)

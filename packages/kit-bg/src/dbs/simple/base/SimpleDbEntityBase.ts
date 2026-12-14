@@ -542,6 +542,10 @@ abstract class SimpleDbEntityBase<T> {
   }
 
   @backgroundMethod()
+  // Entities that keep data outside their record clear it here, under the
+  // same mutex as the record removal.
+  protected async onClearRawDataLocked(): Promise<void> {}
+
   async clearRawData(): Promise<void> {
     // Share the entity mutex with setRawData so a "Clear cache" can't interleave
     // with an in-flight setRawData. Without it, a setRawData builder that already
@@ -559,6 +563,7 @@ abstract class SimpleDbEntityBase<T> {
           if (this.enableCache) {
             this.clearRawDataCache();
           }
+          await this.onClearRawDataLocked();
           return this.appStorage.removeItem(this.entityKey);
         }),
       onBlocked: () => undefined,

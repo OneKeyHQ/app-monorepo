@@ -1,7 +1,11 @@
 import type { IPerpsTradingUiMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { BaseScene } from '../../../base/baseScene';
-import { LogToLocal, LogToServer } from '../../../base/decorators';
+import {
+  LogToLocal,
+  LogToLocalDevOnly,
+  LogToServer,
+} from '../../../base/decorators';
 
 import type {
   EPerpPageEnterSource,
@@ -13,6 +17,24 @@ import type {
 } from '../type';
 
 export class CommonScene extends BaseScene {
+  /** One Perps perf census window; only written when the census is enabled locally. */
+  @LogToLocalDevOnly({ level: 'info' })
+  public perpPerfCensus(params: { line: string }) {
+    return params;
+  }
+
+  /**
+   * A split-storage write that failed and fell back to the legacy record.
+   * Carries only the stage and the error class, never cached content.
+   */
+  @LogToLocal({ level: 'warn' })
+  public perpSplitStorageWriteFailed(params: {
+    stage: 'shrinkLegacyRecord' | 'flushBeforeShrink';
+    errorName: string;
+  }) {
+    return params;
+  }
+
   /** Track opening the mode selector, including visits without a switch. */
   @LogToServer()
   @LogToLocal({ level: 'info' })

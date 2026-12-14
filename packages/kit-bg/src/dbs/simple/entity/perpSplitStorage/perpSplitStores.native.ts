@@ -29,3 +29,8 @@ export function getPerpSplitStores(): IPerpSplitStores | undefined {
 export function preparePerpSplitStores(): Promise<void> {
   return Promise.resolve();
 }
+
+/** MMKV writes land synchronously: nothing is ever queued. */
+export function flushPerpSplitStores(): Promise<boolean> {
+  return Promise.resolve(true);
+}

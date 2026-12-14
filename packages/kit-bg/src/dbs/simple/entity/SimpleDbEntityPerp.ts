@@ -9,6 +9,7 @@ import {
   PERPS_HL_PORTFOLIO_SNAPSHOT_MAX_ENTRIES,
   PERPS_SNAPSHOT_CACHE_MAX_ENTRIES,
 } from '@onekeyhq/shared/src/consts/perpCache';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   isPerpsPerfCensusEnabled,
   recordPerpsCensus,
@@ -43,6 +44,7 @@ import {
   persistPerpSplitDiff,
 } from './perpSplitStorage/perpSplitStorage';
 import {
+  flushPerpSplitStores,
   getPerpSplitStores,
   preparePerpSplitStores,
 } from './perpSplitStorage/perpSplitStores';
@@ -241,6 +243,8 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   // runtime owns the entity, so nothing else writes these namespaces.
   private splitData: Partial<ISimpleDbPerpData> | undefined;
 
+  private shrinkFailureLogged = false;
+
   private ensureSplitLoaded(
     stores: IPerpSplitStores,
     core: ISimpleDbPerpData | null | undefined,
@@ -374,7 +378,17 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     if (this.splitStores && hasPerpSplitFields(core)) {
       // Shrink a record written before the split; the halves stay readable
       // in the meantime because composeWithSplit prefers the split copy.
-      void this.setPerpData((prev) => prev ?? {}).catch(() => undefined);
+      void this.setPerpData((prev) => prev ?? {}).catch((error: unknown) => {
+        // Reads keep working off the legacy record; log once per session so
+        // a shrink that keeps failing is visible without flooding the log.
+        if (!this.shrinkFailureLogged) {
+          this.shrinkFailureLogged = true;
+          defaultLogger.perp.common.perpSplitStorageWriteFailed({
+            stage: 'shrinkLegacyRecord',
+            errorName: error instanceof Error ? error.name : typeof error,
+          });
+        }
+      });
     }
     const config = this.composeWithSplit(core);
     const result = config || {
@@ -414,7 +428,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     // half before that would treat every snapshot as missing.
     await preparePerpSplitStores();
     // Runs under the entity mutex, so the split half moves with the record.
-    await this.setRawData((rawCore) => {
+    await this.setRawData(async (rawCore) => {
       const prevSplit = this.ensureSplitLoaded(stores, rawCore);
       const prevFull = this.composeWithSplit(rawCore);
       const next = partitionPerpData(setFn(prevFull));
@@ -422,6 +436,18 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       this.writeSplitDiff(stores, prevSplit, nextSplit);
       this.splitData = nextSplit;
       const nextCore = next.core ?? {};
+      // Dropping the legacy copy is only safe once the split copy is durable;
+      // on web the snapshot store writes to IndexedDB in the background.
+      if (hasPerpSplitFields(rawCore) && !(await flushPerpSplitStores())) {
+        if (!this.shrinkFailureLogged) {
+          this.shrinkFailureLogged = true;
+          defaultLogger.perp.common.perpSplitStorageWriteFailed({
+            stage: 'flushBeforeShrink',
+            errorName: 'FlushFailed',
+          });
+        }
+        return { ...partitionPerpData(rawCore).split, ...nextCore };
+      }
       // Returning the previous reference lets the base skip the SimpleDB
       // write when only split fields changed.
       return rawCore && isSameShallow(rawCore, nextCore) ? rawCore : nextCore;
@@ -430,11 +456,18 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
 
   @backgroundMethod()
   override async clearRawData(): Promise<void> {
-    if (this.splitStores) {
-      clearPerpSplitStores(this.splitStores);
-      this.splitData = undefined;
-    }
     await super.clearRawData();
+  }
+
+  // Runs under the entity mutex with the record removal, so a setter that is
+  // already inside it cannot write snapshots back after the clear.
+  protected override async onClearRawDataLocked(): Promise<void> {
+    if (!this.splitStores) {
+      return;
+    }
+    clearPerpSplitStores(this.splitStores);
+    this.splitData = undefined;
+    await flushPerpSplitStores();
   }
 
   @backgroundMethod()
