@@ -26,6 +26,7 @@ import {
   rootNavigationRef,
   useInModalDialog,
   useInTabDialog,
+  useIsInPageTwoColumn,
   useMedia,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
@@ -229,6 +230,7 @@ import {
   shouldCloseSwapReviewOnFocusLoss,
 } from '../../utils/swapReviewState';
 import { getSwapAnalyticsTokenListType } from '../../utils/swapStockAnalytics';
+import { getSwapTradePaneLayout } from '../../utils/swapTradePaneLayout';
 import {
   getSwapExecutionTypeFromQuoteResult,
   isSwapProModeActive,
@@ -2344,23 +2346,6 @@ const SwapMainLoad = ({
     Boolean(embeddedStockTrade) ||
     isMarketEmbeddedSwap;
 
-  // The media driver keeps iPhones on phone breakpoints, so no $gtMd layout
-  // ever applies on an unfolded iPhone and the form would stretch the amount
-  // and the token selector to opposite edges. The unfolded screen gets two
-  // panes instead. Embedded panels are sized by their host.
-  const isFoldableSwapPage =
-    isFoldableIPhone() &&
-    pageType !== EPageType.modal &&
-    !embeddedStockTrade &&
-    !isMarketEmbeddedSwap;
-  // Swap and Bridge place the provider panel beside the form themselves.
-  const foldableProviderPanelTab =
-    isFoldableSwapPage &&
-    (swapTypeSwitch === ESwapTabSwitchType.SWAP ||
-      swapTypeSwitch === ESwapTabSwitchType.BRIDGE);
-  // Stocks places the price chart beside the trade ticket itself.
-  const foldableChartPanelTab =
-    isFoldableSwapPage && swapTypeSwitch === ESwapTabSwitchType.STOCK;
   // Whether the page is wider than the single-pane cap yet too narrow for two
   // panes, as the unfolded screen is when turned upright. Such a page is laid
   // out like a phone: the content fills it. The folded screen is narrower
@@ -2369,6 +2354,30 @@ const SwapMainLoad = ({
   // window size: while a foldable folds or unfolds the two disagree for a few
   // frames.
   const [foldablePhoneWidth, setFoldablePhoneWidth] = useState(false);
+  // The media driver keeps iPhones and iPads on phone breakpoints, so no
+  // $gtMd layout ever applies on an unfolded iPhone or a landscape iPad and
+  // the form would stretch the amount and the token selector to opposite
+  // edges. Those screens get two panes instead: the form, and beside it the
+  // tab's own detail. Embedded panels are sized by their host.
+  const isTwoColumnWindow = useIsInPageTwoColumn();
+  const {
+    usesFoldableWrapper,
+    providerPane,
+    chartPane,
+    twapPane,
+    hideSecondPane,
+    capSinglePane,
+  } = getSwapTradePaneLayout({
+    isFoldableIPhone: isFoldableIPhone(),
+    isIPad: !!platformEnv.isNativeIOSPad,
+    isTwoColumnWindow,
+    isStandalonePage:
+      pageType !== EPageType.modal &&
+      !embeddedStockTrade &&
+      !isMarketEmbeddedSwap,
+    swapTypeSwitch,
+    foldablePhoneWidth,
+  });
   const handleFoldableContentLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const { width } = event.nativeEvent.layout;
@@ -2486,7 +2495,9 @@ const SwapMainLoad = ({
           alerts={alerts}
           stockSpeedConfig={stockSpeedConfig}
           showThirdPartyNotice={showThirdPartyNotice}
-          chartPanelCapable={foldableChartPanelTab}
+          chartPanelCapable={chartPane}
+          chartPanelHidden={hideSecondPane}
+          ticketFirst={!!platformEnv.isNativeIOSPad}
         />
       );
     }
@@ -2506,6 +2517,8 @@ const SwapMainLoad = ({
           routeSwapType={swapInitParams?.swapTabSwitchType}
           autoFocusFromInput={autoFocusFromInput}
           showThirdPartyNotice={showThirdPartyNotice}
+          twoPaneCapable={twapPane}
+          twoPaneHidden={hideSecondPane}
           headerContent={
             gtLg &&
             pageType !== EPageType.modal &&
@@ -2612,7 +2625,8 @@ const SwapMainLoad = ({
         showThirdPartyNotice={showThirdPartyNotice}
         isWrapped={!!isWrapped}
         hideOrderTypeSelect={swapBridgeOnly}
-        providerPanelCapable={foldableProviderPanelTab}
+        providerPanelCapable={providerPane}
+        providerPanelHidden={hideSecondPane}
         autoFocusFromInput={autoFocusFromInput}
       />
     );
@@ -2658,8 +2672,10 @@ const SwapMainLoad = ({
     isMarketEmbeddedSwap,
     autoFocusFromInput,
     shouldRenderDesktopSwapHeader,
-    foldableProviderPanelTab,
-    foldableChartPanelTab,
+    providerPane,
+    chartPane,
+    twapPane,
+    hideSecondPane,
   ]);
 
   // Desktop: show provider panel on the right side, need wider layout
@@ -2850,7 +2866,7 @@ const SwapMainLoad = ({
               </YStack>
             </SwapRevealSnapshotProvider>
           ) : null}
-          {!shouldRenderDesktopSwapHeader && isFoldableSwapPage ? (
+          {!shouldRenderDesktopSwapHeader && usesFoldableWrapper ? (
             // Foldable phones keep one wrapper in every posture, so folding
             // never remounts the content. The outer one always spans the
             // page and reports its width. Tabs that have no second pane are
@@ -2870,18 +2886,16 @@ const SwapMainLoad = ({
                 width="100%"
                 alignSelf="center"
                 maxWidth={
-                  foldableProviderPanelTab ||
-                  foldableChartPanelTab ||
-                  foldablePhoneWidth
-                    ? undefined
-                    : SWAP_FOLDABLE_SINGLE_PANE_MAX_WIDTH
+                  capSinglePane
+                    ? SWAP_FOLDABLE_SINGLE_PANE_MAX_WIDTH
+                    : undefined
                 }
               >
                 {swapContent}
               </YStack>
             </YStack>
           ) : null}
-          {!shouldRenderDesktopSwapHeader && !isFoldableSwapPage
+          {!shouldRenderDesktopSwapHeader && !usesFoldableWrapper
             ? swapContent
             : null}
         </YStack>

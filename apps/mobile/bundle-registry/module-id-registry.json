@@ -28405,6 +28405,7 @@
     "packages/kit/src/views/Swap/utils/swapTokenSelectorCacheUtils.ts": 3799,
     "packages/kit/src/views/Swap/utils/swapTokenSelectorSession.ts": 4122,
     "packages/kit/src/views/Swap/utils/swapTokenTaxUtils.ts": 8842,
+    "packages/kit/src/views/Swap/utils/swapTradePaneLayout.ts": 5558,
     "packages/kit/src/views/Swap/utils/swapTypeUtils.ts": 15403,
     "packages/kit/src/views/Swap/utils/tradePositionUtils.ts": 2436,
     "packages/kit/src/views/Swap/utils/utils.ts": 14343,

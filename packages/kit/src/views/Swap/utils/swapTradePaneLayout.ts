@@ -1,0 +1,78 @@
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+
+export type ISwapTradePaneLayout = {
+  // The page keeps one wrapper in every posture, so turning or folding the
+  // device never remounts the form.
+  usesFoldableWrapper: boolean;
+  // Provider list (Swap, Bridge) or limit orders (Limit) beside the form.
+  providerPane: boolean;
+  // Price chart beside the Stocks ticket.
+  chartPane: boolean;
+  // Schedule preview or orders beside the TWAP form.
+  twapPane: boolean;
+  // The pane above stays mounted but is hidden and the form fills the page,
+  // as on an upright iPad, so turning it never swaps the form's parent.
+  hideSecondPane: boolean;
+  // With no pane beside it the form is capped and centered (foldable
+  // iPhones only).
+  capSinglePane: boolean;
+};
+
+const NO_PANES: ISwapTradePaneLayout = {
+  usesFoldableWrapper: false,
+  providerPane: false,
+  chartPane: false,
+  twapPane: false,
+  hideSecondPane: false,
+  capSinglePane: false,
+};
+
+export function getSwapTradePaneLayout({
+  isFoldableIPhone,
+  isIPad,
+  isTwoColumnWindow,
+  isStandalonePage,
+  swapTypeSwitch,
+  foldablePhoneWidth,
+}: {
+  isFoldableIPhone: boolean;
+  isIPad: boolean;
+  isTwoColumnWindow: boolean;
+  // Not a modal, not a panel embedded in a Market detail page.
+  isStandalonePage: boolean;
+  swapTypeSwitch: ESwapTabSwitchType;
+  // A foldable turned upright: wider than the cap, too narrow for two panes.
+  foldablePhoneWidth: boolean;
+}): ISwapTradePaneLayout {
+  if (!isStandalonePage) {
+    return NO_PANES;
+  }
+  if (isIPad) {
+    return {
+      usesFoldableWrapper: true,
+      providerPane:
+        swapTypeSwitch === ESwapTabSwitchType.SWAP ||
+        swapTypeSwitch === ESwapTabSwitchType.BRIDGE ||
+        swapTypeSwitch === ESwapTabSwitchType.LIMIT,
+      chartPane: swapTypeSwitch === ESwapTabSwitchType.STOCK,
+      twapPane: swapTypeSwitch === ESwapTabSwitchType.TWAP,
+      hideSecondPane: !isTwoColumnWindow,
+      capSinglePane: false,
+    };
+  }
+  if (isFoldableIPhone) {
+    const providerPane =
+      swapTypeSwitch === ESwapTabSwitchType.SWAP ||
+      swapTypeSwitch === ESwapTabSwitchType.BRIDGE;
+    const chartPane = swapTypeSwitch === ESwapTabSwitchType.STOCK;
+    return {
+      usesFoldableWrapper: true,
+      providerPane,
+      chartPane,
+      twapPane: false,
+      hideSecondPane: false,
+      capSinglePane: !providerPane && !chartPane && !foldablePhoneWidth,
+    };
+  }
+  return NO_PANES;
+}

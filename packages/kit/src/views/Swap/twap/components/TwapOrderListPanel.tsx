@@ -412,12 +412,16 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   warningsByOrderId,
   onOrderPress,
   defaultTab = 'open',
+  fillHeight,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   defaultTab?: ITwapOrderPanelTab;
+  // Take the height of the slot it sits in (beside the form on a landscape
+  // iPad) instead of sizing to its own bounds.
+  fillHeight?: boolean;
 }) {
   const intl = useIntl();
   const [activeTab, setActiveTab] = useState<ITwapOrderPanelTab>(defaultTab);
@@ -450,8 +454,9 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
       borderRadius="$5"
       borderWidth={1}
       borderColor="$borderSubdued"
+      flex={fillHeight ? 1 : undefined}
       minHeight={362}
-      maxHeight={654}
+      maxHeight={fillHeight ? undefined : 654}
       elevationAndroid="$1"
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
       style={SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}

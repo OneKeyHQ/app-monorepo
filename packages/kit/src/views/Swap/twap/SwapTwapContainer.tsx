@@ -52,6 +52,14 @@ import SwapHeaderRightActionContainer from '../pages/components/SwapHeaderRightA
 import { useSwapHistoryScrollToTop } from '../pages/components/SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from '../pages/components/SwapProTabListContainer';
 import SwapQuoteInput from '../pages/components/SwapQuoteInput';
+import {
+  SWAP_TWO_PANE_FORM_GROW,
+  SWAP_TWO_PANE_FORM_WIDTH,
+  SWAP_TWO_PANE_GAP,
+  SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH,
+  SWAP_TWO_PANE_MIN_PANEL_WIDTH,
+  SWAP_TWO_PANE_PANEL_GROW,
+} from '../pages/components/SwapSwapMbContainer';
 import SwapTipsContainer from '../pages/components/SwapTipsContainer';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
@@ -94,6 +102,12 @@ interface ISwapTwapContainerProps {
   hideSwapTips?: boolean;
   autoFocusFromInput?: boolean;
   showThirdPartyNotice?: boolean;
+  // A landscape iPad shows the schedule preview or the orders beside the
+  // form, as desktop does, laid out like the swap form's provider panel.
+  twoPaneCapable?: boolean;
+  // The side pane wraps under the form with no content, so the form fills
+  // the page (an upright iPad). The form keeps its parent either way.
+  twoPaneHidden?: boolean;
 }
 
 const SwapTwapContainer = memo(function SwapTwapContainer({
@@ -113,6 +127,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   hideSwapTips,
   autoFocusFromInput,
   showThirdPartyNotice,
+  twoPaneCapable,
+  twoPaneHidden,
 }: ISwapTwapContainerProps) {
   const intl = useIntl();
   const { gtLg } = useMedia();
@@ -470,6 +486,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     );
   }
 
+  const twoPaneShown = !!twoPaneCapable && !twoPaneHidden;
+  const mobileFormControls = renderFormControls(!twoPaneShown);
+
   return (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
@@ -490,7 +509,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         pb={platformEnv.isNative ? tabBarOffset : '$5'}
         gap="$4"
         width="100%"
-        maxWidth={520}
+        maxWidth={twoPaneCapable ? undefined : 520}
         alignSelf="center"
       >
         {pageType === EPageType.modal && !platformEnv.isNative ? (
@@ -508,9 +527,66 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           </XStack>
         ) : null}
 
-        {renderFormControls(true)}
+        {twoPaneCapable ? (
+          <XStack flexWrap="wrap" columnGap={SWAP_TWO_PANE_GAP}>
+            <YStack
+              flexGrow={SWAP_TWO_PANE_FORM_GROW}
+              flexShrink={1}
+              flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
+              minWidth={0}
+              gap="$4"
+            >
+              {mobileFormControls}
+              {thirdPartyNotice}
+            </YStack>
+            <YStack
+              flexGrow={SWAP_TWO_PANE_PANEL_GROW}
+              flexShrink={1}
+              width={
+                twoPaneHidden
+                  ? SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH
+                  : SWAP_TWO_PANE_MIN_PANEL_WIDTH
+              }
+              minWidth={0}
+            >
+              {twoPaneShown && hasPositiveAmount ? (
+                <TwapSchedulePreviewCard
+                  fromToken={fromToken}
+                  toToken={toToken}
+                  fromAmount={fromAmount}
+                  toAmount={displayToAmount}
+                  instantRate={quote?.instantRate}
+                  quote={quote}
+                  numberOfParts={numberOfParts}
+                  intervalSeconds={intervalSeconds}
+                />
+              ) : null}
+              {/* The orders panel matches the form's height and scrolls
+                  inside, as the swap form's provider panel does. */}
+              {twoPaneShown && !hasPositiveAmount ? (
+                <YStack
+                  position="absolute"
+                  top={0}
+                  bottom={0}
+                  left={0}
+                  right={0}
+                >
+                  <TwapDesktopOrderPanel
+                    openOrders={openOrders}
+                    historyOrders={historyOrders}
+                    warningsByOrderId={warningsByOrderId}
+                    onOrderPress={handleOpenOrderDetail}
+                    fillHeight
+                  />
+                </YStack>
+              ) : null}
+            </YStack>
+          </XStack>
+        ) : (
+          mobileFormControls
+        )}
 
-        {platformEnv.isNative && !hasPositiveAmount ? (
+        {platformEnv.isNative && !hasPositiveAmount && !twoPaneShown ? (
           <YStack pt="$2">
             <SwapProTabListContainer
               onTokenPress={onTokenPress}
@@ -539,7 +615,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           </YStack>
         ) : null}
 
-        {thirdPartyNotice}
+        {twoPaneCapable ? null : thirdPartyNotice}
       </YStack>
     </Keyboard.AwareScrollView>
   );

@@ -52,15 +52,23 @@ import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controlle
 // and nothing inside it shifts.
 export const SWAP_TWO_PANE_FORM_WIDTH = 342;
 // The $5 gap between the form and the panel, in points.
-const SWAP_TWO_PANE_GAP = 20;
+export const SWAP_TWO_PANE_GAP = 20;
 // Narrowest width the panel is shown at. A row without room for it beside the
 // form hides it.
-const SWAP_TWO_PANE_MIN_PANEL_WIDTH = 340;
+export const SWAP_TWO_PANE_MIN_PANEL_WIDTH = 340;
 // Share of a row's free space the form and the panel take. Beside the panel
 // the form's share rounds to nothing, so it keeps its width; alone on its
 // line it takes the whole line, as it does on a phone.
-const SWAP_TWO_PANE_FORM_GROW = 1;
-const SWAP_TWO_PANE_PANEL_GROW = 100_000;
+export const SWAP_TWO_PANE_FORM_GROW = 1;
+export const SWAP_TWO_PANE_PANEL_GROW = 100_000;
+// Width of a hidden pane: wider than any row, so it wraps onto a line of its
+// own under the form and leaves the form the whole row.
+// A pane that hides and shows on rotation sets its size with `width`, not
+// `flexBasis`: Yoga keeps the flex basis it computed for a laid out node and
+// Fabric does not clear it when only the flexBasis value changes, so the pane
+// would keep its old place after the window rotates. A `width` is read again
+// on every layout.
+export const SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH = 100_000;
 
 interface ISwapSwapMbContainerProps {
   pageType: EPageType;
@@ -104,6 +112,9 @@ interface ISwapSwapMbContainerProps {
   // enough, the quote providers sit beside the form instead of behind a modal
   // and the positions list spans the page below both.
   providerPanelCapable?: boolean;
+  // The panel stays mounted but wraps under the form with no height, so the
+  // form fills the row (an upright iPad, wide enough for both).
+  providerPanelHidden?: boolean;
   autoFocusFromInput?: boolean;
 }
 
@@ -136,6 +147,7 @@ const SwapSwapMbContainer = ({
   isWrapped,
   hideOrderTypeSelect,
   providerPanelCapable,
+  providerPanelHidden,
   autoFocusFromInput,
 }: ISwapSwapMbContainerProps) => {
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -152,7 +164,8 @@ const SwapSwapMbContainer = ({
           SWAP_TWO_PANE_MIN_PANEL_WIDTH,
     );
   }, []);
-  const showProviderPanel = !!providerPanelCapable && panelBeside;
+  const panelVisible = panelBeside && !providerPanelHidden;
+  const showProviderPanel = !!providerPanelCapable && panelVisible;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
   // Where this page's column is on screen, so the pay amount's keypad keeps
@@ -286,7 +299,11 @@ const SwapSwapMbContainer = ({
             <YStack
               flexGrow={SWAP_TWO_PANE_PANEL_GROW}
               flexShrink={1}
-              flexBasis={SWAP_TWO_PANE_MIN_PANEL_WIDTH}
+              width={
+                providerPanelHidden
+                  ? SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH
+                  : SWAP_TWO_PANE_MIN_PANEL_WIDTH
+              }
               minWidth={0}
               overflow="hidden"
             >
@@ -297,8 +314,8 @@ const SwapSwapMbContainer = ({
                 bottom={0}
                 left={0}
                 right={0}
-                opacity={panelBeside ? 1 : 0}
-                pointerEvents={panelBeside ? 'auto' : 'none'}
+                opacity={panelVisible ? 1 : 0}
+                pointerEvents={panelVisible ? 'auto' : 'none'}
                 transition="quick"
                 animateOnly={ANIMATE_ONLY_OPACITY}
               >

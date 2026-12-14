@@ -1,0 +1,159 @@
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+
+import { getSwapTradePaneLayout } from './swapTradePaneLayout';
+
+type IArgs = Parameters<typeof getSwapTradePaneLayout>[0];
+
+const iPadLandscape: Omit<IArgs, 'swapTypeSwitch'> = {
+  isFoldableIPhone: false,
+  isIPad: true,
+  isTwoColumnWindow: true,
+  isStandalonePage: true,
+  foldablePhoneWidth: false,
+};
+const iPadPortrait = { ...iPadLandscape, isTwoColumnWindow: false };
+const foldable: Omit<IArgs, 'swapTypeSwitch'> = {
+  isFoldableIPhone: true,
+  isIPad: false,
+  isTwoColumnWindow: false,
+  isStandalonePage: true,
+  foldablePhoneWidth: false,
+};
+const phone: Omit<IArgs, 'swapTypeSwitch'> = {
+  isFoldableIPhone: false,
+  isIPad: false,
+  isTwoColumnWindow: false,
+  isStandalonePage: true,
+  foldablePhoneWidth: false,
+};
+
+describe('getSwapTradePaneLayout', () => {
+  it.each([
+    ESwapTabSwitchType.SWAP,
+    ESwapTabSwitchType.BRIDGE,
+    ESwapTabSwitchType.LIMIT,
+  ])('iPad landscape %s shows the provider pane', (swapTypeSwitch) => {
+    expect(
+      getSwapTradePaneLayout({ ...iPadLandscape, swapTypeSwitch }),
+    ).toEqual({
+      usesFoldableWrapper: true,
+      providerPane: true,
+      chartPane: false,
+      twapPane: false,
+      hideSecondPane: false,
+      capSinglePane: false,
+    });
+  });
+
+  it('iPad landscape STOCK shows the chart pane', () => {
+    const layout = getSwapTradePaneLayout({
+      ...iPadLandscape,
+      swapTypeSwitch: ESwapTabSwitchType.STOCK,
+    });
+    expect(layout.chartPane).toBe(true);
+    expect(layout.providerPane).toBe(false);
+    expect(layout.hideSecondPane).toBe(false);
+  });
+
+  it('iPad landscape TWAP shows the TWAP pane', () => {
+    const layout = getSwapTradePaneLayout({
+      ...iPadLandscape,
+      swapTypeSwitch: ESwapTabSwitchType.TWAP,
+    });
+    expect(layout.twapPane).toBe(true);
+    expect(layout.providerPane).toBe(false);
+    expect(layout.hideSecondPane).toBe(false);
+  });
+
+  // Portrait keeps the same panes mounted and only hides them, so turning
+  // the iPad never swaps the form's parent and remounts it.
+  it('iPad portrait SWAP keeps the pane but hides it and fills the page', () => {
+    expect(
+      getSwapTradePaneLayout({
+        ...iPadPortrait,
+        swapTypeSwitch: ESwapTabSwitchType.SWAP,
+      }),
+    ).toEqual({
+      usesFoldableWrapper: true,
+      providerPane: true,
+      chartPane: false,
+      twapPane: false,
+      hideSecondPane: true,
+      capSinglePane: false,
+    });
+  });
+
+  it('iPad modal gets no wrapper and no panes', () => {
+    expect(
+      getSwapTradePaneLayout({
+        ...iPadLandscape,
+        isStandalonePage: false,
+        swapTypeSwitch: ESwapTabSwitchType.SWAP,
+      }),
+    ).toEqual({
+      usesFoldableWrapper: false,
+      providerPane: false,
+      chartPane: false,
+      twapPane: false,
+      hideSecondPane: false,
+      capSinglePane: false,
+    });
+  });
+
+  it.each([ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.TWAP])(
+    'foldable iPhone %s has no second pane and is capped',
+    (swapTypeSwitch) => {
+      expect(getSwapTradePaneLayout({ ...foldable, swapTypeSwitch })).toEqual({
+        usesFoldableWrapper: true,
+        providerPane: false,
+        chartPane: false,
+        twapPane: false,
+        hideSecondPane: false,
+        capSinglePane: true,
+      });
+    },
+  );
+
+  it('foldable iPhone SWAP shows the provider pane uncapped', () => {
+    const layout = getSwapTradePaneLayout({
+      ...foldable,
+      swapTypeSwitch: ESwapTabSwitchType.SWAP,
+    });
+    expect(layout.providerPane).toBe(true);
+    expect(layout.capSinglePane).toBe(false);
+  });
+
+  it('foldable iPhone STOCK shows the chart pane uncapped', () => {
+    const layout = getSwapTradePaneLayout({
+      ...foldable,
+      swapTypeSwitch: ESwapTabSwitchType.STOCK,
+    });
+    expect(layout.chartPane).toBe(true);
+    expect(layout.capSinglePane).toBe(false);
+  });
+
+  it('foldable iPhone upright (phone width) is not capped', () => {
+    const layout = getSwapTradePaneLayout({
+      ...foldable,
+      foldablePhoneWidth: true,
+      swapTypeSwitch: ESwapTabSwitchType.LIMIT,
+    });
+    expect(layout.capSinglePane).toBe(false);
+  });
+
+  it('phones get no wrapper and no panes', () => {
+    expect(
+      getSwapTradePaneLayout({
+        ...phone,
+        swapTypeSwitch: ESwapTabSwitchType.SWAP,
+      }),
+    ).toEqual({
+      usesFoldableWrapper: false,
+      providerPane: false,
+      chartPane: false,
+      twapPane: false,
+      hideSecondPane: false,
+      capSinglePane: false,
+    });
+  });
+});
