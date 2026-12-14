@@ -6350,7 +6350,7 @@
   "stock_dividend__title": "股息",
   "stock_dividend_in_balance_no_cash__desc": "已計入餘額，不發放現金。",
   "stock_dividend_in_token_price_no_cash__desc": "已計入代幣價格，不發放現金。",
-  "stock_dividend_no_verified_info__desc": "暫無已核實資訊",
+  "stock_dividend_no_verified_info__desc": "暫無",
   "stock_dividend_pay_date__title": "股票發放日",
   "stock_dividends_splits__title": "股息與分割",
   "stock_latest_dividend__title": "最近一次股息",
