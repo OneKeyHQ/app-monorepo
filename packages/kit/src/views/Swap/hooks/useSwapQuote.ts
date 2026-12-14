@@ -76,9 +76,10 @@ import {
 } from '../../../states/jotai/contexts/swap';
 import {
   buildSwapManualProviderSelectionIntent,
+  getSwapQuoteInputScope,
+  hasSwapQuoteAllowanceMismatch,
   isSameSwapQuoteAmountValue,
   isSwapQuoteActionable,
-  isSwapQuoteInputAmountMatched,
   isSwapQuoteRequestForCurrentInput,
 } from '../../../states/jotai/contexts/swap/quoteProgress';
 import {
@@ -95,7 +96,6 @@ import {
   getStockTradeAnalyticsPayload,
   getSwapAnalyticsCategory,
 } from '../utils/swapStockAnalytics';
-import { isStockQuoteInputAmountMatched } from '../utils/swapStockTradeControl';
 import { truncateDecimalPlaces } from '../utils/utils';
 
 import { useSwapAddressInfo } from './useSwapAccount';
@@ -1235,79 +1235,17 @@ export function useSwapQuote({
           toToken: currentToToken,
         });
         if (requestMatchesCurrentInput) {
-          const rawFromAmount =
-            quoteRequest.rawFromTokenAmount ??
-            (currentFromToken
-              ? (getSwapRawInputAmount(
-                  currentFromAmount,
-                  currentFromToken,
-                  'down',
-                ) ?? '')
-              : '');
-          const rawToAmount =
-            quoteRequest.rawToTokenAmount ??
-            (currentToToken
-              ? (getSwapRawInputAmount(currentToAmount, currentToToken, 'up') ??
-                '')
-              : '');
-          const isQuoteMatchedToCurrentInput = (quote: IFetchQuoteResult) => {
-            if (
-              !equalTokenNoCaseSensitive({
-                token1: quote.fromTokenInfo,
-                token2: currentFromToken,
-              }) ||
-              !equalTokenNoCaseSensitive({
-                token1: quote.toTokenInfo,
-                token2: currentToToken,
-              })
-            ) {
-              return false;
-            }
-            if (
-              currentSwapType === ESwapTabSwitchType.STOCK &&
-              quote.protocol !== EProtocolOfExchange.STOCK
-            ) {
-              return false;
-            }
-            if (
-              currentSwapType === ESwapTabSwitchType.LIMIT &&
-              quote.protocol !== EProtocolOfExchange.LIMIT
-            ) {
-              return false;
-            }
-            if (
-              currentSwapType !== ESwapTabSwitchType.STOCK &&
-              currentSwapType !== ESwapTabSwitchType.LIMIT &&
-              (quote.protocol === EProtocolOfExchange.STOCK ||
-                quote.protocol === EProtocolOfExchange.LIMIT)
-            ) {
-              return false;
-            }
-            const amountMatched =
-              currentSwapType === ESwapTabSwitchType.STOCK
-                ? isStockQuoteInputAmountMatched({
-                    quote,
-                    fromAmount: rawFromAmount,
-                    toAmount: rawToAmount,
-                  })
-                : isSwapQuoteInputAmountMatched({
-                    quote,
-                    fromAmount: rawFromAmount,
-                    toAmount: rawToAmount,
-                  });
-            if (!amountMatched) {
-              return false;
-            }
-            if (
-              quote.protocol !== EProtocolOfExchange.LIMIT &&
-              quote.kind === ESwapQuoteKind.SELL &&
-              quote.allowanceResult &&
-              quote.allowanceResult.amount !== rawFromAmount
-            ) {
-              return false;
-            }
-            return true;
-          };
+          const scope = getSwapQuoteInputScope({
+            fromToken: currentFromToken,
+            toToken: currentToToken,
+            fromAmount: currentFromAmount,
+            toAmount: currentToAmount,
+            swapType: currentSwapType,
+          });
+          const isQuoteMatchedToCurrentInput = (quote: IFetchQuoteResult) =>
+            (quote.kind ?? ESwapQuoteKind.SELL) === quoteKind &&
+            scope.matches(quote) &&
+            !hasSwapQuoteAllowanceMismatch(quote, scope.rawFromAmount);
           // Reuse swapQuoteCurrentSelectAtom's recommended ranking so a
           // zero-output limit response ahead of a usable quote never resets
           // current-event provider membership onto stale unrefreshed quotes.

@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
@@ -442,41 +443,36 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
   useEffect(() => cancelNetworkSync, [cancelNetworkSync]);
 }
 
+// The in-flight lookup is shared by all Swap surfaces. A surface that mounts
+// after a derive change must see the same revision as existing consumers.
+const deriveRevisions = new Map<string, number>();
+const deriveListeners = new Set<() => void>();
+
+// An in-flight lookup can outlive the last mounted Swap surface.
+appEventBus.on(EAppEventBusNames.GlobalDeriveTypeUpdate, ({ networkImpl }) => {
+  deriveRevisions.set(networkImpl, (deriveRevisions.get(networkImpl) ?? 0) + 1);
+  deriveListeners.forEach((notify) => notify());
+});
+
+function subscribeDeriveType(listener: () => void) {
+  deriveListeners.add(listener);
+  return () => {
+    deriveListeners.delete(listener);
+  };
+}
+
+export function useSwapNetworkDeriveTypeRevision(networkId: string) {
+  const impl = networkId ? parseNetworkId({ networkId }).impl : '';
+  return useSyncExternalStore(
+    subscribeDeriveType,
+    () => deriveRevisions.get(impl) ?? 0,
+  );
+}
+
 // The active account's counterpart on `networkId`: same wallet and indexed
 // account, the network's global derive type. useSwapAddressInfo runs this for
 // a cross-network token; press handlers call it directly when they need that
 // account while the hook's lookup is still pending, so the tap is not lost.
-// Counts global derive type changes for the network's chain family. Lookups
-// keyed on it run again even while a funding modal holds the shared selector
-// on another chain.
-export function useSwapNetworkDeriveTypeRevision(networkId: string) {
-  const networkImpl = networkId ? parseNetworkId({ networkId }).impl : '';
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    if (!networkImpl) {
-      return;
-    }
-    const onGlobalDeriveTypeUpdate = (
-      payload: IAppEventBusPayload[EAppEventBusNames.GlobalDeriveTypeUpdate],
-    ) => {
-      if (payload.networkImpl === networkImpl) {
-        setRevision((value) => value + 1);
-      }
-    };
-    appEventBus.on(
-      EAppEventBusNames.GlobalDeriveTypeUpdate,
-      onGlobalDeriveTypeUpdate,
-    );
-    return () => {
-      appEventBus.off(
-        EAppEventBusNames.GlobalDeriveTypeUpdate,
-        onGlobalDeriveTypeUpdate,
-      );
-    };
-  }, [networkImpl]);
-  return revision;
-}
-
 export function resolveSwapNetworkAccount({
   accountId,
   indexedAccountId,
@@ -690,7 +686,10 @@ export function useSwapAddressInfo(
     tokenNetworkId,
   ]);
 
-  const validationScopeKey = useMemo(
+  const deriveRevision = useSwapNetworkDeriveTypeRevision(
+    usesIndexedAccountLookup ? tokenNetworkId : '',
+  );
+  const accountScopeKey = useMemo(
     () =>
       [
         tokenNetworkId,
@@ -711,34 +710,56 @@ export function useSwapAddressInfo(
   );
   const lastDirectTargetAccountRef = useRef<{
     key: string;
+    revision: number;
     result: Omit<IResolvedSwapNetworkAccount, 'deriveType'> & {
       deriveType?: IAccountDeriveTypes;
     };
   }>(undefined);
+  const previousDirect = lastDirectTargetAccountRef.current;
   if (
     !sourceAccountOverride &&
-    activeAccount.ready &&
     !isAllNetwork &&
     tokenNetworkId &&
-    activeAccount.network?.id === tokenNetworkId &&
-    activeAccount.account
+    activeAccount.network?.id === tokenNetworkId
   ) {
-    lastDirectTargetAccountRef.current = {
-      key: validationScopeKey,
-      result: {
-        account: activeAccount.account,
-        deriveType: activeAccount.deriveType,
-      },
-    };
-  } else if (
-    lastDirectTargetAccountRef.current &&
-    lastDirectTargetAccountRef.current.key !== validationScopeKey
-  ) {
+    const { account, deriveType } = activeAccount;
+    if (!activeAccount.ready || !account) {
+      lastDirectTargetAccountRef.current = undefined;
+    } else {
+      // A derive event can arrive before the selector has switched accounts.
+      // Do not stamp the previous address with the new revision.
+      const sameAddress =
+        previousDirect?.key === accountScopeKey &&
+        previousDirect.result.account?.id === account.id &&
+        previousDirect.result.deriveType === deriveType;
+      lastDirectTargetAccountRef.current = {
+        key: accountScopeKey,
+        revision: sameAddress ? previousDirect.revision : deriveRevision,
+        result: { account, deriveType },
+      };
+    }
+  } else if (previousDirect?.key !== accountScopeKey) {
     lastDirectTargetAccountRef.current = undefined;
   }
+  const direct = lastDirectTargetAccountRef.current;
+  const retainedTarget =
+    direct?.revision === deriveRevision ? direct.result : undefined;
+  // Keep a same-chain derivation change distinct even before the global
+  // notification arrives. An unrelated selector network never enters this key.
+  const lookupScopeKey = usesIndexedAccountLookup
+    ? `${accountScopeKey}|${deriveRevision}`
+    : accountScopeKey;
+  const validationScopeKey =
+    usesIndexedAccountLookup && retainedTarget
+      ? [
+          lookupScopeKey,
+          retainedTarget.account?.id,
+          retainedTarget.deriveType,
+        ].join('|')
+      : lookupScopeKey;
   const targetNetworkAccountResolveKey =
     shouldResolveTargetNetworkAccount && tokenNetworkId
-      ? validationScopeKey
+      ? lookupScopeKey
       : undefined;
   const [stockFromAccountRefresh] = useSwapStockFromAccountRefreshAtom();
   const retryRevision =
@@ -793,11 +814,11 @@ export function useSwapAddressInfo(
     targetNetworkAccountResolveKey &&
     retryRevision === undefined &&
     accountsAddedRevision === undefined &&
-    lastDirectTargetAccountRef.current?.key === targetNetworkAccountResolveKey
+    retainedTarget
       ? {
           key: targetNetworkAccountResolveKey,
           status: 'resolved' as const,
-          result: lastDirectTargetAccountRef.current.result,
+          result: retainedTarget,
         }
       : undefined;
   const effectiveTargetNetworkAccountResolution =
@@ -857,7 +878,7 @@ export function useSwapAddressInfo(
           await resolveSwapTargetNetworkAccountOnce<IResolvedSwapNetworkAccount>(
             {
               // Join matching trade consumers even if the original lookup is still pending.
-              key: `${targetNetworkAccountResolveKey}|${retryRevision ?? 0}|${accountsAddedRevision ?? 0}`,
+              key: `${validationScopeKey}|${retryRevision ?? 0}|${accountsAddedRevision ?? 0}`,
               resolve: () =>
                 sourceAccountOverride
                   ? resolveImportedSwapSourceAccount(sourceAccountOverride)
@@ -899,6 +920,7 @@ export function useSwapAddressInfo(
     sourceAccountOverride,
     targetNetworkAccountResolveKey,
     tokenNetworkId,
+    validationScopeKey,
     accountsAddedRevision,
   ]);
 

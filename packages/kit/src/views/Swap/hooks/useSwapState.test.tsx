@@ -523,6 +523,25 @@ describe('useSwapActionState zero-balance deposit gate', () => {
       label: ETranslations.global_review,
       disabled: false,
     });
+
+    const updatedToken = { ...payToken, balanceMultiplier: '2' };
+    act(() => store.set(swapSelectToTokenAtom(), updatedToken));
+    expect(result.current).toMatchObject({
+      disabled: true,
+      isQuoteActionLoading: true,
+    });
+    // A matching request cannot make a quote with an old multiplier reviewable.
+    act(() =>
+      store.set(swapQuoteActionLockAtom(), (lock) => ({
+        ...lock,
+        toToken: updatedToken,
+      })),
+    );
+    expect(result.current).toMatchObject({
+      label: ETranslations.swap_page_button_refresh_quotes,
+      disabled: false,
+      isRefreshQuote: true,
+    });
   });
 
   it.each([ESwapDirectionType.FROM, ESwapDirectionType.TO])(

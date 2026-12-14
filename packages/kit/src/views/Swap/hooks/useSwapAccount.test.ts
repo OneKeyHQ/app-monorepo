@@ -200,6 +200,25 @@ function renderAddressContexts() {
   }));
 }
 
+function setupRecipientValidation() {
+  mockSetSettings.mockImplementation(
+    (updater: SetStateAction<typeof mockSettings>) => {
+      mockSettings =
+        typeof updater === 'function' ? updater(mockSettings) : updater;
+    },
+  );
+  mockSetRecipient.mockImplementation(
+    (updater: SetStateAction<IRecipientState>) => {
+      mockRecipient =
+        typeof updater === 'function' ? updater(mockRecipient) : updater;
+    },
+  );
+  mockQueryAddress.mockReset().mockResolvedValue({
+    validStatus: 'valid',
+    validAddress: 'external-recipient',
+  });
+}
+
 function renderRecipientValidation() {
   return renderHook(() => {
     const validation = useSwapAddressInfo(ESwapDirectionType.TO, {
@@ -235,22 +254,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetDeriveType.mockReset().mockResolvedValue('default');
-    mockSetSettings.mockImplementation(
-      (updater: SetStateAction<typeof mockSettings>) => {
-        mockSettings =
-          typeof updater === 'function' ? updater(mockSettings) : updater;
-      },
-    );
-    mockSetRecipient.mockImplementation(
-      (updater: SetStateAction<IRecipientState>) => {
-        mockRecipient =
-          typeof updater === 'function' ? updater(mockRecipient) : updater;
-      },
-    );
-    mockQueryAddress.mockReset().mockResolvedValue({
-      validStatus: 'valid',
-      validAddress: 'external-recipient',
-    });
+    setupRecipientValidation();
     mockSettings = { swapToAnotherAccountSwitchOn: false };
     mockRecipient = {};
     mockTargetNetwork = TARGET_NETWORK;
@@ -1388,6 +1392,11 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
 
   beforeEach(() => {
     jest.clearAllMocks();
+    setupRecipientValidation();
+    mockAccounts = {
+      0: buildActiveAccount('source'),
+      1: buildActiveAccount('recipient-slot', false),
+    };
     mockSwapTab = ESwapTabSwitchType.SWAP;
     mockSettings = { swapToAnotherAccountSwitchOn: false };
     mockRecipient = {};
@@ -1473,6 +1482,137 @@ describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)',
       observed.every((entry) => entry.address === '5UCR1u65directSol'),
     ).toBe(true);
     expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not rejoin an old BTC lookup after a new direct derivation and a modal switch', async () => {
+    mockFromToken = { networkId: 'btc--0', isNative: true };
+    const evm = buildIndexedActiveAccount({
+      accountId: 'evm',
+      networkId: 'evm--1',
+    });
+    mockAccounts[0] = evm;
+    const old = Promise.withResolvers<INetworkAccount>();
+    const current = buildNetworkAccount('taproot', 'bc1p-current');
+    mockGetDeriveType.mockResolvedValueOnce('BIP84').mockResolvedValue('BIP86');
+    mockGetNetworkAccount
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValue(current);
+    const { result, rerender } = renderHook(() =>
+      useSwapAddressInfo(ESwapDirectionType.FROM),
+    );
+    await waitFor(() => expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1));
+    mockAccounts[0] = buildIndexedActiveAccount({
+      accountId: 'taproot',
+      address: 'bc1p-current',
+      deriveType: 'BIP86',
+      networkId: 'btc--0',
+    });
+    rerender();
+    const scope = result.current.validationScopeKey;
+    mockAccounts[0] = evm;
+    rerender();
+    expect(result.current.address).toBe('bc1p-current');
+    await act(async () => {
+      old.resolve(buildNetworkAccount('segwit', 'bc1q-old'));
+      await old.promise;
+    });
+    expect(result.current.address).toBe('bc1p-current');
+    expect(result.current.validationScopeKey).toBe(scope);
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not reuse an in-flight lookup after changing the derivation between mounts', async () => {
+    mockFromToken = { networkId: 'btc--0', isNative: true };
+    mockAccounts[0] = buildIndexedActiveAccount({
+      accountId: 'evm',
+      networkId: 'evm--1',
+    });
+    const old = Promise.withResolvers<INetworkAccount>();
+    mockGetDeriveType.mockResolvedValueOnce('BIP84').mockResolvedValue('BIP86');
+    mockGetNetworkAccount
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValue(buildNetworkAccount('taproot', 'bc1p-current'));
+    const mount = () =>
+      renderHook(() => useSwapAddressInfo(ESwapDirectionType.FROM));
+    const first = mount();
+    await waitFor(() => expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1));
+    first.unmount();
+    appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+      networkImpl: 'btc',
+    });
+    const { result } = mount();
+    await act(async () =>
+      old.resolve(buildNetworkAccount('segwit', 'bc1q-old')),
+    );
+    await waitFor(() => expect(result.current.address).toBe('bc1p-current'));
+  });
+
+  it('retires a retained address and a pending recipient check on a target derivation change', async () => {
+    jest.useFakeTimers();
+    try {
+      mockTargetNetwork = 'btc--0';
+      mockHasToToken = true;
+      mockAccounts[0] = buildIndexedActiveAccount({
+        accountId: 'segwit',
+        address: 'bc1q-old',
+        networkId: mockTargetNetwork,
+        deriveType: 'BIP84',
+      });
+      const check = Promise.withResolvers<IAddressQueryResult>();
+      mockQueryAddress.mockReturnValueOnce(check.promise);
+      const old = Promise.withResolvers<INetworkAccount>();
+      const next = Promise.withResolvers<INetworkAccount>();
+      mockGetDeriveType
+        .mockResolvedValueOnce('BIP84')
+        .mockResolvedValue('BIP86');
+      mockGetNetworkAccount
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValue(next.promise);
+      const { result, rerender } = renderRecipientValidation();
+      act(() => result.current.input.onInputChange('external-recipient'));
+      await act(async () => jest.advanceTimersByTimeAsync(300));
+      expect(mockQueryAddress).toHaveBeenCalledTimes(1);
+      mockAccounts[0] = buildIndexedActiveAccount({
+        accountId: 'evm',
+        networkId: 'evm--1',
+      });
+      rerender();
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+          networkImpl: 'evm',
+        });
+      });
+      expect(result.current.validation.address).toBe('bc1q-old');
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+          networkImpl: 'btc',
+        });
+      });
+      const pending = result.current.validation;
+      await act(async () => {
+        check.resolve({
+          validStatus: 'valid',
+          validAddress: 'external-recipient',
+        });
+        old.resolve(buildNetworkAccount('segwit', 'bc1q-old'));
+      });
+      expect(mockRecipient.address).toBeUndefined();
+      expect(pending.address).toBeUndefined();
+      expect(result.current.validation.isAddressInfoReady).toBe(false);
+      await act(async () =>
+        next.resolve(buildNetworkAccount('taproot', 'bc1p-current')),
+      );
+      expect(result.current.validation.address).toBe('bc1p-current');
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+      await act(async () => jest.advanceTimersByTimeAsync(300));
+      expect(mockQueryAddress).toHaveBeenLastCalledWith(
+        expect.objectContaining({ accountId: 'taproot' }),
+      );
+      expect(mockRecipient.address).toBe('external-recipient');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('clears the retained direct address immediately when the selected indexedAccount or wallet changes', async () => {

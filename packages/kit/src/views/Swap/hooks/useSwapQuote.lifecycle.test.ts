@@ -26,6 +26,10 @@ import {
   useSwapActions,
   useSwapManualSelectQuoteProvidersAtom,
 } from '../../../states/jotai/contexts/swap';
+import {
+  getSwapQuoteInputScope,
+  hasSwapQuoteAllowanceMismatch,
+} from '../../../states/jotai/contexts/swap/quoteProgress';
 
 import { useSwapQuote } from './useSwapQuote';
 
@@ -1225,6 +1229,152 @@ describe.each([false, true])(
       unmount();
     });
 
+    it.each<{
+      name: string;
+      type:
+        | ESwapTabSwitchType.LIMIT
+        | ESwapTabSwitchType.STOCK
+        | ESwapTabSwitchType.SWAP;
+      input: string;
+      staleAllowance?: boolean;
+      staleMultiplier?: boolean;
+      settle: boolean;
+    }>([
+      {
+        name: 'LIMIT BUY',
+        type: ESwapTabSwitchType.LIMIT,
+        input: '1',
+        settle: true,
+      },
+      {
+        name: 'LIMIT BUY with a different raw amount',
+        type: ESwapTabSwitchType.LIMIT,
+        input: '1.00',
+        settle: false,
+      },
+      {
+        name: 'STOCK numeric match',
+        type: ESwapTabSwitchType.STOCK,
+        input: '1.00',
+        settle: true,
+      },
+      {
+        name: 'STOCK stale allowance',
+        type: ESwapTabSwitchType.STOCK,
+        input: '1.00',
+        staleAllowance: true,
+        settle: false,
+      },
+      {
+        name: 'SELL stale request precision',
+        type: ESwapTabSwitchType.SWAP,
+        input: '1.00',
+        settle: false,
+      },
+      {
+        name: 'SELL outdated output multiplier',
+        type: ESwapTabSwitchType.SWAP,
+        input: '1',
+        staleMultiplier: true,
+        settle: false,
+      },
+    ])(
+      'checks $name against current form amounts on blur',
+      ({ input, type, staleAllowance, staleMultiplier, settle }) => {
+        const limit = type === ESwapTabSwitchType.LIMIT;
+        const fromToken = {
+          ...approvedTrade.fromToken,
+          balanceMultiplier: limit ? '2' : undefined,
+        };
+        const toToken = approvedTrade.toToken;
+        const kind = limit ? ESwapQuoteKind.BUY : ESwapQuoteKind.SELL;
+        const protocol = {
+          [ESwapTabSwitchType.LIMIT]: EProtocolOfExchange.LIMIT,
+          [ESwapTabSwitchType.STOCK]: EProtocolOfExchange.STOCK,
+          [ESwapTabSwitchType.SWAP]: EProtocolOfExchange.SWAP,
+        }[type];
+        const fromAmount = limit ? '2' : input;
+        const toAmount = limit ? input : '2';
+        const quote: IFetchQuoteResult = {
+          kind,
+          protocol,
+          eventId: 'current',
+          info: { provider: 'dex', providerName: 'DEX' },
+          fromTokenInfo: fromToken,
+          toTokenInfo: staleMultiplier
+            ? { ...toToken, balanceMultiplier: '2' }
+            : toToken,
+          fromAmount: '1',
+          toAmount: limit ? '1' : '2',
+          allowanceResult: staleAllowance
+            ? { amount: '1', allowanceTarget: 'spender' }
+            : undefined,
+        };
+        // An outdated allowance can still be displayed, but it cannot settle.
+        const scope = getSwapQuoteInputScope({
+          fromToken,
+          toToken,
+          fromAmount,
+          toAmount,
+          swapType: type,
+        });
+        expect(scope.matches(quote)).toBe(settle || Boolean(staleAllowance));
+        expect(hasSwapQuoteAllowanceMismatch(quote, scope.rawFromAmount)).toBe(
+          Boolean(staleAllowance),
+        );
+        typeFixture.__swapQuoteType = type;
+        tokenFixture.__swapQuoteFromToken = fromToken;
+        tokenFixture.__swapQuoteToToken = toToken;
+        amountFixture.__swapQuoteFromAmount = {
+          value: fromAmount,
+          isInput: !limit,
+        };
+        amountFixture.__swapQuoteToAmount = { value: toAmount, isInput: limit };
+        quoteFixture.__swapQuoteActionLock = {
+          quoteRequestId: 'pending',
+          fromToken,
+          toToken,
+          type,
+          kind,
+          fromTokenAmount: limit ? '2' : '1',
+          toTokenAmount: toAmount,
+          rawFromTokenAmount: '1',
+          rawToTokenAmount: quote.toAmount,
+        };
+        quoteFixture.__swapQuoteList = [quote];
+        quoteFixture.__swapQuoteTotalCount = { count: 3, eventId: 'current' };
+        quoteFixture.__swapQuoteProviderKeys = ['dex-DEX'];
+        quoteFixture.__swapQuoteFetching = true;
+        const { rerender, unmount } = renderHook(() =>
+          useSwapQuote({ isEmbeddedSwap: true }),
+        );
+        const {
+          __swapQuoteCompletedSetter: completed,
+          __swapQuoteListSetter: list,
+        } = globalThis as typeof globalThis & {
+          __swapQuoteCompletedSetter: jest.Mock;
+          __swapQuoteListSetter: jest.Mock;
+        };
+        completed.mockClear();
+        list.mockClear();
+        routeMock.mockReturnValue({
+          key: 'swap-modal',
+          name: EModalSwapRoutes.SwapMainLand,
+        });
+        focusMock.mockReturnValue(false);
+        rerender(undefined);
+        act(() => jest.runAllTimers());
+        if (settle) {
+          expect(completed).toHaveBeenCalledWith(true);
+          expect(list).not.toHaveBeenCalledWith([]);
+        } else {
+          expect(completed).not.toHaveBeenCalledWith(true);
+          expect(list).toHaveBeenCalledWith([]);
+        }
+        unmount();
+      },
+    );
+
     it('settles an actionable partial quote stream on focus loss without wiping quotes (OK-68861)', () => {
       const fromToken: ISwapToken = {
         networkId: 'evm--56',
@@ -1246,14 +1396,14 @@ describe.each([false, true])(
         kind: ESwapQuoteKind.SELL,
         fromTokenInfo: fromToken,
         toTokenInfo: toToken,
-        fromAmount: '50000000000000000',
-        toAmount: '22250000000000000000',
+        fromAmount: '0.05',
+        toAmount: '22.25',
         instantRate: '445',
         info: {
           provider: 'okx',
           providerName: 'OKX',
         },
-      } as unknown as IFetchQuoteResult;
+      } satisfies IFetchQuoteResult;
 
       Object.assign(addressInfo, {
         address: '0xbsc-user',
@@ -1275,8 +1425,8 @@ describe.each([false, true])(
         toToken,
         fromTokenAmount: '0.05',
         toTokenAmount: '22.25',
-        rawFromTokenAmount: '50000000000000000',
-        rawToTokenAmount: '22250000000000000000',
+        rawFromTokenAmount: '0.05',
+        rawToTokenAmount: '22.25',
       };
       quoteFixture.__swapQuoteList = [partialQuote];
       quoteFixture.__swapQuoteProviderKeys = ['okx-OKX'];
@@ -1353,14 +1503,14 @@ describe.each([false, true])(
         kind: ESwapQuoteKind.SELL,
         fromTokenInfo: fromToken,
         toTokenInfo: toToken,
-        fromAmount: '50000000000000000',
-        toAmount: '22250000000000000000',
+        fromAmount: '0.05',
+        toAmount: '22.25',
         instantRate: '445',
         info: {
           provider: 'okx',
           providerName: 'OKX',
         },
-      } as unknown as IFetchQuoteResult;
+      } satisfies IFetchQuoteResult;
 
       Object.assign(addressInfo, {
         address: '0xbsc-user',
@@ -1382,8 +1532,8 @@ describe.each([false, true])(
         toToken,
         fromTokenAmount: '0.05',
         toTokenAmount: '22.25',
-        rawFromTokenAmount: '50000000000000000',
-        rawToTokenAmount: '22250000000000000000',
+        rawFromTokenAmount: '0.05',
+        rawToTokenAmount: '22.25',
       };
       quoteFixture.__swapQuoteList = [retainedQuote];
       quoteFixture.__swapQuoteProviderKeys = [];
@@ -1458,11 +1608,11 @@ describe.each([false, true])(
         kind: ESwapQuoteKind.SELL,
         fromTokenInfo: fromToken,
         toTokenInfo: toToken,
-        fromAmount: '50000000000000000',
+        fromAmount: '0.05',
         toAmount: '0',
-        limit: { min: '100000000000000000' },
+        limit: { min: '0.1' },
         info: { provider: 'limitDex', providerName: 'LimitDex' },
-      } as unknown as IFetchQuoteResult;
+      } satisfies IFetchQuoteResult;
       const staleHigherUnrefreshedQuote = {
         quoteId: 'stale-high-evt1',
         eventId: 'evt-2',
@@ -1470,10 +1620,10 @@ describe.each([false, true])(
         kind: ESwapQuoteKind.SELL,
         fromTokenInfo: fromToken,
         toTokenInfo: toToken,
-        fromAmount: '50000000000000000',
-        toAmount: '25000000000000000000',
+        fromAmount: '0.05',
+        toAmount: '25',
         info: { provider: 'slowDex', providerName: 'SlowDex' },
-      } as unknown as IFetchQuoteResult;
+      } satisfies IFetchQuoteResult;
       const liveUsableQuote = {
         quoteId: 'live-usable-evt2',
         eventId: 'evt-2',
@@ -1481,10 +1631,10 @@ describe.each([false, true])(
         kind: ESwapQuoteKind.SELL,
         fromTokenInfo: fromToken,
         toTokenInfo: toToken,
-        fromAmount: '50000000000000000',
-        toAmount: '22000000000000000000',
+        fromAmount: '0.05',
+        toAmount: '22',
         info: { provider: 'okx', providerName: 'OKX' },
-      } as unknown as IFetchQuoteResult;
+      } satisfies IFetchQuoteResult;
 
       Object.assign(addressInfo, {
         address: '0xbsc-user',
@@ -1506,8 +1656,8 @@ describe.each([false, true])(
         toToken,
         fromTokenAmount: '0.05',
         toTokenAmount: '22',
-        rawFromTokenAmount: '50000000000000000',
-        rawToTokenAmount: '22000000000000000000',
+        rawFromTokenAmount: '0.05',
+        rawToTokenAmount: '22',
       };
       quoteFixture.__swapQuoteList = [
         limitZeroQuote,
