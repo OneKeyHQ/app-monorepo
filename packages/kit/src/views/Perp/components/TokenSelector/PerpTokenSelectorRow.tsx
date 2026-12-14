@@ -281,6 +281,7 @@ function TokenCompactVolume() {
     <SkeletonContainer isLoading={isLoading} width={80} height={16}>
       <NumberSizeableText
         size={getSubtitleTextSize(desktopLayout === 'sidebar')}
+        alignSelf={desktopLayout === 'sidebar' ? 'flex-start' : undefined}
         color="$textSubdued"
         formatter="marketCap"
         formatterOptions={{ currency: '$' }}
@@ -934,7 +935,7 @@ const TokenCompactSubtitle = memo(() => {
 TokenCompactSubtitle.displayName = 'TokenCompactSubtitle';
 
 function TokenSelectorCompactCells() {
-  const { desktopLayout, quickAddChecked, token, onPress } =
+  const { desktopLayout, quickAddChecked, token } =
     useTokenSelectorRowContext();
   const isSidebar = desktopLayout === 'sidebar';
   return (
@@ -952,8 +953,6 @@ function TokenSelectorCompactCells() {
         <Checkbox
           testID={PerpTestIDs.TokenSelectorQuickAddCheckbox(token.name)}
           value={quickAddChecked}
-          onChange={onPress}
-          shouldStopPropagation
           width="$4"
           height="$4"
           containerProps={{
@@ -961,7 +960,7 @@ function TokenSelectorCompactCells() {
             ml: '$2',
             flexShrink: 0,
             alignItems: 'center',
-            cursor: 'pointer',
+            pointerEvents: 'none',
           }}
         />
       ) : null}
@@ -1008,9 +1007,13 @@ const TokenSelectorRowDesktop = memo(() => {
               ? { bg: '$bgHover' }
               : undefined
           }
+          bg={isCurrentMarket || isKeyboardSelected ? '$bgHover' : undefined}
           {...(quickAddChecked !== undefined
             ? {
                 render: <button type="button" aria-label={token.displayName} />,
+                borderWidth: 0,
+                bg: '$transparent',
+                textAlign: 'left',
                 role: 'checkbox',
                 'aria-checked': quickAddChecked,
                 focusVisibleStyle: {
@@ -1025,7 +1028,6 @@ const TokenSelectorRowDesktop = memo(() => {
                   ? { selected: isCurrentMarket }
                   : undefined,
               })}
-          bg={isCurrentMarket || isKeyboardSelected ? '$bgHover' : undefined}
           {...(isSidebar ? TOKEN_SELECTOR_SIDEBAR_PADDING : { px: '$4' })}
           py={isSidebar ? '$1' : '$3'}
           gap={isSidebar ? '$2' : undefined}

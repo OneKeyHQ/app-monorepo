@@ -8,6 +8,14 @@ export function formatInviteUrlForDisplay(url: string): string {
 }
 
 /**
+ * Lets a displayed link wrap after each "/" instead of mid-word: a URL has no
+ * break points of its own. Display only; copy the original URL.
+ */
+export function addUrlLineBreakHints(displayUrl: string): string {
+  return displayUrl.replace(/\//g, '/\u200B');
+}
+
+/**
  * Generate invite URL from template by replacing the code
  * @param template - URL template like "https://onekey.so/invite/OLD_CODE"
  * @param code - New invite code

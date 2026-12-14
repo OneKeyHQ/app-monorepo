@@ -17,6 +17,7 @@ import type {
   IDialogInstance,
 } from '@onekeyhq/components';
 import { Footer as DialogFooter } from '@onekeyhq/components/src/composite/Dialog/Footer';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 export type ITradingViewSettingsDialogRef = RefObject<IDialogInstance | null>;
@@ -48,7 +49,10 @@ export function TradingViewSettingsDialog({
   onConfirm?: () => boolean | Promise<boolean>;
 }) {
   const intl = useIntl();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: appWindowHeight } = useWindowDimensions();
+  // The dialog can open in another window of the page, e.g. a floating chart.
+  const windowHeight =
+    useHostDocument()?.defaultView?.innerHeight ?? appWindowHeight;
   const { md } = useMedia();
   const resetLabel = intl.formatMessage({ id: ETranslations.global_reset });
   const hasResetMenu = Boolean(resetMenuItems?.length);
@@ -138,10 +142,10 @@ export function TradingViewSettingsDialog({
       showFooter={false}
       onOpenAutoFocus={(event) => {
         const container = event.currentTarget;
-        if (
-          typeof HTMLElement !== 'undefined' &&
-          container instanceof HTMLElement
-        ) {
+        // Asks the dialog's own window: one of the page's other windows, e.g.
+        // a floating chart's, has classes of its own.
+        const view = (container as Node | null)?.ownerDocument?.defaultView;
+        if (view && container instanceof view.HTMLElement) {
           event.preventDefault();
           container.tabIndex = -1;
           container.focus({ preventScroll: true });

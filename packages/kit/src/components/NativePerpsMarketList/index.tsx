@@ -60,6 +60,7 @@ export function NativePerpsMarketList({
   listEmpty,
   testID,
   backgroundColor,
+  pendingQuoteText,
 }: ISharedListProps & {
   favorites: INativeFavoriteState;
   tokens: IPerpsMarketRowItem[];
@@ -73,6 +74,7 @@ export function NativePerpsMarketList({
   listEmpty?: ReactElement;
   testID?: string;
   backgroundColor?: string;
+  pendingQuoteText?: string;
 }) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
@@ -90,12 +92,13 @@ export function NativePerpsMarketList({
           presentation,
           favoriteMenu: isFavoriteMenuOn,
           responsive: true,
+          pendingQuoteText,
         });
         cache.set(item, row);
       }
       return row;
     };
-  }, [isFavoriteMenuOn, presentation]);
+  }, [isFavoriteMenuOn, pendingQuoteText, presentation]);
   const rows = useMemo(
     () =>
       tokens.map((item, index) =>

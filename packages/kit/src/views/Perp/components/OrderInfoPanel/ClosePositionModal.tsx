@@ -21,6 +21,7 @@ import {
   useHyperliquidActions,
   usePerpsAllMidsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -85,6 +86,7 @@ const ClosePositionForm = memo(
     expectedAccountAddress,
   }: IClosePositionFormProps) => {
     const intl = useIntl();
+    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
     const [activeAccount] = usePerpsActiveAccountAtom();
     const selectionResolved = useIsPerpsAccountSelectionResolved();
     const { accountAddress: positionsOwner, activePositions } =
@@ -320,7 +322,7 @@ const ClosePositionForm = memo(
     const handleSubmit = useCallback(async () => {
       // The disabled state lands one render late, so same-frame double taps
       // would otherwise send a second reduce-only order for the full size.
-      if (submittingRef.current) {
+      if (submittingRef.current || !isPositionSessionCurrent()) {
         return;
       }
       submittingRef.current = true;
@@ -350,6 +352,7 @@ const ClosePositionForm = memo(
             await backgroundApiProxy.serviceHyperliquid.getMarketOrderReferencePrice(
               position.coin,
             );
+          if (!isPositionSessionCurrent()) return;
           if (!latestMidPrice) {
             Toast.error({
               title: intl.formatMessage({
@@ -410,6 +413,7 @@ const ClosePositionForm = memo(
         }
       }
     }, [
+      isPositionSessionCurrent,
       tradingUiMode,
       expectedAccountAddress,
       intl,
@@ -499,6 +503,7 @@ const ClosePositionForm = memo(
     }, [isAmountValid, isPriceValid]);
 
     const positionMatches =
+      isPositionSessionCurrent() &&
       selectionResolved &&
       activeAccount.accountAddress?.toLowerCase() ===
         expectedAccountAddress.toLowerCase() &&

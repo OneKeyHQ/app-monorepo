@@ -1,0 +1,406 @@
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartSkipReason,
+  ESwapTwapPartStatus,
+} from '../../types/swap/twapTypes';
+
+import {
+  ESwapTwapFormError,
+  formatSwapTwapDuration,
+  getSwapTwapAveragePrice,
+  getSwapTwapOrderProgress,
+  getSwapTwapPriceCap,
+  getSwapTwapProtectionTier,
+  getSwapTwapRetainedAllowance,
+  getSwapTwapTradeAgainPrefill,
+  isSwapTwapOrderEnded,
+  parseSwapTwapQuote,
+  validateSwapTwapForm,
+} from './swapTwapUtils';
+
+import type { ISwapTwapOrderState } from '../../types/swap/twapTypes';
+
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+
+describe('swapTwapUtils', () => {
+  test('protection tier boundaries', () => {
+    expect(getSwapTwapProtectionTier(6 * HOUR)).toEqual({
+      defaultPercent: 5,
+      confirmAbovePercent: 10,
+    });
+    expect(getSwapTwapProtectionTier(DAY)).toEqual({
+      defaultPercent: 5,
+      confirmAbovePercent: 10,
+    });
+    expect(getSwapTwapProtectionTier(DAY + 1)).toEqual({
+      defaultPercent: 10,
+      confirmAbovePercent: 20,
+    });
+    expect(getSwapTwapProtectionTier(30 * DAY)).toEqual({
+      defaultPercent: 15,
+      confirmAbovePercent: 30,
+    });
+  });
+
+  test('formats compact durations', () => {
+    expect(formatSwapTwapDuration(300)).toBe('5m');
+    expect(formatSwapTwapDuration(HOUR)).toBe('1h');
+    expect(formatSwapTwapDuration(6 * HOUR)).toBe('6h');
+    expect(formatSwapTwapDuration(48 * HOUR)).toBe('2d');
+    expect(formatSwapTwapDuration(90 * 60)).toBe('1.5h');
+    expect(formatSwapTwapDuration(7 * DAY)).toBe('1w');
+  });
+
+  describe('validateSwapTwapForm', () => {
+    const base = {
+      fromAmount: '120000',
+      balance: '250000',
+      numberOfParts: 6,
+      intervalSeconds: HOUR,
+      priceProtectionPercent: 5,
+      priceProtectionConfirmed: false,
+    };
+
+    test('valid form without frontend hardcoded per-part USD block', () => {
+      expect(validateSwapTwapForm(base)).toBe(ESwapTwapFormError.NONE);
+      expect(validateSwapTwapForm({ ...base, fromAmount: '3' })).toBe(
+        ESwapTwapFormError.NONE,
+      );
+    });
+
+    test('empty amount', () => {
+      expect(validateSwapTwapForm({ ...base, fromAmount: '' })).toBe(
+        ESwapTwapFormError.ENTER_AMOUNT,
+      );
+    });
+
+    test('insufficient balance', () => {
+      expect(
+        validateSwapTwapForm({ ...base, fromAmount: '5000', balance: '100' }),
+      ).toBe(ESwapTwapFormError.INSUFFICIENT_BALANCE);
+    });
+
+    test('parts and interval range', () => {
+      expect(validateSwapTwapForm({ ...base, numberOfParts: 1 })).toBe(
+        ESwapTwapFormError.PARTS_INVALID,
+      );
+      expect(validateSwapTwapForm({ ...base, numberOfParts: 101 })).toBe(
+        ESwapTwapFormError.PARTS_INVALID,
+      );
+      expect(validateSwapTwapForm({ ...base, intervalSeconds: 30 })).toBe(
+        ESwapTwapFormError.INTERVAL_INVALID,
+      );
+    });
+
+    test('price protection above the tier requires confirmation', () => {
+      expect(
+        validateSwapTwapForm({ ...base, priceProtectionPercent: 10 }),
+      ).toBe(ESwapTwapFormError.NONE);
+      expect(
+        validateSwapTwapForm({ ...base, priceProtectionPercent: 25 }),
+      ).toBe(ESwapTwapFormError.PROTECTION_NOT_CONFIRMED);
+      expect(
+        validateSwapTwapForm({
+          ...base,
+          priceProtectionPercent: 25,
+          priceProtectionConfirmed: true,
+        }),
+      ).toBe(ESwapTwapFormError.NONE);
+      expect(validateSwapTwapForm({ ...base, priceProtectionPercent: 0 })).toBe(
+        ESwapTwapFormError.PROTECTION_INVALID,
+      );
+    });
+  });
+
+  test('price cap uses the per-part minimum buy amount', () => {
+    // 20,000 USDC per part, min 0.17237 WBTC -> 1 WBTC <= ~116,029 USDC.
+    expect(
+      getSwapTwapPriceCap({
+        cowTwap: { partSellAmount: '20000000000', minPartLimit: '17237000' },
+        fromDecimals: 6,
+        toDecimals: 8,
+      })?.slice(0, 9),
+    ).toBe('116029.47');
+    expect(
+      getSwapTwapPriceCap({
+        cowTwap: { partSellAmount: '1', minPartLimit: '0' },
+        fromDecimals: 6,
+        toDecimals: 8,
+      }),
+    ).toBeUndefined();
+  });
+
+  test('average price', () => {
+    expect(
+      getSwapTwapAveragePrice({
+        executedSellAmount: '20000000000',
+        executedBuyAmount: '18080000',
+        fromDecimals: 6,
+        toDecimals: 8,
+      })?.slice(0, 10),
+    ).toBe('110619.469');
+    expect(
+      getSwapTwapAveragePrice({
+        executedSellAmount: '0',
+        executedBuyAmount: '0',
+        fromDecimals: 6,
+        toDecimals: 8,
+      }),
+    ).toBeUndefined();
+  });
+
+  test('order progress', () => {
+    const part = (
+      index: number,
+      status: ESwapTwapPartStatus,
+      reason?: ESwapTwapPartSkipReason,
+    ) => ({
+      index,
+      validFrom: 1000 + index * HOUR,
+      validTo: 1000 + (index + 1) * HOUR - 1,
+      orderUid: `0x${index}`,
+      status,
+      reason,
+      sellAmount: '10',
+      buyAmount: '1',
+      executedSellAmount: status === ESwapTwapPartStatus.FILLED ? '10' : '0',
+      executedBuyAmount: status === ESwapTwapPartStatus.FILLED ? '1' : '0',
+    });
+    const state: ISwapTwapOrderState = {
+      singleOrderHash: '0x',
+      active: true,
+      status: ESwapTwapOrderStatus.OPEN,
+      numberOfParts: 4,
+      timeBetweenParts: HOUR,
+      filledParts: 1,
+      totalSellAmount: '40',
+      executedSellAmount: '10',
+      executedBuyAmount: '1',
+      partSellAmount: '10',
+      minPartLimit: '1',
+      t0: 1000,
+      endTime: 1000 + 4 * HOUR,
+      sellToken: '0xa',
+      buyToken: '0xb',
+      receiver: '0xc',
+      parts: [
+        part(1, ESwapTwapPartStatus.FILLED),
+        part(
+          2,
+          ESwapTwapPartStatus.SKIPPED,
+          ESwapTwapPartSkipReason.NOT_POSTED,
+        ),
+        part(3, ESwapTwapPartStatus.OPEN),
+        part(4, ESwapTwapPartStatus.PENDING),
+      ],
+    };
+    expect(getSwapTwapOrderProgress(state)).toEqual({
+      skippedParts: 1,
+      remainingParts: 2,
+      currentPartIndex: 3,
+      nextPartTime: 1000 + 4 * HOUR,
+      unsoldSellAmount: '30',
+    });
+  });
+
+  test('ended statuses', () => {
+    expect(isSwapTwapOrderEnded(undefined)).toBe(false);
+    expect(isSwapTwapOrderEnded(ESwapTwapOrderStatus.OPEN)).toBe(false);
+    expect(isSwapTwapOrderEnded(ESwapTwapOrderStatus.EXPIRED)).toBe(true);
+  });
+
+  test('parses quote and rejects incomplete tokens', () => {
+    const token = {
+      networkId: 'evm--1',
+      contractAddress: '0xa',
+      symbol: 'USDC',
+      decimals: 6,
+    };
+    const parsed = parseSwapTwapQuote({
+      info: { provider: 'TwapCow', providerName: 'Cow Swap' },
+      fromTokenInfo: token,
+      toTokenInfo: { ...token, contractAddress: '0xb', symbol: 'WBTC' },
+      toAmount: '1.08',
+      allowanceResult: { allowanceTarget: '0xrelayer', amount: '120000' },
+      approvedInfo: {
+        isApproved: true,
+        allowanceTarget: '0xrelayer',
+        amount: '200000',
+      },
+      quoteResultCtx: {
+        cowSwapQuoteId: 1,
+        cowSwapQuoteToAmount: '108000000',
+        cowSwapQuoteFromAmount: '120000000000',
+        cowSwapFeeAmount: '150000',
+        cowTwap: {
+          numberOfParts: 6,
+          timeBetweenParts: 3600,
+          partSellAmount: '1',
+          minPartLimit: '1',
+          totalSellAmount: '6',
+          appDataHash: '0xhash',
+          fullAppData: '{}',
+        },
+      },
+    });
+    expect(parsed?.provider).toBe('TwapCow');
+    expect(parsed?.allowanceResult?.allowanceTarget).toBe('0xrelayer');
+    expect(parsed?.approvedInfo).toEqual({
+      isApproved: true,
+      allowanceTarget: '0xrelayer',
+      amount: '200000',
+    });
+    expect(parsed?.quoteResultCtx?.cowSwapQuoteToAmount).toBe('108000000');
+    expect(parsed?.quoteResultCtx?.cowTwap?.numberOfParts).toBe(6);
+    expect(
+      parseSwapTwapQuote({
+        fromTokenInfo: { symbol: 'X' },
+        toTokenInfo: token,
+      }),
+    ).toBeUndefined();
+  });
+
+  test('retains allowance needed by other open TWAP orders on the same token', () => {
+    const usdc = {
+      networkId: 'evm--1',
+      contractAddress: '0xa',
+      symbol: 'USDC',
+      decimals: 6,
+    };
+    const wbtc = {
+      ...usdc,
+      contractAddress: '0xb',
+      symbol: 'WBTC',
+      decimals: 8,
+    };
+    const makeOrder = (
+      id: string,
+      status: ESwapTwapOrderStatus,
+      total: string,
+      sold: string,
+    ) => ({
+      id,
+      networkId: 'evm--1',
+      userAddress: '0xuser',
+      twapSalt: '0x1',
+      twapStaticInput: '0x2',
+      createTxId: '0x3',
+      createdAt: 1,
+      fromToken: usdc,
+      toToken: wbtc,
+      fromTokenAmount: '120000',
+      numberOfParts: 6,
+      timeBetweenParts: HOUR,
+      priceProtectionPercent: 5,
+      lastState: {
+        singleOrderHash: '0x',
+        active: true,
+        status,
+        numberOfParts: 6,
+        timeBetweenParts: HOUR,
+        filledParts: 3,
+        totalSellAmount: total,
+        executedSellAmount: sold,
+        executedBuyAmount: '0',
+        partSellAmount: '20000000000',
+        minPartLimit: '1',
+        t0: 1000,
+        endTime: 2000,
+        sellToken: '0xa',
+        buyToken: '0xb',
+        receiver: '0xuser',
+        parts: [],
+      },
+    });
+    const orders = [
+      makeOrder('1', ESwapTwapOrderStatus.OPEN, '120000000000', '60000000000'),
+      makeOrder('2', ESwapTwapOrderStatus.OPEN, '100000000000', '40000000000'),
+      makeOrder(
+        '3',
+        ESwapTwapOrderStatus.FILLED,
+        '120000000000',
+        '120000000000',
+      ),
+    ];
+    expect(
+      getSwapTwapRetainedAllowance({
+        orders,
+        excludeOrderId: '1',
+        networkId: 'evm--1',
+        tokenAddress: '0xA',
+      }),
+    ).toBe('60000');
+    expect(
+      getSwapTwapRetainedAllowance({
+        orders: [orders[0], orders[2]],
+        excludeOrderId: '1',
+        networkId: 'evm--1',
+        tokenAddress: '0xa',
+      }),
+    ).toBe('0');
+  });
+
+  test('Trade Again prefills unsold amount and unfilled parts with min 2', () => {
+    const token = {
+      networkId: 'evm--1',
+      contractAddress: '0xa',
+      symbol: 'USDC',
+      decimals: 6,
+    };
+    const partial = {
+      id: '1',
+      networkId: 'evm--1',
+      userAddress: '0xuser',
+      twapSalt: '0x1',
+      twapStaticInput: '0x2',
+      createTxId: '0x3',
+      createdAt: 1,
+      fromToken: token,
+      toToken: { ...token, contractAddress: '0xb', symbol: 'WBTC' },
+      fromTokenAmount: '120000',
+      numberOfParts: 6,
+      timeBetweenParts: HOUR,
+      priceProtectionPercent: 5,
+      lastState: {
+        singleOrderHash: '0x',
+        active: false,
+        status: ESwapTwapOrderStatus.PARTIALLY_FILLED,
+        numberOfParts: 6,
+        timeBetweenParts: HOUR,
+        filledParts: 3,
+        totalSellAmount: '120000000000',
+        executedSellAmount: '60000000000',
+        executedBuyAmount: '0',
+        partSellAmount: '20000000000',
+        minPartLimit: '1',
+        t0: 1000,
+        endTime: 2000,
+        sellToken: '0xa',
+        buyToken: '0xb',
+        receiver: '0xuser',
+        parts: [],
+      },
+    };
+    expect(getSwapTwapTradeAgainPrefill(partial)).toMatchObject({
+      fromTokenAmount: '60000',
+      numberOfParts: 3,
+      timeBetweenParts: HOUR,
+      priceProtectionPercent: 5,
+    });
+    expect(
+      getSwapTwapTradeAgainPrefill({
+        ...partial,
+        lastState: {
+          ...partial.lastState,
+          status: ESwapTwapOrderStatus.FILLED,
+          filledParts: 6,
+          executedSellAmount: '120000000000',
+        },
+      }),
+    ).toMatchObject({
+      fromTokenAmount: '120000',
+      numberOfParts: 6,
+    });
+  });
+});

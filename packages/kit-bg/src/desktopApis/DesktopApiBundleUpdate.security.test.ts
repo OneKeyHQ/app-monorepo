@@ -436,6 +436,84 @@ test.each([false, true])(
   },
 );
 
+test.each([
+  { description: 'publishes a verified bundle', validHash: true },
+  { description: 'discards staging on a hash mismatch', validHash: false },
+])(
+  '$description after verifying files in a sibling directory',
+  async ({ validHash }) => {
+    const identity = { appVersion: '6.6.0', bundleVersion: '123' };
+    const extractDir = getBundleExtractDir(identity);
+    const content = '<html>fresh bundle</html>';
+    const metadata = JSON.stringify({
+      'index.html': crypto
+        .createHash('sha512')
+        .update(validHash ? content : 'different content')
+        .digest('hex'),
+    });
+    const zip = new AdmZip();
+    zip.addFile('metadata.json', Buffer.from(metadata));
+    zip.addFile('build/index.html', Buffer.from(content));
+    const zipPath = path.join(api.getDownloadDir(), '6.6.0-123.zip');
+    zip.writeZip(zipPath);
+    jest.spyOn(openpgp, 'readCleartextMessage').mockResolvedValue({
+      verify: async () => [{ verified: Promise.resolve(true) }],
+      getText: () =>
+        JSON.stringify({
+          ...identity,
+          fileName: 'metadata.json',
+          sha256: crypto.createHash('sha256').update(metadata).digest('hex'),
+          appType: 'electron',
+        }),
+    } as unknown as openpgp.CleartextMessage);
+
+    const finalVisibilityDuringHash: boolean[] = [];
+    const { createHash } = crypto;
+    jest
+      .spyOn(crypto, 'createHash')
+      .mockImplementation((algorithm, options) => {
+        if (algorithm === 'sha512') {
+          finalVisibilityDuringHash.push(fs.existsSync(extractDir));
+        }
+        return createHash(algorithm, options);
+      });
+    const rename = jest.spyOn(fs, 'renameSync');
+    const verification = api.verifyBundleASC({
+      latestVersion: identity.appVersion,
+      bundleVersion: identity.bundleVersion,
+      sha256: crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(zipPath))
+        .digest('hex'),
+      signature: 'signed metadata',
+    });
+    if (validHash) {
+      await expect(verification).resolves.toBeUndefined();
+    } else {
+      await expectUpdateError(verification, {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyASC',
+      });
+    }
+
+    expect(mockExtractAllToSpy).toHaveBeenCalledTimes(1);
+    const stagingDir = mockExtractAllToSpy.mock.calls[0][0] as string;
+    expect(path.dirname(stagingDir)).toBe(path.dirname(extractDir));
+    expect(stagingDir).not.toBe(extractDir);
+    expect(finalVisibilityDuringHash).toEqual([false]);
+    expect(fs.existsSync(stagingDir)).toBe(false);
+    if (validHash) {
+      expect(rename).toHaveBeenCalledWith(stagingDir, extractDir);
+      expect(
+        fs.readFileSync(path.join(extractDir, 'build', 'index.html'), 'utf8'),
+      ).toBe(content);
+    } else {
+      expect(rename).not.toHaveBeenCalled();
+      expect(fs.existsSync(extractDir)).toBe(false);
+    }
+  },
+);
+
 test('replaces an inactive extraction directory before writing through a ZIP child path', async () => {
   const identity = { appVersion: '6.6.0', bundleVersion: '123' };
   const extractDir = getBundleExtractDir(identity);

@@ -12,12 +12,12 @@ export type { IEarnPhonePhaseName };
 export const EARN_PHONE_ROLLOUT: Readonly<
   Record<IEarnPhonePhaseName, boolean>
 > = {
-  earnSheet: true,
-  sheets: true,
-  portfolio: true,
-  home: true,
-  loans: true,
-  guide: true,
+  earnSheet: false,
+  sheets: false,
+  portfolio: false,
+  home: false,
+  loans: false,
+  guide: false,
 };
 
 export const EARN_PHONE_PHASES: readonly IEarnPhonePhaseName[] = [

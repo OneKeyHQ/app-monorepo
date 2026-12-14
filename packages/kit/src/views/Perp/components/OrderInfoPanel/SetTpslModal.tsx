@@ -21,6 +21,7 @@ import {
   useHyperliquidActions,
   usePerpsActiveOpenOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -224,6 +225,7 @@ const SetTpslForm = memo(
     onClose = () => {},
   }: ISetTpslFormProps) => {
     const intl = useIntl();
+    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
     const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
@@ -242,6 +244,7 @@ const SetTpslForm = memo(
     const [activeOpenOrders] = usePerpsActiveOpenOrdersAtom();
     const currentPosition = useMemo(() => {
       if (
+        !isPositionSessionCurrent() ||
         !selectionResolved ||
         !isPerpsAccountAddressMatched({
           activeAccountAddress: expectedAccountAddress,
@@ -255,6 +258,7 @@ const SetTpslForm = memo(
         return undefined;
       return activePositions.find((p) => p.position.coin === coin)?.position;
     }, [
+      isPositionSessionCurrent,
       selectionResolved,
       expectedAccountAddress,
       activeAccount.accountAddress,
@@ -373,6 +377,7 @@ const SetTpslForm = memo(
             console.warn(`Token info not found for coin: ${order.coin}`);
             return;
           }
+          if (!isPositionSessionCurrent()) return;
           await hyperliquidActions.current.cancelOrder({
             expectedAccountAddress,
             tradingUiMode,
@@ -388,6 +393,7 @@ const SetTpslForm = memo(
         }
       },
       [
+        isPositionSessionCurrent,
         expectedAccountAddress,
         ensureTradingEnabled,
         hyperliquidActions,
@@ -507,6 +513,7 @@ const SetTpslForm = memo(
         setIsSubmitting(true);
 
         await ensureTradingEnabled();
+        if (!isPositionSessionCurrent()) return;
         const scopeChangeErrorTitle = getPositionTpslScopeChangeErrorTitle({
           initialScopeKey: initialScopeKeyRef.current,
           currentScopeKey: latestScopeKeyRef.current,
@@ -582,6 +589,7 @@ const SetTpslForm = memo(
         setIsSubmitting(false);
       }
     }, [
+      isPositionSessionCurrent,
       tradingUiMode,
       configureAmount,
       formData.amount,

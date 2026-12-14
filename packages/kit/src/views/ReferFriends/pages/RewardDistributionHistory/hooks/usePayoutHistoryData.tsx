@@ -2,9 +2,12 @@ import type { ReactElement } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import type { IInvitePaidHistory } from '@onekeyhq/shared/src/referralCode/type';
+import type {
+  IInvitePaidHistory,
+  IInviteSummary,
+} from '@onekeyhq/shared/src/referralCode/type';
 
-import { InviteWithdrawAddressRowWithSummary } from '../components/InviteWithdrawAddressRow';
+import { usePayoutAddressRow } from './usePayoutAddressRow';
 
 export type IPayoutHistoryData = {
   items: IInvitePaidHistory['items'] | undefined;
@@ -18,18 +21,20 @@ export type IPayoutHistoryData = {
   listScrollProps: Record<string, unknown>;
 };
 
-const listHeader = <InviteWithdrawAddressRowWithSummary />;
 const listScrollProps: Record<string, unknown> = {};
 
 // Web, desktop and extension render a FlatList, which is unaffected by the
 // native first-open issue (see the .native file), so the list mounts at once
 // and the address row loads on its own.
-export function usePayoutHistoryData(): IPayoutHistoryData {
+export function usePayoutHistoryData(
+  initialSummaryInfo?: IInviteSummary,
+): IPayoutHistoryData {
   const originalData = useRef<IInvitePaidHistory['items']>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [items, setItems] = useState<IInvitePaidHistory['items']>();
+  const { addressRow, reloadAddress } = usePayoutAddressRow(initialSummaryInfo);
 
-  const onRefresh = useCallback(() => {
+  const loadList = useCallback(() => {
     setIsLoading(true);
     void Promise.allSettled([
       backgroundApiProxy.serviceReferralCode.getInvitePaidList(),
@@ -47,14 +52,19 @@ export function usePayoutHistoryData(): IPayoutHistoryData {
   }, []);
 
   useEffect(() => {
-    onRefresh();
-  }, [onRefresh]);
+    loadList();
+  }, [loadList]);
+
+  const onRefresh = useCallback(() => {
+    loadList();
+    void reloadAddress();
+  }, [loadList, reloadAddress]);
 
   return {
     items,
     isLoading,
     onRefresh,
-    listHeader,
+    listHeader: addressRow,
     isListReady: true,
     listScrollProps,
   };

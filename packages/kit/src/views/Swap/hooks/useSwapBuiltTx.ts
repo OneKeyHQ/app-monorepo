@@ -204,7 +204,10 @@ import {
   getSwapAnalyticsCategoryFromSwapType,
   getSwapTradeSource,
 } from '../utils/swapStockAnalytics';
-import { getSwapExecutionTypeFromQuoteResult } from '../utils/swapTypeUtils';
+import {
+  getSwapExecutionTypeFromQuoteResult,
+  isSwapProModeActive,
+} from '../utils/swapTypeUtils';
 import {
   XmrSwapPreflightError,
   assertXmrSwapBalance,
@@ -397,9 +400,7 @@ export function useSwapBuildTx({
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const swapProAccount = useSwapProAccount();
   const focusSwapPro = useMemo(() => {
-    return Boolean(
-      platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
-    );
+    return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
   const fromUserAddress = useMemo(() => {
     if (focusSwapPro) {

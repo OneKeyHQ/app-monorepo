@@ -13,6 +13,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { EdgeArrowScrollView } from '@onekeyhq/kit/src/components/EdgeArrowScrollView';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveOpenOrdersAtom,
@@ -41,7 +42,6 @@ import { useTradeHistoryFilters } from '../../hooks/useTradeHistoryFilters';
 import { useVisibleSpotHoldingsCount } from '../../hooks/useVisibleSpotHoldingsCount';
 import { isHyperLiquidUnifiedAccountMode } from '../../utils';
 import { getPerpsAccountScopedListData } from '../../utils/accountScopedData';
-import { PerpScrollableTabBar } from '../PerpScrollableTabBar';
 
 import { FundingHistoryFilterToolbar } from './Components/FundingHistoryFilterToolbar';
 import { HideSmallSpotHoldingsCheckbox } from './Components/HideSmallSpotHoldingsCheckbox';
@@ -357,7 +357,7 @@ function PerpOrderInfoPanel() {
       >
         {/* Scroll instead of clipping when the pane is narrower than the tab
             list (OK-61160). */}
-        <PerpScrollableTabBar
+        <EdgeArrowScrollView
           testID="perp-info-panel-tabs-scroll"
           horizontal
           contentContainerStyle={{ px: '$4', gap: '$7' }}
@@ -374,7 +374,7 @@ function PerpOrderInfoPanel() {
               onPress={handleTabPress}
             />
           ))}
-        </PerpScrollableTabBar>
+        </EdgeArrowScrollView>
         {activeTab === 'Balances' ? (
           <XStack mr="$4" alignItems="center">
             <HideSmallSpotHoldingsCheckbox />
