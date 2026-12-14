@@ -105,7 +105,7 @@ function TradingGuardWrapperInternal({
 
       await showEnableTradingStepsDialog({
         accountStatus: latestPerpsAccountStatus,
-        onConfirm: async ({ closeDialog }) => {
+        onConfirm: async ({ closeDialog, signing }) => {
           const didAcceptTerms = await confirmHyperliquidTerms();
           if (!didAcceptTerms) {
             return {
@@ -114,6 +114,7 @@ function TradingGuardWrapperInternal({
             };
           }
           return requestEnableTradingWithDepositFallback({
+            signing,
             beforeDeposit: () => {
               closeDialog();
               beforeDeposit?.();

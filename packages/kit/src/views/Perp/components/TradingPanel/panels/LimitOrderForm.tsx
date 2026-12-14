@@ -79,6 +79,7 @@ import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { useGetAggressiveLimitPriceWarning } from '../../../hooks/useAggressiveLimitPriceWarning';
 import {
+  type IRequestEnableTradingWithDepositFallbackOptions,
   useConfirmHyperliquidTerms,
   useFirstDepositAction,
   useRequestEnableTradingWithDepositFallback,
@@ -693,7 +694,7 @@ export function LimitOrderForm({
       onClose();
     };
     const requestEnableTradingWithLoadingToast = async (
-      beforeDeposit?: () => void,
+      options: IRequestEnableTradingWithDepositFallbackOptions,
     ) => {
       const loadingToast = Toast.loading({
         title: intl.formatMessage({
@@ -702,7 +703,7 @@ export function LimitOrderForm({
         duration: Infinity,
       });
       try {
-        return await requestEnableTradingWithDepositFallback({ beforeDeposit });
+        return await requestEnableTradingWithDepositFallback(options);
       } finally {
         loadingToast?.close();
       }
@@ -734,7 +735,7 @@ export function LimitOrderForm({
 
       const result = await showEnableTradingStepsDialog({
         accountStatus: latestPerpsAccountStatus,
-        onConfirm: async ({ closeDialog }) => {
+        onConfirm: async ({ closeDialog, signing }) => {
           const didAcceptTerms = await confirmHyperliquidTerms();
           if (!didAcceptTerms) {
             return {
@@ -742,9 +743,12 @@ export function LimitOrderForm({
               status: undefined,
             };
           }
-          return requestEnableTradingWithLoadingToast(() => {
-            closeDialog();
-            closeLimitDialog();
+          return requestEnableTradingWithLoadingToast({
+            signing,
+            beforeDeposit: () => {
+              closeDialog();
+              closeLimitDialog();
+            },
           });
         },
       });
@@ -757,7 +761,9 @@ export function LimitOrderForm({
       return false;
     }
 
-    const result = await requestEnableTradingWithLoadingToast(closeLimitDialog);
+    const result = await requestEnableTradingWithLoadingToast({
+      beforeDeposit: closeLimitDialog,
+    });
     return Boolean(result.shouldContinue);
   }, [
     confirmHyperliquidTerms,

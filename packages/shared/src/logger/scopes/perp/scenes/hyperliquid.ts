@@ -129,7 +129,7 @@ export interface IHyperLiquidOrderRequestPayload {
 export class HyperLiquidScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public apiRequestFailure(params: IHyperLiquidApiFailureLogParams) {
-    return params;
+    return omitSensitiveAccountKeys(params);
   }
 
   @LogToServer()

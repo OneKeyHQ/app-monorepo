@@ -23,6 +23,29 @@ describe('hyperliquid log payload', () => {
     );
   });
 
+  test('redacts wallet addresses from local API failure diagnostics', () => {
+    const scene = new HyperLiquidScene();
+    const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+    const failure = {
+      endpoint: 'exchange' as const,
+      action: 'order',
+      message: 'offline',
+    };
+    scene.apiRequestFailure({
+      ...failure,
+      accountAddress,
+      exchangeAccountAddress,
+      request: {
+        orders: [{ assetId: 1, expectedAccountAddress: accountAddress }],
+      },
+    });
+    expect(emit).toHaveBeenCalledWith(
+      'apiRequestFailure',
+      [{ ...failure, request: { orders: [{ assetId: 1 }] } }],
+      [expect.objectContaining({ type: 'local', level: 'error' })],
+    );
+  });
+
   test.each(['success', 'fail'] as const)(
     'omits both wallet addresses from %s trigger order events',
     (status) => {

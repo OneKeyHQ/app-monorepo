@@ -801,6 +801,26 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
   });
 
+  it.each(['account', 'mode'])(
+    'rejects an ordinary enable confirmation after the %s changes',
+    async (change) => {
+      selectAccount(change === 'account' ? ADDRESS_B : ADDRESS_A);
+      const checker = createAccountChecker();
+      mockUserRole.mockResolvedValue({ role: 'missing' });
+      mockUserSettings = { signingModeByAddress: { [ADDRESS_A]: 'main' } };
+      await expect(
+        checker.enableTrading({
+          accountId: ADDRESS_A,
+          accountAddress: ADDRESS_A,
+          mode: change === 'mode' ? 'agent' : 'main',
+          requireCurrentMode: true,
+        }),
+      ).rejects.toThrow(accountChangedMessage);
+      expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
+      expect(mockPersistSettings).not.toHaveBeenCalled();
+    },
+  );
+
   it('does not offer an expiring agent for reuse while main signing is active', async () => {
     selectAccount(ADDRESS_A);
     const account = { accountId: ADDRESS_A, accountAddress: ADDRESS_A };

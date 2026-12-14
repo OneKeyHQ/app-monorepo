@@ -30,6 +30,7 @@ export type IRequestEnableTradingWithDepositFallbackOptions = {
       IPerpsActiveAccountStatusAtom['accountAddress']
     >;
     mode: IPerpsSigningMode;
+    requireCurrentMode?: true;
   };
   beforeDeposit?: () => void;
   shouldIgnoreResult?: () => boolean;
@@ -124,7 +125,7 @@ export function useHandleEnableTradingPostStatus() {
       const decision = getEnableTradingDialogConfirmDecision(status);
       if (
         decision === 'deposit' &&
-        !options?.signing &&
+        (!options?.signing || options.signing.requireCurrentMode) &&
         perpsAccount.accountAddress &&
         accountId
       ) {
@@ -202,7 +203,7 @@ export function useEnableTradingWithDepositFallback() {
           const result = await showEnableTradingStepsDialog({
             accountStatus,
             signingMode: options?.signing?.mode,
-            onConfirm: async ({ closeDialog }) => {
+            onConfirm: async ({ closeDialog, signing }) => {
               if (options?.shouldIgnoreResult?.()) {
                 return stopResult;
               }
@@ -212,6 +213,7 @@ export function useEnableTradingWithDepositFallback() {
               }
               return requestEnableTradingWithDepositFallback({
                 ...options,
+                signing: options?.signing ?? signing,
                 beforeDeposit: () => {
                   closeDialog();
                   options?.beforeDeposit?.();

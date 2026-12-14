@@ -257,7 +257,10 @@ type IHyperLiquidAgentCredentialInfo = Omit<
 >;
 
 type IAgentManagementAccount = { accountId: string; accountAddress: IHex };
-type ISigningSelection = IAgentManagementAccount & { mode: IPerpsSigningMode };
+type ISigningSelection = IAgentManagementAccount & {
+  mode: IPerpsSigningMode;
+  requireCurrentMode?: true;
+};
 type IAccountStatusCheckOptions = {
   isEnableTradingTrigger?: boolean;
   preserveFundedBalances?: boolean;
@@ -3838,7 +3841,11 @@ export default class ServiceHyperliquid extends ServiceBase {
       });
     } catch (error) {
       // Restore the saved mode if the switch failed during setup or persistence.
-      if (signing && !this.pendingEnableTrading) {
+      if (
+        signing &&
+        !signing.requireCurrentMode &&
+        !this.pendingEnableTrading
+      ) {
         await this.checkPerpsAccountStatus().catch(() => {
           defaultLogger.perp.agentLifeCycle.trackReason({
             reason: 'signing_client_restore_failed',
@@ -4211,6 +4218,14 @@ export default class ServiceHyperliquid extends ServiceBase {
       const savedMode = signingModeByAddress?.[accountAddress] ?? 'agent';
       const mode = signing?.mode ?? savedMode;
       switching = mode !== savedMode;
+      // An ordinary enable confirmation must never change the saved signer.
+      if (switching && signing?.requireCurrentMode) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.active_trading_account_changed__msg,
+          }),
+        );
+      }
       statusDetails.signingMode = mode;
       const useAgent = mode === 'agent';
       if (signing) this.assertAgentManagementAccount(signing);

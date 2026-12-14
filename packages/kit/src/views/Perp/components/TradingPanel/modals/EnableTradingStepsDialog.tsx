@@ -12,6 +12,8 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
+  perpsActiveAccountAtom,
+  perpsActiveAccountStatusAtom,
   useHyperLiquidAgentPasswordStatusAtom,
   usePerpsAbstractionModeAtom as usePerpsAbstractionMode,
   usePerpsActiveAccountStatusAtom,
@@ -35,10 +37,16 @@ import {
   usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
 
-import type { IEnableTradingWithDepositFallbackResult } from '../../../hooks/useEnableTradingWithDepositFallback';
+import type {
+  IEnableTradingWithDepositFallbackResult,
+  IRequestEnableTradingWithDepositFallbackOptions,
+} from '../../../hooks/useEnableTradingWithDepositFallback';
 import type { IPerpsOrderPanelEnableTradingStep } from '../../../utils/perpsOrderPanelEnableTrading';
 
 type IEnableTradingStepsDialogConfirmContext = {
+  signing: NonNullable<
+    IRequestEnableTradingWithDepositFallbackOptions['signing']
+  >;
   closeDialog: () => void;
 };
 
@@ -84,6 +92,18 @@ function renderEnableTradingSummaryUnderline(chunks: ReactNode) {
   );
 }
 
+function matchesEnableAccount(
+  initial: IPerpsActiveAccountStatusAtom,
+  live: IPerpsActiveAccountStatusAtom,
+) {
+  return (
+    !!initial.accountAddress &&
+    initial.accountAddress.toLowerCase() ===
+      live.accountAddress?.toLowerCase() &&
+    initial.details?.signingMode === live.details?.signingMode
+  );
+}
+
 function useTradingSteps(
   initialAccountStatus: IPerpsActiveAccountStatusAtom,
   signingMode?: IPerpsSigningMode,
@@ -91,7 +111,12 @@ function useTradingSteps(
   const [liveAccountStatus] = usePerpsActiveAccountStatusAtom();
   const [abstractionMode] = usePerpsAbstractionMode();
   const [passwordStatus] = useHyperLiquidAgentPasswordStatusAtom();
-  const accountStatus = liveAccountStatus ?? initialAccountStatus;
+  const accountStatus = matchesEnableAccount(
+    initialAccountStatus,
+    liveAccountStatus,
+  )
+    ? liveAccountStatus
+    : initialAccountStatus;
   return useMemo(
     () =>
       getPerpsOrderPanelEnableTradingSteps(accountStatus, {
@@ -256,6 +281,15 @@ export async function showEnableTradingStepsDialog({
   signingMode?: IPerpsSigningMode;
   onConfirm: IEnableTradingStepsDialogConfirm;
 }): Promise<IEnableTradingWithDepositFallbackResult | undefined> {
+  const { accountId, accountAddress } = await perpsActiveAccountAtom.get();
+  if (
+    !accountId ||
+    !accountAddress ||
+    !signingMode ||
+    accountAddress.toLowerCase() !== accountStatus.accountAddress?.toLowerCase()
+  ) {
+    return undefined;
+  }
   try {
     if (signingMode !== 'main') {
       await errorToastUtils.withErrorAutoToast(() =>
@@ -306,6 +340,16 @@ export async function showEnableTradingStepsDialog({
               };
               let result: IEnableTradingWithDepositFallbackResult | undefined;
               try {
+                if (
+                  !matchesEnableAccount(
+                    accountStatus,
+                    await perpsActiveAccountStatusAtom.get(),
+                  )
+                ) {
+                  settle(undefined);
+                  closeDialog();
+                  return;
+                }
                 if (signingMode !== 'main') {
                   await errorToastUtils.withErrorAutoToast(() =>
                     backgroundApiProxy.servicePassword.promptHyperLiquidAgentPasswordSetupOrVerify(),
@@ -315,7 +359,15 @@ export async function showEnableTradingStepsDialog({
                 return;
               }
               try {
-                result = await onConfirm({ closeDialog });
+                result = await onConfirm({
+                  closeDialog,
+                  signing: {
+                    accountId,
+                    accountAddress,
+                    mode: signingMode,
+                    requireCurrentMode: true,
+                  },
+                });
               } catch {
                 result = undefined;
               }

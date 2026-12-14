@@ -18,6 +18,7 @@ import {
   perpsTestSdk,
 } from '@onekeyhq/kit/src/views/Perp/__fixtures__/perpsTestExchange';
 import { showCloseAllPositionsDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/CloseAllPositionsModal';
+import { showEnableTradingStepsDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/modals/EnableTradingStepsDialog';
 import { useFirstDepositAction } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
 import { usePerpsAccountScopedPositionsState } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountScopedActivePositions';
 import { PerpsRootProvider } from '@onekeyhq/kit/src/views/Perp/PerpsProvider';
@@ -134,7 +135,7 @@ const mockShowDepositWithdrawModal = jest.fn<Promise<void>, []>();
 const mockShowHyperliquidTermsDialog = jest.fn<Promise<boolean>, []>();
 const mockEnableTrading = jest.fn<
   Promise<IPerpsActiveAccountStatusAtom | undefined>,
-  []
+  [unknown]
 >();
 const mockGetTwapStates = jest.fn<
   Promise<Pick<HL.IWsWebData2, 'user' | 'twapStates'> | undefined>,
@@ -368,7 +369,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       setActiveOrderBookOptions: (params: IMockOrderBookOptionsParams) =>
         mockSetActiveOrderBookOptions(params),
       checkPerpsAccountStatus: () => mockCheckPerpsAccountStatus(),
-      enableTrading: () => mockEnableTrading(),
+      enableTrading: (signing: unknown) => mockEnableTrading(signing),
       getTwapStates: (params: HL.IEventWebData2Parameters) =>
         mockGetTwapStates(params),
       getTwapHistory: () => mockGetTwapHistory(),
@@ -439,6 +440,7 @@ function buildPerpsAccountStatus(
     accountAddress: '0xabc',
     details: {
       activatedOk: true,
+      signingMode: 'agent',
       agentOk: canTrade,
       referralCodeOk: true,
       builderFeeOk: true,
@@ -2658,6 +2660,12 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
       getForm: () => undefined,
       isExist: () => true,
     });
+    jest.spyOn(perpsActiveAccountAtom, 'get').mockResolvedValue({
+      accountId: 'hd-1',
+      accountAddress: '0xabc',
+      indexedAccountId: null,
+      deriveType: 'default',
+    });
     mockRefreshHyperLiquidAgentPasswordStatus.mockResolvedValue({
       isPasswordSet: true,
       requiresPasswordSetupOrVerify: true,
@@ -2670,6 +2678,33 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
+
+  it.each([undefined, 'agent'] as const)(
+    'rejects a stale enable dialog before password or authorization (%s)',
+    async (signingMode) => {
+      const accountStatus = buildPerpsAccountStatus(false);
+      if (accountStatus.details) accountStatus.details.signingMode = 'main';
+      const live = jest.spyOn(perpsActiveAccountStatusAtom, 'get');
+      live.mockResolvedValue(accountStatus);
+      const onConfirm = jest.fn();
+      void showEnableTradingStepsDialog({
+        accountStatus,
+        signingMode,
+        onConfirm,
+      });
+      await waitFor(() => expect(mockDialogShow).toHaveBeenCalledTimes(1));
+      const dialog = render(
+        mockDialogShow.mock.calls[0][0].renderContent as ReactElement,
+      );
+      live.mockResolvedValue({ ...accountStatus, accountAddress: '0xdef' });
+      fireEvent.click(dialog.getByTestId('perp-enable-trading-steps-continue'));
+      await waitFor(() => expect(mockDialogClose).toHaveBeenCalled());
+      expect(onConfirm).not.toHaveBeenCalled();
+      expect(
+        mockPromptHyperLiquidAgentPasswordSetupOrVerify,
+      ).not.toHaveBeenCalled();
+    },
+  );
 
   it('uses the fresh, password- and terms-gated enable-trading flow', async () => {
     const passwordDeferred = createDeferred<void>();
@@ -2738,6 +2773,12 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
     });
 
     await waitFor(() => expect(mockEnableTrading).toHaveBeenCalledTimes(1));
+    expect(mockEnableTrading).toHaveBeenCalledWith({
+      accountId: 'hd-1',
+      accountAddress: '0xabc',
+      mode: 'agent',
+      requireCurrentMode: true,
+    });
     expect(await ensureTradingErrorPromise).toBeInstanceOf(Error);
     expect(callOrder).toEqual([
       'checkStatus',
