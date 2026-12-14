@@ -1,5 +1,6 @@
 import { decryptStringAsync } from '@onekeyhq/core/src/secret';
 import { EAppCryptoAesEncryptionMode } from '@onekeyhq/shared/src/appCrypto/consts';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   KEYLESS_SYNC_CREDENTIAL_STORAGE_AAD,
   KEYLESS_SYNC_CREDENTIAL_STORAGE_KEY,
@@ -61,6 +62,7 @@ async function readMap(): Promise<ICredentialMap> {
       iterations: 1,
       mode: EAppCryptoAesEncryptionMode.gcm,
       aad: KEYLESS_SYNC_CREDENTIAL_STORAGE_AAD,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     decrypted = true;
     const map = JSON.parse(json) as ICredentialMap;
@@ -95,6 +97,7 @@ async function writeMap(key: string, map: ICredentialMap): Promise<void> {
     mode: EAppCryptoAesEncryptionMode.gcm,
     aad: KEYLESS_SYNC_CREDENTIAL_STORAGE_AAD,
     sharedScene: EAppCryptoSharedEncryptScene.keylessCloudSyncCredentialStorage,
+    ...getPbkdf2KdfParamsForNonDbTx(),
   });
   const base64 = bufferUtils.bytesToBase64(
     bufferUtils.hexToBytes(encryptedHex),

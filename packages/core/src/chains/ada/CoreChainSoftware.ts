@@ -1,3 +1,4 @@
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
@@ -50,16 +51,27 @@ export default class CoreChainSoftware extends CoreChainApiBase {
     password,
     account,
     hdCredential,
+    kdfBackend,
+    enablePbkdf2Cache,
   }: ICoreApiGetPrivateKeysMapHdQuery & {
     curve: ICurveName;
   }): Promise<ICoreApiPrivateKeysMap> {
     const { path } = account;
+    const kdfParams = kdfBackend
+      ? { kdfBackend, enablePbkdf2Cache }
+      : getPbkdf2KdfParamsForNonDbTx();
 
-    const xprv = await generateExportedCredential(password, hdCredential, path);
+    const xprv = await generateExportedCredential(
+      password,
+      hdCredential,
+      path,
+      kdfParams,
+    );
     const privateKey = decodePrivateKeyByXprv(xprv);
     const privateKeyEncrypt = await encryptAsync({
       password,
       data: privateKey,
+      ...kdfParams,
     });
 
     const map: ICoreApiPrivateKeysMap = {
@@ -278,10 +290,20 @@ export default class CoreChainSoftware extends CoreChainApiBase {
     password,
     account,
     hdCredential,
+    kdfBackend,
+    enablePbkdf2Cache,
   }: ICoreApiGetPrivateKeysMapHdQuery): Promise<string> {
     const { path } = account;
+    const kdfParams = kdfBackend
+      ? { kdfBackend, enablePbkdf2Cache }
+      : getPbkdf2KdfParamsForNonDbTx();
 
-    const xprv = await generateExportedCredential(password, hdCredential, path);
+    const xprv = await generateExportedCredential(
+      password,
+      hdCredential,
+      path,
+      kdfParams,
+    );
     return xprv;
   }
 
@@ -309,10 +331,17 @@ export default class CoreChainSoftware extends CoreChainApiBase {
 
     if (keyType === ECoreApiExportedSecretKeyType.xprvt) {
       if (credentials.hd) {
+        const kdfParams = query.kdfBackend
+          ? {
+              kdfBackend: query.kdfBackend,
+              enablePbkdf2Cache: query.enablePbkdf2Cache,
+            }
+          : getPbkdf2KdfParamsForNonDbTx();
         return generateExportedCredential(
           password,
           checkIsDefined(credentials.hd),
           account.path,
+          kdfParams,
         );
       }
       if (credentials.imported) {
