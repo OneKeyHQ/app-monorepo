@@ -132,10 +132,13 @@ export function AndroidConfirmSheet({ children }: { children: ReactNode }) {
         }
         event.preventDefault();
         isLeavingRef.current = true;
+        const initialState =
+          action.type === 'RESET' ? navigation.getState() : undefined;
         // Runs once the slide ends, and also when it is cut short: by a drag, which would leave the sheet where it is
         // with its request already given up, or by the sheet being taken away under it.
         const leave = () => {
           const leaveAction = getConfirmSheetLeaveAction({
+            initialState,
             state: navigation.getState(),
             routeKey,
             action,

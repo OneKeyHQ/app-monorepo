@@ -1,5 +1,7 @@
 import { StackActions } from '@react-navigation/native';
 
+import { ERootRoutes } from '@onekeyhq/shared/src/routes/root';
+
 import type {
   NavigationAction,
   NavigationState,
@@ -17,11 +19,13 @@ export function isSingleBackAction(action: NavigationAction) {
 // What removes the Android confirm sheet's route once it has slid down, from the action that started it on its way
 // out. Undefined when there is nothing left to remove.
 export function getConfirmSheetLeaveAction({
+  initialState,
   state,
   routeKey,
   action,
   laterBacks = 0,
 }: {
+  initialState?: NavigationState;
   // The sheet's navigator as it stands when the slide ends.
   state: Pick<NavigationState, 'key' | 'routes'> | undefined;
   routeKey: string;
@@ -33,6 +37,30 @@ export function getConfirmSheetLeaveAction({
   // close whatever is on top instead, the page that took its place.
   if (!state?.routes.some((route) => route.key === routeKey)) {
     return undefined;
+  }
+  // A successful send closes its sheet and the modal below it together. Replay
+  // that removal against the live stack so a newer request stays on top.
+  if (action.type === 'RESET' && initialState?.key === state.key) {
+    const reset = action.payload as Partial<NavigationState> | undefined;
+    const sheetIndex = initialState.routes.findIndex(
+      (route) => route.key === routeKey,
+    );
+    const modal = initialState.routes[sheetIndex - 1];
+    if (modal?.name === ERootRoutes.Modal && reset?.key === state.key) {
+      const keep = (route: { key: string }) =>
+        route.key !== modal.key && route.key !== routeKey;
+      const remaining = initialState.routes.filter(keep);
+      if (
+        reset.routes?.length === remaining.length &&
+        reset.routes.every((route, index) => route.key === remaining[index].key)
+      ) {
+        const routes = state.routes.filter(keep);
+        return {
+          ...action,
+          payload: { ...state, routes, index: routes.length - 1 },
+        };
+      }
+    }
   }
   if (!isSingleBackAction(action)) {
     return action;

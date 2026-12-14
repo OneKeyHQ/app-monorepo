@@ -1,6 +1,8 @@
 import { CommonActions, StackActions } from '@react-navigation/native';
 import { StackRouter } from '@react-navigation/routers';
 
+import { ERootRoutes } from '@onekeyhq/shared/src/routes/root';
+
 import { getConfirmSheetLeaveAction } from './confirmSheetLeave';
 
 import type { NavigationState } from '@react-navigation/native';
@@ -116,6 +118,37 @@ describe('getConfirmSheetLeaveAction', () => {
       'Modal-1',
       'ConfirmSheet-3',
     ]);
+  });
+
+  it('keeps a new request on top when the sheet and its form finish closing', () => {
+    const initialState = buildState([
+      'Main',
+      ERootRoutes.Modal,
+      'ConfirmSheet',
+    ]);
+    const reset = CommonActions.reset({
+      ...initialState,
+      index: 0,
+      routes: [initialState.routes[0]],
+    });
+    const state = buildState([
+      'Main',
+      ERootRoutes.Modal,
+      'ConfirmSheet',
+      'ConfirmSheet',
+    ]);
+    const action = getConfirmSheetLeaveAction({
+      initialState,
+      state,
+      routeKey: 'ConfirmSheet-2',
+      action: reset,
+    });
+    const next = apply(state, action);
+    expect(next.routes.map((route) => route.key)).toEqual([
+      'Main-0',
+      'ConfirmSheet-3',
+    ]);
+    expect(next.index).toBe(1);
   });
 
   it('replays any other action as it was dispatched', () => {
