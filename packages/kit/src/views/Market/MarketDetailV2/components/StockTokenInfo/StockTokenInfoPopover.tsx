@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -108,9 +108,11 @@ function InfoValueText({ children }: { children: ReactNode }) {
 function StockTokenInfoContent({
   variant,
   stockId,
+  reopenPopover,
 }: {
   variant: IMarketStockTokenVariant;
   stockId?: string;
+  reopenPopover: () => void;
 }) {
   const intl = useIntl();
   const { copyText } = useClipboard();
@@ -242,6 +244,7 @@ function StockTokenInfoContent({
         <StockTokenCorporateActionRow
           token={{ ...variant, stockId }}
           inPopover
+          reopenPopover={reopenPopover}
         />
       ) : null}
     </YStack>
@@ -251,6 +254,8 @@ function StockTokenInfoContent({
 export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
   const intl = useIntl();
   const { selectedTokenVariant, stockId } = useStockDetail();
+  const [open, setOpen] = useState(false);
+  const reopenPopover = useCallback(() => setOpen(true), []);
 
   // The variant only goes missing while its request is in flight or after it
   // failed, so this is a loading window rather than a state to design around:
@@ -272,6 +277,8 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
 
   return (
     <Popover
+      open={open}
+      onOpenChange={setOpen}
       title={intl.formatMessage({
         id: ETranslations.trade_stocks_token_details,
       })}
@@ -317,6 +324,7 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
         <StockTokenInfoContent
           variant={selectedTokenVariant}
           stockId={stockId}
+          reopenPopover={reopenPopover}
         />
       }
     />

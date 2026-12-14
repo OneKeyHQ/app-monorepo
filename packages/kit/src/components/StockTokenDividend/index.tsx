@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -11,6 +11,7 @@ import {
   XStack,
   YStack,
   runAfterActionListClose,
+  useDialogInstance,
   usePopoverContext,
 } from '@onekeyhq/components';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
@@ -109,12 +110,19 @@ function getActionNote(
 function StockCorporateActionDialogContent({
   token,
   change,
+  onBack,
 }: {
   token: IStockCorporateActionToken;
   change?: IVerifiedStockMultiplierChange;
+  onBack?: () => void;
 }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
+  const dialog = useDialogInstance();
+  const handleBack = useCallback(() => {
+    if (!onBack) return;
+    void runAfterActionListClose(() => dialog.close(), onBack);
+  }, [dialog, onBack]);
 
   const subtitle = [
     token.symbol ?? token.stockId,
@@ -125,6 +133,22 @@ function StockCorporateActionDialogContent({
   return (
     <YStack gap="$4" testID="stock-corporate-action-dialog">
       <YStack gap="$1" alignItems="center">
+        {onBack ? (
+          <IconButton
+            testID="stock-action-back"
+            icon="ChevronLeftOutline"
+            size="small"
+            variant="tertiary"
+            accessibilityLabel={intl.formatMessage({
+              id: ETranslations.global_back,
+            })}
+            position="absolute"
+            left={0}
+            top={0}
+            zIndex={1}
+            onPress={handleBack}
+          />
+        ) : null}
         <SizableText size="$headingSm" color="$text" textAlign="center">
           {intl.formatMessage({
             id: ETranslations.stock_dividends_splits__title,
@@ -243,10 +267,13 @@ function showStockCorporateActionDialog({
   intl,
   token,
   change,
+  onBack,
 }: {
   intl: IntlShape;
   token: IStockCorporateActionToken;
   change?: IVerifiedStockMultiplierChange;
+  // Reopens the popover the dialog was opened from.
+  onBack?: () => void;
 }) {
   Dialog.show({
     showHeader: false,
@@ -260,7 +287,11 @@ function showStockCorporateActionDialog({
       borderRadius: '$5',
     },
     renderContent: (
-      <StockCorporateActionDialogContent token={token} change={change} />
+      <StockCorporateActionDialogContent
+        token={token}
+        change={change}
+        onBack={onBack}
+      />
     ),
   });
 }
@@ -268,9 +299,11 @@ function showStockCorporateActionDialog({
 export function StockTokenCorporateActionRow({
   token,
   inPopover,
+  reopenPopover,
 }: {
   token: IStockCorporateActionToken;
   inPopover?: boolean;
+  reopenPopover?: () => void;
 }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
@@ -289,13 +322,19 @@ export function StockTokenCorporateActionRow({
   }
 
   const handleOpen = useCallback(() => {
-    const show = () => showStockCorporateActionDialog({ intl, token, change });
+    const show = () =>
+      showStockCorporateActionDialog({
+        intl,
+        token,
+        change,
+        onBack: inPopover ? reopenPopover : undefined,
+      });
     if (inPopover) {
       void runAfterActionListClose(() => closePopover?.(), show);
     } else {
       show();
     }
-  }, [change, closePopover, inPopover, intl, token]);
+  }, [change, closePopover, inPopover, intl, reopenPopover, token]);
 
   return (
     <XStack
@@ -346,8 +385,10 @@ export function StockTokenCorporateActionRow({
 
 function WalletStockDividendContent({
   token,
+  reopenPopover,
 }: {
   token: IStockCorporateActionToken;
+  reopenPopover: () => void;
 }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
@@ -358,9 +399,15 @@ function WalletStockDividendContent({
     if (!dividend) return;
     void runAfterActionListClose(
       () => closePopover?.(),
-      () => showStockCorporateActionDialog({ intl, token, change: dividend }),
+      () =>
+        showStockCorporateActionDialog({
+          intl,
+          token,
+          change: dividend,
+          onBack: reopenPopover,
+        }),
     );
-  }, [closePopover, dividend, intl, token]);
+  }, [closePopover, dividend, intl, reopenPopover, token]);
 
   if (!dividend) {
     return (
@@ -449,6 +496,8 @@ export function WalletStockDividendPopover({
   token: IStockCorporateActionToken;
 }) {
   const intl = useIntl();
+  const [open, setOpen] = useState(false);
+  const reopenPopover = useCallback(() => setOpen(true), []);
   if (isNonDividendMultiplierChange(token.latestMultiplierChange)) {
     return null;
   }
@@ -457,6 +506,8 @@ export function WalletStockDividendPopover({
   });
   return (
     <Popover
+      open={open}
+      onOpenChange={setOpen}
       title={title}
       showHeader={false}
       placement="bottom-start"
@@ -471,7 +522,12 @@ export function WalletStockDividendPopover({
           accessibilityLabel={title}
         />
       }
-      renderContent={<WalletStockDividendContent token={token} />}
+      renderContent={
+        <WalletStockDividendContent
+          token={token}
+          reopenPopover={reopenPopover}
+        />
+      }
     />
   );
 }

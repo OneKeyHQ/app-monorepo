@@ -2,7 +2,13 @@
 
 import type { ReactNode } from 'react';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import {
   StockTokenCorporateActionRow,
@@ -21,6 +27,7 @@ const mockShowDialog = jest.fn<
   ]
 >();
 const mockClosePopover = jest.fn();
+const mockCloseDialog = jest.fn();
 const mockOpenUrlExternal = jest.fn();
 
 jest.mock('@onekeyhq/components', () => {
@@ -53,13 +60,22 @@ jest.mock('@onekeyhq/components', () => {
     },
     Icon: () => null,
     IconButton: Stack,
-    Popover: ({ renderContent }: { renderContent: ReactNode }) => (
-      <div>{renderContent}</div>
+    Popover: ({
+      renderContent,
+      open,
+    }: {
+      renderContent: ReactNode;
+      open?: boolean;
+    }) => (
+      <div data-testid="popover" data-open={String(open)}>
+        {renderContent}
+      </div>
     ),
     SizableText: Stack,
     XStack: Stack,
     YStack: Stack,
     runAfterActionListClose,
+    useDialogInstance: () => ({ close: mockCloseDialog }),
     usePopoverContext: () => ({ closePopover: mockClosePopover }),
   };
 });
@@ -160,6 +176,7 @@ function openDialogFromRow(
 beforeEach(() => {
   mockShowDialog.mockClear();
   mockClosePopover.mockClear();
+  mockCloseDialog.mockClear();
   mockOpenUrlExternal.mockClear();
 });
 
@@ -263,6 +280,8 @@ it('shows empty dialog state when latestMultiplierChange is missing', () => {
     'stock_dividend_no_verified_info__desc',
   );
   expect(screen.queryByTestId('stock-action-source')).toBeNull();
+  // Opened outside a popover, there is nothing to go back to.
+  expect(screen.queryByTestId('stock-action-back')).toBeNull();
   expect(mockShowDialog.mock.lastCall?.[0]).toMatchObject({
     onConfirmText: 'global.got_it',
     showCancelButton: false,
@@ -314,4 +333,46 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   );
   expect(screen.queryByTestId('wallet-stock-dividend-summary')).toBeNull();
   expect(screen.queryByTestId('wallet-stock-dividend-empty')).toBeNull();
+});
+
+it('goes back from the dialog to the token details popover', async () => {
+  const reopenPopover = jest.fn();
+  render(
+    <StockTokenCorporateActionRow
+      token={{ stockId: 'AAPL', symbol: 'AAPLB', issuer: 'bstock' }}
+      inPopover
+      reopenPopover={reopenPopover}
+    />,
+  );
+  fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
+  expect(mockClosePopover).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(mockShowDialog).toHaveBeenCalledTimes(1));
+  render(<>{mockShowDialog.mock.lastCall?.[0].renderContent}</>);
+
+  fireEvent.click(screen.getByTestId('stock-action-back'));
+  expect(mockCloseDialog).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(reopenPopover).toHaveBeenCalledTimes(1));
+});
+
+it('goes back from the dialog to the Wallet dividend popover', async () => {
+  render(
+    <WalletStockDividendPopover
+      token={{
+        stockId: 'AAPL',
+        symbol: 'AAPLx',
+        issuer: 'xstock',
+        latestMultiplierChange: balanceDividend,
+      }}
+    />,
+  );
+  expect(screen.getByTestId('popover').dataset.open).toBe('false');
+
+  fireEvent.click(screen.getByTestId('wallet-stock-dividend-details'));
+  await waitFor(() => expect(mockShowDialog).toHaveBeenCalledTimes(1));
+  render(<>{mockShowDialog.mock.lastCall?.[0].renderContent}</>);
+
+  fireEvent.click(screen.getByTestId('stock-action-back'));
+  await waitFor(() =>
+    expect(screen.getByTestId('popover').dataset.open).toBe('true'),
+  );
 });
