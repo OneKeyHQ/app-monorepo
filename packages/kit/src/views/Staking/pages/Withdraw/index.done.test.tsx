@@ -43,6 +43,7 @@ const mockOnSuccess = jest.fn();
 const mockDoneProps = jest.fn<void, [IDoneProps]>();
 const mockHandleWithdraw = jest.fn<Promise<boolean>, [IWithdrawRequest]>();
 const mockFormDisabled = jest.fn<void, [boolean | undefined]>();
+const mockPhoneWithdraw = { current: true };
 const mockPreventRemove: {
   enabled: boolean;
   callback?: IPreventRemoveCallback;
@@ -167,6 +168,12 @@ jest.mock(
     },
   }),
 );
+jest.mock(
+  '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw',
+  () => ({
+    useIsEarnPhoneWithdraw: () => mockPhoneWithdraw.current,
+  }),
+);
 jest.mock('../../components/EarnProtocolForms/Withdraw', () => ({
   EarnWithdrawForm: ({
     onConfirm,
@@ -238,6 +245,7 @@ beforeEach(() => {
   unstaking.mockClear();
   mockPreventRemove.enabled = false;
   mockPreventRemove.callback = undefined;
+  mockPhoneWithdraw.current = true;
   mockHandleWithdraw.mockReset().mockImplementation(async ({ onSuccess }) => {
     onSuccess?.();
     return true;
@@ -378,6 +386,17 @@ it.each([
   ],
 ])('closes at once after %s', async (_name, params) => {
   mockRouteParams = params();
+  render(<WithdrawPage />);
+  await confirmWithdrawal();
+
+  expect(mockPop).toHaveBeenCalledTimes(1);
+  expect(mockOnSuccess).toHaveBeenCalledTimes(1);
+  expect(mockDoneProps).not.toHaveBeenCalled();
+  expect(mockPreventRemove.enabled).toBe(false);
+});
+
+it('closes at once on native and narrow screens while the phone withdraw sheet phase is off', async () => {
+  mockPhoneWithdraw.current = false;
   render(<WithdrawPage />);
   await confirmWithdrawal();
 

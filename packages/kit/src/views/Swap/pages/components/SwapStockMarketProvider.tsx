@@ -39,12 +39,22 @@ import type {
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  ESwapStockTradeSide,
   getTokenIdentityKey,
   isSwapStockTokenKeySettled,
   settleSwapStockTokenKey,
+  unsettleSwapStockTokenKey,
 } from '../../hooks/swapStockChannelUtils';
 import { ESwapStockChannelAsyncStatus } from '../../hooks/useSwapStockChannel';
+import {
+  useSwapStockFundedNetworks,
+  useSwapStockFundingAccount,
+} from '../../hooks/useSwapStockFundedNetworks';
 import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
+import {
+  getSwapStockFundingOwnerKey,
+  getTradableStockVariantNetworkIds,
+} from '../../utils/swapStockFundedNetworks';
 import {
   type ISwapStockAvailability,
   type ISwapStockDisplayScope,
@@ -136,8 +146,15 @@ function SwapStockSelectionProvider({
     isTokenVariantsFresh,
     defaultTokenId,
   } = useStockDetail();
-  const { currentStockToken, selectStockSwapToken, stockTokenStatus } =
-    useSwapStockTradeContext();
+  const {
+    currentStockToken,
+    selectStockSwapToken,
+    stockTokenStatus,
+    tradeSide,
+  } = useSwapStockTradeContext();
+  // Balances steer only what a buy defaults to. On the Sell side the stock
+  // token is what gets spent, so the pay network says nothing about it.
+  const isBuySide = tradeSide === ESwapStockTradeSide.Buy;
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
   const checkRiskToken = useSwapTokenRiskCheck();
@@ -149,6 +166,11 @@ function SwapStockSelectionProvider({
   const [selectedStockPreview, setSelectedStockPreview] =
     useState<IMarketStockDetailPreview>();
   const requestRef = useRef(0);
+  // The automatic switch in flight, with the account it was settled for.
+  const pendingAutoSwitchRef = useRef<
+    | { tokenKey: string; settledFor: string; decisionAccountKey?: string }
+    | undefined
+  >(undefined);
   const retrySelectionRef = useRef<(() => Promise<boolean>) | undefined>(
     undefined,
   );
@@ -239,16 +261,45 @@ function SwapStockSelectionProvider({
   // is held in the loading state until it is decided, so one about to move is
   // never shown. Decide only from a fetched list: a persisted cache can still
   // carry an issuer that has since been retired, and the decision is final.
+  //
+  // Final for the account that pays, that is: a buy default follows where the
+  // account holds pay tokens, so the token on screen when the account changes
+  // counts as a first token again and is decided for the new account. Selling
+  // spends the stock token itself and keeps one decision across accounts.
   const [, setSettledVersion] = useState(0);
-  const firstTokenKeyRef = useRef<string | undefined>(undefined);
+  // Not the account key: its derive type follows the selected network, and a
+  // network change is not another account.
+  const fundingAccountKey = getSwapStockFundingOwnerKey(
+    useSwapStockFundingAccount(),
+  );
+  const decisionAccountKey = isBuySide ? fundingAccountKey : undefined;
+  const fundingAccountKeyRef = useRef(fundingAccountKey);
+  fundingAccountKeyRef.current = fundingAccountKey;
+  const firstTokenRef = useRef<
+    { accountKey: string | undefined; tokenKey: string } | undefined
+  >(undefined);
+  const firstToken = firstTokenRef.current;
+  const firstTokenKey =
+    firstToken && firstToken.accountKey === decisionAccountKey
+      ? firstToken.tokenKey
+      : undefined;
   // Tokens an explicit entry brought in (Market's Buy/Sell) arrive settled.
   const isAutoVariantCandidate = Boolean(
     identity &&
-    (firstTokenKeyRef.current ?? identity) === identity &&
-    !isSwapStockTokenKeySettled(identity),
+    (firstTokenKey ?? identity) === identity &&
+    !isSwapStockTokenKeySettled(identity, decisionAccountKey),
   );
   const isAutoVariantListReady =
     isTokenVariantsFresh && !isTokenVariantPending && !!selectedVariant;
+  const fundedNetworks = useSwapStockFundedNetworks({
+    networkIds: getTradableStockVariantNetworkIds(tokenVariants),
+    enabled: isBuySide && isAutoVariantCandidate,
+  });
+  const fundedLookup = isBuySide ? fundedNetworks.lookup : undefined;
+  // Undefined off the buy side, where the lookup above is not enabled.
+  const autoVariantFundedNetworkIds = fundedNetworks.fundedNetworkIds;
+  // The balance answer, or the end of its wait: decide once, with whichever.
+  const isAutoVariantFundingReady = fundedNetworks.isSettled;
   // Nothing more will arrive to decide with: keep the token as it is.
   const isAutoVariantListBlocked =
     isTokenVariantsError ||
@@ -256,17 +307,23 @@ function SwapStockSelectionProvider({
     (isTokenVariantsFresh && !selectedVariant);
   const autoVariantTarget = useMemo(
     () =>
-      isAutoVariantCandidate && isAutoVariantListReady && selectedVariant
+      isAutoVariantCandidate &&
+      isAutoVariantListReady &&
+      isAutoVariantFundingReady &&
+      selectedVariant
         ? resolveSwapStockAutoVariant({
             variants: tokenVariants,
             current: selectedVariant,
             defaultTokenId,
             preferredIssuer,
+            fundedNetworkIds: autoVariantFundedNetworkIds,
           })
         : undefined,
     [
+      autoVariantFundedNetworkIds,
       defaultTokenId,
       isAutoVariantCandidate,
+      isAutoVariantFundingReady,
       isAutoVariantListReady,
       preferredIssuer,
       selectedVariant,
@@ -277,7 +334,8 @@ function SwapStockSelectionProvider({
     isAutoVariantCandidate &&
     operation.phase === 'idle' &&
     (!!autoVariantTarget ||
-      (!isAutoVariantListReady && !isAutoVariantListBlocked));
+      (!isAutoVariantListBlocked &&
+        (!isAutoVariantListReady || !isAutoVariantFundingReady)));
   const loadingScopes = useMemo(() => {
     const scopes = resolveSwapStockLoadingScopes({
       operation,
@@ -356,6 +414,20 @@ function SwapStockSelectionProvider({
   }, []);
   useEffect(() => {
     requestRef.current += 1;
+    // An automatic switch is settled when it starts. One dropped here by an
+    // account change was never decided: its account picks again on return.
+    const pendingAutoSwitch = pendingAutoSwitchRef.current;
+    if (
+      pendingAutoSwitch &&
+      pendingAutoSwitch.decisionAccountKey !== decisionAccountKey
+    ) {
+      pendingAutoSwitchRef.current = undefined;
+      unsettleSwapStockTokenKey(
+        pendingAutoSwitch.tokenKey,
+        pendingAutoSwitch.settledFor,
+      );
+      setSettledVersion((version) => version + 1);
+    }
     setOperation((current) =>
       current.phase === 'applying' && current.tokenKey === identity
         ? current
@@ -367,7 +439,9 @@ function SwapStockSelectionProvider({
         ? preview
         : undefined,
     );
-  }, [identity]);
+    // A selection still resolving was picked with the previous account's
+    // balances: another account drops it, as another token does.
+  }, [identity, decisionAccountKey]);
   useEffect(
     () => () => {
       requestRef.current += 1;
@@ -411,7 +485,7 @@ function SwapStockSelectionProvider({
       // A user's own pick ends the implicit correction of the first token, so
       // a variant list landing during its risk prompt cannot replace it.
       if (!silent && initialIdentity) {
-        settleSwapStockTokenKey(initialIdentity);
+        settleSwapStockTokenKey(initialIdentity, fundingAccountKeyRef.current);
         setSettledVersion((version) => version + 1);
       }
       // Cached data needs only the risk check. Keep the committed display
@@ -520,6 +594,7 @@ function SwapStockSelectionProvider({
           query,
           locale,
           preferredIssuer,
+          fundedLookup,
         );
         return select({
           kind: 'ticker',
@@ -531,6 +606,7 @@ function SwapStockSelectionProvider({
               locale,
               preferredIssuer,
               onVariantsResolved,
+              fundedLookup,
             ),
           stockPreview: stock,
           tokenVariants: getCachedSwapStockDisplayVariants(
@@ -544,7 +620,7 @@ function SwapStockSelectionProvider({
       retrySelectionRef.current = retry;
       return retry();
     },
-    [locale, preferredIssuer, select, currentDisplay],
+    [locale, preferredIssuer, select, currentDisplay, fundedLookup],
   );
   const requestVariant = useCallback(
     (variant: IMarketStockTokenVariant, onCommitted?: () => void) => {
@@ -612,21 +688,38 @@ function SwapStockSelectionProvider({
   );
 
   const markSettled = useCallback((key: string) => {
-    settleSwapStockTokenKey(key);
+    settleSwapStockTokenKey(key, fundingAccountKeyRef.current);
     setSettledVersion((version) => version + 1);
   }, []);
   useEffect(() => {
     if (!identity) return;
-    firstTokenKeyRef.current ??= identity;
-    if (identity !== firstTokenKeyRef.current) {
-      settleSwapStockTokenKey(identity);
+    if (
+      !firstTokenRef.current ||
+      firstTokenRef.current.accountKey !== decisionAccountKey
+    ) {
+      firstTokenRef.current = {
+        accountKey: decisionAccountKey,
+        tokenKey: identity,
+      };
+    }
+    if (identity !== firstTokenRef.current.tokenKey) {
+      settleSwapStockTokenKey(identity, fundingAccountKeyRef.current);
       return;
     }
-    if (isSwapStockTokenKeySettled(identity) || operation.phase !== 'idle') {
+    if (
+      isSwapStockTokenKeySettled(identity, decisionAccountKey) ||
+      operation.phase !== 'idle'
+    ) {
       return;
     }
     if (autoVariantTarget && stockId) {
       markSettled(identity);
+      const pendingAutoSwitch = {
+        tokenKey: identity,
+        settledFor: fundingAccountKeyRef.current,
+        decisionAccountKey,
+      };
+      pendingAutoSwitchRef.current = pendingAutoSwitch;
       const cached = getCachedSwapStockVariantToken(
         autoVariantTarget,
         stockId,
@@ -643,13 +736,22 @@ function SwapStockSelectionProvider({
           ),
         hasCachedToken: Boolean(cached),
         silent: true,
+      }).finally(() => {
+        if (pendingAutoSwitchRef.current === pendingAutoSwitch) {
+          pendingAutoSwitchRef.current = undefined;
+        }
       });
-    } else if (isAutoVariantListReady || isAutoVariantListBlocked) {
+    } else if (
+      (isAutoVariantListReady && isAutoVariantFundingReady) ||
+      isAutoVariantListBlocked
+    ) {
       markSettled(identity);
     }
   }, [
     autoVariantTarget,
+    decisionAccountKey,
     identity,
+    isAutoVariantFundingReady,
     isAutoVariantListBlocked,
     isAutoVariantListReady,
     locale,

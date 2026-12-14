@@ -195,9 +195,11 @@ import {
   useSwapSlippagePercentageModeInfo,
 } from '../../hooks/useSwapState';
 import { useSwapStockFunding } from '../../hooks/useSwapStockFunding';
+import { useSwapStockTopUpOnTarget } from '../../hooks/useSwapStockTopUp';
 import { useSwapTokenSelectorPreload } from '../../hooks/useSwapTokenSelectorPreload';
 import { useSwapXmrPaymentCheck } from '../../hooks/useSwapXmrPaymentCheck';
 import { SwapTestIDs } from '../../testIDs';
+import SwapTwapContainer from '../../twap/SwapTwapContainer';
 import {
   type ISwapReviewTokens,
   buildSwapReviewState,
@@ -227,7 +229,10 @@ import {
   shouldCloseSwapReviewOnFocusLoss,
 } from '../../utils/swapReviewState';
 import { getSwapAnalyticsTokenListType } from '../../utils/swapStockAnalytics';
-import { getSwapExecutionTypeFromQuoteResult } from '../../utils/swapTypeUtils';
+import {
+  getSwapExecutionTypeFromQuoteResult,
+  isSwapProModeActive,
+} from '../../utils/swapTypeUtils';
 import {
   readXmrSwapAmountAtomic,
   readXmrSwapInputAmountAtomic,
@@ -235,6 +240,10 @@ import {
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
 import PreSwapDialogContent from './PreSwapDialogContent';
+import {
+  SwapAmountKeypadContext,
+  createSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import SwapHeaderContainer from './SwapHeaderContainer';
 import {
   SwapHistoryChannelIntentContext,
@@ -271,6 +280,8 @@ interface ISwapMainLoadProps {
   clearInputAmounts?: boolean;
   marketStockTrade?: boolean;
   marketNonStockTrade?: boolean;
+  /** A single-purpose swap: the header offers no Stocks, Pro or Limit tab. */
+  swapBridgeOnly?: boolean;
   singleSwapBridgeHeader?: boolean;
   /** Title on the left of the single Swap & Bridge header; none by default. */
   singleSwapBridgeTitle?: string;
@@ -293,6 +304,8 @@ interface ISwapMainLoadProps {
 
 type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
   pendingSwapDraft?: React.RefObject<ISwapInputAmountDraft | undefined>;
+  /** What the page was opened with; `swapInitParams` may be a history replay. */
+  openerSwapInitParams?: ISwapInitParams;
   storeName: EJotaiContextStoreNames;
 };
 
@@ -338,9 +351,11 @@ const SwapMainLoad = ({
   pendingSwapDraft,
   storeName,
   swapInitParams,
+  openerSwapInitParams,
   pageType,
   marketStockTrade,
   marketNonStockTrade,
+  swapBridgeOnly,
   singleSwapBridgeHeader,
   singleSwapBridgeTitle,
   embeddedStockTrade,
@@ -378,17 +393,6 @@ const SwapMainLoad = ({
   const isEmbeddedSwap = Boolean(singleSwapBridgeHeader);
   const isMarketEmbeddedSwap =
     isEmbeddedSwap && analyticsSwapSource === ESwapSource.MARKET;
-  // On a phone a focused input raises the keyboard, which covers half the
-  // page the user just opened, so only pointer platforms focus the pay input
-  // on entry. Embedded in a Market page or the home's trade column, the swap
-  // panel is not what the user came for, so it must not take the focus. A
-  // page opened to resume an approved trade gets its amount shortly after it
-  // opens, and the focus must not land on that trade.
-  const autoFocusFromInput =
-    !platformEnv.isNative &&
-    !platformEnv.isWebMobile &&
-    !isEmbeddedSwap &&
-    analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
   const [marketSwapApprovalFlowId] = useState(() => generateUUID());
   useEffect(() => {
     // Lets the approval notice know this form's review is on screen there.
@@ -412,7 +416,7 @@ const SwapMainLoad = ({
   const onPopSwapModal = useCallback(() => {
     navigation.popStack();
   }, [navigation]);
-  const onSwapBroadcast = useSwapModalAutoCloseOnBroadcast({
+  const closeSwapModalOnBroadcast = useSwapModalAutoCloseOnBroadcast({
     enabled:
       pageType === EPageType.modal &&
       Boolean(swapInitParams?.closeModalAfterSwapBroadcast),
@@ -421,6 +425,17 @@ const SwapMainLoad = ({
     onPopStack: onPopSwapModal,
     onBroadcast: swapInitParams?.onSwapBroadcast,
   });
+  // A value, not a lookup: the review keeps the callback it is confirmed
+  // with, so the trade is judged as it stood then, before it clears the form.
+  const isStockTopUpOnTarget = useSwapStockTopUpOnTarget(openerSwapInitParams);
+  const onSwapBroadcast = useCallback(
+    async (isReviewCurrent?: () => boolean) => {
+      // Not the top-up this dialog was opened for: leave it and its opener be.
+      if (!isStockTopUpOnTarget) return;
+      await closeSwapModalOnBroadcast(isReviewCurrent);
+    },
+    [closeSwapModalOnBroadcast, isStockTopUpOnTarget],
+  );
   const reviewAnalyticsRef = useRef<ISwapReviewAnalytics | undefined>(
     undefined,
   );
@@ -453,6 +468,25 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  // On a phone the system keyboard covers half the page the user just
+  // opened, so the pay input takes the focus on entry only where it raises
+  // the in-app keypad instead (Swap & Bridge on phones and tablets), and on
+  // pointer platforms. Embedded in a Market page or the home's trade column,
+  // the swap panel is not what the user came for, so it must not take the
+  // focus. A page opened to resume an approved trade gets its amount shortly
+  // after it opens, and the focus must not land on that trade.
+  const autoFocusFromInput =
+    (platformEnv.isNative
+      ? swapTypeSwitch !== ESwapTabSwitchType.LIMIT
+      : !platformEnv.isWebMobile) &&
+    !isEmbeddedSwap &&
+    analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
+  // The pay amount's in-app keypad on phones and tablets: this page's parts
+  // tell it where the page's button and column are, and a touch on the page
+  // off the pay card puts it away
+  const [amountKeypadStore] = useState(() =>
+    platformEnv.isNative ? createSwapAmountKeypadStore() : undefined,
+  );
   const [{ swapIncognitoMode }] = useSettingsAtom();
   const isSwapOrBridge = isSwapOrBridgeQuoteType(swapTypeSwitch);
   const privacyRegion = usePrivacyRegionCheck(
@@ -629,7 +663,7 @@ const SwapMainLoad = ({
   }
 
   const focusSwapPro = useMemo(() => {
-    return platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+    return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
   const [marketPresetTokenContext, setMarketPresetTokenContext] = useState<
     IMarketPresetTokenContext | undefined
@@ -1059,9 +1093,13 @@ const SwapMainLoad = ({
   ]);
 
   const fromNetworkId = fromSelectToken?.networkId;
-  const reserveGas = swapNativeTokenReserveGas.find(
+  const baseReserveGas = swapNativeTokenReserveGas.find(
     (item) => item.networkId === fromNetworkId,
   )?.reserveGas;
+  const reserveGas =
+    baseReserveGas !== undefined && swapTypeSwitch === ESwapTabSwitchType.TWAP
+      ? baseReserveGas * 3
+      : baseReserveGas;
   const shouldReserveFromTokenGas = shouldReserveSwapGas(fromSelectToken);
 
   const maxAccountId = focusSwapPro
@@ -2474,6 +2512,45 @@ const SwapMainLoad = ({
         />
       );
     }
+    if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
+      return (
+        <SwapTwapContainer
+          pageType={pageType}
+          storeName={storeName}
+          onSelectToken={onSelectToken}
+          onTokenPress={onTokenPress}
+          fetchLoading={fetchLoading}
+          onSelectPercentageStage={onSelectPercentageStage}
+          onBalanceMaxPress={onBalanceMaxPress}
+          onToAnotherAddressModal={onToAnotherAddressModal}
+          supportNetworksList={swapBridgeSupportNetworksFilterAllNet}
+          supportNetworksReady={!fetchLoading}
+          routeSwapType={swapInitParams?.swapTabSwitchType}
+          autoFocusFromInput={autoFocusFromInput}
+          showThirdPartyNotice={showThirdPartyNotice}
+          headerContent={
+            gtLg &&
+            pageType !== EPageType.modal &&
+            !shouldRenderDesktopSwapHeader ? (
+              <SwapHeaderContainer
+                storeName={storeName}
+                pageType={pageType}
+                defaultSwapType={
+                  swapInitParams?.tradeAgainFromHistory
+                    ? undefined
+                    : swapInitParams?.swapTabSwitchType
+                }
+                showSwapPro={platformEnv.isNative}
+                hideRightActions
+                enterFrom={swapInitParams?.swapSource}
+              />
+            ) : undefined
+          }
+          hasExternalHeader={shouldRenderDesktopSwapHeader}
+          hideSwapTips={shouldRenderDesktopSwapHeader}
+        />
+      );
+    }
     if (!platformEnv.isNative) {
       return (
         <SwapOldSwapBridgeLimitContainer
@@ -2497,6 +2574,8 @@ const SwapMainLoad = ({
           routeSwapType={swapInitParams?.swapTabSwitchType}
           alerts={alerts}
           isWrapped={!!isWrapped}
+          hideOrderTypeSelect={swapBridgeOnly}
+          onOpenOrdersClick={onOpenOrdersClick}
           onSelectRecentTokenPairs={onSelectRecentTokenPairs}
           fromTokenAmountValue={fromTokenAmount.value}
           swapRecentTokenPairs={swapRecentTokenPairs}
@@ -2553,6 +2632,8 @@ const SwapMainLoad = ({
         supportNetworksList={swapBridgeSupportNetworksFilterAllNet}
         supportNetworksReady={!fetchLoading}
         showThirdPartyNotice={showThirdPartyNotice}
+        isWrapped={!!isWrapped}
+        hideOrderTypeSelect={swapBridgeOnly}
         providerPanelCapable={foldableProviderPanelTab}
         autoFocusFromInput={autoFocusFromInput}
       />
@@ -2591,6 +2672,7 @@ const SwapMainLoad = ({
     swapBridgeSupportNetworksFilterAllNet,
     storeName,
     isWrapped,
+    swapBridgeOnly,
     swapInitParams?.swapTabSwitchType,
     swapInitParams?.swapSource,
     swapInitParams?.tradeAgainFromHistory,
@@ -2685,6 +2767,7 @@ const SwapMainLoad = ({
         showSwapPro={platformEnv.isNative}
         hideRightActions={showDesktopProviderPanel}
         hideStockAndProTabs={marketNonStockTrade}
+        swapBridgeOnly={swapBridgeOnly}
         enterFrom={swapInitParams?.swapSource}
         singleSwapBridgeTab={singleSwapBridgeHeader}
         singleSwapBridgeTitle={singleSwapBridgeTitle}
@@ -2746,6 +2829,7 @@ const SwapMainLoad = ({
       <Page.Container flex={1} layout={containerLayout} padded={false}>
         <YStack
           testID={SwapTestIDs.pageContainer}
+          onTouchStart={amountKeypadStore?.handlePageTouchStart}
           flex={1}
           width="100%"
           pt={contentTopPadding}
@@ -2826,7 +2910,11 @@ const SwapMainLoad = ({
       </Page.Container>
     </StockReceiveSnapshotProvider>
   );
-  return pageContent;
+  return (
+    <SwapAmountKeypadContext.Provider value={amountKeypadStore}>
+      {pageContent}
+    </SwapAmountKeypadContext.Provider>
+  );
 };
 
 function hasUnavailableSwapImport(params?: ISwapInitParams) {
@@ -2869,6 +2957,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
   const tradeAgainSource = {
     marketNonStockTrade,
     marketStockTrade,
+    swapBridgeOnly: props.swapBridgeOnly,
     swapInitParams,
     locale,
   };
@@ -3114,6 +3203,7 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
                         pageType={pageType}
                         pendingSwapDraft={pendingSwapDraft}
                         swapInitParams={effectiveSwapInitParams}
+                        openerSwapInitParams={swapInitParams}
                       />
                     </SwapFormSourceAccountContext.Provider>
                   </SwapTabPrefillPendingContext.Provider>

@@ -12,7 +12,7 @@ import {
   useEarnWindowScope,
 } from '@onekeyhq/kit/src/views/Earn/earnWindowReturn';
 import {
-  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
   useIsEarnWindowColumns,
 } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
@@ -85,9 +85,12 @@ export function useReservePage() {
   const { shareText } = useShare();
   const [devSettings] = useDevSettingsPersistAtom();
   const isWindowColumns = useIsEarnWindowColumns();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   // Inside a window (the manage window's Reserve info, the Loans sheet):
   // Back is the way to it, so the page offers no button of its own
   const isModalPage = useIsModalPage();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
+  const usesRedesignReserve = isEarnDesktopDesign || isSheetsPhaseOn;
   // The phone apps' Loans sheet (PHONE-BUILD-PLAN Phase 5)
   const isLoansPhase = useEarnPhonePhase('loans');
 
@@ -154,6 +157,7 @@ export function useReservePage() {
     provider,
     marketAddress,
     reserveAddress,
+    enabled: usesRedesignReserve,
   });
   const hasPosition = Boolean(position.supplied || position.borrowed);
   // What the supply earned once the server counts it (12-06, state B), in
@@ -168,7 +172,10 @@ export function useReservePage() {
     marketAddress,
     reserveAddress,
     symbol,
-    enabled: Boolean(position.supplied) && !position.hasMarketDebt,
+    enabled:
+      usesRedesignReserve &&
+      Boolean(position.supplied) &&
+      !position.hasMarketDebt,
   });
 
   // A loan anywhere in the market: Your position leads with its Health
@@ -179,7 +186,7 @@ export function useReservePage() {
       provider,
       marketAddress,
       accountId,
-      enabled: hasPosition && position.hasMarketDebt,
+      enabled: usesRedesignReserve && hasPosition && position.hasMarketDebt,
     });
   const health = useMemo<IReservePositionHealth | undefined>(() => {
     if (!position.hasMarketDebt) return undefined;
@@ -399,9 +406,10 @@ export function useReservePage() {
         providerLogoURI: market?.logoURI,
       };
       if (action !== 'borrow') {
+        const actionWindow = getReserveActionWindow(action);
         BorrowNavigation.pushToBorrowManagePosition(navigation, {
           ...reserveParams,
-          ...getReserveActionWindow(action),
+          ...(usesRedesignReserve ? actionWindow : { type: actionWindow.type }),
         });
         return;
       }
@@ -410,10 +418,9 @@ export function useReservePage() {
         navigation.pop();
         return;
       }
-      // Native has no Loans window until its Loans sheet (P293, Phase 5):
-      // the borrow form, as the page opened before. Once it ships, the
-      // sheet opens on this market and token, as the window does
-      if (!isEarnDesktopDesignPlatform() && !isLoansPhase) {
+      // Native and narrow (< 768 px) screens have no Loans window until the
+      // Loans sheet ships (P293, Phase 5): open the classic borrow form.
+      if (!isEarnDesktopDesign && !isLoansPhase) {
         BorrowNavigation.pushToBorrowManagePosition(navigation, {
           ...reserveParams,
           type: EManagePositionType.Borrow,
@@ -425,6 +432,7 @@ export function useReservePage() {
     [
       accountId,
       borrowParams,
+      isEarnDesktopDesign,
       isFromLoans,
       isLoansPhase,
       logoURI,
@@ -436,6 +444,7 @@ export function useReservePage() {
       provider,
       reserveAddress,
       symbol,
+      usesRedesignReserve,
       windowIndexedAccountId,
     ],
   );

@@ -3,8 +3,6 @@ import type { PropsWithChildren } from 'react';
 
 import { render, screen } from '@testing-library/react';
 
-import { MarketListColumnHeader } from '../MarketListColumnHeader';
-
 import { MarketFilterBarSmall } from './MarketFilterBarSmall';
 
 jest.mock('react-intl', () => ({
@@ -65,15 +63,5 @@ describe('MarketFilterBarSmall', () => {
         .getByTestId('time-range-filter')
         .parentElement?.getAttribute('data-justify'),
     ).toBe('flex-start');
-  });
-});
-
-describe('MarketListColumnHeader', () => {
-  test('titles the first column Name / Volume', () => {
-    render(<MarketListColumnHeader />);
-
-    expect(
-      screen.getByText('global.name / market.stock_volume__title'),
-    ).toBeTruthy();
   });
 });

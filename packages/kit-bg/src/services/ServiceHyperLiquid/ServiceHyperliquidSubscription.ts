@@ -130,6 +130,7 @@ interface IActiveSubscription {
   createdAt: number;
   lastActivity: number;
   isActive: boolean;
+  unsubscribeUnconfirmed?: boolean;
   spec: ISubscriptionSpec<ESubscriptionType>;
 }
 
@@ -146,6 +147,16 @@ const SPOT_ASSET_CTXS_SUBSCRIPTION_KEY = generateSubscriptionKey(
   ESubscriptionType.SPOT_ASSET_CTXS,
   {},
 );
+
+const ALL_MIDS_SUBSCRIPTION_KEY = generateSubscriptionKey(
+  ESubscriptionType.ALL_MIDS,
+  { dex: 'ALL_DEXS' },
+);
+// All-dex mids can be quiet for longer than the 10s critical stream timeout.
+const ALL_MIDS_SWITCH_STALE_MS = 30_000;
+
+const isOrderBookSpec = (spec: ISubscriptionSpec<ESubscriptionType>) =>
+  spec.type === ESubscriptionType.L2 || spec.type === ESubscriptionType.L2_BOOK;
 
 interface IPublicTradesConnection {
   transport: WebSocketTransport;
@@ -1658,17 +1669,68 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     }
   }
 
+  private _canReconcileCoinSwitch(
+    coin: string,
+    required: Record<string, ISubscriptionSpec<ESubscriptionType>>,
+  ): boolean {
+    const mids = this._activeSubscriptions.get(ALL_MIDS_SUBSCRIPTION_KEY);
+    if (
+      this._needsResumeSnapshots ||
+      this._resumeRecoveryPromise ||
+      this._client?.transport.socket.readyState !== WebSocket.OPEN ||
+      this._socketOpenedAt === null ||
+      this._lastMessageAt === null ||
+      this._lastMessageAt < this._socketOpenedAt ||
+      !mids ||
+      Date.now() - mids.lastActivity > ALL_MIDS_SWITCH_STALE_MS
+    ) {
+      return false;
+    }
+
+    const target = Object.values(required).find(isOrderBookSpec);
+    if (
+      !target ||
+      getOrderBookSubscriptionCoin(target) !== coin ||
+      this._activeSubscriptions.has(target.key)
+    ) {
+      return false;
+    }
+
+    // A different coin can still be on the fallback feed. The new book only
+    // joins the active set after its subscribe acknowledgement.
+    const switching =
+      (this._reconcileInFlight && this._isSubscriptionSpecPending(target)) ||
+      Array.from(this._activeSubscriptions.values()).some(
+        ({ spec }) =>
+          isOrderBookSpec(spec) && getOrderBookSubscriptionCoin(spec) !== coin,
+      );
+    if (!switching) return false;
+
+    const otherStreams = { ...required };
+    delete otherStreams[target.key];
+    return this._hasHealthyOpenSocketDataFlow(otherStreams);
+  }
+
   @backgroundMethod()
   async recoverSubscriptionsAfterLivenessProof(params: {
     disabledCount: number;
+    switchingToCoin?: string;
   }): Promise<boolean> {
     if (this.subscriptionsHandlerDisabledCount > params.disabledCount) {
       return false;
     }
+    const switchingToCoin =
+      !this.subscriptionsHandlerDisabled &&
+      (platformEnv.isNative || platformEnv.isNativeBackgroundThread)
+        ? params.switchingToCoin
+        : undefined;
     await this.enableSubscriptionsHandler({
       ifDisabledCountAtMost: params.disabledCount,
     });
-    if (this.subscriptionsHandlerDisabled) {
+    if (
+      this.subscriptionsHandlerDisabled ||
+      this.subscriptionsHandlerDisabledCount > params.disabledCount
+    ) {
       return false;
     }
     // AutoPause in the UI runtime still reads a stale blur; announce so it
@@ -1677,6 +1739,19 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
     // A prior pauseSubscriptions() may have unwatched the atoms; reinstall
     // before the reconcile (OK-53014 ordering).
     this._watchSubscriptionAtoms();
+    if (switchingToCoin) {
+      const plan = await this.buildRequiredSubscriptionsMap();
+      if (this.subscriptionsHandlerDisabledCount > params.disabledCount)
+        return false;
+      if (
+        plan &&
+        this._canReconcileCoinSwitch(switchingToCoin, plan.requiredSubSpecsMap)
+      ) {
+        // Keep a real resume or forced rebuild free to run while the book is pending.
+        await this._enqueueSubscriptionReconcile();
+        return true;
+      }
+    }
     await this._reconcileOpenSocketSubscriptionsOnResume();
     return true;
   }
@@ -2976,8 +3051,10 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
 
     const toCreateSubscriptions: ISubscriptionSpec<ESubscriptionType>[] = [];
     Object.values(this.pendingSubSpecsMap).forEach((spec) => {
+      const active = this._activeSubscriptions.get(spec.key);
       if (
-        !this._activeSubscriptions.has(spec.key) ||
+        !active ||
+        active.unsubscribeUnconfirmed ||
         this._destroyingSubscriptionKeys.has(spec.key) ||
         this._needsNewPositionStream(spec)
       ) {
@@ -2985,9 +3062,6 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       }
     });
 
-    const isOrderBookSpec = (spec: ISubscriptionSpec<ESubscriptionType>) =>
-      spec.type === ESubscriptionType.L2 ||
-      spec.type === ESubscriptionType.L2_BOOK;
     const orderBookToDestroy = toDestroySubscriptions.filter(isOrderBookSpec);
     const orderBookToCreate = toCreateSubscriptions.filter(isOrderBookSpec);
     const otherTasks = [
@@ -3049,14 +3123,21 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       return;
     }
 
+    const active = this._activeSubscriptions.get(spec.key);
     if (
-      this._needsNewPositionStream(spec) &&
-      (this._activeSubscriptions.has(spec.key) ||
-        this._positionStream?.key === spec.key)
+      active?.unsubscribeUnconfirmed ||
+      (this._needsNewPositionStream(spec) &&
+        (active || this._positionStream?.key === spec.key))
     ) {
-      // The same user's frames carry no subscription id. The unsubscribe ACK
-      // drains the previous stream before the next subscribe can tag a frame.
+      // Drain the previous stream before reusing its key. A timed-out
+      // unsubscribe may already have succeeded on the server.
       if (!(await this._destroySubscriptionLocked(spec))) {
+        if (
+          active?.unsubscribeUnconfirmed &&
+          (this.subscriptionsHandlerDisabled ||
+            this._activeSubscriptions.get(spec.key) !== active)
+        )
+          return;
         await this._forceReconnectTransport();
         return;
       }
@@ -3170,6 +3251,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
           if (this._positionStream?.key === spec.key)
             this._positionStream = undefined;
         };
+        const active = this._activeSubscriptions.get(spec.key);
         try {
           this._destroyingSubscriptionKeys.add(spec.key);
           if (
@@ -3202,6 +3284,16 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
             clearActiveL2BookSpec();
             removeSubCache();
             return true;
+          }
+          if (
+            active &&
+            !targetClient &&
+            (platformEnv.isNative || platformEnv.isNativeBackgroundThread) &&
+            (spec.type === ESubscriptionType.BBO ||
+              spec.type === ESubscriptionType.ACTIVE_ASSET_CTX ||
+              spec.type === ESubscriptionType.ACTIVE_ASSET_DATA)
+          ) {
+            active.unsubscribeUnconfirmed = true;
           }
           console.log(
             `[HyperLiquid WebSocket] unsubscribe() failed for ${spec.key}:`,

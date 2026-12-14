@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type {
   EMarketBannerType,
   IMarketHighlight,
@@ -76,6 +78,8 @@ export type IModalMarketParamList = {
         chartMode?: ITradingViewChartMode;
         isChartSwitchDisabled?: boolean;
         onChartSwitch?: () => void;
+        // Settings groups of the page that hosts the chart.
+        hostGroups?: ReactNode;
       }
     | undefined;
   MarketIndicatorSettings: {

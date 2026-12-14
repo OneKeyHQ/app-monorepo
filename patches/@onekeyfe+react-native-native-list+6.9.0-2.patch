@@ -1,8 +1,32 @@
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-index 12b21d4..6df70e6 100644
+index 12b21d4..605326a 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-@@ -725,9 +725,11 @@ function assertTrailingAccessories(accessories, path) {
+@@ -180,7 +180,11 @@ const TEXT_STYLE_KEYS_BY_ROW_TYPE = {
+   system: ['title', 'message', 'actionText']
+ };
+ const EXTRA_STYLE_KEYS_BY_ROW_TYPE = {
+-  identity: ['leadingContentMaxWidthRatio', 'trailingDirection'],
++  // OneKey patch: a row nested under another is set in from it.
++  // identity: ['leadingContentMaxWidthRatio', 'trailingDirection'],
++  identity: ['leadingContentMaxWidthRatio', 'trailingDirection', 'leadingInset',
++  // OneKey patch: a row's leading action drawn smaller than a list icon.
++  'leadingActionSize'],
+   market: ['titleBadgeLayout', 'contentTrailingGap', 'subtitleTrailingPadding', 'changeWidth', 'changeHeight', 'changeCornerRadius'],
+   sectionHeader: ['valuePlacement', 'titleDecoration']
+ };
+@@ -304,6 +308,10 @@ function assertRowStyle(row, path) {
+     } = style;
+     if (ratio !== undefined && (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1)) fail(`${path}.style.leadingContentMaxWidthRatio`, 'must be within (0, 1]');
+     if (trailingDirection !== undefined && trailingDirection !== 'horizontal' && trailingDirection !== 'vertical') fail(`${path}.style.trailingDirection`, 'must be horizontal or vertical');
++    // OneKey patch: a row nested under another is set in from it.
++    assertBoundedStyleNumber(style.leadingInset, `${path}.style.leadingInset`, 0, 128);
++    // OneKey patch: a row's leading action drawn smaller than a list icon.
++    assertBoundedStyleNumber(style.leadingActionSize, `${path}.style.leadingActionSize`, 12, 24);
+   }
+   if (row.type === 'sectionHeader') {
+     const sectionStyle = style;
+@@ -725,9 +733,11 @@ function assertTrailingAccessories(accessories, path) {
    accessories?.forEach((accessory, index) => {
      const accessoryPath = `${path}[${index}]`;
      if (accessory.kind === 'button') {
@@ -15,7 +39,39 @@ index 12b21d4..6df70e6 100644
        if (accessory.disabled !== undefined && typeof accessory.disabled !== 'boolean') fail(`${accessoryPath}.disabled`, 'must be boolean');
        for (const field of ['textColor', 'backgroundColor', 'pressedBackgroundColor', 'hoverBackgroundColor', 'focusRingColor']) {
          const value = accessory[field];
-@@ -1639,12 +1641,15 @@ function isAllowedImageUri(value) {
+@@ -876,6 +886,22 @@ function assertIdentityExtras(row, path) {
+     if (titleIcon.accessibilityLabel !== undefined && typeof titleIcon.accessibilityLabel !== 'string') fail(`${iconPath}.accessibilityLabel`, 'must be a string');
+     if (titleIcon.hoverActionKey !== undefined) assertKey(titleIcon.hoverActionKey, `${iconPath}.hoverActionKey`);
+   }
++  // OneKey patch: Web-only line shown in place of the subtitle under the pointer.
++  if (row.hoverSubtitle !== undefined) {
++    const hoverPath = `${path}.hoverSubtitle`;
++    const descriptor = protocolObject(row.hoverSubtitle, hoverPath);
++    assertUnknownKeys(descriptor, ['text', 'images'], hoverPath, 'hover subtitle key');
++    if (typeof row.hoverSubtitle.text !== 'string') fail(`${hoverPath}.text`, 'must be a string');
++    if (row.hoverSubtitle.images !== undefined) {
++      if (!Array.isArray(row.hoverSubtitle.images) || row.hoverSubtitle.images.length > 4) fail(`${hoverPath}.images`, 'must be an array of at most 4 images');
++      row.hoverSubtitle.images.forEach((image, index) => {
++        const imagePath = `${hoverPath}.images[${index}]`;
++        protocolObject(image, imagePath);
++        if (typeof image.uri !== 'string') fail(`${imagePath}.uri`, 'must be a string');
++        assertImage(image, imagePath);
++      });
++    }
++  }
+   if (row.titleImage !== undefined) {
+     const imagePath = `${path}.titleImage`;
+     const descriptor = protocolObject(row.titleImage, imagePath);
+@@ -1402,7 +1428,7 @@ function assertSnapshotContract(snapshot) {
+ const COMMON_ROW_FIELDS = ['height', 'heightRounding', 'testID', 'opacity', 'backgroundColor', 'backgroundFullWidth', 'pressDisabled', 'key', 'revision', 'sectionKey', 'groupId', 'groupPosition', 'size', 'density', 'disabled', 'selected', 'accessibilityLabel', 'separator', 'type', 'style'];
+ const CONTENT_ROW_FIELDS = [...COMMON_ROW_FIELDS, 'contextMenu'];
+ const ROW_FIELDS = {
+-  identity: [...CONTENT_ROW_FIELDS, 'contentHeight', 'longPressActionKey', 'titleMatch', 'titleActionKey', 'titleActionOnHover', 'subtitleSegments', 'presentation', 'leading', 'leadingAction', 'title', 'titleSuffixes', 'titleIcon', 'secondaryTitleIcon', 'titleImage', 'titleSegments', 'titleLeadingIcon', 'subtitle', 'tertiary', 'tertiaryTone', 'titleLines', 'subtitleLines', 'collapseEmptyTrailing', 'badges', 'trailing', 'draggable'],
++  identity: [...CONTENT_ROW_FIELDS, 'contentHeight', 'longPressActionKey', 'titleMatch', 'titleActionKey', 'titleActionOnHover', 'subtitleSegments', 'hoverSubtitle', 'presentation', 'leading', 'leadingAction', 'title', 'titleSuffixes', 'titleIcon', 'secondaryTitleIcon', 'titleImage', 'titleSegments', 'titleLeadingIcon', 'subtitle', 'tertiary', 'tertiaryTone', 'titleLines', 'subtitleLines', 'collapseEmptyTrailing', 'badges', 'trailing', 'draggable'],
+   walletGroup: [...COMMON_ROW_FIELDS, 'parent', 'children', 'draggable'],
+   rail: [...CONTENT_ROW_FIELDS, 'visual', 'title', 'status', 'badge', 'draggable'],
+   activity: [...CONTENT_ROW_FIELDS, 'leading', 'hideLeading', 'secondaryLeading', 'title', 'description', 'status', 'primaryAmount', 'secondaryAmount', 'amounts', 'badges', 'presentation', 'fee', 'descriptionActionKey', 'descriptionActionStart', 'footerActions'],
+@@ -1639,12 +1665,15 @@ function isAllowedImageUri(value) {
  }
  const IMAGE_FIELDS = ['uri', 'width', 'height', 'headers', 'contentFit', 'cachePolicy', 'autoplay', 'optimizeTos', 'overscan', 'loadingStrategy', 'fallbackUri', 'fallbackUris', 'retryTimes'];
  const ICON_FIELDS = ['name', 'tintColor', 'backgroundColor', 'size', 'accessibilityLabel', 'hoverActionKey'];
@@ -33,7 +89,7 @@ index 12b21d4..6df70e6 100644
    icon: ['kind', 'name', 'tintColor', 'buttonStyle', 'disabled', 'actionKey', 'testID', 'hoverActionKey', 'accessibilityLabel'],
    checkbox: ['kind', 'state', 'disabled', 'loading', 'target', 'actionKey'],
    radio: ['kind', 'checked', 'disabled', 'actionKey'],
-@@ -1873,7 +1878,9 @@ function sanitizeDecoration(value, field) {
+@@ -1873,7 +1902,9 @@ function sanitizeDecoration(value, field) {
    if (['leading', 'visual', 'secondaryLeading'].includes(field)) {
      if (next.kind === 'image' && !next.image) return {
        kind: 'token',
@@ -45,10 +101,21 @@ index 12b21d4..6df70e6 100644
      if (next.kind === 'stackedImages' && (!Array.isArray(next.images) || next.images.length < 2)) return {
        kind: 'token'
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
-index e68848d..e61d29e 100644
+index e68848d..6f42867 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
-@@ -875,6 +875,12 @@ function createVisual(context, visual, selectorPresentation) {
+@@ -432,7 +432,9 @@ export function webMarketImageBindDeltaForPatches(patches) {
+ 
+ // OneKey patch: selector names must shrink before the sidebar clips their contents.
+ export const WEB_LIST_CSS = `
+-.ok-native-list-table-secondary{display:block;min-width:0;overflow:clip}.ok-native-list-table-secondary-track{display:flex;flex-direction:column;transition:transform 100ms ease}.ok-native-list-market-table:focus-within .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}@media(hover:hover){.ok-native-list-market-table:hover .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}}.ok-native-list-market-table button:focus-visible{outline:2px solid var(--nl-accent);outline-offset:1px}.ok-native-list-market-table button:hover{opacity:.75}.ok-native-list-market-table button:active{opacity:.5}
++.ok-native-list-table-secondary{display:block;min-width:0;overflow:clip}.ok-native-list-table-secondary-track{display:flex;flex-direction:column;transition:transform 100ms ease}
++/* OneKey patch: an identity row's hover subtitle. */
++.ok-native-list-item:focus-visible .ok-native-list-identity-hover-subtitle>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}@media(hover:hover){.ok-native-list-item:hover .ok-native-list-identity-hover-subtitle>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}}.ok-native-list-market-table:focus-within .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}@media(hover:hover){.ok-native-list-market-table:hover .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}}.ok-native-list-market-table button:focus-visible{outline:2px solid var(--nl-accent);outline-offset:1px}.ok-native-list-market-table button:hover{opacity:.75}.ok-native-list-market-table button:active{opacity:.5}
+ 
+ [data-native-list-selector="walletSidebar"] .ok-native-list-title{max-width:100%;min-width:0}
+ .ok-native-list-root{--nl-bg:#f7f7f7;--nl-row:#fff;--nl-selected:#eaf2ff;--nl-pressed:#e8e8e8;--nl-hover:#e8e8e8;--nl-subdued:#f9f9f9;--nl-strong:#0000000f;--nl-primary:#111;--nl-secondary:#6b7280;--nl-disabled:#8d8d8d;--nl-icon:#111;--nl-icon-subdued:#8d8d8d;--nl-separator:#e5e7eb;--nl-accent:#2f6bff;--nl-positive:#15803d;--nl-negative:#dc2626;--nl-critical:#feecec;--nl-inverse:#202020;--nl-inverse-text:#fcfcfc;--nl-info:#0d74ce;position:absolute;inset:0;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--nl-bg);color:var(--nl-primary);font-synthesis:none;font-family:var(--nl-font-regular)}
+@@ -875,6 +877,12 @@ function createVisual(context, visual, selectorPresentation) {
        frame.querySelector('.ok-native-list-visual-fallback:not(.ok-native-list-visual-corner)')?.remove();
        const fallback = createElement(context.document, 'span', 'ok-native-list-visual-fallback', fallbackIcon ? undefined : 'fallbackText' in visual ? visual.fallbackText ?? '' : '');
        if ('fallbackTextColor' in visual && visual.fallbackTextColor && !fallbackIcon) fallback.style.color = visual.fallbackTextColor;
@@ -61,7 +128,7 @@ index e68848d..e61d29e 100644
        if (fallbackIcon) {
          applySelectorIcon(fallback, fallbackIcon.name);
          if (fallbackIcon.tintColor) fallback.style.color = fallbackIcon.tintColor;
-@@ -888,7 +894,10 @@ function createVisual(context, visual, selectorPresentation) {
+@@ -888,7 +896,10 @@ function createVisual(context, visual, selectorPresentation) {
            }
          }
        }
@@ -73,7 +140,7 @@ index e68848d..e61d29e 100644
        frame.prepend(fallback);
      };
      if (image) image.addEventListener('error', showFallback, {
-@@ -1048,6 +1057,8 @@ function createAccessory(context, rowKey, accessory, slot, rowDisabled) {
+@@ -1048,6 +1059,8 @@ function createAccessory(context, rowKey, accessory, slot, rowDisabled) {
      setData(element, 'testid', accessory.testID);
      setData(element, 'nativeListAction', accessory.actionKey);
      markActionAnchorSource(element, 'trailingAccessory', slot);
@@ -82,11 +149,472 @@ index e68848d..e61d29e 100644
      if (accessory.textColor) element.style.setProperty('--nl-button-text', accessory.textColor);
      if (accessory.backgroundColor) element.style.setProperty('--nl-button-bg', accessory.backgroundColor);
      if (accessory.pressedBackgroundColor) element.style.setProperty('--nl-button-pressed', accessory.pressedBackgroundColor);
+@@ -1725,6 +1738,68 @@ export class NativeListWebEngine {
+       };
+       this.applyStructuralFooterVisual(0);
+     }
++    // OneKey patch: the bottom corner each drawn row has before the change.
++    const oldBottomRadius = new Map();
++    this.mounted.forEach((element, index) => {
++      const row = this.rows[index];
++      if (row) oldBottomRadius.set(row.key, rowBottomRadius(element));
++    });
++    // OneKey patch: a row taken out of the middle of the list is covered in
++    // place by the rows that close over it. Its element is kept for that,
++    // as drawn, and goes when the rows have closed.
++    const leaving = new Map();
++    // OneKey patch: the elements of rows that are drawn again. Their images
++    // and icons stay over the new ones, which the page takes a few frames to
++    // load.
++    const redrawn = new Map();
++    // A table shades its rows by their place, so there every row is drawn
++    // again.
++    if (!prefixTailChange && next.layout.kind !== 'table') {
++      const nextIndexes = new Map(
++        nextRows.map((row, index) => [row.key, index])
++      );
++      const followed = new Map();
++      this.mounted.forEach((element, index) => {
++        const row = this.rows[index];
++        const nextIndex = row ? nextIndexes.get(row.key) : undefined;
++        const nextRow =
++          nextIndex === undefined ? undefined : nextRows[nextIndex];
++        const changed =
++          nextRow !== undefined &&
++          element.dataset.renderSignature !== webRowRenderSignature(nextRow);
++        if (row && (!nextRow || changed)) {
++          this.invalidateActionAnchorForElement(element);
++          element.removeAttribute('data-native-list-row-key');
++          element.setAttribute('aria-hidden', 'true');
++          element.setAttribute('inert', '');
++          element.style.pointerEvents = 'none';
++          if (!nextRow) {
++            leaving.set(row.key, element);
++            return;
++          }
++          const body = element.firstElementChild;
++          if (body) body.style.visibility = 'hidden';
++          element
++            .querySelectorAll(
++              // The logos of a hover subtitle go with their line.
++              '[data-native-list-action], img:not(.ok-native-list-identity-hover-subtitle *), svg'
++            )
++            .forEach((kept) => {
++              kept.style.visibility = 'visible';
++            });
++          element.style.zIndex = '1';
++          redrawn.set(row.key, element);
++          return;
++        }
++        // OneKey patch: an element follows its row to the row's new place, so
++        // a row that only moved is not drawn again.
++        if (nextIndex !== undefined)
++          setData(element, 'nativeListRowIndex', nextIndex);
++        followed.set(nextIndex ?? -1 - followed.size, element);
++      });
++      this.mounted.clear();
++      followed.forEach((element, index) => this.mounted.set(index, element));
++    }
+     this.setSnapshot(next);
+     const newHeight = this.layout.contentHeight;
+     this.structuralTargetHeight = newHeight;
+@@ -1800,15 +1875,160 @@ export class NativeListWebEngine {
+       if (previousTop === undefined || typeof element.animate !== 'function') return;
+       const offset = previousTop - element.getBoundingClientRect().top;
+       if (Math.abs(offset) < 0.5) return;
+-      this.structuralAnimations.push(element.animate([{
+-        transform: `translateY(${offset}px)`
+-      }, {
+-        transform: 'translateY(0)'
+-      }], {
+-        duration,
+-        easing
+-      }));
++      // OneKey patch: a row is placed by its own transform, so the animation
++      // moves it by `translate`, which is applied with that transform. The
++      // animation is an added one: Chromium runs those on the main thread, in
++      // the frames that draw the edge over the rows. Run off it, the rows
++      // were drawn a frame ahead of the edge.
++      this.structuralAnimations.push(
++        element.animate(
++          [
++            // { transform: `translateY(${offset}px)` },
++            // { transform: 'translateY(0)' },
++            { translate: `0px ${offset}px` },
++            { translate: '0px 0px' },
++          ],
++          { duration, easing, composite: 'add' }
++        )
++      );
+     });
++    // OneKey patch: runs of rows added to or taken out of the middle of the
++    // list. The rows below a run move over it, and the run is drawn down to
++    // their edge, which keeps the corners the run ends with. Where the change
++    // also scrolls the list the rows do not meet the run, and it fades.
++    if (!stablePrefixGeometry) {
++      const inPlace = Math.abs(targetOffset - oldOffset) < 0.5;
++      const oldKeys = new Set(oldRows.map((row) => row.key));
++      const drawn = new Map();
++      this.mounted.forEach((element, index) => {
++        const row = this.rows[index];
++        if (row) drawn.set(row.key, element);
++      });
++      const fade = (element, shown) =>
++        element.animate([{ opacity: shown ? 0 : 1 }, { opacity: shown ? 1 : 0 }], {
++          duration,
++          easing,
++          fill: shown ? 'none' : 'forwards',
++        });
++      const moveEdge = (run, opening, parts) => {
++        const last = parts.get(run.items[run.items.length - 1]?.key ?? '');
++        const above = run.beforeKey ? drawn.get(run.beforeKey) : undefined;
++        const was = run.beforeKey ? oldBottomRadius.get(run.beforeKey) : undefined;
++        const now = above ? rowBottomRadius(above) : undefined;
++        const radius = last ? rowBottomRadius(last) : Math.max(was ?? 0, now ?? 0);
++        const clip = (element, rowTop, rowHeight) =>
++          element.animate(
++            structuralEdgeKeyframes(rowTop, rowHeight, run.length, radius, opening),
++            {
++              duration,
++              easing,
++              fill: opening ? 'none' : 'forwards',
++              // Chromium 152 draws a moving inset() clip wrong where it runs
++              // the animation off the main thread: a row that waits shows its
++              // top half. It runs an added animation on the main thread, and
++              // with no clip under it an added clip draws as a replaced one.
++              composite: 'add',
++            }
++          );
++        // The row above joins or leaves the run's card. Near it the edge
++        // draws the card's corner, over a corner of the row's own held as
++        // small as it is before or after.
++        if (
++          inPlace &&
++          above &&
++          was !== undefined &&
++          now !== undefined &&
++          was !== now
++        ) {
++          const height = above.getBoundingClientRect().height;
++          const held = clip(above, -height, height);
++          this.structuralAnimations.push(held);
++          const body = above.firstElementChild;
++          if (body && was < now) {
++            const corner = {
++              borderBottomLeftRadius: `${was}px`,
++              borderBottomRightRadius: `${was}px`,
++            };
++            this.structuralAnimations.push(
++              body.animate([corner, corner], { duration, easing })
++            );
++          }
++        }
++        run.items.forEach((item) => {
++          const element = parts.get(item.key);
++          if (!element) return;
++          const animation = inPlace
++            ? clip(element, item.y - run.top, item.height)
++            : fade(element, opening);
++          if (!opening) {
++            animation.onfinish = () => discard(element);
++            animation.oncancel = () => discard(element);
++          }
++          this.structuralAnimations.push(animation);
++        });
++      };
++      const discard = (element) => {
++        disposeWebImageRetries(element);
++        element.remove();
++      };
++      if (typeof this.content.animate !== 'function') {
++        leaving.forEach(discard);
++        redrawn.forEach(discard);
++      } else {
++        // OneKey patch: the old images and icons go in the frame the new ones
++        // are drawn, so neither a gap nor both are seen.
++        redrawn.forEach((element, key) => {
++          const again = drawn.get(key);
++          const view = this.document.defaultView;
++          // A row that also moved is drawn again somewhere else.
++          if (
++            !again ||
++            !view ||
++            again.style.transform !== element.style.transform
++          ) {
++            discard(element);
++            return;
++          }
++          const shown = { opacity: element.style.opacity || '1' };
++          const hold = element.animate([shown, shown], { duration: 300 });
++          // The new icons wait unseen. One is drawn a frame before it can be
++          // found drawn, and would be seen over the old one.
++          const icons = Array.from(again.querySelectorAll('svg'));
++          icons.forEach((icon) => {
++            icon.style.visibility = 'hidden';
++          });
++          const swap = () => {
++            icons.forEach((icon) => {
++              icon.style.visibility = '';
++            });
++            discard(element);
++          };
++          hold.onfinish = swap;
++          hold.oncancel = swap;
++          this.structuralAnimations.push(hold);
++          const isDrawn = () =>
++            Array.from(again.querySelectorAll('img')).every(
++              (image) => image.complete
++            ) &&
++            Array.from(again.querySelectorAll('svg > use')).every(
++              (use) => use.getBoundingClientRect().width > 0
++            );
++          const check = (settled) => {
++            if (!element.isConnected) return;
++            if (settled) hold.cancel();
++            else view.requestAnimationFrame(() => check(isDrawn()));
++          };
++          check(false);
++        });
++        leaving.forEach((element) => this.content.prepend(element));
++        structuralRuns(this.layout.items, (key) => !oldKeys.has(key)).forEach(
++          (run) => moveEdge(run, true, drawn)
++        );
++        structuralRuns(oldItems, (key) => !nextKeys.has(key)).forEach((run) =>
++          moveEdge(run, false, leaving)
++        );
++      }
++    }
+     const startedAt = this.document.defaultView?.performance.now() ?? Date.now();
+     const revision = this.structuralRevision;
+     const finish = () => {
+@@ -3998,4 +4218,77 @@ export class NativeListWebEngine {
+ export function applyRowStyle(body, row) {
+   applyRowContainerStyle(body, row);
+ }
++
++// OneKey patch: a run of rows added to or taken out of the middle of the list,
++// in one layout: where it starts, how long it is, and the row before it.
++function structuralRuns(items, changed) {
++  const runs = [];
++  let run;
++  items.forEach((item, position) => {
++    if (!changed(item.key)) {
++      run = undefined;
++      return;
++    }
++    if (!run) {
++      run = {
++        top: item.y,
++        length: 0,
++        beforeKey: items[position - 1]?.key,
++        items: [],
++      };
++      runs.push(run);
++    }
++    run.items.push(item);
++    run.length = item.y + item.height - run.top;
++  });
++  return runs.filter((each) => each.length > 0);
++}
++
++// OneKey patch: the bottom corner a row is drawn with.
++function rowBottomRadius(element) {
++  const body = element.firstElementChild;
++  const view = element.ownerDocument.defaultView;
++  if (!body || !view) return 0;
++  return (
++    Number.parseFloat(view.getComputedStyle(body).borderBottomLeftRadius) || 0
++  );
++}
++
++// OneKey patch: keyframes that draw a row down to its run's moving edge, and
++// no further. The edge goes from the run's top to its end as the run opens,
++// and back as it closes, and has the corners the run ends with. `rowTop` is
++// the row's place below the run's top; the row above the run has one above.
++function structuralEdgeKeyframes(rowTop, rowHeight, length, radius, opening) {
++  const clip = (edge) => {
++    const bottom = Math.max(
++      -radius,
++      Math.min(rowHeight, rowTop + rowHeight - edge)
++    );
++    const top = -(Math.max(0, rowTop) + radius);
++    return `inset(${top}px 0px ${bottom}px 0px round 0px 0px ${radius}px ${radius}px)`;
++  };
++  // The row changes only while the edge and its corner pass it.
++  const from = Math.max(0, Math.min(1, rowTop / length));
++  const to = Math.max(
++    from,
++    Math.min(1, (rowTop + rowHeight + radius) / length)
++  );
++  const frame = (offset, edge) => ({
++    offset,
++    clipPath: clip(edge),
++  });
++  return opening
++    ? [
++        frame(0, 0),
++        frame(from, from * length),
++        frame(to, to * length),
++        frame(1, length),
++      ]
++    : [
++        frame(0, length),
++        frame(1 - to, to * length),
++        frame(1 - from, from * length),
++        frame(1, 0),
++      ];
++}
+ //# sourceMappingURL=NativeListWebEngine.js.map
+\ No newline at end of file
+diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/templates/IdentityRowRenderer.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/templates/IdentityRowRenderer.js
+index 3a11bd5..30a2b60 100644
+--- a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/templates/IdentityRowRenderer.js
++++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/templates/IdentityRowRenderer.js
+@@ -181,6 +181,83 @@ function createIdentityRow(document, primitives, row) {
+       });
+       column.insertBefore(segments, titleElement.nextSibling);
+     }
++    // OneKey patch: Web-only. While the row is under the pointer its subtitle
++    // gives way to a line of the row's own, as a Market table row's does.
++    const hoverSubtitle = row.hoverSubtitle;
++    const restingSubtitle = column.querySelector(
++      ':scope > .ok-native-list-secondary'
++    );
++    if (hoverSubtitle && restingSubtitle) {
++      const height = `${row.style?.subtitle?.lineHeight ?? 20}px`;
++      const clip = createElement(
++        document,
++        'span',
++        'ok-native-list-table-secondary ok-native-list-identity-hover-subtitle'
++      );
++      clip.style.height = height;
++      const track = createElement(
++        document,
++        'span',
++        'ok-native-list-table-secondary-track'
++      );
++      track.style.setProperty('--nl-table-secondary-height', height);
++      restingSubtitle.replaceWith(clip);
++      const line = createElement(document, 'span');
++      Object.assign(line.style, {
++        display: 'flex',
++        alignItems: 'center',
++        gap: '4px',
++        height,
++        minWidth: '0',
++      });
++      line.appendChild(
++        tagSlot(
++          createElement(
++            document,
++            'span',
++            'ok-native-list-secondary',
++            hoverSubtitle.text
++          ),
++          'subtitle'
++        )
++      );
++      const images = hoverSubtitle.images ?? [];
++      // The line's gap stands between the text and the logos, not
++      // between one logo and the next.
++      const logos = createElement(document, 'span');
++      Object.assign(logos.style, {
++        display: 'flex',
++        alignItems: 'center',
++        flexShrink: '0',
++      });
++      images.forEach((image, index) => {
++        // Plain images: the row keeps one leading visual per body, which
++        // these must not take the place of.
++        const logo = document.createElement('img');
++        logo.src = image.uri;
++        logo.alt = '';
++        logo.draggable = false;
++        logo.onerror = () => {
++          logo.style.visibility = 'hidden';
++        };
++        // The logos overlap and are ringed in the row's color, as Market's.
++        Object.assign(logo.style, {
++          width: '16px',
++          height: '16px',
++          flex: '0 0 16px',
++          borderRadius: '50%',
++          border: '1px solid var(--nl-row)',
++          boxSizing: 'border-box',
++          objectFit: 'cover',
++          marginInlineEnd: index === images.length - 1 ? '0' : '-4px',
++          zIndex: String(images.length - index),
++        });
++        logos.appendChild(logo);
++      });
++      if (images.length) line.appendChild(logos);
++      track.append(restingSubtitle, line);
++      clip.appendChild(track);
++    }
+     if (row.titleIcon || row.secondaryTitleIcon || row.titleImage) {
+       const badgeLine = titleElement.querySelector(':scope > .ok-native-list-badges');
+       const titleText = createElement(document, 'span', 'ok-native-list-identity-title-text');
+@@ -358,7 +435,11 @@ function createIdentityRow(document, primitives, row) {
+   appendAccessories(body, document, primitives, row, row.trailing);
+   return body;
+ }
+-const ROW_BOX_STYLE_KEYS = new Set(['container', 'horizontalPadding', 'verticalPadding', 'leadingGap', 'lineGap', 'titleBadgeGap', 'trailingGap', 'trailingDirection', 'image']);
++// OneKey patch: a row nested under another is set in from it.
++// const ROW_BOX_STYLE_KEYS = new Set(['container', 'horizontalPadding', 'verticalPadding', 'leadingGap', 'lineGap', 'titleBadgeGap', 'trailingGap', 'trailingDirection', 'image']);
++const ROW_BOX_STYLE_KEYS = new Set(['container', 'horizontalPadding', 'verticalPadding', 'leadingGap', 'lineGap', 'titleBadgeGap', 'trailingGap', 'trailingDirection', 'leadingInset',
++// OneKey patch: a row's leading action drawn smaller than a list icon.
++'leadingActionSize', 'image']);
+ function applyIdentityStyle(body, row) {
+   const style = row.style;
+   if (!style) return;
+@@ -379,6 +460,31 @@ function applyIdentityStyle(body, row) {
+     if (trailing) trailing.style.marginInlineStart = 'auto';
+   }
+   const defaultGap = body.style.gap || (row.type === 'identity' && row.presentation === 'walletSidebar' ? '4px' : row.type === 'identity' && row.presentation === 'accountSelector' ? '8px' : '12px');
++  // OneKey patch: a row's leading action drawn smaller than a list icon.
++  // The tertiary frame overhangs the glyph by 7 on each side, as it does
++  // at the list's own icon size.
++  const leadingActionSize = style.leadingActionSize;
++  const leadingAction = body.querySelector(':scope > [data-native-list-anchor-source="leadingAction"]');
++  if (typeof leadingActionSize === 'number' && leadingAction) {
++    const frame = String(leadingActionSize + 14) + 'px';
++    const glyph = String(leadingActionSize) + 'px';
++    leadingAction.style.flex = '0 0 ' + frame;
++    leadingAction.style.width = frame;
++    leadingAction.style.height = frame;
++    leadingAction.querySelectorAll('.ok-native-list-action-glyph, svg').forEach(part => {
++      part.style.width = glyph;
++      part.style.height = glyph;
++    });
++  }
++  // OneKey patch: a row nested under another is set in from it.
++  const leadingInset = style.leadingInset;
++  if (typeof leadingInset === 'number' && leadingInset > 0 && !vertical) {
++    const inset = body.ownerDocument.createElement('span');
++    inset.setAttribute('aria-hidden', 'true');
++    inset.style.flex = '0 0 ' + String(leadingInset) + 'px';
++    inset.style.marginInlineEnd = 'calc(0px - ' + defaultGap + ')';
++    body.prepend(inset);
++  }
+   if (box.lineGap !== undefined) {
+     const targets = body.querySelectorAll(':scope > .ok-native-list-flex');
+     targets.forEach(column => {
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
-index 5ac1c62..c0a615c 100644
+index 5ac1c62..82f5971 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
-@@ -266,6 +266,10 @@ type VisualWithImage = Readonly<{
+@@ -116,6 +116,10 @@ type TemplateBoxStyle<T extends keyof typeof ROW_BOX_STYLE_KEYS_BY_TYPE> = Pick<
+ export type IdentityRowStyle = TemplateBoxStyle<'identity'> & Readonly<{
+     leadingContentMaxWidthRatio?: number;
+     trailingDirection?: 'horizontal' | 'vertical';
++    /** OneKey patch: Web-only inset before the row's first slot, for a row nested under another. */
++    leadingInset?: number;
++    /** OneKey patch: Web-only size of the row's leading action glyph, for one smaller than a list icon. */
++    leadingActionSize?: number;
+     title?: NativeListTextStyle;
+     subtitle?: NativeListTextStyle;
+     tertiary?: NativeListTextStyle;
+@@ -266,6 +270,10 @@ type VisualWithImage = Readonly<{
      image?: ImageSource;
      fallbackText?: string;
      fallbackTextColor?: string;
@@ -97,7 +625,7 @@ index 5ac1c62..c0a615c 100644
      backgroundColor?: string;
      shape?: 'circle' | 'rounded' | 'square';
      cornerIcon?: Readonly<{
-@@ -328,6 +332,8 @@ export type TrailingAccessory = Readonly<{
+@@ -328,6 +336,8 @@ export type TrailingAccessory = Readonly<{
      label: string;
      actionKey: string;
      disabled?: boolean;
@@ -106,11 +634,34 @@ index 5ac1c62..c0a615c 100644
      testID?: string;
      accessibilityLabel?: string;
      textColor?: string;
+@@ -498,6 +508,11 @@ export type IdentityRow = ContentRowBase & Readonly<{
+         hoverActionKey?: string;
+     }>;
+     subtitle?: string;
++    /** OneKey patch: Web-only. Takes the place of `subtitle` while the row is under the pointer; its images follow the text as one overlapping group. */
++    hoverSubtitle?: Readonly<{
++        text: string;
++        images?: readonly ImageSource[];
++    }>;
+     tertiary?: string;
+     tertiaryTone?: 'secondary' | 'info';
+     titleLines?: 1 | 2;
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/models.ts b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
-index a88a789..066f8b1 100644
+index a88a789..f0453b2 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
-@@ -386,6 +386,10 @@ type VisualWithImage = Readonly<{
+@@ -212,6 +212,10 @@ export type IdentityRowStyle = TemplateBoxStyle<'identity'> &
+   Readonly<{
+     leadingContentMaxWidthRatio?: number;
+     trailingDirection?: 'horizontal' | 'vertical';
++    /** OneKey patch: Web-only inset before the row's first slot, for a row nested under another. */
++    leadingInset?: number;
++    /** OneKey patch: Web-only size of the row's leading action glyph, for one smaller than a list icon. */
++    leadingActionSize?: number;
+     title?: NativeListTextStyle;
+     subtitle?: NativeListTextStyle;
+     tertiary?: NativeListTextStyle;
+@@ -386,6 +390,10 @@ type VisualWithImage = Readonly<{
    image?: ImageSource;
    fallbackText?: string;
    fallbackTextColor?: string;
@@ -121,7 +672,7 @@ index a88a789..066f8b1 100644
    backgroundColor?: string;
    shape?: 'circle' | 'rounded' | 'square';
    cornerIcon?: Readonly<{
-@@ -449,6 +453,9 @@ export type TrailingAccessory =
+@@ -449,6 +457,9 @@ export type TrailingAccessory =
        label: string;
        actionKey: string;
        disabled?: boolean;
@@ -131,11 +682,60 @@ index a88a789..066f8b1 100644
        testID?: string;
        accessibilityLabel?: string;
        textColor?: string;
+@@ -621,6 +632,11 @@ export type IdentityRow = ContentRowBase &
+       hoverActionKey?: string;
+     }>;
+     subtitle?: string;
++    /** OneKey patch: Web-only. Takes the place of `subtitle` while the row is under the pointer; its images follow the text as one overlapping group. */
++    hoverSubtitle?: Readonly<{
++      text: string;
++      images?: readonly ImageSource[];
++    }>;
+     tertiary?: string;
+     tertiaryTone?: 'secondary' | 'info';
+     titleLines?: 1 | 2;
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-index b8f90e6..8088ec0 100644
+index b8f90e6..a90d592 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-@@ -1429,6 +1429,8 @@ function assertTrailingAccessories(
+@@ -282,7 +282,14 @@ const TEXT_STYLE_KEYS_BY_ROW_TYPE: Readonly<
+ const EXTRA_STYLE_KEYS_BY_ROW_TYPE: Readonly<
+   Partial<Record<RowModel['type'], readonly string[]>>
+ > = {
+-  identity: ['leadingContentMaxWidthRatio', 'trailingDirection'],
++  identity: [
++    'leadingContentMaxWidthRatio',
++    'trailingDirection',
++    // OneKey patch: a row nested under another is set in from it.
++    'leadingInset',
++    // OneKey patch: a row's leading action drawn smaller than a list icon.
++    'leadingActionSize',
++  ],
+   market: [
+     'titleBadgeLayout',
+     'contentTrailingGap',
+@@ -581,6 +588,20 @@ function assertRowStyle(row: RowModel, path: string): void {
+       trailingDirection !== 'vertical'
+     )
+       fail(`${path}.style.trailingDirection`, 'must be horizontal or vertical');
++    // OneKey patch: a row nested under another is set in from it.
++    assertBoundedStyleNumber(
++      (style as NonNullable<IdentityRow['style']>).leadingInset,
++      `${path}.style.leadingInset`,
++      0,
++      128
++    );
++    // OneKey patch: a row's leading action drawn smaller than a list icon.
++    assertBoundedStyleNumber(
++      (style as NonNullable<IdentityRow['style']>).leadingActionSize,
++      `${path}.style.leadingActionSize`,
++      12,
++      24
++    );
+   }
+   if (row.type === 'sectionHeader') {
+     const sectionStyle = style as Extract<
+@@ -1429,6 +1450,8 @@ function assertTrailingAccessories(
            'label',
            'actionKey',
            'disabled',
@@ -144,7 +744,7 @@ index b8f90e6..8088ec0 100644
            'testID',
            'accessibilityLabel',
            'textColor',
-@@ -1443,6 +1445,8 @@ function assertTrailingAccessories(
+@@ -1443,6 +1466,8 @@ function assertTrailingAccessories(
        if (typeof accessory.label !== 'string' || !accessory.label.trim())
          fail(`${accessoryPath}.label`, 'must be non-blank');
        assertKey(accessory.actionKey, `${accessoryPath}.actionKey`);
@@ -153,7 +753,38 @@ index b8f90e6..8088ec0 100644
        if (
          accessory.disabled !== undefined &&
          typeof accessory.disabled !== 'boolean'
-@@ -3677,6 +3681,9 @@ const VISUAL_FIELDS = [
+@@ -1749,6 +1774,22 @@ function assertIdentityExtras(
+     if (titleIcon.hoverActionKey !== undefined)
+       assertKey(titleIcon.hoverActionKey, `${iconPath}.hoverActionKey`);
+   }
++  // OneKey patch: Web-only line shown in place of the subtitle under the pointer.
++  if (row.hoverSubtitle !== undefined) {
++    const hoverPath = `${path}.hoverSubtitle`;
++    const descriptor = protocolObject(row.hoverSubtitle, hoverPath);
++    assertUnknownKeys(descriptor, ['text', 'images'], hoverPath, 'hover subtitle key');
++    if (typeof row.hoverSubtitle.text !== 'string') fail(`${hoverPath}.text`, 'must be a string');
++    if (row.hoverSubtitle.images !== undefined) {
++      if (!Array.isArray(row.hoverSubtitle.images) || row.hoverSubtitle.images.length > 4) fail(`${hoverPath}.images`, 'must be an array of at most 4 images');
++      row.hoverSubtitle.images.forEach((image, index) => {
++        const imagePath = `${hoverPath}.images[${index}]`;
++        protocolObject(image, imagePath);
++        if (typeof image.uri !== 'string') fail(`${imagePath}.uri`, 'must be a string');
++        assertImage(image, imagePath);
++      });
++    }
++  }
+   if (row.titleImage !== undefined) {
+     const imagePath = `${path}.titleImage`;
+     const descriptor = protocolObject(row.titleImage, imagePath);
+@@ -2813,6 +2854,7 @@ const ROW_FIELDS: Readonly<Record<string, readonly string[]>> = {
+     'titleActionKey',
+     'titleActionOnHover',
+     'subtitleSegments',
++    'hoverSubtitle',
+     'presentation',
+     'leading',
+     'leadingAction',
+@@ -3677,6 +3719,9 @@ const VISUAL_FIELDS = [
    'fallbackIcon',
    'fallbackText',
    'fallbackTextColor',
@@ -163,7 +794,7 @@ index b8f90e6..8088ec0 100644
    'overlays',
    'borderStyle',
    'borderColor',
-@@ -3715,6 +3722,8 @@ const ACCESSORY_FIELDS: Readonly<Record<string, readonly string[]>> = {
+@@ -3715,6 +3760,8 @@ const ACCESSORY_FIELDS: Readonly<Record<string, readonly string[]>> = {
      'label',
      'actionKey',
      'disabled',
@@ -172,7 +803,7 @@ index b8f90e6..8088ec0 100644
      'testID',
      'accessibilityLabel',
      'textColor',
-@@ -4345,6 +4354,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
+@@ -4345,6 +4392,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
            'fallbackIcon',
            'fallbackText',
            'fallbackTextColor',
@@ -183,10 +814,21 @@ index b8f90e6..8088ec0 100644
        };
      if (
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
-index e3f3b27..e83e6c9 100644
+index e3f3b27..0f86aac 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
-@@ -1447,6 +1447,16 @@ function createVisual(
+@@ -839,7 +839,9 @@ export function webMarketImageBindDeltaForPatches(
+ 
+ // OneKey patch: selector names must shrink before the sidebar clips their contents.
+ export const WEB_LIST_CSS = `
+-.ok-native-list-table-secondary{display:block;min-width:0;overflow:clip}.ok-native-list-table-secondary-track{display:flex;flex-direction:column;transition:transform 100ms ease}.ok-native-list-market-table:focus-within .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}@media(hover:hover){.ok-native-list-market-table:hover .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}}.ok-native-list-market-table button:focus-visible{outline:2px solid var(--nl-accent);outline-offset:1px}.ok-native-list-market-table button:hover{opacity:.75}.ok-native-list-market-table button:active{opacity:.5}
++.ok-native-list-table-secondary{display:block;min-width:0;overflow:clip}.ok-native-list-table-secondary-track{display:flex;flex-direction:column;transition:transform 100ms ease}
++/* OneKey patch: an identity row's hover subtitle. */
++.ok-native-list-item:focus-visible .ok-native-list-identity-hover-subtitle>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}@media(hover:hover){.ok-native-list-item:hover .ok-native-list-identity-hover-subtitle>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}}.ok-native-list-market-table:focus-within .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}@media(hover:hover){.ok-native-list-market-table:hover .ok-native-list-table-secondary[data-has-hover="true"]>.ok-native-list-table-secondary-track{transform:translateY(calc(-1 * var(--nl-table-secondary-height)))}}.ok-native-list-market-table button:focus-visible{outline:2px solid var(--nl-accent);outline-offset:1px}.ok-native-list-market-table button:hover{opacity:.75}.ok-native-list-market-table button:active{opacity:.5}
+ 
+ [data-native-list-selector="walletSidebar"] .ok-native-list-title{max-width:100%;min-width:0}
+ .ok-native-list-root{--nl-bg:#f7f7f7;--nl-row:#fff;--nl-selected:#eaf2ff;--nl-pressed:#e8e8e8;--nl-hover:#e8e8e8;--nl-subdued:#f9f9f9;--nl-strong:#0000000f;--nl-primary:#111;--nl-secondary:#6b7280;--nl-disabled:#8d8d8d;--nl-icon:#111;--nl-icon-subdued:#8d8d8d;--nl-separator:#e5e7eb;--nl-accent:#2f6bff;--nl-positive:#15803d;--nl-negative:#dc2626;--nl-critical:#feecec;--nl-inverse:#202020;--nl-inverse-text:#fcfcfc;--nl-info:#0d74ce;position:absolute;inset:0;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--nl-bg);color:var(--nl-primary);font-synthesis:none;font-family:var(--nl-font-regular)}
+@@ -1447,6 +1449,16 @@ function createVisual(
          !fallbackIcon
        )
          fallback.style.color = visual.fallbackTextColor;
@@ -203,7 +845,7 @@ index e3f3b27..e83e6c9 100644
        if (fallbackIcon) {
          applySelectorIcon(fallback, fallbackIcon.name);
          if (fallbackIcon.tintColor)
-@@ -1461,10 +1471,15 @@ function createVisual(
+@@ -1461,10 +1473,15 @@ function createVisual(
            }
          }
        }
@@ -219,7 +861,7 @@ index e3f3b27..e83e6c9 100644
            'var(--nl-image-fallback-background, transparent)';
        frame.prepend(fallback);
      };
-@@ -1767,6 +1782,9 @@ function createAccessory(
+@@ -1767,6 +1784,9 @@ function createAccessory(
      setData(element, 'testid', accessory.testID);
      setData(element, 'nativeListAction', accessory.actionKey);
      markActionAnchorSource(element, 'trailingAccessory', slot);
@@ -229,3 +871,470 @@ index e3f3b27..e83e6c9 100644
      if (accessory.textColor)
        element.style.setProperty('--nl-button-text', accessory.textColor);
      if (accessory.backgroundColor)
+@@ -2866,6 +2886,68 @@ export class NativeListWebEngine {
+       };
+       this.applyStructuralFooterVisual(0);
+     }
++    // OneKey patch: the bottom corner each drawn row has before the change.
++    const oldBottomRadius = new Map<string, number>();
++    this.mounted.forEach((element, index) => {
++      const row = this.rows[index];
++      if (row) oldBottomRadius.set(row.key, rowBottomRadius(element));
++    });
++    // OneKey patch: a row taken out of the middle of the list is covered in
++    // place by the rows that close over it. Its element is kept for that,
++    // as drawn, and goes when the rows have closed.
++    const leaving = new Map<string, HTMLElement>();
++    // OneKey patch: the elements of rows that are drawn again. Their images
++    // and icons stay over the new ones, which the page takes a few frames to
++    // load.
++    const redrawn = new Map<string, HTMLElement>();
++    // A table shades its rows by their place, so there every row is drawn
++    // again.
++    if (!prefixTailChange && next.layout.kind !== 'table') {
++      const nextIndexes = new Map(
++        nextRows.map((row, index) => [row.key, index] as const)
++      );
++      const followed = new Map<number, HTMLElement>();
++      this.mounted.forEach((element, index) => {
++        const row = this.rows[index];
++        const nextIndex = row ? nextIndexes.get(row.key) : undefined;
++        const nextRow =
++          nextIndex === undefined ? undefined : nextRows[nextIndex];
++        const changed =
++          nextRow !== undefined &&
++          element.dataset.renderSignature !== webRowRenderSignature(nextRow);
++        if (row && (!nextRow || changed)) {
++          this.invalidateActionAnchorForElement(element);
++          element.removeAttribute('data-native-list-row-key');
++          element.setAttribute('aria-hidden', 'true');
++          element.setAttribute('inert', '');
++          element.style.pointerEvents = 'none';
++          if (!nextRow) {
++            leaving.set(row.key, element);
++            return;
++          }
++          const body = element.firstElementChild as HTMLElement | null;
++          if (body) body.style.visibility = 'hidden';
++          element
++            .querySelectorAll<HTMLElement | SVGElement>(
++              // The logos of a hover subtitle go with their line.
++              '[data-native-list-action], img:not(.ok-native-list-identity-hover-subtitle *), svg'
++            )
++            .forEach((kept) => {
++              kept.style.visibility = 'visible';
++            });
++          element.style.zIndex = '1';
++          redrawn.set(row.key, element);
++          return;
++        }
++        // OneKey patch: an element follows its row to the row's new place, so
++        // a row that only moved is not drawn again.
++        if (nextIndex !== undefined)
++          setData(element, 'nativeListRowIndex', nextIndex);
++        followed.set(nextIndex ?? -1 - followed.size, element);
++      });
++      this.mounted.clear();
++      followed.forEach((element, index) => this.mounted.set(index, element));
++    }
+     this.setSnapshot(next);
+     const newHeight = this.layout.contentHeight;
+     this.structuralTargetHeight = newHeight;
+@@ -2986,16 +3068,164 @@ export class NativeListWebEngine {
+         return;
+       const offset = previousTop - element.getBoundingClientRect().top;
+       if (Math.abs(offset) < 0.5) return;
++      // OneKey patch: a row is placed by its own transform, so the animation
++      // moves it by `translate`, which is applied with that transform. The
++      // animation is an added one: Chromium runs those on the main thread, in
++      // the frames that draw the edge over the rows. Run off it, the rows
++      // were drawn a frame ahead of the edge.
+       this.structuralAnimations.push(
+         element.animate(
+           [
+-            { transform: `translateY(${offset}px)` },
+-            { transform: 'translateY(0)' },
++            // { transform: `translateY(${offset}px)` },
++            // { transform: 'translateY(0)' },
++            { translate: `0px ${offset}px` },
++            { translate: '0px 0px' },
+           ],
+-          { duration, easing }
++          { duration, easing, composite: 'add' }
+         )
+       );
+     });
++    // OneKey patch: runs of rows added to or taken out of the middle of the
++    // list. The rows below a run move over it, and the run is drawn down to
++    // their edge, which keeps the corners the run ends with. Where the change
++    // also scrolls the list the rows do not meet the run, and it fades.
++    if (!stablePrefixGeometry) {
++      const inPlace = Math.abs(targetOffset - oldOffset) < 0.5;
++      const oldKeys = new Set(oldRows.map((row) => row.key));
++      const drawn = new Map<string, HTMLElement>();
++      this.mounted.forEach((element, index) => {
++        const row = this.rows[index];
++        if (row) drawn.set(row.key, element);
++      });
++      const fade = (element: HTMLElement, shown: boolean) =>
++        element.animate([{ opacity: shown ? 0 : 1 }, { opacity: shown ? 1 : 0 }], {
++          duration,
++          easing,
++          fill: shown ? 'none' : 'forwards',
++        });
++      const moveEdge = (
++        run: StructuralRun,
++        opening: boolean,
++        parts: Map<string, HTMLElement>
++      ) => {
++        const last = parts.get(run.items[run.items.length - 1]?.key ?? '');
++        const above = run.beforeKey ? drawn.get(run.beforeKey) : undefined;
++        const was = run.beforeKey ? oldBottomRadius.get(run.beforeKey) : undefined;
++        const now = above ? rowBottomRadius(above) : undefined;
++        const radius = last ? rowBottomRadius(last) : Math.max(was ?? 0, now ?? 0);
++        const clip = (element: HTMLElement, rowTop: number, rowHeight: number) =>
++          element.animate(
++            structuralEdgeKeyframes(rowTop, rowHeight, run.length, radius, opening),
++            {
++              duration,
++              easing,
++              fill: opening ? 'none' : 'forwards',
++              // Chromium 152 draws a moving inset() clip wrong where it runs
++              // the animation off the main thread: a row that waits shows its
++              // top half. It runs an added animation on the main thread, and
++              // with no clip under it an added clip draws as a replaced one.
++              composite: 'add',
++            }
++          );
++        // The row above joins or leaves the run's card. Near it the edge
++        // draws the card's corner, over a corner of the row's own held as
++        // small as it is before or after.
++        if (
++          inPlace &&
++          above &&
++          was !== undefined &&
++          now !== undefined &&
++          was !== now
++        ) {
++          const height = above.getBoundingClientRect().height;
++          const held = clip(above, -height, height);
++          this.structuralAnimations.push(held);
++          const body = above.firstElementChild as HTMLElement | null;
++          if (body && was < now) {
++            const corner = {
++              borderBottomLeftRadius: `${was}px`,
++              borderBottomRightRadius: `${was}px`,
++            };
++            this.structuralAnimations.push(
++              body.animate([corner, corner], { duration, easing })
++            );
++          }
++        }
++        run.items.forEach((item) => {
++          const element = parts.get(item.key);
++          if (!element) return;
++          const animation = inPlace
++            ? clip(element, item.y - run.top, item.height)
++            : fade(element, opening);
++          if (!opening) {
++            animation.onfinish = () => discard(element);
++            animation.oncancel = () => discard(element);
++          }
++          this.structuralAnimations.push(animation);
++        });
++      };
++      const discard = (element: HTMLElement) => {
++        disposeWebImageRetries(element);
++        element.remove();
++      };
++      if (typeof this.content.animate !== 'function') {
++        leaving.forEach(discard);
++        redrawn.forEach(discard);
++      } else {
++        // OneKey patch: the old images and icons go in the frame the new ones
++        // are drawn, so neither a gap nor both are seen.
++        redrawn.forEach((element, key) => {
++          const again = drawn.get(key);
++          const view = this.document.defaultView;
++          // A row that also moved is drawn again somewhere else.
++          if (
++            !again ||
++            !view ||
++            again.style.transform !== element.style.transform
++          ) {
++            discard(element);
++            return;
++          }
++          const shown = { opacity: element.style.opacity || '1' };
++          const hold = element.animate([shown, shown], { duration: 300 });
++          // The new icons wait unseen. One is drawn a frame before it can be
++          // found drawn, and would be seen over the old one.
++          const icons = Array.from(again.querySelectorAll<SVGElement>('svg'));
++          icons.forEach((icon) => {
++            icon.style.visibility = 'hidden';
++          });
++          const swap = () => {
++            icons.forEach((icon) => {
++              icon.style.visibility = '';
++            });
++            discard(element);
++          };
++          hold.onfinish = swap;
++          hold.oncancel = swap;
++          this.structuralAnimations.push(hold);
++          const isDrawn = () =>
++            Array.from(again.querySelectorAll('img')).every(
++              (image) => image.complete
++            ) &&
++            Array.from(again.querySelectorAll('svg > use')).every(
++              (use) => use.getBoundingClientRect().width > 0
++            );
++          const check = (settled: boolean) => {
++            if (!element.isConnected) return;
++            if (settled) hold.cancel();
++            else view.requestAnimationFrame(() => check(isDrawn()));
++          };
++          check(false);
++        });
++        leaving.forEach((element) => this.content.prepend(element));
++        structuralRuns(this.layout.items, (key) => !oldKeys.has(key)).forEach(
++          (run) => moveEdge(run, true, drawn)
++        );
++        structuralRuns(oldItems, (key) => !nextKeys.has(key)).forEach((run) =>
++          moveEdge(run, false, leaving)
++        );
++      }
++    }
+     const startedAt =
+       this.document.defaultView?.performance.now() ?? Date.now();
+     const revision = this.structuralRevision;
+@@ -6338,3 +6568,92 @@ export class NativeListWebEngine {
+ export function applyRowStyle(body: HTMLElement, row: RowModel): void {
+   applyRowContainerStyle(body, row);
+ }
++
++// OneKey patch: a run of rows added to or taken out of the middle of the list,
++// in one layout: where it starts, how long it is, and the row before it.
++type StructuralRun = {
++  top: number;
++  length: number;
++  beforeKey?: string;
++  items: WebLayoutItem[];
++};
++
++function structuralRuns(
++  items: readonly WebLayoutItem[],
++  changed: (key: string) => boolean
++): StructuralRun[] {
++  const runs: StructuralRun[] = [];
++  let run: StructuralRun | undefined;
++  items.forEach((item, position) => {
++    if (!changed(item.key)) {
++      run = undefined;
++      return;
++    }
++    if (!run) {
++      run = {
++        top: item.y,
++        length: 0,
++        beforeKey: items[position - 1]?.key,
++        items: [],
++      };
++      runs.push(run);
++    }
++    run.items.push(item);
++    run.length = item.y + item.height - run.top;
++  });
++  return runs.filter((each) => each.length > 0);
++}
++
++// OneKey patch: the bottom corner a row is drawn with.
++function rowBottomRadius(element: HTMLElement): number {
++  const body = element.firstElementChild;
++  const view = element.ownerDocument.defaultView;
++  if (!body || !view) return 0;
++  return (
++    Number.parseFloat(view.getComputedStyle(body).borderBottomLeftRadius) || 0
++  );
++}
++
++// OneKey patch: keyframes that draw a row down to its run's moving edge, and
++// no further. The edge goes from the run's top to its end as the run opens,
++// and back as it closes, and has the corners the run ends with. `rowTop` is
++// the row's place below the run's top; the row above the run has one above.
++function structuralEdgeKeyframes(
++  rowTop: number,
++  rowHeight: number,
++  length: number,
++  radius: number,
++  opening: boolean
++): Keyframe[] {
++  const clip = (edge: number) => {
++    const bottom = Math.max(
++      -radius,
++      Math.min(rowHeight, rowTop + rowHeight - edge)
++    );
++    const top = -(Math.max(0, rowTop) + radius);
++    return `inset(${top}px 0px ${bottom}px 0px round 0px 0px ${radius}px ${radius}px)`;
++  };
++  // The row changes only while the edge and its corner pass it.
++  const from = Math.max(0, Math.min(1, rowTop / length));
++  const to = Math.max(
++    from,
++    Math.min(1, (rowTop + rowHeight + radius) / length)
++  );
++  const frame = (offset: number, edge: number) => ({
++    offset,
++    clipPath: clip(edge),
++  });
++  return opening
++    ? [
++        frame(0, 0),
++        frame(from, from * length),
++        frame(to, to * length),
++        frame(1, length),
++      ]
++    : [
++        frame(0, length),
++        frame(1 - to, to * length),
++        frame(1 - from, from * length),
++        frame(1, 0),
++      ];
++}
+diff --git a/node_modules/@onekeyfe/react-native-native-list/src/web/templates/IdentityRowRenderer.ts b/node_modules/@onekeyfe/react-native-native-list/src/web/templates/IdentityRowRenderer.ts
+index 9b33714..8a2a382 100644
+--- a/node_modules/@onekeyfe/react-native-native-list/src/web/templates/IdentityRowRenderer.ts
++++ b/node_modules/@onekeyfe/react-native-native-list/src/web/templates/IdentityRowRenderer.ts
+@@ -351,6 +351,83 @@ function createIdentityRow(
+       });
+       column.insertBefore(segments, titleElement.nextSibling);
+     }
++    // OneKey patch: Web-only. While the row is under the pointer its subtitle
++    // gives way to a line of the row's own, as a Market table row's does.
++    const hoverSubtitle = row.hoverSubtitle;
++    const restingSubtitle = column.querySelector<HTMLElement>(
++      ':scope > .ok-native-list-secondary'
++    );
++    if (hoverSubtitle && restingSubtitle) {
++      const height = `${row.style?.subtitle?.lineHeight ?? 20}px`;
++      const clip = createElement(
++        document,
++        'span',
++        'ok-native-list-table-secondary ok-native-list-identity-hover-subtitle'
++      );
++      clip.style.height = height;
++      const track = createElement(
++        document,
++        'span',
++        'ok-native-list-table-secondary-track'
++      );
++      track.style.setProperty('--nl-table-secondary-height', height);
++      restingSubtitle.replaceWith(clip);
++      const line = createElement(document, 'span');
++      Object.assign(line.style, {
++        display: 'flex',
++        alignItems: 'center',
++        gap: '4px',
++        height,
++        minWidth: '0',
++      });
++      line.appendChild(
++        tagSlot(
++          createElement(
++            document,
++            'span',
++            'ok-native-list-secondary',
++            hoverSubtitle.text
++          ),
++          'subtitle'
++        )
++      );
++      const images = hoverSubtitle.images ?? [];
++      // The line's gap stands between the text and the logos, not
++      // between one logo and the next.
++      const logos = createElement(document, 'span');
++      Object.assign(logos.style, {
++        display: 'flex',
++        alignItems: 'center',
++        flexShrink: '0',
++      });
++      images.forEach((image, index) => {
++        // Plain images: the row keeps one leading visual per body, which
++        // these must not take the place of.
++        const logo = document.createElement('img');
++        logo.src = image.uri;
++        logo.alt = '';
++        logo.draggable = false;
++        logo.onerror = () => {
++          logo.style.visibility = 'hidden';
++        };
++        // The logos overlap and are ringed in the row's color, as Market's.
++        Object.assign(logo.style, {
++          width: '16px',
++          height: '16px',
++          flex: '0 0 16px',
++          borderRadius: '50%',
++          border: '1px solid var(--nl-row)',
++          boxSizing: 'border-box',
++          objectFit: 'cover',
++          marginInlineEnd: index === images.length - 1 ? '0' : '-4px',
++          zIndex: String(images.length - index),
++        });
++        logos.appendChild(logo);
++      });
++      if (images.length) line.appendChild(logos);
++      track.append(restingSubtitle, line);
++      clip.appendChild(track);
++    }
+     if (row.titleIcon || row.secondaryTitleIcon || row.titleImage) {
+       const badgeLine = titleElement.querySelector<HTMLElement>(
+         ':scope > .ok-native-list-badges'
+@@ -620,6 +697,10 @@ const ROW_BOX_STYLE_KEYS: ReadonlySet<string> = new Set([
+   'titleBadgeGap',
+   'trailingGap',
+   'trailingDirection',
++  // OneKey patch: a row nested under another is set in from it.
++  'leadingInset',
++  // OneKey patch: a row's leading action drawn smaller than a list icon.
++  'leadingActionSize',
+   'image',
+ ]);
+ function applyIdentityStyle(body: HTMLElement, row: IdentityRow) {
+@@ -665,6 +746,37 @@ function applyIdentityStyle(body: HTMLElement, row: IdentityRow) {
+       : row.type === 'identity' && row.presentation === 'accountSelector'
+       ? '8px'
+       : '12px');
++  // OneKey patch: a row's leading action drawn smaller than a list icon.
++  // The tertiary frame overhangs the glyph by 7 on each side, as it does
++  // at the list's own icon size.
++  const leadingActionSize = style.leadingActionSize;
++  const leadingAction = body.querySelector<HTMLElement>(
++    ':scope > [data-native-list-anchor-source="leadingAction"]'
++  );
++  if (typeof leadingActionSize === 'number' && leadingAction) {
++    const frame = String(leadingActionSize + 14) + 'px';
++    const glyph = String(leadingActionSize) + 'px';
++    leadingAction.style.flex = '0 0 ' + frame;
++    leadingAction.style.width = frame;
++    leadingAction.style.height = frame;
++    leadingAction
++      .querySelectorAll<HTMLElement | SVGElement>(
++        '.ok-native-list-action-glyph, svg'
++      )
++      .forEach((part) => {
++        part.style.width = glyph;
++        part.style.height = glyph;
++      });
++  }
++  // OneKey patch: a row nested under another is set in from it.
++  const leadingInset = style.leadingInset;
++  if (typeof leadingInset === 'number' && leadingInset > 0 && !vertical) {
++    const inset = body.ownerDocument.createElement('span');
++    inset.setAttribute('aria-hidden', 'true');
++    inset.style.flex = '0 0 ' + String(leadingInset) + 'px';
++    inset.style.marginInlineEnd = 'calc(0px - ' + defaultGap + ')';
++    body.prepend(inset);
++  }
+   if (box.lineGap !== undefined) {
+     const targets = body.querySelectorAll<HTMLElement>(
+       ':scope > .ok-native-list-flex'

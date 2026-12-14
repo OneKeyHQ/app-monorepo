@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 import { BigNumber } from 'bignumber.js';
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
@@ -42,7 +43,10 @@ import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
+import type {
+  IPerpsAssetPosition,
+  IPerpsUniverse,
+} from '@onekeyhq/shared/types/hyperliquid';
 
 import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
 import { PerpActionButton } from '../components/PerpActionButton';
@@ -88,6 +92,42 @@ const PORTFOLIO_PERIOD_OPTIONS: {
 ];
 
 const SIMPLE_MARKETS_CACHE_KEY = 'perpsSimpleMarkets:v1';
+
+// Revalidation and alias polling can return identical data in new objects.
+function useStableMarketData<T>(value: T) {
+  const previous = useRef(value);
+  const stable = useMemo(
+    () => (isEqual(previous.current, value) ? previous.current : value),
+    [value],
+  );
+  useEffect(() => {
+    previous.current = stable;
+  }, [stable]);
+  return stable;
+}
+
+// The detail modal keeps the entire home header mounted, including offscreen rows.
+const SimplePositionRows = memo(
+  function SimplePositionRows({
+    positions,
+    onOpen,
+  }: {
+    positions: IPerpsAssetPosition[];
+    onOpen: (coin: string) => void;
+    isHomeFocused: boolean;
+  }) {
+    return positions.map((item) => (
+      <SimplePositionSummary
+        key={item.position.coin}
+        item={item}
+        onPress={() => onOpen(item.position.coin)}
+      />
+    ));
+  },
+  (previous, next) =>
+    !next.isHomeFocused ||
+    (previous.positions === next.positions && previous.onOpen === next.onOpen),
+);
 
 function SimpleAccountValueChart({
   data,
@@ -229,7 +269,7 @@ function PerpSimpleLayoutContent() {
   const favorites = useSimpleMarketFavorites();
   const { coins } = favorites;
   const [dynamicTabs] = usePerpTokenSelectorTabsAtom();
-  const { result: tokenSearchAliases } = usePromiseResult(
+  const { result: fetchedAliases } = usePromiseResult(
     () => backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
     [],
     { pollingInterval: 30_000 },
@@ -238,7 +278,7 @@ function PerpSimpleLayoutContent() {
   const { showDepositWithdrawModal, isDepositDisabled } =
     useShowDepositWithdrawModal('accountPanel');
   const {
-    result: markets,
+    result: fetchedMarkets,
     isLoading,
     run: refreshMarkets,
   } = usePromiseResult(
@@ -269,6 +309,8 @@ function PerpSimpleLayoutContent() {
       swrShouldPersist: (result) => result.length > 0,
     },
   );
+  const markets = useStableMarketData(fetchedMarkets);
+  const tokenSearchAliases = useStableMarketData(fetchedAliases);
   const handleRefresh = useCallback(async () => {
     if (refreshInProgressRef.current) return;
     refreshInProgressRef.current = true;
@@ -681,17 +723,14 @@ function PerpSimpleLayoutContent() {
                     <SimpleTwapEntry count={activeTwapOrders.length} />
                   </SimpleOrderList>
                 ) : null}
-                {activePortfolioTab === 'positions' && positions.length > 0
-                  ? positions.map((position) => (
-                      <SimplePositionSummary
-                        key={position.position.coin}
-                        item={position}
-                        onPress={() => {
-                          open(position.position.coin);
-                        }}
-                      />
-                    ))
-                  : null}
+                {activePortfolioTab === 'positions' && positions.length > 0 ? (
+                  <SimplePositionRows
+                    key={accountScopedAddress}
+                    isHomeFocused={isHomeFocused}
+                    positions={positions}
+                    onOpen={open}
+                  />
+                ) : null}
               </>
             )}
           </SimplePortfolioTabs>

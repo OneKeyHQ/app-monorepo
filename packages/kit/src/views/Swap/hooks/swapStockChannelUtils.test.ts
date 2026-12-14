@@ -14,6 +14,7 @@ import {
   isStockBalanceInitializing,
   isStockPayTokenReadyForTradeInput,
   isStockTradeReadyForQuote,
+  isSwapStockTokenKeySettled,
   resolveDisplayedStockToken,
   resolveFollowedStockToken,
   resolvePlatformDisplayedStockToken,
@@ -29,6 +30,7 @@ import {
   resolveStockPayTokenState,
   resolveStockTradeInputTokenStatus,
   resolveSwapStockDefaultTokenStatus,
+  settleSwapStockTokenKey,
   shouldCommitFollowedStockToken,
   shouldLoadDefaultStockToken,
   shouldRenderStockTradeInputSkeleton,
@@ -1496,5 +1498,32 @@ describe('shouldCommitFollowedStockToken', () => {
         followedStockToken: appleStockToken,
       }),
     ).toBe(false);
+  });
+});
+
+describe('settled stock token keys', () => {
+  it('settles a default for the account it was decided with', () => {
+    settleSwapStockTokenKey('evm--1:0xdefault', 'first');
+    expect(isSwapStockTokenKeySettled('evm--1:0xdefault', 'first')).toBe(true);
+    expect(isSwapStockTokenKeySettled('evm--1:0xdefault', 'second')).toBe(
+      false,
+    );
+    // Without an account: did any account settle it.
+    expect(isSwapStockTokenKeySettled('evm--1:0xdefault')).toBe(true);
+    expect(isSwapStockTokenKeySettled('evm--1:0xunknown')).toBe(false);
+  });
+
+  it('keeps an explicit entry settled for every account', () => {
+    settleSwapStockTokenKey('evm--1:0xexplicit');
+    settleSwapStockTokenKey('evm--1:0xexplicit', 'first');
+    expect(isSwapStockTokenKeySettled('evm--1:0xexplicit', 'second')).toBe(
+      true,
+    );
+  });
+
+  it('widens a per-account decision when the token is asked for explicitly', () => {
+    settleSwapStockTokenKey('evm--1:0xwidened', 'first');
+    settleSwapStockTokenKey('evm--1:0xwidened');
+    expect(isSwapStockTokenKeySettled('evm--1:0xwidened', 'second')).toBe(true);
   });
 });

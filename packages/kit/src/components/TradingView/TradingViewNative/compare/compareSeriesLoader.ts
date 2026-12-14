@@ -9,6 +9,10 @@ import {
   retryHistoryRequest,
 } from '../data/kLinePoints';
 import { createTradingViewNativeDataProvider } from '../data/providers/createTradingViewNativeDataProvider';
+import {
+  getHyperliquidCalendarBucketStart,
+  isHyperliquidCalendarInterval,
+} from '../data/providers/hyperliquid/hyperliquidCandleUtils';
 import { logTradingViewNativeDataError } from '../data/tradingViewNativeDataLogger';
 import { getTradingViewNativeKLineInterval } from '../data/tradingViewNativeIntervals';
 
@@ -33,6 +37,12 @@ export type ITradingViewNativeCompareSeriesStatus =
 export interface ITradingViewNativeCompareSeriesSnapshot {
   points: IMarketTokenKLineDataPoint[];
   status: ITradingViewNativeCompareSeriesStatus;
+  /**
+   * Stretches between the first and the last candle that no history read
+   * has covered, e.g. the time before live candles that went on while a
+   * reload failed: what the symbol did there is not known yet.
+   */
+  unloadedRanges: readonly ITimeRange[];
 }
 
 /** A stretch of the main series the compared symbol has to cover. */
@@ -62,6 +72,9 @@ interface IIntervalState {
   fillFailed: boolean;
   isFilling: boolean;
   latest: 'idle' | 'loading' | 'loaded' | 'failed';
+  // Start of the live candles shown before a read first got through; no read
+  // has covered the time from there.
+  liveFrom: number | null;
   points: IMarketTokenKLineDataPoint[];
   // Live candles by start time, laid over history read before they came.
   realtimeBuffer: Map<number, IBufferedRealtimePoint>;
@@ -73,6 +86,10 @@ interface IRealtimeState {
   failed: boolean;
   interval: ITradingViewNativeKLineInterval;
   lastPointAt: number;
+  // The interval streamed; candles of another one only give their close.
+  liveInterval: ITradingViewNativeKLineInterval;
+  // Start of the newest such candle taken for its close.
+  closeFrom: number;
   subscription: ITradingViewNativeRealtimeSubscription | null;
 }
 
@@ -176,6 +193,11 @@ export class TradingViewNativeCompareSeriesLoader {
   // through a websocket instance of its own, as the main series does.
   private readonly realtimeProvider: ITradingViewNativeDataProvider | null;
 
+  // Hyperliquid builds a live week or month from its days after reading the
+  // period's earlier days, so it stops while history reads fail. A compared
+  // symbol only needs the close, which the latest day's close is.
+  private readonly streamsDaysForCalendar: boolean;
+
   private readonly rateLimitRetries: ITradingViewNativeRateLimitRetries = {
     used: 0,
   };
@@ -215,6 +237,7 @@ export class TradingViewNativeCompareSeriesLoader {
     } else {
       this.realtimeProvider = null;
     }
+    this.streamsDaysForCalendar = source.kind === 'hyperliquid';
     compareSubscriberSequence += 1;
     this.subscriberId = `trading-view-native-compare-${compareSubscriberSequence}`;
   }
@@ -231,7 +254,7 @@ export class TradingViewNativeCompareSeriesLoader {
   ): ITradingViewNativeCompareSeriesSnapshot {
     const state = this.intervals.get(interval);
     if (!state) {
-      return { points: [], status: 'idle' };
+      return { points: [], status: 'idle', unloadedRanges: [] };
     }
     let status: ITradingViewNativeCompareSeriesStatus = 'ready';
     if (state.latest === 'failed') {
@@ -239,7 +262,27 @@ export class TradingViewNativeCompareSeriesLoader {
     } else if (state.latest !== 'loaded') {
       status = 'loading';
     }
-    return { points: state.points, status };
+    const { covered, liveFrom, points } = state;
+    return {
+      points,
+      status,
+      unloadedRanges:
+        points.length > 1
+          ? getTradingViewNativeCompareMissingRanges(covered, {
+              // A feed can send a candle from before the time asked for, e.g.
+              // a sparse token's last one, and nothing between the two. Live
+              // candles shown while the first read failed are no such candle.
+              from: Math.max(
+                points[0].t,
+                Math.min(
+                  covered[0]?.from ?? points[0].t,
+                  liveFrom ?? Number.POSITIVE_INFINITY,
+                ),
+              ),
+              to: points[points.length - 1].t,
+            })
+          : [],
+    };
   }
 
   /** Loads the interval's latest candles and the blocks the main series has. */
@@ -337,23 +380,30 @@ export class TradingViewNativeCompareSeriesLoader {
       return;
     }
     const abortController = new AbortController();
+    let liveInterval =
+      (realtimeProvider.realtimeInterval &&
+        getTradingViewNativeKLineInterval(realtimeProvider.realtimeInterval)) ||
+      interval;
+    if (
+      this.streamsDaysForCalendar &&
+      isHyperliquidCalendarInterval(interval.hyperliquidValue)
+    ) {
+      liveInterval = getTradingViewNativeKLineInterval('1D') ?? liveInterval;
+    }
     const realtime: IRealtimeState = {
       abortController,
+      closeFrom: 0,
       failed: false,
       interval,
       lastPointAt: Date.now(),
+      liveInterval,
       subscription: null,
     };
     this.realtime = realtime;
     void realtimeProvider
       .subscribeRealtime({
         getActiveInterval: () => interval,
-        interval:
-          (realtimeProvider.realtimeInterval &&
-            getTradingViewNativeKLineInterval(
-              realtimeProvider.realtimeInterval,
-            )) ||
-          interval,
+        interval: liveInterval,
         onPoint: (point) => this.handleRealtimePoint(realtime, point),
         rateLimitRetries: this.rateLimitRetries,
         signal: abortController.signal,
@@ -400,6 +450,7 @@ export class TradingViewNativeCompareSeriesLoader {
         interval,
         isFilling: false,
         latest: 'idle',
+        liveFrom: null,
         points: [],
         realtimeBuffer: new Map(),
       };
@@ -495,6 +546,10 @@ export class TradingViewNativeCompareSeriesLoader {
       if (signal.aborted || this.disposed) {
         return;
       }
+      if (!state.covered.length && state.points.length) {
+        // The first read to get through; all shown so far is live candles.
+        state.liveFrom = state.points[0].t;
+      }
       this.mergePoints(
         state,
         normalizeKLinePoints(response?.points ?? []),
@@ -514,8 +569,20 @@ export class TradingViewNativeCompareSeriesLoader {
       if (signal.aborted || this.disposed || isAbortError(error)) {
         return;
       }
-      logTradingViewNativeDataError('compare latest history', error);
       state.latest = 'failed';
+      if (!state.points.length) {
+        // The live candles held back for this read are all there is.
+        state.points = normalizeKLinePoints(
+          Array.from(state.realtimeBuffer.values(), ({ point }) => point),
+        );
+      }
+      // Logged after that, so the log tells what the chart was left with:
+      // a reload keeps its history; a first read shows live candles or none.
+      const stage = state.covered.length ? 'reload' : 'first read';
+      logTradingViewNativeDataError(
+        `compare latest history (${stage}, points: ${state.points.length})`,
+        error,
+      );
       this.emit();
     }
   }
@@ -611,24 +678,44 @@ export class TradingViewNativeCompareSeriesLoader {
     }
     let point: IMarketTokenKLineDataPoint | undefined;
     if (isCandleUpdate(update)) {
-      // Candles of another interval (a provider's own live interval) are
-      // only good for their close.
-      const liveInterval = this.realtimeProvider?.realtimeInterval;
+      // Candles of another interval (a provider's own live interval, or the
+      // days of a Hyperliquid week or month) are only good for their close.
       point =
-        liveInterval === undefined || liveInterval === realtime.interval.value
+        realtime.liveInterval.value === realtime.interval.value
           ? update
           : undefined;
       if (!point) {
+        // Only the newest of them holds the close: an older one, e.g. a late
+        // update of the day before, would set it back.
+        if (update.t < realtime.closeFrom) {
+          return;
+        }
+        realtime.closeFrom = update.t;
         const latestPoint = state.points[state.points.length - 1];
-        point = latestPoint
-          ? createRealtimePricePoint({
-              candleTimeMode: this.provider.getCandleTimeMode?.() ?? 'calendar',
-              interval: realtime.interval,
-              latestPoint,
-              price: update.c,
-              timestamp: update.t,
-            })
-          : undefined;
+        const calendarInterval = realtime.interval.hyperliquidValue;
+        if (latestPoint) {
+          point = createRealtimePricePoint({
+            candleTimeMode: this.provider.getCandleTimeMode?.() ?? 'calendar',
+            interval: realtime.interval,
+            latestPoint,
+            price: update.c,
+            timestamp: update.t,
+          });
+        } else if (
+          this.streamsDaysForCalendar &&
+          isHyperliquidCalendarInterval(calendarInterval)
+        ) {
+          // With no history yet, e.g. before a new pair's first trade, the
+          // day's own week or month holds its close.
+          point = {
+            c: update.c,
+            h: update.c,
+            l: update.c,
+            o: update.c,
+            t: getHyperliquidCalendarBucketStart(update.t, calendarInterval),
+            v: 0,
+          };
+        }
       }
     } else {
       const latestPoint = state.points[state.points.length - 1];
@@ -653,7 +740,11 @@ export class TradingViewNativeCompareSeriesLoader {
       const oldest = Math.min(...state.realtimeBuffer.keys());
       state.realtimeBuffer.delete(oldest);
     }
-    if (state.latest !== 'loaded') {
+    // Only the first read, with no history yet, holds live candles back: it
+    // lays them over what it returns. Once there is history they go on at
+    // once, also while a reload is on its way or keeps failing, so the line
+    // follows the live feed; the stretch no read has covered stays unloaded.
+    if (!state.points.length && state.latest === 'loading') {
       return;
     }
     const { points } = mergeRealtimePoint(state.points, point);

@@ -16,6 +16,7 @@ import type {
 import type { ITradingViewChartSettingsExtraSection } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings';
 import { getTradingViewTimezone } from '@onekeyhq/kit/src/components/TradingView/utils/tradingViewTimezone';
 import { showMarketChartSettingsDialog } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -140,8 +141,10 @@ export const TradingViewNativeChartControlsContainer = memo(
       enableNativeChartSettings && layoutMode === 'desktop';
     const mobileSettingsButton =
       layoutMode === 'mobile' && !onChartClose ? mobileSettingsControl : null;
+    const hostDocument = useHostDocument();
     const handleSettingsPress = useCallback(() => {
       showMarketChartSettingsDialog({
+        hostDocument,
         showPreviousClose: enablePreviousClose,
         showNavigationButtons: enableNavigationButtons,
         ...(storageNamespace ? { storageNamespace } : {}),
@@ -153,6 +156,7 @@ export const TradingViewNativeChartControlsContainer = memo(
       chartSettingsExtraSections,
       enableNavigationButtons,
       enablePreviousClose,
+      hostDocument,
       storageNamespace,
     ]);
     const indicators = useMemo<ITradingViewIndicatorOption[]>(

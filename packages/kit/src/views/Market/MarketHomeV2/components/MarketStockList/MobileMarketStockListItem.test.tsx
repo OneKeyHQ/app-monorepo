@@ -39,7 +39,7 @@ jest.mock('../../../components/PerpsBadges', () => ({
     subtitle: string;
     maxWidth?: number;
   }) => (
-    <span data-testid="stock-name" data-max-width={maxWidth}>
+    <span data-testid="stock-ticker" data-max-width={maxWidth}>
       {subtitle}
     </span>
   ),
@@ -62,12 +62,30 @@ const stock: IMarketStockPublicItem = {
 };
 
 describe('MobileMarketStockListItem', () => {
-  it('shows the capped company name and the volume on the second line', () => {
+  it('shows the company name and only the uncapped ticker on a compact row', () => {
     render(<MobileMarketStockListItem item={stock} onPress={jest.fn()} />);
 
-    expect(screen.getByTestId('stock-name').textContent).toBe('NVIDIA');
+    expect(screen.getByText('NVIDIA')).toBeTruthy();
+    expect(screen.getByTestId('stock-ticker').textContent).toBe('NVDA');
     expect(
-      screen.getByTestId('stock-name').getAttribute('data-max-width'),
+      screen.getByTestId('stock-ticker').getAttribute('data-max-width'),
+    ).toBeNull();
+    expect(screen.queryByTestId('stock-volume')).toBeNull();
+  });
+
+  it('shows the capped ticker and the volume in two-column mode', () => {
+    render(
+      <MobileMarketStockListItem
+        item={stock}
+        onPress={jest.fn()}
+        bannerColumnMode="two"
+      />,
+    );
+
+    expect(screen.getByText('NVIDIA')).toBeTruthy();
+    expect(screen.getByTestId('stock-ticker').textContent).toBe('NVDA');
+    expect(
+      screen.getByTestId('stock-ticker').getAttribute('data-max-width'),
     ).toBe('66');
     expect(screen.getByTestId('stock-volume').textContent).toBe('38000000000');
   });
@@ -79,13 +97,30 @@ describe('MobileMarketStockListItem', () => {
         <MobileMarketStockListItem
           item={{ ...stock, volume24h }}
           onPress={jest.fn()}
+          bannerColumnMode="two"
         />,
       );
 
-      expect(screen.getByTestId('stock-name').textContent).toBe('NVIDIA');
+      expect(screen.getByTestId('stock-ticker').textContent).toBe('NVDA');
       expect(screen.queryByTestId('stock-volume')).toBeNull();
     },
   );
+
+  it('renders a banner fallback row without a company name by its ticker', () => {
+    // The banner keeps its raw rows when the batch enrichment fails; those
+    // carry no name despite the item type.
+    render(
+      <MobileMarketStockListItem
+        item={
+          { ...stock, name: undefined } as unknown as IMarketStockPublicItem
+        }
+        onPress={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('NVDA')).toBeTruthy();
+    expect(screen.queryByTestId('stock-ticker')).toBeNull();
+  });
 
   it('keeps missing wide quote values as plain placeholders', () => {
     render(
@@ -100,7 +135,7 @@ describe('MobileMarketStockListItem', () => {
     expect(screen.getAllByText('--')).toHaveLength(2);
   });
 
-  it('keeps the company name and shows volume once in three-column mode', () => {
+  it('keeps the ticker and shows volume once in three-column mode', () => {
     render(
       <MobileMarketStockListItem
         item={stock}
@@ -108,7 +143,7 @@ describe('MobileMarketStockListItem', () => {
         bannerColumnMode="three"
       />,
     );
-    expect(screen.getByTestId('stock-name').textContent).toBe('NVIDIA');
+    expect(screen.getByTestId('stock-ticker').textContent).toBe('NVDA');
     expect(screen.getAllByTestId('stock-volume')).toHaveLength(1);
   });
 });

@@ -30,6 +30,12 @@ on:
   # Manual trigger: Allow running this workflow manually from GitHub UI
   workflow_dispatch:
 
+  # Scheduled trigger: Detect Node 24.x or runner OS updates (which change the
+  # Linux SquashFS snapshot compatibility prefix) and refresh missing snapshots
+  # without waiting for a yarn.lock change.
+  schedule:
+    - cron: '15 20 * * *'
+
   # Keep the default-branch package archives available to pull requests.
   push:
     branches:
@@ -68,7 +74,83 @@ env:
   YARN_ENABLE_GLOBAL_CACHE: true
 
 jobs:
+  # Design intent (post-merge CI cost control):
+  # Linux SquashFS snapshot + Yarn cache refresh serves every PR gate job and
+  # should stay warm on dependency-input pushes. Expensive macOS (10x billed)
+  # and Windows Yarn cache refreshes are only needed when lockfiles/patches/Yarn
+  # config actually changed (or on manual workflow_dispatch), not when editing
+  # package.json scripts, postinstall scripts, LavaMoat metadata, or CI scripts.
+  scope:
+    if: github.ref == 'refs/heads/x'
+    name: Determine OS cache refresh scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix_os: ${{ steps.os.outputs.matrix_os }}
+    steps:
+      - name: Checkout code
+        if: github.event_name == 'push'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          lfs: false
+          persist-credentials: false
+
+      - name: Select OS matrix
+        id: os
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ALL_OS='["ubuntu-24.04", "macos-26", "windows-2025"]'
+          LINUX_ONLY='["ubuntu-24.04"]'
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "matrix_os=$ALL_OS" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            echo "matrix_os=$LINUX_ONLY" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE_REF="$PUSH_BEFORE"
+          if [[ -z "$BASE_REF" || "$BASE_REF" =~ ^0+$ ]]; then
+            BASE_REF="${PUSH_AFTER}^1"
+          elif ! git cat-file -e "${BASE_REF}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null || true
+          fi
+
+          DIFF_FILE="${RUNNER_TEMP}/cache-refresh-changed.z"
+          if ! git -c core.quotePath=false diff -z --no-renames --name-only "$BASE_REF" "$PUSH_AFTER" > "$DIFF_FILE" 2>/dev/null; then
+            echo "::warning::Failed to compute push diff; refreshing all OS caches."
+            echo "matrix_os=$ALL_OS" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          REFRESH_ALL_OS=false
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              yarn.lock|*/yarn.lock|.yarnrc.yml|*/.yarnrc.yml|.yarn/releases/*|.yarn/plugins/*|.yarn/patches/*)
+                REFRESH_ALL_OS=true
+                break
+                ;;
+            esac
+          done < "$DIFF_FILE"
+
+          if [ "$REFRESH_ALL_OS" = "true" ]; then
+            echo "Lockfile, Yarn config, or patch changed; refreshing Linux, macOS, and Windows caches."
+            echo "matrix_os=$ALL_OS" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only non-lockfile dependency inputs changed; refreshing Linux snapshot/cache only."
+            echo "matrix_os=$LINUX_ONLY" >> "$GITHUB_OUTPUT"
+          fi
+
   refresh-cache:
+    needs: scope
     if: github.ref == 'refs/heads/x'
     # Job name: Refresh Node.js and Yarn cache for multiple operating systems
     name: Refresh setup-node yarn cache (${{ matrix.os }})
@@ -78,9 +160,7 @@ jobs:
 
     strategy:
       matrix:
-        # OS matrix: Create cache for Linux, macOS, and Windows
-        # Using the same OS versions as other workflows in this project
-        os: [ubuntu-24.04, macos-26, windows-2025]
+        os: ${{ fromJSON(needs.scope.outputs.matrix_os) }}
         # Node.js version matrix: Create cache for version 24.x
         node-version: [24.x]
 
@@ -89,7 +169,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          lfs: true # Enable Git LFS support
+          # Repo .gitattributes defines no Git LFS filters; keep lfs: false.
+          lfs: false
 
       # Step 2: Setup Node.js environment and enable Yarn cache
       # This step will:
@@ -98,6 +179,7 @@ jobs:
       # - Restore cache if it exists
       # - Prepare to create new cache if not exists or expired
       - name: Setup Node.js ${{ matrix.node-version }} with Yarn cache
+        id: setup-node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
@@ -114,13 +196,42 @@ jobs:
         run: echo "dir=${{ github.workspace }}/.yarn" >> "$GITHUB_OUTPUT"
 
       # Step 4: Install dependencies to refresh cache
-      # This step will:
-      # - Download and install all dependencies from package.json
-      # - Update cache files in .yarn/cache directory
-      # - GitHub Actions will auto-save updated cache at job end
-      - name: Install dependencies from Yarn archives (Linux)
+      # Design intent (supply-chain trust boundary):
+      # Cache Refresh runs ONLY on protected refs/heads/x and ALWAYS installs from
+      # a clean checkout with `mode: strict` + `check-cache: 'true'` (never mounting
+      # an older snapshot). This guarantees every published Linux SquashFS snapshot
+      # is freshly verified against upstream registries and LavaMoat before read-only
+      # PR checks consume it, preventing stale/poisoned snapshots from propagating.
+      - name: Compute dependency snapshot fingerprint (Linux)
         if: runner.os == 'Linux'
+        id: fingerprint
+        shell: bash
+        run: python3 .github/scripts/ci-dependencies.py prepare
+
+      # On push and scheduled runs, exit early ONLY if BOTH the setup-node Yarn
+      # archive cache AND the exact Linux SquashFS snapshot already exist in
+      # cache. If the Yarn archive cache was evicted, still run the clean strict
+      # install so archive-only Linux jobs retain a warmed Yarn cache. Manual
+      # workflow_dispatch always forces a fresh install.
+      - name: Check existing dependency image before install (Linux)
+        id: initial-snapshot
+        if: >-
+          runner.os == 'Linux' &&
+          github.event_name != 'workflow_dispatch' &&
+          steps.setup-node.outputs.cache-hit == 'true' &&
+          steps.fingerprint.outputs.key != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.fingerprint.outputs.path }}
+          key: ${{ steps.fingerprint.outputs.key }}
+          lookup-only: true
+
+      - name: Install dependencies from Yarn archives (Linux)
+        if: runner.os == 'Linux' && steps.initial-snapshot.outputs.cache-hit != 'true'
         uses: ./.github/actions/install-dependencies
+        with:
+          mode: strict
+          check-cache: 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=4096'
@@ -139,6 +250,7 @@ jobs:
 
       # Step 5: Display cache statistics
       - name: Display cache statistics
+        if: steps.initial-snapshot.outputs.cache-hit != 'true'
         shell: bash
         run: |
           echo "=== Yarn Cache Statistics ==="
@@ -153,6 +265,7 @@ jobs:
 
       # Step 6: Verify dependency integrity
       - name: Verify dependency integrity
+        if: steps.initial-snapshot.outputs.cache-hit != 'true'
         shell: bash
         run: |
           echo "Verifying installed dependencies..."
@@ -161,13 +274,43 @@ jobs:
 
       # Step 7: Warm TypeScript incremental build info cache in global Yarn cache
       - name: Warm TypeScript incremental cache
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.initial-snapshot.outputs.cache-hit != 'true'
         shell: bash
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
         run: |
           echo "Warming TypeScript incremental build info cache..."
           yarn _tsc || echo "⚠️ TypeScript cache warm-up exited non-zero; continuing cache refresh"
+
+      # Step 8: Publish a clean, verified Linux SquashFS snapshot for unprivileged PR checks
+      # Another run may have published this exact key while installation ran.
+      - name: Check dependency image before building
+        id: existing-snapshot
+        if: runner.os == 'Linux' && steps.fingerprint.outputs.key != '' && steps.initial-snapshot.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.fingerprint.outputs.path }}
+          key: ${{ steps.fingerprint.outputs.key }}
+          lookup-only: true
+
+      - name: Build dependency image
+        id: snapshot
+        if: runner.os == 'Linux' && steps.fingerprint.outputs.key != '' && steps.initial-snapshot.outputs.cache-hit != 'true' && steps.existing-snapshot.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 .github/scripts/ci-dependencies.py build
+
+      - name: Publish dependency image from x
+        if: steps.snapshot.outputs.built == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: ${{ steps.fingerprint.outputs.path }}
+          key: ${{ steps.fingerprint.outputs.key }}
+
+      - name: Unmount dependency image
+        if: always() && runner.os == 'Linux' && steps.fingerprint.outcome != 'skipped'
+        shell: bash
+        run: python3 .github/scripts/ci-dependencies.py cleanup
 
 # Important Notes:
 # 1. Separate caches are created for each operating system (Linux, macOS, Windows)

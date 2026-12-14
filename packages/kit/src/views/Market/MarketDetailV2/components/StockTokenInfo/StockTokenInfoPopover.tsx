@@ -17,6 +17,7 @@ import {
   useClipboard,
   usePopoverContext,
 } from '@onekeyhq/components';
+import { StockTokenCorporateActionRow } from '@onekeyhq/kit/src/components/StockTokenDividend';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { getValidStockTokenToAssetRatio } from '@onekeyhq/kit/src/views/Swap/utils/swapStockReviewUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -234,6 +235,12 @@ function StockTokenInfoContent({
           <InfoValueText>{VALUE_FALLBACK}</InfoValueText>
         )}
       </InfoRow>
+      {stockId && variant.contractAddress ? (
+        <StockTokenCorporateActionRow
+          token={{ ...variant, stockId }}
+          inPopover
+        />
+      ) : null}
     </YStack>
   );
 }
