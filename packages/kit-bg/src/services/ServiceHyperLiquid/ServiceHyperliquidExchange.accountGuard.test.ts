@@ -438,9 +438,38 @@ describe('ServiceHyperliquidExchange account guard', () => {
         randomize: false,
       }),
     ).rejects.toThrow(accountChangedMessage);
+    const guard = { expectedAccountAddress: ADDRESS_A, expectedSigner };
+    await expect(
+      service.placeOrderByCoin({ ...addPositionParams, expectedSigner }),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.ordersClose(
+        [{ assetId: 0, isBuy: true, size: '1', midPx: '100' }],
+        guard,
+      ),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.setPositionTpsl({
+        ...order,
+        positionSize: '0',
+        tpTriggerPx: '120',
+      }),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.amendOrderPriceByOid({ ...chaseParams, expectedSigner }),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.cancelOrder([{ assetId: 0, oid: 7 }], guard),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.cancelTwapOrder({ assetId: 0, twapId: 7 }, guard),
+    ).rejects.toThrow(accountChangedMessage);
     for (const client of mockExchangeClients) {
       expect(client.order).not.toHaveBeenCalled();
       expect(client.twapOrder).not.toHaveBeenCalled();
+      expect(client.modify).not.toHaveBeenCalled();
+      expect(client.cancel).not.toHaveBeenCalled();
+      expect(client.twapCancel).not.toHaveBeenCalled();
     }
   });
 

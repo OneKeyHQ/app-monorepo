@@ -33,6 +33,7 @@ import type {
   IPerpsOrderSigner,
   ISpotActiveAssetCtxAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { makeTimeoutPromise } from '@onekeyhq/shared/src/background/backgroundUtils';
 import { PERPS_FILTERED_LEDGER_TYPES } from '@onekeyhq/shared/src/consts/perp';
@@ -249,6 +250,18 @@ type ITwapDataLoadPromises = {
   historyPromise: Promise<ITwapHistoryLoadResult>;
   fillsPromise: Promise<ITwapSliceFillsLoadResult>;
 };
+
+// Read this page's selection before any asynchronous pricing or order lookup.
+// Another extension page may already have switched the background signer.
+function captureOrderSigner(): IPerpsOrderSigner {
+  const { accountId } = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+  const mode = jotaiDefaultStore.get(perpsActiveAccountStatusAtom.atom())
+    .details?.signingMode;
+  if (!accountId || !mode) {
+    throw new OneKeyLocalError(getPerpsActiveAccountChangedMessage());
+  }
+  return { accountId, mode };
+}
 
 function resolveSubmitOrderTradeInstrument({
   activeTradeInstrument,
@@ -3460,9 +3473,10 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     async (_get, _set, params: IPlaceOrderByCoinParams) => {
       return withToast({
         asyncFn: () =>
-          backgroundApiProxy.serviceHyperliquidExchange.placeOrderByCoin(
-            params,
-          ),
+          backgroundApiProxy.serviceHyperliquidExchange.placeOrderByCoin({
+            ...params,
+            expectedSigner: captureOrderSigner(),
+          }),
         actionType: EActionType.ORDER_OPEN,
       });
     },
@@ -4046,13 +4060,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       const formData = params.formData || get(tradingFormAtom());
       // Dispatchers below own exchange feedback. Only wrap preflight here so
       // callers also see failures that occur before an order is dispatched.
-      const submitInstrument = await withToast({
+      const { tradingMode: mode, expectedSigner } = await withToast({
         actionType: EActionType.ORDER_OPEN,
         shouldShowSuccess: () => false,
         asyncFn: async () => {
           if (!params.expectedAccountAddress) {
             throw new OneKeyLocalError(getPerpsActiveAccountChangedMessage());
           }
+          const signer = params.expectedSigner ?? captureOrderSigner();
           const activeTradeInstrument = get(activeTradeInstrumentAtom());
           const instrument = resolveSubmitOrderTradeInstrument({
             activeTradeInstrument,
@@ -4093,14 +4108,13 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               'This order type is not supported in spot mode',
             );
           }
-          return instrument;
+          return { tradingMode, expectedSigner: signer };
         },
       });
-      const tradingMode = submitInstrument.mode;
       const order = {
         assetId: params.assetId,
         expectedAccountAddress: params.expectedAccountAddress,
-        expectedSigner: params.expectedSigner,
+        expectedSigner,
         formData,
       };
 
@@ -4116,7 +4130,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         return this.placeScaleOrder.call(set, order);
       }
 
-      if (tradingMode === 'spot') {
+      if (mode === 'spot') {
         return this.placeSpotOrder.call(set, {
           ...order,
           slippage: params.slippage,
@@ -4252,6 +4266,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       }[],
       analyticsContext: IPerpsTradeAnalyticsContext & {
         expectedAccountAddress?: string;
+        expectedSigner?: IPerpsOrderSigner;
       } = {},
     ) => {
       return withToast({
@@ -4259,7 +4274,11 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           const result =
             await backgroundApiProxy.serviceHyperliquidExchange.ordersClose(
               params,
-              analyticsContext,
+              {
+                ...analyticsContext,
+                expectedSigner:
+                  analyticsContext.expectedSigner ?? captureOrderSigner(),
+              },
             );
           return result;
         },
@@ -4284,6 +4303,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       // Side stays as placed — HL rejects modify that flips isBuy.
       return withToast({
         asyncFn: async () => {
+          const expectedSigner = captureOrderSigner();
           const existing = await this.findChartOrder(get, params.oid);
           if (!existing) {
             throw new OneKeyLocalError(getPerpsOrderChangedMessage());
@@ -4314,6 +4334,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               reduceOnly: existing.reduceOnly,
               amendKind,
               cloid: existing.cloid,
+              expectedSigner,
               ...(params.expectedAccountAddress
                 ? { expectedAccountAddress: params.expectedAccountAddress }
                 : {}),
@@ -4340,6 +4361,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ) => {
       return withToast({
         asyncFn: async () => {
+          const expectedSigner = captureOrderSigner();
           const existing = await this.findChartOrder(
             get,
             params.oid,
@@ -4382,6 +4404,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               amendKind,
               cloid: existing.cloid,
               expectedAccountAddress: params.expectedAccountAddress,
+              expectedSigner,
             })
             .catch((error: unknown) => {
               if (
@@ -4412,6 +4435,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     ) => {
       // Inner cancelOrder owns the CANCEL_ORDER toast; emit our own
       // error toast for pre-network validation so failures aren't silent.
+      const expectedSigner = captureOrderSigner();
       const existing = await this.findChartOrder(get, params.oid);
       if (!existing || (params.coin && existing.coin !== params.coin)) {
         Toast.error({
@@ -4432,6 +4456,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       return this.cancelOrder.call(set, {
         orders: [{ assetId: symbolMeta.assetId, oid: params.oid }],
         expectedAccountAddress: params.expectedAccountAddress,
+        expectedSigner,
       });
     },
   );
@@ -4448,6 +4473,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         }>;
         showToast?: boolean;
         expectedAccountAddress?: string;
+        expectedSigner?: IPerpsOrderSigner;
       },
     ) => {
       return withToast({
@@ -4461,6 +4487,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               cancels,
               {
                 expectedAccountAddress: params.expectedAccountAddress,
+                expectedSigner: params.expectedSigner ?? captureOrderSigner(),
                 tradingUiMode: params.tradingUiMode,
               },
             );
@@ -4540,7 +4567,10 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 assetId: params.assetId,
                 twapId: params.twapId,
               },
-              { expectedAccountAddress: params.expectedAccountAddress },
+              {
+                expectedAccountAddress: params.expectedAccountAddress,
+                expectedSigner: captureOrderSigner(),
+              },
             );
 
           if (params.expectedAccountAddress) {
@@ -4603,6 +4633,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                   assetId: params.assetId,
                   tradingUiMode: params.tradingUiMode,
                   expectedAccountAddress: params.expectedAccountAddress,
+                  expectedSigner: captureOrderSigner(),
                   positionSize: params.positionSize,
                   isBuy: params.isBuy,
                   tpTriggerPx: params.tpTriggerPx,
@@ -4726,6 +4757,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       return withToast({
         asyncFn: async () => {
           const session = getPerpsPositionSession();
+          const expectedSigner = captureOrderSigner();
           const { activePositions: positions, accountAddress } = get(
             perpsActivePositionAtom(),
           );
@@ -4844,6 +4876,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           }
           await this.ordersClose.call(set, positionsToClose, {
             expectedAccountAddress,
+            expectedSigner,
           });
         },
       });

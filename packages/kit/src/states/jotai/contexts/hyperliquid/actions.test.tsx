@@ -25,6 +25,7 @@ import { PerpsRootProvider } from '@onekeyhq/kit/src/views/Perp/PerpsProvider';
 import {
   perpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
+  perpsActiveAccountStatusInfoAtom,
   perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
   perpsActiveAssetCtxDisplayAtom,
@@ -46,6 +47,7 @@ import type {
   ISpotActiveAssetAtom,
   ISpotActiveAssetCtxAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -2789,6 +2791,25 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
   });
 });
 
+const pageSigner = { accountId: 'wallet-a', mode: 'agent' } as const;
+
+function setPageSigner() {
+  const accountAddress = '0xabcd';
+  jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), {
+    accountId: pageSigner.accountId,
+    accountAddress,
+    indexedAccountId: null,
+    deriveType: 'default',
+  });
+  const { details } = buildPerpsAccountStatus(true);
+  if (details) {
+    jotaiDefaultStore.set(perpsActiveAccountStatusInfoAtom.atom(), {
+      accountAddress,
+      details,
+    });
+  }
+}
+
 describe('useHyperliquidActions.loadTwapData', () => {
   const accountAddress = '0xabcd';
   const state: HL.ITwapState = {
@@ -2814,6 +2835,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
   } satisfies IPerpsActiveAccountAtom;
 
   beforeEach(() => {
+    setPageSigner();
     mockChangeActivePerpsAccount.mockReset();
     mockGetTwapStates.mockReset();
     mockGetTwapHistory.mockReset().mockResolvedValue([]);
@@ -2950,7 +2972,10 @@ describe('useHyperliquidActions.loadTwapData', () => {
       expect(mockPlaceTwapOrder).toHaveBeenCalledTimes(isSubmitted ? 1 : 0);
       if (isSubmitted) {
         expect(mockPlaceTwapOrder).toHaveBeenCalledWith(
-          expect.objectContaining({ expectedAccountAddress: accountAddress }),
+          expect.objectContaining({
+            expectedAccountAddress: accountAddress,
+            expectedSigner: pageSigner,
+          }),
         );
       }
       expect(failure === undefined).toBe(isSubmitted);
@@ -3163,6 +3188,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
 describe('useHyperliquidActions.chaseOrder', () => {
   const accountAddress = '0xabcd';
 
+  beforeEach(setPageSigner);
   afterEach(() => jest.restoreAllMocks());
 
   function setup(overrides: Partial<HL.IPerpsFrontendOrder> = {}) {
@@ -3235,6 +3261,7 @@ describe('useHyperliquidActions.chaseOrder', () => {
         expect(mockAmendOrderPriceByOid).toHaveBeenCalledWith(
           expect.objectContaining({
             newPrice,
+            expectedSigner: pageSigner,
             amendKind: { kind: 'limit', tif: 'Alo' },
           }),
         );
@@ -3300,6 +3327,7 @@ describe('position owner and foreground session', () => {
   } satisfies IPerpsActiveAccountAtom;
   beforeEach(() => {
     jest.clearAllMocks();
+    setPageSigner();
     mockGetScopedAccountAddress.mockReturnValue(owner);
     jest
       .spyOn(perpsActiveAccountStatusAtom, 'get')
@@ -3559,7 +3587,7 @@ describe('position owner and foreground session', () => {
       await act(close);
       expect(mockOrdersClose).toHaveBeenCalledWith(
         [{ assetId: 0, isBuy: true, size: '1.25', midPx: '100' }],
-        { expectedAccountAddress: owner },
+        { expectedAccountAddress: owner, expectedSigner: pageSigner },
       );
 
       account.mockResolvedValue({

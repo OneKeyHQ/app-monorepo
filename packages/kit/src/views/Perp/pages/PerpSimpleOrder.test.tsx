@@ -503,6 +503,7 @@ const mocks = {
       get: async () => testStore.get(publishedFrameAtom) ?? buildAssetData(),
     },
     perpsActiveAccountStatusAtom: {
+      atom: () => atom({ details: testStore.get(activeSignerAtom) }),
       get: async () => ({
         canTrade: true,
         details: { signingMode: 'main', agentOk: false },

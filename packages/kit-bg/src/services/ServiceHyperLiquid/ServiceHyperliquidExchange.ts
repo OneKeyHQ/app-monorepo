@@ -1811,6 +1811,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         {
           action: 'ordersClose',
           expectedAccountAddress,
+          expectedSigner: options.expectedSigner,
           tradingUiMode: options.tradingUiMode ?? 'pro',
           originalParams: params,
           extra: { orderCount: ordersParam.length },
@@ -1844,6 +1845,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
     });
     const requestPayload = buildHyperliquidModifyRequest({
       oid: params.oid,
@@ -1916,6 +1918,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
     });
     const requestPayload = { cancels: cancelParams };
     const context = await this._buildLogContext();
@@ -2153,6 +2156,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
     });
     const context = await this._buildLogContext();
     const requestPayload = {
@@ -2240,9 +2244,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeOrderByCoin(
-    params: IPlaceOrderByCoinParams,
-  ): Promise<IOrderResponse> {
+  async placeOrderByCoin({
+    expectedSigner,
+    ...params
+  }: IPlaceOrderByCoinParams &
+    IOrderAccountGuardOptions): Promise<IOrderResponse> {
     const activeAccount = await perpsActiveAccountAtom.get();
     if (
       !activeAccount?.accountAddress ||
@@ -2279,7 +2285,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         params,
         assetId: symbolMeta.assetId,
       }),
-      { expectedAccountAddress: params.expectedAccountAddress },
+      { expectedAccountAddress: params.expectedAccountAddress, expectedSigner },
     );
   }
 
@@ -2298,6 +2304,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     alwaysPlace?: true;
     expiresAfter?: number;
     expectedAccountAddress?: string;
+    expectedSigner?: IPerpsOrderSigner;
   }): Promise<IModifyResponse> {
     const symbolMeta =
       await this.backgroundApi.serviceHyperliquid.getSymbolMeta({
@@ -2348,6 +2355,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           expectedAccountAddress: params.expectedAccountAddress,
+          expectedSigner: params.expectedSigner,
           tradingUiMode: params.tradingUiMode,
         },
       );
@@ -2367,6 +2375,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       },
       {
         expectedAccountAddress: params.expectedAccountAddress,
+        expectedSigner: params.expectedSigner,
         tradingUiMode: params.tradingUiMode,
         expiresAfter: params.expiresAfter,
       },
@@ -2374,9 +2383,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async setPositionTpsl(
-    params: IPositionTpslOrderParams,
-  ): Promise<IOrderResponse> {
+  async setPositionTpsl({
+    expectedSigner,
+    ...params
+  }: IPositionTpslOrderParams &
+    IOrderAccountGuardOptions): Promise<IOrderResponse> {
     await this.checkAccountCanTrade();
     try {
       const activeAccount = await perpsActiveAccountAtom.get();
@@ -2466,6 +2477,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           action: 'setPositionTpsl',
           tradingUiMode: params.tradingUiMode ?? 'pro',
           expectedAccountAddress: params.expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             hasTp: Boolean(tpTriggerPx),

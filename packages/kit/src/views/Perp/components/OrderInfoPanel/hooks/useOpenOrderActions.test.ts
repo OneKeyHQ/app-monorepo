@@ -3,7 +3,7 @@
 import React from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
-import { createStore } from 'jotai';
+import { createStore, atom as mockAtom } from 'jotai';
 
 import { Dialog, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -114,9 +114,11 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   perpsActiveAccountAtom: {
+    atom: () => mockAtom({ accountId: 'wallet', accountAddress: mockAddress }),
     get: async () => ({ accountAddress: mockAddress }),
   },
   perpsActiveAccountStatusAtom: {
+    atom: () => mockAtom({ details: { signingMode: 'main' } }),
     get: async () => ({
       canTrade: true,
       details: { signingMode: 'main', agentOk: false },
