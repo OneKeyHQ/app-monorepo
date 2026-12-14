@@ -81,6 +81,11 @@ import {
 } from '../earnDepositTask/transactionBuilder';
 import { waitForEarnTransactionConfirm } from '../earnDepositTask/transactionConfirm';
 import { runWrappedStakeTask } from '../earnDepositTask/wrappedStakeTask';
+import {
+  getWithdrawSendKey,
+  hasPendingWithdrawal,
+  watchWithdrawSend,
+} from '../earnWithdrawTask/withdrawSendRegistry';
 import { withUSDaiConfirmation } from '../usdAiFunding/usdAiSend';
 import { isValidWrappedStakeToken } from '../utils/stakeProtocolPolicy';
 
@@ -1975,10 +1980,6 @@ export function useUniversalWithdraw({
         claimableAt === undefined
           ? onSuccess?.(data)
           : onSuccess?.(data, { claimableAt });
-      const navigateToTxConfirm = withUSDaiConfirmation(
-        provider,
-        navigationToTxConfirm,
-      );
       const stakingInfo =
         originalStakingInfo && withdrawType
           ? { ...originalStakingInfo, withdrawType }
@@ -2025,7 +2026,7 @@ export function useUniversalWithdraw({
         withdrawType ?? '',
       ]);
       const ethenaIntent = JSON.stringify([amount, withdrawAll]);
-      const showUnknownEthenaSwap = () =>
+      const showUnknownWithdrawal = () =>
         Toast.error({
           title: intl.formatMessage({
             id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
@@ -2039,7 +2040,7 @@ export function useUniversalWithdraw({
           storedEthenaSwap.inProgress ||
           storedEthenaSwap.resumeActive
         ) {
-          showUnknownEthenaSwap();
+          showUnknownWithdrawal();
           return false;
         }
         // Another amount is another withdrawal: it starts from its own swap
@@ -2071,7 +2072,7 @@ export function useUniversalWithdraw({
           )
             return false;
           if (!accountCurrent) {
-            showUnknownEthenaSwap();
+            showUnknownWithdrawal();
             return false;
           }
           if (pendingEthenaSwap.unstakeTxid) {
@@ -2121,7 +2122,7 @@ export function useUniversalWithdraw({
               });
               if (!stillCurrent()) return false;
               if (recorded === 'retryable') {
-                showUnknownEthenaSwap();
+                showUnknownWithdrawal();
                 return false;
               }
               const detail = await backgroundApiProxy.serviceStaking
@@ -2195,7 +2196,7 @@ export function useUniversalWithdraw({
               )
                 return false;
               if (!finalized) {
-                showUnknownEthenaSwap();
+                showUnknownWithdrawal();
                 return false;
               }
             }
@@ -2205,7 +2206,7 @@ export function useUniversalWithdraw({
               return false;
             }
             if (status !== EOnChainHistoryTxStatus.Failed) {
-              showUnknownEthenaSwap();
+              showUnknownWithdrawal();
               return false;
             }
             pendingEthenaSwap.unstakeTxid = undefined;
@@ -2255,7 +2256,7 @@ export function useUniversalWithdraw({
               return false;
             }
             if (status !== EOnChainHistoryTxStatus.Success) {
-              showUnknownEthenaSwap();
+              showUnknownWithdrawal();
               return false;
             }
             pendingEthenaSwap.ready = true;
@@ -2315,6 +2316,33 @@ export function useUniversalWithdraw({
         useEthenaCooldown,
       });
       const withdrawProtocol = withdrawProtocolRuntime[protocolPlan.kind];
+      const withdrawalScope = getWithdrawSendKey({
+        accountId,
+        networkId,
+        provider,
+        vault: protocolVault,
+      });
+      if (
+        withdrawProtocol.kind !== 'signOnly' &&
+        withdrawProtocol.kind !== 'babylon' &&
+        (await hasPendingWithdrawal(withdrawalScope))
+      ) {
+        showUnknownWithdrawal();
+        return false;
+      }
+      if (
+        !isOwnerCurrent() ||
+        signal?.aborted ||
+        !(isActionCurrent?.() ?? true)
+      )
+        return false;
+      const navigateToTxConfirm = withUSDaiConfirmation(
+        provider,
+        watchWithdrawSend(navigationToTxConfirm, withdrawalScope, {
+          accountId,
+          networkId,
+        }),
+      );
       if (withdrawProtocol.kind === 'lido') {
         const lidoParams = {
           accountId,
@@ -3292,7 +3320,7 @@ export function useUniversalWithdraw({
             Boolean(pendingEthenaSwap.unstakeTxid) ||
             unknownEthenaSwapsRef.current.get(ethenaScope) !== pendingEthenaSwap
           ) {
-            showUnknownEthenaSwap();
+            showUnknownWithdrawal();
             return false;
           }
           pendingEthenaSwap.resumeActive = true;
@@ -3607,7 +3635,7 @@ export function useUniversalWithdraw({
                           id: ETranslations.global_failed,
                         }),
                       });
-                    else showUnknownEthenaSwap();
+                    else showUnknownWithdrawal();
                   }
                   return false;
                 }

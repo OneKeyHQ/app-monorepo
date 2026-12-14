@@ -29,7 +29,9 @@ jest.mock('@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils', () => ({
 jest.mock('../../tasks/taskAccount', () => ({
   isTaskAccountAddress: () => true,
   isTaskAccountCurrent: async () => true,
-  normalizeTaskAccountAddress: (address: string) => address,
+  ...jest.requireActual<typeof import('../../tasks/taskAddress')>(
+    '../../tasks/taskAddress',
+  ),
 }));
 jest.mock('./earnFundingRegistry', () => ({
   getEarnFunding: jest.fn(),
@@ -190,5 +192,75 @@ it.each([
         allowsDeskOrder: true,
       }),
     ).rejects.toMatchObject({ reason: 'unsupported' });
+  },
+);
+
+it('rejects a desk that changes the selected ERC20 into a native debit', async () => {
+  mockFetchBuildTx.mockResolvedValue({
+    ...deskBuild,
+    result: {
+      ...deskBuild.result,
+      fromTokenInfo: { ...fromToken, isNative: true },
+    },
+  });
+  await expect(
+    prepareEarnSwap({ ...request, allowsDeskOrder: true }),
+  ).rejects.toMatchObject({ reason: 'unsupported' });
+});
+
+it('uses the selected token metadata for a matching desk payment', async () => {
+  mockFetchBuildTx.mockResolvedValue({
+    ...deskBuild,
+    result: {
+      ...deskBuild.result,
+      fromTokenInfo: {
+        ...fromToken,
+        symbol: 'OTHER',
+        contractAddress: fromToken.contractAddress.toUpperCase(),
+      },
+    },
+  });
+  const prepared = await prepareEarnSwap({ ...request, allowsDeskOrder: true });
+  expect(prepared.execution.transferInfo?.tokenInfo).toMatchObject({
+    address: fromToken.contractAddress,
+    symbol: fromToken.symbol,
+    isNative: false,
+  });
+});
+
+it.each([
+  ['0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', true],
+  [fromToken.contractAddress, false],
+])(
+  'validates the EVM desk contract for a native payment (%s)',
+  async (contractAddress, valid) => {
+    const native = {
+      ...fromToken,
+      contractAddress: '',
+      isNative: true,
+      decimals: 18,
+      symbol: 'ETH',
+    };
+    mockFetchBuildTx.mockResolvedValue({
+      ...deskBuild,
+      result: {
+        ...deskBuild.result,
+        fromTokenInfo: { ...native, contractAddress },
+      },
+    });
+    const result = prepareEarnSwap({
+      ...request,
+      fromToken: native,
+      quote: { ...quote, fromTokenInfo: native },
+      allowsDeskOrder: true,
+    });
+    if (!valid) {
+      await expect(result).rejects.toMatchObject({ reason: 'unsupported' });
+      return;
+    }
+    expect((await result).execution.transferInfo?.tokenInfo).toMatchObject({
+      isNative: true,
+      address: '',
+    });
   },
 );

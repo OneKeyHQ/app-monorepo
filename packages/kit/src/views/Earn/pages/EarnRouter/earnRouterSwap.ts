@@ -399,7 +399,7 @@ async function assertEarnSwapAccounts(
 
 // Both standalone and combined payments must still belong to this form
 // after the asynchronous account reads, including on a confirmation retry.
-export function createEarnSwapSendGuard(
+function createEarnSwapSendGuard(
   prepared: IEarnSwapPrepared,
   isCurrent: () => boolean,
   onAbort: (error: unknown) => void,
@@ -573,6 +573,9 @@ export function confirmEarnSwap({
       isInternalSwap: true,
       preserveBatchTxIds: true,
       encodedTx: prepared.execution.encodedTx,
+      transfersInfo: prepared.execution.transferInfo
+        ? [prepared.execution.transferInfo]
+        : undefined,
       approvesInfo: prepared.approvesInfo.length
         ? prepared.approvesInfo
         : undefined,
@@ -585,20 +588,31 @@ export function confirmEarnSwap({
         const txs = params?.unsignedTxs ?? [];
         const swapTx = txs.at(-1);
         // An approval confirmed by itself: only the swap's own send is claimed
-        if (!swapTx?.swapInfo || swapTx.approveInfo) {
-          if (prepared.verifiedUSDaiSwap)
+        const deskTransfer =
+          prepared.execution.transferInfo && txs.length === 1;
+        if (
+          !swapTx ||
+          swapTx.approveInfo ||
+          (!swapTx.swapInfo && !deskTransfer)
+        ) {
+          if (
+            prepared.verifiedUSDaiSwap ||
+            (swapRecovery && !txs.every((tx) => tx.approveInfo))
+          )
             throw closeWith(new EarnSwapError('unsupported'));
           return;
         }
         const uuids = txs.map((tx) => tx.uuid);
-        swapTxId =
-          swapTx.uuid &&
+        const uuid =
+          swapTx.uuid?.trim() &&
           uuids.every(Boolean) &&
           new Set(uuids).size === uuids.length
             ? swapTx.uuid
             : undefined;
         try {
-          if (swapRecovery && !swapTxId) throw new EarnSwapError('unknown');
+          if (swapRecovery && (!uuid || (claim && uuid !== swapTxId)))
+            throw new EarnSwapError('unknown');
+          swapTxId = uuid;
           if (prepared.verifiedUSDaiSwap) {
             await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
               verified: prepared.verifiedUSDaiSwap,
@@ -810,17 +824,33 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('unsupported');
   }
   if (isDeskOrder) {
-    // BTC signs the desk transfer, while the review uses the swap sender.
-    // Require both to spend exactly the quoted number of base units.
-    const { decimals } = fromToken;
-    const transfer = execution.transferInfo?.amount;
+    // The vault signs transferInfo, while the review shows the swap sender.
+    const { decimals, networkId, contractAddress } = fromToken;
+    const payment = execution.transferInfo;
+    const token = payment?.tokenInfo;
+    const isNative = Boolean(fromToken.isNative);
+    const address = token?.address;
+    const nativeAlias =
+      isNative &&
+      networkUtils.isEvmNetwork({ networkId }) &&
+      typeof address === 'string' &&
+      (address === '' || /^0xe{40}$/i.test(address));
+    const transfer = payment?.amount;
     const units = new BigNumber(amount).shiftedBy(decimals);
     if (
+      !payment ||
+      !token ||
+      typeof address !== 'string' ||
+      token.networkId !== networkId ||
+      token.isNative !== isNative ||
+      token.decimals !== decimals ||
+      (!nativeAlias &&
+        normalizeTaskAccountAddress(networkId, address) !==
+          normalizeTaskAccountAddress(networkId, contractAddress)) ||
       !transfer ||
       !units.isFinite() ||
       !units.isInteger() ||
       !units.gt(0) ||
-      buildRes.result.fromTokenInfo?.decimals !== decimals ||
       ![
         transfer,
         buildRes.result.fromAmount,
@@ -830,6 +860,12 @@ export async function prepareEarnSwap({
       )
     )
       throw new EarnSwapError('unsupported');
+    payment.tokenInfo = {
+      ...fromToken,
+      address: contractAddress,
+      name: fromToken.name ?? fromToken.symbol,
+      isNative,
+    };
   }
   const verifiedUSDaiSwap = usdAiRoute
     ? await backgroundApiProxy.serviceSwap.verifyUSDaiSwap({

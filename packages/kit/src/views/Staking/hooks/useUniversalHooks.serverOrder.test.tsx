@@ -76,6 +76,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getAccount: jest.fn(async () => ({ address: '0xaccount' })),
     },
     serviceStaking: {
+      getEarnFunding: async () => null,
       assertEarnApproval: (params: unknown) => mockAssertApproval(params),
       fetchTokenAllowance: () => mockFetchAllowance(),
       buildStakeTransaction: (params: unknown) => mockBuildStake(params),

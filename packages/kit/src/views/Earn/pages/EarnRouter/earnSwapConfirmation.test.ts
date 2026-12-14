@@ -1,13 +1,20 @@
+import 'fake-indexeddb/auto';
+
 import { isTaskAccountCurrent } from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
+import { SimpleDbEntityEarnFunding } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarnFunding';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
-import type { IEarnSwapRecovery } from '@onekeyhq/shared/types/earn/funding';
+import type {
+  IEarnFundingChange,
+  IEarnSwapRecovery,
+} from '@onekeyhq/shared/types/earn/funding';
 import { EInternalDappEnum } from '@onekeyhq/shared/types/staking';
 import {
   EProtocolOfExchange,
@@ -35,6 +42,9 @@ import { sendEarnTransfer } from './earnTransferSend';
 
 import type { IEarnSwapPrepared } from './earnRouterSwap';
 
+let mockFunding: SimpleDbEntityEarnFunding;
+const mockRestore = jest.fn<Promise<boolean>, [unknown]>();
+const mockRecover = jest.fn<Promise<string | undefined>, [string]>();
 const mockFetchState = jest.fn<
   Promise<{
     state: ESwapTxHistoryStatus;
@@ -76,9 +86,21 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       }) => mockGetAddressEncoding(params),
     },
     serviceStaking: {
+      getEarnFunding: (scope: string) => mockFunding.getFunding(scope),
+      changeEarnFunding: (scope: string, change: IEarnFundingChange) =>
+        mockFunding.changeFunding(scope, change),
+      recoverEarnSwapFunding: async (scope: string) => {
+        const state = await mockFunding.getFunding(scope);
+        if (!state?.swapTxUuid) return state;
+        const txId = await mockRecover(state.swapTxUuid);
+        if (txId)
+          await mockFunding.recoverSwapFunding(scope, state.swapTxUuid, txId);
+        return mockFunding.getFunding(scope);
+      },
       buildInternalDappTx: (params: unknown) => mockBuildInternalDappTx(params),
     },
     serviceSwap: {
+      restoreEarnSwapHistory: (params: unknown) => mockRestore(params),
       fetchBuildTx: (params: unknown) => mockBuildSwap(params),
       verifyUSDaiSwap: (params: unknown) => mockVerifyUSDaiSwap(params),
       assertUSDaiSwapBatch: (params: unknown) =>
@@ -107,10 +129,19 @@ jest.mock('../../tasks/taskAccount', () => ({
   ),
   isTaskAccountCurrent: jest.fn(),
 }));
+jest.mock('../../../Swap/hooks/useSwapTxHistory', () => ({
+  generateSwapHistoryItemForContext: jest.fn(),
+}));
 jest.mock('./earnRouterSwapHistory', () => ({
+  ...jest.requireActual<typeof import('./earnRouterSwapHistory')>(
+    './earnRouterSwapHistory',
+  ),
   persistEarnSwapHistory: jest.fn(),
 }));
 jest.mock('./earnFundingRegistry', () => ({
+  ...jest.requireActual<typeof import('./earnFundingRegistry')>(
+    './earnFundingRegistry',
+  ),
   getEarnFunding: jest.fn(),
 }));
 
@@ -1904,6 +1935,18 @@ it.each([
 );
 
 describe('standalone Pay with', () => {
+  beforeEach(() => {
+    mockFunding = new SimpleDbEntityEarnFunding({
+      legacyStorage: createMemoryStorage(null),
+    });
+    jest
+      .mocked(getEarnFunding)
+      .mockImplementation(
+        jest.requireActual<typeof import('./earnFundingRegistry')>(
+          './earnFundingRegistry',
+        ).getEarnFunding,
+      );
+  });
   async function openTransfer() {
     const prepared = prepareSwapFixture();
     const quote = {
@@ -1921,6 +1964,15 @@ describe('standalone Pay with', () => {
     const onBroadcast = jest.fn();
     const opened = Promise.withResolvers<Parameters<INavigate>[0]>();
     const isCurrent = jest.fn(() => true);
+    mockFetchQuote.mockImplementationOnce(async () => {
+      emitQuoteEvent({
+        type: 'message',
+        data: JSON.stringify({ data: [quote] }),
+        lastEventId: null,
+        url: '',
+      });
+      emitQuoteEvent({ type: 'done' });
+    });
     const result = sendEarnTransfer({
       account: payer,
       fromToken,
@@ -1931,13 +1983,6 @@ describe('standalone Pay with', () => {
       onBroadcast,
       navigateToConfirm: async (callbacks) => opened.resolve(callbacks),
     });
-    emitQuoteEvent({
-      type: 'message',
-      data: JSON.stringify({ data: [quote] }),
-      lastEventId: null,
-      url: '',
-    });
-    emitQuoteEvent({ type: 'done' });
     const confirm = await Promise.race([
       opened.promise,
       result.then(() => {
@@ -1946,6 +1991,65 @@ describe('standalone Pay with', () => {
     ]);
     return { confirm, result, onBroadcast, isCurrent, prepared };
   }
+
+  it('does not open a new payment after an ambiguous send and close', async () => {
+    const first = await openTransfer();
+    await first.confirm.onBeforeSend?.(swapSend(first.prepared));
+    first.confirm.onConfirmationFail?.(new Error('timeout'));
+    first.confirm.onCancel?.();
+    await expect(first.result).resolves.toBe(false);
+    await expect(openTransfer()).rejects.toMatchObject({ reason: 'unknown' });
+    expect(mockBuildSwap).toHaveBeenCalledTimes(1);
+    expect(mockRecover).toHaveBeenCalledWith(fact.uuid);
+    await first.confirm.onLateBroadcastAccepted?.({ ...fact, uuid: 'other' });
+    expect(first.onBroadcast).not.toHaveBeenCalled();
+    await first.confirm.onLateBroadcastAccepted?.(fact);
+    expect(first.onBroadcast).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers the original payment into history before allowing another transfer', async () => {
+    const first = await openTransfer();
+    await first.confirm.onBeforeSend?.(swapSend(first.prepared));
+    first.confirm.onConfirmationFail?.(new Error('timeout'));
+    first.confirm.onCancel?.();
+    await first.result;
+    mockRecover.mockResolvedValue(fact.txid);
+    mockRestore.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const onBroadcast = jest.fn();
+    const navigateToConfirm = jest.fn(async () => undefined);
+    const retry = () =>
+      sendEarnTransfer({
+        amount: '1.00',
+        account: payer,
+        fromToken,
+        toToken,
+        currencyInfo: { id: 'usd', symbol: '$' },
+        onBroadcast,
+        navigateToConfirm,
+        isCurrent: () => true,
+      });
+    await expect(retry()).rejects.toMatchObject({ reason: 'unknown' });
+    expect(onBroadcast).not.toHaveBeenCalled();
+    await expect(retry()).resolves.toBe(true);
+    expect(mockRestore).toHaveBeenLastCalledWith(
+      expect.objectContaining({ txId: fact.txid }),
+    );
+    expect(onBroadcast).toHaveBeenCalledTimes(1);
+    expect(navigateToConfirm).not.toHaveBeenCalled();
+    expect(mockFetchQuote).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows another payment after a safe pre-send failure and close', async () => {
+    const first = await openTransfer();
+    await first.confirm.onBeforeSend?.(swapSend(first.prepared));
+    first.confirm.onSafePreSendFail?.(new Error('wrong password'));
+    first.confirm.onCancel?.();
+    await expect(first.result).resolves.toBe(false);
+    const second = await openTransfer();
+    second.confirm.onCancel?.();
+    await expect(second.result).resolves.toBe(false);
+    expect(mockRecover).not.toHaveBeenCalled();
+  });
 
   it.each([true, false])(
     'records one accepted swap even after close (cancelled %s)',

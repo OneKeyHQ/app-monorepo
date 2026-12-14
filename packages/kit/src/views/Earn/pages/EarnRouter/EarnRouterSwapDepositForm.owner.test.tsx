@@ -32,7 +32,14 @@ type IConfirmSwap = typeof import('./earnRouterSwap').confirmEarnSwap;
 type IWaitForSwap = typeof import('./earnRouterSwap').waitForEarnSwap;
 let mockRetainedFunding: IRetainedFunding;
 const mockReleaseReservation = jest.fn(async () => undefined);
-const mockReserveFunding = jest.fn(() => ({ release: mockReleaseReservation }));
+const mockReserveFunding = jest.fn((..._args: unknown[]) => ({
+  release: mockReleaseReservation,
+  abandon: jest.fn(),
+  markUnknown: jest.fn(async () => undefined),
+  markSubmitted: jest.fn(async (txId: string) => {
+    mockRetainedFunding = { status: 'submitted', txId };
+  }),
+}));
 const mockRefreshFunding = jest.fn<Promise<IRetainedFunding>, [string]>();
 const mockReadSwapCredit = jest.fn<
   Promise<
@@ -465,9 +472,10 @@ jest.mock('./earnFirstFrameCache', () => ({
 }));
 jest.mock('./earnFundingRegistry', () => ({
   useEarnFunding: () => mockRetainedFunding,
+  readHeldEarnFunding: () => mockRetainedFunding,
   refreshEarnFunding: (scope: string) => mockRefreshFunding(scope),
   getEarnFunding: () => mockRetainedFunding,
-  reserveEarnFunding: () => mockReserveFunding(),
+  reserveEarnFunding: (...args: unknown[]) => mockReserveFunding(...args),
   releaseEarnFunding: jest.fn(),
   EarnFundingUnavailableError: jest.requireActual<
     typeof import('./earnFundingRegistry')
@@ -475,9 +483,6 @@ jest.mock('./earnFundingRegistry', () => ({
   isEarnFundingActive: () => mockOwnConfirmationOpen,
 }));
 jest.mock('./earnRouterSwap', () => ({
-  createEarnSwapSendGuard:
-    jest.requireActual<typeof import('./earnRouterSwap')>('./earnRouterSwap')
-      .createEarnSwapSendGuard,
   EarnSwapError: class EarnSwapError extends Error {
     reason: string;
 
@@ -984,8 +989,7 @@ describe.each([
 
     // The press sends the payment from the form (12-11): the provider's own
     // check of what will reach it, the swap service's transaction, then the
-    // wallet's confirmation. No Swap page opens, and no funding is held: the
-    // ways follow the order from Swap's history
+    // wallet's confirmation. The reservation covers the send until Swap history takes over.
     it.each([false, true])(
       'sends the whole payment across after the provider check (confirmation retry: %s)',
       async (retry) => {
@@ -993,8 +997,18 @@ describe.each([
           toAmount: '0.99',
           minToAmount: '0.98',
         } as IFetchQuoteResult);
+        mockConfirmSwap.mockImplementation(
+          jest.requireActual<typeof import('./earnRouterSwap')>(
+            './earnRouterSwap',
+          ).confirmEarnSwap,
+        );
         const swapInfo = { orderId: 'order-1' };
         mockPrepareSwap.mockReset().mockResolvedValue({
+          payer: {
+            accountId: 'payer',
+            networkId: 'evm--56',
+            address: '0xowner',
+          },
           execution: { encodedTx: { to: '0xrouter' }, swapInfo },
           approvesInfo: [],
         } as unknown as Awaited<ReturnType<IPrepareSwap>>);
@@ -1051,8 +1065,11 @@ describe.each([
         expect(mockPersistHistory).toHaveBeenCalledWith(
           expect.objectContaining({ txId: '0xbridge', swapInfo }),
         );
-        expect(mockReserveFunding).not.toHaveBeenCalled();
-        expect(mockConfirmSwap).not.toHaveBeenCalled();
+        expect(mockReserveFunding).toHaveBeenCalledWith(
+          expect.stringContaining('standalone'),
+          { amount: '1' },
+        );
+        expect(mockConfirmSwap).toHaveBeenCalledTimes(1);
       },
     );
 
@@ -1117,6 +1134,11 @@ describe.each([
       expect(mockPrepareSwap).not.toHaveBeenCalled();
       expect(mockNavigateToConfirm).not.toHaveBeenCalled();
 
+      mockConfirmSwap.mockImplementation(
+        jest.requireActual<typeof import('./earnRouterSwap')>(
+          './earnRouterSwap',
+        ).confirmEarnSwap,
+      );
       beforeTransfer.mockResolvedValue(true);
       mockNavigateToConfirm.mockImplementation(async (params) => {
         (params as { onCancel: () => void }).onCancel();
