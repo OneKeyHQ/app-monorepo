@@ -1,15 +1,13 @@
 #!/usr/bin/env node
 /* eslint-disable no-continue */
 
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { parse } = require('@babel/parser');
-
-const SOURCE_FILE_RE = /\.(?:js|jsx|ts|tsx)$/u;
-const TYPESCRIPT_FILE_RE = /\.tsx?$/u;
-const JSX_FILE_RE = /\.(?:jsx|tsx)$/u;
+const {
+  getRepositorySourceFiles,
+  parseSource,
+} = require('./background-api-contract');
 
 const SCOPED_PREFIXES = [
   'packages/kit-bg/src/services/',
@@ -67,69 +65,15 @@ const KDF_HELPER_NAMES = new Set([
 
 const IGNORE_MARKER = 'kdf-non-db-tx-ignore:';
 
-function isIgnoredSourceFile(filePath) {
-  return (
-    /(?:^|\/)(?:__mocks__|__tests__|__test-utils__|test-utils)(?:\/|$)/u.test(
-      filePath,
-    ) || /\.(?:spec|test)\.(?:js|jsx|ts|tsx)$/u.test(filePath)
-  );
-}
-
 function isTargetFile(filePath) {
-  if (!SOURCE_FILE_RE.test(filePath) || isIgnoredSourceFile(filePath)) {
-    return false;
-  }
   if (EXCLUDED_FILES.has(filePath)) {
     return false;
   }
   return SCOPED_PREFIXES.some((prefix) => filePath.startsWith(prefix));
 }
 
-function getRepositorySourceFiles(rootDir) {
-  const result = spawnSync(
-    'git',
-    ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--'],
-    {
-      cwd: rootDir,
-      encoding: 'utf8',
-      maxBuffer: 1024 * 1024 * 50,
-    },
-  );
-  if (result.error) {
-    throw result.error;
-  }
-  if (result.status !== 0) {
-    throw new Error(result.stderr || 'Unable to list repository files.');
-  }
-  return result.stdout
-    .split('\0')
-    .filter(
-      (filePath) =>
-        isTargetFile(filePath) && fs.existsSync(path.join(rootDir, filePath)),
-    );
-}
-
-function parseSource(source, filePath) {
-  const plugins = [
-    'decorators-legacy',
-    'classProperties',
-    'classPrivateProperties',
-    'classPrivateMethods',
-    'dynamicImport',
-    'topLevelAwait',
-    'importAttributes',
-  ];
-  if (TYPESCRIPT_FILE_RE.test(filePath)) {
-    plugins.push('typescript');
-  }
-  if (JSX_FILE_RE.test(filePath)) {
-    plugins.push('jsx');
-  }
-  return parse(source, {
-    sourceType: 'unambiguous',
-    errorRecovery: true,
-    plugins,
-  });
+function getScopedSourceFiles(rootDir) {
+  return getRepositorySourceFiles(rootDir).filter(isTargetFile);
 }
 
 function walkAst(node, visitor) {
@@ -179,7 +123,9 @@ function isKdfHelperCall(node) {
     return false;
   }
   const name = getCalleeName(node.callee);
-  return Boolean(name && KDF_HELPER_NAMES.has(name));
+  return Boolean(
+    name && (KDF_HELPER_NAMES.has(name) || /KdfParams/u.test(name)),
+  );
 }
 
 function isKdfParamsExpression(node) {
@@ -219,10 +165,9 @@ function hasKdfStrategyInObjectArg(arg) {
     return false;
   }
   if (arg.type !== 'ObjectExpression') {
-    // Non-literal object (e.g. forwarding `params` / `options`) is allowed
-    // when the identifier suggests params forwarding.
     return (
-      arg.type === 'Identifier' && /^(params|options|query)$/u.test(arg.name)
+      isKdfParamsExpression(arg) ||
+      (arg.type === 'Identifier' && /^(params|options|query)$/u.test(arg.name))
     );
   }
   for (const prop of arg.properties) {
@@ -243,12 +188,30 @@ function hasKdfStrategyInObjectArg(arg) {
       } else if (prop.key.type === 'StringLiteral') {
         keyName = prop.key.value;
       }
-      if (keyName === 'kdfBackend' || keyName === 'iterations') {
+      if (keyName === 'kdfBackend') {
         return true;
       }
     }
   }
   return false;
+}
+
+function hasKdfStrategyInPositionalArg(fnName, arg) {
+  if (!arg || (arg.type === 'Identifier' && arg.name === 'undefined')) {
+    return false;
+  }
+  // batchGetPrivateKeys arg #7 is kdfBackend directly (e.g. 'webcrypto', kdfBackend, kdfParams.kdfBackend).
+  if (fnName === 'batchGetPrivateKeys') {
+    return (
+      arg.type === 'StringLiteral' ||
+      isKdfParamsExpression(arg) ||
+      (arg.type === 'MemberExpression' &&
+        !arg.computed &&
+        arg.property?.type === 'Identifier' &&
+        arg.property.name === 'kdfBackend')
+    );
+  }
+  return hasKdfStrategyInObjectArg(arg);
 }
 
 function hasIgnoreComment(sourceLines, lineNumber) {
@@ -265,7 +228,7 @@ function hasIgnoreComment(sourceLines, lineNumber) {
 function lintSource({ filePath, source }) {
   const violations = [];
   const sourceLines = source.split('\n');
-  const ast = parseSource(source, filePath);
+  const ast = parseSource(filePath, source);
 
   walkAst(ast.program, (node) => {
     if (node.type !== 'CallExpression') {
@@ -328,14 +291,12 @@ function lintSource({ filePath, source }) {
       }
       const requiredIndex = POSITIONAL_ARG_KDF_FNS.get(fnName);
       const arg = node.arguments[requiredIndex - 1];
-      const isMissing =
-        !arg || (arg.type === 'Identifier' && arg.name === 'undefined');
-      if (isMissing) {
+      if (!hasKdfStrategyInPositionalArg(fnName, arg)) {
         violations.push({
           filePath,
           line,
           fnName,
-          message: `${fnName}() is missing KDF options at argument #${requiredIndex} (e.g. getPbkdf2KdfParamsForNonDbTx() or getPbkdf2KdfParamsForNonDbTxNoCache()).`,
+          message: `${fnName}() is missing KDF backend options at argument #${requiredIndex} (e.g. getPbkdf2KdfParamsForNonDbTx() or getPbkdf2KdfParamsForNonDbTxNoCache()).`,
         });
       }
     }
@@ -345,7 +306,7 @@ function lintSource({ filePath, source }) {
 }
 
 function runLint({ rootDir = process.cwd() } = {}) {
-  const files = getRepositorySourceFiles(rootDir);
+  const files = getScopedSourceFiles(rootDir);
   const violations = [];
   for (const filePath of files) {
     const absPath = path.join(rootDir, filePath);

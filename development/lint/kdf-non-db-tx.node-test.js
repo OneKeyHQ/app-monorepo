@@ -3,20 +3,21 @@ const test = require('node:test');
 
 const { lintSource } = require('./kdf-non-db-tx');
 
-test('flags missing kdfBackend in object-arg crypto calls', () => {
+test('flags missing kdfBackend in object-arg crypto calls including decrypt with iterations', () => {
   const violations = lintSource({
     filePath: 'packages/kit-bg/src/services/ServiceFoo.ts',
     source: `
       async function run(password: string, data: Buffer) {
         await decryptAsync({ password, data });
         await encryptRevealableSeed({ rs, password });
+        await decryptStringAsync({ password, data: 'x', iterations: 5000 });
       }
     `,
   });
-  assert.equal(violations.length, 2);
+  assert.equal(violations.length, 3);
   assert.deepEqual(
     violations.map((v) => v.fnName),
-    ['decryptAsync', 'encryptRevealableSeed'],
+    ['decryptAsync', 'encryptRevealableSeed', 'decryptStringAsync'],
   );
 });
 
@@ -29,26 +30,27 @@ test('passes when kdfBackend or getPbkdf2KdfParamsForNonDbTx is provided', () =>
         await decryptAsync({ password, data, ...kdfParams });
         await encryptAsync({ password, data, ...getPbkdf2KdfParamsForNonDbTx() });
         await encryptStringAsync({ password, data: 'x', kdfBackend: 'webcrypto' });
-        await decryptStringAsync({ password, data: 'x', iterations: 1 });
+        await decryptStringAsync({ password, data: 'x', iterations: 1, ...kdfParams });
       }
     `,
   });
   assert.equal(violations.length, 0);
 });
 
-test('flags missing KDF options in positional-arg mnemonic/seed functions', () => {
+test('flags missing or empty KDF options in positional-arg mnemonic/seed functions', () => {
   const violations = lintSource({
     filePath: 'packages/kit-bg/src/services/ServiceAccount/ServiceAccount.ts',
     source: `
       async function run(cred: string, mnemonic: string, password: string) {
         await mnemonicFromEntropy(cred, password);
+        await mnemonicFromEntropy(cred, password, { hdCredentialCacheScopeId: 's1' });
         await tonMnemonicFromEntropy(cred, password);
         await revealableSeedFromMnemonic(mnemonic, password);
         await revealableSeedFromTonMnemonic(mnemonic, password);
       }
     `,
   });
-  assert.equal(violations.length, 4);
+  assert.equal(violations.length, 5);
 });
 
 test('passes positional-arg mnemonic/seed functions when KDF options are provided', () => {
@@ -57,6 +59,7 @@ test('passes positional-arg mnemonic/seed functions when KDF options are provide
     source: `
       async function run(cred: string, mnemonic: string, password: string) {
         await mnemonicFromEntropy(cred, password, getPbkdf2KdfParamsForNonDbTxNoCache());
+        await mnemonicFromEntropy(cred, password, { kdfBackend: 'webcrypto' });
         await tonMnemonicFromEntropy(cred, password, getPbkdf2KdfParamsForNonDbTxNoCache());
         await revealableSeedFromMnemonic(mnemonic, password, undefined, getPbkdf2KdfParamsForNonDbTx());
         await revealableSeedFromTonMnemonic(mnemonic, password, getPbkdf2KdfParamsForNonDbTx());

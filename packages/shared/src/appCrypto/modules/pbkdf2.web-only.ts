@@ -442,9 +442,6 @@ function warnIfHighIterationSyncPbkdf2(params: IPbkdf2DispatchParams): void {
   } catch {
     // Ignore logger errors if called before logger initialization.
   }
-  if (process.env.NODE_ENV !== 'production') {
-    console.warn(stack);
-  }
 }
 
 function pbkdf2Sync(params: IPbkdf2DispatchParams): Buffer {
