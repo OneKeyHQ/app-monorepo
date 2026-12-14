@@ -31,8 +31,8 @@ function setupUiRuntimeLate() {
   if (platformEnv.isExtensionUiExpandTab) {
     const { setupExpandedTabLookup } =
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      require('@onekeyhq/shared/src/utils/extUtils') as typeof import('@onekeyhq/shared/src/utils/extUtils');
-    setupExpandedTabLookup();
+      require('@onekeyhq/shared/src/utils/extensionExpandTabLookup') as typeof import('@onekeyhq/shared/src/utils/extensionExpandTabLookup');
+    void setupExpandedTabLookup();
   }
 
   if (platformEnv.isExtensionUiSidePanel) {

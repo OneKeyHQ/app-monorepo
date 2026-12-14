@@ -47,9 +47,17 @@ export class RouterScene extends BaseScene {
     params:
       | {
           step: 'lookup';
-          reason: 'context-query-failed' | 'renderer-message-failed';
+          reason:
+            | 'context-query-failed'
+            | 'renderer-message-failed'
+            | 'renderer-tab-query-failed';
         }
-      | { step: 'activate'; reason: 'tab-closed' | 'update-failed' },
+      | { step: 'activate'; reason: 'tab-closed' | 'update-failed' }
+      | {
+          step: 'focus';
+          reason: 'window-query-failed' | 'window-update-failed';
+        }
+      | { step: 'create'; reason: 'tab-create-failed' },
   ) {
     return params;
   }

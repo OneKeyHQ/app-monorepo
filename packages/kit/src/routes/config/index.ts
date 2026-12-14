@@ -1,10 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
-import { useEffect, useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 
-import {
-  getActionFromState,
-  getPathFromState as getPathFromStateDefault,
-} from '@react-navigation/core';
+import { getPathFromState as getPathFromStateDefault } from '@react-navigation/core';
 import { createURL } from 'expo-linking';
 import { useIntl } from 'react-intl';
 
@@ -26,9 +23,10 @@ import {
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
 import {
-  getExtensionIndexHtml,
+  getExpandTabHashPath,
   isExpandTabTradingPath,
-} from '@onekeyhq/shared/src/utils/extUtils';
+} from '@onekeyhq/shared/src/utils/extensionExpandTabLookup';
+import { getExtensionIndexHtml } from '@onekeyhq/shared/src/utils/extUtils';
 import { marketTokenPreviewRouteConfig } from '@onekeyhq/shared/src/utils/marketTokenPreviewRoute';
 import type { IScreenPathConfig } from '@onekeyhq/shared/src/utils/routeUtils';
 import { buildAllowList } from '@onekeyhq/shared/src/utils/routeUtils';
@@ -46,6 +44,7 @@ import { earnManagePositionRouteConfig } from './earnManagePositionRoute';
 import { getStateFromPath } from './getStateFromPath';
 import { captureAndReportLoggerUtmParamsFromUrl } from './loggerUtmParams';
 import { getUrlAccountHistoryBackRouteKey } from './urlAccountHistory';
+import { useExtensionTradingHashNavigation } from './useExtensionTradingHashNavigation';
 import {
   clearWebRouteNotFoundState,
   getWebDappAllowListRule,
@@ -185,7 +184,8 @@ const onGetStateFromPath = (path: string, options?: any) => {
   return result;
 };
 
-const useBuildLinking = (): LinkingOptions<any> => {
+const useBuildLinking = () => {
+  const initialTradingHashSyncComplete = useRef(false);
   const routes = useRootRouter();
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
   const linking = useMemo<
@@ -193,7 +193,10 @@ const useBuildLinking = (): LinkingOptions<any> => {
   >(() => {
     const screenHierarchyConfig = resolveScreens(routes);
     if (!screenHierarchyConfig) {
-      return { prefixes: [routerPrefix] };
+      return {
+        prefixes: [routerPrefix],
+        enabled: platformEnv.isExtensionUiExpandTab ? false : undefined,
+      };
     }
     const allowList = buildAllowList(
       screenHierarchyConfig || {},
@@ -216,6 +219,17 @@ const useBuildLinking = (): LinkingOptions<any> => {
        * Only change url at whitelist routes, or return home page
        */
       getPathFromState(state, options) {
+        if (
+          platformEnv.isExtensionUiExpandTab &&
+          !initialTradingHashSyncComplete.current
+        ) {
+          const { hash } = globalThis.location;
+          if (isExpandTabTradingPath(getExpandTabHashPath(hash))) {
+            // Linking can sync the initial navigation state before onReady.
+            // Keep a newer trading hash available for the startup check.
+            return `${extHtmlFileUrl}${hash}`;
+          }
+        }
         // OAuth popup callback (web): while the popup sits on
         // OAUTH_CALLBACK_WEB_PATH with a `?code=` query, never let any
         // navigation-state change (e.g. an auto-opened modal) rewrite the
@@ -316,31 +330,11 @@ const useBuildLinking = (): LinkingOptions<any> => {
     };
   }, [perpDisabled, perpTabShowWeb, routes]);
 
-  useEffect(() => {
-    if (!platformEnv.isExtensionUiExpandTab || !linking.config) {
-      return;
-    }
-    const config = linking.config;
-    // An update from the compact extension changes the fragment of the
-    // existing document. The linking history only listens to popstate.
-    const navigateToTradingTab = () => {
-      const [path] = globalThis.location.hash.slice(1).split('?');
-      if (!isExpandTabTradingPath(path)) {
-        return;
-      }
-      const state = getStateFromPath(path, config);
-      const action = state && getActionFromState(state, config);
-      if (action) {
-        rootNavigationRef.current?.dispatch(action);
-      }
-    };
-    globalThis.addEventListener('hashchange', navigateToTradingTab);
-    return () => {
-      globalThis.removeEventListener('hashchange', navigateToTradingTab);
-    };
-  }, [linking.config]);
-
-  return linking;
+  const onReady = useExtensionTradingHashNavigation(
+    linking.config,
+    initialTradingHashSyncComplete,
+  );
+  return { linking, onReady };
 };
 
 const TAB_TITLE_TRANSLATION_MAP: Record<ETabRoutes, ETranslations | null> = {
@@ -362,7 +356,7 @@ const TAB_TITLE_TRANSLATION_MAP: Record<ETabRoutes, ETranslations | null> = {
 export const useRouterConfig = (seedColdStartOnboarding = false) => {
   const routerRef = useRouterEventsRef();
   const dispatchColdStart = useColdStart()?.dispatch;
-  const linking = useBuildLinking();
+  const { linking, onReady } = useBuildLinking();
   const intl = useIntl();
 
   return useMemo(() => {
@@ -371,6 +365,7 @@ export const useRouterConfig = (seedColdStartOnboarding = false) => {
     return {
       routerConfig: rootRouter,
       containerProps: {
+        onReady: platformEnv.isExtensionUiExpandTab ? onReady : undefined,
         documentTitle: {
           // The document title is the browser tab label on web only. On
           // desktop it becomes the native window title and on the extension
@@ -464,5 +459,12 @@ export const useRouterConfig = (seedColdStartOnboarding = false) => {
           : undefined,
       } as INavigationContainerProps,
     };
-  }, [linking, routerRef, intl, seedColdStartOnboarding, dispatchColdStart]);
+  }, [
+    linking,
+    onReady,
+    routerRef,
+    intl,
+    seedColdStartOnboarding,
+    dispatchColdStart,
+  ]);
 };

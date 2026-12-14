@@ -7,6 +7,11 @@ import { sidePanelState } from '@onekeyhq/shared/src/utils/sidePanelUtils';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
 import { defaultLogger } from '../logger/logger';
 
+import {
+  findTradingExpandTabId,
+  isExpandTabId,
+  isExpandTabTradingPath,
+} from './extensionExpandTabLookup';
 import { generateUUID } from './miscUtils';
 import { buildModalRouteParams } from './routeUtils';
 
@@ -61,9 +66,11 @@ function buildExtRouteUrl(
   return chrome.runtime.getURL(`/${htmlFile}${hash}`);
 }
 
-async function getTabById(tabId: number): Promise<chrome.tabs.Tab> {
+async function getTabById(tabId: number): Promise<chrome.tabs.Tab | undefined> {
   return new Promise((resolve) => {
-    chrome.tabs.get(tabId, resolve);
+    chrome.tabs.get(tabId, (tab) => {
+      resolve(chrome.runtime.lastError ? undefined : tab);
+    });
   });
 }
 
@@ -77,7 +84,7 @@ async function openUrlInTab(
   }
 
   return new Promise((resolve) => {
-    if (existingTab && existingTab.id) {
+    if (isExpandTabId(existingTab?.id)) {
       // TODO close tab or update tab
       chrome.tabs.update(
         existingTab.id,
@@ -229,118 +236,126 @@ export function getExtensionIndexHtml() {
   return EXT_HTML_FILES.uiExpandTab;
 }
 
+const WALLET_EXPAND_TAB_STORAGE_KEY = 'onekeyWalletExpandTabId';
 let expandTabId: number | undefined;
+let walletExpandTabId: number | undefined;
+let expandTabQueue = Promise.resolve();
 
-const EXPANDED_TAB_LOOKUP = 'ONEKEY_EXPANDED_TAB_LOOKUP';
-
-export function setupExpandedTabLookup() {
-  if (typeof chrome.runtime.getContexts === 'function') return;
-
-  chrome.runtime.onMessage.addListener(
-    (message: unknown, sender, sendResponse) => {
-      if (
-        message !== EXPANDED_TAB_LOOKUP ||
-        sender.id !== chrome.runtime.id ||
-        sender.tab
-      ) {
-        return;
-      }
-
-      void chrome.tabs.getCurrent().then(
-        (tab) => sendResponse(tab?.id),
-        () => sendResponse(),
+async function readWalletExpandTabId() {
+  if (walletExpandTabId === undefined && platformEnv.isExtensionBackground) {
+    try {
+      const stored = await chrome.storage?.session?.get(
+        WALLET_EXPAND_TAB_STORAGE_KEY,
       );
-      return true;
-    },
-  );
-}
-
-export function isExpandTabTradingPath(path: string | undefined) {
-  return path === '/market' || path === '/perps';
-}
-
-async function findExpandTabId() {
-  const supportsContexts = typeof chrome.runtime.getContexts === 'function';
-  try {
-    if (!supportsContexts) {
-      // A live renderer can identify its own tab after the worker restarts.
-      const tabId: unknown =
-        await chrome.runtime.sendMessage(EXPANDED_TAB_LOOKUP);
-      return typeof tabId === 'number' && Number.isInteger(tabId) && tabId >= 0
-        ? tabId
-        : undefined;
+      const id: unknown = stored?.[WALLET_EXPAND_TAB_STORAGE_KEY];
+      if (isExpandTabId(id)) walletExpandTabId = id;
+    } catch {
+      // The renderer still checks its navigation state without session storage.
     }
+  }
+  return walletExpandTabId;
+}
 
-    // Contexts expose our own document URLs without requiring the tabs permission.
-    const expandPageUrl = chrome.runtime.getURL(
-      `/${EXT_HTML_FILES.uiExpandTab}`,
-    );
-    const contexts = await chrome.runtime.getContexts({ frameIds: [0] });
-    const expandTabs = contexts.filter(
-      ({ tabId, documentUrl }) =>
-        tabId >= 0 && documentUrl?.split(/[?#]/, 1)[0] === expandPageUrl,
-    );
-    return (
-      expandTabs.find(({ tabId }) => tabId === expandTabId)?.tabId ??
-      expandTabs[0]?.tabId
-    );
-  } catch (error) {
-    // Chrome rejects messaging when no expanded renderer is open.
-    if (
-      !supportsContexts &&
-      error instanceof Error &&
-      error.message ===
-        'Could not establish connection. Receiving end does not exist.'
-    ) {
-      return undefined;
+async function rememberWalletExpandTab(id: number) {
+  walletExpandTabId = id;
+  if (platformEnv.isExtensionBackground) {
+    try {
+      await chrome.storage?.session?.set({
+        [WALLET_EXPAND_TAB_STORAGE_KEY]: id,
+      });
+    } catch {
+      // Keep the reservation for the lifetime of this background runtime.
+    }
+  }
+}
+
+async function openTradingExpandTab(
+  url: string,
+  expandPageUrl: string,
+  reservedTabId: number | undefined,
+) {
+  const tabId = await findTradingExpandTabId(expandPageUrl, reservedTabId);
+  if (tabId !== undefined) {
+    let updateFailure: 'tab-closed' | 'update-failed' = 'update-failed';
+    const tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
+      chrome.tabs.update(tabId, { url, active: true }, (updatedTab) => {
+        const lastError = chrome.runtime.lastError;
+        if (lastError?.message?.startsWith('No tab with id:')) {
+          updateFailure = 'tab-closed';
+        }
+        resolve(lastError ? undefined : updatedTab);
+      });
+    }).catch(() => undefined);
+    if (tab) {
+      if (expandTabId === tabId) expandTabId = undefined;
+      const reason = await focusWindow(tab.windowId);
+      if (reason) {
+        defaultLogger.app.router.extensionExpandTabFallback({
+          step: 'focus',
+          reason,
+        });
+      }
+      return tab;
     }
     defaultLogger.app.router.extensionExpandTabFallback({
-      step: 'lookup',
-      reason: supportsContexts
-        ? 'context-query-failed'
-        : 'renderer-message-failed',
+      step: 'activate',
+      reason: updateFailure,
     });
-    return undefined;
-  }
-}
-async function openExpandTab(
-  routeInfo: IOpenUrlRouteInfo,
-): Promise<chrome.tabs.Tab | undefined> {
-  const url = buildExtRouteUrl(EXT_HTML_FILES.uiExpandTab, routeInfo);
-  if (isExpandTabTradingPath(routeInfo.path)) {
-    const tabId = await findExpandTabId();
-    if (tabId !== undefined) {
-      const tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
-        chrome.tabs.update(tabId, { url, active: true }, (updatedTab) => {
-          const lastError = chrome.runtime.lastError;
-          if (lastError || !updatedTab) {
-            defaultLogger.app.router.extensionExpandTabFallback({
-              step: 'activate',
-              reason: lastError?.message?.startsWith('No tab with id:')
-                ? 'tab-closed'
-                : 'update-failed',
-            });
-            resolve(undefined);
-            return;
-          }
-          resolve(updatedTab);
-        });
-      });
-      if (tab) {
-        // Wallet handoffs must not inherit a tab now showing Market or Perps.
-        if (expandTabId === tab.id) {
-          expandTabId = undefined;
-        }
-        focusExistWindow({ windowId: tab.windowId });
-        return tab;
-      }
-    }
-    return openUrlInTab(url);
   }
 
-  const tab = await openUrlInTab(url, { tabId: expandTabId });
+  try {
+    const tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
+      chrome.tabs.create({ url }, (createdTab) => {
+        resolve(chrome.runtime.lastError ? undefined : createdTab);
+      });
+    });
+    if (tab) return tab;
+  } catch {
+    // Report synchronous API failures through the same fixed diagnostic.
+  }
+  defaultLogger.app.router.extensionExpandTabFallback({
+    step: 'create',
+    reason: 'tab-create-failed',
+  });
+  return undefined;
+}
+
+async function openExpandTabOnce(routeInfo: IOpenUrlRouteInfo) {
+  const url = buildExtRouteUrl(EXT_HTML_FILES.uiExpandTab, routeInfo);
+  const expandPageUrl = chrome.runtime.getURL(`/${EXT_HTML_FILES.uiExpandTab}`);
+  const reservedTabId = await readWalletExpandTabId();
+  if (isExpandTabTradingPath(routeInfo.path)) {
+    return openTradingExpandTab(url, expandPageUrl, reservedTabId);
+  }
+
+  let tabId = expandTabId;
+  if (tabId === undefined && reservedTabId !== undefined) {
+    const tab = await getTabById(reservedTabId);
+    if (tab?.url?.split(/[?#]/, 1)[0] === expandPageUrl) {
+      tabId = reservedTabId;
+    }
+  }
+  const tab = await openUrlInTab(url, { tabId });
   expandTabId = tab?.id;
+  if (
+    isExpandTabId(expandTabId) &&
+    (routeInfo.routes ||
+      (routeInfo.path && routeInfo.path !== '/') ||
+      Object.keys(routeInfo.params ?? {}).length)
+  ) {
+    await rememberWalletExpandTab(expandTabId);
+  }
   return tab;
+}
+
+function openExpandTab(routeInfo: IOpenUrlRouteInfo) {
+  // Keep discovery and ownership updates ordered across concurrent handoffs.
+  const request = expandTabQueue.then(() => openExpandTabOnce(routeInfo));
+  expandTabQueue = request.then(
+    () => undefined,
+    () => undefined,
+  );
+  return request;
 }
 
 const BROWSER_SESSION_ID_STORAGE_KEY = 'onekeyBrowserSessionId';
@@ -466,26 +481,40 @@ async function openPanelOnActionClick(enableSidePanel: boolean) {
   });
 }
 
+async function focusWindow(windowId: number | undefined | null) {
+  if (!isExpandTabId(windowId)) return 'window-query-failed' as const;
+
+  let win: chrome.windows.Window | undefined;
+  try {
+    win = await new Promise<chrome.windows.Window | undefined>((resolve) => {
+      chrome.windows.get(windowId, (result) => {
+        resolve(chrome.runtime.lastError ? undefined : result);
+      });
+    });
+  } catch {
+    return 'window-query-failed' as const;
+  }
+  if (!win) return 'window-query-failed' as const;
+
+  try {
+    const focused = await chrome.windows.update(windowId, {
+      focused: true,
+      // focused:true alone does not restore a minimized window
+      state: win.state === 'minimized' ? 'normal' : undefined,
+    });
+    if (!focused) return 'window-update-failed' as const;
+  } catch {
+    return 'window-update-failed' as const;
+  }
+  return undefined;
+}
+
 function focusExistWindow({
   windowId,
 }: {
   windowId: number | undefined | null;
 }) {
-  if (!windowId) {
-    return;
-  }
-  chrome.windows.get(windowId, (win) => {
-    // Reading lastError keeps Chrome from logging "Unchecked
-    // runtime.lastError" when the window was already closed by the user.
-    if (chrome.runtime.lastError || !win) {
-      return;
-    }
-    void chrome.windows.update(windowId, {
-      focused: true,
-      // focused:true alone does not restore a minimized window
-      state: win.state === 'minimized' ? 'normal' : undefined,
-    });
-  });
+  void focusWindow(windowId);
 }
 
 // Brings an existing tab and its window to the front. Works without the
