@@ -1,21 +1,50 @@
 /** @jest-environment jsdom */
 
-import { renderHook } from '@testing-library/react';
+import type { ReactElement } from 'react';
 
-import { useInPlaceBack, useOverlayTakesEsc } from './useInPlaceHeader';
+import { act, renderHook } from '@testing-library/react';
+
+import {
+  useInPlaceBack,
+  useInPlaceHeader,
+  useOverlayTakesEsc,
+} from './useInPlaceHeader';
 
 // What Esc does is under test; the header's drawing is not.
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   overlayStore: { resolveBack: () => ({ kind: 'pass' }) },
 }));
-jest.mock('@react-navigation/core', () => ({ useNavigation: () => ({}) }));
-jest.mock('react-intl', () => ({ useIntl: () => ({}) }));
-jest.mock('@onekeyhq/components', () => ({ useBackHandler: () => undefined }));
+// The request's place in its stack: second over a send's form, or first on its own.
+const mockNavigationGoBack = jest.fn<void, []>();
+let mockRouteIndex = 0;
+jest.mock('@react-navigation/core', () => ({
+  useNavigation: () => ({ goBack: mockNavigationGoBack }),
+  useRoute: () => ({ key: 'request' }),
+  useNavigationState: (
+    selector: (state: { routes: { key: string }[] }) => unknown,
+  ) =>
+    selector({
+      routes: mockRouteIndex
+        ? [{ key: 'form' }, { key: 'request' }]
+        : [{ key: 'request' }],
+    }),
+}));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/components', () => ({
+  useBackHandler: () => undefined,
+  SizableText: () => null,
+  glassBarItem: (button: unknown) => button,
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {},
 }));
-jest.mock('./SignGuardPush', () => ({}));
+jest.mock('./SignGuardPush', () => ({
+  SignGuardHeaderLeftButton: () => null,
+  SignGuardPushTitle: () => null,
+}));
 jest.mock('./SignatureConfirmHeaderTitle', () => ({}));
 
 // A menu over the page takes Esc on the document as it goes down, before the page hears it; it has gone after that.
@@ -96,5 +125,57 @@ describe('useOverlayTakesEsc', () => {
     isMenuOpen = true;
     press();
     expect(closeModal).toHaveBeenCalledTimes(1);
+  });
+});
+
+type IHeaderLeftButton = ReactElement<{
+  isBack: boolean;
+  onBack: () => void;
+  onClose: () => void;
+}>;
+
+describe('useInPlaceHeader', () => {
+  const closeData = jest.fn<void, []>();
+  const data = { title: 'Data', onBack: closeData };
+
+  // Opens the data page in place, then goes back to the request, as Show more's Data › does.
+  function openAndCloseData() {
+    const hook = renderHook(
+      ({ pushedPage }: { pushedPage?: typeof data }) =>
+        useInPlaceHeader({
+          isEnabled: true,
+          renderRequestTitle: () => null,
+          pushedPage,
+        }),
+      { initialProps: { pushedPage: data as typeof data | undefined } },
+    );
+    hook.rerender({ pushedPage: undefined });
+    // Off iOS 26 the left button is headerLeft.
+    const { headerLeft } = hook.result.current as {
+      headerLeft?: () => IHeaderLeftButton;
+    };
+    expect(headerLeft).toEqual(expect.any(Function));
+    return (headerLeft as () => IHeaderLeftButton)().props;
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('gives a request pushed over a send form its back button again', () => {
+    mockRouteIndex = 1;
+    const button = openAndCloseData();
+    expect(button.isBack).toBe(true);
+    act(() => button.onBack());
+    expect(mockNavigationGoBack).toHaveBeenCalledTimes(1);
+    expect(closeData).not.toHaveBeenCalled();
+  });
+
+  it('gives a request opened on its own its close button again', () => {
+    mockRouteIndex = 0;
+    const button = openAndCloseData();
+    expect(button.isBack).toBe(false);
+    act(() => button.onClose());
+    expect(mockNavigationGoBack).toHaveBeenCalledTimes(1);
   });
 });
