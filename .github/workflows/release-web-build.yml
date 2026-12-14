@@ -290,10 +290,6 @@ jobs:
             printf 'PUBLIC_URL=https://%s/\n' "$TEST_ENDPOINT" >> "$GITHUB_ENV"
           fi
 
-      - name: Get yarn cache directory path
-        id: yarn-cache-dir-path
-        run: echo "dir=${{ github.workspace }}/.yarn" >> "$GITHUB_OUTPUT"
-
       - name: Install Dependency
         id: dependencies
         if: hashFiles('.github/actions/install-dependencies/action.yml') != ''
@@ -414,10 +410,19 @@ jobs:
 
       - name: Export preview artifact metadata
         id: test-artifact-meta
-        if: ${{ steps.upload-preview-artifact.outcome == 'success' && steps.upload-preview-artifact.outputs.artifact-id != '' }}
+        if: ${{ steps.upload-preview-artifact.outcome == 'success' }}
         env:
+          ARTIFACT_ID: ${{ steps.upload-preview-artifact.outputs.artifact-id }}
           ARTIFACT_NAME: ${{ steps.prepare-preview-artifact.outputs.name }}
         run: |
+          if [ -z "$ARTIFACT_ID" ]; then
+            echo "::error::Preview artifact upload succeeded but the artifact ID is missing."
+            exit 1
+          fi
+          if [ -z "$ARTIFACT_NAME" ]; then
+            echo "::error::Preview artifact upload succeeded but the artifact name is missing."
+            exit 1
+          fi
           printf 'artifact_name=%s\n' "$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Unmount dependency image
@@ -538,10 +543,6 @@ jobs:
       - name: Set production URL
         run: |
           printf 'PUBLIC_URL=https://app-assets.onekey.so/%s-%s/\n' "$COMMIT" "$BUILD_NUMBER" >> "$GITHUB_ENV"
-
-      - name: Get yarn cache directory path
-        id: yarn-cache-dir-path
-        run: echo "dir=${{ github.workspace }}/.yarn" >> "$GITHUB_OUTPUT"
 
       - name: Install Dependency
         id: dependencies

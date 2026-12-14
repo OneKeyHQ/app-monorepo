@@ -96,6 +96,45 @@ function write(cwd, name, contents) {
   fs.writeFileSync(file, contents);
 }
 
+const installAction = '.github/actions/install-dependencies';
+const installer = YAML.parse(
+  fs.readFileSync(
+    path.join(__dirname, '../..', installAction, 'action.yml'),
+    'utf8',
+  ),
+);
+
+for (const [jobName, job] of [
+  ['test-web', preview],
+  ['build-production', production],
+]) {
+  test(`${jobName} keeps cache restoration and both dependency install paths`, () => {
+    assert.ok(
+      !JSON.stringify(job).includes('yarn-cache-dir-path'),
+      'Obsolete Yarn cache step or reference remains',
+    );
+    assert.equal(step(job, 'Locate Yarn cache').id, 'yarn-cache');
+    const restore = step(job, 'Restore Yarn cache from x');
+    assert.equal(
+      restore.with.path,
+      expression('steps.yarn-cache.outputs.path'),
+    );
+    assert.deepEqual(restore.with, step(installer.runs, restore.name).with);
+
+    const install = step(job, 'Install Dependency');
+    const legacy = step(job, 'Install dependencies for legacy refs');
+    const hasManifest = `hashFiles('${installAction}/action.yml')`;
+    assert.equal(install.if, `${hasManifest} != ''`);
+    assert.equal(legacy.if, `${hasManifest} == ''`);
+    assert.equal(install.uses, `./${installAction}`);
+    assert.equal(install.with?.mode ?? installer.inputs.mode.default, 'strict');
+    assert.equal(legacy.run, 'yarn install --immutable');
+    for (const installStep of [install, legacy]) {
+      assert.ok(job.steps.indexOf(restore) < job.steps.indexOf(installStep));
+    }
+  });
+}
+
 const associations = [
   '.well-known/apple-app-site-association',
   '.well-known/assetlinks.json',
@@ -194,13 +233,11 @@ test('both preview artifact consumers use only the uploaded name', (t) => {
   });
   const publish = step(preview, 'Export preview artifact metadata');
   assert.ok(preview.steps.indexOf(upload) < preview.steps.indexOf(publish));
-  assert.match(
-    publish.if,
-    /steps\.upload-preview-artifact\.outcome == 'success' && steps\.upload-preview-artifact\.outputs\.artifact-id != ''/u,
+  assert.equal(
+    publish.env.ARTIFACT_ID,
+    expression('steps.upload-preview-artifact.outputs.artifact-id'),
   );
   assert.equal(publish.env.ARTIFACT_NAME, upload.with.name);
-  const published = success(cwd, publish.run, { ARTIFACT_NAME: name });
-  assert.equal(assignments(published.output).artifact_name, name);
   assert.equal(
     preview.outputs.artifact_name,
     expression('steps.test-artifact-meta.outputs.artifact_name'),
@@ -211,7 +248,14 @@ test('both preview artifact consumers use only the uploaded name', (t) => {
   );
 
   const pagesGuard = step(pages, 'Validate preview artifact name');
-  assert.match(pages.if, /needs\.build\.outputs\.test_artifact_name != ''/u);
+  assert.equal(
+    pages.if.replace(/\s+/gu, ' '),
+    expression(
+      "always() && !cancelled() && needs.build.outputs.test_artifact_name != '' && " +
+        "(github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && " +
+        'github.event.workflow_run.head_repository.full_name == github.repository))',
+    ),
+  );
   assert.equal(
     step(pages, 'Download preview artifact').with.name,
     pagesGuard.env.ARTIFACT_NAME,
@@ -237,6 +281,41 @@ test('both preview artifact consumers use only the uploaded name', (t) => {
     assert.equal(run(cwd, guard.run, { ARTIFACT_NAME: '' }).status, 1);
     assert.equal(run(cwd, guard.run, { ARTIFACT_NAME: name }).status, 0);
   }
+});
+
+for (const [missing, env, diagnostic] of [
+  ['ID', { ARTIFACT_ID: '' }, /^::error::.*artifact ID is missing\./mu],
+  ['name', { ARTIFACT_NAME: '' }, /^::error::.*artifact name is missing\./mu],
+]) {
+  test(`successful preview upload with missing ${missing} fails without exporting metadata`, (t) => {
+    const publish = step(preview, 'Export preview artifact metadata');
+    const result = run(fixture(t), publish.run, {
+      ARTIFACT_ID: '123',
+      ARTIFACT_NAME: `app-monorepo-test-${sha}-42`,
+      ...env,
+    });
+    assert.equal(result.status, 1, result.log);
+    assert.match(result.log, diagnostic);
+    assert.equal(result.output, '');
+  });
+}
+
+test('failed preview upload cannot run metadata export', () => {
+  const publish = step(preview, 'Export preview artifact metadata');
+  assert.equal(
+    publish.if,
+    expression("steps.upload-preview-artifact.outcome == 'success'"),
+  );
+});
+
+test('successful preview upload exports only its artifact name', (t) => {
+  const name = `app-monorepo-test-${sha}-42`;
+  const publish = step(preview, 'Export preview artifact metadata');
+  const result = success(fixture(t), publish.run, {
+    ARTIFACT_ID: '123',
+    ARTIFACT_NAME: name,
+  });
+  assert.equal(result.output, `artifact_name=${name}\n`);
 });
 
 test('bundle producer rejects malformed version files before exporting parameters', (t) => {
