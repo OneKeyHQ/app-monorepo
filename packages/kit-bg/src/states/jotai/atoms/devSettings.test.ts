@@ -3,6 +3,7 @@ import {
   firmwareUpdateDevSettingsPersistAtom,
   getDevSettingsNewConfirmLayout,
   getDevSettingsSkipInsufficientBalanceCheck,
+  getDevSettingsSwapGasAccountApproveSequenceEnabled,
   getGatedFirmwareUpdateDevSetting,
 } from './devSettings';
 
@@ -124,6 +125,38 @@ describe('getDevSettingsSkipInsufficientBalanceCheck', () => {
   it('keeps the check once developer mode is off', () => {
     expect(
       getDevSettingsSkipInsufficientBalanceCheck({ enabled: false, settings }),
+    ).toBe(false);
+  });
+});
+
+describe('getDevSettingsSwapGasAccountApproveSequenceEnabled (OK-68612)', () => {
+  it('is on by default while developer mode is enabled', () => {
+    expect(
+      getDevSettingsSwapGasAccountApproveSequenceEnabled({ enabled: true }),
+    ).toBe(true);
+    expect(
+      getDevSettingsSwapGasAccountApproveSequenceEnabled({
+        enabled: true,
+        settings: {},
+      }),
+    ).toBe(true);
+  });
+
+  it('can be turned off from the dev settings', () => {
+    expect(
+      getDevSettingsSwapGasAccountApproveSequenceEnabled({
+        enabled: true,
+        settings: { disableSwapGasAccountApproveSequence: true },
+      }),
+    ).toBe(false);
+  });
+
+  it('is never on outside developer mode', () => {
+    expect(
+      getDevSettingsSwapGasAccountApproveSequenceEnabled({
+        enabled: false,
+        settings: { disableSwapGasAccountApproveSequence: false },
+      }),
     ).toBe(false);
   });
 });
