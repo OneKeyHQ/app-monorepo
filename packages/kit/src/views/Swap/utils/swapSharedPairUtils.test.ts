@@ -20,6 +20,7 @@ import {
 
 import {
   adoptSwapSharedPairBeforeLink,
+  getLastCompleteSwapPair,
   getSwapSharedPair,
   linkSwapStoreToSharedPair,
   resetSwapSharedPair,
@@ -148,6 +149,31 @@ describe('one Swap & Bridge pair for the Trade tab and the Home column', () => {
     trade.set(swapSelectFromTokenAtom(), arb);
     await settle();
     expect(readPair(panel)).toEqual(['ARB', 'USDT']);
+  });
+
+  it('updates only the retained pair owner when Home changes accounts', async () => {
+    const { trade, panel } = linkBothOn({ fromToken: eth, toToken: usdt });
+    const original = getSwapSharedPair();
+    const accountKey = 'wallet-1|account-2|default';
+    panel.set(swapSelectedTokensColdStartContextAtom(), {
+      ...chosenContext,
+      accountKey,
+    });
+    await settle();
+    expect(getLastCompleteSwapPair()?.accountKey).toBe(accountKey);
+    expect(getSwapSharedPair()).toBe(original);
+    expect(trade.get(swapSelectedTokensColdStartContextAtom())).toEqual(
+      chosenContext,
+    );
+
+    trade.set(swapSelectedTokensColdStartContextAtom(), {
+      ...chosenContext,
+      updatedAt: 2,
+    });
+    panel.set(swapSelectToTokenAtom(), undefined);
+    panel.set(swapSelectedTokensColdStartContextAtom(), chosenContext);
+    await settle();
+    expect(getLastCompleteSwapPair()?.accountKey).toBe(accountKey);
   });
 
   it('hands a pair chosen in the Home column to the Trade tab', async () => {
