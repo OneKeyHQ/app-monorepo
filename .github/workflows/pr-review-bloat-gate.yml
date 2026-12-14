@@ -181,6 +181,28 @@ jobs:
               core.warning(`Unable to list PR comments: ${err.message}`);
             }
 
+            const existingBody = existing?.body || '';
+            const hasFailureComment =
+              existingBody.includes(failedMarker) ||
+              /^### ⚠️ Review-Fix Bloat Gate: (?:Refactor Recommended|Incomplete After Failure)\s*$/m.test(
+                existingBody,
+              );
+            // Bypass and skip comments retain the original failure time.
+            const commentFailureTime = existingBody.match(/^<!-- onekey-bloat-gate-failed-at:(\d+) -->$/m)?.[1];
+            const evidenceTime = (date) => {
+              const time = Date.parse(date);
+              return Number.isFinite(time) ? time : Infinity;
+            };
+            const stickyFailure = hasFailureComment && {
+              verdict: 'REFACTOR_REQUIRED',
+              at: commentFailureTime ? Number(commentFailureTime) : evidenceTime(existing.updated_at),
+              source: 'sticky-comment',
+            };
+            const failureMarkers = ({ at }) =>
+              Number.isFinite(at)
+                ? `${failedMarker}\n<!-- onekey-bloat-gate-failed-at:${at} -->\n`
+                : `${failedMarker}\n`;
+
             const upsertComment = async (body) => {
               try {
                 const { data: currentPr } = await github.rest.pulls.get({
@@ -215,7 +237,7 @@ jobs:
             if (process.env.BYPASSED === 'true') {
               if (existing) {
                 await upsertComment(
-                  `${marker}\n### ✅ Review-Fix Bloat Gate Bypassed\n\nApproved via \`bloat-reviewed\` label.`,
+                  `${marker}\n${stickyFailure ? failureMarkers(stickyFailure) : ''}### ✅ Review-Fix Bloat Gate Bypassed\n\nApproved via \`bloat-reviewed\` label.`,
                 );
               }
               return;
@@ -224,121 +246,161 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
-              const existingBody = existing?.body || '';
-              let previouslyFailed =
-                existingBody.includes(failedMarker) ||
-                /^### ⚠️ Review-Fix Bloat Gate: (?:Refactor Recommended|Incomplete After Failure)\s*$/m.test(
-                  existingBody,
-                );
-              let priorHistoryUnverified = false;
-              let historySource = previouslyFailed ? 'sticky-comment' : 'workflow-runs';
+              let latestVerdict = stickyFailure || null;
+              let latestUnknownAt = -Infinity;
               let pagesScanned = 0;
-              let historyComplete = true;
-              let latestMatchedRun = null;
-              if (!previouslyFailed) {
-                try {
-                  const prCreatedAt = Date.parse(pullRequest.created_at || '');
-                  const headRepoFullName = pullRequest.head?.repo?.full_name || '';
-                  const maxPages = 3;
-                  for (let page = 1; page <= maxPages; page += 1) {
-                    pagesScanned = page;
-                    const { data } = await github.rest.actions.listWorkflowRuns({
-                      owner,
-                      repo,
-                      workflow_id: 'pr-review-bloat-gate.yml',
-                      branch: pullRequest.head?.ref,
-                      event: 'pull_request',
-                      per_page: 100,
-                      page,
-                    });
-                    const runs = data.workflow_runs || [];
-                    const pageMatches = [];
-                    for (const run of runs) {
-                      if (run.id === context.runId || run.status !== 'completed') {
-                        continue;
-                      }
-                      if (run.conclusion !== 'failure' && run.conclusion !== 'success') {
-                        continue;
-                      }
-                      const matchesPr =
-                        (run.pull_requests || []).some((p) => p.number === prNumber) ||
-                        (Boolean(headRepoFullName) &&
-                          run.head_repository?.full_name === headRepoFullName &&
-                          (!Number.isFinite(prCreatedAt) ||
-                            Date.parse(run.created_at || '') >= prCreatedAt));
-                      if (matchesPr) {
-                        pageMatches.push(run);
-                      }
-                    }
-                    pageMatches.sort(
-                      (a, b) => Date.parse(b.created_at || '') - Date.parse(a.created_at || ''),
-                    );
-                    for (const run of pageMatches) {
-                      const { data: jobsData } = await github.rest.actions.listJobsForWorkflowRun({
-                        owner,
-                        repo,
-                        run_id: run.id,
-                        per_page: 20,
-                      });
-                      const gateJob = (jobsData.jobs || []).find(
-                        (job) => job.name === 'report-and-gate',
-                      );
-                      if (!gateJob || gateJob.status !== 'completed') {
-                        continue;
-                      }
-                      if (gateJob.conclusion === 'success') {
-                        latestMatchedRun = run;
-                        break;
-                      }
-                      if (gateJob.conclusion !== 'failure') {
-                        // Skipped/cancelled report-and-gate (e.g. analyze checkout failure) never issued a bloat verdict.
-                        continue;
-                      }
-                      const enforceStep = (gateJob.steps || []).find(
-                        (step) => step.name === 'Update PR comment and enforce gate',
-                      );
-                      if (enforceStep?.conclusion === 'failure') {
-                        latestMatchedRun = run;
-                        previouslyFailed = true;
-                        break;
-                      }
-                      // Infra failure (artifact download) or transient Fail on unverified prior history step is not a REFACTOR_REQUIRED verdict.
-                    }
-                    if (latestMatchedRun || runs.length < 100) {
-                      break;
-                    }
-                    if (page === maxPages && runs.length === 100) {
-                      historyComplete = false;
-                    }
-                  }
-                  if (!latestMatchedRun && !historyComplete) {
-                    priorHistoryUnverified = true;
-                  }
-                } catch (err) {
-                  historySource = 'workflow-runs-error';
-                  historyComplete = false;
-                  priorHistoryUnverified = true;
-                  core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
+              let historyComplete = !commentsReadFailed;
+
+              const recordVerdict = (verdict, at, runId, attempt) => {
+                if (verdict === 'PASS' && !Number.isFinite(at)) {
+                  latestUnknownAt = Infinity;
+                  return;
                 }
+                if (!latestVerdict || at > latestVerdict.at ||
+                    (at === latestVerdict.at && verdict === 'REFACTOR_REQUIRED')) {
+                  latestVerdict = { verdict, at, runId, attempt, source: 'workflow-runs' };
+                }
+              };
+
+              const readPages = async function* (request, params, key) {
+                const seen = new Set();
+                for (let page = 1; page <= 3; page += 1) {
+                  const { data, headers } = await request({ owner, repo, ...params, per_page: 100, page });
+                  const entries = data[key];
+                  if (!Array.isArray(entries) || !Number.isInteger(data.total_count)) {
+                    throw new Error(`Missing ${key} pagination metadata`);
+                  }
+                  for (const item of entries) {
+                    if (seen.has(item.id)) {
+                      throw new Error(`Duplicate ${key} entry during pagination`);
+                    }
+                    seen.add(item.id);
+                  }
+                  yield entries;
+                  if (seen.size === data.total_count && !/rel="next"/.test(headers?.link || '')) {
+                    return;
+                  }
+                  if (entries.length === 0) break;
+                }
+                throw new Error(`Incomplete ${key} pagination`);
+              };
+
+              const historyError = (err) => {
+                historyComplete = false;
+                core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
+              };
+
+              const inspectJob = (job, run, attempt, owned) => {
+                if (job.conclusion === 'skipped') return;
+                if (job.status !== 'completed') {
+                  latestUnknownAt = Infinity;
+                  return;
+                }
+                const steps = job.steps || [];
+                const record = steps.find((step) => step.name.startsWith('Bloat comparison v1 for PR #'));
+                const candidate = record?.name.match(/^Bloat comparison v1 for PR #(\d+): (PASS|REFACTOR_REQUIRED|NONE)$/);
+                const at = evidenceTime(job.completed_at);
+                if (candidate) {
+                  const [, number, verdict] = candidate;
+                  if (Number(number) !== prNumber) {
+                    if (owned) latestUnknownAt = Math.max(latestUnknownAt, at);
+                    return;
+                  }
+                  if (record.status === 'completed' && record.conclusion === 'success') {
+                    if (verdict === 'NONE') return;
+                    if (verdict === 'REFACTOR_REQUIRED' || job.conclusion === 'success') {
+                      recordVerdict(verdict, evidenceTime(record.completed_at), run.id, attempt);
+                      return;
+                    }
+                  }
+                } else if (!record) {
+                  const enforce = steps.find((step) => step.name === 'Update PR comment and enforce gate');
+                  const download = steps.find((step) => step.name === 'Download bloat report artifact');
+                  // The legacy enforcement failure is the only job result that carried failure evidence.
+                  if (owned && job.conclusion === 'failure' &&
+                      enforce?.conclusion === 'failure' && download?.conclusion === 'success') {
+                    recordVerdict('REFACTOR_REQUIRED', evidenceTime(enforce.completed_at || job.completed_at), run.id, attempt);
+                    return;
+                  }
+                  if (enforce?.conclusion === 'skipped') return;
+                }
+                latestUnknownAt = Math.max(latestUnknownAt, at);
+              };
+
+              const inspectRun = async (run, lastAttempt, owned) => {
+                for (let attempt = lastAttempt; attempt > 0; attempt -= 1) {
+                  try {
+                    let foundGate = false;
+                    // The run's final status only describes its latest attempt.
+                    for await (const jobs of readPages(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                      run_id: run.id,
+                      attempt_number: attempt,
+                    }, 'jobs')) {
+                      for (const job of jobs) {
+                        if (job.name !== 'report-and-gate') continue;
+                        foundGate = true;
+                        inspectJob(job, run, attempt, owned);
+                      }
+                    }
+                    if (!foundGate) latestUnknownAt = Math.max(latestUnknownAt, evidenceTime(run.updated_at));
+                  } catch (err) {
+                    historyError(err);
+                  }
+                }
+              };
+
+              const currentAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+              if (Number.isInteger(currentAttempt) && currentAttempt >= 1) {
+                await inspectRun({ id: context.runId }, currentAttempt - 1, true);
+              } else {
+                historyError(new Error('Missing current workflow attempt number'));
               }
+              try {
+                for await (const runs of readPages(github.rest.actions.listWorkflowRuns, {
+                  workflow_id: 'pr-review-bloat-gate.yml',
+                  branch: pullRequest.head.ref,
+                  event: 'pull_request',
+                  created: `>=${pullRequest.created_at}`,
+                }, 'workflow_runs')) {
+                  pagesScanned += 1;
+                  for (const run of runs) {
+                    if (run.id === context.runId) continue;
+                    const associated = run.pull_requests || [];
+                    if (associated.length && !associated.some((p) => p.number === prNumber)) continue;
+                    if (!Number.isInteger(run.run_attempt) || run.run_attempt < 1) {
+                      historyError(new Error(`Missing attempt number for run ${run.id}`));
+                      continue;
+                    }
+                    const lastAttempt = run.status === 'completed' ? run.run_attempt : run.run_attempt - 1;
+                    await inspectRun(run, lastAttempt, associated.length === 1);
+                  }
+                }
+              } catch (err) {
+                historyError(err);
+              }
+
+              const previouslyFailed = latestVerdict?.verdict === 'REFACTOR_REQUIRED';
+              const priorHistoryUnverified = !previouslyFailed && (!historyComplete ||
+                (latestUnknownAt > -Infinity && latestUnknownAt >= (latestVerdict?.at ?? -Infinity)));
               core.info(
                 JSON.stringify({
                   event: 'bloat-gate-incomplete-history',
                   prNumber,
                   runId: context.runId,
-                  historySource,
+                  historySource: latestVerdict?.source || 'workflow-runs',
                   pagesScanned,
                   historyComplete,
                   commentsReadFailed,
-                  latestMatchedRunId: latestMatchedRun?.id ?? null,
-                  latestMatchedConclusion: latestMatchedRun?.conclusion ?? null,
+                  latestMatchedRunId: latestVerdict?.runId ?? null,
+                  latestMatchedAttempt: latestVerdict?.attempt ?? null,
+                  latestMatchedVerdict: latestVerdict?.verdict ?? null,
                   previouslyFailed,
                   priorHistoryUnverified,
                 }),
               );
               if (previouslyFailed) {
                 await upsertComment(
-                  `${marker}\n${failedMarker}\n### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
+                  `${marker}\n${failureMarkers(latestVerdict)}### ⚠️ Review-Fix Bloat Gate: Incomplete After Failure\n\nUnable to compare the reviewed tree (\`${report.skipReason}\`, \`${report.baselineSource}\`) after a previous \`REFACTOR_REQUIRED\` verdict. Rebasing does not clear a failed bloat gate; refactor boundaries or have a non-author reviewer apply the \`bloat-reviewed\` label.`,
                 );
                 core.setFailed(
                   'Previous REFACTOR_REQUIRED verdict cannot be cleared by an INCOMPLETE rebase diff. Refactor or have a non-author reviewer add `bloat-reviewed`.',
@@ -355,16 +417,20 @@ jobs:
               return;
             }
 
-            if (report.skipped) {
+            if (report.skipped === true) {
               if (existing) {
                 await upsertComment(
-                  `${marker}\n### ✅ Review-Fix Bloat Gate Passed\n\nStatus: \`${report.outcome}\` (\`${report.skipReason}\`).`,
+                  `${marker}\n${stickyFailure ? failureMarkers(stickyFailure) : ''}### ✅ Review-Fix Bloat Gate Passed\n\nStatus: \`${report.outcome}\` (\`${report.skipReason}\`).`,
                 );
               }
               return;
             }
 
             const failed = report.verdict === 'REFACTOR_REQUIRED';
+            if (report.skipped !== false || report.outcome !== report.verdict ||
+                (!failed && report.verdict !== 'PASS')) {
+              throw new Error('Invalid bloat comparison verdict');
+            }
             const hasScopeWarnings = (report.scopeCreepWarnings || []).length > 0;
             const complexity = report.complexity;
             const hasComplexityNotice = complexity && (complexity.score < 0 || complexity.hotspots.length > 0);
@@ -374,6 +440,7 @@ jobs:
                   `${marker}\n### ✅ Review-Fix Bloat Gate Passed\n\nLatest changes are within review-fix thresholds (baseline: \`${report.preReviewSha.slice(0, 10)}\`).`,
                 );
               }
+              core.setOutput('comparison', report.verdict);
               return;
             }
 
@@ -453,11 +520,18 @@ jobs:
             }
 
             await upsertComment(lines.join('\n'));
-            if (failed) {
-              core.setFailed(
-                'Review-fix bloat thresholds exceeded. Refactor boundaries or add the `bloat-reviewed` label.',
-              );
-            }
+            core.setOutput('comparison', report.verdict);
+
+      # The completed step name is read by later attempts through the Actions Jobs API.
+      - name: 'Bloat comparison v1 for PR #${{ github.event.pull_request.number }}: ${{ steps.enforce.outputs.comparison || ''NONE'' }}'
+        if: ${{ !cancelled() }}
+        run: 'true'
+
+      - name: Fail on refactor required
+        if: steps.enforce.outputs.comparison == 'REFACTOR_REQUIRED'
+        run: |
+          echo "::error::Review-fix bloat thresholds exceeded. Refactor boundaries or add the bloat-reviewed label."
+          exit 1
 
       - name: Fail on unverified prior history
         if: steps.enforce.outputs.history_unverified == 'true'
