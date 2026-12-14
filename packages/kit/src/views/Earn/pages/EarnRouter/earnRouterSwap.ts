@@ -856,6 +856,26 @@ export async function prepareEarnSwap({
         encodedTx: execution.encodedTx,
       })
     : undefined;
+  if (verifiedUSDaiSwap) {
+    // The verified debit already includes all USDC fee legs. Local decoding
+    // would otherwise add service-provided transfers to the signed amount.
+    const { sender, swapBuildResData } = execution.swapInfo;
+    const { result } = swapBuildResData;
+    execution.swapInfo = {
+      ...execution.swapInfo,
+      sender: { ...sender, amount: verifiedUSDaiSwap.amount },
+      swapBuildResData: {
+        ...swapBuildResData,
+        result: {
+          ...result,
+          fromAmount: verifiedUSDaiSwap.amount,
+          fee: result.fee
+            ? { ...result.fee, otherFeeInfos: undefined }
+            : undefined,
+        },
+      },
+    };
+  }
   const approvesInfo = await prepareEarnSwapApprovals({
     quote: approvalQuote,
     verifiedSpender: verifiedUSDaiSwap?.spender,

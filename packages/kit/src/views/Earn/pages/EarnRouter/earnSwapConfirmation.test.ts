@@ -1624,7 +1624,7 @@ it.each([
   ['route_c_pyusd_mint', 0.005, 1, 0.5],
   ['route_c_pyusd_mint', 0.01, 0.25, 0.25],
 ] as const)(
-  'pins USD.AI quotes to 1%% and honors stricter confirmation limits for %s (%s, %s)',
+  'binds the USD.AI debit and applies the strictest slippage for %s (%s, %s)',
   async (usdAiRoute, ratio, returned, expected) => {
     const params = {
       fromToken,
@@ -1663,12 +1663,33 @@ it.each([
       '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils',
     );
     jest.mocked(buildMarketExecutionPayload).mockImplementation(buildExecution);
+    const needsApproval = usdAiRoute === 'route_c_pyusd_mint';
+    const fee = {
+      percentageFee: 0.1,
+      estimatedFeeFiatValue: 0.42,
+      otherFeeInfos: [
+        {
+          token: { ...fromToken, price: '1' },
+          amount: needsApproval ? '-0.9' : '0.2',
+        },
+        { token: { ...toToken, price: '1' }, amount: '0.3' },
+      ],
+    };
     mockBuildSwap.mockResolvedValue({
-      result: { ...quote, slippage: returned },
+      result: {
+        ...quote,
+        fromTokenInfo: { ...fromToken, balanceMultiplier: '0.2' },
+        fromAmount: '1.000000',
+        slippage: returned,
+        fee,
+      },
       tx: fixture.execution.encodedTx,
     });
-    mockVerifyUSDaiSwap.mockResolvedValue({ spender: '0xspender' });
-    mockCheckAllowance.mockResolvedValue({ isApproved: true });
+    mockVerifyUSDaiSwap.mockResolvedValue({
+      spender: '0xspender',
+      amount: params.amount,
+    });
+    mockCheckAllowance.mockResolvedValue({ isApproved: !needsApproval });
     const prepared = await prepareEarnSwap({ ...params, quote });
     expect(mockBuildSwap).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1676,9 +1697,21 @@ it.each([
         quoteResultCtx: quote.quoteResultCtx,
       }),
     );
-    expect(prepared.execution.swapInfo.swapBuildResData.result.slippage).toBe(
-      expected,
+    const { sender, swapBuildResData } = prepared.execution.swapInfo;
+    expect(prepared.approvesInfo).toHaveLength(needsApproval ? 1 : 0);
+    expect(mockVerifyUSDaiSwap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: params.amount,
+        build: expect.objectContaining({ fromAmount: '1.000000', fee }),
+      }),
     );
+    expect(swapBuildResData.result.slippage).toBe(expected);
+    expect(swapBuildResData.result.fee?.otherFeeInfos).toBeUndefined();
+    expect(swapBuildResData.result.fee?.estimatedFeeFiatValue).toBe(0.42);
+    expect(sender.amount).toBe(params.amount);
+    expect(swapBuildResData.result.fromAmount).toBe(params.amount);
+    expect(sender.token.balanceMultiplier).toBeUndefined();
+    expect(fee.otherFeeInfos).toHaveLength(2);
   },
 );
 
