@@ -15,6 +15,7 @@ import { useCarouselIndex } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getMarketWatchlistKey,
@@ -795,9 +796,10 @@ export function useMarketWatchlistTokenList({
         );
       })
       .catch((error: unknown) => {
-        console.warn(
-          '[useMarketWatchlistTokenList] migrateLegacyNativeWatchListItemsV2 failed:',
-          { keys, error },
+        defaultLogger.app?.error?.log(
+          `[useMarketWatchlistTokenList] migrateLegacyNativeWatchListItemsV2 failed (${keys.join(',')}): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
         );
       })
       .finally(() => {

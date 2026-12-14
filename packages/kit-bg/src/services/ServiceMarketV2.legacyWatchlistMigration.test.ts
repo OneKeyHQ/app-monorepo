@@ -41,7 +41,10 @@ const assetListing = (
   ...(sortIndex !== undefined ? { sortIndex } : {}),
 });
 
-function createWatchlistService(initialItems: IMarketWatchListItemV2[]) {
+function createWatchlistService(
+  initialItems: IMarketWatchListItemV2[],
+  initialCloudSyncItems: Record<string, { isDeleted?: boolean }> = {},
+) {
   let stored = [...initialItems];
   const resolveNativeMarketAssetId = jest.fn<
     Promise<string | undefined>,
@@ -83,11 +86,28 @@ function createWatchlistService(initialItems: IMarketWatchListItemV2[]) {
         addAndUpdateFreshSyncItems: jest.fn(
           async ({ fn }: { fn: () => Promise<void> }) => fn(),
         ),
+        getSyncItemSafe: jest.fn(
+          async ({ id }: { id: string }) => initialCloudSyncItems[id],
+        ),
       },
       servicePrimeCloudSync: {
         syncManagers: {
           marketWatchList: {
             buildSyncItemByDBQuery,
+            buildSyncTargetByDBQuery: jest.fn(
+              async ({ dbRecord }: { dbRecord: IMarketWatchListItemV2 }) => ({
+                watchListItem: dbRecord,
+              }),
+            ),
+            buildSyncKeyInfo: jest.fn(
+              async ({
+                target,
+              }: {
+                target: { watchListItem: IMarketWatchListItemV2 };
+              }) => ({
+                key: getMarketWatchlistKey(target.watchListItem),
+              }),
+            ),
           },
         },
         getSyncCredentialSafe: jest.fn(async () => ({})),
@@ -212,5 +232,26 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
       callerName: 'test',
     });
     expect(getStored()).toEqual([arbitrumEth]);
+  });
+
+  it('propagates removal to a live migrated legacy Cloud Sync record without creating spurious tombstones', async () => {
+    const withLegacySync = createWatchlistService(
+      [assetListing('xrp', 1), assetListing('doge', 2)],
+      { 'xrp--0:': { isDeleted: false } },
+    );
+    withLegacySync.getCanonicalNativeWatchlistNetworkId.mockImplementation(
+      async ({ assetId }) => (assetId === 'xrp' ? 'xrp--0' : 'doge--0'),
+    );
+
+    await withLegacySync.service.removeMarketWatchListV2({
+      items: [assetListing('xrp'), assetListing('doge')],
+      callerName: 'test',
+    });
+
+    const deletedKeys = withLegacySync.buildSyncItemByDBQuery.mock.calls.map(
+      ([arg]: [{ dbRecord: IMarketWatchListItemV2 }]) =>
+        getMarketWatchlistKey(arg.dbRecord),
+    );
+    expect(deletedKeys).toEqual(['asset:xrp', 'asset:doge', 'xrp--0:']);
   });
 });

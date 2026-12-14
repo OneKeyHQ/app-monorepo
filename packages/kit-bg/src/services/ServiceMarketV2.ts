@@ -877,6 +877,28 @@ class ServiceMarketV2 extends ServiceBase {
     });
   }
 
+  private async _hasLiveMarketWatchListCloudSyncItem(
+    item: IMarketWatchListItemV2,
+  ): Promise<boolean> {
+    const manager =
+      this.backgroundApi.servicePrimeCloudSync?.syncManagers?.marketWatchList;
+    if (
+      !manager ||
+      typeof manager.buildSyncTargetByDBQuery !== 'function' ||
+      typeof manager.buildSyncKeyInfo !== 'function' ||
+      typeof this.backgroundApi.localDb?.getSyncItemSafe !== 'function'
+    ) {
+      return false;
+    }
+    const target = await manager.buildSyncTargetByDBQuery({ dbRecord: item });
+    const keyInfo = await manager.buildSyncKeyInfo({ target });
+    if (!keyInfo?.key) return false;
+    const existingSyncItem = await this.backgroundApi.localDb.getSyncItemSafe({
+      id: keyInfo.key,
+    });
+    return Boolean(existingSyncItem && !existingSyncItem.isDeleted);
+  }
+
   private async _expandLegacyNativeAliasesForRemoval(
     items: IMarketWatchListItemV2[],
   ): Promise<IMarketWatchListItemV2[]> {
@@ -898,7 +920,11 @@ class ServiceMarketV2 extends ServiceBase {
     const legacyNativeEntries = (currentData?.data ?? []).filter(
       isLegacyNativeSpotWatchlistItem,
     );
-    if (legacyNativeEntries.length === 0) {
+    const hasCloudSyncLookup = Boolean(
+      this.backgroundApi.servicePrimeCloudSync?.syncManagers?.marketWatchList &&
+      typeof this.backgroundApi.localDb?.getSyncItemSafe === 'function',
+    );
+    if (legacyNativeEntries.length === 0 && !hasCloudSyncLookup) {
       return items;
     }
 
@@ -919,11 +945,26 @@ class ServiceMarketV2 extends ServiceBase {
               if (!deduped.has(key)) deduped.set(key, entry);
             }
           });
+          if (hasCloudSyncLookup) {
+            const legacyAlias: IMarketWatchListItemV2 = {
+              chainId: canonicalNetworkId,
+              contractAddress: '',
+              isNative: true,
+            };
+            const aliasKey = getMarketWatchlistKey(legacyAlias);
+            if (
+              !deduped.has(aliasKey) &&
+              (await this._hasLiveMarketWatchListCloudSyncItem(legacyAlias))
+            ) {
+              deduped.set(aliasKey, legacyAlias);
+            }
+          }
         } catch (error) {
           // Optional alias cleanup must never block removing the listing favorite.
-          console.warn(
-            '[ServiceMarketV2] _expandLegacyNativeAliasesForRemoval failed:',
-            { assetId, error },
+          defaultLogger.app?.error?.log(
+            `[ServiceMarketV2] _expandLegacyNativeAliasesForRemoval failed (${assetId}): ${
+              error instanceof Error ? error.message : String(error)
+            }`,
           );
         }
       }),
@@ -1024,9 +1065,10 @@ class ServiceMarketV2 extends ServiceBase {
               }
             } catch (error) {
               // Leave transient lookup failures retryable on a later refresh.
-              console.warn(
-                '[ServiceMarketV2] migrateLegacyNativeWatchListItemsV2 lookup failed:',
-                { networkId: existing.chainId, error },
+              defaultLogger.app?.error?.log(
+                `[ServiceMarketV2] migrateLegacyNativeWatchListItemsV2 lookup failed (${existing.chainId}): ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
               );
             }
           }),
