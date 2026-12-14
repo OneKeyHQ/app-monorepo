@@ -38,8 +38,8 @@ import {
   getSwapWatchlistFavorites,
   isSwapListingFavorite,
   resolveSwapFavoriteEntries,
-  stripSwapTokenAccountFields,
 } from '../pages/modal/SwapTokenSelectModal.favorites';
+import { stripSwapTokenAccountFields } from '../utils/swapBalanceOwnerUtils';
 import { fetchSwapStockTokenIdentity } from '../utils/swapStockMarketData';
 
 import { mergeSwapSearchTokenBalance } from './useSwapTokens.utils';
