@@ -41,7 +41,9 @@ import {
   useSpotTokenFavoritesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import {
   getKeyboardEventKey,
@@ -316,6 +318,29 @@ export async function loadPerpChartTokenUniverse(options?: {
   return startPerpChartTokenUniverseLoad(options).universe;
 }
 
+/**
+ * The catalog by spot volumes at most a minute old, for a list that already
+ * shows the cached one. That list stays as it is when this fails, so the
+ * failure is only logged, once per opening.
+ */
+async function loadRecentPerpChartTokenUniverse() {
+  try {
+    return await loadPerpChartTokenUniverse({
+      spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
+    });
+  } catch (error) {
+    const { className, code, name } = toPlainErrorObject(error);
+    defaultLogger.app.error.log(
+      `Chart token search failed to refresh its catalog: ${JSON.stringify({
+        className,
+        code,
+        name,
+      })}`,
+    );
+    return undefined;
+  }
+}
+
 const PerpChartTokenRow = memo(
   ({
     index,
@@ -406,10 +431,7 @@ function PerpChartTokenSearch({
     checkIsFocused: false,
   });
   const { result: recent } = usePromiseResult(
-    () =>
-      loadPerpChartTokenUniverse({
-        spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
-      }),
+    loadRecentPerpChartTokenUniverse,
     [],
     { checkIsFocused: false },
   );

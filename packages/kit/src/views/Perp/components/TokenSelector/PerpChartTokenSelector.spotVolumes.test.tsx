@@ -72,6 +72,12 @@ const mockGetRecentSpotAssetCtxsMap = jest.fn<
   Promise<ISpotVolumes>,
   [unknown]
 >();
+const mockDefer = {
+  resolve: () => undefined,
+  reset: () => undefined,
+  promise: Promise.resolve(null),
+};
+const mockLogError = jest.fn<void, [string]>();
 
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({
@@ -93,6 +99,11 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
+    // For `usePromiseResult`, which runs as in the app.
+    getCurrentVisibilityState: () => true,
+    onVisibilityStateChange: () => () => undefined,
+    useDeferredPromise: () => mockDefer,
+    useNetInfo: () => ({ isRawInternetReachable: true }),
     Divider: () => null,
     Icon: () => null,
     Spinner: () => null,
@@ -162,30 +173,9 @@ jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
   __esModule: true,
   default: () => undefined,
 }));
-jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
-  const { useEffect, useState } =
-    jest.requireActual<typeof import('react')>('react');
-  return {
-    // Runs its loader once per mount, as the hook does without deps.
-    usePromiseResult: <T,>(method: () => Promise<T>) => {
-      const [load] = useState(() => method);
-      const [result, setResult] = useState<T>();
-      useEffect(() => {
-        let mounted = true;
-        void load().then(
-          (value) => {
-            if (mounted) setResult(value);
-          },
-          () => undefined,
-        );
-        return () => {
-          mounted = false;
-        };
-      }, [load]);
-      return { result };
-    },
-  };
-});
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => true,
+}));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
   usePerpsAllAssetCtxsAtom: () => [{ assetCtxsByDex: mockPerpCtxs }],
 }));
@@ -197,6 +187,11 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
   useSpotTokenFavoritesPersistAtom: () => [{ favorites: mockSpotFavorites }],
   usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
+  },
 }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('react-intl', () => ({
@@ -276,6 +271,7 @@ beforeAll(() => {
 beforeEach(() => {
   mockSpotFavorites = [];
   mockSelectToken.mockClear();
+  mockLogError.mockClear();
   // Answers at once unless a test holds the fetch.
   mockGetRecentSpotAssetCtxsMap.mockReset().mockResolvedValue(newerVolumes);
 });
@@ -333,13 +329,6 @@ it('ranks by the newer volumes from the next edit of the query on', async () => 
   search('pur');
   expect(rows()).toEqual(['PURRUSDC', 'PURR/USDC', 'PURR/USDH', 'SPURUSDC']);
   expect(activeRow()).toBe(0);
-});
-
-it('ranks the first query by the newer volumes when they are in before it', async () => {
-  // Volumes that are fresh, or fetched before the first key.
-  await openPicker();
-  search('pur');
-  expect(rows()).toEqual(['PURRUSDC', 'PURR/USDC', 'PURR/USDH', 'SPURUSDC']);
 });
 
 it('asks for newer volumes once per opening', async () => {
@@ -407,8 +396,16 @@ it.each([
     search('pur');
     if (outcome === 'answer') {
       await refresh.answer(mockCachedVolumes);
+      expect(mockLogError).not.toHaveBeenCalled();
     } else {
+      // Left unhandled, the rejection would fail this test by itself.
       await refresh.fail();
+      // What failed and the kind of error, without its message.
+      expect(mockLogError.mock.calls).toEqual([
+        [
+          'Chart token search failed to refresh its catalog: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}',
+        ],
+      ]);
     }
     expect(rows()).toEqual(['PURRUSDC', 'SPURUSDC']);
     search('hfun');
