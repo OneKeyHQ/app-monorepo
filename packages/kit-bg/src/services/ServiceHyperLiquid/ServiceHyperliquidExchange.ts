@@ -572,7 +572,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   private async getExchangeClientForTrading(
-    options: IOrderAccountGuardOptions = {},
+    options: IOrderAccountGuardOptions & {
+      expectedClient?: ExchangeClient | null;
+    } = {},
   ): Promise<ExchangeClient> {
     const status = await perpsActiveAccountStatusAtom.get();
     if (!status?.canTrade) {
@@ -581,13 +583,17 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       );
     }
 
-    // Never let a previous ready status authorize a different signer.
+    // A switch during order preparation can replace both the client and its ready status.
     const client = this.exchangeClient;
     this._assertExchangeUserAddress(options.expectedAccountAddress);
     this._assertExchangeUserAddress(status.accountAddress ?? undefined);
     const mainSigner =
       this._account?.toLowerCase() === this._userAddress?.toLowerCase();
-    if (mainSigner !== (status.details?.signingMode === 'main')) {
+    if (
+      (options.expectedClient !== undefined &&
+        options.expectedClient !== client) ||
+      mainSigner !== (status.details?.signingMode === 'main')
+    ) {
       throw new OneKeyLocalError(
         appLocale.intl.formatMessage({
           id: ETranslations.active_trading_account_changed__msg,
@@ -1192,6 +1198,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     },
     options: IPlaceOrderRawOptions = {},
   ): Promise<IOrderResponse> {
+    const expectedClient = this._exchangeClient;
     const expectedAccountAddress =
       await this._resolveExpectedAccountAddress(options);
     await this.checkAccountCanTrade();
@@ -1211,6 +1218,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     );
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedClient,
     });
     const requestPayload: IHyperLiquidOrderRequestPayload = {
       orders: formattedOrders,
@@ -1892,6 +1900,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   async placeTwapOrder(
     params: IPlaceTwapOrderParams,
   ): Promise<ITwapOrderResponse> {
+    const expectedClient = this._exchangeClient;
     await this.checkAccountCanTrade();
 
     const precisionMap = await this._getOrderAssetPrecisionMap([
@@ -2013,7 +2022,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
             s: stopPrice ?? null,
           }
         : undefined;
-    const client = await this.getExchangeClientForTrading();
+    const client = await this.getExchangeClientForTrading({ expectedClient });
     const requestPayload = {
       twap: {
         assetId: params.assetId,

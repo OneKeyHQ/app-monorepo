@@ -52,6 +52,7 @@ interface IMockExchangeClient {
     Promise<typeof approvalSuccess>,
     [IBuilderFeeRequest]
   >;
+  twapOrder: jest.Mock;
   twapCancel: jest.Mock;
   cancel: jest.Mock;
 }
@@ -116,6 +117,7 @@ jest.mock('@nktkas/hyperliquid', () => ({
           status: 'ok',
           response: { type: 'cancel', data: { statuses: ['success'] } },
         }),
+        twapOrder: jest.fn(),
         twapCancel: jest.fn().mockResolvedValue({
           status: 'ok',
           response: { type: 'twapCancel', data: { status: 'success' } },
@@ -362,6 +364,49 @@ describe('ServiceHyperliquidExchange account guard', () => {
     type: 'limit' as const,
     expectedAccountAddress: ADDRESS_A,
   };
+
+  it.each([
+    ['order', 'signing mode'],
+    ['twap', 'signing mode'],
+    ['twap', 'account'],
+  ] as const)(
+    'rejects %s if the %s changes during precision lookup',
+    async (kind, change) => {
+      getTradingUniverse.mockImplementationOnce(async () => {
+        if (change === 'account') {
+          await switchTo(ADDRESS_B);
+        } else {
+          await service.setup({
+            userAddress: ADDRESS_A,
+            userAccountId: ADDRESS_A,
+          });
+          mockTradingStatus.mockResolvedValue({
+            canTrade: true,
+            details: { signingMode: 'main', agentOk: false },
+          });
+        }
+        return tradingUniverse;
+      });
+      const pending =
+        kind === 'order'
+          ? service.orderOpen(confirmedOrder)
+          : service.placeTwapOrder({
+              assetId: 0,
+              isBuy: true,
+              size: '1',
+              referencePrice: '100',
+              markPrice: '100',
+              minutes: 5,
+              randomize: false,
+              reduceOnly: false,
+            });
+      await expect(pending).rejects.toThrow(accountChangedMessage);
+      for (const client of mockExchangeClients) {
+        expect(client.order).not.toHaveBeenCalled();
+        expect(client.twapOrder).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('dispatches the confirmed order once when setup rebuilds the same agent client', async () => {
     const reached = createDeferred<void>();
