@@ -982,7 +982,7 @@ class ServiceSend extends ServiceBase {
         : [],
       (tx) => tx.rawTx,
     ).filter((tx) => tx.rawTx !== sanitizedSignedTx.rawTx);
-    await this.broadcastRecords.upsertRecord({
+    const attempt: IBroadcastRecord = {
       uuid: unsignedTx.uuid,
       networkId,
       accountId,
@@ -991,7 +991,31 @@ class ServiceSend extends ServiceBase {
       isBroadcast: false,
       isSettled: false,
       ...(supersededSignedTxs.length ? { supersededSignedTxs } : {}),
-    });
+    };
+    await this.broadcastRecords.upsertRecord(attempt);
+
+    // A cancellation before dispatch must undo only this write. A newer
+    // attempt or an acceptance for the same uuid may already have won.
+    return async () => {
+      const { uuid } = attempt;
+      await this.broadcastRecords.setRawData((data) => {
+        const records = { ...data?.records };
+        const current = records[uuid];
+        if (
+          current &&
+          !current.isBroadcast &&
+          current.attemptedAt === attempt.attemptedAt &&
+          current.signedTx.rawTx === attempt.signedTx.rawTx
+        ) {
+          if (previous) {
+            records[uuid] = previous;
+          } else {
+            delete records[uuid];
+          }
+        }
+        return { records };
+      });
+    };
   }
 
   // `isSettled` is set at once for direct callers (swap, perps deposit,
@@ -2601,13 +2625,10 @@ class ServiceSend extends ServiceBase {
 
       let hasAttemptedBroadcast = false;
       let hasUncertainBroadcast = false;
-      // Set when an attempt failed without the node positively rejecting
-      // the payload (timeout, reset): it may have been accepted, so a later
-      // rejection of the same payload must not erase the record. An attempt
-      // of an earlier call counts too: "nonce already used" for this tx is
-      // then exactly what that attempt having landed looks like, and with
-      // the record gone a retry on a fresh nonce would pay a second time.
-      let hadAmbiguousBroadcastAttempt = hasEarlierAmbiguousAttempt;
+      // Track uncertainty in this submit separately. Cancellation can undo
+      // its write only if none of its requests could have been accepted.
+      // A later rejection must never erase an earlier ambiguous attempt.
+      let hasAmbiguousAttemptThisSubmit = false;
       const broadcastOnce = async () => {
         ensureBroadcastDeadline();
         if (isSwapReviewQuoteExpired()) {
@@ -2660,9 +2681,17 @@ class ServiceSend extends ServiceBase {
           });
           return result;
         } catch (error) {
+          // Only the local transport throws this before dispatch. A network
+          // error still needs a verdict even if the user cancelled in flight.
+          if (
+            isGasAccountSubmit &&
+            error instanceof GasAccountSubmitCancelledError
+          ) {
+            throw error;
+          }
           if (isLocallyCreatedSwapReviewQuoteExpiredError(error)) {
             throw createSwapReviewQuoteExpiredError(
-              !hadAmbiguousBroadcastAttempt,
+              !hasEarlierAmbiguousAttempt && !hasAmbiguousAttemptThisSubmit,
             );
           }
           if (preserveBroadcastTxIdOnError) {
@@ -2697,7 +2726,7 @@ class ServiceSend extends ServiceBase {
               useDefaultRpc,
             }))
           ) {
-            hadAmbiguousBroadcastAttempt = true;
+            hasAmbiguousAttemptThisSubmit = true;
           }
           throw error;
         }
@@ -2817,14 +2846,15 @@ class ServiceSend extends ServiceBase {
       // Nor does a Gas Account submit cancelled by now (while it was being
       // signed) leave one: its retry loop refuses it before the first
       // request, so there is nothing to ask the chain about.
-      if (!vaultSettings.localWallet && !abortController?.signal.aborted) {
-        await this.rememberBroadcastAttempt({
-          unsignedTx,
-          signedTx,
-          networkId,
-          accountId,
-        });
-      }
+      const undoAttempt =
+        !vaultSettings.localWallet && !abortController?.signal.aborted
+          ? await this.rememberBroadcastAttempt({
+              unsignedTx,
+              signedTx,
+              networkId,
+              accountId,
+            })
+          : undefined;
       const { txid } = await runBroadcast().catch(async (error) => {
         // A node that evaluated and refused the payload never held it, so
         // the retry may sign at once instead of waiting for a chain verdict.
@@ -2832,8 +2862,15 @@ class ServiceSend extends ServiceBase {
         // may have been accepted even if the last one hit an expired
         // blockhash.
         if (
+          isGasAccountSubmit &&
+          error instanceof GasAccountSubmitCancelledError &&
+          !hasAmbiguousAttemptThisSubmit
+        ) {
+          await undoAttempt?.();
+        } else if (
           unsignedTx.uuid &&
-          !hadAmbiguousBroadcastAttempt &&
+          !hasEarlierAmbiguousAttempt &&
+          !hasAmbiguousAttemptThisSubmit &&
           ((!hasAttemptedBroadcast &&
             isLocallyCreatedSwapReviewQuoteExpiredError(error)) ||
             (await vault.isSignedTxRejectedByBroadcast(error, {

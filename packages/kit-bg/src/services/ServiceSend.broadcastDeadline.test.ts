@@ -43,17 +43,14 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
 }));
 
 jest.mock('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils', () => ({
-  GasAccountSubmitCancelledError: function GasAccountSubmitCancelledError() {
-    const error = new Error('Gas Account submit cancelled');
-    error.name = 'GasAccountSubmitCancelledError';
-    return error;
-  },
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils')
+  >('@onekeyhq/shared/src/errors/utils/gasAccountErrorUtils'),
   MAX_GAS_ACCOUNT_RETRY_ATTEMPTS: 3,
   abortableWait: jest.fn().mockResolvedValue(undefined),
   getGasAccountErrorCode: (error: { code?: number }) => error.code,
   getGasAccountRetryAfterSec: (error: { retryAfterSec?: number }) =>
     error.retryAfterSec,
-  isGasAccountSubmitCancelledError: () => false,
   shouldDeepRetryGasAccount: ({
     code,
     retryAfterSec,
@@ -127,6 +124,11 @@ import {
 } from '@onekeyhq/shared/types/tx';
 // eslint-disable-next-line import-js/order, import/first
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
+// eslint-disable-next-line import-js/order, import/first
+import {
+  type IBroadcastRecordsDb,
+  SimpleDbEntityBroadcastRecords,
+} from '../dbs/simple/entity/SimpleDbEntityBroadcastRecords';
 // eslint-disable-next-line import-js/order, import/first
 import type { ITransferPayload } from '../vaults/types';
 // eslint-disable-next-line import-js/order, import/first
@@ -831,12 +833,39 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
   });
 
   test.each([
-    ['its first request', 1, 0],
-    ['a retry', 2, 1],
-  ])(
+    ['its first request', 1, 0, false],
+    ['a replacement for an ambiguous payload', 1, 0, true],
+    ['a retry', 2, 1, false],
+  ] as const)(
     'sends nothing for a Gas Account submit cancelled while %s was being prepared',
-    async (_name, cancelledOnAttempt, expectedPosts) => {
+    async (_name, cancelledOnAttempt, expectedPosts, hasPrevious) => {
       const { service, vault, backgroundApi } = makeService();
+      const uuid = 'left-before-dispatch';
+      const broadcastRecords = new SimpleDbEntityBroadcastRecords();
+      let data: IBroadcastRecordsDb = { records: {} };
+      jest
+        .spyOn(broadcastRecords, 'getRawData')
+        .mockImplementation(async () => data);
+      jest
+        .spyOn(broadcastRecords, 'setRawData')
+        .mockImplementation(async (update) => {
+          data = typeof update === 'function' ? await update(data) : update;
+          return data;
+        });
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      const previous = {
+        uuid,
+        networkId,
+        accountId,
+        signedTx: { ...signedTx, rawTx: 'earlier' },
+        supersededSignedTxs: [{ ...signedTx, rawTx: 'oldest' }],
+        attemptedAt: 123,
+        isBroadcast: false,
+        isSettled: false,
+      };
+      if (hasPrevious) {
+        await broadcastRecords.upsertRecord(previous);
+      }
       const post = jest
         .fn()
         .mockRejectedValue({ code: 90_212, retryAfterSec: 1 });
@@ -865,7 +894,13 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
       );
 
       await expect(
-        signAndSend(service, {
+        service.signAndSendTransaction({
+          accountId,
+          networkId,
+          unsignedTx: { ...unsignedTx, uuid },
+          signOnly: false,
+          skipBroadcastRecordCheck: true,
+          hasEarlierAmbiguousAttempt: hasPrevious,
           gasAccountSubmitId: 'left-before-dispatch',
           gasAccountUiState: {
             selectedPayer: 'gasAccount',
@@ -877,6 +912,13 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
         cancelledOnAttempt,
       );
       expect(post).toHaveBeenCalledTimes(expectedPosts);
+      const record = await broadcastRecords.getRecord(uuid);
+      if (expectedPosts) {
+        // The vault could not rule out the first POST.
+        expect(record?.signedTx).toEqual(signedTx);
+      } else {
+        expect(record).toEqual(hasPrevious ? previous : undefined);
+      }
     },
   );
 
