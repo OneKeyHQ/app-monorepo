@@ -37,7 +37,6 @@ import {
   getSwapTwapTotalDurationSeconds,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   SWAP_TWAP_MAX_PARTS,
   SWAP_TWAP_MIN_PARTS,
@@ -559,7 +558,6 @@ export const TwapProviderAndActionSection = memo(
 
     const hasWallet = Boolean(activeAccount?.wallet);
     const hasAddress = Boolean(fromAddressInfo.address);
-    const isWrappedPair = checkWrappedTokenPair({ fromToken, toToken });
     const hasPositiveAmount = useMemo(() => {
       const bn = new BigNumber(fromAmount);
       return bn.isFinite() && bn.gt(0);
@@ -693,7 +691,7 @@ export const TwapProviderAndActionSection = memo(
           },
         };
       }
-      if (isWrappedPair || fromToken.networkId !== toToken.networkId) {
+      if (fromToken.networkId !== toToken.networkId) {
         return {
           label: intl.formatMessage({
             id: ETranslations.swap_page_alert_no_provider_supports_trade,
@@ -774,7 +772,6 @@ export const TwapProviderAndActionSection = memo(
       hasAddress,
       hasWallet,
       intl,
-      isWrappedPair,
       onReviewPress,
       quote,
       quoteLoading,

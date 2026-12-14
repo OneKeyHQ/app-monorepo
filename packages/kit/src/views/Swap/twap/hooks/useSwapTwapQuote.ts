@@ -25,7 +25,6 @@ import {
   getSwapTwapTotalDurationSeconds,
   validateSwapTwapForm,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   SWAP_TWAP_MAX_PARTS,
   SWAP_TWAP_MIN_INTERVAL_SECONDS,
@@ -213,7 +212,6 @@ export function useSwapTwapQuote({
       !fromToken ||
       !toToken ||
       fromToken.networkId !== toToken.networkId ||
-      checkWrappedTokenPair({ fromToken, toToken }) ||
       !amount.isFinite() ||
       amount.lte(0) ||
       !Number.isInteger(numberOfParts) ||
