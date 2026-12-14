@@ -211,7 +211,12 @@ export function buildSwapTokenNativeListSnapshot({
         leading: {
           kind: 'token',
           image: item.logoURI
-            ? { uri: item.logoURI, width: 40, height: 40 }
+            ? {
+                uri: item.logoURI,
+                width: 40,
+                height: 40,
+                loadingStrategy: 'skeleton',
+              }
             : undefined,
           ...tokenFallback(item.symbol),
         },
@@ -412,8 +417,15 @@ export function buildSwapTokenNativeListSnapshot({
       ...(favoriteStar && !member ? { leadingAction: favoriteStar } : {}),
       leading: {
         kind: 'token',
+        // Logos of other networks' tokens are often not loaded yet: show a
+        // placeholder rather than a blank spot until they arrive.
         image: token.logoURI
-          ? { uri: token.logoURI, width: 40, height: 40 }
+          ? {
+              uri: token.logoURI,
+              width: 40,
+              height: 40,
+              loadingStrategy: 'skeleton',
+            }
           : undefined,
         networkImage: token.networkLogoURI
           ? { uri: token.networkLogoURI, width: 16, height: 16 }
