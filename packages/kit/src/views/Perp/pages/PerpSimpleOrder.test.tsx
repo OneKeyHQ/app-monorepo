@@ -257,12 +257,16 @@ const Box = ({
   testID,
   onPress,
   disabled,
+  loading,
+  opacity,
   variant,
   collapsable,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
+  loading?: boolean;
+  opacity?: number;
   variant?: string;
   collapsable?: boolean;
 }>) =>
@@ -272,6 +276,8 @@ const Box = ({
       data-testid={testID}
       onClick={onPress}
       disabled={disabled}
+      data-loading={loading}
+      data-opacity={opacity}
       data-variant={variant}
     >
       {children}
@@ -854,6 +860,34 @@ it.each([
   const view = render(<PerpSimpleOrder />);
   const header = within(view.getByTestId('perps-simple-order-token-selector'));
   expect(header.getByText(`${direction} BTC`)).toBeTruthy();
+});
+
+it('shows initial loading only on the order action while keeping leverage and size locked', async () => {
+  setManualAmount('');
+  testStore.set(publishedFrameAtom, { ...buildAssetData(), coin: 'ETH' });
+  const page = render(<PerpSimpleOrder />);
+  const leverage = page.getByTestId('perps-simple-leverage');
+  const slider = page.getByRole('slider');
+  const action = page.getByTestId('perps-simple-submit');
+
+  expect(leverage.hasAttribute('disabled')).toBe(true);
+  expect(leverage.dataset.opacity).toBe('1');
+  expect(slider.getAttribute('aria-disabled')).toBe('true');
+  expect(slider.style.opacity).toBe('1');
+  expect(action.dataset.loading).toBe('true');
+  expect(action.textContent).toBe(ETranslations.tray_loading_title);
+  expect(action.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(leverage);
+  tapPercentage(page, 50);
+  expect(showDialog).not.toHaveBeenCalled();
+  expect(slider.getAttribute('aria-valuenow')).toBe('0');
+
+  await publishAssetFrame();
+  expect(leverage.hasAttribute('disabled')).toBe(false);
+  expect(slider.getAttribute('aria-disabled')).toBe('false');
+  expect(slider.style.opacity).toBe('1');
+  expect(action.dataset.loading).toBe('false');
+  expect(action.hasAttribute('disabled')).toBe(true);
 });
 
 it('paints the selected slider gradient over the light track color', () => {
