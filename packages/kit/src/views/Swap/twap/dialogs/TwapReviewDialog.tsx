@@ -30,7 +30,6 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
-  formatSwapTwapDuration,
   getSwapTwapPriceCap,
   getSwapTwapTotalDurationSeconds,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -65,6 +64,7 @@ import {
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
+  formatTwapDuration,
   formatTwapNumber,
 } from '../utils/twapDisplayUtils';
 
@@ -471,8 +471,8 @@ function TwapReviewDialogContent({
       { id: ETranslations.swap_twap_schedule_summary__desc },
       {
         count: partsCount,
-        interval: formatSwapTwapDuration(stepSeconds),
-        duration: formatSwapTwapDuration(totalDuration),
+        interval: formatTwapDuration(intl, stepSeconds),
+        duration: formatTwapDuration(intl, totalDuration),
       },
     );
   }, [
