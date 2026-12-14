@@ -25070,6 +25070,7 @@
     "packages/kit/src/views/Discovery/utils/bitrefillUtils.ts": 23997,
     "packages/kit/src/views/Discovery/utils/computeAliveWebViewIds.ts": 8861,
     "packages/kit/src/views/Discovery/utils/explorerUtils.ts": 22477,
+    "packages/kit/src/views/Discovery/utils/justLendMobileConnect.ts": 14825,
     "packages/kit/src/views/Discovery/utils/pageThemeColor.ts": 8732,
     "packages/kit/src/views/Discovery/utils/screenshot.ts": 16816,
     "packages/kit/src/views/Discovery/utils/searchDebugSnapshot.ts": 20539,
