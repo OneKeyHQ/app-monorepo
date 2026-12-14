@@ -77,6 +77,7 @@ import {
 import { providerApiLoaders } from '../providers/backgroundProviders';
 import {
   devSettingsPersistAtom,
+  getDevSettingsNewConfirmLayout,
   settingsPersistAtom,
 } from '../states/jotai/atoms';
 import { vaultFactory } from '../vaults/factory';
@@ -682,7 +683,7 @@ class ServiceDApp extends ServiceBase {
     return result;
   }
 
-  // The new confirm page opens in its own sheet on iPhone and Android, behind the dev setting for now. Android tablets
+  // The new confirm page opens in its own sheet on iPhone and Android. Android tablets
   // keep the modal: the main runtime moves the request back (navigateModalFromBackground), as only it can tell them.
   async shouldOpenInConfirmSheet() {
     const hasConfirmSheet =
@@ -692,9 +693,7 @@ class ServiceDApp extends ServiceBase {
       return false;
     }
     const devSettings = await devSettingsPersistAtom.get();
-    return Boolean(
-      devSettings.enabled && devSettings.settings?.newConfirmLayout,
-    );
+    return getDevSettingsNewConfirmLayout(devSettings);
   }
 
   @backgroundMethod()
