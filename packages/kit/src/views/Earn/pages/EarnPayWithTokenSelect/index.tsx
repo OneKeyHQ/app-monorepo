@@ -89,6 +89,7 @@ import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccoun
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { useIsEarnPhoneSheet } from '../../earnPhoneRollout';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
+import { getUSDaiPaymentToken } from '../../utils/usdAiOtherStrategy';
 import {
   buildPayWithPickerHeldDeFiKey,
   buildPayWithPickerRequestKey,
@@ -273,12 +274,27 @@ function EarnPayWithTokenSelectPage() {
     selectedToken,
     selectedPayWithAccountId,
     verifiedBalance,
-    acrossNetworks = false,
+    acrossNetworks: allowAcrossNetworks = false,
+    usdAiOnly = false,
     heldTokens,
     accountIdByNetwork,
     externalOwner,
     onSelect,
   } = route.params;
+  const acrossNetworks = allowAcrossNetworks && !usdAiOnly;
+  const acceptsToken = useCallback(
+    (token: ISwapToken) =>
+      !usdAiOnly ||
+      (token.networkId === depositNetworkId &&
+        Boolean(
+          getUSDaiPaymentToken({
+            networkId: token.networkId,
+            address: token.contractAddress,
+            isNative: token.isNative,
+          }),
+        )),
+    [depositNetworkId, usdAiOnly],
+  );
   const isCapturedOwnerCurrent = useSyncExternalStore(
     externalOwner?.subscribe ?? subscribeNoOwner,
     externalOwner?.isCurrent ?? isNoOwnerCurrent,
@@ -413,14 +429,15 @@ function EarnPayWithTokenSelectPage() {
   const network = useLockedNetwork(
     isAllNetworksView ? depositNetworkId : networkId,
   );
-  const showLpTokenFilterSwitch = isPayWithPickerLpFilterShown({
+  const supportsLpFilter = isPayWithPickerLpFilterShown({
     networkId,
     network,
   });
+  const showLpTokenFilterSwitch = supportsLpFilter && !usdAiOnly;
   const showLpTokensOnly = showLpTokenFilterSwitch
     ? tokenSelectorFilter.swapShowLpTokensOnly
     : false;
-  const requestLpToken = showLpTokenFilterSwitch ? showLpTokensOnly : undefined;
+  const requestLpToken = supportsLpFilter ? showLpTokensOnly : undefined;
   const handleLpTokenFilterChange = useCallback(
     (value: boolean) => {
       setTokenSelectorFilter((prev) => ({
@@ -786,7 +803,8 @@ function EarnPayWithTokenSelectPage() {
   // the list itself doesn't carry it
   const networkLogoURI = network?.logoURI;
   const badgedTokens = useMemo(() => {
-    const tokens = shownTokens ?? NO_TOKENS;
+    const list = shownTokens ?? NO_TOKENS;
+    const tokens = usdAiOnly ? list.filter(acceptsToken) : list;
     return tokens.map((token) => {
       const current = withPayWithAccount(
         !isAllNetworksView && accountId === depositAccountId
@@ -798,11 +816,13 @@ function EarnPayWithTokenSelectPage() {
         : { ...current, networkLogoURI };
     });
   }, [
+    acceptsToken,
     accountId,
     depositAccountId,
     isAllNetworksView,
     networkLogoURI,
     shownTokens,
+    usdAiOnly,
     withPayWithAccount,
     withVerifiedBalance,
   ]);
@@ -827,8 +847,16 @@ function EarnPayWithTokenSelectPage() {
     const tokens = isAllNetworksView
       ? NO_TOKENS
       : (swapPopularTokens[networkId] ?? []);
+    if (usdAiOnly) return tokens.filter(acceptsToken);
     return payWithAccountId ? tokens.map(withPayWithAccount) : tokens;
-  }, [isAllNetworksView, networkId, payWithAccountId, withPayWithAccount]);
+  }, [
+    acceptsToken,
+    isAllNetworksView,
+    networkId,
+    payWithAccountId,
+    usdAiOnly,
+    withPayWithAccount,
+  ]);
   const showPopularTokens =
     popularTokens.length > 0 &&
     !keyword &&
@@ -983,6 +1011,7 @@ function EarnPayWithTokenSelectPage() {
   const checkRiskToken = useSwapTokenRiskCheck();
   const handleSelectToken = useCallback(
     async (token: IEarnPayWithToken) => {
+      if (!acceptsToken(token)) return;
       if (
         externalOwner &&
         (ownerSelectionPending.current || !screenNavigation.isFocused())
@@ -1034,6 +1063,7 @@ function EarnPayWithTokenSelectPage() {
                 (fromRisk ? !isRiskFocused() : !screenNavigation.isFocused()))
             )
               return;
+            if (!acceptsToken(token)) return;
             ownerSelectionRevision.current += 1;
             navigation.popStack();
             onSelect(token);
@@ -1064,6 +1094,7 @@ function EarnPayWithTokenSelectPage() {
       }
     },
     [
+      acceptsToken,
       acrossNetworks,
       checkRiskToken,
       externalOwner,

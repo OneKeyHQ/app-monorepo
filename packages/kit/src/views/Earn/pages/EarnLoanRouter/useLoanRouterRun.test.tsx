@@ -120,9 +120,6 @@ jest.mock('../EarnRouter/earnFundingRegistry', () => {
   const mockedGetEarnFunding = jest.fn();
   const mockedRefreshEarnFunding = jest.fn();
   const mockedUseEarnFunding = jest.fn();
-  // As the registry has it: a claim with no hash holds nothing
-  const held = (funding?: { status: string }) =>
-    funding && funding.status !== 'unknown' ? funding : undefined;
   return {
     completeEarnFunding: jest.fn(),
     recoverEarnFundingDestination: jest.fn(),
@@ -132,10 +129,10 @@ jest.mock('../EarnRouter/earnFundingRegistry', () => {
     reserveEarnFunding: jest.fn(),
     settleEarnFunding: jest.fn(),
     useEarnFunding: mockedUseEarnFunding,
+    isEarnFundingActive: () => false,
     isEarnFundingHeld: (scope: string) =>
-      Boolean(held(mockedGetEarnFunding(scope) ?? mockedUseEarnFunding(scope))),
-    readHeldEarnFunding: async (scope: string) =>
-      held(await mockedRefreshEarnFunding(scope)),
+      Boolean(mockedGetEarnFunding(scope) ?? mockedUseEarnFunding(scope)),
+    readHeldEarnFunding: mockedRefreshEarnFunding,
   };
 });
 jest.mock('../EarnRouter/earnFundingTxReaders', () => ({
@@ -1661,9 +1658,9 @@ it('looks a claim with no hash up by its uuid on opening, then settles the suppl
   const { result, rerender } = renderHook(() =>
     useLoanRouterRun({ ...plan, onDone: jest.fn() }),
   );
-  // The claim alone holds nothing
-  expect(result.current.isRunning).toBe(false);
-  expect(result.current.canReconcile).toBe(false);
+  // Rechecking the uuid is allowed while another send is blocked.
+  expect(result.current.isRunning).toBe(true);
+  expect(result.current.canReconcile).toBe(true);
   await waitFor(() =>
     expect(recoverEarnFundingDestination).toHaveBeenCalledWith(supplyKey),
   );
@@ -2775,7 +2772,7 @@ describe('a send whose outcome is unknown', () => {
         >
       >);
 
-  it('holds nothing for a send whose result was lost: the next press takes its place', async () => {
+  it('allows recovery but no second send when the wallet stopped responding', async () => {
     buildBorrow();
     confirm.mockImplementationOnce(
       async ({ onBeforeSend, onConfirmationFail, onCancel }) => {
@@ -2795,7 +2792,7 @@ describe('a send whose outcome is unknown', () => {
     confirm.mockImplementationOnce(async ({ onCancel }) => {
       onCancel?.();
     });
-    const { result, unmount } = renderHook(() =>
+    const { result, unmount, rerender } = renderHook(() =>
       useLoanRouterRun({ ...lostPlan, onDone: jest.fn() }),
     );
     const press = () =>
@@ -2807,26 +2804,28 @@ describe('a send whose outcome is unknown', () => {
         }),
       );
     await press();
-    // The claim stays for its uuid, and holds nothing
+    // The mock store does not publish changes to React.
+    rerender(undefined);
+    // The claim remains owned by the original uuid.
     expect(store.get(lostBorrowKey)).toEqual(
       expect.objectContaining({
         status: 'unknown',
         destinationRecovery: expect.objectContaining({ uuid: 'borrow-uuid' }),
       }),
     );
-    expect(result.current.isRunning).toBe(false);
-    expect(result.current.canReconcile).toBe(false);
-    expect(result.current.pendingStep).toBeUndefined();
+    expect(result.current.isRunning).toBe(true);
+    expect(result.current.canReconcile).toBe(true);
+    expect(result.current.pendingStep).toBe('borrow');
     expect(Toast.error).not.toHaveBeenCalled();
     await press();
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenCalledTimes(1);
     unmount();
 
     const reopened = renderHook(() =>
       useLoanRouterRun({ ...lostPlan, onDone: jest.fn() }),
     );
-    expect(reopened.result.current.isRunning).toBe(false);
-    expect(reopened.result.current.canReconcile).toBe(false);
+    expect(reopened.result.current.isRunning).toBe(true);
+    expect(reopened.result.current.canReconcile).toBe(true);
   });
 
   it('leaves the confirmation open after a failed attempt and takes the next Confirm', async () => {
@@ -2864,18 +2863,18 @@ describe('a send whose outcome is unknown', () => {
       pending?.onCancel?.();
       await running;
     });
-    expect(result.current.isRunning).toBe(false);
+    expect(result.current.isRunning).toBe(true);
     expect(result.current.phase).toBe('idle');
   });
 
-  it('does not hold the form on a restored claim with no hash', async () => {
+  it('keeps a restored claim without a recovery UUID pending', async () => {
     store.set(supplyKey, { status: 'unknown', intentAmount: '10' });
     const { result } = renderHook(() =>
       useLoanRouterRun({ ...plan, onDone: jest.fn() }),
     );
-    expect(result.current.isRunning).toBe(false);
+    expect(result.current.isRunning).toBe(true);
     expect(result.current.canReconcile).toBe(false);
-    expect(result.current.pendingStep).toBeUndefined();
+    expect(result.current.pendingStep).toBe('supply');
   });
 
   it('keeps a submitted send running', async () => {

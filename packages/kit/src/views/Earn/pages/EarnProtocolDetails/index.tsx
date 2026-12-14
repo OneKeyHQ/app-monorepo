@@ -129,6 +129,7 @@ import { useStakingPendingTxs } from '../../hooks/useStakingPendingTxs';
 import { shouldHandEarnWindowsToExpandTab } from '../../openExtensionEarnHomeInExpandTab';
 import { getEarnProtocol } from '../../protocols';
 import { isEarnDepositOffer } from '../../utils/availableAssetsUtils';
+import { USD_AI_USDC_PAY_KEY } from '../../utils/usdAiOtherStrategy';
 import {
   getEtherFiManagedRedeem,
   isActivationPending,
@@ -1514,6 +1515,9 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         networkId,
         symbol,
         provider: normalizedProvider.toLowerCase(), // Keep lowercase for API consistency
+        ...(routeParams.earnPayUsdc === '1'
+          ? { payKey: USD_AI_USDC_PAY_KEY }
+          : {}),
         vault,
         utm: earnUtils.normalizeEarnUtmParams(routeParams),
       };
@@ -1974,6 +1978,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
           provider,
           vault: protocolVault,
           tab,
+          payKey: tab === 'deposit' ? resolvedParams.payKey : undefined,
           utm,
           tokenImageUri: tokenInfo?.token?.logoURI,
           // Redeem leaves this page for the modal; without this the balances
@@ -1991,6 +1996,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
       symbol,
       provider,
       vault,
+      resolvedParams.payKey,
       utm,
       tokenInfo?.token?.logoURI,
     ],
@@ -2024,6 +2030,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         networkId,
         logoURI: headerTokenLogoURI,
         offerKey: panelOfferKey,
+        payKey: resolvedParams.payKey,
         onSuccess: handleActionSuccess,
         fromVaultPage: true,
         utm,
@@ -2039,6 +2046,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     isEarnPhoneSheet,
     networkId,
     panelOfferKey,
+    resolvedParams.payKey,
     symbol,
     utm,
   ]);

@@ -136,3 +136,59 @@ describe('an order paid by a transfer to the provider', () => {
     ).rejects.toMatchObject({ reason: 'noRoute' });
   });
 });
+
+it.each([
+  [
+    'SwapSwft',
+    { swftOrder: { platformAddr: 'test-desk', depositCoinAmt: '0.011' } },
+  ],
+  [
+    'Changelly',
+    {
+      changellyOrder: {
+        payinAddress: 'test-desk',
+        amountExpectedFrom: '0.011',
+      },
+    },
+  ],
+  [
+    'THORSwap',
+    {
+      thorSwapCallData: { vault: 'test-desk', amount: '1100000', memo: 'test' },
+    },
+  ],
+])(
+  'rejects %s when the BTC transfer exceeds the reviewed amount',
+  async (provider, data) => {
+    const coin = {
+      networkId: 'btc--0',
+      symbol: 'BTC',
+      decimals: 8,
+      isNative: true,
+      contractAddress: '',
+    };
+    const payer = {
+      ...account,
+      networkId: coin.networkId,
+      address: 'test-payer',
+      accountId: 'test-btc',
+    };
+    const result = {
+      ...quote,
+      info: { provider, providerName: provider },
+      fromTokenInfo: coin,
+      fromAmount: '0.01',
+    };
+    mockFetchBuildTx.mockResolvedValue({ result, ...data, orderId: 'fixture' });
+    await expect(
+      prepareEarnSwap({
+        ...request,
+        amount: '0.01',
+        quote: result,
+        account: payer,
+        fromToken: coin,
+        allowsDeskOrder: true,
+      }),
+    ).rejects.toMatchObject({ reason: 'unsupported' });
+  },
+);

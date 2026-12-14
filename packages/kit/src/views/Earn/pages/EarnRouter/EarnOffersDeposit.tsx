@@ -29,6 +29,7 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioInvestmentsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EModalStakingRoutes,
@@ -938,6 +939,16 @@ function EarnOffersDepositContent({
       const place = payPlaceOf(offer);
       if (!place?.networkId) {
         return undefined;
+      }
+      if (
+        offer.kind === 'protocol' &&
+        earnUtils.isUSDaiProvider({ providerName: offer.item.provider.name })
+      ) {
+        return place.networkId === getNetworkIdsMap().arbitrum &&
+          place.networkId === getOfferNetworkId(offer) &&
+          place.symbol.toLowerCase() === 'usdc'
+          ? 'swap'
+          : undefined;
       }
       if (place.networkId !== getOfferNetworkId(offer)) {
         return 'bridge';

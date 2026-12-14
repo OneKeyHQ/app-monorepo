@@ -472,15 +472,12 @@ jest.mock('./earnFundingRegistry', () => ({
   EarnFundingUnavailableError: jest.requireActual<
     typeof import('./earnFundingRegistry')
   >('./earnFundingRegistry').EarnFundingUnavailableError,
-  // As the registry has it: a claim with no hash holds nothing, unless this
-  // runtime has its confirmation open
-  isEarnFundingHeld: () =>
-    Boolean(
-      mockRetainedFunding &&
-      (mockRetainedFunding.status !== 'unknown' || mockOwnConfirmationOpen),
-    ),
+  isEarnFundingActive: () => mockOwnConfirmationOpen,
 }));
 jest.mock('./earnRouterSwap', () => ({
+  createEarnSwapSendGuard:
+    jest.requireActual<typeof import('./earnRouterSwap')>('./earnRouterSwap')
+      .createEarnSwapSendGuard,
   EarnSwapError: class EarnSwapError extends Error {
     reason: string;
 
@@ -681,7 +678,8 @@ describe.each([
     });
 
     it.each([
-      [undefined, '7'],
+      [undefined, undefined],
+      ['8', '7'],
       ['3.25', '3.25'],
     ])(
       'carries on with a funded swap by its record, bounded by its receipt (receipt amount %s)',
@@ -710,6 +708,12 @@ describe.each([
         expect(mockReadSwapCredit).toHaveBeenCalledWith(
           expect.objectContaining({ txId: 'old-swap' }),
         );
+        if (!expected) {
+          expect(mockReadBalance).not.toHaveBeenCalled();
+          expect(onSwapped).not.toHaveBeenCalled();
+          expect(mockFinishUnquantified).not.toHaveBeenCalled();
+          return;
+        }
         expect(mockReadBalance).toHaveBeenCalledTimes(1);
         expect(onSwapped).toHaveBeenCalledTimes(1);
         expect(onSwapped).toHaveBeenCalledWith(
@@ -762,6 +766,7 @@ describe.each([
         receivedAmount: '7',
       };
       mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+      mockReadSwapCredit.mockResolvedValue({ type: 'credit', amount: '7' });
       mockReadBalance.mockResolvedValue('0');
       const onSwapped = jest.fn();
       render(
@@ -813,7 +818,7 @@ describe.each([
       expect(openPicker).toHaveBeenCalledTimes(1);
     });
 
-    it('shows Pending only for a swap on its way', async () => {
+    it('shows Pending for submitted and unresolved swaps', async () => {
       mockRetainedFunding = { status: 'preparing' };
       const draw = () => (
         <EarnRouterSwapDepositForm
@@ -826,10 +831,9 @@ describe.each([
       const view = render(draw());
       await act(async () => Promise.resolve());
       expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
-      // A claim with no hash holds nothing and says nothing
       mockRetainedFunding = { status: 'unknown' };
       view.rerender(draw());
-      expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
       expect(
         screen.queryByTestId('earn-router-funding-unknown-recheck'),
       ).toBeNull();
@@ -861,7 +865,7 @@ describe.each([
       await act(async () => jest.advanceTimersByTimeAsync(350));
     };
 
-    it('does not hold the form on a swap claim with no hash, here or after reopening', async () => {
+    it('blocks another swap on a claim with no hash, here or after reopening', async () => {
       mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
       mockRetainedFunding = { status: 'unknown' };
       mockRefreshFunding.mockImplementation(async () => mockRetainedFunding);
@@ -870,26 +874,25 @@ describe.each([
       );
       const view = render(draw());
       await settleQuote();
-      expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
       expect(
         screen.queryByTestId('earn-router-funding-unknown-recheck'),
       ).toBeNull();
-      expect(action().disabled).toBe(false);
-      // The press goes on: nothing to look up, and the claim holds nothing
+      expect(action().disabled).toBe(true);
       await act(async () => fireEvent.click(action()));
       expect(mockRecoverSwapFunding).not.toHaveBeenCalled();
-      expect(mockReserveFunding).toHaveBeenCalledTimes(1);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
 
       view.unmount();
       render(draw());
       await settleQuote();
-      expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
-      expect(action().disabled).toBe(false);
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
+      expect(action().disabled).toBe(true);
     });
 
     it.each([
       ['found: it is the pending swap it is, and nothing new is sent', true],
-      ['not found: the press sends a new swap', false],
+      ['not found: recheck without a new swap', false],
     ])(
       'looks a lost swap up by its uuid on opening and at the press (%s)',
       async (_case, isFound) => {
@@ -907,17 +910,19 @@ describe.each([
         await settleQuote();
         const lookedUp = mockRecoverSwapFunding.mock.calls.length;
         expect(lookedUp).toBeGreaterThan(0);
-        // Until it is found the form is free
-        expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
-        expect(action().disabled).toBe(false);
+        expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
         if (isFound) {
-          mockRecoverSwapFunding.mockImplementationOnce(async () => {
+          mockReconcile.mockImplementationOnce(async () => {
             mockRetainedFunding = { status: 'submitted', txId: 'swap' };
           });
         }
-        await act(async () => fireEvent.click(action()));
-        expect(mockRecoverSwapFunding).toHaveBeenCalledTimes(lookedUp + 1);
-        expect(mockReserveFunding).toHaveBeenCalledTimes(isFound ? 0 : 1);
+        await act(async () =>
+          fireEvent.click(
+            screen.getByRole('button', { name: 'global.refresh' }),
+          ),
+        );
+        expect(mockReconcile).toHaveBeenCalledTimes(1);
+        expect(mockReserveFunding).not.toHaveBeenCalled();
         view.rerender(draw());
         if (isFound) {
           expect(
@@ -936,10 +941,10 @@ describe.each([
       const view = render(draw());
       await settleQuote();
       expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
-      // A claim with no hash is Pending only while its confirmation is open
+      // A pending claim remains visible before and after the local confirmation.
       mockRetainedFunding = { status: 'unknown' };
       view.rerender(draw());
-      expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
       mockOwnConfirmationOpen = true;
       view.rerender(draw());
       expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();

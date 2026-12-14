@@ -51,6 +51,7 @@ import { showEarnErrorToast } from '../../components/EarnWaysRow/earnErrorToast'
 import {
   completeEarnFunding,
   getEarnFunding,
+  isEarnFundingActive,
   isEarnFundingHeld,
   readHeldEarnFunding,
   recoverEarnFundingDestination,
@@ -319,28 +320,19 @@ export function useLoanRouterRun({
   const borrowKey = ownerPlan
     ? loanOperationKey(ownerPlan, 'borrow')
     : undefined;
-  const savedApproval = useEarnFunding(approvalKey);
-  const savedSupply = useEarnFunding(supplyKey);
-  const savedDelegation = useEarnFunding(delegationKey);
-  const savedBorrow = useEarnFunding(borrowKey);
-  // A send on its way or landed, or a confirmation this runtime has open. A
-  // claim with no hash holds nothing otherwise: the next press takes its place
-  const heldFunding = <T>(key: string | undefined, funding: T) =>
-    key && isEarnFundingHeld(key) ? funding : undefined;
-  const approvalFunding = heldFunding(approvalKey, savedApproval);
-  const supplyFunding = heldFunding(supplyKey, savedSupply);
-  const delegationFunding = heldFunding(delegationKey, savedDelegation);
-  const borrowFunding = heldFunding(borrowKey, savedBorrow);
-  // Such a claim is a send that never went out, or one whose result was lost.
-  // Its uuid tells which: found, it is the pending send it is
+  const approvalFunding = useEarnFunding(approvalKey);
+  const supplyFunding = useEarnFunding(supplyKey);
+  const delegationFunding = useEarnFunding(delegationKey);
+  const borrowFunding = useEarnFunding(borrowKey);
+  // Recovery can still look up a send after its local confirmation ends.
   const staleClaims = [
-    [approvalKey, savedApproval, approvalFunding] as const,
-    [supplyKey, savedSupply, supplyFunding] as const,
-    [delegationKey, savedDelegation, delegationFunding] as const,
-    [borrowKey, savedBorrow, borrowFunding] as const,
+    [approvalKey, approvalFunding] as const,
+    [supplyKey, supplyFunding] as const,
+    [delegationKey, delegationFunding] as const,
+    [borrowKey, borrowFunding] as const,
   ]
-    .map(([key, saved, held]) =>
-      key && !held && saved?.status === 'unknown'
+    .map(([key, saved]) =>
+      key && !isEarnFundingActive(key) && saved?.status === 'unknown'
         ? [key, saved.destinationRecovery?.uuid]
         : undefined,
     )
@@ -428,7 +420,7 @@ export function useLoanRouterRun({
           }
         };
         // Nothing was sent: the claim goes. A send that may be out leaves the
-        // stored claim with its uuid, for a later look-up or the next press
+        // stored claim with its uuid for later recovery
         const close = (error?: unknown) => {
           if (accepted) return;
           if (sendObserved) uncertain = true;
@@ -564,17 +556,22 @@ export function useLoanRouterRun({
               return;
             }
             accepted = true;
-            await reservation.markSubmitted(fact.txid);
-            if (stakingInfo) {
-              await recordLateOrder({
-                fact,
-                accountId: plan.networkAccountId,
-                networkId: plan.route.market.networkId,
-                stakeInfo: stakingInfo,
-                orderId,
-              });
+            try {
+              await reservation.markSubmitted(fact.txid);
+              if (stakingInfo) {
+                await recordLateOrder({
+                  fact,
+                  accountId: plan.networkAccountId,
+                  networkId: plan.route.market.networkId,
+                  stakeInfo: stakingInfo,
+                  orderId,
+                });
+              }
+              settle(fact.txid);
+            } catch (error) {
+              fail(error);
+              throw error;
             }
-            settle(fact.txid);
           },
           // The confirmation never opened
           onFail: (error) => close(error),
@@ -1652,7 +1649,8 @@ export function useLoanRouterRun({
         : undefined,
     canReconcile:
       canExposeOwner &&
-      ((phase === 'landing' && borrowFunding?.status === 'funded') ||
+      (staleClaims.length > 0 ||
+        (phase === 'landing' && borrowFunding?.status === 'funded') ||
         [approvalFunding, supplyFunding, delegationFunding, borrowFunding].some(
           (item) => item?.status === 'submitted',
         )),

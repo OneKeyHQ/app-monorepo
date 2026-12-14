@@ -115,6 +115,7 @@ describe('Earn provider policies', () => {
   it.each([
     ['Native', 'retain-selected-wrap', false, true, 'asset'],
     ['EtherFi', 'fail-closed', true, true, 'shares'],
+    ['USDai', 'retain-selected-wrap', false, false, 'shares'],
     ['Pendle', 'retain-selected-wrap', false, false, 'asset'],
     ['other', 'retain-selected-wrap', false, false, 'asset'],
   ] as const)(

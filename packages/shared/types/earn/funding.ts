@@ -71,8 +71,7 @@ export type IEarnFundingReplaceTx = {
 };
 
 export type IEarnFundingState = (
-// A claim made before its send, with no hash yet: it holds nothing, and
-// the next claim of its scope takes its place
+// An unconfirmed send still owns its scope until accepted or safely cancelled.
 | { status: 'unknown' }
   | {
       status: 'submitted';
@@ -90,6 +89,8 @@ export type IEarnFundingState = (
 export type IEarnFundingChange =
   | ({
       type: 'claim';
+      group?: string;
+      startsGroup?: true;
       attemptId: string;
       source?: IEarnFundingReceipt;
     } & IEarnFundingIntent)

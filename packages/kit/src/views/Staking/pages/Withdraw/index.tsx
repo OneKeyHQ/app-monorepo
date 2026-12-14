@@ -70,8 +70,10 @@ const WithdrawPage = () => {
 
   const providerName = protocolInfo?.provider || provider || '';
   const isCancelWithdrawal = withdrawType === 'cancel';
+  const protocol = getEarnProtocol(providerName);
+  const vaultShares = protocol.getWithdrawShareSource() === 'vault';
   const amountUnit =
-    getEarnProtocol(providerName).getWithdrawAmountUnit() === 'shares'
+    protocol.getWithdrawAmountUnit() === 'shares' && !isCancelWithdrawal
       ? 'shares'
       : undefined;
   const shareInput = useMemo(
@@ -150,8 +152,7 @@ const WithdrawPage = () => {
   });
   const { assets, selectedAsset, selectAsset, status, retry } =
     useEarnWithdrawAssets({
-      enabled:
-        !isCancelWithdrawal && amountUnit === 'shares' && shareInput.ready,
+      enabled: !vaultShares && amountUnit === 'shares' && shareInput.ready,
       accountId,
       networkId,
       provider: providerName,
@@ -160,9 +161,10 @@ const WithdrawPage = () => {
     });
   const outputTokenAddress = resolveStakeTokenAddress(selectedAsset?.info);
   const withdrawAssetsReady =
-    isCancelWithdrawal ||
     amountUnit !== 'shares' ||
-    Boolean(shareInput.ready && requestSymbol && selectedAsset?.info);
+    Boolean(
+      shareInput.ready && requestSymbol && (vaultShares || selectedAsset?.info),
+    );
 
   const handleOpenReceiveTokenSelector = useCallback(() => {
     if (!accountId || !requestSymbol || !withdrawAssetsReady) return;
@@ -221,6 +223,7 @@ const WithdrawPage = () => {
     const withdrawApprove = protocolInfo?.withdrawApprove;
     if (
       isCancelWithdrawal ||
+      vaultShares ||
       !withdrawApprove?.tokenAddress ||
       !token ||
       (amountUnit === 'shares' && !shareInput.ready)
@@ -243,6 +246,7 @@ const WithdrawPage = () => {
   }, [
     amountUnit,
     isCancelWithdrawal,
+    vaultShares,
     protocolInfo?.protocolInputDecimals,
     protocolInfo?.withdrawApprove,
     shareInput.ready,
@@ -316,7 +320,7 @@ const WithdrawPage = () => {
       taskAccountAddress?: string;
       workflowHandoff?: IUniversalWithdrawWorkflowHandoff;
     }) => {
-      if (amountUnit === 'shares' && !withdrawAssetsReady) return false;
+      if (!withdrawAssetsReady) return false;
       withdrawAbortRef.current?.abort();
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;

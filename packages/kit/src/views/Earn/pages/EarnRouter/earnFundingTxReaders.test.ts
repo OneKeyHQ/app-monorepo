@@ -72,17 +72,23 @@ describe('createEarnFundingTxReaders', () => {
     ...overrides,
   });
 
-  // The node's view. It has no finalized block to give, as the networks
-  // without that tag: no read may ask for one
+  // The node's view; each head read takes the next of `heads`
   function mockChain({
     receipt = receiptOf(),
     chainId = '0x1',
+    block = { number: '0x5', hash: BLOCK },
+    heads = ['0x9'],
+    finalizedHash = BLOCK,
     count = '0x8',
   }: {
     receipt?: unknown;
     chainId?: string;
+    block?: unknown;
+    heads?: (string | null)[];
+    finalizedHash?: string;
     count?: string | null;
   }) {
+    let headReads = 0;
     mockRpc.mockImplementation(async ({ request }) => {
       switch (request.method) {
         case 'eth_chainId':
@@ -91,15 +97,20 @@ describe('createEarnFundingTxReaders', () => {
           return [count];
         case 'eth_getTransactionReceipt':
           return [receipt];
-        case 'eth_getBlockByNumber':
-          return [null];
+        case 'eth_getBlockByNumber': {
+          const tag = request.params?.[0];
+          if (tag === 'finalized') {
+            headReads += 1;
+            const number = heads[Math.min(headReads, heads.length) - 1];
+            return [number ? { number, hash: finalizedHash } : null];
+          }
+          return [tag === '0x5' ? block : { number: tag, hash: finalizedHash }];
+        }
         default:
           return [undefined];
       }
     });
   }
-  const askedMethods = () =>
-    mockRpc.mock.calls.map(([{ request }]) => request.method);
 
   beforeEach(() => {
     mockRpc.mockReset();
@@ -124,6 +135,10 @@ describe('createEarnFundingTxReaders', () => {
       { receipt: receiptOf({ from: `0x${'c'.repeat(40)}` }) },
     ],
     ['the receipt is malformed', { receipt: receiptOf({ blockHash: '0x1' }) }],
+    [
+      'its block was reorged out',
+      { block: { number: '0x5', hash: `0x${'d'.repeat(64)}` } },
+    ],
   ])('cannot tell when %s', async (_case, chain) => {
     mockChain(chain);
     await expect(
@@ -131,23 +146,33 @@ describe('createEarnFundingTxReaders', () => {
     ).resolves.toBe('unreadable');
   });
 
-  it('takes no receipt as a send still pending', async () => {
-    mockChain({ receipt: null });
+  it('takes no receipt as none only from a node as far along as the nonce read', async () => {
+    // The nonce comes from head 9; the next node is at 8, the one after at 9
+    mockChain({ receipt: null, heads: ['0x9', '0x8', '0x9'] });
     const readers = createEarnFundingTxReaders({ networkId, address });
     await expect(readers.readConfirmedNonce()).resolves.toBe(8);
+    await expect(readers.readTx(TX)).resolves.toBe('unreadable');
     await expect(readers.readTx(TX)).resolves.toBe('pending');
   });
 
-  // PR-30 (G3.7) waited for a finalized block here: about 13 minutes on
-  // Ethereum, and for ever where the node has no such tag
-  it('settles a reverted transaction from its receipt, asking for no finalized block', async () => {
-    mockChain({ receipt: receiptOf({ status: '0x0' }) });
+  it('does not report a canonical revert until the block is finalized', async () => {
+    mockChain({ receipt: receiptOf({ status: '0x0' }), heads: ['0x4', '0x5'] });
     const readers = createEarnFundingTxReaders({ networkId, address });
+    await expect(readers.readTx(TX)).resolves.toBe('unreadable');
     await expect(readers.readTx(TX)).resolves.toBe('reverted');
-    expect(askedMethods()).not.toContain('eth_getBlockByNumber');
   });
 
-  it('reads the nonce at the latest block, asking for no finalized block', async () => {
+  it('never queries the latest nonce when the finalized block is unavailable', async () => {
+    mockChain({ receipt: null, heads: [null] });
+    const readers = createEarnFundingTxReaders({ networkId, address });
+    await expect(readers.readConfirmedNonce()).resolves.toBeUndefined();
+    await expect(readers.readTx(TX)).resolves.toBe('unreadable');
+    expect(
+      mockRpc.mock.calls.map(([{ request }]) => request.method),
+    ).not.toContain('eth_getTransactionCount');
+  });
+
+  it('pins the nonce to the hash of the finalized block', async () => {
     mockChain({ count: '0x8' });
     await expect(
       createEarnFundingTxReaders({ networkId, address }).readConfirmedNonce(),
@@ -156,14 +181,16 @@ describe('createEarnFundingTxReaders', () => {
       expect.objectContaining({
         request: expect.objectContaining({
           method: 'eth_getTransactionCount',
-          params: [address.toLowerCase(), 'latest'],
+          params: [
+            address.toLowerCase(),
+            { blockHash: BLOCK, requireCanonical: true },
+          ],
         }),
       }),
     );
-    expect(askedMethods()).not.toContain('eth_getBlockByNumber');
   });
 
-  it('reads no nonce from a reply that has none', async () => {
+  it('does not fall back when the finalized nonce cannot be read by hash', async () => {
     mockChain({ count: null });
     await expect(
       createEarnFundingTxReaders({ networkId, address }).readConfirmedNonce(),
@@ -175,13 +202,31 @@ describe('createEarnFundingTxReaders', () => {
     ).toHaveLength(1);
   });
 
-  it('reads replies a node wraps in JSON-RPC envelopes', async () => {
+  it('falls back to the finalized tag on pruned-node RPC errors when the finalized checkpoint holds still', async () => {
     mockRpc.mockImplementation(async ({ request }) => {
       switch (request.method) {
         case 'eth_chainId':
           return [{ jsonrpc: '2.0', id: 0, result: '0x1' }];
-        case 'eth_getTransactionCount':
+        case 'eth_getBlockByNumber':
+          return [
+            { jsonrpc: '2.0', id: 0, result: { number: '0x9', hash: BLOCK } },
+          ];
+        case 'eth_getTransactionCount': {
+          const blockParam = request.params?.[1];
+          if (typeof blockParam === 'object' && blockParam !== null) {
+            return [
+              {
+                jsonrpc: '2.0',
+                id: 0,
+                error: {
+                  code: -32_602,
+                  message: 'Archive requests require a personal token.',
+                },
+              },
+            ];
+          }
           return [{ jsonrpc: '2.0', id: 0, result: '0x8' }];
+        }
         case 'eth_getTransactionReceipt':
           return [{ jsonrpc: '2.0', id: 0, result: null }];
         default:
@@ -191,6 +236,40 @@ describe('createEarnFundingTxReaders', () => {
     const readers = createEarnFundingTxReaders({ networkId, address });
     await expect(readers.readConfirmedNonce()).resolves.toBe(8);
     await expect(readers.readTx(TX)).resolves.toBe('pending');
+  });
+
+  it('rejects the finalized tag fallback if the finalized block changes mid-read', async () => {
+    let finalizedReads = 0;
+    mockRpc.mockImplementation(async ({ request }) => {
+      switch (request.method) {
+        case 'eth_chainId':
+          return [{ jsonrpc: '2.0', id: 0, result: '0x1' }];
+        case 'eth_getBlockByNumber': {
+          finalizedReads += 1;
+          const number = finalizedReads === 1 ? '0x9' : '0xa';
+          const hash = finalizedReads === 1 ? BLOCK : `0x${'e'.repeat(64)}`;
+          return [{ jsonrpc: '2.0', id: 0, result: { number, hash } }];
+        }
+        case 'eth_getTransactionCount': {
+          const blockParam = request.params?.[1];
+          if (typeof blockParam === 'object' && blockParam !== null) {
+            return [
+              {
+                jsonrpc: '2.0',
+                id: 0,
+                error: { code: -32_602, message: 'Archive request rejected' },
+              },
+            ];
+          }
+          return [{ jsonrpc: '2.0', id: 0, result: '0x8' }];
+        }
+        default:
+          return [undefined];
+      }
+    });
+    await expect(
+      createEarnFundingTxReaders({ networkId, address }).readConfirmedNonce(),
+    ).resolves.toBeUndefined();
   });
 
   it('reads no nonce from a node on another chain', async () => {

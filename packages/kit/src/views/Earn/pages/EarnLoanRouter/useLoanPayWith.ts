@@ -35,7 +35,7 @@ import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import {
   EarnFundingUnavailableError,
   getEarnFunding,
-  isEarnFundingHeld,
+  isEarnFundingActive,
   readHeldEarnFunding,
   recoverEarnSwapFunding,
   refreshEarnFunding,
@@ -582,16 +582,13 @@ export function useLoanPayWith({
       ),
     ]);
   }, [account, fromAccount, fromToken, route, toToken]);
-  const savedFunding = useEarnFunding(fundingKey);
-  // A swap on its way or landed, or a confirmation this runtime has open. A
-  // claim with no hash holds nothing otherwise: the next press takes its place
-  const retainedFunding =
-    fundingKey && isEarnFundingHeld(fundingKey) ? savedFunding : undefined;
-  // Such a claim is a swap that never went out, or one whose result was lost.
-  // Its uuid tells which: found, it is the pending swap it is
+  const retainedFunding = useEarnFunding(fundingKey);
+  // Recovery can run after the local confirmation closes without unlocking the scope.
   const staleClaimUuid =
-    savedFunding?.status === 'unknown' && !retainedFunding
-      ? savedFunding.swapTxUuid
+    retainedFunding?.status === 'unknown' &&
+    fundingKey &&
+    !isEarnFundingActive(fundingKey)
+      ? retainedFunding.swapTxUuid
       : undefined;
   useEffect(() => {
     if (!fundingKey || !staleClaimUuid) return;
@@ -1262,9 +1259,8 @@ export function useLoanPayWith({
               current.receivedAmount === previous.receivedAmount
             );
           };
-          // The receipt's own figure where it can be read again, the
-          // record's otherwise, and nothing once the receipt shows a revert
-          // or no credit; the balance below bounds both
+
+          // Do not resume an old service-only amount without verifying the credit.
           const evidence = await readEarnSwapCredit({
             txId: previous.txId,
             sender: fromAccount,
@@ -1272,18 +1268,20 @@ export function useLoanPayWith({
             token: toToken,
           });
           if (!canContinue()) return undefined;
+          if (!evidence && !isBridging && canVerifySwapOutput)
+            throw new EarnSwapError('unknown');
           const balance = await readEarnSwapBalance({
             token: toToken,
             account,
           });
           if (!canContinue()) return undefined;
-          let receivedAmount = previous.receivedAmount;
+          let receivedAmount = '0';
           if (evidence?.type === 'credit')
             receivedAmount = BigNumber.min(
               previous.receivedAmount,
               evidence.amount,
             ).toFixed();
-          else if (evidence) receivedAmount = '0';
+
           const resumedAmount = getEarnSwapDepositAmount({
             receivedAmount,
             balanceAfter: balance,
@@ -1625,7 +1623,8 @@ export function useLoanPayWith({
       areFactsCurrent && retainedFunding?.status === 'funded'
         ? { scope: fundingKey, txId: retainedFunding.txId }
         : undefined,
-    canReconcileFunding: retainedFunding?.status === 'submitted',
+    canReconcileFunding:
+      retainedFunding?.status === 'submitted' || Boolean(staleClaimUuid),
     reconcileFunding,
     isRecheckingFunding,
     quoteFor,

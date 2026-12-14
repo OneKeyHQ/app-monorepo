@@ -148,15 +148,15 @@ export async function reconcileEarnFundingContinuation({
 
 /**
  * Ties a deposit to the funded receipt it spends, until the deposit confirms
- * on-chain. Nothing here outlives a send that did not happen: a cancel frees
- * the receipt at once, and a send whose result was lost leaves only a stored
- * note of its uuid, which the next press replaces.
+ * on-chain. Only a safe cancellation frees the receipt. An uncertain send
+ * keeps the original reservation for recovery or a late acceptance.
  */
 export function reserveEarnFundingContinuation({
   depositKey,
   amount,
   fundingKey,
   fundingTxId,
+  multiStep,
   accountId,
   networkId,
   accountAddress,
@@ -164,6 +164,8 @@ export function reserveEarnFundingContinuation({
   amount: string;
   fundingKey: string;
   fundingTxId: string;
+  // A multi-step caller verifies its own output and consumes the source atomically.
+  multiStep?: { group: string; approval: boolean };
 }) {
   if (
     !depositKey ||
@@ -178,6 +180,7 @@ export function reserveEarnFundingContinuation({
   const reserve = () =>
     reserveEarnFunding(depositKey, {
       amount,
+      ...(multiStep ? { group: multiStep.group } : {}),
       source: { scope: fundingKey, txId: fundingTxId },
     });
   let reservation = reserve();
@@ -185,13 +188,18 @@ export function reserveEarnFundingContinuation({
 
   let acceptedTxId: string | undefined;
   let claim: Promise<void> | undefined;
-  // The receipt was let go; the next send takes it again
+  let uncertain = false;
   let ending: Promise<void> | undefined;
   const accepted = new Map<string, Promise<void>>();
   const sentNonces = new Map<string, number>();
   const startClaim = async (recovery?: IEarnDestinationRecovery) => {
     if (ending) {
       await ending.catch(() => undefined);
+      if (uncertain) {
+        // A late acceptance belongs to the original persisted claim.
+        if (!recovery) return claim;
+        throw new EarnFundingUnavailableError('Earn funding is still pending');
+      }
       ending = undefined;
       claim = undefined;
       reservation = reserve();
@@ -205,6 +213,7 @@ export function reserveEarnFundingContinuation({
   };
   const end = (keepStoredClaim: boolean) => {
     if (acceptedTxId) return Promise.resolve();
+    if (keepStoredClaim) uncertain = true;
     const held = reservation;
     const pendingClaim = claim;
     ending ??= (async () => {
@@ -227,7 +236,7 @@ export function reserveEarnFundingContinuation({
         params?.unsignedTxs?.length === 1 ? params.unsignedTxs[0] : undefined;
       if (
         !tx?.uuid?.trim() ||
-        tx.approveInfo ||
+        Boolean(tx.approveInfo) !== Boolean(multiStep?.approval) ||
         (tx.accountId && tx.accountId !== accountId) ||
         (tx.networkId && tx.networkId !== networkId)
       )
@@ -244,7 +253,7 @@ export function reserveEarnFundingContinuation({
     // Nothing was sent: the receipt is free again
     onSafeCancel: () => end(false),
     // A send may be out with no result. The stored claim keeps its uuid, so a
-    // hash found for it later is picked up; it holds nothing meanwhile
+    // hash found for it later is picked up without letting another send consume the same receipt
     onUncertain: () => end(true),
     onNotStarted: () => end(false),
     // The wallet's report of the destination it sent, before it is accepted:
@@ -271,6 +280,7 @@ export function reserveEarnFundingContinuation({
         await (nonce === undefined
           ? reservation?.markSubmitted(id)
           : reservation?.markSubmitted(id, { nonce }));
+        if (multiStep) return;
         void reconcileEarnFundingContinuation({
           depositKey,
           accountId,

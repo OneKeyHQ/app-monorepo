@@ -43,7 +43,7 @@ import type {
 type IFundingRecord = {
   attemptId: string;
   updatedAt?: number;
-  // Only on rows written while a market's steps shared a group
+  // Multi-step flows share a group across their individual scopes.
   group?: string;
   source?: IEarnFundingReceipt;
   state: IEarnFundingState;
@@ -66,9 +66,6 @@ interface IEarnFundingRow {
 const MAX_FUNDING_RECORDS = 256;
 const MAX_FUNDING_BYTES = 8 * 1024 * 1024;
 const FAILED_FUNDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-// A claim that never got its hash is a confirmation that was left open or
-// closed with the app: it is dropped once this old
-const STALE_CLAIM_TTL_MS = 24 * 60 * 60 * 1000;
 const EARN_FUNDING_LOCK_KEY = getEarnLegacyEntityKey('earnFunding');
 
 type IFundingUpdate =
@@ -510,8 +507,7 @@ function applyChange(
 ): IFundingRecord | undefined {
   if (change.type === 'claim') {
     if (
-      // A claim with no hash holds nothing: the next one takes its place
-      (current && current.state.status !== 'unknown') ||
+      current ||
       !isValidId(change.attemptId) ||
       (change.intentAmount !== undefined &&
         !isValidAmount(change.intentAmount)) ||
@@ -528,6 +524,7 @@ function applyChange(
       return current;
     return {
       attemptId: change.attemptId,
+      group: change.group,
       source: change.source,
       state: {
         status: 'unknown',
@@ -1135,6 +1132,22 @@ export class SimpleDbEntityEarnFunding {
     });
   }
 
+  // What holds a group, read only: a claim that starts the group fails while
+  // any of these exists, so a window can show them before its press
+  async getGroupFunding(group: string) {
+    if (!isValidId(group, 2048)) return [];
+    return this.runSerialized(async () => {
+      await this.ensureLegacyMigratedLocked();
+      const rows = await this.store.getByColumn('groupId', group);
+      return rows.flatMap((row) => {
+        const record = readEarnFundingRow(row);
+        const funding =
+          record?.group === group ? getFundingState(record) : null;
+        return funding ? [{ scope: row.scope, funding }] : [];
+      });
+    });
+  }
+
   async getDestinationRecoveryCandidate(scope: string) {
     if (!isValidId(scope, 2048)) return undefined;
     return this.runSerialized(async () => {
@@ -1414,10 +1427,10 @@ export class SimpleDbEntityEarnFunding {
 
           if (change.type === 'claim') {
             // Stored facts only: nothing is read from the chain under the lock
-            const [submittedRows, claimRows] = await Promise.all([
-              this.store.getByColumn('status', 'submitted'),
-              this.store.getByColumn('status', 'unknown'),
-            ]);
+            const submittedRows = await this.store.getByColumn(
+              'status',
+              'submitted',
+            );
             const touch = (row: IEarnFundingRow, record: IFundingRecord) =>
               pruneRows.set(
                 row.scope,
@@ -1430,17 +1443,19 @@ export class SimpleDbEntityEarnFunding {
                 record.state.sourceTxFailed &&
                 !record.source
               ) {
-                if (record.updatedAt === undefined) touch(row, record);
-                else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS)
-                  pruneDeleteScopes.add(row.scope);
-              }
-            }
-            for (const row of claimRows) {
-              const record = readEarnFundingRow(row);
-              if (record?.state.status === 'unknown' && row.scope !== scope) {
-                if (record.updatedAt === undefined) touch(row, record);
-                else if (now - record.updatedAt >= STALE_CLAIM_TTL_MS)
-                  pruneDeleteScopes.add(row.scope);
+                // EVM failures require finalized evidence. Interactive recovery
+                // performs that check outside the storage lock.
+                const sender =
+                  record.state.swapRecovery?.sender ??
+                  record.state.destinationRecovery;
+                if (
+                  sender &&
+                  !networkUtils.isEvmNetwork({ networkId: sender.networkId })
+                ) {
+                  if (record.updatedAt === undefined) touch(row, record);
+                  else if (now - record.updatedAt >= FAILED_FUNDING_TTL_MS)
+                    pruneDeleteScopes.add(row.scope);
+                }
               }
             }
           }
@@ -1495,6 +1510,29 @@ export class SimpleDbEntityEarnFunding {
             }
           }
 
+          if (change.type === 'claim' && change.group !== undefined) {
+            if (!isValidId(change.group, 2048)) {
+              return commitPruneOnlyAndReturn();
+            }
+            const groupRows = await this.store.getByColumn(
+              'groupId',
+              change.group,
+            );
+            const hasBlockingGroupMember = groupRows.some((row) => {
+              if (pruneDeleteScopes.has(row.scope)) return false;
+              const effectiveRow = pruneRows.get(row.scope) ?? row;
+              const record = readEarnFundingRow(effectiveRow);
+              return (
+                record &&
+                record.group === change.group &&
+                (change.startsGroup || record.state.status !== 'funded')
+              );
+            });
+            if (hasBlockingGroupMember) {
+              return commitPruneOnlyAndReturn();
+            }
+          }
+
           if (change.type === 'claim' && change.source !== undefined) {
             if (!isValidReceipt(change.source)) {
               return commitPruneOnlyAndReturn();
@@ -1505,10 +1543,11 @@ export class SimpleDbEntityEarnFunding {
               sourceState?.status !== 'funded' ||
               sourceState.txId !== change.source.txId ||
               sourceRecord?.source ||
-              // The claim this one takes the place of no longer spends it
+              (change.group !== undefined &&
+                sourceRecord?.group !== change.group) ||
               (await this.isReceiptClaimedLocked(
                 change.source,
-                new Set([scope, ...pruneDeleteScopes]),
+                pruneDeleteScopes,
               ))
             ) {
               return commitPruneOnlyAndReturn();

@@ -5,7 +5,7 @@ import {
   EVM_QUANTITY,
   EVM_WORD,
   createEarnRpcReaderFromProxy,
-  createEvmTxReaders,
+  createFinalizedEvmTxReaders,
   isCanonicalReceiptBlock,
   isRpcRecord,
   readEarnTxReceipt,
@@ -86,8 +86,9 @@ export function toEarnFundingOrder(
 
 /**
  * The chain reads resolveEarnFundingTxOutcome decides a funding send by, for
- * the EVM address that signed it: the send's own receipt and the sender's
- * latest nonce.
+ * the EVM address that signed it. A recheck can release funds only from
+ * finalized evidence. A node behind the finalized nonce read may not have
+ * the receipt for the transaction that took that nonce.
  */
 export function createEarnFundingTxReaders({
   networkId,
@@ -96,7 +97,7 @@ export function createEarnFundingTxReaders({
   networkId: string;
   address: string;
 }) {
-  return createEvmTxReaders({
+  return createFinalizedEvmTxReaders({
     networkId,
     address,
     callProxyRpc: (params) =>

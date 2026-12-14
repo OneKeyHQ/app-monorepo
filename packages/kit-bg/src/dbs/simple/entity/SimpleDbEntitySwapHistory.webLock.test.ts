@@ -230,6 +230,42 @@ it('keeps simple_db_v5:earnFunding shared across older and newer Web tabs withou
   });
 });
 
+it('keeps the original Web claim across tabs and after closing with no known hash', async () => {
+  const storage = createMemoryStorage(null);
+  const first = new SimpleDbEntityEarnFunding({ legacyStorage: storage });
+  const second = new SimpleDbEntityEarnFunding({ legacyStorage: storage });
+  const scope = 'wallet|evm--1|vault';
+  await expect(
+    first.changeFunding(scope, {
+      type: 'claim',
+      attemptId: 'signing',
+      swapTxUuid: 'uuid-a',
+    }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(
+    second.changeFunding(scope, {
+      type: 'claim',
+      attemptId: 'other',
+      swapTxUuid: 'uuid-b',
+    }),
+  ).resolves.toMatchObject({
+    applied: false,
+    funding: { status: 'unknown', swapTxUuid: 'uuid-a' },
+  });
+  await expect(
+    first.changeFunding(scope, {
+      type: 'submitted',
+      attemptId: 'signing',
+      txId: 'late-hash',
+    }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(second.getFunding(scope)).resolves.toMatchObject({
+    status: 'submitted',
+    txId: 'late-hash',
+    swapTxUuid: 'uuid-a',
+  });
+});
+
 it('preserves ordinary storage access without Web Locks', async () => {
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,

@@ -208,6 +208,9 @@ jest.mock('@onekeyhq/shared/src/utils/earnUtils', () => ({
   __esModule: true,
   default: {
     isPendleProvider: () => false,
+    isUSDaiProvider: jest.requireActual<
+      typeof import('@onekeyhq/shared/src/utils/earnUtils')
+    >('@onekeyhq/shared/src/utils/earnUtils').default.isUSDaiProvider,
     isProtocolExecutedStake: jest.requireActual<
       typeof import('@onekeyhq/shared/src/utils/earnUtils')
     >('@onekeyhq/shared/src/utils/earnUtils').default.isProtocolExecutedStake,
@@ -383,8 +386,13 @@ jest.mock('./useEarnNetworkAssets', () => ({
     './useEarnNetworkAssets',
   ),
   getOfferNetwork: () => ({}),
-  getOfferNetworkId: (offer: { offer?: { market?: { networkId?: string } } }) =>
-    offer.offer?.market?.networkId ?? 'evm--1',
+  getOfferNetworkId: (offer: {
+    offer?: { market?: { networkId?: string } };
+    item?: { network?: { networkId: string } };
+  }) =>
+    offer.offer?.market?.networkId ??
+    offer.item?.network?.networkId ??
+    'evm--1',
 }));
 jest.mock('./warmEarnDepositFormData', () => ({
   warmEarnDepositFormData: jest.fn(),
@@ -837,20 +845,26 @@ it('ignores a hidden form amount callback while its external owner is being reva
 });
 
 it.each([
-  ['USDC', 'evm--1', null],
-  ['USDT', 'evm--1', 'swap'],
-  ['USDC', 'evm--56', 'bridge'],
-  ['USDT', 'evm--56', 'bridge'],
+  ['Unitas', 'USDC', 'evm--1', null, null],
+  ['Unitas', 'USDT', 'evm--1', 'swap', 'swap'],
+  ['Unitas', 'USDC', 'evm--56', 'bridge', 'bridge'],
+  ['Unitas', 'USDT', 'evm--56', 'bridge', 'bridge'],
+  ['USDai', 'USDC', 'evm--42161', 'swap', 'bridge'],
+  ['USDai', 'USDT', 'evm--42161', null, 'bridge'],
+  ['USDai', 'USDC', 'evm--1', null, null],
 ] as const)(
-  'labels the funding route on every card, a protocol that deposits itself too, for %s on %s',
-  (symbol, networkId, expectedRoute) => {
+  'only labels available desktop funding routes for %s with %s on %s',
+  (provider, symbol, networkId, firstRoute, expectedRoute) => {
     const [first, second] = mockOffers;
     mockVisibleOffers = [
       {
         ...first,
         item: {
           ...first.item,
-          provider: { ...first.item.provider, name: 'Unitas' },
+          ...(provider === 'USDai'
+            ? { symbol: 'USDai', network: { networkId: 'evm--42161' } }
+            : {}),
+          provider: { ...first.item.provider, name: provider },
         },
       },
       second,
@@ -882,7 +896,7 @@ it.each([
     // first, a step of its own (12-10)
     expect(
       screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
-    ).toBe(expectedRoute);
+    ).toBe(firstRoute);
     expect(
       screen.getByTestId('offer-card-b').getAttribute('data-pay-route'),
     ).toBe(expectedRoute);

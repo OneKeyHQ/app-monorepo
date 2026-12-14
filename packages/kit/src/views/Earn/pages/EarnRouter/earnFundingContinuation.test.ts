@@ -254,8 +254,11 @@ it('keeps the stored claim of a send that may be out and records its late hash',
   // Only this runtime's hold ends: the claim keeps the uuid it was sent under
   expect(reservation.abandon).toHaveBeenCalledTimes(1);
   expect(reservation.release).not.toHaveBeenCalled();
+  await expect(guard.beforeSend(destinationTx)).rejects.toThrow(
+    'still pending',
+  );
   await guard.onAccepted('late-tx');
-  expect(reserveEarnFunding).toHaveBeenCalledTimes(2);
+  expect(reserveEarnFunding).toHaveBeenCalledTimes(1);
   expect(reservation.markSubmitted).toHaveBeenCalledWith('late-tx');
 });
 

@@ -4,6 +4,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { checkSwapLatestBalanceSufficient } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
+import type {
+  IUSDaiSwapRequest,
+  IVerifiedUSDaiSwap,
+} from '@onekeyhq/kit-bg/src/services/ServiceSwap/usdAiSwap';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
@@ -12,9 +16,14 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { isReceiptFinalized } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  USD_AI_SWAP_MAX_SLIPPAGE_PERCENT,
+  getUSDaiSwapSlippage,
+} from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
 import type {
   IEarnFundingState,
   IEarnSwapRecovery,
@@ -120,6 +129,9 @@ export function fetchEarnSwapQuote({
   signal,
   onBest,
   distinguishQuoteErrors,
+  acceptQuote,
+  source = ESwapQuoteSource.EARN,
+  usdAiRoute,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -132,6 +144,9 @@ export function fetchEarnSwapQuote({
   signal?: AbortSignal;
   onBest?: (quote: IFetchQuoteResult) => void;
   distinguishQuoteErrors?: boolean;
+  acceptQuote?: (quote: IFetchQuoteResult) => boolean;
+  source?: ESwapQuoteSource;
+  usdAiRoute?: IUSDaiSwapRequest['route'];
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
   // A same-network swap funds the next step only with an output its receipt
@@ -217,7 +232,8 @@ export function fetchEarnSwapQuote({
             if (quote.errorMessage) quoteHadError = true;
             if (
               quote.info?.provider &&
-              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount })
+              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount }) &&
+              (acceptQuote?.(quote) ?? true)
             ) {
               quotes.set(quote.info.provider, quote);
             }
@@ -270,20 +286,22 @@ export function fetchEarnSwapQuote({
     appEventBus.on(EAppEventBusNames.SwapQuoteEvent, listener);
     void backgroundApiProxy.serviceSwap
       .fetchQuotesEvents({
-        source: ESwapQuoteSource.EARN,
         fromToken,
         toToken,
         fromTokenAmount: amount,
         userAddress: account?.address,
         receivingAddress: receiver?.address,
         accountId: account?.accountId,
-        slippagePercentage: swapSlippageAutoValue,
-        autoSlippage: true,
+        slippagePercentage: usdAiRoute
+          ? USD_AI_SWAP_MAX_SLIPPAGE_PERCENT
+          : swapSlippageAutoValue,
+        autoSlippage: !usdAiRoute,
         kind: ESwapQuoteKind.SELL,
         protocol: isBridge
           ? ESwapTabSwitchType.BRIDGE
           : ESwapTabSwitchType.SWAP,
         quoteRequestId,
+        source,
         cancelOnGlobalStop: false,
       })
       .catch((error: unknown) => {
@@ -309,13 +327,15 @@ async function prepareEarnSwapApprovals({
   fromToken,
   amount,
   account,
+  verifiedSpender,
 }: {
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
   amount: string;
   account: IEarnSwapAccount;
+  verifiedSpender?: string;
 }): Promise<IApproveInfo[]> {
-  const spender = getEarnSwapSpender(fromToken, quote);
+  const spender = verifiedSpender ?? getEarnSwapSpender(fromToken, quote);
   if (spender === null) return [];
   if (!spender) {
     throw new EarnSwapError('unsupported');
@@ -349,6 +369,7 @@ async function prepareEarnSwapApprovals({
 }
 
 export type IEarnSwapPrepared = {
+  verifiedUSDaiSwap?: IVerifiedUSDaiSwap;
   buildRes: IFetchBuildTxResponse;
   execution: Awaited<ReturnType<typeof buildMarketExecutionPayload>>;
   approvesInfo: IApproveInfo[];
@@ -376,13 +397,32 @@ async function assertEarnSwapAccounts(
   }
 }
 
-async function assertEarnSwapSendAllowed(
+// Both standalone and combined payments must still belong to this form
+// after the asynchronous account reads, including on a confirmation retry.
+export function createEarnSwapSendGuard(
   prepared: IEarnSwapPrepared,
-  signal?: AbortSignal,
+  isCurrent: () => boolean,
+  onAbort: (error: unknown) => void,
 ) {
-  await assertEarnSwapAccounts(prepared.payer, prepared.receiver);
-  if (signal?.aborted) throw new EarnSwapError('cancelled');
-  if (Date.now() >= prepared.validUntil) throw new EarnSwapError('expired');
+  const closeWith = (error: unknown) =>
+    new BeforeSendAbortError(
+      error instanceof Error ? error.message : 'Earn swap closed',
+      () => {
+        onAbort(error);
+        return true;
+      },
+    );
+  const assertSendable = async () => {
+    try {
+      if (!isCurrent()) throw new EarnSwapError('cancelled');
+      await assertEarnSwapAccounts(prepared.payer, prepared.receiver);
+      if (!isCurrent()) throw new EarnSwapError('cancelled');
+      if (Date.now() >= prepared.validUntil) throw new EarnSwapError('expired');
+    } catch (error) {
+      throw closeWith(error);
+    }
+  };
+  return { closeWith, assertSendable };
 }
 
 /**
@@ -401,6 +441,7 @@ export function confirmEarnSwap({
   signal,
   navigateToConfirm,
   onAccepted,
+  onConfirmationEnd,
   swapRecovery,
 }: {
   prepared: IEarnSwapPrepared;
@@ -412,6 +453,7 @@ export function confirmEarnSwap({
   navigateToConfirm: ReturnType<
     typeof useSignatureConfirm
   >['navigationToTxConfirm'];
+  onConfirmationEnd?: () => void;
   onAccepted: (txId: string, sent?: ISendTxOnSuccessData) => Promise<void>;
   swapRecovery?: IEarnSwapRecovery;
 }) {
@@ -434,12 +476,14 @@ export function confirmEarnSwap({
     const finish = (sent?: ISendTxOnSuccessData) => {
       if (settled) return;
       settled = true;
+      onConfirmationEnd?.();
       signal.removeEventListener('abort', abort);
       resolve(sent);
     };
     const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
+      onConfirmationEnd?.();
       signal.removeEventListener('abort', abort);
       reject(error);
     };
@@ -461,7 +505,7 @@ export function confirmEarnSwap({
     };
     // A send may be out with no result: this window lets go of it. The stored
     // claim stays, and a hash that still arrives, or is found for it later,
-    // makes it the pending swap it is; until then the next press replaces it
+    // updates that same claim without opening the scope to another order
     const letGo = async () => {
       if (!claim) return release();
       try {
@@ -515,26 +559,11 @@ export function confirmEarnSwap({
       cancel();
     }
     const failSafely = (error: unknown) => end(() => fail(error));
-    // The swap on this page can no longer be sent (its route lapsed, the
-    // account or the form moved on, or its claim was turned down): the page
-    // closes with the reason, as the Swap page's own does on an expired quote
-    const closeWith = (error: unknown) =>
-      new BeforeSendAbortError(
-        error instanceof Error ? error.message : 'Earn swap closed',
-        () => {
-          failSafely(error);
-          return true;
-        },
-      );
-    const assertSendable = async () => {
-      try {
-        if (!canConfirm()) throw new EarnSwapError('cancelled');
-        await assertEarnSwapSendAllowed(prepared, signal);
-        if (!canConfirm()) throw new EarnSwapError('cancelled');
-      } catch (error) {
-        throw closeWith(error);
-      }
-    };
+    const { closeWith, assertSendable } = createEarnSwapSendGuard(
+      prepared,
+      canConfirm,
+      failSafely,
+    );
     if (!canConfirm()) {
       cancel();
       return;
@@ -549,13 +578,18 @@ export function confirmEarnSwap({
         : undefined,
       swapInfo: prepared.execution.swapInfo,
       isNavigationCurrent: canConfirm,
+      reviewQuoteValidUntil: prepared.validUntil,
       onBeforePreActions: assertSendable,
       onBeforeSend: async (params) => {
         await assertSendable();
         const txs = params?.unsignedTxs ?? [];
         const swapTx = txs.at(-1);
         // An approval confirmed by itself: only the swap's own send is claimed
-        if (!swapTx?.swapInfo || swapTx.approveInfo) return;
+        if (!swapTx?.swapInfo || swapTx.approveInfo) {
+          if (prepared.verifiedUSDaiSwap)
+            throw closeWith(new EarnSwapError('unsupported'));
+          return;
+        }
         const uuids = txs.map((tx) => tx.uuid);
         swapTxId =
           swapTx.uuid &&
@@ -564,8 +598,18 @@ export function confirmEarnSwap({
             ? swapTx.uuid
             : undefined;
         try {
+          if (swapRecovery && !swapTxId) throw new EarnSwapError('unknown');
+          if (prepared.verifiedUSDaiSwap) {
+            await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
+              verified: prepared.verifiedUSDaiSwap,
+              approvalCount: prepared.approvesInfo.length,
+              unsignedTxs: txs,
+            });
+            await assertSendable();
+          }
           await startClaim();
         } catch (error) {
+          if (error instanceof BeforeSendAbortError) throw error;
           throw closeWith(error);
         }
         await assertSendable();
@@ -635,7 +679,11 @@ export async function prepareEarnSwap({
   account,
   toAccount,
   allowsDeskOrder = false,
+  source = ESwapQuoteSource.EARN,
+  usdAiRoute,
 }: {
+  usdAiRoute?: IUSDaiSwapRequest['route'];
+  source?: ESwapQuoteSource;
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -661,9 +709,10 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('unsupported');
   }
   await assertEarnSwapAccounts(account, receiver);
-  const slippage = getEarnSwapSlippage(quote);
-  const buildRes = await backgroundApiProxy.serviceSwap.fetchBuildTx({
-    source: ESwapQuoteSource.EARN,
+  const slippage = usdAiRoute
+    ? getUSDaiSwapSlippage(quote)
+    : getEarnSwapSlippage(quote);
+  const response = await backgroundApiProxy.serviceSwap.fetchBuildTx({
     fromToken,
     toToken,
     fromTokenAmount: amount,
@@ -674,18 +723,36 @@ export async function prepareEarnSwap({
     slippagePercentage: slippage,
     accountId: account.accountId,
     quoteResultCtx: quote.quoteResultCtx,
+    source,
     protocol: EProtocolOfExchange.SWAP,
     kind: ESwapQuoteKind.SELL,
     tradeSource: ESwapTradeSource.SWAP_BRIDGE,
   });
-  if (!buildRes) {
+  if (!response) {
     throw new EarnSwapError('noRoute');
   }
+  // Confirmation prefers the build's slippage over the requested value.
+  const buildRes = usdAiRoute
+    ? {
+        ...response,
+        result: {
+          ...response.result,
+          slippage: getUSDaiSwapSlippage(quote, response.result.slippage),
+        },
+      }
+    : response;
   const approvalQuote =
     buildRes.result.allowanceResult || buildRes.result.approvedInfo
       ? buildRes.result
       : quote;
+  // A build may supply a previously unknown target, but cannot redirect a quoted approval.
+  const quotedSpender = getEarnSwapSpender(fromToken, quote);
+  const builtSpender = getEarnSwapSpender(fromToken, approvalQuote);
   if (
+    (source === ESwapQuoteSource.EARN &&
+      quotedSpender &&
+      builtSpender &&
+      quotedSpender.toLowerCase() !== builtSpender.toLowerCase()) ||
     buildRes.result.info.provider !== quote.info.provider ||
     !isUsableEarnSwapQuote({
       quote: {
@@ -704,7 +771,7 @@ export async function prepareEarnSwap({
   const isDeskOrder = Boolean(
     buildRes.swftOrder || buildRes.changellyOrder || buildRes.thorSwapCallData,
   );
-  if (isDeskOrder && !allowsDeskOrder) {
+  if (isDeskOrder && (!allowsDeskOrder || usdAiRoute)) {
     throw new EarnSwapError('unsupported');
   }
   const deriveAddressEncoding =
@@ -742,17 +809,73 @@ export async function prepareEarnSwap({
   if (execution.skipSendTransAction || !isSendable) {
     throw new EarnSwapError('unsupported');
   }
+  if (isDeskOrder) {
+    // BTC signs the desk transfer, while the review uses the swap sender.
+    // Require both to spend exactly the quoted number of base units.
+    const { decimals } = fromToken;
+    const transfer = execution.transferInfo?.amount;
+    const units = new BigNumber(amount).shiftedBy(decimals);
+    if (
+      !transfer ||
+      !units.isFinite() ||
+      !units.isInteger() ||
+      !units.gt(0) ||
+      buildRes.result.fromTokenInfo?.decimals !== decimals ||
+      ![
+        transfer,
+        buildRes.result.fromAmount,
+        execution.swapInfo.sender.amount,
+      ].every(
+        (value) => value && new BigNumber(value).shiftedBy(decimals).eq(units),
+      )
+    )
+      throw new EarnSwapError('unsupported');
+  }
+  const verifiedUSDaiSwap = usdAiRoute
+    ? await backgroundApiProxy.serviceSwap.verifyUSDaiSwap({
+        route: usdAiRoute,
+        accountId: account.accountId,
+        networkId: account.networkId,
+        owner: account.address,
+        amount,
+        quote,
+        build: response.result,
+        encodedTx: execution.encodedTx,
+      })
+    : undefined;
+  if (verifiedUSDaiSwap) {
+    // The verified debit already includes all USDC fee legs. Local decoding
+    // would otherwise add service-provided transfers to the signed amount.
+    const { sender, swapBuildResData } = execution.swapInfo;
+    const { result } = swapBuildResData;
+    execution.swapInfo = {
+      ...execution.swapInfo,
+      sender: { ...sender, amount: verifiedUSDaiSwap.amount },
+      swapBuildResData: {
+        ...swapBuildResData,
+        result: {
+          ...result,
+          fromAmount: verifiedUSDaiSwap.amount,
+          fee: result.fee
+            ? { ...result.fee, otherFeeInfos: undefined }
+            : undefined,
+        },
+      },
+    };
+  }
   // A transfer to the desk spends the token itself: nothing to approve
   const approvesInfo = isDeskOrder
     ? []
     : await prepareEarnSwapApprovals({
         quote: approvalQuote,
+        verifiedSpender: verifiedUSDaiSwap?.spender,
         fromToken,
         amount,
         account,
       });
   return {
     buildRes,
+    verifiedUSDaiSwap,
     execution,
     approvesInfo,
     payer: account,
@@ -797,16 +920,19 @@ function readErc20Credit({
   recipient,
   txId,
   blockHash,
+  singleTransfer,
 }: {
   logs: unknown[];
   contract: string;
   recipient: string;
   txId: string;
   blockHash: string;
+  singleTransfer: boolean;
 }) {
   const recipientTopic = `0x${recipient.slice(2).padStart(64, '0')}`;
   const indexedAddress = /^0x0{24}[0-9a-f]{40}$/i;
   let credit = new BigNumber(0);
+  let received = false;
   for (const log of logs) {
     if (
       isRpcRecord(log) &&
@@ -840,8 +966,11 @@ function readErc20Credit({
         const value = new BigNumber(log.data.slice(2), 16);
         const isIn = to.toLowerCase() === recipientTopic;
         const isOut = from.toLowerCase() === recipientTopic;
-        if (isIn && !isOut) credit = credit.plus(value);
-        else if (isOut && !isIn) credit = credit.minus(value);
+        if (singleTransfer && (isOut || (isIn && received))) return undefined;
+        if (isIn && !isOut) {
+          received = true;
+          credit = credit.plus(value);
+        } else if (isOut && !isIn) credit = credit.minus(value);
       }
     }
   }
@@ -911,7 +1040,9 @@ export async function readEarnSwapCredit({
   receiver,
   token,
   sender,
+  singleTransfer = false,
 }: {
+  singleTransfer?: boolean;
   txId: string;
   receiver: IEarnSwapAccount;
   token: ISwapToken;
@@ -945,6 +1076,7 @@ export async function readEarnSwapCredit({
     const ran = receipt.status === '0x1';
     const credit = ran
       ? readErc20Credit({
+          singleTransfer,
           logs: receipt.logs,
           contract,
           recipient,
@@ -954,9 +1086,19 @@ export async function readEarnSwapCredit({
       : undefined;
     if (ran && !credit) return undefined;
 
+    const positive = ran && credit?.gt(0);
+    if (!positive) {
+      // A negative result may unlock another spend. Read the finalized
+      // head before checking that the receipt is still canonical.
+      const finalized = await readRpc('eth_getBlockByNumber', [
+        'finalized',
+        false,
+      ]);
+      if (!isReceiptFinalized(receipt, finalized)) return undefined;
+    }
     const [block, decimals] = await Promise.all([
       readRpc('eth_getBlockByNumber', [receipt.blockNumber, false]),
-      credit?.gt(0)
+      positive
         ? readRpc('eth_call', [
             { to: contract, data: ERC20_DECIMALS_SELECTOR },
             receipt.blockNumber,
@@ -985,37 +1127,47 @@ export async function readEarnSwapCredit({
 const provenCredit = (evidence?: IEarnSwapCreditEvidence) =>
   evidence?.type === 'credit' ? evidence.amount : undefined;
 
-/**
- * What a delivered swap brought: the credit its receipt shows. The amount the
- * swap service reports stands only where the chain can't tell; a receipt that
- * shows a revert or no credit leaves nothing to carry on with. Held to the
- * quote either way, and to the wallet's balance once it goes into the deposit.
- */
-const pickEarnSwapReceived = ({
-  evidence,
-  reported,
-  quoted,
-  decimals,
-}: {
-  evidence?: IEarnSwapCreditEvidence;
-  reported?: string;
-  quoted?: string;
-  decimals: number;
-}) => {
-  if (evidence)
-    return capEarnSwapCredit({
-      credit: provenCredit(evidence),
-      quoted,
-      decimals,
-    });
-  return capEarnSwapCredit({ credit: reported, quoted, decimals });
-};
+// USD.AI requires one unambiguous inbound transfer, without any outflows.
+export async function readDeliveredSwapAmount(
+  params: Parameters<typeof readEarnSwapCredit>[0],
+) {
+  return provenCredit(
+    await readEarnSwapCredit({ ...params, singleTransfer: true }),
+  );
+}
 
-/**
- * Lets go of a swap that ended with no amount to carry on with: its tokens
- * are in the wallet, and the deposit form takes them from there as any
- * balance.
- */
+// Live polling and recovery must agree about when a delivered order can
+// advance. No receipt means pending, even when the provider reports success.
+async function readFundingDelivery({
+  txId,
+  sender,
+  receiver,
+  token,
+  quoted,
+}: Parameters<typeof readEarnSwapCredit>[0] & { quoted?: string }) {
+  const evidence = await readEarnSwapCredit({ txId, sender, receiver, token });
+  if (
+    !evidence &&
+    canVerifyEarnSwapOutput({ payNetworkId: sender.networkId, token })
+  )
+    return undefined;
+  if (evidence?.type === 'reverted') return { type: 'reverted' } as const;
+  if (evidence?.type === 'noCredit') return { type: 'unquantified' } as const;
+  const amount = capEarnSwapCredit({
+    credit: provenCredit(evidence),
+    quoted,
+    decimals: token.decimals,
+  });
+  if (amount) return { type: 'credit', amount } as const;
+  // Legacy routes and amounts below one base unit cannot fund another
+  // step. Do not release an EVM source while it can still change.
+  const outcome = await readEarnSourceTxOutcome({ txId, sender });
+  if (outcome === 'pending') return undefined;
+  return outcome === 'reverted'
+    ? ({ type: 'reverted' } as const)
+    : ({ type: 'unquantified' } as const);
+}
+
 export async function finishUnquantifiedEarnSwap({
   scope,
   txId,
@@ -1101,6 +1253,10 @@ export async function reconcileEarnSwapFunding({
       new BigNumber(intentAmount).eq(recovery.sender.amount),
     );
   const isBridge = account.networkId !== receiver.networkId;
+  const needsReceipt = canVerifyEarnSwapOutput({
+    payNetworkId: account.networkId,
+    token: toToken,
+  });
   const recordTxId = pending.txId;
   // The hash whose receipt and history decide the record: its own, or the
   // replacement of it the chain ran
@@ -1141,15 +1297,15 @@ export async function reconcileEarnSwapFunding({
       ) {
         // What the hash that ran delivered, held to the quote the record
         // kept (#328): History may hold the swap under another hash
+        const evidence = await readEarnSwapCredit({
+          txId: sourceTxId,
+          sender: account,
+          receiver,
+          token: toToken,
+        });
+        if (needsReceipt && !evidence) return current;
         const received = capEarnSwapCredit({
-          credit: provenCredit(
-            await readEarnSwapCredit({
-              txId: sourceTxId,
-              sender: account,
-              receiver,
-              token: toToken,
-            }),
-          ),
+          credit: provenCredit(evidence),
           quoted: current.swapRecovery?.receiver.amount,
           decimals: toToken.decimals,
         });
@@ -1226,16 +1382,6 @@ export async function reconcileEarnSwapFunding({
     pending.swapRecovery?.receiver.amount ?? history.baseInfo.toAmount;
   // What the swap brought continues the deposit by itself, never with more
   // than that quote (#328, #336)
-  const capReceived = (
-    evidence: IEarnSwapCreditEvidence | undefined,
-    reported?: string,
-  ) =>
-    pickEarnSwapReceived({
-      evidence,
-      reported,
-      quoted,
-      decimals: toToken.decimals,
-    });
   // A failure reported off chain is checked against the swap's own receipt
   // where there is one: a revert lets the funding go, and a swap that ran
   // after all carries on with what it brought
@@ -1250,17 +1396,21 @@ export async function reconcileEarnSwapFunding({
       return;
     }
     // The chain shows the swap ran: a proven credit funds the deposit
-    const received =
+    const evidence =
       canFund && outcome === 'executed'
-        ? capReceived(
-            await readEarnSwapCredit({
-              txId: sourceTxId,
-              sender: account,
-              receiver,
-              token: toToken,
-            }),
-          )
+        ? await readEarnSwapCredit({
+            txId: sourceTxId,
+            sender: account,
+            receiver,
+            token: toToken,
+          })
         : undefined;
+    if (canFund && needsReceipt && !evidence) return;
+    const received = capEarnSwapCredit({
+      credit: provenCredit(evidence),
+      quoted,
+      decimals: toToken.decimals,
+    });
     if (received) {
       await settleEarnFunding(scope, sourceTxId, received);
     } else {
@@ -1294,40 +1444,29 @@ export async function reconcileEarnSwapFunding({
   });
   const settlement = getEarnSwapSettlement(result, isBridge);
   if (settlement === 'delivered') {
-    const evidence = isBridge
-      ? undefined
-      : await readEarnSwapCredit({
-          txId: sourceTxId,
-          sender: account,
-          receiver,
-          token: toToken,
-        });
-    // The chain shows the swap reverted, whatever the service reports
-    if (evidence?.type === 'reverted') {
-      await releaseEarnFunding(scope, txId);
+    if (isBridge) {
+      await letGo();
       return getEarnFunding(scope);
     }
-    const received = isBridge
-      ? undefined
-      : capReceived(evidence, result.dealReceiveAmount);
-    if (received) {
-      await settleEarnFunding(scope, sourceTxId, received);
-    } else {
-      await letGo();
-    }
+    const delivery = await readFundingDelivery({
+      txId: sourceTxId,
+      sender: account,
+      receiver,
+      token: toToken,
+      quoted,
+    });
+    if (delivery?.type === 'reverted') await releaseEarnFunding(scope, txId);
+    else if (delivery?.type === 'credit')
+      await settleEarnFunding(scope, sourceTxId, delivery.amount);
+    else if (delivery?.type === 'unquantified') await letGo();
   } else if (settlement === 'failed') {
     await settleReportedFailure({ canFund: !isBridge });
   }
   return getEarnFunding(scope);
 }
 
-/**
- * Waits for a sent swap: what it delivered once it lands (the credit its
- * receipt shows, or where the chain can't tell, the amount the swap service
- * reports), or a failure once its receipt shows a revert, or once the service
- * reports one and the receipt does not show it ran. With no amount to carry
- * on with, the deposit is made from the wallet.
- */
+// A verifiable output must have its own receipt. Inconclusive reads keep
+// polling and leave the transaction submitted if the deadline expires.
 export async function waitForEarnSwap({
   txId,
   prepared,
@@ -1353,13 +1492,13 @@ export async function waitForEarnSwap({
   const deadline = Date.now() + (isBridge ? BRIDGE_WAIT_MS : SWAP_WAIT_MS);
   // What the swap brought continues the deposit by itself, never with more
   // than the quote the confirm page showed (#328, #336)
-  const capReceived = (
-    evidence: IEarnSwapCreditEvidence | undefined,
-    reported?: string,
-  ) =>
-    pickEarnSwapReceived({
-      evidence,
-      reported,
+  const needsReceipt = canVerifyEarnSwapOutput({
+    payNetworkId: account.networkId,
+    token: toToken,
+  });
+  const capReceived = (credit?: string) =>
+    capEarnSwapCredit({
+      credit,
       quoted: prepared.execution.swapInfo.receiver.amount,
       decimals: toToken.decimals,
     });
@@ -1385,18 +1524,19 @@ export async function waitForEarnSwap({
         if (signal?.aborted) throw new EarnSwapError('cancelled');
         // The destination transaction can batch payouts across orders.
         if (isBridge) return {};
-        const evidence = await readEarnSwapCredit({
+        const delivery = await readFundingDelivery({
           txId,
           sender: account,
           receiver,
           token: toToken,
+          quoted: prepared.execution.swapInfo.receiver.amount,
         });
         if (signal?.aborted) throw new EarnSwapError('cancelled');
-        // The chain shows the swap reverted, whatever the service reports
-        if (evidence?.type === 'reverted')
+        if (delivery?.type === 'reverted')
           throw new EarnSwapError('failed', result.stateDetail);
-        const receivedAmount = capReceived(evidence, result.dealReceiveAmount);
-        return receivedAmount ? { receivedAmount } : {};
+        if (delivery?.type === 'credit')
+          return { receivedAmount: delivery.amount };
+        if (delivery?.type === 'unquantified') return {};
       }
       if (settlement === 'failed') {
         const outcome = await readEarnSourceTxOutcome({
@@ -1411,18 +1551,19 @@ export async function waitForEarnSwap({
         if (outcome !== 'pending') {
           if (signal?.aborted) throw new EarnSwapError('cancelled');
           // The chain shows the swap ran: a proven credit funds the deposit
-          const receivedAmount = !isBridge
-            ? capReceived(
-                await readEarnSwapCredit({
-                  txId,
-                  sender: account,
-                  receiver,
-                  token: toToken,
-                }),
-              )
+          const evidence = !isBridge
+            ? await readEarnSwapCredit({
+                txId,
+                sender: account,
+                receiver,
+                token: toToken,
+              })
             : undefined;
           if (signal?.aborted) throw new EarnSwapError('cancelled');
-          return receivedAmount ? { receivedAmount } : {};
+          if (evidence || !needsReceipt) {
+            const receivedAmount = capReceived(provenCredit(evidence));
+            return receivedAmount ? { receivedAmount } : {};
+          }
         }
       }
     } catch (error) {

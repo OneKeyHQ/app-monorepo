@@ -181,9 +181,6 @@ jest.mock('@onekeyhq/kit/src/routes/lazyEarnPayWithTokenSelect', () => ({
 }));
 jest.mock('../EarnRouter/earnFundingRegistry', () => {
   const mockedUseEarnFunding = jest.fn();
-  // As the registry has it: a claim with no hash holds nothing
-  const held = (funding?: { status: string }) =>
-    funding && funding.status !== 'unknown' ? funding : undefined;
   return {
     EarnFundingUnavailableError: jest.requireActual<
       typeof import('../EarnRouter/earnFundingRegistry')
@@ -195,10 +192,10 @@ jest.mock('../EarnRouter/earnFundingRegistry', () => {
     releaseEarnFunding: (scope: string, txId?: string) =>
       mockReleaseFunding(scope, txId),
     recoverEarnSwapFunding: jest.fn(async () => undefined),
+    isEarnFundingActive: () => false,
     isEarnFundingHeld: (scope: string) =>
-      Boolean(held(mockGetFunding(scope) ?? mockedUseEarnFunding(scope))),
-    readHeldEarnFunding: async (scope: string) =>
-      held((await mockRefreshFunding(scope)) as { status: string } | undefined),
+      Boolean(mockGetFunding(scope) ?? mockedUseEarnFunding(scope)),
+    readHeldEarnFunding: async (scope: string) => mockRefreshFunding(scope),
   };
 });
 jest.mock('../EarnRouter/earnPayWithPickerData', () => ({
@@ -1507,7 +1504,7 @@ describe('a same-network swap that funds the collateral', () => {
     },
   );
 
-  it('does not hold the pay-with form on a claim with no hash: the press goes on', async () => {
+  it('blocks a new payment and allows recovery for a swap without a hash', async () => {
     prepareSendableSwap();
     const unknown = { status: 'unknown' as const, swapTxUuid: 'swap-uuid' };
     mockGetFunding.mockReturnValue(unknown);
@@ -1521,19 +1518,17 @@ describe('a same-network swap that funds the collateral', () => {
       mockRefreshFunding.mockImplementation(async (scope) =>
         scope === fundingKey ? unknown : undefined,
       );
-      expect(view.result.current.isSwapRunning).toBe(false);
-      expect(view.result.current.canReconcileFunding).toBe(false);
+      expect(view.result.current.isSwapRunning).toBe(true);
+      expect(view.result.current.canReconcileFunding).toBe(true);
       // Its uuid is looked up once, in case the swap did go out
       expect(recoverEarnSwapFunding).toHaveBeenCalledWith(fundingKey);
-      // The user closes the confirmation of the new press
-      jest.mocked(confirmEarnSwap).mockResolvedValueOnce(undefined);
       await act(async () => {
         await expect(
           view.result.current.swap({ payAmount: '10' }),
         ).resolves.toBeUndefined();
       });
-      expect(mockReserveFunding).toHaveBeenCalledTimes(1);
-      expect(confirmEarnSwap).toHaveBeenCalledTimes(1);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+      expect(confirmEarnSwap).not.toHaveBeenCalled();
       expect(mockToastError).not.toHaveBeenCalled();
     } finally {
       jest.mocked(useEarnFunding).mockReset();
@@ -1831,6 +1826,7 @@ describe('a retained WETH to ETH conversion (PR-191-212)', () => {
   it.each([
     [{ status: 'funded', txId: '0xswap', receivedAmount: '1' }],
     [{ status: 'submitted', txId: '0xswap' }],
+    [{ status: 'unknown' }],
   ])(
     'keeps the swap path while the conversion is on record (%o)',
     async (state) => {
@@ -1847,20 +1843,11 @@ describe('a retained WETH to ETH conversion (PR-191-212)', () => {
           txId: '0xswap',
         });
       }
-      if (state.status === 'submitted') {
+      if (state.status === 'submitted' || state.status === 'unknown') {
         expect(current.isSwapRunning).toBe(true);
       }
     },
   );
-
-  it('supplies WETH directly over a conversion claim with no hash', async () => {
-    record = { status: 'unknown' };
-    const view = renderWeth();
-    await waitFor(() => expect(view.result.current.fundingKey).not.toBe(''));
-    expect(view.result.current.wrappedFundingToken?.address).toBe(wethAddress);
-    expect(view.result.current.path).toBe('direct');
-    expect(view.result.current.isSwapRunning).toBe(false);
-  });
 
   it('returns to direct WETH once the record is gone', async () => {
     record = { status: 'funded', txId: '0xswap', receivedAmount: '1' };

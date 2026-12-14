@@ -104,6 +104,8 @@ export function withStakeFundingConfirmation({
         params.isNavigationCurrent &&
         !params.isNavigationCurrent() &&
         !sending &&
+        !sent &&
+        !uncertain &&
         !ended
       ) {
         ended = true;

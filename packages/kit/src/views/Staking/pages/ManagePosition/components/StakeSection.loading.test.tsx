@@ -11,7 +11,6 @@ const mockUseEarnFunding = jest.fn<unknown, [unknown]>();
 const mockReconcileDestination = jest.fn<Promise<unknown>, [unknown]>();
 const mockRefreshFunding = jest.fn<Promise<unknown>, [string]>();
 const mockReserveFunding = jest.fn<unknown, [unknown]>();
-const mockFundingHeld = jest.fn<boolean, [string]>();
 const mockReadHeldFunding = jest.fn<Promise<unknown>, [string]>();
 const mockReadSwapBalance = jest.fn<Promise<string | undefined>, [unknown]>();
 let mockTrackFormLifetime = false;
@@ -71,7 +70,6 @@ jest.mock(
     useEarnFunding: (scope: unknown) => mockUseEarnFunding(scope),
     refreshEarnFunding: (key: string) => mockRefreshFunding(key),
     readHeldEarnFunding: (key: string) => mockReadHeldFunding(key),
-    isEarnFundingHeld: (key: string) => mockFundingHeld(key),
   }),
 );
 jest.mock(
@@ -127,6 +125,21 @@ jest.mock(
     },
   }),
 );
+const mockUsdRender = jest.fn<
+  void,
+  [
+    IUSDaiFundingChecks & {
+      isDisabled: boolean;
+      payToken: NonNullable<typeof mockPayToken>;
+    },
+  ]
+>();
+jest.mock('../../../usdAiFunding/USDaiUsdcDepositForm', () => ({
+  USDaiUsdcDepositForm: (props: Parameters<typeof mockUsdRender>[0]) => {
+    mockUsdRender(props);
+    return null;
+  },
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnPayWithPickerData',
   () => ({
@@ -614,6 +627,10 @@ import {
 } from '@testing-library/react';
 
 import {
+  ArbitrumPYUSD,
+  ArbitrumSUSDai,
+  ArbitrumUSDC,
+  ArbitrumUSDai,
   EthereumUSDT,
   EthereumWETH,
 } from '@onekeyhq/shared/src/consts/addresses';
@@ -642,6 +659,7 @@ import { getDepositTaskOwnerKey } from '../../../earnDepositTask/useRetainedDepo
 import { StakeSection } from './StakeSection';
 
 import type { IStakeWorkflowHandoff } from '../../../earnDepositTask/types';
+import type { IUSDaiFundingChecks } from '../../../usdAiFunding/types';
 
 const weth = {
   address: EthereumWETH,
@@ -707,6 +725,7 @@ beforeEach(() => {
   mockPayHeldTokens = [];
   mockAvailablePayTokens = undefined;
   mockSwapRender.mockReset();
+  mockUsdRender.mockReset();
   mockPayOwner.revision = '1';
   mockPayOwner.isCurrent = () => true;
   mockFormOwnerOverride = undefined;
@@ -715,12 +734,6 @@ beforeEach(() => {
   mockResolvePaySource.mockReset();
   mockUseEarnFunding.mockReset();
   mockReconcileDestination.mockReset();
-  // As the registry: a claim with no hash holds nothing unless this runtime
-  // has its confirmation open
-  mockFundingHeld.mockReset().mockImplementation((key) => {
-    const funding = mockUseEarnFunding(key) as { status?: string } | undefined;
-    return Boolean(funding && funding.status !== 'unknown');
-  });
   mockRefreshFunding.mockReset().mockResolvedValue(undefined);
   mockReadHeldFunding.mockReset().mockResolvedValue(undefined);
   mockToastMessage.mockReset();
@@ -919,11 +932,13 @@ it.each([
   }
 });
 
-// The press reads the destination as the form does: a claim with no hash
-// that nothing here holds lets the swap start, and a deposit on its way
-// holds it back
 it.each([
-  { claim: 'a claim with no hash', held: undefined, expected: true },
+  { claim: 'no claim', held: undefined, expected: true },
+  {
+    claim: 'a claim with no hash',
+    held: { status: 'unknown' },
+    expected: false,
+  },
   {
     claim: 'a deposit on its way',
     held: { status: 'submitted', txId: 'deposit-tx' },
@@ -1903,25 +1918,33 @@ describe('a destination claim', () => {
       payWith={{}}
     />
   );
-  // A claim with no hash is a confirmation that never sent: it holds nothing
-  it('leaves the form as it is for a claim with no hash that nothing here holds', async () => {
-    mockGetEarnAssetsList.mockResolvedValue({
-      assets: [item(eth), item(weth)],
-    });
-    const baseline = render(destinationView());
-    const freeConfirm = await screen.findByTestId('confirm');
-    const freeDisabled = freeConfirm.hasAttribute('disabled');
-    baseline.unmount();
-    mockUseEarnFunding.mockImplementation((key: unknown) =>
-      key ? { status: 'unknown' } : undefined,
-    );
-    render(destinationView());
-    const confirm = await screen.findByTestId('confirm');
-    await waitFor(() => expect(mockFundingHeld).toHaveBeenCalled());
-    expect(confirm.hasAttribute('disabled')).toBe(freeDisabled);
-    expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
-    expect(mockReconcileDestination).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'holds an unresolved destination and refreshes only a known UUID (%s)',
+    async (recoverable) => {
+      mockGetEarnAssetsList.mockResolvedValue({
+        assets: [item(eth), item(weth)],
+      });
+      const destinationRecovery = recoverable
+        ? { uuid: 'destination-uuid' }
+        : undefined;
+      mockUseEarnFunding.mockImplementation((key: unknown) =>
+        key ? { status: 'unknown', destinationRecovery } : undefined,
+      );
+      mockReconcileDestination.mockResolvedValue('pending');
+      render(destinationView());
+      const confirm = await screen.findByTestId('confirm');
+      expect(confirm.hasAttribute('disabled')).toBe(true);
+      if (recoverable) {
+        expect(await screen.findByTestId('stake-assets-retry')).toBeTruthy();
+        await waitFor(() =>
+          expect(mockReconcileDestination).toHaveBeenCalled(),
+        );
+      } else {
+        expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
+        expect(mockReconcileDestination).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('shows the out-of-sync notice for a submitted destination', async () => {
     mockGetEarnAssetsList.mockResolvedValue({
@@ -4114,3 +4137,215 @@ it('shows Pay with with no picker where only the deposit token pays', async () =
   expect(screen.queryByText('Select token')).toBeNull();
   expect(mockPushModal).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  'binds the USD.AI USDC route to the current payer and forwards the action lock (%s)',
+  async (locked) => {
+    const networkId = 'evm--42161';
+    const asset = {
+      networkId,
+      uniqueKey: `${networkId}--${ArbitrumUSDai}`,
+      decimals: 18,
+      isNative: false,
+      logoURI: '',
+      riskLevel: 0,
+      coingeckoId: 'usdai',
+      totalSupply: '1000',
+      address: ArbitrumUSDai,
+      symbol: 'USDai',
+      name: 'USDai',
+    };
+    mockPayToken = {
+      key: 'other',
+      token: {
+        ...weth,
+        address: ArbitrumUSDC,
+        symbol: 'USDC',
+        networkId,
+        decimals: 6,
+        $key: 'other',
+      },
+      networkId,
+      accountId: 'account-1',
+      amount: '100',
+      fiatValueUsd: '100',
+      priceUsd: '1',
+      isDepositToken: false,
+    };
+    mockPayHeldTokens = [mockPayToken];
+    mockGetEarnAssetsList.mockResolvedValue({ assets: [item(asset)] });
+    const earnAccount = {
+      accountId: 'account-1',
+      networkId,
+      accountAddress: '0xowner',
+      account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
+    };
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId={networkId}
+        tokenInfo={{ ...tokenInfo, token: asset }}
+        protocolInfo={{
+          ...nativeProtocol,
+          networkId,
+          provider: 'usdai',
+          vault: ArbitrumSUSDai,
+          symbol: 'USDai',
+          earnAccount,
+        }}
+        footerActionOverride={
+          locked
+            ? { disabled: true, text: 'Deposit', onPress: jest.fn() }
+            : undefined
+        }
+        payWith={{ selectedKey: 'usdai-usdc', onSelectedKeyChange: jest.fn() }}
+      />,
+    );
+    await waitFor(() => expect(mockUsdRender).toHaveBeenCalled());
+    const props = mockUsdRender.mock.lastCall?.[0];
+    expect(Boolean(props?.isDisabled)).toBe(locked);
+    expect(props?.beforeSwap).toEqual(expect.any(Function));
+    expect(props?.payToken).toMatchObject({
+      accountId: 'account-1',
+      networkId,
+      amount: '100',
+    });
+    if (!locked) {
+      mockReadHeldFunding.mockResolvedValueOnce({ status: 'submitted' });
+      expect(await props?.beforeSwap()).toBe(false);
+      expect(await props?.beforeSwap()).toBe(true);
+      expect(mockCheckAmount).not.toHaveBeenCalled();
+
+      const common = {
+        accountId: 'account-1',
+        networkId,
+        provider: 'usdai',
+        protocolVault: ArbitrumSUSDai,
+        symbol: 'USDai',
+        action: 'stake',
+      };
+      const mint = {
+        stakeType: 'mint',
+        inputTokenAddress: ArbitrumPYUSD,
+      } as const;
+      const stake = {
+        stakeType: 'normal',
+        inputTokenAddress: ArbitrumUSDai,
+      } as const;
+      mockCheckAmount.mockResolvedValueOnce({ code: 0, data: { alerts: [] } });
+      expect(await props?.validateStakeAmount('89.123456', mint)).toBe(true);
+      mockCheckAmount.mockResolvedValueOnce({
+        code: 0,
+        data: { alerts: [{ text: { text: 'limit' } }] },
+      });
+      expect(
+        await props?.validateStakeAmount('88.000000000000000001', stake),
+      ).toBe(false);
+      expect(mockCheckAmount).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          ...common,
+          ...mint,
+          amount: '89.123456',
+        }),
+      );
+      expect(mockCheckAmount).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          ...common,
+          ...stake,
+          amount: '88.000000000000000001',
+        }),
+      );
+      expect(mockToastError).toHaveBeenLastCalledWith({ title: 'limit' });
+    }
+  },
+);
+
+it.each([
+  ['evm--42161', '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', 'USDT'],
+  ['evm--42161', '0x1111111111111111111111111111111111111111', 'USDC'],
+  ['evm--1', ArbitrumUSDC, 'USDC'],
+])(
+  'prevents unchecked funding from %s %s (%s) for USD.AI',
+  async (source, address, symbol) => {
+    const networkId = 'evm--42161';
+    const asset = {
+      ...tokenInfo.token,
+      networkId,
+      address: ArbitrumUSDai,
+      symbol: 'USDai',
+      name: 'USDai',
+      isNative: false,
+      decimals: 18,
+    };
+    const deposit = {
+      key: 'deposit',
+      token: { ...asset, $key: 'deposit' },
+      networkId,
+      accountId: 'account-1',
+      amount: '100',
+      fiatValueUsd: '100',
+      priceUsd: '1',
+      isDepositToken: true,
+    };
+    const other = {
+      ...deposit,
+      key: 'other',
+      networkId: source,
+      token: {
+        ...deposit.token,
+        $key: 'other',
+        networkId: source,
+        address,
+        symbol,
+        decimals: 6,
+      },
+      isDepositToken: false,
+    };
+    mockPayToken = other;
+    mockPayHeldTokens = [other, deposit];
+    mockAvailablePayTokens = mockPayHeldTokens;
+    mockGetEarnAssetsList.mockResolvedValue({ assets: [item(asset)] });
+    const onSelectedKeyChange = jest.fn();
+    const form = (selectedKey?: string) => (
+      <StakeSection
+        accountId="account-1"
+        networkId={networkId}
+        tokenInfo={{ ...tokenInfo, token: asset }}
+        protocolInfo={{
+          ...nativeProtocol,
+          networkId,
+          provider: 'usdai',
+          vault: ArbitrumSUSDai,
+          symbol: 'USDai',
+        }}
+        payWith={{ acrossNetworks: true, selectedKey, onSelectedKeyChange }}
+      />
+    );
+    const view = render(form(other.key));
+    await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
+    expect(mockUsdRender).not.toHaveBeenCalled();
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ supportsSwapFunding: false }),
+    );
+    act(() => mockSwapRender.mock.lastCall?.[0].onOpenPayWith?.());
+    const params = mockPushModal.mock.lastCall?.[1].params;
+    expect(params).toMatchObject({ usdAiOnly: true, acrossNetworks: false });
+    await act(async () =>
+      params?.onSelect({
+        networkId: source,
+        contractAddress: address,
+        symbol,
+        decimals: 6,
+        isNative: false,
+      }),
+    );
+    expect(onSelectedKeyChange).not.toHaveBeenCalled();
+    expect(mockRememberPickedPayToken).not.toHaveBeenCalled();
+    await act(async () => view.rerender(form()));
+    await waitFor(() =>
+      expect(screen.getByTestId('stake-form').textContent).toBe('USDai'),
+    );
+  },
+);

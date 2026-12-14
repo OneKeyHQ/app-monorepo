@@ -314,6 +314,11 @@ function BasicStakePage() {
     stakeAssetsList.status === 'error',
   );
   const isStakeAssetReady =
+    earnProtocol.supportsStakeAsset({
+      networkId,
+      vault: protocolInfo?.vault,
+      token: effectiveStakeTokenInfo?.token,
+    }) &&
     (stakeType !== 'wrap' ||
       Boolean(
         wrappedStakeAsset &&

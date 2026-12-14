@@ -105,6 +105,11 @@ const state: IEarnFundingState = {
   swapRecovery: recovery,
 };
 
+const askedFinalized = () =>
+  mockRpc.mock.calls.some(([{ request }]) =>
+    request.params?.includes('finalized'),
+  );
+
 beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(isTaskAccountCurrent).mockResolvedValue(true);
@@ -116,11 +121,11 @@ beforeEach(() => {
 });
 
 it.each([
-  { networkId: 'sol--101', reported: '30', end: 'funded' },
-  { networkId: 'evm--1', reported: '30', end: 'funded' },
+  { networkId: 'sol--101', reported: '30', end: 'let go' },
+  { networkId: 'evm--1', reported: '30', end: 'pending' },
   { networkId: 'sol--101', reported: undefined, end: 'let go' },
 ])(
-  'carries on with what the swap service reports, held to the quote, where no receipt can prove an amount ($networkId, reported $reported)',
+  'never credits legacy outputs from a provider report alone ($networkId, reported $reported)',
   async ({ networkId, reported, end }) => {
     const isNative = networkId === 'evm--1';
     const wallet = { ...account, networkId, address: `0x${'a'.repeat(40)}` };
@@ -146,15 +151,12 @@ it.each([
       toToken: receiveToken,
       account: wallet,
     });
-    expect(mockRpc).not.toHaveBeenCalled();
-    if (end === 'funded') {
-      // Reported 30 against a quote of 2
-      expect(mockSettle).toHaveBeenCalledWith('scope', txId, '2');
+    expect(mockSettle).not.toHaveBeenCalled();
+    if (end === 'pending') {
+      expect(askedFinalized()).toBe(true);
       expect(mockRelease).not.toHaveBeenCalled();
     } else {
-      // Nothing to carry on with: the record lets go with no window, and the
-      // tokens are in the wallet as any balance
-      expect(mockSettle).not.toHaveBeenCalled();
+      expect(mockRpc).not.toHaveBeenCalled();
       expect(mockRelease).toHaveBeenCalledWith('scope', txId, 'submitted');
     }
   },
@@ -244,10 +246,12 @@ const transferLog = (
 // What the node answers about the funding transaction: no receipt yet unless
 // a status is given
 function mockSourceReceipt({
+  finalizedHeight = '0x5',
   status,
   from = evmWallet.address,
   logs = [],
 }: {
+  finalizedHeight?: string;
   status?: '0x0' | '0x1';
   from?: string;
   logs?: unknown[];
@@ -271,15 +275,11 @@ function mockSourceReceipt({
     ],
   ]);
   mockRpc.mockImplementation(async ({ request }) => [
-    // A network with no finalized tag: nothing read here may wait for one
-    request.params?.[0] === 'finalized' ? null : response.get(request.method),
+    request.params?.[0] === 'finalized'
+      ? { number: finalizedHeight, hash: BLOCK_HASH }
+      : response.get(request.method),
   ]);
 }
-
-const askedFinalized = () =>
-  mockRpc.mock.calls.some(([{ request }]) =>
-    request.params?.includes('finalized'),
-  );
 
 // A swap that ends with no amount to carry on with lets go of its submitted
 // record at once and shows no window: its tokens are in the wallet
@@ -323,7 +323,7 @@ it.each([
       txId: TX_ID,
     });
     expect(mockRpc).toHaveBeenCalled();
-    expect(askedFinalized()).toBe(false);
+    expect(askedFinalized()).toBe(true);
     expect(mockFetchState).not.toHaveBeenCalled();
     if (end === 'released') {
       expect(mockSettle).not.toHaveBeenCalled();
@@ -379,9 +379,7 @@ it.each([
       toToken: evmOutput,
       account: evmWallet,
     });
-    // A revert settles from the receipt alone, on a network with no
-    // finalized tag too (PR-30)
-    expect(askedFinalized()).toBe(false);
+    expect(askedFinalized()).toBe(true);
     if (end === 'funded') {
       expect(mockSettle).toHaveBeenCalledWith('scope', TX_ID, '3.25');
       expect(mockRelease).not.toHaveBeenCalled();
@@ -666,7 +664,7 @@ it.each([
   'NFT',
   'reverted transaction',
 ])(
-  'takes a credit only from sound ERC-20 evidence, and what the swap service reports only where the receipt cannot tell, held to the quote (%s)',
+  'never substitutes a service amount for missing or invalid ERC20 evidence (%s)',
   async (scenario) => {
     const txId = `0x${'1'.repeat(64)}`;
     const otherTx = `0x${'3'.repeat(64)}`;
@@ -766,11 +764,27 @@ it.each([
     // A receipt that shows a revert, or a run that paid the wallet none of
     // the token, leaves nothing to carry on with
     const proven: Record<string, 'let go' | 'released'> = {
+      'scaled token': 'let go',
       'other receiver': 'let go',
       'other token': 'let go',
       'same-token debit': 'let go',
       'reverted transaction': 'released',
     };
+    if (
+      [
+        'other transaction',
+        'other sender',
+        'outdated block hash',
+        'other chain',
+        'other decimals',
+        'removed log',
+        'NFT',
+      ].includes(scenario)
+    ) {
+      expect(mockSettle).not.toHaveBeenCalled();
+      expect(mockRelease).not.toHaveBeenCalled();
+      return;
+    }
     const end = proven[scenario];
     if (end) {
       expect(mockSettle).not.toHaveBeenCalled();
@@ -785,8 +799,7 @@ it.each([
     expect(mockSettle).toHaveBeenCalledWith(
       'scope',
       txId,
-      // The service reports 300 against a quote of 200
-      scenario === 'matched' ? '123.456789012345678901' : '200',
+      '123.456789012345678901',
     );
   },
 );
@@ -809,24 +822,28 @@ describe('a swap History sped up or cancelled', () => {
   function mockChain({
     landed,
     count = '0x7',
+    heads = [],
   }: {
     landed?: { txId: string; status: '0x0' | '0x1'; credit?: boolean };
     count?: string;
+    heads?: string[];
   }) {
+    let headReads = 0;
     mockRpc.mockImplementation(async ({ request }) => {
       const { params } = request;
       switch (request.method) {
         case 'eth_chainId':
           return ['0x1'];
         case 'eth_getTransactionCount':
-          return [count];
-        case 'eth_getBlockByNumber':
-          // A network with no finalized tag
-          return [
-            params?.[0] === 'finalized'
-              ? null
-              : { number: params?.[0], hash: BLOCK_HASH },
-          ];
+          return [params?.[1] === 'latest' ? '0x8' : count];
+        case 'eth_getBlockByNumber': {
+          let number = params?.[0];
+          if (number === 'finalized') {
+            headReads += 1;
+            number = heads[headReads - 1] ?? '0x9';
+          }
+          return [{ number, hash: BLOCK_HASH }];
+        }
         case 'eth_call':
           return [`0x${evmOutput.decimals.toString(16).padStart(64, '0')}`];
         case 'eth_getTransactionReceipt':
@@ -890,7 +907,7 @@ describe('a swap History sped up or cancelled', () => {
   ])('releases the record when %s', async (_case, landed) => {
     mockChain({ landed });
     await reconcile();
-    expect(askedFinalized()).toBe(false);
+    expect(askedFinalized()).toBe(true);
     expect(mockRelease).toHaveBeenCalledWith('scope', TX_ID);
     expect(mockSettle).not.toHaveBeenCalled();
   });
@@ -902,12 +919,158 @@ describe('a swap History sped up or cancelled', () => {
     expect(mockRelease).toHaveBeenCalledWith('scope', TX_ID);
   });
 
-  it('keeps the record submitted without a phantom history while nothing landed and the nonce is open', async () => {
-    mockChain({});
-    await reconcile();
-    expect(mockRelease).not.toHaveBeenCalled();
-    expect(mockSettle).not.toHaveBeenCalled();
-    expect(mockGetHistory).not.toHaveBeenCalled();
-    expect(mockRestoreHistory).not.toHaveBeenCalled();
+  it.each([
+    ['nothing landed and the nonce is open', {}],
+    [
+      'a cancel landed above the finalized block',
+      {
+        landed: { txId: CANCEL, status: '0x1' as const },
+        heads: ['0x4', '0x4', '0x4'],
+      },
+    ],
+    [
+      // Four heads for the first reads and the nonce read; the second
+      // reads come from a node behind it
+      'the node without a receipt is behind the nonce read',
+      { count: '0x8', heads: ['0x9', '0x9', '0x9', '0x9', '0x8'] },
+    ],
+  ])(
+    'keeps the record submitted without a phantom history when %s',
+    async (_case, chain) => {
+      mockChain(chain);
+      await reconcile();
+      expect(mockRelease).not.toHaveBeenCalled();
+      expect(mockSettle).not.toHaveBeenCalled();
+      expect(mockGetHistory).not.toHaveBeenCalled();
+      expect(mockRestoreHistory).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it('retains the submitted swap when the receipt RPC fails despite reported success', async () => {
+  mockRefresh.mockResolvedValue({
+    ...state,
+    txId: TX_ID,
+    swapRecovery: evmRecovery,
   });
+  mockGetHistory.mockResolvedValue(
+    buildRecoveredEarnSwapHistory(evmRecovery, TX_ID),
+  );
+  mockFetchState.mockResolvedValue({
+    state: ESwapTxHistoryStatus.SUCCESS,
+    dealReceiveAmount: '30',
+  });
+  mockRpc.mockRejectedValue(new Error('simulated RPC unavailable'));
+  await reconcileEarnSwapFunding({
+    scope: 'scope',
+    fromToken,
+    toToken: evmOutput,
+    account: evmWallet,
+  });
+  expect(mockRpc).toHaveBeenCalled();
+  expect(mockSettle).not.toHaveBeenCalled();
+  expect(mockRelease).not.toHaveBeenCalled();
+});
+
+it.each(['0x0', '0x1'] as const)(
+  'keeps non-final negative evidence pending even with a successful service response (%s)',
+  async (status) => {
+    mockRefresh.mockResolvedValue({
+      ...state,
+      txId: TX_ID,
+      swapRecovery: evmRecovery,
+    });
+    mockGetHistory.mockResolvedValue(
+      buildRecoveredEarnSwapHistory(evmRecovery, TX_ID),
+    );
+    mockFetchState.mockResolvedValue({
+      state: ESwapTxHistoryStatus.SUCCESS,
+      dealReceiveAmount: '30',
+    });
+    mockSourceReceipt({ status, finalizedHeight: '0x4' });
+    await reconcileEarnSwapFunding({
+      scope: 'scope',
+      fromToken,
+      toToken: evmOutput,
+      account: evmWallet,
+    });
+    expect(askedFinalized()).toBe(true);
+    expect(mockSettle).not.toHaveBeenCalled();
+    expect(mockRelease).not.toHaveBeenCalled();
+  },
+);
+
+it('does not release when a reorg changes the receipt block before the finalized read', async () => {
+  mockRefresh.mockResolvedValue({
+    ...state,
+    txId: TX_ID,
+    swapRecovery: evmRecovery,
+  });
+  mockGetHistory.mockResolvedValue(
+    buildRecoveredEarnSwapHistory(evmRecovery, TX_ID),
+  );
+  mockFetchState.mockResolvedValue({
+    state: ESwapTxHistoryStatus.SUCCESS,
+    dealReceiveAmount: '30',
+  });
+  let finalized = false;
+  const newHash = `0x${'3'.repeat(64)}`;
+  mockRpc.mockImplementation(async ({ request: { method, params } }) => {
+    if (method === 'eth_chainId') return ['0x1'];
+    if (method === 'eth_getTransactionReceipt')
+      return [
+        {
+          transactionHash: TX_ID,
+          blockNumber: '0x5',
+          blockHash: BLOCK_HASH,
+          status: '0x0',
+          from: evmWallet.address,
+          logs: [],
+        },
+      ];
+    if (method === 'eth_getBlockByNumber' && params?.[0] === 'finalized') {
+      finalized = true;
+      return [{ number: '0x6', hash: newHash }];
+    }
+    return [{ number: '0x5', hash: finalized ? newHash : BLOCK_HASH }];
+  });
+  await reconcileEarnSwapFunding({
+    scope: 'scope',
+    fromToken,
+    toToken: evmOutput,
+    account: evmWallet,
+  });
+  expect(finalized).toBe(true);
+  expect(mockSettle).not.toHaveBeenCalled();
+  expect(mockRelease).not.toHaveBeenCalled();
+});
+
+it('does not release an unfinalized credit below one quoted base unit', async () => {
+  const snapshot = {
+    ...evmRecovery,
+    receiver: { ...evmRecovery.receiver, amount: '0.0000001' },
+  };
+  mockRefresh.mockResolvedValue({
+    ...state,
+    txId: TX_ID,
+    swapRecovery: snapshot,
+  });
+  mockGetHistory.mockResolvedValue(
+    buildRecoveredEarnSwapHistory(snapshot, TX_ID),
+  );
+  mockFetchState.mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
+  mockSourceReceipt({
+    status: '0x1',
+    logs: [transferLog(1)],
+    finalizedHeight: '0x4',
+  });
+  await reconcileEarnSwapFunding({
+    scope: 'scope',
+    fromToken,
+    toToken: evmOutput,
+    account: evmWallet,
+  });
+  expect(askedFinalized()).toBe(true);
+  expect(mockSettle).not.toHaveBeenCalled();
+  expect(mockRelease).not.toHaveBeenCalled();
 });

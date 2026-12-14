@@ -132,7 +132,7 @@ import { useReportEarnFormRunning } from './earnFormRunning';
 import {
   EarnFundingUnavailableError,
   getEarnFunding,
-  isEarnFundingHeld,
+  isEarnFundingActive,
   refreshEarnFunding,
   releaseEarnFunding,
   reserveEarnFunding,
@@ -972,16 +972,13 @@ export function EarnRouterSwapDepositForm({
   const fundingScope = useCommittedEarnScopeGuard(
     JSON.stringify([fundingKey, ownerScope]),
   );
-  const savedFunding = useEarnFunding(fundingKey);
-  // A swap on its way or landed, or a confirmation this runtime has open. A
-  // claim with no hash holds nothing otherwise: the next press takes its place
-  const retainedFunding =
-    fundingKey && isEarnFundingHeld(fundingKey) ? savedFunding : undefined;
-  // Such a claim is a send that never went out, or one whose result was lost.
-  // Its uuid tells which: found, it is the pending swap it is
+  const retainedFunding = useEarnFunding(fundingKey);
+  // Recovery can run after the local confirmation closes without unlocking the scope.
   const staleClaimUuid =
-    savedFunding?.status === 'unknown' && !retainedFunding
-      ? savedFunding.swapTxUuid
+    retainedFunding?.status === 'unknown' &&
+    fundingKey &&
+    !isEarnFundingActive(fundingKey)
+      ? retainedFunding.swapTxUuid
       : undefined;
   useEffect(() => {
     if (!fundingKey || !staleClaimUuid) return;
@@ -1510,7 +1507,7 @@ export function EarnRouterSwapDepositForm({
     if (
       existing?.status === 'unknown' &&
       existing.swapTxUuid &&
-      !isEarnFundingHeld(fundingKey)
+      !isEarnFundingActive(fundingKey)
     ) {
       // A send whose result was lost: found by its uuid, it is the pending
       // swap it is, and nothing new is sent
@@ -1534,9 +1531,8 @@ export function EarnRouterSwapDepositForm({
             current.receivedAmount === existing.receivedAmount
           );
         };
-        // The receipt's own figure where it can be read again, the record's
-        // otherwise, and nothing once the receipt shows a revert or no
-        // credit; the balance below bounds both
+
+        // Do not resume an old service-only amount without verifying the credit.
         const evidence = await readEarnSwapCredit({
           txId: existing.txId,
           sender: account,
@@ -1544,18 +1540,20 @@ export function EarnRouterSwapDepositForm({
           token: toToken,
         });
         if (!canContinue()) return;
+        if (!evidence && isFundingRouteAvailable)
+          throw new EarnSwapError('unknown');
         const available = await readEarnSwapBalance({
           token: toToken,
           account: landingAccount,
         });
         if (!canContinue()) return;
-        let receivedAmount = existing.receivedAmount;
+        let receivedAmount = '0';
         if (evidence?.type === 'credit')
           receivedAmount = BigNumber.min(
             existing.receivedAmount,
             evidence.amount,
           ).toFixed();
-        else if (evidence) receivedAmount = '0';
+
         const deposit = getEarnSwapDepositAmount({
           receivedAmount,
           balanceAfter: available,
@@ -1597,11 +1595,7 @@ export function EarnRouterSwapDepositForm({
     // A destination transaction can batch multiple orders, and some outputs
     // can't be proven. Existing records can still be reconciled above
     // without starting another such order.
-    if (
-      (existing && isEarnFundingHeld(fundingKey)) ||
-      !supportsSwapFunding ||
-      !isFundingRouteAvailable
-    ) {
+    if (existing || !supportsSwapFunding || !isFundingRouteAvailable) {
       if (runRef.current === run) runRef.current = undefined;
       return;
     }
@@ -2315,7 +2309,9 @@ export function EarnRouterSwapDepositForm({
   const isCompact = useContext(EarnFormCompactContext);
   const canResume =
     isIdle && retainedFunding?.status === 'funded' && !isDisabled;
-  const canReconcile = isIdle && retainedFunding?.status === 'submitted';
+  const canReconcile =
+    isIdle &&
+    (retainedFunding?.status === 'submitted' || Boolean(staleClaimUuid));
   // The whole payment asks for its own quote as it goes (sendEarnTransfer),
   // and the wallet's confirmation shows that one: a preview run out (15 s)
   // doesn't hold its press for a refresh that changes nothing it confirms

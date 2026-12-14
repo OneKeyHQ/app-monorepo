@@ -1,13 +1,18 @@
 import { noop } from 'lodash';
 
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type {
   IFetchQuoteResult,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
-import { fetchEarnSwapQuote, prepareEarnSwap } from './earnRouterSwap';
+import {
+  createEarnSwapSendGuard,
+  fetchEarnSwapQuote,
+  prepareEarnSwap,
+} from './earnRouterSwap';
 import { persistEarnSwapHistory } from './earnRouterSwapHistory';
 
 import type { IEarnSwapAccount } from './earnRouterSwap';
@@ -52,7 +57,7 @@ export async function sendEarnTransfer({
   navigateToConfirm: ReturnType<
     typeof useSignatureConfirm
   >['navigationToTxConfirm'];
-  // The window's scope check: nothing opens or is recorded for one it left
+  // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
   // The provider's own check of the least that will arrive; false stops it
   beforeSend?: (expectedAmount: string) => Promise<boolean>;
@@ -85,26 +90,54 @@ export async function sendEarnTransfer({
   });
   if (!isCurrent()) return false;
   const { encodedTx, transferInfo, swapInfo } = prepared.execution;
-  return new Promise<boolean>((resolve) => {
+  return new Promise<boolean>((resolve, reject) => {
     let isOver = false;
     // The swap's own transaction among those the confirm sends (an approval
     // may go first), known before any of them is out
-    let swapUuid: string | undefined;
+    const swapUuids = new Set<string>();
+    let accepted: Promise<void> | undefined;
     const finish = (sent: boolean) => {
       if (isOver) return;
       isOver = true;
       resolve(sent);
     };
+    // Closing the confirmation settles the UI promise, not an in-flight broadcast.
     const accept = (txId: string, sent?: ISendTxOnSuccessData) => {
-      if (isOver) return;
-      onBroadcast();
-      // Sent either way: without its record the ways settle on the balance
-      // alone
-      void persistEarnSwapHistory({ txId, swapInfo, sent, currencyInfo }).then(
-        () => finish(true),
-        () => finish(true),
-      );
+      if (accepted) return accepted;
+      const log = (error: unknown) => {
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'funding',
+            step: 'recordTransfer',
+            networkId: account.networkId,
+          },
+          error,
+        );
+      };
+      accepted = persistEarnSwapHistory({ txId, swapInfo, sent, currencyInfo })
+        .catch(log)
+        .finally(() => finish(true));
+      try {
+        onBroadcast();
+      } catch (error) {
+        log(error);
+      }
+      return accepted;
     };
+    const canSend = () => !isOver && !accepted && isCurrent();
+    const { assertSendable } = createEarnSwapSendGuard(
+      prepared,
+      canSend,
+      (error) => {
+        if (isOver || accepted) return;
+        if (!isCurrent()) {
+          finish(false);
+          return;
+        }
+        isOver = true;
+        reject(error);
+      },
+    );
     void navigateToConfirm({
       isInternalSwap: true,
       preserveBatchTxIds: true,
@@ -115,11 +148,20 @@ export async function sendEarnTransfer({
         ? prepared.approvesInfo
         : undefined,
       swapInfo,
-      isNavigationCurrent: isCurrent,
+      isNavigationCurrent: canSend,
+      reviewQuoteValidUntil: prepared.validUntil,
+      onBeforePreActions: assertSendable,
       onBeforeSend: async (params) => {
-        const swapTx = params?.unsignedTxs?.at(-1);
-        swapUuid =
-          swapTx?.swapInfo && !swapTx.approveInfo ? swapTx.uuid : undefined;
+        await assertSendable();
+        const unsigned = params?.unsignedTxs ?? [];
+        const swapTx = unsigned.at(-1);
+        if (
+          swapTx?.uuid &&
+          !swapTx.approveInfo &&
+          (swapTx.swapInfo || (transferInfo && unsigned.length === 1)) &&
+          unsigned.filter((tx) => tx.uuid === swapTx.uuid).length === 1
+        )
+          swapUuids.add(swapTx.uuid);
       },
       onSuccess: (data) => {
         const swaps = data.filter(
@@ -129,7 +171,7 @@ export async function sendEarnTransfer({
             (item.signedTx.swapInfo || prepared.approvesInfo.length === 0),
         );
         if (swaps.length === 1) {
-          accept(swaps[0].signedTx.txid, swaps[0]);
+          void accept(swaps[0].signedTx.txid, swaps[0]);
         } else {
           finish(false);
         }
@@ -140,15 +182,16 @@ export async function sendEarnTransfer({
           fact.accountId === account.accountId &&
           fact.networkId === account.networkId &&
           fact.txid.trim() &&
-          ((swapUuid && fact.uuid === swapUuid) ||
-            (!swapUuid && prepared.approvesInfo.length === 0))
+          swapUuids.has(fact.uuid)
         )
-          accept(fact.txid);
+          await accept(fact.txid.trim());
       },
       // The open confirmation owns retries. Only setup failure or cancellation ends the attempt here.
       onConfirmationFail: noop,
       onFail: () => finish(false),
-      onCancel: () => finish(false),
+      onCancel: () => {
+        if (!accepted) finish(false);
+      },
     }).catch(() => finish(false));
   });
 }

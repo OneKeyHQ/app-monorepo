@@ -67,6 +67,10 @@ import { useShowClaimEstimateGasAlert } from '../components/EstimateNetworkFee';
 import { runDirectDepositTask } from '../earnDepositTask/directDepositTask';
 import { withStakeFundingConfirmation } from '../earnDepositTask/fundedStakeConfirmation';
 import {
+  getEarnOrderTrackingInfo,
+  recordStakeOrder,
+} from '../earnDepositTask/recordStakeOrder';
+import {
   depositTaskRegistry,
   getDepositTaskOwnerKey,
 } from '../earnDepositTask/registry';
@@ -77,6 +81,7 @@ import {
 } from '../earnDepositTask/transactionBuilder';
 import { waitForEarnTransactionConfirm } from '../earnDepositTask/transactionConfirm';
 import { runWrappedStakeTask } from '../earnDepositTask/wrappedStakeTask';
+import { withUSDaiConfirmation } from '../usdAiFunding/usdAiSend';
 import { isValidWrappedStakeToken } from '../utils/stakeProtocolPolicy';
 
 import { useCommittedEarnScopeGuard } from './useCommittedEarnScopeGuard';
@@ -252,47 +257,6 @@ export function mapProtocolWithdrawAdapter<C>(
     },
   };
 }
-
-const getEarnOrderTrackingInfo = (stakingInfo?: IStakingInfo) => ({
-  stakingLabel: stakingInfo?.label,
-  stakingProtocol: stakingInfo?.protocol,
-  stakingTags: stakingInfo?.tags,
-});
-
-const recordStakeOrder = async ({
-  data,
-  stakeInfo,
-  networkId,
-  remoteSync,
-  preserveExistingTx,
-}: {
-  data: ISendTxOnSuccessData[];
-  stakeInfo?: IStakingInfo;
-  networkId: string;
-  remoteSync?: 'once';
-  preserveExistingTx?: true;
-}) => {
-  const orderTx = Array.isArray(data) ? data[data.length - 1] : undefined;
-  const txid =
-    orderTx?.signedTx?.txid?.trim() || orderTx?.decodedTx?.txid?.trim();
-  if (orderTx && txid && stakeInfo?.orderId) {
-    return backgroundApiProxy.serviceStaking.addEarnOrder(
-      {
-        orderId: stakeInfo.orderId,
-        networkId,
-        txId: txid,
-        status: orderTx.decodedTx.status,
-        ...getEarnOrderTrackingInfo(stakeInfo),
-      },
-      remoteSync
-        ? {
-            remoteSync,
-            ...(preserveExistingTx ? { preserveExistingTx } : undefined),
-          }
-        : undefined,
-    );
-  }
-};
 
 function createSubmittedFactReporter({
   onSubmitted,
@@ -688,13 +652,16 @@ export function useUniversalStake({
             error,
           );
       };
-      const navigateToStakeConfirm = fundingGuard
-        ? withStakeFundingConfirmation({
-            navigationToTxConfirm,
-            guard: fundingGuard,
-            onFundingError,
-          })
-        : navigationToTxConfirm;
+      const navigateToStakeConfirm = withUSDaiConfirmation(
+        provider,
+        fundingGuard
+          ? withStakeFundingConfirmation({
+              navigationToTxConfirm,
+              guard: fundingGuard,
+              onFundingError,
+            })
+          : navigationToTxConfirm,
+      );
       const submittedFacts = createSubmittedFactReporter({
         networkId,
         onSubmitted: fundingGuard
@@ -2008,6 +1975,10 @@ export function useUniversalWithdraw({
         claimableAt === undefined
           ? onSuccess?.(data)
           : onSuccess?.(data, { claimableAt });
+      const navigateToTxConfirm = withUSDaiConfirmation(
+        provider,
+        navigationToTxConfirm,
+      );
       const stakingInfo =
         originalStakingInfo && withdrawType
           ? { ...originalStakingInfo, withdrawType }
@@ -2373,7 +2344,7 @@ export function useUniversalWithdraw({
             buildInternalTx: (args) =>
               backgroundApiProxy.serviceStaking.buildInternalDappTx(args),
           },
-          navigate: navigationToTxConfirm,
+          navigate: navigateToTxConfirm,
           // A password or device turning the send down sent nothing: no
           // unknown outcome holds the position
           onSafePreSendFail: (error: Error) => onFail?.(error),
@@ -2539,7 +2510,7 @@ export function useUniversalWithdraw({
             unstakePush: (args) =>
               backgroundApiProxy.serviceStaking.unstakePush(args),
           },
-          navigate: navigationToTxConfirm,
+          navigate: navigateToTxConfirm,
           isActionCurrent: signal
             ? () => !signal.aborted && (isActionCurrent?.() ?? true)
             : isActionCurrent,
@@ -2791,7 +2762,7 @@ export function useUniversalWithdraw({
                 : undefined),
             };
           },
-          navigate: navigationToTxConfirm,
+          navigate: navigateToTxConfirm,
           isActionCurrent: isStakefishActionCurrent,
           isSendCurrent,
           isAccountCurrent: () =>
@@ -3129,7 +3100,7 @@ export function useUniversalWithdraw({
               if (!isSendOwnerCurrent()) throw callbacks.close();
               callbacks.onSendObserved();
             };
-            await navigationToTxConfirm({
+            await navigateToTxConfirm({
               encodedTx: prepared.encodedTx,
               isNavigationCurrent: () =>
                 !signal?.aborted && (isActionCurrent?.() ?? true),
@@ -3496,7 +3467,7 @@ export function useUniversalWithdraw({
                 }),
               };
             },
-            navigate: navigationToTxConfirm,
+            navigate: navigateToTxConfirm,
             isActionCurrent,
             isSendCurrent,
             isExpectedCancellation: workflowHandoff
@@ -4180,7 +4151,10 @@ export function useUniversalClaim({
           prepare: prepareClaim,
           navigate: async (payload, callbacks) => {
             if ('serverOrderId' in payload) return;
-            await navigationToTxConfirm({
+            await withUSDaiConfirmation(
+              provider,
+              navigationToTxConfirm,
+            )({
               encodedTx: payload.encodedTx,
               stakingInfo: payload.stakeInfoWithOrderId,
               onSuccess: callbacks.onSuccess,

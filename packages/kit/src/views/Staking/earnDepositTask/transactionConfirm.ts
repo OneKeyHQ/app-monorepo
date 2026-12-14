@@ -1,4 +1,5 @@
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { createEarnPreActionTracker } from '@onekeyhq/kit/src/views/Earn/tasks/earnPreActionTracker';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
@@ -14,6 +15,7 @@ type ITransactionParams = Pick<
   | 'useFeeInTx'
   | 'feeInfoEditable'
   | 'isNavigationCurrent'
+  | 'onBeforePreActions'
   | 'onLateBroadcastAccepted'
 >;
 
@@ -34,18 +36,26 @@ export function waitForEarnTransactionConfirm({
   canSendNow,
   onSendStarted,
   onSendBlocked,
+  onUncertainFailure,
+  onPreActionsUncertain,
   onSubmitted,
   onConfirmSuccess,
   ...params
 }: ITransactionParams & {
   navigationToTxConfirm: INavigateToTxConfirm;
   signal?: AbortSignal;
-  beforeSendGuard?: () => Promise<void>;
+  beforeSendGuard?: (
+    params?: Parameters<
+      NonNullable<Parameters<INavigateToTxConfirm>[0]['onBeforeSend']>
+    >[0],
+  ) => Promise<void>;
   canSendNow?: () => boolean;
   // A send of this confirmation is starting; throws when its step is over
   onSendStarted?: () => void;
   // That send did not go through, and the confirmation is still open
   onSendBlocked?: () => void;
+  onUncertainFailure?: () => void;
+  onPreActionsUncertain?: () => void;
   onSubmitted?: (
     data: ISendTxOnSuccessData[],
     options?: { lateAfterSettlement: boolean },
@@ -55,6 +65,12 @@ export function waitForEarnTransactionConfirm({
   return new Promise((resolve, reject) => {
     let settled = false;
     let sending = false;
+    const preActions = createEarnPreActionTracker();
+    const notifyUncertain = () => {
+      if (settled) return;
+      if (sending) onUncertainFailure?.();
+      else if (preActions.mayHaveSideEffects) onPreActionsUncertain?.();
+    };
 
     const resolveOnce = (result: IEarnTxConfirmResult) => {
       if (settled) return;
@@ -69,6 +85,7 @@ export function waitForEarnTransactionConfirm({
       reject(error);
     };
     function onAbort() {
+      notifyUncertain();
       resolveOnce({ status: 'cancel' });
     }
     // The form this confirmation belongs to has moved on
@@ -94,13 +111,18 @@ export function waitForEarnTransactionConfirm({
     signal?.addEventListener('abort', onAbort, { once: true });
     void navigationToTxConfirm({
       ...params,
-      onBeforePreActions: () => {
+      onBeforePreActions: (...args) => {
         if (isStale()) throw closeStale();
+        return params.onBeforePreActions?.(...args);
       },
-      onBeforeSend: async () => {
+      onPreActionsLifecycle: (event) => {
+        preActions.record(event);
+      },
+      onBeforeSend: async (sendParams) => {
+        preActions.beforeSend(sendParams);
         if (isStale()) throw closeStale();
         try {
-          await beforeSendGuard?.();
+          await beforeSendGuard?.(sendParams);
         } catch (error) {
           throw isStale() ? closeStale() : error;
         }
@@ -126,7 +148,10 @@ export function waitForEarnTransactionConfirm({
         }
       },
       onSafePreSendFail: rollBack,
-      onConfirmationFail: rollBack,
+      onConfirmationFail: () => {
+        notifyUncertain();
+        if (!onUncertainFailure) rollBack();
+      },
       onFail: rejectOnce,
       onCancel: onAbort,
     })

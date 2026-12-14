@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -20,11 +20,14 @@ import type {
 
 type IEarnFunding = IEarnFundingState | { status: 'preparing' };
 
-// The store turned a claim down: a transaction of the deposit is on its
-// way, or the receipt it would spend is gone
+// The store turned a claim down: another send of the deposit or of its
+// group is pending, or the receipt it would spend is gone
 export class EarnFundingUnavailableError extends OneKeyLocalError {}
 
-const active = new Map<string, { id: string; claimed: boolean }>();
+const active = new Map<
+  string,
+  { id: string; claimed: boolean; retrySafeCancel?: () => Promise<void> }
+>();
 const saved = new Map<string, IEarnFundingState>();
 const reads = new Map<string, Promise<IEarnFunding | undefined>>();
 const listeners = new Set<() => void>();
@@ -58,11 +61,41 @@ function publishFunding(scope: string, state: IEarnFundingState | null) {
   notifyFundingChange();
 }
 
+// Tracks an active confirmation so the same runtime can hide its unknown-send notice.
+const liveSends = new Map<string, number>();
+
+export function holdEarnFundingSend(scope: string): Promise<() => void> {
+  liveSends.set(scope, (liveSends.get(scope) ?? 0) + 1);
+  notifyFundingChange();
+  let isHeld = true;
+  return Promise.resolve(() => {
+    if (!isHeld) return;
+    isHeld = false;
+    const count = (liveSends.get(scope) ?? 1) - 1;
+    if (count > 0) liveSends.set(scope, count);
+    else liveSends.delete(scope);
+    notifyFundingChange();
+  });
+}
+
+// This runtime only, for rendering: subscribers are told when it changes
+export function isEarnFundingSendHeld(scope: string) {
+  return liveSends.has(scope);
+}
+
 export function refreshEarnFunding(scope: string) {
   const pending = reads.get(scope);
   if (pending) return pending;
   const request = Promise.resolve()
-    .then(() => backgroundApiProxy.serviceStaking.getEarnFunding(scope))
+    .then(async () => {
+      try {
+        await active.get(scope)?.retrySafeCancel?.();
+      } catch {
+        // Keep the persisted state visible when cancellation cannot be applied.
+      }
+      if (!reads.has(scope)) reads.set(scope, request);
+      return backgroundApiProxy.serviceStaking.getEarnFunding(scope);
+    })
     .then(
       (state) => {
         if (reads.get(scope) === request) {
@@ -153,6 +186,101 @@ export function useEarnFunding(scope?: string) {
   return scope ? getEarnFunding(scope) : undefined;
 }
 
+export type IEarnFundingGroupRecord = {
+  scope: string;
+  funding: IEarnFundingState;
+};
+
+// What holds a group, read before a press (LOANS-33)
+export async function listEarnFundingGroup(
+  group: string,
+): Promise<IEarnFundingGroupRecord[]> {
+  return backgroundApiProxy.serviceStaking.getEarnFundingGroup(group);
+}
+
+/**
+ * The records of a group that turn a claim down, by the store's rule: a
+ * claim that starts the group fails on any of them, another one on any that
+ * is not funded. The scopes a window resumes itself are left to it.
+ */
+export function findEarnFundingGroupConflicts(
+  records: readonly IEarnFundingGroupRecord[],
+  {
+    ownScopes,
+    startsGroup,
+  }: { ownScopes: readonly string[]; startsGroup: boolean },
+) {
+  return records.filter(
+    ({ scope, funding }) =>
+      !ownScopes.includes(scope) &&
+      (startsGroup || funding.status !== 'funded'),
+  );
+}
+
+// A group's records, read again whenever a funding record changes here or in
+// the background; undefined until the first read
+export function useEarnFundingGroup(group?: string, refreshKey = 0) {
+  const [read, setRead] = useState<{
+    group: string;
+    records: IEarnFundingGroupRecord[];
+  }>();
+  useEffect(() => {
+    if (!group) return;
+    let isCurrent = true;
+    let request = 0;
+    const refresh = () => {
+      request += 1;
+      const current = request;
+      void listEarnFundingGroup(group).then(
+        (records) => {
+          if (isCurrent && current === request) setRead({ group, records });
+        },
+        () => {
+          // The claim still checks the store when the press runs
+        },
+      );
+    };
+    // Another web tab's change, as useEarnFunding hears it: its channel, and
+    // the tab coming back into view
+    let channel: BroadcastChannel | undefined;
+    if (
+      platformEnv.isWeb &&
+      typeof globalThis.BroadcastChannel === 'function'
+    ) {
+      try {
+        channel = new BroadcastChannel('onekey-earn-funding-changed');
+      } catch {
+        // The focus and visibility reads below still catch up
+      }
+    }
+    const onVisibility = () => {
+      if (globalThis.document?.visibilityState === 'visible') refresh();
+    };
+    const unsubscribe = subscribeEarnFunding(refresh);
+    appEventBus.on(EAppEventBusNames.EarnFundingChanged, refresh);
+    channel?.addEventListener('message', refresh);
+    if (platformEnv.isWeb) {
+      globalThis.addEventListener('focus', refresh);
+      globalThis.document?.addEventListener('visibilitychange', onVisibility);
+    }
+    refresh();
+    return () => {
+      isCurrent = false;
+      unsubscribe();
+      appEventBus.off(EAppEventBusNames.EarnFundingChanged, refresh);
+      channel?.close();
+      if (platformEnv.isWeb) {
+        globalThis.removeEventListener('focus', refresh);
+        globalThis.document?.removeEventListener(
+          'visibilitychange',
+          onVisibility,
+        );
+      }
+    };
+  }, [group, refreshKey]);
+  return read && read.group === group ? read.records : undefined;
+}
+
 async function changeFunding(scope: string, change: IEarnFundingChange) {
   const result = await backgroundApiProxy.serviceStaking.changeEarnFunding(
     scope,
@@ -211,22 +339,15 @@ export async function completeEarnFunding(
   return true;
 }
 
-/**
- * A claim with no hash is a confirmation that never sent, here or in a window
- * that has closed: it holds nothing, and the next press takes its place.
- */
+// A missing acceptance is not proof that a signed transaction was never sent.
 export function isEarnFundingHeld(scope: string) {
-  const funding = getEarnFunding(scope);
-  return Boolean(
-    funding && (funding.status !== 'unknown' || active.has(scope)),
-  );
+  return Boolean(getEarnFunding(scope));
 }
 
-/**
- * The scope's record as a press acts on it: a send on its way or landed. A
- * claim with no hash is first looked up by the uuid it was sent under: found,
- * it is the pending send it is; otherwise it is no send, and the press goes on.
- */
+export function isEarnFundingActive(scope: string) {
+  return active.has(scope);
+}
+
 export async function readHeldEarnFunding(scope: string) {
   const funding = await refreshEarnFunding(scope);
   if (funding?.status === 'unknown' && !active.has(scope)) {
@@ -237,27 +358,40 @@ export async function readHeldEarnFunding(scope: string) {
         await recoverEarnSwapFunding(scope);
       }
     } catch {
-      // The claim before the send reads storage again
+      // Preserve the claim if the acceptance service is unavailable.
     }
   }
-  return isEarnFundingHeld(scope) ? getEarnFunding(scope) : undefined;
+  return getEarnFunding(scope);
 }
 
 export function reserveEarnFunding(
   scope: string,
   {
     amount,
+    group,
     positionBefore,
     source,
+    startsGroup,
   }: {
     amount?: string;
+    group?: string;
     positionBefore?: string;
     source?: IEarnFundingReceipt;
+    startsGroup?: true;
   } = {},
 ) {
-  if (!scope || isEarnFundingHeld(scope)) return undefined;
-  const attempt = { id: generateUUID(), claimed: false };
+  if (!scope || getEarnFunding(scope)) return undefined;
+  const attempt: {
+    id: string;
+    claimed: boolean;
+    retrySafeCancel?: () => Promise<void>;
+  } = { id: generateUUID(), claimed: false };
   const attemptId = attempt.id;
+  const abandon = () => {
+    if (active.get(scope) !== attempt) return;
+    active.delete(scope);
+    notifyFundingChange();
+  };
   active.set(scope, attempt);
   notifyFundingChange();
   return {
@@ -280,9 +414,11 @@ export function reserveEarnFunding(
       const { applied } = await changeFunding(scope, {
         type: 'claim',
         attemptId,
+        group,
         intentAmount: amount,
         positionBefore,
         source,
+        startsGroup,
         swapRecovery,
         swapTxUuid,
         destinationRecovery,
@@ -308,6 +444,10 @@ export function reserveEarnFunding(
         attemptId,
         txId,
         ...(options?.nonce === undefined ? {} : { nonce: options.nonce }),
+      }).catch((error: unknown) => {
+        // The durable UUID still belongs to this send. Allow recovery on refresh.
+        abandon();
+        throw error;
       });
       const networkId =
         funding?.swapRecovery?.sender.networkId ??
@@ -329,6 +469,7 @@ export function reserveEarnFunding(
           .map(normalize)
           .includes(normalize(txId));
       if (!matches) {
+        abandon();
         throw new OneKeyLocalError(
           'Unable to associate the Earn funding transaction',
         );
@@ -340,24 +481,27 @@ export function reserveEarnFunding(
         await settleEarnFunding(scope, phase.txId, receivedAmount);
       }
     },
-    // Ends this runtime's hold on a send whose outcome it could not learn.
-    // The stored claim stays: a hash found for it later makes it a submitted
-    // transaction, and until then the next press takes its place
-    abandon: () => {
-      if (active.get(scope) !== attempt) return;
-      active.delete(scope);
-      notifyFundingChange();
-    },
-    // Nothing was sent: the stored claim goes with this attempt
+    abandon,
+    // Called only when nothing was sent. A failed storage write is retried
+    // on refresh, by the same attempt ID and never by a competing tab.
     release: async () => {
       if (active.get(scope) !== attempt) return;
+      if (attempt.retrySafeCancel) return attempt.retrySafeCancel();
+      let flight: Promise<void> | undefined;
+      const cancel = () => {
+        if (flight) return flight;
+        flight = changeFunding(scope, { type: 'cancelled', attemptId })
+          .then(abandon)
+          .finally(() => {
+            flight = undefined;
+          });
+        return flight;
+      };
+      if (attempt.claimed) attempt.retrySafeCancel = cancel;
       try {
-        await changeFunding(scope, { type: 'cancelled', attemptId });
+        await cancel();
       } finally {
-        if (active.get(scope) === attempt) {
-          active.delete(scope);
-          notifyFundingChange();
-        }
+        if (!attempt.claimed) abandon();
       }
     },
   };

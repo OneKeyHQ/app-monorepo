@@ -100,8 +100,7 @@ it('rejects new claims at capacity without dropping sent records', async () => {
   ).resolves.toMatchObject({ applied: true });
 });
 
-// A confirmation left open or closed with the app never got its hash
-it('drops claims with no hash once they are a day old', async () => {
+it('never evicts unconfirmed sends merely because they are old', async () => {
   const { entity } = createFundingEntity();
   await entity.setRawData({
     ...Object.fromEntries(
@@ -122,14 +121,16 @@ it('drops claims with no hash once they are a day old', async () => {
   });
   await expect(
     entity.changeFunding(scope, { type: 'claim', attemptId: 'new-attempt' }),
-  ).resolves.toMatchObject({ applied: true });
-  await expect(entity.getFunding('stale-0')).resolves.toBeNull();
+  ).rejects.toThrow('Earn funding recovery storage is full');
+  await expect(entity.getFunding('stale-0')).resolves.toEqual({
+    status: 'unknown',
+  });
   await expect(entity.getFunding('recent')).resolves.toEqual({
     status: 'unknown',
   });
 });
 
-it('prunes aged failed source records while preserving submitted and funded records', async () => {
+it('preserves failed sends of unknown origin alongside submitted and funded records', async () => {
   const { entity } = createFundingEntity();
   await entity.setRawData({
     failed: {
@@ -152,7 +153,10 @@ it('prunes aged failed source records while preserving submitted and funded reco
     type: 'claim',
     attemptId: 'new-attempt',
   });
-  await expect(entity.getFunding('failed')).resolves.toBeNull();
+  await expect(entity.getFunding('failed')).resolves.toMatchObject({
+    status: 'submitted',
+    sourceTxFailed: true,
+  });
   await expect(entity.getFunding('pending')).resolves.toMatchObject({
     status: 'submitted',
     txId: 'pending-tx',
@@ -959,28 +963,28 @@ it('releases only the reverted deposit and lets a retry use the original bridge 
   ).toBe(true);
 });
 
-it('lets a new claim take the place of one with no hash and holds the scope once a hash is in', async () => {
+it('rejects a second claim both before and after the original hash arrives', async () => {
   const { entity, storage } = createFundingEntity();
   // A confirmation that was closed, failed or lost leaves its claim behind
   const first = await entity.changeFunding(scope, {
     type: 'claim',
     attemptId: 'window-a',
-    intentAmount: '50',
+    intentAmount: '12.25',
+    positionBefore: '0',
   });
   const second = await entity.changeFunding(scope, {
     type: 'claim',
     attemptId: 'window-b',
-    intentAmount: '12.25',
-    positionBefore: '0',
+    intentAmount: '50',
   });
   expect(first.applied).toBe(true);
-  expect(second.applied).toBe(true);
-  // The attempt it replaced can no longer write
+  expect(second.applied).toBe(false);
+  // A competing tab cannot submit or cancel the original attempt.
   expect(
     (
       await entity.changeFunding(scope, {
         type: 'submitted',
-        attemptId: 'window-a',
+        attemptId: 'window-b',
         txId: 'tx-old',
       })
     ).applied,
@@ -989,13 +993,13 @@ it('lets a new claim take the place of one with no hash and holds the scope once
     (
       await entity.changeFunding(scope, {
         type: 'cancelled',
-        attemptId: 'window-a',
+        attemptId: 'window-b',
       })
     ).applied,
   ).toBe(false);
   await entity.changeFunding(scope, {
     type: 'submitted',
-    attemptId: 'window-b',
+    attemptId: 'window-a',
     txId: 'tx-a',
   });
   // Sent: nothing takes its place now
@@ -1188,7 +1192,7 @@ it('lets rows it cannot read go only to make room for a claim', async () => {
   await expect(store.count()).resolves.toBe(1);
 });
 
-it('reads the lock states earlier builds wrote as records that can be left', async () => {
+it('keeps unresolved conflicts from earlier builds blocked', async () => {
   const { entity, store } = createFundingEntity();
   const row = (key: string, record: object) => ({
     scope: key,
@@ -1221,10 +1225,10 @@ it('reads the lock states earlier builds wrote as records that can be left', asy
   });
   await expect(
     entity.changeFunding('two-hashes', { type: 'claim', attemptId: 'retry' }),
-  ).resolves.toMatchObject({ applied: true });
+  ).resolves.toMatchObject({ applied: false });
 });
 
-it('does not hold the next press on a claim left behind with no hash', async () => {
+it('keeps the same scope blocked on reopen without blocking other scopes', async () => {
   const { entity, storage } = createFundingEntity();
   await entity.changeFunding(scope, { type: 'claim', attemptId: 'lost' });
 
@@ -1234,7 +1238,7 @@ it('does not hold the next press on a claim left behind with no hash', async () 
   });
   await expect(
     reopened.changeFunding(scope, { type: 'claim', attemptId: 'retry' }),
-  ).resolves.toMatchObject({ applied: true });
+  ).resolves.toMatchObject({ applied: false });
   await expect(
     reopened.changeFunding('borrow', { type: 'claim', attemptId: 'next' }),
   ).resolves.toMatchObject({ applied: true });
@@ -1506,7 +1510,7 @@ describe('replacements of a submitted funding transaction', () => {
 
   // G3.7: stored facts only. Nothing is read from the chain under the storage
   // lock, so no 'finalized' block is asked for
-  it('prunes an aged failed swap from what is stored and keeps a recent one until it is cleared', async () => {
+  it('requires finality before releasing a failed EVM swap regardless of age', async () => {
     const txId = `0x${'a'.repeat(64)}`;
     const failedSwap = (updatedAt: number) => ({
       attemptId: 'failed-evm-swap',
@@ -1524,7 +1528,10 @@ describe('replacements of a submitted funding transaction', () => {
     await aged.setRawData({ [scope]: failedSwap(1) });
     await expect(
       aged.changeFunding(scope, { type: 'claim', attemptId: 'retry' }),
-    ).resolves.toMatchObject({ applied: true, funding: { status: 'unknown' } });
+    ).resolves.toMatchObject({
+      applied: false,
+      funding: { status: 'submitted', txId },
+    });
 
     const recent = createFundingEntity().entity;
     await recent.setRawData({ [scope]: failedSwap(Date.now()) });
