@@ -21,11 +21,14 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
-import type { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 
+import { showIntercom } from '../../../Intercom/client';
 import { showPrimeFeatureIntroDialog } from '../PrimeFeatures/PrimeFeatureIntroContent';
 import { formatPrimeFeatureIntroText } from '../PrimeFeatures/primeFeatureIntroText';
-import { PRIME_FEATURE_INTROS } from '../PrimeFeatures/primeFeatureIntroUtils';
+import {
+  PRIME_FEATURE_INTROS,
+  getPrimeFeatureIntroCtaKind,
+} from '../PrimeFeatures/primeFeatureIntroUtils';
 
 import type { ISubscriptionPeriod } from '../../hooks/usePrimePaymentTypes';
 import type { IPrimeFeatureIntro } from '../PrimeFeatures/primeFeatureIntroUtils';
@@ -131,16 +134,29 @@ export function PrimeBenefitsList({
   networkId?: string;
 }) {
   const navigation = useAppNavigation();
-  const { isPrimeActive } = useOneKeyAuth();
+  const { isPrimeActive, isPrimeSubscriptionActive } = useOneKeyAuth();
   const isMobile = platformEnv.isNative || platformEnv.isWebMobile;
 
   const openFeatureIntro = useCallback(
-    (featureName: EPrimeFeatures) => {
+    (feature: IPrimeFeatureIntro) => {
+      const featureName = feature.id;
       defaultLogger.prime.subscription.primeEntryClick({
         featureName,
         entryPoint: 'primePage',
         isPrimeActive,
       });
+
+      // Members skip the intro and go straight to support.
+      if (
+        feature.action === 'support' &&
+        getPrimeFeatureIntroCtaKind({
+          featureId: featureName,
+          isPrimeSubscriptionActive: !!isPrimeSubscriptionActive,
+        }) === 'featureAction'
+      ) {
+        void showIntercom();
+        return;
+      }
 
       const params = {
         selectedFeature: featureName,
@@ -158,6 +174,7 @@ export function PrimeBenefitsList({
     [
       isMobile,
       isPrimeActive,
+      isPrimeSubscriptionActive,
       networkId,
       navigation,
       selectedSubscriptionPeriod,
@@ -171,7 +188,7 @@ export function PrimeBenefitsList({
         <PrimeBenefitsItem
           key={feature.id}
           feature={feature}
-          onPress={() => openFeatureIntro(feature.id)}
+          onPress={() => openFeatureIntro(feature)}
         />
       ))}
 

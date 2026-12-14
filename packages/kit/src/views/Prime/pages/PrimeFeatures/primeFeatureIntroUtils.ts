@@ -289,6 +289,28 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
     ],
   },
   {
+    id: EPrimeFeatures.PrioritySupport,
+    listIcon: 'HelpSupportOutline',
+    // TODO(i18n): switch to prime_feature_priority_support__title / __desc /
+    // _cta__action once they are released from onekey-i18n.
+    title: { text: 'Priority support' },
+    description: {
+      text: 'Your support conversations are picked up and handled with priority.',
+    },
+    media: {
+      type: 'video',
+      getSource: () =>
+        getPrimeFeatureVideoSource(
+          'prime-feature-priority-support-20261214.mp4',
+        ),
+      getPosterSource: () =>
+        require('@onekeyhq/kit/assets/prime/priority_support_poster.png') as ImageSourcePropType,
+    },
+    action: 'support',
+    actionLabel: { text: 'Contact Support' },
+    details: [],
+  },
+  {
     id: EPrimeFeatures.Notifications,
     listIcon: 'BellOutline',
     title: ETranslations.global_multi_account_notification,
@@ -311,28 +333,6 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
           ETranslations.prime_features_increase_notification_limit_one_desc,
       },
     ],
-  },
-  {
-    id: EPrimeFeatures.PrioritySupport,
-    listIcon: 'HelpSupportOutline',
-    // TODO(i18n): switch to prime_feature_priority_support__title / __desc /
-    // _cta__action once they are released from onekey-i18n.
-    title: { text: 'Priority support' },
-    description: {
-      text: 'Your support conversations are picked up and handled with priority.',
-    },
-    media: {
-      type: 'video',
-      getSource: () =>
-        getPrimeFeatureVideoSource(
-          'prime-feature-priority-support-20261214.mp4',
-        ),
-      getPosterSource: () =>
-        require('@onekeyhq/kit/assets/prime/priority_support_poster.png') as ImageSourcePropType,
-    },
-    action: 'support',
-    actionLabel: { text: 'Contact Support' },
-    details: [],
   },
 ];
 

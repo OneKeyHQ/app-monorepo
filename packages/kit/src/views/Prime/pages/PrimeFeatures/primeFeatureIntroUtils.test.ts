@@ -17,8 +17,8 @@ const featureOrder = [
   EPrimeFeatures.BulkCopyAddresses,
   EPrimeFeatures.HistoryExport,
   EPrimeFeatures.DAppTranslate,
-  EPrimeFeatures.Notifications,
   EPrimeFeatures.PrioritySupport,
+  EPrimeFeatures.Notifications,
 ];
 
 const browserFeatures = new Set([
@@ -48,7 +48,7 @@ describe.each([
     });
   });
 
-  it('lists priority support after the ten existing benefits', () => {
+  it('lists priority support second to last', () => {
     expect(utils.PRIME_FEATURE_INTROS.map(({ id }) => id)).toEqual(
       featureOrder,
     );
