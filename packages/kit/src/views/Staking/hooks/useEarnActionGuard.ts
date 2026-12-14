@@ -80,14 +80,13 @@ export function useEarnActionGuard({
             verified &&
             lifetimeRef.current === lifetime &&
             current.scope === scope &&
-            current.action.onPress === action.onPress &&
             !current.action.disabled &&
             !current.override &&
             !current.guard?.action &&
-            (current.guard?.isActionAllowed?.() ?? !current.guard?.blocked) &&
-            current.guard?.verifyBeforeAction === guard.verifyBeforeAction
+            (current.guard?.isActionAllowed?.() ?? !current.guard?.blocked)
           ) {
-            action.onPress();
+            // A re-render can replace the handler while verification is pending.
+            current.action.onPress();
           }
         })();
       },

@@ -353,62 +353,6 @@ describe('Earn provider policies', () => {
     expect(everstake.getClaimNavigation({ symbol: 'apt ' })).toBe('standard');
     expect(unknown.getClaimNavigation({ symbol: 'APT' })).toBe('standard');
   });
-  it.each([
-    ['native', false],
-    ['ETHERFI', true],
-    ['Pendle', false],
-    ['morpho', false],
-    ['other', false],
-  ])('preserves %s device rejection retry policy', (name, expected) => {
-    expect(
-      getEarnProtocol(name).getConfirmationRetryPolicy({
-        task: 'direct',
-        networkId: getNetworkIdsMap().eth,
-      }).allowDeviceRejectionRetry,
-    ).toBe(expected);
-  });
-
-  it('limits device rejection retry to EtherFi on Ethereum', () => {
-    const etherFi = getEarnProtocol('eThErFi');
-    expect(
-      etherFi.getConfirmationRetryPolicy({
-        task: 'wrapped',
-        networkId: getNetworkIdsMap().eth,
-      }).allowDeviceRejectionRetry,
-    ).toBe(true);
-    expect(
-      etherFi.getConfirmationRetryPolicy({
-        task: 'wrapped',
-        networkId: getNetworkIdsMap().base,
-      }).allowDeviceRejectionRetry,
-    ).toBe(false);
-  });
-
-  it('keeps native wrapped and legacy direct retry policies distinct', () => {
-    const native = getEarnProtocol('Native');
-    const unknown = getEarnProtocol('other');
-    expect(
-      native.getConfirmationRetryPolicy({
-        task: 'wrapped',
-        networkId: getNetworkIdsMap().eth,
-      }).allowManualResubmission,
-    ).toBe(true);
-    expect(
-      unknown.getConfirmationRetryPolicy({
-        task: 'wrapped',
-        networkId: getNetworkIdsMap().eth,
-        allowanceVerificationMode: 'legacy',
-      }).allowManualResubmission,
-    ).toBe(false);
-    expect(
-      unknown.getConfirmationRetryPolicy({
-        task: 'direct',
-        networkId: getNetworkIdsMap().eth,
-        allowanceVerificationMode: 'legacy',
-      }).allowManualResubmission,
-    ).toBe(true);
-  });
-
   it('limits the cooldown route to the existing Pendle Ethereum path', () => {
     const input = {
       networkId: getNetworkIdsMap().eth,

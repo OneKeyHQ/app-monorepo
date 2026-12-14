@@ -10,11 +10,6 @@ import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IEarnToken } from '@onekeyhq/shared/types/staking';
 
-import {
-  getWithdrawSendKey,
-  withdrawSendRegistry,
-} from '../../earnWithdrawTask/withdrawSendRegistry';
-
 type IRemoveAction = { type: string };
 type IPreventRemoveCallback = (options: {
   data: { action: IRemoveAction };
@@ -201,14 +196,6 @@ jest.mock('../../components/EarnProtocolForms/Withdraw', () => ({
     );
   },
 }));
-jest.mock(
-  '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice',
-  () => ({
-    EarnFundingUnknownNotice: ({ testID }: { testID?: string }) => (
-      <p>{testID}</p>
-    ),
-  }),
-);
 jest.mock('../../hooks/useEarnWithdrawAssets', () => ({
   useEarnWithdrawAssets: () => ({
     assets: [],
@@ -285,35 +272,6 @@ it('ends an order withdrawal on the done view and leaves with Done', async () =>
   fireEvent.click(screen.getByTestId('earn-withdraw-done'));
   expect(mockPop).toHaveBeenCalledTimes(1);
   expect(mockOnSuccess).toHaveBeenCalledTimes(1);
-});
-
-// WD-FOREIGN-3: a withdrawal of this position whose send is unknown holds the
-// page, so the same withdrawal cannot be sent twice
-it('holds the withdrawal while a send from this position is unknown', () => {
-  const key = getWithdrawSendKey({
-    accountId: 'account-a',
-    networkId: 'sol--101',
-    provider: 'everstake',
-    vault: 'vault',
-  });
-  render(<WithdrawPage />);
-  expect(screen.queryByText('withdraw-unknown')).toBeNull();
-  act(() =>
-    withdrawSendRegistry.block(key, 'unknown-send', {
-      accountId: 'account-a',
-      networkId: 'sol--101',
-      uuids: ['u1'],
-    }),
-  );
-  try {
-    expect(screen.getByText('withdraw-unknown')).toBeTruthy();
-    expect(mockFormDisabled).toHaveBeenLastCalledWith(true);
-  } finally {
-    act(() => {
-      withdrawSendRegistry.settle(key, 'unknown-send');
-    });
-  }
-  expect(screen.queryByText('withdraw-unknown')).toBeNull();
 });
 
 // G1.9 (B7): the done view names the claim day the build reported, as is

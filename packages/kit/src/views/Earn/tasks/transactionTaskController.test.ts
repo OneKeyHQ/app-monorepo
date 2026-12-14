@@ -244,8 +244,65 @@ it.each([false, true])(
   },
 );
 
-it.each(['sending', 'unknown', 'confirming', 'late hash'] as const)(
-  'only releases the current sending attempt on a safe failure (prior=%s)',
+// A wrong password or an RPC error on an open confirmation leaves the step
+// open for another attempt there; closing the page ends it
+it('rolls a failed attempt back to the open confirmation and ends the step when it closes', async () => {
+  let callbacks: Parameters<IAdapter['confirm']>[0] | undefined;
+  const { controller } = createHarness({
+    confirmationLifecycle: 'detached',
+    prepare: async () => ({ type: 'confirm', prepared: 'fund' }),
+    confirm: async (context) => {
+      callbacks = context;
+      return { type: 'detached' };
+    },
+    waitForFinalStatus: async () => 'unknown',
+    verify: async () => false,
+  });
+  await controller.run();
+  if (!callbacks) throw new OneKeyLocalError('Missing confirmation');
+  const status = () => controller.getTask().steps[0].status;
+  expect(callbacks.onSendObserved()).toBe(true);
+  expect(status()).toEqual({ type: 'sending' });
+  callbacks.onSendBlocked();
+  expect(status()).toEqual({ type: 'awaitingUser' });
+  expect(callbacks.onSendObserved()).toBe(true);
+  callbacks.onSendBlocked();
+  callbacks.onConfirmationCancelled();
+  expect(status()).toEqual({ type: 'cancelled' });
+  // Nothing may go out for a step that is over
+  expect(callbacks.onSendObserved()).toBe(false);
+  expect(status()).toEqual({ type: 'cancelled' });
+});
+
+it.each(['never opened', 'closed'] as const)(
+  'ends a confirmation that %s with nothing sent as retryable',
+  async (how) => {
+    let callbacks: Parameters<IAdapter['confirm']>[0] | undefined;
+    const { controller } = createHarness({
+      confirmationLifecycle: 'detached',
+      prepare: async () => ({ type: 'confirm', prepared: 'fund' }),
+      confirm: async (context) => {
+        callbacks = context;
+        return { type: 'detached' };
+      },
+      waitForFinalStatus: async () => 'unknown',
+      verify: async () => false,
+    });
+    await controller.run();
+    if (!callbacks) throw new OneKeyLocalError('Missing confirmation');
+    callbacks.onSendObserved();
+    if (how === 'closed') callbacks.onConfirmationCancelled();
+    else callbacks.onConfirmationFailed();
+    expect(controller.getTask().steps[0].status).toEqual(
+      how === 'closed'
+        ? { type: 'cancelled' }
+        : { type: 'failed', stage: 'beforeSend' },
+    );
+  },
+);
+
+it.each(['confirming', 'late hash'] as const)(
+  'keeps the outcome of a send that has its hash when the confirmation ends (prior=%s)',
   async (prior) => {
     let callbacks: Parameters<IAdapter['confirm']>[0] | undefined;
     const { controller } = createHarness({
@@ -261,53 +318,18 @@ it.each(['sending', 'unknown', 'confirming', 'late hash'] as const)(
     await controller.run();
     if (!callbacks) throw new OneKeyLocalError('Missing confirmation');
     callbacks.onSendObserved();
-    if (prior === 'confirming') callbacks.onSubmitted('accepted-tx');
-    if (prior === 'unknown' || prior === 'late hash')
-      callbacks.onConfirmationFailed('unknown');
-    if (prior === 'late hash') callbacks.onLateBroadcastAccepted('accepted-tx');
-    callbacks.onConfirmationFailed('beforeSend');
+    if (prior === 'confirming') {
+      callbacks.onSubmitted('accepted-tx');
+    } else {
+      callbacks.onConfirmationFailed();
+      callbacks.onLateBroadcastAccepted('accepted-tx');
+    }
+    callbacks.onConfirmationFailed();
+    callbacks.onConfirmationCancelled();
     expect(controller.getTask().steps[0].status).toEqual(
-      prior === 'sending'
-        ? { type: 'failed', stage: 'beforeSend' }
-        : {
-            type: 'unknown',
-            chainConfirmed: false,
-            ...(prior === 'unknown' ? {} : { txid: 'accepted-tx' }),
-          },
+      prior === 'confirming'
+        ? { type: 'confirming', txid: 'accepted-tx' }
+        : { type: 'unknown', txid: 'accepted-tx', chainConfirmed: false },
     );
-  },
-);
-
-it.each(['before', 'after'] as const)(
-  'preserves a late broadcast arriving %s safe pre-action resolution',
-  async (order) => {
-    let callbacks: Parameters<IAdapter['confirm']>[0] | undefined;
-    let current = true;
-    const { controller } = createHarness(
-      {
-        confirmationLifecycle: 'detached',
-        prepare: async () => ({ type: 'confirm', prepared: 'fund' }),
-        confirm: async (context) => {
-          callbacks = context;
-          return { type: 'detached' };
-        },
-        waitForFinalStatus: async () => 'unknown',
-        verify: async () => false,
-      },
-      undefined,
-      { isCurrent: () => current },
-    );
-    await controller.run();
-    if (!callbacks) throw new OneKeyLocalError('Missing confirmation');
-    callbacks.onCancelledPreActionsPending('original-token');
-    current = false;
-    if (order === 'before') callbacks.onLateBroadcastAccepted('accepted-tx');
-    callbacks.onCancelledPreActionsResolvedSafe('original-token');
-    if (order === 'after') callbacks.onLateBroadcastAccepted('accepted-tx');
-    expect(controller.getTask().steps[0].status).toEqual({
-      type: 'unknown',
-      txid: 'accepted-tx',
-      chainConfirmed: false,
-    });
   },
 );

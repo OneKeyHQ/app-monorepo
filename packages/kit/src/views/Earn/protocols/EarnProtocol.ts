@@ -86,17 +86,6 @@ export type IEarnWithdrawParams = Readonly<{
 export type IEarnWithdrawPlan =
   (typeof withdrawProtocolPlans)[keyof typeof withdrawProtocolPlans];
 
-export type IEarnConfirmationRetryParams = Readonly<{
-  task: 'direct' | 'wrapped';
-  networkId: string;
-  allowanceVerificationMode?: 'legacy';
-}>;
-
-export type IEarnConfirmationRetryPolicy = Readonly<{
-  allowDeviceRejectionRetry: boolean;
-  allowManualResubmission: boolean;
-}>;
-
 export type IEarnValidatorStakeParams = Readonly<{
   symbol: string;
   selectedValidator?: string;
@@ -398,17 +387,6 @@ export class EarnProtocol {
     hasSignature: boolean;
   }): boolean {
     return false;
-  }
-
-  getConfirmationRetryPolicy({
-    task,
-    allowanceVerificationMode,
-  }: IEarnConfirmationRetryParams): IEarnConfirmationRetryPolicy {
-    return {
-      allowDeviceRejectionRetry: false,
-      allowManualResubmission:
-        task === 'direct' && allowanceVerificationMode === 'legacy',
-    };
   }
 
   resolveValidatorStake(

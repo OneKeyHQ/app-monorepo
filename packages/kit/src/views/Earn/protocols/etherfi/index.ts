@@ -1,6 +1,5 @@
 import BigNumber from 'bignumber.js';
 
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { EApproveType } from '@onekeyhq/shared/types/staking';
 import type { IEarnStakeType } from '@onekeyhq/shared/types/staking';
@@ -8,8 +7,6 @@ import type { IEarnStakeType } from '@onekeyhq/shared/types/staking';
 import { EarnProtocol, resolveEthStakeType } from '../EarnProtocol';
 
 import type {
-  IEarnConfirmationRetryParams,
-  IEarnConfirmationRetryPolicy,
   IEarnStakeAssetPolicy,
   IEarnStakeAssetRequestPolicy,
   IEarnStakeRequestSymbolParams,
@@ -114,15 +111,6 @@ export class EtherFiEarnProtocol extends EarnProtocol {
     tokenIsNative,
   }: IEarnStakeTypeParams): IEarnStakeType | undefined {
     return resolveEthStakeType(tokenSymbol, tokenIsNative);
-  }
-
-  override getConfirmationRetryPolicy(
-    params: IEarnConfirmationRetryParams,
-  ): IEarnConfirmationRetryPolicy {
-    return {
-      ...super.getConfirmationRetryPolicy(params),
-      allowDeviceRejectionRetry: params.networkId === getNetworkIdsMap().eth,
-    };
   }
 
   override resolvePortfolioRequestIdentity({

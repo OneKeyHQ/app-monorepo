@@ -1229,7 +1229,6 @@ export function UniversalWithdraw({
       return;
     Keyboard.dismiss();
     setApproving(true);
-    let pendingWithoutTxid = false;
     let abortController: AbortController | undefined;
     try {
       let approveAllowance = allowance;
@@ -1350,23 +1349,18 @@ export function UniversalWithdraw({
           await navigationToTxConfirm({
             isNavigationCurrent: isApprovalSendCurrent,
             onBeforeSend: async () => {
-              if (
+              // The form this approval belongs to has moved on
+              const isStale = () =>
                 !isApprovalSendCurrent() ||
-                (requiresConfirmedWithdrawal && !isWithdrawalGuardAllowed())
-              )
-                throw new OneKeyLocalError(
-                  intl.formatMessage({
-                    id: ETranslations.privacy_error_review_expired__msg,
-                  }),
-                );
+                (requiresConfirmedWithdrawal && !isWithdrawalGuardAllowed());
+              if (isStale()) throw callbacks.close();
               const currentAccount =
                 await backgroundApiProxy.serviceAccount.getAccount({
                   accountId: approveTarget.accountId,
                   networkId: approveTarget.networkId,
                 });
+              if (isStale()) throw callbacks.close();
               if (
-                !isApprovalSendCurrent() ||
-                (requiresConfirmedWithdrawal && !isWithdrawalGuardAllowed()) ||
                 normalizeTaskAccountAddress(
                   networkId,
                   currentAccount.address,
@@ -1404,10 +1398,13 @@ export function UniversalWithdraw({
               }
             },
             onFail: callbacks.onFail,
+            // As any send's, a failed attempt leaves the page open for
+            // another; closing the page ends the step
             onSafePreSendFail: (error) => {
+              callbacks.onSendBlocked();
               if (isApprovalCurrent()) errorToastUtils.showToastOfError(error);
             },
-            onConfirmationFail: callbacks.onFail,
+            onConfirmationFail: callbacks.onSendBlocked,
             onCancel: callbacks.onCancel,
           });
         },
@@ -1415,11 +1412,9 @@ export function UniversalWithdraw({
           if (!isApprovalCurrent()) return;
           const txid =
             data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim();
+          // Sent with no hash to follow: the allowance says whether it landed
           if (!txid && requiresConfirmedWithdrawal) {
-            pendingWithoutTxid = true;
-            Toast.message({
-              title: intl.formatMessage({ id: ETranslations.global_pending }),
-            });
+            retryAllowance();
             return;
           }
           if (requiresConfirmedWithdrawal && txid) {
@@ -1435,8 +1430,6 @@ export function UniversalWithdraw({
         },
         getTxid: (data) =>
           data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim(),
-        failureCertainty: () => 'unknown',
-        cancellationCertainty: () => 'unknown',
       });
       void confirmation.navigation.catch((error: unknown) => {
         defaultLogger.staking.page.workflowDiagnostic(
@@ -1567,9 +1560,9 @@ export function UniversalWithdraw({
         errorToastUtils.showToastOfError(error);
       }
     } finally {
-      if (allowanceAbortRef.current === abortController && !pendingWithoutTxid)
+      if (allowanceAbortRef.current === abortController)
         allowanceAbortRef.current = undefined;
-      if (!pendingWithoutTxid) releaseApproving();
+      releaseApproving();
     }
   }, [
     accountAddress,

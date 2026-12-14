@@ -10,17 +10,13 @@ import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Notice, Page, Spinner, YStack } from '@onekeyhq/components';
+import { Notice, Page, Spinner } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useEarnActions } from '@onekeyhq/kit/src/states/jotai/contexts/earn/actions';
-import {
-  EarnFundingUnknownNotice,
-  useEarnFundingUnknownRecovery,
-} from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -51,10 +47,6 @@ import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/Di
 import { EarnProviderMirror } from '../../../Earn/EarnProviderMirror';
 import { RetainedTaskFallback } from '../../components/EarnProtocolForms/RetainedTaskFallback';
 import { EarnStakeForm } from '../../components/EarnProtocolForms/Stake';
-import {
-  getPermitStakeWorkflowKey,
-  usePermitStakeWorkflowBlocked,
-} from '../../earnDepositTask/permitStakeWorkflowRegistry';
 import { depositTaskRegistry } from '../../earnDepositTask/registry';
 import {
   findRetainedDepositAsset,
@@ -152,35 +144,6 @@ function BasicStakePage() {
     vault: protocolInfo?.vault,
     nativeWrapSelectedRef,
   });
-  // A permit deposit into this vault whose send ended with neither a result
-  // nor a hash holds the form until the user lets it go (T5), keyed as the
-  // stake form keys it
-  const earnAccount = protocolInfo?.earnAccount;
-  const permitWorkflowKey =
-    earnAccount?.accountId === accountId &&
-    earnAccount.networkId === networkId &&
-    earnAccount.accountAddress &&
-    providerName
-      ? getPermitStakeWorkflowKey({
-          networkId,
-          accountAddress: earnAccount.accountAddress,
-          provider: providerName,
-          vault: earnUtils.shouldSendEarnProtocolVault({ providerName })
-            ? protocolInfo?.vault
-            : undefined,
-        })
-      : undefined;
-  const blockedPermit = usePermitStakeWorkflowBlocked(
-    permitWorkflowKey,
-    accountId,
-  );
-  // A send without a hash can't be looked up, and a late hash clears the
-  // line by itself: a Recheck reads the page's assets again
-  const permitRecovery = useEarnFundingUnknownRecovery({
-    scope: blockedPermit ? permitWorkflowKey : undefined,
-    recheck: retryStakeAssets,
-  });
-
   const selectableStakeAssets = useMemo(() => {
     return stakeAssetsList?.scopeKey === stakeAssetsScopeKey &&
       stakeAssetsList.isCurrentScope()
@@ -805,54 +768,37 @@ function BasicStakePage() {
             providerLogo={protocolInfo?.providerDetail.logoURI}
             providerName={protocolInfo?.provider}
             onConfirm={onConfirm}
-            isDisabled={!isStakeAssetReady || Boolean(blockedPermit)}
+            isDisabled={!isStakeAssetReady}
             isStakeAssetRefreshing={isStakeAssetRefreshing}
             beforeFooter={
-              blockedPermit ||
               stakeAssetsError ||
               wrappedStakeAssetsError ||
               missingWrappedStakeAsset ||
               selectedStakeApproval.error ? (
-                <YStack gap="$3">
-                  {blockedPermit ? (
-                    <EarnFundingUnknownNotice
-                      testID="stake-permit-unknown"
-                      onRecheck={() => {
-                        void permitRecovery.recheck();
-                      }}
-                      isRechecking={permitRecovery.isRechecking}
-                    />
-                  ) : null}
-                  {stakeAssetsError ||
-                  wrappedStakeAssetsError ||
-                  missingWrappedStakeAsset ||
-                  selectedStakeApproval.error ? (
-                    <Notice
-                      type="critical"
-                      title={intl.formatMessage({
-                        id: ETranslations.global_an_error_occurred,
-                      })}
-                      action={{
-                        primary: intl.formatMessage({
-                          id: ETranslations.global_retry,
-                        }),
-                        onPrimaryPress: () => {
-                          if (
-                            stakeAssetsError ||
-                            wrappedStakeAssetsError ||
-                            missingWrappedStakeAsset
-                          ) {
-                            void retryStakeAssets();
-                            void retryWrappedToken();
-                          }
-                          if (selectedStakeApproval.error) {
-                            void selectedStakeApproval.retry();
-                          }
-                        },
-                      }}
-                    />
-                  ) : null}
-                </YStack>
+                <Notice
+                  type="critical"
+                  title={intl.formatMessage({
+                    id: ETranslations.global_an_error_occurred,
+                  })}
+                  action={{
+                    primary: intl.formatMessage({
+                      id: ETranslations.global_retry,
+                    }),
+                    onPrimaryPress: () => {
+                      if (
+                        stakeAssetsError ||
+                        wrappedStakeAssetsError ||
+                        missingWrappedStakeAsset
+                      ) {
+                        void retryStakeAssets();
+                        void retryWrappedToken();
+                      }
+                      if (selectedStakeApproval.error) {
+                        void selectedStakeApproval.retry();
+                      }
+                    },
+                  }}
+                />
               ) : undefined
             }
             approveType={effectiveApproveType}

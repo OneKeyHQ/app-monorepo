@@ -350,17 +350,22 @@ it('hides until the next launch, Undo bringing it back from the latest hide only
 // QA 077: every press on the guide went through the account checks a send
 // goes through, and one that lagged dropped the press with nothing said.
 // None of these presses reads an account's state
-it('answers a press while the account selection is still settling', () => {
+it('acts on the guide a press was shown on, even when the selection changes under it', () => {
   const { result } = renderHome();
+  const old = result.current;
   act(() => {
     switchAccount();
-    result.current.onConnectWallet();
-    result.current.onFold();
-    result.current.onHide();
+    old.onFold();
+    old.onHide();
+    old.onConnectWallet();
+    old.onEarn();
   });
-  expect(mockShowSelector).toHaveBeenCalledTimes(1);
   expect(mockSetCollapsed).toHaveBeenCalledWith('account-a', true);
   expect(mockHide).toHaveBeenCalledWith('account-a');
+  expect(mockToast).toHaveBeenCalledTimes(1);
+  expect(mockShowSelector).toHaveBeenCalledTimes(1);
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockSetCollapsed).not.toHaveBeenCalledWith('account-b', true);
 });
 
 it("undoes the originating account's hide after the selection changes", () => {

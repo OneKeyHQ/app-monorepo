@@ -1,7 +1,5 @@
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import {
-  cloneElement,
-  isValidElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -39,10 +37,6 @@ import {
 import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
-import {
-  EarnFundingUnknownNotice,
-  useEarnFundingUnknownRecovery,
-} from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import {
   getEarnAnalyticsLayout,
@@ -55,7 +49,8 @@ import {
   reserveEarnFundingContinuation,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingContinuation';
 import {
-  isEarnFundingSendHeld,
+  isEarnFundingHeld,
+  readHeldEarnFunding,
   refreshEarnFunding,
   useEarnFunding,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingRegistry';
@@ -119,10 +114,6 @@ import { RetainedTaskFallback } from '../../../components/EarnProtocolForms/Reta
 import { EarnStakeForm } from '../../../components/EarnProtocolForms/Stake';
 import { useEarnRiskWarningGate } from '../../../components/EarnRiskWarningDialog';
 import { ProtocolSwitcher } from '../../../components/UniversalStake';
-import {
-  getPermitStakeWorkflowKey,
-  usePermitStakeWorkflowBlocked,
-} from '../../../earnDepositTask/permitStakeWorkflowRegistry';
 import { depositTaskRegistry } from '../../../earnDepositTask/registry';
 import {
   findRetainedDepositAsset,
@@ -154,7 +145,6 @@ import {
 } from '../../../utils/utils';
 import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
-import { ExternalOwnerRetainedView } from './ExternalOwnerRetainedView';
 import { resolveStakeInitialAllowanceTarget } from './StakeSection.utils';
 
 import type {
@@ -170,18 +160,6 @@ function isSameStakeAsset(a: IEarnTokenItem, b: IEarnTokenItem) {
     normalizeStakeTokenAddress(a.info) === normalizeStakeTokenAddress(b.info) &&
     a.info.symbol.toLowerCase() === b.info.symbol.toLowerCase()
   );
-}
-
-function disableRetainedStakeForm(content: ReactElement): ReactElement {
-  if (
-    (content.type === ManagePosition ||
-      content.type === EarnStakeForm ||
-      content.type === EarnRouterSwapDepositForm) &&
-    isValidElement<{ isDisabled?: boolean }>(content)
-  ) {
-    return cloneElement(content, { isDisabled: true });
-  }
-  return content;
 }
 
 const StakeSectionContent = ({
@@ -722,7 +700,13 @@ const StakeSectionContent = ({
     canPayWith && destinationAccountAddress && tokenInfo?.token
       ? JSON.stringify(['earn-deposit', handoffTarget])
       : undefined;
-  const destination = useEarnFunding(destinationKey);
+  const savedDestination = useEarnFunding(destinationKey);
+  // A deposit of the swap's tokens on its way, or a confirmation this runtime
+  // has open. A claim with no hash holds nothing otherwise
+  const destination =
+    destinationKey && isEarnFundingHeld(destinationKey)
+      ? savedDestination
+      : undefined;
   const [storedHandoff, setHandoff] = useState<{
     amount: string;
     balance?: string;
@@ -820,7 +804,9 @@ const StakeSectionContent = ({
         );
         if (isCurrent()) {
           Toast.error({
-            title: intl.formatMessage({ id: ETranslations.global_unknown }),
+            title: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
           });
         }
       } finally {
@@ -845,70 +831,21 @@ const StakeSectionContent = ({
     () => setIsCheckingDestination(false),
     [destinationKey, handoffOwnerScope, handoffOwnerRevision],
   );
+  // A claim with no hash is looked up by its uuid: a send whose result was
+  // lost is found there, and goes on as the pending deposit it is
   const trackedDestinationTxId =
-    (destination && 'txId' in destination ? destination.txId : undefined) ??
-    (destination?.status === 'unknown'
-      ? destination.destinationRecovery?.uuid
+    (savedDestination && 'txId' in savedDestination
+      ? savedDestination.txId
+      : undefined) ??
+    (savedDestination?.status === 'unknown'
+      ? savedDestination.destinationRecovery?.uuid
       : undefined);
   useEffect(() => {
     if (trackedDestinationTxId && !handoff) void reconcileDestination();
   }, [handoff, reconcileDestination, trackedDestinationTxId]);
-  // A destination send whose outcome is unknown and that no confirmation in
-  // this window still holds: blocked in place until a Recheck settles it. History stays on the title bar's clock.
-  const isDestinationUnknown =
-    destination?.status === 'unknown' &&
-    !(destinationKey && isEarnFundingSendHeld(destinationKey));
-  const destinationRecovery = useEarnFundingUnknownRecovery({
-    scope: isDestinationUnknown ? destinationKey : undefined,
-    recheck: reconcileDestination,
-    capture: captureDestinationScope,
-  });
-  // A permit deposit into this vault whose send ended with neither a result
-  // nor a hash: it holds the vault while its outcome is unknown. Keyed as
-  // the stake form keys it.
-  const permitWorkflowKey =
-    destinationAccountAddress && providerName
-      ? getPermitStakeWorkflowKey({
-          networkId,
-          accountAddress: destinationAccountAddress,
-          provider: providerName,
-          vault: earnUtils.shouldSendEarnProtocolVault({ providerName })
-            ? protocolInfo?.vault
-            : undefined,
-        })
-      : undefined;
-  const blockedPermit = usePermitStakeWorkflowBlocked(
-    permitWorkflowKey,
-    accountId,
-  );
-  // Nothing can look up a send that has no hash, and a hash that arrives late
-  // moves the deposit on by itself: a Recheck reads the position again, and
-  // the deposit's state after it
-  const recheckPermitDeposit = useCallback(async () => {
-    onRefreshTokenInfo?.();
-  }, [onRefreshTokenInfo]);
-  const permitRecovery = useEarnFundingUnknownRecovery({
-    scope: blockedPermit ? permitWorkflowKey : undefined,
-    recheck: recheckPermitDeposit,
-  });
-  const isRecoveryBlocked = Boolean(
-    (destination && (!handoff || isDestinationUnknown)) || blockedPermit,
-  );
+  const isRecoveryBlocked = Boolean(destination && !handoff);
   let pendingDestinationNotice: ReactElement | undefined;
-  if (isDestinationUnknown) {
-    pendingDestinationNotice = (
-      <EarnFundingUnknownNotice
-        testID="stake-destination-unknown"
-        onRecheck={() => {
-          void destinationRecovery.recheck();
-        }}
-        isRechecking={destinationRecovery.isRechecking || isCheckingDestination}
-      />
-    );
-  } else if (
-    destination?.status === 'submitted' ||
-    destination?.status === 'funded'
-  ) {
+  if (destination?.status === 'submitted' || destination?.status === 'funded') {
     pendingDestinationNotice = (
       <Notice
         type="warning"
@@ -923,17 +860,6 @@ const StakeSectionContent = ({
             if (!isCheckingDestination) void reconcileDestination();
           },
         }}
-      />
-    );
-  }
-  if (!pendingDestinationNotice && blockedPermit) {
-    pendingDestinationNotice = (
-      <EarnFundingUnknownNotice
-        testID="stake-permit-unknown"
-        onRecheck={() => {
-          void permitRecovery.recheck();
-        }}
-        isRechecking={permitRecovery.isRechecking}
       />
     );
   }
@@ -1916,7 +1842,7 @@ const StakeSectionContent = ({
         (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
       const existing = await refreshEarnFunding(destinationKey);
       if (!isCurrent()) return false;
-      if (existing) {
+      if (existing && isEarnFundingHeld(destinationKey)) {
         if (existing.status === 'submitted' || existing.status === 'funded')
           void reconcileDestination();
         return false;
@@ -2252,16 +2178,23 @@ const StakeSectionContent = ({
         });
         return false;
       }
-      if (
-        isCombinedOrder &&
-        (!destinationKey || (await refreshEarnFunding(destinationKey)))
-      ) {
-        Toast.error({
-          title: intl.formatMessage({
-            id: ETranslations.earn_pending_transactions_data_out_of_sync,
-          }),
-        });
-        return false;
+      if (isCombinedOrder) {
+        if (!destinationKey) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
+          });
+          return false;
+        }
+        // An earlier swap into this deposit is on its way: the form shows it.
+        // A claim with no hash holds nothing, as on the form
+        if (await readHeldEarnFunding(destinationKey)) {
+          Toast.message({
+            title: intl.formatMessage({ id: ETranslations.global_pending }),
+          });
+          return false;
+        }
       }
       const isAccepted = await ensureRiskAccepted({
         provider: providerName,
@@ -2583,28 +2516,6 @@ const StakeSectionContent = ({
     ],
   );
 
-  const renderPayForm = (content: ReactElement) => {
-    if (!canPayWith || !pay.isExternalOwner) return content;
-    return (
-      <ExternalOwnerRetainedView
-        scopeKey={JSON.stringify([
-          accountId,
-          networkId,
-          providerName,
-          protocolInfo?.vault,
-          borrowMarketAddress,
-          borrowReserveAddress,
-        ])}
-        ownerToken={pay.owner?.token}
-        pending={!pay.isLoaded || !pay.owner?.isCurrent()}
-        pendingContent={pay.hasError ? content : <Spinner />}
-        disableRetainedContent={disableRetainedStakeForm}
-      >
-        {content}
-      </ExternalOwnerRetainedView>
-    );
-  };
-
   // If no required data, render placeholder to maintain layout. With Pay
   // with it also waits for the wallet, so the form doesn't change kind once
   // the token it starts on is known; and where the form buys with one of
@@ -2613,14 +2524,14 @@ const StakeSectionContent = ({
   // a moment later would build it again, restarting what it shows
   const isStakeAssetComing = isWaitingForStakeAsset;
   if (canPayWith && pay.hasError) {
-    return renderPayForm(
+    return (
       <YStack>
         <EarnAccountMarketsError
           testID="earn-deposit-wallet-retry"
           onRetry={() => pay.refresh()}
         />
         {stakeBeforeFooter}
-      </YStack>,
+      </YStack>
     );
   }
   if (
@@ -2634,7 +2545,7 @@ const StakeSectionContent = ({
       borrowReserveAddress !== undefined &&
       (borrowAction === 'supply' || borrowAction === 'borrow')
     ) {
-      return renderPayForm(
+      return (
         <ManagePosition
           accountId={accountId}
           accountAddress={isExternalForm ? borrowAccountAddress : undefined}
@@ -2656,7 +2567,7 @@ const StakeSectionContent = ({
           offerSwitch={offerSwitch}
           isInModalContext={isInModalContext}
           isEarnForm
-        />,
+        />
       );
     }
     // Once the protocol is known, the protocol's own layout (Pendle's line,
@@ -2680,7 +2591,7 @@ const StakeSectionContent = ({
     if (!standInImage && !standInToken && !isPendleProvider) {
       standInImage = fallbackTokenImageUri;
     }
-    return renderPayForm(
+    return (
       <EarnStakeForm
         onLegacyApprovalCleared={onLegacyApprovalCleared}
         isLegacyApprovalBlocked={isLegacyApprovalBlocked}
@@ -2712,7 +2623,7 @@ const StakeSectionContent = ({
         tokenSelectorTriggerProps={
           hasRequiredData ? stakeTokenSelectorTriggerProps : undefined
         }
-      />,
+      />
     );
   }
 
@@ -2777,7 +2688,7 @@ const StakeSectionContent = ({
       !Number.isInteger(depositTokenToBuy.decimals) ||
       depositTokenToBuy.decimals < 0
     ) {
-      return renderPayForm(
+      return (
         <Notice
           type="critical"
           title={intl.formatMessage({
@@ -2793,7 +2704,7 @@ const StakeSectionContent = ({
                 }
               : undefined
           }
-        />,
+        />
       );
     }
     // The wallet's entry for the token the swap buys, for its price
@@ -2819,7 +2730,7 @@ const StakeSectionContent = ({
         id: ETranslations.swap_review_you_receive,
       });
     }
-    return renderPayForm(
+    return (
       <EarnRouterSwapDepositForm
         // Another provider or token starts the form over
         key={`${providerName}|${protocolInfo?.vault ?? ''}|${payToken.key}`}
@@ -2895,264 +2806,258 @@ const StakeSectionContent = ({
           ) : undefined
         }
         offerSwitch={offerSwitch}
-      />,
+      />
     );
   }
 
-  return renderPayForm(
-    isBorrowStake ? (
-      <ManagePosition
+  return isBorrowStake ? (
+    <ManagePosition
+      accountId={accountId}
+      accountAddress={isExternalForm ? borrowAccountAddress : undefined}
+      ownerCapability={formOwnerCapability}
+      networkId={networkId}
+      providerName={providerName}
+      action={borrowApiCtx.borrowApiParams.action as 'supply' | 'borrow'}
+      decimals={
+        protocolInfo?.protocolInputDecimals ?? tokenInfo?.token?.decimals
+      }
+      balance={handoffBalance ?? tokenInfo?.balanceParsed ?? ''}
+      maxBalance={effectiveMaxBalance}
+      initialAmount={inputStartAmount}
+      // A loan's one-action window keeps the amount while the wallet is
+      // open too: closed without signing, the form is as it was
+      preserveSubmittedAmount={Boolean(handoff) || Boolean(isEarnLending)}
+      autoSubmitKey={handoffSubmitKey}
+      autoSubmitAmount={handoff?.amount}
+      isAutoSubmitCurrent={isHandoffAutoSubmitCurrent}
+      onAutoSubmit={handleAutoSubmit}
+      offerSwitch={offerSwitch}
+      onAmountChange={handleAmountChange}
+      onTokenSelectorPress={
+        canPayWith && canPickPayToken ? handleOpenPayWith : undefined
+      }
+      onRefreshBalance={canPayWith ? handleRefreshPayBalance : undefined}
+      payWithTrigger={
+        canPayWith
+          ? {
+              ...buildKeyboardPressProps(
+                canPickPayToken ? handleOpenPayWith : undefined,
+              ),
+              ...payWithTrigger,
+            }
+          : undefined
+      }
+      inputTitle={payInputTitle}
+      showSwapOrBridge={!canPayWith}
+      tokenImageUri={tokenInfo?.token.logoURI || fallbackTokenImageUri}
+      tokenSymbol={tokenInfo?.token.symbol}
+      price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
+      onConfirm={onBorrowConfirm}
+      approveType={
+        borrowApiCtx.borrowApiParams.action === 'supply'
+          ? EApproveType.Legacy
+          : undefined
+      }
+      approveTarget={borrowSupplyApproveTarget}
+      currentAllowance={
+        borrowApiCtx.borrowApiParams.action === 'supply'
+          ? (initialAllowance ?? protocolInfo?.approve?.allowance)
+          : undefined
+      }
+      tokenInfo={tokenInfo}
+      isDisabled={
+        isDisabled ||
+        unsupportedAaveNativeReserve ||
+        isRecoveryBlocked ||
+        (isExternalForm &&
+          (!formOwnerCapability?.isCurrent() || !borrowAccountAddress))
+      }
+      borrowDelegationApproveTarget={borrowDelegationApproveTarget}
+      borrowMarketAddress={borrowApiCtx.borrowApiParams?.marketAddress ?? ''}
+      borrowReserveAddress={borrowApiCtx.borrowApiParams?.reserveAddress ?? ''}
+      beforeFooter={stakeBeforeFooter}
+      showApyDetail={showApyDetail}
+      actionLabel={borrowActionLabel}
+      isInModalContext={isInModalContext}
+      isEarnForm
+    />
+  ) : (
+    retainedView || (
+      <EarnStakeForm
+        retainedTask={retainedTask}
+        onLegacyApprovalCleared={onLegacyApprovalCleared}
+        isLegacyApprovalBlocked={isLegacyApprovalBlocked}
+        // Include protocol identity (provider/vault) so switching between
+        // protocols that share the same deposit token still remounts the
+        // form and drops the previous protocol's transactionConfirmation.
+        // Sourced from protocolInfo (same origin as the manage data), so the
+        // key flips exactly when fresh protocol data lands.
+        key={`stake-input-${protocolInfo?.provider ?? ''}-${protocolInfo?.vault ?? ''}-${selectedStakeTokenUniqueKey || tokenInfo?.token?.uniqueKey || 'default'}`}
         accountId={accountId}
-        accountAddress={isExternalForm ? borrowAccountAddress : undefined}
-        ownerCapability={formOwnerCapability}
         networkId={networkId}
-        providerName={providerName}
-        action={borrowApiCtx.borrowApiParams.action as 'supply' | 'borrow'}
         decimals={
-          protocolInfo?.protocolInputDecimals ?? tokenInfo?.token?.decimals
+          protocolInfo?.protocolInputDecimals ??
+          effectiveStakeTokenInfo?.token?.decimals
         }
-        balance={handoffBalance ?? tokenInfo?.balanceParsed ?? ''}
-        maxBalance={effectiveMaxBalance}
+        balance={handoffBalance ?? effectiveStakeTokenInfo?.balanceParsed ?? ''}
+        isBalanceVerified={Boolean(
+          isEarnDesktopDesignPlatform() &&
+          stakeAssetPolicy.selection === 'fixed' &&
+          !activeStakeAsset &&
+          handoffBalance === undefined &&
+          !isWaitingForStakeAsset &&
+          !isStakeAssetRefreshing &&
+          tokenInfo?.balanceVerified &&
+          isVerifiedEarnBalance(tokenInfo.balanceParsed) &&
+          tokenInfo.accountId === accountId &&
+          tokenInfo.networkId === networkId &&
+          tokenInfo.token.networkId === networkId &&
+          (tokenInfo.token.isNative ||
+            normalizeEarnPayTokenAddress({
+              networkId,
+              address: tokenInfo.token.address,
+            })) &&
+          protocolInfo?.earnAccount?.accountId === accountId &&
+          protocolInfo.earnAccount.networkId === networkId &&
+          protocolInfo.earnAccount.accountAddress &&
+          (!canPayWith ||
+            (payToken &&
+              !isSwapPath &&
+              payToken.networkId === networkId &&
+              payToken.accountId === accountId &&
+              Boolean(payToken.token.isNative) ===
+                Boolean(tokenInfo.token.isNative) &&
+              (tokenInfo.token.isNative ||
+                normalizeEarnPayTokenAddress({
+                  networkId,
+                  address: payToken.token.address,
+                }) ===
+                  normalizeEarnPayTokenAddress({
+                    networkId,
+                    address: tokenInfo.token.address,
+                  })) &&
+              (!pay.isExternalOwner || pay.owner?.isCurrent()))) &&
+          (!isExternalForm || formOwnerCapability?.isCurrent()),
+        )}
         initialAmount={inputStartAmount}
-        // A loan's one-action window keeps the amount while the wallet is
-        // open too: closed without signing, the form is as it was
-        preserveSubmittedAmount={Boolean(handoff) || Boolean(isEarnLending)}
         autoSubmitKey={handoffSubmitKey}
-        autoSubmitAmount={handoff?.amount}
-        isAutoSubmitCurrent={isHandoffAutoSubmitCurrent}
-        onAutoSubmit={handleAutoSubmit}
-        offerSwitch={offerSwitch}
-        onAmountChange={handleAmountChange}
-        onTokenSelectorPress={
-          canPayWith && canPickPayToken ? handleOpenPayWith : undefined
+        completedFunding={
+          isEarnDesktopDesignPlatform() ? handoff?.funding : undefined
         }
+        isFundedDeposit={Boolean(handoff)}
+        isAutoSubmitCurrent={handoff ? isHandoffAutoSubmitCurrent : undefined}
+        preserveSubmittedAmount={Boolean(handoff)}
+        onAutoSubmit={handleAutoSubmit}
+        onAmountChange={handleAmountChange}
+        offerSwitch={offerSwitch}
+        collapsesDepositLine={collapsesDepositLine}
         onRefreshBalance={canPayWith ? handleRefreshPayBalance : undefined}
-        payWithTrigger={
-          canPayWith
+        hideTradeOrBuy={canPayWith}
+        tokenImageUri={
+          effectiveStakeTokenInfo?.token.logoURI || fallbackTokenImageUri
+        }
+        // Token metadata not in yet and no image came from route params:
+        // skeleton the icon rather than flashing the placeholder coin.
+        // Guarded on the metadata being absent (not merely on a missing
+        // image) so a token that genuinely has no logo still renders its
+        // fallback instead of a skeleton that never resolves (OK-59961).
+        tokenImageLoading={
+          !effectiveStakeTokenInfo?.token && !fallbackTokenImageUri
+        }
+        tokenSymbol={effectiveStakeTokenInfo?.token.symbol}
+        isStakeAssetLoading={isWaitingForStakeAsset}
+        isStakeAssetRefreshing={isStakeAssetRefreshing}
+        providerLogo={protocolInfo?.providerDetail.logoURI}
+        providerName={protocolInfo?.provider}
+        onConfirm={onConfirm}
+        approveType={effectiveApproveType}
+        currentAllowance={initialAllowance}
+        minTransactionFee={protocolInfo?.minTransactionFee}
+        estimateFeeUTXO={estimateFeeUTXO}
+        onFeeRateChange={onFeeRateChange}
+        tokenInfo={effectiveStakeTokenInfo}
+        protocolInfo={protocolInfo}
+        isDisabled={
+          isDisabled ||
+          !isStakeAssetReady ||
+          isRecoveryBlocked ||
+          (isExternalForm && !formOwnerCapability?.isCurrent())
+        }
+        approveTarget={{
+          accountId,
+          networkId,
+          spenderAddress: approveSpenderAddress,
+          token: effectiveStakeTokenInfo?.token,
+        }}
+        postWrapApproveTarget={
+          stakeType === 'wrap'
             ? {
-                ...buildKeyboardPressProps(
-                  canPickPayToken ? handleOpenPayWith : undefined,
-                ),
-                ...payWithTrigger,
+                spenderAddress: approveSpenderAddress,
+                token: wrappedStakeAsset?.info,
               }
             : undefined
         }
-        inputTitle={payInputTitle}
-        showSwapOrBridge={!canPayWith}
-        tokenImageUri={tokenInfo?.token.logoURI || fallbackTokenImageUri}
-        tokenSymbol={tokenInfo?.token.symbol}
-        price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
-        onConfirm={onBorrowConfirm}
-        approveType={
-          borrowApiCtx.borrowApiParams.action === 'supply'
-            ? EApproveType.Legacy
-            : undefined
+        beforeFooter={
+          stakeAssetsError ||
+          wrappedStakeAssetsError ||
+          missingWrappedStakeAsset ||
+          selectedStakeApproval.error ? (
+            <>
+              {stakeBeforeFooter}
+              <Notice
+                type="critical"
+                title={intl.formatMessage({
+                  id: ETranslations.global_an_error_occurred,
+                })}
+                action={{
+                  primary: intl.formatMessage({
+                    id: ETranslations.global_retry,
+                  }),
+                  onPrimaryPress: () => {
+                    if (
+                      stakeAssetsError ||
+                      wrappedStakeAssetsError ||
+                      missingWrappedStakeAsset
+                    ) {
+                      void retryStakeAssets();
+                      void retryWrappedToken();
+                    }
+                    if (selectedStakeApproval.error) {
+                      void selectedStakeApproval.retry();
+                    }
+                  },
+                }}
+              />
+            </>
+          ) : (
+            stakeBeforeFooter
+          )
         }
-        approveTarget={borrowSupplyApproveTarget}
-        currentAllowance={
-          borrowApiCtx.borrowApiParams.action === 'supply'
-            ? (initialAllowance ?? protocolInfo?.approve?.allowance)
-            : undefined
-        }
-        tokenInfo={tokenInfo}
-        isDisabled={
-          isDisabled ||
-          unsupportedAaveNativeReserve ||
-          isRecoveryBlocked ||
-          (isExternalForm &&
-            (!formOwnerCapability?.isCurrent() || !borrowAccountAddress))
-        }
-        borrowDelegationApproveTarget={borrowDelegationApproveTarget}
-        borrowMarketAddress={borrowApiCtx.borrowApiParams?.marketAddress ?? ''}
-        borrowReserveAddress={
-          borrowApiCtx.borrowApiParams?.reserveAddress ?? ''
-        }
-        beforeFooter={stakeBeforeFooter}
+        footerActionOverride={footerActionOverride}
         showApyDetail={showApyDetail}
-        actionLabel={borrowActionLabel}
+        suppressPlatformBonus={suppressPlatformBonus}
         isInModalContext={isInModalContext}
-        isEarnForm
+        protocolSwitchConfig={protocolSwitchConfig}
+        ongoingValidator={ongoingValidator}
+        receiveInputConfig={receiveInputConfig}
+        inputTitle={
+          stakePresentation.transactionLayout === 'market'
+            ? intl.formatMessage({ id: ETranslations.content__amount })
+            : undefined
+        }
+        tokenSelectorTriggerProps={stakeTokenSelectorTriggerProps}
+        requestSymbol={stakeRequestSymbol}
+        transactionInputTokenAddress={selectedStakeTokenAddress}
+        transactionOutputTokenAddress={receiveInputConfig?.tokenAddress ?? ''}
+        stakeType={stakeType}
+        isQuoteExpired={isQuoteExpired}
+        onQuoteReset={onQuoteReset}
+        onTaskRecoveryComplete={onTaskRecoveryComplete}
+        refreshKey={refreshKey}
+        onQuoteRefreshingChange={onQuoteRefreshingChange}
+        pendleSlippage={pendleSlippage}
       />
-    ) : (
-      retainedView || (
-        <EarnStakeForm
-          retainedTask={retainedTask}
-          onLegacyApprovalCleared={onLegacyApprovalCleared}
-          isLegacyApprovalBlocked={isLegacyApprovalBlocked}
-          // Include protocol identity (provider/vault) so switching between
-          // protocols that share the same deposit token still remounts the
-          // form and drops the previous protocol's transactionConfirmation.
-          // Sourced from protocolInfo (same origin as the manage data), so the
-          // key flips exactly when fresh protocol data lands.
-          key={`stake-input-${protocolInfo?.provider ?? ''}-${protocolInfo?.vault ?? ''}-${selectedStakeTokenUniqueKey || tokenInfo?.token?.uniqueKey || 'default'}`}
-          accountId={accountId}
-          networkId={networkId}
-          decimals={
-            protocolInfo?.protocolInputDecimals ??
-            effectiveStakeTokenInfo?.token?.decimals
-          }
-          balance={
-            handoffBalance ?? effectiveStakeTokenInfo?.balanceParsed ?? ''
-          }
-          isBalanceVerified={Boolean(
-            isEarnDesktopDesignPlatform() &&
-            stakeAssetPolicy.selection === 'fixed' &&
-            !activeStakeAsset &&
-            handoffBalance === undefined &&
-            !isWaitingForStakeAsset &&
-            !isStakeAssetRefreshing &&
-            tokenInfo?.balanceVerified &&
-            isVerifiedEarnBalance(tokenInfo.balanceParsed) &&
-            tokenInfo.accountId === accountId &&
-            tokenInfo.networkId === networkId &&
-            tokenInfo.token.networkId === networkId &&
-            (tokenInfo.token.isNative ||
-              normalizeEarnPayTokenAddress({
-                networkId,
-                address: tokenInfo.token.address,
-              })) &&
-            protocolInfo?.earnAccount?.accountId === accountId &&
-            protocolInfo.earnAccount.networkId === networkId &&
-            protocolInfo.earnAccount.accountAddress &&
-            (!canPayWith ||
-              (payToken &&
-                !isSwapPath &&
-                payToken.networkId === networkId &&
-                payToken.accountId === accountId &&
-                Boolean(payToken.token.isNative) ===
-                  Boolean(tokenInfo.token.isNative) &&
-                (tokenInfo.token.isNative ||
-                  normalizeEarnPayTokenAddress({
-                    networkId,
-                    address: payToken.token.address,
-                  }) ===
-                    normalizeEarnPayTokenAddress({
-                      networkId,
-                      address: tokenInfo.token.address,
-                    })) &&
-                (!pay.isExternalOwner || pay.owner?.isCurrent()))) &&
-            (!isExternalForm || formOwnerCapability?.isCurrent()),
-          )}
-          initialAmount={inputStartAmount}
-          autoSubmitKey={handoffSubmitKey}
-          completedFunding={
-            isEarnDesktopDesignPlatform() ? handoff?.funding : undefined
-          }
-          isFundedDeposit={Boolean(handoff)}
-          isAutoSubmitCurrent={handoff ? isHandoffAutoSubmitCurrent : undefined}
-          preserveSubmittedAmount={Boolean(handoff)}
-          onAutoSubmit={handleAutoSubmit}
-          onAmountChange={handleAmountChange}
-          offerSwitch={offerSwitch}
-          collapsesDepositLine={collapsesDepositLine}
-          onRefreshBalance={canPayWith ? handleRefreshPayBalance : undefined}
-          hideTradeOrBuy={canPayWith}
-          tokenImageUri={
-            effectiveStakeTokenInfo?.token.logoURI || fallbackTokenImageUri
-          }
-          // Token metadata not in yet and no image came from route params:
-          // skeleton the icon rather than flashing the placeholder coin.
-          // Guarded on the metadata being absent (not merely on a missing
-          // image) so a token that genuinely has no logo still renders its
-          // fallback instead of a skeleton that never resolves (OK-59961).
-          tokenImageLoading={
-            !effectiveStakeTokenInfo?.token && !fallbackTokenImageUri
-          }
-          tokenSymbol={effectiveStakeTokenInfo?.token.symbol}
-          isStakeAssetLoading={isWaitingForStakeAsset}
-          isStakeAssetRefreshing={isStakeAssetRefreshing}
-          providerLogo={protocolInfo?.providerDetail.logoURI}
-          providerName={protocolInfo?.provider}
-          onConfirm={onConfirm}
-          approveType={effectiveApproveType}
-          currentAllowance={initialAllowance}
-          minTransactionFee={protocolInfo?.minTransactionFee}
-          estimateFeeUTXO={estimateFeeUTXO}
-          onFeeRateChange={onFeeRateChange}
-          tokenInfo={effectiveStakeTokenInfo}
-          protocolInfo={protocolInfo}
-          isDisabled={
-            isDisabled ||
-            !isStakeAssetReady ||
-            isRecoveryBlocked ||
-            (isExternalForm && !formOwnerCapability?.isCurrent())
-          }
-          approveTarget={{
-            accountId,
-            networkId,
-            spenderAddress: approveSpenderAddress,
-            token: effectiveStakeTokenInfo?.token,
-          }}
-          postWrapApproveTarget={
-            stakeType === 'wrap'
-              ? {
-                  spenderAddress: approveSpenderAddress,
-                  token: wrappedStakeAsset?.info,
-                }
-              : undefined
-          }
-          beforeFooter={
-            stakeAssetsError ||
-            wrappedStakeAssetsError ||
-            missingWrappedStakeAsset ||
-            selectedStakeApproval.error ? (
-              <>
-                {stakeBeforeFooter}
-                <Notice
-                  type="critical"
-                  title={intl.formatMessage({
-                    id: ETranslations.global_an_error_occurred,
-                  })}
-                  action={{
-                    primary: intl.formatMessage({
-                      id: ETranslations.global_retry,
-                    }),
-                    onPrimaryPress: () => {
-                      if (
-                        stakeAssetsError ||
-                        wrappedStakeAssetsError ||
-                        missingWrappedStakeAsset
-                      ) {
-                        void retryStakeAssets();
-                        void retryWrappedToken();
-                      }
-                      if (selectedStakeApproval.error) {
-                        void selectedStakeApproval.retry();
-                      }
-                    },
-                  }}
-                />
-              </>
-            ) : (
-              stakeBeforeFooter
-            )
-          }
-          footerActionOverride={footerActionOverride}
-          showApyDetail={showApyDetail}
-          suppressPlatformBonus={suppressPlatformBonus}
-          isInModalContext={isInModalContext}
-          protocolSwitchConfig={protocolSwitchConfig}
-          ongoingValidator={ongoingValidator}
-          receiveInputConfig={receiveInputConfig}
-          inputTitle={
-            stakePresentation.transactionLayout === 'market'
-              ? intl.formatMessage({ id: ETranslations.content__amount })
-              : undefined
-          }
-          tokenSelectorTriggerProps={stakeTokenSelectorTriggerProps}
-          requestSymbol={stakeRequestSymbol}
-          transactionInputTokenAddress={selectedStakeTokenAddress}
-          transactionOutputTokenAddress={receiveInputConfig?.tokenAddress ?? ''}
-          stakeType={stakeType}
-          isQuoteExpired={isQuoteExpired}
-          onQuoteReset={onQuoteReset}
-          onTaskRecoveryComplete={onTaskRecoveryComplete}
-          refreshKey={refreshKey}
-          onQuoteRefreshingChange={onQuoteRefreshingChange}
-          pendleSlippage={pendleSlippage}
-        />
-      )
-    ),
+    )
   );
 };
 

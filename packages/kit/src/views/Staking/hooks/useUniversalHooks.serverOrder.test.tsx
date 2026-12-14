@@ -243,7 +243,7 @@ it('tracks a server stake if the account changes while its dialog is open', asyn
   expect(onSuccess).not.toHaveBeenCalled();
 });
 
-it('does not display an old account failure after its address changes', async () => {
+it('follows a server stake to its end when an account read fails meanwhile', async () => {
   const pendingDialog = deferred<undefined>();
   mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });
   mockShowOrder.mockReturnValue(pendingDialog.promise);
@@ -252,12 +252,12 @@ it('does not display an old account failure after its address changes', async ()
   const { result } = renderHook(() => useUniversalStake(account));
   const operation = result.current({ ...stake, onSuccess, onFail });
   await waitFor(() => expect(mockShowOrder).toHaveBeenCalledTimes(1));
-  mockAccountAddress.mockResolvedValue('0xother');
+  // The server holds the order by now: a read failing after it decides nothing
+  mockAccountAddress.mockRejectedValue(new Error('network down'));
   pendingDialog.resolve(undefined);
-  await expect(operation).resolves.toBe(false);
-  expect(mockWaitForOrder).toHaveBeenCalledWith(expectedTracking);
+  await expect(operation).resolves.toBe(true);
   expect(onFail).not.toHaveBeenCalled();
-  expect(onSuccess).not.toHaveBeenCalled();
+  expect(onSuccess).toHaveBeenCalledWith([]);
 });
 
 it('tracks an accepted withdrawal without opening a stale action even if its result scope is still current', async () => {
@@ -499,7 +499,7 @@ it('asks to try a Unitas claim again later when its approval has not landed', as
     ).resolves.toBe(false);
     expect(mockFetchAllowance).toHaveBeenCalledTimes(16);
     expect(mockToastMessage).toHaveBeenCalledWith({
-      title: 'privacy_error_pending_send__msg',
+      title: 'global.pending',
     });
     expect(mockToastError).not.toHaveBeenCalled();
     expect(mockBuildClaim).not.toHaveBeenCalled();

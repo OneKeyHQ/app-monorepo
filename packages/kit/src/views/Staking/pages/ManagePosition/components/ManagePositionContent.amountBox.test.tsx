@@ -140,9 +140,6 @@ jest.mock('../hooks/useManagePage.utils', () => ({
   shouldBlockManagePageAction: jest.fn(),
 }));
 jest.mock('./AdaManageContent', () => ({ AdaManageContent: () => null }));
-jest.mock('./ExternalOwnerRetainedView', () => ({
-  ExternalOwnerRetainedView: () => null,
-}));
 jest.mock('./HeaderRight', () => ({ LOADING_HEADER_CONTROLS: {} }));
 jest.mock('./ManagePageV2Content', () => ({
   ManagePageV2Content: () => null,

@@ -6,11 +6,9 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { Dialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 
 import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEarnDesktopHomeData';
@@ -34,7 +32,6 @@ import type {
   IEarnDepositFunding,
   IEarnRouterPayToken,
 } from './earnRouter.utils';
-import type { IntlShape } from 'react-intl';
 
 // Tokens picked in Pay with's picker that the wallet's list lacks (none
 // held, or one Pay with's own list leaves out), by network: a form drawn
@@ -506,32 +503,3 @@ export function usePayTokens({
 
 // Pay with's token chip, which opens the picker
 export const PAY_WITH_TRIGGER_TEST_ID = 'earn-pay-with-trigger';
-
-// The swap has settled, but its proceeds cannot be attributed safely. The
-// user may finish tracking it and enter a separate deposit from their wallet.
-// A swap reported failed is titled so, as Swap history shows it
-export function showUnquantifiedSwap(
-  intl: IntlShape,
-  isCurrent: () => boolean,
-  finish: () => Promise<void>,
-  { reportedFailed }: { reportedFailed?: boolean } = {},
-) {
-  if (!isCurrent()) return;
-  Dialog.show({
-    title: intl.formatMessage({
-      id: reportedFailed
-        ? ETranslations.swap_page_toast_swap_failed
-        : ETranslations.swap_page_toast_swap_successful,
-    }),
-    description: [
-      intl.formatMessage({
-        id: ETranslations.buy_order_amount_received__title,
-      }),
-      intl.formatMessage({ id: ETranslations.global_unknown }),
-    ].join(' · '),
-    onConfirmText: intl.formatMessage({ id: ETranslations.global_done }),
-    onConfirm: async () => {
-      if (isCurrent()) await finish();
-    },
-  });
-}

@@ -99,10 +99,6 @@ import {
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import {
-  EarnFundingUnknownNotice,
-  useEarnFundingUnknownRecovery,
-} from '../../components/EarnFundingUnknownNotice';
-import {
   EarnFeeShortReason,
   EarnWaysFundingValue,
   EarnWaysRow,
@@ -134,9 +130,9 @@ import {
 } from './earnFirstFrameCache';
 import { useReportEarnFormRunning } from './earnFormRunning';
 import {
+  EarnFundingUnavailableError,
   getEarnFunding,
-  holdEarnFundingSend,
-  isEarnFundingSendHeld,
+  isEarnFundingHeld,
   refreshEarnFunding,
   releaseEarnFunding,
   reserveEarnFunding,
@@ -153,18 +149,15 @@ import {
   getEarnSwapPayMax,
   keepPendleMarketRows,
 } from './earnRouter.utils';
-import {
-  type IPickedPayOwner,
-  showUnquantifiedSwap,
-} from './EarnRouterPayWith';
+import { type IPickedPayOwner } from './EarnRouterPayWith';
 import {
   EarnSwapError,
   confirmEarnSwap,
   fetchEarnSwapQuote,
   finishUnquantifiedEarnSwap,
   prepareEarnSwap,
-  readDeliveredSwapAmount,
   readEarnSwapBalance,
+  readEarnSwapCredit,
   reconcileEarnSwapFunding,
   waitForEarnSwap,
   waitForEarnSwapBalance,
@@ -599,10 +592,10 @@ const NO_QUOTE: IQuoteState = { amount: '', isLoading: false };
 const SWAP_ERROR_MESSAGE: Record<IEarnSwapReason, ETranslations | undefined> = {
   noRoute: ETranslations.swap_page_alert_no_provider_supports_trade,
   unsupported: ETranslations.swap_page_alert_no_provider_supports_trade,
-  expired: ETranslations.buy_error_quote_expired__msg,
+  expired: ETranslations.global_try_again,
   failed: ETranslations.swap_page_toast_swap_failed,
   cancelled: undefined,
-  unknown: ETranslations.global_unknown,
+  unknown: ETranslations.global_an_error_occurred,
 };
 
 export type IEarnRouterSwapDepositToken = {
@@ -979,7 +972,23 @@ export function EarnRouterSwapDepositForm({
   const fundingScope = useCommittedEarnScopeGuard(
     JSON.stringify([fundingKey, ownerScope]),
   );
-  const retainedFunding = useEarnFunding(fundingKey);
+  const savedFunding = useEarnFunding(fundingKey);
+  // A swap on its way or landed, or a confirmation this runtime has open. A
+  // claim with no hash holds nothing otherwise: the next press takes its place
+  const retainedFunding =
+    fundingKey && isEarnFundingHeld(fundingKey) ? savedFunding : undefined;
+  // Such a claim is a send that never went out, or one whose result was lost.
+  // Its uuid tells which: found, it is the pending swap it is
+  const staleClaimUuid =
+    savedFunding?.status === 'unknown' && !retainedFunding
+      ? savedFunding.swapTxUuid
+      : undefined;
+  useEffect(() => {
+    if (!fundingKey || !staleClaimUuid) return;
+    void backgroundApiProxy.serviceStaking
+      .recoverEarnSwapFunding(fundingKey)
+      .catch(() => undefined);
+  }, [fundingKey, staleClaimUuid]);
   // New combined orders only where the swap's own receipt proves what it
   // delivered: no bridge, and an ERC-20 output on an EVM network. Any other
   // would end after the swap with an unknown amount, before the deposit
@@ -1493,17 +1502,22 @@ export function EarnRouterSwapDepositForm({
       fundingIsCurrent() &&
       (isPaymentIntentCurrent?.() ?? true) &&
       (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
-    let existing: Awaited<ReturnType<typeof refreshEarnFunding>>;
-    try {
-      existing = await refreshEarnFunding(fundingKey);
-    } catch {
-      if (isCurrent()) {
-        Toast.error({
-          title: intl.formatMessage({ id: ETranslations.global_unknown }),
-        });
-      }
-      if (runRef.current === run) runRef.current = undefined;
-      return;
+    // The claim before the send reads storage again, so a read that fails
+    // here goes on with what is on screen
+    let existing = await refreshEarnFunding(fundingKey).catch(() =>
+      getEarnFunding(fundingKey),
+    );
+    if (
+      existing?.status === 'unknown' &&
+      existing.swapTxUuid &&
+      !isEarnFundingHeld(fundingKey)
+    ) {
+      // A send whose result was lost: found by its uuid, it is the pending
+      // swap it is, and nothing new is sent
+      existing = await backgroundApiProxy.serviceStaking
+        .recoverEarnSwapFunding(fundingKey)
+        .then(() => refreshEarnFunding(fundingKey))
+        .catch(() => existing);
     }
     if (!isCurrent() || run.signal.aborted) {
       if (runRef.current === run) runRef.current = undefined;
@@ -1520,36 +1534,30 @@ export function EarnRouterSwapDepositForm({
             current.receivedAmount === existing.receivedAmount
           );
         };
-        const verifiedAmount = await readDeliveredSwapAmount({
+        // The receipt's own figure where it can be read again, the record's
+        // otherwise, and nothing once the receipt shows a revert or no
+        // credit; the balance below bounds both
+        const evidence = await readEarnSwapCredit({
           txId: existing.txId,
           sender: account,
           receiver: landingAccount,
           token: toToken,
         });
         if (!canContinue()) return;
-        if (
-          !verifiedAmount ||
-          new BigNumber(existing.receivedAmount).gt(verifiedAmount)
-        ) {
-          showUnquantifiedSwap(intl, canContinue, () =>
-            finishUnquantifiedEarnSwap({
-              scope: fundingKey,
-              txId: existing.txId,
-              account,
-              receiver: landingAccount,
-              expectedStatus: 'funded',
-              isCurrent: canContinue,
-            }),
-          );
-          return;
-        }
         const available = await readEarnSwapBalance({
           token: toToken,
           account: landingAccount,
         });
         if (!canContinue()) return;
+        let receivedAmount = existing.receivedAmount;
+        if (evidence?.type === 'credit')
+          receivedAmount = BigNumber.min(
+            existing.receivedAmount,
+            evidence.amount,
+          ).toFixed();
+        else if (evidence) receivedAmount = '0';
         const deposit = getEarnSwapDepositAmount({
-          receivedAmount: existing.receivedAmount,
+          receivedAmount,
           balanceAfter: available,
           decimals: depositToken.inputDecimals ?? depositToken.decimals,
         });
@@ -1561,17 +1569,24 @@ export function EarnRouterSwapDepositForm({
             fundingTxId: existing.txId,
             funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
           });
-        } else {
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.earn_pending_transactions_data_out_of_sync,
-            }),
+        } else if (available !== undefined) {
+          // Nothing to carry on with: the swap's tokens have left the wallet, or
+          // its receipt shows it brought none
+          await finishUnquantifiedEarnSwap({
+            scope: fundingKey,
+            txId: existing.txId,
+            account,
+            receiver: landingAccount,
+            expectedStatus: 'funded',
+            isCurrent: canContinue,
           });
         }
       } catch {
         if (isCurrent()) {
           Toast.error({
-            title: intl.formatMessage({ id: ETranslations.global_unknown }),
+            title: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
           });
         }
       } finally {
@@ -1582,7 +1597,11 @@ export function EarnRouterSwapDepositForm({
     // A destination transaction can batch multiple orders, and some outputs
     // can't be proven. Existing records can still be reconciled above
     // without starting another such order.
-    if (existing || !supportsSwapFunding || !isFundingRouteAvailable) {
+    if (
+      (existing && isEarnFundingHeld(fundingKey)) ||
+      !supportsSwapFunding ||
+      !isFundingRouteAvailable
+    ) {
       if (runRef.current === run) runRef.current = undefined;
       return;
     }
@@ -1596,16 +1615,8 @@ export function EarnRouterSwapDepositForm({
       if (!isCurrent() || signal.aborted) throw new EarnSwapError('cancelled');
     };
     let confirmationOwnsReservation = false;
-    // Keep showing the active send until the swap and its confirmation end.
-    let releaseLive: (() => void) | undefined;
-    let isConfirmationLive = false;
-    let hasStartEnded = false;
-    const releaseLiveWhenIdle = () => {
-      if (hasStartEnded && !isConfirmationLive) releaseLive?.();
-    };
     dispatch({ type: 'prepare' });
     try {
-      releaseLive = await holdEarnFundingSend(fundingKey);
       // A fresh quote: the one on screen may be a while old
       const freshQuote = await fetchEarnSwapQuote({
         fromToken,
@@ -1649,7 +1660,6 @@ export function EarnRouterSwapDepositForm({
       let monitor: Promise<void> | undefined;
       const swapRecovery = createEarnSwapRecovery({ prepared, currencyInfo });
       confirmationOwnsReservation = true;
-      isConfirmationLive = true;
       const sent = await confirmEarnSwap({
         prepared,
         fundingKey,
@@ -1658,10 +1668,6 @@ export function EarnRouterSwapDepositForm({
         signal,
         navigateToConfirm: navigationToTxConfirm,
         swapRecovery,
-        onConfirmationEnd: () => {
-          isConfirmationLive = false;
-          releaseLiveWhenIdle();
-        },
         onAccepted: async (txId, accepted) => {
           // Persist history even if this view has already been abandoned.
           await recordSwap(txId, prepared, accepted).catch(() => {
@@ -1670,7 +1676,7 @@ export function EarnRouterSwapDepositForm({
           if (!accepted || !isCurrent() || signal.aborted) return;
           dispatch({ type: 'sent' });
           monitor = (async () => {
-            const { receivedAmount, reportedFailed } = await waitForEarnSwap({
+            const { receivedAmount } = await waitForEarnSwap({
               txId,
               prepared,
               toToken,
@@ -1679,20 +1685,16 @@ export function EarnRouterSwapDepositForm({
               signal,
             });
             if (!receivedAmount) {
-              if (isCurrent()) dispatch({ type: 'stop' });
-              showUnquantifiedSwap(
-                intl,
+              // Landed with no amount to carry on with: its tokens are in
+              // the wallet, for the deposit form to take as any balance
+              await finishUnquantifiedEarnSwap({
+                scope: fundingKey,
+                txId,
+                account,
+                receiver: landingAccount,
                 isCurrent,
-                () =>
-                  finishUnquantifiedEarnSwap({
-                    scope: fundingKey,
-                    txId,
-                    account,
-                    receiver: landingAccount,
-                    isCurrent,
-                  }),
-                { reportedFailed },
-              );
+              });
+              if (isCurrent()) dispatch({ type: 'stop' });
               return;
             }
             const balanceAfter = await waitForEarnSwapBalance({
@@ -1758,7 +1760,9 @@ export function EarnRouterSwapDepositForm({
           if (isCurrent()) {
             dispatch({ type: 'stop' });
             Toast.error({
-              title: intl.formatMessage({ id: ETranslations.global_unknown }),
+              title: intl.formatMessage({
+                id: ETranslations.global_an_error_occurred,
+              }),
             });
           }
           return;
@@ -1772,16 +1776,13 @@ export function EarnRouterSwapDepositForm({
       if ((error as IOneKeyError | undefined)?.autoToast) {
         return;
       }
-      let reason: IEarnSwapReason =
+      if (error instanceof EarnFundingUnavailableError) {
+        // A swap of this deposit is already on its way: the form shows it
+        void refreshEarnFunding(fundingKey).catch(() => undefined);
+        return;
+      }
+      const reason: IEarnSwapReason =
         error instanceof EarnSwapError ? error.reason : 'failed';
-      // The confirmation kept the claim: the swap may have gone out
-      if (
-        reason === 'failed' &&
-        !(error instanceof EarnSwapError) &&
-        confirmationOwnsReservation &&
-        getEarnFunding(fundingKey)
-      )
-        reason = 'unknown';
       if (reason === 'expired') {
         // The route lapsed while the wallet held it (a slow hardware
         // confirm): its quote with it, so the button asks for a fresh one
@@ -1803,8 +1804,6 @@ export function EarnRouterSwapDepositForm({
         });
       }
     } finally {
-      hasStartEnded = true;
-      releaseLiveWhenIdle();
       if (runRef.current === run) runRef.current = undefined;
     }
   }, [
@@ -1868,7 +1867,6 @@ export function EarnRouterSwapDepositForm({
         (current?.status !== 'submitted' &&
           !(
             current?.status === 'unknown' &&
-            !current.txIdConflict &&
             current.swapTxUuid &&
             current.swapRecovery
           ))
@@ -1880,13 +1878,13 @@ export function EarnRouterSwapDepositForm({
         toToken,
         account,
         toAccount,
-        onUnquantified: (finish, swap) =>
-          showUnquantifiedSwap(intl, isCurrent, finish, swap),
       });
     } catch {
       if (isCurrent())
         Toast.error({
-          title: intl.formatMessage({ id: ETranslations.global_unknown }),
+          title: intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          }),
         });
     } finally {
       reconcileRef.current.delete(fundingKey);
@@ -1902,20 +1900,6 @@ export function EarnRouterSwapDepositForm({
     toAccount,
     toToken,
   ]);
-  // A swap stays blocked until Recheck settles it. Show the notice once its
-  // confirmation stops tracking the active send.
-  const isFundingUnknown =
-    retainedFunding?.status === 'unknown' &&
-    !(fundingKey && isEarnFundingSendHeld(fundingKey));
-  const captureFundingScope = useCallback(() => {
-    const fundingIsCurrent = fundingScope.capture();
-    return () => fundingIsCurrent() && (isPaymentIntentCurrent?.() ?? true);
-  }, [fundingScope, isPaymentIntentCurrent]);
-  const fundingRecovery = useEarnFundingUnknownRecovery({
-    scope: isFundingUnknown ? fundingKey : undefined,
-    recheck: handleReconcile,
-    capture: captureFundingScope,
-  });
   // Short of the amount, or of the swap's network fee: the ways to bring the
   // rest in, over the button that runs them (WAYS-01, WAYS-02). Every
   // non-native layout has them; the phone's come with its own forms
@@ -2222,12 +2206,6 @@ export function EarnRouterSwapDepositForm({
           balance: payToken.amount,
         },
   );
-  // An unknown swap holds its own Pay with pair.
-  const isPayWithLocked =
-    isBusy ||
-    isTransferHeld ||
-    Boolean(isDisabled) ||
-    (Boolean(retainedFunding) && !isFundingUnknown);
   // Pendle's line (the PT bought) comes with its own quote, after the swap's:
   // the button waits for it, as a vault's waits for its line, so it never
   // lights up beside a placeholder. An answer without a figure (an amount
@@ -2337,7 +2315,6 @@ export function EarnRouterSwapDepositForm({
   const isCompact = useContext(EarnFormCompactContext);
   const canResume =
     isIdle && retainedFunding?.status === 'funded' && !isDisabled;
-  // An unknown swap is rechecked from its own line (T5), never the button
   const canReconcile = isIdle && retainedFunding?.status === 'submitted';
   // The whole payment asks for its own quote as it goes (sendEarnTransfer),
   // and the wallet's confirmation shows that one: a preview run out (15 s)
@@ -3016,21 +2993,10 @@ export function EarnRouterSwapDepositForm({
   const showFundingNotice =
     isIdle &&
     (retainedFunding?.status === 'submitted' ||
-      (retainedFunding?.status === 'unknown' && !isFundingUnknown));
+      retainedFunding?.status === 'unknown');
   return (
     <StakingFormWrapper>
       <YStack>
-        {isIdle && isFundingUnknown ? (
-          <YStack mb={isWide ? '$3' : undefined}>
-            <EarnFundingUnknownNotice
-              testID="earn-router-funding-unknown"
-              onRecheck={() => {
-                void fundingRecovery.recheck();
-              }}
-              isRechecking={fundingRecovery.isRechecking || isReconciling}
-            />
-          </YStack>
-        ) : null}
         {showFundingNotice ? (
           <Notice
             testID="earn-router-funding-notice"
@@ -3052,11 +3018,11 @@ export function EarnRouterSwapDepositForm({
             selectedTokenImageUri: payToken.token.logoURI,
             selectedTokenSymbol: payToken.token.symbol,
             selectedNetworkImageUri: network?.logoURI,
-            disabled: isPayWithLocked,
+            disabled: isLocked,
             showDisabledChevron: isWide && isBusy,
             onPress: onOpenPayWith,
             ...buildKeyboardPressProps(
-              isPayWithLocked
+              isLocked
                 ? undefined
                 : (onOpenPayWithFromKeyboard ?? onOpenPayWith),
             ),

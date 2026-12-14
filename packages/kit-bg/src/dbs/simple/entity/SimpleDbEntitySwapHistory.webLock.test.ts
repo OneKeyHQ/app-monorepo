@@ -176,7 +176,8 @@ it('keeps simple_db_v5:earnFunding shared across older and newer Web tabs withou
         attemptId: 'old-tab-attempt',
         updatedAt: 100,
         state: {
-          status: 'unknown',
+          status: 'submitted',
+          txId: '0xold',
           intentAmount: '10',
         },
       },
@@ -188,9 +189,10 @@ it('keeps simple_db_v5:earnFunding shared across older and newer Web tabs withou
     legacyStorage: sharedStorage,
   });
 
-  // New tab sees the old tab's reservation, rejects a duplicate claim, and never deletes the shared key
+  // New tab sees the transaction the old tab sent, rejects a duplicate claim, and never deletes the shared key
   await expect(newTabFunding.getFunding(scopeFromOldTab)).resolves.toEqual({
-    status: 'unknown',
+    status: 'submitted',
+    txId: '0xold',
     intentAmount: '10',
   });
   await expect(
@@ -235,7 +237,9 @@ it('preserves ordinary storage access without Web Locks', async () => {
   });
   const historyEntity = new SimpleDbEntitySwapHistory();
   const broadcastEntity = new SimpleDbEntityBroadcastRecords();
-  const fundingEntity = new SimpleDbEntityEarnFunding();
+  const fundingEntity = new SimpleDbEntityEarnFunding({
+    legacyStorage: createMemoryStorage(null),
+  });
   Reflect.set(historyEntity, 'appStorage', createMemoryStorage(null));
   Reflect.set(broadcastEntity, 'appStorage', createMemoryStorage(null));
   await expect(historyEntity.addSwapHistoryItem(history('tx'))).resolves.toBe(
@@ -245,10 +249,15 @@ it('preserves ordinary storage access without Web Locks', async () => {
     { txInfo: { txId: 'tx' } },
   ]);
   await expect(broadcastEntity.getRecord('uuid')).resolves.toBeUndefined();
+  // Earn funding runs without the cross-tab lock too, as the others do,
+  // instead of refusing every send
   await expect(
     fundingEntity.changeFunding('scope', {
       type: 'claim',
       attemptId: 'attempt',
     }),
-  ).rejects.toThrow('Earn funding requires cross-tab storage locking');
+  ).resolves.toMatchObject({ applied: true, funding: { status: 'unknown' } });
+  await expect(fundingEntity.getFunding('scope')).resolves.toEqual({
+    status: 'unknown',
+  });
 });

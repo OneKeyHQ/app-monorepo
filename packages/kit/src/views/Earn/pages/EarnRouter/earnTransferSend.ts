@@ -1,3 +1,5 @@
+import { noop } from 'lodash';
+
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import type {
   IFetchQuoteResult,
@@ -143,6 +145,8 @@ export async function sendEarnTransfer({
         )
           accept(fact.txid);
       },
+      // The open confirmation owns retries. Only setup failure or cancellation ends the attempt here.
+      onConfirmationFail: noop,
       onFail: () => finish(false),
       onCancel: () => finish(false),
     }).catch(() => finish(false));

@@ -16,15 +16,13 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import {
   getExternalAccountIdentity,
-  getExternalWalletRevision,
-  matchesExternalWalletOwner,
+  isExternalWalletOwnerTrusted,
   subscribeExternalWalletOwner,
 } from './hooks/externalWalletOwnerRegistry';
 
 export type IExternalEarnReturnOwner = {
   accountId: string;
   ownerToken: string;
-  ownerRevision: string;
 };
 
 export type IExternalEarnReturnGuard = {
@@ -57,8 +55,7 @@ export function createExternalEarnReturnGuard(
       disposed ||
       jotaiContextStore.getStore(homeStoreData) !== store ||
       !((getJotaiContextTrackerMap()[storeId]?.count ?? 0) > 0) ||
-      !store.get(accountSelectorStorageInitDoneAtom()) ||
-      getExternalWalletRevision(owner.accountId) !== owner.ownerRevision
+      !store.get(accountSelectorStorageInitDoneAtom())
     )
       return false;
     const selected = store.get(selectedAccountsAtom())[0];
@@ -74,10 +71,12 @@ export function createExternalEarnReturnGuard(
       active.dbAccount,
       owner.accountId,
     );
-    return matchesExternalWalletOwner(
-      owner.accountId,
-      identity,
-      owner.ownerToken,
+    // The owner the form keys by, as the form checks it: a chain switch or a
+    // routine check keeps it, another identity or a check that found one
+    // does not
+    return Boolean(
+      identity &&
+      isExternalWalletOwnerTrusted(owner.accountId, identity, owner.ownerToken),
     );
   };
   const dispose = () => {
@@ -106,9 +105,14 @@ export function createExternalEarnReturnGuard(
         accountId: owner.accountId,
       });
       const identity = getExternalAccountIdentity(account, owner.accountId);
-      return (
+      return Boolean(
         check() &&
-        matchesExternalWalletOwner(owner.accountId, identity, owner.ownerToken)
+        identity &&
+        isExternalWalletOwnerTrusted(
+          owner.accountId,
+          identity,
+          owner.ownerToken,
+        ),
       );
     } catch {
       return false;

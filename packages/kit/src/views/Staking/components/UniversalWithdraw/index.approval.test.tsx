@@ -4378,7 +4378,7 @@ describe('UniversalWithdraw share approval continuation', () => {
     },
   );
 
-  it('does not continue when the broadcast result has no transaction id', async () => {
+  it('rechecks the allowance when the broadcast result has no transaction id', async () => {
     mockFetchAllowance.mockResolvedValue({ allowanceParsed: '0' });
     const screen = render(<UniversalWithdraw {...props} />);
     const button = await screen.findByRole(
@@ -4391,9 +4391,21 @@ describe('UniversalWithdraw share approval continuation', () => {
     });
     fireEvent.click(button);
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    const rechecks = mockRetryAllowance.mock.calls.length;
     act(() => mockNavigate.mock.calls[0][0].onSuccess([]));
-    expect(mockToastMessage).toHaveBeenCalledTimes(1);
-    expect(button.getAttribute('data-loading')).toBe('true');
+    await waitFor(() =>
+      expect(mockRetryAllowance).toHaveBeenCalledTimes(rechecks + 1),
+    );
+    expect(mockToastMessage).not.toHaveBeenCalled();
+    await waitFor(
+      () =>
+        expect(
+          screen
+            .getByRole('button', { name: 'global.approve' })
+            .getAttribute('data-loading'),
+        ).toBe('false'),
+      { timeout: 5000 },
+    );
     expect(mockWaitForStatus).not.toHaveBeenCalled();
     expect(mockConfirm).not.toHaveBeenCalled();
   });
@@ -4403,12 +4415,7 @@ describe('UniversalWithdraw share approval continuation', () => {
     const screen = render(<UniversalWithdraw {...props} />);
     const confirmation = await openApproval(screen);
     act(() => confirmation.onSuccess([]));
-    expect(mockToastMessage).toHaveBeenCalledTimes(1);
-    expect(
-      screen
-        .getByRole('button', { name: 'global.approve' })
-        .getAttribute('data-loading'),
-    ).toBe('true');
+    expect(mockToastMessage).not.toHaveBeenCalled();
     mockGetAccount.mockResolvedValue({ address: '0xaccount-b' });
     screen.rerender(
       <UniversalWithdraw
