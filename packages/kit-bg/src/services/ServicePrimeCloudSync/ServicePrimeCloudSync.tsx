@@ -4792,38 +4792,6 @@ class ServicePrimeCloudSync extends ServiceBase {
       // Wait for its cancellation gate before reporting the round complete.
       if (activeApply) await activeApply.catch(() => undefined);
       if (activeUpload) await activeUpload.catch(() => undefined);
-      const reconciliationFinishedAt = Date.now();
-      logCloudSyncReconciliationFinished({
-        status: result.status,
-        reason: result.reason,
-        durationMs: Math.max(
-          0,
-          reconciliationFinishedAt - reconciliationStartedAt,
-        ),
-        requests: result.requests,
-        rounds: result.rounds,
-        received: result.received,
-        applied: result.applied,
-        uploaded: result.uploaded,
-        failures: result.failures,
-        progress: result.progress,
-        lastSummaryBytes: result.lastSummaryBytes,
-        localPoolTotalCount,
-        activeSpaceItemCount: latestItems.length,
-        foreignDeletionCount: foreignDeletions.size,
-        foreignLiveProbeCount: liveProbes.length,
-        boundedCheckUnsupported: this.boundedCheckUnsupported,
-        manualSync: Boolean(onManualResult),
-        ...(transportFailure ? { transportFailure } : {}),
-        ...(result.nextRetryAt !== undefined
-          ? {
-              nextRetryDelayMs: Math.max(
-                0,
-                result.nextRetryAt - reconciliationFinishedAt,
-              ),
-            }
-          : {}),
-      });
       const shouldReplay = isCurrent() && result.status === 'complete';
       const unknownTie = !!holds.size;
       let deferredLocalWalletName = heldDivergentWalletName || unknownTie;
@@ -4873,6 +4841,40 @@ class ServicePrimeCloudSync extends ServiceBase {
           forceSceneReplay,
           networkRequests,
         });
+      const reconciliationFinishedAt = Date.now();
+      logCloudSyncReconciliationFinished({
+        status: state.status,
+        reason: state.reason ?? result.reason,
+        durationMs: Math.max(
+          0,
+          reconciliationFinishedAt - reconciliationStartedAt,
+        ),
+        requests: result.requests,
+        rounds: result.rounds,
+        received: result.received,
+        applied: result.applied,
+        uploaded: result.uploaded,
+        failures: state.failures,
+        progress: result.progress,
+        lastSummaryBytes: result.lastSummaryBytes,
+        localPoolTotalCount,
+        activeSpaceItemCount: latestItems.length,
+        foreignDeletionCount: foreignDeletions.size,
+        foreignLiveProbeCount: liveProbes.length,
+        boundedCheckUnsupported: this.boundedCheckUnsupported,
+        manualSync: Boolean(onManualResult),
+        ...(transportFailure ? { transportFailure } : {}),
+        ...(state.unfinished &&
+        state.nextRetryAt !== undefined &&
+        result.status !== 'cancelled'
+          ? {
+              nextRetryDelayMs: Math.max(
+                0,
+                state.nextRetryAt - reconciliationFinishedAt,
+              ),
+            }
+          : {}),
+      });
       let resultSaved = false;
       await primeCloudSyncPersistAtom.set((value) => {
         if (
