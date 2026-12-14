@@ -31,7 +31,6 @@ import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atom
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
 import { getSwapTwapTradeAgainPrefill } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -570,17 +569,16 @@ const SwapHistoryListModal = ({
     ],
   );
 
+  // Same stack as the history list, as for Limit, so Trade again can close
+  // both and land on the prefilled form.
   const handleOpenTwapOrderDetail = useCallback(
     (order: ISwapTwapLocalOrder) => {
-      navigation.pushModal(EModalRoutes.SwapModal, {
-        screen: EModalSwapRoutes.TwapOrderDetail,
-        params: {
-          orderId: order.id,
-          orderItem: order,
-          storeName,
-          onTradeAgain: handleTwapTradeAgain,
-          canTradeAgain: isTwapTradeAgainAllowed(order),
-        },
+      navigation.push(EModalSwapRoutes.TwapOrderDetail, {
+        orderId: order.id,
+        orderItem: order,
+        storeName,
+        onTradeAgain: handleTwapTradeAgain,
+        canTradeAgain: isTwapTradeAgainAllowed(order),
       });
     },
     [handleTwapTradeAgain, isTwapTradeAgainAllowed, navigation, storeName],
