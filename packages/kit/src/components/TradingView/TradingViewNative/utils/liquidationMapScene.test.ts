@@ -782,6 +782,64 @@ describe('TradingViewNative liquidation map scene', () => {
       });
     });
 
+    it.each([
+      ['shrank', 3, 1],
+      ['grew', 1, 3],
+    ])(
+      'marks nothing on a range under the shortest bar that %s',
+      (_name, previousNotionalUsd, notionalUsd) => {
+        // Both lengths are under a pixel of the 112px column, and both bars
+        // draw one pixel long.
+        const { paintOf, scene } = buildScene([
+          createMap(
+            [
+              {
+                priceLow: 180,
+                priceHigh: 190,
+                side: 'short',
+                notionalUsd: 1000,
+              },
+              {
+                priceLow: 160,
+                priceHigh: 170,
+                side: 'short',
+                notionalUsd,
+                previousNotionalUsd,
+              },
+            ],
+            { guideColor: '#111111', showChanges: true },
+          ),
+        ]);
+
+        const rects = scene.plotCommands.filter(
+          (command) =>
+            command.kind === 'rect' &&
+            (command.y === yOf(170) || command.y === yOf(170) + 0.5),
+        );
+        expect(
+          rects.map((command) => ({
+            paint: paintOf(command),
+            width: command.kind === 'rect' ? command.width : 0,
+          })),
+        ).toEqual([{ paint: { color: '#00ff00', opacity: 0.75 }, width: 1 }]);
+      },
+    );
+
+    it('measures the length a range gained from the shortest bar', () => {
+      // 3 of 1000 is a third of a pixel, drawn one pixel long; 500 is 56px.
+      const { paintOf, scene } = drawChange(3);
+
+      const gained = scene.plotCommands.filter(
+        (command) =>
+          command.kind === 'rect' &&
+          command.y === yOf(170) &&
+          paintOf(command)?.opacity === 1,
+      );
+      expect(gained).toEqual([
+        expect.objectContaining({ width: near(55), x: near(PLOT_RIGHT - 56) }),
+      ]);
+    });
+
     it('puts a dot past a range that appeared', () => {
       const { scene } = drawChange(0);
 

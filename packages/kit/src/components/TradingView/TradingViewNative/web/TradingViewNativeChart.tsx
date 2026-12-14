@@ -234,6 +234,7 @@ export const TradingViewNativeChart = memo(
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    lastTradedPrice,
     zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = [],
     testID,
@@ -802,6 +803,7 @@ export const TradingViewNativeChart = memo(
           priceDecimalPlaces,
           indicatorSeries,
           isMobileLayout,
+          lastTradedPrice,
           liquidationMapPointer: liquidationMapPointerRef.current,
           mainSeriesLabel: compareMainSeriesLabel,
           pinnedPriceRange:
@@ -1001,6 +1003,7 @@ export const TradingViewNativeChart = memo(
         candleLabels,
         zeroVolumeIsMissing,
         points,
+        lastTradedPrice,
         updatePriceSelectionControl,
         priceAxisFontSize,
         priceAxisLabels,

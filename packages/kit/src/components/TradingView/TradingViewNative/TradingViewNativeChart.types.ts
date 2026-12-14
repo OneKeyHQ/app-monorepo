@@ -146,6 +146,11 @@ export interface ITradingViewNativeChartProps {
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];
   /**
+   * The price of the last trade. Averaged candles close away from it, and a
+   * liquidation map measures from the traded price.
+   */
+  lastTradedPrice?: number;
+  /**
    * The feed sends zero for a bar it has no volume for, as stock feeds do
    * after hours. The candle summary then reads a zero as not reported.
    */

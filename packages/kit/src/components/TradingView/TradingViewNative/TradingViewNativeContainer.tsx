@@ -1736,6 +1736,7 @@ const TradingViewNativeContent = memo(
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
           candleLabels={candleLabels}
           points={primarySeriesPoints}
+          lastTradedPrice={latestPrice}
           subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}

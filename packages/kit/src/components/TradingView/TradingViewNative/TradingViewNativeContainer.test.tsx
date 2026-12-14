@@ -2089,6 +2089,8 @@ describe('TradingViewNativeContainer', () => {
           { c: 101.5, h: 110, l: 90, o: 103, t: 1, v: 10 },
           { c: 106.5, h: 112, l: 100, o: 102.25, t: 2, v: 20 },
         ],
+        // The last trade, which the averaged close has moved away from.
+        lastTradedPrice: 108,
       }),
     );
   });

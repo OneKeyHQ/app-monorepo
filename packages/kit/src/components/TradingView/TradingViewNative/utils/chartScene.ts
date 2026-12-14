@@ -359,6 +359,12 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   indicatorSeries?: ITradingViewNativeIndicatorSeries[];
   isMobileLayout?: boolean;
   /**
+   * The price of the last trade, where the last point does not close at it,
+   * as with averaged candles. Liquidation maps measure from it, and from the
+   * last close without it.
+   */
+  lastTradedPrice?: number;
+  /**
    * The pointer over the canvas, the price axis included, or null once it
    * left. Liquidation maps follow it rather than the crosshair, which stays
    * in the plot. Without it they follow the crosshair.
@@ -910,6 +916,7 @@ export function buildTradingViewNativeChartScene({
   height,
   indicatorSeries = [],
   isMobileLayout = false,
+  lastTradedPrice,
   liquidationMapPointer,
   mainSeriesLabel,
   measureTextWidth,
@@ -1285,7 +1292,7 @@ export function buildTradingViewNativeChartScene({
     priceAxisX,
     priceChartHeight,
     priceScaleMode: resolvedPriceScaleMode,
-    referencePrice: points[points.length - 1]?.c,
+    referencePrice: lastTradedPrice ?? points[points.length - 1]?.c,
   });
   const showHorizontalGridLines =
     showHorizontalGrid && !liquidationMap.hidesHorizontalGrid;

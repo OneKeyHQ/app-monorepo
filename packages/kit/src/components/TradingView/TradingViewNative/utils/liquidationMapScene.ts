@@ -554,6 +554,13 @@ export function getTradingViewNativeLiquidationMapScene({
           }
         }
 
+        // The length a bar is drawn with, also the one a level had in the
+        // snapshot before.
+        const getBarLength = (notionalUsd: number) =>
+          Math.max(
+            MIN_BAR_LENGTH,
+            (notionalUsd / largestNotional) * column.width,
+          );
         const getBarSegments = (bar: ILiquidationMapBar) => {
           const segments: { paintId: string; x: number; width: number }[] = [];
           const { bucket } = bar;
@@ -573,10 +580,7 @@ export function getTradingViewNativeLiquidationMapScene({
             segments.push({ paintId, width: column.width, x: column.left });
             return segments;
           }
-          const length = Math.max(
-            MIN_BAR_LENGTH,
-            (bucket.notionalUsd / largestNotional) * column.width,
-          );
+          const length = getBarLength(bucket.notionalUsd);
           const tiers = bucket.tierNotionalUsd;
           let tierTotal = 0;
           if (tiers) {
@@ -672,10 +676,10 @@ export function getTradingViewNativeLiquidationMapScene({
             Number.isFinite(previousNotionalUsd) &&
             previousNotionalUsd !== bucket.notionalUsd
           ) {
-            const previousLength = Math.max(
-              0,
-              (previousNotionalUsd / largestNotional) * column.width,
-            );
+            // Both by the length bars are drawn with: measured apart, a
+            // level under the shortest bar that shrank reads as one that grew.
+            const previousLength = getBarLength(previousNotionalUsd);
+            const currentLength = getBarLength(bucket.notionalUsd);
             if (previousNotionalUsd <= 0) {
               // Appeared: a dot just past the end of the bar.
               const dotPaintId = `${paintIdPrefix}:newLevel`;
@@ -693,7 +697,7 @@ export function getTradingViewNativeLiquidationMapScene({
                 paint: 'line',
                 radius: NEW_LEVEL_DOT_RADIUS,
               });
-            } else if (previousLength < barLength) {
+            } else if (previousLength < currentLength) {
               // Grew or appeared: the added length, solid and darkened.
               const color = bucket.side === 'long' ? longColor : shortColor;
               const solidPaintId = `${paintIdPrefix}:${bucket.side}:grew`;
@@ -703,11 +707,11 @@ export function getTradingViewNativeLiquidationMapScene({
                 props.guideColor,
                 CHANGE_SHADE_OPACITY,
               );
-              const width = barLength - previousLength;
+              const width = currentLength - previousLength;
               const x =
                 column.direction === 1
                   ? column.edgeX + previousLength
-                  : column.edgeX - barLength;
+                  : column.edgeX - currentLength;
               for (const paintId of [solidPaintId, darkPaintId]) {
                 commands.push({
                   customPaintId: paintId,
@@ -719,7 +723,7 @@ export function getTradingViewNativeLiquidationMapScene({
                   y: bar.y,
                 });
               }
-            } else {
+            } else if (previousLength > currentLength) {
               // Shrank: a dashed outline of the bar as it was.
               const outlinePaintId = `${paintIdPrefix}:shrank`;
               customPaintStyles[outlinePaintId] = getPaintStyle(

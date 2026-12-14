@@ -742,6 +742,7 @@ describe('TradingViewNative shared chart scene', () => {
       props: Partial<ITradingViewNativeLiquidationMapComponent['props']> = {},
       liquidationMapPointer?: { x: number; y: number } | null,
       crosshair = { visible: false, x: 0, y: 0 },
+      lastTradedPrice?: number,
     ) =>
       buildTradingViewNativeChartScene({
         candleIntervalSeconds: 3600,
@@ -773,6 +774,7 @@ describe('TradingViewNative shared chart scene', () => {
         crosshair,
         hasVolume: false,
         height: 240,
+        lastTradedPrice,
         liquidationMapPointer,
         measureTextWidth: (text) => text.length * 6,
         candleLabels: CANDLE_LABELS,
@@ -852,6 +854,32 @@ describe('TradingViewNative shared chart scene', () => {
       expect(
         buildWithMap({}, null, { visible: true, ...point }).liquidationMapHover,
       ).toBeUndefined();
+    });
+
+    it('measures from the last traded price where the last point closes away from it', () => {
+      const { layout } = buildWithMap();
+      const point = {
+        x: (layout?.priceAxisX ?? 0) - 10,
+        y: getTradingViewNativePriceY(102.5, layout!),
+      };
+      const isShortFaded = (
+        scene: ReturnType<typeof buildTradingViewNativeChartScene>,
+      ) =>
+        scene.commands.some(
+          (command) =>
+            'customPaintId' in command &&
+            command.customPaintId?.endsWith(':short:faded'),
+        );
+
+      // The last point closes at 104, past the shorts at 102 to 103.
+      const byClose = buildWithMap({}, point);
+      expect(byClose.liquidationMapHover?.referencePrice).toBe(104);
+      expect(isShortFaded(byClose)).toBe(true);
+      // An averaged candle closes there while the trade is at 101: the shorts
+      // are still ahead of the price.
+      const byTrade = buildWithMap({}, point, undefined, 101);
+      expect(byTrade.liquidationMapHover?.referencePrice).toBe(101);
+      expect(isShortFaded(byTrade)).toBe(false);
     });
   });
 
