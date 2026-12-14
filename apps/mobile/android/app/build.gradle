@@ -430,6 +430,31 @@ static def capitalizeVariantName(String variantName) {
     return variantName.substring(0, 1).toUpperCase() + variantName.substring(1)
 }
 
+def syncWebEmbedAssets(appProjectRootDir, destinations) {
+    def source = file("${appProjectRootDir}/android/app/src/main/assets/web-embed")
+    def hasCandidateEnv = [
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_ARTIFACT',
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST',
+        'ONEKEY_MOBILE_LOCKDOWN_E2E_WEB_EMBED_MANIFEST_SHA256',
+    ].any { key -> System.getenv(key) != null }
+    if (hasCandidateEnv) {
+        project.services.get(org.gradle.process.ExecOperations).exec {
+            workingDir appProjectRootDir
+            commandLine 'node', "${appProjectRootDir}/plugins/mobileLockdown.js", '--verify-staged-web-embed', source.absolutePath
+        }
+    }
+    destinations.each { destination ->
+        def target = file("${destination}/web-embed")
+        delete target
+        if (source.exists()) {
+            copy {
+                from source
+                into target
+            }
+        }
+    }
+}
+
 def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
     if (!variant.buildType?.name?.equalsIgnoreCase("release")) {
         return
@@ -497,6 +522,18 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
         dependsOn(tasks.named(mergeAssetsTaskName))
 
         doLast {
+            // Gradle's intermediate asset directories survive incremental builds.
+            // Refresh the generated background paths and protected WebEmbed so
+            // an older candidate cannot remain in the packaged APK.
+            def clearBackgroundOutputs = { destination ->
+                ['background.bundle', 'segments', 'segments-background'].each {
+                    relative -> delete file("${destination}/${relative}")
+                }
+            }
+
+            clearBackgroundOutputs(mergedAssetsDir)
+            clearBackgroundOutputs(sentryInjectedAssetsDir)
+
             copy {
                 from(backgroundBundleOutputFile)
                 into(mergedAssetsDir)
@@ -531,11 +568,17 @@ def registerBackgroundReleaseBundleTask(variant, appProjectRootDir) {
                     into(file("${sentryInjectedAssetsDir}/segments-background"))
                 }
             }
+            syncWebEmbedAssets(appProjectRootDir, [mergedAssetsDir, sentryInjectedAssetsDir])
         }
     }
 
     tasks.matching { it.name == injectSentryAssetsTaskName }.configureEach {
         dependsOn(syncBackgroundBundleTask)
+        doFirst {
+            // The Sentry task copies merged assets into an incremental output
+            // directory without removing files from an older candidate.
+            delete sentryInjectedAssetsDir
+        }
     }
     tasks.named(compressAssetsTaskName).configure {
         dependsOn(syncBackgroundBundleTask)
@@ -620,6 +663,26 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
         dependsOn(tasks.named(mergeAssetsTaskName))
 
         doLast {
+            // Gradle's intermediate asset directories survive incremental builds.
+            // Remove union-owned paths before copying so a previous candidate
+            // cannot leave stale bundles, segments, or WebEmbed files in the APK.
+            def clearUnionOutputs = { destination ->
+                [
+                    'common.bundle',
+                    'index.android.bundle',
+                    'background.bundle',
+                    'module-id-map.json',
+                    'segments',
+                    'segments-background',
+                ].each { relative ->
+                    delete file("${destination}/${relative}")
+                }
+            }
+
+            clearUnionOutputs(mainBundleAssetsDir)
+            clearUnionOutputs(mergedAssetsDir)
+            clearUnionOutputs(sentryInjectedAssetsDir)
+
             // Copy union build output into Gradle's generated assets dir
             // (overwriting what the standard bundle task produced)
 
@@ -701,12 +764,18 @@ def registerUnionBuildTask(variant, appProjectRootDir) {
                     copy { from moduleIdMap; into destDir }
                 }
             }
+            syncWebEmbedAssets(appProjectRootDir, [mergedAssetsDir, sentryInjectedAssetsDir, mainBundleAssetsDir])
         }
     }
 
     // Wire the union build into the Gradle lifecycle
     tasks.matching { it.name == injectSentryAssetsTaskName }.configureEach {
         dependsOn(syncUnionBuildTask)
+        doFirst {
+            // The Sentry task copies merged assets into an incremental output
+            // directory without removing files from an older candidate.
+            delete sentryInjectedAssetsDir
+        }
     }
     tasks.named(compressAssetsTaskName).configure {
         dependsOn(syncUnionBuildTask)

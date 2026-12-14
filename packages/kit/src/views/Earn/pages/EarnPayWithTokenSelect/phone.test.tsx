@@ -515,6 +515,13 @@ const search = (text: string) => {
 };
 
 describe('phone design (P451-P454)', () => {
+  beforeEach(() => {
+    mockDevSettings = {
+      enabled: true,
+      settings: { earnPhonePhases: { earnSheet: true } },
+    };
+  });
+
   it('opens the token menu from a 44 pt dots button on a token with one contract (P451)', async () => {
     render(<EarnPayWithTokenSelectPage />);
     const row = await screen.findByTestId('token-row-USDC');
@@ -648,10 +655,6 @@ describe('phone design (P451-P454)', () => {
 
 describe('outside the phone design', () => {
   it("keeps the phone's old picker while the Earn sheet's phase is off", async () => {
-    mockDevSettings = {
-      enabled: true,
-      settings: { earnPhonePhases: { earnSheet: false } },
-    };
     render(<EarnPayWithTokenSelectPage />);
     const eth = await screen.findByTestId('token-row-ETH');
     // Every row keeps the menu, a token with no contract's disabled

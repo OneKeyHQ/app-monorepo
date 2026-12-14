@@ -36,14 +36,24 @@ function getIndicatorTextColor({
   return isActive ? '$text' : '$textSubdued';
 }
 
+const selectedTextSizes = {
+  $bodyXs: '$bodyXsMedium',
+  $bodySm: '$bodySmMedium',
+  $bodyMd: '$bodyMdMedium',
+} as const;
+
+type IIndicatorLabelSize = keyof typeof selectedTextSizes;
+
 function IndicatorQuickBarItem({
-  dense = false,
+  labelSize = '$bodySm',
+  selectedFontWeight,
   indicator,
   isActive,
   isDisabled,
   onPress,
 }: {
-  dense?: boolean;
+  labelSize?: IIndicatorLabelSize;
+  selectedFontWeight?: '600';
   indicator: ITradingViewIndicatorOption;
   isActive: boolean;
   isDisabled: boolean;
@@ -51,8 +61,8 @@ function IndicatorQuickBarItem({
 }) {
   const content = (
     <SizableText
-      size={isActive ? '$bodySmMedium' : '$bodySm'}
-      {...(dense && { size: '$bodyXs', fontWeight: isActive ? '500' : '400' })}
+      size={isActive ? selectedTextSizes[labelSize] : labelSize}
+      fontWeight={isActive ? selectedFontWeight : undefined}
       numberOfLines={1}
       adjustsFontSizeToFit
       minimumFontScale={0.82}
@@ -82,12 +92,14 @@ function IndicatorQuickBarItem({
 
 function IndicatorQuickBarItems({
   indicators,
+  selectedFontWeight,
   activeIndicatorValues,
   canToggleIndicatorOn,
   handleIndicatorPress,
   onControlInteraction,
 }: {
   indicators: ITradingViewIndicatorOption[];
+  selectedFontWeight?: '600';
   activeIndicatorValues: ReadonlySet<string>;
   canToggleIndicatorOn: (indicatorValue: string) => boolean;
   handleIndicatorPress: (indicator: ITradingViewIndicatorOption) => void;
@@ -104,6 +116,7 @@ function IndicatorQuickBarItems({
       {indicators.map((indicator) => (
         <IndicatorQuickBarItem
           key={indicator.value}
+          selectedFontWeight={selectedFontWeight}
           indicator={indicator}
           isActive={activeIndicatorValues.has(indicator.value)}
           isDisabled={!canToggleIndicatorOn(indicator.value)}
@@ -125,7 +138,10 @@ export const TradingViewIndicatorQuickBar = memo(
     subIndicators,
     canToggleIndicatorOn,
     onIndicatorPress: handleIndicatorPress,
+    selectedFontWeight,
     dense = false,
+    labelSize = dense ? '$bodyXs' : '$bodySm',
+    itemGap = dense ? '$3.5' : '$4',
     splitSections = false,
     settingsControl,
     onControlInteraction,
@@ -137,7 +153,10 @@ export const TradingViewIndicatorQuickBar = memo(
     subIndicators: ITradingViewIndicatorOption[];
     canToggleIndicatorOn: (indicatorValue: string) => boolean;
     onIndicatorPress: (indicator: ITradingViewIndicatorOption) => void;
+    selectedFontWeight?: '600';
     dense?: boolean;
+    labelSize?: IIndicatorLabelSize;
+    itemGap?: '$3.5' | '$4' | '$5';
     splitSections?: boolean;
     settingsControl?: ReactNode;
     onControlInteraction?: () => void;
@@ -190,14 +209,15 @@ export const TradingViewIndicatorQuickBar = memo(
       <XStack
         h={TRADING_VIEW_NATIVE_INDICATOR_QUICK_BAR_HEIGHT}
         px="$5"
-        gap={dense ? '$3.5' : '$4'}
+        gap={itemGap}
         alignItems="center"
         flexShrink={settingsControl ? 0 : undefined}
       >
         {mainIndicators.map((indicator) => (
           <IndicatorQuickBarItem
             key={indicator.value}
-            dense={dense}
+            selectedFontWeight={selectedFontWeight}
+            labelSize={labelSize}
             indicator={indicator}
             isActive={activeIndicatorValues.has(indicator.value)}
             isDisabled={!canToggleIndicatorOn(indicator.value)}
@@ -213,7 +233,8 @@ export const TradingViewIndicatorQuickBar = memo(
         {subIndicators.map((indicator) => (
           <IndicatorQuickBarItem
             key={indicator.value}
-            dense={dense}
+            selectedFontWeight={selectedFontWeight}
+            labelSize={labelSize}
             indicator={indicator}
             isActive={activeIndicatorValues.has(indicator.value)}
             isDisabled={!canToggleIndicatorOn(indicator.value)}
@@ -240,6 +261,7 @@ export const TradingViewIndicatorQuickBar = memo(
           overflow="hidden"
         >
           <IndicatorQuickBarItems
+            selectedFontWeight={selectedFontWeight}
             indicators={mainIndicators}
             activeIndicatorValues={activeIndicatorValues}
             canToggleIndicatorOn={canToggleIndicatorOn}
@@ -265,6 +287,7 @@ export const TradingViewIndicatorQuickBar = memo(
           directionalLockEnabled={platformEnv.isNativeIOS}
         >
           <IndicatorQuickBarItems
+            selectedFontWeight={selectedFontWeight}
             indicators={subIndicators}
             activeIndicatorValues={activeIndicatorValues}
             canToggleIndicatorOn={canToggleIndicatorOn}

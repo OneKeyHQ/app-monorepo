@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext } from 'react';
 import { useIntl } from 'react-intl';
 
 import { IconButton } from '@onekeyhq/components';
+import { TradingViewMobileChartSettingsHostContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { EModalMarketRoutes } from '@onekeyhq/kit/src/views/Market/router/types';
@@ -52,6 +53,9 @@ export function TradingViewNativeChartSettingsButton({
 }) {
   const isToolbar = placement === 'toolbar';
   const appearance = useContext(TradingViewToolbarButtonAppearanceContext);
+  const hostGroups = useContext(
+    TradingViewMobileChartSettingsHostContext,
+  )?.pageGroups;
   const intl = useIntl();
   const navigation = useAppNavigation();
   const openChartSettingsModal = useCallback(() => {
@@ -69,6 +73,7 @@ export function TradingViewNativeChartSettingsButton({
               onChartSwitch,
             }
           : {}),
+        ...(hostGroups ? { hostGroups } : {}),
       },
     };
     if (pushTradingViewNativeFullscreenModal(EModalRoutes.MarketModal, params))
@@ -77,6 +82,7 @@ export function TradingViewNativeChartSettingsButton({
   }, [
     enableNavigationButtons,
     enablePreviousClose,
+    hostGroups,
     isChartSwitchDisabled,
     navigation,
     onChartSwitch,

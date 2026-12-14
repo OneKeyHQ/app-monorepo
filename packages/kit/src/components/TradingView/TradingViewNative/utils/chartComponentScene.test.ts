@@ -23,6 +23,7 @@ import {
   type IBuildTradingViewNativeChartSceneOptions,
   buildTradingViewNativeChartScene,
 } from './chartScene';
+import { createTradingViewNativeSubIndicatorRenderSnapshots } from './subIndicatorRender';
 
 import type { IDrawing } from '../drawings/model';
 import type { ITradingViewNativeReferenceLineComponent } from '../types';
@@ -715,6 +716,75 @@ describe('TradingViewNative trading line labels', () => {
     },
   };
   const paintId = 'chart.component.referenceLine.limit-order.label.trading';
+
+  it('right-aligns price badges, main ticks and sub-indicator ticks without moving price levels', () => {
+    const chartComponents: ITradingViewNativeReferenceLineComponent[] = [
+      {
+        id: 'position',
+        type: 'referenceLine',
+        props: {
+          anchor: { type: 'price', price: 104 },
+          interactive: false,
+          color: orderLabel.color,
+          style: 'dashed',
+          title: 'PnL',
+          label: { ...orderLabel, priceBadgeBackgroundColor: '#FFFFFF' },
+        },
+      },
+    ];
+    const options = {
+      chartComponents,
+      subIndicatorPanes: createTradingViewNativeSubIndicatorRenderSnapshots({
+        configs: [{ id: 'volume', indicator: 'VOL' }],
+        points: POINTS,
+      }).map(({ pane }) => pane),
+    };
+    const baseline = buildPreviousCloseScene(104, options);
+    const scene = buildPreviousCloseScene(104, {
+      ...options,
+      compactPriceLabels: true,
+    });
+    const horizontalLevels = (commands: typeof scene.commands) =>
+      commands.flatMap((command) =>
+        command.kind === 'line' && command.x1 !== command.x2
+          ? [[command.y1, command.y2]]
+          : [],
+      );
+    expect(horizontalLevels(scene.commands)).toEqual(
+      horizontalLevels(baseline.commands),
+    );
+    const labels = scene.commands.flatMap((command) =>
+      command.kind === 'text' &&
+      command.font === 'priceAxis' &&
+      (command.paint === 'axisText' ||
+        command.paint === 'currentPriceLabelText')
+        ? [command]
+        : [],
+    );
+    expect(
+      labels.filter((label) => label.paint === 'currentPriceLabelText'),
+    ).toHaveLength(2);
+    expect(
+      new Set(labels.map((label) => label.text.length)).size,
+    ).toBeGreaterThan(1);
+    expect(
+      new Set(labels.map((label) => label.x + label.text.length * 6)).size,
+    ).toBe(1);
+    const labelPaint = 'chart.component.referenceLine.position.label';
+    for (const customPaintId of [
+      labelPaint,
+      `${labelPaint}.trading.body`,
+      `${labelPaint}.trading.quantity`,
+      `${labelPaint}.trading.border`,
+    ]) {
+      expect(scene.commands).toContainEqual(
+        expect.objectContaining({ kind: 'roundRect', customPaintId }),
+      );
+    }
+    expect(scene.commands).toContainEqual(
+      expect.objectContaining({ kind: 'roundRect', paint: 'up' }),
+    );
+  });
 
   function buildTradingLineScene(
     width: number,

@@ -11,7 +11,6 @@ import {
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
-import { IMPL_XMR } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -21,7 +20,9 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { parseNetworkId } from '@onekeyhq/shared/src/utils/networkIdUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   hasXmrMainnetPrimaryAddressShape,
   isXmrSwapNetwork,
@@ -30,13 +31,11 @@ import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type {
+  ESwapTabSwitchType,
   ISwapInitParams,
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
-import {
-  ESwapDirectionType,
-  ESwapTabSwitchType,
-} from '@onekeyhq/shared/types/swap/types';
+import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useDebouncedCallback } from '../../../hooks/useDebounce';
@@ -73,6 +72,7 @@ import {
 import {
   buildSwapAddressAccountInfo,
   getSwapAddressAccountSelectorNum,
+  isSwapTargetNetworkAccountAdded,
   resolveSwapTargetNetworkAccount,
   resolveSwapTargetNetworkAccountOnce,
   shouldResetSwapRecipientOnAccountNetworkSync,
@@ -446,6 +446,37 @@ export function useSwapFromAccountNetworkSync(prefillPending = false) {
 // account, the network's global derive type. useSwapAddressInfo runs this for
 // a cross-network token; press handlers call it directly when they need that
 // account while the hook's lookup is still pending, so the tap is not lost.
+// Counts global derive type changes for the network's chain family. Lookups
+// keyed on it run again even while a funding modal holds the shared selector
+// on another chain.
+export function useSwapNetworkDeriveTypeRevision(networkId: string) {
+  const networkImpl = networkId ? parseNetworkId({ networkId }).impl : '';
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!networkImpl) {
+      return;
+    }
+    const onGlobalDeriveTypeUpdate = (
+      payload: IAppEventBusPayload[EAppEventBusNames.GlobalDeriveTypeUpdate],
+    ) => {
+      if (payload.networkImpl === networkImpl) {
+        setRevision((value) => value + 1);
+      }
+    };
+    appEventBus.on(
+      EAppEventBusNames.GlobalDeriveTypeUpdate,
+      onGlobalDeriveTypeUpdate,
+    );
+    return () => {
+      appEventBus.off(
+        EAppEventBusNames.GlobalDeriveTypeUpdate,
+        onGlobalDeriveTypeUpdate,
+      );
+    };
+  }, [networkImpl]);
+  return revision;
+}
+
 export function resolveSwapNetworkAccount({
   accountId,
   indexedAccountId,
@@ -563,9 +594,7 @@ export function useSwapAddressInfo(
     }>();
 
   const focusSwapPro = useMemo(() => {
-    return (
-      platformEnv.isNative && swapTabSwitchType === ESwapTabSwitchType.LIMIT
-    );
+    return isSwapProModeActive(swapTabSwitchType, platformEnv.isNative);
   }, [swapTabSwitchType]);
 
   const isAllNetwork = useMemo(() => {
@@ -719,33 +748,32 @@ export function useSwapAddressInfo(
     stockFromAccountRefresh?.scopeKey === targetNetworkAccountResolveKey
       ? stockFromAccountRefresh.revision
       : undefined;
-  const xmrAccountResolveKey = isXmrSwapNetwork(tokenNetworkId)
-    ? targetNetworkAccountResolveKey
-    : undefined;
-  const [xmrAccountRefresh, setXmrAccountRefresh] = useState<{
+  // Creating an address on the target network leaves the selected source
+  // account, and so every input of the lookup below, unchanged: the lookup
+  // has to be told to run again.
+  const [accountsAddedRefresh, setAccountsAddedRefresh] = useState<{
     key: string;
     revision: number;
   }>();
-  const xmrAccountRefreshRevision =
-    xmrAccountRefresh?.key === xmrAccountResolveKey
-      ? xmrAccountRefresh?.revision
+  const accountsAddedRevision =
+    accountsAddedRefresh?.key === targetNetworkAccountResolveKey
+      ? accountsAddedRefresh?.revision
       : undefined;
   useEffect(() => {
-    if (!xmrAccountResolveKey || !walletId || !indexedAccountId) return;
+    if (!targetNetworkAccountResolveKey) return;
     const onAccountsAdded = (
       event: IAppEventBusPayload[EAppEventBusNames.AddDBAccountsToWallet],
     ) => {
       if (
-        event.walletId === walletId &&
-        event.accounts.some(
-          (account) =>
-            account.impl === IMPL_XMR &&
-            account.indexedAccountId === indexedAccountId,
-        )
+        isSwapTargetNetworkAccountAdded({
+          event,
+          walletId,
+          indexedAccountId,
+          networkId: tokenNetworkId,
+        })
       ) {
-        // Creating the XMR address leaves the selected source account unchanged.
-        setXmrAccountRefresh((previous) => ({
-          key: xmrAccountResolveKey,
+        setAccountsAddedRefresh((previous) => ({
+          key: targetNetworkAccountResolveKey,
           revision: (previous?.revision ?? 0) + 1,
         }));
       }
@@ -754,12 +782,17 @@ export function useSwapAddressInfo(
     return () => {
       appEventBus.off(EAppEventBusNames.AddDBAccountsToWallet, onAccountsAdded);
     };
-  }, [indexedAccountId, walletId, xmrAccountResolveKey]);
+  }, [
+    indexedAccountId,
+    targetNetworkAccountResolveKey,
+    tokenNetworkId,
+    walletId,
+  ]);
 
   const directTargetAccountFallback =
     targetNetworkAccountResolveKey &&
     retryRevision === undefined &&
-    xmrAccountRefreshRevision === undefined &&
+    accountsAddedRevision === undefined &&
     lastDirectTargetAccountRef.current?.key === targetNetworkAccountResolveKey
       ? {
           key: targetNetworkAccountResolveKey,
@@ -824,7 +857,7 @@ export function useSwapAddressInfo(
           await resolveSwapTargetNetworkAccountOnce<IResolvedSwapNetworkAccount>(
             {
               // Join matching trade consumers even if the original lookup is still pending.
-              key: `${targetNetworkAccountResolveKey}|${retryRevision ?? 0}|${xmrAccountRefreshRevision ?? 0}`,
+              key: `${targetNetworkAccountResolveKey}|${retryRevision ?? 0}|${accountsAddedRevision ?? 0}`,
               resolve: () =>
                 sourceAccountOverride
                   ? resolveImportedSwapSourceAccount(sourceAccountOverride)
@@ -866,7 +899,7 @@ export function useSwapAddressInfo(
     sourceAccountOverride,
     targetNetworkAccountResolveKey,
     tokenNetworkId,
-    xmrAccountRefreshRevision,
+    accountsAddedRevision,
   ]);
 
   const [swapToAnotherAccountAddressAtom] =
@@ -881,6 +914,8 @@ export function useSwapAddressInfo(
       isAddressInfoReady: boolean;
       isImportedSourceAccountUnresolved?: boolean;
       isRecipientValidationReady: boolean;
+      // The receive address is one the user enters, not one of this wallet's.
+      usesCustomRecipient: boolean;
       validationScopeKey: string;
       targetNetworkAccountResolveKey?: string;
     } = {
@@ -893,6 +928,8 @@ export function useSwapAddressInfo(
       activeAccount: undefined,
       isAddressInfoReady,
       isRecipientValidationReady,
+      usesCustomRecipient:
+        type === ESwapDirectionType.TO && useRecipientAccount,
       targetNetworkAccountResolveKey,
       validationScopeKey,
     };

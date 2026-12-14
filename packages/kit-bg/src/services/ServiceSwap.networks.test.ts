@@ -156,10 +156,29 @@ describe('ServiceSwap network configuration errors', () => {
 
   it('preserves successful mapping and requested client-network refresh', async () => {
     const { service, get, getAllNetworks } = createService();
+    getAllNetworks.mockResolvedValue({
+      networks: [
+        { id: 'evm--1', name: 'Ethereum', symbol: 'ETH', backendIndex: true },
+        { id: 'xmr--0', name: 'Monero', symbol: 'XMR', backendIndex: false },
+      ],
+    });
     get.mockResolvedValue({
       data: {
         code: 0,
-        data: [{ networkId: 'evm--1', supportSingleSwap: true }],
+        data: [
+          {
+            networkId: 'evm--1',
+            supportSingleSwap: true,
+            supportLimit: true,
+            supportTwap: true,
+          },
+          {
+            networkId: 'xmr--0',
+            supportCrossChainSwap: true,
+            supportLimit: true,
+            supportTwap: true,
+          },
+        ],
       },
     });
 
@@ -173,6 +192,15 @@ describe('ServiceSwap network configuration errors', () => {
         networkId: 'evm--1',
         name: 'Ethereum',
         supportSingleSwap: true,
+        supportLimit: true,
+        supportTwap: true,
+      }),
+      expect.objectContaining({
+        networkId: 'xmr--0',
+        name: 'Monero',
+        supportCrossChainSwap: true,
+        supportLimit: false,
+        supportTwap: false,
       }),
     ]);
     expect(getAllNetworks).toHaveBeenCalledWith({ clearCache: true });

@@ -42,6 +42,7 @@ jest.mock('./swapStockFiatValueUtils', () => ({}));
 jest.mock('./swapStockPayTokenUtils', () => ({}));
 jest.mock('./swapStockQuoteUtils', () => ({}));
 jest.mock('./swapStockChannelUtils', () => ({}));
+jest.mock('./useSwapAccount', () => ({}));
 jest.mock('./useSwapStockChannel', () => ({}));
 jest.mock('./useSwapStockSelectedBalanceSync', () => ({}));
 
