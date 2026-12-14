@@ -1,4 +1,5 @@
 // cspell:ignore rews
+import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import type {
   IApiErrorResponse,
   IApiRequestError,
@@ -12,6 +13,7 @@ import type {
   ITwapCancelResponse,
   ITwapOrderResponse,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
+import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 import type {
   IAgentApprovalRequest,
   IBuilderFeeRequest,
@@ -72,6 +74,8 @@ const SENSITIVE_ACCOUNT_KEYS = new Set([
   'accountAddress',
   'exchangeAccountAddress',
   'expectedAccountAddress',
+  'expectedSigner',
+  'accountId',
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -115,15 +119,70 @@ function getEventOutcome({
   };
 }
 
+function isSafeOrderExtraEntry(
+  entry: [string, unknown],
+): entry is [string, boolean | number | string] {
+  const [key, value] = entry;
+  switch (key) {
+    case 'isMarket':
+    case 'hasTp':
+    case 'hasSl':
+    case 'isSpot':
+    case 'reduceOnly':
+      return typeof value === 'boolean';
+    case 'orderCount':
+    case 'cancelCount':
+      return (
+        typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+      );
+    case 'sizeSkew':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'tif':
+      return value === 'Gtc' || value === 'Ioc' || value === 'Alo';
+    case 'assetType':
+      return value === 'perp' || value === 'spot';
+    case 'triggerOrderType':
+      return (
+        value === ETriggerOrderType.TRIGGER_MARKET ||
+        value === ETriggerOrderType.TRIGGER_LIMIT
+      );
+    case 'tpsl':
+      return value === 'tp' || value === 'sl';
+    default:
+      return false;
+  }
+}
+
+function getExchangeLogSummary<TRequest, TResponse>(
+  params: IHyperLiquidLogParams<TRequest, TResponse>,
+) {
+  const { errorCode, ...outcome } = getEventOutcome(params);
+  // buildHyperLiquidLogResult combines codes, statuses and error names in one field.
+  const identifiers = getSafeErrorIdentifiers({
+    code: errorCode,
+    name: errorCode,
+    className: errorCode,
+  });
+  const safeCode = identifiers.errorCode ?? identifiers.errorName;
+  return {
+    ...outcome,
+    ...(safeCode && { errorCode: safeCode }),
+    isFirstTime: params.isFirstTime,
+    tradingUiMode: params.tradingUiMode,
+    deviceType: params.deviceType,
+  };
+}
+
 export function stripSensitiveFields<TRequest, TResponse>(
   params: IHyperLiquidLogParams<TRequest, TResponse>,
 ) {
   // Order IDs can appear in both successful responses and cancellation requests.
+  const extra = Object.fromEntries(
+    Object.entries(params.extra ?? {}).filter(isSafeOrderExtraEntry),
+  );
   return {
-    ...getEventOutcome(params),
-    isFirstTime: params.isFirstTime,
-    tradingUiMode: params.tradingUiMode,
-    deviceType: params.deviceType,
+    ...getExchangeLogSummary(params),
+    ...(Object.keys(extra).length > 0 && { extra }),
   };
 }
 
@@ -132,7 +191,7 @@ function getNonOrderLogPayload<TRequest, TResponse>(
 ): IHyperLiquidServerLogPayload<TRequest, TResponse> {
   // The exchange can echo the wallet or signer in multiple error fields.
   if (params.status === 'fail') {
-    return stripSensitiveFields(params);
+    return getExchangeLogSummary(params);
   }
   const { accountAddress, exchangeAccountAddress, extra, ...rest } = params;
   void accountAddress;

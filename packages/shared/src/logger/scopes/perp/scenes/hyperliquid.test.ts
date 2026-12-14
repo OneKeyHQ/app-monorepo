@@ -56,7 +56,7 @@ describe('hyperliquid log payload', () => {
     );
   });
 
-  test('keeps only diagnostic fields on failed exchange events', () => {
+  test('omits extra when every order field is unsafe or malformed', () => {
     const message = `User ${accountAddress} must deposit for ${exchangeAccountAddress}`;
     const payload = stripSensitiveFields({
       accountAddress,
@@ -66,7 +66,21 @@ describe('hyperliquid log payload', () => {
       duration: 9,
       errorCode: '400',
       request: { orders: [] },
-      extra: { message },
+      extra: {
+        message,
+        isMarket: 'true',
+        hasTp: { accountAddress },
+        hasSl: [true],
+        isSpot: null,
+        reduceOnly: 1,
+        orderCount: '10',
+        cancelCount: -1,
+        sizeSkew: Number.NaN,
+        tif: accountAddress,
+        assetType: message,
+        triggerOrderType: exchangeAccountAddress,
+        tpsl: 'Invalid order',
+      },
       response: { status: 'err', response: message },
       error: { message, response: { message } },
     });
@@ -76,6 +90,7 @@ describe('hyperliquid log payload', () => {
       duration: 9,
       errorCode: '400',
     });
+    expect(payload).not.toHaveProperty('extra');
   });
 
   test.each(['approveAgent', 'removeAgent'] as const)(
@@ -146,35 +161,77 @@ describe('hyperliquid log payload', () => {
     );
   });
 
-  test.each(['success', 'fail'] as const)(
-    'omits both wallet addresses from %s trigger order events',
-    (status) => {
+  test.each([
+    ['placeOrder', 'success', { reduceOnly: false }],
+    ['placeSpotOrder', 'success', { isMarket: false, isSpot: true }],
+    ['orderOpen', 'success', { isMarket: true, hasTp: true, hasSl: false }],
+    ['ordersClose', 'success', { orderCount: 2 }],
+    ['setPositionTpsl', 'success', { hasTp: false, hasSl: true }],
+    [
+      'multiOrder',
+      'success',
+      {
+        orderCount: 3,
+        reduceOnly: false,
+        tif: 'Alo',
+        sizeSkew: 1.5,
+        assetType: 'perp',
+      },
+    ],
+    [
+      'orderTrigger',
+      'success',
+      {
+        triggerOrderType: 'triggerMarket',
+        isMarket: true,
+        tpsl: 'tp',
+        reduceOnly: true,
+      },
+    ],
+    [
+      'orderTrigger',
+      'fail',
+      {
+        triggerOrderType: 'triggerLimit',
+        isMarket: false,
+        tpsl: 'sl',
+        reduceOnly: false,
+      },
+    ],
+  ] as const)(
+    'keeps only product metadata on %s (%s)',
+    (event, status, extra) => {
       const scene = new HyperLiquidScene();
       const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
-      const request = { orders: [], grouping: 'na' as const };
-      scene.orderTrigger({
+      const outcome = { walletType: 'hd', status, duration: 12 };
+      const message = `Order rejected for ${accountAddress}`;
+      scene[event]({
+        ...outcome,
         accountAddress,
         exchangeAccountAddress,
-        walletType: 'hd',
-        status,
-        duration: 12,
-        request,
+        request: { orders: [], grouping: 'na' },
+        ...(status === 'fail' && { errorCode: message, error: { message } }),
         extra: {
+          ...extra,
+          accountAddress,
+          exchangeAccountAddress,
+          expectedAccountAddress: accountAddress,
+          expectedSigner: { accountId: 'hd-1', mode: 'main' },
+          accountId: 'hd-1',
           originalParams: {
-            assetId: 1,
             expectedAccountAddress: accountAddress,
+            isSpot: false,
           },
+          oid: 10,
+          twapId: 11,
+          cloid: 'client-order-id',
+          message,
+          unknownFlag: true,
         },
       });
       expect(emit).toHaveBeenCalledWith(
-        'orderTrigger',
-        [
-          {
-            walletType: 'hd',
-            status,
-            duration: 12,
-          },
-        ],
+        event,
+        [{ ...outcome, extra }],
         [expect.objectContaining({ type: 'server' })],
       );
     },
@@ -202,8 +259,24 @@ describe('hyperliquid log payload', () => {
         },
       },
     });
+    scene.modifyOrder({
+      ...context,
+      request: {
+        oid: 10,
+        order: {
+          a: 1,
+          b: true,
+          p: '100',
+          s: '1',
+          r: false,
+          t: { limit: { tif: 'Gtc' } },
+        },
+      },
+      extra: { originalParams: { oid: 10 } },
+    });
     scene.twapOrder({
       ...context,
+      extra: { originalParams: { assetId: 1 }, builder: null },
       request: {
         twap: {
           assetId: 1,
@@ -228,14 +301,19 @@ describe('hyperliquid log payload', () => {
       ...context,
       request: { cancels: [{ a: 1, o: 10 }] },
       extra: {
+        cancelCount: 1,
         originalParams: [{ oid: 10, expectedAccountAddress: accountAddress }],
       },
     });
-    scene.twapCancel({ ...context, request: { assetId: 1, twapId: 11 } });
+    scene.twapCancel({
+      ...context,
+      request: { assetId: 1, twapId: 11 },
+      extra: { originalParams: { twapId: 11 } },
+    });
     for (const event of [
       'orderOpen',
+      'modifyOrder',
       'twapOrder',
-      'cancelOrder',
       'twapCancel',
     ]) {
       expect(emit).toHaveBeenCalledWith(
@@ -244,6 +322,11 @@ describe('hyperliquid log payload', () => {
         [expect.objectContaining({ type: 'server' })],
       );
     }
+    expect(emit).toHaveBeenCalledWith(
+      'cancelOrder',
+      [{ ...outcome, extra: { cancelCount: 1 } }],
+      [expect.objectContaining({ type: 'server' })],
+    );
   });
 
   test('preserves non-order analytics while removing nested account keys', () => {
@@ -261,12 +344,44 @@ describe('hyperliquid log payload', () => {
       accountAddress,
       exchangeAccountAddress,
       extra: {
-        originalParams: [{ asset: 0, expectedAccountAddress: accountAddress }],
+        originalParams: [
+          {
+            asset: 0,
+            expectedAccountAddress: accountAddress,
+            expectedSigner: { accountId: 'hd-1', mode: 'main' },
+            accountId: 'hd-1',
+          },
+        ],
       },
     });
     expect(emit).toHaveBeenCalledWith(
       'updateLeverage',
       [{ ...event, extra: { originalParams: [{ asset: 0 }] } }],
+      [expect.objectContaining({ type: 'server' })],
+    );
+  });
+
+  test('keeps non-order failures free of exchange details and extra', () => {
+    const scene = new HyperLiquidScene();
+    const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+    const message = `Invalid signer ${exchangeAccountAddress}`;
+    const outcome = {
+      walletType: 'hw',
+      status: 'fail' as const,
+      duration: 1,
+      errorCode: 'ApiRequestError',
+    };
+    scene.updateLeverage({
+      ...outcome,
+      accountAddress,
+      exchangeAccountAddress,
+      request: { asset: 0, leverage: 5, isCross: true },
+      error: { message, response: { message } },
+      extra: { message, isMarket: true },
+    });
+    expect(emit).toHaveBeenCalledWith(
+      'updateLeverage',
+      [outcome],
       [expect.objectContaining({ type: 'server' })],
     );
   });

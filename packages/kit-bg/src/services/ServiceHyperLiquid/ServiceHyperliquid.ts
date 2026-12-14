@@ -5180,8 +5180,8 @@ export default class ServiceHyperliquid extends ServiceBase {
                   ) {
                     break;
                   }
-                } catch (error) {
-                  console.error('Polling request failed:', error);
+                } catch {
+                  // Transient polling failures are logged by the redacted info client; retry until timeout.
                 }
 
                 await timerUtils.wait(AGENT_REMOVAL_RETRY_DELAY_MS);
