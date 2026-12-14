@@ -246,6 +246,32 @@ it('accepts current-category data completed on blur and rejects a late old categ
   expect(result.current.tokens[0]?.name).toBe('xyz:GOLD');
 });
 
+it('keeps desktop Hot Markets separate from a faster Perps watchlist response', async () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', false);
+  const watchlist = [
+    { chainId: '', contractAddress: '', sortIndex: 0, perpsCoin: 'HYPE' },
+  ];
+  const hot = deferred<IMarketPerpsTokenListData>();
+  fetchPerps.mockImplementation(async (params) =>
+    params?.category === 'hot' ? hot.promise : perps('HYPE'),
+  );
+  try {
+    const { result } = renderHook(() => ({
+      hot: useMarketPerpsTokenList({ selectedCategoryId: 'hot' }),
+      favorites: useMarketWatchlistTokenList({ watchlist }),
+    }));
+    await waitFor(() =>
+      expect(result.current.favorites.data[0]?.perpsCoin).toBe('HYPE'),
+    );
+    expect(result.current.hot.tokens).toEqual([]);
+    await act(async () => hot.resolve(perps('BTC')));
+    await waitFor(() => expect(result.current.hot.tokens[0]?.name).toBe('BTC'));
+    expect(result.current.favorites.data[0]?.perpsCoin).toBe('HYPE');
+  } finally {
+    native.restore();
+  }
+});
+
 it('shows a Watchlist request error without leaving initial loading active', async () => {
   const watchlist = [
     { chainId: 'evm--1', contractAddress: '0x123', sortIndex: 0 },

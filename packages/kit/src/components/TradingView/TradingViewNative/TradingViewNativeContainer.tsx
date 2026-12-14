@@ -1717,7 +1717,12 @@ const TradingViewNativeContent = memo(
           // the full chart's indicator rows.
           marketDetailLayout={isMarketDetail}
           holdToInspect={holdToInspect}
-          compactPriceLabels={compactPriceLabels}
+          compactPriceLabels={
+            compactPriceLabels ??
+            (isCompactDisplayMode ||
+              isMarketDetail ||
+              (mobileAxes && Boolean(isNativeChartFullscreen)))
+          }
           showLegend={showMainIndicators}
           showPriceLegend={!isCompactDisplayMode}
           timeAxisFontSize={timeAxisFontSize}
