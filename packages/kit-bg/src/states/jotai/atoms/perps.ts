@@ -1251,6 +1251,7 @@ export const {
 });
 
 export interface IPerpsUserConfigPersistAtom {
+  hyperliquidTermsAccepted?: boolean;
   perpUserConfig: IPerpUserConfig;
 }
 export const {

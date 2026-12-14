@@ -351,6 +351,20 @@ describe('TradingViewNative shared chart scene', () => {
       watermarkOpacity: 0,
       width,
     });
+    const watermark = scene.commands.find(
+      (command) => command.kind === 'watermark',
+    );
+    expect(watermark).toBeDefined();
+    const priceTicks = scene.layout?.priceTicks ?? [];
+    expect(priceTicks.length).toBeGreaterThan(1);
+    if (watermark?.kind === 'watermark') {
+      expect(watermark.rect.x + watermark.rect.width / 2).toBeCloseTo(
+        width / 2,
+      );
+      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(
+        (priceTicks[0].y + priceTicks[priceTicks.length - 1].y) / 2,
+      );
+    }
     expect(scene.autoPriceRange).toEqual({ maxPrice: 210, minPrice: 50 });
     for (const text of ['210', '50']) {
       expect(scene.commands).toContainEqual(
@@ -513,7 +527,7 @@ describe('TradingViewNative shared chart scene', () => {
     ]);
   });
 
-  it('centers the watermark within the main chart excluding the price axis and sub-panes', () => {
+  it('centers the watermark on the price grid with a reserved axis and sub-pane', () => {
     const height = 360;
     const timeAxisHeight = 20;
     const width = 320;
@@ -552,9 +566,13 @@ describe('TradingViewNative shared chart scene', () => {
       kind: 'watermark',
       rect: { width: 61.952, x: 97.024 },
     });
+    const priceTicks = scene.layout?.priceTicks ?? [];
+    expect(priceTicks.length).toBeGreaterThan(1);
     if (watermark?.kind === 'watermark') {
       expect(watermark.rect.x + watermark.rect.width / 2).toBeCloseTo(128);
-      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(142);
+      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(
+        (priceTicks[0].y + priceTicks[priceTicks.length - 1].y) / 2,
+      );
     }
   });
 

@@ -26,6 +26,8 @@ import {
   TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
   TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE,
+  TRADING_VIEW_NATIVE_WATERMARK_SVG_HEIGHT as WATERMARK_HEIGHT,
+  TRADING_VIEW_NATIVE_WATERMARK_SVG_WIDTH as WATERMARK_WIDTH,
 } from '../chartConstants';
 import {
   type IBuildTradingViewNativeChartSceneOptions,
@@ -692,13 +694,17 @@ function drawTradingViewNativeSkiaCommands({
       case 'watermark':
         if (resources.watermarkSvg) {
           canvas.save();
-          canvas.translate(command.rect.x, command.rect.y);
+          // Skia keeps LogoIllus.svg at its absolute size regardless of the container.
+          canvas.translate(
+            command.rect.x + (command.rect.width - WATERMARK_WIDTH) / 2,
+            command.rect.y + (command.rect.height - WATERMARK_HEIGHT) / 2,
+          );
           resources.watermarkPaint.setAlphaf(command.opacity);
           canvas.saveLayer(resources.watermarkPaint);
           canvas.drawSvg(
             resources.watermarkSvg,
-            command.rect.width,
-            command.rect.height,
+            WATERMARK_WIDTH,
+            WATERMARK_HEIGHT,
           );
           canvas.restore();
           canvas.restore();

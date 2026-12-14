@@ -21,6 +21,8 @@ const mockLoadPerpChartTokenUniverse = jest.fn(
 );
 
 jest.mock('../components/TokenSelector/PerpChartTokenSelector', () => ({
+  // `PerpChartTokenSelector.spotVolumes.test.tsx` checks the real one.
+  SPOT_VOLUME_MAX_AGE_MS: 60_000,
   getPerpChartTokenItems: (...args: unknown[]) =>
     mockGetPerpChartTokenItems(...args),
   // The lists here are those of All and Spot, which wait for the whole load.
