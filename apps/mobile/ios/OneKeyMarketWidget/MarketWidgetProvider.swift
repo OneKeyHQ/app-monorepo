@@ -199,6 +199,7 @@ struct MarketWidgetEntry: TimelineEntry {
         _ = try? await service.trending(locale: initial.configuration?.locale ?? "en-US")
       }
       let selection = store.selection(kind: kind, instanceID: instanceID)
+      let isManualRefresh = store.consumeManualRefresh(kind: kind, instanceID: instanceID)
       let snapshot = entry(selection: selection, isWatchlist: isWatchlist, store: store)
       let rows = await withTaskGroup(of: (Int, MarketWidgetRow).self) { group in
         for (index, row) in snapshot.rows.enumerated() {
@@ -206,6 +207,9 @@ struct MarketWidgetEntry: TimelineEntry {
             do {
               let quote = try await service.quote(
                 for: row.asset, locale: snapshot.configuration?.locale ?? "en-US", includingChart: isWatchlist, maximumCacheAge: nil)
+              if isManualRefresh {
+                store.clearAppQuotes(for: row.asset, olderThan: quote.fetchedAt)
+              }
               return (index, MarketWidgetRow(asset: row.asset, quote: quote, failed: false))
             } catch {
               MarketWidgetDiagnostics.event("timeline.quote_fallback", error: error)

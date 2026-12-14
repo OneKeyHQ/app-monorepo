@@ -676,6 +676,83 @@ export function LendingRowButton({
 }
 
 /**
+ * Whether a lending card's table has a Collateral column: a card read from
+ * its market, with a supplied row the market says counts as collateral or
+ * not
+ */
+export function useHasLendingCollateral(assets: IEarnPositionSectionAsset[]) {
+  const card = useContext(LendingCardContext);
+  return (
+    Boolean(card) &&
+    !card?.readOnly &&
+    assets.some((asset) => Boolean(lendingCollateralOf(asset)))
+  );
+}
+
+/**
+ * A supplied row's collateral switch in the wide table's own column (12-11,
+ * QA 112: hung under the name it left the row's middle empty): the control
+ * of LendingCollateralLine without its line and its word, which the column's
+ * title says
+ */
+export function LendingCollateralControl({
+  asset,
+}: {
+  asset: IEarnPositionSectionAsset;
+}) {
+  const intl = useIntl();
+  const card = useContext(LendingCardContext);
+  const actions = usePortfolioLendingActions();
+  const collateral = lendingCollateralOf(asset);
+  if (!collateral || card?.readOnly) {
+    return null;
+  }
+  const label = intl.formatMessage({ id: ETranslations.defi_collateral });
+  const { reserve, market } = collateral;
+  if (collateral.state === 'unavailable') {
+    return (
+      <Stack
+        testID={`earn-portfolio-lending-collateral-${reserve.token.symbol}`}
+        {...(platformEnv.isRuntimeBrowser
+          ? {
+              role: 'img' as const,
+              'aria-label': [
+                reserve.token.symbol,
+                label,
+                intl.formatMessage({
+                  id: ETranslations.global_not_available,
+                }),
+              ].join(', '),
+            }
+          : {})}
+      >
+        <CollateralBadge canBeCollateral={false} unavailableBg="$bgStrong" />
+      </Stack>
+    );
+  }
+  return (
+    <Stack testID={`earn-portfolio-lending-collateral-${reserve.token.symbol}`}>
+      <CollateralSwitch
+        market={market.market}
+        accountId={market.accountId}
+        accountAddress={market.accountAddress}
+        pendingHistoryAvailable={
+          Boolean(market.accountAddress) &&
+          (actions?.isPendingHistoryAvailable(market.market.networkId) ?? false)
+        }
+        item={reserve}
+        eModeId={card?.eModeStatus?.eModeId}
+        pendingTxs={(actions?.pendingTxs ?? NO_PENDING_TXS).filter(
+          (tx) => tx.decodedTx.networkId === market.market.networkId,
+        )}
+        refreshAllBorrowData={actions?.refresh ?? refreshNothing}
+        size={ESwitchSize.extraSmall}
+      />
+    </Stack>
+  );
+}
+
+/**
  * "Collateral" and the market page's own switch, hung under a supplied row
  * the market says counts as collateral or not (Aave): the same preview,
  * confirm dialog with the health factor before and after, transaction and

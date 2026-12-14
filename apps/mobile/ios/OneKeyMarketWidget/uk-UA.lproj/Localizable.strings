@@ -37,3 +37,4 @@
 "market_widget_asset__title" = "Актив";
 "market_widget_new_configuration__title" = "Нова конфігурація";
 "global.default" = "За замовчуванням";
+"global.refresh" = "Оновити";

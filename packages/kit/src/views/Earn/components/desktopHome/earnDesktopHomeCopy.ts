@@ -133,6 +133,9 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
     get swapSupplyAndBorrow() {
       return format(ETranslations.earn_swap_supply_and_borrow__action);
     },
+    get bridgeSupplyAndBorrow() {
+      return format(ETranslations.earn_loan_bridge_supply_and_borrow__action);
+    },
     get loanLtv() {
       return format(ETranslations.earn_loan_ltv__title);
     },
@@ -174,9 +177,6 @@ export function createEarnDesktopHomeCopy(intl: IntlShape) {
       format(ETranslations.prime_gift_days__desc, { count }),
     get maturity() {
       return format(ETranslations.earn_pendle_sell_row_titles_1__desc);
-    },
-    get fixedRateEarlySale() {
-      return format(ETranslations.earn_fixed_rate_early_sale__desc);
     },
     loanNotLent: (symbol: string, eMode?: string) =>
       eMode

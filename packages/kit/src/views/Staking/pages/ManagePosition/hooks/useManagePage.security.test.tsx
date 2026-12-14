@@ -61,8 +61,13 @@ it.each([
     isNative: false,
     accountId: 'target-network-account',
   },
-  // Native keeps the route's account until its forms are rebuilt
-  { platform: 'on native', isNative: true, accountId: '' },
+  // An HD wallet's route names no network account: the phone sheet counts
+  // the balance against the one it was read for
+  {
+    platform: 'on native',
+    isNative: true,
+    accountId: 'target-network-account',
+  },
 ])(
   'loads lending data for the account resolved on the requested network $platform',
   async ({ isNative, accountId }) => {

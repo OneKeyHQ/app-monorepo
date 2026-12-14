@@ -37,3 +37,4 @@
 "market_widget_asset__title" = "資產";
 "market_widget_new_configuration__title" = "新增設定";
 "global.default" = "預設";
+"global.refresh" = "重新整理";
