@@ -103,7 +103,8 @@ jobs:
             if (eventName === 'workflow_run') {
               const upstream = payload.workflow_run;
               const defaultBranch = payload.repository?.default_branch;
-              if (upstream?.conclusion !== 'success' ||
+              if (upstream?.path !== '.github/workflows/daily-build.yml' ||
+                  upstream.conclusion !== 'success' ||
                   upstream.head_repository?.full_name !== `${repo.owner}/${repo.repo}`) {
                 throw new Error('Web release requires a successful same-repository daily-build run.');
               }
@@ -127,8 +128,18 @@ jobs:
                     { ...repo, per_page: 1 },
                   );
                   status = data.status;
-                } catch {
-                  throw new Error(`Failed to compare daily-build commit ${checkoutSha} with event commit ${sha}.`);
+                } catch (error) {
+                  const networkCodes = [
+                    'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+                    'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+                    'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
+                  ];
+                  const networkCode = [error?.code, error?.cause?.code, error?.cause?.cause?.code]
+                    .find((code) => networkCodes.includes(code));
+                  const httpStatus = error?.response?.status ?? (networkCode ? undefined : error?.status);
+                  const diagnostic = Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
+                    ? `HTTP ${httpStatus}` : networkCode || 'unknown error';
+                  throw new Error(`Failed to compare daily-build commit ${checkoutSha} with event commit ${sha} (${diagnostic}).`);
                 }
                 if (status !== 'ahead' && status !== 'identical') {
                   throw new Error(`Daily-build commit ${checkoutSha} is not an ancestor of event commit ${sha}.`);
@@ -144,17 +155,78 @@ jobs:
             }
             core.setOutput('sha', checkoutSha);
 
+  daily-fonts:
+    needs: source
+    if: github.event_name == 'workflow_run' && needs.source.outputs.sha != github.sha
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact: ${{ steps.resolve.outputs.artifact }}
+      run_id: ${{ steps.resolve.outputs.run_id }}
+    steps:
+      - name: Resolve daily-build font artifact
+        id: resolve
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        with:
+          script: |
+            const { payload, repo, sha } = context;
+            const { SOURCE_SHA: sourceSha } = process.env;
+            const path = 'packages/components/src/hocs/Provider/fonts/brand.lock.json';
+            const slots = ['regular', 'medium', 'semibold', 'bold'];
+            async function readDigests(ref) {
+              try {
+                const { data } = await github.request('GET /repos/{owner}/{repo}/contents/{path}', { ...repo, path, ref });
+                if (data.type === 'file' && data.encoding === 'base64') {
+                  const lock = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+                  const digests = slots.map((slot) => lock.files?.[slot]?.sha256);
+                  if (digests.every((digest) => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
+                    return digests;
+                  }
+                }
+              } catch {
+                // The API response and lock are untrusted diagnostic data.
+              }
+              throw new Error(`Unable to read brand font digests at commit ${ref}.`);
+            }
+            // Matching fonts can still be fetched when the upstream artifact has expired.
+            const [sourceDigests, eventDigests] = await Promise.all([readDigests(sourceSha), readDigests(sha)]);
+            if (sourceDigests.every((digest, index) => digest === eventDigests[index])) return;
+
+            const { id, run_attempt: attempt } = payload.workflow_run;
+            if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(attempt) || attempt < 1) {
+              throw new Error('Invalid daily-build run ID or attempt.');
+            }
+            const name = new RegExp(`^private-fonts-${id}-${attempt}-[0-9a-f]{12}$`, 'u');
+            const artifacts = await github.paginate(
+              'GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts',
+              { ...repo, run_id: id, per_page: 100 },
+            ).catch(() => {
+              throw new Error(`Unable to list artifacts for daily-build run ${id}, attempt ${attempt}.`);
+            });
+            const matches = artifacts.filter((artifact) => artifact.expired === false && name.test(artifact.name));
+            if (matches.length !== 1) {
+              throw new Error(`Expected one available encrypted font artifact for daily-build run ${id}, attempt ${attempt}.`);
+            }
+            core.setOutput('artifact', matches[0].name);
+            core.setOutput('run_id', id);
+
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
-    needs: source
+    needs: [source, daily-fonts]
+    if: ${{ !cancelled() && !failure() && needs.source.result == 'success' && needs.daily-fonts.outputs.artifact == '' }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
 
   test-web:
-    needs: [source, private-fonts]
+    needs: [source, daily-fonts, private-fonts]
+    if: &build-with-fonts ${{ !cancelled() && !failure() && needs.source.result == 'success' }}
     runs-on: ubuntu-24.04
     outputs:
       artifact_name: ${{ steps.test-artifact-meta.outputs.artifact_name }}
@@ -189,18 +261,20 @@ jobs:
           lfs: true
           ref: ${{ needs.source.outputs.sha }}
 
-      # Restore the private brand font fetched by the trusted `private-fonts` job
-      # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
-      - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+      # fonts:sync verifies decrypted fonts against this checkout's brand.lock.json.
+      - &restore-private-fonts
+        name: Restore private fonts
+        if: needs.daily-fonts.outputs.artifact != '' || needs.private-fonts.outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ needs.daily-fonts.outputs.artifact || needs.private-fonts.outputs.artifact }}
+          github-token: ${{ needs.daily-fonts.outputs.artifact != '' && github.token || '' }}
+          run-id: ${{ needs.daily-fonts.outputs.run_id || github.run_id }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
-      - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+      - &decrypt-private-fonts
+        name: Decrypt private fonts
+        if: needs.daily-fonts.outputs.artifact != '' || needs.private-fonts.outputs.artifact != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -475,7 +549,8 @@ jobs:
         run: python3 .github/scripts/ci-dependencies.py cleanup
 
   build-production:
-    needs: [source, private-fonts]
+    needs: [source, daily-fonts, private-fonts]
+    if: *build-with-fonts
     runs-on: ubuntu-24.04
 
     steps:
@@ -487,42 +562,8 @@ jobs:
           lfs: true
           ref: ${{ needs.source.outputs.sha }}
 
-      # Restore the private brand font fetched by the trusted `private-fonts` job
-      # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
-      - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
-          path: ${{ runner.temp }}/private-fonts-artifact
-
-      - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
-        shell: bash
-        env:
-          FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
-        run: |
-          set -euo pipefail
-          dir="${RUNNER_TEMP}/onekey-private-fonts"
-          node -e "
-            const crypto = require('crypto');
-            const fs = require('fs');
-            const path = require('path');
-            const [input, dir] = process.argv.slice(1);
-            const blob = fs.readFileSync(input);
-            const decipher = crypto.createDecipheriv('aes-256-gcm', Buffer.from(process.env.FONTS_KEY, 'hex'), blob.subarray(0, 12));
-            decipher.setAuthTag(blob.subarray(12, 28));
-            const bundle = JSON.parse(Buffer.concat([decipher.update(blob.subarray(28)), decipher.final()]).toString());
-            fs.rmSync(dir, { recursive: true, force: true });
-            fs.mkdirSync(dir, { recursive: true });
-            for (const [name, data] of Object.entries(bundle)) {
-              if (!/^[a-z]+\.ttf$/.test(name)) throw new Error('unexpected font entry ' + name);
-              fs.writeFileSync(path.join(dir, name), Buffer.from(data, 'base64'));
-            }
-          " "${RUNNER_TEMP}/private-fonts-artifact/private-fonts.enc" "$dir"
-          rm -rf "${RUNNER_TEMP}/private-fonts-artifact"
-          echo "ONEKEY_PRIVATE_FONTS_DIR=$dir" >> "$GITHUB_ENV"
+      - *restore-private-fonts
+      - *decrypt-private-fonts
 
       - name: Run Shared Env Setup
         uses: ./.github/actions/shared-env

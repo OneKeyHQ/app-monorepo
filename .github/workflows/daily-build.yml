@@ -16,6 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  private-fonts:
+    needs: daily-build
+    if: needs.daily-build.outputs.is_default_branch == 'true'
+    uses: ./.github/workflows/private-fonts.yml
+    secrets:
+      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
+      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
+
   # get-commit-id:
   #   runs-on: ubuntu-24.04
   #   outputs:
@@ -49,6 +57,8 @@ jobs:
 
   daily-build:
     runs-on: ubuntu-24.04
+    outputs:
+      is_default_branch: ${{ steps.default-branch.outputs.is_default_branch }}
     # needs: get-commit-id
     strategy:
       matrix:
@@ -57,6 +67,15 @@ jobs:
     steps:
       # - name: Check condition
       #   run: if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ needs.get-commit-id.outputs.current_id }}" = "${{ needs.get-commit-id.outputs.upstream_id }}" ]; then exit 1; fi
+
+      - name: Check default branch for private fonts
+        id: default-branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -n "$DEFAULT_BRANCH" ] && [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "is_default_branch=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: 'Setup ENV'
         env:

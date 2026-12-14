@@ -35,6 +35,7 @@ const sha = 'a'.repeat(40);
 const dailySha = 'd'.repeat(40);
 const branch = 'feature/$USER`value`;quote"';
 const repo = { owner: 'OneKeyHQ', repo: 'app-monorepo' };
+const dailyRunId = 456;
 const dailyEvent = {
   eventName: 'workflow_run',
   repo,
@@ -43,6 +44,9 @@ const dailyEvent = {
   payload: {
     repository: { default_branch: 'x' },
     workflow_run: {
+      id: dailyRunId,
+      run_attempt: 1,
+      path: '.github/workflows/daily-build.yml',
       conclusion: 'success',
       head_repository: { full_name: `${repo.owner}/${repo.repo}` },
       head_branch: 'x',
@@ -147,6 +151,70 @@ function resolveSource(
   return { task, output, compare };
 }
 
+const fontLockPath =
+  'packages/components/src/hocs/Provider/fonts/brand.lock.json';
+const fontSlots = ['regular', 'medium', 'semibold', 'bold'];
+
+function makeFontLock(digest) {
+  return {
+    files: Object.fromEntries(
+      fontSlots.map((slot) => [slot, { sha256: digest.repeat(64) }]),
+    ),
+  };
+}
+
+function fontArtifact(runId, attempt, { expired = false, suffix = 'f' } = {}) {
+  return {
+    name: `private-fonts-${runId}-${attempt}-${suffix.repeat(12)}`,
+    expired,
+  };
+}
+
+function resolveDailyFonts(
+  context,
+  { sourceSha = dailySha, eventLock = makeFontLock('b'), artifacts = [] } = {},
+) {
+  const resolver = step(
+    web.jobs['daily-fonts'],
+    'Resolve daily-build font artifact',
+  );
+  const output = {};
+  const requests = [];
+  const lists = [];
+  const task = vm.runInNewContext(
+    `(async () => {\n${resolver.with.script}\n})()`,
+    {
+      Buffer,
+      context,
+      github: {
+        request: async (route, params) => {
+          requests.push({ route, ...params });
+          assert.ok([dailySha, sha].includes(params.ref));
+          const lock = params.ref === dailySha ? makeFontLock('a') : eventLock;
+          return {
+            data: {
+              type: 'file',
+              encoding: 'base64',
+              content: Buffer.from(JSON.stringify(lock)).toString('base64'),
+            },
+          };
+        },
+        paginate: async (route, params) => {
+          lists.push({ route, ...params });
+          return artifacts;
+        },
+      },
+      core: {
+        setOutput: (key, value) => {
+          output[key] = value;
+        },
+      },
+      process: { env: { SOURCE_SHA: sourceSha } },
+    },
+  );
+  return { task, output, requests, lists };
+}
+
 test('Web jobs consume one verified checkout SHA and omit the deprecated Shared Env input', () => {
   const sourceJob = web.jobs.source;
   assert.ok(sourceJob, 'Missing source job');
@@ -166,7 +234,6 @@ test('Web jobs consume one verified checkout SHA and omit the deprecated Shared 
         "github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/'))))",
     ),
   );
-  assert.equal(web.jobs['private-fonts'].needs, 'source');
   assert.match(
     web.jobs.notify.if,
     /always\(\).*needs\.source\.result == 'success'/su,
@@ -194,6 +261,193 @@ test('Web jobs consume one verified checkout SHA and omit the deprecated Shared 
     step(web.jobs.notify, 'Notify to Slack').with['artifact-commit'],
     expression('env.COMMIT'),
   );
+});
+
+test('daily-build only produces a font artifact on the exact default branch', (t) => {
+  const daily = workflow('daily-build').jobs;
+  const producer = daily['private-fonts'];
+  const branchCheck = step(
+    daily['daily-build'],
+    'Check default branch for private fonts',
+  );
+  const isolated = workflow('private-fonts');
+  assert.equal(producer.needs, 'daily-build');
+  assert.equal(
+    producer.if,
+    "needs.daily-build.outputs.is_default_branch == 'true'",
+  );
+  assert.equal(
+    daily['daily-build'].outputs.is_default_branch,
+    expression(`steps.${branchCheck.id}.outputs.is_default_branch`),
+  );
+  assert.equal(
+    branchCheck.env.DEFAULT_BRANCH,
+    expression('github.event.repository.default_branch'),
+  );
+  const cwd = fixture(t);
+  for (const [defaultBranch, ref, output] of [
+    ['x', 'refs/heads/x', 'is_default_branch=true\n'],
+    ['x', 'refs/heads/X', ''],
+    ['x', 'refs/heads/feature', ''],
+    ['x', 'refs/tags/x', ''],
+    ['', 'refs/heads/', ''],
+  ]) {
+    assert.equal(
+      success(cwd, branchCheck.run, {
+        DEFAULT_BRANCH: defaultBranch,
+        GITHUB_REF: ref,
+      }).output,
+      output,
+    );
+  }
+  assert.equal(producer.uses, './.github/workflows/private-fonts.yml');
+  assert.equal(producer.with, undefined);
+  assert.equal(isolated.on.workflow_call.inputs, undefined);
+  const fetchJob = isolated.jobs.fetch;
+  const lockCheckout = step(fetchJob, 'Checkout brand.lock.json');
+  assert.equal(lockCheckout.with.ref, undefined);
+  assert.equal(lockCheckout.with['persist-credentials'], false);
+  assert.equal(lockCheckout.with['sparse-checkout'], fontLockPath);
+  assert.match(
+    step(fetchJob, 'Download and encrypt private fonts').run,
+    /private-fonts-\$\{GITHUB_RUN_ID\}-\$\{GITHUB_RUN_ATTEMPT\}-\$\{suffix\}/u,
+  );
+});
+
+test('only verified daily Web sources can select upstream fonts, with the token isolated from builds', () => {
+  const upstream = web.jobs['daily-fonts'];
+  assert.equal(upstream.needs, 'source');
+  assert.equal(
+    upstream.if,
+    "github.event_name == 'workflow_run' && needs.source.outputs.sha != github.sha",
+  );
+  assert.deepEqual(upstream.permissions, { actions: 'read', contents: 'read' });
+  assert.equal(upstream.secrets, undefined);
+  assert.deepEqual(step(upstream, 'Resolve daily-build font artifact').env, {
+    SOURCE_SHA: expression('needs.source.outputs.sha'),
+  });
+  const local = web.jobs['private-fonts'];
+  assert.deepEqual(local.needs, ['source', 'daily-fonts']);
+  assert.match(
+    local.if,
+    /!failure\(\).*needs\.daily-fonts\.outputs\.artifact == ''/u,
+  );
+  assert.equal(local.uses, './.github/workflows/private-fonts.yml');
+  assert.equal(local.with, undefined);
+  for (const job of [preview, production]) {
+    assert.deepEqual(job.needs, ['source', 'daily-fonts', 'private-fonts']);
+    assert.match(job.if, /!failure\(\).*needs\.source\.result == 'success'/u);
+    assert.doesNotMatch(JSON.stringify(job), /PRIVATE_FONTS_TOKEN/u);
+    const restore = step(job, 'Restore private fonts');
+    const decrypt = step(job, 'Decrypt private fonts');
+    assert.equal(
+      restore.with.name,
+      expression(
+        'needs.daily-fonts.outputs.artifact || needs.private-fonts.outputs.artifact',
+      ),
+    );
+    assert.equal(
+      restore.with['run-id'],
+      expression('needs.daily-fonts.outputs.run_id || github.run_id'),
+    );
+    assert.equal(
+      restore.with['github-token'],
+      expression(
+        "needs.daily-fonts.outputs.artifact != '' && github.token || ''",
+      ),
+    );
+    assert.equal(restore.if, decrypt.if);
+    assert.ok(job.steps.indexOf(restore) < job.steps.indexOf(decrypt));
+  }
+});
+
+test('daily Web font locks with matching digests use the current run even without an upstream artifact', async () => {
+  const eventLock = { ...makeFontLock('a'), commit: sha };
+  const { task, output, requests, lists } = resolveDailyFonts(dailyEvent, {
+    eventLock,
+    artifacts: [fontArtifact(dailyRunId, 1, { expired: true })],
+  });
+  await task;
+  assert.deepEqual(
+    requests,
+    [dailySha, sha].map((ref) => ({
+      route: 'GET /repos/{owner}/{repo}/contents/{path}',
+      ...repo,
+      path: fontLockPath,
+      ref,
+    })),
+  );
+  assert.deepEqual(lists, []);
+  assert.deepEqual(output, {});
+});
+
+test('daily Web builds with different locks select the artifact for the triggering run and attempt', async () => {
+  for (const attempt of [1, 2]) {
+    const context = structuredClone(dailyEvent);
+    context.payload.workflow_run.run_attempt = attempt;
+    const source = resolveSource(context);
+    await source.task;
+    const selected = fontArtifact(dailyRunId, attempt);
+    const { task, output, lists } = resolveDailyFonts(context, {
+      sourceSha: source.output.sha,
+      artifacts: [
+        fontArtifact(dailyRunId + 1, attempt),
+        fontArtifact(dailyRunId, attempt === 1 ? 2 : 1),
+        selected,
+      ],
+    });
+    await task;
+    assert.deepEqual(lists, [
+      {
+        route: 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts',
+        ...repo,
+        run_id: dailyRunId,
+        per_page: 100,
+      },
+    ]);
+    assert.deepEqual(output, { artifact: selected.name, run_id: dailyRunId });
+  }
+});
+
+for (const [label, artifacts] of [
+  ['missing', []],
+  ['expired', [fontArtifact(dailyRunId, 1, { expired: true })]],
+  [
+    'from another run or attempt',
+    [fontArtifact(789, 1), fontArtifact(dailyRunId, 2)],
+  ],
+  [
+    'ambiguous',
+    [fontArtifact(dailyRunId, 1), fontArtifact(dailyRunId, 1, { suffix: 'e' })],
+  ],
+]) {
+  test(`daily Web font selection rejects an artifact that is ${label}`, async () => {
+    const { task, output } = resolveDailyFonts(dailyEvent, { artifacts });
+    await assert.rejects(
+      task,
+      /Expected one available encrypted font artifact/u,
+    );
+    assert.deepEqual(output, {});
+  });
+}
+
+test('daily Web font selection rejects invalid run metadata before listing artifacts', async () => {
+  for (const invalid of [{ id: 'other/run' }, { run_attempt: 0 }]) {
+    const context = structuredClone(dailyEvent);
+    Object.assign(context.payload.workflow_run, invalid);
+    const { task, output, lists } = resolveDailyFonts(context);
+    await assert.rejects(task, /Invalid daily-build run ID or attempt/u);
+    assert.deepEqual(output, {});
+    assert.deepEqual(lists, []);
+  }
+});
+
+test('daily Web font selection rejects malformed digests before listing artifacts', async () => {
+  const eventLock = makeFontLock('!');
+  const { task, output, lists } = resolveDailyFonts(dailyEvent, { eventLock });
+  await assert.rejects(task, /Unable to read brand font digests at commit/u);
+  assert.deepEqual(output, {});
+  assert.deepEqual(lists, []);
 });
 
 test('daily Web source stays pinned when the event commit is newer or a run is retried', async () => {
@@ -246,6 +500,12 @@ for (const [label, upstream, status, diagnostic] of [
     /successful same-repository/u,
   ],
   [
+    'wrong upstream workflow',
+    { path: '.github/workflows/other.yml' },
+    'ahead',
+    /successful same-repository/u,
+  ],
+  [
     'non-default branch',
     { head_branch: 'feature' },
     'ahead',
@@ -253,12 +513,6 @@ for (const [label, upstream, status, diagnostic] of [
   ],
   ['diverged history', {}, 'diverged', /is not an ancestor/u],
   ['upstream ahead of the event', {}, 'behind', /is not an ancestor/u],
-  [
-    'unavailable comparison',
-    {},
-    new Error('fixture API failure'),
-    /Failed to compare daily-build commit/u,
-  ],
 ]) {
   test(`daily Web source rejects ${label} before exporting a checkout SHA`, async () => {
     const context = structuredClone(dailyEvent);
@@ -267,6 +521,46 @@ for (const [label, upstream, status, diagnostic] of [
     await assert.rejects(task, diagnostic);
     assert.deepEqual(output, {});
     assert.equal(compare.length, Object.keys(upstream).length ? 0 : 1);
+  });
+}
+
+for (const [label, fields, diagnostic] of [
+  ['forbidden', { status: 403 }, 'HTTP 403'],
+  ['rate-limited', { status: 429 }, 'HTTP 429'],
+  ['server error', { response: { status: 503 } }, 'HTTP 503'],
+  [
+    'timeout',
+    { status: 500, cause: { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } } },
+    'UND_ERR_CONNECT_TIMEOUT',
+  ],
+  ['connection failure', { code: 'ECONNRESET' }, 'ECONNRESET'],
+  [
+    'unknown error',
+    { status: 999, code: 'fixture-sensitive' },
+    'unknown error',
+  ],
+]) {
+  test(`daily Web comparison reports a safe diagnostic for ${label}`, async () => {
+    const sensitive = 'fixture-sensitive';
+    const error = Object.assign(new Error(sensitive), {
+      request: { headers: { authorization: sensitive } },
+      ...fields,
+      response: { data: sensitive, ...fields.response },
+    });
+    const { task, output, compare } = resolveSource(dailyEvent, {
+      status: error,
+    });
+    await assert.rejects(task, (failure) => {
+      assert.equal(
+        failure.message,
+        `Failed to compare daily-build commit ${dailySha} with event commit ${sha} (${diagnostic}).`,
+      );
+      assert.equal(failure.cause, undefined);
+      assert.deepEqual(Object.keys(failure), []);
+      return true;
+    });
+    assert.deepEqual(output, {});
+    assert.equal(compare.length, 1);
   });
 }
 
