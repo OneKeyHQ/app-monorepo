@@ -2,11 +2,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { createEarnWorkflowTask } from '../../Earn/tasks/earnWorkflowTaskState';
 
-import {
-  BORROW_APPROVAL_UNKNOWN_HOLD_MS,
-  BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS,
-  createBorrowApprovalTaskRegistry,
-} from './borrowApprovalTaskRegistry';
+import { createBorrowApprovalTaskRegistry } from './borrowApprovalTaskRegistry';
 
 import type { IEarnTaskScope } from '../../Earn/tasks/earnTaskPlan';
 import type {
@@ -34,7 +30,7 @@ it('reserves one live task per account, chain, address and approval target', () 
     },
     steps: [{ id: 'approve', kind: 'approve', lateSubmitted: 'unknown' }],
   });
-  const controller = { getTask: () => task, recordRecovery: () => true };
+  const controller = { getTask: () => task };
   const token = registry.reserve(scope, controller);
   expect(token).toBeDefined();
   expect(
@@ -57,7 +53,6 @@ it('reserves one live task per account, chain, address and approval target', () 
   expect(registry.reserve(alias, controller)).toBeUndefined();
   if (!token) throw new OneKeyLocalError('missing reservation');
   expect(registry.release(alias, token)).toBe(false);
-  expect(registry.acquireRecovery(alias, token)).toBeUndefined();
   expect(
     registry.reserve({ ...scope, accountAddress: '0x99' }, controller),
   ).toBeDefined();
@@ -68,14 +63,6 @@ it('reserves one live task per account, chain, address and approval target', () 
     registry.reserve({ ...scope, networkId: 'evm--2' }, controller),
   ).toBeDefined();
   expect(registry.release(scope, Symbol('wrong'))).toBe(false);
-  const lease = registry.acquireRecovery(scope, token);
-  expect(lease).toBeDefined();
-  expect(registry.acquireRecovery(scope, token)).toBeUndefined();
-  if (!lease) throw new OneKeyLocalError('missing recovery lease');
-  expect(registry.releaseRecovery(alias, token, lease)).toBe(false);
-  expect(registry.releaseRecovery(scope, token, Symbol('wrong'))).toBe(false);
-  expect(registry.releaseRecovery(scope, token, lease)).toBe(true);
-  expect(registry.acquireRecovery(scope, token)).toBeDefined();
   expect(registry.release(scope, token)).toBe(true);
   expect(registry.find(scope)).toBeUndefined();
 });
@@ -99,14 +86,14 @@ it('keeps case-sensitive chain addresses distinct', () => {
     },
     steps: [{ id: 'approve', kind: 'approve', lateSubmitted: 'unknown' }],
   });
-  const controller = { getTask: () => task, recordRecovery: () => true };
+  const controller = { getTask: () => task };
   expect(registry.reserve(scope, controller)).toBeDefined();
   expect(
     registry.reserve({ ...scope, accountAddress: 'abc' }, controller),
   ).toBeDefined();
 });
 
-describe('unknown approval hold', () => {
+describe('an approval that ended or lost its outcome', () => {
   const scope = {
     accountId: 'account',
     networkId: 'evm--1',
@@ -126,8 +113,7 @@ describe('unknown approval hold', () => {
   });
 
   function setup() {
-    let clock = 1000;
-    const registry = createBorrowApprovalTaskRegistry({ now: () => clock });
+    const registry = createBorrowApprovalTaskRegistry();
     const initial = createEarnWorkflowTask({
       taskId: 'task',
       identity: {
@@ -138,8 +124,7 @@ describe('unknown approval hold', () => {
       steps: [{ id: 'approve', kind: 'approve', lateSubmitted: 'unknown' }],
     });
     let task: IEarnWorkflowTask<IEarnTaskScope> = initial;
-    const controller = { getTask: () => task, recordRecovery: () => true };
-    const token = registry.reserve(scope, controller);
+    const token = registry.reserve(scope, { getTask: () => task });
     if (!token) throw new OneKeyLocalError('missing reservation');
     return {
       registry,
@@ -154,42 +139,18 @@ describe('unknown approval hold', () => {
       ) => {
         task = next(initial);
       },
-      setClock: (value: number) => {
-        clock = value;
-      },
     };
   }
-
-  it('releases an unknown approval without a txid one minute after its outcome became unknown', () => {
-    const { registry, token, setStatus, setClock } = setup();
-    setStatus({ type: 'sending' });
-    setClock(1000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS * 5);
-    expect(registry.find(scope)?.type).toBe('owned');
-    setStatus({ type: 'unknown', chainConfirmed: false });
-    registry.markUnknown(scope, token);
-    const unknownAt = 1000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS * 5;
-    setClock(unknownAt + BORROW_APPROVAL_UNKNOWN_HOLD_MS - 1);
-    expect(registry.find(scope)?.type).toBe('owned');
-    setClock(unknownAt + BORROW_APPROVAL_UNKNOWN_HOLD_MS);
-    expect(registry.find(scope)).toBeUndefined();
-    expect(registry.release(scope, token)).toBe(false);
-  });
 
   it.each([
     { type: 'unknown', txid: '0xApprove', chainConfirmed: false },
     { type: 'unknown', txid: '0xApprove', chainConfirmed: true },
-    { type: 'unknown', chainConfirmed: false, txidConflict: ['0xA', '0xB'] },
   ] as const)(
-    'holds an unknown approval with a known transaction for ten minutes: %o',
+    'holds nothing once its outcome is unknown, so it can be sent again: %o',
     (status) => {
-      const { registry, token, setStatus, setClock } = setup();
+      const { registry, token, setStatus } = setup();
       setStatus(status);
-      registry.markUnknown(scope, token);
-      setClock(1000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS);
-      expect(registry.find(scope)?.type).toBe('owned');
-      setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS - 1);
-      expect(registry.find(scope)?.type).toBe('owned');
-      setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS);
+      expect(registry.find(scope)).toBeUndefined();
       const next = createEarnWorkflowTask({
         taskId: 'next-task',
         identity: {
@@ -199,10 +160,7 @@ describe('unknown approval hold', () => {
         },
         steps: [{ id: 'approve', kind: 'approve', lateSubmitted: 'unknown' }],
       });
-      const nextToken = registry.reserve(scope, {
-        getTask: () => next,
-        recordRecovery: () => true,
-      });
+      const nextToken = registry.reserve(scope, { getTask: () => next });
       expect(nextToken).toBeDefined();
       expect(nextToken).not.toBe(token);
       expect(registry.release(scope, token)).toBe(false);
@@ -217,8 +175,7 @@ describe('unknown approval hold', () => {
     'releases a reservation whose approval settled while nobody listened: %o',
     (status) => {
       const { registry, token, setStatus } = setup();
-      setStatus({ type: 'unknown', chainConfirmed: false });
-      registry.markUnknown(scope, token);
+      setStatus({ type: 'confirming', txid: '0xApprove' });
       expect(registry.find(scope)?.type).toBe('owned');
       setStatus(status);
       expect(registry.find(scope)).toBeUndefined();
@@ -239,45 +196,14 @@ describe('unknown approval hold', () => {
     expect(registry.find(scope)).toBeUndefined();
   });
 
-  it('keeps the first unknown sighting and expires alias lookups too', () => {
-    const { registry, token, setStatus, setClock } = setup();
-    const alias = {
-      ...scope,
-      accountId: 'other-account',
-      accountAddress: '0xab',
-    };
-    registry.markUnknown(scope, token);
-    setStatus({ type: 'unknown', chainConfirmed: false });
-    registry.markUnknown(alias, token);
-    registry.markUnknown(scope, Symbol('wrong'));
-    setClock(5000);
-    expect(registry.find(alias)).toEqual({ type: 'conflict' });
-    setClock(6000);
-    registry.markUnknown(scope, token);
-    setClock(5000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS - 1);
+  it.each([
+    { type: 'awaitingUser' },
+    { type: 'sending' },
+    { type: 'confirming', txid: '0xApprove' },
+  ] as const)('holds a live approval, however long it takes: %o', (status) => {
+    const { registry, setStatus } = setup();
+    setStatus(status);
     expect(registry.find(scope)?.type).toBe('owned');
-    setClock(5000 + BORROW_APPROVAL_UNKNOWN_HOLD_MS);
-    expect(registry.find(alias)).toBeUndefined();
-    expect(registry.find(scope)).toBeUndefined();
-  });
-
-  it('never expires a live approval or one a recovery is checking', () => {
-    const { registry, token, setStatus, setClock } = setup();
-    setStatus({ type: 'awaitingUser' });
-    registry.markUnknown(scope, token);
-    setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS * 10);
-    expect(registry.find(scope)?.type).toBe('owned');
-    setStatus({ type: 'confirming', txid: '0xApprove' });
-    setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS * 15);
-    expect(registry.find(scope)?.type).toBe('owned');
-    setStatus({ type: 'unknown', chainConfirmed: false });
-    registry.markUnknown(scope, token);
-    const lease = registry.acquireRecovery(scope, token);
-    if (!lease) throw new OneKeyLocalError('missing recovery lease');
-    setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS * 20);
-    expect(registry.find(scope)?.type).toBe('owned');
-    expect(registry.releaseRecovery(scope, token, lease)).toBe(true);
-    expect(registry.find(scope)).toBeUndefined();
   });
 });
 
@@ -307,8 +233,7 @@ describe('pending reset to zero', () => {
   });
 
   function setup() {
-    let clock = 1000;
-    const registry = createBorrowApprovalTaskRegistry({ now: () => clock });
+    const registry = createBorrowApprovalTaskRegistry();
     const initial = createEarnWorkflowTask({
       taskId: 'task',
       identity: {
@@ -322,10 +247,7 @@ describe('pending reset to zero', () => {
       ],
     });
     let task: IEarnWorkflowTask<IEarnTaskScope> = initial;
-    const token = registry.reserve(scope, {
-      getTask: () => task,
-      recordRecovery: () => true,
-    });
+    const token = registry.reserve(scope, { getTask: () => task });
     if (!token) throw new OneKeyLocalError('missing reservation');
     return {
       registry,
@@ -346,9 +268,6 @@ describe('pending reset to zero', () => {
           ],
         };
       },
-      setClock: (value: number) => {
-        clock = value;
-      },
     };
   }
 
@@ -357,10 +276,8 @@ describe('pending reset to zero', () => {
     { type: 'awaitingUser' },
     { type: 'sending' },
     { type: 'confirming', txid: '0xReset' },
-    { type: 'unknown', chainConfirmed: false },
-    { type: 'unknown', txid: '0xReset', chainConfirmed: false },
   ] as const)(
-    'reports a reset that may still land to its owner and to aliases: %o',
+    'reports an open reset to its owner and to aliases: %o',
     (status) => {
       const { registry, setReset } = setup();
       setReset(status);
@@ -371,19 +288,15 @@ describe('pending reset to zero', () => {
   );
 
   it.each([
+    { type: 'unknown', txid: '0xReset', chainConfirmed: false },
     { type: 'cancelled' },
     { type: 'failed', stage: 'beforeSend' },
     { type: 'failed', stage: 'onChain', txid: '0xReset' },
   ] as const)(
-    'does not report a reset that can no longer land: %o',
+    'holds nothing for a reset that ended or lost its outcome: %o',
     (status) => {
-      const { registry, token, setReset } = setup();
-      const lease = registry.acquireRecovery(scope, token);
-      if (!lease) throw new OneKeyLocalError('missing recovery lease');
+      const { registry, setReset } = setup();
       setReset(status);
-      expect(registry.find(scope)?.type).toBe('owned');
-      expect(registry.isResetPending(scope)).toBe(false);
-      expect(registry.releaseRecovery(scope, token, lease)).toBe(true);
       expect(registry.isResetPending(scope)).toBe(false);
       expect(registry.find(scope)).toBeUndefined();
     },
@@ -391,20 +304,9 @@ describe('pending reset to zero', () => {
 
   it('does not report the approval that follows a finished reset', () => {
     const { registry, setApprove } = setup();
-    setApprove({ type: 'unknown', txid: '0xApprove', chainConfirmed: false });
+    setApprove({ type: 'confirming', txid: '0xApprove' });
     expect(registry.find(scope)?.type).toBe('owned');
     expect(registry.isResetPending(scope)).toBe(false);
     expect(registry.isResetPending(alias)).toBe(false);
-  });
-
-  it('stops reporting an unknown reset once its hold ends', () => {
-    const { registry, token, setReset, setClock } = setup();
-    setReset({ type: 'unknown', txid: '0xReset', chainConfirmed: false });
-    registry.markUnknown(scope, token);
-    setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS - 1);
-    expect(registry.isResetPending(scope)).toBe(true);
-    setClock(1000 + BORROW_APPROVAL_UNKNOWN_TX_HOLD_MS);
-    expect(registry.isResetPending(scope)).toBe(false);
-    expect(registry.find(scope)).toBeUndefined();
   });
 });

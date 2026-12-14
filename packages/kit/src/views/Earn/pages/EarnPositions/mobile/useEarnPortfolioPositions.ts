@@ -161,10 +161,17 @@ function seedFailures(
   };
 }
 
+// The read of the account failed when its scopes could not be found or a
+// whole scope's request failed. A vault the server could not read inside an
+// answered scope fails that vault alone: its last rows stay, read-only
+// (getReadOnlyPortfolioPositions), and the page states what it read. One
+// such vault used to fail the page of an account with nothing in it (QA 052)
 function hasFailures(failures: ReturnType<typeof seedFailures>) {
   return (
     failures.discovery ||
-    Array.from(failures.scopes.values()).some((entry) => entry.failure)
+    Array.from(failures.scopes.values()).some(
+      (entry) => entry.failure === 'scope',
+    )
   );
 }
 

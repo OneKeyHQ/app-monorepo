@@ -6,6 +6,7 @@ import {
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import { safePushToEarnRoute } from '../Earn/earnUtils';
+import { isEarnDesktopDesignPlatform } from '../Earn/hooks/useEarnLayout';
 
 import { BorrowNavigation } from './borrowUtils';
 
@@ -14,6 +15,10 @@ import type { IAppNavigation } from '../../hooks/useAppNavigation';
 jest.mock('../Earn/earnUtils', () => ({
   __esModule: true,
   safePushToEarnRoute: jest.fn(async () => undefined),
+}));
+jest.mock('../Earn/hooks/useEarnLayout', () => ({
+  __esModule: true,
+  isEarnDesktopDesignPlatform: jest.fn(() => true),
 }));
 
 const RESERVE = {
@@ -30,15 +35,18 @@ const RESERVE = {
 function createNavigation() {
   const push = jest.fn();
   const pushModal = jest.fn();
+  const navigate = jest.fn();
   return {
-    navigation: { push, pushModal } as unknown as IAppNavigation,
+    navigation: { push, pushModal, navigate } as unknown as IAppNavigation,
     push,
     pushModal,
+    navigate,
   };
 }
 
 beforeEach(() => {
   jest.mocked(safePushToEarnRoute).mockClear();
+  jest.mocked(isEarnDesktopDesignPlatform).mockReturnValue(true);
 });
 
 // G4.5: the reserve page holds no form (12-04), so what was typed in the
@@ -98,5 +106,74 @@ describe('pushToBorrowManagePosition', () => {
         depositOnly: true,
       }),
     });
+  });
+});
+
+// QA 072: pushed in the Earn window's own stack, History took the window's
+// place and resized it
+describe('History opened from a window', () => {
+  const LOAN_HISTORY = {
+    accountId: 'account-1',
+    networkId: 'evm--1',
+    provider: 'aave',
+    marketAddress: '0xmarket',
+  };
+  const EARN_HISTORY = {
+    accountId: 'account-1',
+    networkId: 'evm--1',
+    symbol: 'USDT',
+    provider: 'spark',
+  };
+
+  it('opens over the window on desktop and web', () => {
+    const { navigation, push, pushModal, navigate } = createNavigation();
+    BorrowNavigation.pushToBorrowHistory(navigation, {
+      ...LOAN_HISTORY,
+      isModal: true,
+    });
+    BorrowNavigation.pushToStakingHistory(navigation, {
+      ...EARN_HISTORY,
+      isModal: true,
+    });
+    expect(push).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(pushModal.mock.calls).toEqual([
+      [
+        EModalRoutes.StakingModal,
+        {
+          screen: EModalStakingRoutes.BorrowHistoryList,
+          params: expect.objectContaining(LOAN_HISTORY),
+        },
+      ],
+      [
+        EModalRoutes.StakingModal,
+        {
+          screen: EModalStakingRoutes.HistoryList,
+          params: expect.objectContaining(EARN_HISTORY),
+        },
+      ],
+    ]);
+  });
+
+  it("stays the next page of a phone's sheet", () => {
+    jest.mocked(isEarnDesktopDesignPlatform).mockReturnValue(false);
+    const { navigation, push, pushModal, navigate } = createNavigation();
+    BorrowNavigation.pushToBorrowHistory(navigation, {
+      ...LOAN_HISTORY,
+      isModal: true,
+    });
+    BorrowNavigation.pushToStakingHistory(navigation, {
+      ...EARN_HISTORY,
+      isModal: true,
+    });
+    expect(pushModal).not.toHaveBeenCalled();
+    expect(push).toHaveBeenCalledWith(
+      EModalStakingRoutes.BorrowHistoryList,
+      expect.objectContaining(LOAN_HISTORY),
+    );
+    expect(navigate).toHaveBeenCalledWith(
+      EModalStakingRoutes.HistoryList,
+      expect.objectContaining(EARN_HISTORY),
+    );
   });
 });

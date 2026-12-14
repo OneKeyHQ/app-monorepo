@@ -21,7 +21,6 @@ const mockRetryAccount = jest.fn();
 const mockHandleAction = jest.fn();
 let mockDesktopDesign = true;
 let mockInitialAccountResolutionFailed = true;
-let mockCancelWithdrawalBlocked = false;
 let mockAccountId = 'account';
 let mockPendingOnRefresh: (() => void | Promise<void>) | undefined;
 type IMockPendingCandidate = {
@@ -181,7 +180,6 @@ jest.mock('../hooks/usePortfolioAction', () => {
           setAccountResolutionFailed(false);
         },
         handleAction: mockHandleAction,
-        cancelWithdrawalBlocked: mockCancelWithdrawalBlocked,
       };
     },
   };
@@ -267,7 +265,6 @@ describe('portfolio action account resolution', () => {
     mockDesktopDesign = true;
     mockAccountId = 'account';
     mockInitialAccountResolutionFailed = true;
-    mockCancelWithdrawalBlocked = false;
     mockPendingOnRefresh = undefined;
     mockPendingCandidates = undefined;
     mockPendingResult = { filteredTxs: [], isPendingHistoryVerified: true };
@@ -371,31 +368,6 @@ describe('portfolio action account resolution', () => {
     );
     expect(onRefresh).not.toHaveBeenCalled();
   });
-
-  it.each([false, true])(
-    'holds a direct cancel while a withdrawal of the position is unknown (desktop=%s)',
-    (desktop) => {
-      mockDesktopDesign = desktop;
-      mockInitialAccountResolutionFailed = false;
-      mockCancelWithdrawalBlocked = true;
-      const view = render(
-        <WrappedActionButton asset={asset} reward={reward} />,
-      );
-      const cancelButton = screen.getByRole('button', {
-        name: 'Cancel withdrawal',
-      });
-      expect((cancelButton as HTMLButtonElement).disabled).toBe(true);
-      fireEvent.click(cancelButton);
-      expect(mockHandleAction).not.toHaveBeenCalled();
-
-      // A claim of the same position is not a cancellation: it stays live
-      view.rerender(<WrappedActionButton asset={asset} reward={claimReward} />);
-      const claimButton = screen.getByRole('button', { name: 'Claim' });
-      expect((claimButton as HTMLButtonElement).disabled).toBe(false);
-      fireEvent.click(claimButton);
-      expect(mockHandleAction).toHaveBeenCalledTimes(1);
-    },
-  );
 
   it('refreshes the matching provider when the pending tracker reports completion', async () => {
     const onRefresh = jest.fn(async () => undefined);

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import BorrowEModeNeedAction from '.';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -20,8 +20,23 @@ jest.mock('@onekeyhq/components', () => {
   const Page = Object.assign(Box, {
     Header: ({ title }: { title?: string }) => <h1>{title}</h1>,
     Body: Box,
-    Footer: ({ onConfirmText }: { onConfirmText?: string }) => (
-      <button type="button">{onConfirmText}</button>
+    Footer: ({
+      onConfirmText,
+      onConfirm,
+      confirmButtonProps,
+    }: {
+      onConfirmText?: string;
+      onConfirm?: () => void;
+      confirmButtonProps?: { loading?: boolean; disabled?: boolean };
+    }) => (
+      <button
+        type="button"
+        data-loading={String(Boolean(confirmButtonProps?.loading))}
+        disabled={Boolean(confirmButtonProps?.disabled)}
+        onClick={onConfirm}
+      >
+        {onConfirmText}
+      </button>
     ),
   });
   return {
@@ -62,11 +77,14 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
     },
   }),
 }));
+let mockIsFocused = false;
+let mockPendingVerified = true;
+const mockRefreshPending = jest.fn(async () => undefined);
 jest.mock('@onekeyhq/kit/src/hooks/usePrevious', () => ({
-  usePrevious: () => false,
+  usePrevious: (value: unknown) => value,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocused: () => false,
+  useRouteIsFocused: () => mockIsFocused,
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Borrow/components/borrowReserve.utils',
@@ -76,8 +94,8 @@ jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useStakingPendingTxs', () => ({
   useStakingPendingTxsByInfo: () => ({
     pendingCount: 0,
     isLoading: false,
-    isPendingHistoryVerified: true,
-    refreshPending: async () => undefined,
+    isPendingHistoryVerified: mockPendingVerified,
+    refreshPending: mockRefreshPending,
   }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -171,4 +189,26 @@ it('lists the steps under the title with no subtitle', () => {
       exact: false,
     }),
   ).toBeNull();
+});
+
+it('offers Retry, not an endless spinner, when the pending-transaction read fails', async () => {
+  mockIsFocused = true;
+  mockPendingVerified = false;
+  mockRefreshPending.mockClear();
+  try {
+    render(<BorrowEModeNeedAction />);
+    const button = await screen.findByText(ETranslations.global_retry);
+    await waitFor(() =>
+      expect(button.getAttribute('data-loading')).toBe('false'),
+    );
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    const before = mockRefreshPending.mock.calls.length;
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(mockRefreshPending).toHaveBeenCalledTimes(before + 1),
+    );
+  } finally {
+    mockIsFocused = false;
+    mockPendingVerified = true;
+  }
 });

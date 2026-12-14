@@ -471,10 +471,38 @@ function matchesSymbolKeyword(
   );
 }
 
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+// More zeros than any token has decimals: a count past it is not an amount
+const MAX_COUNTED_ZEROS = 60;
+
+/**
+ * A small amount is written with its zeros counted: the display formatter
+ * turns 0.00000182 into "0.0<subscripts>5</subscripts>182" (drawn "0.0₅182").
+ * This writes the zeros back, so the text reads as the number it is. Whatever
+ * reads a number out of such a text has to go through it: the first run of
+ * digits alone is "0.0", an amount of nothing (QA 094)
+ */
+function expandCountedZeros(text: string): string {
+  return text
+    .replace(
+      /[₀-₉]+/g,
+      (digits) =>
+        `<subscripts>${Array.from(digits, (digit) =>
+          SUBSCRIPT_DIGITS.indexOf(digit),
+        ).join('')}</subscripts>`,
+    )
+    .replace(/0\.0<subscripts>(\d+)<\/subscripts>/g, (whole, count: string) => {
+      const zeros = Number(count);
+      return zeros > 0 && zeros <= MAX_COUNTED_ZEROS
+        ? `0.${'0'.repeat(zeros)}`
+        : whole;
+    });
+}
+
 function extractAmountFromText(text?: IEarnText): string {
   if (!text?.text) return '0';
 
-  const match = text.text.match(/[\d,.]+/);
+  const match = expandCountedZeros(text.text).match(/[\d,.]+/);
   return match ? match[0].replace(/,/g, '') : '0';
 }
 
@@ -623,6 +651,7 @@ export default {
   getDisplaySymbol,
   matchesSymbolKeyword,
   extractAmountFromText,
+  expandCountedZeros,
   normalizeBorrowAddress,
   normalizeBorrowAddressParams,
 };
