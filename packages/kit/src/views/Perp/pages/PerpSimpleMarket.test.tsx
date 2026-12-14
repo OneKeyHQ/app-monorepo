@@ -7,6 +7,8 @@ import { atom, createStore } from 'jotai';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
   type ITokenSelectorFavoriteAction,
   updateTokenSelectorFavoriteCoins,
@@ -22,7 +24,10 @@ import {
 import type { SimpleMarketChart } from '../components/Simple/SimpleMarketChart';
 
 const externalId = 'external--60--test-connection';
-const route = { params: { coin: 'BTC' } };
+const route: {
+  name: EModalPerpRoutes;
+  params: IModalPerpParamList[EModalPerpRoutes.MobilePerpSimpleMarket];
+} = { name: EModalPerpRoutes.MobilePerpSimpleMarket, params: { coin: 'BTC' } };
 const instrument: {
   mode: string;
   coin: string;
@@ -46,6 +51,7 @@ const positionItem: IPerpsAssetPosition = {
   },
 };
 let positions: IPerpsAssetPosition[] = [];
+let hasMarketOrders = false;
 let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
 const assetCtx = { markPrice: '120', change24h: '20', change24hPercent: 20 };
@@ -72,10 +78,12 @@ const updateTokenSelectorFavorite = jest.fn(
 const dispatchClose = jest.fn();
 let closeContent: ReactNode;
 let dismissClose: (() => void) | undefined;
+let modalPage = true;
 const navigation = {
   setOptions: jest.fn(),
   push: jest.fn(),
   popStack: jest.fn(),
+  popToTop: jest.fn(),
 };
 const marketSettings = { mobileTradingMode: 'simple' };
 const pageDialog = { show: jest.fn() };
@@ -132,6 +140,7 @@ const mocks = {
   'react-intl': {
     useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
   },
+  '@react-navigation/elements': { useHeaderHeight: () => 0 },
   '@react-navigation/native': {
     useRoute: () => route,
     useNavigation: () => navigation,
@@ -143,6 +152,7 @@ const mocks = {
     OverlayPageOwnerScope: Mirror,
   },
   '@onekeyhq/components': {
+    useIsModalPage: () => modalPage,
     Toast: { success: jest.fn(), error: jest.fn() },
     DebugRenderTracker: Box,
     DashText: Box,
@@ -331,7 +341,12 @@ const mocks = {
     SimpleMarketHeader: Empty,
   },
   '../hooks/usePerpsAccountScopedActiveTwapOrders': {
-    usePerpsAccountScopedActiveTwapOrders: () => ({ twapOrders: [] }),
+    usePerpsAccountScopedActiveTwapOrders: () => ({
+      twapOrders: hasMarketOrders ? [{ state: { coin: 'BTC' } }] : [],
+    }),
+  },
+  '../components/Simple/SimpleTwapEntry': {
+    SimpleTwapEntry: () => <Box testID="active-twap-row" />,
   },
   '../components/OrderInfoPanel/hooks/useOpenOrderActions': {
     useOpenOrderActions: () => ({}),
@@ -390,6 +405,50 @@ it('shows the position in both the card and footer with assets hidden on home', 
   } finally {
     appLocale.setLocale(locale, messages);
     positions = [];
+  }
+});
+
+it.each([false, true])(
+  'exits Easy market on a Pro switch (modal=%s)',
+  async (modal) => {
+    modalPage = modal;
+    const view = render(<PerpSimpleMarket />);
+    try {
+      marketSettings.mobileTradingMode = 'pro';
+      await act(async () => {
+        view.rerender(<PerpSimpleMarket />);
+      });
+      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
+      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+    } finally {
+      marketSettings.mobileTradingMode = 'simple';
+      modalPage = true;
+      view.unmount();
+      jest.clearAllMocks();
+    }
+  },
+);
+
+it('shows the new chart at the top when the split pane reuses the detail route', () => {
+  const view = render(<PerpSimpleMarket />);
+  const previous = view.getByTestId('perps-simple-market-scroll');
+  previous.scrollTop = 500;
+  try {
+    route.params.coin = 'ETH';
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-market-scroll').scrollTop).toBe(0);
+    instrument.coin = 'ETH';
+    instrument.assetId = 1;
+    instrument.universe = { name: 'ETH' };
+    view.rerender(<PerpSimpleMarket />);
+    const chart = view.getByTestId('market-chart');
+    expect(chart.dataset.coin).toBe('ETH');
+    expect(chart.dataset.asset).toBe('1');
+  } finally {
+    route.params.coin = 'BTC';
+    instrument.coin = 'BTC';
+    instrument.assetId = 0;
+    instrument.universe = { name: 'BTC' };
   }
 });
 
@@ -519,6 +578,64 @@ it('holds the displayed quote and both changes until the scrub ends', () => {
     expect(percent.previousElementSibling?.textContent).toBe('+17');
   } finally {
     liveQuote.midPrice = '120';
+  }
+});
+
+it('honors repeated split entries for the same coin without resetting manual tabs on quotes', () => {
+  try {
+    hasMarketOrders = true;
+    positions = [positionItem];
+    const view = render(<PerpSimpleMarket />);
+    const chart = view.getByTestId('market-chart');
+    const position = () =>
+      view.queryByTestId('perps-simple-position-share-BTC');
+    const orders = () => view.queryByTestId('active-twap-row');
+    const refresh = () => {
+      positions = [{ ...positionItem }];
+      view.rerender(<PerpSimpleMarket />);
+    };
+    expect(position()).toBeTruthy();
+    route.params = { coin: 'BTC', initialPortfolioTab: 'orders' };
+    refresh();
+    expect(orders()).toBeTruthy();
+    fireEvent.click(view.getByTestId('perps-simple-market-positions-tab'));
+    refresh();
+    expect(position()).toBeTruthy();
+    route.params = { ...route.params };
+    refresh();
+    expect(orders()).toBeTruthy();
+    route.params = { coin: 'BTC' };
+    refresh();
+    expect(position()).toBeTruthy();
+    expect(view.getByTestId('market-chart')).toBe(chart);
+  } finally {
+    route.params = { coin: 'BTC' };
+    positions = [];
+    hasMarketOrders = false;
+  }
+});
+
+it('does not mount market orders instead of a position during a resume', () => {
+  try {
+    hasMarketOrders = true;
+    positions = [positionItem];
+    const view = render(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-market-orders-tab')).toBeTruthy();
+    positionOwner = undefined;
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('active-twap-row')).toBeNull();
+    expect(
+      view.getByTestId('perps-simple-market-positions-tab').textContent,
+    ).toContain('--');
+    expect(view.queryByTestId('perps-simple-position-share-BTC')).toBeNull();
+    positionOwner = accountAddress;
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('active-twap-row')).toBeTruthy();
+  } finally {
+    hasMarketOrders = false;
+    positionOwner = accountAddress;
+    positions = [];
   }
 });
 
