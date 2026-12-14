@@ -3,7 +3,6 @@ import { useCallback } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Button,
   Dialog,
   Icon,
   IconButton,
@@ -12,7 +11,6 @@ import {
   XStack,
   YStack,
   runAfterActionListClose,
-  useDialogInstance,
   usePopoverContext,
 } from '@onekeyhq/components';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
@@ -116,12 +114,7 @@ function StockCorporateActionDialogContent({
   change?: IVerifiedStockMultiplierChange;
 }) {
   const intl = useIntl();
-  const dialog = useDialogInstance();
   const { formatDate } = useFormatDate();
-
-  const handleClose = useCallback(() => {
-    void dialog.close();
-  }, [dialog]);
 
   const subtitle = [
     token.symbol ?? token.stockId,
@@ -242,35 +235,25 @@ function StockCorporateActionDialogContent({
           ) : null}
         </XStack>
       ) : null}
-
-      <Button
-        testID="stock-action-got-it"
-        w="100%"
-        size="small"
-        variant="accent"
-        borderWidth={0}
-        borderRadius="$3"
-        py="$3"
-        onPress={handleClose}
-      >
-        {intl.formatMessage({ id: ETranslations.global_got_it })}
-      </Button>
     </YStack>
   );
 }
 
 function showStockCorporateActionDialog({
+  intl,
   token,
   change,
 }: {
+  intl: IntlShape;
   token: IStockCorporateActionToken;
   change?: IVerifiedStockMultiplierChange;
 }) {
   Dialog.show({
     showHeader: false,
-    showFooter: false,
+    showCancelButton: false,
+    onConfirmText: intl.formatMessage({ id: ETranslations.global_got_it }),
     contentContainerProps: {
-      p: '$6',
+      pt: '$6',
     },
     floatingPanelProps: {
       width: 420,
@@ -306,13 +289,13 @@ export function StockTokenCorporateActionRow({
   }
 
   const handleOpen = useCallback(() => {
-    const show = () => showStockCorporateActionDialog({ token, change });
+    const show = () => showStockCorporateActionDialog({ intl, token, change });
     if (inPopover) {
       void runAfterActionListClose(() => closePopover?.(), show);
     } else {
       show();
     }
-  }, [change, closePopover, inPopover, token]);
+  }, [change, closePopover, inPopover, intl, token]);
 
   return (
     <XStack
@@ -375,9 +358,9 @@ function WalletStockDividendContent({
     if (!dividend) return;
     void runAfterActionListClose(
       () => closePopover?.(),
-      () => showStockCorporateActionDialog({ token, change: dividend }),
+      () => showStockCorporateActionDialog({ intl, token, change: dividend }),
     );
-  }, [closePopover, dividend, token]);
+  }, [closePopover, dividend, intl, token]);
 
   if (!dividend) {
     return (

@@ -10,8 +10,16 @@ import {
 } from '@onekeyhq/kit/src/components/StockTokenDividend';
 import type { IMarketStockLatestMultiplierChange } from '@onekeyhq/shared/types/marketV2';
 
-const mockShowDialog = jest.fn<void, [{ renderContent: ReactNode }]>();
-const mockCloseDialog = jest.fn();
+const mockShowDialog = jest.fn<
+  void,
+  [
+    {
+      renderContent: ReactNode;
+      onConfirmText?: string;
+      showCancelButton?: boolean;
+    },
+  ]
+>();
 const mockClosePopover = jest.fn();
 const mockOpenUrlExternal = jest.fn();
 
@@ -52,7 +60,6 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Stack,
     YStack: Stack,
     runAfterActionListClose,
-    useDialogInstance: () => ({ close: mockCloseDialog }),
     usePopoverContext: () => ({ closePopover: mockClosePopover }),
   };
 });
@@ -152,7 +159,6 @@ function openDialogFromRow(
 
 beforeEach(() => {
   mockShowDialog.mockClear();
-  mockCloseDialog.mockClear();
   mockClosePopover.mockClear();
   mockOpenUrlExternal.mockClear();
 });
@@ -257,6 +263,10 @@ it('shows empty dialog state when latestMultiplierChange is missing', () => {
     'stock_dividend_no_verified_info__desc',
   );
   expect(screen.queryByTestId('stock-action-source')).toBeNull();
+  expect(mockShowDialog.mock.lastCall?.[0]).toMatchObject({
+    onConfirmText: 'global.got_it',
+    showCancelButton: false,
+  });
 });
 
 it('shows verified dividend summary and empty state in Wallet popover', () => {
