@@ -731,30 +731,28 @@ export const useTabletDetailView = () => {
         }, 10);
       };
       const onCleanTokenDetailInTabletDetailView = () => {
-        appNavigation.dispatch((state) => {
-          // Filter out only token detail pages, keep others (like banner list)
-          const filteredRoutes = state.routes.filter(
-            (route) =>
-              route.name !== ETabMarketRoutes.MarketDetailV2 &&
-              route.name !== ETabMarketRoutes.MarketNativeDetail,
-          );
+        // A tab switch can still be settling on the previous stack. Even POP(0)
+        // can commit that stack again and undo the pending switch to Market.
+        const root = rootNavigationRef.current?.getRootState();
+        const main = root?.routes[root.index];
+        if (main?.name !== ERootRoutes.Main) return;
+        const tabs = main.state;
+        const tab = tabs?.routes[tabs.index ?? 0];
+        if (tab?.name !== ETabRoutes.Market) return;
+        const stack = tab.state;
+        if (stack?.stale !== false) return;
 
-          // If no token detail routes were removed, do nothing
-          if (filteredRoutes.length === state.routes.length) {
-            return StackActions.pop(0);
-          }
+        const routes = stack.routes.filter(
+          (route) =>
+            route.name !== ETabMarketRoutes.MarketDetailV2 &&
+            route.name !== ETabMarketRoutes.MarketNativeDetail,
+        );
+        if (routes.length === stack.routes.length) return;
 
-          // If all routes would be removed, clear all
-          if (filteredRoutes.length === 0) {
-            return StackActions.pop(state.routes.length);
-          }
-
-          return CommonActions.reset({
-            ...state,
-            routes: filteredRoutes,
-            index: filteredRoutes.length - 1,
-          });
-        });
+        const action = routes.length
+          ? CommonActions.reset({ ...stack, routes, index: routes.length - 1 })
+          : StackActions.pop(stack.routes.length);
+        appNavigation.dispatch({ ...action, target: stack.key });
       };
       appEventBus.on(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
       appEventBus.on(

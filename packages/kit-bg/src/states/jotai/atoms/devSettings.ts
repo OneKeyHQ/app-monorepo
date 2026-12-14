@@ -95,8 +95,8 @@ export interface IDevSettings {
   showWebviewDevTools?: boolean;
   // strict signature alert display
   strictSignatureAlert?: boolean;
-  // the redesigned confirm page body
-  newConfirmLayout?: boolean;
+  // go back to the confirm page from before the redesign
+  legacyConfirmLayout?: boolean;
   // enable analytics requests in dev environment
   enableAnalyticsRequest?: boolean;
   autoNavigation?: {
@@ -184,6 +184,10 @@ export interface IDevSettings {
   // it; an unset phase follows the release. Only honored while dev mode is
   // enabled.
   earnPhonePhases?: Partial<Record<IEarnPhonePhaseName, boolean>>;
+  // Stop Swap from asking Gas Account to sponsor an approve + swap sequence
+  // (OK-68612). The request is on by default while dev mode is enabled and is
+  // never made outside it.
+  disableSwapGasAccountApproveSequence?: boolean;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -218,6 +222,14 @@ export function getDevSettingsIgnoreReviewControl(
   return Boolean(devSettings.settings?.ignoreReviewControl);
 }
 
+// The redesigned confirm page is what everyone gets. A developer can switch
+// back to the page from before the redesign to compare the two.
+export function getDevSettingsNewConfirmLayout(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  return !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout);
+}
+
 export function getDevSettingsForceEarnClientFeatures(
   devSettings: IDevSettingsPersistAtom,
 ) {
@@ -238,6 +250,18 @@ export function getDevSettingsSkipInsufficientBalanceCheck(
     devSettings.settings?.skipInsufficientBalanceCheckWhenSignOnly,
   );
 }
+
+// Dev-only until the sequence's send path is released: without dev mode the
+// approve + swap batch estimate never carries the Gas Account fields.
+export function getDevSettingsSwapGasAccountApproveSequenceEnabled(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return devSettings.settings?.disableSwapGasAccountApproveSequence !== true;
+}
+
 export const {
   target: devSettingsPersistAtom,
   use: useDevSettingsPersistAtom,
@@ -254,7 +278,7 @@ export const {
       disableAllShortcuts: false,
       webviewDebuggingEnabled: false,
       strictSignatureAlert: false,
-      newConfirmLayout: false,
+      legacyConfirmLayout: false,
       enableAnalyticsRequest: false,
       enableKeylessDebugInfo: false,
       enableBotWalletFeature: false,

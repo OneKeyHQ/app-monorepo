@@ -15,7 +15,6 @@ import {
 } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ETranslationsMock } from '@onekeyhq/shared/src/locale/enum/translationsMock';
 import { sortTransactionSecurityFeatures } from '@onekeyhq/shared/src/utils/transactionSecurityUtils';
 import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 import type { IHostSecurity } from '@onekeyhq/shared/types/discovery';
@@ -185,18 +184,15 @@ function getSourceVerdictText(intl: IntlShape, level: EHostSecurityLevel) {
       return intl.formatMessage({ id: ETranslations.global_malicious });
     case Medium:
       return intl.formatMessage({
-        id: ETranslationsMock.sign_guard_source_suspicious,
-        defaultMessage: ETranslationsMock.sign_guard_source_suspicious,
+        id: ETranslations.sign_guard_source_suspicious__title,
       });
     case Security:
       return intl.formatMessage({
-        id: ETranslationsMock.sign_guard_source_no_risk_found,
-        defaultMessage: ETranslationsMock.sign_guard_source_no_risk_found,
+        id: ETranslations.sign_guard_source_no_risk_found__title,
       });
     default:
       return intl.formatMessage({
-        id: ETranslationsMock.sign_guard_source_no_record,
-        defaultMessage: ETranslationsMock.sign_guard_source_no_record,
+        id: ETranslations.sign_guard_source_no_record__title,
       });
   }
 }

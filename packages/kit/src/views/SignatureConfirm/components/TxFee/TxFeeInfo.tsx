@@ -3589,6 +3589,12 @@ function TxFeeInfo(props: IProps) {
             },
           )
         : undefined;
+    // A sponsored fee has no choices: its row opens what today's page opens from it, who pays the fee and why it may
+    // confirm later.
+    const openSponsoredInfo =
+      shouldShowFreeBadge && !isRowEditable && !stickyFeeError
+        ? handleShowSponsoredInfo
+        : undefined;
     // In the desktop modal, the fee's choices drop down under its value; elsewhere they are pushed in place.
     const renderRow = (
       rowOnPress: (() => void) | undefined,
@@ -3611,7 +3617,9 @@ function TxFeeInfo(props: IProps) {
         }
         onPress={rowOnPress}
         valueRef={valueRef}
-        trailingIcon="ChevronGrabberVerOutline"
+        trailingIcon={
+          openSponsoredInfo ? undefined : 'ChevronGrabberVerOutline'
+        }
         // The label reads with the money, the fee's first line, as To's does with its address.
         alignTop
       >
@@ -3634,7 +3642,7 @@ function TxFeeInfo(props: IProps) {
         {isRowEditable && onOpenChoices ? (
           <TxFeeMenu onOpenPage={onOpenChoices}>{renderRow}</TxFeeMenu>
         ) : (
-          renderRow(isRowEditable ? handlePress : undefined)
+          renderRow(isRowEditable ? handlePress : openSponsoredInfo)
         )}
         {estimateErrorNotice ? (
           <YStack pb="$3">{estimateErrorNotice}</YStack>

@@ -17,6 +17,7 @@ import {
   XStack,
   YStack,
   rootNavigationRef,
+  useIsSplitMainActive,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
@@ -204,6 +205,11 @@ let homePerpsNavigationInFlight = false;
 
 function useOpenPerpAsset() {
   const navigation = useAppNavigation();
+  const splitMain = useIsSplitMainActive();
+  const splitMainRef = useRef(splitMain);
+  useLayoutEffect(() => {
+    splitMainRef.current = splitMain;
+  }, [splitMain]);
   const { isFocused, addListener } = useNavigation();
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
   const generation = useRef(0);
@@ -313,7 +319,7 @@ function useOpenPerpAsset() {
             }, 0);
           }
           if (simple && mode === 'perp') {
-            navigation.pushModal(EModalRoutes.PerpModal, {
+            const details = {
               screen: EModalPerpRoutes.MobilePerpSimpleMarket,
               params: {
                 coin,
@@ -321,7 +327,15 @@ function useOpenPerpAsset() {
                   ? { initialPortfolioTab: 'positions' as const }
                   : {}),
               },
-            });
+            } as const;
+            if (splitMainRef.current) {
+              rootNavigationRef.current?.navigate(ERootRoutes.Main, {
+                screen: ETabRoutes.Perp,
+                params: { ...details, initial: false },
+              });
+            } else {
+              navigation.pushModal(EModalRoutes.PerpModal, details);
+            }
             return;
           }
           if (platformEnv.isNative && openMarket) {

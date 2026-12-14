@@ -71,8 +71,10 @@ import {
 import {
   SWAP_INCOGNITO_QUOTE_PROVIDER_COUNT_CAP,
   getSwapQuoteEventProgressTotalCount,
+  getSwapQuoteInputScope,
   getSwapQuoteProgressState,
   hasRequiredXmrQuoteAddresses,
+  hasSwapQuoteAllowanceMismatch,
   hasSwapQuoteEventTotalCount,
   isSwapNoProviderSupportsTrade,
   isSwapOrBridgeQuoteType,
@@ -80,6 +82,7 @@ import {
   isSwapQuoteInputAmountMatched,
   isSwapQuoteInputAmountValid,
   isSwapQuoteManualRefreshRequired,
+  isSwapQuotePairMatched,
   isSwapQuoteRequestForCurrentInput,
   isSwapZeroProviderQuoteCompleted,
   selectSwapPreviousActionableQuote,
@@ -109,10 +112,7 @@ import {
   isCurrentSwapAccountNetworkUnsupportedAlert,
   shouldAllowSwapNoConnectWalletWarning,
 } from '../utils/swapNoWalletWarningGuard';
-import {
-  getStockQuoteTradeControl,
-  isStockQuoteInputAmountMatched,
-} from '../utils/swapStockTradeControl';
+import { getStockQuoteTradeControl } from '../utils/swapStockTradeControl';
 
 import { hasValidStockBalanceForTrade } from './swapStockChannelUtils';
 import { useSwapAddressInfo } from './useSwapAccount';
@@ -328,78 +328,16 @@ export function useSwapQuoteProgressState() {
   const [currentEventProviderKeys] = useSwapQuoteCurrentEventProviderKeysAtom();
 
   const scopedPreviousQuoteList = useMemo(() => {
-    const list = quoteList.filter((quote) => {
-      if (!fromToken || !toToken) {
-        return false;
-      }
-      if (
-        !equalTokenNoCaseSensitive({
-          token1: quote.fromTokenInfo,
-          token2: fromToken,
-        }) ||
-        !equalTokenNoCaseSensitive({
-          token1: quote.toTokenInfo,
-          token2: toToken,
-        })
-      ) {
-        return false;
-      }
-      if (
-        swapTypeSwitch === ESwapTabSwitchType.STOCK &&
-        quote.protocol !== EProtocolOfExchange.STOCK
-      ) {
-        return false;
-      }
-      if (
-        swapTypeSwitch === ESwapTabSwitchType.LIMIT &&
-        quote.protocol !== EProtocolOfExchange.LIMIT
-      ) {
-        return false;
-      }
-      if (
-        swapTypeSwitch !== ESwapTabSwitchType.STOCK &&
-        swapTypeSwitch !== ESwapTabSwitchType.LIMIT &&
-        (quote.protocol === EProtocolOfExchange.STOCK ||
-          quote.protocol === EProtocolOfExchange.LIMIT)
-      ) {
-        return false;
-      }
-      const inputAmountMatched =
-        swapTypeSwitch === ESwapTabSwitchType.STOCK
-          ? isStockQuoteInputAmountMatched({
-              quote,
-              fromAmount:
-                getSwapRawInputAmount(
-                  fromTokenAmount.value,
-                  fromToken,
-                  'down',
-                ) ?? '',
-              toAmount:
-                getSwapRawInputAmount(toTokenAmount.value, toToken, 'up') ?? '',
-            })
-          : isSwapQuoteInputAmountMatched({
-              quote,
-              fromAmount:
-                getSwapRawInputAmount(
-                  fromTokenAmount.value,
-                  fromToken,
-                  'down',
-                ) ?? '',
-              toAmount:
-                getSwapRawInputAmount(toTokenAmount.value, toToken, 'up') ?? '',
-            });
-      const inputAmount =
-        quote.kind === ESwapQuoteKind.BUY
-          ? toTokenAmount.value
-          : fromTokenAmount.value;
-      return Boolean(inputAmount && inputAmountMatched);
+    const scope = getSwapQuoteInputScope({
+      fromToken,
+      toToken,
+      fromAmount: fromTokenAmount.value,
+      toAmount: toTokenAmount.value,
+      swapType: swapTypeSwitch,
     });
-    return sortSwapQuotes(list, {
+    return sortSwapQuotes(quoteList.filter(scope.matches), {
       sort: ESwapProviderSort.RECOMMENDED,
-      fromTokenAmount: fromToken
-        ? (getSwapRawInputAmount(fromTokenAmount.value, fromToken, 'down') ??
-          '')
-        : '',
+      fromTokenAmount: scope.rawFromAmount ?? '',
     });
   }, [
     fromToken,
@@ -596,18 +534,12 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       quoteCurrentSelect?.kind === ESwapQuoteKind.BUY
         ? toTokenAmount.value
         : fromTokenAmount.value;
-    const inputAmountMatched =
-      swapTypeSwitchValue === ESwapTabSwitchType.STOCK
-        ? isStockQuoteInputAmountMatched({
-            quote: quoteCurrentSelect,
-            fromAmount: rawFromAmount ?? '',
-            toAmount: rawToAmount ?? '',
-          })
-        : isSwapQuoteInputAmountMatched({
-            quote: quoteCurrentSelect,
-            fromAmount: rawFromAmount ?? '',
-            toAmount: rawToAmount ?? '',
-          });
+    const inputAmountMatched = isSwapQuoteInputAmountMatched({
+      quote: quoteCurrentSelect,
+      swapType: swapTypeSwitchValue,
+      fromAmount: rawFromAmount ?? '',
+      toAmount: rawToAmount ?? '',
+    });
     return Boolean(quoteCurrentSelect && inputAmount && !inputAmountMatched);
   }, [
     fromTokenAmount.value,
@@ -617,25 +549,9 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
     swapTypeSwitchValue,
     toTokenAmount.value,
   ]);
-  // Pair identity must match the quote ingestion path, which accepts quotes
-  // via equalTokenNoCaseSensitive (e.g. checksum vs lowercase EVM contract
-  // addresses); a raw !== compare would flag those quotes as a stale pair.
-  const quoteResultPairNoMatch = useMemo(
-    () =>
-      Boolean(
-        quoteCurrentSelect &&
-        !(
-          equalTokenNoCaseSensitive({
-            token1: quoteCurrentSelect.fromTokenInfo,
-            token2: fromToken,
-          }) &&
-          equalTokenNoCaseSensitive({
-            token1: quoteCurrentSelect.toTokenInfo,
-            token2: toToken,
-          })
-        ),
-      ),
-    [fromToken, quoteCurrentSelect, toToken],
+  const quoteResultPairNoMatch = Boolean(
+    quoteCurrentSelect &&
+    !isSwapQuotePairMatched(quoteCurrentSelect, fromToken, toToken),
   );
   const quoteKind =
     swapTypeSwitchValue === ESwapTabSwitchType.LIMIT &&
@@ -671,23 +587,10 @@ export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
       toTokenAmount,
     ],
   );
-  const quoteResultNoMatch = useMemo(
-    () =>
-      Boolean(
-        quoteResultPairNoMatch ||
-        quoteInputAmountNoMatch ||
-        (quoteCurrentSelect?.protocol !== EProtocolOfExchange.LIMIT &&
-          quoteCurrentSelect?.kind === ESwapQuoteKind.SELL &&
-          quoteCurrentSelect?.allowanceResult &&
-          quoteCurrentSelect.allowanceResult.amount !== rawFromAmount),
-      ),
-    [
-      rawFromAmount,
-      quoteCurrentSelect,
-      quoteInputAmountNoMatch,
-      quoteResultPairNoMatch,
-    ],
-  );
+  const quoteResultNoMatch =
+    quoteResultPairNoMatch ||
+    quoteInputAmountNoMatch ||
+    hasSwapQuoteAllowanceMismatch(quoteCurrentSelect, rawFromAmount);
   const quoteResultNoMatchDebounce = useDebounce(quoteResultNoMatch, 10);
   const isQuoteEventSettlingForAction =
     isSwapOrBridgeQuote &&

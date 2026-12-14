@@ -1,8 +1,16 @@
 import { EEarnProviderEnum } from '../../types/earn';
-import { normalizeToEarnProvider } from '../../types/earn/earnProvider.constants';
+import {
+  getEarnProviderDisplayName,
+  getImportFromToken,
+  isSupportStaking,
+  normalizeToEarnProvider,
+  normalizeToEarnSymbol,
+} from '../../types/earn/earnProvider.constants';
 import { EApproveType } from '../../types/staking';
 import { getNetworkIdsMap } from '../config/networkIds';
 import {
+  ArbitrumUSDC,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   MorphoBaseBundlerContract,
   MorphoBundlerContract,
@@ -778,5 +786,45 @@ describe('Earn permit payload verification', () => {
     expect(checkDai).not.toThrow();
     payload.message.holder = token.address;
     expect(checkDai).toThrow();
+  });
+});
+
+describe('earnUtils USD.AI provider behavior', () => {
+  it('recognizes usdai as a vault-based queued-withdrawal provider on Arbitrum', () => {
+    expect(earnUtils.getEarnProviderEnumKey('usdai')).toBe('USDai');
+    expect(earnUtils.isUSDaiProvider({ providerName: 'usdai' })).toBe(true);
+    expect(earnUtils.isUSDaiProvider({ providerName: 'USDAI' })).toBe(true);
+    expect(earnUtils.isVaultBasedProvider({ providerName: 'usdai' })).toBe(
+      true,
+    );
+    expect(
+      earnUtils.shouldSendEarnProtocolVault({ providerName: 'usdai' }),
+    ).toBe(true);
+    expect(earnUtils.requiresEarnWithdrawPath({ providerName: 'usdai' })).toBe(
+      true,
+    );
+    expect(
+      earnUtils.isEarnWithdrawPathReady({
+        providerName: 'usdai',
+        isLoading: false,
+      }),
+    ).toBe(false);
+    expect(
+      earnUtils.isEarnWithdrawPathReady({
+        providerName: 'usdai',
+        isLoading: false,
+        withdrawType: 'queued',
+      }),
+    ).toBe(true);
+    expect(normalizeToEarnProvider('usdai')).toBe('USDai');
+    expect(getEarnProviderDisplayName('usdai')).toBe('USD.AI');
+    expect(normalizeToEarnSymbol('usdai')).toBe('USDai');
+    expect(isSupportStaking('USDai')).toBe(true);
+    expect(
+      getImportFromToken({
+        networkId: 'evm--42161',
+        tokenAddress: ArbitrumUSDai,
+      }).importFromToken?.contractAddress.toLowerCase(),
+    ).toBe(ArbitrumUSDC.toLowerCase());
   });
 });

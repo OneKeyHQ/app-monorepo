@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { PropsWithChildren } from 'react';
 
+import { useIsFocused } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
@@ -23,12 +24,14 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type { IElement } from '@onekeyhq/components';
+import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { EModalMarketRoutes } from '@onekeyhq/kit/src/views/Market/router/types';
 import {
   useSwapTradingViewChartSettingsPersistAtom,
   useSwapTradingViewIndicatorSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -67,7 +70,10 @@ import {
 } from './chartConstants';
 import { normalizeTradingViewNativeChartSettings } from './chartSettingsAdapter';
 import { getTradingViewNativeSourceLabel } from './compare/compareSourceLabel';
-import { useTradingViewNativeCompareIntervalHandoff } from './compare/useTradingViewNativeCompareIntervalHandoff';
+import {
+  isTradingViewNativeCompareLoading,
+  useTradingViewNativeCompareIntervalHandoff,
+} from './compare/useTradingViewNativeCompareIntervalHandoff';
 import { useTradingViewNativeCompareRenderData } from './compare/useTradingViewNativeCompareRenderData';
 import { useTradingViewNativeCompareSeries } from './compare/useTradingViewNativeCompareSeries';
 import {
@@ -142,7 +148,10 @@ import {
   TRADING_VIEW_NATIVE_SUB_INDICATORS,
   buildTradingViewNativeIndicatorSeries,
 } from './utils/chartIndicators';
-import { isTradingViewNativeAnyIndicator } from './utils/chartIndicators/indicatorCatalog';
+import {
+  isTradingViewNativeAnyIndicator,
+  isTradingViewNativeIndicator,
+} from './utils/chartIndicators/indicatorCatalog';
 import {
   getTradingViewNativeCurrentPriceLabel,
   getTradingViewNativeDefaultPriceDecimalPlaces,
@@ -395,6 +404,9 @@ const TradingViewNativeContent = memo(
   }: ITradingViewNativeContentProps) => {
     const intl = useIntl();
     const navigation = useAppNavigation();
+    const isPageFocused = useIsFocused();
+    const { isFocused: isTabShown } = useContext(AppPagerPageContext);
+    const [isAppLocked] = useAppIsLockedAtom();
     const hostDocument = useHostDocument();
     const themeColors = useTradingViewSettingsThemeColors();
     const controlsSlot = useContext(TradingViewNativeMultiChartControlsContext);
@@ -579,6 +591,10 @@ const TradingViewNativeContent = memo(
     } = useTradingViewNativeKLine({
       active,
       hostDocument,
+      // iOS shows the fullscreen chart on a page over this one.
+      isCovered:
+        isAppLocked ||
+        (!(isPageFocused && isTabShown) && !isNativeChartFullscreen),
       onRealtimePoint: handleRealtimePoint,
       panelId,
       source,
@@ -635,6 +651,17 @@ const TradingViewNativeContent = memo(
       symbols: chartCompareSymbols,
       view: { ...loadedChartView, compareSeriesData: loadedCompareSeriesData },
     });
+    // Compared symbols load after the chart's own candles. An opened layout
+    // waits for them too, or their lines would fill in on screen and move the
+    // panes or the percent scale.
+    const isCompareLoading =
+      isCompareEnabled &&
+      points.length > 0 &&
+      (!compareState.isReady ||
+        isTradingViewNativeCompareLoading({
+          seriesData: compareSeriesData,
+          symbols: chartCompareSymbols,
+        }));
     const chartType = useMemo(
       () =>
         resolveTradingViewNativeChartType({
@@ -1084,16 +1111,46 @@ const TradingViewNativeContent = memo(
       },
       [maxSelectableSubIndicatorCount, mobileAxes, setIndicatorSettings],
     );
+    const isStandalonePerpsChart =
+      platformEnv.isNative &&
+      storageNamespace === 'perps' &&
+      panelId === undefined;
     const handleQuickBarIndicatorPress = useCallback(
-      (indicator: ITradingViewIndicatorOption) => {
-        if (isTradingViewNativeAnyIndicator(indicator.value)) {
-          handleIndicatorChange(
-            indicator.value,
-            !activeIndicatorValues.has(indicator.value),
-          );
+      ({ value }: ITradingViewIndicatorOption) => {
+        if (!isTradingViewNativeAnyIndicator(value)) {
+          return;
         }
+        if (isStandalonePerpsChart) {
+          void setIndicatorSettings((current) => {
+            const isSelected = isTradingViewNativeIndicator(value)
+              ? getTradingViewNativeActiveMainIndicators(current).has(value)
+              : getTradingViewNativeSubIndicatorInstances(current).some(
+                  (instance) =>
+                    instance.indicator === value &&
+                    (mobileAxes
+                      ? isTradingViewNativeSubIndicatorPaneVisible(instance)
+                      : instance.isVisible !== false),
+                );
+            return updateTradingViewNativeIndicatorActiveState({
+              active: !isSelected,
+              indicator: value,
+              maxSelectableSubIndicatorCount,
+              settings: current,
+              requireVisiblePlots: mobileAxes,
+            });
+          });
+          return;
+        }
+        handleIndicatorChange(value, !activeIndicatorValues.has(value));
       },
-      [activeIndicatorValues, handleIndicatorChange],
+      [
+        activeIndicatorValues,
+        handleIndicatorChange,
+        isStandalonePerpsChart,
+        maxSelectableSubIndicatorCount,
+        mobileAxes,
+        setIndicatorSettings,
+      ],
     );
     const handleIndicatorSelectionConfirm = useCallback(
       ({
@@ -1648,6 +1705,7 @@ const TradingViewNativeContent = memo(
             !isNativeChartFullscreen,
           )}
           isSwitchingInterval={isSwitchingInterval}
+          isLoading={showChartLoadingMask || isCompareLoading}
           locale={intl.locale}
           priceAxisTickCount={
             isCompactDisplayMode
