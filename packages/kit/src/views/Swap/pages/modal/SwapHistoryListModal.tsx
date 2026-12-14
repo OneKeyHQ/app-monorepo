@@ -10,11 +10,9 @@ import {
   Dialog,
   Icon,
   Page,
-  ScrollView,
   SizableText,
   Stack,
   XStack,
-  YStack,
   useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -49,7 +47,7 @@ import {
 
 import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
 import { useSwapMarketHistoryList } from '../../hooks/useSwapMarketHistoryList';
-import { TwapDesktopOrderPanel } from '../../twap/components/TwapOrderListPanel';
+import { TwapOrderListDialogBody } from '../../twap/components/TwapOrderListPanel';
 import { useSwapTwapOrders } from '../../twap/hooks/useSwapTwapOrders';
 import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import {
@@ -618,18 +616,12 @@ const SwapHistoryListModal = ({
     );
   } else if (visibleHistoryType === EProtocolOfExchange.TWAP) {
     historyBodyContent = (
-      <Page.Body>
-        <ScrollView flex={1}>
-          <YStack p="$4">
-            <TwapDesktopOrderPanel
-              openOrders={twapOpenOrders}
-              historyOrders={twapHistoryOrders}
-              warningsByOrderId={twapWarningsByOrderId}
-              onOrderPress={handleOpenTwapOrderDetail}
-            />
-          </YStack>
-        </ScrollView>
-      </Page.Body>
+      <TwapOrderListDialogBody
+        openOrders={twapOpenOrders}
+        historyOrders={twapHistoryOrders}
+        warningsByOrderId={twapWarningsByOrderId}
+        onOrderPress={handleOpenTwapOrderDetail}
+      />
     );
   }
 

@@ -50,6 +50,16 @@ const ethToken: ISwapToken = {
   price: '1409.72',
 };
 
+const daiToken: ISwapToken = {
+  networkId: 'evm--1',
+  contractAddress: '0x6b175474e89094c44da98b954eedeac495271d0f',
+  symbol: 'DAI',
+  name: 'Dai',
+  decimals: 18,
+  price: '1',
+};
+
+let mockToToken = ethToken;
 let mockFromAmount = '3';
 let mockNumberOfParts = 2;
 let mockIntervalSeconds = 3600;
@@ -94,7 +104,7 @@ const mockSetToTokenAmount = jest.fn(
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
   useSwapSelectFromTokenAtom: () => [usdcToken],
-  useSwapSelectToTokenAtom: () => [ethToken],
+  useSwapSelectToTokenAtom: () => [mockToToken],
   useSwapFromTokenAmountAtom: () => [{ value: mockFromAmount, isInput: true }],
   useSwapToTokenAmountAtom: () => [mockToTokenAmount, mockSetToTokenAmount],
   useSwapSelectedFromTokenBalanceAtom: () => ['13.5049'],
@@ -160,10 +170,19 @@ function buildQuoteResult(toAmount: string): ISwapTwapQuoteResult {
   };
 }
 
+// Lets the 300 ms debounce fire and the mocked quote request settle.
+async function flushQuoteDebounce() {
+  await act(async () => {
+    jest.advanceTimersByTime(300);
+    await Promise.resolve();
+  });
+}
+
 describe('useSwapTwapQuote', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockToToken = ethToken;
     mockFromAmount = '3';
     mockNumberOfParts = 2;
     mockIntervalSeconds = 3600;
@@ -278,6 +297,144 @@ describe('useSwapTwapQuote', () => {
     );
     expect(result.current.quote?.toAmount).toBe('0.003333');
     expect(mockToTokenAmount.value).toBe('0.003333');
+  });
+
+  it('keeps the last quote on display while a schedule change is re-quoted, without offering it for review', async () => {
+    mockFetchTwapQuote
+      .mockResolvedValueOnce(buildQuoteResult('0.002128'))
+      .mockResolvedValueOnce(buildQuoteResult('0.002131'));
+
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    expect(result.current.quote?.toAmount).toBe('0.002128');
+
+    mockNumberOfParts = 3;
+    rerender();
+
+    expect(result.current.quote).toBeUndefined();
+    expect(result.current.displayQuote?.toAmount).toBe('0.002128');
+    expect(mockToTokenAmount.value).toBe('0.002128');
+
+    await flushQuoteDebounce();
+
+    expect(result.current.quote?.toAmount).toBe('0.002131');
+    expect(mockToTokenAmount.value).toBe('0.002131');
+  });
+
+  it('follows a newly typed amount at the last quoted rate until its own quote arrives', async () => {
+    mockFetchTwapQuote
+      .mockResolvedValueOnce(buildQuoteResult('0.002'))
+      .mockResolvedValueOnce({
+        ...buildQuoteResult('0.003991'),
+        fromAmount: '6',
+      });
+
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    expect(mockToTokenAmount.value).toBe('0.002');
+
+    mockFromAmount = '6';
+    rerender();
+
+    expect(result.current.quote).toBeUndefined();
+    expect(mockToTokenAmount.value).toBe('0.004');
+
+    await flushQuoteDebounce();
+
+    expect(result.current.quote?.toAmount).toBe('0.003991');
+    expect(mockToTokenAmount.value).toBe('0.003991');
+  });
+
+  it('drops the displayed quote when the token pair changes', async () => {
+    mockFetchTwapQuote.mockResolvedValueOnce(buildQuoteResult('0.002128'));
+
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    expect(mockToTokenAmount.value).toBe('0.002128');
+
+    mockToToken = daiToken;
+    rerender();
+
+    expect(result.current.quote).toBeUndefined();
+    expect(result.current.displayQuote).toBeUndefined();
+    expect(mockToTokenAmount.value).toBe('');
+  });
+
+  it('does not offer an earlier quote for review again when the form comes back to it', async () => {
+    let resolveLatest: ((res: ISwapTwapQuoteResult) => void) | undefined;
+    mockFetchTwapQuote
+      .mockResolvedValueOnce(buildQuoteResult('0.002'))
+      .mockImplementation(
+        () =>
+          new Promise<ISwapTwapQuoteResult>((resolve) => {
+            resolveLatest = resolve;
+          }),
+      );
+
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    expect(result.current.quote?.toAmount).toBe('0.002');
+
+    mockFromAmount = '6';
+    rerender();
+    await flushQuoteDebounce();
+
+    // Back to 3 before the quote for 6 arrives: the first quote may only be
+    // shown, not reviewed.
+    mockFromAmount = '3';
+    rerender();
+    expect(result.current.quote).toBeUndefined();
+    expect(result.current.displayQuote?.toAmount).toBe('0.002');
+    expect(mockToTokenAmount.value).toBe('0.002');
+
+    await flushQuoteDebounce();
+    expect(result.current.quoteLoading).toBe(true);
+    expect(result.current.quote).toBeUndefined();
+
+    await act(async () => {
+      resolveLatest?.(buildQuoteResult('0.002001'));
+      await Promise.resolve();
+    });
+    expect(result.current.quote?.toAmount).toBe('0.002001');
+  });
+
+  it('keeps the shown rate on the amount it was quoted for when the quote has no fromAmount', async () => {
+    mockFetchTwapQuote
+      .mockResolvedValueOnce({
+        ...buildQuoteResult('0.002'),
+        fromAmount: undefined,
+      })
+      .mockImplementation(() => new Promise<ISwapTwapQuoteResult>(() => {}));
+
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+
+    mockFromAmount = '6';
+    rerender();
+
+    // 0.002 was quoted for 3, so the rate must still read 3 -> 0.002.
+    expect(result.current.displayQuote?.toAmount).toBe('0.002');
+    expect(result.current.displayQuote?.fromAmount).toBe('3');
+  });
+
+  it('does not show the previous total when the new amount is tiny next to the quoted one', async () => {
+    mockFromAmount = '1000';
+    mockFetchTwapQuote
+      .mockResolvedValueOnce({
+        ...buildQuoteResult('0.5'),
+        fromAmount: '1000',
+      })
+      .mockImplementation(() => new Promise<ISwapTwapQuoteResult>(() => {}));
+
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    expect(mockToTokenAmount.value).toBe('0.5');
+
+    mockFromAmount = '0.000000000000000001';
+    rerender();
+
+    expect(result.current.displayToAmount).not.toBe('0.5');
+    expect(mockToTokenAmount.value).toBe('0');
   });
 
   it('invalidates an in-flight TWAP quote on unmount so it neither overwrites Market toTokenAmount nor restarts polling', async () => {
