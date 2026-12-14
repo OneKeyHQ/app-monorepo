@@ -22,6 +22,7 @@ import {
   EPageType,
   Page,
   Toast,
+  XStack,
   YStack,
   rootNavigationRef,
   useInModalDialog,
@@ -230,7 +231,10 @@ import {
   shouldCloseSwapReviewOnFocusLoss,
 } from '../../utils/swapReviewState';
 import { getSwapAnalyticsTokenListType } from '../../utils/swapStockAnalytics';
-import { getSwapTradePaneLayout } from '../../utils/swapTradePaneLayout';
+import {
+  getSwapTradePaneLayout,
+  isSwapHeaderBesidePane,
+} from '../../utils/swapTradePaneLayout';
 import {
   getSwapExecutionTypeFromQuoteResult,
   isSwapProModeActive,
@@ -267,7 +271,13 @@ import {
   SwapStockDesktopContainer,
   SwapStockMobileContainer,
 } from './SwapStockDesktopContainer';
-import SwapSwapMbContainer from './SwapSwapMbContainer';
+import SwapSwapMbContainer, {
+  SWAP_TWO_PANE_FORM_GROW,
+  SWAP_TWO_PANE_FORM_WIDTH,
+  SWAP_TWO_PANE_GAP,
+  SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH,
+  SWAP_TWO_PANE_MIN_PANEL_WIDTH,
+} from './SwapSwapMbContainer';
 import SwapTipsContainer from './SwapTipsContainer';
 import { StockReceiveSnapshotProvider } from './useStockReceiveDisplaySnapshot';
 
@@ -313,6 +323,8 @@ type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
 
 const SWAP_CONTENT_ENTER_STYLE = { opacity: 0 } as const;
 const SWAP_HEADER_ROW_HEIGHT = 56;
+// The page's $2 gap between the header and the content, in points.
+const SWAP_HEADER_CONTENT_GAP = 8;
 // The $5 page padding beside the form, in points.
 const SWAP_FOLDABLE_PAGE_PADDING = 20;
 // Widest a tab without a second pane grows on a foldable iPhone screen that
@@ -2360,15 +2372,7 @@ const SwapMainLoad = ({
   // edges. Those screens get two panes instead: the form, and beside it the
   // tab's own detail. Embedded panels are sized by their host.
   const isTwoColumnWindow = useIsInPageTwoColumn();
-  const {
-    usesFoldableWrapper,
-    providerPane,
-    chartPane,
-    twapPane,
-    hideSecondPane,
-    capSinglePane,
-    evenPanes,
-  } = getSwapTradePaneLayout({
+  const tradePaneLayout = getSwapTradePaneLayout({
     isFoldableIPhone: isFoldableIPhone(),
     isIPad: !!platformEnv.isNativeIOSPad,
     isTwoColumnWindow,
@@ -2379,6 +2383,24 @@ const SwapMainLoad = ({
     swapTypeSwitch,
     foldablePhoneWidth,
   });
+  const {
+    usesFoldableWrapper,
+    providerPane,
+    chartPane,
+    twapPane,
+    hideSecondPane,
+    capSinglePane,
+    evenPanes,
+  } = tradePaneLayout;
+  // Beside a pane the header keeps to the form's column and the content moves
+  // up into the room it leaves, so the pane starts level with the tabs; the
+  // form keeps its place by starting this far down its column.
+  const formTopInset = isSwapHeaderBesidePane({
+    layout: tradePaneLayout,
+    focusSwapPro,
+  })
+    ? SWAP_HEADER_ROW_HEIGHT + SWAP_HEADER_CONTENT_GAP
+    : undefined;
   const handleFoldableContentLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const { width } = event.nativeEvent.layout;
@@ -2499,6 +2521,7 @@ const SwapMainLoad = ({
           chartPanelCapable={chartPane}
           chartPanelHidden={hideSecondPane}
           evenPanes={evenPanes}
+          formTopInset={formTopInset}
           ticketFirst={!!platformEnv.isNativeIOSPad}
         />
       );
@@ -2522,6 +2545,7 @@ const SwapMainLoad = ({
           twoPaneCapable={twapPane}
           twoPaneHidden={hideSecondPane}
           evenPanes={evenPanes}
+          formTopInset={formTopInset}
           headerContent={
             gtLg &&
             pageType !== EPageType.modal &&
@@ -2631,6 +2655,7 @@ const SwapMainLoad = ({
         providerPanelCapable={providerPane}
         providerPanelHidden={hideSecondPane}
         evenPanes={evenPanes}
+        formTopInset={formTopInset}
         autoFocusFromInput={autoFocusFromInput}
       />
     );
@@ -2681,6 +2706,7 @@ const SwapMainLoad = ({
     twapPane,
     hideSecondPane,
     evenPanes,
+    formTopInset,
   ]);
 
   // Desktop: show provider panel on the right side, need wider layout
@@ -2775,6 +2801,45 @@ const SwapMainLoad = ({
         }
       />
     );
+    if (!shouldRenderDesktopSwapHeader && usesFoldableWrapper) {
+      // Laid out like the trade row below it, so beside a pane the header
+      // ends where the form does. Without a pane the spacer wraps under the
+      // header with no height and the header spans the page; it keeps its
+      // parent either way, so turning the iPad never remounts it.
+      return (
+        <XStack
+          flexWrap="wrap"
+          columnGap={SWAP_TWO_PANE_GAP}
+          px={SWAP_FOLDABLE_PAGE_PADDING}
+          zIndex={1}
+          pointerEvents="box-none"
+        >
+          <YStack
+            flexGrow={SWAP_TWO_PANE_FORM_GROW}
+            flexShrink={1}
+            flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
+            minWidth={0}
+          >
+            {/* The header pads itself like the page; the content scrolls
+                under it, so it hides what passes beneath. */}
+            <YStack mx={-SWAP_FOLDABLE_PAGE_PADDING} bg="$bgApp">
+              {header}
+            </YStack>
+          </YStack>
+          <YStack
+            flexGrow={SWAP_TWO_PANE_FORM_GROW}
+            flexShrink={1}
+            width={
+              formTopInset
+                ? SWAP_TWO_PANE_MIN_PANEL_WIDTH
+                : SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH
+            }
+            minWidth={0}
+            pointerEvents="none"
+          />
+        </XStack>
+      );
+    }
     if (!shouldRenderDesktopSwapHeader) {
       return header;
     }
@@ -2883,6 +2948,7 @@ const SwapMainLoad = ({
               flex={1}
               minHeight={0}
               width="100%"
+              mt={formTopInset ? -formTopInset : 0}
               onLayout={handleFoldableContentLayout}
             >
               <YStack

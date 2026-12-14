@@ -413,6 +413,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   onOrderPress,
   defaultTab = 'open',
   fillHeight,
+  borderless,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
@@ -422,6 +423,9 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   // Take the height of the slot it sits in (beside the form on a landscape
   // iPad) instead of sizing to its own bounds.
   fillHeight?: boolean;
+  // No border or padding: the tabs and orders line up with the page's
+  // columns and the tabs sit level with the page's own (an iPad in landscape).
+  borderless?: boolean;
 }) {
   const intl = useIntl();
   const [activeTab, setActiveTab] = useState<ITwapOrderPanelTab>(defaultTab);
@@ -447,12 +451,12 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
 
   return (
     <YStack
-      px="$5"
-      pt="$5"
+      px={borderless ? '$0' : '$5'}
+      pt={borderless ? '$0' : '$5'}
       pb="$5"
       gap="$3"
       borderRadius="$5"
-      borderWidth={1}
+      borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
       flex={fillHeight ? 1 : undefined}
       minHeight={362}

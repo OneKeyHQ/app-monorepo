@@ -111,6 +111,9 @@ interface ISwapTwapContainerProps {
   twoPaneHidden?: boolean;
   // The form and the side pane share the row evenly (iPad).
   evenPanes?: boolean;
+  // The header sits above the form only, this tall, so the side pane starts
+  // at the top of the page (an iPad in landscape).
+  formTopInset?: number;
 }
 
 const SwapTwapContainer = memo(function SwapTwapContainer({
@@ -133,6 +136,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   twoPaneCapable,
   twoPaneHidden,
   evenPanes,
+  formTopInset,
 }: ISwapTwapContainerProps) {
   const intl = useIntl();
   const { gtLg } = useMedia();
@@ -510,7 +514,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       ref={scrollViewRef}
       bottomOffset={bottomOffset}
     >
-      {hideSwapTips ? null : <SwapTipsContainer pageType={pageType} />}
+      {hideSwapTips || formTopInset ? null : (
+        <SwapTipsContainer pageType={pageType} />
+      )}
       {headerContent && !hasExternalHeader ? (
         <YStack pt="$8" pb="$4">
           {headerContent}
@@ -550,8 +556,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
               flexShrink={1}
               flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
               minWidth={0}
+              pt={formTopInset ?? 0}
               gap="$4"
             >
+              {formTopInset && !hideSwapTips ? (
+                <SwapTipsContainer pageType={pageType} />
+              ) : null}
               {mobileFormControls}
               {thirdPartyNotice}
             </YStack>
@@ -569,6 +579,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             >
               {twoPaneShown && hasPositiveAmount ? (
                 <TwapSchedulePreviewCard
+                  borderless={!!formTopInset}
                   fromToken={fromToken}
                   toToken={toToken}
                   fromAmount={fromAmount}
@@ -595,6 +606,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
                     fillHeight
+                    borderless={!!formTopInset}
                   />
                 </YStack>
               ) : null}

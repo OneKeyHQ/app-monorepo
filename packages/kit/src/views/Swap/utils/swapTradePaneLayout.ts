@@ -98,3 +98,21 @@ export function isProviderListBesideForm({
       swapTypeSwitch === ESwapTabSwitchType.BRIDGE)
   );
 }
+
+// On an iPad in landscape the tab row keeps to the form's column, so the pane
+// beside the form starts at the top of the page, level with the tabs. Pro mode
+// has no pane, and a hidden pane leaves the form the whole page.
+export function isSwapHeaderBesidePane({
+  layout,
+  focusSwapPro,
+}: {
+  layout: ISwapTradePaneLayout;
+  focusSwapPro: boolean;
+}): boolean {
+  return (
+    layout.evenPanes &&
+    !layout.hideSecondPane &&
+    !focusSwapPro &&
+    (layout.providerPane || layout.chartPane || layout.twapPane)
+  );
+}

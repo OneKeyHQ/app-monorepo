@@ -121,6 +121,9 @@ interface ISwapSwapMbContainerProps {
   // The form and the panel share the row evenly (iPad) instead of the form
   // keeping its folded-screen width.
   evenPanes?: boolean;
+  // The header sits above the form only, this tall, so the panel starts at
+  // the top of the page (an iPad in landscape).
+  formTopInset?: number;
   autoFocusFromInput?: boolean;
 }
 
@@ -155,6 +158,7 @@ const SwapSwapMbContainer = ({
   providerPanelCapable,
   providerPanelHidden,
   evenPanes,
+  formTopInset,
   autoFocusFromInput,
 }: ISwapSwapMbContainerProps) => {
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -268,7 +272,7 @@ const SwapSwapMbContainer = ({
       contentContainerStyle={{ paddingBottom: tabBarHeight }}
       bottomOffset={bottomOffset}
     >
-      <SwapTipsContainer pageType={swapTipsPageType} />
+      {formTopInset ? null : <SwapTipsContainer pageType={swapTipsPageType} />}
       <YStack
         pt="$2.5"
         px="$5"
@@ -300,8 +304,12 @@ const SwapSwapMbContainer = ({
               flexShrink={1}
               flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
               minWidth={0}
+              pt={formTopInset ?? 0}
               gap="$5"
             >
+              {formTopInset ? (
+                <SwapTipsContainer pageType={swapTipsPageType} />
+              ) : null}
               {formContent}
             </YStack>
             {/* The slot has no height of its own, so the form alone sets
@@ -336,10 +344,12 @@ const SwapSwapMbContainer = ({
                 {isLimitMode ? (
                   <LimitDesktopOrderPanel
                     onOpenOrdersClick={onOpenOrdersClick}
+                    borderless={!!formTopInset}
                   />
                 ) : (
                   <SwapProviderListPanel
                     compact
+                    borderless={!!formTopInset}
                     refreshAction={refreshAction}
                     hasXmrQuoteAddresses={hasXmrQuoteAddresses}
                   />

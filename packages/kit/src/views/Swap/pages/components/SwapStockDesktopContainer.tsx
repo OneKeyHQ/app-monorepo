@@ -223,6 +223,9 @@ interface ISwapStockDesktopContainerProps {
   // The ticket and the chart share the row evenly (iPad) instead of the
   // ticket keeping its folded-screen width.
   evenPanes?: boolean;
+  // The header sits above the ticket only, this tall, so the chart starts at
+  // the top of the page (an iPad in landscape).
+  formTopInset?: number;
 }
 
 type ISwapStockMobileContainerProps = ISwapStockDesktopContainerProps & {
@@ -1738,6 +1741,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     chartPanelHidden,
     ticketFirst,
     evenPanes,
+    formTopInset,
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
@@ -1827,7 +1831,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       flexShrink={1}
       flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
       minWidth={0}
+      pt={formTopInset ?? 0}
     >
+      {formTopInset ? <SwapTipsContainer pageType={pageType} /> : null}
       {stockTradeTicket}
     </YStack>
   );
@@ -1860,7 +1866,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       // puts away
       onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
     >
-      {embedded ? null : <SwapTipsContainer pageType={pageType} />}
+      {embedded || formTopInset ? null : (
+        <SwapTipsContainer pageType={pageType} />
+      )}
       <YStack
         testID={SwapTestIDs.stockMobileContainer}
         // pt $1 + the header pill's py $1 puts the stock symbol at the same
@@ -1907,6 +1915,8 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
                     : STOCK_TWO_PANE_MIN_CHART_WIDTH
                 }
                 minWidth={0}
+                // Level with the page's tabs when it starts at the top
+                pt={formTopInset ? '$1' : '$0'}
               >
                 {ticketFirst && chartPanelHidden ? null : (
                   <SwapStockMobileHeader statusBesideTicker />

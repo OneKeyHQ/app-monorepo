@@ -3,6 +3,7 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import {
   getSwapTradePaneLayout,
   isProviderListBesideForm,
+  isSwapHeaderBesidePane,
 } from './swapTradePaneLayout';
 
 type IArgs = Parameters<typeof getSwapTradePaneLayout>[0];
@@ -216,6 +217,63 @@ describe('isProviderListBesideForm', () => {
       isProviderListBesideForm({
         panelShown: false,
         swapTypeSwitch: ESwapTabSwitchType.SWAP,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('isSwapHeaderBesidePane', () => {
+  // The tab row keeps to the form's column so the pane beside the form can
+  // start at the top of the page, level with the tabs.
+  it.each([
+    ESwapTabSwitchType.SWAP,
+    ESwapTabSwitchType.LIMIT,
+    ESwapTabSwitchType.STOCK,
+    ESwapTabSwitchType.TWAP,
+  ])(
+    'keeps the iPad landscape %s header to the form column',
+    (swapTypeSwitch) => {
+      expect(
+        isSwapHeaderBesidePane({
+          layout: getSwapTradePaneLayout({ ...iPadLandscape, swapTypeSwitch }),
+          focusSwapPro: false,
+        }),
+      ).toBe(true);
+    },
+  );
+
+  it('spans the page on an upright iPad, where the pane is hidden', () => {
+    expect(
+      isSwapHeaderBesidePane({
+        layout: getSwapTradePaneLayout({
+          ...iPadPortrait,
+          swapTypeSwitch: ESwapTabSwitchType.SWAP,
+        }),
+        focusSwapPro: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('spans the page in Pro mode, which has no pane', () => {
+    expect(
+      isSwapHeaderBesidePane({
+        layout: getSwapTradePaneLayout({
+          ...iPadLandscape,
+          swapTypeSwitch: ESwapTabSwitchType.SWAP,
+        }),
+        focusSwapPro: true,
+      }),
+    ).toBe(false);
+  });
+
+  it('spans the page on a foldable iPhone, whose form keeps its folded width', () => {
+    expect(
+      isSwapHeaderBesidePane({
+        layout: getSwapTradePaneLayout({
+          ...foldable,
+          swapTypeSwitch: ESwapTabSwitchType.SWAP,
+        }),
+        focusSwapPro: false,
       }),
     ).toBe(false);
   });

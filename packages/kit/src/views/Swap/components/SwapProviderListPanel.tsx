@@ -77,6 +77,9 @@ interface ISwapProviderListPanelProps {
   // instead of the desktop min/max, and uses the form cards' radius, paddings
   // and label size so the two columns line up.
   compact?: boolean;
+  // Compact, with no border or side padding: the panel's title and cards
+  // line up with the page's columns (an iPad in landscape).
+  borderless?: boolean;
 }
 
 // No halo in compact mode. On iOS a shadow on a view without a background is
@@ -235,8 +238,12 @@ const SwapProviderListPanel = ({
   refreshAction,
   hasXmrQuoteAddresses,
   compact,
+  borderless,
 }: ISwapProviderListPanelProps) => {
   const intl = useIntl();
+  const compactInsetX = borderless ? '$0' : '$3.5';
+  let initialStateInsetX: '$0' | '$5' | '$10' = '$10';
+  if (compact) initialStateInsetX = borderless ? '$0' : '$5';
   const [swapSortedList] = useSwapSortedQuoteListAtom();
   const [fromTokenAmount] = useSwapFromTokenAmountAtom();
   const [toTokenAmount] = useSwapToTokenAmountAtom();
@@ -569,7 +576,7 @@ const SwapProviderListPanel = ({
     () => (
       <XStack
         overflow="hidden"
-        px={compact ? '$5' : '$10'}
+        px={initialStateInsetX}
         py={compact ? '$5' : '$12'}
         gap="$4"
         justifyContent="space-between"
@@ -638,7 +645,7 @@ const SwapProviderListPanel = ({
         </YStack>
       </XStack>
     ),
-    [compact, intl],
+    [compact, initialStateInsetX, intl],
   );
 
   const hasFromAndToToken = fromToken && toToken;
@@ -733,7 +740,10 @@ const SwapProviderListPanel = ({
           transition={{ type: 'timing', duration: 150 } as any}
           exitTransition={{ type: 'timing', duration: 0 } as any}
         >
-          <YStack px={compact ? '$3.5' : '$5'} pb={compact ? '$2' : '$5'}>
+          <YStack
+            px={compact ? compactInsetX : '$5'}
+            pb={compact ? '$2' : '$5'}
+          >
             {/* Available Providers */}
             {availableList.length > 0 ? (
               <YStack>{availableList.map((item) => renderItem(item))}</YStack>
@@ -800,7 +810,7 @@ const SwapProviderListPanel = ({
       minHeight={480}
       maxHeight={820}
       borderRadius="$6"
-      borderWidth={1}
+      borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
       elevationAndroid="$1"
       $platform-web={{
@@ -813,7 +823,7 @@ const SwapProviderListPanel = ({
     >
       {shouldShowContent ? (
         <XStack
-          px={compact ? '$3.5' : '$6'}
+          px={compact ? compactInsetX : '$6'}
           pt={compact ? '$2.5' : '$6'}
           pb={compact ? '$0' : '$3'}
           alignItems="center"
@@ -838,7 +848,7 @@ const SwapProviderListPanel = ({
 
       {/* Sort Selector */}
       {shouldShowContent && hasQuotes ? (
-        <XStack px={compact ? '$3.5' : '$5'} pt={compact ? '$2' : '$3'}>
+        <XStack px={compact ? compactInsetX : '$5'} pt={compact ? '$2' : '$3'}>
           <Select
             testID="swap-select"
             title={intl.formatMessage({

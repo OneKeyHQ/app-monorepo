@@ -18,6 +18,9 @@ type ILimitPanelTab = 'open' | 'history';
 
 interface ILimitDesktopOrderPanelProps {
   onOpenOrdersClick: (item: IFetchLimitOrderRes) => void;
+  // No border or padding: the tabs and orders line up with the page's
+  // columns and the tabs sit level with the page's own (an iPad in landscape).
+  borderless?: boolean;
 }
 
 function TabPill({
@@ -53,6 +56,7 @@ function TabPill({
 
 function LimitDesktopOrderPanel({
   onOpenOrdersClick,
+  borderless,
 }: ILimitDesktopOrderPanelProps) {
   const intl = useIntl();
   const [activeTab, setActiveTab] = useState<ILimitPanelTab>('open');
@@ -76,12 +80,12 @@ function LimitDesktopOrderPanel({
 
   return (
     <YStack
-      px="$5"
-      pt="$5"
+      px={borderless ? '$0' : '$5'}
+      pt={borderless ? '$0' : '$5'}
       pb="$5"
       gap="$3"
       borderRadius="$5"
-      borderWidth={1}
+      borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
       minHeight={362}
       maxHeight={654}
