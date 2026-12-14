@@ -2353,8 +2353,7 @@ export function useSwapBuildTx({
           if (
             lostSponsor ||
             !isSufficient ||
-            (batchFeePayer === 'user' &&
-              !isBatchWithinReviewedFees(stepGasInfos, batch.gasInfos))
+            !isBatchWithinReviewedFees(stepGasInfos, batch.gasInfos)
           ) {
             if (lostSponsor && isSufficient && reviewGuard?.isCurrent()) {
               Toast.error({

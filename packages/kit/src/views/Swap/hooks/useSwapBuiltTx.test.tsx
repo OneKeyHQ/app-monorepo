@@ -2167,6 +2167,24 @@ describe('useSwapBuildTx review rebuild', () => {
       },
     );
 
+    it('checks a higher fee even when the first preview was already self-paid', async () => {
+      mockBatchEstimateFee.mockResolvedValueOnce(userPaid);
+      const { confirm, state } = await reviewApprovalSwap();
+      mockBatchEstimateFee.mockResolvedValue({
+        ...userPaid,
+        txFees: [
+          { payer: 'user', gas: [{ gasLimit: '50000', gasPrice: '3' }] },
+          userPaid.txFees[1],
+        ],
+      });
+      await confirm();
+      expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+      expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.61');
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+    });
+
     it('blocks even approve when the balance only covers the first fee', async () => {
       const { confirm, state } = await reviewApprovalSwap();
       mockBatchEstimateFee.mockResolvedValue(userPaid);
