@@ -6,6 +6,8 @@ import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
   buildEarnBalanceNeed,
   buildEarnResumedWays,
+  buildEarnTransferNeed,
+  buildEarnTransferWays,
   buildEarnWays,
   ceilEarnWayAmount,
   computeEarnFeeShortfall,
@@ -16,6 +18,7 @@ import {
   isEarnWayShort,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
+  showsEarnFeeRow,
 } from './earnWays.utils';
 
 import type { IEarnWayNeed, IEarnWaySource } from './earnWays.types';
@@ -408,6 +411,144 @@ describe('buildEarnBalanceNeed', () => {
   });
 });
 
+describe('a whole payment (12-10)', () => {
+  const arbitrumUsdc = source('usdc-arb', 'evm--42161', usdc, '210.9782', '1');
+  const ethereumUsdc: IEarnWayNeed = {
+    token: usdc,
+    networkId: 'evm--1',
+    accountId: 'account-a',
+    walletId: 'wallet-a',
+    amount: '20',
+    held: '12.9856',
+    priceUsd: '1',
+  };
+
+  it('asks for all of it, whatever the network holds already', () => {
+    const target = {
+      token: usdc,
+      networkId: 'evm--1',
+      accountId: 'account-a',
+      walletId: 'wallet-a',
+    };
+    expect(
+      buildEarnTransferNeed({ ...target, amount: '20', balance: '12.9856' }),
+    ).toMatchObject({ amount: '20', held: '12.9856' });
+    expect(
+      buildEarnTransferNeed({ ...target, amount: '', balance: '0' }),
+    ).toMatchObject({ amount: '0', held: '0' });
+    expect(
+      buildEarnTransferNeed({ ...target, amount: '20', balance: undefined }),
+    ).toBeUndefined();
+  });
+
+  it("sends exactly the typed amount from Pay with's pick, with no margin", () => {
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '20',
+        support: everything,
+      }),
+    ).toEqual([
+      {
+        key: 'bridge:usdc-arb',
+        kind: 'bridge',
+        source: arbitrumUsdc,
+        fromAmount: '20',
+      },
+    ]);
+    // All the balance there is, as typed by Max
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '210.9782',
+        support: everything,
+      })[0]?.fromAmount,
+    ).toBe('210.9782');
+  });
+
+  it('swaps another coin across', () => {
+    const arbitrumUsdt = source(
+      'usdt-arb',
+      'evm--42161',
+      { ...usdc, symbol: 'USDT', address: '0xUSDT' },
+      '50',
+      '1',
+    );
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdt,
+        fromAmount: '20',
+        support: everything,
+      }).map((way) => way.key),
+    ).toEqual(['swap:usdt-arb']);
+  });
+
+  // Unitas runs the deposit itself: a token on its own network is swapped
+  // there first, a step of its own (12-10)
+  it("swaps on the need's own network where Swap runs there", () => {
+    const ethereumUsdt = source(
+      'usdt-eth',
+      'evm--1',
+      { ...usdc, symbol: 'USDT', address: '0xUSDT' },
+      '50',
+      '1',
+    );
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: ethereumUsdt,
+        fromAmount: '20',
+        support: { ...everything, canBridge: () => false },
+      }),
+    ).toEqual([
+      {
+        key: 'swap:usdt-eth',
+        kind: 'swap',
+        source: ethereumUsdt,
+        fromAmount: '20',
+      },
+    ]);
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: ethereumUsdt,
+        fromAmount: '20',
+        support: { ...everything, canSwapOn: () => false },
+      }),
+    ).toEqual([]);
+  });
+
+  it('offers no way where the pick holds less or Swap cannot join the networks', () => {
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '211',
+        support: everything,
+      }),
+    ).toEqual([]);
+    expect(
+      buildEarnTransferWays({
+        need: ethereumUsdc,
+        source: arbitrumUsdc,
+        fromAmount: '20',
+        support: { ...everything, canBridge: () => false },
+      }),
+    ).toEqual([]);
+    expect(
+      buildEarnTransferWays({
+        need: undefined,
+        source: arbitrumUsdc,
+        fromAmount: '20',
+        support: everything,
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe('the fee row', () => {
   it('skips the estimate for an amount the form will not submit', () => {
     expect(shouldEstimateEarnFee({ amount: '1' })).toBe(true);
@@ -437,6 +578,23 @@ describe('the fee row', () => {
     expect(state({})).toBe('amount');
     expect(state({ feeFiatValue: undefined, isLoading: true })).toBe('loading');
     expect(state({ feeFiatValue: undefined })).toBe('dash');
+  });
+
+  // QA 048, 055: before an amount the window read its label over a dash
+  it('leaves the fee row out of a window while it has nothing to show', () => {
+    const shows = (state: Parameters<typeof showsEarnFeeRow>[0]['state']) =>
+      showsEarnFeeRow({ state, feeFiatValue: '0.12' });
+    expect(shows('dash')).toBe(false);
+    expect(shows('amount')).toBe(true);
+    expect(shows('loading')).toBe(true);
+    expect(shows('sponsored')).toBe(true);
+    expect(shows('funding')).toBe(true);
+    expect(shows('short')).toBe(true);
+    // A zero estimate counts as none, as the row draws it
+    expect(showsEarnFeeRow({ state: 'amount', feeFiatValue: '0' })).toBe(false);
+    expect(showsEarnFeeRow({ state: 'amount', feeFiatValue: undefined })).toBe(
+      false,
+    );
   });
 });
 

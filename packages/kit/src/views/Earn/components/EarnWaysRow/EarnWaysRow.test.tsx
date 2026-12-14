@@ -7,6 +7,7 @@ import { fireEvent, render, renderHook, screen } from '@testing-library/react';
 import {
   EarnWaysFundingValue,
   EarnWaysRow,
+  getEarnWaysSecondaryAction,
   useEarnFeeShortReason,
 } from './EarnWaysRow';
 
@@ -188,7 +189,7 @@ it('spells out the pick and shows the other ways as named marks', () => {
   expect(marks.map((mark) => mark.getAttribute('aria-label'))).toEqual([
     'Arbitrum 170.85 USDC',
     'global_buy_crypto',
-    'global.other_wallet',
+    'global.receive',
   ]);
   // Each mark names itself across its whole face and lights up on hover;
   // the pick does neither
@@ -214,7 +215,7 @@ it('spells out both of two ways on the phone track', () => {
     'global_buy_crypto',
   );
   expect(screen.getByTestId('earn-way-receive').textContent).toBe(
-    'global.other_wallet',
+    'global.receive',
   );
   expect(
     screen
@@ -254,6 +255,57 @@ it('shows marks only after the red reason in the compact row', () => {
     '40',
   );
   expect(screen.getByTestId('earn-way-bridge').textContent).toBe('');
+});
+
+describe("Buy and Receive as the form's two buttons", () => {
+  const secondary = { key: 'receive', label: 'Receive USDC' };
+
+  it('shows no row: there is nothing to pick between', () => {
+    const { container } = render(
+      <EarnWaysRow
+        ways={makeState({ ways: [card, receive], picked: card, secondary })}
+      />,
+    );
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('keeps only the red reason in the compact row', () => {
+    const view = render(
+      <EarnWaysRow
+        compact
+        reason="Not enough ETH"
+        testID="ways-row"
+        ways={makeState({ ways: [card, receive], picked: card, secondary })}
+      />,
+    );
+    expect(screen.getByTestId('ways-row').textContent).toBe('Not enough ETH');
+    expect(screen.queryByTestId('earn-way-card')).toBeNull();
+    expect(screen.queryByTestId('earn-way-receive')).toBeNull();
+    // With no reason to give, nothing
+    view.rerender(
+      <EarnWaysRow
+        compact
+        testID="ways-row"
+        ways={makeState({ ways: [card, receive], picked: card, secondary })}
+      />,
+    );
+    expect(view.container.innerHTML).toBe('');
+  });
+
+  it("gives the form's second button the way it runs", () => {
+    const runWay = jest.fn(async (_key: string) => undefined);
+    expect(getEarnWaysSecondaryAction(undefined)).toBeUndefined();
+    expect(getEarnWaysSecondaryAction(makeState({ runWay }))).toBeUndefined();
+    expect(
+      getEarnWaysSecondaryAction(makeState({ secondary })),
+    ).toBeUndefined();
+    const action = getEarnWaysSecondaryAction(
+      makeState({ ways: [card, receive], secondary, runWay }),
+    );
+    expect(action?.label).toBe('Receive USDC');
+    action?.onPress();
+    expect(runWay).toHaveBeenCalledWith('receive');
+  });
 });
 
 it('locks the other ways while one runs', () => {

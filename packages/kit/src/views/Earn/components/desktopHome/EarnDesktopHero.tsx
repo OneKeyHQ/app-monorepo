@@ -244,8 +244,13 @@ function BasicEarnDesktopHero({
     }
   }
 
+  // A subtotal stands in while the rest of the account is read: the figures
+  // still on their way are loading, as the rewards row under them is, not a
+  // dash and a gap that read as nothing to show (QA 075, 105)
+  const isEstimateLoading =
+    isLoading || (isValueUpdating && earnings24h === undefined);
   let earningsRow: ReactNode = null;
-  if (isLoading) {
+  if (isLoading || (isEstimateLoading && !totalEarned)) {
     earningsRow = <SkeletonLine height={20} width={180} barHeight={14} />;
   } else if (hasPositions || isEmptyPortfolio || hasReadError) {
     earningsRow = totalEarned ? (
@@ -282,10 +287,13 @@ function BasicEarnDesktopHero({
       />
     );
   let split: ReactNode = null;
-  if (hidesSplit || (hasIncompleteValue && earnings24h === undefined)) {
+  if (hidesSplit) {
     split = null;
-  } else if (isLoading) {
+  } else if (isEstimateLoading) {
     split = <ProtocolSplitSkeleton />;
+  } else if (hasIncompleteValue && earnings24h === undefined) {
+    // A read that failed: the split of a part would pass for the whole
+    split = null;
   } else if (isEmptyPortfolio) {
     split = <YStack h={10} borderRadius={5} bg="$neutral4" />;
   } else if (shares.top.length) {

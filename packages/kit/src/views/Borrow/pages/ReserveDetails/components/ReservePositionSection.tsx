@@ -1,6 +1,12 @@
 import { useIntl } from 'react-intl';
 
-import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  Icon,
+  SizableText,
+  XStack,
+  YStack,
+} from '@onekeyhq/components';
 import type { ColorTokens } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
@@ -13,6 +19,10 @@ import {
 import { EarnTotalEarnedValue } from '@onekeyhq/kit/src/views/Earn/components/EarnTotalEarned/EarnTotalEarnedValue';
 import { EarnTotalEarnedWindow } from '@onekeyhq/kit/src/views/Earn/components/EarnTotalEarned/EarnTotalEarnedWindow';
 import type { IEarnPositionTotalEarned } from '@onekeyhq/kit/src/views/Earn/hooks/usePortfolioEarnings';
+import {
+  PROTOCOL_TABLE_COLUMN_GAP,
+  positionTableColumns,
+} from '@onekeyhq/kit/src/views/Earn/pages/EarnPositions/desktop/positionTableLayout';
 import { DottedUnderlineText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -21,8 +31,10 @@ import type { IBorrowBalance } from '@onekeyhq/shared/types/staking';
 
 import { getBorrowBalanceRawAmount } from '../../../components/borrowBalance.utils';
 
+import { RESERVE_ACTION_LABEL } from './reserveFormSides';
 import { estimateReserveEarnings24h } from './reservePosition.utils';
 
+import type { IReserveAction, IReserveActionButton } from './reserveFormSides';
 import type { IReservePositionRow } from '../hooks/useReserveAccountPosition';
 
 export type IReservePositionHealth = {
@@ -42,6 +54,10 @@ type IReservePositionSectionProps = {
   // estimate (12-06, states A and B)
   totalEarned?: IEarnPositionTotalEarned;
   onOpenPortfolio: () => void;
+  // The wide page's ways out, each on the row of what it takes out (12-11):
+  // Withdraw beside what is supplied, Repay beside what is borrowed
+  exits?: Partial<Record<'withdraw' | 'repay', IReserveActionButton>>;
+  onAction?: (action: IReserveAction) => void;
 };
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
@@ -279,21 +295,25 @@ function PositionCells({
   );
 }
 
-// The wide table's columns (D340): the token, then the amount, the value
-const COLUMN = {
-  token: { width: 352, flexGrow: 0, flexShrink: 1, minWidth: 160 },
-  amount: { flex: 3, minWidth: 72 },
-  value: { flex: 2, minWidth: 72, ai: 'flex-end' },
-} as const;
+// The wide table's columns (D340): My portfolio's and the vault page's own
+// (positionTableLayout), so a holding reads the same on every page: the
+// token, the amount and the value from the same x, and its way out as the
+// row's last cell (12-11)
+const COLUMN = positionTableColumns({ hasActions: true });
 
 function WideHolding({
   title,
   row,
   withColumnTitles,
+  exit,
+  onAction,
 }: {
   title: string;
   row: IReservePositionRow;
   withColumnTitles: boolean;
+  // The way out of this holding, on its own row
+  exit?: IReserveActionButton;
+  onAction?: (action: IReserveAction) => void;
 }) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
@@ -305,9 +325,15 @@ function WideHolding({
     ) : null;
   return (
     <YStack>
-      <XStack h="$8" px="$2" gap="$5" ai="center" bg="$bgSubdued">
-        <XStack {...COLUMN.token}>{strip(title)}</XStack>
-        <XStack {...COLUMN.amount}>
+      <XStack
+        h="$8"
+        {...COLUMN.inset}
+        gap={PROTOCOL_TABLE_COLUMN_GAP}
+        ai="center"
+        bg="$bgSubdued"
+      >
+        <XStack {...COLUMN.first}>{strip(title)}</XStack>
+        <XStack {...COLUMN.second}>
           {strip(
             withColumnTitles
               ? intl.formatMessage({ id: ETranslations.content__amount })
@@ -321,19 +347,31 @@ function WideHolding({
               : undefined,
           )}
         </XStack>
+        <XStack {...COLUMN.action} />
       </XStack>
-      <XStack px="$2" py="$2" minHeight="$9" gap="$5" ai="center">
-        <XStack {...COLUMN.token} gap="$2" ai="center">
+      <XStack
+        {...COLUMN.inset}
+        py="$2"
+        minHeight="$9"
+        gap={PROTOCOL_TABLE_COLUMN_GAP}
+        ai="center"
+      >
+        <XStack {...COLUMN.first} gap="$2" ai="center">
           <Token
             size="sm"
             tokenImageUri={row.token.logoURI}
             symbol={row.token.symbol}
           />
-          <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
+          <SizableText
+            size="$bodyMdMedium"
+            numberOfLines={1}
+            flexShrink={1}
+            minWidth={0}
+          >
             {row.token.symbol}
           </SizableText>
         </XStack>
-        <XStack {...COLUMN.amount}>
+        <XStack {...COLUMN.second}>
           <AmountText
             balance={row.balance}
             symbol={row.token.symbol}
@@ -347,6 +385,24 @@ function WideHolding({
             size="$bodyMd"
             color="$text"
           />
+        </XStack>
+        {/* As a holding's Redeem stands on its row in My portfolio and on a
+            vault's page: the same button, the row's last cell */}
+        <XStack {...COLUMN.action} ai="center" jc="flex-end">
+          {exit && onAction ? (
+            <Button
+              testID={`borrow-reserve-${exit.action}`}
+              size="small"
+              variant="secondary"
+              aria-label={`${intl.formatMessage({
+                id: RESERVE_ACTION_LABEL[exit.action],
+              })} ${row.token.symbol}`}
+              disabled={exit.isDisabled}
+              onPress={() => onAction(exit.action)}
+            >
+              {intl.formatMessage({ id: RESERVE_ACTION_LABEL[exit.action] })}
+            </Button>
+          ) : null}
         </XStack>
       </XStack>
     </YStack>
@@ -396,8 +452,10 @@ function NarrowHolding({
 
 /**
  * Your position (12-04, D340, D363, P290, P295): what the account holds of
- * this reserve, with the way to its market's card in My portfolio. Only the
- * page reads here: Withdraw and Repay are the page's buttons
+ * this reserve, with the way to its market's card in My portfolio. On the
+ * wide page each holding's way out stands on its own row (12-11): Withdraw
+ * beside what is supplied, Repay beside what is borrowed; the narrow page
+ * keeps them in its foot
  */
 export function ReservePositionSection({
   isWide,
@@ -407,6 +465,8 @@ export function ReservePositionSection({
   health,
   totalEarned,
   onOpenPortfolio,
+  exits,
+  onAction,
 }: IReservePositionSectionProps) {
   const intl = useIntl();
   if (!supplied && !borrowed) {
@@ -442,6 +502,8 @@ export function ReservePositionSection({
               title={suppliedTitle}
               row={supplied}
               withColumnTitles
+              exit={exits?.withdraw}
+              onAction={onAction}
             />
           ) : null}
           {borrowed ? (
@@ -449,6 +511,8 @@ export function ReservePositionSection({
               title={borrowedTitle}
               row={borrowed}
               withColumnTitles={!supplied}
+              exit={exits?.repay}
+              onAction={onAction}
             />
           ) : null}
         </YStack>

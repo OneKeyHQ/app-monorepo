@@ -5,6 +5,8 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { stripSwapTokenAccountFields } from '../../utils/swapBalanceOwnerUtils';
+
 import {
   buildSwapFavoriteAssetListing,
   buildSwapFavoriteListItems,
@@ -20,7 +22,6 @@ import {
   getSwapFavoriteSuggestions,
   getSwapWatchlistFavorites,
   resolveSwapFavoriteEntries,
-  stripSwapTokenAccountFields,
 } from './SwapTokenSelectModal.favorites';
 
 import type {
@@ -1047,6 +1048,38 @@ describe('Swap token selector favorites', () => {
       });
 
       expect(group).toMatchObject({ kind: 'group', expanded: true });
+    });
+
+    it('falls back to selectedVariant when an asset listing omits variants', () => {
+      const btcListing = buildSwapFavoriteAssetListing({
+        asset: {
+          assetId: 'bitcoin',
+          symbol: 'BTC',
+          name: 'Bitcoin',
+          logoUrl: '',
+        },
+        variants: [],
+        selectedVariant: {
+          variantId: 'bitcoin-mainnet',
+          networkId: 'btc--0',
+          tokenAddress: '',
+          networkName: 'Bitcoin',
+          networkSymbol: 'BTC',
+          networkLogoUrl: '',
+          isNative: true,
+          isDefault: true,
+        },
+      });
+
+      expect(btcListing.tokens).toEqual([
+        {
+          favorite: {
+            chainId: 'btc--0',
+            contractAddress: '',
+            isNative: true,
+          },
+        },
+      ]);
     });
   });
 });

@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">Geschlossen</string>
     <string name="market_widget_stock_chart">Diagramm</string>
     <string name="market_widget_asset">Vermögen</string>
+    <string name="market_widget_refresh">Aktualisieren</string>
 </resources>

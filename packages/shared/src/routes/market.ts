@@ -28,9 +28,7 @@ export type IMarketHighlightsPreview = {
 // Keep keys as string literals so this module stays 100% type-only and adds
 // zero runtime imports or Metro module-id-registry entries.
 export type IModalMarketParamList = {
-  MarketWidgetList:
-    | { kind?: IMarketWidgetKind; needsBinding?: boolean }
-    | undefined;
+  MarketWidgetList: { kind?: IMarketWidgetKind } | undefined;
   MarketWidgetEditor: {
     profileId?: string;
     kind?: IMarketWidgetKind;

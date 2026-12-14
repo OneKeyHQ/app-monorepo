@@ -143,42 +143,41 @@ export function EarnAssetPickTrigger({
   // The desktop design's Earn window names its header fields without captions
   const isDesktopEarn = isEarnDesktopDesignPlatform() && purpose === 'earn';
   if (variant === 'header') {
-    return (
-      <EarnHeaderPickRow>
-        <EarnHeaderPickCell
-          testID={testID}
-          label={
-            lead ??
-            (isDesktopEarn
-              ? intl.formatMessage({ id: ETranslations.earn_title })
-              : '')
-          }
-          showLabel={!isDesktopEarn}
-          logo={
-            pick.kind === 'class' ? (
-              <EarnAssetLogos logos={kindLogos} size="xs" />
-            ) : (
-              <Token
-                size="xs"
-                tokenImageUri={token?.logoURI || fallbackLogoURI}
-              />
-            )
-          }
-          value={label}
-          loading={loading}
-          disabled={disabled}
-          onPress={onPress}
-        />
-      </EarnHeaderPickRow>
+    const cell = (
+      <EarnHeaderPickCell
+        testID={testID}
+        label={
+          lead ??
+          (isDesktopEarn
+            ? intl.formatMessage({ id: ETranslations.earn_title })
+            : '')
+        }
+        showLabel={!isDesktopEarn}
+        logo={
+          pick.kind === 'class' ? (
+            <EarnAssetLogos logos={kindLogos} size="xs" />
+          ) : (
+            <Token
+              size="xs"
+              tokenImageUri={token?.logoURI || fallbackLogoURI}
+            />
+          )
+        }
+        value={label}
+        loading={loading}
+        disabled={disabled}
+        onPress={onPress}
+      />
     );
+    // Beside another field (over the offers, next to the network), the row
+    // that sets it against the window's edge is that field's
+    return isLeading ? <EarnHeaderPickRow>{cell}</EarnHeaderPickRow> : cell;
   }
   if (variant === 'headerNetwork') {
     // Where the pick is: every network, or the one it is kept to. Its menu
-    // changes the network alone; what is picked stays (11-11)
-    const figureOf = (rate?: number) =>
-      rate !== undefined && purpose !== 'loanSupply'
-        ? `${rate.toFixed(2)}%`
-        : undefined;
+    // changes the network alone; what is picked stays (11-11). It names the
+    // networks and no rate: the offers beside it each say their own, on
+    // every network by default (QA 074)
     return (
       <EarnHeaderNetworkMenu
         testID={`${testID}-network`}
@@ -190,10 +189,7 @@ export function EarnAssetPickTrigger({
           id: network.id,
           name: network.name,
           logoURI: network.logoURI,
-          figure: figureOf(network.rate),
         }))}
-        allFigure={figureOf(menuNetworks?.all.rate)}
-        figureColor={purpose === 'earn' ? '$text' : undefined}
         disabled={disabled}
         onSelect={(networkId) => onPickNetwork?.(networkId)}
       />

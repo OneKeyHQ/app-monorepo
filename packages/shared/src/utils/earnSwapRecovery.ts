@@ -257,6 +257,16 @@ function readBlockIdentity(block: unknown) {
   return { number: block.number, hash: block.hash.toLowerCase() };
 }
 
+export function isReceiptFinalized(receipt: IEarnTxReceipt, block: unknown) {
+  const finalized = readBlockIdentity(block);
+  if (!finalized) return false;
+  return (
+    new BigNumber(receipt.blockNumber).lt(finalized.number) ||
+    (receipt.blockNumber === finalized.number &&
+      receipt.blockHash === finalized.hash)
+  );
+}
+
 /**
  * Shared finalized EVM receipt and confirmed-nonce readers used by both
  * interactive Earn recovery (`kit`) and background reservation pruning (`kit-bg`).
@@ -318,7 +328,7 @@ export function createFinalizedEvmTxReaders({
             : await isSameBlock(nonceBlock);
         return matchesNonceBlock ? 'pending' : 'unreadable';
       }
-      if (!receipt || new BigNumber(receipt.blockNumber).gt(finalized.number)) {
+      if (!receipt || !isReceiptFinalized(receipt, finalized)) {
         return 'unreadable';
       }
       const block = await readRpc('eth_getBlockByNumber', [
@@ -326,12 +336,6 @@ export function createFinalizedEvmTxReaders({
         false,
       ]);
       if (!isCanonicalReceiptBlock(block, receipt)) return 'unreadable';
-      if (
-        receipt.blockNumber === finalized.number &&
-        receipt.blockHash !== finalized.hash
-      ) {
-        return 'unreadable';
-      }
       return receipt.status === '0x0' ? 'reverted' : 'executed';
     },
     readConfirmedNonce: async () => {
