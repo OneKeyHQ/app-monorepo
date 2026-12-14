@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const vm = require('node:vm');
 
 const YAML = require('yaml');
 
@@ -31,7 +32,24 @@ const bundles = workflow('release-app-bundles').jobs;
 const generate = step(bundles['prepare-params'], 'Generate build parameters');
 const prepare = step(preview, 'Prepare preview artifact');
 const sha = 'a'.repeat(40);
+const dailySha = 'd'.repeat(40);
 const branch = 'feature/$USER`value`;quote"';
+const repo = { owner: 'OneKeyHQ', repo: 'app-monorepo' };
+const dailyEvent = {
+  eventName: 'workflow_run',
+  repo,
+  ref: 'refs/heads/x',
+  sha,
+  payload: {
+    repository: { default_branch: 'x' },
+    workflow_run: {
+      conclusion: 'success',
+      head_repository: { full_name: `${repo.owner}/${repo.repo}` },
+      head_branch: 'x',
+      head_sha: dailySha,
+    },
+  },
+};
 
 function fixture(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-web-release-'));
@@ -94,6 +112,162 @@ function write(cwd, name, contents) {
   const file = path.join(cwd, name);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, contents);
+}
+
+function resolveSource(
+  context,
+  { checkoutRef = '', commit = '', status = 'ahead' } = {},
+) {
+  const sourceJob = web.jobs.source;
+  assert.ok(sourceJob, 'Missing source job');
+  const resolver = step(sourceJob, 'Resolve Web source');
+  const output = {};
+  const compare = [];
+  const task = vm.runInNewContext(
+    `(async () => {\n${resolver.with.script}\n})()`,
+    {
+      context,
+      github: {
+        request: async (route, params) => {
+          compare.push({ route, ...params });
+          if (status instanceof Error) throw status;
+          return { data: { status } };
+        },
+      },
+      core: {
+        setOutput: (key, value) => {
+          output[key] = value;
+        },
+      },
+      process: {
+        env: { INPUT_CHECKOUT_REF: checkoutRef, INPUT_COMMIT: commit },
+      },
+    },
+  );
+  return { task, output, compare };
+}
+
+test('Web jobs consume one verified checkout SHA and omit the deprecated Shared Env input', () => {
+  const sourceJob = web.jobs.source;
+  assert.ok(sourceJob, 'Missing source job');
+  const resolver = step(sourceJob, 'Resolve Web source');
+  assert.deepEqual(sourceJob.steps, [resolver]);
+  assert.deepEqual(sourceJob.permissions, { contents: 'read' });
+  assert.equal(sourceJob.outputs.sha, expression('steps.resolve.outputs.sha'));
+  assert.deepEqual(resolver.env, {
+    INPUT_CHECKOUT_REF: expression('inputs.checkout_ref'),
+    INPUT_COMMIT: expression('inputs.commit'),
+  });
+  assert.equal(
+    sourceJob.if.replace(/\s+/gu, ' '),
+    expression(
+      "!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' && " +
+        "(inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' && " +
+        "github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/'))))",
+    ),
+  );
+  assert.equal(web.jobs['private-fonts'].needs, 'source');
+  assert.match(
+    web.jobs.notify.if,
+    /always\(\).*needs\.source\.result == 'success'/su,
+  );
+  for (const job of [preview, production, web.jobs.notify]) {
+    assert.ok(job.needs.includes('source'));
+    const exportSource = step(job, 'Resolve branch and commit');
+    const checkout = step(job, 'Checkout Source Code');
+    const sharedEnv = step(job, 'Run Shared Env Setup');
+    assert.match(checkout.uses, /^actions\/checkout@/u);
+    assert.equal(checkout.with.ref, expression('needs.source.outputs.sha'));
+    assert.ok(job.steps.indexOf(exportSource) < job.steps.indexOf(checkout));
+    assert.ok(job.steps.indexOf(checkout) < job.steps.indexOf(sharedEnv));
+    assert.ok(!Object.hasOwn(sharedEnv.with, 'checkout_ref'));
+  }
+  assert.equal(
+    bundles['web-bundle'].with.checkout_ref,
+    expression('needs.prepare-params.outputs.commit'),
+  );
+  assert.equal(
+    bundles['web-bundle'].with.commit,
+    bundles['web-bundle'].with.checkout_ref,
+  );
+  assert.equal(
+    step(web.jobs.notify, 'Notify to Slack').with['artifact-commit'],
+    expression('env.COMMIT'),
+  );
+});
+
+test('daily Web source stays pinned when the event commit is newer or a run is retried', async () => {
+  for (const runAttempt of [1, 2]) {
+    const context = structuredClone(dailyEvent);
+    context.payload.workflow_run.run_attempt = runAttempt;
+    const { task, output, compare } = resolveSource(context);
+    await task;
+    assert.deepEqual(output, { sha: dailySha });
+    assert.deepEqual(compare, [
+      {
+        route: `GET /repos/{owner}/{repo}/compare/${dailySha}...${sha}`,
+        ...repo,
+        per_page: 1,
+      },
+    ]);
+  }
+  const { task, output, compare } = resolveSource({
+    ...dailyEvent,
+    sha: dailySha,
+  });
+  await task;
+  assert.deepEqual(output, { sha: dailySha });
+  assert.deepEqual(compare, []);
+});
+
+for (const [label, upstream, status, diagnostic] of [
+  [
+    'malformed SHA',
+    { head_sha: `${dailySha}\n` },
+    'ahead',
+    /Invalid daily-build head SHA/u,
+  ],
+  [
+    'abbreviated SHA',
+    { head_sha: dailySha.slice(0, 7) },
+    'ahead',
+    /Invalid daily-build head SHA/u,
+  ],
+  [
+    'cross-repository run',
+    { head_repository: { full_name: 'fork/app-monorepo' } },
+    'ahead',
+    /successful same-repository/u,
+  ],
+  [
+    'unsuccessful run',
+    { conclusion: 'failure' },
+    'ahead',
+    /successful same-repository/u,
+  ],
+  [
+    'non-default branch',
+    { head_branch: 'feature' },
+    'ahead',
+    /default branch/u,
+  ],
+  ['diverged history', {}, 'diverged', /is not an ancestor/u],
+  ['upstream ahead of the event', {}, 'behind', /is not an ancestor/u],
+  [
+    'unavailable comparison',
+    {},
+    new Error('fixture API failure'),
+    /Failed to compare daily-build commit/u,
+  ],
+]) {
+  test(`daily Web source rejects ${label} before exporting a checkout SHA`, async () => {
+    const context = structuredClone(dailyEvent);
+    Object.assign(context.payload.workflow_run, upstream);
+    const { task, output, compare } = resolveSource(context, { status });
+    await assert.rejects(task, diagnostic);
+    assert.deepEqual(output, {});
+    assert.equal(compare.length, Object.keys(upstream).length ? 0 : 1);
+  });
 }
 
 const installAction = '.github/actions/install-dependencies';
@@ -337,7 +511,7 @@ test('bundle producer rejects malformed version files before exporting parameter
   }
 });
 
-test('manual, daily and bundle builds use validated versions and the resolved source', (t) => {
+test('manual, daily and bundle builds use validated versions and the resolved source', async (t) => {
   const cwd = fixture(t);
   const dispatch = { DISPATCH_REF_NAME: branch, DISPATCH_SHA: sha };
   const versions = step(preview, 'Resolve build number and bundle version');
@@ -349,12 +523,10 @@ test('manual, daily and bundle builds use validated versions and the resolved so
   assert.deepEqual(step(web.jobs.notify, source.name), source);
   assert.deepEqual(step(production, metadata.name), metadata);
   assert.deepEqual(source.env, {
-    INPUT_BRANCH: expression('inputs.branch'),
-    INPUT_COMMIT: expression('inputs.commit'),
-    WR_BRANCH: expression('github.event.workflow_run.head_branch'),
-    WR_COMMIT: expression('github.event.workflow_run.head_sha'),
-    DISPATCH_REF_NAME: expression('github.ref_name'),
-    DISPATCH_SHA: expression('github.sha'),
+    SOURCE_BRANCH: expression(
+      'github.event.workflow_run.head_branch || inputs.branch || github.ref_name',
+    ),
+    SOURCE_SHA: expression('needs.source.outputs.sha'),
   });
 
   write(cwd, '.env.version', 'BUILD_NUMBER=\n');
@@ -397,20 +569,19 @@ test('manual, daily and bundle builds use validated versions and the resolved so
     },
     {
       label: 'daily',
-      receiver: { WR_BRANCH: `daily/${branch}`, WR_COMMIT: prHead },
+      receiver: {},
       number: '2026121401',
       bundle: '20',
-      commit: prHead,
-      ref: `daily/${branch}`,
+      commit: dailySha,
+      ref: 'x',
     },
     ...[bundleParams, prParams].map((params) => ({
       label: params.build_source,
       receiver: {
         INPUT_BUILD_NUMBER: params.build_number,
         INPUT_BUILD_BUNDLE_VERSION: params.build_bundle_version,
-        INPUT_BRANCH: params.branch,
-        INPUT_COMMIT: params.commit,
       },
+      checkoutRef: params.commit,
       number: params.build_number,
       bundle: params.build_bundle_version,
       commit: params.commit,
@@ -428,7 +599,16 @@ test('manual, daily and bundle builds use validated versions and the resolved so
   const pkgVersion = '1.2.3-rc.1+build.2';
   const commitTitle = 'Build Web preview';
   write(cwd, 'apps/web/package.json', JSON.stringify({ version: pkgVersion }));
-  for (const { label, receiver, number, bundle, commit, ref } of cases) {
+  const dispatchContext = { eventName: 'workflow_dispatch', repo, sha };
+  for (const {
+    label,
+    receiver,
+    number,
+    bundle,
+    commit,
+    ref,
+    checkoutRef,
+  } of cases) {
     const defaults = {
       BUILD_NUMBER: label === 'daily' ? number : '1',
       BUILD_BUNDLE_VERSION: label === 'daily' ? bundle : '10',
@@ -451,13 +631,29 @@ test('manual, daily and bundle builds use validated versions and the resolved so
       `CI_BUILD_NUMBER=${number}\nBUNDLE_VERSION=${bundle}\nGITHUB_SHA=${sha}\n`,
       label,
     );
-    const resolved = success(cwd, source.run, env);
+    const resolution = resolveSource(
+      label === 'daily' ? dailyEvent : dispatchContext,
+      {
+        checkoutRef,
+        commit: checkoutRef,
+      },
+    );
+    await resolution.task;
+    assert.equal(resolution.output.sha, commit, label);
+    const sourceEnv = { SOURCE_BRANCH: ref, SOURCE_SHA: resolution.output.sha };
+    const resolved = success(cwd, source.run, sourceEnv);
     const delimiter = resolved.env.split('\n')[0].slice('BRANCH<<'.length);
     assert.equal(
       resolved.env,
       `BRANCH<<${delimiter}\n${ref}\n${delimiter}\nCOMMIT<<${delimiter}\n${commit}\n${delimiter}\n`,
       label,
     );
+    const notification = success(
+      cwd,
+      step(web.jobs.notify, source.name).run,
+      sourceEnv,
+    );
+    assert.equal(notification.env.split('\n')[4], commit, label);
     const endpoint = receiver.INPUT_BUILD_NUMBER
       ? 'app-bundle.onekeytest.com'
       : 'app.onekeytest.com';
@@ -465,7 +661,7 @@ test('manual, daily and bundle builds use validated versions and the resolved so
       ...env,
       ...effective,
       TEST_ENDPOINT: endpoint,
-      COMMIT: commit,
+      COMMIT: resolved.env.split('\n')[4],
     };
     const buildMetadata = success(
       cwd,
@@ -510,8 +706,66 @@ test('manual, daily and bundle builds use validated versions and the resolved so
       `PUBLIC_URL=https://app-assets.onekey.so/${commit}-${number}/\n`,
       label,
     );
+    write(cwd, 'apps/web/web-build/index.html', '<html>fixture</html>');
+    assert.equal(
+      assignments(success(cwd, prepare.run, urlEnv).output).name,
+      `app-monorepo-test-${commit}-${number}`,
+      label,
+    );
   }
 });
+
+test('Web source rejects inconsistent Bundle commit metadata', async () => {
+  const { task, output } = resolveSource(
+    { eventName: 'workflow_dispatch', repo, sha },
+    {
+      checkoutRef: dailySha,
+      commit: sha,
+    },
+  );
+  await assert.rejects(task, /commit must match the checkout SHA/u);
+  assert.deepEqual(output, {});
+});
+
+for (const [label, gitResponse, title, warning] of [
+  ['normal title', 'printf "Test release\\n"', 'Test release', false],
+  ['empty title', 'return 0', '', false],
+  [
+    'failed lookup',
+    'printf "partial title\\n"; echo "fixture git error" >&2; return 1',
+    '',
+    true,
+  ],
+]) {
+  test(`Web commit title metadata handles ${label}`, (t) => {
+    const cwd = fixture(t);
+    write(cwd, '.env', `GITHUB_SHA=${sha}\n`);
+    write(cwd, 'apps/web/package.json', JSON.stringify({ version: '1.2.3' }));
+
+    const metadata = step(preview, 'Set up Web build metadata');
+    const result = success(cwd, `git() { ${gitResponse}; }\n${metadata.run}`, {
+      COMMIT: dailySha,
+    });
+    const delimiter = result.env
+      .split('\n')[1]
+      .slice('COMMIT_MESSAGE<<'.length);
+    assert.ok(delimiter);
+    assert.equal(
+      result.env,
+      `PKG_VERSION=1.2.3\nCOMMIT_MESSAGE<<${delimiter}\n${title}\n${delimiter}\nGITHUB_SHA=${dailySha}\nWORKFLOW_GITHUB_SHA=${dailySha}\n`,
+    );
+    assert.equal(
+      result.log,
+      warning
+        ? `::warning::Web build metadata: failed to read commit title for ${dailySha}.\n`
+        : '',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(cwd, '.env'), 'utf8'),
+      `GITHUB_SHA=${dailySha}\nWORKFLOW_GITHUB_SHA=${dailySha}\n`,
+    );
+  });
+}
 
 for (const [label, version] of [
   ['embedded line feed', '1.2.3\nBUILD_NUMBER=99'],
@@ -552,10 +806,20 @@ test('invalid Web parameters fail before writing environment files', (t) => {
     assert.equal(result.env, '');
     assert.equal(fs.readFileSync(path.join(cwd, '.env'), 'utf8'), dotenv);
   }
-  const invalidSha = run(cwd, step(preview, 'Resolve branch and commit').run, {
-    DISPATCH_REF_NAME: branch,
-    DISPATCH_SHA: `${sha}\nOTHER=value`,
-  });
-  assert.equal(invalidSha.status, 1, invalidSha.log);
-  assert.equal(invalidSha.env, '');
+  for (const SOURCE_SHA of ['', `${sha}\nOTHER=value`]) {
+    const invalidSha = run(
+      cwd,
+      step(preview, 'Resolve branch and commit').run,
+      {
+        SOURCE_BRANCH: branch,
+        SOURCE_SHA,
+      },
+    );
+    assert.equal(invalidSha.status, 1, invalidSha.log);
+    assert.match(
+      invalidSha.log,
+      /Missing or invalid resolved Web checkout SHA/u,
+    );
+    assert.equal(invalidSha.env, '');
+  }
 });
