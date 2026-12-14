@@ -132,6 +132,35 @@ describe('stock funding discovery', () => {
 
   it('shares in-flight and cached discovery, but isolates accounts', async () => {
     const { service, fetchTokens, checkStable } = createService();
+    // Through the stable coin check's own cache, down to its request.
+    checkStable.mockRestore();
+    const stableRequest = jest.fn();
+    jest.spyOn(service, 'getRawDataClient').mockResolvedValue(
+      axios.create({
+        adapter: async (config) => {
+          stableRequest(config.url);
+          return {
+            data: {
+              data: [
+                {
+                  networkId: 'evm--1',
+                  results: [
+                    {
+                      contractAddress: usdc.contractAddress,
+                      isStableCoin: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+          };
+        },
+      }),
+    );
     await Promise.all([
       service.getStockFundingFromToken(params),
       service.getStockFundingFromToken(params),
@@ -141,7 +170,7 @@ describe('stock funding discovery', () => {
       toToken: { ...params.toToken, symbol: 'USDT' },
     });
     expect(fetchTokens).toHaveBeenCalledTimes(1);
-    expect(checkStable).toHaveBeenCalledTimes(1);
+    expect(stableRequest).toHaveBeenCalledTimes(1);
     await service.getStockFundingFromToken({
       ...params,
       stockFunding: { accountKey: 'other-account', indexedAccountId: 'other' },
@@ -218,6 +247,69 @@ describe('stock funding discovery', () => {
     await expect(
       negative.service.getStockFundingFromToken(params),
     ).resolves.toBeUndefined();
+  });
+
+  it('goes by symbol only on the networks whose stable coin check failed', async () => {
+    const { service, getAccounts, fetchTokens, checkStable } = createService();
+    const notStable = {
+      ...usdc,
+      contractAddress: '0xnotstable',
+      balanceParsed: '200',
+      fiatValue: '200',
+    };
+    const unchecked = {
+      ...usdc,
+      networkId: 'evm--42161',
+      contractAddress: '0xunchecked',
+      balanceParsed: '60',
+      fiatValue: '60',
+    };
+    jest.spyOn(service, 'getCacheSwapSupportNetworks').mockResolvedValue(
+      ['evm--1', 'evm--42161', 'evm--56'].map((networkId) => ({
+        networkId,
+        name: networkId,
+        symbol: '',
+        supportCrossChainSwap: true,
+        supportSingleSwap: true,
+      })),
+    );
+    getAccounts.mockResolvedValue({
+      accountIdKey: 'account',
+      swapSupportAccounts: ['evm--1', 'evm--42161'].map(
+        (networkId) =>
+          ({
+            networkId,
+            accountId: `${networkId}-account`,
+            apiAddress: '0xaccount',
+            isTestnet: false,
+          }) as IAllNetworkAccountInfo,
+      ),
+      supportAccountsFetchFailed: false,
+    });
+    fetchTokens.mockImplementation(async ({ networkId }) =>
+      networkId === 'evm--1' ? [notStable] : [unchecked],
+    );
+    // The backend says the larger USDC is no stable coin; the other
+    // network's check fails.
+    checkStable.mockImplementation(async ({ list }) => {
+      if (list[0].networkId === 'evm--42161') {
+        throw new OneKeyLocalError('offline');
+      }
+      return [
+        {
+          networkId: 'evm--1',
+          results: [
+            { contractAddress: notStable.contractAddress, isStableCoin: false },
+          ],
+        },
+      ];
+    });
+    await expect(service.getStockFundingFromToken(params)).resolves.toEqual(
+      unchecked,
+    );
+    await expect(service.getStockTopUpSourceToken(params)).resolves.toEqual(
+      unchecked,
+    );
   });
 
   it('refreshes holdings after 60 seconds', async () => {
@@ -502,14 +594,12 @@ describe('stock top-up source', () => {
     expect(checkStable).toHaveBeenCalledWith({
       list: [{ networkId: 'evm--1', contractAddressList: ['0xusdc'] }],
     });
-    // No shortfall named, so no fee reserve is needed to choose.
-    expect(reserve).not.toHaveBeenCalled();
-    await service.getStockTopUpSourceToken({ ...params, neededUsd: '10' });
-    expect(reserve).toHaveBeenCalledWith({ networkId: 'evm--56' });
     // The pay token list's own swap entry still only looks elsewhere.
     await expect(service.getStockFundingFromToken(params)).resolves.toEqual(
       usdc,
     );
+    // Fee reserves are read only for a choice that names a shortfall.
+    expect(reserve).not.toHaveBeenCalled();
   });
 
   it('prefers a holding that covers what the buy is short of', async () => {
@@ -565,5 +655,209 @@ describe('stock top-up source', () => {
       service.getStockTopUpSourceToken(params),
     ).resolves.toBeUndefined();
     expect(fetchDetails).not.toHaveBeenCalled();
+  });
+
+  describe('pay network first', () => {
+    const ethUsdc = { ...usdc, balanceParsed: '518', fiatValue: '518' };
+    const settles = async (promise: Promise<unknown>) => {
+      let settled = false;
+      void promise.then(() => {
+        settled = true;
+      });
+      await jest.advanceTimersByTimeAsync(0);
+      return settled;
+    };
+
+    // The pay network's own account resolves, so its holdings can answer
+    // before the others. Other networks answer when `release` is called.
+    function createPayFirstService(
+      payNetworkTokens: (typeof bnb)[],
+      payAccountId = 'evm--56-account',
+    ) {
+      const created = createTopUpService(payNetworkTokens);
+      Object.assign(created.service.backgroundApi.serviceNetwork, {
+        getGlobalDeriveTypeOfNetwork: jest.fn().mockResolvedValue('default'),
+      });
+      Object.assign(created.service.backgroundApi.serviceAccount, {
+        getNetworkAccount: jest
+          .fn()
+          .mockResolvedValue({ id: payAccountId, address: '0xaccount' }),
+      });
+      let release: () => void = () => undefined;
+      const othersAnswered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      created.fetchTokens.mockImplementation(async ({ networkId }) => {
+        if (networkId === 'evm--56') return payNetworkTokens;
+        await othersAnswered;
+        return [ethUsdc];
+      });
+      return { ...created, release };
+    }
+
+    it('answers before the other networks when its native token settles it', async () => {
+      const { service } = createPayFirstService([bnb]);
+      // $30 of BNB with no shortfall named; $24 of it spendable against $10.
+      await expect(service.getStockTopUpSourceToken(params)).resolves.toEqual(
+        bnb,
+      );
+      await expect(
+        service.getStockTopUpSourceToken({ ...params, neededUsd: '10' }),
+      ).resolves.toEqual(bnb);
+    });
+
+    it('waits for the other networks, however late, when one of them could cover more', async () => {
+      const { service, release } = createPayFirstService([bnb]);
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        neededUsd: '45',
+      });
+      const getMore = service.getStockFundingFromToken(params);
+      // $24 of BNB is spendable: only the late network covers the buy.
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(await settles(source)).toBe(false);
+      expect(await settles(getMore)).toBe(false);
+      release();
+      await expect(source).resolves.toEqual(ethUsdc);
+      await expect(getMore).resolves.toEqual(ethUsdc);
+    });
+
+    it('reads every network when the pay account is not the one they use', async () => {
+      const rich = { ...bnb, balanceParsed: '1', fiatValue: '600' };
+      const { service, fetchTokens, release } = createPayFirstService(
+        [{ ...bnb, balanceParsed: '0.02', fiatValue: '12' }],
+        'stale-account',
+      );
+      const payNetworkRead = fetchTokens.getMockImplementation();
+      fetchTokens.mockImplementation(async (request) =>
+        request.accountId === 'stale-account'
+          ? [rich]
+          : (payNetworkRead?.(request) ?? []),
+      );
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        neededUsd: '9',
+      });
+      expect(await settles(source)).toBe(false);
+      release();
+      await expect(source).resolves.toEqual(ethUsdc);
+    });
+
+    it('answers from every network when a read only the early pick needs stalls', async () => {
+      const { service, fetchTokens, release } = createPayFirstService(
+        [{ ...bnb, balanceParsed: '0.02', fiatValue: '12' }],
+        'stale-account',
+      );
+      const payNetworkRead = fetchTokens.getMockImplementation();
+      fetchTokens.mockImplementation(async (request) =>
+        request.accountId === 'stale-account'
+          ? new Promise<never>(() => undefined)
+          : (payNetworkRead?.(request) ?? []),
+      );
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        neededUsd: '9',
+      });
+      release();
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(await settles(source)).toBe(true);
+      await expect(source).resolves.toEqual(ethUsdc);
+    });
+
+    it('does not wait on the fee reserve of a pay network holding no native token', async () => {
+      const { service, reserve, release } = createPayFirstService([]);
+      reserve.mockImplementation(
+        ({ networkId }) =>
+          new Promise<{ networkId: string; reserveGas: number }>((resolve) => {
+            setTimeout(() => resolve({ networkId, reserveGas: 0.01 }), 60_000);
+          }),
+      );
+      const source = service.getStockTopUpSourceToken({
+        ...params,
+        neededUsd: '45',
+      });
+      release();
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(await settles(source)).toBe(true);
+      await expect(source).resolves.toEqual(ethUsdc);
+    });
+
+    it('still falls back to its native token when it is the only network', async () => {
+      // The scan finds the account on the pay network alone, so nothing is
+      // left to wait for even though nothing qualifies.
+      const createPayOnlyService = (payNetworkTokens: (typeof bnb)[]) => {
+        const created = createPayFirstService(payNetworkTokens);
+        created.getAccounts.mockResolvedValue({
+          accountIdKey: 'account',
+          swapSupportAccounts: [
+            {
+              networkId: 'evm--56',
+              accountId: 'evm--56-account',
+              apiAddress: '0xaccount',
+              isTestnet: false,
+            } as IAllNetworkAccountInfo,
+          ],
+          supportAccountsFetchFailed: false,
+        });
+        return created;
+      };
+      const dust = { ...bnb, balanceParsed: '0.001', fiatValue: '0.6' };
+      const held = createPayOnlyService([dust]);
+      await expect(
+        held.service.getStockTopUpSourceToken(params),
+      ).resolves.toEqual(dust);
+      expect(held.fetchDetails).not.toHaveBeenCalled();
+
+      const none = createPayOnlyService([]);
+      await expect(
+        none.service.getStockTopUpSourceToken(params),
+      ).resolves.toEqual({ ...bnb, balanceParsed: '0', fiatValue: '0' });
+      expect(none.fetchDetails).toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkId: 'evm--56',
+          contractAddress: '',
+          accountId: 'evm--56-account',
+        }),
+      );
+    });
+  });
+
+  it('reads holdings outside the shared token list queue', async () => {
+    const { service, fetchTokens } = createService();
+    fetchTokens.mockRestore();
+    const busyAsked: string[] = [];
+    jest.spyOn(service, 'getClient').mockResolvedValue(
+      axios.create({
+        adapter: async (config) => {
+          const { networkId } = config.params as IFetchTokenListParams;
+          // Other token list reads hold every slot of the shared queue.
+          if (networkId?.startsWith('busy')) {
+            busyAsked.push(networkId);
+            return new Promise<never>(() => undefined);
+          }
+          return {
+            data: { data: [usdc] },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+          };
+        },
+      }),
+    );
+    for (let index = 0; index < 8; index += 1) {
+      void service.fetchSwapTokens({
+        networkId: `busy--${index}`,
+        protocol: 'swap',
+        currency: 'usd',
+        tokenListPriority: 'foreground',
+      });
+    }
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(busyAsked).toHaveLength(6);
+    await expect(service.getStockFundingFromToken(params)).resolves.toEqual({
+      ...usdc,
+      currency: 'usd',
+    });
   });
 });
