@@ -602,14 +602,17 @@ export function useUSDaiFundingExecution({
   useLayoutEffect(() => {
     current.current = () => !isDisabled && isPaymentIntentCurrent();
   }, [isDisabled, isPaymentIntentCurrent, group]);
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    // The old flight's finally must not clear a newer group's operation.
+    setIsRunning(false);
+    setRunning(undefined);
+    setErrorMessage(undefined);
+    return () => {
       current.current = () => false;
       flight.current?.abort();
       flight.current = undefined;
-    },
-    [group],
-  );
+    };
+  }, [group]);
 
   async function execute({
     route,
