@@ -41,6 +41,8 @@ export type IEarnHomeModelParams = {
   displayEarnings24h?: string;
   /** The page is on screen: the reads run and poll only while it is */
   isActive: boolean;
+  /** Whether Total earned is enabled for the active layout */
+  totalEarnedEnabled?: boolean;
   /** The page's refresh (pull or a settled Earn transaction) asks this too */
   onRegisterRefresh?: (handler: (() => Promise<void>) | null) => void;
   /** Asked once a Borrow transaction on one of these networks settles */
@@ -60,6 +62,7 @@ export function useEarnHomeModel({
   displayTotalFiatValue,
   displayEarnings24h,
   isActive,
+  totalEarnedEnabled = true,
   onRegisterRefresh,
   onRegisterBorrowRefresh,
   onBorrowNetworksChange,
@@ -86,8 +89,10 @@ export function useEarnHomeModel({
     !activeAccount.indexedAccount;
   // Total earned in the 24h estimate's place once the server counts every
   // position (PORT-01)
-  const { totalEarned, refreshTotalEarned } =
-    useEarnAccountTotalEarned(activeAccount);
+  const { totalEarned, refreshTotalEarned } = useEarnAccountTotalEarned(
+    activeAccount,
+    { enabled: totalEarnedEnabled },
+  );
 
   const {
     isAccountAligned,

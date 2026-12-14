@@ -4,6 +4,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { Platform } from 'react-native';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
 import {
@@ -15,9 +16,18 @@ import { createTradingViewNativeSubIndicatorRenderSnapshots } from '../utils/sub
 import { parseIndicatorPanePreferences } from './model';
 import { useIndicatorPanes } from './useIndicatorPanes';
 
+import type { IIndicatorPanePreferencesCache } from './model';
+
+const mockLogError = jest.fn<void, [string]>();
+
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   default: { getItem: jest.fn(), setItem: jest.fn() },
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (message: string) => mockLogError(message) } },
+  },
 }));
 
 const panes = createTradingViewNativeSubIndicatorRenderSnapshots({
@@ -31,6 +41,7 @@ const panes = createTradingViewNativeSubIndicatorRenderSnapshots({
 const stored = new Map<string, string>();
 beforeEach(() => {
   stored.clear();
+  mockLogError.mockClear();
   jest
     .mocked(appStorage.getItem)
     .mockReset()
@@ -75,6 +86,102 @@ it('persists resize only on release and restores order/heights independently for
     'rsi',
   ]);
   expect(restored.result.current.panes[2].preferredHeight).toBe(150);
+  // Panes that are read and saved are nothing to log.
+  expect(mockLogError).not.toHaveBeenCalled();
+});
+
+it('lays out a remounted chart with the pane heights its owner kept before storage answers', async () => {
+  const cache: IIndicatorPanePreferencesCache = new Map();
+  const first = renderHook(() =>
+    useIndicatorPanes(panes, 'chart', undefined, cache),
+  );
+  await waitFor(() => expect(first.result.current.ready).toBe(true));
+  act(() => first.result.current.resize({ rsi: 140 }, true));
+  first.unmount();
+
+  // Web remounts the chart on every interval change; storage answers frames
+  // after the new chart's first one.
+  jest
+    .mocked(appStorage.getItem)
+    .mockReturnValue(new Promise<string | null>(() => undefined));
+  const rsiHeight = (hook: { result: { current: { panes: typeof panes } } }) =>
+    hook.result.current.panes.find((pane) => pane.instanceId === 'rsi')
+      ?.preferredHeight;
+  const remounted = renderHook(() =>
+    useIndicatorPanes(panes, 'chart', undefined, cache),
+  );
+  expect(rsiHeight(remounted)).toBe(140);
+  // Without the owner's copy the first frame has the default heights.
+  const withoutCache = renderHook(() => useIndicatorPanes(panes, 'chart'));
+  expect(rsiHeight(withoutCache)).toBeUndefined();
+});
+
+it("takes the stored pane heights over the owner's copy once storage answers", async () => {
+  const key = 'trading-view-indicator-panes:v1:chart';
+  const cache: IIndicatorPanePreferencesCache = new Map([
+    [key, { order: [], heights: { rsi: 140 } }],
+  ]);
+  // Another window of the app saved other heights meanwhile.
+  stored.set(key, JSON.stringify({ order: [], heights: { rsi: 90 } }));
+  const hook = renderHook(() =>
+    useIndicatorPanes(panes, 'chart', undefined, cache),
+  );
+  const rsiHeight = () =>
+    hook.result.current.panes.find((pane) => pane.instanceId === 'rsi')
+      ?.preferredHeight;
+  expect(rsiHeight()).toBe(140);
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  expect(rsiHeight()).toBe(90);
+  expect(cache.get(key)?.heights).toEqual({ rsi: 90 });
+});
+
+it("logs a failed read of the stored panes and goes on with the owner's copy", async () => {
+  const key = 'trading-view-indicator-panes:v1:chart';
+  const cache: IIndicatorPanePreferencesCache = new Map([
+    [key, { order: [], heights: { rsi: 140 } }],
+  ]);
+  jest
+    .mocked(appStorage.getItem)
+    .mockRejectedValue(new OneKeyLocalError(`cannot read ${key}`));
+  const hook = renderHook(() =>
+    useIndicatorPanes(panes, 'chart', undefined, cache),
+  );
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  expect(
+    hook.result.current.panes.find((pane) => pane.instanceId === 'rsi')
+      ?.preferredHeight,
+  ).toBe(140);
+  // The step and the kind of error; its text and the key stay out.
+  expect(mockLogError.mock.calls).toEqual([
+    [
+      '[TradingViewNativeIndicatorPanes] read failed: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}',
+    ],
+  ]);
+});
+
+it('logs a failed save of the panes and keeps them on the chart', async () => {
+  const hook = renderHook(() => useIndicatorPanes(panes, 'chart'));
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  jest
+    .mocked(appStorage.setItem)
+    .mockRejectedValue(
+      new DOMException(
+        'no room for {"order":[],"heights":{"rsi":140}}',
+        'QuotaExceededError',
+      ),
+    );
+  act(() => hook.result.current.resize({ rsi: 140 }, true));
+  await waitFor(() => expect(mockLogError).toHaveBeenCalled());
+  expect(mockLogError.mock.calls).toEqual([
+    [
+      '[TradingViewNativeIndicatorPanes] write failed: {"code":22,"name":"QuotaExceededError"}',
+    ],
+  ]);
+  expect(
+    hook.result.current.panes.find((pane) => pane.instanceId === 'rsi')
+      ?.preferredHeight,
+  ).toBe(140);
+  expect(stored.size).toBe(0);
 });
 
 it('retains preferences when an indicator is hidden and enabled again', async () => {

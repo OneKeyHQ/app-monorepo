@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 /* cspell:ignore Infini */
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
 import { createIntl } from 'react-intl';
@@ -30,6 +30,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
+import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes/scanQrCode';
 import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnect/payTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 
@@ -58,9 +59,16 @@ const mockAfterSend = jest.fn<Promise<void>, [unknown]>();
 const mockGetWallet = jest.fn<Promise<unknown>, [unknown]>();
 const mockGetDevice = jest.fn<Promise<unknown>, [unknown]>();
 let mockAfterSendEnabled = false;
+let mockDevSettings: { enabled: boolean; settings: Record<string, boolean> } = {
+  enabled: false,
+  settings: {},
+};
 let mockPayer = 'gasAccount';
 let mockFeeOverflow = false;
-let mockTxStatus: { isSubmitting: boolean } = {
+let mockTxStatus: {
+  isSubmitting: boolean;
+  isInsufficientNativeBalance?: boolean;
+} = {
   isSubmitting: false,
 };
 let mockAcceptFeeOverflow = true;
@@ -253,6 +261,7 @@ jest.mock('../../hooks/useGasAccountAnalyticsContext', () => ({
   useGasAccountAnalyticsContext: () => undefined,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useDevSettingsPersistAtom: () => [mockDevSettings],
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd' } }],
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
@@ -3262,5 +3271,167 @@ describe('TxConfirmActions pre-send action', () => {
     expect(mockBatchSend).toHaveBeenCalledWith(
       expect.objectContaining(sendContext),
     );
+  });
+});
+
+// OK-68314: the developer setting lets QA sign a tx the account cannot pay
+// for. It may only lift the balance check where signing does not send.
+describe('TxConfirmActions sign-only balance check override', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockLatchedTxUuids.clear();
+    mockDevSettings = {
+      enabled: true,
+      settings: {
+        alwaysSignOnlySendTx: true,
+        skipInsufficientBalanceCheckWhenSignOnly: true,
+      },
+    };
+    mockTxStatus = {
+      isSubmitting: false,
+      isInsufficientNativeBalance: true,
+    };
+  });
+  afterEach(() => {
+    cleanup();
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+    mockDevSettings = { enabled: false, settings: {} };
+    mockTxStatus = { isSubmitting: false };
+  });
+
+  const renderScreen = (
+    accountId: string,
+    sourceInfo?: ComponentProps<typeof TxConfirmActions>['sourceInfo'],
+  ) =>
+    render(
+      <TxConfirmActions
+        accountId={accountId}
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        sourceInfo={sourceInfo}
+      />,
+    );
+
+  it('lets an underfunded account sign and tells the background why', async () => {
+    mockBatchSend.mockRejectedValue(new Error('sign failed'));
+    renderScreen('hd-1--0');
+
+    expect(getFooterActions().confirmButtonProps?.disabled).toBe(false);
+    await act(async () => {
+      await getFooterActions()
+        .onConfirm?.()
+        .catch(() => undefined);
+    });
+
+    expect(mockBatchSend).toHaveBeenCalledWith(
+      expect.objectContaining({ devSignOnlyRequired: true }),
+    );
+  });
+
+  it('keeps the check for an external account, whose wallet sends on signing', () => {
+    renderScreen('external--60--wallet-1');
+
+    expect(getFooterActions().confirmButtonProps?.disabled).toBe(true);
+  });
+
+  it('keeps the check for a request from a site, which gets the signed tx back', () => {
+    renderScreen('hd-1--0', {
+      id: 'request-1',
+      origin: 'https://site.example',
+      hostname: 'site.example',
+      scope: 'ethereum',
+      data: { method: 'eth_sendTransaction' },
+    } as ComponentProps<typeof TxConfirmActions>['sourceInfo']);
+
+    expect(getFooterActions().confirmButtonProps?.disabled).toBe(true);
+  });
+
+  it('asks the background for nothing while the setting is off', async () => {
+    mockDevSettings = { enabled: false, settings: {} };
+    mockTxStatus = { isSubmitting: false };
+    mockBatchSend.mockRejectedValue(new Error('sign failed'));
+    renderScreen('hd-1--0');
+
+    await act(async () => {
+      await getFooterActions()
+        .onConfirm?.()
+        .catch(() => undefined);
+    });
+
+    expect(mockBatchSend).toHaveBeenCalledWith(
+      expect.objectContaining({ devSignOnlyRequired: false }),
+    );
+  });
+});
+
+// A QR account signs through a scanner page that may still sit on top of
+// the confirm page when the send returns. That page is closed first; the
+// confirm page then leaves the way its caller asked.
+describe('TxConfirmActions QR account success exit', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockCurrentRoute.mockReturnValue({ name: 'Confirm' });
+    mockAfterSendEnabled = false;
+    mockGetWallet.mockReset().mockResolvedValue(undefined);
+    mockGetDevice.mockReset().mockResolvedValue(undefined);
+    mockBatchSend.mockResolvedValue([
+      {
+        signedTx: { uuid: 'tx-uuid-1', txid: 'txid-1' },
+        decodedTx: { actions: [] },
+      },
+    ]);
+  });
+  afterEach(() => {
+    cleanup();
+    mockCurrentRoute.mockReturnValue({ name: 'Confirm' });
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+  });
+
+  const confirmQrSend = async (popStack?: boolean) => {
+    const onSuccess = jest.fn();
+    render(
+      <TxConfirmActions
+        accountId="qr-1--0"
+        networkId="evm--1"
+        securityCheckConfirmation="none"
+        securityCheckAcknowledgementKey="tx-1"
+        popStack={popStack}
+        onSuccess={onSuccess}
+      />,
+    );
+    await act(async () => {
+      await getFooterActions().onConfirm?.();
+    });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  };
+
+  it('only leaves the confirm page when it was pushed onto a flow that goes on', async () => {
+    await confirmQrSend(false);
+
+    expect(mockNavigation.popStack).not.toHaveBeenCalled();
+    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a scanner page still on top before leaving the confirm page', async () => {
+    mockCurrentRoute.mockReturnValue({
+      name: EScanQrCodeModalPages.ScanQrCodeStack,
+    });
+
+    await confirmQrSend(false);
+
+    expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the stack as before when the confirm page owns it', async () => {
+    await confirmQrSend();
+
+    expect(mockNavigation.popStack).toHaveBeenCalledTimes(2);
+    expect(mockNavigation.pop).not.toHaveBeenCalled();
   });
 });

@@ -49,7 +49,7 @@ let positions: IPerpsAssetPosition[] = [];
 let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
 const assetCtx = { markPrice: '120', change24h: '20', change24hPercent: 20 };
-let positionOwner = 'account-a';
+let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
 const sdkOrder = perpsTestSdk.order;
 const ordersClose = jest.fn();
@@ -115,7 +115,9 @@ const Empty = () => null;
 const Mirror = ({ children }: PropsWithChildren) => children;
 
 const renderChart = jest.fn(
-  (_props: ComponentProps<typeof SimpleMarketChart>) => null,
+  ({ coin, assetId }: ComponentProps<typeof SimpleMarketChart>) => (
+    <div data-testid="market-chart" data-coin={coin} data-asset={assetId} />
+  ),
 );
 
 const mocks = {
@@ -418,6 +420,49 @@ it('preserves the order book across focus changes and hides data for another mar
   }
 });
 
+it('keeps the chart immediately above the matching position while switching BTC → ETH → BTC', () => {
+  positions = ['BTC', 'ETH'].map((coin) => ({
+    ...positionItem,
+    position: { ...positionItem.position, coin },
+  }));
+  instrument.coin = 'SOL';
+  try {
+    for (const coin of ['BTC', 'ETH', 'BTC']) {
+      route.params.coin = coin;
+      const view = render(<PerpSimpleMarket />);
+      const scroll = view.getByTestId('perps-simple-market-scroll');
+      const position = view.getByTestId(`perps-simple-position-share-${coin}`);
+      const portfolio = Array.from(scroll.children).find((section) =>
+        section.contains(position),
+      );
+      const chart = view.queryByTestId('market-chart');
+      expect(chart?.dataset.coin).toBe(coin);
+      expect(chart?.dataset.asset).toBeUndefined();
+      expect(portfolio?.previousElementSibling).toBe(chart);
+
+      instrument.coin = coin;
+      instrument.assetId = coin === 'BTC' ? 0 : 1;
+      instrument.universe = { name: coin };
+      view.rerender(<PerpSimpleMarket />);
+      expect(view.getByTestId('market-chart')).toBe(chart);
+      expect(chart?.dataset.asset).toBe(String(instrument.assetId));
+      expect(portfolio?.previousElementSibling).toBe(chart);
+      expect(view.getByTestId(`perps-simple-position-share-${coin}`)).toBe(
+        position,
+      );
+      view.unmount();
+    }
+  } finally {
+    route.params.coin = 'BTC';
+    Object.assign(instrument, {
+      coin: 'BTC',
+      assetId: 0,
+      universe: { name: 'BTC' },
+    });
+    positions = [];
+  }
+});
+
 it('keeps the headline on the live quote while chart performance changes', () => {
   const view = render(<PerpSimpleMarket />);
   const headline = view.getByTestId('perps-simple-market-price');
@@ -474,6 +519,34 @@ it('holds the displayed quote and both changes until the scrub ends', () => {
     expect(percent.previousElementSibling?.textContent).toBe('+17');
   } finally {
     liveQuote.midPrice = '120';
+  }
+});
+
+it('waits for the current account snapshot before showing flat-market actions on resume', () => {
+  try {
+    positions = [positionItem];
+    const view = render(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-close-position')).toBeTruthy();
+
+    positionOwner = undefined;
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.queryByTestId('perps-simple-close-position')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-3')).toBeNull();
+    expect(view.queryByTestId('PerpSimpleMarket-4')).toBeNull();
+
+    positionOwner = accountAddress;
+    positions = [positionItem];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('perps-simple-add-position')).toBeTruthy();
+
+    positions = [];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByTestId('PerpSimpleMarket-3')).toBeTruthy();
+    expect(view.getByTestId('PerpSimpleMarket-4')).toBeTruthy();
+  } finally {
+    positionOwner = accountAddress;
+    positions = [];
   }
 });
 

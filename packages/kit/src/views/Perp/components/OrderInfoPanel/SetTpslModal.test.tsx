@@ -14,8 +14,10 @@ import { createStore } from 'jotai';
 import { IntlProvider } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
+import { beginPerpsPositionSession } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import deMessages from '@onekeyhq/shared/src/locale/json/de.json';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
@@ -231,6 +233,22 @@ describe('position TP/SL confirmation', () => {
     } finally {
       mockActiveOwner = mockAccountAddress;
       mockRoute = originalRoute;
+    }
+  });
+
+  it('drops a TP/SL confirmation started before the native app backgrounded', async () => {
+    const native = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      render(modalAtMid('1830'));
+      fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+        beginPerpsPositionSession();
+      });
+      expect(mockSetPositionTpsl).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isNative = native;
     }
   });
 

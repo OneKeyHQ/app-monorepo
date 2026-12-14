@@ -126,6 +126,7 @@ export const {
 export interface IPerpsActiveAccountAtom {
   accountId: string | null;
   indexedAccountId: string | null;
+  unavailableForAccountId?: string;
   deriveType: IAccountDeriveTypes;
   accountAddress: IHex | null;
   walletType?: string;

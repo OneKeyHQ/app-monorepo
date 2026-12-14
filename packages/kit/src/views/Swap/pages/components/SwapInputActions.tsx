@@ -23,6 +23,7 @@ import { SwapPercentageInputStage } from '@onekeyhq/shared/types/swap/types';
 
 import SwapPercentageStageBadge from '../../components/SwapPercentageStageBadge';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
+import { useSwapStockTopUpRequest } from '../../hooks/useSwapStockTopUp';
 
 const SwapInputActions = ({
   showPercentageInput,
@@ -62,7 +63,9 @@ const SwapInputActions = ({
     [gtSm],
   );
 
+  const getStockTopUp = useSwapStockTopUpRequest();
   const handleBuyPress = useSwapDepositEntryPress({
+    getStockTopUp,
     token: fromToken,
     accountInfo,
     activeAccount,

@@ -203,17 +203,25 @@ export function TradingViewIndicatorSettings({
   };
 
   // Draft-only like any other edit: Confirm applies it, closing discards it.
-  const handleResetIndicator = () => {
+  const resetSelectedIndicator = ({ keepActive }: { keepActive: boolean }) => {
     if (submitInProgress || isResettingRef.current) {
       return;
     }
 
+    const indicatorId = effectiveSelectedIndicatorId;
     const defaultSettingsValue = createDefaultValue();
     updateSettingsValue((currentValue) =>
-      resetTradingViewSettingsMockIndicator(
-        currentValue,
-        defaultSettingsValue,
-        effectiveSelectedIndicatorId,
+      // Under the sub-indicator cap, an indicator the reset checks again is
+      // the newest one, as when its box is checked by hand.
+      normalizeTradingViewActiveSubIndicators(
+        resetTradingViewSettingsMockIndicator(
+          currentValue,
+          defaultSettingsValue,
+          indicatorId,
+          { keepActive },
+        ),
+        activeSubIndicatorOrderRef.current.filter((id) => id !== indicatorId),
+        normalizedMaxActiveSubIndicatorCount,
       ),
     );
   };
@@ -224,7 +232,8 @@ export function TradingViewIndicatorSettings({
     }
 
     if (displayMode === 'focused') {
-      handleResetIndicator();
+      // The focused editor has no checkbox: its indicator stays on the chart.
+      resetSelectedIndicator({ keepActive: true });
       return;
     }
 
@@ -528,7 +537,8 @@ export function TradingViewIndicatorSettings({
         enableIndicatorInstances ? handleRemoveIndicatorInstance : undefined
       }
       onReset={() => void handleReset()}
-      onResetIndicator={handleResetIndicator}
+      // Like the full reset, this puts the checkbox back to its default too.
+      onResetIndicator={() => resetSelectedIndicator({ keepActive: false })}
       onConfirm={handleConfirm}
       onClose={handleClose}
       isSubmitting={submitInProgress}

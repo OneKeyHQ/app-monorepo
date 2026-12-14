@@ -334,3 +334,73 @@ it('does not infer index semantics from a translated title alone', () => {
   fireEvent.click(screen.getByTestId('market-banner-item'));
   expect(onPress).toHaveBeenCalledTimes(1);
 });
+
+describe('Market banner row labels', () => {
+  const getRowLabels = () =>
+    screen
+      .getAllByTestId('market-banner-token-row')
+      .map((row) => row.textContent);
+
+  it('shows the company name instead of the ticker on stock rows', () => {
+    render(
+      <MarketBannerItem
+        item={makeBanner([
+          {
+            ...makeToken('AAPL', '1', '200'),
+            name: '  Apple Inc.  ',
+            stockId: 'apple',
+          },
+        ])}
+      />,
+    );
+    expect(getRowLabels()).toEqual(['Apple Inc.2001']);
+    expect(screen.queryByText('AAPL')).toBeNull();
+  });
+
+  it.each([undefined, '', '   '])(
+    'falls back to the ticker when a stock name is unusable (%p)',
+    (name) => {
+      render(
+        <MarketBannerItem
+          item={makeBanner([
+            {
+              ...makeToken('TSLA', '1', '300'),
+              name: name as string,
+              stockId: 'tesla',
+            },
+          ])}
+        />,
+      );
+      expect(getRowLabels()).toEqual(['TSLA3001']);
+    },
+  );
+
+  it('keeps the symbol on crypto rows', () => {
+    render(
+      <MarketBannerItem
+        item={makeBanner([
+          { ...makeToken('BTC', '1', '90000'), name: 'Bitcoin' },
+        ])}
+      />,
+    );
+    expect(getRowLabels()).toEqual(['BTC900001']);
+  });
+
+  it('keeps index labels unchanged even when the quote has a stock ID', () => {
+    render(
+      <MarketBannerItem
+        item={{
+          ...makeBanner([
+            {
+              ...makeToken('^GSPC', '0.8', '7656.98'),
+              name: 'S&P 500 Index',
+              stockId: 'stock-index',
+            },
+          ]),
+          type: EMarketBannerType.StockIndex,
+        }}
+      />,
+    );
+    expect(getRowLabels()).toEqual(['market.index_sp500__title7656.980.8']);
+  });
+});
