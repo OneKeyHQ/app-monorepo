@@ -17,6 +17,7 @@ import {
   buildErc20ApproveEncodedTx,
   isSameEvmAddress,
 } from '../../vaults/impls/evm/approveTransactionUtils';
+import { readUSDaiCall } from '../utils/usdAiTransaction';
 
 // https://github.com/lifinance/contracts/blob/main/deployments/arbitrum.json
 const ROUTER = '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae';
@@ -47,36 +48,6 @@ function rejectSwap(): never {
 
 function isAddress(value: unknown, address: string) {
   return typeof value === 'string' && isSameEvmAddress(value, address);
-}
-
-function readCall(tx: unknown, owner: string, target: string) {
-  if (
-    !tx ||
-    typeof tx !== 'object' ||
-    !('from' in tx) ||
-    !isAddress(tx.from, owner) ||
-    !('to' in tx) ||
-    !isAddress(tx.to, target) ||
-    !('value' in tx) ||
-    typeof tx.value !== 'string' ||
-    !/^(?:0x)?0+$/i.test(tx.value) ||
-    ('chainId' in tx &&
-      tx.chainId !== undefined &&
-      !/^(?:42161|0xa4b1)$/i.test(String(tx.chainId))) ||
-    ('authorizationList' in tx && tx.authorizationList !== undefined) ||
-    ('type' in tx &&
-      tx.type !== undefined &&
-      ![0, 1, 2].includes(Number(tx.type))) ||
-    ('txType' in tx &&
-      tx.txType !== undefined &&
-      ![0, 1, 2].includes(Number(tx.txType))) ||
-    ('customData' in tx && tx.customData !== undefined) ||
-    !('data' in tx) ||
-    typeof tx.data !== 'string' ||
-    ('input' in tx && tx.input !== undefined && tx.input !== tx.data)
-  )
-    return rejectSwap();
-  return tx.data.toLowerCase();
 }
 
 function minimumOutput(result: IFetchQuoteResult, decimals: number) {
@@ -169,7 +140,7 @@ export function verifyUSDaiSwap({
       return rejectSwap();
   }
 
-  const data = readCall(encodedTx, owner, ROUTER);
+  const data = readUSDaiCall(encodedTx, owner, ROUTER);
   const { name, args } = decodeSwap(data);
   const [, integrator, , receiver, minAmountOut, swaps] = args;
   const output = new BigNumber(String(minAmountOut));
@@ -226,7 +197,7 @@ export function assertUSDaiSwapBatch({
       if (
         !tx.swapInfo ||
         tx.approveInfo ||
-        readCall(tx.encodedTx, owner, ROUTER) !== data
+        readUSDaiCall(tx.encodedTx, owner, ROUTER) !== data
       )
         rejectSwap();
       return;
@@ -246,7 +217,7 @@ export function assertUSDaiSwapBatch({
     if (
       !tx.approveInfo ||
       tx.swapInfo ||
-      readCall(tx.encodedTx, owner, ArbitrumUSDC) !== expected.data
+      readUSDaiCall(tx.encodedTx, owner, ArbitrumUSDC) !== expected.data
     )
       rejectSwap();
   });

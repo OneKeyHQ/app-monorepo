@@ -14,6 +14,11 @@ import type {
   IWithdrawBaseParams,
 } from '@onekeyhq/shared/types/staking';
 
+import {
+  buildErc20ApproveEncodedTx,
+  isSameEvmAddress,
+} from '../../vaults/impls/evm/approveTransactionUtils';
+
 const vault = ArbitrumSUSDai.toLowerCase();
 const usdAi = ArbitrumUSDai.toLowerCase();
 const mintCall = new Interface(['function deposit(uint256,address)']);
@@ -38,7 +43,7 @@ function units(amount: string, decimals = 18) {
 
 // Capture primitives before the wallet can edit gas and nonce. Fee changes
 // must never change the call or attach an EIP-7702 authorization.
-export function captureUSDaiCall(tx: unknown) {
+function readEnvelope(tx: unknown) {
   if (
     !tx ||
     typeof tx !== 'object' ||
@@ -47,26 +52,73 @@ export function captureUSDaiCall(tx: unknown) {
     !/^0x[\da-f]{40}$/i.test(tx.from) ||
     !('to' in tx) ||
     typeof tx.to !== 'string' ||
+    !/^0x[\da-f]{40}$/i.test(tx.to) ||
     !('value' in tx) ||
     typeof tx.value !== 'string' ||
     !/^(?:0x)?0+$/i.test(tx.value) ||
     ('chainId' in tx &&
       tx.chainId !== undefined &&
-      Number(tx.chainId) !== 42_161) ||
+      !/^(?:42161|0xa4b1)$/i.test(String(tx.chainId))) ||
     ('authorizationList' in tx && tx.authorizationList !== undefined) ||
+    ('txType' in tx &&
+      tx.txType !== undefined &&
+      ![0, 1, 2].includes(Number(tx.txType))) ||
     ('customData' in tx && tx.customData !== undefined) ||
     ('type' in tx &&
       tx.type !== undefined &&
       ![0, 1, 2].includes(Number(tx.type))) ||
     !('data' in tx) ||
     typeof tx.data !== 'string' ||
-    !/^0x[\da-f]{136,264}$/i.test(tx.data) ||
     ('input' in tx && tx.input !== undefined && tx.input !== tx.data)
   )
     invalid();
-  const to = tx.to.toLowerCase();
-  if (to !== vault && to !== usdAi) invalid();
-  return { from: tx.from.toLowerCase(), to, data: tx.data.toLowerCase() };
+  return {
+    from: tx.from.toLowerCase(),
+    to: tx.to.toLowerCase(),
+    data: tx.data.toLowerCase(),
+  };
+}
+
+export function readUSDaiCall(tx: unknown, owner: string, target: string) {
+  const { from, to, data } = readEnvelope(tx);
+  if (!isSameEvmAddress(from, owner) || !isSameEvmAddress(to, target))
+    invalid();
+  return data;
+}
+
+export function captureUSDaiCall(tx: unknown) {
+  const call = readEnvelope(tx);
+  if (
+    (call.to !== vault && call.to !== usdAi) ||
+    !/^0x[\da-f]{136,264}$/i.test(call.data)
+  )
+    invalid();
+  return call;
+}
+
+export function verifyUSDaiApproval(
+  tx: unknown,
+  owner: string,
+  amount: string,
+  forMint: boolean,
+) {
+  const token = forMint ? ArbitrumPYUSD : ArbitrumUSDai;
+  const decimals = forMint ? 6 : 18;
+  const symbol = forMint ? 'PYUSD' : 'USDai';
+  units(amount, decimals);
+  const expected = buildErc20ApproveEncodedTx({
+    owner,
+    spender: forMint ? usdAi : vault,
+    amount,
+    tokenInfo: {
+      address: token,
+      decimals,
+      symbol,
+      name: symbol,
+      isNative: false,
+    },
+  });
+  if (readUSDaiCall(tx, owner, token) !== expected.data) invalid();
 }
 
 export function verifyUSDaiCall(

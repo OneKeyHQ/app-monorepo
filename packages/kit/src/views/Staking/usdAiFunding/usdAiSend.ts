@@ -3,6 +3,7 @@ import BigNumber from 'bignumber.js';
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import {
   captureUSDaiCall,
+  verifyUSDaiApproval,
   verifyUSDaiCall,
 } from '@onekeyhq/kit-bg/src/services/utils/usdAiTransaction';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -208,6 +209,13 @@ export async function sendUSDaiContinuation({
               !value.eq(approval.amount))
           )
             throw new OneKeyLocalError('USD.AI approval changed');
+          if (spender)
+            verifyUSDaiApproval(
+              unsigned?.encodedTx,
+              accountAddress,
+              amount,
+              kind === 'approve_pyusd',
+            );
           await guard.beforeSend(params);
           uuid = params?.unsignedTxs?.[0]?.uuid;
           await checkAccount();

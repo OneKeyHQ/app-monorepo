@@ -6,7 +6,10 @@ import {
   ArbitrumUSDai,
 } from '@onekeyhq/shared/src/consts/addresses';
 
-import { verifyUSDaiTransaction } from './usdAiTransaction';
+import {
+  verifyUSDaiApproval,
+  verifyUSDaiTransaction,
+} from './usdAiTransaction';
 
 const abi = new Interface([
   'function deposit(uint256,address,uint256,uint16)',
@@ -135,3 +138,39 @@ it('checks principal assets separately from shares and refuses an unverified rew
       ),
     ).rejects.toThrow();
 });
+
+it.each([true, false])(
+  'checks the final ERC20 approval bytes for mint=%s',
+  (mint) => {
+    const token = mint ? ArbitrumPYUSD : ArbitrumUSDai;
+    const spender = mint ? ArbitrumUSDai : ArbitrumSUSDai;
+    const approve = new Interface(['function approve(address,uint256)']);
+    const rawAmount = mint ? '1000001' : raw;
+    const value = mint ? '1.000001' : amount;
+    const tx = {
+      from: owner,
+      to: token,
+      value: '0x0',
+      data: approve.encodeFunctionData('approve', [spender, rawAmount]),
+    };
+    verifyUSDaiApproval(tx, owner, value, mint);
+    for (const changed of [
+      { ...tx, to: spender },
+      { ...tx, from: spender },
+      {
+        ...tx,
+        data: approve.encodeFunctionData('approve', [owner, rawAmount]),
+      },
+      {
+        ...tx,
+        data: approve.encodeFunctionData('approve', [spender, '1000002']),
+      },
+      { ...tx, value: '0x1' },
+      { ...tx, chainId: 1 },
+      { ...tx, authorizationList: [] },
+      { ...tx, txType: '0x4' },
+      undefined,
+    ])
+      expect(() => verifyUSDaiApproval(changed, owner, value, mint)).toThrow();
+  },
+);

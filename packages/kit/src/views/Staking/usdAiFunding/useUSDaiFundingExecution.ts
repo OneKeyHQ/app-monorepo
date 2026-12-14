@@ -21,7 +21,10 @@ import {
   ArbitrumUSDC,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
-import { isWalletSignRejection } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import {
+  isRequestCanceledError,
+  isWalletSignRejection,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -82,17 +85,24 @@ export type TUSDaiRoutePreference =
 const QUOTE_DEBOUNCE_MS = 350;
 
 function reportPreviewError(
-  step: 'quoteA' | 'quoteC' | 'confirmation' | 'allowance',
+  step:
+    | 'quoteA'
+    | 'quoteC'
+    | 'confirmation'
+    | 'allowance'
+    | 'tokenMetadata.sUSDai'
+    | 'tokenMetadata.PYUSD',
   error: unknown,
 ) {
-  const reason =
-    error && typeof error === 'object' && 'reason' in error
-      ? error.reason
-      : undefined;
+  const details = error && typeof error === 'object' ? error : undefined;
+  const reason = details && 'reason' in details ? details.reason : undefined;
+  const name = details && 'name' in details ? details.name : undefined;
+  const code = details && 'code' in details ? details.code : undefined;
   if (
     reason === 'cancelled' ||
     reason === 'noRoute' ||
-    (error instanceof Error && error.name === 'AbortError') ||
+    name === 'AbortError' ||
+    isRequestCanceledError(error) ||
     isWalletSignRejection(error)
   )
     return;
@@ -100,7 +110,7 @@ function reportPreviewError(
     flow: 'funding',
     step: `usdAi.${step}`,
     reason:
-      error instanceof Error && error.name === 'TimeoutError'
+      name === 'TimeoutError' || code === 'ETIMEDOUT' || code === 'ECONNABORTED'
         ? 'timeout'
         : 'requestFailed',
   });
@@ -192,45 +202,42 @@ export function useUSDaiTokenMetadata({
   useEffect(() => {
     if (!accountId || !accountAddress || !networkId) return undefined;
     let cancelled = false;
-    void Promise.all([
+    const fetchMetadata = (symbol: 'sUSDai' | 'PYUSD') =>
       backgroundApiProxy.serviceSwap
         .fetchSwapTokenDetails({
           networkId,
           accountAddress,
           accountId,
-          contractAddress: ArbitrumSUSDai,
+          contractAddress: symbol === 'sUSDai' ? ArbitrumSUSDai : ArbitrumPYUSD,
           currency: USD_CURRENCY_ID,
+          throwOnError: true,
         })
-        .catch(() => undefined),
-      backgroundApiProxy.serviceSwap
-        .fetchSwapTokenDetails({
-          networkId,
-          accountAddress,
-          accountId,
-          contractAddress: ArbitrumPYUSD,
-          currency: USD_CURRENCY_ID,
-        })
-        .catch(() => undefined),
-    ]).then(([sUSDaiList, pyusdList]) => {
-      if (cancelled) return;
-      const sUSDaiDetail = sUSDaiList?.[0];
-      const pyusdDetail = pyusdList?.[0];
-      setMeta((prev) => ({
-        logos: {
-          ...prev.logos,
-          sUSDai: sUSDaiDetail?.logoURI || prev.logos.sUSDai,
-          pyusd: pyusdDetail?.logoURI || prev.logos.pyusd,
-        },
-        sUSDaiPriceUsd:
-          sUSDaiDetail?.price && Number(sUSDaiDetail.price) > 0
-            ? String(sUSDaiDetail.price)
-            : prev.sUSDaiPriceUsd,
-        pyusdPriceUsd:
-          pyusdDetail?.price && Number(pyusdDetail.price) > 0
-            ? String(pyusdDetail.price)
-            : prev.pyusdPriceUsd,
-      }));
-    });
+        .catch((error: unknown) => {
+          if (!cancelled) reportPreviewError(`tokenMetadata.${symbol}`, error);
+          return undefined;
+        });
+    void Promise.all([fetchMetadata('sUSDai'), fetchMetadata('PYUSD')]).then(
+      ([sUSDaiList, pyusdList]) => {
+        if (cancelled) return;
+        const sUSDaiDetail = sUSDaiList?.[0];
+        const pyusdDetail = pyusdList?.[0];
+        setMeta((prev) => ({
+          logos: {
+            ...prev.logos,
+            sUSDai: sUSDaiDetail?.logoURI || prev.logos.sUSDai,
+            pyusd: pyusdDetail?.logoURI || prev.logos.pyusd,
+          },
+          sUSDaiPriceUsd:
+            sUSDaiDetail?.price && Number(sUSDaiDetail.price) > 0
+              ? String(sUSDaiDetail.price)
+              : prev.sUSDaiPriceUsd,
+          pyusdPriceUsd:
+            pyusdDetail?.price && Number(pyusdDetail.price) > 0
+              ? String(pyusdDetail.price)
+              : prev.pyusdPriceUsd,
+        }));
+      },
+    );
     return () => {
       cancelled = true;
     };

@@ -1,12 +1,22 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
 
-import { ArbitrumSUSDai } from '@onekeyhq/shared/src/consts/addresses';
+import {
+  ArbitrumPYUSD,
+  ArbitrumSUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { DEFAULT_USD_AI_ROUTE_LOGOS } from './usdAiFundingStore';
-import { useUSDaiUsdcQuote } from './useUSDaiFundingExecution';
+import {
+  useUSDaiTokenMetadata,
+  useUSDaiUsdcQuote,
+} from './useUSDaiFundingExecution';
 
+const mockMetadata = jest.fn<
+  Promise<{ price: string; logoURI: string }[]>,
+  [unknown]
+>();
 const mockQuote = jest.fn(async (_options: unknown) => ({
   info: { provider: 'SwapLifi' },
   toAmount: '4.8',
@@ -15,7 +25,12 @@ const mockQuote = jest.fn(async (_options: unknown) => ({
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: { serviceStaking: { getTransactionConfirmation: async () => ({}) } },
+  default: {
+    serviceStaking: { getTransactionConfirmation: async () => ({}) },
+    serviceSwap: {
+      fetchSwapTokenDetails: (params: unknown) => mockMetadata(params),
+    },
+  },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({}));
 jest.mock('../../Earn/pages/EarnRouter/earnRouterSwapHistory', () => ({}));
@@ -43,6 +58,7 @@ const initialProps: Parameters<typeof useUSDaiUsdcQuote>[0] = {
 beforeEach(() => {
   jest.useFakeTimers();
   mockQuote.mockClear();
+  mockMetadata.mockReset();
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -119,3 +135,92 @@ it.each([
     }
   },
 );
+
+it('reports only a classified metadata failure while retaining usable token previews', async () => {
+  const diagnostic = jest.spyOn(
+    defaultLogger.staking.page,
+    'workflowDiagnostic',
+  );
+  try {
+    mockMetadata
+      .mockRejectedValueOnce({
+        message: initialProps.accountAddress,
+        code: 'ERR_NETWORK',
+      })
+      .mockResolvedValueOnce([{ price: '1.01', logoURI: 'pyusd-logo' }]);
+    const { result, rerender } = renderHook(useUSDaiTokenMetadata, {
+      initialProps,
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    for (const address of [ArbitrumSUSDai, ArbitrumPYUSD]) {
+      expect(mockMetadata).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contractAddress: address,
+          throwOnError: true,
+        }),
+      );
+    }
+    expect(result.current.sUSDaiPriceUsd).toBe('1');
+    expect(result.current.pyusdPriceUsd).toBe('1.01');
+    expect(result.current.logos.pyusd).toBe('pyusd-logo');
+    mockMetadata
+      .mockResolvedValueOnce([{ price: '1.12', logoURI: 'susdai-logo' }])
+      .mockRejectedValueOnce({
+        name: 'TimeoutError',
+        message: 'private request',
+      });
+    rerender({ ...initialProps, accountId: 'second payer' });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.sUSDaiPriceUsd).toBe('1.12');
+    expect(result.current.pyusdPriceUsd).toBe('1.01');
+    expect(diagnostic.mock.calls).toEqual([
+      [
+        {
+          flow: 'funding',
+          step: 'usdAi.tokenMetadata.sUSDai',
+          reason: 'requestFailed',
+        },
+      ],
+      [
+        {
+          flow: 'funding',
+          step: 'usdAi.tokenMetadata.PYUSD',
+          reason: 'timeout',
+        },
+      ],
+    ]);
+  } finally {
+    diagnostic.mockRestore();
+  }
+});
+
+it('ignores superseded and cancelled token metadata requests', async () => {
+  const diagnostic = jest.spyOn(
+    defaultLogger.staking.page,
+    'workflowDiagnostic',
+  );
+  try {
+    mockMetadata
+      .mockRejectedValueOnce({ code: 'ERR_NETWORK' })
+      .mockResolvedValueOnce([{ price: '7', logoURI: 'stale' }])
+      .mockRejectedValueOnce({ name: 'AbortError' })
+      .mockRejectedValueOnce({ code: 'ERR_CANCELED' });
+    const { result, rerender } = renderHook(useUSDaiTokenMetadata, {
+      initialProps,
+    });
+    rerender({ ...initialProps, accountId: 'new payer' });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(mockMetadata).toHaveBeenCalledTimes(4);
+    expect(diagnostic).not.toHaveBeenCalled();
+    expect(result.current.pyusdPriceUsd).toBe('1');
+    expect(result.current.logos.pyusd).toBe(DEFAULT_USD_AI_ROUTE_LOGOS.pyusd);
+  } finally {
+    diagnostic.mockRestore();
+  }
+});
