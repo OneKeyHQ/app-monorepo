@@ -1,3 +1,4 @@
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   flushUiSnapshotStoreNow,
   primeWebUiSnapshotStore,
@@ -15,6 +16,10 @@ const PREPARE_TIMEOUT_MS = 3000;
 
 let stores: IPerpSplitStores | undefined;
 let preparePromise: Promise<void> | undefined;
+
+function errorName(error: unknown) {
+  return error instanceof Error ? error.name : typeof error;
+}
 
 /**
  * Web, desktop and extension: the shared UI snapshot database, one key space
@@ -52,24 +57,45 @@ export function preparePerpSplitStores(): Promise<void> {
     // A read that outlives the timeout still primes the map when it lands.
     // Priming never overwrites this session's writes, so the map converges on
     // what IndexedDB holds instead of leaving stale records unknown to it.
+    let timedOut = false;
     void read
       .then((entries) => {
         if (entries.size > 0) {
           primeWebUiSnapshotStore(entries);
         }
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // Before the timeout the race below reports the failure instead.
+        if (timedOut) {
+          defaultLogger.perp.common.perpSplitStorageFailed({
+            stage: 'prepareLatePrimeFailed',
+            errorName: errorName(error),
+          });
+        }
+      });
     try {
       // The `then` above runs first, so an in-time read is primed before
       // this resolves; a timeout lets reads go on with what the map has.
       await Promise.race([
         read,
-        new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => resolve(undefined), PREPARE_TIMEOUT_MS);
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            defaultLogger.perp.common.perpSplitStorageFailed({
+              stage: 'prepareTimeout',
+              errorName: 'Timeout',
+            });
+            resolve();
+          }, PREPARE_TIMEOUT_MS);
         }),
       ]);
-    } catch {
-      // No database (tests, private mode): an empty namespace is a cache miss.
+    } catch (error: unknown) {
+      // No database (tests, private mode): an empty namespace is a cache
+      // miss. Logged once: prepare itself runs once per runtime.
+      defaultLogger.perp.common.perpSplitStorageFailed({
+        stage: 'prepareReadFailed',
+        errorName: errorName(error),
+      });
     } finally {
       if (timer) {
         clearTimeout(timer);

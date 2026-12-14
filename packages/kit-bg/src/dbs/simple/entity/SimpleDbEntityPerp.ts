@@ -383,7 +383,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
         // a shrink that keeps failing is visible without flooding the log.
         if (!this.shrinkFailureLogged) {
           this.shrinkFailureLogged = true;
-          defaultLogger.perp.common.perpSplitStorageWriteFailed({
+          defaultLogger.perp.common.perpSplitStorageFailed({
             stage: 'shrinkLegacyRecord',
             errorName: error instanceof Error ? error.name : typeof error,
           });
@@ -441,7 +441,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       if (hasPerpSplitFields(rawCore) && !(await flushPerpSplitStores())) {
         if (!this.shrinkFailureLogged) {
           this.shrinkFailureLogged = true;
-          defaultLogger.perp.common.perpSplitStorageWriteFailed({
+          defaultLogger.perp.common.perpSplitStorageFailed({
             stage: 'flushBeforeShrink',
             errorName: 'FlushFailed',
           });

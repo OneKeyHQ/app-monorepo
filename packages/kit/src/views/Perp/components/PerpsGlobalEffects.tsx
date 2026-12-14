@@ -380,14 +380,13 @@ function useHyperliquidEventBusListener() {
 
   useEffect(() => {
     const requestAssetCtxsSnapshot = () => {
+      // A rejected request is retried by the next unmatched patch once the
+      // retry window has passed, so a failing bridge cannot turn every
+      // patch into a request.
       assetCtxsResyncRequestedAtRef.current = Date.now();
       void backgroundApiProxy.serviceHyperliquidSubscription
         .requestAllDexsAssetCtxsSnapshot()
-        .catch(() => {
-          // A rejected request lets the next unmatched patch ask again
-          // right away instead of waiting out the retry window.
-          assetCtxsResyncRequestedAtRef.current = 0;
-        });
+        .catch(() => undefined);
     };
     const dispatchL2Book = (book: IBook) => {
       recordPerpsCensus(`main.dispatch.${ESubscriptionType.L2_BOOK}`);

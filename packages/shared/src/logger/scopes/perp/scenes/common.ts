@@ -24,12 +24,18 @@ export class CommonScene extends BaseScene {
   }
 
   /**
-   * A split-storage write that failed and fell back to the legacy record.
-   * Carries only the stage and the error class, never cached content.
+   * A Perps split-storage step that failed and fell back to a cache miss or
+   * the legacy record. Carries only the stage and the error class, never
+   * keys, addresses or cached content.
    */
   @LogToLocal({ level: 'warn' })
-  public perpSplitStorageWriteFailed(params: {
-    stage: 'shrinkLegacyRecord' | 'flushBeforeShrink';
+  public perpSplitStorageFailed(params: {
+    stage:
+      | 'shrinkLegacyRecord'
+      | 'flushBeforeShrink'
+      | 'prepareTimeout'
+      | 'prepareReadFailed'
+      | 'prepareLatePrimeFailed';
     errorName: string;
   }) {
     return params;
