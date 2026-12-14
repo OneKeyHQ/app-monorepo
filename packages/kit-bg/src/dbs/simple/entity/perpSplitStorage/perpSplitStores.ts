@@ -13,6 +13,9 @@ import type { IPerpSplitStores } from './perpSplitStorage';
 // A stalled database must not hold Perps reads hostage: past this the
 // namespaces count as empty and the data is fetched again.
 const PREPARE_TIMEOUT_MS = 3000;
+// Flushes run inside the entity mutex; a stalled transaction must not hold
+// later setters and clears behind it. A timeout counts as not durable.
+const FLUSH_TIMEOUT_MS = 3000;
 
 let stores: IPerpSplitStores | undefined;
 let preparePromise: Promise<void> | undefined;
@@ -110,9 +113,19 @@ export function preparePerpSplitStores(): Promise<void> {
  * legacy copy of a record, or report a clear as done, wait on this first.
  */
 export async function flushPerpSplitStores(): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await flushUiSnapshotStoreNow();
+    return await Promise.race([
+      flushUiSnapshotStoreNow(),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), FLUSH_TIMEOUT_MS);
+      }),
+    ]);
   } catch {
     return false;
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
   }
 }
