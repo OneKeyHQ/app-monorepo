@@ -20,7 +20,6 @@ import {
   isSpotInstrument,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   MAX_DECIMALS_PERP,
   MAX_DECIMALS_SPOT,
@@ -28,15 +27,12 @@ import {
 import type { ITradingViewNativeSource } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
+  SPOT_VOLUME_MAX_AGE_MS,
   getPerpChartTokenItems,
   startPerpChartTokenUniverseLoad,
 } from '../components/TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpChartTokenItem } from '../components/TokenSelector/PerpChartTokenSelector';
-
-// The spot volumes the dialog's lists follow. Nothing streams them while no
-// spot market is in view, so older ones are fetched again as it opens.
-const SPOT_VOLUME_MAX_AGE_MS = timerUtils.getTimeDurationMs({ minute: 1 });
 
 function getHyperliquidSource(coin: string): ITradingViewNativeSource {
   return { kind: 'hyperliquid', coin, environment: 'mainnet' };
