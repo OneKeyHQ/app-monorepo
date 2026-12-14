@@ -147,13 +147,13 @@ function getStockTopUpSourceKind({
   return isStable ? 'otherChainStable' : undefined;
 }
 
-export function selectStockTopUpSource({
-  tokens,
-  targetNetworkId,
-  stableTokenKeys,
-  neededUsd,
-  reserveGasByNetwork,
-}: {
+// A kind only the pay network can supply. A network whose holdings are still
+// being read can neither add a candidate of it nor outbid one.
+function isPayNetworkOnlyKind(kind: IStockTopUpSourceKind) {
+  return kind === 'sameChainNative';
+}
+
+type IStockTopUpSourceParams = {
   tokens: ISwapToken[];
   targetNetworkId: string;
   // Same meaning as in selectStockFundingToken.
@@ -162,7 +162,63 @@ export function selectStockTopUpSource({
   neededUsd?: string;
   // What each network keeps back of its native token for fees.
   reserveGasByNetwork?: Readonly<Record<string, number | undefined>>;
-}) {
+};
+
+// What one network holds that a stock buy can be funded from.
+export type IStockFundingNetworkHoldings = {
+  tokens: ISwapToken[];
+  // Verified stable coins among them; undefined when the check failed.
+  stableTokenKeys?: ReadonlySet<string>;
+};
+
+// All networks' holdings as one list. A network whose stable coin check
+// failed goes by symbol; every other network only by what its check verified.
+export function mergeStockFundingHoldings(
+  holdings: IStockFundingNetworkHoldings[],
+): { tokens: ISwapToken[]; stableTokenKeys: Set<string> } {
+  const stableTokenKeys = new Set<string>();
+  for (const { tokens, stableTokenKeys: verified } of holdings) {
+    for (const token of tokens) {
+      const key = getStockFundingTokenKey(token);
+      if (
+        verified
+          ? verified.has(key)
+          : getStockFundingStablecoinFamily(token.symbol)
+      ) {
+        stableTokenKeys.add(key);
+      }
+    }
+  }
+  return {
+    tokens: holdings.flatMap((item) => item.tokens),
+    stableTokenKeys,
+  };
+}
+
+// What a buy is short of, when it names a positive amount.
+export function parseStockTopUpShortfall(neededUsd?: string) {
+  const needed = new BigNumber(neededUsd ?? '');
+  return needed.isFinite() && needed.gt(0) ? needed : undefined;
+}
+
+export function selectStockTopUpSource(params: IStockTopUpSourceParams) {
+  return decideStockTopUpSource(params).token;
+}
+
+// The same choice, made while some networks have not answered yet. `settled`
+// says the holdings those networks turn out to have cannot change it: every
+// kind tried up to the pick comes from the pay network alone.
+export function decideStockTopUpSource({
+  tokens,
+  targetNetworkId,
+  stableTokenKeys,
+  neededUsd,
+  reserveGasByNetwork,
+  pendingNetworkIds = [],
+}: IStockTopUpSourceParams & {
+  // Networks whose holdings are not among `tokens` yet.
+  pendingNetworkIds?: readonly string[];
+}): { token: ISwapToken | undefined; settled: boolean } {
   const candidates = tokens.flatMap((token) => {
     const kind = getStockTopUpSourceKind({
       token,
@@ -184,8 +240,12 @@ export function selectStockTopUpSource({
         : value;
     return [{ token, kind, value, spendable }];
   });
+  // Whether every kind looked at so far, in either pass, comes from the pay
+  // network alone.
+  let onlyPayNetworkKinds = true;
   const pick = (pool: typeof candidates, covering = false) => {
     for (const { kind, minUsd } of STOCK_TOP_UP_SOURCE_ORDER) {
+      onlyPayNetworkKinds &&= isPayNetworkOnlyKind(kind);
       // On the pay network nothing has to be bridged, so a balance that
       // covers the buy is enough whatever its size.
       const min = covering && kind === 'sameChainNative' ? 0 : minUsd;
@@ -205,13 +265,18 @@ export function selectStockTopUpSource({
   };
   // When the buy says how much it is short of, a holding that covers it wins
   // over an earlier kind that does not.
-  const needed = new BigNumber(neededUsd ?? '');
-  if (needed.isFinite() && needed.gt(0)) {
-    const covering = pick(
-      candidates.filter((candidate) => candidate.spendable.gte(needed)),
-      true,
-    );
-    if (covering) return covering;
-  }
-  return pick(candidates);
+  const needed = parseStockTopUpShortfall(neededUsd);
+  const token =
+    (needed &&
+      pick(
+        candidates.filter((candidate) => candidate.spendable.gte(needed)),
+        true,
+      )) ??
+    pick(candidates);
+  return {
+    token,
+    settled:
+      pendingNetworkIds.length === 0 ||
+      (!pendingNetworkIds.includes(targetNetworkId) && onlyPayNetworkKinds),
+  };
 }
