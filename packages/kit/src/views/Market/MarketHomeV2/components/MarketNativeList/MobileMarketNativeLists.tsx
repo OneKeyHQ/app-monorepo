@@ -10,12 +10,14 @@ import {
   ImpactFeedbackStyle,
   Stack,
   Toast,
+  useTheme,
 } from '@onekeyhq/components';
 import type { IPortalManager } from '@onekeyhq/components/src/hocs/Portal';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
 import {
+  type IResponsiveMarketRow,
   WATCHLIST_MOVE_TO_TOP_ACTION,
   WATCHLIST_REMOVE_ACTION,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
@@ -62,6 +64,8 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
+import { marketSelectedRowKeyStore } from '../../../MarketTabLayout/marketTabLayoutState';
+import { useIsInMarketSideList } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import { MarketTestIDs } from '../../../testIDs';
 import { useMarketPerpsTokenList } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { MarketRecommendList } from '../MarketRecommendList';
@@ -104,6 +108,36 @@ export {
   resolveMarketColumnMode,
   type IMarketColumnMode,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
+
+// In the iPad list beside a detail, the row of that detail stays highlighted.
+function useMarketSideListRows(
+  rows: IResponsiveMarketRow[],
+): IResponsiveMarketRow[] {
+  const isInSideList = useIsInMarketSideList();
+  const selectedKey = marketSelectedRowKeyStore.useKey();
+  const activeBackground = useTheme().bgActive.val;
+  const hasSelectedRow =
+    isInSideList &&
+    Boolean(selectedKey) &&
+    rows.some((row) => row.key === selectedKey);
+  return useMemo(() => {
+    if (!hasSelectedRow) return rows;
+    return rows.map((row) =>
+      row.key === selectedKey
+        ? {
+            ...row,
+            style: {
+              ...row.style,
+              container: {
+                ...row.style?.container,
+                backgroundColor: activeBackground,
+              },
+            },
+          }
+        : row,
+    );
+  }, [activeBackground, hasSelectedRow, rows, selectedKey]);
+}
 
 function prewarmTokenDetail(item: IMarketToken) {
   void preloadMarketDetailV2Page({
@@ -304,6 +338,7 @@ function MobileMarketNativeTokenListImpl({
     () => new Map(result.data.map((item) => [marketTokenKey(item), item])),
     [result.data],
   );
+  const displayRows = useMarketSideListRows(rows);
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
@@ -328,6 +363,7 @@ function MobileMarketNativeTokenListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketDetailPage({
           ...item,
           tokenAddress: item.address,
@@ -361,7 +397,7 @@ function MobileMarketNativeTokenListImpl({
       <NativeMarketList
         listRef={listRef}
         onColumnModeChange={onColumnModeChange}
-        rows={rows}
+        rows={displayRows}
         changeColumnTitle={intl.formatMessage({
           id: ETranslations.dexmarket_token_change,
         })}
@@ -475,6 +511,7 @@ function MobileMarketNativeWatchlistImpl({
     () => new Map(filteredData.map((item) => [marketTokenKey(item), item])),
     [filteredData],
   );
+  const displayRows = useMarketSideListRows(rows);
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
 
   const tokenToWatchListItem = useCallback(
@@ -618,6 +655,7 @@ function MobileMarketNativeWatchlistImpl({
         if (item.perpsCoin) {
           navigateToPerps(item.perpsCoin);
         } else {
+          marketSelectedRowKeyStore.set(event.rowKey);
           void toMarketDetailPage({
             ...item,
             tokenAddress: item.address,
@@ -702,7 +740,7 @@ function MobileMarketNativeWatchlistImpl({
       <NativeMarketList
         listRef={listRef}
         onColumnModeChange={onColumnModeChange}
-        rows={rows}
+        rows={displayRows}
         loading={showSkeleton}
         errorMessage={
           result.isError
@@ -769,6 +807,7 @@ function MobileMarketNativeStockListImpl({
     () => new Map(result.items.map((item) => [item.stockId, item])),
     [result.items],
   );
+  const displayRows = useMarketSideListRows(rows);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -796,6 +835,7 @@ function MobileMarketNativeStockListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketStockDetailPage(item);
       }
     },
@@ -811,7 +851,7 @@ function MobileMarketNativeStockListImpl({
     <NativeMarketList
       listRef={listRef}
       onColumnModeChange={onColumnModeChange}
-      rows={rows}
+      rows={displayRows}
       changeColumnTitle={intl.formatMessage({
         id: ETranslations.market_stock_change__title,
       })}
@@ -891,6 +931,7 @@ function MobileMarketNativeTopCoinsListImpl({
     () => new Map(data.map((item) => [item.assetId, item])),
     [data],
   );
+  const displayRows = useMarketSideListRows(rows);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -903,6 +944,7 @@ function MobileMarketNativeTopCoinsListImpl({
         return;
       }
       if (event.actionKey === 'open-detail' && !shouldSuppressItemPress?.()) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void handleItemPress(item);
       }
     },
@@ -918,7 +960,7 @@ function MobileMarketNativeTopCoinsListImpl({
     <NativeMarketList
       listRef={listRef}
       onColumnModeChange={onColumnModeChange}
-      rows={rows}
+      rows={displayRows}
       loading={isLoading !== false && data.length === 0}
       errorMessage={
         isError

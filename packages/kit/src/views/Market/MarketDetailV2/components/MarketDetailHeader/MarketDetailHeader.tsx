@@ -54,6 +54,7 @@ import {
 } from '../../../components/MarketStarV2';
 import { TokenTagsPopover } from '../../../components/TokenTagsPopover';
 import { getTokenAgeLabel } from '../../../MarketHomeV2/components/MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
+import { useMarketTwoColumn } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import {
   buildMarketFullUrlV2,
   buildMarketStockFullUrlV2,
@@ -121,6 +122,17 @@ export function MarketDetailHeader({
   const { stockId: listingStockId, assetId: listingAssetId } = listingIdentity;
   const { handleBackPress } = useMarketDetailBackNavigation();
   const navigation = useAppNavigation();
+  const {
+    canFullscreen,
+    isFullscreen: isDetailFullscreen,
+    toggleFullscreen: toggleDetailFullscreen,
+  } = useMarketTwoColumn();
+  const fullscreenIcon = isDetailFullscreen
+    ? 'CornersCollapseCustom'
+    : 'CornersExpandCustom';
+  const fullscreenLabel = intl.formatMessage({
+    id: ETranslations.menu_toggle_full_screen,
+  });
   const {
     tokenDetail,
     tokenDetailPreview,
@@ -300,6 +312,7 @@ export function MarketDetailHeader({
           40 -
           44 -
           (showFavoriteButton ? 100 : 44) -
+          (canFullscreen ? 44 : 0) -
           32,
       );
 
@@ -499,6 +512,18 @@ export function MarketDetailHeader({
 
   const buildNativeHeaderRightItems = useCallback(
     () => [
+      ...(canFullscreen
+        ? [
+            glassBarItem(
+              <HeaderIconButton
+                testID="market-detail-pane-fullscreen"
+                icon={fullscreenIcon}
+                accessibilityLabel={fullscreenLabel}
+                onPress={toggleDetailFullscreen}
+              />,
+            ),
+          ]
+        : []),
       ...(showFavoriteButton
         ? [
             glassBarItem(
@@ -519,6 +544,10 @@ export function MarketDetailHeader({
       ),
     ],
     [
+      canFullscreen,
+      fullscreenIcon,
+      fullscreenLabel,
+      toggleDetailFullscreen,
       showFavoriteButton,
       starChecked,
       handleStarNative,
@@ -733,6 +762,16 @@ export function MarketDetailHeader({
           listingIdentity.stockId ||
           pendingMarketAsset ? (
             <XStack gap={isCompactDetailLayout ? '$6' : '$3'} ai="center">
+              {canFullscreen ? (
+                <IconButton
+                  testID="market-detail-pane-fullscreen"
+                  icon={fullscreenIcon}
+                  variant="tertiary"
+                  size="large"
+                  accessibilityLabel={fullscreenLabel}
+                  onPress={toggleDetailFullscreen}
+                />
+              ) : null}
               {showFavoriteButton ? (
                 <MarketStarV2
                   {...listingIdentity}

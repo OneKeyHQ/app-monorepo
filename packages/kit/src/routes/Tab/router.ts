@@ -21,6 +21,7 @@ import {
   urlAccountNavigation,
 } from '../../views/Home/pages/urlAccount/urlAccountUtils';
 import { homeRouters } from '../../views/Home/router';
+import { MarketTabNavigatorLayout } from '../../views/Market/MarketTabLayout/MarketTabNavigatorLayout';
 import { PerpTabNavigatorLayout } from '../../views/Perp/PerpTabLayout/PerpTabNavigatorLayout';
 import { perpRouters } from '../../views/Perp/router';
 import { perpTradeRouters as perpWebviewRouters } from '../../views/PerpTrade/router';
@@ -172,6 +173,9 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
             rewrite: '/market',
             exact: true,
             children: marketRouters,
+            navigatorLayout: platformEnv.isNativeIOSPad
+              ? MarketTabNavigatorLayout
+              : undefined,
             trackId: 'global-market',
             // Only apply custom tab press handler for non-mobile platforms
             ...(platformEnv.isDesktop ||

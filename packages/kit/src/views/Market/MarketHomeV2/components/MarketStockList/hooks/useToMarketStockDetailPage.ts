@@ -15,6 +15,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketStockDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
+import { useIsInMarketSideList } from '@onekeyhq/kit/src/views/Market/MarketTabLayout/MarketTwoColumnContext';
 import {
   buildReplacedMarketDetailParams,
   getCurrentMarketStockDetailRoute,
@@ -121,8 +122,14 @@ export function shouldRetainCurrentStockTokenDetail({
 }
 
 export function useToMarketStockDetailPage(
-  options?: IUseToMarketStockDetailPageOptions,
+  hookOptions?: IUseToMarketStockDetailPageOptions,
 ) {
+  // In the compact list beside an iPad detail, opening a token replaces the
+  // detail shown next to it instead of stacking another one.
+  const isInMarketSideList = useIsInMarketSideList();
+  const options = isInMarketSideList
+    ? { ...hookOptions, replaceCurrentDetail: true }
+    : hookOptions;
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const currentRoute = useRoute<RouteProp<ITabMarketParamList>>();

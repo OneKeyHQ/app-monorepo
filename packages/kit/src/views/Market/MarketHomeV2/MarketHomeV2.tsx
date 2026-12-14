@@ -567,10 +567,12 @@ function BaseMarketHomeWithProvider({
   isFocused = true,
   tabsRef,
   nestedPager = false,
+  searchHeader,
 }: {
   isFocused?: boolean;
   tabsRef?: React.RefObject<IAppPagerRef | null>;
   nestedPager?: boolean;
+  searchHeader?: ReactNode;
 }) {
   const { layoutProps, shouldWaitForSpotCategoryReady } =
     useMarketHomeLayoutProps();
@@ -582,6 +584,7 @@ function BaseMarketHomeWithProvider({
   ) {
     return platformEnv.isNative ? (
       <YStack flex={1}>
+        {searchHeader}
         <MarketHomeLoadingFallback />
       </YStack>
     ) : null;
@@ -598,6 +601,7 @@ function BaseMarketHomeWithProvider({
       isFocused={isFocused}
       tabsRef={tabsRef}
       nestedPager={nestedPager}
+      searchHeader={searchHeader}
     />
   );
 }
@@ -629,6 +633,36 @@ export function MarketHomeWithProvider({
             tabsRef={tabsRef}
             nestedPager={nestedPager}
           />
+        </MarketBannerProvider>
+      </MarketWatchListProviderMirrorV2>
+    </AccountSelectorProviderMirror>
+  );
+}
+
+// The market list beside a token detail on iPad landscape: the same content
+// as the full-width market home, in a narrow column under the status bar.
+export function MarketSideList() {
+  const { top } = useSafeAreaInsets();
+  return (
+    <AccountSelectorProviderMirror
+      config={{
+        sceneName: EAccountSelectorSceneName.home,
+        sceneUrl: '',
+      }}
+      enabledNum={[0]}
+      waitForStorageReady={!platformEnv.isWeb}
+    >
+      <MarketWatchListProviderMirrorV2
+        storeName={EJotaiContextStoreNames.marketWatchListV2}
+      >
+        <MarketBannerProvider>
+          <YStack flex={1} bg="$bgApp">
+            <YStack bg="$bgApp" height={top} width="100%" />
+            <BaseMarketHomeWithProvider
+              isFocused
+              searchHeader={collapsibleSearchHeader}
+            />
+          </YStack>
         </MarketBannerProvider>
       </MarketWatchListProviderMirrorV2>
     </AccountSelectorProviderMirror>

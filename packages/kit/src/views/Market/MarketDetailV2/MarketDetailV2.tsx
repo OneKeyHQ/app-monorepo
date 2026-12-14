@@ -77,6 +77,7 @@ import {
   useMarketDetailLeaveAnalytics,
   useMarketEnterAnalytics,
 } from '../hooks';
+import { useMarketTwoColumn } from '../MarketTabLayout/MarketTwoColumnContext';
 import { MarketWatchListProviderMirrorV2 } from '../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../testIDs';
 import {
@@ -742,6 +743,8 @@ function MarketDetailV2Content({
     : undefined;
   const media = useMedia();
   const setSplitViewDetailFullscreen = useSetSplitViewDetailFullscreen();
+  const { setChartFullscreen: setTwoColumnChartFullscreen } =
+    useMarketTwoColumn();
   const [isChartFullscreen, setIsChartFullscreen] = useState(false);
   const { isTradingViewNative, toggleChartMode } = useMarketDetailChartMode();
   const { detailKind } = resolveMarketDetailAnalyticsAsset(routeParams);
@@ -769,8 +772,10 @@ function MarketDetailV2Content({
     (isFullscreen: boolean) => {
       setIsChartFullscreen(isFullscreen);
       setSplitViewDetailFullscreen(isFullscreen);
+      // On iPad landscape the list beside the detail steps aside too.
+      setTwoColumnChartFullscreen(isFullscreen);
     },
-    [setSplitViewDetailFullscreen],
+    [setSplitViewDetailFullscreen, setTwoColumnChartFullscreen],
   );
   const handleChartSwitch = useCallback(() => {
     if (!isDesktopChartLayout) {

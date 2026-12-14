@@ -17,6 +17,7 @@ import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketD
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketTokenDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
+import { useIsInMarketSideList } from '@onekeyhq/kit/src/views/Market/MarketTabLayout/MarketTwoColumnContext';
 import {
   buildReplacedMarketDetailParams,
   canReuseMarketDetailRoute,
@@ -95,7 +96,13 @@ interface IUseToDetailPageOptions {
 // supersede pending navigation started by a different hook instance.
 const navigationGenerationRef = { current: 0 };
 
-export function useToDetailPage(options?: IUseToDetailPageOptions) {
+export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
+  // In the compact list beside an iPad detail, opening a token replaces the
+  // detail shown next to it instead of stacking another one.
+  const isInMarketSideList = useIsInMarketSideList();
+  const options = isInMarketSideList
+    ? { ...hookOptions, replaceCurrentDetail: true }
+    : hookOptions;
   const intl = useIntl();
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
