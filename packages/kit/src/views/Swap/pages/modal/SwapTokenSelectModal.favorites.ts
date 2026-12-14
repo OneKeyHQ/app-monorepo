@@ -177,6 +177,28 @@ export function buildSwapFavoriteWatchlistItem(token: ISwapTokenIdentity) {
   };
 }
 
+/**
+ * The favorite a token is saved as. Market saves a native coin of a Top Coins
+ * asset as that asset, so Swap does too, or Market would list the coin twice.
+ */
+export async function resolveSwapFavoriteWatchlistItem(
+  token: ISwapTokenIdentity & Pick<ISwapToken, 'symbol'>,
+  resolveNativeAssetId: (native: {
+    networkId: string;
+    symbol: string;
+  }) => Promise<string | undefined>,
+): Promise<IMarketWatchListItemV2> {
+  const assetId = token.isNative
+    ? await resolveNativeAssetId({
+        networkId: token.networkId,
+        symbol: token.symbol,
+      }).catch(() => undefined)
+    : undefined;
+  return assetId
+    ? { chainId: '', contractAddress: '', assetId }
+    : buildSwapFavoriteWatchlistItem(token);
+}
+
 /** The saved favorite for a token, matched the way Market matches it. */
 export function findSwapTokenFavorite(
   favorites: IMarketWatchListItemV2[],

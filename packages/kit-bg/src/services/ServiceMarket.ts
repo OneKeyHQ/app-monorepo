@@ -252,28 +252,44 @@ class ServiceMarket extends ServiceBase {
     },
   );
 
+  // The Top Coins asset a native coin is a variant of, or undefined when none
+  // is found in time.
+  @backgroundMethod()
+  async resolveNativeMarketAssetId({
+    networkId,
+    symbol,
+  }: {
+    networkId: string;
+    symbol: string;
+  }): Promise<string | undefined> {
+    return createTimeoutPromise<string | undefined>({
+      timeout: SEARCH_ASSET_RESOLUTION_TIMEOUT_MS,
+      timeoutResult: undefined,
+      asyncFunc: async () => {
+        try {
+          return await this._resolveNativeMarketAssetId(
+            networkId,
+            symbol.trim().toUpperCase(),
+          );
+        } catch {
+          // Optional metadata must not prevent searching or navigation.
+          return undefined;
+        }
+      },
+    });
+  }
+
   async resolveSearchTokenAssets(tokens: IMarketSearchV2Token[]) {
     return Promise.all(
       tokens.map(async (token) => {
         if (!token.isNative || token.assetId || token.stock || token.stockId) {
           return token;
         }
-        return createTimeoutPromise({
-          timeout: SEARCH_ASSET_RESOLUTION_TIMEOUT_MS,
-          timeoutResult: token,
-          asyncFunc: async () => {
-            try {
-              const assetId = await this._resolveNativeMarketAssetId(
-                token.network,
-                token.symbol.trim().toUpperCase(),
-              );
-              return assetId ? { ...token, assetId } : token;
-            } catch {
-              // Optional metadata must not prevent searching or navigation.
-              return token;
-            }
-          },
+        const assetId = await this.resolveNativeMarketAssetId({
+          networkId: token.network,
+          symbol: token.symbol,
         });
+        return assetId ? { ...token, assetId } : token;
       }),
     );
   }

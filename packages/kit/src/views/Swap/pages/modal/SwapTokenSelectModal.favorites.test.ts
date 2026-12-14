@@ -23,6 +23,7 @@ import {
   getSwapFavoriteSuggestions,
   getSwapWatchlistFavorites,
   resolveSwapFavoriteEntries,
+  resolveSwapFavoriteWatchlistItem,
 } from './SwapTokenSelectModal.favorites';
 
 import type {
@@ -1050,6 +1051,62 @@ describe('Swap token selector favorites', () => {
 
       expect(group).toMatchObject({ kind: 'group', expanded: true });
     });
+  });
+});
+
+describe('resolveSwapFavoriteWatchlistItem', () => {
+  const baseEth = swapToken({
+    networkId: 'evm--8453',
+    symbol: 'ETH',
+    name: 'Ethereum',
+    isNative: true,
+  });
+  const topCoinOf = (native: { networkId: string; symbol: string }) =>
+    Promise.resolve(
+      native.networkId === 'evm--1' && native.symbol === 'ETH'
+        ? 'eth'
+        : undefined,
+    );
+
+  it('saves a native coin of a Top Coins asset as the favorite Market saves for it', async () => {
+    const favorite = await resolveSwapFavoriteWatchlistItem(eth, topCoinOf);
+
+    expect(getMarketWatchlistKey(favorite)).toBe(
+      getMarketWatchlistKey(ethFavorite),
+    );
+    // Swap still finds the coin's favorite, so its menu offers to remove it.
+    expect(
+      findSwapTokenListingFavorites({
+        token: eth,
+        favorites: [favorite],
+        listings: new Map([['asset:eth', ethListing]]),
+        entries: [],
+      }),
+    ).toEqual([favorite]);
+    expect(findSwapTokenFavorites([favorite], eth)).toEqual([]);
+  });
+
+  it('saves a native coin no Top Coins asset lists as a token of its network', async () => {
+    expect(await resolveSwapFavoriteWatchlistItem(baseEth, topCoinOf)).toEqual(
+      buildSwapFavoriteWatchlistItem(baseEth),
+    );
+  });
+
+  it('saves a contract token as a token of its network without a lookup', async () => {
+    const lookup = jest.fn(topCoinOf);
+
+    expect(await resolveSwapFavoriteWatchlistItem(usdc, lookup)).toEqual(
+      buildSwapFavoriteWatchlistItem(usdc),
+    );
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('saves a token of its network when the lookup fails', async () => {
+    expect(
+      await resolveSwapFavoriteWatchlistItem(eth, () =>
+        Promise.reject(new Error('offline')),
+      ),
+    ).toEqual(buildSwapFavoriteWatchlistItem(eth));
   });
 });
 

@@ -323,3 +323,36 @@ it('retries a stalled asset list instead of retaining its pending lookup', async
     jest.useRealTimers();
   }
 });
+
+describe('resolveNativeMarketAssetId', () => {
+  it('finds the Top Coins asset of a native coin, as search does', async () => {
+    const { service } = createService();
+    expect(
+      await service.resolveNativeMarketAssetId({
+        networkId: 'btc--0',
+        symbol: 'btc',
+      }),
+    ).toBe('bitcoin');
+  });
+
+  it('finds no asset for a same-symbol native coin of another network', async () => {
+    const { service } = createService();
+    expect(
+      await service.resolveNativeMarketAssetId({
+        networkId: 'btc--1',
+        symbol: 'BTC',
+      }),
+    ).toBeUndefined();
+  });
+
+  it('finds no asset when the lookup fails', async () => {
+    const { service, list } = createService();
+    list.mockRejectedValueOnce(new Error('offline'));
+    expect(
+      await service.resolveNativeMarketAssetId({
+        networkId: 'btc--0',
+        symbol: 'BTC',
+      }),
+    ).toBeUndefined();
+  });
+});

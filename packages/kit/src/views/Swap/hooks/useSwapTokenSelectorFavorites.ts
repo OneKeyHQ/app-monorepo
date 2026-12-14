@@ -40,6 +40,7 @@ import {
   getSwapWatchlistFavorites,
   isSwapListingFavorite,
   resolveSwapFavoriteEntries,
+  resolveSwapFavoriteWatchlistItem,
 } from '../pages/modal/SwapTokenSelectModal.favorites';
 import { stripSwapTokenAccountFields } from '../utils/swapBalanceOwnerUtils';
 import { fetchSwapStockTokenIdentity } from '../utils/swapStockMarketData';
@@ -83,7 +84,11 @@ export function useSwapFavoriteWatchlist(): ISwapFavoriteWatchlist {
     async (token: ISwapToken) => {
       const saved = findSwapTokenFavorites(items ?? EMPTY_FAVORITES, token);
       if (!saved.length) {
-        return addIntoWatchListV2([buildSwapFavoriteWatchlistItem(token)]);
+        return addIntoWatchListV2([
+          await resolveSwapFavoriteWatchlistItem(token, (native) =>
+            backgroundApiProxy.serviceMarket.resolveNativeMarketAssetId(native),
+          ),
+        ]);
       }
       // Remove by the saved identity, and every one of them: a native favorite
       // made in Market can carry another address alias than the Swap token.
