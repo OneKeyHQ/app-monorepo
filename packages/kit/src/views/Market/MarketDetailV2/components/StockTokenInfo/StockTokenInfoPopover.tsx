@@ -22,7 +22,6 @@ import {
 import { useOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import {
   StockCorporateActionContent,
-  StockPopoverPage,
   StockTokenCorporateActionRow,
   getStockCorporateActionSubtitle,
 } from '@onekeyhq/kit/src/components/StockTokenDividend';
@@ -37,6 +36,8 @@ import type { IMarketStockTokenVariant } from '@onekeyhq/shared/types/marketV2';
 import { MarketTooltipLabel } from '../../../components/MarketTooltipLabel';
 import { useStockDetail } from '../../hooks/StockDetailContext';
 import { getIssuerLabel } from '../TokenSelector/StockTokenVariantSelector';
+
+import type { LayoutChangeEvent } from 'react-native';
 
 // Matches the trade panel's own Output row (Figma 25672:55964).
 const VALUE_FALLBACK = '--';
@@ -265,25 +266,22 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
   const { selectedTokenVariant, stockId } = useStockDetail();
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<IStockTokenInfoPage>('info');
-  const [pageDirection, setPageDirection] = useState<'forward' | 'back'>();
+  const [infoPageHeight, setInfoPageHeight] = useState<number>();
   // The anchored panel on expanded windows draws no title header, so there
   // the dividends page carries its own title and back button.
   const isAnchoredPanel = useOverlayWidthClass() === 'expanded';
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
-    if (nextOpen) {
-      setPage('info');
-      setPageDirection(undefined);
-    }
+    if (nextOpen) setPage('info');
     setOpen(nextOpen);
   }, []);
-  const openCorporateActions = useCallback(() => {
-    setPage('corporateActions');
-    setPageDirection('forward');
-  }, []);
-  const goBack = useCallback(() => {
-    setPage('info');
-    setPageDirection('back');
+  const openCorporateActions = useCallback(
+    () => setPage('corporateActions'),
+    [],
+  );
+  const goBack = useCallback(() => setPage('info'), []);
+  const handleInfoPageLayout = useCallback((event: LayoutChangeEvent) => {
+    setInfoPageHeight(event.nativeEvent.layout.height);
   }, []);
 
   // The variant only goes missing while its request is in flight or after it
@@ -316,8 +314,9 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
       onOpenChange={handleOpenChange}
       title={
         corporateActionsToken ? (
-          // The subtitle hangs under the title text, clear of the back button,
-          // which centers on the title's 28pt line.
+          // One line, like the details title, so the sheet header keeps its
+          // height across the two pages. The back button centers on the
+          // title's 28pt line.
           <XStack alignItems="flex-start" gap="$1" ml="$-1.5">
             <Stack height="$7" justifyContent="center">
               <IconButton
@@ -331,21 +330,11 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
                 onPress={goBack}
               />
             </Stack>
-            <YStack flexShrink={1}>
-              <SizableText size="$headingXl" color="$text">
-                {intl.formatMessage({
-                  id: ETranslations.stock_dividends_splits__title,
-                })}
-              </SizableText>
-              <SizableText
-                size="$bodyMd"
-                color="$textSubdued"
-                pt="$2"
-                testID="stock-token-info-corporate-actions-subtitle"
-              >
-                {getStockCorporateActionSubtitle(corporateActionsToken)}
-              </SizableText>
-            </YStack>
+            <SizableText size="$headingXl" color="$text" flexShrink={1}>
+              {intl.formatMessage({
+                id: ETranslations.stock_dividends_splits__title,
+              })}
+            </SizableText>
           </XStack>
         ) : (
           intl.formatMessage({ id: ETranslations.trade_stocks_token_details })
@@ -390,27 +379,42 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
         />
       }
       renderContent={
-        <StockPopoverPage key={page} direction={pageDirection}>
-          {corporateActionsToken ? (
-            <YStack
-              testID="stock-token-info-corporate-actions"
-              width={POPOVER_WIDTH}
-              p="$4"
-            >
-              <StockCorporateActionContent
-                token={corporateActionsToken}
-                showHeading={isAnchoredPanel}
-                onBack={goBack}
-              />
-            </YStack>
-          ) : (
+        corporateActionsToken ? (
+          // On the phone sheet the native sheet follows the content height a
+          // few frames late, so a page of another height draws at the old
+          // position first. Holding the details page height keeps the
+          // sheet still.
+          <YStack
+            testID="stock-token-info-corporate-actions"
+            width={POPOVER_WIDTH}
+            p="$4"
+            gap="$4"
+            minHeight={isAnchoredPanel ? undefined : infoPageHeight}
+          >
+            {isAnchoredPanel ? null : (
+              <SizableText
+                size="$bodyMd"
+                color="$textSubdued"
+                testID="stock-token-info-corporate-actions-subtitle"
+              >
+                {getStockCorporateActionSubtitle(corporateActionsToken)}
+              </SizableText>
+            )}
+            <StockCorporateActionContent
+              token={corporateActionsToken}
+              showHeading={isAnchoredPanel}
+              onBack={goBack}
+            />
+          </YStack>
+        ) : (
+          <YStack onLayout={handleInfoPageLayout}>
             <StockTokenInfoContent
               variant={selectedTokenVariant}
               stockId={stockId}
               onOpenCorporateActions={openCorporateActions}
             />
-          )}
-        </StockPopoverPage>
+          </YStack>
+        )
       }
     />
   );

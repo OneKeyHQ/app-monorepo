@@ -11,6 +11,7 @@ import { StockTokenInfoPopover } from './StockTokenInfoPopover';
 const mockClosePopover = jest.fn();
 const mockOpenUrlExternal = jest.fn();
 const mockOverlayWidthClass = jest.fn(() => 'compact');
+const MOCK_INFO_PAGE_HEIGHT = 320;
 const useStockDetailMock = jest.fn<
   { selectedTokenVariant: IMarketStockTokenVariant; stockId: string },
   []
@@ -20,22 +21,36 @@ jest.mock('@onekeyhq/components', () => {
   const { runAfterActionListClose } = jest.requireActual<
     typeof import('../../../../../../../components/src/actions/ActionList/runAfterClose')
   >('../../../../../../../components/src/actions/ActionList/runAfterClose');
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
   const Stack = ({
     children,
     testID,
     onPress,
+    onLayout,
+    minHeight,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
-  }) =>
-    onPress ? (
+    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+    minHeight?: number;
+  }) => {
+    // jsdom has no layout, so a view reports a fixed height once mounted.
+    useEffect(() => {
+      onLayout?.({
+        nativeEvent: { layout: { height: MOCK_INFO_PAGE_HEIGHT } },
+      });
+    }, [onLayout]);
+    return onPress ? (
       <button type="button" data-testid={testID} onClick={onPress}>
         {children}
       </button>
     ) : (
-      <div data-testid={testID}>{children}</div>
+      <div data-testid={testID} data-min-height={minHeight}>
+        {children}
+      </div>
     );
+  };
   return {
     Icon: Stack,
     IconButton: Stack,
@@ -106,7 +121,6 @@ jest.mock('@onekeyhq/kit/src/components/StockTokenDividend', () => ({
       ) : null}
     </div>
   ),
-  StockPopoverPage: ({ children }: { children?: ReactNode }) => children,
   getStockCorporateActionSubtitle: ({
     symbol,
     issuer,
@@ -191,14 +205,20 @@ describe('StockTokenInfoPopover dividends page', () => {
     fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
     expect(screen.queryByTestId('stock-token-info-content')).toBeNull();
     expect(screen.getByTestId('corporate-action-content')).toBeTruthy();
-    // The sheet header carries the title, subtitle and back button.
-    expect(screen.getByTestId('popover-title').textContent).toContain(
+    // The sheet header keeps one line, the title and its back button, so the
+    // sheet does not change height; the token line opens the page instead.
+    expect(screen.getByTestId('popover-title').textContent).toBe(
       'stock_dividends_splits__title',
     );
     expect(
       screen.getByTestId('stock-token-info-corporate-actions-subtitle')
         .textContent,
     ).toBe('AAPLon · ondo');
+    expect(
+      screen
+        .getByTestId('stock-token-info-corporate-actions')
+        .getAttribute('data-min-height'),
+    ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
     expect(screen.queryByTestId('content-back')).toBeNull();
 
     fireEvent.click(screen.getByTestId('stock-token-info-back'));
@@ -217,6 +237,14 @@ describe('StockTokenInfoPopover dividends page', () => {
     render(<StockTokenInfoPopover label="$319.97" />);
 
     fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
+    expect(
+      screen.queryByTestId('stock-token-info-corporate-actions-subtitle'),
+    ).toBeNull();
+    expect(
+      screen
+        .getByTestId('stock-token-info-corporate-actions')
+        .getAttribute('data-min-height'),
+    ).toBeNull();
     fireEvent.click(screen.getByTestId('content-back'));
     expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
   });

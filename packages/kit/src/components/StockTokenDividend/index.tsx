@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -287,30 +286,6 @@ function showStockCorporateActionDialog({
   });
 }
 
-// A page shown inside a popover. Opening the popover shows its first page
-// still; after a page change the new page slides in from the side it came
-// from, so pushing in and going back read as moves within one surface.
-export function StockPopoverPage({
-  direction,
-  children,
-}: {
-  direction?: 'forward' | 'back';
-  children: ReactNode;
-}) {
-  return (
-    <YStack
-      transition={direction ? 'quick' : undefined}
-      enterStyle={
-        direction
-          ? { opacity: 0, x: direction === 'forward' ? 24 : -24 }
-          : undefined
-      }
-    >
-      {children}
-    </YStack>
-  );
-}
-
 export function StockTokenCorporateActionRow({
   token,
   inPopover,
@@ -484,30 +459,22 @@ function WalletStockDividendSummary({
   );
 }
 
-// The last move picks the page: none yet or back shows the summary. The
-// popover unmounts its content when it closes, so each opening starts there.
+// The popover unmounts its content when it closes, so each opening starts on
+// the summary.
 function WalletStockDividendContent({
   token,
 }: {
   token: IStockCorporateActionToken;
 }) {
-  const [direction, setDirection] = useState<'forward' | 'back'>();
-  const showDetails = direction === 'forward';
-  const openDetails = useCallback(() => setDirection('forward'), []);
-  const goBack = useCallback(() => setDirection('back'), []);
-  return (
-    <StockPopoverPage
-      key={showDetails ? 'details' : 'summary'}
-      direction={direction}
-    >
-      {showDetails ? (
-        <YStack px="$4" py="$3.5">
-          <StockCorporateActionContent token={token} onBack={goBack} />
-        </YStack>
-      ) : (
-        <WalletStockDividendSummary token={token} onOpenDetails={openDetails} />
-      )}
-    </StockPopoverPage>
+  const [showDetails, setShowDetails] = useState(false);
+  const openDetails = useCallback(() => setShowDetails(true), []);
+  const goBack = useCallback(() => setShowDetails(false), []);
+  return showDetails ? (
+    <YStack px="$4" py="$3.5">
+      <StockCorporateActionContent token={token} onBack={goBack} />
+    </YStack>
+  ) : (
+    <WalletStockDividendSummary token={token} onOpenDetails={openDetails} />
   );
 }
 
