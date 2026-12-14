@@ -27,13 +27,13 @@ jest.mock('@onekeyhq/components', () => {
     testID,
     onPress,
     onLayout,
-    minHeight,
+    height,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
     onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
-    minHeight?: number;
+    height?: number;
   }) => {
     // jsdom has no layout, so a view reports a fixed height once mounted.
     useEffect(() => {
@@ -46,7 +46,7 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </button>
     ) : (
-      <div data-testid={testID} data-min-height={minHeight}>
+      <div data-testid={testID} data-height={height}>
         {children}
       </div>
     );
@@ -59,6 +59,7 @@ jest.mock('@onekeyhq/components', () => {
     Stack,
     XStack: Stack,
     YStack: Stack,
+    ScrollView: Stack,
     Popover: ({
       title,
       renderContent,
@@ -214,10 +215,12 @@ describe('StockTokenInfoPopover dividends page', () => {
       screen.getByTestId('stock-token-info-corporate-actions-subtitle')
         .textContent,
     ).toBe('AAPLon · ondo');
+    // A longer dividends page scrolls inside the details page height rather
+    // than resizing the sheet.
     expect(
       screen
         .getByTestId('stock-token-info-corporate-actions')
-        .getAttribute('data-min-height'),
+        .getAttribute('data-height'),
     ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
     expect(screen.queryByTestId('content-back')).toBeNull();
 
@@ -243,7 +246,7 @@ describe('StockTokenInfoPopover dividends page', () => {
     expect(
       screen
         .getByTestId('stock-token-info-corporate-actions')
-        .getAttribute('data-min-height'),
+        .getAttribute('data-height'),
     ).toBeNull();
     fireEvent.click(screen.getByTestId('content-back'));
     expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -9,6 +9,7 @@ import {
   IconButton,
   InteractiveIcon,
   Popover,
+  ScrollView,
   SizableText,
   Stack,
   Tooltip,
@@ -308,6 +309,60 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
       ? { ...selectedTokenVariant, stockId }
       : undefined;
 
+  let content: ReactElement;
+  if (!corporateActionsToken) {
+    content = (
+      <YStack onLayout={handleInfoPageLayout}>
+        <StockTokenInfoContent
+          variant={selectedTokenVariant}
+          stockId={stockId}
+          onOpenCorporateActions={openCorporateActions}
+        />
+      </YStack>
+    );
+  } else if (isAnchoredPanel) {
+    content = (
+      <YStack
+        testID="stock-token-info-corporate-actions"
+        width={POPOVER_WIDTH}
+        p="$4"
+        gap="$4"
+      >
+        <StockCorporateActionContent
+          token={corporateActionsToken}
+          showHeading
+          onBack={goBack}
+        />
+      </YStack>
+    );
+  } else {
+    // The phone sheet sizes itself to its content a few frames after a
+    // change, so a page of another height would move it. The dividends page
+    // takes the details page height and scrolls what is longer.
+    content = (
+      <ScrollView
+        testID="stock-token-info-corporate-actions"
+        width={POPOVER_WIDTH}
+        height={infoPageHeight}
+        nestedScrollEnabled
+        contentContainerStyle={{ p: '$4', gap: '$4' }}
+      >
+        <SizableText
+          size="$bodyMd"
+          color="$textSubdued"
+          testID="stock-token-info-corporate-actions-subtitle"
+        >
+          {getStockCorporateActionSubtitle(corporateActionsToken)}
+        </SizableText>
+        <StockCorporateActionContent
+          token={corporateActionsToken}
+          showHeading={false}
+          onBack={goBack}
+        />
+      </ScrollView>
+    );
+  }
+
   return (
     <Popover
       open={open}
@@ -378,44 +433,7 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
           }
         />
       }
-      renderContent={
-        corporateActionsToken ? (
-          // On the phone sheet the native sheet follows the content height a
-          // few frames late, so a page of another height draws at the old
-          // position first. Holding the details page height keeps the
-          // sheet still.
-          <YStack
-            testID="stock-token-info-corporate-actions"
-            width={POPOVER_WIDTH}
-            p="$4"
-            gap="$4"
-            minHeight={isAnchoredPanel ? undefined : infoPageHeight}
-          >
-            {isAnchoredPanel ? null : (
-              <SizableText
-                size="$bodyMd"
-                color="$textSubdued"
-                testID="stock-token-info-corporate-actions-subtitle"
-              >
-                {getStockCorporateActionSubtitle(corporateActionsToken)}
-              </SizableText>
-            )}
-            <StockCorporateActionContent
-              token={corporateActionsToken}
-              showHeading={isAnchoredPanel}
-              onBack={goBack}
-            />
-          </YStack>
-        ) : (
-          <YStack onLayout={handleInfoPageLayout}>
-            <StockTokenInfoContent
-              variant={selectedTokenVariant}
-              stockId={stockId}
-              onOpenCorporateActions={openCorporateActions}
-            />
-          </YStack>
-        )
-      }
+      renderContent={content}
     />
   );
 }
