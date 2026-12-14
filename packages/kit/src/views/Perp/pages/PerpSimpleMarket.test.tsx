@@ -153,6 +153,8 @@ const mocks = {
   },
   '@onekeyhq/components': {
     useIsModalPage: () => modalPage,
+    useInPagePane: () => undefined,
+    useIsInPageTwoColumn: () => false,
     Toast: { success: jest.fn(), error: jest.fn() },
     DebugRenderTracker: Box,
     DashText: Box,

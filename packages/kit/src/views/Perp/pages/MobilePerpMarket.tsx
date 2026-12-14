@@ -21,11 +21,13 @@ import {
   Button,
   GlassButtonCapsule,
   Icon,
+  IconButton,
   Page,
   ScrollView,
   SizableText,
   XStack,
   YStack,
+  useInPagePane,
   useIsSplitDetailActive,
   usePageWidth,
   useSafeAreaInsets,
@@ -68,6 +70,7 @@ import { usePerpMarketTabList } from '../hooks/usePerpMarketTabList';
 import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsTokenSelectorImages';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { perpChartFullscreenStore } from '../PerpTabLayout/perpTabLayoutState';
 import {
   type IPerpsMobileLayoutTraceRect,
   getPerpsMobileLayoutTraceRect,
@@ -509,6 +512,9 @@ function MobilePerpMarket({
   }, [navigation, prewarmTokenSelectorImages]);
 
   const isSplitDetailActive = useIsSplitDetailActive();
+  // The iPad landscape chart column beside the Perps form.
+  const isChartPane = useInPagePane() === 'secondary';
+  const isChartFullscreen = perpChartFullscreenStore.useIsFullscreen();
   const { height: windowHeight } = useWindowDimensions();
   const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
@@ -587,13 +593,15 @@ function MobilePerpMarket({
     usesInPageHeader,
   ]);
   useEffect(() => {
+    // Beside the form the page shares the tab with it, so the tab bar stays.
+    if (isChartPane) return;
     const ownerId = createHideTabBarOwnerId('perp-market');
     requestHideTabBar(ownerId);
 
     return () => {
       releaseHideTabBar(ownerId);
     };
-  }, []);
+  }, [isChartPane]);
 
   const scrollToTab = useCallback(
     (tab: IMobilePerpMarketTab, animated = true) => {
@@ -701,16 +709,34 @@ function MobilePerpMarket({
     return () => clearTimeout(alignTimer);
   }, [activeTab, scrollToTab]);
 
-  const renderHeaderRight = useCallback(
-    () => (
+  const renderHeaderRight = useCallback(() => {
+    const favoriteButton = (
       <FavoriteButton
         coin={activeTradeInstrument.coin}
         iconSize="$5"
         isSpot={mode === 'spot'}
       />
-    ),
-    [activeTradeInstrument.coin, mode],
-  );
+    );
+    if (!isChartPane) return favoriteButton;
+    return (
+      <XStack alignItems="center" gap="$2">
+        <IconButton
+          testID="perp-chart-pane-fullscreen"
+          icon={
+            isChartFullscreen ? 'CornersCollapseCustom' : 'CornersExpandCustom'
+          }
+          variant="tertiary"
+          size="small"
+          iconProps={{ color: '$iconSubdued', size: '$5' }}
+          accessibilityLabel={intl.formatMessage({
+            id: ETranslations.menu_toggle_full_screen,
+          })}
+          onPress={perpChartFullscreenStore.toggleFullscreen}
+        />
+        {favoriteButton}
+      </XStack>
+    );
+  }, [activeTradeInstrument.coin, intl, isChartFullscreen, isChartPane, mode]);
 
   const buildHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [

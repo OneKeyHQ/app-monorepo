@@ -640,6 +640,8 @@ const icons = {
   CornerRightUpSolid: 'CornerRightUpSolid',
   CornerUpRightOutline: 'CornerUpRightOutline',
   CornerUpRightSolid: 'CornerUpRightSolid',
+  CornersCollapseCustom: 'CornersCollapseCustom',
+  CornersExpandCustom: 'CornersExpandCustom',
   CosmosIllus: 'CosmosIllus',
   CourtOutline: 'CourtOutline',
   CourtSolid: 'CourtSolid',

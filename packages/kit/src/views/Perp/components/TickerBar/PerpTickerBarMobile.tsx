@@ -11,6 +11,8 @@ import {
   Stack,
   XStack,
   YStack,
+  useInPagePane,
+  useIsInPageTwoColumn,
   useIsSplitMainActive,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -28,6 +30,7 @@ import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils'
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
+import { perpChartFullscreenStore } from '../../PerpTabLayout/perpTabLayoutState';
 import { PerpTestIDs } from '../../testIDs';
 import {
   type IPerpsMobileLayoutTraceRect,
@@ -78,11 +81,20 @@ function PerpTopChartButtonMobile({
 function PerpCandleChartButtonMobile() {
   const navigation = useAppNavigation();
   const isSplitMainActive = useIsSplitMainActive();
+  const inPagePane = useInPagePane();
+  const isTwoColumn = useIsInPageTwoColumn();
+  const isBesideChart = inPagePane === 'primary' && isTwoColumn;
 
   const onPressCandleChart = useCallback(() => {
+    // iPad landscape: the chart is already beside the form, so the button
+    // widens it to the whole window instead.
+    if (isBesideChart) {
+      perpChartFullscreenStore.toggleFullscreen();
+      return;
+    }
     if (isSplitMainActive) return;
     navigation.push(EModalPerpRoutes.MobilePerpMarket);
-  }, [isSplitMainActive, navigation]);
+  }, [isBesideChart, isSplitMainActive, navigation]);
 
   // The chart is already rendered alongside this form in the sub pane —
   // tapping the icon would push another instance on top of MAIN's stack.

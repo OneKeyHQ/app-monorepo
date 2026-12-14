@@ -21,6 +21,7 @@ import {
   urlAccountNavigation,
 } from '../../views/Home/pages/urlAccount/urlAccountUtils';
 import { homeRouters } from '../../views/Home/router';
+import { PerpTabNavigatorLayout } from '../../views/Perp/PerpTabLayout/PerpTabNavigatorLayout';
 import { perpRouters } from '../../views/Perp/router';
 import { perpTradeRouters as perpWebviewRouters } from '../../views/PerpTrade/router';
 
@@ -213,6 +214,9 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
         nativeTabBarIcon: nativeTabIcons.perp,
         freezeOnBlur: Boolean(params?.freezeOnBlur),
         children: perpRouters,
+        navigatorLayout: platformEnv.isNativeIOSPad
+          ? PerpTabNavigatorLayout
+          : undefined,
         rewrite: perpTabShowWeb ? undefined : '/perps',
         exact: true,
         hiddenIcon: perpDisabled || perpTabShowWeb,

@@ -27,6 +27,8 @@ import {
   Skeleton,
   XStack,
   YStack,
+  useInPagePane,
+  useIsInPageTwoColumn,
   useIsModalPage,
   useTheme,
 } from '@onekeyhq/components';
@@ -51,6 +53,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
+import {
+  createHideTabBarOwnerId,
+  releaseHideTabBar,
+  requestHideTabBar,
+} from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 import {
   formatPerpsCompactUsd,
   parseDexCoin,
@@ -571,6 +578,11 @@ function SimpleMarketQuotes({
   onSectionLayout: (event: LayoutChangeEvent) => void;
 }) {
   const intl = useIntl();
+  // iPad landscape shows this pair's full chart in the next column. The small
+  // chart is hidden rather than unmounted so rotating back is instant.
+  const inPagePane = useInPagePane();
+  const isTwoColumn = useIsInPageTwoColumn();
+  const isBesideChart = inPagePane === 'primary' && isTwoColumn;
   const [chartPerformance, setChartPerformance] = useState<
     ISimpleChartPerformance | undefined
   >({
@@ -685,6 +697,7 @@ function SimpleMarketQuotes({
         coin={coin}
         active={focused}
         assetId={valid ? assetId : undefined}
+        hidden={isBesideChart}
         onPerformanceChange={setChartPerformance}
         onScrubChange={handleScrubChange}
       />
@@ -814,6 +827,16 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     [route.params.coin],
   );
   const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
+  // Pushed onto the Perps tab (iPad landscape) the page owns the screen like
+  // a market detail: the tab bar would cover its buy and sell buttons.
+  useEffect(() => {
+    if (isModal || !focused) return;
+    const ownerId = createHideTabBarOwnerId('perp-simple-market');
+    requestHideTabBar(ownerId);
+    return () => {
+      releaseHideTabBar(ownerId);
+    };
+  }, [focused, isModal]);
   useEffect(() => {
     if (!focused || isSimpleMode) return;
     if (!simpleAvailable) {

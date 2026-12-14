@@ -5,7 +5,7 @@ import type { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.e
 
 import type { IActionListSection } from '../../../actions';
 import type { IKeyOfIcons } from '../../../primitives';
-import type { RouteProp } from '@react-navigation/core';
+import type { NavigationProp, RouteProp } from '@react-navigation/core';
 import type {
   ParamListBase,
   StackNavigationState,
@@ -57,6 +57,13 @@ export interface ITabSubNavigatorConfig<
 // the JS stack while native builds run the native one.
 export type ITabStackNavigatorLayout = (props: {
   state: StackNavigationState<ParamListBase>;
+  descriptors: Record<
+    string,
+    {
+      navigation: NavigationProp<ParamListBase>;
+      route: RouteProp<ParamListBase>;
+    }
+  >;
   children: ReactNode;
 }) => ReactElement;
 
