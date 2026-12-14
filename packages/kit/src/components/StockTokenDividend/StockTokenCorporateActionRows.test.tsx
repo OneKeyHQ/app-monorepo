@@ -86,8 +86,9 @@ const balanceDividend: IMarketStockLatestMultiplierChange = {
   kind: 'change',
   timePrecision: 'exact',
   effectiveAt: '2026-11-12T14:30:00Z',
-  before: '1.0019',
-  after: '1.0027',
+  // AAPLx's dividend as /tokens returns it, with 16 decimals.
+  before: '1.0032690125398187',
+  after: '1.0038023030588032',
   display: {
     type: 'dividend',
     adjustment: 'balance',
@@ -177,7 +178,7 @@ it('shows balance-reflected dividend details and opens source link', () => {
     'market_chart_indicator_multiplier__title',
   );
   expect(screen.getByTestId('stock-action-multiplier').textContent).toContain(
-    '1.0019 → 1.0027',
+    '1.003269 → 1.003802',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
     'stock_dividend_in_balance_no_cash__desc',
@@ -204,11 +205,27 @@ it('switches multiplier label and note for price-adjusted dividends', () => {
     'trade_stocks.token_to_share_ratio',
   );
   expect(screen.getByTestId('stock-action-multiplier').textContent).toContain(
-    '1.0000 → 1.0025',
+    '1 → 1.0025',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
     'stock_dividend_in_token_price_no_cash__desc',
   );
+});
+
+it('hides the multiplier row when both values round to the same six decimals', () => {
+  openDialogFromRow({
+    stockId: 'AAPL',
+    symbol: 'AAPLx',
+    issuer: 'xstock',
+    latestMultiplierChange: {
+      ...balanceDividend,
+      before: '1.0000001',
+      after: '1.0000004',
+    },
+  });
+
+  expect(screen.getByTestId('stock-action-card')).toBeTruthy();
+  expect(screen.queryByTestId('stock-action-multiplier')).toBeNull();
 });
 
 it('renders split and reverse split dialogs with ratio and impact notes', () => {

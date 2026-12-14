@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -104,6 +105,15 @@ function getActionNote(
   );
 }
 
+// Multipliers arrive with up to 18 decimals; six match the shares per token
+// row in the token details.
+function formatMultiplier(value: string) {
+  const multiplier = new BigNumber(value);
+  return multiplier.isFinite()
+    ? multiplier.decimalPlaces(6).toFixed()
+    : undefined;
+}
+
 export function getStockCorporateActionSubtitle(
   token: IStockCorporateActionToken,
 ) {
@@ -128,6 +138,12 @@ export function StockCorporateActionContent({
   const { formatDate } = useFormatDate();
   const change = getVerifiedStockMultiplierChange(token.latestMultiplierChange);
   const sourceUrl = change?.sourceUrl;
+  const multiplierBefore = change?.before
+    ? formatMultiplier(change.before)
+    : undefined;
+  const multiplierAfter = change?.after
+    ? formatMultiplier(change.after)
+    : undefined;
 
   return (
     <YStack gap="$4" testID="stock-corporate-action-content">
@@ -198,7 +214,9 @@ export function StockCorporateActionContent({
               testID="stock-action-pay-date"
             />
           ) : null}
-          {change.before && change.after ? (
+          {multiplierBefore &&
+          multiplierAfter &&
+          multiplierBefore !== multiplierAfter ? (
             <DetailRow
               label={intl.formatMessage({
                 id:
@@ -206,7 +224,7 @@ export function StockCorporateActionContent({
                     ? ETranslations.trade_stocks_token_to_share_ratio
                     : ETranslations.market_chart_indicator_multiplier__title,
               })}
-              value={`${change.before} → ${change.after}`}
+              value={`${multiplierBefore} → ${multiplierAfter}`}
               testID="stock-action-multiplier"
             />
           ) : null}
