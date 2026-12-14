@@ -70,6 +70,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IEventSourceMessageEvent } from '@onekeyhq/shared/src/eventSource';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
@@ -2521,6 +2522,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
               }
             : {}),
         });
+        // The background call resolves after the transport is registered.
+        // Give it the full stream timeout independently of setup latency.
+        if (isActiveQuoteRequest() && !get(swapQuoteEventCompletedAtom())) {
+          set(swapQuoteActionLockAtom(), (lock) => ({
+            ...lock,
+            streamStartedAt: Date.now(),
+          }));
+        }
       } catch {
         handleQuoteRequestFailure();
       }
@@ -2528,12 +2537,20 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
   );
 
   requireManualQuoteRefresh = contextAtomMethod(
-    (get, set, expectedQuoteRequestId?: string) => {
-      const { quoteRequestId, actionLock } = get(swapQuoteActionLockAtom());
+    (
+      get,
+      set,
+      expectedQuoteRequestId?: string,
+      timeout?: { elapsedMs: number; streamStartedAt?: number },
+    ) => {
+      const { quoteRequestId, actionLock, streamStartedAt } = get(
+        swapQuoteActionLockAtom(),
+      );
       if (expectedQuoteRequestId !== undefined) {
         if (
           !actionLock ||
           expectedQuoteRequestId !== quoteRequestId ||
+          (timeout && timeout.streamStartedAt !== streamStartedAt) ||
           get(swapQuoteEventCompletedAtom())
         ) {
           return;
@@ -2549,6 +2566,16 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         ...value,
         actionLock: false,
       }));
+      if (expectedQuoteRequestId !== undefined && timeout) {
+        defaultLogger.swap.swapQuote.swapQuoteTimeout({
+          elapsedMs: timeout.elapsedMs,
+          preparing: streamStartedAt === undefined,
+          receivedCount: get(swapQuoteCurrentEventReceivedCountAtom()),
+          totalReceived:
+            get(swapQuoteEventTotalCountAtom()).totalQuoteCountReceived ===
+            true,
+        });
+      }
     },
   );
 
@@ -3098,6 +3125,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         address,
         receivingAddress,
         quoteRequestId,
+        streamStartedAt: undefined,
         manualRefresh: quoteOverride?.manualRefresh ?? false,
         hasMultiplierMismatch: false,
         multiplierMismatch: undefined,
@@ -3274,6 +3302,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapQuoteActionLockAtom(), {
         ...requestToRetry,
         quoteRequestId: preparationId,
+        streamStartedAt: undefined,
         actionLock: true,
         manualRefresh: true,
       });

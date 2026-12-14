@@ -1501,12 +1501,22 @@ describe.each([false, true])(
       quoteFixture.__swapQuoteTotalCount = { count: 0 };
       quoteFixture.__swapQuoteProviderKeys = [];
       rerender(undefined);
+      // Preparation (closeApproving and the background call) must not use up
+      // the timeout of the newly registered quote stream.
+      act(() => jest.advanceTimersByTime(30_000));
+      const streamStartedAt = Date.now();
+      quoteFixture.__swapQuoteActionLock = {
+        ...quoteFixture.__swapQuoteActionLock,
+        streamStartedAt,
+      };
+      rerender(undefined);
       act(() => jest.advanceTimersByTime(swapQuoteEventTimeout - 1));
       expect(result.current.requireManualQuoteRefresh).not.toHaveBeenCalled();
       act(() => jest.advanceTimersByTime(1));
       expect(result.current.requireManualQuoteRefresh).toHaveBeenCalledTimes(1);
       expect(result.current.requireManualQuoteRefresh).toHaveBeenCalledWith(
         'resumed',
+        { elapsedMs: swapQuoteEventTimeout, streamStartedAt },
       );
       expect(result.current.quoteAction).toHaveBeenCalledTimes(1);
       unmount();

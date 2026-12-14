@@ -47,11 +47,13 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { buildSwapAllNetworkTokenListCacheKey } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
+  swapQuoteEventTimeout,
   swapQuoteIntervalMaxCount,
   swapRefreshInterval,
   swapStockTokenListMaxCount,
@@ -653,6 +655,74 @@ describe('useSwapActions', () => {
       return { ...entry, ...hook };
     };
 
+    it.each([
+      ['preparing', false, 0],
+      ['awaitingEvent', false, 0],
+      ['awaitingProvider', true, 0],
+      ['partial', true, 1],
+    ] as const)(
+      'logs only the active stream timeout locally (%s)',
+      (phase, hasTotal, received) => {
+        const { store, result } = setupResume(0);
+        const emit = jest
+          .spyOn(defaultLogger.swap.swapQuote, '_emitLog')
+          .mockImplementation(() => undefined);
+        try {
+          const elapsedMs = swapQuoteEventTimeout + 120;
+          const streamStartedAt =
+            phase === 'preparing' ? undefined : Date.now();
+          const expire = (id: string) =>
+            act(() =>
+              result.current.requireManualQuoteRefresh(id, {
+                elapsedMs,
+                streamStartedAt,
+              }),
+            );
+          store.set(swapQuoteActionLockAtom(), (lock) => ({
+            ...lock,
+            quoteRequestId: 'active',
+            streamStartedAt,
+            actionLock: true,
+          }));
+          store.set(swapQuoteEventTotalCountAtom(), {
+            count: hasTotal ? 2 : 0,
+            totalQuoteCountReceived: hasTotal,
+          });
+          store.set(swapQuoteCurrentEventReceivedCountAtom(), received);
+          store.set(swapQuoteEventCompletedAtom(), true);
+          expire('active');
+          store.set(swapQuoteEventCompletedAtom(), false);
+          expire('old');
+          if (streamStartedAt !== undefined) {
+            // A delayed preparation timer for the same request is stale too.
+            act(() =>
+              result.current.requireManualQuoteRefresh('active', { elapsedMs }),
+            );
+          }
+          expect(emit).not.toHaveBeenCalled();
+          expire('active');
+          expire('active');
+          expect(store.get(swapShouldRefreshQuoteAtom())).toBe(true);
+          expect(emit.mock.calls).toEqual([
+            [
+              'swapQuoteTimeout',
+              [
+                {
+                  reason:
+                    phase === 'preparing' ? 'startupTimeout' : 'streamTimeout',
+                  elapsedMs,
+                  phase,
+                },
+              ],
+              [{ type: 'local', level: 'warn' }],
+            ],
+          ]);
+        } finally {
+          emit.mockRestore();
+        }
+      },
+    );
+
     it.each(['refocus timeout', 'unlock timeout', 'silent stream'])(
       'allows another quote after a paused partial quote resumes without provider results (%s)',
       async (scenario) => {
@@ -698,6 +768,7 @@ describe('useSwapActions', () => {
         });
         const resumed = store.get(swapQuoteActionLockAtom());
         expect(resumed.actionLock).toBe(true);
+        expect(resumed.streamStartedAt).toEqual(expect.any(Number));
         expect(resumed.quoteRequestId).toEqual(expect.any(String));
         expect(resumed.quoteRequestId).not.toBe(
           resumeParams.pausedQuoteRequestId,
@@ -9146,6 +9217,9 @@ describe('useSwapActions', () => {
       );
     });
     await waitFor(() => expect(mockCloseApproving).toHaveBeenCalledTimes(1));
+    expect(
+      store.get(swapQuoteActionLockAtom()).streamStartedAt,
+    ).toBeUndefined();
     const firstQuoteRequestId = store.get(
       swapQuoteActionLockAtom(),
     ).quoteRequestId;
@@ -9164,6 +9238,10 @@ describe('useSwapActions', () => {
     const currentQuoteRequestId = store.get(
       swapQuoteActionLockAtom(),
     ).quoteRequestId;
+    const streamStartedAt = store.get(
+      swapQuoteActionLockAtom(),
+    ).streamStartedAt;
+    expect(streamStartedAt).toEqual(expect.any(Number));
 
     await act(async () => {
       resolveFirstCloseApproving?.();
@@ -9171,6 +9249,9 @@ describe('useSwapActions', () => {
     });
 
     expect(currentQuoteRequestId).not.toBe(firstQuoteRequestId);
+    expect(store.get(swapQuoteActionLockAtom()).streamStartedAt).toBe(
+      streamStartedAt,
+    );
     expect(mockFetchQuotesEvents).toHaveBeenCalledTimes(1);
     expect(mockFetchQuotesEvents).toHaveBeenCalledWith(
       expect.objectContaining({

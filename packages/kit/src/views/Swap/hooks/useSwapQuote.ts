@@ -1107,13 +1107,22 @@ export function useSwapQuote({
     swapQuoteActionLock.actionLock && !swapQuoteEventCompleted
       ? swapQuoteActionLock.quoteRequestId
       : undefined;
+  const { streamStartedAt } = swapQuoteActionLock;
   useEffect(() => {
     if (!activeRequestId) return;
-    const timeout = setTimeout(() => {
-      requireManualQuoteRefresh(activeRequestId);
-    }, swapQuoteEventTimeout);
+    const startedAt = streamStartedAt ?? Date.now();
+    const elapsed = () => Math.max(0, Date.now() - startedAt);
+    const timeout = setTimeout(
+      () => {
+        requireManualQuoteRefresh(activeRequestId, {
+          elapsedMs: elapsed(),
+          streamStartedAt,
+        });
+      },
+      Math.max(0, swapQuoteEventTimeout - elapsed()),
+    );
     return () => clearTimeout(timeout);
-  }, [activeRequestId, requireManualQuoteRefresh]);
+  }, [activeRequestId, requireManualQuoteRefresh, streamStartedAt]);
 
   const replayVisibleDeferredQuote = useCallback(() => {
     if (shouldPauseQuote || !isQuoteVisibleRef.current) {
