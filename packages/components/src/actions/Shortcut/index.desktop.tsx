@@ -1,15 +1,26 @@
 import { XStack } from '../../primitives';
 
-import { ShortcutContent, ShortcutKey } from './ShortcutKeys';
+import {
+  ShortcutKey as SharedShortcutKey,
+  ShortcutContent,
+} from './ShortcutKeys';
 
-import type { IShortcutProps } from './type';
+import type { IShortcutKeyProps, IShortcutProps } from './type';
+
+function ShortcutKey(props: IShortcutKeyProps) {
+  return <SharedShortcutKey userSelect="none" {...props} />;
+}
 
 export function Shortcut(props: IShortcutProps) {
   const { children, shortcutKey, ...rest } = props;
 
   return (
     <XStack gap="$1" {...rest}>
-      {shortcutKey ? <ShortcutContent shortcutKey={shortcutKey} /> : children}
+      {shortcutKey ? (
+        <ShortcutContent shortcutKey={shortcutKey} userSelect="none" />
+      ) : (
+        children
+      )}
     </XStack>
   );
 }
