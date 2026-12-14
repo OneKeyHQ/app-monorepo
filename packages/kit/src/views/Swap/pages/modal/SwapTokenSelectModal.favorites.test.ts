@@ -175,20 +175,20 @@ const ethFavorite: IMarketWatchListItemV2 = {
   contractAddress: '',
   assetId: 'eth',
 };
+const ethMainnetVariant = {
+  variantId: 'eth-ethereum',
+  networkId: 'evm--1',
+  tokenAddress: '',
+  networkName: 'Ethereum',
+  networkSymbol: 'ETH',
+  networkLogoUrl: '',
+  isNative: true,
+  isDefault: true,
+};
 const ethListing = buildSwapFavoriteAssetListing({
   asset: { assetId: 'eth', symbol: 'ETH', name: 'Ethereum', logoUrl: '' },
-  variants: [
-    {
-      variantId: 'eth-ethereum',
-      networkId: 'evm--1',
-      tokenAddress: '',
-      networkName: 'Ethereum',
-      networkSymbol: 'ETH',
-      networkLogoUrl: '',
-      isNative: true,
-      isDefault: true,
-    },
-  ],
+  selectedVariant: ethMainnetVariant,
+  variants: [ethMainnetVariant],
 });
 
 describe('Swap token selector favorites', () => {
@@ -741,6 +741,58 @@ describe('Swap token selector favorites', () => {
       expect(rows).toEqual(['evm--1:ETH']);
       // The row still belongs to the asset favorite.
       expect(entries[0].favorite).toBe(ethFavorite);
+    });
+
+    it('lists the network Market selects for an asset but leaves out of its variants', () => {
+      const btcVariant = {
+        ...ethMainnetVariant,
+        variantId: 'bitcoin-btc--0-native',
+        networkId: 'btc--0',
+        networkName: 'Bitcoin',
+        networkSymbol: 'BTC',
+      };
+      const listing = buildSwapFavoriteAssetListing({
+        asset: {
+          assetId: 'bitcoin',
+          symbol: 'BTC',
+          name: 'Bitcoin',
+          logoUrl: '',
+        },
+        selectedVariant: btcVariant,
+        variants: [
+          {
+            ...btcVariant,
+            variantId: 'wbtc',
+            networkId: 'evm--1',
+            tokenAddress: '0xWBTC',
+            isNative: false,
+          },
+        ],
+      });
+
+      expect(listing.tokens.map(({ favorite }) => favorite)).toEqual([
+        { chainId: 'btc--0', contractAddress: '', isNative: true },
+        { chainId: 'evm--1', contractAddress: '0xWBTC', isNative: false },
+      ]);
+    });
+
+    it('keeps the order of the variants when they include the selected one', () => {
+      const baseVariant = {
+        ...ethMainnetVariant,
+        variantId: 'eth-base',
+        networkId: 'evm--8453',
+        isDefault: false,
+      };
+      const listing = buildSwapFavoriteAssetListing({
+        asset: { assetId: 'eth', symbol: 'ETH', name: 'Ethereum', logoUrl: '' },
+        selectedVariant: ethMainnetVariant,
+        variants: [baseVariant, ethMainnetVariant],
+      });
+
+      expect(listing.tokens.map(({ favorite }) => favorite.chainId)).toEqual([
+        'evm--8453',
+        'evm--1',
+      ]);
     });
 
     it('lists a token once when the user also saved its asset', () => {

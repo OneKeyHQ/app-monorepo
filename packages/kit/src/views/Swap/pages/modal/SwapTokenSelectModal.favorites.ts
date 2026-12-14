@@ -8,6 +8,7 @@ import {
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import type {
   IMarketAssetDetailData,
+  IMarketAssetVariant,
   IMarketWatchListItemV2,
 } from '@onekeyhq/shared/types/market';
 import type {
@@ -72,19 +73,41 @@ export type ISwapFavoriteListing = {
 
 export function buildSwapFavoriteAssetListing({
   asset,
+  selectedVariant,
   variants,
-}: Pick<IMarketAssetDetailData, 'asset' | 'variants'>): ISwapFavoriteListing {
+}: Pick<
+  IMarketAssetDetailData,
+  'asset' | 'selectedVariant' | 'variants'
+>): ISwapFavoriteListing {
+  const tokens = variants.map((variant) => toAssetListingToken(variant));
+  // Market matches a coin against the selected variant as well, which the
+  // variants may leave out: Swap saves such a coin by asset too.
+  const selected = toAssetListingToken(selectedVariant);
+  const selectedKey = getMarketWatchlistKey(selected.favorite);
+  if (
+    !tokens.some(
+      ({ favorite }) => getMarketWatchlistKey(favorite) === selectedKey,
+    )
+  ) {
+    tokens.unshift(selected);
+  }
   return {
     symbol: asset.symbol,
     name: asset.name,
     logoURI: asset.logoUrl || undefined,
-    tokens: variants.map((variant) => ({
-      favorite: {
-        chainId: variant.networkId,
-        contractAddress: variant.tokenAddress,
-        isNative: variant.isNative,
-      },
-    })),
+    tokens,
+  };
+}
+
+function toAssetListingToken(
+  variant: IMarketAssetVariant,
+): ISwapFavoriteListingToken {
+  return {
+    favorite: {
+      chainId: variant.networkId,
+      contractAddress: variant.tokenAddress,
+      isNative: variant.isNative,
+    },
   };
 }
 
