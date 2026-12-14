@@ -31,6 +31,9 @@ jobs:
           fetch-depth: 5
           lfs: false
           persist-credentials: false
+      - name: Test patch platform selection
+        if: github.event_name == 'pull_request'
+        run: python3 .github/scripts/ci-patch-platforms-test.py
       - name: Detect supply-chain relevant changes
         id: filter
         shell: bash
@@ -61,7 +64,7 @@ jobs:
             exit 0
           fi
 
-          SUPPLY_CHAIN_REGEX='(^|/)package\.json$|(^|/)yarn\.lock$|(^|/)\.yarnrc\.yml$|^\.yarn/|(^|/)patches/|^\.env\.example$|^development/lavamoat/|(^|/)lavamoat/supply-chain/|^development/scripts/(postinstall|copy-injected|web-embed|build-desktop-webview-preload|fonts-sync|font-file-utils)\.js$|^packages/components/src/hocs/Provider/fonts/brand\.lock\.json$|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/tools/eas-cli/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
+          SUPPLY_CHAIN_REGEX='(^|/)package\.json$|(^|/)yarn\.lock$|(^|/)\.yarnrc\.yml$|^\.yarn/|(^|/)patches/|^\.env\.example$|^development/lavamoat/|(^|/)lavamoat/supply-chain/|^development/scripts/(postinstall|copy-injected|web-embed|build-desktop-webview-preload|fonts-sync|font-file-utils)\.js$|^packages/components/src/hocs/Provider/fonts/brand\.lock\.json$|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^\.github/scripts/ci-dependencies\.py$|^\.github/scripts/ci-patch-platforms(-test)?\.py$|^\.github/actions/install-dependencies/|^\.github/tools/eas-cli/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
           MATCHED=$(printf '%s\n' "$CHANGED_FILES" | grep -E "$SUPPLY_CHAIN_REGEX" || true)
 
           if [ -z "$MATCHED" ]; then
@@ -77,9 +80,14 @@ jobs:
           # need the multi-OS matrix and `install-app-deps`.
           # Root metadata and lockfile changes can affect platform packages even
           # when a diff changes only a checksum or an install-policy field.
-          ELECTRON_MATRIX_REGEX='^package\.json$|^yarn\.lock$|^apps/desktop/package\.json$|^apps/desktop/app/|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^lavamoat/supply-chain/|^development/lavamoat/|^\.yarnrc\.yml$|^\.yarn/|^patches/|^apps/desktop/patches/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
+          # Root patch-package changes are classified by package and internal targets
+          # below; a JS build/install tool still requires every host platform.
+          ELECTRON_MATRIX_REGEX='^package\.json$|^yarn\.lock$|^apps/desktop/package\.json$|^apps/desktop/app/|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^lavamoat/supply-chain/|^development/lavamoat/|^\.yarnrc\.yml$|^\.yarn/|^apps/desktop/patches/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/scripts/ci-patch-platforms(-test)?\.py$|^\.github/actions/install-dependencies/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
           RUN_ELECTRON_MATRIX=false
           if printf '%s\n' "$MATCHED" | grep -Eq "$ELECTRON_MATRIX_REGEX"; then
+            RUN_ELECTRON_MATRIX=true
+          elif ! RUN_ELECTRON_MATRIX=$(python3 .github/scripts/ci-patch-platforms.py HEAD^1 HEAD); then
+            echo "::warning::Patch classification failed; retaining the full host matrix."
             RUN_ELECTRON_MATRIX=true
           fi
 
