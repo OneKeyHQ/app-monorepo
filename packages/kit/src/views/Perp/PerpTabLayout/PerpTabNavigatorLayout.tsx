@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { OverlayPageOwnerScope } from '@onekeyfe/react-native-native-overlay';
 import {
   NavigationContext,
   NavigationRouteContext,
@@ -111,7 +112,13 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
           <InPagePaneContext.Provider value="secondary">
             <NavigationContext.Provider value={chartNavigation}>
               <NavigationRouteContext.Provider value={topDescriptor.route}>
-                <MobilePerpMarketRoute />
+                {/* The chart page shares the top screen's route key; inside
+                    that screen's owner scope it does not register a second
+                    page-overlay owner, whose removal on unmount would stop the
+                    screen's own dialogs from opening. */}
+                <OverlayPageOwnerScope ownerKey={topDescriptor.route.key}>
+                  <MobilePerpMarketRoute />
+                </OverlayPageOwnerScope>
               </NavigationRouteContext.Provider>
             </NavigationContext.Provider>
           </InPagePaneContext.Provider>
