@@ -5,6 +5,8 @@ import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tra
 import {
   TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH,
   TRADING_VIEW_NATIVE_CHART_DOWN_COLOR,
+  TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
   TRADING_VIEW_NATIVE_CHART_UP_COLOR,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_GAP,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_LENGTH,
@@ -803,6 +805,30 @@ describe('TradingViewNative shared chart scene', () => {
       expect(
         buildWithMap({ layout: 'rail', side: 'left' }).priceAxisWidth,
       ).toBe(dock.priceAxisWidth);
+    });
+
+    it('keeps presses off what a rail covers', () => {
+      const left = buildWithMap({ layout: 'rail', side: 'left' });
+      expect(left.overlayRects).toEqual([
+        {
+          height: left.layout?.priceChartHeight,
+          width: 64,
+          x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+          y: TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
+        },
+      ]);
+      // On the right it stands in the room the price axis grew by.
+      const right = buildWithMap({ layout: 'rail' });
+      expect(right.overlayRects).toEqual([
+        {
+          height: right.layout?.priceChartHeight,
+          width: 64,
+          x: 320 - 64,
+          y: TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
+        },
+      ]);
+      // Bars under the candles cover nothing.
+      expect(buildWithMap().overlayRects).toEqual([]);
     });
 
     it('follows the pointer given for it, over the crosshair', () => {

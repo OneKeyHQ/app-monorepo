@@ -14,6 +14,13 @@ const API_BASE = 'https://api-frontend.hydromancer.xyz/frontend/v1';
 const SESSION_RENEW_MARGIN_MS = 60_000;
 // Parsed maps kept in memory: a few markets, each with the snapshot before.
 const MAP_CACHE_SIZE = 8;
+// A request without a full answer by then is given up, so what waits on it
+// can ask again.
+const REQUEST_TIMEOUT_MS = 20_000;
+// An index read serves every chart until the next snapshot is due, and for at
+// least and at most this long.
+const INDEX_REUSE_MIN_MS = 5000;
+const INDEX_REUSE_MAX_MS = 15 * 60_000;
 
 export type IPerpLiquidationMapClientErrorReason =
   /** The provider does not know the key. */
@@ -27,19 +34,32 @@ export type IPerpLiquidationMapClientErrorReason =
   | 'rateLimited'
   /** No answer: offline, blocked, or the request was cut. */
   | 'network'
+  /** No full answer in the time a request is given. */
+  | 'timeout'
+  /** An answer that is not what the provider documents. */
+  | 'invalidResponse'
   | 'unexpected';
+
+/** The request to the provider that failed. */
+export type IPerpLiquidationMapClientStep = 'session' | 'index' | 'map';
 
 export class PerpLiquidationMapClientError extends OneKeyLocalError {
   reason: IPerpLiquidationMapClientErrorReason;
 
-  constructor(reason: IPerpLiquidationMapClientErrorReason) {
+  step: IPerpLiquidationMapClientStep;
+
+  constructor(
+    reason: IPerpLiquidationMapClientErrorReason,
+    step: IPerpLiquidationMapClientStep,
+  ) {
     // The message never carries the key, the token or the provider's text,
     // which can quote the key.
     super({
-      message: `Liquidation map request failed: ${reason}`,
+      message: `Liquidation map request failed: ${step} ${reason}`,
       autoToast: false,
     });
     this.reason = reason;
+    this.step = step;
   }
 }
 
@@ -85,37 +105,73 @@ interface ISession {
   expiresAt: number;
 }
 
+interface IIndexRead {
+  promise: Promise<IPerpLiquidationMapSnapshotIndex>;
+  /** Set once read. */
+  index?: IPerpLiquidationMapSnapshotIndex;
+  freshUntil?: number;
+}
+
+// Shared by every chart of a key, so none of these requests is tied to one
+// caller: each ends by itself, with an answer or at the timeout.
 const sessions = new Map<string, Promise<ISession>>();
+const indexReads = new Map<string, IIndexRead>();
 const maps = new Map<string, Promise<IHydromancerLiquidationMap>>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function request(
+async function send(
+  step: IPerpLiquidationMapClientStep,
   path: string,
   init: RequestInit,
 ): Promise<{ status: number; body: unknown }> {
-  let response: Response;
+  let text: string;
+  let status: number;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       credentials: 'omit',
     });
-  } catch (error) {
-    if (init.signal?.aborted) throw error;
-    throw new PerpLiquidationMapClientError('network');
+    status = response.status;
+    // 401 and 429 come without a body.
+    text = await response.text();
+  } catch {
+    throw new PerpLiquidationMapClientError('network', step);
   }
   let body: unknown;
   try {
-    // 401 and 429 come without a body.
-    const text = await response.text();
     body = text ? JSON.parse(text) : undefined;
-  } catch (error) {
-    if (init.signal?.aborted) throw error;
+  } catch {
+    // Not JSON: the status decides, and a 200 fails its shape check.
     body = undefined;
   }
-  return { status: response.status, body };
+  return { status, body };
+}
+
+async function request(
+  step: IPerpLiquidationMapClientStep,
+  path: string,
+  init: RequestInit,
+): Promise<{ status: number; body: unknown }> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new PerpLiquidationMapClientError('timeout', step));
+      // Ends the request, also while its body is still arriving.
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([
+      send(step, path, { ...init, signal: controller.signal }),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function getFailureReason(
@@ -134,13 +190,16 @@ function getFailureReason(
 }
 
 async function createSession(publishableKey: string): Promise<ISession> {
-  const { status, body } = await request('/session', {
+  const { status, body } = await request('session', '/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ publishableKey }),
   });
   if (status !== 200) {
-    throw new PerpLiquidationMapClientError(getFailureReason(status, body));
+    throw new PerpLiquidationMapClientError(
+      getFailureReason(status, body),
+      'session',
+    );
   }
   if (
     !isRecord(body) ||
@@ -148,13 +207,11 @@ async function createSession(publishableKey: string): Promise<ISession> {
     !body.token ||
     typeof body.expiresAt !== 'number'
   ) {
-    throw new PerpLiquidationMapClientError('unexpected');
+    throw new PerpLiquidationMapClientError('invalidResponse', 'session');
   }
   return { token: body.token, expiresAt: body.expiresAt };
 }
 
-// Every caller of a key shares its session, so asking for one is never tied
-// to a single caller's abort signal.
 function startSession(publishableKey: string) {
   const created = createSession(publishableKey);
   sessions.set(publishableKey, created);
@@ -170,8 +227,9 @@ function startSession(publishableKey: string) {
 async function getSession(publishableKey: string): Promise<ISession> {
   const cached = sessions.get(publishableKey);
   if (cached) {
-    const session = await cached.catch(() => undefined);
-    if (session && session.expiresAt - Date.now() > SESSION_RENEW_MARGIN_MS) {
+    // An attempt under way that fails, fails for everyone waiting on it.
+    const session = await cached;
+    if (session.expiresAt - Date.now() > SESSION_RENEW_MARGIN_MS) {
       return session;
     }
     if (sessions.get(publishableKey) === cached) {
@@ -183,24 +241,26 @@ async function getSession(publishableKey: string): Promise<ISession> {
 
 async function requestWithSession(
   publishableKey: string,
+  step: IPerpLiquidationMapClientStep,
   path: string,
-  signal?: AbortSignal,
 ): Promise<unknown> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const session = await getSession(publishableKey);
-    const { status, body } = await request(path, {
+    const { status, body } = await request(step, path, {
       headers: { Authorization: `Bearer ${session.token}` },
-      signal,
     });
     if (status === 200) return body;
     // The session ran out early: ask once more with a new one.
     if (status === 401 && attempt === 0) {
       sessions.delete(publishableKey);
     } else {
-      throw new PerpLiquidationMapClientError(getFailureReason(status, body));
+      throw new PerpLiquidationMapClientError(
+        getFailureReason(status, body),
+        step,
+      );
     }
   }
-  throw new PerpLiquidationMapClientError('unexpected');
+  throw new PerpLiquidationMapClientError('unexpected', step);
 }
 
 /**
@@ -213,15 +273,13 @@ export async function checkPerpLiquidationMapKey(publishableKey: string) {
   await startSession(publishableKey);
 }
 
-/** The current snapshot: its times and the revision of every market's map. */
-export async function fetchPerpLiquidationMapSnapshotIndex(
+async function readSnapshotIndex(
   publishableKey: string,
-  signal?: AbortSignal,
 ): Promise<IPerpLiquidationMapSnapshotIndex> {
   const body = await requestWithSession(
     publishableKey,
+    'index',
     '/liquidation-map/snapshot',
-    signal,
   );
   if (
     !isRecord(body) ||
@@ -230,7 +288,7 @@ export async function fetchPerpLiquidationMapSnapshotIndex(
     typeof body.nextAtEstimate !== 'number' ||
     !isRecord(body.markets)
   ) {
-    throw new PerpLiquidationMapClientError('unexpected');
+    throw new PerpLiquidationMapClientError('invalidResponse', 'index');
   }
   const markets: Record<string, string | undefined> = {};
   for (const [market, revision] of Object.entries(body.markets)) {
@@ -242,6 +300,42 @@ export async function fetchPerpLiquidationMapSnapshotIndex(
     nextAtEstimate: body.nextAtEstimate,
     markets,
   };
+}
+
+/**
+ * The current snapshot: its times and the revision of every market's map.
+ * Every chart of a key shares one read: while it is under way, and after it
+ * until the next snapshot is due.
+ */
+export function fetchPerpLiquidationMapSnapshotIndex(
+  publishableKey: string,
+): Promise<IPerpLiquidationMapSnapshotIndex> {
+  const cached = indexReads.get(publishableKey);
+  if (
+    cached &&
+    (cached.freshUntil === undefined || Date.now() < cached.freshUntil)
+  ) {
+    return cached.promise;
+  }
+  const read: IIndexRead = { promise: readSnapshotIndex(publishableKey) };
+  indexReads.set(publishableKey, read);
+  read.promise.then(
+    (index) => {
+      const readAt = Date.now();
+      read.index = index;
+      read.freshUntil = Math.max(
+        readAt + INDEX_REUSE_MIN_MS,
+        Math.min(index.nextAtEstimate, readAt + INDEX_REUSE_MAX_MS),
+      );
+    },
+    () => {
+      // A failed read is not kept; the next call asks again.
+      if (indexReads.get(publishableKey) === read) {
+        indexReads.delete(publishableKey);
+      }
+    },
+  );
+  return read.promise;
 }
 
 function isLiquidationMap(body: unknown): body is IHydromancerLiquidationMap {
@@ -271,8 +365,7 @@ function isLiquidationMap(body: unknown): body is IHydromancerLiquidationMap {
 
 /**
  * The map of `market` at `revision`. A revision never changes, so its map is
- * read once and kept; callers share the request, which is why it takes no
- * abort signal.
+ * read once and kept; callers share the request.
  */
 export function fetchPerpLiquidationMap({
   market,
@@ -290,15 +383,25 @@ export function fetchPerpLiquidationMap({
   const path = `/liquidation-map/${encodeURIComponent(
     revision,
   )}/map/${encodeURIComponent(market).replace(/%3A/gi, ':')}.json`;
-  const loading = requestWithSession(publishableKey, path).then((body) => {
-    if (!isLiquidationMap(body)) {
-      throw new PerpLiquidationMapClientError('unexpected');
-    }
-    return body;
-  });
+  const loading = requestWithSession(publishableKey, 'map', path).then(
+    (body) => {
+      if (!isLiquidationMap(body)) {
+        throw new PerpLiquidationMapClientError('invalidResponse', 'map');
+      }
+      return body;
+    },
+  );
   maps.set(cacheKey, loading);
-  loading.catch(() => {
+  loading.catch((error: unknown) => {
     if (maps.get(cacheKey) === loading) maps.delete(cacheKey);
+    // The index that named this revision is out of date: read it again.
+    if (
+      error instanceof PerpLiquidationMapClientError &&
+      error.reason === 'expired' &&
+      indexReads.get(publishableKey)?.index?.markets[market] === revision
+    ) {
+      indexReads.delete(publishableKey);
+    }
   });
   while (maps.size > MAP_CACHE_SIZE) {
     const oldest = maps.keys().next().value;
@@ -308,8 +411,9 @@ export function fetchPerpLiquidationMap({
   return loading;
 }
 
-/** For tests: forgets every session and map. */
+/** For tests: forgets every session, index and map. */
 export function resetPerpLiquidationMapClient() {
   sessions.clear();
+  indexReads.clear();
   maps.clear();
 }

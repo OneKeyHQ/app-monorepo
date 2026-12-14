@@ -9,6 +9,7 @@ import type {
   ITradingViewNativeChartSceneCommand,
   ITradingViewNativeChartSceneFont,
   ITradingViewNativeChartScenePaintStyle,
+  ITradingViewNativeChartSceneRect,
 } from './chartScene';
 import type {
   ITradingViewNativeChartComponentNode,
@@ -101,6 +102,11 @@ export interface ITradingViewNativeLiquidationMapScene {
   plotCommands: ITradingViewNativeChartSceneCommand[];
   /** Drawn last, over everything else. */
   overlayCommands: ITradingViewNativeChartSceneCommand[];
+  /**
+   * What `overlayCommands` cover, a rail's strip: a line or a label under it
+   * cannot be seen, so it takes no press there.
+   */
+  coveredRects: ITradingViewNativeChartSceneRect[];
   /** A grid line through a bar reads as two bars, so the map hides them. */
   hidesHorizontalGrid: boolean;
   /** The price range under the pointer, with the pointer in chart coordinates. */
@@ -313,6 +319,7 @@ export function getTradingViewNativeLiquidationMapScene({
 
   const scene: ITradingViewNativeLiquidationMapScene = {
     axisCommands: [],
+    coveredRects: [],
     hidesHorizontalGrid: false,
     overlayCommands: [],
     plotCommands: [],
@@ -454,6 +461,7 @@ export function getTradingViewNativeLiquidationMapScene({
           y: paneTop,
         };
         commands.push({ kind: 'clip', rect: columnClip });
+        if (column.target === 'overlay') scene.coveredRects.push(columnClip);
         if (column.isRail && props.backgroundColor) {
           const railPaintId = `${paintIdPrefix}:rail`;
           customPaintStyles[railPaintId] = getPaintStyle(

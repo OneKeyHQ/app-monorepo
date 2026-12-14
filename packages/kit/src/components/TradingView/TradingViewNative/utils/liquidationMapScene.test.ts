@@ -60,14 +60,17 @@ function createMap(
 function buildScene(
   components: ITradingViewNativeChartLeafComponent[],
   pointer?: { x: number; y: number },
-  { referencePrice = 150 }: { referencePrice?: number } = {},
+  {
+    canvasWidth = CANVAS_WIDTH,
+    referencePrice = 150,
+  }: { canvasWidth?: number; referencePrice?: number } = {},
 ) {
   const customPaintStyles: Record<
     string,
     ITradingViewNativeChartScenePaintStyle
   > = {};
   const scene = getTradingViewNativeLiquidationMapScene({
-    canvasWidth: CANVAS_WIDTH,
+    canvasWidth,
     components,
     customPaintStyles,
     maxPrice: 200,
@@ -112,6 +115,7 @@ describe('TradingViewNative liquidation map scene', () => {
 
     expect(scene).toEqual({
       axisCommands: [],
+      coveredRects: [],
       hidesHorizontalGrid: false,
       overlayCommands: [],
       plotCommands: [],
@@ -499,6 +503,9 @@ describe('TradingViewNative liquidation map scene', () => {
       expect(background).toMatchObject({ x: railLeft, width: 64 });
       expect(paintOf(background)).toEqual({ color: '#ffffff', opacity: 1 });
       expect(separator).toMatchObject({ x: railLeft, width: 1 });
+      expect(scene.coveredRects).toEqual([
+        { height: PRICE_CHART_HEIGHT, width: 64, x: railLeft, y: PANE_TOP },
+      ]);
       // A rail shows the amounts alone.
       expect(
         scene.overlayCommands.flatMap((command) =>
@@ -522,7 +529,39 @@ describe('TradingViewNative liquidation map scene', () => {
       // The separator on its inner edge, bars from the outer one.
       expect(rects[1]).toMatchObject({ x: PLOT_LEFT + 63, width: 1 });
       expect(rects[2]).toMatchObject({ x: PLOT_LEFT, width: 64 });
+      expect(scene.coveredRects).toEqual([
+        { height: PRICE_CHART_HEIGHT, width: 64, x: PLOT_LEFT, y: PANE_TOP },
+      ]);
     });
+
+    it('covers the end of the plot with a rail on the right of a chart without a price axis', () => {
+      const { scene } = buildScene(
+        [createMap(buckets, { backgroundColor: '#ffffff', layout: 'rail' })],
+        undefined,
+        { canvasWidth: PRICE_AXIS_X },
+      );
+
+      expect(scene.coveredRects).toEqual([
+        {
+          height: PRICE_CHART_HEIGHT,
+          width: 64,
+          x: PLOT_LEFT + PLOT_WIDTH - 64,
+          y: PANE_TOP,
+        },
+      ]);
+    });
+
+    it.each(['dock', 'ribbons', 'axis'] as const)(
+      'covers nothing in the %s layout, drawn under the candles and lines',
+      (layout) => {
+        const { scene } = buildScene([
+          createMap(buckets, { backgroundColor: '#ffffff', layout }),
+        ]);
+
+        expect(scene.overlayCommands).toEqual([]);
+        expect(scene.coveredRects).toEqual([]);
+      },
+    );
   });
 
   describe('with the pointer in the column of the map', () => {

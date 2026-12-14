@@ -2412,8 +2412,10 @@ export function buildTradingViewNativeChartScene({
   }
 
   commands.push(...tradeMarkTooltipCommands);
-  // A rail is a strip of its own: nothing draws over it.
+  // A rail is a strip of its own: nothing draws over it, and what it covers
+  // takes no press.
   commands.push(...liquidationMap.overlayCommands);
+  overlayRects.push(...liquidationMap.coveredRects);
 
   return {
     autoPriceRange: layout.autoPriceRange,

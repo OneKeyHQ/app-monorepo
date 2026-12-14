@@ -613,8 +613,11 @@ describe('usePerpLiquidationMapSettingsSections', () => {
         `This key isn’t registered for this site: ${globalThis.location.origin}`,
       ],
       ['network', 'Couldn’t reach Hydromancer. Try again later.'],
+      ['timeout', 'Couldn’t reach Hydromancer. Try again later.'],
     ] as const)('says why a key does not work: %s', async (reason, text) => {
-      mockCheckKey.mockRejectedValue(new PerpLiquidationMapClientError(reason));
+      mockCheckKey.mockRejectedValue(
+        new PerpLiquidationMapClientError(reason, 'session'),
+      );
       renderSection();
       typeKey(KEY);
       await finishKeyCheck();
