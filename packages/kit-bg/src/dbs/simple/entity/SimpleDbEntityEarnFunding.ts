@@ -309,11 +309,13 @@ function isValidRecord(record: unknown): record is IFundingRecord {
   );
 }
 
+function isFundingObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
 function validateStoredRecordsMap(data: unknown): IFundingRecords {
   if (
-    !data ||
-    typeof data !== 'object' ||
-    Array.isArray(data) ||
+    !isFundingObject(data) ||
     !Object.entries(data).every(
       ([scope, record]) => isValidId(scope, 2048) && isValidRecord(record),
     )
@@ -363,16 +365,55 @@ function readStoredRecord(parsed: unknown): IFundingRecord | undefined {
   return isValidRecord(record) ? record : undefined;
 }
 
-// What can be read of the stored map: a record this build cannot read (a
-// newer schema, or damage) is left out, so it never holds the others
-function readStoredRecordsMap(data: unknown): IFundingRecords {
-  const records: IFundingRecords = {};
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return records;
-  for (const [scope, value] of Object.entries(data)) {
-    const record = isValidId(scope, 2048) ? readStoredRecord(value) : undefined;
-    if (record) records[scope] = record;
+// Keep undecodable entries in the map. Dropping them on an unrelated write
+// would silently release reservations owned by other tabs or earlier builds.
+function readLegacyFundingRecords(raw: unknown): Record<string, unknown> {
+  if (raw === null || raw === undefined) return {};
+  const records = parseLegacySimpleDbEnvelope<unknown>(raw, {
+    entityName: 'earnFunding',
+    strict: true,
+  });
+  if (!isFundingObject(records)) {
+    throw new OneKeyLocalError('Invalid stored Earn funding state');
   }
   return records;
+}
+
+// A partially readable record may still hold a group or receipt, or make a
+// recovery UUID ambiguous. Index those keys independently of the payload.
+function buildFundingRow(
+  scope: string,
+  value: unknown,
+  status: string,
+  updatedAt: number,
+): IEarnFundingRow {
+  const recordJson = JSON.stringify(value);
+  const byteLength =
+    Buffer.byteLength(JSON.stringify(scope), 'utf8') +
+    1 +
+    Buffer.byteLength(recordJson, 'utf8');
+  const row: IEarnFundingRow = {
+    scope,
+    byteLength,
+    recordJson,
+    status,
+    updatedAt,
+  };
+  if (!isFundingObject(value)) return row;
+  const { group, source, state } = value;
+  if (isValidId(group, 2048)) row.groupId = group;
+  if (isFundingObject(source) && isValidId(source.scope, 2048))
+    row.sourceScope = source.scope;
+  if (isFundingObject(state)) {
+    if (isValidId(state.swapTxUuid)) row.swapTxUuid = state.swapTxUuid;
+    const { destinationRecovery } = state;
+    if (
+      isFundingObject(destinationRecovery) &&
+      isValidId(destinationRecovery.uuid)
+    )
+      row.destinationUuid = destinationRecovery.uuid;
+  }
+  return row;
 }
 
 function toEarnFundingRow(
@@ -382,32 +423,25 @@ function toEarnFundingRow(
   if (!isValidId(scope, 2048) || !isValidRecord(record)) {
     throw new OneKeyLocalError('Invalid stored Earn funding state');
   }
-  const recordJson = JSON.stringify(record);
-  const entryByteLength =
-    Buffer.byteLength(JSON.stringify(scope), 'utf8') +
-    1 +
-    Buffer.byteLength(recordJson, 'utf8');
-  return {
+  return buildFundingRow(
     scope,
-    ...(record.group !== undefined ? { groupId: record.group } : {}),
-    status: record.state.status,
-    updatedAt: record.updatedAt ?? 0,
-    ...(record.state.swapTxUuid !== undefined
-      ? { swapTxUuid: record.state.swapTxUuid }
-      : {}),
-    ...(record.state.destinationRecovery?.uuid !== undefined
-      ? { destinationUuid: record.state.destinationRecovery.uuid }
-      : {}),
-    ...(record.source?.scope !== undefined
-      ? { sourceScope: record.source.scope }
-      : {}),
-    byteLength: entryByteLength,
-    recordJson,
-  };
+    record,
+    record.state.status,
+    record.updatedAt ?? 0,
+  );
 }
 
-// A stored row; undefined for one this build cannot read, which stays for
-// the build that wrote it until a claim needs its room
+function toStoredFundingRow(scope: string, value: unknown): IEarnFundingRow {
+  const record = readStoredRecord(value);
+  if (record && isValidId(scope, 2048)) return toEarnFundingRow(scope, record);
+  // Keep the payload intact. A fabricated claim could be cancelled or recovered.
+  return buildFundingRow(scope, value, 'unknown', 0);
+}
+
+function unreadableFunding(): IEarnFundingState {
+  return { status: 'unknown' };
+}
+
 function readEarnFundingRow(
   row: IEarnFundingRow | undefined,
 ): IFundingRecord | undefined {
@@ -717,24 +751,17 @@ function applyChange(
 function createWebLegacyFundingTableStore(
   resolveStorage: () => IEarnLegacyStorage,
 ): ITableStore<IEarnFundingRow> {
-  // Records this build cannot read are left out; the next write drops them
-  const readValidatedRecords = async (): Promise<IFundingRecords> => {
-    const raw = await resolveStorage().getItem(EARN_FUNDING_LOCK_KEY);
-    if (raw === null || raw === undefined) {
-      return {};
-    }
-    return readStoredRecordsMap(
-      parseLegacySimpleDbEnvelope<unknown>(raw, { entityName: 'earnFunding' }),
+  const readRecords = async () =>
+    readLegacyFundingRecords(
+      await resolveStorage().getItem(EARN_FUNDING_LOCK_KEY),
     );
-  };
 
-  const writeValidatedRecords = async (
-    nextRecords: IFundingRecords,
+  const writeRecords = async (
+    nextRecords: Record<string, unknown>,
   ): Promise<boolean> => {
     if (resetUtils.isSnapshotWriteSuspended()) {
       return false;
     }
-    const validated = validateStoredRecordsMap(nextRecords);
     const storage = resolveStorage();
     if (!storage.setItem) {
       throw new OneKeyLocalError(
@@ -742,7 +769,7 @@ function createWebLegacyFundingTableStore(
       );
     }
     const savedData = {
-      data: validated,
+      data: nextRecords,
       updatedAt: Date.now(),
     };
     await storage.setItem(
@@ -752,9 +779,9 @@ function createWebLegacyFundingTableStore(
     return true;
   };
 
-  const toSortedRows = (records: IFundingRecords): IEarnFundingRow[] =>
+  const toSortedRows = (records: Record<string, unknown>): IEarnFundingRow[] =>
     Object.entries(records)
-      .map(([scope, record]) => toEarnFundingRow(scope, record))
+      .map(([scope, record]) => toStoredFundingRow(scope, record))
       .toSorted((first, second) => second.updatedAt - first.updatedAt);
 
   return {
@@ -763,9 +790,9 @@ function createWebLegacyFundingTableStore(
       return environment.persistence.run({
         operation: async () => {
           const key = String(id);
-          const records = await readValidatedRecords();
+          const records = await readRecords();
           return Object.hasOwn(records, key)
-            ? toEarnFundingRow(key, records[key])
+            ? toStoredFundingRow(key, records[key])
             : undefined;
         },
         onBlocked: () => undefined,
@@ -779,7 +806,7 @@ function createWebLegacyFundingTableStore(
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
         operation: async () => {
-          const rows = toSortedRows(await readValidatedRecords());
+          const rows = toSortedRows(await readRecords());
           return rows.filter((row) => row[column] === value);
         },
         onBlocked: () => [],
@@ -792,7 +819,7 @@ function createWebLegacyFundingTableStore(
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
         operation: async () => {
-          const rows = toSortedRows(await readValidatedRecords());
+          const rows = toSortedRows(await readRecords());
           const offset = Math.max(0, options?.offset ?? 0);
           const limit = options?.limit;
           if (limit !== undefined) {
@@ -807,7 +834,7 @@ function createWebLegacyFundingTableStore(
     async count(): Promise<number> {
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
-        operation: async () => Object.keys(await readValidatedRecords()).length,
+        operation: async () => Object.keys(await readRecords()).length,
         onBlocked: () => 0,
       });
     },
@@ -829,8 +856,8 @@ function createWebLegacyFundingTableStore(
           if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
             return false;
           }
-          const current = await readValidatedRecords();
-          const nextRecords: IFundingRecords = { ...current };
+          const current = await readRecords();
+          const nextRecords = { ...current };
           for (const id of deleteIds) {
             delete nextRecords[String(id)];
           }
@@ -842,7 +869,7 @@ function createWebLegacyFundingTableStore(
                   nextRecords,
                 )) {
                   if (existingScope !== row.scope) {
-                    const existingRow = toEarnFundingRow(
+                    const existingRow = toStoredFundingRow(
                       existingScope,
                       existingRecord,
                     );
@@ -855,7 +882,7 @@ function createWebLegacyFundingTableStore(
             }
             nextRecords[row.scope] = fromEarnFundingRow(row);
           }
-          return writeValidatedRecords(nextRecords);
+          return writeRecords(nextRecords);
         },
         onBlocked: () => false,
       });
@@ -879,7 +906,7 @@ function createWebLegacyFundingTableStore(
           for (const row of rows) {
             nextRecords[row.scope] = fromEarnFundingRow(row);
           }
-          await writeValidatedRecords(nextRecords);
+          await writeRecords(nextRecords);
         },
         onBlocked: () => undefined,
       });
@@ -927,8 +954,19 @@ export class SimpleDbEntityEarnFunding {
         : earnFundingTableStore);
   }
 
-  // Across web tabs where the browser has Web Locks, as every SimpleDB
-  // entity; within this runtime always
+  // A per-runtime mutex alone cannot protect a read-modify-write across tabs.
+  private runSerializedWrite<T>(fn: () => Promise<T>): Promise<T> {
+    if (
+      platformEnv.isWeb &&
+      typeof globalThis.navigator?.locks?.request !== 'function'
+    ) {
+      throw new OneKeyLocalError(
+        'Earn funding requires cross-tab storage locking',
+      );
+    }
+    return this.runSerialized(fn);
+  }
+
   private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
     return withWebEntityLock(EARN_FUNDING_LOCK_KEY, () =>
       this.mutex.runExclusive(fn),
@@ -959,14 +997,9 @@ export class SimpleDbEntityEarnFunding {
           return;
         }
 
-        // What cannot be read stays behind: it would hold every later call
-        const legacyRecords = readStoredRecordsMap(
-          parseLegacySimpleDbEnvelope<unknown>(legacyRaw, {
-            entityName: 'earnFunding',
-          }),
-        );
+        const legacyRecords = readLegacyFundingRecords(legacyRaw);
         const legacyRows = Object.entries(legacyRecords).map(
-          ([scope, record]) => toEarnFundingRow(scope, record),
+          ([scope, record]) => toStoredFundingRow(scope, record),
         );
 
         if (legacyRows.length > 0) {
@@ -1011,8 +1044,9 @@ export class SimpleDbEntityEarnFunding {
     return claimants.some((row) => {
       if (except?.has(row.scope)) return false;
       const record = readEarnFundingRow(row);
+      if (!record) return true;
       return (
-        record?.source?.scope === receipt.scope &&
+        record.source?.scope === receipt.scope &&
         record.source.txId === receipt.txId
       );
     });
@@ -1027,8 +1061,9 @@ export class SimpleDbEntityEarnFunding {
     for (const row of [...destRows, ...swapRows]) {
       const record = readEarnFundingRow(row);
       if (
-        record?.state.destinationRecovery?.uuid === uuid ||
-        record?.state.swapTxUuid === uuid
+        !record ||
+        record.state.destinationRecovery?.uuid === uuid ||
+        record.state.swapTxUuid === uuid
       ) {
         matchedScopes.add(row.scope);
       }
@@ -1067,7 +1102,7 @@ export class SimpleDbEntityEarnFunding {
           rawData: IFundingRecords | null | undefined,
         ) => IFundingRecords | Promise<IFundingRecords>),
   ): Promise<IFundingRecords | undefined> {
-    return this.runSerialized(async () => {
+    return this.runSerializedWrite(async () => {
       await this.ensureLegacyMigratedLocked();
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
@@ -1126,9 +1161,9 @@ export class SimpleDbEntityEarnFunding {
     if (!isValidId(scope, 2048)) return null;
     return this.runSerialized(async () => {
       await this.ensureLegacyMigratedLocked();
-      return getFundingState(
-        readEarnFundingRow(await this.store.getById(scope)),
-      );
+      const row = await this.store.getById(scope);
+      if (!row) return null;
+      return getFundingState(readEarnFundingRow(row)) ?? unreadableFunding();
     });
   }
 
@@ -1141,8 +1176,9 @@ export class SimpleDbEntityEarnFunding {
       const rows = await this.store.getByColumn('groupId', group);
       return rows.flatMap((row) => {
         const record = readEarnFundingRow(row);
-        const funding =
-          record?.group === group ? getFundingState(record) : null;
+        if (!record)
+          return [{ scope: row.scope, funding: unreadableFunding() }];
+        const funding = record.group === group ? getFundingState(record) : null;
         return funding ? [{ scope: row.scope, funding }] : [];
       });
     });
@@ -1176,7 +1212,7 @@ export class SimpleDbEntityEarnFunding {
     ) {
       throw new OneKeyLocalError('Invalid Earn funding replacement');
     }
-    return this.runSerialized(async () => {
+    return this.runSerializedWrite(async () => {
       await this.ensureLegacyMigratedLocked();
       const submittedRows = await this.store.getByColumn('status', 'submitted');
       const now = Date.now();
@@ -1231,8 +1267,8 @@ export class SimpleDbEntityEarnFunding {
     const matches: Array<[string, IFundingRecord]> = [];
     for (const row of candidateRows) {
       const record = readEarnFundingRow(row);
+      if (!record) return undefined;
       if (
-        record &&
         (record.state.status === 'unknown' ||
           record.state.status === 'submitted') &&
         record.state.swapTxUuid === params.uuid
@@ -1311,7 +1347,7 @@ export class SimpleDbEntityEarnFunding {
       return { recorded: false, changedScope: undefined };
     }
     const { txid } = params;
-    return this.runSerialized(async () => {
+    return this.runSerializedWrite(async () => {
       await this.ensureLegacyMigratedLocked();
       const match = await this.matchingExternalSwapLocked(params);
       if (!match) {
@@ -1416,7 +1452,7 @@ export class SimpleDbEntityEarnFunding {
       throw new OneKeyLocalError('Invalid Earn funding scope or change');
     }
 
-    return this.runSerialized(async () => {
+    return this.runSerializedWrite(async () => {
       await this.ensureLegacyMigratedLocked();
       const environment = await travelModeManager.getRuntimeEnvironment();
       return environment.persistence.run({
@@ -1460,17 +1496,24 @@ export class SimpleDbEntityEarnFunding {
             }
           }
 
-          const readEffectiveRecord = async (
-            targetScope: string,
-          ): Promise<IFundingRecord | undefined> => {
-            if (pruneDeleteScopes.has(targetScope)) {
-              return undefined;
-            }
-            return readEarnFundingRow(
-              pruneRows.get(targetScope) ??
-                (await this.store.getById(targetScope)),
+          const readEffectiveRow = async (targetScope: string) => {
+            if (pruneDeleteScopes.has(targetScope)) return undefined;
+            return (
+              pruneRows.get(targetScope) ?? this.store.getById(targetScope)
             );
           };
+          const readEffectiveRecord = async (targetScope: string) =>
+            readEarnFundingRow(await readEffectiveRow(targetScope));
+
+          const previousRow = await readEffectiveRow(scope);
+          const previous = readEarnFundingRow(previousRow);
+          if (previousRow && !previous) {
+            return {
+              applied: false,
+              funding: unreadableFunding(),
+              consumedScope: undefined,
+            };
+          }
 
           const commitPruneOnlyAndReturn = async () => {
             if (pruneRows.size > 0 || pruneDeleteScopes.size > 0) {
@@ -1479,15 +1522,12 @@ export class SimpleDbEntityEarnFunding {
                 deleteIds: [...pruneDeleteScopes],
               });
             }
-            const current = await readEffectiveRecord(scope);
             return {
               applied: false,
-              funding: getFundingState(current),
+              funding: getFundingState(previous),
               consumedScope: undefined,
             };
           };
-
-          const previous = await readEffectiveRecord(scope);
 
           if (change.type === 'recoverDestination') {
             const sourceRecord = change.source
@@ -1522,8 +1562,8 @@ export class SimpleDbEntityEarnFunding {
               if (pruneDeleteScopes.has(row.scope)) return false;
               const effectiveRow = pruneRows.get(row.scope) ?? row;
               const record = readEarnFundingRow(effectiveRow);
+              if (!record) return true;
               return (
-                record &&
                 record.group === change.group &&
                 (change.startsGroup || record.state.status !== 'funded')
               );
@@ -1577,10 +1617,7 @@ export class SimpleDbEntityEarnFunding {
 
           if (change.type === 'claim' && nextRow) {
             const allRows = await this.store.list();
-            const overLimit = (rows: IEarnFundingRow[]) =>
-              rows.length > MAX_FUNDING_RECORDS ||
-              computeTotalSerializedBytes(rows) > MAX_FUNDING_BYTES;
-            const project = () => [
+            const projectedRows = [
               ...allRows
                 .filter(
                   (row) =>
@@ -1589,17 +1626,10 @@ export class SimpleDbEntityEarnFunding {
                 .map((row) => pruneRows.get(row.scope) ?? row),
               nextRow,
             ];
-            let projectedRows = project();
-            // A row this build cannot read stays for the build that wrote it,
-            // and goes only to make room for this write
-            if (overLimit(projectedRows)) {
-              for (const row of allRows) {
-                if (row.scope !== scope && !readEarnFundingRow(row))
-                  pruneDeleteScopes.add(row.scope);
-              }
-              projectedRows = project();
-            }
-            if (overLimit(projectedRows)) {
+            if (
+              projectedRows.length > MAX_FUNDING_RECORDS ||
+              computeTotalSerializedBytes(projectedRows) > MAX_FUNDING_BYTES
+            ) {
               if (pruneRows.size > 0 || pruneDeleteScopes.size > 0) {
                 await this.commitRows({
                   rows: [...pruneRows.values()],

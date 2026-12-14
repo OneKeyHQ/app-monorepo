@@ -1113,17 +1113,18 @@ it('waits for storage to acknowledge a claim and propagates failure before sendi
   expect(await entity.getFunding(scope)).toBeNull();
 });
 
-it('claims over legacy data it cannot read instead of refusing every send', async () => {
-  const { entity } = createFundingEntity(createMemoryStorage('{broken state'));
+it('does not overwrite a malformed legacy envelope with a new claim', async () => {
+  const { entity, storage } = createFundingEntity(
+    createMemoryStorage('{broken state'),
+  );
   await expect(
     entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
-  ).resolves.toMatchObject({ applied: true });
-  await expect(entity.getFunding(scope)).resolves.toEqual({
-    status: 'unknown',
-  });
+  ).rejects.toThrow('invalid persisted data (earnFunding)');
+  expect(storage.value).toBe('{broken state');
+  expect(storage.removeItem).not.toHaveBeenCalled();
 });
 
-it('skips a stored row it cannot read without holding the others', async () => {
+it('keeps unreadable rows occupied without holding other scopes', async () => {
   const { entity, store } = createFundingEntity();
   await entity.setRawData({
     good: {
@@ -1150,8 +1151,12 @@ it('skips a stored row it cannot read without holding the others', async () => {
       recordJson: '{broken',
     },
   ]);
-  await expect(entity.getFunding('newer-schema')).resolves.toBeNull();
-  await expect(entity.getFunding('damaged')).resolves.toBeNull();
+  await expect(entity.getFunding('newer-schema')).resolves.toEqual({
+    status: 'unknown',
+  });
+  await expect(entity.getFunding('damaged')).resolves.toEqual({
+    status: 'unknown',
+  });
   await expect(entity.getFunding('good')).resolves.toEqual({
     status: 'submitted',
     txId: 'good-tx',
@@ -1169,7 +1174,7 @@ it('skips a stored row it cannot read without holding the others', async () => {
   });
 });
 
-it('lets rows it cannot read go only to make room for a claim', async () => {
+it('never evicts unreadable reservations to make room for a claim', async () => {
   const { entity, store } = createFundingEntity();
   await store.upsertMany(
     Array.from({ length: 256 }, (_, index) => ({
@@ -1185,11 +1190,12 @@ it('lets rows it cannot read go only to make room for a claim', async () => {
   );
   await expect(
     entity.changeFunding(scope, { type: 'claim', attemptId: 'owner' }),
-  ).resolves.toMatchObject({ applied: true });
-  await expect(entity.getFunding(scope)).resolves.toEqual({
+  ).rejects.toThrow('Earn funding recovery storage is full');
+  await expect(entity.getFunding(scope)).resolves.toBeNull();
+  await expect(store.count()).resolves.toBe(256);
+  await expect(entity.getFunding('newer-0')).resolves.toEqual({
     status: 'unknown',
   });
-  await expect(store.count()).resolves.toBe(1);
 });
 
 it('keeps unresolved conflicts from earlier builds blocked', async () => {
@@ -1408,7 +1414,7 @@ describe('replacements of a submitted funding transaction', () => {
     });
   });
 
-  it('reads old records and leaves out one with a malformed replacement list', async () => {
+  it('migrates old records without releasing a malformed replacement list', async () => {
     const valid = createFundingEntity().entity;
     await valid.setRawData({
       old: {
@@ -1420,7 +1426,11 @@ describe('replacements of a submitted funding transaction', () => {
       status: 'submitted',
       txId: '0xA',
     });
-    const malformed = createFundingEntity(
+    const {
+      entity: malformed,
+      store,
+      storage,
+    } = createFundingEntity(
       createMemoryStorage({
         data: {
           bad: {
@@ -1438,8 +1448,17 @@ describe('replacements of a submitted funding transaction', () => {
         },
         updatedAt: 1,
       }),
-    ).entity;
-    await expect(malformed.getFunding('bad')).resolves.toBeNull();
+    );
+    await expect(malformed.getFunding('bad')).resolves.toEqual({
+      status: 'unknown',
+    });
+    await expect(
+      malformed.changeFunding('bad', { type: 'claim', attemptId: 'retry' }),
+    ).resolves.toMatchObject({ applied: false });
+    expect(storage.removeItem).toHaveBeenCalledTimes(1);
+    await expect(store.getById('bad')).resolves.toMatchObject({
+      recordJson: expect.stringContaining('0xA'),
+    });
     await expect(malformed.getFunding('good')).resolves.toEqual({
       status: 'submitted',
       txId: '0xB',
@@ -1548,3 +1567,125 @@ describe('replacements of a submitted funding transaction', () => {
     ).resolves.toMatchObject({ applied: true });
   });
 });
+
+it('blocks claims against an unreadable submitted row without losing its hash or blocking other scopes', async () => {
+  const { entity, store, storage } = createFundingEntity();
+  const recordJson = JSON.stringify({
+    attemptId: 'first',
+    group: 'g',
+    state: {
+      status: 'submitted',
+      txId: 'original',
+      replacements: [{ txId: '' }],
+    },
+  });
+  await store.upsertMany([
+    {
+      scope,
+      groupId: 'g',
+      status: 'submitted',
+      updatedAt: 5,
+      byteLength: recordJson.length,
+      recordJson,
+    },
+  ]);
+  await expect(
+    entity.changeFunding(scope, { type: 'claim', attemptId: 'second' }),
+  ).resolves.toMatchObject({ applied: false, funding: { status: 'unknown' } });
+  await expect(entity.getFunding(scope)).resolves.toEqual({
+    status: 'unknown',
+  });
+  await expect(entity.getGroupFunding('g')).resolves.toEqual([
+    { scope, funding: { status: 'unknown' } },
+  ]);
+  await expect(
+    entity.changeFunding('same-group', {
+      type: 'claim',
+      attemptId: 'third',
+      group: 'g',
+      startsGroup: true,
+    }),
+  ).resolves.toMatchObject({ applied: false });
+  await expect(
+    entity.changeFunding('other', { type: 'claim', attemptId: 'other' }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(store.getById(scope)).resolves.toMatchObject({ recordJson });
+  await expect(
+    createFundingEntity(storage).entity.getFunding(scope),
+  ).resolves.toEqual({ status: 'unknown' });
+});
+
+it('keeps a receipt held when its legacy claimant has an unreadable transaction id', async () => {
+  const source = { scope: 'swap', txId: 'swap-tx' };
+  const { entity } = createFundingEntity(
+    createMemoryStorage({
+      data: {
+        swap: {
+          attemptId: 'first',
+          state: { status: 'funded', txId: source.txId, receivedAmount: '2' },
+        },
+        deposit: {
+          attemptId: 'sent',
+          source: { scope: source.scope, txId: '' },
+          state: { status: 'submitted', txId: 'deposit-tx' },
+        },
+      },
+      updatedAt: 1,
+    }),
+  );
+  await expect(
+    entity.changeFunding('retry', {
+      type: 'claim',
+      attemptId: 'retry',
+      source,
+    }),
+  ).resolves.toMatchObject({ applied: false });
+  await expect(
+    entity.changeFunding(source.scope, {
+      type: 'clear',
+      status: 'funded',
+      txId: source.txId,
+    }),
+  ).resolves.toMatchObject({ applied: false });
+});
+
+it.each([
+  { swapTxUuid: 'duplicate' },
+  { destinationRecovery: { uuid: 'duplicate' } },
+])(
+  'keeps a recovery UUID ambiguous when an unreadable record also references it (%j)',
+  async (state) => {
+    const destinationRecovery = {
+      uuid: 'duplicate',
+      accountId: 'wallet',
+      networkId: 'evm--1',
+      accountAddress: '0xowner',
+    };
+    const { entity } = createFundingEntity(
+      createMemoryStorage({
+        data: {
+          other: {
+            attemptId: 'original',
+            state: {
+              status: 'submitted',
+              txId: 'original-hash',
+              replacements: [{ txId: '' }],
+              ...state,
+            },
+          },
+          target: {
+            attemptId: 'target',
+            state: { status: 'unknown', destinationRecovery },
+          },
+        },
+        updatedAt: 1,
+      }),
+    );
+    await expect(entity.getFunding('target')).resolves.toMatchObject({
+      destinationRecovery,
+    });
+    await expect(
+      entity.getDestinationRecoveryCandidate('target'),
+    ).resolves.toBeUndefined();
+  },
+);
