@@ -8,6 +8,7 @@ import {
   swapFromTokenAmountAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
+  swapStockFundingSourceLoadingAtom,
   swapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap/atoms';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -271,5 +272,87 @@ describe('opened from the deposit page of a stock buy', () => {
       expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(empty),
     );
     expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe('');
+  });
+});
+
+describe('pay side while the source is looked up', () => {
+  const loading = () => mockStore.get(swapStockFundingSourceLoadingAtom());
+
+  it('is loading on the first frame the pay side renders', () => {
+    const rendered: boolean[] = [];
+    renderHook(() => {
+      useSwapStockFunding(params);
+      rendered.push(loading());
+    });
+    expect(rendered[0]).toBe(true);
+  });
+
+  it('stays loading until the source is selected', async () => {
+    renderHook(() => useSwapStockFunding(params));
+    expect(loading()).toBe(true);
+    await act(async () => resolve(fromToken));
+    await waitFor(() =>
+      expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(fromToken),
+    );
+    expect(loading()).toBe(false);
+  });
+
+  it('stops loading when no source is found', async () => {
+    renderHook(() => useSwapStockFunding(params));
+    await act(async () => resolve(undefined));
+    expect(loading()).toBe(false);
+    expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+  });
+
+  it('stops loading when the lookup fails', async () => {
+    mockFetch.mockReset();
+    mockFetch.mockImplementation(() => Promise.reject(new Error('offline')));
+    renderHook(() => useSwapStockFunding(params));
+    await waitFor(() => expect(loading()).toBe(false));
+    expect(mockSelectFromToken).not.toHaveBeenCalled();
+  });
+
+  it('stops loading when the result is discarded', async () => {
+    renderHook(() => useSwapStockFunding(params));
+    mockAccount = { ...mockAccount, indexedAccountId: 'other' };
+    await act(async () => resolve(fromToken));
+    expect(loading()).toBe(false);
+  });
+
+  it('stops loading as soon as the user picks a source', () => {
+    renderHook(() => useSwapStockFunding(params));
+    expect(loading()).toBe(true);
+    act(() => mockStore.set(swapSelectFromTokenAtom(), toToken));
+    expect(loading()).toBe(false);
+  });
+
+  it('stops loading when the modal closes mid-lookup', async () => {
+    const { unmount } = renderHook(() => useSwapStockFunding(params));
+    unmount();
+    expect(loading()).toBe(false);
+    await act(async () => resolve(fromToken));
+    expect(loading()).toBe(false);
+  });
+
+  it('does not load for other Swap entries', () => {
+    renderHook(() => useSwapStockFunding({ importToToken: toToken }));
+    expect(loading()).toBe(false);
+  });
+
+  it('keeps loading for a re-run lookup after the previous one settles', async () => {
+    let resolveFirst: (token: ISwapToken | undefined) => void = () => {};
+    mockFetch.mockReset();
+    mockFetch
+      .mockReturnValueOnce(
+        new Promise((r) => {
+          resolveFirst = r;
+        }),
+      )
+      .mockReturnValueOnce(new Promise(() => {}));
+    const initialProps: Parameters<typeof useSwapStockFunding>[0] = params;
+    const { rerender } = renderHook(useSwapStockFunding, { initialProps });
+    rerender({ ...params, fromAmount: '5' });
+    await act(async () => resolveFirst(undefined));
+    expect(loading()).toBe(true);
   });
 });

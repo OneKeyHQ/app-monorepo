@@ -9,6 +9,7 @@ import type {
 } from './compare/types';
 import type { IDrawingHistoryLoader } from './drawings/drawingHistory';
 import type { IDrawingColorRestorer } from './drawings/model';
+import type { IIndicatorPanePreferencesCache } from './indicatorPanes/model';
 import type { ITradingViewNativeChartRuntime } from './native/chartRuntime';
 import type {
   ITradingViewNativeCandleLabels,
@@ -40,6 +41,13 @@ export interface ITradingViewNativeChartProps {
    * change with the token. Falls back to `drawingStorageKey`.
    */
   indicatorPanesStorageKey?: string;
+  /**
+   * The panes' order and heights as the chart last read or saved them, kept
+   * by the owner across the chart's remounts, e.g. the one web does on every
+   * interval change. The new chart's first frame then keeps the user's pane
+   * heights instead of the defaults it shows until storage answers.
+   */
+  indicatorPanesCache?: IIndicatorPanePreferencesCache;
   loadDrawingHistory?: IDrawingHistoryLoader;
   /**
    * The hex color to show for a drawing color that was saved as a theme
@@ -95,6 +103,11 @@ export interface ITradingViewNativeChartProps {
   initialZoomScale?: number;
   defaultPriceRangeScale?: number;
   isSwitchingInterval: boolean;
+  /**
+   * What the chart shows is still on its way: its candles, under the page's
+   * loading state, or those of a symbol compared on it.
+   */
+  isLoading?: boolean;
   isMobileLayout?: boolean;
   resizesWithSubIndicatorPanes?: boolean;
   locale: string;

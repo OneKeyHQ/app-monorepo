@@ -4,6 +4,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { checkSwapLatestBalanceSufficient } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
+import type {
+  IUSDaiSwapRequest,
+  IVerifiedUSDaiSwap,
+} from '@onekeyhq/kit-bg/src/services/ServiceSwap/usdAiSwap';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isWalletSignRejection } from '@onekeyhq/shared/src/errors/utils/errorUtils';
@@ -15,6 +19,10 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import {
+  USD_AI_SWAP_MAX_SLIPPAGE_PERCENT,
+  getUSDaiSwapSlippage,
+} from '@onekeyhq/shared/src/utils/usdAiSwapSlippage';
 import type {
   IEarnFundingState,
   IEarnSwapRecovery,
@@ -23,6 +31,7 @@ import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.
 import {
   EProtocolOfExchange,
   ESwapQuoteKind,
+  ESwapQuoteSource,
   ESwapTabSwitchType,
   ESwapTradeSource,
   ESwapTxHistoryStatus,
@@ -120,6 +129,9 @@ export function fetchEarnSwapQuote({
   signal,
   onBest,
   distinguishQuoteErrors,
+  acceptQuote,
+  source,
+  usdAiRoute,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -132,6 +144,9 @@ export function fetchEarnSwapQuote({
   signal?: AbortSignal;
   onBest?: (quote: IFetchQuoteResult) => void;
   distinguishQuoteErrors?: boolean;
+  acceptQuote?: (quote: IFetchQuoteResult) => boolean;
+  source?: ESwapQuoteSource;
+  usdAiRoute?: IUSDaiSwapRequest['route'];
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
   // A same-network swap funds the next step only with an output its receipt
@@ -217,7 +232,8 @@ export function fetchEarnSwapQuote({
             if (quote.errorMessage) quoteHadError = true;
             if (
               quote.info?.provider &&
-              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount })
+              isUsableEarnSwapQuote({ quote, fromToken, toToken, amount }) &&
+              (acceptQuote?.(quote) ?? true)
             ) {
               quotes.set(quote.info.provider, quote);
             }
@@ -276,13 +292,16 @@ export function fetchEarnSwapQuote({
         userAddress: account?.address,
         receivingAddress: receiver?.address,
         accountId: account?.accountId,
-        slippagePercentage: swapSlippageAutoValue,
-        autoSlippage: true,
+        slippagePercentage: usdAiRoute
+          ? USD_AI_SWAP_MAX_SLIPPAGE_PERCENT
+          : swapSlippageAutoValue,
+        autoSlippage: !usdAiRoute,
         kind: ESwapQuoteKind.SELL,
         protocol: isBridge
           ? ESwapTabSwitchType.BRIDGE
           : ESwapTabSwitchType.SWAP,
         quoteRequestId,
+        ...(source ? { source } : {}),
         cancelOnGlobalStop: false,
       })
       .catch((error: unknown) => {
@@ -308,13 +327,15 @@ async function prepareEarnSwapApprovals({
   fromToken,
   amount,
   account,
+  verifiedSpender,
 }: {
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
   amount: string;
   account: IEarnSwapAccount;
+  verifiedSpender?: string;
 }): Promise<IApproveInfo[]> {
-  const spender = getEarnSwapSpender(fromToken, quote);
+  const spender = verifiedSpender ?? getEarnSwapSpender(fromToken, quote);
   if (spender === null) return [];
   if (!spender) {
     throw new EarnSwapError('unsupported');
@@ -348,6 +369,7 @@ async function prepareEarnSwapApprovals({
 }
 
 export type IEarnSwapPrepared = {
+  verifiedUSDaiSwap?: IVerifiedUSDaiSwap;
   buildRes: IFetchBuildTxResponse;
   execution: Awaited<ReturnType<typeof buildMarketExecutionPayload>>;
   approvesInfo: IApproveInfo[];
@@ -599,6 +621,15 @@ export function confirmEarnSwap({
             ? swapTx.uuid
             : undefined;
         if (swapRecovery && !swapTxId) throw new EarnSwapError('unknown');
+        if (prepared.verifiedUSDaiSwap) {
+          if (!txs) throw new EarnSwapError('unsupported');
+          await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
+            verified: prepared.verifiedUSDaiSwap,
+            approvalCount: prepared.approvesInfo.length,
+            unsignedTxs: txs,
+          });
+          assertOpen();
+        }
         await startClaim();
         assertOpen();
         await assertEarnSwapSendAllowed(prepared, signal);
@@ -688,7 +719,11 @@ export async function prepareEarnSwap({
   amount,
   account,
   toAccount,
+  source,
+  usdAiRoute,
 }: {
+  usdAiRoute?: IUSDaiSwapRequest['route'];
+  source?: ESwapQuoteSource;
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -708,8 +743,10 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('unsupported');
   }
   await assertEarnSwapAccounts(account, receiver);
-  const slippage = getEarnSwapSlippage(quote);
-  const buildRes = await backgroundApiProxy.serviceSwap.fetchBuildTx({
+  const slippage = usdAiRoute
+    ? getUSDaiSwapSlippage(quote)
+    : getEarnSwapSlippage(quote);
+  const response = await backgroundApiProxy.serviceSwap.fetchBuildTx({
     fromToken,
     toToken,
     fromTokenAmount: amount,
@@ -720,18 +757,36 @@ export async function prepareEarnSwap({
     slippagePercentage: slippage,
     accountId: account.accountId,
     quoteResultCtx: quote.quoteResultCtx,
+    ...(source ? { source } : {}),
     protocol: EProtocolOfExchange.SWAP,
     kind: ESwapQuoteKind.SELL,
     tradeSource: ESwapTradeSource.SWAP_BRIDGE,
   });
-  if (!buildRes) {
+  if (!response) {
     throw new EarnSwapError('noRoute');
   }
+  // Confirmation prefers the build's slippage over the requested value.
+  const buildRes = usdAiRoute
+    ? {
+        ...response,
+        result: {
+          ...response.result,
+          slippage: getUSDaiSwapSlippage(quote, response.result.slippage),
+        },
+      }
+    : response;
   const approvalQuote =
     buildRes.result.allowanceResult || buildRes.result.approvedInfo
       ? buildRes.result
       : quote;
+  // A build may supply a previously unknown target, but cannot redirect a quoted approval.
+  const quotedSpender = getEarnSwapSpender(fromToken, quote);
+  const builtSpender = getEarnSwapSpender(fromToken, approvalQuote);
   if (
+    (source === ESwapQuoteSource.EARN &&
+      quotedSpender &&
+      builtSpender &&
+      quotedSpender.toLowerCase() !== builtSpender.toLowerCase()) ||
     buildRes.result.info.provider !== quote.info.provider ||
     !isUsableEarnSwapQuote({
       quote: {
@@ -789,14 +844,48 @@ export async function prepareEarnSwap({
   ) {
     throw new EarnSwapError('unsupported');
   }
+  const verifiedUSDaiSwap = usdAiRoute
+    ? await backgroundApiProxy.serviceSwap.verifyUSDaiSwap({
+        route: usdAiRoute,
+        accountId: account.accountId,
+        networkId: account.networkId,
+        owner: account.address,
+        amount,
+        quote,
+        build: response.result,
+        encodedTx: execution.encodedTx,
+      })
+    : undefined;
+  if (verifiedUSDaiSwap) {
+    // The verified debit already includes all USDC fee legs. Local decoding
+    // would otherwise add service-provided transfers to the signed amount.
+    const { sender, swapBuildResData } = execution.swapInfo;
+    const { result } = swapBuildResData;
+    execution.swapInfo = {
+      ...execution.swapInfo,
+      sender: { ...sender, amount: verifiedUSDaiSwap.amount },
+      swapBuildResData: {
+        ...swapBuildResData,
+        result: {
+          ...result,
+          fromAmount: verifiedUSDaiSwap.amount,
+          fee: result.fee
+            ? { ...result.fee, otherFeeInfos: undefined }
+            : undefined,
+        },
+      },
+    };
+  }
   const approvesInfo = await prepareEarnSwapApprovals({
     quote: approvalQuote,
+    verifiedSpender: verifiedUSDaiSwap?.spender,
     fromToken,
     amount,
     account,
   });
   return {
     buildRes,
+    verifiedUSDaiSwap,
     execution,
     approvesInfo,
     payer: account,

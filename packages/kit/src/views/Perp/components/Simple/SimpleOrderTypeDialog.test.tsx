@@ -10,6 +10,7 @@ import type { IDialogShowProps } from '@onekeyhq/components';
 const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
+let keysHaveDecimal: boolean | undefined;
 const close = jest.fn();
 const dialogInstance = {
   close,
@@ -26,10 +27,12 @@ const Box = ({
   testID,
   onPress,
   disabled,
+  'aria-hidden': hidden,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
+  'aria-hidden'?: boolean;
 }>) =>
   onPress ? (
     <button
@@ -41,7 +44,9 @@ const Box = ({
       {children}
     </button>
   ) : (
-    <div data-testid={testID}>{children}</div>
+    <div data-testid={testID} aria-hidden={hidden}>
+      {children}
+    </div>
   );
 const quotes = atom<Record<string, string>>({});
 const store = createStore();
@@ -108,15 +113,18 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: true },
+    default: { isNative: true, isNativeAndroid: false },
   },
-  '../PerpsNativeAmountKeypad': {
-    PerpsNativeAmountKeypad: ({
+  '@onekeyhq/kit/src/components/AmountKeypad': {
+    AmountKeypadKeys: ({
       onKeyPress,
+      hasDecimal,
     }: {
       onKeyPress: (key: string) => void;
+      hasDecimal?: boolean;
     }) => {
       pressKey = onKeyPress;
+      keysHaveDecimal = hasDecimal;
       return null;
     },
   },
@@ -234,14 +242,53 @@ it('edits at the native caret and replaces or deletes the selected range', () =>
     fireEvent.select(input);
   };
   select(1, 1);
+  expect(keysHaveDecimal).toBe(true);
   act(() => pressKey('.'));
   expect(input.value).toBe('12.34');
   act(() => pressKey('8'));
   expect(input.value).toBe('182.34');
   select(1, 4);
+  // The selection holds the only decimal point, so a new one may replace it
+  expect(keysHaveDecimal).toBe(false);
   act(() => pressKey('.'));
   expect(input.value).toBe('1.34');
   select(0, 2);
   act(() => pressKey('backspace'));
   expect(input.value).toBe('34');
 });
+
+afterEach(() => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
+});
+
+it.each([false, true])(
+  'only reserves the corrected limit price error line on Android (android=%s)',
+  (android) => {
+    mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = android;
+    showSimpleOrderTypeDialog(
+      {
+        value: { type: 'limit', price: '87' },
+        side: 'long',
+        coin: 'BTC',
+        szDecimals: 2,
+        onConfirm: jest.fn(),
+      },
+      intl,
+    );
+    render(<>{content}</>);
+    const input = screen.getByRole('textbox');
+    const confirm = screen.getByTestId('perps-simple-order-type-confirm');
+    fireEvent.change(input, { target: { value: '0.00' } });
+    const message = input.nextElementSibling;
+    expect(message?.textContent).toBeTruthy();
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    fireEvent.change(input, { target: { value: '80' } });
+    if (android) {
+      expect(input.nextElementSibling).toBe(message);
+      expect(message?.getAttribute('aria-hidden')).toBe('true');
+    } else {
+      expect(message?.isConnected).toBe(false);
+    }
+    expect(confirm.hasAttribute('disabled')).toBe(false);
+  },
+);

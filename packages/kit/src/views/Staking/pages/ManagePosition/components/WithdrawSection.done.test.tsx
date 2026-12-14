@@ -5,6 +5,7 @@ const mockRisk = jest.fn<Promise<boolean>, [unknown]>();
 const mockConfirm = jest.fn();
 const mockCollateralConfirm = jest.fn();
 const mockEarnConfirm = jest.fn();
+const mockEarnForm = jest.fn();
 const mockRepayWithCollateral = jest.fn<
   Promise<boolean>,
   [{ onSuccess?: () => void }]
@@ -104,8 +105,9 @@ jest.mock(
   }),
 );
 jest.mock('../../../components/EarnProtocolForms/Withdraw', () => ({
-  EarnWithdrawForm: ({ onConfirm }: { onConfirm: unknown }) => {
-    mockEarnConfirm(onConfirm);
+  EarnWithdrawForm: (props: { onConfirm: unknown }) => {
+    mockEarnForm(props);
+    mockEarnConfirm(props.onConfirm);
     return null;
   },
 }));
@@ -136,6 +138,7 @@ jest.mock('react-intl', () => ({
 import { act, render } from '@testing-library/react';
 
 import type { IRepayWithCollateralConfirmParams } from '@onekeyhq/kit/src/views/Borrow/components/BorrowRepayPosition';
+import { ArbitrumSUSDai } from '@onekeyhq/shared/src/consts/addresses';
 import type {
   IEarnTokenInfo,
   IProtocolInfo,
@@ -336,5 +339,81 @@ it.each([
       withdrawType === 'queued',
     );
     expect(onSuccess.mock.lastCall?.[0]?.claimableAt).toBe(claimableAt);
+  },
+);
+
+it.each([
+  ['2.5', false],
+  ['25', true],
+] as const)(
+  'submits %s sUSDai shares with the vault and USDai request symbol',
+  async (amount, withdrawAll) => {
+    const networkId = 'evm--42161';
+    const onSuccess = jest.fn();
+    render(
+      <WithdrawSection
+        accountId="account-1"
+        networkId={networkId}
+        tokenInfo={{
+          ...tokenInfo,
+          networkId,
+          token: {
+            ...tokenInfo.token,
+            networkId,
+            address: ArbitrumSUSDai,
+            symbol: 'sUSDai',
+            decimals: 18,
+          },
+        }}
+        protocolInfo={{
+          ...protocol,
+          networkId,
+          provider: 'usdai',
+          symbol: 'USDai',
+          vault: ArbitrumSUSDai,
+          maxUnstakeAmount: '25',
+          activeBalance: '28',
+          protocolInputDecimals: 6,
+        }}
+        onSuccess={onSuccess}
+      />,
+    );
+    expect(mockEarnForm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        amountUnit: 'shares',
+        balance: '25',
+        decimals: 18,
+        tokenSymbol: 'sUSDai',
+        requestSymbol: 'USDai',
+        withdrawAssetsReady: true,
+        transactionInputTokenAddress: ArbitrumSUSDai,
+      }),
+    );
+    const confirm = mockEarnConfirm.mock.lastCall?.[0] as (params: {
+      amount: string;
+      withdrawAll: boolean;
+      withdrawType: 'queued';
+    }) => Promise<boolean>;
+    await act(async () => {
+      await confirm({ amount, withdrawAll, withdrawType: 'queued' });
+    });
+    expect(mockHandleWithdraw).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount,
+        withdrawAll,
+        withdrawType: 'queued',
+        symbol: 'USDai',
+        protocolVault: ArbitrumSUSDai,
+        inputTokenAddress: ArbitrumSUSDai,
+      }),
+    );
+    expect(onSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount,
+        symbol: 'sUSDai',
+        isShareAmount: true,
+        isQueued: true,
+      }),
+    );
   },
 );

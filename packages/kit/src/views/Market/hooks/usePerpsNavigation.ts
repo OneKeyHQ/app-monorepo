@@ -1,9 +1,14 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 
 import { findFocusedRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import { Toast, rootNavigationRef } from '@onekeyhq/components';
+import {
+  Toast,
+  rootNavigationRef,
+  tabletMainViewNavigationRef,
+  useIsSplitView,
+} from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -19,7 +24,13 @@ let latestPerpsNavigationRequestId: string | undefined;
 export function usePerpsNavigation(source?: EPerpPageEnterSource) {
   const intl = useIntl();
   const navigation = useAppNavigation();
+  const splitVisible = useIsSplitView();
+  const splitVisibleRef = useRef(splitVisible);
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
+
+  useLayoutEffect(() => {
+    splitVisibleRef.current = splitVisible;
+  }, [splitVisible]);
 
   const navigateToPerpsAsync = useCallback(
     async (
@@ -47,7 +58,16 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
         isCurrentRequest() &&
         (!entryRouteKey ||
           rootNavigationRef.current?.getCurrentRoute()?.key === entryRouteKey);
-      await timerUtils.wait(80);
+      // A direct native coin entry already has route and request guards.
+      // Keep the existing transition window for selectors and overlays.
+      if (
+        !coin ||
+        perpTabShowWeb ||
+        closingSelector ||
+        options?.dismissOverlays
+      ) {
+        await timerUtils.wait(80);
+      }
       try {
         const { navigateToPerps: navigate } =
           await import('../utils/navigateToPerps');
@@ -60,6 +80,8 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
           isCurrentRequest,
           isCurrentNavigation,
           navigation,
+          isSplitView: () =>
+            splitVisibleRef.current && !!tabletMainViewNavigationRef.current,
           source,
           perpTabShowWeb,
           intl,

@@ -10,11 +10,9 @@ import {
   Dialog,
   Icon,
   Page,
-  ScrollView,
   SizableText,
   Stack,
   XStack,
-  YStack,
   useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -33,7 +31,6 @@ import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atom
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
 import { getSwapTwapTradeAgainPrefill } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -49,8 +46,9 @@ import {
 
 import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
 import { useSwapMarketHistoryList } from '../../hooks/useSwapMarketHistoryList';
-import { TwapDesktopOrderPanel } from '../../twap/components/TwapOrderListPanel';
+import { TwapOrderListDialogBody } from '../../twap/components/TwapOrderListPanel';
 import { useSwapTwapOrders } from '../../twap/hooks/useSwapTwapOrders';
+import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import {
   SWAP_CLEAN_EXCLUDE_PROTOCOLS,
   SWAP_HISTORY_PENDING_STATUSES,
@@ -527,8 +525,15 @@ const SwapHistoryListModal = ({
     stockDeleteButton,
   ]);
 
+  const isTwapTradeAgainAllowed = useCallback(
+    (order: ISwapTwapLocalOrder) =>
+      onTradeAgain?.isAllowed(buildTwapOrderTradeAgainParams(order)) !== false,
+    [onTradeAgain],
+  );
+
   const handleTwapTradeAgain = useCallback(
     (order: ISwapTwapLocalOrder) => {
+      if (!isTwapTradeAgainAllowed(order)) return;
       const prefill = getSwapTwapTradeAgainPrefill(order);
       const skipEqualCheck = !equalTokenNoCaseSensitive({
         token1: prefill.fromToken,
@@ -551,6 +556,7 @@ const SwapHistoryListModal = ({
       });
     },
     [
+      isTwapTradeAgainAllowed,
       selectFromToken,
       selectToToken,
       setSwapUserInputAmount,
@@ -563,19 +569,19 @@ const SwapHistoryListModal = ({
     ],
   );
 
+  // Same stack as the history list, as for Limit, so Trade again can close
+  // both and land on the prefilled form.
   const handleOpenTwapOrderDetail = useCallback(
     (order: ISwapTwapLocalOrder) => {
-      navigation.pushModal(EModalRoutes.SwapModal, {
-        screen: EModalSwapRoutes.TwapOrderDetail,
-        params: {
-          orderId: order.id,
-          orderItem: order,
-          storeName,
-          onTradeAgain: handleTwapTradeAgain,
-        },
+      navigation.push(EModalSwapRoutes.TwapOrderDetail, {
+        orderId: order.id,
+        orderItem: order,
+        storeName,
+        onTradeAgain: handleTwapTradeAgain,
+        canTradeAgain: isTwapTradeAgainAllowed(order),
       });
     },
-    [handleTwapTradeAgain, navigation, storeName],
+    [handleTwapTradeAgain, isTwapTradeAgainAllowed, navigation, storeName],
   );
 
   const headerSelectType = useCallback(
@@ -608,18 +614,12 @@ const SwapHistoryListModal = ({
     );
   } else if (visibleHistoryType === EProtocolOfExchange.TWAP) {
     historyBodyContent = (
-      <Page.Body>
-        <ScrollView flex={1}>
-          <YStack p="$4">
-            <TwapDesktopOrderPanel
-              openOrders={twapOpenOrders}
-              historyOrders={twapHistoryOrders}
-              warningsByOrderId={twapWarningsByOrderId}
-              onOrderPress={handleOpenTwapOrderDetail}
-            />
-          </YStack>
-        </ScrollView>
-      </Page.Body>
+      <TwapOrderListDialogBody
+        openOrders={twapOpenOrders}
+        historyOrders={twapHistoryOrders}
+        warningsByOrderId={twapWarningsByOrderId}
+        onOrderPress={handleOpenTwapOrderDetail}
+      />
     );
   }
 

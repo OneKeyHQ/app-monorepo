@@ -639,6 +639,7 @@ const ProtocolDetailsPage = () => {
       ...detailInfo.protocol,
       apyDetail: detailInfo.apyDetail,
       earnAccount,
+      withdrawAction,
       activeBalance: withdrawAction?.data?.balance,
       eventEndTime: detailInfo?.countDownAlert?.endTime,
       stakeTag: buildLocalTxStatusSyncId({

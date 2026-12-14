@@ -85,6 +85,13 @@ type ISwapTokenSelectorDesktopProps = {
   tokenListEmptyComponent?: ReactElement | null;
   hideNetworkColumn?: boolean;
   allSectionLabel?: string;
+  // Adds a Favorites row under All networks. While it is selected no network
+  // row is, and `tokens` are the favorites.
+  favorites?: {
+    label: string;
+    selected: boolean;
+    onSelect: () => void;
+  };
 } & (
   | {
       useNativeTokenRows: boolean;
@@ -118,27 +125,33 @@ const NetworkLogo = memo(function NetworkLogo({
 // Sections of the network column that may list the same network.
 type INetworkSection = 'sameChain' | 'assets' | 'all';
 
-function NetworkRow({
-  network,
+// One selectable row of the network column.
+function ColumnRow({
+  testID,
+  logo,
+  label,
   selected,
-  disabled,
+  disabled = false,
   indented,
   badgeText,
   fiatValue,
   currencySymbol,
   onPress,
 }: {
-  network: ISwapNetwork;
+  testID?: string;
+  logo: ReactElement;
+  label: string;
   selected: boolean;
-  disabled: boolean;
+  disabled?: boolean;
   indented?: boolean;
   badgeText?: string;
   fiatValue?: string;
-  currencySymbol: string;
+  currencySymbol?: string;
   onPress: () => void;
 }) {
   return (
     <XStack
+      testID={testID}
       role="button"
       focusable
       userSelect="none"
@@ -164,12 +177,9 @@ function NetworkRow({
       }}
       onPress={onPress}
     >
-      <NetworkLogo
-        logoURI={network.logoURI}
-        isAllNetworks={network.isAllNetworks}
-      />
+      {logo}
       <SizableText size="$bodyMdMedium" flex={1} minWidth={0} numberOfLines={1}>
-        {network.name}
+        {label}
       </SizableText>
       {badgeText ? (
         <Badge badgeType="default" badgeSize="sm" borderRadius="$1.5">
@@ -198,6 +208,33 @@ function NetworkRow({
         </NumberSizeableTextWrapper>
       ) : null}
     </XStack>
+  );
+}
+
+function NetworkRow({
+  network,
+  ...rowProps
+}: {
+  network: ISwapNetwork;
+  selected: boolean;
+  disabled: boolean;
+  indented?: boolean;
+  badgeText?: string;
+  fiatValue?: string;
+  currencySymbol: string;
+  onPress: () => void;
+}) {
+  return (
+    <ColumnRow
+      logo={
+        <NetworkLogo
+          logoURI={network.logoURI}
+          isAllNetworks={network.isAllNetworks}
+        />
+      }
+      label={network.name}
+      {...rowProps}
+    />
   );
 }
 
@@ -313,6 +350,7 @@ export function SwapTokenSelectorDesktop({
   tokenListEmptyComponent,
   hideNetworkColumn,
   allSectionLabel,
+  favorites,
 }: ISwapTokenSelectorDesktopProps) {
   const intl = useIntl();
   const [networkSnapshot, setNetworkSnapshot] =
@@ -388,17 +426,27 @@ export function SwapTokenSelectorDesktop({
   ]);
   const hasNetworkSearch = networkSearchValue.trim().length > 0;
   const normalizedNetworkSearch = networkSearchValue.trim().toLowerCase();
-  const allNetworkMatches =
+  // The rows pinned above the network sections stay while the search is
+  // empty or matches one of their names.
+  const matchesNetworkSearch = (names: string[]) =>
     !hasNetworkSearch ||
-    [
-      allNetwork.name,
-      allNetwork.symbol,
-      allNetwork.networkId,
-      allNetworksLabel,
-    ].some((value) => value.toLowerCase().includes(normalizedNetworkSearch));
+    names.some((name) => name.toLowerCase().includes(normalizedNetworkSearch));
+  const allNetworkMatches = matchesNetworkSearch([
+    allNetwork.name,
+    allNetwork.symbol,
+    allNetwork.networkId,
+    allNetworksLabel,
+  ]);
+  const favoritesMatches =
+    favorites !== undefined && matchesNetworkSearch([favorites.label]);
   const showNetworkSearchEmpty = hasNetworkSearch && networkGroups.length === 0;
-  const selectedNetworkId = selectedNetwork?.networkId;
-  const selectedIsAllNetworks = selectedNetwork?.isAllNetworks;
+  // Favorites is one more choice of the column's single selection.
+  const favoritesSelected = favorites?.selected === true;
+  const selectedNetworkId = favoritesSelected
+    ? undefined
+    : selectedNetwork?.networkId;
+  const selectedIsAllNetworks =
+    !favoritesSelected && selectedNetwork?.isAllNetworks;
   // One network can be listed in up to three sections (same-chain shortcut,
   // networks with assets, A–Z). Only one row may show the selected state:
   // the row the user pressed, or, before any press, the first visible section
@@ -444,6 +492,15 @@ export function SwapTokenSelectorDesktop({
     return 'all';
   };
   const selectedSection = resolveSelectedSection();
+  let tokenListTitle = intl.formatMessage(
+    { id: ETranslations.title_tokens_on_network },
+    { network: selectedNetwork?.name ?? '' },
+  );
+  if (favoritesSelected && favorites) {
+    tokenListTitle = favorites.label;
+  } else if (selectedNetwork?.isAllNetworks) {
+    tokenListTitle = allNetworksLabel;
+  }
   const isRowSelected = (section: INetworkSection, networkId: string) =>
     selectedNetworkId === networkId && selectedSection === section;
 
@@ -477,7 +534,7 @@ export function SwapTokenSelectorDesktop({
               onChangeText={onNetworkSearchChange}
             />
           </YStack>
-          {showNetworkSearchEmpty && !allNetworkMatches ? (
+          {showNetworkSearchEmpty && !allNetworkMatches && !favoritesMatches ? (
             <NetworkSearchEmpty
               title={intl.formatMessage({
                 id: ETranslations.empty_no_networks_found,
@@ -507,6 +564,15 @@ export function SwapTokenSelectorDesktop({
                       onSelectNetwork(allNetwork);
                     }
                   }}
+                />
+              ) : null}
+              {favorites && favoritesMatches ? (
+                <ColumnRow
+                  testID="swap-token-selector-favorites"
+                  logo={<Icon name="StarSolid" size="$6" color="$iconActive" />}
+                  label={favorites.label}
+                  selected={favoritesSelected}
+                  onPress={favorites.onSelect}
                 />
               ) : null}
               {!hasNetworkSearch && sameChainNetwork ? (
@@ -682,12 +748,7 @@ export function SwapTokenSelectorDesktop({
             pr="$4"
           >
             <SizableText size="$bodyMdMedium" color="$textSubdued">
-              {selectedNetwork?.isAllNetworks
-                ? allNetworksLabel
-                : intl.formatMessage(
-                    { id: ETranslations.title_tokens_on_network },
-                    { network: selectedNetwork?.name ?? '' },
-                  )}
+              {tokenListTitle}
             </SizableText>
             {showLpTokenFilterSwitch ? (
               <TokenSelectorLpTokenSwitch

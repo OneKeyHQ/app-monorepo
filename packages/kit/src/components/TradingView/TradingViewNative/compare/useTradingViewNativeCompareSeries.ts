@@ -22,10 +22,10 @@ import type { ITradingViewNativeKLineInterval } from '../data/tradingViewNativeI
 const SELF_HEAL_INTERVAL = 30_000;
 
 /**
- * Candles of every shown compared symbol for the interval the main series
- * shows. Each symbol loads what the main series has loaded and stays live
- * while the chart is on screen, as the main series does; a symbol taken off
- * the chart stops at once.
+ * Candles of every compared symbol for the interval the main series shows.
+ * Each symbol loads what the main series has loaded and stays live while the
+ * chart is on screen, as the main series does, a hidden one too: its legend
+ * row keeps reading its value. A symbol taken off the chart stops at once.
  */
 export function useTradingViewNativeCompareSeries({
   activeInterval,
@@ -49,26 +49,22 @@ export function useTradingViewNativeCompareSeries({
   const [isVisible, setIsVisible] = useState(() =>
     getChartVisibilityState(hostDocument),
   );
-  const shownSymbols = useMemo(
-    () => symbols.filter((symbol) => !symbol.hidden),
+  const symbolKeys = useMemo(
+    () => symbols.map((symbol) => symbol.key).join('\n'),
     [symbols],
   );
-  const shownKeys = useMemo(
-    () => shownSymbols.map((symbol) => symbol.key).join('\n'),
-    [shownSymbols],
-  );
 
-  // One loader per shown symbol; a symbol taken off the chart loses its own.
+  // One loader per symbol; a symbol taken off the chart loses its own.
   useEffect(() => {
     const loaders = loadersRef.current;
-    const keys = new Set(shownSymbols.map((symbol) => symbol.key));
+    const keys = new Set(symbols.map((symbol) => symbol.key));
     loaders.forEach((loader, key) => {
       if (!keys.has(key)) {
         loader.dispose();
         loaders.delete(key);
       }
     });
-    const unsubscribes = shownSymbols.map((symbol) => {
+    const unsubscribes = symbols.map((symbol) => {
       let loader = loaders.get(symbol.key);
       if (!loader) {
         loader = new TradingViewNativeCompareSeriesLoader(
@@ -83,7 +79,7 @@ export function useTradingViewNativeCompareSeries({
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
     // The keys say everything about which loaders exist.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownKeys]);
+  }, [symbolKeys]);
 
   useEffect(
     () => () => {
@@ -118,10 +114,10 @@ export function useTradingViewNativeCompareSeries({
     });
     // Blocks are compared by value; a new array of the same blocks is no news.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeInterval, blocksKey, displayedInterval, shownKeys]);
+  }, [activeInterval, blocksKey, displayedInterval, symbolKeys]);
 
   const isVisibleRef = useRef(isVisible);
-  const hasSymbols = shownKeys.length > 0;
+  const hasSymbols = symbolKeys.length > 0;
   useEffect(() => {
     // Charts that compare nothing, e.g. every mobile one, listen to nothing.
     if (!hasSymbols) {
@@ -154,14 +150,14 @@ export function useTradingViewNativeCompareSeries({
       loaders.forEach((loader) => loader.heal(displayedInterval));
     }, SELF_HEAL_INTERVAL);
     return () => clearInterval(timer);
-  }, [displayedInterval, hasSymbols, isVisible, shownKeys]);
+  }, [displayedInterval, hasSymbols, isVisible, symbolKeys]);
 
   return useMemo(() => {
     const snapshots = new Map<
       string,
       ITradingViewNativeCompareSeriesSnapshot
     >();
-    shownSymbols.forEach((symbol) => {
+    symbols.forEach((symbol) => {
       const loader = loadersRef.current.get(symbol.key);
       if (loader) {
         snapshots.set(symbol.key, loader.getSnapshot(displayedInterval.value));
@@ -170,5 +166,5 @@ export function useTradingViewNativeCompareSeries({
     return snapshots;
     // `version` moves whenever a loader has news.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayedInterval.value, shownSymbols, version]);
+  }, [displayedInterval.value, symbols, version]);
 }

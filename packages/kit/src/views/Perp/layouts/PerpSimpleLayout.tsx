@@ -1,8 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { ComponentProps, ReactElement } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 import { BigNumber } from 'bignumber.js';
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
+import { View } from 'react-native';
 
 import {
   Button,
@@ -14,6 +25,7 @@ import {
   Spinner,
   XStack,
   YStack,
+  useIsSplitMainActive,
   useTheme,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -37,12 +49,16 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
-import type { IPerpsUniverse } from '@onekeyhq/shared/types/hyperliquid';
+import type {
+  IPerpsAssetPosition,
+  IPerpsUniverse,
+} from '@onekeyhq/shared/types/hyperliquid';
 
 import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
 import { PerpActionButton } from '../components/PerpActionButton';
@@ -58,7 +74,7 @@ import { simplePerpsCardStyle } from '../components/Simple/simpleStyles';
 import { SimpleTwapEntry } from '../components/Simple/SimpleTwapEntry';
 import { SimpleValue } from '../components/Simple/SimpleValue';
 import { useSimpleMarketFavorites } from '../components/Simple/useSimpleMarketFavorites';
-import { usePerpsAccountScopedActivePositions } from '../hooks/usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import {
   useIsPerpsAccountSelectionResolved,
@@ -88,6 +104,134 @@ const PORTFOLIO_PERIOD_OPTIONS: {
 ];
 
 const SIMPLE_MARKETS_CACHE_KEY = 'perpsSimpleMarkets:v1';
+
+// Revalidation and alias polling can return identical data in new objects.
+function useStableMarketData<T>(value: T) {
+  const previous = useRef(value);
+  const stable = useMemo(
+    () => (isEqual(previous.current, value) ? previous.current : value),
+    [value],
+  );
+  useEffect(() => {
+    previous.current = stable;
+  }, [stable]);
+  return stable;
+}
+
+// Clearing positions on background can otherwise mount all orders behind the
+// detail, then remount every position just as its action buttons become ready.
+const SimpleHomePortfolio = memo(
+  function SimpleHomePortfolio({
+    isHomeFocused,
+    ...props
+  }: ComponentProps<typeof SimplePortfolioTabs> & { isHomeFocused: boolean }) {
+    return isHomeFocused ? <SimplePortfolioTabs {...props} /> : null;
+  },
+  (_, next) => !next.isHomeFocused,
+);
+
+const PORTFOLIO_BATCH_SIZE = 8;
+
+// The native pager moves its header without updating measureInWindow.
+// Yield between batches instead of waiting for a scroll offset that may
+// never change. Keep the market section below the pending rows.
+function SimpleHomeRows({ children }: { children: ReactElement[] }) {
+  const focused = useIsFocused();
+  const [limit, setLimit] = useState(PORTFOLIO_BATCH_SIZE);
+  const remaining = platformEnv.isNative ? children.length - limit : 0;
+  useEffect(() => {
+    if (!focused || remaining <= 0) return;
+    const frame = requestAnimationFrame(() => {
+      startTransition(() => setLimit((count) => count + PORTFOLIO_BATCH_SIZE));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focused, limit, remaining]);
+  // Keep the same fragment nesting on the final batch. Non-interactive
+  // placeholders give a fast fling a visible target without mounting cards.
+  const placeholderColor = useTheme().neutral3.val;
+  const loading = remaining > 0;
+  const placeholders = useMemo(() => {
+    if (!loading) return null;
+    const style = {
+      height: 72,
+      borderRadius: 24,
+      backgroundColor: placeholderColor,
+    };
+    return children.map((child) => <View key={child.key} style={style} />);
+  }, [children, loading, placeholderColor]);
+  return (
+    <>
+      {loading ? children.slice(0, limit) : children}
+      {placeholders?.slice(limit)}
+    </>
+  );
+}
+
+const SimpleHomePositionRow = memo(
+  function SimpleHomePositionRow({
+    item,
+    onOpen,
+  }: {
+    item: IPerpsAssetPosition;
+    onOpen: (coin: string) => void;
+  }) {
+    return (
+      <SimplePositionSummary
+        item={item}
+        onPress={() => onOpen(item.position.coin)}
+      />
+    );
+  },
+  (prev, next) => {
+    // The feed also updates liquidation prices and funding, neither of which
+    // is displayed by SimplePositionSummary. Its press handler uses only coin.
+    const a = prev.item.position;
+    const b = next.item.position;
+    return (
+      prev.onOpen === next.onOpen &&
+      a.coin === b.coin &&
+      a.szi === b.szi &&
+      a.leverage.type === b.leverage.type &&
+      a.leverage.value === b.leverage.value &&
+      a.unrealizedPnl === b.unrealizedPnl &&
+      a.returnOnEquity === b.returnOnEquity
+    );
+  },
+);
+
+const SimpleHomeOrderRow = memo(function SimpleHomeOrderRow({
+  onOpen,
+  ...props
+}: ComponentProps<typeof SimpleOrderSummary> & {
+  onOpen: (coin: string, tab: IPerpSimplePortfolioTab) => void;
+}) {
+  return (
+    <SimpleOrderSummary
+      {...props}
+      onPress={() => onOpen(props.coin, 'orders')}
+    />
+  );
+});
+
+const SimplePositionRows = memo(function SimplePositionRows({
+  positions,
+  onOpen,
+}: {
+  positions: IPerpsAssetPosition[];
+  onOpen: (coin: string) => void;
+}) {
+  return (
+    <SimpleHomeRows>
+      {positions.map((item) => (
+        <SimpleHomePositionRow
+          key={item.position.coin}
+          item={item}
+          onOpen={onOpen}
+        />
+      ))}
+    </SimpleHomeRows>
+  );
+});
 
 function SimpleAccountValueChart({
   data,
@@ -134,6 +278,7 @@ function PerpSimpleLayoutContent() {
     await settingsValuePersistAtom.set({ hideValue: !settings.hideValue });
   }, []);
   const navigation = useAppNavigation();
+  const splitMain = useIsSplitMainActive();
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -201,7 +346,8 @@ function PerpSimpleLayoutContent() {
   if (pnl !== undefined && pnl > 0) pnlColor = '$textSuccess';
   if (pnl !== undefined && pnl < 0) pnlColor = '$textCritical';
   const [value] = usePerpsComputedAccountValueAtom();
-  const positions = usePerpsAccountScopedActivePositions();
+  const { activePositions: positions, accountAddress: positionOwner } =
+    usePerpsAccountScopedPositionsState();
   const leverageByCoin = useMemo(
     () =>
       new Map(
@@ -229,7 +375,7 @@ function PerpSimpleLayoutContent() {
   const favorites = useSimpleMarketFavorites();
   const { coins } = favorites;
   const [dynamicTabs] = usePerpTokenSelectorTabsAtom();
-  const { result: tokenSearchAliases } = usePromiseResult(
+  const { result: fetchedAliases } = usePromiseResult(
     () => backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
     [],
     { pollingInterval: 30_000 },
@@ -238,7 +384,7 @@ function PerpSimpleLayoutContent() {
   const { showDepositWithdrawModal, isDepositDisabled } =
     useShowDepositWithdrawModal('accountPanel');
   const {
-    result: markets,
+    result: fetchedMarkets,
     isLoading,
     run: refreshMarkets,
   } = usePromiseResult(
@@ -269,6 +415,8 @@ function PerpSimpleLayoutContent() {
       swrShouldPersist: (result) => result.length > 0,
     },
   );
+  const markets = useStableMarketData(fetchedMarkets);
+  const tokenSearchAliases = useStableMarketData(fetchedAliases);
   const handleRefresh = useCallback(async () => {
     if (refreshInProgressRef.current) return;
     refreshInProgressRef.current = true;
@@ -344,15 +492,20 @@ function PerpSimpleLayoutContent() {
       try {
         // The focused destination owns market loading and cancellation. Opening
         // its shell must not wait for background metadata or subscription work.
-        navigation.pushModal(EModalRoutes.PerpModal, {
-          screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-          params: { coin, initialPortfolioTab },
-        });
+        const params = { coin, initialPortfolioTab };
+        if (splitMain) {
+          navigation.push(EModalPerpRoutes.MobilePerpSimpleMarket, params);
+        } else {
+          navigation.pushModal(EModalRoutes.PerpModal, {
+            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params,
+          });
+        }
       } catch (error) {
         errorToastUtils.toastIfError(error);
       }
     },
-    [isFocused, navigation],
+    [isFocused, navigation, splitMain],
   );
   const isBalancePending =
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
@@ -404,6 +557,31 @@ function PerpSimpleLayoutContent() {
     ),
     [isMarketsPending, markets, isLoading, refreshMarkets, intl],
   );
+  // Market can select this pre-mounted tab and open a detail in the same
+  // frame. Don't build every native category behind it. Once shown, keep the
+  // lists mounted to preserve their scroll positions across later visits.
+  const [hasShownHome, setHasShownHome] = useState(
+    !platformEnv.isNative || isHomeFocused || splitMain,
+  );
+  useEffect(() => {
+    if (hasShownHome || !isHomeFocused) return;
+    const frame = requestAnimationFrame(() => {
+      if (isFocused()) setHasShownHome(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hasShownHome, isFocused, isHomeFocused]);
+  if (!hasShownHome && !splitMain) {
+    return (
+      <YStack
+        testID="perps-simple-home-loading"
+        flex={1}
+        alignItems="center"
+        justifyContent="center"
+      >
+        <Spinner size="large" />
+      </YStack>
+    );
+  }
   return (
     <SimpleMarketList
       favorites={favorites}
@@ -657,8 +835,14 @@ function PerpSimpleLayoutContent() {
               ) : null}
             </XStack>
           </YStack>
-          <SimplePortfolioTabs
-            positionCount={positions.length}
+          <SimpleHomePortfolio
+            key={accountScopedAddress}
+            isHomeFocused={isHomeFocused}
+            positionCount={
+              accountScopedAddress && !positionOwner
+                ? undefined
+                : positions.length
+            }
             orderCount={openOrders.length + activeTwapOrders.length}
             testIDPrefix="perps-simple"
           >
@@ -666,35 +850,27 @@ function PerpSimpleLayoutContent() {
               <>
                 {activePortfolioTab === 'orders' ? (
                   <SimpleOrderList>
-                    {openOrders.map((order) => (
-                      <SimpleOrderSummary
-                        key={order.oid}
-                        {...getSimpleOrderSummary(order)}
-                        accountAddress={accountScopedAddress}
-                        leverage={leverageByCoin.get(order.coin)}
-                        hideValue={hideValue}
-                        onPress={() => {
-                          open(order.coin, 'orders');
-                        }}
-                      />
-                    ))}
+                    <SimpleHomeRows>
+                      {openOrders.map((order) => (
+                        <SimpleHomeOrderRow
+                          key={order.oid}
+                          {...getSimpleOrderSummary(order)}
+                          accountAddress={accountScopedAddress}
+                          leverage={leverageByCoin.get(order.coin)}
+                          hideValue={hideValue}
+                          onOpen={open}
+                        />
+                      ))}
+                    </SimpleHomeRows>
                     <SimpleTwapEntry count={activeTwapOrders.length} />
                   </SimpleOrderList>
                 ) : null}
-                {activePortfolioTab === 'positions' && positions.length > 0
-                  ? positions.map((position) => (
-                      <SimplePositionSummary
-                        key={position.position.coin}
-                        item={position}
-                        onPress={() => {
-                          open(position.position.coin);
-                        }}
-                      />
-                    ))
-                  : null}
+                {activePortfolioTab === 'positions' && positions.length > 0 ? (
+                  <SimplePositionRows positions={positions} onOpen={open} />
+                ) : null}
               </>
             )}
-          </SimplePortfolioTabs>
+          </SimpleHomePortfolio>
           <SizableText size="$headingLg">
             {intl.formatMessage({ id: ETranslations.explore_explore })}
           </SizableText>

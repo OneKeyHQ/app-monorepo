@@ -90,6 +90,9 @@ jest.mock('@onekeyhq/shared/src/modules/FloatingChart', () => ({
 jest.mock('../../hooks/useActiveTradeDisplay', () => ({
   useActiveTradeDisplay: () => mockTrade,
 }));
+// Loaded with the opener the button shares with the token sync, whose hook
+// does not run here.
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({}));
 jest.mock('./usePerpsFloatingChartAppearance', () => ({
   usePerpsFloatingChartAppearance: () => mockAppearance,
 }));
