@@ -211,11 +211,13 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
   useCurrencyPersistAtom: () => [{ currencyMap: { usd: { value: '1' } } }],
-  useDevSettingsPersistAtom: () => [
-    { enabled: true, settings: { newConfirmLayout: true } },
-  ],
+  useDevSettingsPersistAtom: () => [{ enabled: false, settings: {} }],
   useSettingsValuePersistAtom: () => [{ hideValue: false }],
 }));
 jest.mock(
