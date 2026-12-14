@@ -1183,10 +1183,11 @@ function SignatureConfirmPageBody(props: IProps) {
       </HeroAmountFitContext.Provider>
     );
   } else if (model.hero.some((line) => line.kind === 'unreadable')) {
-    // Nothing the request moves could be read: the page says so where the result goes (result card 4).
+    // Nothing the request moves could be read: the page says so where the result goes (result card 4), quietly, as a
+    // batch's section does, so it never reads above the page's title.
     hero = (
       <YStack pb={heroPb}>
-        <SizableText size="$heading2xl">
+        <SizableText size="$bodyLg" color="$textSubdued">
           {intl.formatMessage({
             id: ETranslations.tx_confirm_no_asset_changes__title,
           })}
