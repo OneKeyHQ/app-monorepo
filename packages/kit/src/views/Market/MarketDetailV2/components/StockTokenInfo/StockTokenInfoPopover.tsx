@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -25,6 +24,7 @@ import {
   StockTokenCorporateActionRow,
   getStockCorporateActionSubtitle,
 } from '@onekeyhq/kit/src/components/StockTokenDividend';
+import { formatStockShareRatio } from '@onekeyhq/kit/src/components/StockTokenDividend/multiplierChange';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { getValidStockTokenToAssetRatio } from '@onekeyhq/kit/src/views/Swap/utils/swapStockReviewUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -199,7 +199,7 @@ function StockTokenInfoContent({
           testID="stock-token-info-shares"
         >
           <InfoValueText>
-            {[new BigNumber(sharesPerToken).decimalPlaces(6).toFixed(), ticker]
+            {[formatStockShareRatio(sharesPerToken), ticker]
               .filter(Boolean)
               .join(' ')}
           </InfoValueText>

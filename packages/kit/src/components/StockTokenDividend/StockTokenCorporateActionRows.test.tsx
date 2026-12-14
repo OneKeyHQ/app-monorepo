@@ -212,6 +212,23 @@ it('switches multiplier label and note for price-adjusted dividends', () => {
   );
 });
 
+it('shows a positive multiplier below six decimals as less than the smallest step', () => {
+  openDialogFromRow({
+    stockId: 'AAPL',
+    symbol: 'AAPLx',
+    issuer: 'xstock',
+    latestMultiplierChange: {
+      ...balanceDividend,
+      before: '0.0000008',
+      after: '0.0000004',
+    },
+  });
+
+  expect(screen.getByTestId('stock-action-multiplier').textContent).toContain(
+    '0.000001 → <0.000001',
+  );
+});
+
 it('hides the multiplier row when both values round to the same six decimals', () => {
   openDialogFromRow({
     stockId: 'AAPL',

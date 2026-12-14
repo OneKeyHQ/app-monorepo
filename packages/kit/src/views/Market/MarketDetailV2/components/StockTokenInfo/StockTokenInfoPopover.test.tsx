@@ -296,6 +296,9 @@ describe('StockTokenInfoPopover shares', () => {
     ['1.001135424170860199', '1.001135'],
     [' 0.12345678901234567890123456789 ', '0.123457'],
     ['2.5000004', '2.5'],
+    ['0.0000005', '0.000001'],
+    // A positive ratio below six decimals is not shown as zero.
+    ['0.0000004', '<0.000001'],
   ])(
     'displays conversion ratio %p rounded to at most 6 decimals as %p',
     (ratio, shown) => {
