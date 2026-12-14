@@ -253,6 +253,11 @@ export interface ITradingViewNativeSubIndicatorRenderPane {
   bands: ITradingViewNativeSubIndicatorRenderBand[];
   /** Set on the pane of a symbol compared in a pane of its own. */
   compareKey?: string;
+  /**
+   * A compared symbol's price decimals. Its legend reads them as the main
+   * chart's price row does, where `format.precision` is its axis's decimals.
+   */
+  priceDecimalPlaces?: number;
   legendLabels?: readonly string[];
   fills: ITradingViewNativeSubIndicatorRenderFill[];
   format: ITradingViewNativeSubIndicatorFormat;

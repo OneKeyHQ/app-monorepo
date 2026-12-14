@@ -37,10 +37,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
-import {
-  getDisplayPriceScaleDecimals,
-  isSpotInstrument,
-} from '@onekeyhq/shared/src/utils/perpsUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -165,6 +161,7 @@ import {
   getTradingViewNativePrimarySeriesPoints,
   resolveTradingViewNativeChartType,
 } from './utils/chartType';
+import { getTradingViewNativePriceAxisDecimalPlaces } from './utils/priceAxisDecimalPlaces';
 import { clampTradingViewNativePriceRangeScale } from './utils/priceAxisScale';
 import {
   applyTradingViewNativeSubIndicatorDisplayPrecision,
@@ -778,23 +775,16 @@ const TradingViewNativeContent = memo(
     const sourceCoin = source.kind === 'hyperliquid' ? source.coin : undefined;
     const latestPoint = points[points.length - 1];
     const latestPrice = latestPoint?.c;
-    const priceAxisDecimalPlaces = useMemo(() => {
-      if (source.kind !== 'hyperliquid') return undefined;
-      if (
-        priceDecimalPlaces === undefined ||
-        latestPrice === undefined ||
-        !Number.isFinite(latestPrice) ||
-        latestPrice < 1 ||
-        isSpotInstrument(sourceCoin)
-      ) {
-        // Preserve spot and sub-dollar precision instead of applying the perp display scale.
-        return priceDecimalPlaces;
-      }
-      return Math.min(
-        priceDecimalPlaces,
-        getDisplayPriceScaleDecimals(latestPrice),
-      );
-    }, [latestPrice, priceDecimalPlaces, source.kind, sourceCoin]);
+    const priceAxisDecimalPlaces = useMemo(
+      () =>
+        getTradingViewNativePriceAxisDecimalPlaces({
+          coin: sourceCoin,
+          latestPrice,
+          priceDecimalPlaces,
+          sourceKind: source.kind,
+        }),
+      [latestPrice, priceDecimalPlaces, source.kind, sourceCoin],
+    );
     // Inherited panes follow whatever precision the main axis formats with.
     const subIndicatorPricePrecision =
       priceAxisDecimalPlaces ??

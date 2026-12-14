@@ -7,6 +7,7 @@ import {
   TRADING_VIEW_NATIVE_PRICE_AXIS_TEXT_BASELINE_OFFSET,
 } from '../../chartConstants';
 import { isTradingViewNativeUnloadedBar } from '../chartCompare';
+import { formatTradingViewNativePriceTick } from '../chartLayout';
 import { appendLegendBadgeCommands } from '../chartLegend';
 import { getTradingViewNativePriceAtProgress } from '../priceScale';
 
@@ -1046,8 +1047,12 @@ export function getTradingViewNativeSubIndicatorCrosshairValueText({
     top: layout.plotTop,
     y,
   });
-  return value === null
-    ? null
+  if (value === null) {
+    return null;
+  }
+  // A compared symbol's price, as the crosshair reads on its own chart's axis.
+  return layout.pane.indicator === TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR
+    ? formatTradingViewNativePriceTick(value, 4, layout.pane.format.precision)
     : formatTradingViewNativeSubIndicatorReadoutValue(
         value,
         layout.pane.format,

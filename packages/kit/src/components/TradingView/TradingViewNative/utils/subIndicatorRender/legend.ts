@@ -6,6 +6,7 @@ import {
   TRADING_VIEW_NATIVE_SUB_INDICATOR_LEGEND_HIT_MIN_WIDTH,
 } from '../../chartConstants';
 import {
+  formatTradingViewNativeLegendPrice,
   getCompareLegendBadges,
   getTradingViewNativeChartLegendRowLayout,
 } from '../chartLegend';
@@ -107,10 +108,16 @@ function getTradingViewNativeSubIndicatorLegendLayout({
       ...badges,
       ...seriesEntries.map(({ series, value }) => ({
         label: series.title,
-        value: formatTradingViewNativeSubIndicatorReadoutValue(
-          value,
-          paneLayout.pane.format,
-        ),
+        // A compared symbol's price, as the price row of its own chart.
+        value: isCompare
+          ? formatTradingViewNativeLegendPrice(
+              value,
+              paneLayout.pane.priceDecimalPlaces,
+            )
+          : formatTradingViewNativeSubIndicatorReadoutValue(
+              value,
+              paneLayout.pane.format,
+            ),
       })),
     ],
     maxX: priceAxisX,

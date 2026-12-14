@@ -22,6 +22,12 @@ export interface ITradingViewNativeCompareRenderSeries {
   label: string;
   legendLabels?: readonly string[];
   mode: Exclude<ITradingViewNativeCompareMode, 'pane'>;
+  /**
+   * Decimals of the axis of the symbol's own chart: the most a tick, the
+   * latest value or the crosshair's shows on its own price scale.
+   * `priceDecimalPlaces` when absent.
+   */
+  priceAxisDecimalPlaces?: number;
   priceDecimalPlaces?: number;
   /** Legend name, e.g. `ETH · Hyperliquid`. */
   title: string;

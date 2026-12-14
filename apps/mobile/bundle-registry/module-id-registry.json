@@ -23740,6 +23740,7 @@
     "packages/kit/src/components/TradingView/TradingViewNative/utils/compareScene.ts": 18719,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/fullscreenLayout.ts": 3062,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/mainPriceRange.ts": 6567,
+    "packages/kit/src/components/TradingView/TradingViewNative/utils/priceAxisDecimalPlaces.ts": 13566,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/priceAxisScale.ts": 3655,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/priceScale.ts": 8944,
     "packages/kit/src/components/TradingView/TradingViewNative/utils/priceScaleControls.ts": 15284,
