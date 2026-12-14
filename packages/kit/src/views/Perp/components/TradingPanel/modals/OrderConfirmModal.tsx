@@ -324,9 +324,9 @@ function OrderConfirmContent({
   const selectionResolved = useIsPerpsAccountSelectionResolved();
   const accountMatchesSnapshot =
     (tradingUiMode !== 'simple' || selectionResolved) &&
-    (!expectedAccountAddress ||
-      perpsAccount.accountAddress?.toLowerCase() ===
-        expectedAccountAddress.toLowerCase());
+    !!expectedAccountAddress &&
+    perpsAccount.accountAddress?.toLowerCase() ===
+      expectedAccountAddress.toLowerCase();
   useLayoutEffect(() => {
     if (!accountMatchesSnapshot) closeDialog();
   }, [accountMatchesSnapshot, closeDialog]);
@@ -351,6 +351,7 @@ function OrderConfirmContent({
   const overrideSubmitLock = useRef(false);
   const { isSubmitting: atomIsSubmitting, handleConfirm: confirmOrder } =
     useOrderConfirm({
+      expectedAccountAddress,
       onSuccess: () => {
         closeDialog();
       },
@@ -743,7 +744,11 @@ function OrderConfirmContent({
   ]);
 
   const handleConfirm = useCallback(async () => {
-    if (isConfirmLoading) {
+    if (
+      isConfirmLoading ||
+      isDialogClosedRef.current ||
+      !accountMatchesSnapshot
+    ) {
       return;
     }
 
@@ -787,6 +792,7 @@ function OrderConfirmContent({
     closeDialog();
     void confirmOrder(overrideSide);
   }, [
+    accountMatchesSnapshot,
     closeDialog,
     confirmOrder,
     enableTradingBeforeConfirm,
@@ -1249,7 +1255,7 @@ export function showOrderConfirmDialog({
   price?: string;
   // Coin the override ticket was built for; submit aborts on a live-coin mismatch.
   expectedCoin?: string;
-  expectedAccountAddress?: string;
+  expectedAccountAddress: string | undefined;
   tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).

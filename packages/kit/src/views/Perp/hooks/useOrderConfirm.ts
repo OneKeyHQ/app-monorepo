@@ -63,6 +63,7 @@ import { useTradingPrice } from './useTradingPrice';
 import { useTwapReferencePrice } from './useTwapReferencePrice';
 
 interface IUseOrderConfirmOptions {
+  expectedAccountAddress?: string;
   onSuccess?: () => void;
   onError?: (error: unknown) => void;
 }
@@ -105,7 +106,10 @@ function useOrderConfirmWithMarketDataFreshness({
 
   const handleConfirm = useCallback(
     async (overrideSide?: 'long' | 'short') => {
-      const expectedAccountAddress = currentUser?.accountAddress ?? undefined;
+      const expectedAccountAddress =
+        options.expectedAccountAddress ??
+        currentUser?.accountAddress ??
+        undefined;
       if (shouldBlockForMarketData) {
         const blocked =
           getPerpsMarketDataBlockedMessageIds(marketDataFreshness);

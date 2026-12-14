@@ -1654,6 +1654,8 @@ function SideButtonInternal({
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
+          expectedAccountAddress:
+            submitState.perpsAccount?.accountAddress ?? undefined,
           intl,
           aggressiveLimitPriceWarning,
         });

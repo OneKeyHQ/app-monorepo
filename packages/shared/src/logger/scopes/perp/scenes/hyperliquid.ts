@@ -295,7 +295,7 @@ export class HyperLiquidScene extends BaseScene {
       IOrderResponse | IApiErrorResponse
     >,
   ) {
-    return params;
+    return stripSensitiveFields(params);
   }
 
   @LogToServer()

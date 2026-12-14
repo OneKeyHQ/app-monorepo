@@ -23,6 +23,42 @@ describe('hyperliquid log payload', () => {
     );
   });
 
+  test.each(['success', 'fail'] as const)(
+    'omits both wallet addresses from %s trigger order events',
+    (status) => {
+      const scene = new HyperLiquidScene();
+      const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+      const request = { orders: [], grouping: 'na' as const };
+      scene.orderTrigger({
+        accountAddress,
+        exchangeAccountAddress,
+        walletType: 'hd',
+        status,
+        duration: 12,
+        request,
+        extra: {
+          originalParams: {
+            assetId: 1,
+            expectedAccountAddress: accountAddress,
+          },
+        },
+      });
+      expect(emit).toHaveBeenCalledWith(
+        'orderTrigger',
+        [
+          {
+            walletType: 'hd',
+            status,
+            duration: 12,
+            request,
+            extra: { originalParams: { assetId: 1 } },
+          },
+        ],
+        [expect.objectContaining({ type: 'server' })],
+      );
+    },
+  );
+
   test('drops wallet addresses nested inside extra.originalParams', () => {
     const payload = stripSensitiveFields({
       accountAddress,
