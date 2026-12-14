@@ -185,8 +185,26 @@ const ethMainnetVariant = {
   isNative: true,
   isDefault: true,
 };
+const ethBaseVariant = {
+  ...ethMainnetVariant,
+  variantId: 'eth-base',
+  networkId: 'evm--8453',
+  isDefault: false,
+};
+const ethAsset = {
+  assetId: 'eth',
+  symbol: 'ETH',
+  name: 'Ethereum',
+  logoUrl: '',
+};
+const baseEth = swapToken({
+  networkId: 'evm--8453',
+  symbol: 'ETH',
+  name: 'Ethereum',
+  isNative: true,
+});
 const ethListing = buildSwapFavoriteAssetListing({
-  asset: { assetId: 'eth', symbol: 'ETH', name: 'Ethereum', logoUrl: '' },
+  asset: ethAsset,
   selectedVariant: ethMainnetVariant,
   variants: [ethMainnetVariant],
 });
@@ -777,16 +795,10 @@ describe('Swap token selector favorites', () => {
     });
 
     it('keeps the order of the variants when they include the selected one', () => {
-      const baseVariant = {
-        ...ethMainnetVariant,
-        variantId: 'eth-base',
-        networkId: 'evm--8453',
-        isDefault: false,
-      };
       const listing = buildSwapFavoriteAssetListing({
-        asset: { assetId: 'eth', symbol: 'ETH', name: 'Ethereum', logoUrl: '' },
+        asset: ethAsset,
         selectedVariant: ethMainnetVariant,
-        variants: [baseVariant, ethMainnetVariant],
+        variants: [ethBaseVariant, ethMainnetVariant],
       });
 
       expect(listing.tokens.map(({ favorite }) => favorite.chainId)).toEqual([
@@ -934,32 +946,13 @@ describe('Swap token selector favorites', () => {
       });
 
       it('is the asset of a native coin on any network the asset lists', () => {
-        const baseEth = swapToken({
-          networkId: 'evm--8453',
-          symbol: 'ETH',
-          name: 'Ethereum',
-          isNative: true,
-        });
         const multiNetworkListings = new Map([
           [
             'asset:eth',
             buildSwapFavoriteAssetListing({
-              asset: {
-                assetId: 'eth',
-                symbol: 'ETH',
-                name: 'Ethereum',
-                logoUrl: '',
-              },
+              asset: ethAsset,
               selectedVariant: ethMainnetVariant,
-              variants: [
-                ethMainnetVariant,
-                {
-                  ...ethMainnetVariant,
-                  variantId: 'eth-base',
-                  networkId: 'evm--8453',
-                  isDefault: false,
-                },
-              ],
+              variants: [ethMainnetVariant, ethBaseVariant],
             }),
           ],
         ]);
@@ -1196,12 +1189,6 @@ describe('Swap token selector favorites', () => {
 });
 
 describe('resolveSwapFavoriteWatchlistItem', () => {
-  const baseEth = swapToken({
-    networkId: 'evm--8453',
-    symbol: 'ETH',
-    name: 'Ethereum',
-    isNative: true,
-  });
   const topCoinOf = (native: { networkId: string; symbol: string }) =>
     Promise.resolve(
       native.networkId === 'evm--1' && native.symbol === 'ETH'

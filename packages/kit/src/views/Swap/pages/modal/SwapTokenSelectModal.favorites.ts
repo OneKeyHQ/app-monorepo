@@ -534,17 +534,18 @@ export function findSwapTokenListingFavorites({
     if (rowFavoriteKeys.has(key)) {
       return true;
     }
-    const tokens = listings.get(key)?.tokens;
+    const tokens = listings.get(key)?.tokens ?? [];
     // Swap saves a native coin of a Top Coins asset as the asset, from any
     // of its networks.
-    const candidates =
-      (token.isNative && favorite.assetId) || tokens?.length === 1
-        ? tokens
-        : undefined;
-    return Boolean(
-      candidates?.some(({ favorite: listed }) =>
-        findSwapTokenFavorite([listed], token),
-      ),
+    const anyNetwork = Boolean(token.isNative && favorite.assetId);
+    return (
+      (anyNetwork || tokens.length === 1) &&
+      Boolean(
+        findSwapTokenFavorite(
+          tokens.map(({ favorite: listed }) => listed),
+          token,
+        ),
+      )
     );
   });
 }
