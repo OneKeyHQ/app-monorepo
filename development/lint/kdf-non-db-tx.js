@@ -160,6 +160,22 @@ function isKdfParamsExpression(node) {
   return false;
 }
 
+function isExplicitUndefinedValue(node) {
+  if (!node) {
+    return true;
+  }
+  if (node.type === 'Identifier' && node.name === 'undefined') {
+    return true;
+  }
+  if (node.type === 'NullLiteral') {
+    return true;
+  }
+  if (node.type === 'UnaryExpression' && node.operator === 'void') {
+    return true;
+  }
+  return false;
+}
+
 function hasKdfStrategyInObjectArg(arg) {
   if (!arg) {
     return false;
@@ -170,7 +186,11 @@ function hasKdfStrategyInObjectArg(arg) {
       (arg.type === 'Identifier' && /^(params|options|query)$/u.test(arg.name))
     );
   }
-  for (const prop of arg.properties) {
+  // Walk properties in reverse so later explicit overrides (e.g.
+  // `{ ...getPbkdf2KdfParamsForNonDbTx(), kdfBackend: undefined }`) take
+  // precedence over earlier spreads, matching JS object literal semantics.
+  for (let i = arg.properties.length - 1; i >= 0; i -= 1) {
+    const prop = arg.properties[i];
     if (prop.type === 'SpreadElement') {
       if (
         isKdfParamsExpression(prop.argument) ||
@@ -189,7 +209,7 @@ function hasKdfStrategyInObjectArg(arg) {
         keyName = prop.key.value;
       }
       if (keyName === 'kdfBackend') {
-        return true;
+        return !isExplicitUndefinedValue(prop.value);
       }
     }
   }

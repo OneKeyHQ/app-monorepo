@@ -9,16 +9,49 @@ test('flags missing kdfBackend in object-arg crypto calls including decrypt with
     source: `
       async function run(password: string, data: Buffer) {
         await decryptAsync({ password, data });
+        await decryptAsync({ password, data, iterations: 1 });
         await encryptRevealableSeed({ rs, password });
         await decryptStringAsync({ password, data: 'x', iterations: 5000 });
+        await encryptAsync({ password, data, iterations: 600000 });
+      }
+    `,
+  });
+  assert.equal(violations.length, 5);
+  assert.deepEqual(
+    violations.map((v) => v.fnName),
+    [
+      'decryptAsync',
+      'decryptAsync',
+      'encryptRevealableSeed',
+      'decryptStringAsync',
+      'encryptAsync',
+    ],
+  );
+});
+
+test('rejects explicit undefined or void kdfBackend including overrides after helper spread', () => {
+  const violations = lintSource({
+    filePath: 'packages/kit-bg/src/services/ServiceFoo.ts',
+    source: `
+      async function run(password: string, data: Buffer) {
+        await decryptAsync({ password, data, kdfBackend: undefined });
+        await decryptAsync({ password, data, kdfBackend: void 0 });
+        await decryptAsync({
+          password,
+          data,
+          ...getPbkdf2KdfParamsForNonDbTx(),
+          kdfBackend: undefined,
+        });
+        await decryptAsync({
+          password,
+          data,
+          kdfBackend: undefined,
+          ...getPbkdf2KdfParamsForNonDbTx(),
+        });
       }
     `,
   });
   assert.equal(violations.length, 3);
-  assert.deepEqual(
-    violations.map((v) => v.fnName),
-    ['decryptAsync', 'encryptRevealableSeed', 'decryptStringAsync'],
-  );
 });
 
 test('passes when kdfBackend or getPbkdf2KdfParamsForNonDbTx is provided', () => {
