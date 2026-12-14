@@ -1,6 +1,9 @@
+import { ENotificationPushMessageAckAction } from '../../../types/notification';
 import appGlobals from '../../appGlobals';
 import platformEnv from '../../platformEnv';
 import { loggerConfig } from '../loggerConfig';
+import { CommonScene } from '../scopes/notification/scenes/common';
+import { SupportScene } from '../scopes/notification/scenes/support';
 import { KeylessScene } from '../scopes/wallet/scenes/keyless';
 import loggerUtils from '../utils';
 import { captureLoggerUtmParamsFromUrl } from '../utmParams';
@@ -91,6 +94,88 @@ describe('logFn', () => {
       process.env.NODE_ENV = prevEnv;
       dev.restore();
       persist.mockRestore();
+    }
+  });
+
+  it('sends only allowlisted notification click and ACK fields to production logs', () => {
+    const previousEnv = process.env.NODE_ENV;
+    const dev = jest.replaceProperty(platformEnv, 'isDev', false);
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    const persist = jest
+      .spyOn(loggerUtils, 'consoleFunc')
+      .mockImplementation(() => {});
+    const consoleInfo = jest
+      .spyOn(console, 'info')
+      .mockImplementation(() => {});
+    try {
+      process.env.NODE_ENV = 'production';
+      const scene = new CommonScene();
+      scene.scopeName = 'notification';
+      scene.sceneName = 'common';
+      const privateFields = {
+        msgId: 'synthetic-message-id',
+        title: 'synthetic-title',
+        content: 'synthetic-content',
+        extras: {
+          params: { accountId: 'synthetic-account' },
+          payload: 'https://example.invalid/?token=synthetic-token',
+        },
+      };
+      const error = new Error('synthetic-error');
+      for (const stage of [
+        'providerInitFailed',
+        'merged',
+        'pending',
+        'retry',
+        'confirmed',
+      ]) {
+        Reflect.apply(scene.notificationClicked.bind(scene), scene, [
+          'launch',
+          stage,
+          { ...privateFields, error },
+        ]);
+      }
+      scene.ackNotificationMessage(
+        {
+          ...privateFields,
+          action: ENotificationPushMessageAckAction.clicked,
+        },
+        'http',
+      );
+      const support = new SupportScene();
+      support.scopeName = 'notification';
+      support.sceneName = 'support';
+      support.supportReplyReceived({
+        conversationId: privateFields.extras.payload,
+        conversationIdSource: 'extras.params',
+        msgId: privateFields.msgId,
+      });
+      jest.runOnlyPendingTimers();
+
+      const local = persist.mock.calls.flat().join(' ');
+      const consoleOutput = consoleInfo.mock.calls.flat().join(' ');
+      expect(local).toContain('"source":"launch"');
+      for (const stage of [
+        'providerInitFailed',
+        'merged',
+        'pending',
+        'retry',
+        'confirmed',
+      ]) {
+        expect(local).toContain(`"stage":"${stage}"`);
+      }
+      expect(consoleOutput).toContain('"ackBy":"http"');
+      expect(consoleOutput).toContain('"action":"clicked"');
+      expect(local).toContain('"hasConversationId":true');
+      expect(local).toContain('"hasMessageId":true');
+      expect(local + consoleOutput).not.toContain('synthetic-');
+      expect(local + consoleOutput).not.toContain('https://');
+    } finally {
+      process.env.NODE_ENV = previousEnv;
+      persist.mockRestore();
+      consoleInfo.mockRestore();
+      native.restore();
+      dev.restore();
     }
   });
 

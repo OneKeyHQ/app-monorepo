@@ -43,6 +43,53 @@ const context = {
   openHardwareSalesOrderDetail: jest.fn(),
 };
 
+it('waits for order navigation and propagates the login lookup failure', async () => {
+  const loginCheck = Promise.withResolvers<void>();
+  const navigate = jest.fn<void, []>();
+  const lookup = loginCheck.promise.then(navigate);
+  const openHardwareSalesOrderDetail = jest
+    .fn<Promise<void>, [string, boolean?]>()
+    .mockReturnValueOnce(lookup)
+    .mockImplementationOnce(async () => navigate());
+  const openOrder = () =>
+    executeNotificationCommand(
+      ENotificationCommand.openHardwareSalesOrder,
+      { ...context, openHardwareSalesOrderDetail },
+      { orderId: 'fixture-order' },
+    );
+
+  const failure = new Error('Synthetic login lookup failure');
+  const first = openOrder();
+  loginCheck.reject(failure);
+  await Promise.all([
+    expect(first).rejects.toBe(failure),
+    expect(lookup).rejects.toBe(failure),
+  ]);
+  expect(navigate).not.toHaveBeenCalled();
+
+  await expect(openOrder()).resolves.toBe(true);
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(openHardwareSalesOrderDetail.mock.calls.map(([id]) => id)).toEqual([
+    'fixture-order',
+    'fixture-order',
+  ]);
+});
+
+it.each([undefined, '', {}, 42])(
+  'declines unusable order ID %p',
+  async (orderId) => {
+    await expect(
+      executeNotificationCommand(
+        ENotificationCommand.openHardwareSalesOrder,
+        context,
+        { orderId },
+        true,
+      ),
+    ).resolves.toBe(false);
+    expect(context.openHardwareSalesOrderDetail).not.toHaveBeenCalled();
+  },
+);
+
 function openSupport() {
   return executeNotificationCommand(
     ENotificationCommand.openSupportConversation,

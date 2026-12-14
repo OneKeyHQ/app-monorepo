@@ -14,7 +14,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { LRUCache, memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
 import notificationsUtils, {
@@ -47,6 +47,7 @@ import type {
   INotificationSetBadgeParams,
   INotificationShowParams,
   INotificationShowResult,
+  IPendingNotificationClick,
 } from '@onekeyhq/shared/types/notification';
 import {
   ENotificationCommand,
@@ -67,6 +68,7 @@ import {
 } from '../../states/jotai/atoms';
 import ServiceBase from '../ServiceBase';
 
+import { NotificationClickDelivery } from './NotificationClickDelivery';
 import {
   buildNotificationPermissionRecoveryResult,
   buildNotificationPermissionRecoveryStateTransition,
@@ -74,6 +76,7 @@ import {
 } from './notificationPermissionRecovery';
 import NotificationProvider from './NotificationProvider/NotificationProvider';
 
+import type { INotificationClickSource } from './NotificationClickDelivery';
 import type NotificationProviderBase from './NotificationProvider/NotificationProviderBase';
 import type {
   IDBAccount,
@@ -125,6 +128,10 @@ export default class ServiceNotification extends ServiceBase {
     this.notificationProviderPromise ??=
       this.createNotificationProvider().catch((error: unknown) => {
         this.notificationProviderPromise = undefined;
+        defaultLogger.notification.common.notificationClicked(
+          'provider',
+          'providerInitFailed',
+        );
         throw error;
       });
     return this.notificationProviderPromise;
@@ -157,7 +164,9 @@ export default class ServiceNotification extends ServiceBase {
     );
     provider.eventEmitter.on(
       EPushProviderEventNames.notification_clicked,
-      this.onNotificationClicked,
+      (params) => {
+        void this.handleProviderClick(params);
+      },
     );
     provider.eventEmitter.on(
       EPushProviderEventNames.notification_closed,
@@ -167,8 +176,9 @@ export default class ServiceNotification extends ServiceBase {
     return provider;
   }
 
-  init() {
-    return timerUtils.setTimeoutPromised(() => this.getNotificationProvider());
+  async init() {
+    await timerUtils.wait(0);
+    await this.getNotificationProvider();
   }
 
   pushClient: INotificationPushClient = {};
@@ -283,33 +293,26 @@ export default class ServiceNotification extends ServiceBase {
     void this.increaseBadgeCountWhenNotificationReceived(messageInfo);
   };
 
-  private static readonly NOTIFICATION_CLICK_DEDUPE_WINDOW_MS = 2000;
+  private readonly clickDelivery = new NotificationClickDelivery();
 
-  // Short-window deduplication for notification taps. Native platforms can emit
-  // the same tap through two channels (for example, Expo + JPush delegate
-  // chaining on iOS local banners, or cold-start SceneDelegate launchOptions +
-  // JPush event queue replay). Use a short TTL rather than permanent
-  // suppression so the user can still intentionally tap the same notification
-  // again later.
-  private readonly recentClickedNotificationAt = new LRUCache<string, number>({
-    max: 50,
-    ttl: ServiceNotification.NOTIFICATION_CLICK_DEDUPE_WINDOW_MS,
-  });
-
-  private isDuplicateNotificationClick(notificationId: string): boolean {
-    const now = Date.now();
-    const lastClickedAt = this.recentClickedNotificationAt.get(notificationId);
-    if (lastClickedAt !== undefined) {
-      const elapsed = now - lastClickedAt;
-      if (
-        elapsed >= 0 &&
-        elapsed < ServiceNotification.NOTIFICATION_CLICK_DEDUPE_WINDOW_MS
-      ) {
-        return true;
+  private async handleProviderClick(params: INotificationClickParams) {
+    const tryClick = () => this.onNotificationClicked(params);
+    try {
+      await tryClick();
+    } catch {
+      if (!platformEnv.isNativeIOS) {
+        return;
       }
+      const source = params.nativeSource ?? 'provider';
+      defaultLogger.notification.common.notificationClicked(source, 'retry');
+      await timerUtils.wait(250);
+      await tryClick().catch(() => {
+        defaultLogger.notification.common.notificationClicked(
+          source,
+          'retryExhausted',
+        );
+      });
     }
-    this.recentClickedNotificationAt.set(notificationId, now);
-    return false;
   }
 
   onNotificationClicked = async ({
@@ -317,55 +320,158 @@ export default class ServiceNotification extends ServiceBase {
     params,
     webEvent,
     eventSource,
+    nativeSource,
   }: INotificationClickParams) => {
     // Huawei Mate30 HarmonyOS automatically triggers a notificationClick event
     // with an empty notificationId on app launch; ignore it.
     if (!notificationId) {
       return;
     }
-    if (this.isDuplicateNotificationClick(notificationId)) {
-      defaultLogger.notification.common.consoleLog(
-        'Ignore duplicate notification click within dedupe window',
-        { notificationId, eventSource },
-      );
-      return;
-    }
     this.addShowedNotificationId(notificationId);
-
-    defaultLogger.notification.common.notificationClicked({
-      eventSource,
+    const source =
+      eventSource === 'coldStartByNotification'
+        ? 'launch'
+        : (nativeSource ?? 'provider');
+    const deferToForeground = platformEnv.isNativeIOS === true;
+    const message = params?.remotePushMessageInfo;
+    return this.clickDelivery.start({
       notificationId,
-      title: params?.title,
-      content: params?.description,
-      params,
+      source,
+      deferToForeground,
+      onMerged: (alreadyCompleted) => {
+        defaultLogger.notification.common.notificationClicked(source, 'merged');
+        if (alreadyCompleted && source === 'launch') {
+          this.isColdStartByNotificationDone = true;
+        }
+        if (deferToForeground && !alreadyCompleted) {
+          this.wakeNotificationForeground(source);
+        }
+      },
+      prepare: async () => {
+        try {
+          await (await this.getNotificationProvider()).showAndFocusApp();
+          await timerUtils.wait(400);
+          if (deferToForeground) {
+            this.clickDelivery.enqueue({ notificationId, message });
+            defaultLogger.notification.common.notificationClicked(
+              source,
+              'pending',
+            );
+            this.wakeNotificationForeground(source);
+          } else {
+            await notificationsUtils.navigateToNotificationDetail({
+              message,
+              isFromNotificationClick: true,
+              notificationId,
+              notificationAccountId: message?.extras?.params?.accountId,
+              mode: message?.extras?.mode,
+              payload: message?.extras?.payload,
+            });
+            this.finishNotificationClick(notificationId, source, webEvent);
+          }
+        } catch (error) {
+          defaultLogger.notification.common.notificationClicked(
+            source,
+            'preparationFailed',
+          );
+          throw error;
+        }
+      },
     });
+  };
 
+  private wakeNotificationForeground(source: INotificationClickSource) {
+    try {
+      appEventBus.emit(EAppEventBusNames.PendingNotificationClick, undefined);
+    } catch {
+      defaultLogger.notification.common.notificationClicked(
+        source,
+        'wakeFailed',
+      );
+    }
+  }
+
+  private finishNotificationClick(
+    notificationId: string,
+    source: INotificationClickSource,
+    webEvent?: Event,
+  ) {
     void this.ackNotificationMessage({
       msgId: notificationId,
       action: ENotificationPushMessageAckAction.clicked,
-      remotePushMessageInfo: params?.remotePushMessageInfo,
+    }).catch(() => {
+      defaultLogger.notification.common.notificationClicked(
+        source,
+        'ackFailed',
+      );
     });
-    // native may trigger twice? jpush and local notification click handler
-    // 在这里可以添加点击通知后的处理逻辑
-    // 例如，打开一个新窗口或执行其他操作
-    await (await this.getNotificationProvider()).showAndFocusApp();
-
-    await timerUtils.wait(400); // wait for app opened
-    await notificationsUtils.navigateToNotificationDetail({
-      message: params?.remotePushMessageInfo,
-      isFromNotificationClick: true,
-      notificationId: notificationId || '',
-      notificationAccountId:
-        params?.remotePushMessageInfo?.extras?.params?.accountId,
-      mode: params?.remotePushMessageInfo?.extras?.mode,
-      payload: params?.remotePushMessageInfo?.extras?.payload,
-    });
-
     void this.removeNotification({
       notificationId,
-      desktopNotification: webEvent?.target as any,
+      desktopNotification:
+        (webEvent?.target as Notification | null) ?? undefined,
+    }).catch(() => {
+      defaultLogger.notification.common.notificationClicked(
+        source,
+        'removeFailed',
+      );
     });
-  };
+  }
+
+  @backgroundMethod()
+  async getPendingNotificationClick(): Promise<
+    IPendingNotificationClick | undefined
+  > {
+    return this.clickDelivery.peek();
+  }
+
+  @backgroundMethod()
+  async confirmNotificationClick({
+    deliveryId,
+    handled,
+    failed = false,
+  }: {
+    deliveryId: string;
+    handled: boolean;
+    failed?: boolean;
+  }) {
+    const click = this.clickDelivery.confirm(deliveryId, failed);
+    if (!click) {
+      return;
+    }
+    const isLaunch = click.sources.has('launch');
+    const source = isLaunch
+      ? 'launch'
+      : (click.sources.values().next().value ?? 'provider');
+    if (isLaunch && !failed) {
+      this.isColdStartByNotificationDone = true;
+    }
+    if (failed) {
+      defaultLogger.notification.common.notificationClicked(
+        source,
+        'deliveryFailed',
+      );
+      return;
+    }
+    defaultLogger.notification.common.notificationClicked(
+      source,
+      handled ? 'confirmed' : 'discarded',
+    );
+    if (handled) {
+      const { notificationId } = click.intent;
+      this.finishNotificationClick(notificationId, source);
+      if (!click.intent.message?.extras?.params?.transactionHash) {
+        void this.ackNotificationMessage({
+          msgId: notificationId,
+          action: ENotificationPushMessageAckAction.readed,
+        }).catch(() => {
+          defaultLogger.notification.common.notificationClicked(
+            source,
+            'ackFailed',
+          );
+        });
+      }
+    }
+  }
 
   @backgroundMethod()
   async consumePendingLegacyNavigation() {
@@ -432,15 +538,16 @@ export default class ServiceNotification extends ServiceBase {
 
   @backgroundMethod()
   async handleColdStartByNotification(params: INotificationClickParams) {
-    if (this.isColdStartByNotificationDone) {
+    if (!params.notificationId || this.isColdStartByNotificationDone) {
       return;
     }
-    const r = await this.onNotificationClicked({
+    await this.onNotificationClicked({
       ...params,
       eventSource: 'coldStartByNotification',
     });
-    this.isColdStartByNotificationDone = true;
-    return r;
+    if (!platformEnv.isNativeIOS) {
+      this.isColdStartByNotificationDone = true;
+    }
   }
 
   showedNotificationIds: string[] = [];
@@ -1612,7 +1719,6 @@ export default class ServiceNotification extends ServiceBase {
   @backgroundMethod()
   async ackNotificationMessage(params: INotificationPushMessageAckParams) {
     let isWebSocketAckSuccess = false;
-    let ackRes: any;
     const webSocketProvider = (await this.getNotificationProvider())
       ?.webSocketProvider;
     if (webSocketProvider) {
@@ -1621,16 +1727,14 @@ export default class ServiceNotification extends ServiceBase {
 
     if (!isWebSocketAckSuccess && params.msgId) {
       const client = await this.getClient(EServiceEndpointEnum.Notification);
-      const res = await client.post('/notification/v1/message/ack', {
+      await client.post('/notification/v1/message/ack', {
         msgId: params.msgId,
         action: params.action,
       });
-      ackRes = res.data;
     }
 
     defaultLogger.notification.common.ackNotificationMessage(
-      params,
-      ackRes,
+      { action: params.action },
       isWebSocketAckSuccess ? 'webSocket' : 'http',
     );
 
@@ -1639,7 +1743,12 @@ export default class ServiceNotification extends ServiceBase {
       params.action === ENotificationPushMessageAckAction.readed
     ) {
       // readed action may change badge, should refresh badge from server
-      void this.refreshBadgeFromServer();
+      void this.refreshBadgeFromServer().catch(() => {
+        defaultLogger.notification.common.notificationClicked(
+          'provider',
+          'ackFailed',
+        );
+      });
       await notificationsReadedAtom.set((v) => ({
         ...v,
         [params.msgId as string]: true,

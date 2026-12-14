@@ -400,6 +400,38 @@ describe('referral entry feedback and cancellation', () => {
     expect(mockPushModal).not.toHaveBeenCalled();
   });
 
+  it('propagates order lookup failure and navigates once on retry', async () => {
+    const failure = new Error('Synthetic order login lookup failure');
+    mockIsLoggedIn.mockRejectedValueOnce(failure).mockResolvedValueOnce(true);
+    const { result } = renderHook(loadHook());
+    await expect(
+      result.current.openHardwareSalesOrderDetail('fixture-order', true),
+    ).rejects.toBe(failure);
+    expect(mockPushModal).not.toHaveBeenCalled();
+
+    await result.current.openHardwareSalesOrderDetail('fixture-order', true);
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.ReferFriendsModal, {
+      screen: EModalReferFriendsRoutes.HardwareSalesReward,
+      params: { showOrderDetail: true, orderId: 'fixture-order' },
+    });
+  });
+
+  it('propagates a reward login lookup failure without opening the reward page', async () => {
+    const failure = new Error('Synthetic reward login lookup failure');
+    mockIsLoggedIn.mockRejectedValueOnce(failure).mockResolvedValueOnce(true);
+    const { result } = renderHook(loadHook());
+    await act(async () => {
+      await expect(
+        result.current.toInviteRewardPage(undefined, true),
+      ).rejects.toBe(failure);
+      expect(mockPushModal).not.toHaveBeenCalled();
+      await result.current.toInviteRewardPage(undefined, true);
+    });
+    expect(mockPushModal).toHaveBeenCalledTimes(1);
+    expect(mockError).not.toHaveBeenCalled();
+  });
+
   it('keeps the menu open while checking and closes it before navigation', async () => {
     const check = deferred<boolean>();
     const close = deferred<void>();

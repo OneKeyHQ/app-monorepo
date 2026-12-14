@@ -14,7 +14,7 @@ export async function recoverPerpsSubscriptionsAfterNavigation(params: {
       return false;
     }
 
-    return params.recover(disabledCount);
+    return await params.recover(disabledCount);
   } catch {
     return false;
   }

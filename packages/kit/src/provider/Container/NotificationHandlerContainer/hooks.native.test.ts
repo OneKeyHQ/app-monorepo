@@ -2,14 +2,70 @@
  * @jest-environment jsdom
  */
 
-import { act, renderHook } from '@testing-library/react';
+import { type ReactNode, createElement } from 'react';
+
+import { NotificationHandlerContainer } from '.';
+
+import {
+  type ParamListBase,
+  createNavigationContainerRef,
+} from '@react-navigation/native';
+import { act, render, renderHook } from '@testing-library/react';
+
+import type { Dialog } from '@onekeyhq/components';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import type { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ERootRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  type INavigateToNotificationDetailParams,
+  registerNotificationPageNavigationProcessor,
+} from '@onekeyhq/shared/src/utils/notificationsUtils';
+import {
+  ENotificationCommand,
+  ENotificationPushMessageMode,
+  ENotificationViewDialogActionType,
+  type IPendingNotificationClick,
+} from '@onekeyhq/shared/types/notification';
 
 import { useInitialNotification } from './hooks.native';
 
-const mockHandleColdStartByNotification = jest.fn<void, unknown[]>();
-const mockWhenAppUnlocked = jest
-  .fn<Promise<void>, []>()
-  .mockResolvedValue(undefined);
+const mockHandleColdStartByNotification = jest.fn<Promise<void>, unknown[]>();
+const mockGetPending = jest.fn<
+  Promise<IPendingNotificationClick | undefined>,
+  []
+>();
+const mockConfirm = jest.fn<
+  Promise<void>,
+  [{ deliveryId: string; handled: boolean; failed?: true }]
+>();
+type INotificationRouter =
+  typeof import('@onekeyhq/shared/src/utils/notificationsUtils');
+const mockNavigate = jest.fn<
+  Promise<boolean>,
+  [INavigateToNotificationDetailParams]
+>();
+const mockGetLaunchOptions = jest.fn<Promise<unknown>, []>();
+const mockWhenAppUnlocked = jest.fn<Promise<void>, [AbortSignal?]>();
+const mockOpenSupportConversation = jest.fn<Promise<boolean>, [string?]>();
+const mockNotificationItemClicked = jest.fn<
+  void,
+  Parameters<typeof defaultLogger.app.page.notificationItemClicked>
+>();
+const mockIsAppLocked = jest.fn<Promise<boolean>, []>();
+const mockIsVersionCompatible = jest.fn<boolean, unknown[]>();
+const mockIsMaskingDataSync = jest.fn<boolean, []>();
+const mockShowDialog = jest.fn<void, Parameters<typeof Dialog.show>>();
+const mockOpenDapp = jest.fn();
+const mockOpenHardwareSalesOrderDetail = jest.fn<
+  Promise<void>,
+  [string, boolean?]
+>();
 const mockLocalNotification = {
   title: 'Wallet',
   content: 'Check recent activity',
@@ -17,7 +73,8 @@ const mockLocalNotification = {
 };
 const mockColdStartByNotification = {
   launchNotification: null,
-  localLaunchNotification: { ...mockLocalNotification },
+  localLaunchNotification: null as typeof mockLocalNotification | null,
+  initialNotificationTask: undefined as Promise<boolean> | undefined,
 };
 
 jest.mock('../ColdStartByNotification', () => ({
@@ -26,53 +83,664 @@ jest.mock('../ColdStartByNotification', () => ({
   },
 }));
 jest.mock('../../../utils/passwordUtils', () => ({
-  whenAppUnlocked: () => mockWhenAppUnlocked(),
+  whenAppUnlocked: (signal?: AbortSignal) => mockWhenAppUnlocked(signal),
 }));
+jest.mock('../../../views/Intercom/client', () => ({
+  showIntercom: jest.fn(),
+  openIntercomFromNotification: (conversationId?: string) =>
+    mockOpenSupportConversation(conversationId),
+}));
+jest.mock('@onekeyhq/components', () => ({
+  Dialog: {
+    show: (props: Parameters<typeof Dialog.show>[0]) => mockShowDialog(props),
+  },
+  useIsSplitView: () => false,
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  appIsLocked: { get: jest.fn() },
+}));
+jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
+  __esModule: true,
+  default: { showToastOfError: jest.fn() },
+}));
+jest.mock(
+  '../../../components/AccountSelector/AccountSelectorProvider',
+  () => ({
+    AccountSelectorProviderMirror: ({ children }: { children: ReactNode }) =>
+      children,
+  }),
+);
+jest.mock('../../../hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
+jest.mock('../../../hooks/useReferFriends', () => ({
+  useReferFriends: () => ({
+    toInviteRewardPage: jest.fn(),
+    openHardwareSalesOrderDetail: mockOpenHardwareSalesOrderDetail,
+  }),
+}));
+jest.mock('../../../states/jotai/contexts/accountSelector/atoms', () => ({
+  useActiveAccount: () => ({}),
+}));
+jest.mock('../../../views/Market/hooks/usePerpsNavigation', () => ({
+  usePerpsNavigation: () => ({}),
+}));
+jest.mock('../../../views/WebView/utils/webViewNavigation', () => ({
+  openWebView: jest.fn(),
+}));
+jest.mock('./NotificationDappNavigation', () => ({
+  useNotificationDappNavigation: () => mockOpenDapp,
+  NotificationHandlerDiscoveryProvider: ({
+    children,
+  }: {
+    children: ReactNode;
+  }) => children,
+}));
+jest.mock('./hooks', () =>
+  jest.requireActual<typeof import('./hooks.native')>('./hooks.native'),
+);
 jest.mock('../../../hooks/useVersionCompatible', () => ({
-  useVersionCompatible: () => ({ isVersionCompatible: () => true }),
+  useVersionCompatible: () => ({
+    isVersionCompatible: mockIsVersionCompatible,
+    showFallbackUpdateDialog: jest.fn(),
+  }),
 }));
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
-  travelModeManager: { isMaskingDataSync: () => false },
+  travelModeManager: { isMaskingDataSync: () => mockIsMaskingDataSync() },
 }));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: {
+      page: {
+        notificationItemClicked: (
+          ...args: Parameters<typeof mockNotificationItemClicked>
+        ) => mockNotificationItemClicked(...args),
+        addUnlockJob: jest.fn(),
+        removeUnlockJob: jest.fn(),
+        isAppLocked: jest.fn(),
+      },
+    },
+    notification: {
+      common: { notificationClicked: jest.fn() },
+      support: {
+        supportReplyClicked: jest.fn(),
+        supportReplyReceived: jest.fn(),
+        supportReplyClaimed: jest.fn(),
+      },
+    },
+  },
+}));
+jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => {
+  const actual = jest.requireActual<INotificationRouter>(
+    '@onekeyhq/shared/src/utils/notificationsUtils',
+  );
+  return {
+    ...actual,
+    __esModule: true,
+    default: {
+      navigateToNotificationDetail: (
+        ...args: Parameters<typeof mockNavigate>
+      ) => mockNavigate(...args),
+    },
+  };
+});
 jest.mock('@onekeyhq/shared/src/modules/LaunchOptionsManager', () => ({
   __esModule: true,
-  default: {
-    getLaunchOptions: jest
-      .fn()
-      .mockResolvedValue({ launchType: 'localNotification' }),
-  },
+  default: { getLaunchOptions: () => mockGetLaunchOptions() },
+}));
+jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
+  openUrlExternal: jest.fn(),
 }));
 jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceApp: { isAppLocked: () => mockIsAppLocked() },
     serviceNotification: {
       handleColdStartByNotification: (...args: unknown[]) =>
         mockHandleColdStartByNotification(...args),
+      getPendingNotificationClick: () => mockGetPending(),
+      confirmNotificationClick: (params: Parameters<typeof mockConfirm>[0]) =>
+        mockConfirm(params),
+      takePendingSupportConversation: jest.fn(),
     },
   },
 }));
 
-it('dispatches the local scene notification through the background click handler once', async () => {
+const advance = (ms: number) =>
+  act(async () => jest.advanceTimersByTimeAsync(ms));
+
+beforeEach(() => {
+  jest.resetAllMocks();
   jest.useFakeTimers();
-  try {
-    const { unmount } = renderHook(() => useInitialNotification());
-    await act(async () => jest.advanceTimersByTimeAsync(350));
-    expect(mockWhenAppUnlocked).toHaveBeenCalledTimes(1);
-    expect(mockHandleColdStartByNotification).toHaveBeenCalledWith({
+  jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+  mockColdStartByNotification.initialNotificationTask = undefined;
+  mockColdStartByNotification.localLaunchNotification = null;
+  mockGetLaunchOptions.mockResolvedValue(null);
+  mockHandleColdStartByNotification.mockResolvedValue(undefined);
+  mockNavigate.mockResolvedValue(true);
+  mockWhenAppUnlocked.mockResolvedValue(undefined);
+  mockIsVersionCompatible.mockReturnValue(true);
+  mockIsMaskingDataSync.mockReturnValue(false);
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+it('submits an identified Scene click to the background once across remounts', async () => {
+  mockColdStartByNotification.localLaunchNotification = {
+    ...mockLocalNotification,
+  };
+  const { unmount } = renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockHandleColdStartByNotification).toHaveBeenCalledWith({
+    notificationId: mockLocalNotification.notificationId,
+    params: {
       notificationId: mockLocalNotification.notificationId,
-      params: {
-        notificationId: mockLocalNotification.notificationId,
-        title: mockLocalNotification.title,
-        description: mockLocalNotification.content,
-        icon: undefined,
-        remotePushMessageInfo: mockLocalNotification,
-      },
+      title: mockLocalNotification.title,
+      description: mockLocalNotification.content,
+      icon: undefined,
+      remotePushMessageInfo: mockLocalNotification,
+    },
+  });
+  unmount();
+  renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(1);
+  expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+it.each(['localNotification', 'remoteNotification'])(
+  'opens %s launch options without an ID once and without a background ACK',
+  async (launchType) => {
+    const message = { title: 'Synthetic title', content: 'Synthetic body' };
+    mockGetLaunchOptions.mockResolvedValue({
+      [launchType]: { userInfo: message },
     });
+    const { unmount } = renderHook(useInitialNotification);
+    await advance(350);
     unmount();
-    renderHook(() => useInitialNotification());
-    await act(async () => jest.advanceTimersByTimeAsync(350));
-    expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(1);
+    renderHook(useInitialNotification);
+    await advance(350);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith({
+      message,
+      notificationId: '',
+      isFromNotificationClick: true,
+      notificationAccountId: undefined,
+      mode: undefined,
+      payload: undefined,
+      isForegroundDelivery: undefined,
+    });
+    expect(mockWhenAppUnlocked).toHaveBeenCalledTimes(1);
+    expect(mockHandleColdStartByNotification).not.toHaveBeenCalled();
+    expect(mockConfirm).not.toHaveBeenCalled();
+  },
+);
+
+it('passes mode, payload and account through for launch options without an ID', async () => {
+  const message = {
+    title: 'Synthetic title',
+    content: 'Synthetic body',
+    extras: {
+      mode: ENotificationPushMessageMode.dialog,
+      payload: '{}',
+      params: { accountId: 'test-account' },
+    },
+  };
+  mockGetLaunchOptions.mockResolvedValue({
+    localNotification: { userInfo: message },
+  });
+  renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockNavigate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      message,
+      mode: message.extras.mode,
+      payload: message.extras.payload,
+      notificationAccountId: 'test-account',
+    }),
+  );
+});
+
+it('rejects an incompatible launch payload before waiting for unlock', async () => {
+  mockIsVersionCompatible.mockReturnValue(false);
+  mockGetLaunchOptions.mockResolvedValue({
+    remoteNotification: {
+      userInfo: { extras: { miniBundlerVersion: '100.0.0' } },
+    },
+  });
+  renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockIsVersionCompatible).toHaveBeenCalledWith('100.0.0');
+  expect(mockWhenAppUnlocked).not.toHaveBeenCalled();
+  expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+it('checks travel mode again after waiting to open an ID-less launch', async () => {
+  const unlock = Promise.withResolvers<void>();
+  mockWhenAppUnlocked.mockReturnValue(unlock.promise);
+  mockGetLaunchOptions.mockResolvedValue({
+    localNotification: {
+      userInfo: { title: 'Synthetic title', content: 'Synthetic body' },
+    },
+  });
+  renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockWhenAppUnlocked).toHaveBeenCalledTimes(1);
+  mockIsMaskingDataSync.mockReturnValue(true);
+  await act(async () => unlock.resolve());
+  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(mockHandleColdStartByNotification).not.toHaveBeenCalled();
+});
+
+it('retries cold-start RPC failures with the same intent and a bounded budget', async () => {
+  mockColdStartByNotification.localLaunchNotification = {
+    ...mockLocalNotification,
+  };
+  mockHandleColdStartByNotification.mockRejectedValue(
+    new Error('synthetic RPC failure'),
+  );
+  renderHook(useInitialNotification);
+  await advance(10_000);
+  expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(4);
+  expect(mockHandleColdStartByNotification.mock.calls).toEqual(
+    Array(4).fill(mockHandleColdStartByNotification.mock.calls[0]),
+  );
+  expect(mockColdStartByNotification.localLaunchNotification).toEqual(
+    mockLocalNotification,
+  );
+});
+
+it('pulls after mounting and retries a routing failure then a lost confirmation without repeating navigation', async () => {
+  const click = {
+    deliveryId: 'lost-wake',
+    notificationId: 'test-id',
+    message: undefined,
+  };
+  mockGetPending.mockResolvedValue(click);
+  mockNavigate.mockRejectedValueOnce(new Error('synthetic routing failure'));
+  mockConfirm.mockRejectedValueOnce(
+    new Error('synthetic confirmation failure'),
+  );
+  mockConfirm.mockImplementationOnce(async () => {
+    mockGetPending.mockResolvedValue(undefined);
+  });
+
+  const { unmount } = renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockConfirm).not.toHaveBeenCalled();
+
+  await advance(250);
+  expect(mockNavigate).toHaveBeenCalledTimes(2);
+  expect(mockConfirm).toHaveBeenCalledTimes(1);
+
+  unmount();
+  renderHook(useInitialNotification);
+  await advance(1500);
+  expect(mockNavigate).toHaveBeenCalledTimes(2);
+  expect(mockConfirm).toHaveBeenCalledTimes(2);
+  expect(mockConfirm).toHaveBeenLastCalledWith({
+    deliveryId: click.deliveryId,
+    handled: true,
+  });
+});
+
+it('defers a pending click if travel mode starts while waiting for unlock', async () => {
+  const unlock = Promise.withResolvers<void>();
+  mockWhenAppUnlocked.mockReturnValue(unlock.promise);
+  mockGetPending.mockResolvedValueOnce({
+    deliveryId: 'locked-click',
+    notificationId: 'test-id',
+    message: undefined,
+  });
+  renderHook(useInitialNotification);
+  await advance(350);
+  appEventBus.emit(EAppEventBusNames.PendingNotificationClick, undefined);
+  expect(mockConfirm).not.toHaveBeenCalled();
+  mockIsMaskingDataSync.mockReturnValue(true);
+  await act(async () => unlock.resolve());
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await advance(4250);
+  expect(mockConfirm).not.toHaveBeenCalled();
+  expect(mockGetPending).toHaveBeenCalledTimes(1);
+});
+
+it('skips pulls at masked startup and stops retrying if masking starts after a pull failure', async () => {
+  mockIsMaskingDataSync.mockReturnValue(true);
+  renderHook(useInitialNotification);
+  await advance(4600);
+  expect(mockGetPending).not.toHaveBeenCalled();
+  expect(mockHandleColdStartByNotification).not.toHaveBeenCalled();
+
+  mockIsMaskingDataSync.mockReturnValue(false);
+  mockGetPending.mockRejectedValueOnce(new Error('Synthetic RPC failure'));
+  await act(async () => {
+    appEventBus.emit(EAppEventBusNames.PendingNotificationClick, undefined);
+  });
+  expect(mockGetPending).toHaveBeenCalledTimes(1);
+  mockIsMaskingDataSync.mockReturnValue(true);
+  await advance(4250);
+  expect(mockGetPending).toHaveBeenCalledTimes(1);
+  expect(mockConfirm).not.toHaveBeenCalled();
+});
+
+function queueClicks(...clicks: IPendingNotificationClick[]) {
+  mockGetPending.mockImplementation(async () => clicks[0]);
+  mockConfirm.mockImplementation(async ({ deliveryId }) => {
+    expect(deliveryId).toBe(clicks[0]?.deliveryId);
+    clicks.shift();
+  });
+}
+
+function clickWithMode(
+  notificationId: string,
+  mode: ENotificationPushMessageMode,
+  payload: unknown,
+): IPendingNotificationClick {
+  return {
+    notificationId,
+    deliveryId: `delivery-${notificationId}`,
+    message: {
+      extras: { mode, payload },
+    } as IPendingNotificationClick['message'],
+  };
+}
+
+function useRealNotificationRouter() {
+  const { navigateToNotificationDetail } =
+    jest.requireActual<INotificationRouter>(
+      '@onekeyhq/shared/src/utils/notificationsUtils',
+    ).default;
+  mockNavigate.mockImplementation(navigateToNotificationDetail);
+  const navigation = createNavigationContainerRef<ParamListBase>();
+  jest.spyOn(navigation, 'isReady').mockReturnValue(true);
+  jest.spyOn(navigation, 'getState').mockReturnValue({
+    key: 'fixture-stack',
+    index: 0,
+    routeNames: [ERootRoutes.Main],
+    routes: [{ key: 'fixture-main', name: ERootRoutes.Main }],
+    stale: false,
+    type: 'stack',
+  });
+  jest.replaceProperty(appGlobals, '$navigationRef', {
+    current: navigation,
+  });
+}
+
+it('waits for support to open, retries a failure, and records one click', async () => {
+  useRealNotificationRouter();
+  const click = clickWithMode(
+    'support',
+    ENotificationPushMessageMode.command,
+    JSON.stringify({
+      action: ENotificationCommand.openSupportConversation,
+      conversationId: '42',
+    }),
+  );
+  queueClicks(click);
+  const firstAttempt = Promise.withResolvers<boolean>();
+  const open = jest.fn();
+  mockOpenSupportConversation
+    .mockReturnValueOnce(firstAttempt.promise)
+    .mockImplementationOnce(async () => {
+      open();
+      return true;
+    });
+
+  renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockOpenSupportConversation).toHaveBeenCalledWith('42');
+  expect(mockConfirm).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+
+  await act(async () =>
+    firstAttempt.reject(new Error('Synthetic open failure')),
+  );
+  expect(mockConfirm).not.toHaveBeenCalled();
+  await advance(251);
+  expect(mockOpenSupportConversation).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(mockConfirm).toHaveBeenCalledTimes(1);
+  expect(mockConfirm).toHaveBeenCalledWith({
+    deliveryId: click.deliveryId,
+    handled: true,
+  });
+  expect(mockNotificationItemClicked).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ENotificationPushMessageMode.page,
+  ENotificationPushMessageMode.dialog,
+])(
+  'awaits async page routing before acknowledging it or processing the next mode %s',
+  async (nextMode) => {
+    useRealNotificationRouter();
+    const first = clickWithMode(
+      'first-page',
+      ENotificationPushMessageMode.page,
+      '{"screen":"first-page"}',
+    );
+    const second = clickWithMode(
+      'second-route',
+      nextMode,
+      '{"screen":"second-page","title":"Fixture dialog"}',
+    );
+    queueClicks(first, second);
+
+    const firstPage = Promise.withResolvers<void>();
+    const processPage = jest.fn().mockReturnValueOnce(firstPage.promise);
+    const dialog = jest.fn();
+    const unregister = registerNotificationPageNavigationProcessor(
+      processPage,
+      undefined,
+      { [EAppEventBusNames.ShowNotificationViewDialog]: dialog },
+    );
+    try {
+      renderHook(useInitialNotification);
+      await advance(350);
+      expect(processPage).toHaveBeenCalledTimes(1);
+      expect(processPage).toHaveBeenCalledWith(
+        expect.objectContaining({ payload: { screen: 'first-page' } }),
+        true,
+      );
+      expect(dialog).not.toHaveBeenCalled();
+      expect(mockConfirm).not.toHaveBeenCalled();
+
+      await act(async () => firstPage.resolve());
+      expect(mockConfirm.mock.calls).toEqual([
+        [{ deliveryId: first.deliveryId, handled: true }],
+        [{ deliveryId: second.deliveryId, handled: true }],
+      ]);
+      if (nextMode === ENotificationPushMessageMode.page) {
+        expect(processPage).toHaveBeenCalledTimes(2);
+        expect(dialog).not.toHaveBeenCalled();
+      } else {
+        expect(processPage).toHaveBeenCalledTimes(1);
+        expect(dialog).toHaveBeenCalledWith({
+          payload: { screen: 'second-page', title: 'Fixture dialog' },
+        });
+      }
+    } finally {
+      unregister();
+    }
+  },
+);
+
+it('discards an invalid URL payload without retrying and releases an exhausted route without acknowledging it', async () => {
+  useRealNotificationRouter();
+  const invalid = clickWithMode(
+    'invalid-url',
+    ENotificationPushMessageMode.openInBrowser,
+    { url: 'https://example.com' },
+  );
+  const failing = clickWithMode(
+    'failing-page',
+    ENotificationPushMessageMode.page,
+    '{"screen":"failing-page"}',
+  );
+  const valid = clickWithMode(
+    'valid-dialog',
+    ENotificationPushMessageMode.dialog,
+    '{"title":"Fixture dialog"}',
+  );
+  queueClicks(invalid, failing, valid);
+  const processPage = jest
+    .fn()
+    .mockRejectedValue(new OneKeyLocalError('Synthetic page failure'));
+  const dialog = jest.fn();
+  const unregister = registerNotificationPageNavigationProcessor(
+    processPage,
+    undefined,
+    { [EAppEventBusNames.ShowNotificationViewDialog]: dialog },
+  );
+  try {
+    renderHook(useInitialNotification);
+    await advance(350);
+    expect(mockConfirm.mock.calls).toEqual([
+      [{ deliveryId: invalid.deliveryId, handled: false }],
+    ]);
+    expect(processPage).toHaveBeenCalledTimes(1);
+    expect(dialog).not.toHaveBeenCalled();
+
+    await advance(4250);
+    expect(processPage).toHaveBeenCalledTimes(4);
+    expect(
+      mockNotificationItemClicked.mock.calls.filter(
+        ([notificationId]) => notificationId === failing.notificationId,
+      ),
+    ).toHaveLength(1);
+    expect(dialog).toHaveBeenCalledTimes(1);
+    expect(mockConfirm.mock.calls.slice(1)).toEqual([
+      [{ deliveryId: failing.deliveryId, handled: false, failed: true }],
+      [{ deliveryId: valid.deliveryId, handled: true }],
+    ]);
   } finally {
-    jest.useRealTimers();
+    unregister();
   }
+});
+
+it.each([
+  ['dialog', false],
+  ['order', false],
+  ['dialog', true],
+  ['order', true],
+] as const)(
+  'waits for %s execution with retry exhaustion %s',
+  async (route, exhausts) => {
+    useRealNotificationRouter();
+    const isDialog = route === 'dialog';
+    const click = clickWithMode(
+      `foreground-${route}-${exhausts}`,
+      isDialog
+        ? ENotificationPushMessageMode.dialog
+        : ENotificationPushMessageMode.command,
+      JSON.stringify(
+        isDialog
+          ? {
+              title: 'Fixture dialog',
+              onConfirm: {
+                actionType: ENotificationViewDialogActionType.openInBrowser,
+                payload: 'https://example.com',
+              },
+            }
+          : {
+              action: ENotificationCommand.openHardwareSalesOrder,
+              data: { orderId: 'fixture-order' },
+            },
+      ),
+    );
+    queueClicks(click);
+    const failedOrder = Promise.withResolvers<void>();
+    const presented = jest.fn();
+    const failure = new Error('Synthetic presentation failure');
+    const throwPresentationError = () => {
+      throw failure;
+    };
+    mockShowDialog
+      .mockImplementationOnce(throwPresentationError)
+      .mockImplementation(exhausts ? throwPresentationError : presented);
+    mockOpenHardwareSalesOrderDetail
+      .mockReturnValueOnce(failedOrder.promise)
+      .mockImplementation(async () => {
+        if (exhausts) throw failure;
+        presented();
+      });
+    const processor = isDialog
+      ? mockShowDialog
+      : mockOpenHardwareSalesOrderDetail;
+
+    render(createElement(NotificationHandlerContainer));
+    await advance(350);
+    expect(processor).toHaveBeenCalledTimes(1);
+    if (!isDialog) {
+      expect(processor).toHaveBeenCalledWith('fixture-order', true);
+      expect(mockConfirm).not.toHaveBeenCalled();
+      await act(async () => failedOrder.reject(failure));
+    }
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(presented).not.toHaveBeenCalled();
+
+    await advance(250);
+    expect(processor).toHaveBeenCalledTimes(2);
+    if (exhausts) {
+      expect(mockConfirm).not.toHaveBeenCalled();
+      await advance(4000);
+      expect(processor).toHaveBeenCalledTimes(4);
+      expect(presented).not.toHaveBeenCalled();
+      expect(mockConfirm.mock.calls).toEqual([
+        [{ deliveryId: click.deliveryId, handled: false, failed: true }],
+      ]);
+    } else {
+      expect(presented).toHaveBeenCalledTimes(1);
+      expect(mockConfirm.mock.calls).toEqual([
+        [{ deliveryId: click.deliveryId, handled: true }],
+      ]);
+    }
+    expect(mockNotificationItemClicked).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('recovers on remount when the unlock broadcast arrives before the lock-state RPC reply', async () => {
+  const { whenAppUnlocked } = jest.requireActual<
+    typeof import('../../../utils/passwordUtils')
+  >('../../../utils/passwordUtils');
+  mockWhenAppUnlocked.mockImplementation(whenAppUnlocked);
+  const originalLockRead = Promise.withResolvers<boolean>();
+  const remountedLockRead = Promise.withResolvers<boolean>();
+  mockIsAppLocked
+    .mockReturnValueOnce(originalLockRead.promise)
+    .mockReturnValueOnce(remountedLockRead.promise)
+    .mockResolvedValueOnce(false);
+  const click = clickWithMode(
+    'unlock-race',
+    ENotificationPushMessageMode.dialog,
+    '{}',
+  );
+  queueClicks(click);
+  const { unmount } = renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockIsAppLocked).toHaveBeenCalledTimes(1);
+  unmount();
+  renderHook(useInitialNotification);
+  await advance(350);
+  expect(mockIsAppLocked).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
+    remountedLockRead.resolve(true);
+  });
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await advance(100);
+  expect(mockIsAppLocked).toHaveBeenCalledTimes(3);
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockConfirm.mock.calls).toEqual([
+    [{ deliveryId: click.deliveryId, handled: true }],
+  ]);
+
+  await act(async () => originalLockRead.resolve(true));
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
 });

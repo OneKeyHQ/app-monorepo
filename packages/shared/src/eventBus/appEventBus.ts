@@ -773,6 +773,7 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.ShowNotificationViewDialog]: {
     payload: INotificationViewDialogPayload;
   };
+  [EAppEventBusNames.PendingNotificationClick]: undefined;
   [EAppEventBusNames.ShowNotificationPageNavigation]: {
     payload: {
       screen: string;

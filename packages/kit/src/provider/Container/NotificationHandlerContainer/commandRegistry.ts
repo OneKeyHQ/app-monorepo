@@ -3,20 +3,28 @@ import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IInviteRewardRouteParams } from '@onekeyhq/shared/src/routes';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { ENotificationCommand } from '@onekeyhq/shared/types/notification';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
 
 type ICommandContext = {
-  toInviteRewardPage: (params?: IInviteRewardRouteParams) => Promise<void>;
-  openHardwareSalesOrderDetail: (orderId: string) => Promise<void>;
+  toInviteRewardPage: (
+    params?: IInviteRewardRouteParams,
+    isForegroundDelivery?: boolean,
+  ) => Promise<boolean | void>;
+  openHardwareSalesOrderDetail: (
+    orderId: string,
+    isForegroundDelivery?: boolean,
+  ) => Promise<void>;
 };
 
 type ICommandHandler = (params: {
   context: ICommandContext;
   data?: Record<string, unknown>;
-}) => void | Promise<void>;
+  isForegroundDelivery?: boolean;
+}) => boolean | void | Promise<boolean | void>;
 
 const notificationCommandRegistry: Record<string, ICommandHandler> = {
   // The validated conversation id waits in bg until a foreground claims it.
@@ -33,8 +41,14 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
         return;
       }
     }
+    if (travelModeManager.isMaskingDataSync()) {
+      return;
+    }
     // Claim only after unlock so a foreground closed while locked keeps it.
     await whenAppUnlocked();
+    if (travelModeManager.isMaskingDataSync()) {
+      return;
+    }
     const pending =
       await backgroundApiProxy.serviceNotification.takePendingSupportConversation();
     defaultLogger.notification.support.supportReplyClaimed({
@@ -46,19 +60,28 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
     }
     await showIntercom({ conversationId: pending.conversationId });
   },
-  [ENotificationCommand.openRewardDistributionHistoryModal]: ({ context }) => {
+  [ENotificationCommand.openRewardDistributionHistoryModal]: ({
+    context,
+    isForegroundDelivery,
+  }) => {
     // Payout history belongs to the invite tab, so open it under that tab
     // rather than the one the user last left.
-    void context.toInviteRewardPage({
+    const params: IInviteRewardRouteParams = {
       tab: 'invite',
       showRewardDistributionHistory: true,
-    });
+    };
+    return context.toInviteRewardPage(params, isForegroundDelivery);
   },
-  [ENotificationCommand.openHardwareSalesOrder]: ({ context, data }) => {
-    const orderId = data?.orderId as string;
-    if (orderId) {
-      void context.openHardwareSalesOrderDetail(orderId);
+  [ENotificationCommand.openHardwareSalesOrder]: ({
+    context,
+    data,
+    isForegroundDelivery,
+  }) => {
+    const orderId = data?.orderId;
+    if (typeof orderId !== 'string' || !orderId.trim()) {
+      return false;
     }
+    return context.openHardwareSalesOrderDetail(orderId, isForegroundDelivery);
   },
 };
 
@@ -66,12 +89,16 @@ export async function executeNotificationCommand(
   action: string,
   context: ICommandContext,
   data?: Record<string, unknown>,
+  isForegroundDelivery?: boolean,
 ): Promise<boolean> {
-  const handler = notificationCommandRegistry[action];
-  if (!handler) {
-    console.warn(`[Notification] Unknown action: ${action}`);
+  if (!Object.hasOwn(notificationCommandRegistry, action)) {
     return false;
   }
-  await handler({ context, data });
-  return true;
+  return (
+    (await notificationCommandRegistry[action]({
+      context,
+      data,
+      isForegroundDelivery,
+    })) !== false
+  );
 }

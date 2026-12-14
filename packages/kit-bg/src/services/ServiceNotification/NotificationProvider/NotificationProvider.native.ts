@@ -80,15 +80,16 @@ export default class NotificationProvider extends NotificationProviderBase {
     // registered with entity.types = 0. As a result, Expo can be the sole click
     // callback for WebSocket-scheduled local notifications on iOS; when dual
     // delivery occurs (e.g. chained Expo + JPush delegates or cold-start launch
-    // options + JPush queue replay), ServiceNotification.onNotificationClicked
-    // deduplicates by notificationId within a short TTL window.
+    // options + JPush queue replay), ServiceNotification correlates the channels.
     addNotificationResponseReceivedListener(async (event) => {
       const data = event?.notification?.request?.content?.data as
         | IJPushNotificationLocalEvent
         | undefined;
       defaultLogger.notification.common.consoleLog(
         'native addNotificationResponseReceivedListener',
-        event.actionIdentifier, // TODO notification_closed
+        event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER
+          ? DEFAULT_ACTION_IDENTIFIER
+          : 'otherAction',
       );
       if (data && event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) {
         const notificationId =
@@ -109,10 +110,11 @@ export default class NotificationProvider extends NotificationProviderBase {
           notificationId,
           params: showParams,
           eventSource: 'notificationClick',
+          nativeSource: 'expo',
         });
-        await this.removeNotification({
-          notificationId,
-        });
+        if (!platformEnv.isNativeIOS) {
+          await this.removeNotification({ notificationId });
+        }
       }
     });
     setNotificationHandler({

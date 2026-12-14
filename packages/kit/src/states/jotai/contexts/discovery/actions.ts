@@ -1292,12 +1292,14 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         navigation: _navigation,
         webSite,
         dApp,
+        awaitOpen,
       }: {
         navigation?: ReturnType<typeof useAppNavigation>;
         useCurrentWindow?: boolean;
         tabId?: string;
         webSite?: IMatchDAppItemType['webSite'];
         dApp?: IMatchDAppItemType['dApp'];
+        awaitOpen?: boolean;
       },
     ) => {
       const url = dApp?.url ?? webSite?.url;
@@ -1336,6 +1338,9 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       const openDApp = async () => {
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
         if (!isBrowserDataReady) {
+          if (awaitOpen) {
+            throw new OneKeyLocalError('Notification browser is not ready');
+          }
           return false;
         }
 
@@ -1364,6 +1369,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         return opened;
       };
 
+      let opening: Promise<boolean | void>;
       if (needsSwitchTab) {
         const targetTab = platformEnv.isDesktop
           ? ETabRoutes.MultiTabBrowser
@@ -1392,7 +1398,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         // dismiss + tab switch + Main re-attach in one UIKit tick, creating
         // orphan RNSScreenStack instances on iOS that accumulate across
         // repeated search→open cycles and eventually freeze the UI.
-        void (async () => {
+        opening = (async () => {
           await switchTabAsync(targetTab);
           if (platformEnv.isNative) {
             clearPendingDiscoveryUrl();
@@ -1402,7 +1408,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
               shouldConsumePendingUrl: false,
             });
           }
-          await openDApp();
+          return openDApp();
         })();
       } else {
         // Already on Discovery/MultiTabBrowser — still emit the event to
@@ -1415,8 +1421,12 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
             shouldConsumePendingUrl: false,
           });
         }
-        void openDApp();
+        opening = openDApp();
       }
+      if (awaitOpen) {
+        return opening;
+      }
+      void opening;
     },
   );
 

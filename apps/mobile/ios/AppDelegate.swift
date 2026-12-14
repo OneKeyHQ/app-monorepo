@@ -1451,9 +1451,9 @@ extension AppDelegate:JPUSHRegisterDelegate {
     if (response.notification.request.trigger?.isKind(of: UNPushNotificationTrigger.self) == true) {
       JPUSHService.handleRemoteNotification(userInfo)
       NotificationCenter.default.post(name: NSNotification.Name(J_APNS_NOTIFICATION_OPENED_EVENT), object: userInfo)
-      NitroModuleBridge.logInfo("App", "clicked remote notification: \(userInfo)")
+      NitroModuleBridge.logInfo("App", "clicked remote notification")
     } else {
-      NitroModuleBridge.logInfo("App", "clicked local notification: \(userInfo)")
+      NitroModuleBridge.logInfo("App", "clicked local notification")
       NotificationCenter.default.post(name: NSNotification.Name(J_LOCAL_NOTIFICATION_OPENED_EVENT), object: userInfo)
     }
 

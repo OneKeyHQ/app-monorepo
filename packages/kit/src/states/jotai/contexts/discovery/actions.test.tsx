@@ -1192,14 +1192,16 @@ describe('useBrowserTabActions', () => {
     });
 
     act(() => {
-      result.current.handleOpenWebSite({
-        webSite: {
-          title: 'Referral',
-          url: referralUrl,
-          logo: undefined,
-          sortIndex: undefined,
-        },
-      });
+      expect(
+        result.current.handleOpenWebSite({
+          webSite: {
+            title: 'Referral',
+            url: referralUrl,
+            logo: undefined,
+            sortIndex: undefined,
+          },
+        }),
+      ).toBeUndefined();
     });
 
     expect(mockHandleDeepLinkUrl).toHaveBeenCalledWith({ url: referralUrl });
@@ -1286,7 +1288,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      result.current.actions.handleOpenWebSite({
+      await result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1361,7 +1363,7 @@ describe('useBrowserTabActions', () => {
     );
 
     await act(async () => {
-      result.current.actions.handleOpenWebSite({
+      await result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1438,7 +1440,7 @@ describe('useBrowserTabActions', () => {
     );
 
     await act(async () => {
-      result.current.actions.handleOpenWebSite({
+      await result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1767,7 +1769,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      result.current.actions.handleOpenWebSite({
+      await result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1795,6 +1797,49 @@ describe('useBrowserTabActions', () => {
         isActive: true,
       }),
     );
+  });
+
+  it('reports a failed notification DApp tab switch and opens the DApp once on retry', async () => {
+    const failure = new Error('Synthetic tab switch failure');
+    mockSwitchTabAsync.mockRejectedValueOnce(failure);
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+        return { actions, tabs: webTabs.tabs };
+      },
+      { wrapper: createWrapper() },
+    );
+    const open = () =>
+      result.current.actions.handleOpenWebSite({
+        awaitOpen: true,
+        webSite: {
+          url: 'https://example.com',
+          title: 'Example',
+          logo: undefined,
+          sortIndex: undefined,
+        },
+      });
+    const opened = () =>
+      result.current.tabs.filter((tab) => tab.url === 'https://example.com');
+
+    await act(async () => {
+      await expect(open()).rejects.toBe(failure);
+    });
+    expect(opened()).toHaveLength(0);
+    await act(async () => {
+      await expect(open()).resolves.toBe(true);
+    });
+    expect(opened()).toHaveLength(1);
   });
 
   it('opens a native search result when stored browser tabs fail to hydrate', async () => {
@@ -1837,7 +1882,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      result.current.actions.handleOpenWebSite({
+      await result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1911,7 +1956,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      result.current.actions.handleOpenWebSite({
+      await result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',

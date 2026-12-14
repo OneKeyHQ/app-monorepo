@@ -1,6 +1,7 @@
 import { addNotificationResponseReceivedListener } from 'expo-notifications';
 import { io } from 'socket.io-client';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import notificationsUtils from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -46,6 +47,7 @@ jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({}));
 jest.mock('@react-navigation/native', () => ({}));
 jest.mock('../../states/jotai/atoms', () => ({
   notificationsDevSettingsPersistAtom: { get: jest.fn() },
+  notificationsReadedAtom: { set: jest.fn(async () => undefined) },
   settingsPersistAtom: {
     get: jest.fn(async () => ({ instanceId: 'test-instance' })),
   },
@@ -87,18 +89,22 @@ describe('ServiceNotification provider initialization on iOS', () => {
     const focus = jest.spyOn(NotificationProvider.prototype, 'showAndFocusApp');
     const subscribe = jest.spyOn(NotificationEventEmitter.prototype, 'on');
     jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
-    jest
+    const navigate = jest
       .spyOn(notificationsUtils, 'navigateToNotificationDetail')
-      .mockResolvedValue(undefined);
+      .mockResolvedValue(true);
     jest
       .spyOn(service, 'getClient')
       .mockRejectedValue(new Error('Unexpected HTTP fallback'));
+    jest.spyOn(service, 'refreshBadgeFromServer').mockResolvedValue(undefined);
 
     const click = service.handleColdStartByNotification({
       notificationId: 'cold-start',
       params: undefined,
     });
-    await service.init();
+    const init = service.init();
+    const bootstrapProvider = service.getNotificationProvider();
+    await Promise.resolve();
+    await Promise.resolve();
     const pendingProviders = getProvider.mock.results
       .filter((result) => result.type === 'return')
       .map(({ value }) => value);
@@ -106,7 +112,19 @@ describe('ServiceNotification provider initialization on iOS', () => {
 
     devSettings.resolve({});
     const [provider, ...otherProviders] = await Promise.all(pendingProviders);
-    await click;
+    await Promise.all([click, init]);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(service.isColdStartByNotificationDone).toBe(false);
+    const pending = await service.getPendingNotificationClick();
+    if (!pending) {
+      throw new OneKeyLocalError('Expected a pending cold-start notification');
+    }
+    await service.confirmNotificationClick({
+      deliveryId: pending.deliveryId,
+      handled: true,
+    });
+    await Promise.resolve();
+    expect(service.isColdStartByNotificationDone).toBe(true);
 
     expect(io).toHaveBeenCalledTimes(1);
     expect(addNotificationResponseReceivedListener).toHaveBeenCalledTimes(1);
@@ -114,15 +132,20 @@ describe('ServiceNotification provider initialization on iOS', () => {
     expect(subscribe).toHaveBeenCalledTimes(5);
     expect(focus).toHaveBeenCalledTimes(1);
     expect(focus.mock.contexts[0]).toBe(provider);
-    expect(mockEmitWithAck).toHaveBeenCalledTimes(1);
-    expect(mockEmitWithAck).toHaveBeenCalledWith(EAppSocketEventNames.ack, {
-      msgId: 'cold-start',
-      action: ENotificationPushMessageAckAction.clicked,
-    });
+    expect(mockEmitWithAck).toHaveBeenCalledTimes(2);
+    expect(mockEmitWithAck).toHaveBeenNthCalledWith(
+      1,
+      EAppSocketEventNames.ack,
+      {
+        msgId: 'cold-start',
+        action: ENotificationPushMessageAckAction.clicked,
+      },
+    );
     for (const otherProvider of otherProviders) {
       expect(otherProvider).toBe(provider);
     }
     await expect(service.getNotificationProvider()).resolves.toBe(provider);
+    await expect(bootstrapProvider).resolves.toBe(provider);
     expect(getDevSettings).toHaveBeenCalledTimes(1);
     expect(settingsPersistAtom.get).toHaveBeenCalledTimes(1);
   });
@@ -152,5 +175,37 @@ describe('ServiceNotification provider initialization on iOS', () => {
     expect(addNotificationResponseReceivedListener).toHaveBeenCalledTimes(1);
     expect(io).not.toHaveBeenCalled();
     expect(PushProviderJPush).not.toHaveBeenCalled();
+  });
+
+  it('shares click preparation failures and retries the same ID before the repeat window expires', async () => {
+    const error = new Error('synthetic failure');
+    jest.spyOn(Date, 'now').mockReturnValue(10_000);
+    getDevSettings.mockRejectedValueOnce(error);
+    jest.spyOn(timerUtils, 'wait').mockResolvedValue(undefined);
+    const input = { notificationId: 'cold-start-retry', params: undefined };
+
+    const failures = await Promise.allSettled([
+      service.handleColdStartByNotification(input),
+      service.onNotificationClicked({ ...input, nativeSource: 'jpush' }),
+    ]);
+    expect(failures).toEqual([
+      { status: 'rejected', reason: error },
+      { status: 'rejected', reason: error },
+    ]);
+    expect(service.isColdStartByNotificationDone).toBe(false);
+    await expect(
+      service.getPendingNotificationClick(),
+    ).resolves.toBeUndefined();
+    expect(getDevSettings).toHaveBeenCalledTimes(1);
+
+    jest.mocked(Date.now).mockReturnValue(10_100);
+    await service.handleColdStartByNotification(input);
+    expect(service.isColdStartByNotificationDone).toBe(false);
+    await expect(service.getPendingNotificationClick()).resolves.toMatchObject({
+      notificationId: input.notificationId,
+    });
+    expect(getDevSettings).toHaveBeenCalledTimes(2);
+    expect(addNotificationResponseReceivedListener).toHaveBeenCalledTimes(1);
+    expect(mockEmitWithAck).not.toHaveBeenCalled();
   });
 });

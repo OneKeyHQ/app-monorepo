@@ -217,6 +217,7 @@ export class PushProviderJPush extends PushProviderBase {
     if (notificationEventType === 'notificationOpened') {
       this.eventEmitter.emit(EPushProviderEventNames.notification_clicked, {
         notificationId: msgId,
+        nativeSource: 'jpush',
         params: {
           notificationId: msgId,
           title: payload.title,
@@ -231,20 +232,24 @@ export class PushProviderJPush extends PushProviderBase {
   private handleNotification = (
     notification: IJPushNotificationRemoteEvent,
   ) => {
-    defaultLogger.notification.jpush.consoleLog(
-      'JPush 收到远程推送:',
-      notification,
-    );
+    if (notification.notificationEventType !== 'notificationOpened') {
+      defaultLogger.notification.jpush.consoleLog(
+        'JPush 收到远程推送:',
+        notification,
+      );
+    }
     this.baseHandleNotification({ notification });
   };
 
   private handleLocalNotification = (
     notification: IJPushNotificationLocalEvent,
   ) => {
-    defaultLogger.notification.jpush.consoleLog(
-      'JPush 收到本地推送:',
-      notification,
-    );
+    if (notification.notificationEventType !== 'notificationOpened') {
+      defaultLogger.notification.jpush.consoleLog(
+        'JPush 收到本地推送:',
+        notification,
+      );
+    }
     this.baseHandleNotification({
       notification,
       ignoreNotificationArrived: true, // websocket will handle received notification

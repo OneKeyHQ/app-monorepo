@@ -1,6 +1,8 @@
 import {
   DEFAULT_ACTION_IDENTIFIER,
   addNotificationResponseReceivedListener,
+  cancelScheduledNotificationAsync,
+  dismissNotificationAsync,
 } from 'expo-notifications';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -135,6 +137,8 @@ describe('NotificationProvider.native Expo local-tap delivery', () => {
       'native addNotificationResponseReceivedListener',
       DEFAULT_ACTION_IDENTIFIER,
     );
+    expect(cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+    expect(dismissNotificationAsync).not.toHaveBeenCalled();
   });
 
   it('keeps Expo response emission on iOS when JPush is disabled or on Mac Catalyst', async () => {
@@ -184,5 +188,9 @@ describe('NotificationProvider.native Expo local-tap delivery', () => {
 
     expect(mockPushProviderJPushCtor).toHaveBeenCalledTimes(1);
     expect(clickedSpy).toHaveBeenCalledTimes(1);
+    expect(cancelScheduledNotificationAsync).toHaveBeenCalledWith(
+      'msg-local-1',
+    );
+    expect(dismissNotificationAsync).toHaveBeenCalledWith('msg-local-1');
   });
 });

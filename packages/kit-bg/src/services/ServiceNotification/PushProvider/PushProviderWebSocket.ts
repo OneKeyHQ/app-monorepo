@@ -345,10 +345,9 @@ export class PushProviderWebSocket extends PushProviderBase {
         return !!r;
       }
       return false;
-    } catch (error) {
+    } catch {
       defaultLogger.notification.websocket.consoleLog(
-        'WebSocket ackMessage error',
-        error,
+        'WebSocket ackMessage failed',
       );
       return false;
     }

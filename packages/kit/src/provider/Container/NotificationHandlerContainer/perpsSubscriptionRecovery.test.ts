@@ -67,4 +67,17 @@ describe('recoverPerpsSubscriptionsAfterNavigation', () => {
       }),
     ).resolves.toBe(false);
   });
+
+  it('absorbs an async recovery failure after the page has navigated', async () => {
+    await expect(
+      recoverPerpsSubscriptionsAfterNavigation({
+        isAppVisible: () => true,
+        isAppLocked: async () => false,
+        readDisabledCount: async () => 7,
+        recover: async () => {
+          throw new OneKeyLocalError('recovery RPC unavailable');
+        },
+      }),
+    ).resolves.toBe(false);
+  });
 });
