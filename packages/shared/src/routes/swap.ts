@@ -119,6 +119,8 @@ export type IModalSwapParamList = {
     orderItem?: ISwapTwapLocalOrder;
     storeName: EJotaiContextStoreNames;
     onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
+    // False where the form the history belongs to takes no TWAP order.
+    canTradeAgain?: boolean;
   };
   [EModalSwapRoutes.SwapToAnotherAddress]: {
     storeName: EJotaiContextStoreNames;

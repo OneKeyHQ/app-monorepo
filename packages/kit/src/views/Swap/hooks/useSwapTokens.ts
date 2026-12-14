@@ -842,7 +842,6 @@ export function useSwapTokenList(
       const resultCount = currentTokensRef.current.length;
 
       defaultLogger.swap.tokenSelectorSearch.swapTokenSelectorSearch({
-        query: keywords,
         resultCount,
         networkId,
         networkName: currentSelectNetwork?.isAllNetworks

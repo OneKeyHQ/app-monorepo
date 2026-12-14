@@ -226,9 +226,7 @@ describe('the login button on the network fee notice', () => {
     expect(within(notice).getByText(balanceNotice.title)).toBeTruthy();
     expect(notice.dataset.type).toBe('success');
     expect(notice.dataset.icon).toBe('GiftOutline');
-    expect(within(notice).getByTestId('notice-description').textContent).toBe(
-      balanceNotice.description,
-    );
+    expect(within(notice).queryByTestId('notice-description')).toBeNull();
     expect(
       within(notice)
         .getAllByRole('button')
@@ -262,6 +260,10 @@ describe('the login button on the network fee notice', () => {
     expect(screen.getAllByRole('button')).toHaveLength(1);
     expect(screen.getByRole('button', { name: '充值' })).toBeTruthy();
     expect(screen.getByTestId('fee-notice').dataset.type).toBe('critical');
+    expect(
+      within(screen.getByTestId('fee-notice')).getByTestId('notice-description')
+        .textContent,
+    ).toBe(balanceNotice.description);
 
     rerender(<TxFeeSubsidyLoginNotice {...props} loginAvailable={false} />);
     expect(screen.queryByTestId('fee-notice')).toBeNull();

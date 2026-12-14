@@ -938,6 +938,10 @@ export interface ISwapState {
   // (selling a stock token). Known without a quote, so the disabled label
   // shows at once instead of the quote-loading state.
   isBalanceInsufficient?: boolean;
+  // The selected account has no address on a traded network: the action
+  // button creates it ("Enable trading on {network}") before anything else.
+  createAddressAction?: ISwapCreateAddressAction;
+  isCreatingAddress?: boolean;
 }
 
 export interface ISwapApproveAllowanceResponse {
@@ -974,6 +978,8 @@ export enum ESwapAlertActionType {
 export interface ISwapAlertActionData {
   num?: number;
   key?: string;
+  // Display name of the network a CREATE_ADDRESS marker is missing an address on.
+  networkName?: string;
   wrappedToken?: ISwapTokenBase;
   account?: {
     walletId: IDBWalletId | undefined;
@@ -981,6 +987,13 @@ export interface ISwapAlertActionData {
     indexedAccountId: string | undefined;
     deriveType: IAccountDeriveTypes;
   };
+}
+export interface ISwapCreateAddressAction {
+  directionType: ESwapDirectionType;
+  key: string | undefined;
+  num: number;
+  networkName: string | undefined;
+  account: NonNullable<ISwapAlertActionData['account']>;
 }
 export interface ISwapAlertState {
   title?: string;
@@ -998,7 +1011,6 @@ export interface ISwapAlertState {
   };
   action?: {
     actionType: ESwapAlertActionType;
-    actionLabel?: string;
     actionData?: ISwapAlertActionData;
     directionType?: ESwapDirectionType;
   };

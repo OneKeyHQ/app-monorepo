@@ -33,6 +33,7 @@ const mockOpenPerpsChartPage = jest.fn<
   [{ coin: string; getIsSplitDetailActive: () => boolean }]
 >(async () => undefined);
 const mockLogError = jest.fn<void, [string]>();
+const mockTokenSync = jest.fn<void, []>();
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -121,6 +122,13 @@ jest.mock(
   '../../../views/Perp/components/FloatingChart/usePerpsFloatingChartAppearance',
   () => ({ usePerpsFloatingChartAppearance: () => mockAppearance }),
 );
+jest.mock(
+  '../../../views/Perp/components/FloatingChart/usePerpsFloatingChartTokenSync',
+  () => ({ usePerpsFloatingChartTokenSync: () => mockTokenSync() }),
+);
+jest.mock('../../../views/Perp/PerpsProviderMirror', () => ({
+  PerpsProviderMirror: ({ children }: { children: ReactNode }) => children,
+}));
 jest.mock('../../../views/Perp/utils/openPerpsChartPage', () => {
   // As a chunk that fails to load: the import rejects, and the next one
   // loads the chunk again.
@@ -159,12 +167,14 @@ describe('floating chart root container', () => {
   });
   afterEach(cleanup);
 
-  it('keeps an open window in the current look', async () => {
+  it('keeps an open window in the current look and on the trade token', async () => {
     const { rerender } = render(<PerpsFloatingChartContainer />);
     expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockTokenSync).not.toHaveBeenCalled();
 
     setState({ isOpen: true, coin: 'BTC' });
     await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    expect(mockTokenSync).toHaveBeenCalled();
 
     const next = { locale: 'zh-CN' } as IFloatingChartAppearance;
     mockAppearance = next;

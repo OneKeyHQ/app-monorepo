@@ -57,6 +57,7 @@ type IEmbeddedSwapProps = {
   pageType?: EPageType.modal;
   singleSwapBridgeHeader?: boolean;
   singleSwapBridgeTitle?: string;
+  swapBridgeOnly?: boolean;
   swapInitParams?: ISwapInitParams;
   reviewContextKey?: string;
   draftOwnerKey?: string;
@@ -332,6 +333,9 @@ function HomeTradePanel({
                   storeName={EJotaiContextStoreNames.swapHomeTradePanel}
                   pageType={EPageType.modal}
                   singleSwapBridgeHeader
+                  // Swap & Bridge only: no Market / Limit selector, and history
+                  // offers no trade again for Limit, TWAP or Stock orders.
+                  swapBridgeOnly
                   singleSwapBridgeTitle={intl.formatMessage({
                     id: ETranslations.global_swap,
                   })}

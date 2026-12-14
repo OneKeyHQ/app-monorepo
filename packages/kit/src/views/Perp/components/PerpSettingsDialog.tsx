@@ -414,8 +414,10 @@ function PerpSettingsMainContent({
 
       <SpotDustingOptOutSetting />
 
-      {/* The desktop chart has these switches in its own menu. */}
-      {isDesktopLayout ? null : (
+      {/* The desktop and native charts have these switches in their own
+          settings. A narrow web or extension window keeps them here: its
+          TradingView chart has no settings to hold them. */}
+      {isDesktopLayout || platformEnv.isNative ? null : (
         <>
           <ListItem
             mx="$0"
