@@ -55,6 +55,7 @@ export type ISwapQuoteEventTotalCount = {
   count: number;
   eventId?: string;
   totalQuoteCountReceived?: boolean;
+  paused?: boolean;
 };
 
 type ISwapQuoteEventStateInput = {
@@ -767,7 +768,7 @@ export function selectSwapPreviousActionableQuote({
     // id. Until that provider responds, the retained result remains display-only
     // and must not disappear when another provider returns first.
     return (
-      isQuoteRequesting &&
+      (isQuoteRequesting || quoteEventTotalCount.paused) &&
       Boolean(quoteEventTotalCount.eventId) &&
       !hasSwapCurrentEventProvider(quote, currentEventProviderKeys)
     );
@@ -865,7 +866,10 @@ export function getSwapQuoteProgressState({
     quoteEventCompleted,
   });
   const hasCurrentQuoteFailure =
-    quoteEventCompleted && hasTerminalQuoteEvent && !hasActionableQuote;
+    quoteEventCompleted &&
+    hasTerminalQuoteEvent &&
+    !hasActionableQuote &&
+    !(quoteEventTotalCount.paused && hasPreviousActionableQuote);
 
   let phase = ESwapQuoteUiPhase.Idle;
   let displayQuote = currentQuote;

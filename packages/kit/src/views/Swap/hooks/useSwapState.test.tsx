@@ -24,8 +24,13 @@ import {
   ProviderJotaiContextSwap,
   swapAlertsAtom,
   swapFromTokenAmountAtom,
+  swapManualSelectQuoteProvidersAtom,
   swapQuoteActionLockAtom,
+  swapQuoteCurrentEventListAtom,
+  swapQuoteCurrentEventProviderKeysAtom,
+  swapQuoteCurrentSelectAtom,
   swapQuoteEventCompletedAtom,
+  swapQuoteEventTotalCountAtom,
   swapQuoteListAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
@@ -41,7 +46,7 @@ import {
   buildSwapBalanceOwner,
 } from '../utils/swapBalanceOwnerUtils';
 
-import { useSwapActionState } from './useSwapState';
+import { useSwapActionState, useSwapQuoteProgressState } from './useSwapState';
 
 import type { useSwapAddressInfo } from './useSwapAccount';
 import type { IXmrSwapPaymentStatus } from './useSwapXmrPaymentCheck';
@@ -376,6 +381,64 @@ it.each([
     expect(result.current.disabled).toBe(true);
   },
 );
+
+it('shows only the previous rate for pending manual A and keeps Review disabled until A responds', () => {
+  const { store, Wrapper } = createWrapper();
+  const retained = {
+    eventId: 'refresh',
+    kind: ESwapQuoteKind.SELL,
+    protocol: EProtocolOfExchange.STOCK,
+    fromTokenInfo: payToken,
+    toTokenInfo: stockToken,
+    fromAmount: '1',
+    toAmount: '3',
+    info: { provider: 'A', providerName: 'A' },
+  };
+  const returned = {
+    ...retained,
+    info: { provider: 'B', providerName: 'B' },
+    toAmount: '2',
+  };
+  store.set(swapFromTokenAmountAtom(), { value: '1', isInput: true });
+  store.set(swapToTokenAmountAtom(), { value: '3', isInput: false });
+  store.set(swapStockSelectedFromTokenBalanceAtom(), '10');
+  store.set(swapManualSelectQuoteProvidersAtom(), {
+    type: 'manual-provider',
+    info: retained.info,
+  });
+  store.set(swapQuoteListAtom(), [retained, returned]);
+  store.set(swapQuoteCurrentEventProviderKeysAtom(), ['B-B']);
+  store.set(swapQuoteEventTotalCountAtom(), {
+    eventId: 'refresh',
+    count: 2,
+    paused: true,
+  });
+  store.set(swapQuoteEventCompletedAtom(), true);
+  const { result } = renderHook(
+    () => ({
+      progress: useSwapQuoteProgressState(),
+      action: useSwapActionState(),
+    }),
+    { wrapper: Wrapper },
+  );
+  expect(store.get(swapQuoteCurrentEventListAtom())).toEqual([returned]);
+  expect(store.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+  expect(result.current.progress.displayQuote).toMatchObject(retained);
+  expect(result.current.progress.hasActionableQuote).toBe(false);
+  expect(result.current.action).toMatchObject({
+    disabled: true,
+    isQuoteActionLoading: false,
+  });
+  const fresh = { ...retained, eventId: 'next', toAmount: '4' };
+  act(() => {
+    store.set(swapQuoteEventTotalCountAtom(), { eventId: 'next', count: 1 });
+    store.set(swapQuoteCurrentEventProviderKeysAtom(), ['A-A']);
+    store.set(swapQuoteListAtom(), [fresh]);
+  });
+  expect(store.get(swapQuoteCurrentSelectAtom())).toMatchObject(fresh);
+  expect(result.current.progress.displayQuote).toMatchObject(fresh);
+  expect(result.current.action.disabled).toBe(false);
+});
 
 describe('useSwapActionState zero-balance deposit gate', () => {
   const btcToken: ISwapToken = {

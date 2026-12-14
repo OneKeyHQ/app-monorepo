@@ -8,6 +8,7 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import { swapQuoteEventTimeout } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   EProtocolOfExchange,
   ESwapApproveTransactionStatus,
@@ -27,6 +28,7 @@ import {
   useSwapManualSelectQuoteProvidersAtom,
 } from '../../../states/jotai/contexts/swap';
 import {
+  type ISwapQuoteSelectionIntent,
   getSwapQuoteInputScope,
   hasSwapQuoteAllowanceMismatch,
 } from '../../../states/jotai/contexts/swap/quoteProgress';
@@ -183,6 +185,7 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
     current: {
       quoteAction: jest.fn(),
       resumeQuoteAction: jest.fn(),
+      requireManualQuoteRefresh: jest.fn(),
       replayDeferredQuote: jest.fn(),
       cleanQuoteInterval: jest.fn(),
       quoteEventHandler: jest.fn(),
@@ -277,6 +280,7 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
       return [
         selectSwapCurrentQuote({
           currentEventSortedQuotes: recommendedSortedList,
+          selectionIntent: quoteStateFixture.__swapQuoteIntent,
           quoteEventTotalCount,
           currentEventProviderKeys,
           quoteEventCompleted:
@@ -284,7 +288,10 @@ jest.mock('../../../states/jotai/contexts/swap', () => {
         }),
       ];
     },
-    useSwapManualSelectQuoteProvidersAtom: () => [undefined, setProviderIntent],
+    useSwapManualSelectQuoteProvidersAtom: () => [
+      quoteStateFixture.__swapQuoteIntent,
+      setProviderIntent,
+    ],
     useSwapQuoteCurrentEventProviderKeysAtom: () => [
       quoteStateFixture.__swapQuoteProviderKeys ?? [],
       providerKeysSetter,
@@ -326,6 +333,7 @@ type IQuoteStateFixture = {
   __swapQuoteActionLock?: Record<string, unknown>;
   __swapQuoteList?: IFetchQuoteResult[];
   __swapQuoteProviderKeys?: string[];
+  __swapQuoteIntent?: ISwapQuoteSelectionIntent;
   __swapQuoteEventCompleted?: boolean;
   __swapQuoteTotalCount?: {
     count: number;
@@ -430,6 +438,7 @@ describe.each([false, true])(
       quoteFixture.__swapQuoteActionLock = undefined;
       quoteFixture.__swapQuoteList = undefined;
       quoteFixture.__swapQuoteProviderKeys = undefined;
+      quoteFixture.__swapQuoteIntent = undefined;
       quoteFixture.__swapQuoteEventCompleted = undefined;
       quoteFixture.__swapQuoteTotalCount = undefined;
       quoteFixture.__swapQuoteFetching = undefined;
@@ -1416,6 +1425,7 @@ describe.each([false, true])(
       amountFixture.__swapQuoteToAmount = { value: '22.25', isInput: false };
       quoteFixture.__swapQuoteActionLock = {
         quoteRequestId: 'quote-req-1',
+        actionLock: true,
         type: ESwapTabSwitchType.SWAP,
         kind: ESwapQuoteKind.SELL,
         accountId: 'hd-1--0--56',
@@ -1465,7 +1475,7 @@ describe.each([false, true])(
       });
       focusMock.mockReturnValue(false);
       rerender(undefined);
-      act(() => jest.runAllTimers());
+      act(() => jest.advanceTimersByTime(300));
 
       expect(result.current.closeQuoteEvent).toHaveBeenCalledWith(
         'quote-req-1',
@@ -1478,6 +1488,26 @@ describe.each([false, true])(
       focusMock.mockReturnValue(true);
       rerender(undefined);
 
+      expect(result.current.quoteAction).toHaveBeenCalledTimes(1);
+
+      // The resumed transport never publishes a provider or terminal event.
+      // Drive the lock as quoteAction does and expire only its current request.
+      quoteFixture.__swapQuoteActionLock = {
+        ...quoteFixture.__swapQuoteActionLock,
+        quoteRequestId: 'resumed',
+        actionLock: true,
+      };
+      quoteFixture.__swapQuoteFetching = true;
+      quoteFixture.__swapQuoteTotalCount = { count: 0 };
+      quoteFixture.__swapQuoteProviderKeys = [];
+      rerender(undefined);
+      act(() => jest.advanceTimersByTime(swapQuoteEventTimeout - 1));
+      expect(result.current.requireManualQuoteRefresh).not.toHaveBeenCalled();
+      act(() => jest.advanceTimersByTime(1));
+      expect(result.current.requireManualQuoteRefresh).toHaveBeenCalledTimes(1);
+      expect(result.current.requireManualQuoteRefresh).toHaveBeenCalledWith(
+        'resumed',
+      );
       expect(result.current.quoteAction).toHaveBeenCalledTimes(1);
       unmount();
     });
@@ -1584,6 +1614,69 @@ describe.each([false, true])(
       expect(totalCountSetter).toHaveBeenCalledWith({ count: 0 });
       expect(quoteListSetter).toHaveBeenCalledWith([retainedQuote]);
       expect(completedSetter).toHaveBeenCalledWith(true);
+      unmount();
+    });
+
+    it('preserves responders when manual provider A is pending and only B refreshed on blur', () => {
+      const { fromToken, toToken } = approvedTrade;
+      const retained: IFetchQuoteResult = {
+        protocol: EProtocolOfExchange.SWAP,
+        kind: ESwapQuoteKind.SELL,
+        eventId: 'refresh',
+        fromTokenInfo: fromToken,
+        toTokenInfo: toToken,
+        fromAmount: '1',
+        toAmount: '3',
+        info: { provider: 'A', providerName: 'A' },
+      };
+      const returned = {
+        ...retained,
+        info: { provider: 'B', providerName: 'B' },
+        toAmount: '2',
+      };
+      tokenFixture.__swapQuoteFromToken = fromToken;
+      tokenFixture.__swapQuoteToToken = toToken;
+      amountFixture.__swapQuoteFromAmount = { value: '1', isInput: true };
+      amountFixture.__swapQuoteToAmount = { value: '3', isInput: false };
+      quoteFixture.__swapQuoteActionLock = {
+        quoteRequestId: 'refresh',
+        type: ESwapTabSwitchType.SWAP,
+        fromToken,
+        toToken,
+        fromTokenAmount: '1',
+      };
+      quoteFixture.__swapQuoteList = [retained, returned];
+      quoteFixture.__swapQuoteIntent = {
+        type: 'manual-provider',
+        info: retained.info,
+      };
+      quoteFixture.__swapQuoteProviderKeys = ['B-B'];
+      quoteFixture.__swapQuoteTotalCount = { eventId: 'refresh', count: 2 };
+      const { rerender, unmount } = renderHook(() =>
+        useSwapQuote({ isEmbeddedSwap: true }),
+      );
+      const setters = globalThis as typeof globalThis & {
+        __swapQuoteProviderKeysSetter: jest.Mock;
+        __swapQuoteReceivedCountSetter: jest.Mock;
+        __swapQuoteTotalCountSetter: jest.Mock;
+        __swapQuoteCompletedSetter: jest.Mock;
+      };
+      jest.clearAllMocks();
+      routeMock.mockReturnValue({
+        key: 'swap-modal',
+        name: EModalSwapRoutes.SwapMainLand,
+      });
+      focusMock.mockReturnValue(false);
+      rerender(undefined);
+      act(() => jest.runAllTimers());
+      expect(setters.__swapQuoteProviderKeysSetter).not.toHaveBeenCalled();
+      expect(setters.__swapQuoteReceivedCountSetter).not.toHaveBeenCalled();
+      expect(setters.__swapQuoteTotalCountSetter).toHaveBeenCalledWith({
+        eventId: 'refresh',
+        count: 2,
+        paused: true,
+      });
+      expect(setters.__swapQuoteCompletedSetter).toHaveBeenCalledWith(true);
       unmount();
     });
 

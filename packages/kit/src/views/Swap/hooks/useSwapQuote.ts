@@ -28,6 +28,7 @@ import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils
 import {
   SWAP_PRO_QUOTE_INPUT_DEBOUNCE_MS,
   SWAP_QUOTE_INPUT_DEBOUNCE_MS,
+  swapQuoteEventTimeout,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   EProtocolOfExchange,
@@ -129,6 +130,7 @@ export function useSwapQuote({
   const {
     quoteAction,
     resumeQuoteAction,
+    requireManualQuoteRefresh,
     replayDeferredQuote,
     cleanQuoteInterval,
     quoteEventHandler,
@@ -193,10 +195,12 @@ export function useSwapQuote({
       : undefined;
   const [swapQuoteResultList, setSwapQuoteResultList] = useSwapQuoteListAtom();
   const [swapQuoteCurrentSelect] = useSwapQuoteCurrentSelectAtom();
-  const [, setSwapManualSelectQuoteProviders] =
+  const [manualProvider, setSwapManualSelectQuoteProviders] =
     useSwapManualSelectQuoteProvidersAtom();
-  const [, setSwapQuoteCurrentEventProviderKeys] =
-    useSwapQuoteCurrentEventProviderKeysAtom();
+  const [
+    swapQuoteCurrentEventProviderKeys,
+    setSwapQuoteCurrentEventProviderKeys,
+  ] = useSwapQuoteCurrentEventProviderKeysAtom();
   const [, setSwapQuoteCurrentEventReceivedCount] =
     useSwapQuoteCurrentEventReceivedCountAtom();
   const [swapQuoteEventCompleted, setSwapQuoteEventCompleted] =
@@ -260,14 +264,13 @@ export function useSwapQuote({
     swapQuoteFetchingRef.current = swapQuoteFetching;
   }
   const swapQuoteResultListRef = useRef(swapQuoteResultList);
-  if (
-    swapQuoteResultListRef.current?.length !== swapQuoteResultList?.length ||
-    swapQuoteResultListRef.current?.some(
-      (item, index) => item.quoteId !== swapQuoteResultList?.[index]?.quoteId,
-    )
-  ) {
-    swapQuoteResultListRef.current = [...swapQuoteResultList];
-  }
+  // A refresh can change the eventId of a retained quote without changing its quoteId.
+  swapQuoteResultListRef.current = swapQuoteResultList;
+  const preserveProviderSelection = Boolean(
+    manualProvider || swapQuoteCurrentEventProviderKeys.length,
+  );
+  const preserveProviderSelectionRef = useRef(preserveProviderSelection);
+  preserveProviderSelectionRef.current = preserveProviderSelection;
   const swapQuoteEventTotalCountRef = useRef(swapQuoteEventTotalCount);
   if (swapQuoteEventTotalCountRef.current !== swapQuoteEventTotalCount) {
     swapQuoteEventTotalCountRef.current = swapQuoteEventTotalCount;
@@ -1098,6 +1101,20 @@ export function useSwapQuote({
     );
   }, [quoteEventHandler, swapApprovingSuccessAction, swapQuoteMixEvent]);
 
+  // A silent stream may never deliver a terminal event. Bound its lifetime
+  // even when the transport fails to report its own timeout.
+  const activeRequestId =
+    swapQuoteActionLock.actionLock && !swapQuoteEventCompleted
+      ? swapQuoteActionLock.quoteRequestId
+      : undefined;
+  useEffect(() => {
+    if (!activeRequestId) return;
+    const timeout = setTimeout(() => {
+      requireManualQuoteRefresh(activeRequestId);
+    }, swapQuoteEventTimeout);
+    return () => clearTimeout(timeout);
+  }, [activeRequestId, requireManualQuoteRefresh]);
+
   const replayVisibleDeferredQuote = useCallback(() => {
     if (shouldPauseQuote || !isQuoteVisibleRef.current) {
       return false;
@@ -1264,9 +1281,18 @@ export function useSwapQuote({
             isQuoteMatchedToCurrentInput,
           );
           if (matchingQuotes.some(isSwapQuoteActionable)) {
-            setSwapQuoteCurrentEventProviderKeys([]);
-            setSwapQuoteCurrentEventReceivedCount(0);
-            setSwapQuoteEventTotalCount({ count: 0 });
+            if (preserveProviderSelectionRef.current) {
+              // A retained provider can carry the new eventId before it has
+              // responded. Keep membership authoritative for manual selection.
+              setSwapQuoteEventTotalCount({
+                ...swapQuoteEventTotalCountRef.current,
+                paused: true,
+              });
+            } else {
+              setSwapQuoteCurrentEventProviderKeys([]);
+              setSwapQuoteCurrentEventReceivedCount(0);
+              setSwapQuoteEventTotalCount({ count: 0 });
+            }
             setSwapQuoteResultList(matchingQuotes);
             if (!swapQuoteEventCompletedRef.current) {
               setSwapQuoteEventCompleted(true);

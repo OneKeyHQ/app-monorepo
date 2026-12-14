@@ -1909,6 +1909,17 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     },
   );
 
+  // Before the first provider response the list may still contain the
+  // previous request's quotes. A failed refresh cannot confirm any of them.
+  private clearUnconfirmedQuotes = contextAtomMethod((get, set) => {
+    if (
+      !get(swapQuoteCurrentEventProviderKeysAtom()).length &&
+      get(swapQuoteListAtom()).length
+    ) {
+      set(swapQuoteListAtom(), []);
+    }
+  });
+
   quoteEventHandler = contextAtomMethod(
     (get, set, event: ISwapQuoteEventPayload) => {
       const quoteActionLock = get(swapQuoteActionLockAtom());
@@ -1934,6 +1945,13 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         })
       ) {
         return;
+      }
+      if (
+        event.type === 'error' ||
+        event.type === 'close' ||
+        event.type === 'done'
+      ) {
+        this.clearUnconfirmedQuotes.call(set);
       }
       switch (event.type) {
         case 'open': {
@@ -2447,17 +2465,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         return;
       }
       const handleQuoteRequestFailure = () => {
-        if (!isActiveQuoteRequest()) {
-          return;
+        if (isActiveQuoteRequest()) {
+          this.requireManualQuoteRefresh.call(set, quoteRequestId);
         }
-        this.closeQuoteEvent(quoteRequestId);
-        set(swapQuoteEventCompletedAtom(), true);
-        set(swapQuoteFetchingAtom(), false);
-        set(swapShouldRefreshQuoteAtom(), true);
-        set(swapQuoteActionLockAtom(), (value) => ({
-          ...value,
-          actionLock: false,
-        }));
       };
       try {
         await backgroundApiProxy.serviceSwap.closeApproving();
@@ -2517,18 +2527,30 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     },
   );
 
-  requireManualQuoteRefresh = contextAtomMethod((get, set) => {
-    this.cleanQuoteInterval.call(set);
-    const quoteRequestId = get(swapQuoteActionLockAtom()).quoteRequestId;
-    this.closeQuoteEvent(quoteRequestId);
-    set(swapQuoteEventCompletedAtom(), true);
-    set(swapQuoteFetchingAtom(), false);
-    set(swapShouldRefreshQuoteAtom(), true);
-    set(swapQuoteActionLockAtom(), (value) => ({
-      ...value,
-      actionLock: false,
-    }));
-  });
+  requireManualQuoteRefresh = contextAtomMethod(
+    (get, set, expectedQuoteRequestId?: string) => {
+      const { quoteRequestId, actionLock } = get(swapQuoteActionLockAtom());
+      if (expectedQuoteRequestId !== undefined) {
+        if (
+          !actionLock ||
+          expectedQuoteRequestId !== quoteRequestId ||
+          get(swapQuoteEventCompletedAtom())
+        ) {
+          return;
+        }
+        this.clearUnconfirmedQuotes.call(set);
+      }
+      this.cleanQuoteInterval.call(set);
+      this.closeQuoteEvent(quoteRequestId);
+      set(swapQuoteEventCompletedAtom(), true);
+      set(swapQuoteFetchingAtom(), false);
+      set(swapShouldRefreshQuoteAtom(), true);
+      set(swapQuoteActionLockAtom(), (value) => ({
+        ...value,
+        actionLock: false,
+      }));
+    },
+  );
 
   resetQuoteAction = contextAtomMethod(async (get, set, invalidate = false) => {
     const fromToken = get(swapSelectFromTokenAtom());
