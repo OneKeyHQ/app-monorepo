@@ -1470,6 +1470,11 @@ function TxConfirmActions(props: IProps) {
   ]);
 
   const handleOnConfirm = useCallback(async () => {
+    // A request that couldn't be read has nothing verified to sign: its button is switched off, and nothing else that
+    // reaches this sends it either.
+    if (decodeFailed) {
+      return;
+    }
     logGasAccountAction({ action: 'confirmClicked' });
     if (decodedTxs[0]?.isCustomHexData) {
       showCustomHexDataAlert({
@@ -1483,6 +1488,7 @@ function TxConfirmActions(props: IProps) {
       await submitTxs();
     }
   }, [
+    decodeFailed,
     decodedTxs,
     logGasAccountAction,
     submitTxs,
@@ -1506,6 +1512,17 @@ function TxConfirmActions(props: IProps) {
       );
     }
   }, []);
+  // The new page has no Cancel button: it is left by ✕, back, Esc, the scrim or a drag, and each only starts the page
+  // on its way out. The unmount cleanup below runs after the leave animation (Android's sheet slides down first, the
+  // web modal fades) and then waits for the transition again, by when the next broadcast of a waiting retry may have
+  // gone out. So the retry is stopped as the page starts to leave, as Cancel stops it before it navigates.
+  useEffect(
+    () =>
+      routeNavigation?.addListener('beforeRemove', () => {
+        abortPendingGasAccountSubmit();
+      }),
+    [abortPendingGasAccountSubmit, routeNavigation],
+  );
   const onCancelOnce = useCallback(() => {
     if (isExitHandledRef.current) {
       return;
@@ -1917,7 +1934,9 @@ function TxConfirmActions(props: IProps) {
 
   // A review-only page keeps today's buttons. One by one has the same button as a single request: Skip is in the header
   // (T1.7).
-  const isGuardButton = Boolean(isNewLayout) && !readOnly;
+  // A request that couldn't be read (an EIP-7702 revocation the parser didn't verify) has no verdict to wait for and
+  // nothing to sign: it keeps today's buttons, Confirm switched off beside the way out.
+  const isGuardButton = Boolean(isNewLayout) && !readOnly && !decodeFailed;
   const isGuardSending = sendTxStatus.isSubmitting === true;
   const guard = useSignGuardFooter({
     verdict: signGuardVerdict,
