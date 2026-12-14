@@ -98,6 +98,7 @@ import {
   PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS,
   getPerpsOrderBookVisualSnapshotDelayMs,
 } from '../utils/orderBookVisualScheduler';
+import { PerpsCensusProfiler } from '../utils/PerpsCensusProfiler';
 
 import {
   type IOrderBookSelection,
@@ -372,7 +373,10 @@ function FundingDialogDivider() {
 function MobileHeader() {
   const intl = useIntl();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
-  const countdown = useFundingCountdown();
+  const isForeground = usePerpMarketForeground();
+  const countdown = useFundingCountdown(undefined, {
+    enabled: isForeground,
+  });
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [connectionState] = useConnectionStateAtom();
   const {
@@ -792,13 +796,17 @@ function isSameVisualBookTarget(
   );
 }
 
-function usePublishVisualL2BookSnapshot({
+export function usePublishVisualL2BookSnapshot({
   book,
   enabled,
+  paused,
   onPublish,
 }: {
   book: IL2BookData | null;
   enabled: boolean;
+  // Hold the last published book while the screen cannot be seen; the latest
+  // one is published as soon as it can be seen again.
+  paused: boolean;
   onPublish: (book: IL2BookData | null) => void;
 }) {
   const visualBookRef = useRef<IL2BookData | null>(book);
@@ -827,6 +835,12 @@ function usePublishVisualL2BookSnapshot({
     if (!enabled) {
       clearTimer();
       publishBook(book, Date.now());
+      return undefined;
+    }
+
+    if (paused) {
+      clearTimer();
+      pendingBookRef.current = book;
       return undefined;
     }
 
@@ -877,18 +891,20 @@ function usePublishVisualL2BookSnapshot({
     }
 
     return undefined;
-  }, [book, clearTimer, enabled, publishBook]);
+  }, [book, clearTimer, enabled, paused, publishBook]);
 
   useEffect(() => clearTimer, [clearTimer]);
 }
 
 function PerpOrderBookDataBridge({
   enableVisualSnapshot,
+  pauseVisualSnapshot,
   onInteractiveChange,
   onVisualBookChange,
   subscriptionOptions,
 }: {
   enableVisualSnapshot: boolean;
+  pauseVisualSnapshot: boolean;
   onInteractiveChange: (isInteractive: boolean) => void;
   onVisualBookChange: (book: IL2BookData | null) => void;
   subscriptionOptions: IL2BookOptions;
@@ -901,6 +917,7 @@ function PerpOrderBookDataBridge({
   usePublishVisualL2BookSnapshot({
     book: l2Book,
     enabled: enableVisualSnapshot,
+    paused: pauseVisualSnapshot,
     onPublish: onVisualBookChange,
   });
 
@@ -1060,6 +1077,7 @@ function PerpOrderBookLadder({
   );
 
   const enableVisualSnapshot = isMobileLayout;
+  const isForeground = usePerpMarketForeground();
   const [renderL2Book, setRenderL2Book] = useState<IL2BookData | null>(null);
   const [isOrderBookInteractive, setIsOrderBookInteractive] = useState(false);
   const initialCachedL2Book = useMemo(() => {
@@ -1504,6 +1522,7 @@ function PerpOrderBookLadder({
   const dataBridge = (
     <PerpOrderBookDataBridgeMemo
       enableVisualSnapshot={enableVisualSnapshot}
+      pauseVisualSnapshot={!isForeground}
       onInteractiveChange={handleOrderBookInteractiveChange}
       onVisualBookChange={handleVisualBookChange}
       subscriptionOptions={l2SubscriptionOptions}
@@ -1535,7 +1554,11 @@ function PerpOrderBookLadder({
         {dataBridge}
         <PerpOrderBookMobileVerticalShell
           backgroundColor={backgroundColor}
-          header={<MobileHeaderMemo />}
+          header={
+            <PerpsCensusProfiler id="orderBook.header">
+              <MobileHeaderMemo />
+            </PerpsCensusProfiler>
+          }
           isLoading={isLoading}
           onLayout={(event) =>
             handleTraceLayout(
@@ -1563,29 +1586,33 @@ function PerpOrderBookLadder({
           }
           readyBody={
             visibleL2Book ? (
-              <OrderBookMobile
-                displayMode={mobileDisplayMode}
-                onDisplayModeChange={setMobileDisplayMode}
-                symbol={visibleL2Book.coin}
-                bids={visibleL2Book.bids}
-                asks={visibleL2Book.asks}
-                maxLevelsPerSide={mobileMaxLevelsPerSide}
-                selectedTickOption={selectedTickOption}
-                onTickOptionChange={handleTickOptionChange}
-                tickOptions={tickOptions}
-                showTickSelector
-                priceDecimals={priceDecimals}
-                sizeDecimals={sizeDecimals}
-                onSelectLevel={
-                  isVisibleOrderBookInteractive ? handleLevelSelect : undefined
-                }
-                onSelectMidPrice={
-                  isVisibleOrderBookInteractive
-                    ? handleMidPriceSelect
-                    : undefined
-                }
-                variant="mobileVertical"
-              />
+              <PerpsCensusProfiler id="orderBook.ladderBody">
+                <OrderBookMobile
+                  displayMode={mobileDisplayMode}
+                  onDisplayModeChange={setMobileDisplayMode}
+                  symbol={visibleL2Book.coin}
+                  bids={visibleL2Book.bids}
+                  asks={visibleL2Book.asks}
+                  maxLevelsPerSide={mobileMaxLevelsPerSide}
+                  selectedTickOption={selectedTickOption}
+                  onTickOptionChange={handleTickOptionChange}
+                  tickOptions={tickOptions}
+                  showTickSelector
+                  priceDecimals={priceDecimals}
+                  sizeDecimals={sizeDecimals}
+                  onSelectLevel={
+                    isVisibleOrderBookInteractive
+                      ? handleLevelSelect
+                      : undefined
+                  }
+                  onSelectMidPrice={
+                    isVisibleOrderBookInteractive
+                      ? handleMidPriceSelect
+                      : undefined
+                  }
+                  variant="mobileVertical"
+                />
+              </PerpsCensusProfiler>
             ) : null
           }
         />

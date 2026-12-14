@@ -1,0 +1,69 @@
+import {
+  primeWebUiSnapshotStore,
+  readWebUiSnapshotEntriesFromIdb,
+} from '@onekeyhq/shared/src/storage/DisplaySnapshotStorage/webUiSnapshotStore';
+import { createNamespacedSnapshotCache } from '@onekeyhq/shared/src/storage/SnapshotCache';
+
+import { PERP_SPLIT_STORE_CONFIGS } from './perpSplitStoreConfig';
+
+import type { IPerpSplitStores } from './perpSplitStorage';
+
+// A stalled database must not hold Perps reads hostage: past this the
+// namespaces count as empty and the data is fetched again.
+const PREPARE_TIMEOUT_MS = 3000;
+
+let stores: IPerpSplitStores | undefined;
+let preparePromise: Promise<void> | undefined;
+
+/**
+ * Web, desktop and extension: the shared UI snapshot database, one key space
+ * per namespace. Reads are served from an in-memory map that IndexedDB fills
+ * asynchronously, so `preparePerpSplitStores` must settle before the entity
+ * first reads it.
+ */
+export function getPerpSplitStores(): IPerpSplitStores | undefined {
+  stores ??= {
+    meta: createNamespacedSnapshotCache<unknown>(PERP_SPLIT_STORE_CONFIGS.meta),
+    market: createNamespacedSnapshotCache<unknown>(
+      PERP_SPLIT_STORE_CONFIGS.market,
+    ),
+    account: createNamespacedSnapshotCache<unknown>(
+      PERP_SPLIT_STORE_CONFIGS.account,
+    ),
+  };
+  return stores;
+}
+
+/**
+ * Loads the three Perps namespaces into the map, in whichever runtime owns
+ * the entity (the extension's service worker included), without waiting on
+ * the UI's cold-start hydration. Priming never overwrites a value written in
+ * this session, so a write that lands first is kept.
+ */
+export function preparePerpSplitStores(): Promise<void> {
+  preparePromise ??= (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const entries = await Promise.race([
+        readWebUiSnapshotEntriesFromIdb({
+          namespaces: Object.values(PERP_SPLIT_STORE_CONFIGS).map(
+            ({ namespace }) => namespace,
+          ),
+        }),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), PREPARE_TIMEOUT_MS);
+        }),
+      ]);
+      if (entries && entries.size > 0) {
+        primeWebUiSnapshotStore(entries);
+      }
+    } catch {
+      // No database (tests, private mode): an empty namespace is a cache miss.
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  })();
+  return preparePromise;
+}

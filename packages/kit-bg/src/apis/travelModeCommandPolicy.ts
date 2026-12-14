@@ -82,6 +82,7 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'reconnect',
     'recoverSubscriptionsAfterLivenessProof',
     'refreshAllPerpsData',
+    'requestAllDexsAssetCtxsSnapshot',
     'resumeSubscriptions',
     'setRouteSubscriptionState',
     'updateSubscriptions',

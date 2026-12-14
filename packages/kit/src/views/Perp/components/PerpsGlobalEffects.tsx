@@ -36,10 +36,19 @@ import {
   markPerpsColdStartPerfOnce,
   resetPerpsColdStartPerfSession,
 } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
+import {
+  recordPerpsCensus,
+  startPerpsCensusTimer,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { useDebugHooksDepsChangedChecker } from '@onekeyhq/shared/src/utils/debug/debugUtils';
+import {
+  type IPerpsAllDexsAssetCtxsSyncState,
+  type IPerpsAllDexsAssetCtxsUpdate,
+  reducePerpsAllDexsAssetCtxsUpdate,
+} from '@onekeyhq/shared/src/utils/perpsAllDexsAssetCtxsSync';
 import { isPerpsUniverseCacheComplete } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import { getPerpsOrderBookTickOptionsWithCache } from '@onekeyhq/shared/src/utils/perpsOrderBookTickOptionsCache';
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -301,6 +310,7 @@ const HIGH_FREQ_CHANNEL_THROTTLE_MS = 50;
 
 // ALL_DEXS_ASSET_CTXS fires ~every 500ms; 1s coalesces token-selector row re-renders.
 const ASSET_CTXS_THROTTLE_MS = 1000;
+const ASSET_CTXS_RESYNC_RETRY_MS = 5000;
 
 function armThrottledDispatchTimer<T>(
   dirtyRef: { current: T | null },
@@ -348,6 +358,9 @@ function useHyperliquidEventBusListener() {
   // ~500ms and causes high fan-out market row updates.
   const assetCtxsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const assetCtxsDirtyRef = useRef<IWsAllDexsAssetCtxs | null>(null);
+  // Snapshot rebuilt from bg's full/patch pushes; see perpsAllDexsAssetCtxsSync.
+  const assetCtxsSyncRef = useRef<IPerpsAllDexsAssetCtxsSyncState | null>(null);
+  const assetCtxsResyncRequestedAtRef = useRef(0);
 
   const previousL2BookRef = useRef<IBook | null>(null);
   const l2BookTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -358,8 +371,10 @@ function useHyperliquidEventBusListener() {
   const allMidsDirtyRef = useRef<IWsAllMids | null>(null);
 
   useEffect(() => {
-    const dispatchL2Book = (book: IBook) =>
+    const dispatchL2Book = (book: IBook) => {
+      recordPerpsCensus(`main.dispatch.${ESubscriptionType.L2_BOOK}`);
       void actions.current.updateL2Book(book);
+    };
     const handleDataUpdate = (payload: unknown) => {
       const eventPayload = payload as {
         type: EPerpsSubscriptionCategory;
@@ -373,6 +388,9 @@ function useHyperliquidEventBusListener() {
       markPerpsColdStartPerfOnce(`event_bus_first_${subType}`, {
         source: eventPayload.metadata?.source,
       });
+      const stopHandlerTimer = startPerpsCensusTimer(
+        `main.handlerMs.${subType}`,
+      );
 
       try {
         switch (subType) {
@@ -381,7 +399,12 @@ function useHyperliquidEventBusListener() {
               allMidsDirtyRef,
               allMidsTimerRef,
               HIGH_FREQ_CHANNEL_THROTTLE_MS,
-              (mids) => void actions.current.updateAllMids(mids),
+              (mids) => {
+                recordPerpsCensus(
+                  `main.dispatch.${ESubscriptionType.ALL_MIDS}`,
+                );
+                void actions.current.updateAllMids(mids);
+              },
               data as IWsAllMids,
             );
             break;
@@ -423,12 +446,35 @@ function useHyperliquidEventBusListener() {
           }
 
           case ESubscriptionType.ALL_DEXS_ASSET_CTXS: {
+            const update = data as IPerpsAllDexsAssetCtxsUpdate;
+            const nextSync = reducePerpsAllDexsAssetCtxsUpdate(
+              assetCtxsSyncRef.current,
+              update,
+            );
+            if (!nextSync) {
+              // Ask again only if an earlier request went unanswered.
+              const now = Date.now();
+              if (
+                now - assetCtxsResyncRequestedAtRef.current >=
+                ASSET_CTXS_RESYNC_RETRY_MS
+              ) {
+                assetCtxsResyncRequestedAtRef.current = now;
+                void backgroundApiProxy.serviceHyperliquidSubscription.requestAllDexsAssetCtxsSnapshot();
+              }
+              break;
+            }
+            assetCtxsSyncRef.current = nextSync;
             scheduleThrottledDispatch(
               assetCtxsDirtyRef,
               assetCtxsTimerRef,
               ASSET_CTXS_THROTTLE_MS,
-              (ctxs) => void actions.current.updateAllDexsAssetCtxs(ctxs),
-              data as IWsAllDexsAssetCtxs,
+              (ctxs) => {
+                recordPerpsCensus(
+                  `main.dispatch.${ESubscriptionType.ALL_DEXS_ASSET_CTXS}`,
+                );
+                void actions.current.updateAllDexsAssetCtxs(ctxs);
+              },
+              nextSync.snapshot,
             );
             break;
           }
@@ -485,7 +531,10 @@ function useHyperliquidEventBusListener() {
               bboDirtyRef,
               bboTimerRef,
               HIGH_FREQ_CHANNEL_THROTTLE_MS,
-              (bbo) => void actions.current.updateBbo(bbo),
+              (bbo) => {
+                recordPerpsCensus(`main.dispatch.${ESubscriptionType.BBO}`);
+                void actions.current.updateBbo(bbo);
+              },
               data as IWsBbo,
             );
             break;
@@ -520,6 +569,7 @@ function useHyperliquidEventBusListener() {
       } catch (error) {
         console.error('Failed to process data update:', error);
       }
+      stopHandlerTimer();
     };
 
     const handleConnectionChange = (payload: unknown) => {
@@ -549,6 +599,11 @@ function useHyperliquidEventBusListener() {
       EAppEventBusNames.HyperliquidConnectionChange,
       handleConnectionChange,
     );
+    // bg only sends patches after its first push; a listener that mounts
+    // later needs the current snapshot to apply them to.
+    assetCtxsSyncRef.current = null;
+    assetCtxsResyncRequestedAtRef.current = Date.now();
+    void backgroundApiProxy.serviceHyperliquidSubscription.requestAllDexsAssetCtxsSnapshot();
 
     // Capture actions at effect setup so the cleanup path does not access
     // ref.current directly (react-hooks lint). The store-recreation case

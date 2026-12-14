@@ -3017,7 +3017,15 @@ export default class ServiceHyperliquid extends ServiceBase {
       (balance): balance is ISpotBalance => 'token' in balance,
     );
     if (sequence !== this.spotBalanceSequence) return;
-    await spotBalancesAtom.set({ balances, isLoaded: true });
+    // Every bg write is broadcast to main as a new object, so skip the
+    // spot state pushes that carry the same balances.
+    const prevSpotBalances = await spotBalancesAtom.get();
+    if (
+      !prevSpotBalances.isLoaded ||
+      !isEqual(prevSpotBalances.balances, balances)
+    ) {
+      await spotBalancesAtom.set({ balances, isLoaded: true });
+    }
 
     const holdings: ISpotBalanceItem[] = allBalances.map((balance) => ({
       coin: balance.coin,

@@ -15,6 +15,7 @@ import {
 import type {
   IBook,
   IRecentTrade,
+  IWsAllDexsAssetCtxs,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
@@ -2048,5 +2049,69 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
       internals._destroySubscription(currentOrderBook),
     ).resolves.toBe(true);
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ServiceHyperliquidSubscription allDexsAssetCtxs updates', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const frame = (markPx: string) =>
+    ({
+      ctxs: [
+        [
+          '',
+          [
+            { markPx, midPx: '1' },
+            { markPx: '5', midPx: '5' },
+          ],
+        ],
+      ],
+    }) as unknown as IWsAllDexsAssetCtxs;
+
+  it('sends one full snapshot, then only changed fields, and skips identical pushes', async () => {
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+    const service = createService();
+    const internals = service as unknown as {
+      _emitAllDexsAssetCtxs: (
+        data: IWsAllDexsAssetCtxs,
+        receivedAt: number | undefined,
+      ) => void;
+    };
+    const updates = () =>
+      emit.mock.calls
+        .filter(([name]) => name === EAppEventBusNames.HyperliquidDataUpdate)
+        .map(([, payload]) => (payload as { data: unknown }).data);
+
+    internals._emitAllDexsAssetCtxs(frame('1'), 10);
+    internals._emitAllDexsAssetCtxs(frame('2'), 20);
+    internals._emitAllDexsAssetCtxs(frame('2'), 30);
+
+    expect(updates()).toEqual([
+      { kind: 'full', seq: 1, snapshot: frame('1') },
+      {
+        kind: 'patch',
+        seq: 2,
+        baseSeq: 1,
+        patch: [['', [[0, { markPx: '2' }]]]],
+      },
+    ]);
+
+    await service.requestAllDexsAssetCtxsSnapshot();
+
+    expect(updates().at(-1)).toEqual({
+      kind: 'full',
+      seq: 2,
+      snapshot: frame('2'),
+    });
+  });
+
+  it('has nothing to send before the first push', async () => {
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+
+    await createService().requestAllDexsAssetCtxsSnapshot();
+
+    expect(emit).not.toHaveBeenCalled();
   });
 });

@@ -22,6 +22,7 @@ import ServiceHyperliquidCache, {
   buildL2BookSnapshotCachePayload,
   getL2BookSnapshotCacheEntryLevelCount,
   getL2BookSnapshotSwrCache,
+  isSamePerpsAccountDisplaySnapshotEntry,
   selectL2BookSnapshotCacheEntry,
   shouldWritePerpsAccountDisplayCache,
 } from './ServiceHyperliquidCache';
@@ -346,6 +347,58 @@ describe('ServiceHyperliquidCache account display write throttle', () => {
         lastWriteAt: 0,
         now: 4999,
         minIntervalMs: 5000,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('isSamePerpsAccountDisplaySnapshotEntry', () => {
+  const entry = {
+    account: {
+      accountAddress: '0xabc',
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+    },
+    accountValue: '15.18',
+    withdrawable: '0',
+    hasOutcomeBalances: undefined,
+    activeAsset: {
+      coin: 'BTC',
+      leverage: { type: 'cross', value: 10 },
+      updatedAt: 1,
+    },
+    availableToTrade: { coin: 'BTC', value: '0.00', updatedAt: 1 },
+    updatedAt: 1,
+  } as Parameters<typeof isSamePerpsAccountDisplaySnapshotEntry>[0];
+
+  it('treats entries that differ only in timestamps as the same', () => {
+    expect(
+      isSamePerpsAccountDisplaySnapshotEntry(entry, {
+        ...entry,
+        activeAsset: entry.activeAsset && {
+          ...entry.activeAsset,
+          updatedAt: 2,
+        },
+        availableToTrade: entry.availableToTrade && {
+          ...entry.availableToTrade,
+          updatedAt: 2,
+        },
+        updatedAt: 2,
+      }),
+    ).toBe(true);
+  });
+
+  it('matches an entry restored from storage without its undefined fields', () => {
+    const restored = JSON.parse(JSON.stringify(entry)) as typeof entry;
+    expect(isSamePerpsAccountDisplaySnapshotEntry(restored, entry)).toBe(true);
+  });
+
+  it('tells apart entries whose values differ', () => {
+    expect(
+      isSamePerpsAccountDisplaySnapshotEntry(entry, {
+        ...entry,
+        accountValue: '15.19',
       }),
     ).toBe(false);
   });

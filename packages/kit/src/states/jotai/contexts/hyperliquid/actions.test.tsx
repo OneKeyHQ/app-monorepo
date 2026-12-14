@@ -34,6 +34,7 @@ import {
   perpsTradingPreferencesAtom,
   spotActiveAssetAtom,
   spotActiveAssetCtxAtom,
+  spotActiveOpenOrdersAtom,
   spotAssetCtxsMapAtom,
   tradingModeAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -68,6 +69,7 @@ import { useHyperliquidActions } from './actions';
 import {
   ProviderJotaiContextHyperliquid,
   activeTradeInstrumentAtom,
+  getPerpsPositionSession,
   perpsActiveOpenOrdersAtom,
   perpsActivePositionAtom,
   perpsActiveTwapOrdersAtom,
@@ -3540,6 +3542,146 @@ describe('position owner and foreground session', () => {
       expect(perpsTestSdk.order).not.toHaveBeenCalled();
     } finally {
       globalThis.$onekeyIsInBackground = previousScope;
+    }
+  });
+  it('keeps the account lists as they are when a push repeats them', async () => {
+    jest.spyOn(perpsActiveAccountAtom, 'get').mockResolvedValue(initialAccount);
+    jest.spyOn(spotActiveOpenOrdersAtom, 'set').mockResolvedValue(undefined);
+    const order: HL.IPerpsFrontendOrder = {
+      coin: 'BTC',
+      oid: 1,
+      orderType: 'Limit',
+      tif: 'Gtc',
+      side: 'B',
+      limitPx: '100',
+      sz: '1',
+      origSz: '1',
+      reduceOnly: false,
+      isTrigger: false,
+      isPositionTpsl: false,
+      triggerCondition: '',
+      triggerPx: '0',
+      timestamp: 1,
+      cloid: null,
+      children: [],
+    };
+    const store = createStore();
+    const { result } = renderHook(() => useHyperliquidActions(), {
+      wrapper: createWrapper(store),
+    });
+    const pushOrders = (orders: HL.IPerpsFrontendOrder[]) =>
+      act(() =>
+        result.current.current.updateOpenOrders({
+          user: owner,
+          dex: '',
+          orders,
+        }),
+      );
+
+    await pushOrders([order]);
+    const first = store.get(perpsActiveOpenOrdersAtom());
+    expect(first.openOrders).toEqual([order]);
+
+    await pushOrders([{ ...order }]);
+    expect(store.get(perpsActiveOpenOrdersAtom())).toBe(first);
+
+    await pushOrders([{ ...order, sz: '0.5' }]);
+    const changed = store.get(perpsActiveOpenOrdersAtom());
+    expect(changed).not.toBe(first);
+    expect(changed.openOrders[0].sz).toBe('0.5');
+
+    const pushPositions = (assetPositions: HL.IPerpsAssetPosition[]) =>
+      act(() =>
+        result.current.current.updateAllDexsClearinghouseState({
+          user: owner,
+          clearinghouseStates: [
+            [
+              '',
+              {
+                marginSummary: {
+                  accountValue: '20',
+                  totalNtlPos: '10',
+                  totalRawUsd: '20',
+                  totalMarginUsed: '5',
+                },
+                crossMarginSummary: {
+                  accountValue: '20',
+                  totalNtlPos: '10',
+                  totalRawUsd: '20',
+                  totalMarginUsed: '5',
+                },
+                crossMaintenanceMarginUsed: '0',
+                withdrawable: '15',
+                time: 1000,
+                assetPositions,
+              },
+            ],
+          ],
+        }),
+      );
+    await pushPositions(positions);
+    const firstPositions = store.get(perpsActivePositionAtom());
+    expect(firstPositions.activePositions).toHaveLength(2);
+    await pushPositions(structuredClone(positions));
+    expect(store.get(perpsActivePositionAtom())).toBe(firstPositions);
+    await pushPositions([
+      {
+        ...positions[0],
+        position: { ...positions[0].position, unrealizedPnl: '1' },
+      },
+      positions[1],
+    ]);
+    expect(store.get(perpsActivePositionAtom())).not.toBe(firstPositions);
+  });
+  it('keeps the positions as they are when a native push repeats them under the same session', async () => {
+    jest.spyOn(perpsActiveAccountAtom, 'get').mockResolvedValue(initialAccount);
+    const native = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      const store = createStore();
+      const { result } = renderHook(() => useHyperliquidActions(), {
+        wrapper: createWrapper(store),
+      });
+      const session = getPerpsPositionSession();
+      expect(session).toBeDefined();
+      const summary = {
+        accountValue: '20',
+        totalNtlPos: '10',
+        totalRawUsd: '20',
+        totalMarginUsed: '5',
+      };
+      // Each bridge frame deserializes a new session object.
+      const push = (assetPositions: HL.IPerpsAssetPosition[]) =>
+        act(() =>
+          result.current.current.updateAllDexsClearinghouseState(
+            {
+              user: owner,
+              clearinghouseStates: [
+                [
+                  '',
+                  {
+                    marginSummary: summary,
+                    crossMarginSummary: summary,
+                    crossMaintenanceMarginUsed: '0',
+                    withdrawable: '15',
+                    time: 1000,
+                    assetPositions,
+                  },
+                ],
+              ],
+            },
+            structuredClone(session),
+          ),
+        );
+      await push(positions);
+      const first = store.get(perpsActivePositionAtom());
+      expect(first.activePositions).toHaveLength(2);
+      await push(structuredClone(positions));
+      expect(store.get(perpsActivePositionAtom())).toBe(first);
+      await push([positions[0]]);
+      expect(store.get(perpsActivePositionAtom())).not.toBe(first);
+    } finally {
+      platformEnv.isNative = native;
     }
   });
 });

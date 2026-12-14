@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 
 import { markPerpsL2BookReceived } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import type { IPerpsL2BookWithLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
@@ -16,7 +16,7 @@ import type { IBook } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS } from '../utils/orderBookVisualScheduler';
 
-import { PerpOrderBook } from './PerpOrderBook';
+import { PerpOrderBook, usePublishVisualL2BookSnapshot } from './PerpOrderBook';
 
 const mockInstrument = {
   coin: 'BTC',
@@ -350,3 +350,51 @@ it.each([0, 60_000])(
     expect(depth.textContent).toBe('60300');
   },
 );
+
+it('holds the mobile ladder while the screen is hidden and publishes the latest book when it shows again', () => {
+  jest.useFakeTimers();
+  try {
+    const level = (px: string) => ({ px, sz: '1', n: 1 });
+    const bookAt = (px: string) => ({
+      coin: 'BTC',
+      time: 1,
+      levels: [[level(px)], [level('70000')]] as IBook['levels'],
+      bids: [level(px)],
+      asks: [level('70000')],
+    });
+    const onPublish = jest.fn();
+    const first = bookAt('60000');
+    const { rerender } = renderHook(
+      ({
+        book,
+        paused,
+      }: {
+        book: ReturnType<typeof bookAt>;
+        paused: boolean;
+      }) =>
+        usePublishVisualL2BookSnapshot({
+          book,
+          enabled: true,
+          paused,
+          onPublish,
+        }),
+      { initialProps: { book: first, paused: false } },
+    );
+    expect(onPublish).toHaveBeenLastCalledWith(first);
+    onPublish.mockClear();
+
+    rerender({ book: bookAt('60100'), paused: true });
+    const latest = bookAt('60200');
+    rerender({ book: latest, paused: true });
+    act(() => {
+      jest.advanceTimersByTime(PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS * 5);
+    });
+    expect(onPublish).not.toHaveBeenCalled();
+
+    rerender({ book: latest, paused: false });
+    expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(onPublish).toHaveBeenLastCalledWith(latest);
+  } finally {
+    jest.useRealTimers();
+  }
+});

@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 
 import { BigNumber } from 'bignumber.js';
-import { isNil } from 'lodash';
+import { isEqual, isNil } from 'lodash';
 
 import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -117,6 +117,7 @@ import {
   emptyPerpsPositions,
   getPerpsPositionSession,
   isCurrentPerpsPositionSession,
+  isSamePerpsPositionSession,
   l2BookAtom,
   limitPriceSeedAtom,
   openTokenSelectorsAtom,
@@ -408,6 +409,22 @@ async function clearMatchedDepositOrders(
       ),
     }));
   }
+}
+
+// Account pushes (webData2 / clearinghouse / openOrders) arrive every block and
+// usually carry the same orders or positions as before. Rewriting the atom with
+// a structurally equal value still changes its reference and re-renders every
+// subscriber, so skip writes whose content did not change.
+function isSameAccountScopedList<T>(
+  prev: { accountAddress?: string | null } | undefined,
+  prevList: T[] | undefined,
+  nextAccountAddress: string,
+  nextList: T[],
+): boolean {
+  return (
+    normalizePerpsAccountAddress(prev?.accountAddress) === nextAccountAddress &&
+    isEqual(prevList, nextList)
+  );
 }
 
 class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
@@ -831,10 +848,21 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
           getActivePerpsPositions(positions),
         );
 
-        set(perpsActivePositionAtom(), {
-          accountAddress: activeAccountAddress,
-          activePositions,
-        });
+        const prevPositionState = get(perpsActivePositionAtom());
+        if (
+          prevPositionState.positionSession !== undefined ||
+          !isSameAccountScopedList(
+            prevPositionState,
+            prevPositionState.activePositions,
+            activeAccountAddress,
+            activePositions,
+          )
+        ) {
+          set(perpsActivePositionAtom(), {
+            accountAddress: activeAccountAddress,
+            activePositions,
+          });
+        }
       }
 
       if (Array.isArray(data?.openOrders)) {
@@ -848,21 +876,14 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         const spotOrders = allOrders.filter((order) =>
           isSpotInstrument(order.coin),
         );
-        const openOrdersByCoin = this.buildOpenOrdersByCoinMap(
-          perpOrders,
-          prevOpenOrdersState?.openOrdersByCoin,
-        );
         this.ensureOpenOrdersCacheAccount(activeAccountAddress);
         this.openOrdersByDexCache.clear();
         this.openOrdersByDexCache.set('', allOrders);
-        set(perpsActiveOpenOrdersAtom(), {
+        this.setActiveOpenOrdersIfChanged(set, {
           accountAddress: activeAccountAddress,
-          openOrders: perpOrders,
-          openOrdersByCoin,
-        });
-        void spotActiveOpenOrdersAtom.set({
-          accountAddress: activeAccountAddress,
-          openOrders: spotOrders,
+          perpOrders,
+          spotOrders,
+          prevOpenOrdersState,
         });
       }
       if (Array.isArray(data?.twapStates)) {
@@ -884,11 +905,20 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             ),
           ]),
         );
-        set(perpsActiveTwapOrdersAtom(), {
-          accountAddress: activeAccountAddress,
-          twapOrders,
-          twapOrdersByCoin: buildTwapOrdersByCoinMap(twapOrders),
-        });
+        if (
+          !isSameAccountScopedList(
+            prevTwapOrders,
+            prevTwapOrders.twapOrders,
+            activeAccountAddress,
+            twapOrders,
+          )
+        ) {
+          set(perpsActiveTwapOrdersAtom(), {
+            accountAddress: activeAccountAddress,
+            twapOrders,
+            twapOrdersByCoin: buildTwapOrdersByCoinMap(twapOrders),
+          });
+        }
       }
     } else {
       if (!activeAccountAddress) {
@@ -1002,11 +1032,25 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         );
       });
 
-      set(perpsActivePositionAtom(), {
-        accountAddress: activeAccountAddress,
-        positionSession,
-        activePositions,
-      });
+      const prevPositionState = get(perpsActivePositionAtom());
+      if (
+        !isSamePerpsPositionSession(
+          prevPositionState.positionSession,
+          positionSession,
+        ) ||
+        !isSameAccountScopedList(
+          prevPositionState,
+          prevPositionState.activePositions,
+          activeAccountAddress,
+          activePositions,
+        )
+      ) {
+        set(perpsActivePositionAtom(), {
+          accountAddress: activeAccountAddress,
+          positionSession,
+          activePositions,
+        });
+      }
       if (positionSession && positionConfirmation) {
         // The background keeps retrying until the current owner is accepted in main.
         await backgroundApiProxy.serviceHyperliquidSubscription
@@ -1067,21 +1111,56 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       const spotOrders = mergedOrders.filter((order) =>
         isSpotInstrument(order.coin),
       );
-      const openOrdersByCoin = this.buildOpenOrdersByCoinMap(
+      this.setActiveOpenOrdersIfChanged(set, {
+        accountAddress: activeAccountAddress,
         perpOrders,
-        prevOpenOrdersState?.openOrdersByCoin,
-      );
-      set(perpsActiveOpenOrdersAtom(), {
-        accountAddress: activeAccountAddress,
-        openOrders: perpOrders,
-        openOrdersByCoin,
-      });
-      void spotActiveOpenOrdersAtom.set({
-        accountAddress: activeAccountAddress,
-        openOrders: spotOrders,
+        spotOrders,
+        prevOpenOrdersState,
       });
     },
   );
+
+  private setActiveOpenOrdersIfChanged(
+    set: (
+      atom: ReturnType<typeof perpsActiveOpenOrdersAtom>,
+      value: IPerpsActiveOpenOrdersAtom,
+    ) => void,
+    {
+      accountAddress,
+      perpOrders,
+      spotOrders,
+      prevOpenOrdersState,
+    }: {
+      accountAddress: string;
+      perpOrders: HL.IPerpsFrontendOrder[];
+      spotOrders: HL.IPerpsFrontendOrder[];
+      prevOpenOrdersState: IPerpsActiveOpenOrdersAtom | undefined;
+    },
+  ) {
+    if (
+      !isSameAccountScopedList(
+        prevOpenOrdersState,
+        prevOpenOrdersState?.openOrders,
+        accountAddress,
+        perpOrders,
+      )
+    ) {
+      set(perpsActiveOpenOrdersAtom(), {
+        accountAddress,
+        openOrders: perpOrders,
+        openOrdersByCoin: this.buildOpenOrdersByCoinMap(
+          perpOrders,
+          prevOpenOrdersState?.openOrdersByCoin,
+        ),
+      });
+    }
+    // Global atom: reading it back needs a background round trip, so keep
+    // the original fire-and-forget write here.
+    void spotActiveOpenOrdersAtom.set({
+      accountAddress,
+      openOrders: spotOrders,
+    });
+  }
 
   hydrateAllDexsAssetCtxsSnapshotCache = contextAtomMethod(async (get, set) => {
     const current = get(perpsAllAssetCtxsAtom());

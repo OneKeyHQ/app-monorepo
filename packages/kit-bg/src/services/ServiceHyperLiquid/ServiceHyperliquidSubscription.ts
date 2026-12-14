@@ -19,10 +19,19 @@ import {
   markPerpsColdStartPerf,
   markPerpsColdStartPerfOnce,
 } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
+import {
+  recordPerpsCensus,
+  startPerpsCensusTimer,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isAppVisible } from '@onekeyhq/shared/src/utils/appVisibility';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import {
+  type IPerpsAllDexsAssetCtxsSyncState,
+  type IPerpsAllDexsAssetCtxsUpdate,
+  buildPerpsAllDexsAssetCtxsPatch,
+} from '@onekeyhq/shared/src/utils/perpsAllDexsAssetCtxsSync';
 import {
   clearTrackedInterval,
   trackedSetInterval,
@@ -1422,6 +1431,53 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
 
   private _refreshAllPerpsDataPromise: Promise<boolean> | null = null;
 
+  // Last allDexsAssetCtxs snapshot sent to the UI; later pushes go out as
+  // field patches against it.
+  private _allDexsAssetCtxsSync: IPerpsAllDexsAssetCtxsSyncState | null = null;
+
+  private _emitAllDexsAssetCtxs(
+    data: IWsAllDexsAssetCtxs,
+    receivedAt: number | undefined,
+  ): void {
+    const prev = this._allDexsAssetCtxsSync;
+    const patch = prev
+      ? buildPerpsAllDexsAssetCtxsPatch(prev.snapshot, data)
+      : undefined;
+    if (prev && patch && !patch.length) {
+      this._allDexsAssetCtxsSync = { seq: prev.seq, snapshot: data };
+      return;
+    }
+    const seq = (prev?.seq ?? 0) + 1;
+    this._allDexsAssetCtxsSync = { seq, snapshot: data };
+    const update: IPerpsAllDexsAssetCtxsUpdate =
+      prev && patch
+        ? { kind: 'patch', seq, baseSeq: prev.seq, patch }
+        : { kind: 'full', seq, snapshot: data };
+    this._emitHyperliquidDataUpdate(
+      ESubscriptionType.ALL_DEXS_ASSET_CTXS,
+      update,
+      { receivedAt },
+    );
+  }
+
+  // A UI that mounted late or saw a seq gap asks for the whole snapshot.
+  @backgroundMethod()
+  async requestAllDexsAssetCtxsSnapshot(): Promise<void> {
+    const sync = this._allDexsAssetCtxsSync;
+    if (!sync) {
+      return;
+    }
+    const update: IPerpsAllDexsAssetCtxsUpdate = {
+      kind: 'full',
+      seq: sync.seq,
+      snapshot: sync.snapshot,
+    };
+    this._emitHyperliquidDataUpdate(
+      ESubscriptionType.ALL_DEXS_ASSET_CTXS,
+      update,
+    );
+  }
+
   @backgroundMethod()
   async refreshAllPerpsData(): Promise<boolean> {
     if (!this._refreshAllPerpsDataPromise) {
@@ -2729,6 +2785,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
             // as a fatal RuntimeScheduler task error → SIGABRT. The void on
             // the inner promise covers async rejections, but a sync throw
             // before the first await can still escape — this catch handles it.
+            recordPerpsCensus(`bg.ws.${type}`);
             try {
               void this._handleSubscriptionData(type, data as CustomEvent);
             } catch (error) {
@@ -3549,9 +3606,10 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
         this.backgroundApi.serviceHyperliquidCache.cacheAllDexsAssetCtxsSnapshot(
           data as IWsAllDexsAssetCtxs,
         );
-        this._emitHyperliquidDataUpdate(subscriptionType, data, {
-          receivedAt: messageTimestamp,
-        });
+        this._emitAllDexsAssetCtxs(
+          data as IWsAllDexsAssetCtxs,
+          messageTimestamp,
+        );
       } else if (subscriptionType === ESubscriptionType.L2) {
         const subscriptionKey = this._fastL2SubscriptionKey;
         const fastL2Book = this._fastL2Book;
@@ -3773,6 +3831,9 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       positionConfirmation?: string;
     } = {},
   ): void {
+    const stopEmitTimer = startPerpsCensusTimer(
+      `bg.emitMs.${subscriptionType}`,
+    );
     appEventBus.emit(EAppEventBusNames.HyperliquidDataUpdate, {
       ...(receivedAt === undefined ? {} : { receivedAt }),
       type: SUBSCRIPTION_TYPE_INFO[subscriptionType].eventType,
@@ -3782,6 +3843,7 @@ export default class ServiceHyperliquidSubscription extends ServiceBase {
       ...(positionSession !== undefined && { positionSession }),
       ...(positionConfirmation && { positionConfirmation }),
     });
+    stopEmitTimer();
   }
 
   private _handleNetworkTimeout(dueAt: number): void {

@@ -33,6 +33,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { recordPerpsCensus } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
@@ -75,6 +76,7 @@ import {
   isPerpsMobileLayoutTraceRectChanged,
   tracePerpsMobileLayout,
 } from '../utils/mobileLayoutTrace';
+import { PerpsCensusProfiler } from '../utils/PerpsCensusProfiler';
 
 import type { ISpotHoldingRawBalance } from '../components/OrderInfoPanel/utils';
 
@@ -171,7 +173,163 @@ const MobileHoldingsTabBarItem = memo(
 TabBarItem.displayName = 'TabBarItem';
 MobileHoldingsTabBarItem.displayName = 'MobileHoldingsTabBarItem';
 
+// Owns the account-scoped subscriptions behind the tab counts so account
+// pushes re-render only the tab bar, not the whole first screen.
+const PerpMobileInfoTabBar = memo(
+  ({
+    activeTab,
+    onTabChange,
+    onViewTradesHistory,
+    onTraceLayout,
+  }: {
+    activeTab: ETabName;
+    onTabChange: (tab: ETabName) => void;
+    onViewTradesHistory: () => void;
+    onTraceLayout: (name: string, event: LayoutChangeEvent) => void;
+  }) => {
+    const [perpOpenOrdersState] = usePerpsActiveOpenOrdersAtom();
+    const [spotOpenOrdersState] = useSpotActiveOpenOrdersAtom();
+    const [positionsState] = usePerpsActivePositionAtom();
+    const [{ balances, isLoaded: isSpotBalancesLoaded }] =
+      useSpotBalancesAtom();
+    const [cachedSpotBalances] = usePerpsSpotBalancesAtom();
+    const [accountSummary] = usePerpsActiveAccountSummaryAtom();
+    const [currentUser] = usePerpsActiveAccountAtom();
+    const accountScopedAddress = usePerpsAccountScopedCacheAddress();
+    const { twapOrders } =
+      usePerpsAccountScopedActiveTwapOrders(accountScopedAddress);
+    const [abstractionMode] = usePerpsAbstractionModeAtom();
+    const isUnifiedAccountMode = isHyperLiquidUnifiedAccountMode(
+      abstractionMode,
+      currentUser?.accountAddress,
+    );
+    const currentUserAddress = accountScopedAddress;
+    const positionsLength = getPerpsAccountScopedListData({
+      activeAccountAddress: currentUserAddress,
+      dataAccountAddress: positionsState.accountAddress,
+      data: positionsState.activePositions,
+    }).length;
+    const openOrdersLength =
+      getPerpsAccountScopedListData({
+        activeAccountAddress: currentUserAddress,
+        dataAccountAddress: perpOpenOrdersState.accountAddress,
+        data: perpOpenOrdersState.openOrders.filter(
+          (order) => !isSpotInstrument(order.coin),
+        ),
+      }).length +
+      getPerpsAccountScopedListData({
+        activeAccountAddress: currentUserAddress,
+        dataAccountAddress: spotOpenOrdersState.accountAddress,
+        data: spotOpenOrdersState.openOrders,
+      }).length +
+      twapOrders.length;
+    const shouldUseCachedSpotBalances =
+      !isSpotBalancesLoaded &&
+      Boolean(currentUserAddress) &&
+      cachedSpotBalances?.accountAddress?.toLowerCase() ===
+        currentUserAddress?.toLowerCase();
+    const displayBalances = shouldUseCachedSpotBalances
+      ? (cachedSpotBalances?.balances ?? balances)
+      : balances;
+
+    const hasPerpsUsdc =
+      !isUnifiedAccountMode &&
+      !!accountSummary?.totalRawUsd &&
+      new BigNumber(accountSummary.totalRawUsd).gt(0);
+    const holdingsCount = useMemo(() => {
+      const nonUsdcSpotCount = displayBalances.filter(
+        (item) =>
+          item.token !== undefined &&
+          item.coin !== 'USDC' &&
+          !new BigNumber(item.total).isZero(),
+      ).length;
+      const hasSpotUsdc = displayBalances.some(
+        (item) => item.coin === 'USDC' && !new BigNumber(item.total).isZero(),
+      );
+      return nonUsdcSpotCount + (hasSpotUsdc || hasPerpsUsdc ? 1 : 0);
+    }, [displayBalances, hasPerpsUsdc]);
+
+    const positionsTabCount = useMemo(() => {
+      if (positionsLength > 0) {
+        return `(${positionsLength})`;
+      }
+      return '';
+    }, [positionsLength]);
+
+    const openOrdersTabCount = useMemo(() => {
+      if (openOrdersLength > 0) {
+        return `(${openOrdersLength})`;
+      }
+      return '';
+    }, [openOrdersLength]);
+
+    useEffect(() => {
+      tracePerpsMobileLayout('perpTab.counts.state', {
+        activeTab,
+        openOrdersLength,
+        positionsLength,
+        holdingsCount,
+        isUnifiedAccountMode,
+        hasPerpsAccountSummary: Boolean(accountSummary),
+        spotBalancesLength: balances.length,
+      });
+    }, [
+      accountSummary,
+      activeTab,
+      balances.length,
+      holdingsCount,
+      isUnifiedAccountMode,
+      openOrdersLength,
+      positionsLength,
+    ]);
+
+    return (
+      <XStack
+        bg="$bgApp"
+        borderBottomWidth="$px"
+        borderBottomColor="$borderSubdued"
+        justifyContent="space-between"
+        alignItems="center"
+        pr="$4"
+        pl="$4"
+        onLayout={(event) => onTraceLayout('positionsTabBar', event)}
+      >
+        <XStack gap="$5">
+          <TabBarItem
+            name={ETabName.Positions}
+            isFocused={activeTab === ETabName.Positions}
+            onPress={onTabChange}
+            tabCount={positionsTabCount}
+          />
+          <TabBarItem
+            name={ETabName.OpenOrders}
+            isFocused={activeTab === ETabName.OpenOrders}
+            onPress={onTabChange}
+            tabCount={openOrdersTabCount}
+          />
+          <MobileHoldingsTabBarItem
+            isFocused={activeTab === ETabName.Balances}
+            onPress={onTabChange}
+            balances={displayBalances}
+            hasPerpsUsdc={hasPerpsUsdc}
+          />
+        </XStack>
+        <IconButton
+          testID="perp-icon-btn"
+          variant="tertiary"
+          size="small"
+          borderRadius="$full"
+          icon="ClockTimeHistoryOutline"
+          onPress={onViewTradesHistory}
+        />
+      </XStack>
+    );
+  },
+);
+PerpMobileInfoTabBar.displayName = 'PerpMobileInfoTabBar';
+
 export function PerpMobileLayout() {
+  recordPerpsCensus('main.render.layoutBody');
   const scrollViewport = useRef<ScrollViewInstance>(null);
   const tabBarHeight = useScrollContentTabBarOffset();
   const isSplitMainActive = useIsSplitMainActive();
@@ -259,81 +417,6 @@ export function PerpMobileLayout() {
     }
   }, [actions]);
 
-  const [perpOpenOrdersState] = usePerpsActiveOpenOrdersAtom();
-  const [spotOpenOrdersState] = useSpotActiveOpenOrdersAtom();
-  const [positionsState] = usePerpsActivePositionAtom();
-  const [{ balances, isLoaded: isSpotBalancesLoaded }] = useSpotBalancesAtom();
-  const [cachedSpotBalances] = usePerpsSpotBalancesAtom();
-  const [accountSummary] = usePerpsActiveAccountSummaryAtom();
-  const [currentUser] = usePerpsActiveAccountAtom();
-  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
-  const { twapOrders } =
-    usePerpsAccountScopedActiveTwapOrders(accountScopedAddress);
-  const [abstractionMode] = usePerpsAbstractionModeAtom();
-  const isUnifiedAccountMode = isHyperLiquidUnifiedAccountMode(
-    abstractionMode,
-    currentUser?.accountAddress,
-  );
-  const currentUserAddress = accountScopedAddress;
-  const positionsLength = getPerpsAccountScopedListData({
-    activeAccountAddress: currentUserAddress,
-    dataAccountAddress: positionsState.accountAddress,
-    data: positionsState.activePositions,
-  }).length;
-  const openOrdersLength =
-    getPerpsAccountScopedListData({
-      activeAccountAddress: currentUserAddress,
-      dataAccountAddress: perpOpenOrdersState.accountAddress,
-      data: perpOpenOrdersState.openOrders.filter(
-        (order) => !isSpotInstrument(order.coin),
-      ),
-    }).length +
-    getPerpsAccountScopedListData({
-      activeAccountAddress: currentUserAddress,
-      dataAccountAddress: spotOpenOrdersState.accountAddress,
-      data: spotOpenOrdersState.openOrders,
-    }).length +
-    twapOrders.length;
-  const shouldUseCachedSpotBalances =
-    !isSpotBalancesLoaded &&
-    Boolean(currentUserAddress) &&
-    cachedSpotBalances?.accountAddress?.toLowerCase() ===
-      currentUserAddress?.toLowerCase();
-  const displayBalances = shouldUseCachedSpotBalances
-    ? (cachedSpotBalances?.balances ?? balances)
-    : balances;
-
-  const hasPerpsUsdc =
-    !isUnifiedAccountMode &&
-    !!accountSummary?.totalRawUsd &&
-    new BigNumber(accountSummary.totalRawUsd).gt(0);
-  const holdingsCount = useMemo(() => {
-    const nonUsdcSpotCount = displayBalances.filter(
-      (item) =>
-        item.token !== undefined &&
-        item.coin !== 'USDC' &&
-        !new BigNumber(item.total).isZero(),
-    ).length;
-    const hasSpotUsdc = displayBalances.some(
-      (item) => item.coin === 'USDC' && !new BigNumber(item.total).isZero(),
-    );
-    return nonUsdcSpotCount + (hasSpotUsdc || hasPerpsUsdc ? 1 : 0);
-  }, [displayBalances, hasPerpsUsdc]);
-
-  const positionsTabCount = useMemo(() => {
-    if (positionsLength > 0) {
-      return `(${positionsLength})`;
-    }
-    return '';
-  }, [positionsLength]);
-
-  const openOrdersTabCount = useMemo(() => {
-    if (openOrdersLength > 0) {
-      return `(${openOrdersLength})`;
-    }
-    return '';
-  }, [openOrdersLength]);
-
   const handleTraceLayout = useCallback(
     (name: string, event: LayoutChangeEvent) => {
       const rect = getPerpsMobileLayoutTraceRect(event);
@@ -343,21 +426,11 @@ export function PerpMobileLayout() {
         tracePerpsMobileLayout(`perpTab.${name}.layout`, {
           rect,
           activeTab,
-          isUnifiedAccountMode,
-          openOrdersLength,
-          positionsLength,
-          holdingsCount,
         });
         layoutRectsRef.current[name] = rect;
       }
     },
-    [
-      activeTab,
-      holdingsCount,
-      isUnifiedAccountMode,
-      openOrdersLength,
-      positionsLength,
-    ],
+    [activeTab],
   );
 
   const handleContentSizeChange = useCallback(
@@ -396,26 +469,6 @@ export function PerpMobileLayout() {
     [handleTraceLayout],
   );
 
-  useEffect(() => {
-    tracePerpsMobileLayout('perpTab.counts.state', {
-      activeTab,
-      openOrdersLength,
-      positionsLength,
-      holdingsCount,
-      isUnifiedAccountMode,
-      hasPerpsAccountSummary: Boolean(accountSummary),
-      spotBalancesLength: balances.length,
-    });
-  }, [
-    accountSummary,
-    activeTab,
-    balances.length,
-    holdingsCount,
-    isUnifiedAccountMode,
-    openOrdersLength,
-    positionsLength,
-  ]);
-
   return (
     <YStack flex={1} position="relative" bg="$bgApp">
       <PerpMobileTopChartProvider isEnabled={shouldShowTopChart}>
@@ -439,12 +492,18 @@ export function PerpMobileLayout() {
           }
         >
           <YStack onLayout={(event) => handleTraceLayout('alerts', event)}>
-            <PerpTips />
-            <PerpMobileNetworkAlert />
+            <PerpsCensusProfiler id="alerts">
+              <PerpTips />
+              <PerpMobileNetworkAlert />
+            </PerpsCensusProfiler>
           </YStack>
 
-          <PerpMobileTopChartTicker onLayout={handleTickerLayout} />
-          <PerpMobileTopChartContent />
+          <PerpsCensusProfiler id="ticker">
+            <PerpMobileTopChartTicker onLayout={handleTickerLayout} />
+          </PerpsCensusProfiler>
+          <PerpsCensusProfiler id="topChart">
+            <PerpMobileTopChartContent />
+          </PerpsCensusProfiler>
           <XStack
             gap="$3.5"
             px="$4"
@@ -458,7 +517,9 @@ export function PerpMobileLayout() {
               minWidth={0}
               onLayout={(event) => handleTraceLayout('orderBookColumn', event)}
             >
-              <PerpOrderBook />
+              <PerpsCensusProfiler id="orderBook">
+                <PerpOrderBook />
+              </PerpsCensusProfiler>
             </YStack>
             <YStack
               flex={62}
@@ -468,82 +529,64 @@ export function PerpMobileLayout() {
                 handleTraceLayout('tradingPanelColumn', event)
               }
             >
-              <PerpTradingPanel isMobile />
+              <PerpsCensusProfiler id="tradingPanel">
+                <PerpTradingPanel isMobile />
+              </PerpsCensusProfiler>
             </YStack>
           </XStack>
           <PerpsRecallBanner viewportRef={scrollViewport} />
-          <XStack
-            bg="$bgApp"
-            borderBottomWidth="$px"
-            borderBottomColor="$borderSubdued"
-            justifyContent="space-between"
-            alignItems="center"
-            pr="$4"
-            pl="$4"
-            onLayout={(event) => handleTraceLayout('positionsTabBar', event)}
-          >
-            <XStack gap="$5">
-              <TabBarItem
-                name={ETabName.Positions}
-                isFocused={activeTab === ETabName.Positions}
-                onPress={handleTabChange}
-                tabCount={positionsTabCount}
-              />
-              <TabBarItem
-                name={ETabName.OpenOrders}
-                isFocused={activeTab === ETabName.OpenOrders}
-                onPress={handleTabChange}
-                tabCount={openOrdersTabCount}
-              />
-              <MobileHoldingsTabBarItem
-                isFocused={activeTab === ETabName.Balances}
-                onPress={handleTabChange}
-                balances={displayBalances}
-                hasPerpsUsdc={hasPerpsUsdc}
-              />
-            </XStack>
-            <IconButton
-              testID="perp-icon-btn"
-              variant="tertiary"
-              size="small"
-              borderRadius="$full"
-              icon="ClockTimeHistoryOutline"
-              onPress={handleViewTradesHistory}
+          <PerpsCensusProfiler id="tabBar">
+            <PerpMobileInfoTabBar
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onViewTradesHistory={handleViewTradesHistory}
+              onTraceLayout={handleTraceLayout}
             />
-          </XStack>
+          </PerpsCensusProfiler>
           <YStack
             flex={1}
             onLayout={(event) => handleTraceLayout('tabContent', event)}
           >
-            <YStack
-              display={activeTab === ETabName.Positions ? 'flex' : 'none'}
-              flex={1}
-              onLayout={(event) => handleTraceLayout('positionsPanel', event)}
-            >
-              <PerpPositionsList
-                handleViewTpslOrders={handleViewTpslOrders}
-                isMobile
-                disableListScroll
-              />
-            </YStack>
-            <YStack
-              display={activeTab === ETabName.OpenOrders ? 'flex' : 'none'}
-              flex={1}
-              onLayout={(event) => handleTraceLayout('openOrdersPanel', event)}
-            >
-              <PerpOpenOrdersList
-                isMobile
-                isPanelActive={activeTab === ETabName.OpenOrders}
-                disableListScroll
-              />
-            </YStack>
-            <YStack
-              display={activeTab === ETabName.Balances ? 'flex' : 'none'}
-              flex={1}
-              onLayout={(event) => handleTraceLayout('balancesPanel', event)}
-            >
-              <SpotBalanceList isMobile disableListScroll />
-            </YStack>
+            {activeTab === ETabName.Positions ? (
+              <YStack
+                flex={1}
+                onLayout={(event) => handleTraceLayout('positionsPanel', event)}
+              >
+                <PerpsCensusProfiler id="positions">
+                  <PerpPositionsList
+                    handleViewTpslOrders={handleViewTpslOrders}
+                    isMobile
+                    disableListScroll
+                  />
+                </PerpsCensusProfiler>
+              </YStack>
+            ) : null}
+            {activeTab === ETabName.OpenOrders ? (
+              <YStack
+                flex={1}
+                onLayout={(event) =>
+                  handleTraceLayout('openOrdersPanel', event)
+                }
+              >
+                <PerpsCensusProfiler id="openOrders">
+                  <PerpOpenOrdersList
+                    isMobile
+                    isPanelActive={activeTab === ETabName.OpenOrders}
+                    disableListScroll
+                  />
+                </PerpsCensusProfiler>
+              </YStack>
+            ) : null}
+            {activeTab === ETabName.Balances ? (
+              <YStack
+                flex={1}
+                onLayout={(event) => handleTraceLayout('balancesPanel', event)}
+              >
+                <PerpsCensusProfiler id="balances">
+                  <SpotBalanceList isMobile disableListScroll />
+                </PerpsCensusProfiler>
+              </YStack>
+            ) : null}
           </YStack>
         </ScrollView>
       </PerpMobileTopChartProvider>

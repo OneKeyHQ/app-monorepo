@@ -6,6 +6,7 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS,
+  PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS,
   PERPS_ACCOUNT_DISPLAY_CACHE_WRITE_INTERVAL_MS,
   PERPS_ACCOUNT_DISPLAY_SNAPSHOT_MAX_ENTRIES,
   PERPS_ALL_DEXS_ASSET_CTXS_CACHE_WRITE_INTERVAL_MS,
@@ -21,6 +22,7 @@ import {
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
 import { hasSpotOutcomeBalances } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import perpsUtils from '@onekeyhq/shared/src/utils/perpsUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getPerpsL2BookSnapshotCacheKeys,
   swrCacheUtils,
@@ -55,6 +57,7 @@ import type {
   IPerpsL2BookSnapshotCacheEntry,
 } from '../../dbs/simple/entity/SimpleDbEntityPerp';
 import type {
+  IPerpsAccountDisplaySnapshotEntry,
   IPerpsActiveAccountSummaryAtom,
   IPerpsActiveAssetCtxAtom,
   ISpotBalanceItem,
@@ -265,6 +268,27 @@ function getPerpsActiveAssetAvailableToTradeDisplay(
     value: new BigNumber(safeValue).toFixed(2, BigNumber.ROUND_DOWN),
     updatedAt: Date.now(),
   };
+}
+
+// Equal when only the updatedAt timestamps differ. Serialized comparison, as
+// a hydrated entry has been through JSON and lost its undefined fields.
+export function isSamePerpsAccountDisplaySnapshotEntry(
+  a: IPerpsAccountDisplaySnapshotEntry,
+  b: IPerpsAccountDisplaySnapshotEntry,
+) {
+  const strip = (entry: IPerpsAccountDisplaySnapshotEntry) => ({
+    ...entry,
+    updatedAt: 0,
+    activeAsset: entry.activeAsset && { ...entry.activeAsset, updatedAt: 0 },
+    availableToTrade: entry.availableToTrade && {
+      ...entry.availableToTrade,
+      updatedAt: 0,
+    },
+  });
+  return (
+    stringUtils.stableStringify(strip(a)) ===
+    stringUtils.stableStringify(strip(b))
+  );
 }
 
 function buildAccountDisplaySummaryCache(
@@ -690,6 +714,16 @@ export default class ServiceHyperliquidCache extends ServiceBase {
         hasOutcomeBalances: nextEntry.hasOutcomeBalances,
       })
     ) {
+      return;
+    }
+    if (
+      prevEntry &&
+      now - prevEntry.updatedAt <
+        PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS &&
+      isSamePerpsAccountDisplaySnapshotEntry(prevEntry, nextEntry)
+    ) {
+      // Every bg write is broadcast to main, which re-renders every snapshot
+      // subscriber; only refresh an unchanged entry's timestamps now and then.
       return;
     }
 
