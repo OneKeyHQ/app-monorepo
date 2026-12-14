@@ -573,6 +573,32 @@ describe('copyTradingViewNativeChartsPicture', () => {
     expect(copyTradingViewNativeChartsPicture(null)).toBeNull();
   });
 
+  it('takes no picture when only a plot the page hides was copied', () => {
+    const charts = document.createElement('div');
+    // A split view with its first panel maximized: the other one stays
+    // mounted behind it, hidden.
+    charts.innerHTML =
+      '<canvas width="40" height="20"></canvas><div style="display:contents;visibility:hidden"><canvas width="20" height="10"></canvas></div>';
+    document.body.appendChild(charts);
+    const [maximized, covered] = charts.querySelectorAll('canvas');
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValueOnce(null);
+    expect(copyTradingViewNativeChartsPicture(charts)).toBeNull();
+    expect(drawImage.mock.calls).toEqual([[covered, 0, 0]]);
+
+    // The plot on screen is the picture, with or without the hidden one.
+    drawImage.mockClear();
+    drawImage.mockImplementationOnce(() => undefined);
+    drawImage.mockImplementationOnce(failToRead);
+    expect(copyTradingViewNativeChartsPicture(charts)).not.toBeNull();
+    expect(drawImage.mock.calls).toEqual([
+      [maximized, 0, 0],
+      [covered, 0, 0],
+    ]);
+    charts.remove();
+  });
+
   it('takes no picture of a blank plot beside a canvas that is not one', () => {
     const charts = document.createElement('div');
     // A chart's plot, then the price scales of the symbols compared on it.

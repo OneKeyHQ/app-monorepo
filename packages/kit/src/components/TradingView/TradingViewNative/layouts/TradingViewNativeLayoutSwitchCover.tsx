@@ -53,7 +53,14 @@ export function copyTradingViewNativeChartsPicture(
       const context = canvas.getContext('2d');
       context?.drawImage(source, 0, 0);
       if (context) {
-        if (!source.matches(BESIDE_PLOT_SELECTOR)) plotCount += 1;
+        // A plot the page hides stays hidden in the picture, e.g. a split
+        // panel behind a maximized one.
+        if (
+          !source.matches(BESIDE_PLOT_SELECTOR) &&
+          getComputedStyle(source).visibility !== 'hidden'
+        ) {
+          plotCount += 1;
+        }
         return;
       }
     } catch (error) {
