@@ -51,11 +51,13 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { buildSwapAllNetworkTokenListCacheKey } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
+  swapQuoteEventTimeout,
   swapQuoteIntervalMaxCount,
   swapRefreshInterval,
   swapStockTokenListMaxCount,
@@ -156,6 +158,7 @@ import {
   useSwapStockSelectedTokenAtom,
   useSwapTokenMapAtom,
 } from './atoms';
+import { buildSwapQuoteProviderKey } from './quoteProgress';
 import {
   SWAP_TOKEN_SELECTOR_LEGACY_STORES,
   SWAP_TOKEN_SELECTOR_SCOPE,
@@ -618,7 +621,7 @@ describe('useSwapActions', () => {
     platformEnv.isNative = false;
   });
 
-  describe('quote resume after app lock', () => {
+  describe('quote resume after focus loss or app lock', () => {
     const slippageItem = { key: ESwapSlippageSegmentKey.AUTO, value: 0.5 };
     const resumeParams = {
       slippageItem,
@@ -656,6 +659,203 @@ describe('useSwapActions', () => {
       });
       return { ...entry, ...hook };
     };
+
+    it.each([
+      ['preparing', false, 0],
+      ['awaitingEvent', false, 0],
+      ['awaitingProvider', true, 0],
+      ['partial', true, 1],
+    ] as const)(
+      'logs only the active stream timeout locally (%s)',
+      (phase, hasTotal, received) => {
+        const { store, result } = setupResume(0);
+        const emit = jest
+          .spyOn(defaultLogger.swap.swapQuote, '_emitLog')
+          .mockImplementation(() => undefined);
+        try {
+          const elapsedMs = swapQuoteEventTimeout + 120;
+          const streamStartedAt =
+            phase === 'preparing' ? undefined : Date.now();
+          const expire = (id: string) =>
+            act(() =>
+              result.current.requireManualQuoteRefresh(id, {
+                elapsedMs,
+                streamStartedAt,
+              }),
+            );
+          store.set(swapQuoteActionLockAtom(), (lock) => ({
+            ...lock,
+            quoteRequestId: 'active',
+            streamStartedAt,
+            actionLock: true,
+          }));
+          store.set(swapQuoteEventTotalCountAtom(), {
+            count: hasTotal ? 2 : 0,
+            totalQuoteCountReceived: hasTotal,
+          });
+          store.set(swapQuoteCurrentEventReceivedCountAtom(), received);
+          store.set(swapQuoteEventCompletedAtom(), true);
+          expire('active');
+          store.set(swapQuoteEventCompletedAtom(), false);
+          expire('old');
+          if (streamStartedAt !== undefined) {
+            // A delayed preparation timer for the same request is stale too.
+            act(() =>
+              result.current.requireManualQuoteRefresh('active', { elapsedMs }),
+            );
+          }
+          expect(emit).not.toHaveBeenCalled();
+          expire('active');
+          expire('active');
+          expect(store.get(swapShouldRefreshQuoteAtom())).toBe(true);
+          expect(emit.mock.calls).toEqual([
+            [
+              'swapQuoteTimeout',
+              [
+                {
+                  reason:
+                    phase === 'preparing' ? 'startupTimeout' : 'streamTimeout',
+                  elapsedMs,
+                  phase,
+                },
+              ],
+              [{ type: 'local', level: 'warn' }],
+            ],
+          ]);
+        } finally {
+          emit.mockRestore();
+        }
+      },
+    );
+
+    it.each(['refocus timeout', 'unlock timeout', 'silent stream'])(
+      'allows another quote after a paused partial quote resumes without provider results (%s)',
+      async (scenario) => {
+        const unlock = scenario === 'unlock timeout';
+        const silent = scenario === 'silent stream';
+        const manualRefresh = unlock || silent;
+        const { store, result } = setupResume(swapQuoteIntervalMaxCount - 1);
+        const partial = {
+          ...buildRecipientUnsupportedQuote({
+            fromToken: ethToken,
+            toToken: bnbToken,
+          }),
+          eventId: 'paused-event',
+        };
+        store.set(swapQuoteListAtom(), [partial]);
+        store.set(swapQuoteEventTotalCountAtom(), {
+          eventId: partial.eventId,
+          count: 3,
+        });
+        store.set(swapQuoteCurrentEventProviderKeysAtom(), [
+          buildSwapQuoteProviderKey(partial),
+        ]);
+        store.set(swapQuoteCurrentEventReceivedCountAtom(), 1);
+        store.set(swapQuoteEventCompletedAtom(), true);
+        expect(store.get(swapQuoteCurrentSelectAtom())).toMatchObject(partial);
+
+        const requestQuote = (reQuote = false) =>
+          result.current.quoteAction(
+            slippageItem,
+            resumeParams.address,
+            resumeParams.accountId,
+            undefined,
+            undefined,
+            resumeParams.kind,
+            reQuote,
+          );
+        await act(async () => {
+          if (unlock) {
+            await result.current.resumeQuoteAction(resumeParams);
+          } else {
+            await requestQuote();
+          }
+        });
+        const resumed = store.get(swapQuoteActionLockAtom());
+        expect(resumed.actionLock).toBe(true);
+        expect(resumed.streamStartedAt).toEqual(expect.any(Number));
+        expect(resumed.quoteRequestId).toEqual(expect.any(String));
+        expect(resumed.quoteRequestId).not.toBe(
+          resumeParams.pausedQuoteRequestId,
+        );
+        expect(mockFetchQuotesEvents).toHaveBeenCalledTimes(1);
+        expect(store.get(swapQuoteEventCompletedAtom())).toBe(false);
+        expect(store.get(swapQuoteFetchingAtom())).toBe(true);
+        expect(store.get(swapQuoteEventTotalCountAtom())).toEqual({ count: 0 });
+        expect(store.get(swapQuoteCurrentEventProviderKeysAtom())).toEqual([]);
+        expect(store.get(swapQuoteCurrentEventReceivedCountAtom())).toBe(0);
+
+        if (silent) {
+          act(() => {
+            result.current.requireManualQuoteRefresh(
+              resumeParams.pausedQuoteRequestId,
+            );
+          });
+          expect(store.get(swapQuoteActionLockAtom()).actionLock).toBe(true);
+          expect(store.get(swapQuoteFetchingAtom())).toBe(true);
+          expect(store.get(swapShouldRefreshQuoteAtom())).toBe(false);
+          expect(mockCancelFetchQuoteEvents).not.toHaveBeenCalledWith(
+            resumed.quoteRequestId,
+          );
+        }
+        act(() => {
+          if (silent) {
+            result.current.requireManualQuoteRefresh(resumed.quoteRequestId);
+            return;
+          }
+          result.current.quoteEventHandler({
+            type: 'error',
+            event: { type: 'timeout' },
+            quoteRequestId: resumed.quoteRequestId ?? '',
+            accountId: resumeParams.accountId,
+            tokenPairs: { fromToken: ethToken, toToken: bnbToken },
+            params: {
+              source: resumed.source,
+              protocol: EProtocolOfExchange.SWAP,
+              fromNetworkId: ethToken.networkId,
+              fromTokenAddress: ethToken.contractAddress,
+              toNetworkId: bnbToken.networkId,
+              toTokenAddress: bnbToken.contractAddress,
+              fromTokenAmount: '1',
+              slippagePercentage: slippageItem.value,
+              userAddress: resumeParams.address,
+            },
+          });
+        });
+        expect(mockCancelFetchQuoteEvents).toHaveBeenCalledWith(
+          resumed.quoteRequestId,
+        );
+        expect(store.get(swapQuoteActionLockAtom()).actionLock).toBe(false);
+        expect(store.get(swapQuoteFetchingAtom())).toBe(false);
+        expect(store.get(swapQuoteEventCompletedAtom())).toBe(true);
+        expect(store.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+        // Unlock consumes the last automatic refresh. Refocus resets the budget.
+        expect(store.get(swapShouldRefreshQuoteAtom())).toBe(manualRefresh);
+        if (!manualRefresh) {
+          expect(store.get(swapQuoteAutoRefreshTimerAtom())).toBeDefined();
+        }
+        await act(async () => {
+          if (!manualRefresh) {
+            store.set(swapFromTokenAmountAtom(), { value: '2', isInput: true });
+          }
+          await requestQuote(manualRefresh);
+        });
+        const retry = store.get(swapQuoteActionLockAtom());
+        expect(retry.actionLock).toBe(true);
+        expect(retry.quoteRequestId).not.toBe(resumed.quoteRequestId);
+        expect(mockFetchQuotesEvents).toHaveBeenCalledTimes(2);
+        expect(mockFetchQuotesEvents).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            quoteRequestId: retry.quoteRequestId,
+            fromTokenAmount: manualRefresh ? '1' : '2',
+          }),
+        );
+        expect(store.get(swapQuoteAutoRefreshTimerAtom())).toBeUndefined();
+        expect(store.get(swapShouldRefreshQuoteAtom())).toBe(false);
+        expect(store.get(swapQuoteFetchingAtom())).toBe(true);
+        expect(store.get(swapQuoteEventCompletedAtom())).toBe(false);
+      },
+    );
 
     it.each([0, 4])(
       'consumes one remaining automatic refresh and ignores duplicate resume (count=%s)',
@@ -9248,6 +9448,9 @@ describe('useSwapActions', () => {
       );
     });
     await waitFor(() => expect(mockCloseApproving).toHaveBeenCalledTimes(1));
+    expect(
+      store.get(swapQuoteActionLockAtom()).streamStartedAt,
+    ).toBeUndefined();
     const firstQuoteRequestId = store.get(
       swapQuoteActionLockAtom(),
     ).quoteRequestId;
@@ -9266,6 +9469,10 @@ describe('useSwapActions', () => {
     const currentQuoteRequestId = store.get(
       swapQuoteActionLockAtom(),
     ).quoteRequestId;
+    const streamStartedAt = store.get(
+      swapQuoteActionLockAtom(),
+    ).streamStartedAt;
+    expect(streamStartedAt).toEqual(expect.any(Number));
 
     await act(async () => {
       resolveFirstCloseApproving?.();
@@ -9273,6 +9480,9 @@ describe('useSwapActions', () => {
     });
 
     expect(currentQuoteRequestId).not.toBe(firstQuoteRequestId);
+    expect(store.get(swapQuoteActionLockAtom()).streamStartedAt).toBe(
+      streamStartedAt,
+    );
     expect(mockFetchQuotesEvents).toHaveBeenCalledTimes(1);
     expect(mockFetchQuotesEvents).toHaveBeenCalledWith(
       expect.objectContaining({
