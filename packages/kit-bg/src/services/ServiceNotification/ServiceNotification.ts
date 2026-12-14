@@ -119,48 +119,52 @@ export default class ServiceNotification extends ServiceBase {
     });
   }
 
-  _notificationProvider: NotificationProviderBase | undefined;
+  private notificationProviderPromise?: Promise<NotificationProviderBase>;
 
-  async getNotificationProvider(): Promise<NotificationProviderBase> {
-    if (!this._notificationProvider) {
-      const { disabledWebSocket, disabledJPush } =
-        await notificationsDevSettingsPersistAtom.get();
-      const settings = await settingsPersistAtom.get();
-
-      this._notificationProvider = new NotificationProvider({
-        options: {
-          instanceId: settings.instanceId,
-          disabledWebSocket,
-          disabledJPush,
-        },
-        backgroundApi: this.backgroundApi,
+  getNotificationProvider(): Promise<NotificationProviderBase> {
+    this.notificationProviderPromise ??=
+      this.createNotificationProvider().catch((error: unknown) => {
+        this.notificationProviderPromise = undefined;
+        throw error;
       });
-      this._notificationProvider.eventEmitter.on(
-        EPushProviderEventNames.ws_connected,
-        this.onPushProviderConnected,
-      );
-      this._notificationProvider.eventEmitter.on(
-        EPushProviderEventNames.jpush_connected,
-        this.onPushProviderConnected,
-      );
-      this._notificationProvider.eventEmitter.on(
-        EPushProviderEventNames.notification_received,
-        this.onNotificationReceived,
-      );
-      this._notificationProvider.eventEmitter.on(
-        EPushProviderEventNames.notification_clicked,
-        this.onNotificationClicked,
-      );
-      this._notificationProvider.eventEmitter.on(
-        EPushProviderEventNames.notification_closed,
-        this.onNotificationClosed,
-      );
-      defaultLogger.notification.common.notificationInitOk();
-    }
-    if (!this._notificationProvider) {
-      throw new OneKeyLocalError('notification provider not init');
-    }
-    return this._notificationProvider;
+    return this.notificationProviderPromise;
+  }
+
+  private async createNotificationProvider(): Promise<NotificationProviderBase> {
+    const { disabledWebSocket, disabledJPush } =
+      await notificationsDevSettingsPersistAtom.get();
+    const settings = await settingsPersistAtom.get();
+
+    const provider = new NotificationProvider({
+      options: {
+        instanceId: settings.instanceId,
+        disabledWebSocket,
+        disabledJPush,
+      },
+      backgroundApi: this.backgroundApi,
+    });
+    provider.eventEmitter.on(
+      EPushProviderEventNames.ws_connected,
+      this.onPushProviderConnected,
+    );
+    provider.eventEmitter.on(
+      EPushProviderEventNames.jpush_connected,
+      this.onPushProviderConnected,
+    );
+    provider.eventEmitter.on(
+      EPushProviderEventNames.notification_received,
+      this.onNotificationReceived,
+    );
+    provider.eventEmitter.on(
+      EPushProviderEventNames.notification_clicked,
+      this.onNotificationClicked,
+    );
+    provider.eventEmitter.on(
+      EPushProviderEventNames.notification_closed,
+      this.onNotificationClosed,
+    );
+    defaultLogger.notification.common.notificationInitOk();
+    return provider;
   }
 
   init() {
