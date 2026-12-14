@@ -8,6 +8,7 @@ const { buildRepairs } = require('./repairs.cjs');
 
 const RUNTIME_KEY = '_L';
 const RUNTIME_COMPAT_KEY = '_LM_';
+const RUNTIME_CHUNK_REGISTER_KEY = '_LR';
 const RUNTIME_ENUM = {
   RUNTIME_KEY,
   NAME_globalThis: 'g',
@@ -73,10 +74,13 @@ function toCompactId(id) {
   return /^\d+$/.test(String(id)) ? Number(id) : id;
 }
 
-function compactPolicyForRuntime(policyData) {
-  const resources = {};
-  const globalTable = [];
-  const globalIndex = new Map();
+function emitJsonParse(value) {
+  return `JSON.parse(${JSON.stringify(stableStringify(value))})`;
+}
+
+function createGlobalStringTable(initialGlobals = []) {
+  const globalTable = [...initialGlobals];
+  const globalIndex = new Map(globalTable.map((name, idx) => [name, idx]));
   const internGlobal = (name) => {
     let idx = globalIndex.get(name);
     if (idx === undefined) {
@@ -86,8 +90,12 @@ function compactPolicyForRuntime(policyData) {
     }
     return idx;
   };
+  return { globalTable, internGlobal };
+}
 
-  for (const [resId, cfg] of Object.entries(policyData?.resources || {})) {
+function compactPolicyResources(resourcesInput, internGlobal) {
+  const resources = {};
+  for (const [resId, cfg] of Object.entries(resourcesInput || {})) {
     if (!cfg || typeof cfg !== 'object') {
       // skip empty
     } else {
@@ -128,8 +136,19 @@ function compactPolicyForRuntime(policyData) {
       }
     }
   }
+  return resources;
+}
+
+function compactPolicyForRuntime(policyData, sharedStringTable) {
+  const stringTable = sharedStringTable || createGlobalStringTable();
+  const resources = compactPolicyResources(
+    policyData?.resources,
+    stringTable.internGlobal,
+  );
   return {
-    ...(globalTable.length > 0 ? { gs: globalTable } : {}),
+    ...(stringTable.globalTable.length > 0
+      ? { gs: stringTable.globalTable }
+      : {}),
     resources,
   };
 }
@@ -142,13 +161,15 @@ function assembleLavaMoatRuntime({
   chunkIds,
   externals,
   policyData,
+  compactedPolicy,
+  repairsPolicyData,
   lockdownOptions = DEFAULT_LOCKDOWN_OPTIONS,
 }) {
   const sortedIdMap = identifiersForModuleIds.map(([id, mids]) => [
     toCompactId(id),
     [...mids].toSorted(),
   ]);
-  const compactPolicy = compactPolicyForRuntime(policyData);
+  const compactPolicy = compactedPolicy || compactPolicyForRuntime(policyData);
 
   const endowmentsToolkitSource = minifyJsSource(
     'endowmentsToolkit',
@@ -161,7 +182,7 @@ function assembleLavaMoatRuntime({
     'runtime-kernel',
     fs.readFileSync(path.join(__dirname, 'runtime-kernel.js'), 'utf8'),
   );
-  const rawRepairs = buildRepairs(policyData);
+  const rawRepairs = buildRepairs(repairsPolicyData || policyData);
   const repairsSource = rawRepairs
     ? minifyJsSource(`repairs:${rawRepairs.length}`, rawRepairs)
     : '';
@@ -169,19 +190,20 @@ function assembleLavaMoatRuntime({
   const fragments = [
     `const LAVAMOAT = Object.create(null);`,
     `LAVAMOAT['root'] = ${stableStringify(root)};`,
-    `LAVAMOAT['idmap'] = ${stableStringify(sortedIdMap)};`,
-    `LAVAMOAT['unenforceable'] = ${stableStringify([...unenforceableModuleIds].toSorted())};`,
-    `LAVAMOAT['ctxm'] = ${stableStringify([...contextModuleIds].toSorted())};`,
-    `LAVAMOAT['kch'] = ${stableStringify([...chunkIds].toSorted())};`,
-    `LAVAMOAT['externals'] = ${stableStringify(externals || {})};`,
+    `LAVAMOAT['idmap'] = ${emitJsonParse(sortedIdMap)};`,
+    `LAVAMOAT['unenforceable'] = ${emitJsonParse([...unenforceableModuleIds].toSorted())};`,
+    `LAVAMOAT['ctxm'] = ${emitJsonParse([...contextModuleIds].toSorted())};`,
+    `LAVAMOAT['kch'] = ${emitJsonParse([...chunkIds].toSorted())};`,
+    `LAVAMOAT['externals'] = ${emitJsonParse(externals || {})};`,
     `LAVAMOAT['options'] = ${stableStringify({ lockdown: lockdownOptions })};`,
-    `LAVAMOAT['policy'] = ${stableStringify(compactPolicy)};`,
+    `LAVAMOAT['policy'] = ${emitJsonParse(compactPolicy)};`,
     `LAVAMOAT['ENUM'] = ${stableStringify(RUNTIME_ENUM)};`,
     shimSource(endowmentsToolkitSource, 'endowmentsToolkit'),
     ...(repairsSource ? [shimSource(repairsSource, 'repairs')] : []),
     shimSource(kernelSource, 'runtime'),
     `__webpack_require__.${RUNTIME_KEY} = __webpack_require__.${RUNTIME_COMPAT_KEY} = LAVAMOAT.defaultExport;`,
-    `(typeof harden !== 'undefined') && harden(__webpack_require__.${RUNTIME_KEY});`,
+    `__webpack_require__.${RUNTIME_CHUNK_REGISTER_KEY} = LAVAMOAT.registerChunk;`,
+    `(typeof harden !== 'undefined') && (harden(__webpack_require__.${RUNTIME_KEY}), harden(__webpack_require__.${RUNTIME_CHUNK_REGISTER_KEY}));`,
   ];
 
   return fragments.join('\n');
@@ -278,9 +300,14 @@ function getSesPreludeSource(swcTarget) {
 
 module.exports = {
   RUNTIME_KEY,
+  RUNTIME_CHUNK_REGISTER_KEY,
   RUNTIME_ENUM,
   DEFAULT_LOCKDOWN_OPTIONS,
   VirtualRuntimeModule,
   createLavaMoatRuntimeModules,
   getSesPreludeSource,
+  emitJsonParse,
+  createGlobalStringTable,
+  compactPolicyResources,
+  toCompactId,
 };

@@ -52,6 +52,8 @@ export interface IApplyLavaMoatOptions {
   swcTarget?: string;
   /** Optional pre-harden static shim files executed between repairIntrinsics() and hardenIntrinsics(). */
   staticShims?: string[];
+  /** Split async chunk idmap & policy out of the initial runtime bundle into per-chunk registration callbacks. */
+  splitAsyncPolicy?: boolean;
 }
 
 export const DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS: ILavaMoatLockdownOptions = {
@@ -95,11 +97,19 @@ export function applyLavaMoatToRspackConfig(
       ...(options.staticShims?.length
         ? { staticShims: options.staticShims }
         : {}),
+      ...(options.splitAsyncPolicy ? { splitAsyncPolicy: true } : {}),
       lockdown: {
         ...DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS,
         ...options.lockdown,
       },
     }),
+    // LavaMoat already injects and executes SES repairIntrinsics()/hardenIntrinsics()
+    // in the runtime prelude; replace app-side lazy `require('ses')` with a no-op
+    // stub so initial bundles do not ship a duplicate ~190 KiB copy of `ses`.
+    new rspack.NormalModuleReplacementPlugin(
+      /[/\\]security[/\\]sesHarden[/\\]loadSes(?:\.[jt]s)?$/,
+      path.resolve(__dirname, 'lavamoat-shims/load-ses-noop.js'),
+    ),
   );
 
   let output = config.output;

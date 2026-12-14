@@ -14,6 +14,9 @@ const {
   DEFAULT_LOCKDOWN_OPTIONS,
   createLavaMoatRuntimeModules,
   getSesPreludeSource,
+  createGlobalStringTable,
+  compactPolicyResources,
+  toCompactId,
 } = require('./runtime.cjs');
 const { wrapChunkAssets } = require('./wrapAssets.cjs');
 
@@ -34,6 +37,7 @@ class LavaMoatRspackPlugin {
       ),
       staticShims: options.staticShims || [],
       swcTarget: options.swcTarget || null,
+      splitAsyncPolicy: Boolean(options.splitAsyncPolicy),
       excludeMatchers: options.excludeMatchers || [],
       isBuiltin: options.isBuiltin || (() => false),
       onMetrics: options.onMetrics || null,
@@ -183,6 +187,133 @@ class LavaMoatRspackPlugin {
             store.identifierLookup = identifierLookup;
             store.runtimeOptimizedPolicy =
               identifierLookup.getTranslatedPolicy();
+            store.splitPolicyData = null;
+
+            if (this.options.splitAsyncPolicy) {
+              const cg = compilation.chunkGraph;
+              const fullResources =
+                store.runtimeOptimizedPolicy.resources || {};
+              const rootId = String(identifierLookup.root);
+              const initialModuleIds = new Set(
+                Object.keys(moduleAnalysis.externals || {}),
+              );
+              const initialResourceIds = new Set([rootId]);
+
+              for (const [
+                resId,
+                mids,
+              ] of identifierLookup.identifiersForModuleIds) {
+                if (String(resId) === rootId) {
+                  for (const mid of mids) {
+                    initialModuleIds.add(mid);
+                  }
+                }
+              }
+
+              const asyncChunks = [];
+              for (const c of compilation.chunks) {
+                if (c.canBeInitial() || c.hasRuntime()) {
+                  for (const mod of cg.getChunkModules(c)) {
+                    const mid = cg.getModuleId(mod);
+                    if (mid !== null && mid !== undefined) {
+                      initialModuleIds.add(mid);
+                      const rid =
+                        identifierLookup.moduleIdToResourceId.get(mid);
+                      if (rid !== undefined) {
+                        initialResourceIds.add(String(rid));
+                      }
+                    }
+                  }
+                } else {
+                  asyncChunks.push(c);
+                }
+              }
+
+              if (asyncChunks.length > 0) {
+                const stringTable = createGlobalStringTable();
+                // Compact all resources with a single shared global string table
+                // so initial runtime and async chunks reuse the same `gs` indices.
+                const allCompacted = compactPolicyResources(
+                  fullResources,
+                  stringTable.internGlobal,
+                );
+
+                const initialCompactedResources = {};
+                for (const [resId, cfg] of Object.entries(allCompacted)) {
+                  if (initialResourceIds.has(String(resId))) {
+                    initialCompactedResources[resId] = cfg;
+                  }
+                }
+
+                const initialIdentifiersForModuleIds = [];
+                for (const [
+                  resId,
+                  mids,
+                ] of identifierLookup.identifiersForModuleIds) {
+                  const kept = mids.filter((mid) => initialModuleIds.has(mid));
+                  if (kept.length > 0) {
+                    initialIdentifiersForModuleIds.push([resId, kept]);
+                  }
+                }
+
+                const asyncChunkDeltas = new Map();
+                for (const asyncChunk of asyncChunks) {
+                  const chunkIdMapRecord = new Map();
+                  const chunkDeltaResources = {};
+                  for (const mod of cg.getChunkModules(asyncChunk)) {
+                    const mid = cg.getModuleId(mod);
+                    if (mid === null || mid === undefined) continue;
+                    if (initialModuleIds.has(mid)) continue;
+                    const rid = identifierLookup.moduleIdToResourceId.get(mid);
+                    if (rid === undefined) continue;
+                    const ridStr = String(rid);
+                    if (ridStr === rootId) continue;
+                    let list = chunkIdMapRecord.get(ridStr);
+                    if (!list) {
+                      list = [];
+                      chunkIdMapRecord.set(ridStr, list);
+                    }
+                    if (!list.includes(mid)) {
+                      list.push(mid);
+                    }
+                    if (
+                      !initialResourceIds.has(ridStr) &&
+                      Object.hasOwn(allCompacted, ridStr)
+                    ) {
+                      chunkDeltaResources[ridStr] = allCompacted[ridStr];
+                    }
+                  }
+
+                  const deltaIdMap = [...chunkIdMapRecord.entries()]
+                    .toSorted(([a], [b]) => a.localeCompare(b))
+                    .map(([ridStr, mids]) => [
+                      toCompactId(ridStr),
+                      [...mids].toSorted(),
+                    ]);
+
+                  if (
+                    deltaIdMap.length > 0 ||
+                    Object.keys(chunkDeltaResources).length > 0
+                  ) {
+                    asyncChunkDeltas.set(asyncChunk, {
+                      deltaIdMap,
+                      deltaResources: chunkDeltaResources,
+                    });
+                  }
+                }
+
+                store.splitPolicyData = {
+                  initialIdentifiersForModuleIds,
+                  initialCompactedPolicy: {
+                    ...(stringTable.globalTable.length > 0
+                      ? { gs: stringTable.globalTable }
+                      : {}),
+                    resources: initialCompactedResources,
+                  },
+                  asyncChunkDeltas,
+                };
+              }
+            }
           }
 
           if (this.options.generatePolicyOnly) return;
@@ -195,10 +326,12 @@ class LavaMoatRspackPlugin {
               set.add(rspack.RuntimeGlobals.moduleFactories);
             }
             const tRuntime = performance.now();
+            const splitData = store.splitPolicyData;
             const runtimeModules = createLavaMoatRuntimeModules({
               root: store.identifierLookup.root,
-              identifiersForModuleIds:
-                store.identifierLookup.identifiersForModuleIds,
+              identifiersForModuleIds: splitData
+                ? splitData.initialIdentifiersForModuleIds
+                : store.identifierLookup.identifiersForModuleIds,
               unenforceableModuleIds:
                 store.moduleAnalysis.unenforceableModuleIds,
               contextModuleIds: store.moduleAnalysis.contextModules.map(
@@ -207,6 +340,10 @@ class LavaMoatRspackPlugin {
               chunkIds: store.moduleAnalysis.chunkIds,
               externals: store.moduleAnalysis.externals,
               policyData: store.runtimeOptimizedPolicy,
+              compactedPolicy: splitData
+                ? splitData.initialCompactedPolicy
+                : undefined,
+              repairsPolicyData: store.runtimeOptimizedPolicy,
               lockdownOptions: this.options.lockdown,
               staticShims: this.options.staticShims,
             });
@@ -232,11 +369,26 @@ class LavaMoatRspackPlugin {
         },
         (assets) => {
           if (compilation.compiler !== compiler) return;
+          let asyncChunkDeltasByFile;
+          if (store.splitPolicyData?.asyncChunkDeltas?.size > 0) {
+            asyncChunkDeltasByFile = new Map();
+            for (const [
+              asyncChunk,
+              delta,
+            ] of store.splitPolicyData.asyncChunkDeltas.entries()) {
+              for (const file of asyncChunk.files) {
+                if (file.endsWith('.js')) {
+                  asyncChunkDeltasByFile.set(file, delta);
+                }
+              }
+            }
+          }
           const wrapMetrics = wrapChunkAssets({
             compilation,
             assets,
             moduleAnalysis: store.moduleAnalysis,
             identifierLookup: store.identifierLookup,
+            asyncChunkDeltasByFile,
           });
           store.metrics.wrapAssets = wrapMetrics;
         },

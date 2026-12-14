@@ -35,7 +35,6 @@ const {
   defineProperties,
   getOwnPropertyDescriptors,
   entries,
-  values,
 } = Object;
 
 const { Proxy, Math, Date, Float32Array, Float64Array } = globalThis;
@@ -53,8 +52,10 @@ const knownWritableFields = new Set();
 const internedGlobals = Array.isArray(LAVAMOAT.policy.gs)
   ? LAVAMOAT.policy.gs
   : null;
+const allowedPackagesMap = new Map();
 
-values(LAVAMOAT.policy.resources || {}).forEach((resource) => {
+const hydrateResourceEntry = (resId, resource) => {
+  if (!resource || typeof resource !== 'object') return;
   if (Array.isArray(resource.g)) {
     const globalsObj = resource.globals || (resource.globals = {});
     for (let i = 0; i < resource.g.length; i += 1) {
@@ -83,6 +84,23 @@ values(LAVAMOAT.policy.resources || {}).forEach((resource) => {
       }
     });
   }
+  if (resource.packages) {
+    const set = new Set();
+    if (Array.isArray(resource.packages)) {
+      for (let i = 0; i < resource.packages.length; i += 1) {
+        set.add(String(resource.packages[i]));
+      }
+    } else {
+      entries(resource.packages).forEach(([pkgId, allowed]) => {
+        if (allowed) set.add(String(pkgId));
+      });
+    }
+    allowedPackagesMap.set(String(resId), set);
+  }
+};
+
+entries(LAVAMOAT.policy.resources || {}).forEach(([resId, resource]) => {
+  hydrateResourceEntry(resId, resource);
 });
 
 const allCompartmentGlobals = new WeakSet();
@@ -118,32 +136,43 @@ const stricterScopeTerminator = freeze(
 );
 
 const idMapLookup = new Map();
-if (Array.isArray(LAVAMOAT.idmap)) {
-  for (let i = 0; i < LAVAMOAT.idmap.length; i += 1) {
-    const [rawResId, moduleIds] = LAVAMOAT.idmap[i];
+const registerIdMapEntries = (entriesList, allowRoot) => {
+  if (!Array.isArray(entriesList)) return;
+  for (let i = 0; i < entriesList.length; i += 1) {
+    const [rawResId, moduleIds] = entriesList[i];
     const resourceId = String(rawResId);
-    for (let j = 0; j < moduleIds.length; j += 1) {
-      idMapLookup.set(moduleIds[j], resourceId);
-      idMapLookup.set(String(moduleIds[j]), resourceId);
+    if (allowRoot || resourceId !== LAVAMOAT.root) {
+      for (let j = 0; j < moduleIds.length; j += 1) {
+        const mid = moduleIds[j];
+        if (!idMapLookup.has(mid)) {
+          idMapLookup.set(mid, resourceId);
+          idMapLookup.set(String(mid), resourceId);
+        }
+      }
     }
   }
-}
+};
+registerIdMapEntries(LAVAMOAT.idmap, true);
 
-const allowedPackagesMap = new Map();
-entries(LAVAMOAT.policy.resources || {}).forEach(([resId, cfg]) => {
-  if (!cfg || !cfg.packages) return;
-  const set = new Set();
-  if (Array.isArray(cfg.packages)) {
-    for (let i = 0; i < cfg.packages.length; i += 1) {
-      set.add(String(cfg.packages[i]));
-    }
-  } else {
-    entries(cfg.packages).forEach(([pkgId, allowed]) => {
-      if (allowed) set.add(String(pkgId));
+const registerChunkPolicy = (deltaIdMap, deltaResources) => {
+  registerIdMapEntries(deltaIdMap, false);
+  if (deltaResources && typeof deltaResources === 'object') {
+    const policyResources =
+      LAVAMOAT.policy.resources || (LAVAMOAT.policy.resources = create(null));
+    entries(deltaResources).forEach(([rawResId, cfg]) => {
+      const resId = String(rawResId);
+      // Append-only: never overwrite existing policy entries or root.
+      if (
+        resId === LAVAMOAT.root ||
+        Object.prototype.hasOwnProperty.call(policyResources, resId)
+      ) {
+        return;
+      }
+      policyResources[resId] = cfg;
+      hydrateResourceEntry(resId, cfg);
     });
   }
-  allowedPackagesMap.set(String(resId), set);
-});
+};
 
 const isPackageAllowed = (referrerResourceId, requestedResourceId) => {
   const set = allowedPackagesMap.get(String(referrerResourceId));
@@ -284,7 +313,21 @@ const installGlobalsForPolicy = (resourceId, packageCompartmentGlobal) => {
       installGlobalsForPolicy(LAVAMOAT.root, rootComp.globalThis);
       compartmentMap.set(LAVAMOAT.root, rootComp);
     }
-    const packagePolicy = LAVAMOAT.policy.resources[resourceId] || {};
+    const packagePolicy = LAVAMOAT.policy.resources[resourceId];
+    const hasGlobals = Boolean(
+      packagePolicy &&
+      packagePolicy.globals &&
+      keys(packagePolicy.globals).length > 0,
+    );
+    if (!hasGlobals) {
+      const descriptors = create(null);
+      for (let i = 0; i < globalAliases.length; i += 1) {
+        descriptors[globalAliases[i]] = { value: packageCompartmentGlobal };
+      }
+      defineProperties(packageCompartmentGlobal, descriptors);
+      return;
+    }
+
     const endowments = getEndowmentsForConfig(
       rootCompartmentGlobalThis,
       packagePolicy,
@@ -476,3 +519,4 @@ const lavamoatRuntimeWrapper = function lavamoatRuntimeWrapper(
 };
 
 LAVAMOAT.defaultExport = freeze(lavamoatRuntimeWrapper);
+LAVAMOAT.registerChunk = freeze(registerChunkPolicy);

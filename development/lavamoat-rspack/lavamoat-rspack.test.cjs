@@ -1494,3 +1494,136 @@ test('runtime-kernel __import__ rejects asynchronously so .catch() handlers catc
     /Dynamic native import\(optional-pkg\) is not permitted/,
   );
 });
+
+test('runtime-kernel registerChunk is append-only and blocks root escalation or policy overwrites', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const hostGlobal = {
+    Object,
+    Proxy,
+    Math,
+    Date,
+    Error,
+    repairIntrinsics: () => {},
+    LAVAMOAT: {
+      root: '0',
+      options: { lockdown: {} },
+      policy: {
+        gs: ['fetch'],
+        resources: {
+          1: { p: [2] },
+        },
+      },
+      idmap: [['1', [100]]],
+      ENUM: {
+        NAME_globalThis: 'gt',
+        NAME_scopeTerminator: 'st',
+        NAME_runtimeHandler: 'rh',
+      },
+      endowmentsToolkit: () => ({
+        getEndowmentsForConfig: () => ({}),
+        copyWrappedGlobals: () => {},
+        getBuiltinForConfig: () => ({}),
+      }),
+    },
+  };
+  hostGlobal.globalThis = hostGlobal;
+  class FakeCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  }
+  new Function(
+    'globalThis',
+    'LAVAMOAT',
+    'Compartment',
+    'hardenIntrinsics',
+    kernelSrc,
+  )(hostGlobal, hostGlobal.LAVAMOAT, FakeCompartment, () => {});
+
+  // Register a new async module and resource, while attempting to overwrite
+  // existing module 100 / resource 1 and escalate module 999 to root ('0').
+  hostGlobal.LAVAMOAT.registerChunk(
+    [
+      ['2', [200]],
+      ['2', [100]],
+      ['0', [999]],
+    ],
+    {
+      2: { g: [0], p: [1] },
+      1: { g: [0], p: [999] },
+      0: { g: [0] },
+    },
+  );
+
+  const fakeRequire = (id) => `mod:${id}`;
+  const ctx1 = hostGlobal.LAVAMOAT.defaultExport('1', {
+    __webpack_require__: fakeRequire,
+  });
+  const ctx2 = hostGlobal.LAVAMOAT.defaultExport('2', {
+    __webpack_require__: fakeRequire,
+  });
+
+  // Resource 1 can now import newly registered async module 200 (resource 2).
+  assert.equal(ctx1.rh.__webpack_require__(200), 'mod:200');
+  // Resource 2 got its hydrated globals ('fetch') and can import resource 1 (module 100).
+  assert.equal(hostGlobal.LAVAMOAT.policy.resources['2'].globals.fetch, true);
+  assert.equal(ctx2.rh.__webpack_require__(100), 'mod:100');
+  // Existing resource 1 was NOT overwritten with fetch or package 999.
+  assert.equal(hostGlobal.LAVAMOAT.policy.resources['1'].globals, undefined);
+  assert.throws(
+    () => ctx1.rh.__webpack_require__(999),
+    /is not a known dependency/,
+  );
+  // Root resource '0' was NOT created via registerChunk.
+  assert.equal(hostGlobal.LAVAMOAT.policy.resources['0'], undefined);
+  // Compartment policyRequire never exposes _LR.
+  assert.equal(ctx1.rh.__webpack_require__._LR, undefined);
+});
+
+test('wrapChunkAssets injects _LR delta registration into async webpackChunk.push calls', () => {
+  const src =
+    '(self.webpackChunk=self.webpackChunk||[]).push([[42],{200:function(m,e,r){m.exports=1;}}]);';
+  const assets = { 'async.chunk.js': { source: () => src } };
+  const updatedAssets = {};
+  const compilation = {
+    chunks: [{ files: new Set(['async.chunk.js']) }],
+    updateAsset(name, source) {
+      updatedAssets[name] = source.source().toString();
+    },
+  };
+  const asyncChunkDeltasByFile = new Map([
+    [
+      'async.chunk.js',
+      {
+        deltaIdMap: [[2, [200]]],
+        deltaResources: { 2: { g: [0] } },
+      },
+    ],
+  ]);
+
+  wrapChunkAssets({
+    compilation,
+    assets,
+    moduleAnalysis: {
+      protectableModuleIds: new Set([200]),
+      excludedModuleIds: new Set(),
+      nonJsModuleIds: new Set(),
+      unenforceableModuleIds: [],
+      contextModules: [],
+      moduleIdToMeta: new Map([[200, { isEsm: false, resource: 'a.js' }]]),
+    },
+    identifierLookup: {
+      moduleIdToResourceId: new Map([[200, '2']]),
+    },
+    asyncChunkDeltasByFile,
+  });
+
+  const out = updatedAssets['async.chunk.js'];
+  assert.ok(out, 'async chunk asset should be rewritten');
+  assert.match(out, /function\(__lr\)\{__lr\._LR\(JSON\.parse\(/);
+});

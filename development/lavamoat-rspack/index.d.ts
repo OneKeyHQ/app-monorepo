@@ -48,6 +48,7 @@ export interface ILavaMoatRspackPluginOptions {
   HtmlWebpackPluginInterop?: boolean;
   staticShims?: string[];
   swcTarget?: string;
+  splitAsyncPolicy?: boolean;
   isBuiltin?: (specifier: string) => boolean;
   lockdownWorkerChildCompilations?: boolean;
   onMetrics?: (metrics: ILavaMoatRspackMetrics) => void;

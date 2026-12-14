@@ -3,7 +3,12 @@ const { rspack } = require('@rspack/core');
 const acorn = require('acorn');
 const oxcParser = require('oxc-parser');
 
-const { RUNTIME_KEY, RUNTIME_ENUM } = require('./runtime.cjs');
+const {
+  RUNTIME_KEY,
+  RUNTIME_CHUNK_REGISTER_KEY,
+  RUNTIME_ENUM,
+  emitJsonParse,
+} = require('./runtime.cjs');
 
 const USE_RAW_TRANSFER =
   typeof oxcParser.rawTransferSupported === 'function' &&
@@ -444,11 +449,54 @@ function buildWrappedProperty({ code, prop, resourceId, meta }) {
   return propEdits;
 }
 
+function findChunkPushArrayInExpr(expr) {
+  if (!expr) return null;
+  if (expr.type === 'ParenthesizedExpression') {
+    return findChunkPushArrayInExpr(expr.expression);
+  }
+  if (expr.type === 'UnaryExpression') {
+    return findChunkPushArrayInExpr(expr.argument);
+  }
+  if (expr.type === 'SequenceExpression') {
+    for (const sub of expr.expressions) {
+      const hit = findChunkPushArrayInExpr(sub);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (
+    expr.type === 'CallExpression' &&
+    expr.callee?.type === 'MemberExpression' &&
+    !expr.callee.computed &&
+    expr.callee.property?.type === 'Identifier' &&
+    expr.callee.property.name === 'push' &&
+    expr.arguments?.length === 1 &&
+    expr.arguments[0]?.type === 'ArrayExpression' &&
+    expr.arguments[0].elements.length >= 2 &&
+    expr.arguments[0].elements[0]?.type === 'ArrayExpression' &&
+    expr.arguments[0].elements[1]?.type === 'ObjectExpression'
+  ) {
+    return expr.arguments[0];
+  }
+  return null;
+}
+
+function findChunkPushArrayInProgram(program) {
+  for (const stmt of program.body || []) {
+    if (stmt.type === 'ExpressionStatement') {
+      const hit = findChunkPushArrayInExpr(stmt.expression);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 function wrapChunkAssets({
   compilation,
   assets,
   moduleAnalysis,
   identifierLookup,
+  asyncChunkDeltasByFile,
 }) {
   const t0 = performance.now();
   const {
@@ -496,11 +544,12 @@ function wrapChunkAssets({
     parsedAssetsCount += 1;
     parserUsage[parser] = (parserUsage[parser] || 0) + 1;
 
+    const chunkDelta = asyncChunkDeltasByFile?.get(filename) || null;
     const moduleObjects = findModuleObjectsInProgram(
       program,
       protectableModuleIds,
     );
-    if (moduleObjects.length === 0) continue;
+    if (moduleObjects.length === 0 && !chunkDelta) continue;
 
     const edits = [];
     let assetWrappedAny = false;
@@ -579,6 +628,35 @@ function wrapChunkAssets({
       if (tableWrappedAny && enclosingIife) {
         wrappedIifes.add(enclosingIife);
       }
+    }
+
+    if (chunkDelta) {
+      const pushArr = findChunkPushArrayInProgram(program);
+      if (!pushArr) {
+        throw new Error(
+          `LavaMoatRspackPlugin (Fail-Closed): Unable to locate webpackChunk.push([chunkIds, modules]) in async asset "${filename}" for policy delta registration.`,
+        );
+      }
+      const idmapExpr = emitJsonParse(chunkDelta.deltaIdMap);
+      const policyExpr = emitJsonParse(chunkDelta.deltaResources);
+      const registerCall = `__lr.${RUNTIME_CHUNK_REGISTER_KEY}(${idmapExpr},${policyExpr});`;
+      if (pushArr.elements.length === 2 || !pushArr.elements[2]) {
+        const anchor = pushArr.elements[1];
+        edits.push({
+          start: anchor.end,
+          end: anchor.end,
+          replacement: `,function(__lr){${registerCall}}`,
+        });
+      } else {
+        const origRuntime = pushArr.elements[2];
+        const origRuntimeCode = code.slice(origRuntime.start, origRuntime.end);
+        edits.push({
+          start: origRuntime.start,
+          end: origRuntime.end,
+          replacement: `function(__lr){${registerCall}return (${origRuntimeCode})(__lr);}`,
+        });
+      }
+      assetWrappedAny = true;
     }
 
     if (assetWrappedAny) {
