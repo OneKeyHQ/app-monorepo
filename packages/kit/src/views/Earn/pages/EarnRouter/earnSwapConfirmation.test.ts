@@ -11,6 +11,8 @@ import { EInternalDappEnum } from '@onekeyhq/shared/types/staking';
 import {
   EProtocolOfExchange,
   ESwapCrossChainStatus,
+  ESwapQuoteSource,
+  ESwapTradeSource,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -934,6 +936,8 @@ it('isolates simultaneous quote requests and cancels only their own streams', as
   expect(firstRequest.quoteRequestId).not.toBe(secondRequest.quoteRequestId);
   expect(firstRequest.cancelOnGlobalStop).toBe(false);
   expect(secondRequest.cancelOnGlobalStop).toBe(false);
+  expect(firstRequest.source).toBe(ESwapQuoteSource.EARN);
+  expect(secondRequest.source).toBe(ESwapQuoteSource.EARN);
   first.abort();
   await expect(firstQuote).rejects.toThrow('cancelled');
   expect(mockCancelQuote).toHaveBeenCalledWith(firstRequest.quoteRequestId);
@@ -1459,6 +1463,13 @@ it.each(['sol--101', 'evm--1'])(
       account: { ...payer, networkId },
     });
     expect(result.approvesInfo).toEqual([]);
+    expect(mockBuildSwap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: ESwapQuoteSource.EARN,
+        protocol: EProtocolOfExchange.SWAP,
+        tradeSource: ESwapTradeSource.SWAP_BRIDGE,
+      }),
+    );
     expect(mockGetAddressEncoding).not.toHaveBeenCalled();
     if (evm)
       expect(mockCheckAllowance).toHaveBeenCalledWith(

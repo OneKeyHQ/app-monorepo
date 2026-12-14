@@ -1121,6 +1121,10 @@ export function NormalManageContent({
     openWithdrawOptions,
   ]);
 
+  // On a page, where the deposit's amount box names what it takes (Pay with
+  // on: "Deposit", "Pay"), a title over it would say the same word twice
+  const repeatsBoxTitle =
+    Boolean(payWith) && !isInModalContext && !withdrawOnly;
   // A modal showing one side draws the controls in its header, so the line
   // they share with the tabs goes; so does a caller with a line of its own
   const liftsHeaderControls =
@@ -1271,7 +1275,12 @@ export function NormalManageContent({
         headerRight
       ) : (
         <XStack jc="space-between" px="$5">
-          {visibleTabNames.length === 1 ? (
+          {/* eslint-disable-next-line no-nested-ternary */}
+          {visibleTabNames.length !== 1 ? null : repeatsBoxTitle ? (
+            // The amount box under it already says the word (12-11): the
+            // line keeps its controls alone
+            <XStack />
+          ) : (
             // One side alone (the router, or a modal opened for one action)
             // gets a title on the tab's line, in line with the amount box's
             // label, instead of a tab with nothing beside it to switch to
@@ -1288,7 +1297,8 @@ export function NormalManageContent({
             >
               {visibleTabNames[0]}
             </SizableText>
-          ) : (
+          )}
+          {visibleTabNames.length === 1 ? null : (
             <SegmentControl
               value={tabNames[selectedTabIndex] ?? visibleTabNames[0]}
               onChange={(value) => handleTabChange(String(value))}

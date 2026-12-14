@@ -233,6 +233,13 @@ jest.mock(
     const React = jest.requireActual<typeof import('react')>('react');
     return {
       EarnFormCompactContext: React.createContext(false),
+      EarnFormFold: ({
+        shows,
+        children,
+      }: {
+        shows: boolean;
+        children?: ReactNode;
+      }) => (shows ? children : null),
       EarnFormRow: ({ label }: { label: string }) => (
         <div data-testid="fee-dash">{label}</div>
       ),
@@ -455,10 +462,11 @@ it("reads no external wallet's balance on native", () => {
 });
 
 it.each(['supply', 'withdraw', 'borrow', 'repay'])(
-  'shows the %s fee row on the desktop design, and none on native',
+  'shows the %s fee row on the desktop design once there is a fee, and none on native',
   (action) => {
     Object.assign(platformEnv, WEB);
     mockState.action = action;
+    mockResult.estimateFeeResp = { feeFiatValue: '0.5' };
     const view = renderModalFooter();
     expect(view.getByTestId('earn-offer-network-fee')).toBeTruthy();
     view.unmount();
@@ -469,7 +477,23 @@ it.each(['supply', 'withdraw', 'borrow', 'repay'])(
   },
 );
 
-it('shows the fee, a sponsor or a dash in the fee row', () => {
+// QA 048, 055: before an amount the window read "Est. network fee" over a dash
+it.each(['supply', 'withdraw', 'borrow', 'repay'])(
+  'leaves the %s fee row out of a window while it has nothing to show, and holds its place on a page',
+  (action) => {
+    Object.assign(platformEnv, WEB);
+    mockState.action = action;
+    const view = renderModalFooter();
+    expect(view.queryByTestId('earn-offer-network-fee')).toBeNull();
+    expect(view.queryByTestId('fee-dash')).toBeNull();
+    view.unmount();
+    const page = render(<ActionFooter isAmountFocused={false} />);
+    expect(page.getByTestId('earn-offer-network-fee')).toBeTruthy();
+    expect(page.getByTestId('fee-dash')).toBeTruthy();
+  },
+);
+
+it('shows the fee or a sponsor in the fee row, and no row for an amount that will not be sent', () => {
   Object.assign(platformEnv, WEB);
   mockResult.estimateFeeResp = { feeFiatValue: '0.5' };
   const view = renderModalFooter();
@@ -482,7 +506,7 @@ it('shows the fee, a sponsor or a dash in the fee row', () => {
   mockState.isInsufficientBalance = true;
   view.rerender(<ActionFooter isAmountFocused={false} isInModalContext />);
   expect(view.queryByTestId('fee-value')).toBeNull();
-  expect(view.getByTestId('fee-dash')).toBeTruthy();
+  expect(view.queryByTestId('fee-dash')).toBeNull();
 });
 
 it("hands the button to the fee's ways while the fee coin is short", () => {
@@ -574,6 +598,7 @@ it.each(DESKTOP_DESIGN_PLATFORMS)(
   "shows the network fee in a wide Earn window's supply footer on %s",
   (_platform, flags) => {
     Object.assign(platformEnv, flags);
+    mockResult.estimateFeeResp = { feeFiatValue: '0.5' };
     const view = render(
       <EarnFormActionPlacementContext.Provider value={320}>
         <ActionFooter isAmountFocused={false} isInModalContext />

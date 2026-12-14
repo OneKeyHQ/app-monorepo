@@ -17,6 +17,7 @@ import type {
 import type { ILoanRouteItem } from './LoanRouterParts';
 
 let mockDesktopDesign = true;
+let mockThemeVariant: 'light' | 'dark' = 'light';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -27,10 +28,19 @@ jest.mock('@onekeyhq/components', () => {
   const View = ({
     children,
     testID,
+    bg,
+    borderColor,
   }: {
     children?: ReactNode;
     testID?: string;
-  }) => React.createElement('div', { 'data-testid': testID }, children);
+    bg?: string;
+    borderColor?: string;
+  }) =>
+    React.createElement(
+      'div',
+      { 'data-testid': testID, 'data-bg': bg, 'data-border': borderColor },
+      children,
+    );
   return {
     Button: ({
       children,
@@ -83,6 +93,9 @@ jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatarBase: () => null,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
+  useThemeVariant: () => mockThemeVariant,
+}));
 jest.mock('../../../Staking/components/ProtocolDisplayShared', () => ({
   ProtocolImage: () => null,
 }));
@@ -160,7 +173,6 @@ const renderCard = (block?: ILoanRouteBlock) => {
       isSettled
       currency="usd"
       emptyText=""
-      netApyLabel="Net APY"
       onSelect={jest.fn()}
     />,
   );
@@ -168,6 +180,7 @@ const renderCard = (block?: ILoanRouteBlock) => {
 
 beforeEach(() => {
   mockDesktopDesign = true;
+  mockThemeVariant = 'light';
 });
 
 // A market that can't take the loan says why: on hover in the window's
@@ -195,6 +208,65 @@ it('gives a market that can take the loan no reason anywhere', () => {
   expect(screen.queryByTestId('earn-loan-route-block-aave')).toBeNull();
 });
 
+// The picked card is the lit one, as the Earn window's: white inside the
+// app's active line in the light theme, where a darker gray read as switched
+// off (QA 12-10), a step up in the dark theme. The others keep the subdued
+// fill and no line
+describe('the picked card', () => {
+  const spark = { ...route, key: 'spark' } as ILoanRoute;
+  const renderPicked = ({
+    isSettled = true,
+    block,
+  }: { isSettled?: boolean; block?: ILoanRouteBlock } = {}) =>
+    render(
+      <LoanRouteList
+        items={[
+          { route, metrics: { block } as ILoanRouteMetrics },
+          { route: spark, metrics: {} as ILoanRouteMetrics },
+        ]}
+        selectedKey="aave"
+        isLoading={false}
+        isSettled={isSettled}
+        currency="usd"
+        emptyText=""
+        onSelect={jest.fn()}
+      />,
+    );
+  const lookOf = (key: string) => {
+    const card = screen.getByTestId(`earn-loan-route-${key}`);
+    return {
+      bg: card.getAttribute('data-bg'),
+      border: card.getAttribute('data-border'),
+    };
+  };
+  const UNLIT = { bg: '$bgSubdued', border: '$transparent' };
+
+  it.each([
+    { theme: 'light', fill: '$bg' },
+    { theme: 'dark', fill: '$bgActive' },
+  ] as const)(
+    'fills it $fill inside the active line in the $theme theme',
+    ({ theme, fill }) => {
+      mockThemeVariant = theme;
+      renderPicked();
+      expect(lookOf('aave')).toEqual({ bg: fill, border: '$borderActive' });
+      expect(lookOf('spark')).toEqual(UNLIT);
+    },
+  );
+
+  it.each(['light', 'dark'] as const)(
+    'leaves it unlit while the figures load, or where the market lends nothing (%s)',
+    (theme) => {
+      mockThemeVariant = theme;
+      const view = renderPicked({ isSettled: false });
+      expect(lookOf('aave')).toEqual(UNLIT);
+      view.unmount();
+      renderPicked({ block: { kind: 'account' } });
+      expect(lookOf('aave')).toEqual(UNLIT);
+    },
+  );
+});
+
 const failedMarket = {
   networkId: 'evm--10',
   provider: 'aave',
@@ -216,7 +288,6 @@ it('keeps a named card with its Retry for a market that failed, after the pickab
       isSettled
       currency="usd"
       emptyText="No market"
-      netApyLabel="Net APY"
       onSelect={jest.fn()}
       failedMarkets={[failedMarket]}
       onRetryFailed={onRetryFailed}
@@ -241,7 +312,6 @@ it('shows the failed cards in place of "no market" when no market loaded the pai
       isSettled
       currency="usd"
       emptyText="No market"
-      netApyLabel="Net APY"
       onSelect={jest.fn()}
       failedMarkets={[failedMarket]}
       onRetryFailed={jest.fn(async () => undefined)}

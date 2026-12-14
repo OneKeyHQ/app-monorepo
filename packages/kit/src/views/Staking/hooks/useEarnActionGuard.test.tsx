@@ -324,4 +324,167 @@ describe('Earn action guard', () => {
     expect(resolvePrerequisite).toHaveBeenCalledTimes(1);
     expect(onPress).not.toHaveBeenCalled();
   });
+
+  // QA 050: the button went grey under a spinner and back with every digit
+  describe('while the amount on screen is being checked', () => {
+    type IProps = {
+      identity: string;
+      isChecking: boolean;
+      disabled?: boolean;
+      loading?: boolean;
+    };
+    const renderForm = (initialProps: IProps) =>
+      renderHook(
+        ({ identity, isChecking, disabled, loading }: IProps) =>
+          useEarnActionGuard({
+            action: { text: 'Withdraw', onPress, disabled, loading },
+            identity,
+            isChecking,
+          }),
+        { initialProps },
+      );
+
+    it('keeps the look the button had when the form last settled', () => {
+      const { result, rerender } = renderForm({
+        identity: '1',
+        isChecking: false,
+      });
+      expect(result.current.disabled).toBeFalsy();
+      rerender({
+        identity: '12',
+        isChecking: true,
+        disabled: true,
+        loading: true,
+      });
+      expect(result.current.disabled).toBe(false);
+      expect(result.current.loading).toBe(false);
+      rerender({ identity: '12', isChecking: false });
+      expect(result.current.disabled).toBeFalsy();
+    });
+
+    it('stays off through the first check after an empty box', () => {
+      const { result, rerender } = renderForm({
+        identity: '',
+        isChecking: false,
+        disabled: true,
+      });
+      rerender({ identity: '1', isChecking: true, disabled: true });
+      expect(result.current.disabled).toBe(true);
+      act(() => result.current.onPress());
+      rerender({ identity: '1', isChecking: false });
+      expect(onPress).not.toHaveBeenCalled();
+      expect(result.current.disabled).toBeFalsy();
+    });
+
+    it('takes a press, shows its spinner, and goes once the answers pass', () => {
+      const { result, rerender } = renderForm({
+        identity: '1',
+        isChecking: false,
+      });
+      rerender({ identity: '12', isChecking: true, disabled: true });
+      act(() => result.current.onPress());
+      expect(onPress).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(true);
+      rerender({ identity: '12', isChecking: false });
+      expect(onPress).toHaveBeenCalledTimes(1);
+      expect(result.current.loading).toBeFalsy();
+    });
+
+    it('lets the press go when the answers fail', () => {
+      const { result, rerender } = renderForm({
+        identity: '1',
+        isChecking: false,
+      });
+      rerender({ identity: '12', isChecking: true, disabled: true });
+      act(() => result.current.onPress());
+      rerender({ identity: '12', isChecking: false, disabled: true });
+      expect(onPress).not.toHaveBeenCalled();
+      expect(result.current.disabled).toBe(true);
+    });
+
+    it('drops the press when the amount changes before the answers land', () => {
+      const { result, rerender } = renderForm({
+        identity: '1',
+        isChecking: false,
+      });
+      rerender({ identity: '12', isChecking: true, disabled: true });
+      act(() => result.current.onPress());
+      rerender({ identity: '123', isChecking: true, disabled: true });
+      expect(result.current.loading).toBe(false);
+      rerender({ identity: '123', isChecking: false });
+      expect(onPress).not.toHaveBeenCalled();
+    });
+
+    it('sends the waiting press through the guard, as a press made then', async () => {
+      const verifyBeforeAction = jest.fn(() => Promise.resolve(true));
+      const guard: IEarnActionGuard = {
+        loading: false,
+        blocked: false,
+        verifyBeforeAction,
+      };
+      const { result, rerender } = renderHook(
+        ({
+          isChecking,
+          disabled,
+        }: {
+          isChecking: boolean;
+          disabled?: boolean;
+        }) =>
+          useEarnActionGuard({
+            action: { text: 'Withdraw', onPress, disabled },
+            guard,
+            identity: '12',
+            isChecking,
+          }),
+        {
+          initialProps: { isChecking: false } as {
+            isChecking: boolean;
+            disabled?: boolean;
+          },
+        },
+      );
+      rerender({ isChecking: true, disabled: true });
+      act(() => result.current.onPress());
+      expect(verifyBeforeAction).not.toHaveBeenCalled();
+      await act(async () => rerender({ isChecking: false }));
+      expect(verifyBeforeAction).toHaveBeenCalledTimes(1);
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it('never holds the spinner of what ran before (an approval, a send)', () => {
+      const { result, rerender } = renderForm({
+        identity: '1',
+        isChecking: false,
+      });
+      // An approval runs: the real look
+      rerender({ identity: '1', isChecking: false, loading: true });
+      expect(result.current.loading).toBe(true);
+      // It ends while a new amount is checked: the look before it, no spinner
+      rerender({
+        identity: '1.5',
+        isChecking: true,
+        disabled: true,
+        loading: true,
+      });
+      expect(result.current.loading).toBe(false);
+      expect(result.current.disabled).toBe(false);
+    });
+
+    it('holds nothing while an override has the button', () => {
+      const override: IEarnFooterAction = {
+        text: 'Connect',
+        onPress: jest.fn(),
+        disabled: true,
+      };
+      const { result } = renderHook(() =>
+        useEarnActionGuard({
+          action,
+          override,
+          identity: '1',
+          isChecking: true,
+        }),
+      );
+      expect(result.current).toBe(override);
+    });
+  });
 });

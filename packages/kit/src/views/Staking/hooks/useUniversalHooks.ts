@@ -501,9 +501,6 @@ const handleTaskStakeSuccess = async ({
     return 'remoteUnknown' as const;
   }
   if (stakeInfo?.orderId && !result) return 'remoteUnknown' as const;
-  if (result?.remoteStatus === 'failed') {
-    return 'remoteUnknown' as const;
-  }
   if (result?.localStatus === 'superseded') {
     return result.remoteStatus === 'skipped'
       ? ('superseded' as const)
@@ -518,11 +515,14 @@ const handleTaskStakeSuccess = async ({
       throw new OneKeyLocalError('Unable to store Earn order');
     return 'localUnavailable' as const;
   }
-  if (
-    result &&
-    (result.localStatus !== 'saved' || result.remoteStatus !== 'synced')
-  )
-    return 'remoteUnknown' as const;
+  // The order is on record here, and the server is told of it again once its
+  // transaction settles (ServiceHistory, updateEarnOrder). A first report
+  // the server asks to have again ("retryable": it cannot see a transaction
+  // sent a moment ago), or one that did not get through, is no reason to hold
+  // a deposit that went out: it ended the form on a "Sync error" warning in
+  // place of its receipt, with a Done that could only say "Pending" (QA 087,
+  // 110)
+  if (result && result.localStatus !== 'saved') return 'remoteUnknown' as const;
   if (!isCurrent() || lateAfterSettlement)
     return result ? undefined : ('notTracked' as const);
   try {

@@ -401,11 +401,12 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => {
-  const { resolveEarnFeeRowState } = jest.requireActual<
+  const { resolveEarnFeeRowState, showsEarnFeeRow } = jest.requireActual<
     typeof import('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils')
   >('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils');
   return {
     resolveEarnFeeRowState,
+    showsEarnFeeRow,
     EarnFeeShortReason: ({ children }: { children?: ReactNode }) => (
       <span data-testid="fee-short-reason">{children}</span>
     ),
@@ -613,6 +614,13 @@ jest.mock('../ProtocolDetails/PendleSharedComponents', () => ({
   usePendleTransactionDetails: () => [],
 }));
 jest.mock('../UniversalStake/EarnFormSummary', () => ({
+  EarnFormFold: ({
+    shows,
+    children,
+  }: {
+    shows: boolean;
+    children?: ReactNode;
+  }) => (shows ? children : null),
   EarnFormSummary: ({
     outcome,
     rows,
@@ -1155,6 +1163,93 @@ describe('UniversalWithdraw share approval continuation', () => {
     fireEvent.click(button);
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  // QA 049: the result and the server's notes stood for an amount no one holds
+  it('says nothing of what an amount over the balance would bring', async () => {
+    mockQuote.mockResolvedValue({
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
+            {
+              withdrawType: 'queued',
+              title: { text: 'Queued' },
+              description: { text: '1' },
+            },
+          ],
+          tip: { type: 'info', text: { text: 'Funds wait 7 days' } },
+        },
+      },
+    });
+    const screen = render(renderLockForm());
+    await screen.findByTestId('earn-withdraw-form-tip', undefined, {
+      timeout: 5000,
+    });
+    expect(screen.getByTestId('summary-outcome').textContent).toBe('1');
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '999' },
+    });
+    expect(
+      screen.getByText(ETranslations.earn_insufficient_balance),
+    ).toBeTruthy();
+    expect(screen.queryByTestId('earn-withdraw-form-tip')).toBeNull();
+    expect(screen.getByTestId('summary-outcome').textContent).toBe('');
+  });
+
+  // QA 096: read from the current answer alone, the tips left with every
+  // keystroke and came back a second later, the rows under them jumping
+  it('keeps the tips of the answer on screen, held, while the next answer is on its way', async () => {
+    const quote = {
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
+            {
+              withdrawType: 'queued',
+              title: { text: 'Queued' },
+              description: { text: '1' },
+              tip: lockCancelTip,
+            },
+          ],
+          tip: { type: 'info', text: { text: 'Funds wait 7 days' } },
+        },
+      },
+    };
+    mockQuote.mockResolvedValue(quote);
+    const screen = render(renderLockForm());
+    const cancel = await screen.findByRole(
+      'button',
+      { name: 'Cancel withdrawal' },
+      { timeout: 5000 },
+    );
+    expect(cancel.hasAttribute('disabled')).toBe(false);
+
+    const next = deferred<unknown>();
+    mockQuote.mockReturnValue(next.promise);
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '0.5' },
+    });
+    // Still there, and taking no press, as a held way takes none (WD-04)
+    expect(screen.getByTestId('earn-withdraw-form-tip').textContent).toContain(
+      'Funds wait 7 days',
+    );
+    expect(screen.getByTestId('earn-withdraw-path-tip').textContent).toContain(
+      'A withdrawal is already queued',
+    );
+    expect(
+      screen
+        .getByRole('button', { name: 'Cancel withdrawal' })
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    await act(async () => next.resolve(quote));
+    await waitFor(
+      () =>
+        expect(
+          screen
+            .getByRole('button', { name: 'Cancel withdrawal' })
+            .hasAttribute('disabled'),
+        ).toBe(false),
+      { timeout: 5000 },
+    );
   });
 
   it('keeps the typed decimal and normalizes a leading decimal point', () => {

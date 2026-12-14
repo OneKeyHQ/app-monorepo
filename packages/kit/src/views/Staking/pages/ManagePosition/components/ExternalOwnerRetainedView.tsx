@@ -10,6 +10,7 @@ export function ExternalOwnerRetainedView({
   pending,
   pendingContent,
   disableRetainedContent,
+  fill,
   children,
 }: {
   scopeKey: string;
@@ -17,6 +18,9 @@ export function ExternalOwnerRetainedView({
   pending: boolean;
   pendingContent?: ReactElement;
   disableRetainedContent?: (content: ReactElement) => ReactElement;
+  // Takes its parent's height, as the page it wraps would: a window's
+  // columns scroll inside a bound they would otherwise outgrow
+  fill?: boolean;
   children: ReactElement;
 }) {
   const committed = useRef<
@@ -41,6 +45,8 @@ export function ExternalOwnerRetainedView({
       <YStack
         key={`${scopeKey}|${formKey ?? ''}`}
         display={retain ? 'none' : 'flex'}
+        flex={fill && !retain ? 1 : undefined}
+        minHeight={fill && !retain ? 0 : undefined}
         collapsable={platformEnv.isNativeAndroid ? false : undefined}
         pointerEvents={retain ? 'none' : 'auto'}
         aria-hidden={retain}

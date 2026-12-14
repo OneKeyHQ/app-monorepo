@@ -17,6 +17,7 @@ const mockFormMounted = jest.fn();
 const mockFormUnmounted = jest.fn();
 let mockPayHasError = false;
 let mockPayLoaded = true;
+let mockPayCanPickOther = true;
 const mockPayRefresh = jest.fn(async () => undefined);
 const mockRememberPickedPayToken = jest.fn();
 let mockPayExternal = false;
@@ -95,12 +96,12 @@ jest.mock(
     usePayTokens: () => ({
       tokens: mockAvailablePayTokens ?? (mockPayToken ? [mockPayToken] : []),
       heldTokens: mockPayHeldTokens,
+      canPickOtherTokens: mockPayCanPickOther,
       defaultToken: mockPayToken,
       isLoaded: mockPayLoaded,
       hasError: mockPayHasError,
       isExternalOwner: mockPayExternal,
       owner: mockPayExternal && !mockPayOwnerMissing ? mockPayOwner : undefined,
-      isNetworkEmpty: false,
       refresh: mockPayRefresh,
     }),
   }),
@@ -177,6 +178,8 @@ const mockBorrowHandoff = jest.fn<
         isCurrent: () => boolean;
         verifyCurrent: () => Promise<boolean>;
       };
+      inputTitle?: string;
+      actionLabel?: string;
     },
   ]
 >();
@@ -385,6 +388,8 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
     accountAddress,
     isDisabled,
     ownerCapability,
+    inputTitle,
+    actionLabel,
   }: {
     onConfirm?: (
       params: import('@onekeyhq/kit/src/views/Borrow/components/ManagePosition').IManagePositionConfirmParams,
@@ -401,6 +406,8 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       isCurrent: () => boolean;
       verifyCurrent: () => Promise<boolean>;
     };
+    inputTitle?: string;
+    actionLabel?: string;
   }) => {
     mockBorrowConfirm(onConfirm);
     mockBorrowHandoff({
@@ -413,6 +420,8 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       accountAddress,
       isDisabled,
       ownerCapability,
+      inputTitle,
+      actionLabel,
     });
     return null;
   },
@@ -688,6 +697,7 @@ beforeEach(() => {
   platformEnv.isNative = false;
   mockPayHasError = false;
   mockPayLoaded = true;
+  mockPayCanPickOther = true;
   mockPayExternal = false;
   mockPayOwnerMissing = false;
   mockPayToken = undefined;
@@ -1015,7 +1025,9 @@ it.each([
 });
 
 it.each([undefined, 'USDT'])(
-  'defaults Unitas to the deposit chain and preserves an explicit cross-chain choice (preferred symbol %s)',
+  // Unitas starts where any offer does (12-10): it runs the deposit itself,
+  // and another token pays in two steps, so it keeps no default of its own
+  'starts Unitas where any offer starts and keeps an explicit pick (preferred symbol %s)',
   async (preferSymbol) => {
     const usdt: IEarnTokenInfo['token'] = {
       address: EthereumUSDT,
@@ -1075,29 +1087,41 @@ it.each([undefined, 'USDT'])(
       />
     );
     const view = render(form('unitas'));
+    // Pay with's own default, the larger holding on another network: the
+    // payment goes across first, as for any offer
     await waitFor(() =>
-      expect(screen.getByTestId('stake-form').textContent).toBe('USDT'),
+      expect(mockSwapRender).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          payNetworkId: otherChain.networkId,
+          supportsSwapFunding: false,
+        }),
+      ),
     );
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
-      networkId: deposit.networkId,
+      networkId: otherChain.networkId,
       isPicked: false,
     });
-    expect(mockSwapRender).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('stake-form')).toBeNull();
 
-    await act(async () => view.rerender(form('unitas', otherChain.key)));
+    // The token on the deposit's own network, picked: deposited directly
+    await act(async () => view.rerender(form('unitas', deposit.key)));
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
-      networkId: otherChain.networkId,
+      networkId: deposit.networkId,
       isPicked: true,
     });
+    await waitFor(() =>
+      expect(screen.getByTestId('stake-form').textContent).toBe('USDT'),
+    );
+
+    await act(async () => view.rerender(form('unitas', otherChain.key)));
     expect(mockSwapRender).toHaveBeenLastCalledWith(
       expect.objectContaining({
         payNetworkId: otherChain.networkId,
         supportsSwapFunding: false,
       }),
     );
-    expect(screen.queryByTestId('stake-form')).toBeNull();
 
     await act(async () => view.rerender(form('spark')));
     expect(mockSwapRender).toHaveBeenLastCalledWith(
@@ -2252,6 +2276,56 @@ it('rechecks a landed handoff before automatic submission on native, without the
     expect(original?.()).toBe(false);
   });
 });
+
+// A lending market's own token is supplied: its box says so, in its button's
+// own word (12-10): the server's for the market where it sends one, so the
+// box and the button under it never say two things (12-11)
+it.each([
+  { serverWord: undefined, title: 'defi.supply' },
+  { serverWord: 'Lend', title: 'Lend' },
+])(
+  "titles a lending market's amount box as its button ($title)",
+  async ({ serverWord, title }) => {
+    mockPayToken = {
+      key: 'weth',
+      token: { ...weth, $key: 'weth' },
+      networkId: 'evm--1',
+      amount: '1',
+      fiatValueUsd: '1',
+      priceUsd: '1',
+      isDepositToken: true,
+    };
+    mockBorrowContext = {
+      isBorrow: true,
+      isEarn: false,
+      borrowApiParams: {
+        networkId: 'evm--1',
+        accountId: 'account-1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        reserveAddress: '0xreserve',
+        action: 'supply',
+      },
+    };
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={{ ...nativeProtocol, provider: 'aave' }}
+        useBorrowApi
+        borrowMarketAddress="0xmarket"
+        borrowReserveAddress="0xreserve"
+        borrowAction="supply"
+        borrowActionLabel={serverWord}
+        payWith={{}}
+      />,
+    );
+    await waitFor(() => expect(mockBorrowHandoff).toHaveBeenCalled());
+    expect(mockBorrowHandoff.mock.lastCall?.[0].inputTitle).toBe(title);
+    expect(mockBorrowHandoff.mock.lastCall?.[0].actionLabel).toBe(serverWord);
+  },
+);
 
 it('keeps the supply callback stable when only the handoff auto-submit is consumed', async () => {
   const externalAccountId = 'external--wc--test--0';
@@ -4156,3 +4230,31 @@ it.each<[string, boolean]>([
     );
   },
 );
+
+it('shows Pay with with no picker where only the deposit token pays', async () => {
+  mockPayCanPickOther = false;
+  mockPayToken = {
+    key: 'eth',
+    token: { ...eth, $key: 'eth' },
+    accountId: 'hd-1--0',
+    networkId: 'evm--1',
+    amount: '5',
+    fiatValueUsd: '5',
+    priceUsd: '1',
+    isDepositToken: true,
+  };
+  mockPayHeldTokens = [mockPayToken];
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(eth), item(weth)] });
+  render(
+    <StakeSection
+      accountId="hd-1--0"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={nativeProtocol}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() => expect(screen.getByTestId('stake-form')).toBeTruthy());
+  expect(screen.queryByText('Select token')).toBeNull();
+  expect(mockPushModal).not.toHaveBeenCalled();
+});

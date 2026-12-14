@@ -347,22 +347,20 @@ it('hides until the next launch, Undo bringing it back from the latest hide only
   expect(mockClosers[1]).toHaveBeenCalledTimes(1);
 });
 
-it('rejects old callbacks as soon as the selection changes', () => {
+// QA 077: every press on the guide went through the account checks a send
+// goes through, and one that lagged dropped the press with nothing said.
+// None of these presses reads an account's state
+it('answers a press while the account selection is still settling', () => {
   const { result } = renderHome();
-  const old = result.current;
   act(() => {
     switchAccount();
-    old.onEarn();
-    old.onFold();
-    old.onOpenStep();
-    old.onHide();
-    old.onConnectWallet();
+    result.current.onConnectWallet();
+    result.current.onFold();
+    result.current.onHide();
   });
-  expect(mockSetCollapsed).not.toHaveBeenCalled();
-  expect(mockNavigate).not.toHaveBeenCalled();
-  expect(mockHide).not.toHaveBeenCalled();
-  expect(mockToast).not.toHaveBeenCalled();
-  expect(mockShowSelector).not.toHaveBeenCalled();
+  expect(mockShowSelector).toHaveBeenCalledTimes(1);
+  expect(mockSetCollapsed).toHaveBeenCalledWith('account-a', true);
+  expect(mockHide).toHaveBeenCalledWith('account-a');
 });
 
 it("undoes the originating account's hide after the selection changes", () => {

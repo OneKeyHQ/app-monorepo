@@ -52,6 +52,7 @@ import {
 } from '../../hooks/useEarnLayout';
 import { getEarnProtocol } from '../../protocols';
 import { EarnTestIDs } from '../../testIDs';
+import { formatEarnMaturity } from '../../utils/earnMaturity';
 import {
   filterAndSortProtocols,
   getProtocolNetworkData,
@@ -400,7 +401,11 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
     const getMaturityDisplay = (item: IStakeProtocolListItem) => {
       const providerName = normalizeToEarnProvider(item.provider.name);
       const maturityTitle =
-        item.provider.maturity || item.provider.vaultName || providerName;
+        (item.provider.maturity
+          ? formatEarnMaturity(item.provider.maturity)
+          : undefined) ||
+        item.provider.vaultName ||
+        providerName;
       const detailText = item.provider.description || providerName;
 
       return {

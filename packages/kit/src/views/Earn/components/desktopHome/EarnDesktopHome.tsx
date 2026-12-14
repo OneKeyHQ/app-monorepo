@@ -309,6 +309,7 @@ export function EarnDesktopHome({
     isBalanceLoading,
     canShowPortfolioValue,
     hasHeroReadError,
+    isHeroReadFailed,
     hideUnavailableHoldings,
     showsHoldings,
     phoneShowsHoldings,
@@ -517,9 +518,13 @@ export function EarnDesktopHome({
         isRetrying={isRetryingAssets || hold.isRetrying}
       />
     ) : null;
+  // A failed read of the hero's own figures says so wherever it leaves them
+  // not whole. A wallet balance that failed leaves them whole: beside a value
+  // and a refresh button, that needs no line
   const homeReadError =
-    (accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
-    (!canShowPortfolioValue || !onRefresh) ? (
+    isHeroReadFailed ||
+    ((accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
+      (!canShowPortfolioValue || !onRefresh)) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
         onRetry={async () => {
@@ -787,6 +792,7 @@ export function EarnDesktopHome({
                   (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
                 }
                 showWalletColumn={!hasNoWallet}
+                isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}
                 categoryRequest={categoryRequest}
               />

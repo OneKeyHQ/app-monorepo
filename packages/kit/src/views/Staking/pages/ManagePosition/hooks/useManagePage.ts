@@ -32,6 +32,7 @@ import { resolveProviderWithdrawApproval } from './providerWithdrawApproval';
 import {
   buildManagePageApproveInfo,
   buildManagePageRequestKey,
+  isSupplyClosedForNoneHeld,
 } from './useManagePage.utils';
 import { isVerifiedEarnBalance } from './verifiedBalance';
 
@@ -666,7 +667,8 @@ export const useManagePage = ({
     allowanceRefreshVersion,
   ]);
 
-  const depositDisabled = useMemo(() => {
+  // Closed whatever the account holds
+  const depositClosed = useMemo(() => {
     if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
       return true;
     }
@@ -675,12 +677,27 @@ export const useManagePage = ({
     }
     // Withdraw-only closes deposits for every provider (Babylon too), not
     // only a vault's; the server's own action flag may lag (G2.4)
-    if (
+    return (
       matchingProtocol?.provider.group ===
         EStakeProtocolGroupEnum.WithdrawOnly ||
-      (needsVerifiedProtocol && !depositsEnabled)
-    ) {
+      Boolean(needsVerifiedProtocol && !depositsEnabled)
+    );
+  }, [
+    managePageData,
+    needsVerifiedProtocol,
+    depositsEnabled,
+    matchingProtocol,
+    isExternal,
+    ownerReady,
+    isCurrentResult,
+  ]);
+
+  const depositDisabled = useMemo(() => {
+    if (depositClosed) {
       return true;
+    }
+    if (!managePageData) {
+      return false;
     }
     const isSwapManagePage = !!(managePageData.buy || managePageData.sell);
     if (
@@ -713,16 +730,14 @@ export const useManagePage = ({
       managePageData.buy?.payButton?.disabled ??
       false
     );
-  }, [
-    managePageData,
-    type,
-    needsVerifiedProtocol,
-    depositsEnabled,
-    matchingProtocol,
-    isExternal,
-    ownerReady,
-    isCurrentResult,
-  ]);
+  }, [managePageData, type, depositClosed]);
+
+  // Closed by the server only as the account holds none of the token, which
+  // a form paying with another token doesn't need
+  const depositNeedsHolding = useMemo(
+    () => !depositClosed && isSupplyClosedForNoneHeld({ managePageData, type }),
+    [depositClosed, managePageData, type],
+  );
 
   const withdrawDisabled = useMemo(() => {
     if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
@@ -805,6 +820,7 @@ export const useManagePage = ({
     earnAccount,
     protocolInfo,
     depositDisabled,
+    depositNeedsHolding,
     withdrawDisabled,
     withdrawApprovalUnavailable,
     alerts,

@@ -1,17 +1,24 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
-
-import BigNumber from 'bignumber.js';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { Dialog } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 
 import { useEarnDesktopWalletHoldings } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 
 import {
+  canPayEarnDepositWithOtherTokens,
+  filterPayTokensBySwapNetworks,
   listEarnNetworkIds,
   listPayTokens,
   listPayTokensAcrossNetworks,
@@ -36,6 +43,27 @@ const pickedPayTokens = new Map<string, Map<string, IEarnRouterPayToken[]>>();
 const pickedPayTokenListeners = new Set<() => void>();
 const NO_PICKED_PAY_TOKENS: IEarnRouterPayToken[] = [];
 const pickedPayTokenRefreshes = new WeakMap<IEarnRouterPayToken, symbol>();
+
+// Swap's networks, which decide what a bridge can bring across networks:
+// kept for the next form, read again as each one opens
+let payWithSwapNetworks: ISwapNetwork[] | undefined;
+let payWithSwapNetworksRead: Promise<ISwapNetwork[] | undefined> | undefined;
+
+function readPayWithSwapNetworks() {
+  if (!payWithSwapNetworksRead) {
+    payWithSwapNetworksRead = backgroundApiProxy.serviceSwap
+      .fetchSwapNetworks({ autoHandleError: false })
+      .then((networks) => {
+        payWithSwapNetworks = networks;
+        return networks;
+      })
+      .catch(() => payWithSwapNetworks)
+      .finally(() => {
+        payWithSwapNetworksRead = undefined;
+      });
+  }
+  return payWithSwapNetworksRead;
+}
 
 export type IPickedPayOwner = {
   token: string;
@@ -228,7 +256,8 @@ export function usePayTokens({
   depositToken?: IEarnDepositFunding['depositToken'];
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: IEarnDepositFunding['zapInputs'];
-  // False where the protocol runs the stake itself: no swap funds it
+  // False where the protocol runs the stake itself: no combined order of a
+  // swap and the deposit; another token pays in two steps through Swap
   supportsSwapFunding?: boolean;
   enabled?: boolean;
   acrossNetworks?: boolean;
@@ -263,6 +292,17 @@ export function usePayTokens({
     isActive: enabled,
     refreshNetworkIds,
   });
+  const [swapNetworks, setSwapNetworks] = useState(() => payWithSwapNetworks);
+  useEffect(() => {
+    if (!acrossNetworks || !enabled) return undefined;
+    let active = true;
+    void readPayWithSwapNetworks().then((networks) => {
+      if (active && networks) setSwapNetworks(networks);
+    });
+    return () => {
+      active = false;
+    };
+  }, [acrossNetworks, enabled]);
   const isExternalOwner =
     wallet.isExternalOwner || isEarnOwnerGuardedAccount(accountId);
   const ownerMatchesForm =
@@ -303,12 +343,16 @@ export function usePayTokens({
     // Before Earn's lists are in, nothing is filtered out
     const payable = payableSymbols.size ? payableSymbols : undefined;
     return acrossNetworks
-      ? listPayTokensAcrossNetworks({
-          groups: wallet.networkGroups,
-          depositSymbol,
+      ? filterPayTokensBySwapNetworks({
+          tokens: listPayTokensAcrossNetworks({
+            groups: wallet.networkGroups,
+            depositSymbol,
+            depositNetworkId: networkId,
+            payableSymbols: payable,
+            depositToken,
+          }),
           depositNetworkId: networkId,
-          payableSymbols: payable,
-          depositToken,
+          swapNetworks,
         })
       : listPayTokens({
           group,
@@ -325,8 +369,25 @@ export function usePayTokens({
     networkId,
     ownerMatchesForm,
     payableSymbols,
+    swapNetworks,
     wallet.networkGroups,
   ]);
+  // What pays on the deposit's own network, which Pay with starts on before
+  // any bridge (EARN-01)
+  const funding = useMemo<IEarnDepositFunding>(
+    () => ({
+      depositNetworkId: networkId,
+      depositToken,
+      zapInputs,
+      supportsSwapFunding,
+    }),
+    [depositToken, networkId, supportsSwapFunding, zapInputs],
+  );
+  // Whether Pay with has anything to pick but the deposit's own token
+  const canPickOtherTokens = useMemo(
+    () => canPayEarnDepositWithOtherTokens(funding, acrossNetworks),
+    [acrossNetworks, funding],
+  );
   const picked = usePickedPayTokens(
     picksKey,
     acrossNetworks ? undefined : networkId,
@@ -349,17 +410,6 @@ export function usePayTokens({
       ),
     [heldTokens, picked, depositToken, networkId],
   );
-  // What pays on the deposit's own network, which Pay with starts on before
-  // any bridge (EARN-01)
-  const funding = useMemo<IEarnDepositFunding>(
-    () => ({
-      depositNetworkId: networkId,
-      depositToken,
-      zapInputs,
-      supportsSwapFunding,
-    }),
-    [depositToken, networkId, supportsSwapFunding, zapInputs],
-  );
   const defaultToken = useMemo(
     () =>
       acrossNetworks
@@ -367,19 +417,6 @@ export function usePayTokens({
         : pickDefaultPayToken(heldTokens),
     [acrossNetworks, depositSymbol, funding, heldTokens],
   );
-  // The wallet holds nothing at all on the network, of any token; across
-  // networks, nothing anywhere
-  const emptyGroups = acrossNetworks
-    ? wallet.networkGroups
-    : [group].filter(Boolean);
-  const isNetworkEmpty =
-    ownerMatchesForm &&
-    wallet.isLoaded &&
-    !emptyGroups.some((item) =>
-      (item?.tokens ?? []).some((token) =>
-        new BigNumber(item?.map[token.$key]?.balanceParsed ?? 0).gt(0),
-      ),
-    );
   // After a transaction: the wallet's balances, and the picks' own, which
   // the wallet's list doesn't carry
   const { accounts, refresh: refreshWallet } = wallet;
@@ -452,6 +489,8 @@ export function usePayTokens({
     // The wallet's, then the picks
     tokens,
     heldTokens,
+    // False where the deposit's own token is the only one that pays
+    canPickOtherTokens,
     defaultToken,
     // What pays on the deposit's network: a preferred token's own start
     // ranks by it too (pickDefaultPayTokenAcrossNetworks)
@@ -461,7 +500,6 @@ export function usePayTokens({
     isExternalOwner,
     owner,
     pickerOwnerKey,
-    isNetworkEmpty,
     refresh,
   };
 }

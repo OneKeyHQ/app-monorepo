@@ -302,6 +302,7 @@ jest.mock('./earnFirstFrameCache', () => ({
   readFirstFrame: () => undefined,
 }));
 jest.mock('./EarnOfferFacts', () => ({
+  warmEarnOfferFacts: jest.fn(),
   EarnOfferFacts: ({
     offer,
     onDetails,
@@ -841,7 +842,7 @@ it.each([
   ['USDC', 'evm--56', 'bridge'],
   ['USDT', 'evm--56', 'bridge'],
 ] as const)(
-  'only labels available desktop funding routes for %s on %s',
+  'labels the funding route on every card, a protocol that deposits itself too, for %s on %s',
   (symbol, networkId, expectedRoute) => {
     const [first, second] = mockOffers;
     mockVisibleOffers = [
@@ -877,9 +878,11 @@ it.each([
         isPicked: true,
       });
     });
+    // Unitas runs the deposit itself, and a bridge or a swap still comes
+    // first, a step of its own (12-10)
     expect(
       screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
-    ).toBeNull();
+    ).toBe(expectedRoute);
     expect(
       screen.getByTestId('offer-card-b').getAttribute('data-pay-route'),
     ).toBe(expectedRoute);
@@ -1117,8 +1120,21 @@ describe('the window while its form works (EARN-01, EARN-07, EARN-09, EARN-12, E
   ): IEarnNetworkAssets =>
     ({
       tokens: [
-        { symbol: 'USDC', type: 'stable', rate: 4, logoURI: 'usdc.png' },
-        { symbol: 'USDT', type: 'stable', rate: 6, logoURI: 'usdt.png' },
+        // Both in the server's Earn catalog: the home's list has their rows
+        {
+          symbol: 'USDC',
+          type: 'stable',
+          rate: 4,
+          logoURI: 'usdc.png',
+          isListed: true,
+        },
+        {
+          symbol: 'USDT',
+          type: 'stable',
+          rate: 6,
+          logoURI: 'usdt.png',
+          isListed: true,
+        },
       ],
       offersBySymbol: new Map([['usdc', offers]]),
       heldNetworkIdsBySymbol: new Map([['usdc', heldNetworkIds]]),

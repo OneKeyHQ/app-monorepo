@@ -27,6 +27,8 @@ let mockOwnerAccountId = 'external--wc--pay-owner--0';
 let mockWalletHasError = false;
 let mockRefreshNetworkIds: string[] = [];
 let mockWalletGroups: IEarnDesktopWalletNetworkGroup[] = [];
+let mockSwapNetworks: { networkId: string; supportCrossChainSwap?: boolean }[] =
+  [];
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -38,6 +40,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceSwap: {
       fetchSwapTokenDetails: (params: unknown) =>
         mockFetchSwapTokenDetails(params),
+      fetchSwapNetworks: async () => mockSwapNetworks,
     },
   },
 }));
@@ -109,6 +112,7 @@ beforeEach(() => {
   mockWalletHasError = false;
   mockRefreshNetworkIds = [];
   mockWalletGroups = [];
+  mockSwapNetworks = [];
   mockRefreshWallet.mockClear();
 });
 
@@ -153,7 +157,6 @@ it('does not use the selected wallet owner for a different external form account
   expect(result.current.heldTokens).toEqual([]);
   expect(result.current.defaultToken).toBeUndefined();
   expect(result.current.isLoaded).toBe(false);
-  expect(result.current.isNetworkEmpty).toBe(false);
 });
 
 it('does not expose legacy picks when an external form outlives its selected wallet', async () => {
@@ -571,4 +574,170 @@ it('binds held and remembered same-symbol payments to the active offer contract'
     [otherContract]: 'swapThenDeposit',
     [cachedContract]: 'direct',
   });
+});
+
+it('starts Pay with on a token Swap can bridge, never on a chain Swap does not list', async () => {
+  mockSwapNetworks = [
+    { networkId, supportCrossChainSwap: true },
+    { networkId: 'aptos--1', supportCrossChainSwap: true },
+  ];
+  mockWalletGroups = [
+    {
+      accountId: 'hd-1--zec',
+      networkId: 'zec--0',
+      tokens: [
+        {
+          $key: 'zec',
+          address: '',
+          symbol: 'ZEC',
+          name: 'Zcash',
+          decimals: 8,
+          isNative: true,
+        },
+      ],
+      map: {
+        zec: {
+          balance: '1',
+          balanceParsed: '1',
+          fiatValue: '500',
+          price: 500,
+          currency: 'usd',
+        },
+      },
+    },
+    {
+      accountId: 'hd-1--evm',
+      networkId,
+      tokens: [
+        {
+          $key: 'usdc',
+          address: contractAddress,
+          symbol: 'USDC',
+          name: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: {
+        usdc: {
+          balance: '3',
+          balanceParsed: '3',
+          fiatValue: '3',
+          price: 1,
+          currency: 'usd',
+        },
+      },
+    },
+  ];
+  const { result } = renderHook(() =>
+    usePayTokens({
+      accountId: 'hd-1--aptos',
+      networkId: 'aptos--1',
+      depositSymbol: 'APT',
+      acrossNetworks: true,
+    }),
+  );
+  await waitFor(() =>
+    expect(result.current.defaultToken?.networkId).toBe(networkId),
+  );
+  expect(result.current.heldTokens.map((item) => item.networkId)).toEqual([
+    networkId,
+  ]);
+});
+
+it('lists every network in Pay with, for a protocol that deposits itself too', async () => {
+  const solNetworkId = 'sol--101';
+  const solUsdc = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const usdt = '0xdac17f958d2ee523a2206206994597c13d831ec7';
+  mockSwapNetworks = [
+    { networkId, supportCrossChainSwap: true },
+    { networkId: solNetworkId, supportCrossChainSwap: true },
+  ];
+  const holding = (balance: string) => ({
+    balance,
+    balanceParsed: balance,
+    fiatValue: balance,
+    price: 1,
+    currency: 'usd',
+  });
+  mockWalletGroups = [
+    {
+      accountId: 'hd-1--evm',
+      networkId,
+      tokens: [
+        {
+          $key: 'usdc',
+          address: contractAddress,
+          symbol: 'USDC',
+          name: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+        {
+          $key: 'usdt',
+          address: usdt,
+          symbol: 'USDT',
+          name: 'USDT',
+          decimals: 6,
+          isNative: false,
+        },
+      ],
+      map: { usdc: holding('500'), usdt: holding('900') },
+    },
+    {
+      accountId: 'hd-1--sol',
+      networkId: solNetworkId,
+      tokens: [
+        {
+          $key: 'sol-usdc',
+          address: solUsdc,
+          symbol: 'USDC',
+          name: 'USDC',
+          decimals: 6,
+          isNative: false,
+        },
+        {
+          $key: 'sol',
+          address: '',
+          symbol: 'SOL',
+          name: 'Solana',
+          decimals: 9,
+          isNative: true,
+        },
+      ],
+      map: { 'sol-usdc': holding('3'), sol: holding('40') },
+    },
+  ];
+  // Solana: no swap there whose output the form can check, yet every other
+  // network's token stays a pick, bridged over first
+  const solana = renderHook(() =>
+    usePayTokens({
+      accountId: 'hd-1--sol',
+      networkId: solNetworkId,
+      depositSymbol: 'USDC',
+      depositToken: { address: solUsdc, isNative: false, decimals: 6 },
+      acrossNetworks: true,
+    }),
+  );
+  await waitFor(() => expect(solana.result.current.heldTokens).toHaveLength(4));
+  expect(solana.result.current.defaultToken?.key).toBe('sol-usdc');
+  expect(solana.result.current.canPickOtherTokens).toBe(true);
+  // A protocol that runs the deposit itself (Unitas): still a picker, every
+  // other token paid in two steps through Swap, and the form starts on the
+  // token here (12-10)
+  const ownTokenOnly = renderHook(() =>
+    usePayTokens({
+      accountId: 'hd-1--evm',
+      networkId,
+      depositSymbol: 'USDC',
+      depositToken: { address: contractAddress, isNative: false, decimals: 6 },
+      acrossNetworks: true,
+      supportsSwapFunding: false,
+    }),
+  );
+  await waitFor(() =>
+    expect(ownTokenOnly.result.current.heldTokens).toHaveLength(4),
+  );
+  expect(ownTokenOnly.result.current.defaultToken?.key).toBe('usdc');
+  expect(ownTokenOnly.result.current.canPickOtherTokens).toBe(true);
 });

@@ -1518,6 +1518,35 @@ describe('useStakingPendingTxsByInfo history verification', () => {
       }
     });
 
+    // QA 103: the button a transaction came from was free again while the
+    // figures on screen were still the ones from before it
+    it('reads as settling until the refresh it sets off has landed', async () => {
+      let finishRefresh = () => {};
+      const onRefresh = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishRefresh = resolve;
+          }),
+      );
+      const view = await renderBothPending(onRefresh, 0);
+      try {
+        expect(view.result.current.isSettling).toBe(false);
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        expect(view.result.current.pendingCount).toBe(0);
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+        expect(view.result.current.isSettling).toBe(true);
+        await act(async () => {
+          finishRefresh();
+        });
+        expect(view.result.current.isSettling).toBe(false);
+      } finally {
+        view.unmount();
+      }
+    });
+
     it('waits out one shared delay for the whole batch', async () => {
       const onRefresh = jest.fn();
       const view = await renderBothPending(onRefresh, 3000);

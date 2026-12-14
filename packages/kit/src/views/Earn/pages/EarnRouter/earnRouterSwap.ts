@@ -23,6 +23,7 @@ import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.
 import {
   EProtocolOfExchange,
   ESwapQuoteKind,
+  ESwapQuoteSource,
   ESwapTabSwitchType,
   ESwapTradeSource,
   ESwapTxHistoryStatus,
@@ -270,6 +271,7 @@ export function fetchEarnSwapQuote({
     appEventBus.on(EAppEventBusNames.SwapQuoteEvent, listener);
     void backgroundApiProxy.serviceSwap
       .fetchQuotesEvents({
+        source: ESwapQuoteSource.EARN,
         fromToken,
         toToken,
         fromTokenAmount: amount,
@@ -688,6 +690,7 @@ export async function prepareEarnSwap({
   amount,
   account,
   toAccount,
+  allowsDeskOrder = false,
 }: {
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
@@ -696,6 +699,12 @@ export async function prepareEarnSwap({
   account: IEarnSwapAccount;
   // Where a bridge's tokens land; unset, the paying account
   toAccount?: IEarnSwapAccount;
+  // An order paid by a transfer to the provider's desk settles elsewhere,
+  // later, with nothing its own transaction can prove: never for a deposit
+  // that goes on by itself. A whole payment followed through Swap's history,
+  // then deposited on the user's own press, takes one as Swap's page does
+  // (12-11)
+  allowsDeskOrder?: boolean;
 }): Promise<IEarnSwapPrepared> {
   const validUntil = Date.now() + PREPARATION_VALIDITY_MS;
   const isBridge = isEarnBridge({ fromToken, toToken });
@@ -710,6 +719,7 @@ export async function prepareEarnSwap({
   await assertEarnSwapAccounts(account, receiver);
   const slippage = getEarnSwapSlippage(quote);
   const buildRes = await backgroundApiProxy.serviceSwap.fetchBuildTx({
+    source: ESwapQuoteSource.EARN,
     fromToken,
     toToken,
     fromTokenAmount: amount,
@@ -747,11 +757,10 @@ export async function prepareEarnSwap({
     throw new EarnSwapError('noRoute');
   }
   // Orders paid by a transfer to a desk settle elsewhere, later
-  if (
-    buildRes.swftOrder ||
-    buildRes.changellyOrder ||
-    buildRes.thorSwapCallData
-  ) {
+  const isDeskOrder = Boolean(
+    buildRes.swftOrder || buildRes.changellyOrder || buildRes.thorSwapCallData,
+  );
+  if (isDeskOrder && !allowsDeskOrder) {
     throw new EarnSwapError('unsupported');
   }
   const deriveAddressEncoding =
@@ -782,19 +791,22 @@ export async function prepareEarnSwap({
     onBuildInternalDappTx: (params) =>
       backgroundApiProxy.serviceStaking.buildInternalDappTx(params),
   });
-  if (
-    execution.skipSendTransAction ||
-    !execution.encodedTx ||
-    execution.transferInfo
-  ) {
+  // One transaction of the swap's own, or a desk order's one transfer
+  const isSendable = isDeskOrder
+    ? Boolean(execution.transferInfo) && !execution.encodedTx
+    : Boolean(execution.encodedTx) && !execution.transferInfo;
+  if (execution.skipSendTransAction || !isSendable) {
     throw new EarnSwapError('unsupported');
   }
-  const approvesInfo = await prepareEarnSwapApprovals({
-    quote: approvalQuote,
-    fromToken,
-    amount,
-    account,
-  });
+  // A transfer to the desk spends the token itself: nothing to approve
+  const approvesInfo = isDeskOrder
+    ? []
+    : await prepareEarnSwapApprovals({
+        quote: approvalQuote,
+        fromToken,
+        amount,
+        account,
+      });
   return {
     buildRes,
     execution,

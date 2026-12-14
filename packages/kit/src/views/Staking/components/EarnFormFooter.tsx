@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { createContext, useContext, useRef, useState } from 'react';
 
 import {
+  Button,
   HeightTransition,
   Page,
   Stack,
@@ -52,6 +53,10 @@ const PATH_EASE_MS = 200;
 // In the column of the rows' text above it (the summary's inset: the
 // amount box's own 14 px), close over the button it explains
 const PATH_INSET = '$3.5';
+// A row over the button where the footer does not hold the form's own 20 px
+// padding: that padding and the 14 px the form's rows and the amount box's
+// words are inset by, so the row lines up with them
+export const EARN_FOOT_ROW_INSET = 34;
 
 // The steps above the button, easing in and out: they stay drawn while
 // their space closes
@@ -96,6 +101,7 @@ export function EarnFormFooter({
   animateProgress = true,
   confirmText,
   confirmButtonProps,
+  secondaryAction,
   keyboardStage,
   extraContent,
   keypadZone,
@@ -105,6 +111,13 @@ export function EarnFormFooter({
   animateProgress?: boolean;
   confirmText?: string;
   confirmButtonProps: IButtonProps;
+  // A second way beside the button, as wide as it (Receive beside Buy)
+  secondaryAction?: {
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+    loading?: boolean;
+  };
   keyboardStage?: ReactNode;
   extraContent?: ReactNode;
   // The in-app keypad's zone (Send's), given the button: in the modal's
@@ -124,8 +137,22 @@ export function EarnFormFooter({
   const buttonProps: IButtonProps = {
     ...EARN_BUTTON_LOOK_TRANSITION,
     ...confirmButtonProps,
-    w: '100%',
+    ...(secondaryAction ? { flex: 1 } : { w: '100%' }),
   };
+  const renderSecondary = (extra?: IButtonProps) =>
+    secondaryAction ? (
+      <Button
+        testID="earn-form-secondary-action"
+        flex={1}
+        size="large"
+        {...extra}
+        disabled={secondaryAction.disabled}
+        loading={secondaryAction.loading}
+        onPress={secondaryAction.onPress}
+      >
+        {secondaryAction.label}
+      </Button>
+    ) : undefined;
   if (isInline) {
     return (
       <YStack bg="$bgApp">
@@ -146,6 +173,7 @@ export function EarnFormFooter({
         <Page.FooterActions
           p={0}
           onConfirmText={confirmText}
+          cancelButton={renderSecondary()}
           buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
             ...buttonProps,
@@ -182,6 +210,7 @@ export function EarnFormFooter({
           keypadZone(
             <Page.FooterActions
               onConfirmText={confirmText}
+              cancelButton={renderSecondary()}
               buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
               confirmButtonProps={{ ...buttonProps, size: 'large' }}
             />,
@@ -190,6 +219,9 @@ export function EarnFormFooter({
           <Page.FooterActions
             pb={footerPaddingBottom}
             onConfirmText={confirmText}
+            cancelButton={renderSecondary(
+              isWide ? { minHeight: 50 } : undefined,
+            )}
             buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
             confirmButtonProps={{
               ...buttonProps,

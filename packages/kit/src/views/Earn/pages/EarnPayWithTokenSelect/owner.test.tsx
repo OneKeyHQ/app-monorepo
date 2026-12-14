@@ -14,6 +14,16 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 let mockCurrent = true;
 let mockAcrossNetworks = false;
+// A network the wallet holds a token on, as Pay with's form passes it
+const mockHeldTokens = [
+  {
+    networkId: 'evm--8453',
+    contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
+    symbol: 'USDC',
+    decimals: 6,
+    payWithAccountId: 'external--wc--test--0',
+  },
+];
 let mockScreenName = 'picker';
 const mockListeners = new Set<() => void>();
 const mockBlurListeners = new Set<() => void>();
@@ -164,6 +174,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppRoute', () => ({
       accountId: 'external--wc--test--0',
       networkId: 'evm--1',
       acrossNetworks: mockAcrossNetworks,
+      heldTokens: mockHeldTokens,
       accountIdByNetwork: { 'evm--8453': 'external--wc--test--0' },
       externalOwner: mockOwner,
       onSelect: mockOnSelect,
