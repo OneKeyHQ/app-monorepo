@@ -35,6 +35,12 @@ export const USD_AI_ARBITRUM_ADDRESSES = {
   sUSDai: ArbitrumSUSDai.toLowerCase(),
 } as const;
 
+export const USD_AI_SHARE_TOKEN_METADATA = {
+  symbol: 'sUSDai',
+  name: 'Staked USDai',
+  decimals: 18,
+} as const;
+
 export const USD_AI_ROUTE_A_LIQUIDITY_THRESHOLDS = {
   safeSingleUsdc: '250000',
   highSlippageUsdc: '500000',

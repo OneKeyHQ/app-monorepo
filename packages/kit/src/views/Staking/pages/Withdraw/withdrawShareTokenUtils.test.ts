@@ -1,4 +1,8 @@
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
+import {
   EStakingActionType,
   type IEarnToken,
   type IEarnTokenInfo,
@@ -188,47 +192,120 @@ describe('独立赎回页份额身份', () => {
     expect(result.tokenInfo).toBe(tokenInfo);
   });
 
+  const usdAiAccount = {
+    accountId: 'account-id',
+    networkId: 'evm--42161',
+    provider: 'usdai',
+  };
+  const usdAiProtocol: IProtocolInfo = {
+    ...usdAiAccount,
+    symbol: 'USDai',
+    vault: ArbitrumSUSDai,
+    stakeTag: 'usdai-usdai',
+    providerDetail: { name: 'USD.AI', logoURI: '' },
+    maxUnstakeAmount: '26',
+  };
+  const receipt: IEarnToken = {
+    ...shareToken,
+    networkId: usdAiAccount.networkId,
+    address: ArbitrumSUSDai.toLowerCase(),
+    uniqueKey: ArbitrumSUSDai,
+    symbol: 'USDai',
+    displaySymbol: 'USDai',
+    name: 'USDai',
+    decimals: 6,
+  };
+  const usdAiPosition = {
+    ...usdAiAccount,
+    vault: ArbitrumSUSDai,
+    token: receipt,
+    price: '1',
+    balanceParsed: '28.24425',
+  };
+  const canonicalShares = {
+    symbol: 'sUSDai',
+    name: 'Staked USDai',
+    decimals: 18,
+    displaySymbol: undefined,
+  };
+
+  it('USD.AI 原入口份额使用本地币名和精度，丢弃错误单位的预填数量', () => {
+    const result = resolveWithdrawShareToken({
+      ...usdAiAccount,
+      protocolInfo: usdAiProtocol,
+      tokenInfo: usdAiPosition,
+      initialAmount: '10',
+    });
+    expect(result).toMatchObject({
+      ready: true,
+      tokenInfo: { token: canonicalShares },
+      initialAmount: undefined,
+    });
+    expect(receipt.symbol).toBe('USDai');
+  });
+
+  it('USD.AI 原入口已经使用正确份额单位时保留预填数量', () => {
+    const result = resolveWithdrawShareToken({
+      ...usdAiAccount,
+      protocolInfo: usdAiProtocol,
+      tokenInfo: {
+        ...usdAiPosition,
+        token: { ...receipt, ...canonicalShares },
+      },
+      initialAmount: '10',
+    });
+    expect(result).toMatchObject({ ready: true, initialAmount: '10' });
+  });
+
+  it.each([
+    { networkId: 'evm--1' },
+    { protocolInfo: { ...usdAiProtocol, networkId: 'evm--1' } },
+    {
+      tokenInfo: {
+        ...usdAiPosition,
+        token: { ...receipt, networkId: 'evm--1' },
+      },
+    },
+    {
+      tokenInfo: {
+        ...usdAiPosition,
+        token: { ...receipt, address: ArbitrumUSDai },
+      },
+    },
+    { tokenInfo: { ...usdAiPosition, token: { ...receipt, isNative: true } } },
+    {
+      protocolInfo: { ...usdAiProtocol, vault: ArbitrumUSDai },
+      tokenInfo: {
+        ...usdAiPosition,
+        token: { ...receipt, address: ArbitrumUSDai },
+      },
+    },
+  ])('USD.AI 份额校验拒绝错误网络、金库或代币 #%#', (change) => {
+    expect(
+      resolveWithdrawShareToken({
+        ...usdAiAccount,
+        protocolInfo: usdAiProtocol,
+        tokenInfo: usdAiPosition,
+        ...change,
+      }),
+    ).toEqual({ ready: false, tokenInfo: undefined, initialAmount: undefined });
+  });
+
   it.each([
     EStakingActionType.Withdraw,
     EStakingActionType.CancelWithdrawal,
   ] as const)('USD.AI 独立赎回页从 %s 解析金库份额', (type) => {
-    const sUSDaiAddress = '0x0b2b2b2076d95dda7817e785989fe353fe955ef9';
-    const usdAiAddress = '0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef';
-    const sUSDaiToken: IEarnToken = {
-      ...shareToken,
-      networkId: 'evm--42161',
-      uniqueKey: sUSDaiAddress,
-      address: sUSDaiAddress,
-      symbol: 'sUSDai',
-      name: 'Staked USDai',
-    };
-    const usdAiToken: IEarnToken = {
-      ...depositToken,
-      networkId: 'evm--42161',
-      uniqueKey: usdAiAddress,
-      address: usdAiAddress,
-      symbol: 'USDai',
-      name: 'USDai',
-    };
     const result = resolveWithdrawShareToken({
-      accountId: 'account-id',
-      networkId: 'evm--42161',
-      provider: 'usdai',
+      ...usdAiAccount,
       protocolInfo: {
-        networkId: 'evm--42161',
-        provider: 'usdai',
-        symbol: 'USDai',
-        vault: sUSDaiAddress,
-        stakeTag: 'usdai-usdai',
-        providerDetail: { name: 'USD.AI', logoURI: '' },
-        maxUnstakeAmount: '26',
+        ...usdAiProtocol,
         withdrawAction:
           type === EStakingActionType.Withdraw
             ? {
                 type,
                 disabled: false,
                 text: { text: 'Withdraw' },
-                data: { balance: '25', token: sUSDaiToken },
+                data: { balance: '25', token: receipt },
               }
             : {
                 type,
@@ -236,18 +313,13 @@ describe('独立赎回页份额身份', () => {
                 text: { text: 'Withdraw' },
                 data: {
                   balance: '25',
-                  token: { info: sUSDaiToken, price: '1.12977' },
+                  token: { info: receipt, price: '1.12977' },
                 },
               },
       },
       tokenInfo: {
-        accountId: 'account-id',
-        networkId: 'evm--42161',
-        provider: 'usdai',
-        vault: sUSDaiAddress,
-        token: usdAiToken,
-        price: '1',
-        balanceParsed: '28.24425',
+        ...usdAiPosition,
+        token: { ...receipt, address: ArbitrumUSDai, uniqueKey: ArbitrumUSDai },
       },
       initialAmount: '10',
     });
@@ -257,7 +329,7 @@ describe('独立赎回页份额身份', () => {
       balance: '25',
       initialAmount: undefined,
       tokenInfo: {
-        token: sUSDaiToken,
+        token: canonicalShares,
         price: type === EStakingActionType.Withdraw ? '0' : '1.12977',
         balanceParsed: '25',
       },

@@ -176,7 +176,10 @@ import {
   parseEarnEarningsResponse,
   readEarnServerError,
 } from './utils/portfolioEarningsValidate';
-import { verifyUSDaiTransaction } from './utils/usdAiTransaction';
+import {
+  getUSDaiAssetsForShares,
+  verifyUSDaiTransaction,
+} from './utils/usdAiTransaction';
 
 import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppStatus';
 import type {
@@ -1334,6 +1337,25 @@ class ServiceStaking extends ServiceBase {
     return undefined;
   }
 
+  private readUSDaiVault = async (to: string, data: string) => {
+    const [read] = await this.backgroundApi.serviceDApp.proxyRPCCall<unknown>({
+      networkId: getNetworkIdsMap().arbitrum,
+      origin: 'onekey://earn',
+      request: {
+        id: 0,
+        jsonrpc: '2.0',
+        method: 'eth_call',
+        params: [{ to, data }, 'latest'],
+      },
+    });
+    return read;
+  };
+
+  @backgroundMethod()
+  async getUSDaiAssetsForShares(shares: string) {
+    return getUSDaiAssetsForShares(shares, this.readUSDaiVault);
+  }
+
   private async checkUSDaiTransaction(
     request: Parameters<typeof verifyUSDaiTransaction>[0],
     accountAddress: string,
@@ -1345,20 +1367,7 @@ class ServiceStaking extends ServiceBase {
       request,
       accountAddress,
       tx,
-      async (to, data) => {
-        const [read] =
-          await this.backgroundApi.serviceDApp.proxyRPCCall<unknown>({
-            networkId: getNetworkIdsMap().arbitrum,
-            origin: 'onekey://earn',
-            request: {
-              id: 0,
-              jsonrpc: '2.0',
-              method: 'eth_call',
-              params: [{ to, data }, 'latest'],
-            },
-          });
-        return read;
-      },
+      this.readUSDaiVault,
     );
   }
 

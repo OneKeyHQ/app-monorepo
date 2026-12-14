@@ -2870,8 +2870,11 @@ const StakeSectionContent = ({
             void refreshPayTokens();
             onSuccess?.({
               amount: result.amount,
-              symbol: payToken.token.symbol || 'USDC',
-              logoURI: payToken.token.logoURI,
+              symbol: result.symbol,
+              logoURI:
+                result.symbol === 'USDai'
+                  ? depositTokenToBuy.logoURI || fallbackTokenImageUri
+                  : payToken.token.logoURI,
             });
           }}
         />,

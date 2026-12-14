@@ -17,6 +17,8 @@ const mockMetadata = jest.fn<
   Promise<{ price: string; logoURI: string }[]>,
   [unknown]
 >();
+const mockAssets = jest.fn<Promise<string>, [string]>();
+const mockProjection = jest.fn(async (_params: unknown) => ({ rewards: [] }));
 const mockQuote = jest.fn(async (_options: unknown) => ({
   info: { provider: 'SwapLifi' },
   toAmount: '4.8',
@@ -26,7 +28,10 @@ const mockQuote = jest.fn(async (_options: unknown) => ({
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceStaking: { getTransactionConfirmation: async () => ({}) },
+    serviceStaking: {
+      getTransactionConfirmation: (params: unknown) => mockProjection(params),
+      getUSDaiAssetsForShares: (shares: string) => mockAssets(shares),
+    },
     serviceSwap: {
       fetchSwapTokenDetails: (params: unknown) => mockMetadata(params),
     },
@@ -58,6 +63,8 @@ const initialProps: Parameters<typeof useUSDaiUsdcQuote>[0] = {
 beforeEach(() => {
   jest.useFakeTimers();
   mockQuote.mockClear();
+  mockAssets.mockReset().mockResolvedValue('5.12');
+  mockProjection.mockClear();
   mockMetadata.mockReset();
 });
 afterEach(() => {
@@ -223,4 +230,32 @@ it('ignores superseded and cancelled token metadata requests', async () => {
   } finally {
     diagnostic.mockRestore();
   }
+});
+
+it('projects rewards from quoted shares and omits the projection if conversion fails', async () => {
+  const { result, rerender } = renderHook(useUSDaiUsdcQuote, { initialProps });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(400);
+  });
+  expect(mockAssets).toHaveBeenCalledWith('4.8');
+  expect(mockProjection).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: '5.12' }),
+  );
+  mockAssets.mockRejectedValueOnce(new Error('offline'));
+  rerender({ ...initialProps, accountId: 'new payer' });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(400);
+  });
+  expect(result.current.receiveShareAmount).toBe('4.8');
+  expect(result.current.confirmation).toBeUndefined();
+  expect(result.current.isQuoting).toBe(false);
+  expect(mockProjection).toHaveBeenCalledTimes(1);
+  rerender({ ...initialProps, preferredRoute: 'route_c_pyusd_mint' });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(400);
+  });
+  expect(mockProjection).toHaveBeenLastCalledWith(
+    expect.objectContaining({ amount: '4.8' }),
+  );
+  expect(mockAssets).toHaveBeenCalledTimes(2);
 });

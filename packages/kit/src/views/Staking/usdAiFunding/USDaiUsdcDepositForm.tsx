@@ -66,13 +66,14 @@ import {
 } from './usdAiFundingStore';
 import { USDaiNetworkFees } from './USDaiNetworkFees';
 import {
+  type IUSDaiFundingSuccess,
   type TUSDaiRoutePreference,
   useUSDaiFundingExecution,
   useUSDaiTokenMetadata,
   useUSDaiUsdcQuote,
 } from './useUSDaiFundingExecution';
 
-import type { IUSDaiFundingChecks, TUSDaiFundingRoute } from './types';
+import type { IUSDaiFundingChecks } from './types';
 
 type IUSDaiUsdcDepositFormProps = IUSDaiFundingChecks & {
   accountId: string;
@@ -92,12 +93,7 @@ type IUSDaiUsdcDepositFormProps = IUSDaiFundingChecks & {
   offerSwitch?: ReactNode;
   isPaymentIntentCurrent: () => boolean;
   isInModalContext?: boolean;
-  onSuccess?: (result: {
-    route: TUSDaiFundingRoute;
-    amount: string;
-    receivedAmount?: string;
-    txId?: string;
-  }) => void;
+  onSuccess?: (result: IUSDaiFundingSuccess) => void;
 };
 
 export function USDaiUsdcDepositForm({

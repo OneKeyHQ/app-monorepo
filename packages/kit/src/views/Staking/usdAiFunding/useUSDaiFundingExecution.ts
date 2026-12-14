@@ -54,6 +54,7 @@ import {
   USD_AI_ARBITRUM_ADDRESSES,
   USD_AI_DEFAULT_USDC_FUNDING_ROUTE,
   USD_AI_FUNDING_SWAP_SOURCE,
+  USD_AI_SHARE_TOKEN_METADATA,
   createUSDaiFundingPlan,
 } from './planner';
 import { runUSDaiFundingFlow } from './runner';
@@ -157,7 +158,7 @@ function getTokenMetaByAddress(address: string): {
   if (lower === USD_AI_ARBITRUM_ADDRESSES.usdAi) {
     return { symbol: 'USDai', name: 'USDai', decimals: 18 };
   }
-  return { symbol: 'sUSDai', name: 'Staked USDai', decimals: 18 };
+  return USD_AI_SHARE_TOKEN_METADATA;
 }
 
 export function useUSDaiTokenMetadata({
@@ -427,43 +428,52 @@ export function useUSDaiUsdcQuote({
             chosenRoute = 'route_c_pyusd_mint';
           }
 
-          const confirmationAmount =
-            chosenRoute === 'route_c_pyusd_mint' && routeCQuote?.toAmount
-              ? routeCQuote.toAmount
-              : parsedAmount;
-
           const activeQuote =
             chosenRoute === 'route_a_direct_susdai' ? routeAQuote : routeCQuote;
           const spender = activeQuote
             ? getEarnSwapSpender(usdcSwapToken, activeQuote)
             : null;
 
-          const [confirmation, allowanceResp] = await Promise.all([
-            backgroundApiProxy.serviceStaking
-              .getTransactionConfirmation({
+          const direct = chosenRoute === 'route_a_direct_susdai';
+          const project = async () => {
+            const output = activeQuote?.toAmount;
+            if (!output) return undefined;
+            // The direct swap delivers vault shares. The projection API expects
+            // underlying USDai, not the USDC input or the sUSDai share count.
+            const assets = direct
+              ? await backgroundApiProxy.serviceStaking.getUSDaiAssetsForShares(
+                  output,
+                )
+              : output;
+            if (cancelled || abortController.signal.aborted) return undefined;
+            return backgroundApiProxy.serviceStaking.getTransactionConfirmation(
+              {
                 networkId,
                 provider: 'usdai',
                 symbol: 'USDai',
                 vault,
                 accountAddress,
                 action: ECheckAmountActionType.STAKING,
-                amount: confirmationAmount,
-              })
-              .catch(onFailure('confirmation')),
-            spender
-              ? backgroundApiProxy.serviceSwap
-                  .fetchApproveAllowanceForDisplay({
-                    accountId,
-                    networkId,
-                    tokenAddress: ArbitrumUSDC,
-                    spenderAddress: spender,
-                    walletAddress: accountAddress,
-                    amount: parsedAmount,
-                  })
-                  .catch(onFailure('allowance'))
-              : Promise.resolve(undefined),
-          ]);
-
+                amount: assets,
+              },
+            );
+          };
+          const projection = project().catch(onFailure('confirmation'));
+          const allowanceResp = await (spender
+            ? backgroundApiProxy.serviceSwap
+                .fetchApproveAllowanceForDisplay({
+                  accountId,
+                  networkId,
+                  tokenAddress: ArbitrumUSDC,
+                  spenderAddress: spender,
+                  walletAddress: accountAddress,
+                  amount: parsedAmount,
+                })
+                .catch(onFailure('allowance'))
+            : Promise.resolve(undefined));
+          // Route C needs the projected share amount. Route A can show the
+          // quote while the optional reward projection is still loading.
+          const confirmation = direct ? undefined : await projection;
           if (cancelled || abortController.signal.aborted) return;
 
           setQuoteState({
@@ -476,6 +486,14 @@ export function useUSDaiUsdcQuote({
               spender && allowanceResp && !allowanceResp.isApproved,
             ),
           });
+          if (direct) {
+            const rewards = await projection;
+            if (rewards && !cancelled && !abortController.signal.aborted) {
+              setQuoteState((prev) =>
+                prev.key === key ? { ...prev, confirmation: rewards } : prev,
+              );
+            }
+          }
         },
       );
     }, QUOTE_DEBOUNCE_MS);
@@ -592,6 +610,14 @@ async function readUSDaiResumeAmount({ record, symbol, amount }: IUSDaiResume) {
   return available === '0' ? '' : available;
 }
 
+export type IUSDaiFundingSuccess = {
+  route: TUSDaiFundingRoute;
+  amount: string;
+  symbol: 'USDC' | 'USDai';
+  receivedAmount?: string;
+  txId?: string;
+};
+
 export function useUSDaiFundingExecution({
   accountId,
   accountAddress,
@@ -613,12 +639,7 @@ export function useUSDaiFundingExecution({
   isPaymentIntentCurrent: () => boolean;
   isDisabled?: boolean;
   currencyInfo: { id: string; symbol: string };
-  onSuccess?: (result: {
-    route: TUSDaiFundingRoute;
-    amount: string;
-    receivedAmount?: string;
-    txId?: string;
-  }) => void;
+  onSuccess?: (result: IUSDaiFundingSuccess) => void;
 } & IUSDaiFundingChecks) {
   const { navigationToTxConfirm } = useSignatureConfirm({
     accountId,
@@ -678,6 +699,27 @@ export function useUSDaiFundingExecution({
     };
   }, [group]);
 
+  function notifySuccess(
+    record: IUSDaiFundingRecord,
+    rechecked?: { txId: string; credit?: string },
+  ) {
+    const last = record.steps.at(-1);
+    const direct = record.route === 'route_a_direct_susdai';
+    // A resumed stake can spend less than the original swap delivered.
+    // Settlement also persists the stake input as the final step's credit.
+    const amount = direct
+      ? record.initialAmount
+      : (last?.inputAmount ?? rechecked?.credit);
+    if (!amount) throw pendingFunding();
+    onSuccess?.({
+      route: record.route,
+      amount,
+      symbol: direct ? 'USDC' : 'USDai',
+      receivedAmount: last?.receivedAmount,
+      txId: rechecked?.txId ?? last?.txId,
+    });
+  }
+
   async function execute({
     route,
     amount,
@@ -731,11 +773,7 @@ export function useUSDaiFundingExecution({
           isCurrent() &&
           (step === 'stake' || record.route === 'route_a_direct_susdai')
         ) {
-          onSuccess?.({
-            route: record.route,
-            amount: record.initialAmount,
-            txId: result.txId,
-          });
+          notifySuccess(record, result);
         }
         return;
       }
@@ -935,13 +973,7 @@ export function useUSDaiFundingExecution({
         resumeAmount: resumeAmount || undefined,
       });
       check();
-      const last = completed.steps.at(-1);
-      onSuccess?.({
-        route: completed.route,
-        amount: completed.initialAmount,
-        receivedAmount: last?.receivedAmount,
-        txId: last?.txId,
-      });
+      notifySuccess(completed);
     } catch (error) {
       if (
         isCurrent() &&

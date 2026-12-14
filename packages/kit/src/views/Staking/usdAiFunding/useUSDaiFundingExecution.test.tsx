@@ -111,6 +111,13 @@ it('keeps the risk gate without checking direct sUSDai shares as a deposit', asy
   expect(mockValidate).not.toHaveBeenCalled();
   expect(mockSend).not.toHaveBeenCalled();
   expect(mockSuccess).toHaveBeenCalledTimes(1);
+  expect(mockSuccess).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount,
+      symbol: 'USDC',
+      txId: 'swap',
+    }),
+  );
 });
 
 it('checks each settled route C input, even when no approval is needed', async () => {
@@ -125,6 +132,13 @@ it('checks each settled route C input, even when no approval is needed', async (
   ]);
   expect(mockSend).toHaveBeenCalledTimes(2);
   expect(mockSuccess).toHaveBeenCalledTimes(1);
+  expect(mockSuccess).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount: '88.000000000000000001',
+      symbol: 'USDai',
+      txId: 'stake',
+    }),
+  );
 });
 
 it.each([
@@ -165,8 +179,78 @@ it.each([
       expect.objectContaining({ kind, amount: expected }),
     );
     expect(mockSuccess).toHaveBeenCalledTimes(1);
+    expect(mockSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: step === 'swap' ? '88.000000000000000001' : expected,
+        symbol: 'USDai',
+        txId: 'stake',
+      }),
+    );
   },
 );
+
+it('keeps the original USDC amount when rechecking a direct swap', async () => {
+  const direct = 'route_a_direct_susdai';
+  const record = createUSDaiFundingPlan({
+    ...initialProps,
+    route: direct,
+    amount,
+    id: 'fixture',
+  });
+  mockRows = [
+    {
+      scope: usdAiScope(record, 'swap'),
+      funding: { status: 'funded', txId: 'swap', receivedAmount: '89.012345' },
+    },
+  ];
+  const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+  await act(() => result.current.execute({ route: direct, amount }));
+  expect(mockSwap).not.toHaveBeenCalled();
+  expect(mockSuccess).toHaveBeenCalledWith(
+    expect.objectContaining({
+      route: direct,
+      amount,
+      symbol: 'USDC',
+      txId: 'swap',
+    }),
+  );
+});
+
+it('uses the persisted stake input on recheck without resending the swap or stake', async () => {
+  fund('mint_usdai');
+  const source = mockRows[0];
+  const record = createUSDaiFundingPlan({
+    ...initialProps,
+    route,
+    amount,
+    id: 'fixture',
+  });
+  mockRows.push({
+    scope: usdAiScope(record, 'stake'),
+    funding: {
+      status: 'submitted',
+      txId: 'stake',
+      source: { scope: source.scope, txId: 'mint_usdai' },
+      intentAmount: '68.000000000000000001',
+    },
+  });
+  const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+  expect(result.current.progress).toMatchObject({
+    kind: 'recheck',
+    step: 'stake',
+  });
+  await act(() => result.current.execute({ route, amount }));
+  expect(mockSwap).not.toHaveBeenCalled();
+  expect(mockSend).not.toHaveBeenCalled();
+  expect(mockSuccess).toHaveBeenCalledWith(
+    expect.objectContaining({
+      route,
+      amount: '68.000000000000000001',
+      symbol: 'USDai',
+      txId: 'stake',
+    }),
+  );
+});
 
 it('requires confirmation again after a balance change and stops before approval on a provider alert', async () => {
   fund('swap');

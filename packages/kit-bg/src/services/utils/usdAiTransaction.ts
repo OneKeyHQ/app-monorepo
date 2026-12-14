@@ -29,6 +29,7 @@ const staking = new Interface([
   'function maxRedeem(address) view returns (uint256)',
   'function maxWithdraw(address) view returns (uint256)',
   'function convertToShares(uint256) view returns (uint256)',
+  'function convertToAssets(uint256) view returns (uint256)',
 ]);
 
 function invalid(): never {
@@ -160,11 +161,40 @@ type IUSDaiRequest =
   | { action: 'withdraw'; params: IWithdrawBaseParams }
   | { action: 'claim'; params: IStakeClaimBaseParams };
 
+type IVaultReader = (to: string, data: string) => Promise<unknown>;
+
+async function readVaultAmount(
+  readVault: IVaultReader,
+  method: string,
+  arg: string,
+) {
+  const result = await readVault(
+    vault,
+    staking.encodeFunctionData(method, [arg]),
+  );
+  if (typeof result !== 'string' || !/^0x[\da-f]{64}$/i.test(result)) invalid();
+  const raw = new BigNumber(result);
+  if (!raw.gt(0)) invalid();
+  return raw;
+}
+
+export async function getUSDaiAssetsForShares(
+  shares: string,
+  readVault: IVaultReader,
+) {
+  const assets = await readVaultAmount(
+    readVault,
+    'convertToAssets',
+    units(shares),
+  );
+  return assets.shiftedBy(-18).toFixed();
+}
+
 export async function verifyUSDaiTransaction(
   request: IUSDaiRequest,
   accountAddress: string,
   tx: unknown,
-  readVault: (to: string, data: string) => Promise<unknown>,
+  readVault: IVaultReader,
 ) {
   const { networkId } = request.params;
   const requestedVault =
@@ -179,18 +209,6 @@ export async function verifyUSDaiTransaction(
     call.from !== owner
   )
     invalid();
-
-  async function read(method: string, arg: string) {
-    const result = await readVault(
-      vault,
-      staking.encodeFunctionData(method, [arg]),
-    );
-    if (typeof result !== 'string' || !/^0x[\da-f]{64}$/i.test(result))
-      invalid();
-    const raw = new BigNumber(result);
-    if (!raw.gt(0)) invalid();
-    return raw;
-  }
 
   if (request.action === 'stake') {
     const { inputTokenAddress, stakeType, amount, slippage } = request.params;
@@ -215,7 +233,11 @@ export async function verifyUSDaiTransaction(
         ? 50
         : Math.round(new BigNumber(slippage).times(100).toNumber());
     if (!Number.isFinite(bps) || bps < 0 || bps >= 10_000) invalid();
-    const expected = await read('convertToShares', units(amount));
+    const expected = await readVaultAmount(
+      readVault,
+      'convertToShares',
+      units(amount),
+    );
     const floor = expected.times(10_000 - bps).dividedToIntegerBy(10_000);
     const [, , minimum]: readonly unknown[] = staking.decodeFunctionData(
       'deposit',
@@ -251,8 +273,8 @@ export async function verifyUSDaiTransaction(
     invalid();
   // A principal claim displays assets, but redeem consumes settled shares.
   const [shares, assets] = await Promise.all([
-    read('maxRedeem', owner),
-    read('maxWithdraw', owner),
+    readVaultAmount(readVault, 'maxRedeem', owner),
+    readVaultAmount(readVault, 'maxWithdraw', owner),
   ]);
   if (
     (amount !== undefined && !assets.eq(units(amount))) ||

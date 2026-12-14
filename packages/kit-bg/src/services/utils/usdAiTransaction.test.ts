@@ -7,6 +7,7 @@ import {
 } from '@onekeyhq/shared/src/consts/addresses';
 
 import {
+  getUSDaiAssetsForShares,
   verifyUSDaiApproval,
   verifyUSDaiTransaction,
 } from './usdAiTransaction';
@@ -18,6 +19,7 @@ const abi = new Interface([
   'function maxRedeem(address) view returns (uint256)',
   'function maxWithdraw(address) view returns (uint256)',
   'function convertToShares(uint256) view returns (uint256)',
+  'function convertToAssets(uint256) view returns (uint256)',
 ]);
 const owner = '0x1111111111111111111111111111111111111111';
 const amount = '1.000000000000000001';
@@ -174,3 +176,15 @@ it.each([true, false])(
       expect(() => verifyUSDaiApproval(changed, owner, value, mint)).toThrow();
   },
 );
+
+it('uses the pinned vault to convert the exact quoted shares into USDai for rewards', async () => {
+  const result = await getUSDaiAssetsForShares(amount, async (to, data) => {
+    expect(to).toBe(ArbitrumSUSDai.toLowerCase());
+    expect(data).toBe(abi.encodeFunctionData('convertToAssets', [raw]));
+    return abi.encodeFunctionResult('convertToAssets', ['1234567890000000001']);
+  });
+  expect(result).toBe('1.234567890000000001');
+  await expect(
+    getUSDaiAssetsForShares(amount, async () => '0x0'),
+  ).rejects.toThrow();
+});

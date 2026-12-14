@@ -1,10 +1,17 @@
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type {
   IEarnToken,
   IEarnTokenInfo,
   IEarnWithdrawType,
   IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
+
+import {
+  USD_AI_ARBITRUM_ADDRESSES,
+  USD_AI_SHARE_TOKEN_METADATA,
+} from '../../usdAiFunding/planner';
 
 function matchesShareToken(token: IEarnToken | undefined, address?: string) {
   return Boolean(
@@ -52,13 +59,29 @@ export function resolveWithdrawShareToken({
     return { ready: false, tokenInfo: undefined, initialAmount: undefined };
   }
   const shareAddress = policy.getWithdrawShareAddress(protocolInfo);
-  const originalMatches = matchesShareToken(tokenInfo?.token, shareAddress);
+  const isUSDai = earnUtils.isUSDaiProvider({ providerName: provider });
+  if (
+    isUSDai &&
+    (networkId !== getNetworkIdsMap().arbitrum ||
+      protocolInfo.networkId !== networkId ||
+      shareAddress?.toLowerCase() !== USD_AI_ARBITRUM_ADDRESSES.sUSDai)
+  ) {
+    return { ready: false, tokenInfo: undefined, initialAmount: undefined };
+  }
+  const matches = (token?: IEarnToken) =>
+    isUSDai
+      ? token?.networkId === networkId &&
+        token.isNative === false &&
+        token.address?.toLowerCase() === USD_AI_ARBITRUM_ADDRESSES.sUSDai
+      : matchesShareToken(token, shareAddress);
+  const originalMatches = matches(tokenInfo?.token);
+
   const actionData = protocolInfo.withdrawAction?.data;
   const actionToken =
     actionData && 'token' in actionData ? actionData.token : undefined;
   const actionReceipt =
     actionToken && 'info' in actionToken ? actionToken.info : actionToken;
-  const actionMatches = matchesShareToken(actionReceipt, shareAddress);
+  const actionMatches = matches(actionReceipt);
   let receiptToken = originalMatches ? tokenInfo?.token : undefined;
   if (actionMatches) {
     receiptToken = actionReceipt;
@@ -68,6 +91,15 @@ export function resolveWithdrawShareToken({
     return { ready: false, tokenInfo: undefined, initialAmount: undefined };
   }
 
+  // A prefill is only meaningful if it was entered in the same share units.
+  const keepInitialAmount =
+    originalMatches &&
+    (!isUSDai ||
+      (tokenInfo?.token.symbol === USD_AI_SHARE_TOKEN_METADATA.symbol &&
+        tokenInfo.token.decimals === USD_AI_SHARE_TOKEN_METADATA.decimals &&
+        (!tokenInfo.token.displaySymbol ||
+          tokenInfo.token.displaySymbol ===
+            USD_AI_SHARE_TOKEN_METADATA.symbol)));
   const balance =
     (actionMatches && actionData && 'balance' in actionData
       ? actionData.balance
@@ -86,7 +118,7 @@ export function resolveWithdrawShareToken({
   return {
     ready: true,
     balance,
-    initialAmount: originalMatches ? initialAmount : undefined,
+    initialAmount: keepInitialAmount ? initialAmount : undefined,
     tokenInfo: {
       networkId,
       accountId,
@@ -94,7 +126,13 @@ export function resolveWithdrawShareToken({
       vault: protocolInfo.vault,
       indexedAccountId: tokenInfo?.indexedAccountId,
       nativeToken: tokenInfo?.nativeToken,
-      token: receiptToken,
+      token: isUSDai
+        ? {
+            ...receiptToken,
+            ...USD_AI_SHARE_TOKEN_METADATA,
+            displaySymbol: undefined,
+          }
+        : receiptToken,
       balanceParsed: balance,
       price,
     },
