@@ -2,7 +2,7 @@
 name: 1k-address-pr-review
 description: Triage and fix PR review findings without patch-spinning or UI/flow scope creep (plan-first, refactor gate, yarn check:bloat).
 disable-model-invocation: true
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(yarn check:bloat*), Read, Grep, Glob, Edit, Write, Agent
+allowed-tools: Read, Grep, Glob
 ---
 
 # Address PR Review Findings
