@@ -179,8 +179,8 @@ const SwapSwapMbContainer = ({
   const showProviderPanel = !!providerPanelCapable && panelVisible;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
-  // The pay amount's keypad keeps to this page's column, or beside the panel
-  // on an iPad to the form's
+  // The pay amount's keypad spans this page's column; beside the panel on an
+  // iPad, a button that moves over the keys keeps to the form's
   const {
     pageRef: paneRef,
     formRef,

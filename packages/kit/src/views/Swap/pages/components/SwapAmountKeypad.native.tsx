@@ -22,6 +22,7 @@ import { YStack } from '@onekeyhq/components';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
+  AMOUNT_KEYPAD_MIN_ROW_HEIGHT,
   AMOUNT_KEYPAD_SLOT_ROOM,
   AmountKeypad,
   AmountKeypadPanel,
@@ -30,11 +31,6 @@ import {
 import { fitSwapAmountKeypad } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountKeypadFit';
 import { getSwapDisplayDecimals } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import {
-  createHideTabBarOwnerId,
-  releaseHideTabBar,
-  requestHideTabBar,
-} from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
 import { SwapTestIDs } from '../../testIDs';
 
@@ -100,6 +96,9 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   slotAction: ReactNode;
   bottomInset: number;
   pane?: { x: number; width: number };
+  // Where the moved button sits in the slot: over the form's column beside
+  // a second pane, else across the page with its padding
+  slotColumn?: { x: number; width: number };
 };
 
 function SwapAmountKeypadPanel({
@@ -116,6 +115,7 @@ function SwapAmountKeypadPanel({
   slotAction,
   bottomInset,
   pane,
+  slotColumn,
 }: ISwapAmountKeypadPanelProps) {
   const reduceMotion = useReducedMotion();
   const panelHeight = useSharedValue(0);
@@ -183,7 +183,15 @@ function SwapAmountKeypadPanel({
             <AmountKeypadPanel
               compact
               showAction={Boolean(slotAction)}
-              action={<YStack px="$5">{slotAction}</YStack>}
+              action={
+                slotColumn ? (
+                  <YStack ml={slotColumn.x} width={slotColumn.width}>
+                    {slotAction}
+                  </YStack>
+                ) : (
+                  <YStack px="$5">{slotAction}</YStack>
+                )
+              }
               shortcuts={QUICK_STAGES.map((stage) => (
                 <AmountKeypadShortcut
                   key={stage}
@@ -239,7 +247,7 @@ export function SwapAmountKeypad({
   const handleRef = useRef<IImperativeOverlayMountHandle | undefined>(
     undefined,
   );
-  const { width: windowWidth, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const fit = useSwapAmountKeypadSelector(store, (state) => state);
   const shortcutBarCover = useIpadShortcutBarCover();
   const bottomInset = Math.max(WINDOW_BOTTOM_INSET, shortcutBarCover);
@@ -269,6 +277,11 @@ export function SwapAmountKeypad({
     windowOffsetY: windowOffset.y,
     slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
     bottomInset,
+    // An iPad's keys span its wide window, so its rows may get shorter
+    // before the page's button has to move over them
+    minRowHeight: platformEnv.isNativeIOSPad
+      ? AMOUNT_KEYPAD_MIN_ROW_HEIGHT
+      : undefined,
   });
   const giveWay = coversAction && fit.slotWanted && Boolean(fit.slotAction);
   const slotActive = visible && giveWay;
@@ -307,23 +320,7 @@ export function SwapAmountKeypad({
   );
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
-  const { paneX, paneWidth } = fit;
-  // Kept to the form's column on an iPad in landscape, the keys would leave
-  // the floating tab bar half covered beside them; it steps aside while they
-  // are up, as the keys cover it on a phone.
-  const keepsToColumn =
-    !!platformEnv.isNativeIOSPad &&
-    visible &&
-    !!paneWidth &&
-    paneWidth < windowWidth;
-  useEffect(() => {
-    if (!keepsToColumn) return undefined;
-    const ownerId = createHideTabBarOwnerId('swap-amount-keypad');
-    requestHideTabBar(ownerId);
-    return () => {
-      releaseHideTabBar(ownerId);
-    };
-  }, [keepsToColumn]);
+  const { paneX, paneWidth, slotX, slotWidth } = fit;
   // Asked again as the keypad rises and as the page's column moves (an iPad
   // turning), so the offset matches the sheet as it is now
   useEffect(() => {
@@ -346,6 +343,7 @@ export function SwapAmountKeypad({
         slotAction={slotAction}
         bottomInset={bottomInset}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
+        slotColumn={slotWidth ? { x: slotX ?? 0, width: slotWidth } : undefined}
       />,
     );
   }, [
@@ -359,6 +357,8 @@ export function SwapAmountKeypad({
     paneWindowX,
     rowHeight,
     slotAction,
+    slotWidth,
+    slotX,
     stagesDisabled,
     tokenSymbol,
     value,

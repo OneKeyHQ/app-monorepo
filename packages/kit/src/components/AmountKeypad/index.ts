@@ -7,6 +7,7 @@ export type {
   IAmountKeypadKeysProps,
   IAmountKeypadProps,
 } from './AmountKeypad';
+export { AMOUNT_KEYPAD_MIN_ROW_HEIGHT } from './AmountKeypadKey.types';
 export type {
   IAmountKeypadActivation,
   IAmountKeypadSize,

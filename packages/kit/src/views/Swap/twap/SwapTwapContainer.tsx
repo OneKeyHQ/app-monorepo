@@ -146,8 +146,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const desktopScrollViewRef = useRef<ScrollViewInstance>(null);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const tabBarOffset = useScrollContentTabBarOffset();
-  // The pay amount's keypad keeps to this page's column, or beside the side
-  // pane on an iPad to the form's
+  // The pay amount's keypad spans this page's column; beside the side pane on
+  // an iPad, a button that moves over the keys keeps to the form's
   const {
     hasKeypad,
     pageRef: keypadPageRef,

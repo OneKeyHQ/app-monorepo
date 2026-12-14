@@ -4,7 +4,7 @@
 // measurer registered last.
 import {
   createSwapAmountKeypadStore,
-  toSwapAmountKeypadPane,
+  toSwapAmountKeypadSlotColumn,
 } from './SwapAmountKeypadContext';
 
 import type { GestureResponderEvent } from 'react-native';
@@ -106,20 +106,25 @@ it('the slot button puts the raised keypad away as it acts, and leaves a lowered
   expect(dismiss).toHaveBeenCalledTimes(1);
 });
 
-describe('toSwapAmountKeypadPane', () => {
-  // iPad landscape: the form column starts 20pt in (the page padding) and
-  // the pane beside it starts 20pt after the form (the gap). The keys run from
-  // the window's edge to where the pane starts, so they never cover the pane
-  // and the button over them lines up with the form.
-  it('keeps the keys to the form column, padded like the page', () => {
+describe('toSwapAmountKeypadSlotColumn', () => {
+  // iPad landscape: the keys span the page, and a button that can't stay in
+  // the form moves over them in the form's own column, not across the pane
+  // beside it.
+  it('puts the moved button over the form column', () => {
     expect(
-      toSwapAmountKeypadPane({ x: 20, width: 646 }, { pagePaddingX: 20 }),
-    ).toEqual({ paneX: 0, paneWidth: 686 });
+      toSwapAmountKeypadSlotColumn({
+        form: { x: 20, width: 646.4 },
+        page: { x: 0 },
+      }),
+    ).toEqual({ slotX: 20, slotWidth: 646 });
   });
 
-  it('spans the measured page when there is no pane beside the form', () => {
+  it('measures from the page, which a windowed app can move off the edge', () => {
     expect(
-      toSwapAmountKeypadPane({ x: 0, width: 1372.4 }, { pagePaddingX: 0 }),
-    ).toEqual({ paneX: 0, paneWidth: 1372 });
+      toSwapAmountKeypadSlotColumn({
+        form: { x: 120, width: 500 },
+        page: { x: 100 },
+      }),
+    ).toEqual({ slotX: 20, slotWidth: 500 });
   });
 });

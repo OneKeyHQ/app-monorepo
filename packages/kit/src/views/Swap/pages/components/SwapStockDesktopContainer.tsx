@@ -1745,8 +1745,8 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
-  // The pay amount's keypad keeps to this page's column, or beside the chart
-  // on an iPad to the ticket's
+  // The pay amount's keypad spans this page's column; beside the chart on an
+  // iPad, a button that moves over the keys keeps to the ticket's
   const {
     pageRef: paneRef,
     formRef: ticketColumnRef,

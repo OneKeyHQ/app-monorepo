@@ -21,10 +21,13 @@ import type { GestureResponderEvent } from 'react-native';
 // that button for the keypad's slot, and the page's column on screen.
 export type ISwapAmountKeypadState = {
   actionBottom?: number;
-  // An iPad split view's left column, or a foldable's centered one: the
-  // keypad keeps to it rather than spanning the window
+  // The page's column on screen, which the keypad spans
   paneX?: number;
   paneWidth?: number;
+  // Beside a second pane (an iPad in landscape), where in the keypad's slot
+  // the button sits when it has to move there: over the form's column
+  slotX?: number;
+  slotWidth?: number;
   slotAction: ReactNode;
   // The button has something to say: an amount is typed, or it acts
   // (Deposit to Trade) rather than asking for one
@@ -113,42 +116,51 @@ export function useSwapAmountKeypadStore() {
   return useContext(SwapAmountKeypadContext);
 }
 
-// The trade pages' horizontal padding ($5), in points.
-const SWAP_PAGE_PADDING_X = 20;
-
-// The column the keypad keeps to, from a measured view: the page itself, or
-// the form beside a second pane widened by the page's padding on both sides,
-// which runs from the window's edge to where the pane starts.
-export function toSwapAmountKeypadPane(
-  rect: { x: number; width: number },
-  { pagePaddingX }: { pagePaddingX: number },
-): Pick<ISwapAmountKeypadState, 'paneX' | 'paneWidth'> {
+// Where the form's column sits within the page the keypad spans.
+export function toSwapAmountKeypadSlotColumn({
+  form,
+  page,
+}: {
+  form: { x: number; width: number };
+  page: { x: number };
+}): Pick<ISwapAmountKeypadState, 'slotX' | 'slotWidth'> {
   return {
-    paneX: Math.round(rect.x - pagePaddingX),
-    paneWidth: Math.round(rect.width + pagePaddingX * 2),
+    slotX: Math.round(form.x - page.x),
+    slotWidth: Math.round(form.width),
   };
 }
 
-// Tells the keypad which column it keeps to. Beside a second pane (an iPad
-// in landscape) that's the form's column, so the keys and the button over
-// them never cover the pane; otherwise the page's.
-export function useSwapAmountKeypadPane(keepToForm: boolean) {
+// Tells the keypad the page's column, which its keys span. Beside a second
+// pane (an iPad in landscape) it also tells the form's column, so a button
+// that has to move over the keys stays over the form instead of the pane.
+export function useSwapAmountKeypadPane(besideSecondPane: boolean) {
   const store = useSwapAmountKeypadStore();
   const pageRef = useRef<IElement | null>(null);
   const formRef = useRef<IElement | null>(null);
   const measurePane = useCallback(() => {
-    const target = keepToForm ? formRef.current : pageRef.current;
-    target?.measureInWindow((x, _y, width) => {
-      store?.setState(
-        toSwapAmountKeypadPane(
-          { x, width },
-          { pagePaddingX: keepToForm ? SWAP_PAGE_PADDING_X : 0 },
-        ),
-      );
+    pageRef.current?.measureInWindow((pageX, _pageY, pageWidth) => {
+      const pane = {
+        paneX: Math.round(pageX),
+        paneWidth: Math.round(pageWidth),
+      };
+      const form = besideSecondPane ? formRef.current : null;
+      if (!form) {
+        store?.setState({ ...pane, slotX: undefined, slotWidth: undefined });
+        return;
+      }
+      form.measureInWindow((formX, _formY, formWidth) => {
+        store?.setState({
+          ...pane,
+          ...toSwapAmountKeypadSlotColumn({
+            form: { x: formX, width: formWidth },
+            page: { x: pageX },
+          }),
+        });
+      });
     });
-  }, [keepToForm, store]);
-  // The column changes without a layout of the measured view when a pane
-  // comes or goes beside an unchanged form
+  }, [besideSecondPane, store]);
+  // The form's column changes without a layout of the page when a pane comes
+  // or goes beside an unchanged form
   useEffect(() => {
     measurePane();
   }, [measurePane]);
