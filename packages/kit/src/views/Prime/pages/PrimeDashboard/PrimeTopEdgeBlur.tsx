@@ -1,4 +1,4 @@
-import { useImperativeHandle, useState } from 'react';
+import { useImperativeHandle, useMemo, useState } from 'react';
 import type { Ref } from 'react';
 
 import { Stack } from '@onekeyhq/components';
@@ -29,11 +29,17 @@ export function PrimeTopEdgeBlur({
   const [isVisible, setIsVisible] = useState(false);
   useImperativeHandle(controlRef, () => ({ setVisible: setIsVisible }), []);
 
+  const solidHeight = closeButtonTop + SOLID_BELOW_CLOSE_BUTTON_TOP;
+  const height = solidHeight + FADE_HEIGHT;
+  // One set of stops for every platform's gradient and mask.
+  const fadeStops = useMemo(
+    () => [solidHeight / height, 1] as const,
+    [solidHeight, height],
+  );
+
   if (!isVisible) {
     return null;
   }
-  const solidHeight = closeButtonTop + SOLID_BELOW_CLOSE_BUTTON_TOP;
-  const height = solidHeight + FADE_HEIGHT;
   return (
     <Stack
       position="absolute"
@@ -45,7 +51,7 @@ export function PrimeTopEdgeBlur({
       zIndex="$4"
       pointerEvents="none"
     >
-      <PrimeTopEdgeBlurLayer fadeStart={solidHeight / height} />
+      <PrimeTopEdgeBlurLayer fadeStops={fadeStops} />
     </Stack>
   );
 }

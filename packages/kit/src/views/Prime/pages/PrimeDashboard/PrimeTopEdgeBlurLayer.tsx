@@ -5,8 +5,9 @@ import { StyleSheet } from 'react-native';
 import { LinearGradient, Stack, useTheme } from '@onekeyhq/components';
 
 export interface IPrimeTopEdgeBlurLayerProps {
-  // Where the full blur starts fading out, as a fraction of the height.
-  fadeStart: number;
+  // Gradient stops: full blur until the first, clear at the second, as
+  // fractions of the height.
+  fadeStops: readonly [number, number];
 }
 
 const EDGE_BLUR = 'blur(4px)';
@@ -15,14 +16,15 @@ const EDGE_BLUR = 'blur(4px)';
 // mask on an ancestor would make that ancestor the backdrop root, and the
 // blur would see nothing behind it.
 export function PrimeTopEdgeBlurLayer({
-  fadeStart,
+  fadeStops,
 }: IPrimeTopEdgeBlurLayerProps) {
   const theme = useTheme();
   const bgApp = theme.bgApp.val;
   const blurStyle = useMemo(() => {
-    const mask = `linear-gradient(to bottom, #000 ${
-      fadeStart * 100
-    }%, transparent)`;
+    const [fadeStart, fadeEnd] = fadeStops;
+    const mask = `linear-gradient(to bottom, #000 ${fadeStart * 100}%, transparent ${
+      fadeEnd * 100
+    }%)`;
     return [
       StyleSheet.absoluteFill,
       {
@@ -32,15 +34,14 @@ export function PrimeTopEdgeBlurLayer({
         WebkitMaskImage: mask,
       },
     ];
-  }, [fadeStart]);
-  const locations = useMemo(() => [fadeStart, 1] as const, [fadeStart]);
+  }, [fadeStops]);
   return (
     <>
       <Stack style={blurStyle} />
       <LinearGradient
         style={StyleSheet.absoluteFill}
         colors={[`${bgApp}59`, `${bgApp}00`]}
-        locations={locations}
+        locations={fadeStops}
       />
     </>
   );
