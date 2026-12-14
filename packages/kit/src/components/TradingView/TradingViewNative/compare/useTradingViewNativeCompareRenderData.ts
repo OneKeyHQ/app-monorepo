@@ -3,7 +3,10 @@ import { useMemo } from 'react';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 
 import { resolveTradingViewSettingsThemeColor } from '../../TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
-import { alignTradingViewNativeCompareCloses } from '../utils/chartCompare';
+import {
+  alignTradingViewNativeCompareCloses,
+  getTradingViewNativeCompareUnloadedBars,
+} from '../utils/chartCompare';
 import { TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR } from '../utils/subIndicatorRender/types';
 
 import type { ITradingViewNativeCompareSeriesSnapshot } from './compareSeriesLoader';
@@ -13,6 +16,7 @@ import type {
 } from './types';
 import type { ITradingViewSettingsThemeColorMap } from '../../TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
 import type { ITradingViewNativeCompareRenderSeries } from '../utils/chartCompare';
+import type { ITradingViewNativeVisiblePointRange } from '../utils/chartViewport';
 import type { ITradingViewNativeSubIndicatorRenderPane } from '../utils/subIndicatorRender';
 
 const COMPARE_PANE_LINE_WIDTH = 2;
@@ -57,6 +61,7 @@ export function buildTradingViewNativeComparePane({
   preferredHeight,
   symbol,
   title,
+  unloadedBars,
   values,
 }: {
   color: string;
@@ -64,6 +69,7 @@ export function buildTradingViewNativeComparePane({
   preferredHeight?: number;
   symbol: ITradingViewNativeCompareSymbol;
   title: string;
+  unloadedBars?: readonly ITradingViewNativeVisiblePointRange[];
   values: (number | null)[];
 }): ITradingViewNativeSubIndicatorRenderPane {
   return {
@@ -103,6 +109,7 @@ export function buildTradingViewNativeComparePane({
           visible: !symbol.hidden,
         },
         title: '',
+        ...(unloadedBars?.length ? { unloadedBars } : {}),
         values,
         zOrder: 0,
       },
@@ -143,11 +150,16 @@ export function useTradingViewNativeCompareRenderData({
         ? `${symbol.symbol} · ${symbol.name}`
         : symbol.symbol;
       const legendLabels = getLegendLabels?.(symbol.source);
-      const comparePoints = seriesData.get(symbol.key)?.points ?? [];
+      const snapshot = seriesData.get(symbol.key);
       const values = getAlignedValues({
         candleIntervalSeconds,
-        comparePoints,
+        comparePoints: snapshot?.points ?? [],
         mainPoints,
+      });
+      const unloadedBars = getTradingViewNativeCompareUnloadedBars({
+        mainPoints,
+        unloadedRanges: snapshot?.unloadedRanges ?? [],
+        values,
       });
       const color = resolveTradingViewSettingsThemeColor(
         symbol.color,
@@ -162,6 +174,7 @@ export function useTradingViewNativeCompareRenderData({
               chartHeight > 0 ? Math.round(chartHeight / 3) : undefined,
             symbol,
             title,
+            unloadedBars,
             values,
           }),
         );
@@ -177,6 +190,7 @@ export function useTradingViewNativeCompareRenderData({
             ? {}
             : { priceDecimalPlaces: symbol.priceDecimalPlaces }),
           title,
+          ...(unloadedBars.length ? { unloadedBars } : {}),
           values,
         });
       }

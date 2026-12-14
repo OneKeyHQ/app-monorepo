@@ -311,8 +311,9 @@ const mocks = {
   },
   '../../../../../components/src/hooks/useStyle': {
     useTheme: () => ({
+      neutral1: { val: '#00000003' },
       neutral2: { val: '#00000006' },
-      neutral3: { val: '#eee' },
+      neutral3: { val: '#0000000f' },
       bgPrimary: { val: '#111' },
       bgApp: { val: '#fff' },
       bg: { val: '#fff' },
@@ -367,7 +368,8 @@ const mocks = {
   },
   '@onekeyhq/components': {
     LinearGradient: Empty,
-    ImpactFeedbackStyle: { Medium: 'medium' },
+    ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
+    ButtonPressHapticProvider: Mirror,
     Badge: Box,
     Checkbox: Empty,
     DashText: Box,
@@ -394,14 +396,16 @@ const mocks = {
     Haptics: { impact: jest.fn(), warning: jest.fn() },
     useMedia: () => ({ gtMd: false, md: true }),
     useTheme: () => ({
-      neutral3: { val: '#eee' },
+      neutral3: { val: '#0000000f' },
+      neutral1: { val: '#00000003' },
       neutral2: { val: '#00000006' },
+      neutral4: { val: '#00000016' },
       bgPrimary: { val: '#111' },
       bg: { val: '#fff' },
       borderActive: { val: '#333' },
       textSubdued: { val: '#777' },
       text: { val: '#000' },
-      bgSubdued: { val: 'white' },
+      bgSubdued: { val: '#f9f9f9' },
       bgApp: { val: 'black' },
       bgAccent: { val: 'green' },
       bgCriticalStrong: { val: 'red' },
@@ -552,8 +556,8 @@ const mocks = {
     }) => <span data-testid={testID}>{value}</span>,
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
-  '../components/PerpsNativeAmountKeypad': {
-    PerpsNativeAmountKeypad: ({
+  '@onekeyhq/kit/src/components/AmountKeypad': {
+    AmountKeypadKeys: ({
       onKeyPress,
     }: {
       onKeyPress: (key: string) => boolean | void;
@@ -565,6 +569,10 @@ const mocks = {
         </button>
       );
     },
+    useAmountKeypadFit: () => ({
+      keypadSize: 'default',
+      onAmountAreaLayout: () => {},
+    }),
   },
   '../components/Simple/PerpsMobileMode': {
     useSimpleScope: () => `${activeAddress ?? ''}:BTC`,
@@ -747,6 +755,40 @@ it.each([
   expect(header.getByText(`${direction} BTC`)).toBeTruthy();
 });
 
+it('paints the selected slider gradient over the light track color', () => {
+  const view = render(<PerpSimpleOrder />);
+  tapPercentage(view, 50);
+  expect(view.getByTestId('segment-slider-fill').style.backgroundColor).toBe(
+    'rgb(234, 234, 234)',
+  );
+});
+
+it.each([
+  ['light', ['#00000006', '#0000000f', '#00000016']],
+  ['dark', ['#00000003', '#00000006', '#0000000f']],
+] as const)(
+  'uses the %s theme stops for the selected slider range',
+  (variant, stops) => {
+    const theme = jest
+      .spyOn(
+        mocks['@onekeyhq/kit/src/hooks/useThemeVariant'],
+        'useThemeVariant',
+      )
+      .mockReturnValue(variant);
+    const slider = jest.spyOn(
+      mocks['../components/Simple/DottedSlider/DottedSlider'],
+      'DottedSlider',
+    );
+    try {
+      render(<PerpSimpleOrder />);
+      expect(slider.mock.lastCall?.[0].fillColors).toEqual(stops);
+    } finally {
+      slider.mockRestore();
+      theme.mockRestore();
+    }
+  },
+);
+
 it('names the amount slider and announces its selected percentage', () => {
   const view = render(<PerpSimpleOrder />);
   tapPercentage(view, 75);
@@ -811,7 +853,8 @@ it.each([
     tapPercentage(view, 0);
     expect(getByText('0')).toBeTruthy();
     act(() => {
-      for (const key of '7.25') expect(pressAmountKey(key)).toBe(true);
+      // The second zero changes nothing but is still a key heard (a tick)
+      for (const key of '007.25') expect(pressAmountKey(key)).toBe(true);
     });
     expect(view.getByTestId('perps-simple-amount').textContent).toBe('7.25');
   },

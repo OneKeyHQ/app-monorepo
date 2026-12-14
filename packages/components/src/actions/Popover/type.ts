@@ -18,6 +18,8 @@ export interface IPopoverProps {
   showHeader?: boolean;
   /** Narrow web windows use a sheet by default; native always uses a sheet. */
   usingSheet?: boolean;
+  /** Web only. Overrides the responsive presentation. */
+  webPresentation?: 'anchored' | 'sheet';
   renderTrigger: ReactNode;
   renderContent:
     | ReactElement

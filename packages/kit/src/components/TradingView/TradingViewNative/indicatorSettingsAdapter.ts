@@ -1111,16 +1111,43 @@ export function getTradingViewNativeIndicatorSettings(
   };
 }
 
+function isVolumeWithHiddenPlots(item: ITradingViewIndicatorSettingsItem) {
+  return (
+    getTradingViewNativeIndicatorOfSettingsItem(item) === 'VOL' &&
+    !item.lines.some((line) => line.enabled)
+  );
+}
+
+function isIndicatorSelected(
+  item: ITradingViewIndicatorSettingsItem,
+  requireVisiblePlots: boolean,
+) {
+  return item.active && !(requireVisiblePlots && isVolumeWithHiddenPlots(item));
+}
+
+function activateIndicator(
+  item: ITradingViewIndicatorSettingsItem,
+  requireVisiblePlots: boolean,
+) {
+  if (requireVisiblePlots && isVolumeWithHiddenPlots(item)) {
+    const volume = item.lines.find((line) => line.id === 'plot:volume');
+    if (volume) volume.enabled = true;
+  }
+  item.active = true;
+}
+
 export function updateTradingViewNativeIndicatorActiveState({
   active,
   indicator,
   maxSelectableSubIndicatorCount,
   settings,
+  requireVisiblePlots = false,
 }: {
   active: boolean;
   indicator: ITradingViewNativeAnyIndicator;
   maxSelectableSubIndicatorCount?: number;
   settings: ITradingViewNativeIndicatorSettings;
+  requireVisiblePlots?: boolean;
 }): ITradingViewNativeIndicatorSettings {
   const normalizedSettings =
     normalizeTradingViewNativeIndicatorSettings(settings);
@@ -1129,7 +1156,11 @@ export function updateTradingViewNativeIndicatorActiveState({
   const instances = value.indicators.filter(
     (item) => getTradingViewNativeIndicatorOfSettingsItem(item) === indicator,
   );
-  if (!instances.length || instances.some((item) => item.active) === active) {
+  if (
+    !instances.length ||
+    instances.some((item) => isIndicatorSelected(item, requireVisiblePlots)) ===
+      active
+  ) {
     return normalizedSettings;
   }
   const normalizedMaxSelectableSubIndicatorCount =
@@ -1138,15 +1169,17 @@ export function updateTradingViewNativeIndicatorActiveState({
     active &&
     isTradingViewNativeSubIndicator(indicator) &&
     normalizedMaxSelectableSubIndicatorCount !== undefined &&
-    value.indicators.filter((item) => item.active && item.scope === 'sub')
-      .length >= normalizedMaxSelectableSubIndicatorCount
+    value.indicators.filter(
+      (item) =>
+        item.scope === 'sub' && isIndicatorSelected(item, requireVisiblePlots),
+    ).length >= normalizedMaxSelectableSubIndicatorCount
   ) {
     return normalizedSettings;
   }
   if (active) {
     // Turning an indicator on shows its own pane. Instances added to it stay
     // hidden until they are shown where instances are managed.
-    instances[0].active = true;
+    activateIndicator(instances[0], requireVisiblePlots);
   } else {
     instances.forEach((item) => {
       item.active = false;
@@ -1169,11 +1202,13 @@ export function reconcileTradingViewNativeIndicatorActiveState({
   replaceMainIndicators,
   replaceSubIndicators,
   settings,
+  requireVisiblePlots = false,
 }: {
   activeIndicatorValues: ReadonlySet<string>;
   replaceMainIndicators: boolean;
   replaceSubIndicators: boolean;
   settings: ITradingViewNativeIndicatorSettings;
+  requireVisiblePlots?: boolean;
 }): ITradingViewNativeIndicatorSettings {
   const normalizedSettings =
     normalizeTradingViewNativeIndicatorSettings(settings);
@@ -1182,7 +1217,8 @@ export function reconcileTradingViewNativeIndicatorActiveState({
   // counts as selected while any of its instances has a pane.
   const shownSubIndicators = new Set(
     value.indicators.flatMap((indicator) =>
-      indicator.scope === 'sub' && indicator.active
+      indicator.scope === 'sub' &&
+      isIndicatorSelected(indicator, requireVisiblePlots)
         ? [getTradingViewNativeIndicatorOfSettingsItem(indicator)]
         : [],
     ),
@@ -1204,11 +1240,12 @@ export function reconcileTradingViewNativeIndicatorActiveState({
       // One that stays selected keeps the instances it shows. A newly
       // selected one shows its own pane only.
       active = shownSubIndicators.has(indicatorType)
-        ? indicator.active
+        ? isIndicatorSelected(indicator, requireVisiblePlots)
         : indicator.instanceOf === undefined;
     }
-    if (indicator.active !== active) {
-      indicator.active = active;
+    if (isIndicatorSelected(indicator, requireVisiblePlots) !== active) {
+      if (active) activateIndicator(indicator, requireVisiblePlots);
+      else indicator.active = false;
       settingsChanged = true;
     }
   });
@@ -1404,6 +1441,25 @@ export function getTradingViewNativeSubIndicatorInstances(
       },
     ];
   });
+}
+
+export function isTradingViewNativeSubIndicatorPaneVisible(
+  instance: ITradingViewNativeSubIndicatorInstanceConfig,
+) {
+  if (instance.isVisible === false) return false;
+  if (instance.indicator !== 'VOL') return true;
+  return getTradingViewNativeSubIndicatorDefinition('VOL').plots.some(
+    (plot) =>
+      instance.settings?.plots?.[plot.id]?.visible ?? plot.defaultStyle.visible,
+  );
+}
+
+export function getTradingViewNativeVisibleSubIndicatorCount(
+  settings: ITradingViewNativeIndicatorSettings,
+) {
+  return getTradingViewNativeSubIndicatorInstances(settings).filter(
+    isTradingViewNativeSubIndicatorPaneVisible,
+  ).length;
 }
 
 /**

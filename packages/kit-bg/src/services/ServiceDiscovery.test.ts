@@ -292,4 +292,56 @@ describe('ServiceDiscovery', () => {
       undefined,
     );
   });
+
+  describe('checkUrlSecurity', () => {
+    function createService() {
+      const get = jest.fn().mockResolvedValue({ data: { data: {} } });
+      const service = new ServiceDiscovery({
+        backgroundApi: {
+          simpleDb: {
+            browserRiskWhiteList: {
+              getRawData: jest.fn().mockResolvedValue({}),
+            },
+            prime: { getActiveAuthToken: jest.fn().mockResolvedValue('') },
+          },
+        },
+      } as unknown as ConstructorParameters<typeof ServiceDiscovery>[0]);
+      service.getClient = jest
+        .fn()
+        .mockResolvedValue({ get }) as typeof service.getClient;
+      return { service, get };
+    }
+
+    it.each(['app', 'script'] as const)(
+      'sends a web search results URL without its query (from %s)',
+      async (from) => {
+        const { service, get } = createService();
+
+        await service.checkUrlSecurity({
+          url: 'https://www.google.com/search?client=safari&q=abandon+ability&oq=abandon#ip=1',
+          from,
+        });
+
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(get).toHaveBeenCalledWith(
+          '/utility/v1/discover/check-host',
+          expect.objectContaining({
+            params: { url: 'https://www.google.com/search', from },
+          }),
+        );
+      },
+    );
+
+    it('sends the URL of any other page unchanged', async () => {
+      const { service, get } = createService();
+      const url = 'https://app.uniswap.org/swap?chain=mainnet#/tokens';
+
+      await service.checkUrlSecurity({ url, from: 'app' });
+
+      expect(get).toHaveBeenCalledWith(
+        '/utility/v1/discover/check-host',
+        expect.objectContaining({ params: { url, from: 'app' } }),
+      );
+    });
+  });
 });

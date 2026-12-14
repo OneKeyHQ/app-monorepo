@@ -81,6 +81,9 @@ export function mergeSwapNetworksWithCachedSort({
       if (typeof fetchedNetwork?.isDeFiEnabled !== 'boolean') {
         delete mergedNetwork.isDeFiEnabled;
       }
+      if (typeof fetchedNetwork?.supportTwap !== 'boolean') {
+        delete mergedNetwork.supportTwap;
+      }
       return mergedNetwork;
     })
     .concat(
@@ -99,6 +102,7 @@ export function buildSwapNetworkReadyKey(networks: ISwapNetwork[]) {
         network.supportSingleSwap,
         network.supportCrossChainSwap,
         network.supportLimit,
+        network.supportTwap,
         network.supportStock,
         network.backendIndex,
         network.isDeFiEnabled,

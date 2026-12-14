@@ -89,9 +89,6 @@ export interface IDevSettings {
   // Skip the embedded Stripe card form and open the RevenueCat Purchase Link
   // directly (web / desktop / extension). Needs a restart.
   usePrimeHostedCardCheckout?: boolean;
-  // Load the pre-#13914 Stripe.js to reproduce its retired iframe resources.
-  // Web / desktop / extension only; needs a restart.
-  useFaultyPrimeStripeJs?: boolean;
   // Make Prime plan loading fail with this RevenueCat error code to check
   // each paywall fail state. 'off' loads plans normally.
   primeFetchPackagesFault?: IPrimeFetchPackagesFault;
@@ -150,6 +147,14 @@ export interface IDevSettings {
   // Submission remains blocked; this only lets QA walk through the UI flow
   // (e.g. BTC 200+ split cases that need high balances) without a signer.
   allowBulkSendWatchingAccount?: boolean;
+  // Let the tx confirm page go on to signing while the account cannot pay
+  // the fee or the amount, so QA can check what a device signs (e.g. a TRON
+  // bulk send of 50 recipients) without funding the test account. Only
+  // honored together with alwaysSignOnlySendTx: nothing signed this way is
+  // broadcast. Not honored for external accounts, whose connected wallet
+  // sends the tx while signing it, nor for a request from a site, which
+  // gets the signed tx back.
+  skipInsufficientBalanceCheckWhenSignOnly?: boolean;
   // Disable custom User-Agent injection (debug only).
   // When true, buildCustomUA() returns null, all call sites fall back to
   // the runtime default UA.
@@ -221,6 +226,18 @@ export function getDevSettingsForceEarnClientFeatures(
   }
   return devSettings.settings?.forceEarnClientFeatures === true;
 }
+
+export function getDevSettingsSkipInsufficientBalanceCheck(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return Boolean(
+    devSettings.settings?.alwaysSignOnlySendTx &&
+    devSettings.settings?.skipInsufficientBalanceCheckWhenSignOnly,
+  );
+}
 export const {
   target: devSettingsPersistAtom,
   use: useDevSettingsPersistAtom,
@@ -244,7 +261,6 @@ export const {
       showPrimeTest: true,
       usePrimeSandboxPayment: platformEnv.isDev,
       usePrimeHostedCardCheckout: false,
-      useFaultyPrimeStripeJs: false,
       primeFetchPackagesFault: 'off',
       showPerformanceMonitor: false,
       showPerformanceMonitorV2: false,

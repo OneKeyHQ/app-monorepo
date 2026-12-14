@@ -1,6 +1,9 @@
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 
-import type { ITradingViewNativePriceRange } from './chartViewport';
+import type {
+  ITradingViewNativePriceRange,
+  ITradingViewNativeVisiblePointRange,
+} from './chartViewport';
 
 /**
  * How a compared symbol shows on the chart, as TradingView's Compare offers:
@@ -22,6 +25,11 @@ export interface ITradingViewNativeCompareRenderSeries {
   priceDecimalPlaces?: number;
   /** Legend name, e.g. `ETH · Hyperliquid`. */
   title: string;
+  /**
+   * Bars the symbol has not loaded yet; its line breaks there and shows no
+   * value, where it joins across bars the symbol did not trade in.
+   */
+  unloadedBars?: readonly ITradingViewNativeVisiblePointRange[];
   /** Closes on the main series' bars; null where the symbol has none. */
   values: readonly (number | null)[];
 }
@@ -32,6 +40,66 @@ function isFiniteValue(value: number | null | undefined): value is number {
   'worklet';
 
   return value !== null && value !== undefined && Number.isFinite(value);
+}
+
+/**
+ * Bars without a value inside the stretches of a compared symbol that no
+ * history read has covered, as [startIndex, endIndex) runs. Nothing is known
+ * there, unlike on a bar a read covered and found no candle for.
+ */
+export function getTradingViewNativeCompareUnloadedBars({
+  mainPoints,
+  unloadedRanges,
+  values,
+}: {
+  mainPoints: readonly Pick<IMarketTokenKLineDataPoint, 't'>[];
+  unloadedRanges: readonly { from: number; to: number }[];
+  values: readonly (number | null)[];
+}): ITradingViewNativeVisiblePointRange[] {
+  const bars: ITradingViewNativeVisiblePointRange[] = [];
+  if (!unloadedRanges.length) {
+    return bars;
+  }
+  const ranges = unloadedRanges.toSorted((a, b) => a.from - b.from);
+  let rangeIndex = 0;
+  let startIndex = -1;
+  for (let index = 0; index < mainPoints.length; index += 1) {
+    const time = mainPoints[index].t;
+    while (rangeIndex < ranges.length && ranges[rangeIndex].to <= time) {
+      rangeIndex += 1;
+    }
+    const range = ranges[rangeIndex];
+    const isUnloaded =
+      !isFiniteValue(values[index]) && range !== undefined && range.from < time;
+    if (isUnloaded && startIndex < 0) {
+      startIndex = index;
+    } else if (!isUnloaded && startIndex >= 0) {
+      bars.push({ endIndex: index, startIndex });
+      startIndex = -1;
+    }
+  }
+  if (startIndex >= 0) {
+    bars.push({ endIndex: mainPoints.length, startIndex });
+  }
+  return bars;
+}
+
+/** Whether bar `index` is one a compared symbol has not loaded. */
+export function isTradingViewNativeUnloadedBar(
+  unloadedBars: readonly ITradingViewNativeVisiblePointRange[] | undefined,
+  index: number,
+) {
+  'worklet';
+
+  if (!unloadedBars) {
+    return false;
+  }
+  for (const bars of unloadedBars) {
+    if (index >= bars.startIndex && index < bars.endIndex) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
