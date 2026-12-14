@@ -560,4 +560,57 @@ describe('useRewardsPortfolio last read', () => {
     expect(result.current.rewards).toBeUndefined();
     expect(result.current.isLoading).toBe(false);
   });
+
+  // QA 113: the tab's figure fell to the positions' part and came back with
+  // every switch between Claimable, Pending and Distributed
+  describe("the wallet's totals", () => {
+    const withTotals = (rewards: string): IEarnRewardsPortfolioResponse =>
+      ({
+        ...response('a'),
+        totals: { claimable: rewards, pending: '0', rewards },
+      }) as IEarnRewardsPortfolioResponse;
+    const renderStage = () =>
+      renderHook(
+        ({ stage }: { stage: 'claimable' | 'distributed' }) =>
+          useRewardsPortfolio({ stage, networkIds: [], isActive: true }),
+        {
+          initialProps: { stage: 'claimable' } as {
+            stage: 'claimable' | 'distributed';
+          },
+        },
+      );
+
+    it('stand while another stage is on its way, and take the new read once it lands', async () => {
+      const { result, rerender } = renderStage();
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(withTotals('0.05'));
+        await flush();
+      });
+      expect(result.current.totals?.rewards).toBe('0.05');
+      rerender({ stage: 'distributed' });
+      await act(flush);
+      // No list for the new stage yet; the wallet's totals as last read
+      expect(result.current.rewards).toBeUndefined();
+      expect(result.current.totals?.rewards).toBe('0.05');
+      await act(async () => {
+        reads[1].resolve(withTotals('0.06'));
+        await flush();
+      });
+      expect(result.current.totals?.rewards).toBe('0.06');
+    });
+
+    it("never stand in for another wallet's", async () => {
+      const { result, rerender } = renderStage();
+      await act(flush);
+      await act(async () => {
+        reads[0].resolve(withTotals('0.05'));
+        await flush();
+      });
+      mockSelectedAddress = 1;
+      rerender({ stage: 'claimable' });
+      await act(flush);
+      expect(result.current.totals).toBeUndefined();
+    });
+  });
 });

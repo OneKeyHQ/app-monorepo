@@ -1048,7 +1048,11 @@ describe('useEarnPortfolioPositions read order', () => {
     second.unmount();
   });
 
-  it('reports a partial vault failure while preserving successful positions', async () => {
+  // QA 052: the server could not read one vault (Pendle's USDe answered
+  // INTERNAL_ERROR for every account). It failed the whole page: an account
+  // with nothing in it read "Failed, Retry" in place of its empty state, and
+  // Retry read the same answer again
+  it('keeps a vault the server could not read to that vault: the page has not failed', async () => {
     const { result } = renderHook(() =>
       useEarnPortfolioPositions({ isActive: true }),
     );
@@ -1061,7 +1065,28 @@ describe('useEarnPortfolioPositions read order', () => {
       await flush();
     });
     expect(amountsOf(result.current.response)).toEqual(['available']);
-    expect(result.current.hasError).toBe(true);
+    expect(result.current.hasError).toBe(false);
+  });
+
+  it('reads an account with nothing in it as empty when one vault could not be read', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve({
+        positions: {},
+        protocolSummaries: [],
+        errors: [
+          { vault: '0x9d39', symbol: 'USDe', errorCode: 'INTERNAL_ERROR' },
+        ],
+      } as unknown as IEarnPortfolioPositionsResponse);
+      await flush();
+    });
+    expect(result.current.isLoading).toBe(false);
+    expect(amountsOf(result.current.response)).toEqual([]);
+    expect(result.current.hasError).toBe(false);
+    expect(result.current.readOnlyPositions.size).toBe(0);
   });
 
   it('does not let an older failed scope overwrite a later successful refresh', async () => {
