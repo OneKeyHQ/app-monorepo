@@ -633,48 +633,6 @@ function PerpSigningManagementAccountContent({
     if (closeAfterRevoke && !isDialogClosedRef.current) void close();
   }, [close, closeAfterRevoke, isDialogClosedRef]);
   const isZhCN = intl.locale === 'zh-CN';
-  const showMainDiscount =
-    selected === 'main' && isEnabled && view === 'main' && !batch;
-  const { result: canClaimDiscount, run: refreshDiscount } =
-    usePromiseResult(async () => {
-      if (!showMainDiscount) return false;
-      const eligibility = await backgroundApiProxy.serviceHyperliquidReferral
-        .checkBannerReferralEligibility({ accountId })
-        .catch(() => undefined);
-      return (
-        eligibility?.shouldShow &&
-        eligibility.resolvedAddress === accountAddress?.toLowerCase()
-      );
-    }, [accountId, accountAddress, showMainDiscount]);
-  const claimDiscount = async () => {
-    if (!showMainDiscount || pendingRef.current || isDialogClosedRef.current)
-      return;
-    pendingRef.current = true;
-    setPending(true);
-    try {
-      const claimed = await errorToastUtils.withErrorAutoToast(() =>
-        backgroundApiProxy.serviceHyperliquid.claimMainWalletReferral({
-          accountId,
-          accountAddress,
-        }),
-      );
-      if (claimed && isMounted.current && !isDialogClosedRef.current) {
-        Toast.success({
-          title: intl.formatMessage({
-            id: ETranslations.perps__fee_discount_activated__msg,
-          }),
-        });
-      }
-    } catch {
-      // The shared error handler suppresses user cancellations.
-    } finally {
-      if (isMounted.current) {
-        setPending(false);
-        void refreshDiscount();
-      }
-      pendingRef.current = false;
-    }
-  };
   const enableDisabled =
     statusPending ||
     pending ||
@@ -1579,12 +1537,9 @@ function PerpSigningManagementAccountContent({
   }
   const loadingFirstAgent = !locked && !needsDeposit && !result;
   const addressNotice = !agent ? agentNotice : undefined;
-  const showDiscountAction = showMainDiscount && canClaimDiscount;
   // Keep the management entry aligned when both tabs use the same card layout.
   const agentCardHeight = md ? 108 : 120;
-  const cardMinHeight =
-    showDiscountAction || needsDeposit ? undefined : agentCardHeight;
-  const mainCardPadding = showDiscountAction ? '$3' : '$4';
+  const cardMinHeight = needsDeposit ? undefined : agentCardHeight;
   let agentOptions = null;
   if (showAgentPanel) {
     const expanded = agentsExpanded || Boolean(inlineBatch);
@@ -1994,7 +1949,7 @@ function PerpSigningManagementAccountContent({
                 minHeight={showAgentPanel ? undefined : cardMinHeight}
                 justifyContent="center"
                 px="$4"
-                py={showAgentPanel ? '$2.5' : mainCardPadding}
+                py={showAgentPanel ? '$2.5' : '$4'}
                 gap={showAgentPanel ? '$2' : '$3'}
                 borderRadius="$3"
                 bg="$bgSubdued"
@@ -2056,19 +2011,6 @@ function PerpSigningManagementAccountContent({
                   id: ETranslations.perp_trade_first_deposit_ready__desc,
                 })}
               </SizableText>
-            ) : null}
-            {showDiscountAction ? (
-              <Button
-                testID="perp-signing-claim-discount"
-                size="small"
-                variant="secondary"
-                disabled={pending}
-                onPress={claimDiscount}
-              >
-                {intl.formatMessage({
-                  id: ETranslations.perps__claim_fee_discount__title,
-                })}
-              </Button>
             ) : null}
           </YStack>
         </Dialog.ScrollView>

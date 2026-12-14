@@ -163,9 +163,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     servicePassword: {
       refreshHyperLiquidAgentPasswordStatus: async () => ({}),
     },
-    serviceHyperliquidReferral: {
-      checkBannerReferralEligibility: async () => undefined,
-    },
     serviceHyperliquid: {
       listExtraAgents: (options: unknown) => mockList(options),
       getActiveAgentInfo: () => mockActiveAgent(),

@@ -191,7 +191,6 @@ import {
 import { shouldRefreshMarketPerpsUniverse } from './marketPerpsUniverse';
 import {
   createStaleReferrerBindingError,
-  isReferrerAlreadySetError,
   scheduleReferrerCodeBinding,
 } from './referrerCodeBinding';
 import {
@@ -4493,7 +4492,7 @@ export default class ServiceHyperliquid extends ServiceBase {
             { code },
             {
               expectedAccountAddress: agentCredential.userAddress,
-              expectedSignerAddress: agentCredential.agentAddress,
+              expectedAgentAddress: agentCredential.agentAddress,
             },
           );
         },
@@ -4510,56 +4509,6 @@ export default class ServiceHyperliquid extends ServiceBase {
           captureException(error);
         },
       });
-    }
-  }
-
-  // Main-wallet signatures must be initiated by the user, never by a status refresh.
-  @backgroundMethod()
-  async claimMainWalletReferral(account: IAgentManagementAccount) {
-    const { accountId, accountAddress } = account;
-    const referral = this.backgroundApi.serviceHyperliquidReferral;
-    this.assertAgentManagementAccount(account);
-    const eligibility = await referral.checkBannerReferralEligibility({
-      accountId,
-      forceRefresh: true,
-    });
-    this.assertAgentManagementAccount(account);
-    if (
-      !eligibility.shouldShow ||
-      eligibility.resolvedAddress !== accountAddress.toLowerCase()
-    ) {
-      throw new OneKeyLocalError(
-        appLocale.intl.formatMessage({
-          id:
-            eligibility.reason === 'already_has_referrer'
-              ? ETranslations.perps__referral_already_bound__msg
-              : ETranslations.perps__claim_failed__msg,
-        }),
-      );
-    }
-    const { referralCode } =
-      await this.backgroundApi.simpleDb.perp.getPerpData();
-    const status = await perpsActiveAccountStatusAtom.get();
-    this.assertAgentManagementAccount(account);
-    if (!status.canTrade || status.details?.signingMode !== 'main')
-      return false;
-    try {
-      await this.exchangeService.setReferrerCode(
-        { code: referralCode || HYPERLIQUID_REFERRAL_CODE },
-        {
-          expectedAccountAddress: accountAddress,
-          expectedSignerAddress: accountAddress,
-        },
-      );
-      return true;
-    } catch (error) {
-      if (!isReferrerAlreadySetError(error)) throw error;
-      await referral.refreshReferralBinding({ userAddress: accountAddress });
-      throw new OneKeyLocalError(
-        appLocale.intl.formatMessage({
-          id: ETranslations.perps__referral_already_bound__msg,
-        }),
-      );
     }
   }
 

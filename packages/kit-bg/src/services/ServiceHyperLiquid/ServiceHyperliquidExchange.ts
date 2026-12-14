@@ -711,7 +711,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   async setReferrerCode(
     params: ISetReferrerRequest,
     options: IOrderAccountGuardOptions & {
-      expectedSignerAddress?: string;
+      expectedAgentAddress?: string;
     } = {},
   ) {
     await this.checkAccountCanTrade();
@@ -724,9 +724,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       throw createStaleReferrerBindingError();
     }
     if (
-      options.expectedSignerAddress &&
+      options.expectedAgentAddress &&
       this._account?.toLowerCase() !==
-        options.expectedSignerAddress.toLowerCase()
+        options.expectedAgentAddress.toLowerCase()
     ) {
       throw createStaleReferrerBindingError();
     }

@@ -746,29 +746,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
     ).rejects.toThrow(ETranslations.perp_agent_signer_mismatch__msg);
   });
 
-  it('reports a failed eligibility check before requesting a main-wallet signature', async () => {
-    selectAccount(ADDRESS_A);
-    const api = {
-      ...backgroundApi,
-      serviceHyperliquidExchange: service,
-      serviceHyperliquidReferral: {
-        checkBannerReferralEligibility: async () => ({
-          shouldShow: false,
-          reason: 'referral_info_error',
-        }),
-      },
-    };
-    const checker = createAccountChecker(api);
-    const claim = jest.spyOn(service, 'setReferrerCode');
-    await expect(
-      checker.claimMainWalletReferral({
-        accountId: ADDRESS_A,
-        accountAddress: ADDRESS_A,
-      }),
-    ).rejects.toThrow(ETranslations.perps__claim_failed__msg);
-    expect(claim).not.toHaveBeenCalled();
-  });
-
   function mockTradingPrerequisites(checker: ServiceHyperliquid) {
     Object.assign(checker, {
       fetchUserAbstraction: async () => 'unifiedAccount',
@@ -785,18 +762,12 @@ describe('ServiceHyperliquidExchange account guard', () => {
     selectAccount(ADDRESS_A);
     const account = { accountId: ADDRESS_A, accountAddress: ADDRESS_A };
     const credential = credentialFor(ADDRESS_A);
-    const claim = jest
+    const setReferrerCode = jest
       .spyOn(service, 'setReferrerCode')
       .mockResolvedValue({ status: 'ok', response: { type: 'default' } });
     const api = {
       ...backgroundApi,
       serviceHyperliquidExchange: service,
-      serviceHyperliquidReferral: {
-        checkBannerReferralEligibility: async () => ({
-          shouldShow: true,
-          resolvedAddress: ADDRESS_A,
-        }),
-      },
       serviceAccount: {
         getAccountDeviceSafe: async () => undefined,
         getHyperLiquidAgentCredentialInfo: jest
@@ -831,7 +802,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
       await service.orderOpen(confirmedOrder);
       expect(mockExchangeClients.at(-1)?.order).toHaveBeenCalledTimes(1);
 
-      expect(claim).not.toHaveBeenCalled();
+      expect(setReferrerCode).not.toHaveBeenCalled();
       await checker.disposeExchangeClients();
       jest
         .spyOn(service, 'setup')
@@ -853,11 +824,8 @@ describe('ServiceHyperliquidExchange account guard', () => {
       expect(store.get(perpsActiveAccountStatusAtom.atom()).canTrade).toBe(
         true,
       );
-      await checker.claimMainWalletReferral(account);
-      expect(claim).toHaveBeenCalledWith(
-        expect.objectContaining({ code: expect.any(String) }),
-        { expectedAccountAddress: ADDRESS_A, expectedSignerAddress: ADDRESS_A },
-      );
+      expect(setReferrerCode).not.toHaveBeenCalled();
+      expect(api.simpleDb.perp.getReferralBannerCache).not.toHaveBeenCalled();
 
       mockExtraAgents.mockRejectedValueOnce(new Error('offline'));
       await expect(
@@ -874,10 +842,6 @@ describe('ServiceHyperliquidExchange account guard', () => {
       await checker.enableTrading({ ...account, mode: 'agent' });
       expect(await service.getAccount()).toBe(credential.agentAddress);
       expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe('agent');
-      await expect(checker.claimMainWalletReferral(account)).resolves.toBe(
-        false,
-      );
-      expect(claim).toHaveBeenCalledTimes(1);
       expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
       await service.orderOpen(confirmedOrder);
       expect(mockExchangeClients.at(-1)?.order).toHaveBeenCalledTimes(1);
