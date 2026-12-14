@@ -4478,7 +4478,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         }>;
         showToast?: boolean;
         expectedAccountAddress?: string;
-        expectedSigner?: IPerpsOrderSigner;
+        expectedSigner: IPerpsOrderSigner;
       },
     ) => {
       return withToast({
@@ -4492,7 +4492,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               cancels,
               {
                 expectedAccountAddress: params.expectedAccountAddress,
-                expectedSigner: params.expectedSigner ?? captureOrderSigner(),
+                expectedSigner: params.expectedSigner,
                 tradingUiMode: params.tradingUiMode,
               },
             );
@@ -4561,7 +4561,8 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         twapId: number;
-        expectedAccountAddress?: string;
+        expectedAccountAddress: string;
+        expectedSigner: IPerpsOrderSigner;
       },
     ) => {
       return withToast({
@@ -4574,7 +4575,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               },
               {
                 expectedAccountAddress: params.expectedAccountAddress,
-                expectedSigner: captureOrderSigner(),
+                expectedSigner: params.expectedSigner,
               },
             );
 
@@ -5109,6 +5110,7 @@ export function useHyperliquidActions() {
     placeScaleOrder,
     placeTwapOrder,
     getOrderSigner,
+    captureOrderSigner,
     submitOrder,
     updateLeverage,
     updateIsolatedMargin,

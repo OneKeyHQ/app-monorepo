@@ -47,6 +47,9 @@ const mockFetchBook = jest.fn<
   [{ coin: string }]
 >();
 const mockChase = jest.fn().mockResolvedValue(undefined);
+const mockCaptureSigner = jest.fn();
+const mockCancel = jest.fn().mockResolvedValue(undefined);
+const mockCancelTwap = jest.fn().mockResolvedValue(undefined);
 const mockModify = perpsTestSdk.modify;
 type IAmend = ServiceHyperliquidExchange['amendOrderPriceByOid'];
 const mockAmend = jest.fn<ReturnType<IAmend>, Parameters<IAmend>>();
@@ -102,6 +105,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => {
     useHyperliquidActions: () => ({
       current: {
         chaseOrder: mockChase,
+        captureOrderSigner: mockCaptureSigner,
+        cancelOrder: mockCancel,
+        cancelTwapOrder: mockCancelTwap,
       },
     }),
   };
@@ -200,6 +206,45 @@ beforeEach(() => {
 });
 
 afterEach(() => jest.useRealTimers());
+
+it.each(['limit', 'twap'])(
+  'keeps the %s cancellation signer across trading setup',
+  async (kind) => {
+    const signer = { accountId: 'wallet', mode: 'agent' };
+    mockCaptureSigner.mockReturnValue(signer);
+    mockEnsure.mockImplementationOnce(async () => {
+      mockCaptureSigner.mockReturnValue({ ...signer, mode: 'main' });
+    });
+    const { result } = renderHook(() => useOpenOrderActions(mockAddress));
+    if (kind === 'limit') {
+      await result.current.handleCancelOrder(order);
+    } else {
+      await result.current.handleCancelTwapOrder({
+        twapId: 7,
+        state: {
+          user: '0xabc',
+          coin: 'BTC',
+          side: 'B',
+          sz: '1',
+          executedSz: '0',
+          executedNtl: '0',
+          minutes: 5,
+          randomize: false,
+          reduceOnly: false,
+          timestamp: 1,
+          trigger: null,
+          stopPx: null,
+        },
+      });
+    }
+    expect(kind === 'limit' ? mockCancel : mockCancelTwap).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedAccountAddress: mockAddress,
+        expectedSigner: signer,
+      }),
+    );
+  },
+);
 
 describe('Chase exchange deadline', () => {
   const exchangeTime = 1_790_000_000_000;

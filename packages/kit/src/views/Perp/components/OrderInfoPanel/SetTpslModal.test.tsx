@@ -37,6 +37,8 @@ const mockMidPrice = createContext('1830');
 const mockPositionSize = createContext('1');
 const mockOpenOrders = createContext<IPerpsFrontendOrder[]>([]);
 const mockSetPositionTpsl = jest.fn();
+const mockGetOrderSigner = jest.fn();
+const mockCancel = jest.fn();
 
 function mockContainer({ children }: PropsWithChildren) {
   return children;
@@ -91,7 +93,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({
-    current: { setPositionTpsl: mockSetPositionTpsl },
+    current: {
+      setPositionTpsl: mockSetPositionTpsl,
+      getOrderSigner: mockGetOrderSigner,
+      cancelOrder: mockCancel,
+    },
   }),
   usePerpsActiveOpenOrdersAtom: () => [
     {
@@ -345,6 +351,44 @@ describe('position TP/SL confirmation', () => {
       ).toBeTruthy();
     },
   );
+
+  it('keeps the TP cancellation signer while looking up market metadata', async () => {
+    const signer = { accountId: 'wallet', mode: 'agent' };
+    mockGetOrderSigner.mockReturnValue(signer);
+    mockGetSymbolMeta.mockImplementationOnce(async () => {
+      mockGetOrderSigner.mockReturnValue({ ...signer, mode: 'main' });
+      return { assetId: 1 };
+    });
+    const order: IPerpsFrontendOrder = {
+      coin: 'ETH',
+      side: 'A',
+      limitPx: '1850',
+      sz: '0',
+      origSz: '0',
+      oid: 1,
+      cloid: null,
+      timestamp: 1,
+      orderType: 'Take Profit Market',
+      isTrigger: true,
+      triggerCondition: 'Price above 1850',
+      triggerPx: '1850',
+      isPositionTpsl: true,
+      reduceOnly: true,
+      children: [],
+      tif: 'Gtc',
+    };
+    render(modalAtMid('1830', { orders: [order] }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    });
+    expect(mockCancel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedAccountAddress: mockAccountAddress,
+        expectedSigner: signer,
+        orders: [{ assetId: 1, oid: 1 }],
+      }),
+    );
+  });
 
   it.each([
     { positionSize: '1', kind: 'tp', triggerPx: '1850', relation: 'above' },

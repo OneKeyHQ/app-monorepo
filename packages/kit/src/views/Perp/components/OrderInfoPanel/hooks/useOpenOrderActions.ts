@@ -83,7 +83,8 @@ export function useOpenOrderActions(
   const handleCancelOrder = useCallback(
     async (order: IPerpsFrontendOrder) => {
       try {
-        assertCurrentAccount();
+        const expectedAccountAddress = assertCurrentAccount();
+        const expectedSigner = actions.current.captureOrderSigner();
         await ensureTradingEnabled();
         const symbolMeta =
           await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
@@ -102,7 +103,8 @@ export function useOpenOrderActions(
         await actions.current
           .cancelOrder({
             tradingUiMode,
-            expectedAccountAddress: accountScopedAddress ?? undefined,
+            expectedAccountAddress,
+            expectedSigner,
             orders: [
               {
                 assetId: tokenInfo.assetId,
@@ -122,20 +124,14 @@ export function useOpenOrderActions(
         });
       }
     },
-    [
-      tradingUiMode,
-      accountScopedAddress,
-      actions,
-      assertCurrentAccount,
-      ensureTradingEnabled,
-      intl,
-    ],
+    [tradingUiMode, actions, assertCurrentAccount, ensureTradingEnabled, intl],
   );
 
   const handleCancelTwapOrder = useCallback(
     async (order: IPerpsActiveTwapOrder) => {
       try {
-        assertCurrentAccount();
+        const expectedAccountAddress = assertCurrentAccount();
+        const expectedSigner = actions.current.captureOrderSigner();
         await ensureTradingEnabled();
         const symbolMeta =
           await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
@@ -154,7 +150,8 @@ export function useOpenOrderActions(
           .cancelTwapOrder({
             assetId: symbolMeta.assetId,
             twapId: order.twapId,
-            expectedAccountAddress: accountScopedAddress ?? undefined,
+            expectedAccountAddress,
+            expectedSigner,
           })
           .catch(() => undefined);
       } catch (error) {
@@ -168,13 +165,7 @@ export function useOpenOrderActions(
         });
       }
     },
-    [
-      accountScopedAddress,
-      actions,
-      assertCurrentAccount,
-      ensureTradingEnabled,
-      intl,
-    ],
+    [actions, assertCurrentAccount, ensureTradingEnabled, intl],
   );
 
   const resolveChaseTargetQuote = useCallback(
