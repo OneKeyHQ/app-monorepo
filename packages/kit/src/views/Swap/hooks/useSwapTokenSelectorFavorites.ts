@@ -81,7 +81,32 @@ export function useSwapFavoriteWatchlist(): ISwapFavoriteWatchlist {
     async (token: ISwapToken) => {
       const saved = findSwapTokenFavorites(items ?? EMPTY_FAVORITES, token);
       if (!saved.length) {
-        return addIntoWatchListV2([buildSwapFavoriteWatchlistItem(token)]);
+        let favoriteItem: IMarketWatchListItemV2 =
+          buildSwapFavoriteWatchlistItem(token);
+        if (
+          token.isNative &&
+          typeof backgroundApiProxy.serviceMarket
+            ?.resolveNativeMarketAssetId === 'function'
+        ) {
+          // Single-variant native coins (e.g. XRP, DOGE, XMR, TON) are stored
+          // by `assetId` so Market renders and removes them without hitting
+          // `/token/list/batch`, while Swap still shows one token row.
+          const assetId = await backgroundApiProxy.serviceMarket
+            .resolveNativeMarketAssetId({
+              networkId: token.networkId,
+              symbol: token.symbol,
+              singleVariantOnly: true,
+            })
+            .catch(() => undefined);
+          if (assetId) {
+            favoriteItem = {
+              chainId: '',
+              contractAddress: '',
+              assetId,
+            };
+          }
+        }
+        return addIntoWatchListV2([favoriteItem]);
       }
       // Remove by the saved identity, and every one of them: a native favorite
       // made in Market can carry another address alias than the Swap token.

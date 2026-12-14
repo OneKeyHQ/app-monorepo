@@ -15,6 +15,7 @@ import {
 import { resolveMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAssetVariant';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { generateLocalIndexedIdFunc } from '@onekeyhq/shared/src/utils/miscUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   PROMISE_CONCURRENCY_LIMIT,
   createTimeoutPromise,
@@ -192,10 +193,16 @@ class ServiceMarket extends ServiceBase {
         }),
         SEARCH_ASSET_RESOLUTION_TIMEOUT_MS,
       );
+      const fallbackVariantCount = detail.selectedVariant ? 1 : 0;
+      const totalVariantCount =
+        detail.variants.length > 0
+          ? detail.variants.length
+          : fallbackVariantCount;
       return {
         assetId: detail.asset.assetId,
         selectedVariant: detail.selectedVariant,
         variants: detail.variants.filter((variant) => variant.isNative),
+        totalVariantCount,
       };
     },
     {
@@ -206,7 +213,11 @@ class ServiceMarket extends ServiceBase {
   );
 
   _resolveNativeMarketAssetId = memoizee(
-    async (networkId: string, symbol: string): Promise<string | undefined> => {
+    async (
+      networkId: string,
+      symbol: string,
+      singleVariantOnly: boolean,
+    ): Promise<string | undefined> => {
       if (!networkId || !symbol) return undefined;
       const assets = await this._fetchMarketAssetIdentityList();
       const candidates = assets.filter(
@@ -225,6 +236,7 @@ class ServiceMarket extends ServiceBase {
               candidate.assetId,
             );
             if (
+              (!singleVariantOnly || detail.totalVariantCount === 1) &&
               resolveMarketAssetVariant({
                 detail,
                 networkId,
@@ -252,6 +264,29 @@ class ServiceMarket extends ServiceBase {
     },
   );
 
+  @backgroundMethod()
+  async resolveNativeMarketAssetId({
+    networkId,
+    symbol,
+    singleVariantOnly = false,
+  }: {
+    networkId: string;
+    symbol?: string;
+    singleVariantOnly?: boolean;
+  }): Promise<string | undefined> {
+    const network = networkUtils.getLocalNetworkInfo(networkId);
+    if (network?.isTestnet) return undefined;
+    const normalizedSymbol = (symbol ?? network?.symbol ?? '')
+      .trim()
+      .toUpperCase();
+    if (!networkId || !normalizedSymbol) return undefined;
+    return this._resolveNativeMarketAssetId(
+      networkId,
+      normalizedSymbol,
+      singleVariantOnly,
+    );
+  }
+
   async resolveSearchTokenAssets(tokens: IMarketSearchV2Token[]) {
     return Promise.all(
       tokens.map(async (token) => {
@@ -266,6 +301,7 @@ class ServiceMarket extends ServiceBase {
               const assetId = await this._resolveNativeMarketAssetId(
                 token.network,
                 token.symbol.trim().toUpperCase(),
+                false,
               );
               return assetId ? { ...token, assetId } : token;
             } catch {

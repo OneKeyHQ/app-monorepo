@@ -323,3 +323,76 @@ it('retries a stalled asset list instead of retaining its pending lookup', async
     jest.useRealTimers();
   }
 });
+
+describe('resolveNativeMarketAssetId', () => {
+  const makeAssetDetail = (
+    assetId: string,
+    symbol: string,
+    networkIds: string[],
+  ): IMarketAssetDetailData => {
+    const variants = networkIds.map((networkId, index) => ({
+      ...bitcoinDetail.selectedVariant,
+      variantId: `${assetId}-${networkId}`,
+      networkId,
+      networkSymbol: symbol,
+      isNative: true,
+      isDefault: index === 0,
+    }));
+    return {
+      ...bitcoinDetail,
+      asset: { assetId, name: symbol, symbol, logoUrl: '' },
+      selectedVariant: variants[0],
+      variants,
+    };
+  };
+
+  it('resolves single-variant native coins via local network metadata and filters multi-variant ones', async () => {
+    const { service, list, detail } = createService();
+    list.mockResolvedValue({
+      list: [
+        { ...bitcoinAsset, assetId: 'xrp', symbol: 'XRP' },
+        { ...bitcoinAsset, assetId: 'eth', symbol: 'ETH' },
+      ],
+      total: 2,
+    });
+    detail.mockImplementation(async ({ assetId }) =>
+      assetId === 'xrp'
+        ? makeAssetDetail('xrp', 'XRP', ['xrp--0'])
+        : makeAssetDetail('eth', 'ETH', ['evm--1', 'evm--42161']),
+    );
+
+    await expect(
+      service.resolveNativeMarketAssetId({ networkId: 'xrp--0' }),
+    ).resolves.toBe('xrp');
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'xrp--0',
+        singleVariantOnly: true,
+      }),
+    ).resolves.toBe('xrp');
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'evm--42161',
+        symbol: 'ETH',
+      }),
+    ).resolves.toBe('eth');
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'evm--42161',
+        symbol: 'ETH',
+        singleVariantOnly: true,
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('skips testnets without querying Market APIs', async () => {
+    const { service, list } = createService();
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'evm--11155111',
+        symbol: 'ETH',
+      }),
+    ).resolves.toBeUndefined();
+    expect(list).not.toHaveBeenCalled();
+  });
+});

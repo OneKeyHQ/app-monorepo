@@ -140,6 +140,35 @@ export const marketWatchlistDataCacheRef: RefObject<
   IMarketWatchlistDataCache | undefined
 > = { current: undefined };
 
+const inFlightLegacyNativeMigrationKeys = new Set<string>();
+
+function buildSpotQuoteLookups<
+  TQuote extends {
+    networkId?: string;
+    chainId?: string;
+    address?: string;
+    isNative?: boolean;
+  },
+>(list: readonly TQuote[] | undefined) {
+  const quotesByKey = new Map<string, TQuote>();
+  const nativeQuotesByChain = new Map<string, TQuote>();
+  list?.forEach((quote) => {
+    if (typeof quote?.address !== 'string') return;
+    const identity = {
+      chainId: quote.networkId || quote.chainId || '',
+      contractAddress: quote.address,
+      isNative: quote.isNative,
+    };
+    const isNative = isLegacyNativeFavorite(identity);
+    const key = `${isNative}:${getMarketWatchlistKey(identity)}`;
+    if (!quotesByKey.has(key)) quotesByKey.set(key, quote);
+    if (isNative && !nativeQuotesByChain.has(identity.chainId)) {
+      nativeQuotesByChain.set(identity.chainId, quote);
+    }
+  });
+  return { quotesByKey, nativeQuotesByChain };
+}
+
 function isWatchlistSpotItem(item: IMarketWatchListItemV2) {
   return (
     !item.perpsCoin && !item.assetId && !item.stockId && Boolean(item.chainId)
@@ -608,25 +637,9 @@ export function useMarketWatchlistTokenList({
 
   // ── Merge spot + perps into transformedData ──
   const transformedData = useMemo(() => {
-    type ISpotQuote = NonNullable<
-      NonNullable<typeof apiResult>['list']
-    >[number];
-    const quotesByKey = new Map<string, ISpotQuote>();
-    const nativeQuotesByChain = new Map<string, ISpotQuote>();
-    apiResult?.list?.forEach((quote) => {
-      if (typeof quote?.address !== 'string') return;
-      const identity = {
-        chainId: quote.networkId || '',
-        contractAddress: quote.address,
-        isNative: quote.isNative,
-      };
-      const isNative = isLegacyNativeFavorite(identity);
-      const key = `${isNative}:${getMarketWatchlistKey(identity)}`;
-      if (!quotesByKey.has(key)) quotesByKey.set(key, quote);
-      if (isNative && !nativeQuotesByChain.has(identity.chainId)) {
-        nativeQuotesByChain.set(identity.chainId, quote);
-      }
-    });
+    const { quotesByKey, nativeQuotesByChain } = buildSpotQuoteLookups(
+      apiResult?.list,
+    );
 
     // Build result array in watchlist order to maintain correct sorting
     const merged = watchlist
@@ -727,6 +740,65 @@ export function useMarketWatchlistTokenList({
     transformedData.filter(
       (item) => !item.perpsCoin && !item.assetId && !item.stockId,
     ).length < spotItems.length;
+
+  // Migrate legacy native chain favorites omitted by `/token/list/batch`
+  // (e.g. xrp--0, doge--0, xmr--0, ton--0) to their canonical `assetId`.
+  const handledLegacyNativeKeysRef = useRef(new Set<string>());
+  const lastCheckedSpotResultRef = useRef<typeof spotResult>(undefined);
+  useEffect(() => {
+    const activeSpotKeys = new Set(spotItems.map(getMarketWatchlistKey));
+    handledLegacyNativeKeysRef.current.forEach((key) => {
+      if (!activeSpotKeys.has(key)) {
+        handledLegacyNativeKeysRef.current.delete(key);
+      }
+    });
+    if (
+      !isWatchlistReady ||
+      !spotResult ||
+      spotResult === lastCheckedSpotResultRef.current ||
+      spotResult.failed ||
+      spotResult.requestKey !== spotRequestKey ||
+      !Array.isArray(spotResult.list) ||
+      spotItems.length === 0 ||
+      typeof backgroundApiProxy.serviceMarketV2
+        .migrateLegacyNativeWatchListItemsV2 !== 'function'
+    ) {
+      return;
+    }
+    lastCheckedSpotResultRef.current = spotResult;
+    const { quotesByKey, nativeQuotesByChain } = buildSpotQuoteLookups(
+      spotResult.list,
+    );
+    const unresolvedNativeItems = spotItems.filter((item) => {
+      if (!isLegacyNativeFavorite(item)) return false;
+      const itemKey = getMarketWatchlistKey(item);
+      if (
+        handledLegacyNativeKeysRef.current.has(itemKey) ||
+        inFlightLegacyNativeMigrationKeys.has(itemKey)
+      ) {
+        return false;
+      }
+      return !(
+        quotesByKey.get(`true:${itemKey}`) ??
+        nativeQuotesByChain.get(item.chainId)
+      );
+    });
+    if (unresolvedNativeItems.length === 0) return;
+
+    const keys = unresolvedNativeItems.map(getMarketWatchlistKey);
+    keys.forEach((key) => inFlightLegacyNativeMigrationKeys.add(key));
+    void backgroundApiProxy.serviceMarketV2
+      .migrateLegacyNativeWatchListItemsV2({ items: unresolvedNativeItems })
+      .then(({ migratedKeys, unresolvedKeys }) => {
+        [...migratedKeys, ...unresolvedKeys].forEach((key) =>
+          handledLegacyNativeKeysRef.current.add(key),
+        );
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        keys.forEach((key) => inFlightLegacyNativeMigrationKeys.delete(key));
+      });
+  }, [isWatchlistReady, spotItems, spotRequestKey, spotResult]);
 
   useEffect(() => {
     if (
