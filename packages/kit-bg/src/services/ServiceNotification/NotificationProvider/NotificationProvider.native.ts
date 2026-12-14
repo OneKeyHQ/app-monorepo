@@ -218,7 +218,9 @@ export default class NotificationProvider extends NotificationProviderBase {
       // icon, // icon is not supported on native
     };
 
-    console.log('showNotification native scheduleNotificationAsync', content);
+    defaultLogger.notification.common.consoleLog(
+      'native scheduleNotificationAsync',
+    );
     // JPush.addLocalNotification
     // Use { seconds: 1 } instead of null to ensure proper notification metadata initialization
     // This fixes crash: "notification and action should not be null" in NotificationForwarderActivity
@@ -245,20 +247,29 @@ export default class NotificationProvider extends NotificationProviderBase {
   ): Promise<void> {
     const { notificationId } = params;
     if (notificationId) {
+      let failed = false;
       try {
         await cancelScheduledNotificationAsync(notificationId);
-      } catch (_error) {
-        // ignore
+      } catch {
+        failed = true;
+        defaultLogger.notification.common.notificationCleanupFailed(
+          'cancelScheduled',
+        );
       }
       try {
         await dismissNotificationAsync(notificationId);
-      } catch (_error) {
-        // ignore
+      } catch {
+        failed = true;
+        defaultLogger.notification.common.notificationCleanupFailed(
+          'dismissPresented',
+        );
       }
-      defaultLogger.notification.common.removeNotification({
-        platform: 'native',
-        notificationId,
-      });
+      if (!failed) {
+        defaultLogger.notification.common.removeNotification({
+          platform: 'native',
+          notificationId,
+        });
+      }
     }
   }
 

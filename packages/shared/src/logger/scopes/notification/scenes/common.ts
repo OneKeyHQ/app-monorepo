@@ -1,6 +1,5 @@
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
 import type {
-  ENotificationPushTopicTypes,
   INotificationPermissionDetail,
   INotificationPermissionRecoveryActionResult,
   INotificationPermissionRecoveryResult,
@@ -39,7 +38,7 @@ export class CommonScene extends BaseScene {
   @LogToLocal()
   registerClient(
     params: INotificationPushRegisterParams,
-    apiResult: any,
+    apiResult: unknown,
     instanceId: string,
   ) {
     const { client, syncAccounts, syncMethod } = params;
@@ -49,7 +48,6 @@ export class CommonScene extends BaseScene {
         socketId: client.socketId,
         syncMethod,
         syncAccountsCount: syncAccounts?.length,
-        firstAccountAddress: syncAccounts?.[0]?.accountAddress,
         instanceId,
       },
       devOnlyData(apiResult),
@@ -87,6 +85,7 @@ export class CommonScene extends BaseScene {
       | 'preparationFailed'
       | 'pending'
       | 'wakeFailed'
+      | 'versionCheckFailed'
       | 'confirmed'
       | 'discarded'
       | 'deliveryFailed'
@@ -99,15 +98,22 @@ export class CommonScene extends BaseScene {
   }
 
   @LogToConsole()
-  notificationReceived(params: {
-    notificationId: string | undefined;
-    title: string | undefined;
-    content: string | undefined;
-    topic: ENotificationPushTopicTypes | undefined;
-    messageInfo: INotificationPushMessageInfo | undefined;
-  }) {
-    const { notificationId, title, content, topic, messageInfo } = params;
-    return [messageInfo?.pushSource, notificationId, title, content, topic];
+  notificationReceived(source: INotificationPushMessageInfo['pushSource']) {
+    return {
+      source: source === 'jpush' || source === 'websocket' ? source : 'unknown',
+    };
+  }
+
+  @LogToLocal()
+  notificationCleanupFailed(stage: 'cancelScheduled' | 'dismissPresented') {
+    return { stage };
+  }
+
+  @LogToLocal()
+  perpsSubscriptionRecoveryFailed(
+    stage: 'checkEligibility' | 'readDisabledCount' | 'recover',
+  ) {
+    return { stage };
   }
 
   @LogToLocal()

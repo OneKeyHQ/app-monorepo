@@ -434,8 +434,7 @@ export class PushProviderWebSocket extends PushProviderBase {
       EAppSocketEventNames.notification,
       (message: INotificationPushMessageInfo) => {
         defaultLogger.notification.websocket.consoleLog(
-          'WebSocket 收到 notification 消息:',
-          message,
+          'WebSocket notification arrived',
         );
         const data: INotificationPushMessageInfo = cloneDeep(message);
         data.pushSource = 'websocket';

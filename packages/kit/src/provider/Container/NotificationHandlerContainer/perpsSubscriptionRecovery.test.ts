@@ -1,8 +1,23 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import { recoverPerpsSubscriptionsAfterNavigation } from './perpsSubscriptionRecovery';
 
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    notification: { common: { perpsSubscriptionRecoveryFailed: jest.fn() } },
+  },
+}));
+
 describe('recoverPerpsSubscriptionsAfterNavigation', () => {
+  const logFailure = jest.spyOn(
+    defaultLogger.notification.common,
+    'perpsSubscriptionRecoveryFailed',
+  );
+
+  beforeEach(() => jest.clearAllMocks());
+  afterAll(() => logFailure.mockRestore());
+
   it('reads the generation after navigation and recovers while visible', async () => {
     const calls: string[] = [];
 
@@ -21,6 +36,7 @@ describe('recoverPerpsSubscriptionsAfterNavigation', () => {
       }),
     ).resolves.toBe(true);
     expect(calls).toEqual(['read', 'recover:7']);
+    expect(logFailure).not.toHaveBeenCalled();
   });
 
   it('does not recover after the app becomes hidden', async () => {
@@ -39,6 +55,7 @@ describe('recoverPerpsSubscriptionsAfterNavigation', () => {
       }),
     ).resolves.toBe(false);
     expect(recover).not.toHaveBeenCalled();
+    expect(logFailure).not.toHaveBeenCalled();
   });
 
   it('does not read the generation while the app is locked', async () => {
@@ -53,6 +70,7 @@ describe('recoverPerpsSubscriptionsAfterNavigation', () => {
       }),
     ).resolves.toBe(false);
     expect(readDisabledCount).not.toHaveBeenCalled();
+    expect(logFailure).not.toHaveBeenCalled();
   });
 
   it('falls back safely when the bg bridge rejects', async () => {
@@ -66,6 +84,7 @@ describe('recoverPerpsSubscriptionsAfterNavigation', () => {
         recover: async () => true,
       }),
     ).resolves.toBe(false);
+    expect(logFailure.mock.calls).toEqual([['readDisabledCount']]);
   });
 
   it('absorbs an async recovery failure after the page has navigated', async () => {
@@ -79,5 +98,6 @@ describe('recoverPerpsSubscriptionsAfterNavigation', () => {
         },
       }),
     ).resolves.toBe(false);
+    expect(logFailure.mock.calls).toEqual([['recover']]);
   });
 });

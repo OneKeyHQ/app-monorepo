@@ -220,13 +220,9 @@ export default class ServiceNotification extends ServiceBase {
     const msgId =
       messageInfo.extras?.params?.msgId || messageInfo.extras?.msgId;
 
-    defaultLogger.notification.common.notificationReceived({
-      messageInfo,
-      notificationId: msgId,
-      topic: messageInfo.extras?.topic,
-      title: messageInfo.title,
-      content: messageInfo.content,
-    });
+    defaultLogger.notification.common.notificationReceived(
+      messageInfo.pushSource,
+    );
 
     void this.ackNotificationMessage({
       msgId,

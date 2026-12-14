@@ -125,6 +125,7 @@ function navigateNotificationClick({
 function canOpenNotification(
   message: INotificationPushMessageInfo | undefined,
   isVersionCompatible: IVersionCheck,
+  source: 'launch' | 'foreground',
 ) {
   try {
     return (
@@ -133,6 +134,10 @@ function canOpenNotification(
     );
   } catch {
     // The version comes from a push payload and can be malformed.
+    defaultLogger.notification.common.notificationClicked(
+      source,
+      'versionCheckFailed',
+    );
     return false;
   }
 }
@@ -152,7 +157,7 @@ function startLaunchNotification(isVersionCompatible: IVersionCheck) {
       // iOS checks the version and waits for unlock at delivery, so a provider
       // replay and the launch option go through the same guards.
       if (!notificationId || !platformEnv.isNativeIOS) {
-        if (!canOpenNotification(message, isVersionCompatible)) {
+        if (!canOpenNotification(message, isVersionCompatible, 'launch')) {
           return;
         }
         await whenAppUnlocked();
@@ -173,6 +178,9 @@ function startLaunchNotification(isVersionCompatible: IVersionCheck) {
             },
           },
         );
+        if (platformEnv.isNativeIOS) {
+          requestForegroundDrain();
+        }
       } else {
         await navigateNotificationClick(launch);
       }
@@ -218,7 +226,13 @@ async function applyForegroundClick(
   const completed = await retryNotificationDelivery(
     'foreground',
     async () => {
-      if (!canOpenNotification(message, registration.isVersionCompatible)) {
+      if (
+        !canOpenNotification(
+          message,
+          registration.isVersionCompatible,
+          'foreground',
+        )
+      ) {
         handled = false;
         return;
       }
@@ -316,33 +330,34 @@ function startForegroundDrain() {
 export const useInitialNotification = () => {
   const { isVersionCompatible } = useVersionCompatible();
   useEffect(() => {
-    let active = true;
     const unlockWait = new AbortController();
     const registration = { isVersionCompatible, signal: unlockWait.signal };
     const useForegroundDelivery = platformEnv.isNativeIOS;
     const unsubscribeVisibility = useForegroundDelivery
       ? onVisibilityStateChange((visible) => {
-          if (visible) {
+          if (visible && foregroundRegistration === registration) {
+            if (!travelModeManager.isMaskingDataSync()) {
+              void startLaunchNotification(isVersionCompatible);
+            }
             requestForegroundDrain();
           }
         })
       : undefined;
     if (useForegroundDelivery) {
+      // BG wakes signal queued work and can come from the launch submission itself.
       appEventBus.on(
         EAppEventBusNames.PendingNotificationClick,
         requestForegroundDrain,
       );
     }
     const timer = setTimeout(() => {
-      void startLaunchNotification(isVersionCompatible).then(() => {
-        if (active && useForegroundDelivery) {
-          foregroundRegistration = registration;
-          requestForegroundDrain();
-        }
-      });
+      void startLaunchNotification(isVersionCompatible);
+      if (useForegroundDelivery) {
+        foregroundRegistration = registration;
+        requestForegroundDrain();
+      }
     }, 350);
     return () => {
-      active = false;
       clearTimeout(timer);
       unsubscribeVisibility?.();
       if (useForegroundDelivery) {

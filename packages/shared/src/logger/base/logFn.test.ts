@@ -1,4 +1,7 @@
-import { ENotificationPushMessageAckAction } from '../../../types/notification';
+import {
+  ENotificationPushMessageAckAction,
+  ENotificationPushSyncMethod,
+} from '../../../types/notification';
 import appGlobals from '../../appGlobals';
 import platformEnv from '../../platformEnv';
 import { loggerConfig } from '../loggerConfig';
@@ -128,6 +131,7 @@ describe('logFn', () => {
         'pending',
         'retry',
         'confirmed',
+        'versionCheckFailed',
       ]) {
         Reflect.apply(scene.notificationClicked.bind(scene), scene, [
           'launch',
@@ -142,6 +146,15 @@ describe('logFn', () => {
         },
         'http',
       );
+      scene.notificationCleanupFailed('cancelScheduled');
+      scene.notificationCleanupFailed('dismissPresented');
+      scene.perpsSubscriptionRecoveryFailed('readDisabledCount');
+      scene.perpsSubscriptionRecoveryFailed('recover');
+      scene.notificationReceived('jpush');
+      scene.notificationReceived('websocket');
+      Reflect.apply(scene.notificationReceived.bind(scene), scene, [
+        privateFields,
+      ]);
       const support = new SupportScene();
       support.scopeName = 'notification';
       support.sceneName = 'support';
@@ -161,11 +174,23 @@ describe('logFn', () => {
         'pending',
         'retry',
         'confirmed',
+        'versionCheckFailed',
       ]) {
         expect(local).toContain(`"stage":"${stage}"`);
       }
       expect(consoleOutput).toContain('"ackBy":"http"');
       expect(consoleOutput).toContain('"action":"clicked"');
+      for (const stage of [
+        'cancelScheduled',
+        'dismissPresented',
+        'readDisabledCount',
+        'recover',
+      ]) {
+        expect(local).toContain(`"stage":"${stage}"`);
+      }
+      for (const source of ['jpush', 'websocket', 'unknown']) {
+        expect(consoleOutput).toContain(`"source":"${source}"`);
+      }
       expect(local).toContain('"hasConversationId":true');
       expect(local).toContain('"hasMessageId":true');
       expect(local + consoleOutput).not.toContain('synthetic-');
@@ -175,6 +200,53 @@ describe('logFn', () => {
       persist.mockRestore();
       consoleInfo.mockRestore();
       native.restore();
+      dev.restore();
+    }
+  });
+
+  it('records registration counts before and after the request without account details', () => {
+    const previousEnv = process.env.NODE_ENV;
+    const dev = jest.replaceProperty(platformEnv, 'isDev', false);
+    const persist = jest
+      .spyOn(loggerUtils, 'consoleFunc')
+      .mockImplementation(() => {});
+    try {
+      process.env.NODE_ENV = 'production';
+      const scene = new CommonScene();
+      const address = '0x0000000000000000000000000000000000000001';
+      const account = {
+        accountAddress: address,
+        accountId: 'synthetic-account-id',
+        accountName: 'synthetic-account-name',
+        networkId: 'synthetic-network',
+        networkImpl: 'synthetic-impl',
+      };
+      for (const syncAccounts of [
+        [],
+        [account, { ...account, accountId: 'synthetic-second-account' }],
+      ]) {
+        const params = {
+          client: { jpushId: 'test-jpush-id', socketId: 'test-socket-id' },
+          syncMethod: ENotificationPushSyncMethod.override,
+          syncAccounts,
+        };
+        scene.registerClient(params, null, 'test-instance-id');
+        scene.registerClient(params, { data: { account } }, 'test-instance-id');
+      }
+      jest.runOnlyPendingTimers();
+
+      expect(persist).toHaveBeenCalledTimes(4);
+      for (const [index, [line]] of persist.mock.calls.entries()) {
+        expect(line).toContain(`"syncAccountsCount":${index < 2 ? 0 : 2}`);
+        expect(line).toContain('"syncMethod":"override"');
+        expect(line).toContain('"instanceId":"test-instance-id"');
+        expect(line).not.toContain(address);
+        expect(line).not.toContain('firstAccountAddress');
+        expect(line).not.toContain('synthetic-');
+      }
+    } finally {
+      process.env.NODE_ENV = previousEnv;
+      persist.mockRestore();
       dev.restore();
     }
   });

@@ -28,6 +28,7 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 
 describe('moduleIdRegistry', () => {
   it.each([
+    'packages/kit-bg/src/services/ServiceNotification/NotificationClickDelivery.ts',
     'packages/kit/src/views/Setting/pages/PrivacyNetwork/PrivacyAccountRow.tsx',
     'packages/kit/src/views/Developer/pages/Gallery/Components/stories/PrivacyAccountManagement.tsx',
   ])('registers %s for strict native builds', (moduleKey) => {

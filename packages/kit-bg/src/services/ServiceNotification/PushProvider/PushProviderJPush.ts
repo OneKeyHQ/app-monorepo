@@ -66,12 +66,9 @@ export class PushProviderJPush extends PushProviderBase {
           payload,
         );
       });
-      // @ts-ignore
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-      JPush.addCustomMessageListener((payload: any) => {
+      JPush.addCustomMessageListener(() => {
         defaultLogger.notification.jpush.consoleLog(
-          'JPush 收到自定义消息:',
-          payload,
+          'JPush custom notification arrived',
         );
       });
     } catch (error) {
@@ -234,8 +231,7 @@ export class PushProviderJPush extends PushProviderBase {
   ) => {
     if (notification.notificationEventType !== 'notificationOpened') {
       defaultLogger.notification.jpush.consoleLog(
-        'JPush 收到远程推送:',
-        notification,
+        'JPush remote notification arrived',
       );
     }
     this.baseHandleNotification({ notification });
@@ -246,8 +242,7 @@ export class PushProviderJPush extends PushProviderBase {
   ) => {
     if (notification.notificationEventType !== 'notificationOpened') {
       defaultLogger.notification.jpush.consoleLog(
-        'JPush 收到本地推送:',
-        notification,
+        'JPush local notification arrived',
       );
     }
     this.baseHandleNotification({

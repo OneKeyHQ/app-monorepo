@@ -19,7 +19,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import type { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import {
@@ -352,7 +352,126 @@ it('retries cold-start RPC failures with the same intent and a bounded budget', 
   expect(mockColdStartByNotification.localLaunchNotification).toEqual(
     mockLocalNotification,
   );
+
+  await act(async () => {
+    appEventBus.emit(EAppEventBusNames.PendingNotificationClick, undefined);
+  });
+  mockIsMaskingDataSync.mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await advance(5000);
+  expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(4);
+  expect(mockColdStartByNotification.localLaunchNotification).toEqual(
+    mockLocalNotification,
+  );
 });
+
+it('resubmits an exhausted launch on visibility recovery and drains existing clicks independently', async () => {
+  const launch = clickWithMode(
+    mockLocalNotification.notificationId,
+    ENotificationPushMessageMode.dialog,
+    '{"title":"Launch"}',
+  );
+  const queued = clickWithMode(
+    'already-queued',
+    ENotificationPushMessageMode.dialog,
+    '{"title":"Already queued"}',
+  );
+  mockColdStartByNotification.localLaunchNotification = mockLocalNotification;
+  mockHandleColdStartByNotification.mockRejectedValue(
+    new Error('synthetic settings failure'),
+  );
+  const dialog = jest.fn();
+  useRealNotificationRouter();
+  const unregister = registerNotificationPageNavigationProcessor(
+    jest.fn(),
+    undefined,
+    { [EAppEventBusNames.ShowNotificationViewDialog]: dialog },
+  );
+  try {
+    const { unmount } = renderHook(useInitialNotification);
+    await advance(10_000);
+    expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(4);
+    expect(dialog).not.toHaveBeenCalled();
+
+    const submit = Promise.withResolvers<void>();
+    queueClicks(queued);
+    mockHandleColdStartByNotification.mockImplementation(async () => {
+      await submit.promise;
+      queueClicks(launch);
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      appEventBus.emit(EAppEventBusNames.PendingNotificationClick, undefined);
+    });
+    expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(5);
+    expect(mockConfirm.mock.calls).toEqual([
+      [{ deliveryId: queued.deliveryId, handled: true }],
+    ]);
+
+    await act(async () => submit.resolve());
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      appEventBus.emit(EAppEventBusNames.PendingNotificationClick, undefined);
+    });
+    expect(mockHandleColdStartByNotification).toHaveBeenCalledTimes(5);
+    expect(mockConfirm.mock.calls).toEqual([
+      [{ deliveryId: queued.deliveryId, handled: true }],
+      [{ deliveryId: launch.deliveryId, handled: true }],
+    ]);
+    expect(dialog.mock.calls).toEqual([
+      [{ payload: { title: 'Already queued' } }],
+      [{ payload: { title: 'Launch' } }],
+    ]);
+    await advance(1);
+    expect(mockNotificationItemClicked.mock.calls).toEqual([
+      [queued.notificationId, 'unknown', 'app'],
+      [launch.notificationId, 'unknown', 'app'],
+    ]);
+
+    unmount();
+    const pulls = mockGetPending.mock.calls.length;
+    document.dispatchEvent(new Event('visibilitychange'));
+    appEventBus.emit(EAppEventBusNames.PendingNotificationClick, undefined);
+    await advance(5000);
+    expect(mockGetPending).toHaveBeenCalledTimes(pulls);
+  } finally {
+    unregister();
+  }
+});
+
+it.each([false, true])(
+  'logs version check failures only for exceptions (%s)',
+  async (throws) => {
+    const logClick = jest.spyOn(
+      defaultLogger.notification.common,
+      'notificationClicked',
+    );
+    mockIsVersionCompatible.mockImplementation(() => {
+      if (throws) {
+        throw new OneKeyLocalError('synthetic malformed version');
+      }
+      return false;
+    });
+    const click = {
+      deliveryId: `version-check-${throws}`,
+      notificationId: 'test-id',
+      message: undefined,
+    };
+    queueClicks(click);
+    renderHook(useInitialNotification);
+    await advance(350);
+    expect(mockConfirm).toHaveBeenCalledWith({
+      deliveryId: click.deliveryId,
+      handled: false,
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockIsVersionCompatible).toHaveBeenCalledTimes(1);
+    expect(logClick.mock.calls).toEqual(
+      throws ? [['foreground', 'versionCheckFailed']] : [],
+    );
+  },
+);
 
 it('pulls after mounting and retries a routing failure then a lost confirmation without repeating navigation', async () => {
   const click = {
