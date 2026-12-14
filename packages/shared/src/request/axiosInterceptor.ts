@@ -34,6 +34,7 @@ import {
   EDevSettingSyncStorageKeys,
 } from '../storage/syncStorageKeys';
 import systemTimeUtils from '../utils/systemTimeUtils';
+import uriUtils from '../utils/uriUtils';
 
 import {
   createApiAvailabilityTiming,
@@ -257,6 +258,12 @@ function getSanitizedRequestTarget(config: AxiosRequestConfig) {
   }
 }
 
+// As in createFetchInterceptor: a request log line holds origin and path only,
+// for callers that write a query or a login into the URL.
+function getRequestLogUrl(url: string | undefined) {
+  return typeof url === 'string' ? uriUtils.sanitizeUrlForRequestLog(url) : url;
+}
+
 async function markNetworkThrottleRequestTiming(config: AxiosRequestConfig) {
   if (!shouldLogNetworkThrottleTiming()) {
     return;
@@ -322,7 +329,11 @@ axios.interceptors.request.use(async (config) => {
 
     if (!isOneKeyDomain) {
       if (isEnableLogNetwork(config.url)) {
-        defaultLogger.app.network.start('axios', config.method, config.url);
+        defaultLogger.app.network.start(
+          'axios',
+          config.method,
+          getRequestLogUrl(config.url),
+        );
       }
       await markNetworkThrottleRequestTiming(config);
       // Set last, so client-side header building is not in the duration.
@@ -364,7 +375,7 @@ axios.interceptors.request.use(async (config) => {
     defaultLogger.app.network.start(
       'axios',
       config.method,
-      config.url,
+      getRequestLogUrl(config.url),
       headers[HEADER_REQUEST_ID_KEY],
     );
   }
@@ -404,7 +415,7 @@ axios.interceptors.response.use(
           defaultLogger.app.network.end({
             requestType: 'axios',
             method: config.method as string,
-            path: config.url as string,
+            path: getRequestLogUrl(config.url) as string,
             statusCode: response.status,
             requestId: config.headers[HEADER_REQUEST_ID_KEY],
             responseCode: response.data.code,
@@ -463,7 +474,7 @@ axios.interceptors.response.use(
       defaultLogger.app.network.end({
         requestType: 'axios',
         method: config.method as string,
-        path: config.url as string,
+        path: getRequestLogUrl(config.url) as string,
         statusCode: response.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
         responseCode: data.code,
@@ -495,7 +506,7 @@ axios.interceptors.response.use(
       defaultLogger.app.network.error({
         requestType: 'axios',
         method: config.method as string,
-        path: config.url as string,
+        path: getRequestLogUrl(config.url) as string,
         statusCode: response?.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
         responseCode: response?.data?.code,

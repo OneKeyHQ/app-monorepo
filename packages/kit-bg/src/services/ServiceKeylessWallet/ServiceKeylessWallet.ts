@@ -1754,6 +1754,7 @@ class ServiceKeylessWallet extends ServiceBase {
     const rs = await decryptRevealableSeed({
       rs: credential.credential,
       password,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     return revealEntropyToMnemonic(rs.entropyWithLangPrefixed);
   }
@@ -2548,6 +2549,7 @@ class ServiceKeylessWallet extends ServiceBase {
     const rs = await decryptRevealableSeed({
       rs: credential.credential,
       password,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     const localMnemonic = revealEntropyToMnemonic(rs.entropyWithLangPrefixed);
     if (localMnemonic !== decryptedMnemonic) {

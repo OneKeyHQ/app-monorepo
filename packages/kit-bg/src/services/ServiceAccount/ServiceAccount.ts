@@ -1096,6 +1096,7 @@ class ServiceAccount extends ServiceBase {
     const rs = await decryptRevealableSeed({
       rs: credential,
       password,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     const mnemonic = revealEntropyToMnemonic(rs.entropyWithLangPrefixed);
     return { rs, mnemonic };
@@ -4639,12 +4640,20 @@ class ServiceAccount extends ServiceBase {
 
       let rs: IBip39RevealableSeedEncryptHex | undefined;
       try {
-        rs = await revealableSeedFromTonMnemonic(realMnemonic, password);
+        rs = await revealableSeedFromTonMnemonic(
+          realMnemonic,
+          password,
+          getPbkdf2KdfParamsForNonDbTx(),
+        );
       } catch {
         throw new InvalidMnemonic();
       }
 
-      const tonMnemonicFromRs = await tonMnemonicFromEntropy(rs, password);
+      const tonMnemonicFromRs = await tonMnemonicFromEntropy(
+        rs,
+        password,
+        getPbkdf2KdfParamsForNonDbTx(),
+      );
       if (realMnemonic !== tonMnemonicFromRs) {
         throw new InvalidMnemonic();
       }
@@ -4678,12 +4687,20 @@ class ServiceAccount extends ServiceBase {
     }
     let rs: IBip39RevealableSeedEncryptHex | undefined;
     try {
-      rs = await revealableSeedFromTonMnemonic(realMnemonic, password);
+      rs = await revealableSeedFromTonMnemonic(
+        realMnemonic,
+        password,
+        getPbkdf2KdfParamsForNonDbTx(),
+      );
     } catch {
       throw new InvalidMnemonic();
     }
 
-    const tonMnemonicFromRs = await tonMnemonicFromEntropy(rs, password);
+    const tonMnemonicFromRs = await tonMnemonicFromEntropy(
+      rs,
+      password,
+      getPbkdf2KdfParamsForNonDbTx(),
+    );
     if (realMnemonic !== tonMnemonicFromRs) {
       throw new InvalidMnemonic();
     }
@@ -5394,6 +5411,7 @@ class ServiceAccount extends ServiceBase {
       parentMnemonic = await mnemonicFromEntropy(
         parentCredential.credential,
         password,
+        getPbkdf2KdfParamsForNonDbTx(),
       );
       realMnemonic = deriveBotMnemonic(parentMnemonic, index);
 
@@ -5403,7 +5421,12 @@ class ServiceAccount extends ServiceBase {
 
       let rs: IBip39RevealableSeedEncryptHex;
       try {
-        rs = await revealableSeedFromMnemonic(realMnemonic, password);
+        rs = await revealableSeedFromMnemonic(
+          realMnemonic,
+          password,
+          undefined,
+          getPbkdf2KdfParamsForNonDbTx(),
+        );
       } catch {
         throw new InvalidMnemonic();
       }
@@ -6564,6 +6587,7 @@ class ServiceAccount extends ServiceBase {
       const mnemonicRaw = await mnemonicFromEntropy(
         credential.credential,
         password,
+        getPbkdf2KdfParamsForNonDbTxNoCache(),
       );
       const mnemonic =
         await this.backgroundApi.servicePassword.encodeSensitiveText({
@@ -6611,6 +6635,7 @@ class ServiceAccount extends ServiceBase {
     const mnemonicRaw = await mnemonicFromEntropy(
       credential.credential,
       password,
+      getPbkdf2KdfParamsForNonDbTxNoCache(),
     );
     const mnemonic =
       await this.backgroundApi.servicePassword.encodeSensitiveText({
@@ -6639,6 +6664,7 @@ class ServiceAccount extends ServiceBase {
     const mnemonicRaw = await tonMnemonicFromEntropy(
       credential.credential,
       password,
+      getPbkdf2KdfParamsForNonDbTxNoCache(),
     );
     const mnemonic =
       await this.backgroundApi.servicePassword.encodeSensitiveText({

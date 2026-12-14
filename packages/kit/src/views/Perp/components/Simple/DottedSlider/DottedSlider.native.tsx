@@ -107,6 +107,7 @@ export function DottedSlider({
   max = 100,
   segments,
   disabled = false,
+  dimWhenDisabled = true,
   activeColor,
   fillColors,
   fillBackgroundColor,
@@ -364,8 +365,11 @@ export function DottedSlider({
     [disabled, emit, max, min, position, range, segments, value],
   );
   const containerStyle = useMemo(
-    () => [styles.container, disabled ? styles.disabled : undefined],
-    [disabled],
+    () => [
+      styles.container,
+      disabled && dimWhenDisabled ? styles.disabled : undefined,
+    ],
+    [disabled, dimWhenDisabled],
   );
   const trackStyle = useMemo(
     () => [styles.track, { backgroundColor: theme.neutral2.val }],
