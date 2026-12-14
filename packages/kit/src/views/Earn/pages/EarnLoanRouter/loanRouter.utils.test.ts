@@ -22,7 +22,6 @@ import {
   isLoanPlanStopped,
   isSameReserve,
   listLoanSelectNetworks,
-  loanFundingGroup,
   parseLoanFigure,
   pickLoanBarPrices,
   pickLoanBorrowPick,
@@ -1634,33 +1633,6 @@ describe('confirmed supply position reconciliation', () => {
         current: '100000000.00000001',
       }),
     ).toBe(true);
-  });
-});
-
-describe('loan market execution group', () => {
-  it('groups loan funding and transactions by destination account and market', () => {
-    const marketScope = {
-      accountId: 'account-1',
-      networkId: 'evm--1',
-      address: '0xABC',
-      provider: 'AAVE',
-      marketAddress: '0xDEF',
-    };
-    const group = loanFundingGroup(marketScope);
-    expect(group).toBe(
-      loanFundingGroup({
-        ...marketScope,
-        address: '0xabc',
-        provider: 'aave',
-        marketAddress: '0xdef',
-      }),
-    );
-    expect(group).not.toBe(
-      loanFundingGroup({ ...marketScope, accountId: 'account-2' }),
-    );
-    expect(group).not.toBe(
-      loanFundingGroup({ ...marketScope, marketAddress: '0x123' }),
-    );
   });
 });
 

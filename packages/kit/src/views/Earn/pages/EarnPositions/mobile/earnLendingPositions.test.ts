@@ -427,13 +427,22 @@ describe('withLendingMarketPositions', () => {
     };
     const entry = { ...loan, reserves: otherSupply };
     expect(getPortfolioEarnings24h(response, [entry])).toBe('0.19');
+    // What the loan costs in a day comes off (the user, 11-30: earnings
+    // count the interest paid on debt; QA 047)
+    otherSupply.borrowed.assets[0].apyDetail = { apy: '3.65' };
+    expect(getPortfolioEarnings24h(response, [entry])).toBe('0.18');
+    otherSupply.borrowed.assets[0].apyDetail = { apy: '' };
+    // A supply at no stated rate earns nothing known: it does not leave the
+    // whole estimate unknown (QA 046)
     otherSupply.supplied.assets[1].apyDetail.apy = '';
-    expect(getPortfolioEarnings24h(response, [entry])).toBeUndefined();
+    expect(getPortfolioEarnings24h(response, [entry])).toBe('0.18');
     expect(
       getPortfolioEarnings24h(response, [
         { ...entry, accountIdentityUnverified: true },
       ]),
     ).toBeUndefined();
+    // A vault the server could not read fails that vault, not the estimate
+    // of every other position (QA 046, 052)
     expect(
       getPortfolioEarnings24h(
         {
@@ -442,7 +451,7 @@ describe('withLendingMarketPositions', () => {
         },
         [],
       ),
-    ).toBeUndefined();
+    ).toBe('0.18');
     expect(
       getPortfolioEarnings24h(
         {
