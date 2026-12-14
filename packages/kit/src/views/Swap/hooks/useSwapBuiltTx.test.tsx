@@ -2078,12 +2078,14 @@ describe('useSwapBuildTx review rebuild', () => {
             lockedUserNonce: 7,
           }),
           reviewQuoteValidUntil: expect.any(Number),
+          useDefaultRpc: true,
         }),
       );
       expect(mockSignAndSendTransaction).toHaveBeenNthCalledWith(
         2,
         expect.objectContaining({
           gasAccountUiState: undefined,
+          useDefaultRpc: true,
         }),
       );
       for (const [index, fee] of userPaid.txFees.entries()) {
@@ -2134,7 +2136,36 @@ describe('useSwapBuildTx review rebuild', () => {
         expect.objectContaining({ gasAccountEnabled: false }),
       );
       expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+      for (const [params] of mockSignAndSendTransaction.mock.calls) {
+        expect(params).not.toMatchObject({ useDefaultRpc: true });
+      }
     });
+
+    it.each([
+      ['both fees increase', '100000', '460000', '1.12'],
+      ['only approve increases', '60000', '220000', '0.56'],
+      ['only swap increases', '40000', '240000', '0.56'],
+    ])(
+      'returns to review before signing when %s',
+      async (_, approve, swap, total) => {
+        const { confirm, state } = await reviewApprovalSwap();
+        mockBatchEstimateFee.mockResolvedValueOnce(userPaid);
+        await confirm();
+        mockBatchEstimateFee.mockResolvedValue({
+          ...userPaid,
+          txFees: [approve, swap].map((gasLimit) => ({
+            payer: 'user',
+            gas: [{ gasLimit, gasPrice: '2' }],
+          })),
+        });
+        await confirm();
+        expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+        expect(state().preSwapData.reviewRequiresConfirmation).toBe(true);
+        expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe(total);
+        await confirm();
+        expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+      },
+    );
 
     it('blocks even approve when the balance only covers the first fee', async () => {
       const { confirm, state } = await reviewApprovalSwap();
@@ -2146,6 +2177,37 @@ describe('useSwapBuildTx review rebuild', () => {
       expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.56');
       expect(state().preSwapData.stepBeforeActionsError).toBe(true);
       expect(mockSignAndSendTransaction).not.toHaveBeenCalled();
+    });
+
+    it('rechecks the displayed EIP-1559 fee after rejection even when caps are unchanged', async () => {
+      const { confirm, state } = await reviewApprovalSwap();
+      const estimate = (baseFeePerGas: string) => ({
+        common: gasCommon,
+        txFees: ['50000', '230000'].map((gasLimit) => ({
+          payer: 'user',
+          gasEIP1559: [
+            {
+              gasLimit,
+              baseFeePerGas,
+              maxPriorityFeePerGas: '1',
+              maxFeePerGas: '5',
+            },
+          ],
+        })),
+      });
+      mockSignAndSendTransaction.mockRejectedValueOnce({ code: 40_213 });
+      mockBatchEstimateFee
+        .mockResolvedValueOnce(sponsored())
+        .mockResolvedValueOnce(estimate('1'))
+        .mockResolvedValueOnce(estimate('2'))
+        .mockResolvedValueOnce(estimate('1'));
+      await confirm();
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.56');
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(1);
+      expect(state().preSwapData.netWorkFee?.gasFeeFiatValue).toBe('0.84');
+      await confirm();
+      expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(3);
     });
 
     it('keeps the combined fees visible on an unfunded self-paid preview', async () => {
@@ -2191,11 +2253,16 @@ describe('useSwapBuildTx review rebuild', () => {
       expect(state().steps[0].status).toBe(ESwapStepStatus.FAILED);
     });
 
-    it.each([false, true])(
-      'checks an ambiguous approval before continuing (accepted: %s)',
-      async (accepted) => {
+    it.each(['accepted', 'unconfirmed', 'lookupFailed'])(
+      'checks an ambiguous approval before continuing (%s)',
+      async (outcome) => {
+        const log = jest.spyOn(defaultLogger.app.error, 'log');
         const { confirm, state } = await reviewApprovalSwap();
         mockSignAndSendTransaction.mockRejectedValueOnce({ code: 90_219 });
+        const accepted = outcome === 'accepted';
+        if (outcome === 'lookupFailed') {
+          mockResolveAcceptance.mockRejectedValueOnce(new Error('private'));
+        }
         if (accepted)
           mockResolveAcceptance.mockResolvedValue({
             status: 'accepted',
@@ -2209,10 +2276,14 @@ describe('useSwapBuildTx review rebuild', () => {
           accepted ? 2 : 1,
         );
         if (!accepted) {
+          expect(log).toHaveBeenCalledWith(
+            `[Swap] approvalAcceptance: ${outcome}`,
+          );
           expect(state().steps[0].submitResultUnknown).toBe(true);
           await confirm();
           expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(1);
         }
+        log.mockRestore();
       },
     );
 
@@ -2242,6 +2313,27 @@ describe('useSwapBuildTx review rebuild', () => {
       await confirm();
       expect(mockBatchEstimateFee).toHaveBeenCalledTimes(3);
       expect(mockSignAndSendTransaction).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps batch transaction data and amounts out of refresh and fallback logs', async () => {
+      const emit = jest.spyOn(defaultLogger.swap.swapEstimateFee, '_emitLog');
+      const { confirm } = await reviewApprovalSwap();
+      mockBatchEstimateFee
+        .mockResolvedValueOnce(sponsored('2020-01-01T00:00:00Z'))
+        .mockResolvedValueOnce(sponsored())
+        .mockRejectedValueOnce(new Error('private-estimate-error'));
+      mockSignAndSendTransaction.mockRejectedValueOnce({ code: 40_213 });
+      await confirm();
+      expect(emit).toHaveBeenCalledTimes(4);
+      for (const [, [payload]] of emit.mock.calls) {
+        expect(payload).toMatchObject({ isBatch: true });
+        expect(payload).not.toHaveProperty('fromTokenAmount');
+        expect(payload).not.toHaveProperty('toTokenAmount');
+        expect(payload).not.toHaveProperty('router');
+        expect(payload).not.toHaveProperty('encodedTx');
+        expect(JSON.stringify(payload)).not.toContain('private-');
+      }
+      emit.mockRestore();
     });
 
     it('refreshes both nonces once when the sponsor reports a stale nonce', async () => {

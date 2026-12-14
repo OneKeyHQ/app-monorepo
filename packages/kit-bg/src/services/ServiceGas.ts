@@ -27,6 +27,10 @@ import type {
   ISubsidySummary,
 } from '@onekeyhq/shared/types/subsidy';
 
+import {
+  devSettingsPersistAtom,
+  getDevSettingsSwapGasAccountApproveSequenceEnabled,
+} from '../states/jotai/atoms/devSettings';
 import { settingsPersistAtom } from '../states/jotai/atoms/settings';
 import { vaultFactory } from '../vaults/factory';
 import { FIL_MIN_BASE_FEE } from '../vaults/impls/fil/utils';
@@ -203,8 +207,14 @@ class ServiceGas extends ServiceBase {
     ) {
       return undefined;
     }
-    const { useGasAccountByDefault } = await settingsPersistAtom.get();
-    if (useGasAccountByDefault === false) {
+    const [{ useGasAccountByDefault }, devSettings] = await Promise.all([
+      settingsPersistAtom.get(),
+      devSettingsPersistAtom.get(),
+    ]);
+    if (
+      useGasAccountByDefault === false ||
+      !getDevSettingsSwapGasAccountApproveSequenceEnabled(devSettings)
+    ) {
       return undefined;
     }
     return {
@@ -267,6 +277,7 @@ class ServiceGas extends ServiceBase {
 
     const { accountId, networkId, encodedTxs } = params;
     const client = await this.getClient(EServiceEndpointEnum.Wallet);
+    const headers = await this.getGasAccountRequestHeaders({ accountId });
     const gasAccountRequest = await this.buildGasAccountBatchRequest(params);
 
     const resp = await client.post<IServerBatchEstimateFeeResponse>(
@@ -278,7 +289,7 @@ class ServiceGas extends ServiceBase {
       },
       {
         signal: controller.signal,
-        headers: await this.getGasAccountRequestHeaders({ accountId }),
+        headers,
       },
     );
 

@@ -342,15 +342,38 @@ function isSwapSendCancelled(error: unknown, accountId?: string) {
   );
 }
 
+function getReviewFee({ gasInfo, txSize }: ISwapGasFeeInfo) {
+  return calculateFeeForSend({
+    feeInfo: gasInfo as IFeeInfoUnit,
+    nativeTokenPrice: gasInfo.common?.nativeTokenPrice ?? 0,
+    txSize,
+  });
+}
+
+function isBatchWithinReviewedFees(
+  reviewed: ISwapGasFeeInfo[] | undefined,
+  fresh: ISwapGasFeeInfo[],
+) {
+  if (reviewed?.length !== fresh.length) return false;
+  // Each signature has its own cap. The displayed EIP-1559 estimate can
+  // also rise without a change to either cap.
+  let displayDelta = new BigNumber(0);
+  for (const [index, leg] of fresh.entries()) {
+    const before = getReviewFee(reviewed[index]);
+    const after = getReviewFee(leg);
+    if (!new BigNumber(after.totalNative).lte(before.totalNative)) return false;
+    displayDelta = displayDelta
+      .plus(after.totalNativeMinForDisplay)
+      .minus(before.totalNativeMinForDisplay);
+  }
+  return displayDelta.lte(0);
+}
+
 function buildReviewNetworkFee(gasInfos: ISwapGasFeeInfo[]) {
-  const total = gasInfos.reduce((sum, { gasInfo, txSize }) => {
-    const { totalFiatMinForDisplay } = calculateFeeForSend({
-      feeInfo: gasInfo as IFeeInfoUnit,
-      nativeTokenPrice: gasInfo.common?.nativeTokenPrice ?? 0,
-      txSize,
-    });
-    return sum.plus(totalFiatMinForDisplay);
-  }, new BigNumber(0));
+  const total = gasInfos.reduce(
+    (sum, leg) => sum.plus(getReviewFee(leg).totalFiatMinForDisplay),
+    new BigNumber(0),
+  );
   return {
     gasInfos,
     gasFeeFiatValue: total.isZero() ? undefined : total.toFixed(),
@@ -1478,6 +1501,9 @@ export function useSwapBuildTx({
             return await backgroundApiProxy.serviceSend.signAndSendTransaction({
               ...sendTxParams,
               gasAccountUiState: uiState,
+              // Only approval carries the quote, but both legs use its RPC.
+              useDefaultRpc:
+                !!sequenceQuote || gasInfo.gasAccountSequenceFunded,
               reviewQuoteValidUntil:
                 sequenceDeadline === undefined
                   ? reviewDeadline
@@ -2102,7 +2128,7 @@ export function useSwapBuildTx({
               networkId,
               accountId,
               getSwapReviewErrorMessage(error),
-              JSON.stringify(encodedTxs),
+              undefined,
               swapInfo,
               true,
             );
@@ -2113,7 +2139,7 @@ export function useSwapBuildTx({
           networkId,
           accountId,
           undefined,
-          JSON.stringify(encodedTxs),
+          undefined,
           swapInfo,
           true,
         );
@@ -2323,8 +2349,14 @@ export function useSwapBuildTx({
           const balance = await checkBatchBalance(batch.gasInfos);
           const isSufficient =
             balance.isSufficient && balance.nativeBalance !== undefined;
-          if (batchFeePayer === 'gasAccount' || !isSufficient) {
-            if (isSufficient && reviewGuard?.isCurrent()) {
+          const lostSponsor = batchFeePayer === 'gasAccount';
+          if (
+            lostSponsor ||
+            !isSufficient ||
+            (batchFeePayer === 'user' &&
+              !isBatchWithinReviewedFees(stepGasInfos, batch.gasInfos))
+          ) {
+            if (lostSponsor && isSufficient && reviewGuard?.isCurrent()) {
               Toast.error({
                 title: intl.formatMessage({
                   id: ETranslations.wallet_gas_sponsor_unavailable_switched_to_network_fee__msg,
@@ -2393,8 +2425,18 @@ export function useSwapBuildTx({
                   accountId,
                   expectedAccountAddress: fromUserAddress,
                 })
-                .catch(() => undefined);
-              if (fact?.status !== 'accepted') throw error;
+                .catch(() => {
+                  defaultLogger.app.error.log(
+                    '[Swap] approvalAcceptance: lookupFailed',
+                  );
+                  throw error;
+                });
+              if (fact?.status !== 'accepted') {
+                defaultLogger.app.error.log(
+                  '[Swap] approvalAcceptance: unconfirmed',
+                );
+                throw error;
+              }
               if (fact.sourceTxFailed) {
                 updateExecutionState((prev) =>
                   updateSwapReviewStep({

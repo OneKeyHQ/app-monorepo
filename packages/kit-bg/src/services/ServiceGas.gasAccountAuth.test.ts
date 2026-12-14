@@ -51,6 +51,8 @@ jest.mock('../vaults/impls/fil/utils', () => ({
 }));
 
 // eslint-disable-next-line import/first
+import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
+// eslint-disable-next-line import/first
 import { settingsPersistAtom } from '../states/jotai/atoms/settings';
 // eslint-disable-next-line import/first
 import { vaultFactory } from '../vaults/factory';
@@ -196,7 +198,33 @@ describe('ServiceGas batchEstimateFee Gas Account sequence request (OK-68612)', 
   beforeEach(() => {
     jest.clearAllMocks();
     (settingsPersistAtom.get as unknown as jest.Mock).mockResolvedValue({});
+    jest
+      .spyOn(devSettingsPersistAtom, 'get')
+      .mockResolvedValue({ enabled: true });
   });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    { enabled: false },
+    { enabled: true, settings: { disableSwapGasAccountApproveSequence: true } },
+  ])(
+    'ignores a stale sponsorship request with background settings %j',
+    async (settings) => {
+      const { service, post } = createService({});
+      mockGetOneKeyIdAuthHeaders.mockImplementationOnce(async () => {
+        jest.mocked(devSettingsPersistAtom.get).mockResolvedValue(settings);
+        return {};
+      });
+      await service.batchEstimateFee(sequenceParams);
+      expect(requestBody(post)).toEqual({
+        networkId,
+        encodedTxList: [approveTx, swapTx],
+      });
+    },
+  );
 
   it('sends the four Gas Account fields and integer leg nonces', async () => {
     const { service, post } = createService({ authToken: 'token-a' });
