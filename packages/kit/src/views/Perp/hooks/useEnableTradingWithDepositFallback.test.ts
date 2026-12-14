@@ -18,7 +18,7 @@ type IMockShowEnableTradingStepsDialogParams = {
 
 const mockEnableTrading = jest.fn<
   Promise<IPerpsActiveAccountStatusAtom | undefined>,
-  []
+  [unknown]
 >();
 const mockCheckPerpsAccountStatus = jest.fn<Promise<void>, []>();
 const mockRefreshHyperLiquidAgentPasswordStatus = jest.fn<
@@ -50,6 +50,7 @@ function buildPerpsAccountStatus(
     accountNotSupport: false,
     accountAddress: '0xabc',
     details: {
+      signingMode: 'agent',
       activatedOk,
       agentOk: true,
       referralCodeOk: true,
@@ -72,7 +73,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockRefreshHyperLiquidAgentPasswordStatus(),
     },
     serviceHyperliquid: {
-      enableTrading: () => mockEnableTrading(),
+      enableTrading: (selection: unknown) => mockEnableTrading(selection),
       checkPerpsAccountStatus: () => mockCheckPerpsAccountStatus(),
     },
   },
@@ -83,6 +84,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     get: () => Promise.resolve(mockLatestPerpsAccountStatus),
   },
   usePerpsActiveAccountAtom: () => [mockPerpsAccount],
+  usePerpsActiveAccountStatusAtom: () => [mockLatestPerpsAccountStatus],
 }));
 
 jest.mock('@onekeyhq/shared/src/errors/utils/errorToastUtils', () => ({
@@ -122,7 +124,7 @@ describe('useRequestEnableTradingWithDepositFallback', () => {
       indexedAccountId: null,
       accountAddress: '0xabc',
     };
-    mockLatestPerpsAccountStatus = undefined;
+    mockLatestPerpsAccountStatus = buildPerpsAccountStatus(true);
     mockCheckPerpsAccountStatus.mockResolvedValue(undefined);
     mockShowDepositWithdrawModal.mockResolvedValue(undefined);
     mockShowHyperliquidTermsDialog.mockResolvedValue(true);
@@ -191,6 +193,32 @@ describe('useRequestEnableTradingWithDepositFallback', () => {
     expect(mockEnableTrading).toHaveBeenCalledTimes(2);
   });
 
+  it('binds a direct enable request to the initiating wallet and mode', async () => {
+    mockEnableTrading.mockResolvedValue(undefined);
+    const { result, rerender } = renderHook(() =>
+      useRequestEnableTradingWithDepositFallback(),
+    );
+    const enable = result.current;
+    mockPerpsAccount = {
+      ...mockPerpsAccount,
+      accountId: 'hd-2',
+      accountAddress: '0xdef',
+    };
+    if (mockLatestPerpsAccountStatus?.details) {
+      mockLatestPerpsAccountStatus.details.signingMode = 'main';
+    }
+    rerender({});
+    await act(async () => {
+      await enable();
+    });
+    expect(mockEnableTrading).toHaveBeenCalledWith({
+      accountId: 'hd-1',
+      accountAddress: '0xabc',
+      mode: 'agent',
+      requireCurrentMode: true,
+    });
+  });
+
   it('starts a separate in-flight request after the account changes', async () => {
     const pendingResolvers: Array<
       (status: IPerpsActiveAccountStatusAtom) => void
@@ -237,6 +265,11 @@ describe('useRequestEnableTradingWithDepositFallback', () => {
 describe('useEnableTradingWithDepositFallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPerpsAccount = {
+      accountId: 'hd-1',
+      indexedAccountId: null,
+      accountAddress: '0xabc',
+    };
     mockLatestPerpsAccountStatus = {
       ...buildPerpsAccountStatus(true),
       canTrade: false,
@@ -289,6 +322,27 @@ describe('useEnableTradingWithDepositFallback', () => {
       expect(mockEnableTrading).not.toHaveBeenCalled();
     },
   );
+
+  it('binds a recovered main mode when a direct approval is still required', async () => {
+    mockEnableTrading.mockResolvedValue(undefined);
+    const status = buildPerpsAccountStatus(true);
+    status.canTrade = false;
+    mockLatestPerpsAccountStatus = { ...status, details: undefined };
+    mockCheckPerpsAccountStatus.mockImplementationOnce(async () => {
+      if (status.details) status.details.signingMode = 'main';
+      mockLatestPerpsAccountStatus = status;
+    });
+    const { result } = renderHook(() => useEnableTradingWithDepositFallback());
+    await act(async () => {
+      await result.current();
+    });
+    expect(mockEnableTrading).toHaveBeenCalledWith({
+      accountId: 'hd-1',
+      accountAddress: '0xabc',
+      mode: 'main',
+      requireCurrentMode: true,
+    });
+  });
 
   it('uses the requested agent mode even if main trading is already enabled', async () => {
     const status = buildPerpsAccountStatus(true);

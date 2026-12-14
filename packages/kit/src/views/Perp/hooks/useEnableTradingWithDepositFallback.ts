@@ -7,6 +7,7 @@ import {
   type IPerpsSigningMode,
   perpsActiveAccountStatusAtom,
   usePerpsActiveAccountAtom,
+  usePerpsActiveAccountStatusAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 
@@ -90,19 +91,37 @@ export function useConfirmHyperliquidTerms() {
 }
 
 export function useRequestEnableTrading() {
+  const [{ accountId, accountAddress }] = usePerpsActiveAccountAtom();
+  const [{ details }] = usePerpsActiveAccountStatusAtom();
+  const initialMode = details?.signingMode;
   return useCallback(
     async (
       signing?: IRequestEnableTradingWithDepositFallbackOptions['signing'],
     ): Promise<IPerpsActiveAccountStatusAtom | undefined> => {
       try {
+        let selection = signing;
+        if (!selection) {
+          // Keep the initiating wallet through terms and IPC waits. Only a
+          // missing mode can be supplied by the status retry.
+          const mode =
+            initialMode ??
+            (await perpsActiveAccountStatusAtom.get())?.details?.signingMode;
+          if (!accountId || !accountAddress || !mode) return undefined;
+          selection = {
+            accountId,
+            accountAddress,
+            mode,
+            requireCurrentMode: true,
+          };
+        }
         return await errorToastUtils.withErrorAutoToast(() =>
-          backgroundApiProxy.serviceHyperliquid.enableTrading(signing),
+          backgroundApiProxy.serviceHyperliquid.enableTrading(selection),
         );
       } catch {
         return undefined;
       }
     },
-    [],
+    [accountAddress, accountId, initialMode],
   );
 }
 

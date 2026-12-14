@@ -84,6 +84,7 @@ const orderOpen = jest.fn();
 const submitOrder = jest.fn().mockResolvedValue(undefined);
 const showDepositWithdrawModal = jest.fn();
 const selectedWalletIdAtom = atom('wallet-a');
+const activeSignerAtom = atom({ accountId: 'wallet-a', signingMode: 'main' });
 const accountA = '0x1111111111111111111111111111111111111111';
 const activeAddress = accountA;
 const testStore = createStore();
@@ -520,11 +521,20 @@ const mocks = {
       get: async () => ({ mobileTradingMode: mobileMode }),
     },
     usePerpsCommonConfigPersistAtom: () => [{ perpConfigCommon }],
-    usePerpsActiveAccountStatusAtom: () => [{ canTrade: true }],
+    usePerpsActiveAccountStatusAtom: () => [
+      {
+        canTrade: true,
+        details: useAtomValue(activeSignerAtom, { store: testStore }),
+      },
+    ],
     usePerpsActiveAccountEnableTradingModeAtom: () => [{}],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     usePerpsActiveAccountAtom: () => [
-      { accountId: 'wallet-a', accountAddress: activeAddress },
+      {
+        accountId: useAtomValue(activeSignerAtom, { store: testStore })
+          .accountId,
+        accountAddress: activeAddress,
+      },
     ],
     usePerpsActiveAccountSummaryAtom: () => [{ accountAddress: accountA }],
     usePerpsActiveAssetAtom: () => [
@@ -655,6 +665,10 @@ const { default: PerpSimpleOrder } =
 
 beforeEach(() => {
   testStore.set(selectedWalletIdAtom, 'wallet-a');
+  testStore.set(activeSignerAtom, {
+    accountId: 'wallet-a',
+    signingMode: 'main',
+  });
   testStore.set(positionsAtom(), {
     accountAddress: activeAddress,
     activePositions: [],
@@ -1582,6 +1596,45 @@ describe('Easy orders at the exchange SDK', () => {
           ],
         }),
       );
+    },
+  );
+
+  it.each(['refresh', 'wallet', 'mode'])(
+    'keeps a Pro limit confirmation only for the original signer after a same-address %s update',
+    async (change) => {
+      const { showOrderConfirmDialog: show } = jest.requireActual<
+        typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+      >('../components/TradingPanel/modals/OrderConfirmModal');
+      const { tradingFormAtom } =
+        await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+      testStore.set(activeSignerAtom, {
+        accountId: change === 'wallet' ? 'wallet-b' : 'wallet-a',
+        signingMode: change === 'mode' ? 'agent' : 'main',
+      });
+      show({
+        sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+        intl: createIntl({ locale: 'en', onError: () => {} }),
+        expectedCoin: 'BTC',
+        expectedAccountAddress: accountA,
+        formData: {
+          ...testStore.get(tradingFormAtom()),
+          type: 'limit',
+          price: '52000',
+          size: '0.00192',
+        },
+      });
+      const dialog = render(<>{dialogContent}</>);
+      const confirm = dialog.getByTestId('perp-btn');
+      await act(async () =>
+        testStore.set(activeSignerAtom, {
+          accountId: 'wallet-a',
+          signingMode: 'main',
+        }),
+      );
+      expect(confirm.isConnected).toBe(change === 'refresh');
+      await act(async () => fireEvent.click(confirm));
+      expect(sdkOrder).toHaveBeenCalledTimes(change === 'refresh' ? 1 : 0);
+      expect(dialog.queryByTestId('perp-btn')).toBeNull();
     },
   );
 

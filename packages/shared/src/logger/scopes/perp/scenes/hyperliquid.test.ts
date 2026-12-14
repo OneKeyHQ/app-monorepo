@@ -1,3 +1,4 @@
+import { AgentLifeCycleScene } from './agentLifeCycle';
 import { HyperLiquidScene, stripSensitiveFields } from './hyperliquid';
 
 const accountAddress = '0x1111111111111111111111111111111111111111';
@@ -55,6 +56,95 @@ describe('hyperliquid log payload', () => {
     );
   });
 
+  test('keeps only diagnostic fields on failed exchange events', () => {
+    const message = `User ${accountAddress} must deposit for ${exchangeAccountAddress}`;
+    const payload = stripSensitiveFields({
+      accountAddress,
+      exchangeAccountAddress,
+      walletType: 'hd',
+      status: 'fail',
+      duration: 9,
+      errorCode: '400',
+      request: { orders: [] },
+      extra: { message },
+      response: { status: 'err', response: message },
+      error: { message, response: { message } },
+    });
+    expect(payload).toEqual({
+      walletType: 'hd',
+      status: 'fail',
+      duration: 9,
+      errorCode: '400',
+    });
+  });
+
+  test.each(['approveAgent', 'removeAgent'] as const)(
+    'omits agent identity from %s',
+    (event) => {
+      const scene = new HyperLiquidScene();
+      const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+      scene[event]({
+        accountAddress,
+        exchangeAccountAddress,
+        walletType: 'hd',
+        status: 'success',
+        duration: 5,
+        request: {
+          agent: exchangeAccountAddress,
+          agentName: accountAddress,
+          authorize: true,
+        },
+        extra: { requestPayload: { agentAddress: exchangeAccountAddress } },
+      });
+      expect(emit).toHaveBeenCalledWith(
+        event,
+        [
+          {
+            walletType: 'hd',
+            status: 'success',
+            duration: 5,
+            extra: {
+              operation: event === 'approveAgent' ? 'authorize' : 'remove',
+            },
+          },
+        ],
+        [expect.objectContaining({ type: 'server' })],
+      );
+    },
+  );
+
+  test('keeps grant details anonymous in local and server lifecycle events', () => {
+    const scene = new AgentLifeCycleScene();
+    const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+    scene.trackReason({
+      reason: 'agent_address_mismatch',
+      accountAddress,
+      accountId: 'hd-1',
+      statusDetails: {
+        agentAddress: accountAddress,
+        agentName: accountAddress,
+        chainAgentAddress: accountAddress,
+        localAgentAddress: exchangeAccountAddress,
+        errorMessage: `Unknown ${accountAddress}`,
+        agentOk: false,
+        extraAgentsCount: 2,
+      },
+    });
+    expect(emit).toHaveBeenCalledWith(
+      'trackReason',
+      [
+        {
+          reason: 'agent_address_mismatch',
+          statusDetails: { agentOk: false, extraAgentsCount: 2 },
+        },
+      ],
+      [
+        expect.objectContaining({ type: 'local' }),
+        expect.objectContaining({ type: 'server' }),
+      ],
+    );
+  });
+
   test.each(['success', 'fail'] as const)(
     'omits both wallet addresses from %s trigger order events',
     (status) => {
@@ -82,8 +172,10 @@ describe('hyperliquid log payload', () => {
             walletType: 'hd',
             status,
             duration: 12,
-            request,
-            extra: { originalParams: { assetId: 1 } },
+            ...(status === 'success' && {
+              request,
+              extra: { originalParams: { assetId: 1 } },
+            }),
           },
         ],
         [expect.objectContaining({ type: 'server' })],
@@ -134,7 +226,7 @@ describe('hyperliquid log payload', () => {
       accountAddress,
       exchangeAccountAddress,
       walletType: 'hd',
-      status: 'fail',
+      status: 'success',
       duration: 3,
       request: { cancels: [] },
       extra: {

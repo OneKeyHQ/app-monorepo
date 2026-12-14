@@ -62,10 +62,32 @@ export type IPerpAgentLifeCycleTrackReasonParams = {
 export class AgentLifeCycleScene extends BaseScene {
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public trackReason(params: IPerpAgentLifeCycleTrackReasonParams) {
-    const { accountAddress, accountId, ...rest } = params;
-    void accountAddress;
-    void accountId;
-    return rest;
+  public trackReason(
+    params: IPerpAgentLifeCycleTrackReasonParams,
+  ): Pick<
+    IPerpAgentLifeCycleTrackReasonParams,
+    'reason' | 'isEnableTradingTrigger' | 'statusDetails'
+  > {
+    const { reason, isEnableTradingTrigger, statusDetails: details } = params;
+    return {
+      reason,
+      isEnableTradingTrigger,
+      statusDetails: details && {
+        activatedOk: details.activatedOk,
+        agentOk: details.agentOk,
+        referralCodeOk: details.referralCodeOk,
+        builderFeeOk: details.builderFeeOk,
+        internalRebateBoundOk: details.internalRebateBoundOk,
+        stage: details.stage,
+        validUntil: details.validUntil,
+        extraAgentsCount: details.extraAgentsCount,
+        removeResultStatus: details.removeResultStatus,
+        configVersionOld: details.configVersionOld,
+        configVersionNew: details.configVersionNew,
+        expectMaxBuilderFee: details.expectMaxBuilderFee,
+        currentMaxBuilderFee: details.currentMaxBuilderFee,
+        approveResultStatus: details.approveResultStatus,
+      },
+    };
   }
 }

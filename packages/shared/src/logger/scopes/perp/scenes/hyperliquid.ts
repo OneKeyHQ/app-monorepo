@@ -98,12 +98,35 @@ function omitSensitiveAccountKeys(value: unknown): unknown {
 
 export type IHyperLiquidServerLogPayload<TRequest, TResponse> = Omit<
   IHyperLiquidLogParams<TRequest, TResponse>,
-  'accountAddress' | 'exchangeAccountAddress'
->;
+  'accountAddress' | 'exchangeAccountAddress' | 'request'
+> & { request?: TRequest };
+
+function getEventOutcome({
+  walletType,
+  status,
+  duration,
+  errorCode,
+}: IHyperLiquidLogResult & { walletType: string }) {
+  return {
+    walletType,
+    status,
+    duration,
+    ...(errorCode && { errorCode: redactErrorMessageForLocalLog(errorCode) }),
+  };
+}
 
 export function stripSensitiveFields<TRequest, TResponse>(
   params: IHyperLiquidLogParams<TRequest, TResponse>,
 ): IHyperLiquidServerLogPayload<TRequest, TResponse> {
+  // The exchange can echo the wallet or signer in multiple error fields.
+  if (params.status === 'fail') {
+    return {
+      ...getEventOutcome(params),
+      isFirstTime: params.isFirstTime,
+      tradingUiMode: params.tradingUiMode,
+      deviceType: params.deviceType,
+    };
+  }
   const { accountAddress, exchangeAccountAddress, extra, ...rest } = params;
   void accountAddress;
   void exchangeAccountAddress;
@@ -205,7 +228,10 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return {
+      ...getEventOutcome(params),
+      extra: { operation: params.request.authorize ? 'authorize' : 'revoke' },
+    };
   }
 
   @LogToServer()
@@ -215,7 +241,7 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return { ...getEventOutcome(params), extra: { operation: 'remove' } };
   }
 
   @LogToServer()

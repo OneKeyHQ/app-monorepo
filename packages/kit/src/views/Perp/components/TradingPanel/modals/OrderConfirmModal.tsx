@@ -40,6 +40,7 @@ import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiCon
 import {
   EJotaiContextStoreNames,
   usePerpsActiveAccountAtom,
+  usePerpsActiveAccountStatusAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
@@ -306,10 +307,16 @@ function OrderConfirmContent({
   const [isPreparingEnableTrading, setIsPreparingEnableTrading] =
     useState(false);
   const [perpsAccount] = usePerpsActiveAccountAtom();
+  const [{ details }] = usePerpsActiveAccountStatusAtom();
   const currentAccountKey = useMemo(
     () => getOrderConfirmAccountKey(perpsAccount),
     [perpsAccount],
   );
+  // Another extension page can switch signers without changing the address.
+  const [openingSigner] = useState(() => ({
+    accountKey: currentAccountKey,
+    mode: details?.signingMode,
+  }));
   const currentAccountKeyRef = useRef(currentAccountKey);
   useLayoutEffect(() => {
     isDialogClosedRef.current = false;
@@ -324,6 +331,8 @@ function OrderConfirmContent({
   const selectionResolved = useIsPerpsAccountSelectionResolved();
   const accountMatchesSnapshot =
     (tradingUiMode !== 'simple' || selectionResolved) &&
+    currentAccountKey === openingSigner.accountKey &&
+    details?.signingMode === openingSigner.mode &&
     !!expectedAccountAddress &&
     perpsAccount.accountAddress?.toLowerCase() ===
       expectedAccountAddress.toLowerCase();
