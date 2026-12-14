@@ -108,9 +108,11 @@ export enum ESwapQuoteKind {
 }
 
 export enum ESwapQuoteSource {
-  EARN = 'earn',
   MARKET = 'Market',
   SWEEP = 'Sweep',
+  // Lowercase on purpose: the swap server tells Earn's orders apart, their
+  // fee tier included, by this exact value
+  EARN = 'earn',
 }
 
 export enum ESwapSource {

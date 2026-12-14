@@ -53,6 +53,7 @@ import {
   sumPortfolioDeposits,
   sumWalletHoldings,
   summarizeLoanPosition,
+  widenAssetAprWithLending,
 } from './earnDesktopHome.utils';
 import { buildLoanPairs } from './earnDesktopLoans.utils';
 
@@ -2096,13 +2097,81 @@ describe('an open token in the Earn table', () => {
     ],
   ])('keeps the lending option when the protocol is %s', (_label, item) => {
     const kamino = lending('kamino', 'sol--101', '6.10');
-    const offers = buildTokenOffers({
-      protocols: [item],
-      lendingOffers: [kamino],
-      isFixedRate: false,
-    });
-    expect(offers.map((offer) => offer.kind)).toEqual(['protocol', 'lending']);
-    expect(offers[1].key).toBe(kamino.key);
+    const list = (isHeld?: () => boolean) =>
+      buildTokenOffers({
+        protocols: [item],
+        lendingOffers: [kamino],
+        isFixedRate: false,
+        isHeld,
+      });
+    // The list is the ways in, each with the window behind its button: an
+    // option that takes nothing in, or pays nothing, is no row of it (QA 080,
+    // rows with an empty button cell)
+    expect(list().map((offer) => offer.kind)).toEqual(['lending']);
+    expect(list()[0].key).toBe(kamino.key);
+    // Held, it stays: the token's deposited total adds up, and its row opens
+    // the page it is taken out on
+    expect(list(() => true).map((offer) => offer.kind)).toEqual([
+      'protocol',
+      'lending',
+    ]);
+  });
+
+  it('lists a market that pays nothing only where the account supplies it', () => {
+    const idle = lending('aave', 'evm--1', '0');
+    const keys = (offers: (typeof idle)[]) =>
+      buildTokenOffers({
+        protocols: [],
+        lendingOffers: offers,
+        isFixedRate: false,
+      }).map((offer) => offer.key);
+    expect(keys([idle])).toEqual([]);
+    expect(keys([{ ...idle, depositedFiatValue: 12 }])).toEqual([idle.key]);
+  });
+
+  // QA 079: DAI read 0.00% over an Aave row paying 2.31%
+  it("widens a row's rate to cover the lending markets it lists, and leaves the server's own wording within it", () => {
+    const rate = (asset: Parameters<typeof widenAssetAprWithLending>[0]) =>
+      asset.aprInfo?.normal?.text ?? asset.aprWithoutFee;
+    const idle = { aprWithoutFee: '0.00%', rewardUnit: 'APY' as const };
+    expect(
+      rate(widenAssetAprWithLending(idle, [lending('aave', 'evm--1', '2.31')])),
+    ).toBe('2.31%');
+    // Two markets over a protocol that pays nothing: theirs is the range
+    expect(
+      rate(
+        widenAssetAprWithLending(idle, [
+          lending('aave', 'evm--1', '2.31'),
+          lending('aave', 'evm--42161', '1.2'),
+        ]),
+      ),
+    ).toBe('1.20% - 2.31%');
+    // A market inside what the server states changes nothing, color and all
+    const stated = {
+      aprWithoutFee: '4.40%',
+      rewardUnit: 'APY' as const,
+      aprInfo: { normal: { text: '4.40%', color: '$textSuccess' as const } },
+    };
+    expect(
+      widenAssetAprWithLending(stated, [lending('aave', 'evm--1', '1.39')]),
+    ).toBe(stated);
+    expect(widenAssetAprWithLending(stated, [])).toBe(stated);
+    // A stated range grows at the end a market passes
+    const ranged = {
+      aprWithoutFee: '5.88%',
+      rewardUnit: 'APY' as const,
+      minAprInfo: { normal: { text: '3.00%' } },
+      maxAprInfo: { normal: { text: '5.88%' } },
+    };
+    expect(
+      rate(widenAssetAprWithLending(ranged, [lending('aave', 'evm--1', '7')])),
+    ).toBe('3.00% - 7.00%');
+    expect(
+      rate(widenAssetAprWithLending(ranged, [lending('aave', 'evm--1', '1')])),
+    ).toBe('1.00% - 5.88%');
+    expect(
+      widenAssetAprWithLending(ranged, [lending('aave', 'evm--1', '4')]),
+    ).toBe(ranged);
   });
 
   it('keeps to the picked networks', () => {

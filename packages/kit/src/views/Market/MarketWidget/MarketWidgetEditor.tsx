@@ -31,6 +31,7 @@ import type {
   IMarketWidgetSource,
 } from '@onekeyhq/shared/src/modules/MarketWidget/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { shouldShowMarketWidgetBindingHint } from '@onekeyhq/shared/src/utils/marketWidgetUtils';
 
 import {
   getMarketWidgetAddressCollisions,
@@ -297,6 +298,14 @@ const MarketWidgetEditorForm = ({
 
   const isReady = !!editor.state && !editor.privacyMasked;
   const showFooter = isReady && !isPickingAsset;
+  const showBindingHint = shouldShowMarketWidgetBindingHint({
+    isNativeIOS: Boolean(platformEnv.isNativeIOS),
+    kind,
+    routeProfileId,
+    editorSession,
+    instanceNumber: settings?.instanceNumber,
+    unboundCounts: editor.state?.unboundCounts,
+  });
   let title = kind === 'single' ? copy.singleCoin : copy.marketList;
   if (isPickingAsset) title = copy.coin;
   else if (settings?.instanceNumber)
@@ -435,6 +444,13 @@ const MarketWidgetEditorForm = ({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ px: '$5', gap: '$5', pb: '$5' }}
           >
+            {showBindingHint ? (
+              <Notice
+                testID="market-widget-binding-hint"
+                type="info"
+                title={copy.bindingHint}
+              />
+            ) : null}
             {displaySlots.map((asset, index) => (
               <YStack key={index} gap="$2">
                 <SizableText size="$bodyMdMedium">

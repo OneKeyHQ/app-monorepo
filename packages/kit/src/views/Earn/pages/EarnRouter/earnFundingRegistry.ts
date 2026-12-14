@@ -123,6 +123,14 @@ export async function recoverEarnFundingDestination(scope: string) {
   return state;
 }
 
+export async function recoverEarnSwapFunding(scope: string) {
+  const state =
+    await backgroundApiProxy.serviceStaking.recoverEarnSwapFunding(scope);
+  reads.delete(scope);
+  publishFunding(scope, state ?? null);
+  return state;
+}
+
 export function useEarnFunding(scope?: string) {
   useSyncExternalStore(subscribeEarnFunding, getEarnFundingRevision);
   useEffect(() => {
@@ -331,6 +339,31 @@ export async function completeEarnFunding(
   return true;
 }
 
+// A missing acceptance is not proof that a signed transaction was never sent.
+export function isEarnFundingHeld(scope: string) {
+  return Boolean(getEarnFunding(scope));
+}
+
+export function isEarnFundingActive(scope: string) {
+  return active.has(scope);
+}
+
+export async function readHeldEarnFunding(scope: string) {
+  const funding = await refreshEarnFunding(scope);
+  if (funding?.status === 'unknown' && !active.has(scope)) {
+    try {
+      if (funding.destinationRecovery) {
+        await recoverEarnFundingDestination(scope);
+      } else if (funding.swapTxUuid) {
+        await recoverEarnSwapFunding(scope);
+      }
+    } catch {
+      // Preserve the claim if the acceptance service is unavailable.
+    }
+  }
+  return getEarnFunding(scope);
+}
+
 export function reserveEarnFunding(
   scope: string,
   {
@@ -354,6 +387,11 @@ export function reserveEarnFunding(
     retrySafeCancel?: () => Promise<void>;
   } = { id: generateUUID(), claimed: false };
   const attemptId = attempt.id;
+  const abandon = () => {
+    if (active.get(scope) !== attempt) return;
+    active.delete(scope);
+    notifyFundingChange();
+  };
   active.set(scope, attempt);
   notifyFundingChange();
   return {
@@ -398,23 +436,40 @@ export function reserveEarnFunding(
     // nonce: the sender's nonce of the send, so a recheck can tell when it
     // and History's replacements of it can no longer run (PR-30)
     markSubmitted: async (txId: string, options?: { nonce?: number }) => {
-      if (!attempt.claimed || active.get(scope) !== attempt) return;
+      // Also after abandon: the store keeps the hash only while the claim is
+      // still this attempt's
+      if (!attempt.claimed) return;
       const { funding } = await changeFunding(scope, {
         type: 'submitted',
         attemptId,
         txId,
         ...(options?.nonce === undefined ? {} : { nonce: options.nonce }),
+      }).catch((error: unknown) => {
+        // The durable UUID still belongs to this send. Allow recovery on refresh.
+        abandon();
+        throw error;
       });
       const networkId =
         funding?.swapRecovery?.sender.networkId ??
         funding?.destinationRecovery?.networkId;
+      const normalize = (value: string) =>
+        networkId && networkUtils.isEvmNetwork({ networkId })
+          ? value.toLowerCase()
+          : value;
+      // The record's own hash, or one kept beside it for the same send
       const matches =
         funding &&
         'txId' in funding &&
-        (networkId && networkUtils.isEvmNetwork({ networkId })
-          ? funding.txId.toLowerCase() === txId.toLowerCase()
-          : funding.txId === txId);
+        [
+          funding.txId,
+          ...(funding.status === 'submitted'
+            ? (funding.replacements ?? []).map((item) => item.txId)
+            : []),
+        ]
+          .map(normalize)
+          .includes(normalize(txId));
       if (!matches) {
+        abandon();
         throw new OneKeyLocalError(
           'Unable to associate the Earn funding transaction',
         );
@@ -426,47 +481,27 @@ export function reserveEarnFunding(
         await settleEarnFunding(scope, phase.txId, receivedAmount);
       }
     },
-    release: async (options?: { retrySafeCancel?: true }) => {
-      if (active.get(scope) !== attempt) {
-        if (options?.retrySafeCancel)
-          throw new OneKeyLocalError('Earn funding ownership changed');
-        return;
-      }
-      if (options?.retrySafeCancel) {
-        if (attempt.retrySafeCancel) return attempt.retrySafeCancel();
-        let flight: Promise<void> | undefined;
-        const cancel = () => {
-          if (flight) return flight;
-          flight = (async () => {
-            if (active.get(scope) !== attempt) return;
-            const result = await changeFunding(scope, {
-              type: 'cancelled',
-              attemptId,
-            });
-            if (!result.applied && result.funding) {
-              attempt.retrySafeCancel = undefined;
-              throw new OneKeyLocalError('Unable to release Earn funding');
-            }
-            if (active.get(scope) === attempt) {
-              active.delete(scope);
-              notifyFundingChange();
-            }
-          })().finally(() => {
+    abandon,
+    // Called only when nothing was sent. A failed storage write is retried
+    // on refresh, by the same attempt ID and never by a competing tab.
+    release: async () => {
+      if (active.get(scope) !== attempt) return;
+      if (attempt.retrySafeCancel) return attempt.retrySafeCancel();
+      let flight: Promise<void> | undefined;
+      const cancel = () => {
+        if (flight) return flight;
+        flight = changeFunding(scope, { type: 'cancelled', attemptId })
+          .then(abandon)
+          .finally(() => {
             flight = undefined;
           });
-          return flight;
-        };
-        attempt.retrySafeCancel = cancel;
-        await cancel();
-        return;
-      }
+        return flight;
+      };
+      if (attempt.claimed) attempt.retrySafeCancel = cancel;
       try {
-        await changeFunding(scope, { type: 'cancelled', attemptId });
+        await cancel();
       } finally {
-        if (active.get(scope) === attempt) {
-          active.delete(scope);
-          notifyFundingChange();
-        }
+        if (!attempt.claimed) abandon();
       }
     },
   };

@@ -102,8 +102,7 @@ export function useRetainedDepositTask(
           }) &&
           deposit?.kind === 'deposit' &&
           (deposit.status.type === 'handedOff' ||
-            (deposit.status.type === 'unknown' &&
-              !deposit.status.txidConflict)) &&
+            deposit.status.type === 'unknown') &&
           deposit.attemptId &&
           task.recording?.status === 'succeeded' &&
           task.recording.txid === deposit.status.txid

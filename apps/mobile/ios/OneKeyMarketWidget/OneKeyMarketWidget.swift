@@ -215,8 +215,12 @@ struct MarketWidgetView: View {
         if needsRetry {
           retryState
         } else if let row {
-          MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
-            .padding(.top, 17)
+          HStack(alignment: .top, spacing: 0) {
+            MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
+            Spacer(minLength: 0)
+            refreshButton
+          }
+          .padding(.top, 17)
           Spacer(minLength: 10)
           VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -260,6 +264,9 @@ struct MarketWidgetView: View {
         Text(verbatim: "#\(number)")
           .font(.system(size: 11, weight: .medium)).monospacedDigit()
           .foregroundStyle(secondary)
+      }
+      if entry.isWatchlist {
+        refreshButton
       }
       if #available(iOS 17.0, *), let editorURL = entry.editorURL {
         Link(destination: editorURL) {
@@ -305,13 +312,37 @@ struct MarketWidgetView: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private var retryState: some View {
-    VStack(spacing: 8) {
+  @ViewBuilder private var refreshButton: some View {
+    if #available(iOS 17.0, *), !entry.isGalleryPreview,
+       entry.configuration?.privacyMasked != true {
+      Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single, instanceID: entry.profileID)) {
+        Image(systemName: "arrow.clockwise")
+          .font(.system(size: 13, weight: .medium))
+          .frame(width: 18, height: 18)
+          .foregroundStyle(secondary)
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel(localized("global.refresh"))
+    }
+  }
+
+  @ViewBuilder private var retryState: some View {
+    let content = VStack(spacing: 8) {
       Text(localized("wallet.price_unavailable")).font(.system(size: 14, weight: .semibold))
       Text(localized("market_widget_open_retry__msg")).font(.system(size: 12)).foregroundStyle(secondary)
     }
     .multilineTextAlignment(.center)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    if #available(iOS 17.0, *), !entry.isGalleryPreview,
+       entry.configuration?.privacyMasked != true {
+      Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single, instanceID: entry.profileID)) {
+        content
+      }
+      .buttonStyle(.borderless)
+      .accessibilityLabel(localized("global.refresh"))
+    } else {
+      content
+    }
   }
 
   private func listRow(_ row: MarketWidgetRow) -> some View {
@@ -383,9 +414,14 @@ struct MarketWidgetView: View {
     MarketWidgetLocalization.text(key, locale: locale, arguments: arguments)
   }
 
-  private func quotePrice(_ value: String?, size: CGFloat, minimumScaleFactor: CGFloat) -> some View {
-    Text(price(value)).font(.system(size: size, weight: .medium))
+  @ViewBuilder private func quotePrice(_ value: String?, size: CGFloat, minimumScaleFactor: CGFloat) -> some View {
+    let label = Text(price(value)).font(.system(size: size, weight: .medium))
       .monospacedDigit().lineLimit(1).minimumScaleFactor(minimumScaleFactor)
+    if #available(iOS 17.0, *) {
+      label.contentTransition(.numericText())
+    } else {
+      label
+    }
   }
 
   private func price(_ text: String?, currency: Bool = true) -> String {
@@ -414,11 +450,16 @@ struct MarketWidgetView: View {
       .map { "\((number ?? 0) >= 0 ? "+" : "")\($0)%" } ?? "—"
   }
 
-  private func change(_ text: String?, size: CGFloat, isStock: Bool = false) -> some View {
+  @ViewBuilder private func change(_ text: String?, size: CGFloat, isStock: Bool = false) -> some View {
     let label = formattedChange(text)
-    return Text(label).font(.system(size: size, weight: .medium)).monospacedDigit()
+    let view = Text(label).font(.system(size: size, weight: .medium)).monospacedDigit()
       .foregroundStyle(changeColor(text)).lineLimit(1).minimumScaleFactor(0.75)
       .accessibilityLabel(isStock ? label : localized("market_widget_change__desc", arguments: [label]))
+    if #available(iOS 17.0, *) {
+      view.contentTransition(.numericText())
+    } else {
+      view
+    }
   }
 }
 
