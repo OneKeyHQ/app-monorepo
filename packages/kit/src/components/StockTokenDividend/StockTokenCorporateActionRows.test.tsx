@@ -181,7 +181,7 @@ it('shows balance-reflected dividend details and opens source link', () => {
     '1.0019 → 1.0027',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Reflected in balance. No cash paid.',
+    'stock_dividend_in_balance_no_cash__desc',
   );
 
   fireEvent.click(screen.getByTestId('stock-action-source'));
@@ -208,7 +208,7 @@ it('switches multiplier label and note for price-adjusted dividends', () => {
     '1.0000 → 1.0025',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Reflected in token price. No cash paid.',
+    'stock_dividend_in_token_price_no_cash__desc',
   );
 });
 
@@ -221,10 +221,10 @@ it('renders split and reverse split dialogs with ratio and impact notes', () => 
   });
 
   expect(screen.getByTestId('stock-action-card-title').textContent).toBe(
-    'Split · 10-for-1',
+    'stock_split_ratio__title(numerator=10,denominator=1)',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Amount ×10, price ÷10. Value unchanged.',
+    'stock_split_amount_change__desc(factor=10)',
   );
 
   cleanup();
@@ -236,10 +236,10 @@ it('renders split and reverse split dialogs with ratio and impact notes', () => 
   });
 
   expect(screen.getByTestId('stock-action-card-title').textContent).toBe(
-    'Reverse split · 1-for-5',
+    'stock_reverse_split_ratio__title(numerator=1,denominator=5)',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Amount ÷5, price ×5. Value unchanged.',
+    'stock_reverse_split_amount_change__desc(factor=5)',
   );
 });
 
@@ -250,8 +250,11 @@ it('shows empty dialog state when latestMultiplierChange is missing', () => {
     issuer: 'bstock',
   });
 
+  expect(screen.getByTestId('stocks-corporate-actions-row').textContent).toBe(
+    'stock_dividends_splits__titlestock_dividend_no_verified_info__desc',
+  );
   expect(screen.getByTestId('stock-action-empty').textContent).toBe(
-    'No verified info yet',
+    'stock_dividend_no_verified_info__desc',
   );
   expect(screen.queryByTestId('stock-action-source')).toBeNull();
 });
@@ -273,7 +276,7 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   );
   expect(
     screen.getByTestId('wallet-stock-dividend-treatment').textContent,
-  ).toBe('Reflected in balance');
+  ).toBe('stock_corporate_action_in_balance__desc');
   expect(screen.getByTestId('wallet-stock-dividend-details')).toBeTruthy();
 
   rerender(
@@ -287,7 +290,7 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   );
   expect(
     screen.getByTestId('wallet-stock-dividend-empty').textContent,
-  ).toContain('No verified info yet');
+  ).toContain('stock_dividend_no_verified_info__desc');
 
   rerender(
     <WalletStockDividendPopover
