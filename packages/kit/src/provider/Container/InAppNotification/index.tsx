@@ -12,6 +12,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
@@ -550,12 +551,18 @@ const InAppNotification = () => {
         }
       }
 
+      // The event's icon is the thumbnail URL. The badge uses an app icon name.
+      const { icon, source, fallbackReason } = getNotificationBadgeIcon(
+        remotePushMessageInfo?.extras,
+      );
+      defaultLogger.notification.common.pushBadgeIconSelected({
+        source,
+        fallbackReason,
+      });
       const toast = Toast.notification({
         title,
         message: description,
-        // The push image shows once, as the thumbnail. `icon` of the event
-        // is that image URL, not an icon name.
-        icon: getNotificationBadgeIcon(remotePushMessageInfo?.extras),
+        icon,
         duration: 10 * 1000,
         imageUri: remotePushMessageInfo?.extras?.image,
         actions: earnAction,

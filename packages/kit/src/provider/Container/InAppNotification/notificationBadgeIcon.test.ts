@@ -8,13 +8,14 @@ jest.mock('@onekeyhq/components', () => ({
     typeof name === 'string' &&
     [
       'ArrowBottomOutline',
+      'ChartTrendingUpOutline',
       'SwitchHorOutline',
       'SpeakerPromoteOutline',
     ].includes(name),
 }));
 
-const accountActivity =
-  ENotificationPushTopicTypes.accountActivity as ENotificationPushTopicTypes.accountActivity;
+const { accountActivity, coinPriceAlert, system, all } =
+  ENotificationPushTopicTypes;
 
 describe('getNotificationBadgeIcon', () => {
   it('uses the icon the server sent', () => {
@@ -23,7 +24,11 @@ describe('getNotificationBadgeIcon', () => {
         topic: accountActivity,
         icon: 'ArrowBottomOutline',
       }),
-    ).toBe('ArrowBottomOutline');
+    ).toEqual({
+      icon: 'ArrowBottomOutline',
+      source: 'server',
+      fallbackReason: 'none',
+    });
   });
 
   it('falls back to the topic icon for an icon this build does not have', () => {
@@ -32,31 +37,56 @@ describe('getNotificationBadgeIcon', () => {
         topic: accountActivity,
         icon: 'IconFromANewerServer',
       }),
-    ).toBe('SwitchHorOutline');
+    ).toEqual({
+      icon: 'SwitchHorOutline',
+      source: 'topic',
+      fallbackReason: 'unknownIcon',
+    });
   });
 
-  it('ignores an image URL in place of an icon name', () => {
-    expect(
-      getNotificationBadgeIcon({
-        topic: accountActivity,
-        icon: 'https://example.com/usdc.png',
-      }),
-    ).toBe('SwitchHorOutline');
+  it.each(['', '  ', null, 123, 'https://example.com/usdc.png'])(
+    'falls back to the topic icon for malformed icon %p',
+    (icon) => {
+      expect(
+        getNotificationBadgeIcon({ topic: accountActivity, icon }),
+      ).toEqual({
+        icon: 'SwitchHorOutline',
+        source: 'topic',
+        fallbackReason: 'invalidFormat',
+      });
+    },
+  );
+
+  it.each([
+    [accountActivity, 'SwitchHorOutline'],
+    [coinPriceAlert, 'ChartTrendingUpOutline'],
+    [system, 'SpeakerPromoteOutline'],
+  ])('uses the %s topic icon when the server sends none', (topic, icon) => {
+    expect(getNotificationBadgeIcon({ topic })).toEqual({
+      icon,
+      source: 'topic',
+      fallbackReason: 'missing',
+    });
   });
 
-  it('uses the topic icon when the server sends none', () => {
-    expect(getNotificationBadgeIcon({ topic: accountActivity })).toBe(
-      'SwitchHorOutline',
-    );
-    expect(
-      getNotificationBadgeIcon({
-        topic:
-          ENotificationPushTopicTypes.system as unknown as ENotificationPushTopicTypes.accountActivity,
-      }),
-    ).toBe('SpeakerPromoteOutline');
-  });
+  it.each([undefined, all, 'constructor'])(
+    'leaves the default icon to the toast for unmapped topic %p',
+    (topic) => {
+      expect(
+        getNotificationBadgeIcon({ topic, icon: 'IconFromANewerServer' }),
+      ).toEqual({
+        icon: undefined,
+        source: 'default',
+        fallbackReason: 'unknownIcon',
+      });
+    },
+  );
 
   it('leaves the default icon to the toast without extras', () => {
-    expect(getNotificationBadgeIcon(undefined)).toBeUndefined();
+    expect(getNotificationBadgeIcon(undefined)).toEqual({
+      icon: undefined,
+      source: 'default',
+      fallbackReason: 'missing',
+    });
   });
 });

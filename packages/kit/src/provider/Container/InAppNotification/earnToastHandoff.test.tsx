@@ -12,8 +12,11 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { ENotificationPushTopicTypes } from '@onekeyhq/shared/types/notification';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 const mockSwitchTab = jest.fn();
@@ -33,8 +36,13 @@ jest.mock('@onekeyhq/components', () => ({
     error: jest.fn(),
     notification: jest.fn(() => ({ close: jest.fn() })),
   },
-  isIconName: () => false,
+  isIconName: (name: unknown) => name === 'ArrowBottomOutline',
   rootNavigationRef: { current: null },
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    notification: { common: { pushBadgeIconSelected: jest.fn() } },
+  },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification', () => ({
   useInAppNotificationAtom: () => [
@@ -106,9 +114,9 @@ jest.mock('../../../views/Earn/openExtensionEarnHomeInExpandTab', () => ({
     mockOpenEarnInExpandTab(...args),
 }));
 
-// Shows the push of a transaction the wallet sent and returns the Earn
-// button of its toast
-async function showTransactionPush(label: EEarnLabels) {
+const pushImageUri = 'https://example.com/thumbnail.png';
+
+async function showTransactionPush(label: EEarnLabels, icon?: string) {
   mockLabel = label;
   render(<InAppNotificationWithAccount />);
   await act(async () => {
@@ -116,17 +124,25 @@ async function showTransactionPush(label: EEarnLabels) {
       notificationId: 'notification-1',
       title: 'Confirmed',
       description: 'Your transaction is confirmed',
-      icon: undefined,
+      icon: pushImageUri,
       remotePushMessageInfo: {
+        title: 'Confirmed',
+        content: 'Your transaction is confirmed',
         extras: {
+          msgId: 'notification-1',
+          topic: ENotificationPushTopicTypes.accountActivity,
+          image: pushImageUri,
+          icon,
           params: {
+            msgId: 'notification-1',
+            accountId: 'account-1',
             transactionHash: '0xhash',
             networkId: 'evm--1',
             accountAddress: '0xowner',
           },
         },
       },
-    } as never);
+    });
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
   });
   const action = jest.mocked(Toast.notification).mock.lastCall?.[0].actions;
@@ -142,6 +158,46 @@ describe('Earn toast button', () => {
     mockHandsEarnPages = false;
     mockLabel = undefined;
   });
+
+  it.each([
+    ['ArrowBottomOutline', 'ArrowBottomOutline', 'server', 'none'],
+    ['IconFromANewerServer', 'SwitchHorOutline', 'topic', 'unknownIcon'],
+    [
+      'https://example.com/icon.png',
+      'SwitchHorOutline',
+      'topic',
+      'invalidFormat',
+    ],
+    [undefined, 'SwitchHorOutline', 'topic', 'missing'],
+  ])(
+    'logs only the badge diagnostics once before showing the toast for icon %p',
+    async (icon, expectedIcon, source, fallbackReason) => {
+      const log = jest.spyOn(
+        defaultLogger.notification.common,
+        'pushBadgeIconSelected',
+      );
+      await showTransactionPush(EEarnLabels.Borrow, icon);
+      const showToast = jest.mocked(Toast.notification);
+
+      expect(log.mock.calls).toEqual([[{ source, fallbackReason }]]);
+      expect(showToast).toHaveBeenCalledTimes(1);
+      expect(log.mock.invocationCallOrder[0]).toBeLessThan(
+        showToast.mock.invocationCallOrder[0],
+      );
+      expect(showToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          icon: expectedIcon,
+          imageUri: pushImageUri,
+          actions: expect.objectContaining({
+            label: ETranslations.global_borrow,
+            testID: 'provider-is-borrow-transaction-btn',
+            onPress: expect.any(Function),
+          }),
+          onPress: expect.any(Function),
+        }),
+      );
+    },
+  );
 
   it.each([
     [EEarnLabels.Borrow, 'borrow'],

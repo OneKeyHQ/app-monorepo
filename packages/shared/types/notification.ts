@@ -273,6 +273,10 @@ export type INotificationPushMessageAckParams = {
   msgId: string | undefined;
   action: ENotificationPushMessageAckAction;
 };
+export type INotificationBadgeIconDiagnostics = {
+  source: 'server' | 'topic' | 'default';
+  fallbackReason: 'none' | 'missing' | 'invalidFormat' | 'unknownIcon';
+};
 export type INotificationPushMessageExtras = {
   badge?: string;
   msgId: string; // TODO obsoleted, use params.msgId instead
