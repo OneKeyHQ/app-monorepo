@@ -319,8 +319,8 @@ test('gates JS/TS, native, and security line detectors by file type without doc/
   const { signals } = extractArchFacts({ diffText });
 
   assert.deepEqual(signals.restrictedImportFiles, [tsFile]);
-  assert.deepEqual(signals.rawConsoleFiles, [tsFile]);
-  assert.equal(signals.rawConsoleHits.length, 1);
+  assert.deepEqual(signals.rawConsoleFiles, [tsFile, htmlFile]);
+  assert.equal(signals.rawConsoleHits.length, 2);
   assert.deepEqual(signals.sensitiveLogFiles, [tsFile, swiftFile, htmlFile]);
   assert.equal(signals.sensitiveLogHits.length, 3);
   assert.deepEqual(signals.silentCatchFiles, [tsFile]);
@@ -335,6 +335,313 @@ test('gates JS/TS, native, and security line detectors by file type without doc/
   assert.deepEqual(signals.securityBoundaryFiles, [tsxFile, htmlFile]);
   assert.deepEqual(signals.deadStubFiles, [jsStubFile]);
 });
+
+test('checks only executable inline HTML scripts and reports their original lines', () => {
+  const file = 'apps/ext/page.html';
+  const source = [
+    '<p>console.info("body"); catch {}</p>',
+    '<!-- <script>console.warn("comment"); catch {}</script>',
+    '<script>console.warn("still comment"); catch {}</script> -->',
+    '<div data-example="<script>console.log(1); catch {}</script>"></div>',
+    '<template><script>console.log("inert template"); catch {}</script></template>',
+    '<textarea><script>console.log("text"); catch {}</script></textarea>',
+    '<script type="application/ld+json">{"code":"console.log(1); catch {}"}</script>',
+    '<script src="external.js">console.log("ignored fallback"); catch {}</script>',
+    '<script>console.log("single line"); try { run(); } catch {}</script>',
+    '<script type=module>',
+    '/* Block comment',
+    'console.warn("not executed"); catch {}',
+    '*/',
+    'console.warn("module");',
+    'try { run(); } catch (error) {',
+    '}',
+    '</script><p>console.log("after script");</p>',
+    '<script>console.log("unterminated script"); catch {}',
+  ];
+  const diffText = [
+    `diff --git a/${file} b/${file}`,
+    `@@ -0,0 +1,${source.length} @@`,
+    ...source.map((line) => `+${line}`),
+  ].join('\n');
+  const { signals } = extractArchFacts({ diffText });
+  assert.deepEqual(signals.rawConsoleHits, [
+    {
+      file,
+      line: 9,
+      snippet: 'console.log("single line"); try { run(); } catch {}',
+    },
+    { file, line: 14, snippet: 'console.warn("module");' },
+  ]);
+  assert.deepEqual(signals.silentCatchHits, [
+    { file, line: 9 },
+    { file, line: 15 },
+  ]);
+});
+
+function commitScanFixture(t, file, source) {
+  const repoRoot = createFixtureRepo(t);
+  const git = (args) =>
+    execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+  fs.writeFileSync(path.join(repoRoot, file), `${source.join('\n')}\n`);
+  git(['add', '--', file]);
+  git(['commit', '-qm', 'Add scanner fixture']);
+  return { repoRoot, headSha: git(['rev-parse', 'HEAD']).trim() };
+}
+
+test('uses the committed HTML blob for script context across diff hunks', (t) => {
+  const file = 'page.html';
+  const source = [
+    '<script type="module">',
+    'console.log("first change");',
+    'console.log("unchanged");',
+    'console.info("second change"); try { run(); } catch {}',
+    '</script>',
+    '<p>console.log("HTML text");</p>',
+  ];
+  const { repoRoot, headSha } = commitScanFixture(t, file, source);
+  const lines = [2, 4, 6].map((line) => ({ line, text: source[line - 1] }));
+  const diffText = [
+    `diff --git a/${file} b/${file}`,
+    ...lines.flatMap(({ line, text }) => [
+      `@@ -${line},0 +${line} @@`,
+      `+${text}`,
+    ]),
+  ].join('\n');
+  const { signals } = extractArchFacts({ headSha, diffText }, { repoRoot });
+  assert.deepEqual(signals.rawConsoleHits, [
+    { file, line: 2, snippet: source[1] },
+    { file, line: 4, snippet: source[3] },
+  ]);
+  assert.deepEqual(signals.silentCatchHits, [{ file, line: 4 }]);
+  assert.deepEqual(
+    extractArchFacts({ diffText }, { repoRoot }).signals.rawConsoleHits,
+    [],
+  );
+  const mismatchedDiff = diffText.replace(
+    lines[0].text,
+    'console.log("diff mismatch");',
+  );
+  assert.deepEqual(
+    extractArchFacts({ headSha, diffText: mismatchedDiff }, { repoRoot })
+      .signals.rawConsoleHits,
+    [],
+  );
+});
+
+test('uses the matching JavaScript blob when a changed template starts before the hunk', (t) => {
+  const file = 'page.ts';
+  const source = [
+    'const message = `example',
+    'console.log("template text"); try { run(); } catch {}',
+    '`;',
+    'console.info(message); try { run(); } catch {}',
+  ];
+  const { repoRoot, headSha } = commitScanFixture(t, file, source);
+  const diffText = [
+    `diff --git a/${file} b/${file}`,
+    '@@ -2,0 +2 @@',
+    `+${source[1]}`,
+    '@@ -4,0 +4 @@',
+    `+${source[3]}`,
+  ].join('\n');
+  const { signals } = extractArchFacts({ headSha, diffText }, { repoRoot });
+  assert.deepEqual(signals.rawConsoleHits, [
+    { file, line: 4, snippet: source[3] },
+  ]);
+  assert.deepEqual(signals.silentCatchHits, [{ file, line: 4 }]);
+});
+
+for (const extension of ['js', 'ts', 'html']) {
+  test(`distinguishes JavaScript regex, division and template text in ${extension}`, () => {
+    const file = `apps/ext/page.${extension}`;
+    const script = [
+      String.raw`const url = /https?:\/\//; console.log(url); try { run(); } catch {}`,
+      String.raw`if (ready) /[/*]/.test(url); console.info(url); try { run(); } catch {}`,
+      'const ratio = value / divisor; console.warn(ratio); // console.debug("comment"); catch {}',
+      'const example = /console.log(1); catch {}/;',
+      'const message = `example',
+      'console.debug("template text"); try { run(); } catch {}',
+      `  \${\`nested \${console.error("interpolation")}\`} example`,
+      'console.debug("still template text"); catch {}`; console.info("after template"); try { run(); } catch {}',
+    ];
+    const offset = Number(extension === 'html');
+    const source = offset ? ['<script>', ...script, '</script>'] : script;
+    const diffText = [
+      `diff --git a/${file} b/${file}`,
+      `@@ -0,0 +1,${source.length} @@`,
+      ...source.map((line) => `+${line}`),
+    ].join('\n');
+    const { signals } = extractArchFacts({ diffText });
+    assert.deepEqual(
+      signals.rawConsoleHits.map(({ file: hitFile, line }) => [hitFile, line]),
+      [1, 2, 3, 7, 8].map((line) => [file, line + offset]),
+    );
+    assert.deepEqual(
+      signals.silentCatchHits,
+      [1, 2, 8].map((line) => ({ file, line: line + offset })),
+    );
+  });
+}
+
+for (const extension of ['js', 'ts', 'html']) {
+  test(`recognizes regex after statement blocks and masks continued strings in ${extension}`, () => {
+    const file = `apps/ext/page.${extension}`;
+    const script = [
+      String.raw`function run() {} /https?:\/\//.test(url); console.info(url); try { run(); } catch {}`,
+      String.raw`if (ready) {} /[/*]/.test(value); console.log(value); try { run(); } catch {}`,
+      'const ratio = function () {} / console.warn(2) / 2; try { run(); } catch {}',
+      'const other = { value: 8 } / console.info(2) / 2;',
+      "const single = 'example\\",
+      'console.log(1); try { run(); } catch {}\\',
+      "end'; console.info(single); try { run(); } catch {}",
+      'const double = "example\\',
+      'console.info("ignored"); try { run(); } catch {}\\'.replaceAll(
+        '"',
+        '\\"',
+      ),
+      'end"; console.info(double); try { run(); } catch {}',
+      String.raw`label: {} /[/*]/.test(value); console.info(value);`,
+      'run()',
+      String.raw`{} /[/*]/.test(value); console.info(value);`,
+      ...(extension === 'ts'
+        ? [
+            String.raw`export async function read(): Promise<void> {} /[/*]/.test(value); console.info(value);`,
+            String.raw`function record(): { count: number } { return { count: 1 }; } /[/*]/.test(value); console.info(value);`,
+          ]
+        : []),
+    ];
+    const offset = Number(extension === 'html');
+    const source = offset ? ['<script>', ...script, '</script>'] : script;
+    const diffText = [
+      `diff --git a/${file} b/${file}`,
+      `@@ -0,0 +1,${source.length} @@`,
+      ...source.map((line) => `+${line}`),
+    ].join('\n');
+    const { signals } = extractArchFacts({ diffText });
+    const expectedLogs = [1, 2, 3, 4, 7, 10, 11, 13];
+    if (extension === 'ts') expectedLogs.push(14, 15);
+    assert.deepEqual(
+      signals.rawConsoleHits.map(({ line }) => line),
+      expectedLogs.map((line) => line + offset),
+    );
+    assert.deepEqual(
+      signals.silentCatchHits,
+      [1, 2, 3, 7, 10].map((line) => ({ file, line: line + offset })),
+    );
+  });
+}
+
+test('decodes executable script types and skips classic HTML-style JavaScript comments', () => {
+  const file = 'apps/ext/page.html';
+  const source = [
+    '<script type="text&#47;javascript">',
+    '<!-- console.info({ mnemonic }); try { run(); } catch {}',
+    '  /* classic comment */ --> console.info({ mnemonic }); try { run(); } catch {}',
+    'console.log("classic"); try { run(); } catch {}',
+    '</script>',
+    '<script TYPE=&#109odule>console.info("module"); try { run(); } catch {}</script>',
+    '<script type="text&sol;javascript">console.info("named");</script>',
+    '<script language="java&#x73;cript">console.info("language");</script>',
+    '<script type="application&#47;json">console.info("data"); try { run(); } catch {}</script>',
+    '<script type="text&#47;javascript" src="external.js">console.info("external");</script>',
+    '<script type="&nbsp;module">console.info("not HTML whitespace");</script>',
+  ];
+  const diffText = [
+    `diff --git a/${file} b/${file}`,
+    `@@ -0,0 +1,${source.length} @@`,
+    ...source.map((line) => `+${line}`),
+  ].join('\n');
+  const { signals } = extractArchFacts({ diffText });
+  assert.deepEqual(
+    signals.rawConsoleHits.map(({ line }) => line),
+    [4, 6, 7, 8],
+  );
+  assert.deepEqual(
+    signals.silentCatchHits,
+    [4, 6].map((line) => ({ file, line })),
+  );
+  assert.deepEqual(signals.sensitiveLogHits, []);
+});
+
+for (const extension of ['tsx', 'html']) {
+  test(`anchors executable code beside comments at the original lines in ${extension}`, async () => {
+    const file = `apps/ext/page.${extension}`;
+    const html = extension === 'html';
+    const source = [
+      html ? '<script>' : 'function run() {}',
+      '/* leading comment */ console.log({ address }); try { run(); } catch {}',
+      'run(); // console.warn({ address }); try { run(); } catch {}',
+      'run(); /* console.warn({ address }); catch {} */',
+      '/* across lines',
+      '*/ console.info({ address }); try { run(); } catch {}',
+      'const message = "console.debug({ address }); catch {}";',
+      'try { run(); } catch {',
+      '  /* explanation only */',
+      '}',
+      html
+        ? '</script>'
+        : 'const view = <View>{/* console.info({ address }); catch {} */}</View>;',
+    ];
+    const diffText = [
+      `diff --git a/${file} b/${file}`,
+      `@@ -0,0 +1,${source.length} @@`,
+      ...source.map((line) => `+${line}`),
+    ].join('\n');
+    const facts = extractArchFacts({ diffText });
+    const { signals } = facts;
+    assert.deepEqual(signals.rawConsoleHits, [
+      {
+        file,
+        line: 2,
+        snippet: 'console.log({ address }); try { run(); } catch {}',
+      },
+      {
+        file,
+        line: 6,
+        snippet: 'console.info({ address }); try { run(); } catch {}',
+      },
+    ]);
+    assert.deepEqual(signals.silentCatchHits, [
+      { file, line: 2 },
+      { file, line: 6 },
+      { file, line: 8 },
+    ]);
+    assert.deepEqual(
+      signals.sensitiveLogHits.map(({ line }) => line),
+      [2, 6],
+    );
+
+    const brief = await analyzeArchWithModel(
+      facts,
+      selectTriggeredRules(facts),
+      { apiKey: '' },
+    );
+    const inline = buildInlineReviewComments(brief, facts.diffFiles);
+    const observations = inline.filter(({ body }) =>
+      /onekey-pr-arch-brief-inline:OBS-0[123]:/.test(body),
+    );
+    assert.deepEqual(
+      observations
+        .map(({ body, line }) => [body.match(/OBS-0[123]/)[0], line])
+        .toSorted(),
+      [
+        ['OBS-01', 2],
+        ['OBS-02', 2],
+        ['OBS-03', 2],
+      ],
+    );
+
+    const commentOnlyDiff = [
+      `diff --git a/${file} b/${file}`,
+      `@@ -1,${source.length - 1} +1,${source.length} @@`,
+      ...source.map((line, index) => `${index === 8 ? '+' : ' '}${line}`),
+    ].join('\n');
+    assert.deepEqual(
+      extractArchFacts({ diffText: commentOnlyDiff }).signals.silentCatchHits,
+      [],
+    );
+  });
+}
 
 test('semantic digest invalidates when extracted signal files change on the same diff', () => {
   const diffText = [
@@ -359,6 +666,32 @@ test('semantic digest invalidates when extracted signal files change on the same
     computeSemanticDigest(factsFiltered, rules),
     computeSemanticDigest(factsLegacy, rules),
   );
+
+  const file = 'apps/ext/page.html';
+  const diff = [
+    `diff --git a/${file} b/${file}`,
+    '@@ -0,0 +1,4 @@',
+    '+<script>',
+    '+console.log({ address });',
+    '+console.log({ balance });',
+    '+</script>',
+  ].join('\n');
+  const executable = extractArchFacts({ diffText: diff });
+  const executableRules = selectTriggeredRules(executable);
+  for (const key of ['rawConsoleHits', 'sensitiveLogHits']) {
+    const fewerHits = {
+      ...executable,
+      signals: {
+        ...executable.signals,
+        [key]: executable.signals[key].slice(0, 1),
+      },
+    };
+    assert.notEqual(
+      computeSemanticDigest(executable, executableRules),
+      computeSemanticDigest(fewerHits, executableRules),
+      key,
+    );
+  }
 });
 
 test('keeps static redlines and unanswered privacy and security checks', async () => {

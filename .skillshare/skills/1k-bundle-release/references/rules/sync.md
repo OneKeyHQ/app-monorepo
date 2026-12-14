@@ -6,15 +6,18 @@ Syncs release branch changes to `x` via rebase after a bundle release. Creates a
 
 ### 1. Detect release branch
 
-Use the **Release Branch Detection** logic from SKILL.md:
-
-1. If already on a `release/v*` branch → use it directly
-2. Otherwise → find the latest `release/v*` from remote (excluding `mock` branches)
-3. Confirm with the user before proceeding
+Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared)
+and retain `PR_REPO`, `BASE_REMOTE`, `BASE_REF` and `X_REF`.
 
 ### 2. Confirm latest release is published
 
-Check that `RELEASES.json` exists on the release branch and has at least one entry. Warn if not:
+Fetch both base refs and stop on failure:
+
+```bash
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF" "refs/heads/x:$X_REF"
+```
+
+Read `git show "$BASE_REF:RELEASES.json"` and check for at least one entry. Warn if there is none:
 
 > "No releases recorded in RELEASES.json. Run `/1k-bundle-release publish` first."
 
@@ -26,12 +29,6 @@ git status --porcelain
 
 Must be empty. If not, tell the user to commit or stash first.
 
-### 4. Fetch latest state
-
-```bash
-git fetch origin "$RELEASE_BRANCH" x
-```
-
 ## Step 1: Create sync branch from x
 
 Create a sync branch based on `x`, not on the release branch:
@@ -40,7 +37,7 @@ Create a sync branch based on `x`, not on the release branch:
 # Extract version from RELEASE_BRANCH (e.g., "release/v6.1.0" → "6.1.0")
 VERSION="${RELEASE_BRANCH#release/v}"
 SYNC_BRANCH="sync/${VERSION}-$(date +%Y%m%d)"
-git checkout -b "$SYNC_BRANCH" origin/x
+git checkout -b "$SYNC_BRANCH" "$X_REF"
 ```
 
 ## Step 2: Cherry-pick or rebase release commits onto sync branch
@@ -49,7 +46,7 @@ Get the list of release-only commits (not yet on x) using patch-id comparison:
 
 ```bash
 # List commits on release not yet in x (by patch-id)
-git cherry origin/x "origin/$RELEASE_BRANCH"
+git cherry "$X_REF" "$BASE_REF"
 ```
 
 Lines starting with `+` are new commits.
@@ -78,7 +75,7 @@ Alternatively, use rebase to replay all release-only commits at once:
 
 ```bash
 # Create a temp branch at release HEAD, rebase onto sync branch
-git checkout -b temp-rebase "origin/$RELEASE_BRANCH"
+git checkout -b temp-rebase "$BASE_REF"
 git rebase "$SYNC_BRANCH"
 git checkout "$SYNC_BRANCH"
 git merge --ff-only temp-rebase
@@ -153,8 +150,8 @@ git rm RELEASES.json 2>/dev/null && git commit -m "chore: exclude RELEASES.json 
 Before pushing, verify no untracked files were accidentally staged during rebase:
 
 ```bash
-# Check what files this branch adds vs origin/x
-git diff --name-only --diff-filter=A origin/x..HEAD
+# Check what files this branch adds vs the verified x branch
+git diff --name-only --diff-filter=A "$X_REF"..HEAD
 ```
 
 Review the list. If you see files that shouldn't be synced (audit reports, temp files, release-only files), remove them:
@@ -166,12 +163,21 @@ git commit --amend --no-edit
 
 ## Step 3: Push sync branch and create PR
 
-```bash
-git push -u origin "$SYNC_BRANCH"
+Capture the full `expected_sha` of the reviewed sync branch and verify that
+its changes match the reviewed diff. Independently verify `HEAD_REPO`,
+`PUSH_REMOTE` and its single effective `PUSH_URL`. Use the
+[shared publishing checks](pr.md#5-check-existing-prs-before-publishing-the-head-branch)
+to select `PUBLISH_MODE`. Set `PR_HEAD` to the verified branch, qualified as
+`owner:branch` for a fork.
 
-gh pr create \
+```bash
+bash .skillshare/skills/1k-bundle-release/scripts/publish-release-branch.sh \
+  "$PR_REPO" x "$HEAD_REPO" "$SYNC_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+  "$expected_sha" "$PUSH_URL" &&
+  gh pr create \
+  --repo "$PR_REPO" \
   --base x \
-  --head "$SYNC_BRANCH" \
+  --head "$PR_HEAD" \
   --title "chore: sync release/v${VERSION} to x" \
   --body "Sync bundle release changes from release/v${VERSION} to x."
 ```

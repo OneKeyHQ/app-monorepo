@@ -17,30 +17,20 @@ OneKey ships periodic App Shell releases (tagged `v{X.Y.Z}` on the `x` branch). 
 
 ## Release Branch Detection (Shared)
 
-Honor an explicit release target and verify it exists on origin. Otherwise use the following detection logic. Never infer the target from `.env.version`. The reason: `.env.version` on `x` contains the **next** version (e.g., `6.2.0`), while the release branch uses the **current** version (e.g., `release/v6.1.0`). Reading `.env.version` from `x` produces the wrong branch name.
+First verify the base repository (`PR_REPO`, as `owner/repo`) and select its
+unique local fetch remote (`BASE_REMOTE`). Match the effective fetch URL's
+GitHub host and repository, resolving any SSH alias through trusted local
+configuration. Stop if identity or remote selection is ambiguous. Use the same
+remote for release discovery, fetches and comparisons against the release base.
+
+Pass the explicit release target if supplied. The shared helper otherwise uses
+the current release branch or discovers the latest non-mock release on the
+verified remote. Explicit and current release targets must exist on that
+remote. Stop when the helper fails or returns no branch.
 
 ```bash
-current_branch=$(git branch --show-current)
-
-if [[ "$current_branch" == release/v* ]]; then
-  # Already on a release branch — use it directly
-  RELEASE_BRANCH="$current_branch"
-else
-  # Not on a release branch — find the latest one from remote
-  git fetch origin
-  RELEASE_BRANCH=$(git branch -r \
-    | grep 'origin/release/v' \
-    | grep -v mock \
-    | sed 's|origin/||' \
-    | sort -V \
-    | tail -1 \
-    | tr -d ' ')
-fi
-
-if [[ -z "$RELEASE_BRANCH" ]]; then
-  echo "No release branch found on origin."
-  exit 1
-fi
+RELEASE_BRANCH=$(bash .skillshare/skills/1k-bundle-release/scripts/resolve-release-branch.sh \
+  "$BASE_REMOTE" "${REQUESTED_RELEASE_BRANCH:-}")
 ```
 
 For an inferred target that the user has not already confirmed, ask:
@@ -48,6 +38,29 @@ For an inferred target that the user has not already confirmed, ask:
 > "Detected release branch: `$RELEASE_BRANCH`. Proceed? (y/n)"
 
 If the user wants a different branch, let them specify it manually.
+
+Keep `PR_REPO` and `BASE_REMOTE` for the rest of the workflow. Set the full
+remote-tracking refs before running the selected guide:
+
+```bash
+BASE_REF="refs/remotes/$BASE_REMOTE/$RELEASE_BRANCH"
+X_REF="refs/remotes/$BASE_REMOTE/x"
+```
+
+Fetch the refs the guide needs from `BASE_REMOTE`. Stop if a fetch fails,
+even when a cached ref exists. Use `BASE_REF` and `X_REF` for release and
+`x` comparisons, even if there are local branches with the same names.
+For the App Shell baseline in diff-check, audit or publish, fetch the tag
+from the same base repository and resolve the fetched commit immediately:
+
+```bash
+VERSION="${RELEASE_BRANCH#release/v}"
+git fetch --no-tags -- "$BASE_REMOTE" "refs/tags/v$VERSION" &&
+  tag_sha=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+```
+
+Verify push destinations independently. Keep the selected head repository
+and push remote when the head lives in a fork.
 
 ## Quick Reference
 

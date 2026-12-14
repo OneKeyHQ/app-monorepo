@@ -6,11 +6,11 @@ Creates a development branch from the verified release branch. Use [shared relea
 
 ### 1. Detect release branch
 
-Follow the shared detection and confirmation rules above.
+Verify `BASE_REMOTE` and pass it to the shared detection and confirmation rules above.
 
 If no release branch is found, stop:
 
-> "No release branch found on origin. Has the App Shell been released and the branch created?"
+> "No release branch found on the verified base remote. Has the App Shell been released and the branch created?"
 
 ### 2. Working tree is clean
 
@@ -21,14 +21,6 @@ git status --porcelain
 If not empty, stop:
 
 > "You have uncommitted changes. Please commit or stash them before switching branches."
-
-### 3. Verify release branch exists on remote
-
-Verify the selected branch exists on origin before branching. Stop if no ref matches.
-
-```bash
-git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH"
-```
 
 ## Step 1: Get branch name
 
@@ -41,18 +33,20 @@ If no argument, ask:
 ## Step 2: Fetch the latest remote release branch and checkout
 
 ```bash
-git fetch origin "$RELEASE_BRANCH"
-git checkout -b <branch-name> "origin/$RELEASE_BRANCH"
+BASE_REF="refs/remotes/$BASE_REMOTE/$RELEASE_BRANCH"
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF" &&
+  git checkout -b <branch-name> "$BASE_REF"
 ```
 
-This does not branch from a local `release/*` branch. It fetches the latest remote tip first and then creates the new branch directly from `origin/$RELEASE_BRANCH`, so the new branch always starts from the latest fetched release branch.
+Start the feature branch from the freshly fetched release tip. Stop if the
+fetch fails.
 
 ## Step 3: Output
 
 ```
 === Branch Created ===
 
-Base: origin/$RELEASE_BRANCH (latest)
+Base: $BASE_REMOTE/$RELEASE_BRANCH (latest)
 New branch: <branch-name>
 
 You're now on <branch-name>, based on the latest $RELEASE_BRANCH.

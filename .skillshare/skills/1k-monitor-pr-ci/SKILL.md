@@ -169,28 +169,36 @@ verify the checkout matches the PR head repository, head branch and
 
 Run targeted tests and the [commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes).
 If publishing is outside scope, report the local result and leave threads open.
-For an authorized commit and push, stage only reviewed changes and run
-`yarn agent:check --profile commit`. Commit the validated index, verify that
-the PR head has not advanced, and push explicitly (non-force) to the verified
-PR head repository push URL and full `refs/heads/<branch>` ref rather than
-relying on local Git remote defaults. Stop on validation or push failure.
+For an authorized commit and push, stage only reviewed changes, run
+`yarn agent:check --profile commit` as directed by the commit workflow, and record
+the validated commit SHA. Record the verified PR head repository, branch and SHA
+before editing.
+
+Select the unique local remote with a single effective push URL for the PR head
+repository. Inspect `git remote get-url --push --all <remote>` privately so Git
+accounts for dedicated push URLs and URL rewrites. Compare the destination's
+GitHub host and owner/repository with the verified PR head. For an SSH alias,
+confirm the effective hostname and port using trusted SSH configuration and keep
+host key verification enabled. For HTTPS, use the configured remote with its
+credential helper. Stop if the host or repository cannot be confirmed, multiple
+remotes or push URLs match, or a candidate would expose embedded credentials.
+Retain the original remote so its SSH alias or HTTPS settings apply.
+
+Run [the publish helper](scripts/publish-review-fix.sh) with those verified inputs.
+It rechecks the effective push URL, full branch ref and live PR head before an
+explicit non-force push, then verifies the repository, branch and SHA again.
+The helper invokes `git push` for `VALIDATED_SHA:refs/heads/<branch>` and checks
+`headRefOid` through the PR API. Keep tracing off and keep the URL private.
 
 ```bash
-PR_HEAD_REPO=$(gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRepositoryOwner,headRepository --jq '.headRepositoryOwner.login + "/" + .headRepository.name') &&
-  PR_HEAD_BRANCH=$(gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRefName --jq '.headRefName') &&
-  PR_HEAD_PUSH_URL=$(gh repo view "$PR_HEAD_REPO" --json sshUrl --jq '.sshUrl') &&
-  test -n "$PR_HEAD_BRANCH" &&
-  test -n "$PR_HEAD_PUSH_URL" &&
-  git push "$PR_HEAD_PUSH_URL" "HEAD:refs/heads/$PR_HEAD_BRANCH" &&
-  local_sha=$(git rev-parse HEAD) &&
-  remote_sha=$(gh pr view "$PR_NUMBER" --repo "$PR_REPO" --json headRefOid --jq '.headRefOid') &&
-  test "$local_sha" = "$remote_sha"
+bash .skillshare/skills/1k-monitor-pr-ci/scripts/publish-review-fix.sh \
+  "$PR_REPO" "$PR_NUMBER" "$PR_HEAD_REPO" "$PR_HEAD_BRANCH" \
+  "$PRE_EDIT_HEAD_SHA" "$VALIDATED_SHA" "$PR_PUSH_REMOTE" "$PR_PUSH_URL"
 ```
 
-Use `.url` from `gh repo view` when pushing over HTTPS. Stop if the command
-chain fails. Before claiming a fix, verify the remote head SHA equals the
-validated commit and the relevant change is present. On mismatch, refresh and
-re-triage. Never claim a local-only fix is published.
+Stop on any failure and leave all threads open. Before claiming a fix, verify
+the relevant change is present at the verified remote SHA. On mismatch, refresh
+and re-triage. Never claim a local-only fix is published.
 
 ### 3c. Reply only when authorized
 

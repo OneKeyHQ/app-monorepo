@@ -6,17 +6,8 @@ Prepares the release branch for bundle CI by writing `BUILD_NUMBER` to `.env.ver
 
 ### 1. Detect release branch
 
-Use the **Release Branch Detection** logic from SKILL.md:
-
-1. If already on a `release/v*` branch → use it directly
-2. Otherwise → find the latest `release/v*` from remote (excluding `mock` branches)
-3. Confirm with the user before proceeding
-
-If not on the release branch, offer to switch:
-
-> "You're on `$current_branch`, but the release branch is `$RELEASE_BRANCH`. Switch now? (y/n)"
-
-If yes, run `git checkout $RELEASE_BRANCH`.
+Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared)
+and retain `PR_REPO`, `BASE_REMOTE`, `BASE_REF` and `X_REF`.
 
 ### 2. Working tree clean
 
@@ -26,14 +17,23 @@ git status --porcelain
 
 Must be empty. If not, tell the user to commit or stash first.
 
-### 3. Remote is up to date
+### 3. Fetch and compare the verified release
 
 ```bash
-git fetch origin $RELEASE_BRANCH
-git log HEAD..origin/$RELEASE_BRANCH --oneline
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF"
 ```
 
-If remote has new commits, warn the user and suggest pulling first.
+Stop if the fetch fails. If the current branch is different, offer to switch
+to `RELEASE_BRANCH`. After confirmation, switch to the local release branch if
+it exists, or create it from `BASE_REF` with
+`git switch -c "$RELEASE_BRANCH" "$BASE_REF"`.
+
+```bash
+git log --oneline "HEAD..$BASE_REF"
+```
+
+If the verified release ref has new commits, warn the user and update from
+that ref before preparing the release.
 
 ## Step 1: Get BUILD_NUMBER from user
 
@@ -82,17 +82,20 @@ BUILD_NUMBER: 2026031801
 Diff:
   (git diff .env.version output)
 
-Proceed with commit and push to origin/$RELEASE_BRANCH? (y/n)
+Proceed with commit and push to $PR_REPO on $RELEASE_BRANCH? (y/n)
 ```
 
 Do NOT proceed without explicit user confirmation.
 
 ## Step 4: Commit and push
 
+Verify that the effective push remote `RELEASE_PUSH_REMOTE` points to the
+release repository `PR_REPO` before pushing the authorized release branch.
+
 ```bash
 git add .env.version
 git commit -m "chore: set BUILD_NUMBER=$BUILD_NUMBER for bundle release"
-git push origin $RELEASE_BRANCH
+git push -- "$RELEASE_PUSH_REMOTE" "HEAD:refs/heads/$RELEASE_BRANCH"
 ```
 
 ## Step 5: Output

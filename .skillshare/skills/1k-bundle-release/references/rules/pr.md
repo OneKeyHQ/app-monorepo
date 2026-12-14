@@ -6,8 +6,9 @@ Creates a PR from the current development branch to the verified release branch.
 
 ### 1. Verify the target release
 
-Set `RELEASE_BRANCH` using the shared detection above. Confirm the intended
-release when several branches are candidates. Check `current_branch=$(git branch --show-current)`.
+Verify `PR_REPO` and `BASE_REMOTE` first, then pass the remote to shared
+release detection to set `RELEASE_BRANCH`. Confirm the intended release when
+the target was inferred. Check `current_branch=$(git branch --show-current)`.
 
 If `current_branch` is empty, stop:
 
@@ -27,59 +28,61 @@ If not empty, stop:
 
 > "You have uncommitted changes. Please commit or stash them before creating the PR."
 
-### 3. Verify release branch exists and fetch latest remote state
+### 3. Fetch the verified release branch
 
 ```bash
-git ls-remote --exit-code --heads origin "refs/heads/$RELEASE_BRANCH"
-git fetch origin "$RELEASE_BRANCH"
+BASE_REF="refs/remotes/$BASE_REMOTE/$RELEASE_BRANCH"
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF"
 ```
 
-If the release branch does not exist on origin, stop:
+Stop if the fetch fails.
 
-> "Release branch `$RELEASE_BRANCH` does not exist on origin. Has the App Shell been released and the branch created?"
+### 4. Confirm the branch is based on the latest remote release branch
 
-### 4. Ensure the current branch is pushed
-
-Check `git ls-remote --heads origin "$current_branch"`. Push an unpublished or ahead branch, then verify the remote SHA equals `HEAD`. Stop on divergence.
+Record the full commit SHA before checking it and retain it for publishing.
 
 ```bash
-git push -u origin "$current_branch"
+expected_sha=$(git rev-parse --verify HEAD) &&
+  git merge-base --is-ancestor "$BASE_REF" "$expected_sha"
 ```
 
-### 5. Confirm the branch is based on the latest remote release branch
+If the check fails, warn that the current branch lacks the latest
+`$BASE_REMOTE/$RELEASE_BRANCH`. Continue only if the user intentionally wants
+to resolve the drift in the PR.
 
-Check whether the latest `origin/$RELEASE_BRANCH` is already contained in the current branch:
+### 5. Check existing PRs before publishing the head branch
+
+Independently verify `HEAD_REPO`, its unique effective `PUSH_REMOTE` and its
+single effective `PUSH_URL`, including SSH aliases. Check the full
+`refs/heads/$current_branch` on that repository. Stop on divergence.
+Use `PUBLISH_MODE=check` if the remote branch already matches `expected_sha`. Use
+`PUBLISH_MODE=push` for an unpublished or ahead branch only with authorization.
+
+The [publish helper](../../scripts/publish-release-branch.sh) checks for an open
+PR with the verified head repository and branch before any push. It reports the
+existing PR URL and stops when the base matches. In push mode it also stops if
+another open PR in `PR_REPO` would receive the commits. Updating an existing PR
+requires separate authorization. Stop if the lookup or push fails.
 
 ```bash
-git merge-base --is-ancestor "origin/$RELEASE_BRANCH" HEAD
+bash .skillshare/skills/1k-bundle-release/scripts/publish-release-branch.sh \
+  "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$current_branch" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+  "$expected_sha" "$PUSH_URL"
 ```
 
-If the check fails, warn:
+Continue only after the helper verifies that the full remote branch ref points
+to `expected_sha`.
+Set `PR_HEAD` to the verified head branch, qualified as `owner:branch` for a fork.
 
-> "Current branch is not based on the latest origin/$RELEASE_BRANCH. Rebase onto origin/$RELEASE_BRANCH before opening the PR, or continue only if you intentionally want to resolve the drift in the PR."
-
-## Step 1: Check for an existing open PR
-
-```bash
-gh pr list --base "$RELEASE_BRANCH" --head "$current_branch" --state open --json url --jq '.[0].url'
-```
-
-If a PR already exists, output the URL and stop instead of creating a duplicate.
-
-## Step 2: Create the PR
-
-Use GitHub CLI to create the PR from the current branch to the release branch:
+## Step 1: Create the PR
 
 ```bash
-gh pr create \
-  --base "$RELEASE_BRANCH" \
-  --head "$current_branch" \
-  --fill
+gh pr create --repo "$PR_REPO" --base "$RELEASE_BRANCH" --head "$PR_HEAD" --fill
 ```
 
 If the user wants a custom title or body, collect it first and replace `--fill` with explicit `--title` and `--body`.
 
-## Step 3: Output
+## Step 2: Output
 
 ```
 === Release PR Created ===

@@ -17,50 +17,77 @@ infer those permissions from a request to publish a branch or open a PR.
 ### 1. Inspect the branch
 
 Check `git status --short --branch`, the index, unstaged changes and untracked
-files. Preserve unrelated work. Use an isolated worktree if the index or
-worktree contains unrelated changes the validation tools could rewrite.
+files. Preserve unrelated work and follow the snapshot rules in the
+[commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes).
 
 ### 2. Determine the base
 
-Use the requested target. Default to `x` for ordinary development. For bundle
-work, use [release branch detection](../1k-bundle-release/SKILL.md#release-branch-detection-shared)
-and verify the intended release against the branch history. Ask if ambiguous.
-Set `PR_REPO` to the verified base repository (`owner/repo`) and `BASE` to the
-target branch. Review `git diff "origin/$BASE"...HEAD`, substituting the base
-remote if `origin` is a fork.
+Verify the intended base repository (`PR_REPO` as `owner/repo`) and its unique
+fetch remote (`BASE_REMOTE`) by matching the effective fetch URL's host and
+repository. Verify SSH aliases through trusted configuration. Use the requested
+target and default to `x` for ordinary development. For bundle work, pass
+`BASE_REMOTE` to the [shared release branch detection](../1k-bundle-release/SKILL.md#release-branch-detection-shared)
+and confirm any inferred target. Set `BASE` to the verified branch, then fetch
+and compare against that exact remote branch.
+
+```bash
+BASE_REF="refs/remotes/$BASE_REMOTE/$BASE"
+git fetch -- "$BASE_REMOTE" "refs/heads/$BASE:$BASE_REF" &&
+  git diff "$BASE_REF"...HEAD
+```
 
 ### 3. Branch handling
 
 Work on a feature branch. The PR base and branch starting point can differ.
 If `x` or a release branch already has intended local commits, inspect
-`git log --oneline "origin/$BASE"..HEAD`. Branch from the reviewed HEAD with
+`git log --oneline "$BASE_REF"..HEAD`. Branch from the reviewed HEAD with
 `git switch -c <feature-branch> HEAD` to preserve them. For new work, start
-from the verified remote base. Isolate unrelated commits and check for an
-existing PR for this head and base. Updating an existing PR requires authorization.
+from the verified remote base. Isolate unrelated commits. The shared publish
+helper checks for open PRs before any push.
 
 ### 4. Stage the intended changes
 
 Follow the [commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes).
 Stage only reviewed paths or hunks. Skip staging and committing when the
 intended changes are already committed.
+If the original index contains unrelated staged changes, assemble the intended
+hunks in an isolated worktree and leave the original index intact.
 
 ### 5. Validate and commit
 
-```bash
-yarn agent:check --profile commit
-```
-
-Inspect auto-fixes, re-stage only intended changes and repeat validation if the
-index changed. Check `git diff --cached` before committing. Stop on failures.
+Validate the reviewed index using `yarn agent:check --profile commit` through
+the shared commit workflow, including snapshot isolation when required.
+Stop on failure. Commit only in the worktree whose index passed verification.
+As part of validation, record the full commit SHA as `expected_sha` and verify
+its tree and parent match the validated index and base commit. If the commit
+is already present, record its full SHA before reviewing it and use that SHA
+for the reviewed diff.
 
 ### 6. Push to remote
 
+Verify the head repository (`HEAD_REPO`) and its unique effective push remote
+(`PUSH_REMOTE`) independently of the base fetch remote. Privately verify its
+single effective push URL (`PUSH_URL`), including SSH aliases, and stop on
+ambiguous or unverified destinations. Set `HEAD_BRANCH` to the verified feature
+branch. Check the remote branch for divergence. Use `PUBLISH_MODE=check` if
+the remote branch already matches the validated SHA, or `PUBLISH_MODE=push`
+if publishing the unpublished or ahead branch is authorized.
+
+Use the [shared publish helper](../1k-bundle-release/scripts/publish-release-branch.sh).
+In push mode it checks every open PR in `PR_REPO` with this head repository and
+branch, including other base branches. Creation authorization alone leaves
+`EXISTING_PR_URL` empty. For a separately authorized update, pass the verified
+URL of that exact matching PR. In check mode, the URL of a verified matching PR
+can be passed to reuse it without updating it. Any additional affected PR stops
+the push. Stop on lookup, local state, push or remote SHA verification failures.
+
 ```bash
-expected_sha=$(git rev-parse HEAD) && git push -u origin HEAD
+bash .skillshare/skills/1k-bundle-release/scripts/publish-release-branch.sh \
+  "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+  "$expected_sha" "$PUSH_URL" "${EXISTING_PR_URL:-}"
 ```
 
-Confirm the remote branch matches `expected_sha`. Set `PR_HEAD` to
-the pushed branch (use `owner:branch` for a fork).
+Set `PR_HEAD` to the verified remote branch (use `owner:branch` for a fork).
 
 ### 7. Create the PR
 

@@ -1,4 +1,6 @@
+const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const root = path.resolve(__dirname, '../..');
@@ -20,7 +22,126 @@ function expectOrderedTokens(source, tokens) {
   }
 }
 
+function temporaryDirectory(prefix, run) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    return run(directory);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function runWithOfflineCommands(group, script, args, fixture) {
+  return temporaryDirectory('onekey-workflow-', (directory) => {
+    const shim = `#!/bin/sh
+exec "$WORKFLOW_NODE" "$WORKFLOW_FIXTURE/commands.cjs" "\${0##*/}" "$@"
+`;
+    for (const command of ['git', 'gh']) {
+      fs.writeFileSync(path.join(directory, command), shim, { mode: 0o700 });
+    }
+    fs.writeFileSync(
+      path.join(directory, 'fixture.json'),
+      JSON.stringify(fixture),
+    );
+    fs.writeFileSync(
+      path.join(directory, 'commands.cjs'),
+      `
+      const fs = require('node:fs');
+      const [tool, cmd, ...args] = process.argv.slice(2);
+      const fixture = JSON.parse(fs.readFileSync(process.env.WORKFLOW_FIXTURE + '/fixture.json', 'utf8'));
+      const log = process.env.WORKFLOW_FIXTURE + '/log';
+      const previous = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+      fs.appendFileSync(log, JSON.stringify([tool, cmd, ...args]) + '\\n');
+      if (tool === 'gh' && cmd === 'pr') {
+        const afterPush = previous.includes('["git","push",');
+        process.stdout.write(afterPush ? fixture.after : fixture.before);
+        if (!afterPush && fixture.advancedLocalHead) {
+          fs.writeFileSync(process.env.WORKFLOW_FIXTURE + '/head', fixture.advancedLocalHead);
+        }
+      } else if (tool === 'gh' && cmd === 'api' && args[1] === 'GET') {
+        process.stdout.write(fixture.openPrs || '');
+        if (fixture.advancedLocalHead) {
+          fs.writeFileSync(process.env.WORKFLOW_FIXTURE + '/head', fixture.advancedLocalHead);
+        }
+        process.exit(fixture.lookupStatus || 0);
+      } else if (tool === 'git') {
+        switch (cmd) {
+          case 'branch': console.log(fixture.current || 'feat/work'); break;
+          case 'check-ref-format': break;
+          case 'rev-parse': {
+            const headFile = process.env.WORKFLOW_FIXTURE + '/head';
+            console.log(fs.existsSync(headFile) ? fs.readFileSync(headFile, 'utf8') : fixture.validated);
+            if (fixture.advanceAfterRevParse) fs.writeFileSync(headFile, fixture.advanceAfterRevParse);
+            break;
+          }
+          case 'remote': console.log(fixture.urls.join('\\n')); break;
+          case 'push': {
+            if (fixture.advancedLocalHead || fixture.advanceAfterRevParse) {
+              const source = args.at(-1).split(':')[0];
+              const sha = source === 'HEAD'
+                ? fs.readFileSync(process.env.WORKFLOW_FIXTURE + '/head', 'utf8') : source;
+              if (sha !== fixture.validated) process.exit(99);
+            }
+            break;
+          }
+          case 'ls-remote': {
+            const [remote, pattern] = args.slice(args.indexOf('--') + 1);
+            if (remote === fixture.pushUrl) {
+              console.log((fixture.remoteSha || fixture.validated) + '\\t' + pattern);
+              break;
+            }
+            const refs = fixture.remotes[remote] || [];
+            const matching = refs.filter((ref) => pattern.endsWith('*')
+              ? ref.startsWith(pattern.slice(0, -1)) : ref === pattern);
+            if (!matching.length) process.exit(2);
+            for (const ref of matching) console.log('fixture-sha\\t' + ref);
+            break;
+          }
+          default: process.exit(97);
+        }
+      } else process.exit(98);
+    `,
+    );
+    const result = spawnSync(
+      '/bin/bash',
+      [
+        path.join(root, `.skillshare/skills/1k-${group}/scripts/${script}`),
+        ...args,
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: `${directory}:/usr/bin:/bin`,
+          WORKFLOW_FIXTURE: directory,
+          WORKFLOW_NODE: process.execPath,
+        },
+      },
+    );
+    if (result.error) throw result.error;
+    const log = path.join(directory, 'log');
+    const calls = fs.existsSync(log)
+      ? fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse)
+      : [];
+    return { ...result, calls };
+  });
+}
+
 describe('repository skill workflow invariants', () => {
+  it('requires passing logic and regression tests from the root instructions', () => {
+    const verification = read('AGENTS.md')
+      .split('## Verification\n')[1]
+      .split('\n## ')[0];
+    expect(verification).toMatch(/for logic changes, apply/i);
+    expect(verification).toMatch(
+      /\]\(\.skillshare\/skills\/1k-retrospective\/references\/self-testing\.md\)/,
+    );
+    expect(verification).toMatch(/happy path and applicable edge cases/);
+    expect(verification).toMatch(/original bug in a regression test/);
+    expect(verification).toMatch(
+      /require passing targeted tests before reporting completion/,
+    );
+  });
+
   it('keeps 1k-create-pr from merging or updating the branch', () => {
     const instructions = skill('create-pr');
     expect(instructions).toMatch(/gh pr create\b/);
@@ -37,12 +158,26 @@ describe('repository skill workflow invariants', () => {
   });
 
   it('runs the commit gate before committing', () => {
-    expectOrderedTokens(skill('dev-commands', 'references/git-workflow.md'), [
+    const workflow = skill('dev-commands', 'references/git-workflow.md');
+    expectOrderedTokens(workflow, [
+      'If the original index contains unrelated staged',
+      'assemble,\nvalidate and commit',
+      'unstaged or untracked content could affect',
+      'git diff --cached --binary',
+      'git apply --index',
       'yarn agent:check --profile commit',
+      'Recreate the snapshot and rerun validation whenever',
+      'still match the validated snapshot',
       'git commit',
     ]);
     expect(read('.claude/commands/1k-commit.md')).toContain(
       'yarn agent:check --profile commit',
+    );
+    expect(read('.claude/commands/1k-commit.md')).toContain(
+      'assemble the intended index in an isolated worktree',
+    );
+    expect(skill('create-pr')).toContain(
+      'assemble the intended\nhunks in an isolated worktree',
     );
   });
 
@@ -50,14 +185,120 @@ describe('repository skill workflow invariants', () => {
     const monitor = skill('monitor-pr-ci');
     expectOrderedTokens(monitor, [
       'yarn agent:check --profile commit',
+      'unique local remote with a single effective push URL',
       'git push',
-      'HEAD:refs/heads/',
+      'VALIDATED_SHA:refs/heads/',
       'headRefOid',
       'gh api --method POST',
       'resolveReviewThread',
     ]);
     expect(monitor).not.toMatch(/\bgit push\s*(?:&&|$)/m);
     expect(monitor).not.toMatch(/\bgit push\b[^\n]*--force/);
+    const helper = skill('monitor-pr-ci', 'scripts/publish-review-fix.sh');
+    expectOrderedTokens(helper, [
+      'git check-ref-format "$ref"',
+      'git remote get-url --push --all',
+      'before=$(read_pr_head)',
+      'git push --no-follow-tags -- "$push_remote" "$validated_sha:$ref"',
+      'after=$(read_pr_head)',
+    ]);
+    expect(helper.match(/^\s*git push\b.*$/gm)).toEqual([
+      'git push --no-follow-tags -- "$push_remote" "$validated_sha:$ref"',
+    ]);
+    expect(helper).not.toMatch(/\bgit push\b[^\n]*--force/);
+  });
+
+  it('uses the verified base for release comparisons and the verified head for pushing', () => {
+    const create = skill('create-pr');
+    expectOrderedTokens(create, [
+      'unique\nfetch remote (`BASE_REMOTE`)',
+      'shared release branch detection',
+      'git fetch -- "$BASE_REMOTE"',
+      'git diff "$BASE_REF"...HEAD',
+      'git log --oneline "$BASE_REF"..HEAD',
+      'including other base branches',
+      'scripts/publish-release-branch.sh \\',
+      '"$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE"',
+      '"$expected_sha" "$PUSH_URL"',
+      'use `owner:branch` for a fork',
+    ]);
+    const release = skill('bundle-release', 'references/rules/pr.md');
+    expectOrderedTokens(release, [
+      'git fetch -- "$BASE_REMOTE"',
+      'expected_sha=$(git rev-parse --verify HEAD)',
+      'git merge-base --is-ancestor "$BASE_REF" "$expected_sha"',
+      '`PUBLISH_MODE=push` for an unpublished or ahead branch only with authorization',
+      'scripts/publish-release-branch.sh \\',
+      '"$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$current_branch" "$PUSH_REMOTE" "$PUBLISH_MODE"',
+      '"$expected_sha" "$PUSH_URL"',
+      'qualified as `owner:branch` for a fork',
+      '--repo "$PR_REPO" --base "$RELEASE_BRANCH" --head "$PR_HEAD"',
+    ]);
+    for (const guide of [create, release]) {
+      expect(guide).not.toMatch(/^\s*git push\b/m);
+    }
+  });
+
+  it('uses fully qualified base refs throughout the bundle subcommands', () => {
+    const bundle = skill('bundle-release');
+    const fetchRelease =
+      'git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF"';
+    const fetchX = '"refs/heads/x:$X_REF"';
+    expect(bundle).toContain(
+      'BASE_REF="refs/remotes/$BASE_REMOTE/$RELEASE_BRANCH"',
+    );
+    expect(bundle).toContain('X_REF="refs/remotes/$BASE_REMOTE/x"');
+    expect(bundle).toContain(
+      'git fetch --no-tags -- "$BASE_REMOTE" "refs/tags/v$VERSION"',
+    );
+    const commands = {
+      checkout: [fetchRelease, 'git checkout -b <branch-name> "$BASE_REF"'],
+      prepare: [fetchRelease, 'git log --oneline "HEAD..$BASE_REF"'],
+      pr: [
+        fetchRelease,
+        'git merge-base --is-ancestor "$BASE_REF" "$expected_sha"',
+      ],
+      'diff-check': [
+        `${fetchRelease} ${fetchX}`,
+        'git show "$BASE_REF:RELEASES.json"',
+        'git log "$tag_sha..$BASE_REF"',
+        'git diff --stat "$tag_sha..$BASE_REF"',
+        'git log "$last_release_sha..$BASE_REF"',
+        'git diff --stat "$last_release_sha..$BASE_REF"',
+        'repo_url="https://github.com/$PR_REPO"',
+        'git cherry "$X_REF" "$BASE_REF"',
+      ],
+      audit: [
+        fetchRelease,
+        'git show "$BASE_REF:RELEASES.json"',
+        'git diff --name-status "$tag_sha..$BASE_REF"',
+      ],
+      sync: [
+        `${fetchRelease} ${fetchX}`,
+        'git show "$BASE_REF:RELEASES.json"',
+        'git checkout -b "$SYNC_BRANCH" "$X_REF"',
+        'git cherry "$X_REF" "$BASE_REF"',
+        'git checkout -b temp-rebase "$BASE_REF"',
+        'git diff --name-only --diff-filter=A "$X_REF"..HEAD',
+        '"$PR_REPO" x "$HEAD_REPO" "$SYNC_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE"',
+      ],
+      publish: [
+        fetchRelease,
+        'git rev-parse --verify "$BASE_REF"',
+        'git show "$BASE_REF:RELEASES.json"',
+        '"$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$release_branch_name" "$PUSH_REMOTE" "$PUBLISH_MODE"',
+      ],
+    };
+    for (const [subcommand, tokens] of Object.entries(commands)) {
+      const guide = skill(
+        'bundle-release',
+        `references/rules/${subcommand}.md`,
+      );
+      expectOrderedTokens(guide, tokens);
+      expect(guide).not.toMatch(
+        /\bgit (?:fetch|push).*origin\b|\bgit (?:log|diff|show|cherry|merge-base).*origin\//,
+      );
+    }
   });
 
   it.each([
@@ -87,5 +328,788 @@ describe('repository skill workflow invariants', () => {
     expect(guide).toContain('onekey-pr-arch-brief-evidence:pending');
     expect(guide).toContain('development/scripts/review-score-gate.js');
     expect(guide).toContain('publishPayload');
+  });
+});
+
+describe('offline PR workflow verification', () => {
+  const baseRepo = 'upstream/app';
+  const headRepo = 'fork/app';
+  const branch = 'feat/work';
+  const previous = 'a'.repeat(40);
+  const validated = 'b'.repeat(40);
+  const head = (repo, sha) => `${repo}:${branch}:${sha}`;
+  const sshAlias = 'git@github-work:fork/app.git';
+  const https = 'https://github.com/fork/app.git';
+
+  it.each([
+    [
+      'SSH alias with a dedicated push URL',
+      'fork',
+      sshAlias,
+      [sshAlias],
+      head(headRepo, previous),
+      head(headRepo, validated),
+      0,
+      true,
+    ],
+    [
+      'HTTPS fork',
+      'origin',
+      https,
+      [https],
+      head(headRepo, previous),
+      head(headRepo, validated),
+      0,
+      true,
+    ],
+    [
+      'wrong repository push URL',
+      'origin',
+      https,
+      ['https://github.com/upstream/app.git'],
+      head(headRepo, previous),
+      head(headRepo, validated),
+      1,
+      false,
+    ],
+    [
+      'multiple push URLs',
+      'fork',
+      sshAlias,
+      [sshAlias, https],
+      head(headRepo, previous),
+      head(headRepo, validated),
+      1,
+      false,
+    ],
+    [
+      'a multiline input equal to the remote push URL list',
+      'fork',
+      [sshAlias, https].join('\n'),
+      [sshAlias, https],
+      head(headRepo, previous),
+      head(headRepo, validated),
+      1,
+      false,
+    ],
+    [
+      'a second empty push URL entry',
+      'fork',
+      sshAlias,
+      [sshAlias, ''],
+      head(headRepo, previous),
+      head(headRepo, validated),
+      1,
+      false,
+    ],
+    [
+      'PR head advanced',
+      'fork',
+      sshAlias,
+      [sshAlias],
+      head(headRepo, 'c'.repeat(40)),
+      head(headRepo, validated),
+      1,
+      false,
+    ],
+    [
+      'PR head repository changed',
+      'fork',
+      sshAlias,
+      [sshAlias],
+      head(baseRepo, previous),
+      head(headRepo, validated),
+      1,
+      false,
+    ],
+    [
+      'published SHA could not be verified',
+      'fork',
+      sshAlias,
+      [sshAlias],
+      head(headRepo, previous),
+      head(headRepo, previous),
+      1,
+      true,
+    ],
+  ])(
+    'publishes only a verified destination and head for %s',
+    (_case, remote, url, urls, before, after, status, pushed) => {
+      const result = runWithOfflineCommands(
+        'monitor-pr-ci',
+        'publish-review-fix.sh',
+        [baseRepo, '42', headRepo, branch, previous, validated, remote, url],
+        { urls, before, after, validated },
+      );
+      expect(result.status).toBe(status);
+      const push = result.calls.filter(([, cmd]) => cmd === 'push');
+      expect(push).toEqual(
+        pushed
+          ? [
+              [
+                'git',
+                'push',
+                '--no-follow-tags',
+                '--',
+                remote,
+                `${validated}:refs/heads/${branch}`,
+              ],
+            ]
+          : [],
+      );
+      expect(result.calls.some(([, cmd]) => cmd === 'api')).toBe(false);
+      if (pushed) {
+        expect(result.calls.slice(-3).map(([, cmd]) => cmd)).toEqual([
+          'pr',
+          'push',
+          'pr',
+        ]);
+      }
+    },
+  );
+
+  it('pushes the verified commit when local HEAD moves during the preflight', () => {
+    const result = runWithOfflineCommands(
+      'monitor-pr-ci',
+      'publish-review-fix.sh',
+      [baseRepo, '42', headRepo, branch, previous, validated, 'fork', sshAlias],
+      {
+        urls: [sshAlias],
+        before: head(headRepo, previous),
+        after: head(headRepo, validated),
+        validated,
+        advancedLocalHead: 'd'.repeat(40),
+      },
+    );
+    expect(result.status).toBe(0);
+    expect(result.calls.slice(-3).map(([, cmd]) => cmd)).toEqual([
+      'pr',
+      'push',
+      'pr',
+    ]);
+  });
+
+  const releaseBranch = 'release/v6.12.0';
+  const existingPrUrl = 'https://github.com/upstream/app/pull/42';
+  const openPr = (repo, ref, base) =>
+    [repo, ref, base, existingPrUrl].join('\t');
+  const publish = ({
+    base = releaseBranch,
+    mode = 'push',
+    repo = headRepo,
+    allowedPr = '',
+    ...fixture
+  } = {}) =>
+    runWithOfflineCommands(
+      'bundle-release',
+      'publish-release-branch.sh',
+      [
+        baseRepo,
+        base,
+        repo,
+        branch,
+        'fork',
+        mode,
+        validated,
+        sshAlias,
+        allowedPr,
+      ],
+      { validated, pushUrl: sshAlias, urls: [sshAlias], ...fixture },
+    );
+
+  it.each([
+    ['authorized new branch', 'push', '', 0, 0, true],
+    ['check only', 'check', '', 0, 0, false],
+    [
+      'existing PR with create-only authorization',
+      'push',
+      openPr(headRepo, branch, releaseBranch),
+      0,
+      1,
+      false,
+    ],
+    [
+      'existing PR on the already published branch',
+      'check',
+      openPr(headRepo, branch, releaseBranch),
+      0,
+      1,
+      false,
+    ],
+    [
+      'another base that would receive the push',
+      'push',
+      openPr(headRepo, branch, 'x'),
+      0,
+      1,
+      false,
+    ],
+    [
+      'same branch on another fork or another head ref',
+      'push',
+      [
+        openPr(baseRepo, branch, releaseBranch),
+        openPr('FoRk/App', 'feat/Work', releaseBranch),
+      ].join('\n'),
+      0,
+      0,
+      true,
+    ],
+    ['failed lookup', 'push', '', 7, 7, false],
+  ])(
+    'checks existing PRs before publishing for %s',
+    (_case, mode, openPrs, lookupStatus, status, pushed) => {
+      const result = publish({ mode, openPrs, lookupStatus });
+      expect(result.status).toBe(status);
+      expect(result.calls.map(([, cmd]) => cmd)).toEqual(
+        status === 0
+          ? [
+              'check-ref-format',
+              'api',
+              'rev-parse',
+              'remote',
+              ...(pushed ? ['push'] : []),
+              'ls-remote',
+            ]
+          : ['check-ref-format', 'api'],
+      );
+      expect(result.calls[1].slice(0, 10)).toEqual([
+        'gh',
+        'api',
+        '--method',
+        'GET',
+        '--paginate',
+        `repos/${baseRepo}/pulls`,
+        '-f',
+        'state=open',
+        '-f',
+        `head=fork:${branch}`,
+      ]);
+      if (status === 1) expect(result.stderr).toContain(existingPrUrl);
+      if (pushed)
+        expect(result.calls.find(([, cmd]) => cmd === 'push')).toEqual([
+          'git',
+          'push',
+          '--no-follow-tags',
+          '--',
+          'fork',
+          `${validated}:refs/heads/${branch}`,
+        ]);
+      if (status === 0)
+        expect(result.calls.at(-1)).toEqual([
+          'git',
+          'ls-remote',
+          '--exit-code',
+          '--heads',
+          '--',
+          sshAlias,
+          `refs/heads/${branch}`,
+        ]);
+    },
+  );
+
+  it('blocks publishing when local and API repository casing differ', () => {
+    const result = publish({
+      repo: 'fOrK/aPP',
+      openPrs: openPr('FoRk/App', branch, releaseBranch),
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(existingPrUrl);
+    expect(result.calls.map(([, cmd]) => cmd)).toEqual([
+      'check-ref-format',
+      'api',
+    ]);
+    expect(result.calls[1]).toContain(`head=fork:${branch}`);
+  });
+
+  it.each([
+    ['1k-create-pr', 'x'],
+    ['1k-bundle-release pr', releaseBranch],
+  ])(
+    '%s blocks other bases and pins the validated revision',
+    (_entry, base) => {
+      const existingBase = base === 'x' ? releaseBranch : 'x';
+      const blocked = publish({
+        base,
+        openPrs: openPr(headRepo, branch, existingBase),
+      });
+      expect(blocked.status).toBe(1);
+      expect(blocked.calls.map(([, cmd]) => cmd)).toEqual([
+        'check-ref-format',
+        'api',
+      ]);
+
+      const movedDuringLookup = publish({ base, advancedLocalHead: previous });
+      expect(movedDuringLookup.status).toBe(1);
+      expect(movedDuringLookup.calls.map(([, cmd]) => cmd)).toEqual([
+        'check-ref-format',
+        'api',
+        'rev-parse',
+      ]);
+
+      const movedAfterCheck = publish({ base, advanceAfterRevParse: previous });
+      expect(movedAfterCheck.status).toBe(0);
+      expect(
+        movedAfterCheck.calls.find(([, cmd]) => cmd === 'push').at(-1),
+      ).toBe(`${validated}:refs/heads/${branch}`);
+    },
+  );
+
+  it('allows an explicitly verified matching PR update and retains the cross-base safeguard', () => {
+    const matching = openPr(headRepo, branch, releaseBranch);
+    expect(
+      publish({ openPrs: matching, allowedPr: existingPrUrl }).status,
+    ).toBe(0);
+    const other = openPr(headRepo, branch, 'x');
+    const result = publish({
+      openPrs: [matching, other].join('\n'),
+      allowedPr: existingPrUrl,
+    });
+    expect(result.status).toBe(1);
+    expect(result.calls.some(([, cmd]) => cmd === 'push')).toBe(false);
+  });
+
+  it('stops on a changed push URL or mismatched published SHA', () => {
+    const changedUrl = publish({ urls: [https] });
+    expect(changedUrl.status).toBe(1);
+    expect(changedUrl.calls.some(([, cmd]) => cmd === 'push')).toBe(false);
+    const mismatchedHead = publish({ remoteSha: previous });
+    expect(mismatchedHead.status).toBe(1);
+    expect(mismatchedHead.calls.at(-1)[1]).toBe('ls-remote');
+  });
+
+  const releases = [
+    'release/v99.0.0-mock',
+    'release/v6.12.0',
+    'release/v6.2.0',
+  ].map((value) => `refs/heads/${value}`);
+  it.each([
+    [
+      'fork without release branches',
+      'upstream',
+      '',
+      branch,
+      [],
+      'release/v6.12.0',
+    ],
+    [
+      'explicit release',
+      'upstream',
+      'release/v6.2.0',
+      branch,
+      [],
+      'release/v6.2.0',
+    ],
+    ['current release', 'upstream', '', 'release/v6.2.0', [], 'release/v6.2.0'],
+    [
+      'missing explicit release',
+      'upstream',
+      'release/v5.0.0',
+      branch,
+      ['refs/heads/release/v5.0.0'],
+      '',
+    ],
+    ['missing current release', 'upstream', '', 'release/v5.0.0', [], ''],
+    [
+      'same-named fork branch',
+      'upstream',
+      '',
+      branch,
+      [releases[1]],
+      'release/v6.12.0',
+    ],
+    ['non-fork', 'origin', '', branch, releases, 'release/v6.12.0'],
+    ['non-release explicit branch', 'upstream', 'x', branch, [], ''],
+  ])(
+    'detects the release on the verified remote for %s',
+    (_case, remote, requested, current, originReleases, expected) => {
+      const result = runWithOfflineCommands(
+        'bundle-release',
+        'resolve-release-branch.sh',
+        [remote, requested],
+        {
+          current,
+          remotes: {
+            upstream: releases,
+            origin: ['refs/heads/x', `refs/heads/${branch}`, ...originReleases],
+          },
+        },
+      );
+      expect(result.stdout.trim()).toBe(expected);
+      expect(result.status === 0).toBe(Boolean(expected));
+      const reads = result.calls.filter(([, cmd]) => cmd === 'ls-remote');
+      if (requested !== 'x') expect(reads).toHaveLength(1);
+      expect(
+        reads.every((args) => args[args.indexOf('--') + 1] === remote),
+      ).toBe(true);
+    },
+  );
+});
+
+describe('commit validation scope with an isolated index fixture', () => {
+  const importLine = 'import { value } from "./dependency";\n';
+  const callLine = 'const result: number = value;\n';
+  const caller = importLine + callLine;
+  const previousDependency = 'export const value = "old";\n';
+  const updatedDependency = 'export const value = 42;\n';
+  const baseBinary = Buffer.from([0, 1, 2, 3]);
+  const reviewedBinary = Buffer.from([0, 4, 5, 6]);
+  const unstagedBinary = Buffer.from([0, 7, 8, 9]);
+  const patchArgs = [
+    'diff',
+    '--cached',
+    '--binary',
+    '--full-index',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-renames',
+    'HEAD',
+    '--',
+  ];
+
+  function writeFiles(directory, files) {
+    for (const [file, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(directory, file), content);
+    }
+  }
+
+  function createIndexFixture(directory, baseFiles) {
+    const worktree = path.join(directory, 'original');
+    fs.mkdirSync(worktree);
+    const git = (cwd, args, input) =>
+      execFileSync('git', args, {
+        cwd,
+        input,
+        env: {
+          PATH: process.env.PATH,
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_AUTHOR_NAME: 'Snapshot Fixture',
+          GIT_AUTHOR_EMAIL: 'fixture@example.test',
+          GIT_COMMITTER_NAME: 'Snapshot Fixture',
+          GIT_COMMITTER_EMAIL: 'fixture@example.test',
+        },
+      });
+    const original = (args, input) => git(worktree, args, input);
+    original(['init', '--quiet']);
+    writeFiles(worktree, {
+      ...baseFiles,
+      'asset.bin': baseBinary,
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { noEmit: true, strict: true, types: [] },
+        files: ['caller.ts'],
+      }),
+    });
+    original(['add', '--all']);
+    original(['commit', '--quiet', '-m', 'Fixture baseline']);
+    const head = original(['rev-parse', 'HEAD']).toString().trim();
+
+    function detached(name) {
+      const snapshot = path.join(directory, name);
+      original(['worktree', 'add', '--quiet', '--detach', snapshot, head]);
+      return snapshot;
+    }
+
+    return {
+      worktree,
+      git: original,
+      gitIn: git,
+      detached,
+      snapshot(name, patch = original(patchArgs)) {
+        const snapshot = detached(name);
+        if (patch.length) git(snapshot, ['apply', '--index'], patch);
+        expect(git(snapshot, patchArgs)).toEqual(patch);
+        expect(git(snapshot, ['diff', '--exit-code'])).toHaveLength(0);
+        return snapshot;
+      },
+    };
+  }
+
+  function typeCheck(directory) {
+    // This compilation is limited to the synthetic repository's caller and dependency.
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(
+          path.dirname(require.resolve('typescript/package.json')),
+          'bin/tsc',
+        ),
+        '-p',
+        'tsconfig.json',
+      ],
+      { cwd: directory, encoding: 'utf8' },
+    );
+    if (result.error) throw result.error;
+    return result;
+  }
+
+  function expectPassingTypeCheck(directory) {
+    const result = typeCheck(directory);
+    expect(result.stdout).toBe('');
+    expect(result.status).toBe(0);
+  }
+
+  it('compares release history against the verified base with missing, stale and non-fork remotes', () => {
+    temporaryDirectory('onekey-release-refs-', (directory) => {
+      const {
+        worktree: upstream,
+        git,
+        gitIn,
+      } = createIndexFixture(directory, {
+        'caller.ts': caller,
+        'dependency.ts': updatedDependency,
+      });
+      const release = 'release/v6.12.0';
+      const fork = path.join(directory, 'fork');
+      const local = path.join(directory, 'local');
+      const nonFork = path.join(directory, 'non-fork');
+      git(['branch', 'x']);
+      git(['clone', '--quiet', upstream, fork]);
+      gitIn(fork, ['branch', 'x']);
+      git(['clone', '--quiet', fork, local]);
+      gitIn(local, ['branch', release]);
+      writeFiles(upstream, { 'RELEASES.json': '[{"seq":1}]\n' });
+      git(['add', '--', 'RELEASES.json']);
+      git(['commit', '--quiet', '-m', 'Verified upstream release']);
+      git(['branch', release]);
+      const releaseSha = git(['rev-parse', 'HEAD']).toString().trim();
+      git(['clone', '--quiet', upstream, nonFork]);
+      gitIn(nonFork, ['branch', release, 'refs/remotes/origin/x']);
+
+      const verify = (checkout, remote, config = []) => {
+        const baseRef = `refs/remotes/${remote}/${release}`;
+        const xRef = `refs/remotes/${remote}/x`;
+        const localGit = (...args) => gitIn(checkout, args).toString().trim();
+        localGit(
+          ...config,
+          'fetch',
+          '--quiet',
+          '--',
+          remote,
+          `refs/heads/${release}:${baseRef}`,
+          `refs/heads/x:${xRef}`,
+        );
+        expect(localGit('rev-parse', baseRef)).toBe(releaseSha);
+        expect(localGit('rev-parse', `refs/heads/${release}`)).not.toBe(
+          releaseSha,
+        );
+        expect(localGit('show', `${baseRef}:RELEASES.json`)).toBe(
+          '[{"seq":1}]',
+        );
+        expect(localGit('log', '--format=%s', `${xRef}..${baseRef}`)).toBe(
+          'Verified upstream release',
+        );
+        expect(localGit('diff', '--name-status', `${xRef}..${baseRef}`)).toBe(
+          'A\tRELEASES.json',
+        );
+        expect(localGit('cherry', xRef, baseRef)).toBe(`+ ${releaseSha}`);
+        expect(localGit('merge-base', '--is-ancestor', xRef, baseRef)).toBe('');
+      };
+
+      const upstreamConfig = ['-c', `remote.upstream.url=${upstream}`];
+      expect(gitIn(fork, ['branch', '--list', release]).toString()).toBe('');
+      verify(local, 'upstream', upstreamConfig);
+      gitIn(fork, ['branch', release]);
+      expect(gitIn(fork, ['rev-parse', release]).toString().trim()).not.toBe(
+        releaseSha,
+      );
+      verify(local, 'upstream', upstreamConfig);
+      verify(nonFork, 'origin');
+    });
+  });
+
+  function expectTypeError(directory, diagnostic) {
+    const result = typeCheck(directory);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toMatch(diagnostic);
+  }
+
+  const emptyCaller = 'export {};\n';
+  it.each([
+    [
+      'tracked dependency with unstaged changes',
+      { 'caller.ts': emptyCaller, 'dependency.ts': previousDependency },
+      { 'caller.ts': caller },
+      { 'dependency.ts': updatedDependency },
+      /TS2322/,
+    ],
+    [
+      'untracked dependency',
+      { 'caller.ts': emptyCaller },
+      { 'caller.ts': caller },
+      { 'dependency.ts': updatedDependency },
+      /TS2307/,
+    ],
+    [
+      'related hunks split across files',
+      { 'caller.ts': emptyCaller, 'dependency.ts': previousDependency },
+      {
+        'caller.ts': caller,
+        'dependency.ts': 'export const value: string | number = "old";\n',
+      },
+      { 'dependency.ts': updatedDependency },
+      /TS2322/,
+    ],
+    [
+      'staged call with its import unstaged in the same file',
+      { 'caller.ts': emptyCaller, 'dependency.ts': updatedDependency },
+      { 'caller.ts': callLine },
+      { 'caller.ts': caller },
+      /TS2304/,
+    ],
+  ])(
+    'fails the reviewed snapshot when the worktree masks a %s',
+    (_case, base, staged, unstaged, diagnostic) => {
+      temporaryDirectory('onekey-index-', (directory) => {
+        const { worktree, git, snapshot } = createIndexFixture(directory, base);
+        writeFiles(worktree, { ...staged, 'asset.bin': reviewedBinary });
+        git(['add', '--', ...Object.keys(staged), 'asset.bin']);
+        writeFiles(worktree, { ...unstaged, 'asset.bin': unstagedBinary });
+        const reviewedPatch = git(patchArgs);
+        const worktreeDiff = git(['diff', '--binary']);
+        const status = git(['status', '--porcelain']);
+        expect(reviewedPatch.toString()).toContain('GIT binary patch');
+        expectPassingTypeCheck(worktree);
+
+        const incomplete = snapshot('reviewed');
+        expectTypeError(incomplete, diagnostic);
+        expect(fs.readFileSync(path.join(incomplete, 'asset.bin'))).toEqual(
+          reviewedBinary,
+        );
+        expect(git(patchArgs)).toEqual(reviewedPatch);
+        expect(git(['diff', '--binary'])).toEqual(worktreeDiff);
+        expect(git(['status', '--porcelain'])).toEqual(status);
+        for (const [file, content] of Object.entries(unstaged)) {
+          expect(fs.readFileSync(path.join(worktree, file), 'utf8')).toBe(
+            content,
+          );
+        }
+
+        git(['add', '--', ...Object.keys(unstaged)]);
+        const restagedPatch = git(patchArgs);
+        expect(restagedPatch).not.toEqual(reviewedPatch);
+        const complete = snapshot('restaged');
+        expectPassingTypeCheck(complete);
+        expect(fs.readFileSync(path.join(complete, 'asset.bin'))).toEqual(
+          reviewedBinary,
+        );
+        expect(fs.readFileSync(path.join(worktree, 'asset.bin'))).toEqual(
+          unstagedBinary,
+        );
+        expect(git(patchArgs)).toEqual(restagedPatch);
+      });
+    },
+  );
+
+  it('revalidates a changed index after an approved fix and accepts a clean match', () => {
+    temporaryDirectory('onekey-index-', (directory) => {
+      const { worktree, git, snapshot } = createIndexFixture(directory, {
+        'caller.ts': caller,
+        'dependency.ts': updatedDependency,
+      });
+      expect(git(['status', '--porcelain'])).toHaveLength(0);
+      expectPassingTypeCheck(worktree);
+      expectPassingTypeCheck(snapshot('clean'));
+
+      writeFiles(worktree, { 'dependency.ts': previousDependency });
+      git(['add', '--', 'dependency.ts']);
+      const reviewedPatch = git(patchArgs);
+      const reviewed = snapshot('reviewed');
+      expectTypeError(reviewed, /TS2322/);
+
+      const fixedDependency = 'export const value = 43;\n';
+      writeFiles(reviewed, { 'dependency.ts': fixedDependency });
+      expectPassingTypeCheck(reviewed);
+      expect(git(patchArgs)).toEqual(reviewedPatch);
+      expect(
+        fs.readFileSync(path.join(worktree, 'dependency.ts'), 'utf8'),
+      ).toBe(previousDependency);
+
+      writeFiles(worktree, {
+        'dependency.ts': fs.readFileSync(path.join(reviewed, 'dependency.ts')),
+      });
+      git(['add', '--', 'dependency.ts']);
+      const approvedPatch = git(patchArgs);
+      expect(approvedPatch).not.toEqual(reviewedPatch);
+      expect(git(['diff', '--exit-code'])).toHaveLength(0);
+      const revalidated = snapshot('revalidated');
+      expectPassingTypeCheck(revalidated);
+      expect(
+        fs.readFileSync(path.join(revalidated, 'dependency.ts'), 'utf8'),
+      ).toBe(fixedDependency);
+      expect(git(patchArgs)).toEqual(approvedPatch);
+    });
+  });
+
+  it('commits only the reviewed hunks while preserving pre-existing staged and unstaged work', () => {
+    temporaryDirectory('onekey-index-', (directory) => {
+      const padding = '// Separate independent hunks.\n'.repeat(10);
+      const baseline = `${importLine}const result: number = 0;\n${padding}export const other = 0;\n`;
+      const intended = `${caller}${padding}export const other = 0;\n`;
+      const userIndex = intended.replace('other = 0', 'other = 1');
+      const userWorktree = userIndex.replace('other = 1', 'other = 2');
+      const { worktree, git, gitIn, detached, snapshot } = createIndexFixture(
+        directory,
+        {
+          'caller.ts': baseline,
+          'dependency.ts': updatedDependency,
+        },
+      );
+      writeFiles(worktree, {
+        'caller.ts': userIndex,
+        'unrelated.txt': 'staged\n',
+      });
+      git(['add', '--', 'caller.ts', 'unrelated.txt']);
+      writeFiles(worktree, {
+        'caller.ts': userWorktree,
+        'unrelated.txt': 'unstaged\n',
+        'untracked.txt': 'untracked\n',
+      });
+      const originalStatus = git(['status', '--porcelain']);
+      const originalPatch = git(patchArgs);
+      const originalDiff = git(['diff', '--binary']);
+
+      const selection = detached('selection');
+      gitIn(selection, ['apply'], originalPatch);
+      gitIn(selection, ['add', '-p', '--', 'caller.ts'], 'y\nn\n');
+      const selectedPatch = gitIn(selection, patchArgs);
+      expect(selectedPatch.toString()).toContain(callLine.trim());
+      expect(selectedPatch.toString()).not.toMatch(/unrelated\.txt|other = 1/);
+      expect(fs.readFileSync(path.join(selection, 'caller.ts'), 'utf8')).toBe(
+        userIndex,
+      );
+
+      const validatedSnapshot = snapshot('selected-only', selectedPatch);
+      expectPassingTypeCheck(validatedSnapshot);
+      gitIn(validatedSnapshot, [
+        'commit',
+        '--quiet',
+        '-m',
+        'Reviewed selection',
+      ]);
+      expect(
+        gitIn(validatedSnapshot, ['show', 'HEAD:caller.ts']).toString(),
+      ).toBe(intended);
+      expect(
+        gitIn(validatedSnapshot, [
+          'diff-tree',
+          '--no-commit-id',
+          '--name-only',
+          '-r',
+          'HEAD',
+        ])
+          .toString()
+          .trim(),
+      ).toBe('caller.ts');
+      expect(git(['status', '--porcelain'])).toEqual(originalStatus);
+      expect(git(patchArgs)).toEqual(originalPatch);
+      expect(git(['diff', '--binary'])).toEqual(originalDiff);
+      expect(fs.readFileSync(path.join(worktree, 'caller.ts'), 'utf8')).toBe(
+        userWorktree,
+      );
+      expect(
+        fs.readFileSync(path.join(worktree, 'untracked.txt'), 'utf8'),
+      ).toBe('untracked\n');
+    });
   });
 });

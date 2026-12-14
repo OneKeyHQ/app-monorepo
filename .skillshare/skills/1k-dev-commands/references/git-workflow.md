@@ -46,20 +46,42 @@ git checkout -b feat/my-new-feature origin/x
 
 ### Committing Changes
 
-Inspect `git status --short`, `git diff` and `git diff --cached`. Preserve unrelated
-changes and existing staged hunks. If unrelated work could be included or
-auto-fixed, use an isolated worktree. Stage only reviewed paths, using
-`git add -p` for mixed files.
+Inspect `git status --short`, `git diff` and `git diff --cached` before staging.
+Identify every intended file and hunk, including in files that already contain
+unrelated staged hunks. If the original index contains unrelated staged
+changes, use a fresh detached worktree at the reviewed `HEAD` to assemble,
+validate and commit the intended changes. Leave the original worktree and its
+index intact.
 
-```bash
-git add -- <task-files>
-git diff --cached
-yarn agent:check --profile commit
-```
+For a mixed index, transfer only the intended file changes and hunks. To select
+mixed hunks interactively, apply the candidate changes to the isolated worktree
+without staging them and use `git add -p` there. Review its staged diff and
+capture that selection as a binary patch. If the isolated worktree now has
+unselected content, carry only the staged patch into a fresh detached worktree
+for validation and commit. Preserve the reviewed base commit across both steps.
 
-The gate can modify tracked and untracked files. Inspect unstaged and staged
-diffs again. Re-stage intended fixes and rerun validation if the index changed.
-Only commit the reviewed index after checks pass.
+Use isolation also when unstaged or untracked content could affect validation
+or be changed by auto-fixes, including when its effect is uncertain. This
+includes related unstaged hunks and dependencies in other files. If the original
+index contains only reviewed changes, it can supply the staged patch directly.
+
+Capture the reviewed index using
+`git diff --cached --binary --full-index --no-ext-diff --no-textconv --no-renames HEAD --`.
+Apply it with `git apply --index` in the fresh validation worktree and verify
+its staged diff matches the captured patch. Use dependencies for its lockfile
+and isolate mutable caches.
+
+Run `yarn agent:check --profile commit` in that snapshot, or in the original
+worktree when its validation inputs already match an index containing only
+intended changes. If checks apply auto-fixes, review and stage only approved
+fixes in the selected index. Recreate the snapshot and rerun validation whenever
+the index changes or auto-fixes cause the checked worktree to differ from the
+index. Stop if the exact snapshot fails.
+
+Immediately before committing, confirm that `HEAD` and the staged binary diff
+still match the validated snapshot. Commit in the worktree with that index and
+record the full commit SHA. For an isolated commit, retain a local ref for the
+result before removing the worktree.
 
 ```bash
 git commit -m "feat: add user profile page"

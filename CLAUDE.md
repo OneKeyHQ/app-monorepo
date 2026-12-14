@@ -54,6 +54,7 @@ target platform first.
 
 ## Verification
 
+- For logic changes, apply the relevant [self-testing checks](.skillshare/skills/1k-retrospective/references/self-testing.md). Cover the happy path and applicable edge cases, reproduce the original bug in a regression test for fixes, and require passing targeted tests before reporting completion.
 - Launch RN through `1k-dev-commands` Mobile DevSession. Direct mobile scripts
   are for native rebuilds or diagnosis. Report every `ONEKEY_USER_NOTICE` or
   `userNoticeRequired: true` even on successful fallback. Do not describe fallback as a clean cache hit.

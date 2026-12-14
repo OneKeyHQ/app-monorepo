@@ -242,82 +242,72 @@ function collectMarkdownFiles(directory, extensions = ['.md']) {
   return files;
 }
 
-function collectMarkdownLinkTargets(tokens, targets = []) {
-  for (const token of tokens) {
-    if (token.type === 'link_open') {
-      targets.push(token.attrGet('href'));
-    } else if (token.type === 'image') {
-      targets.push(token.attrGet('src'));
-    }
-    if (token.children) {
-      collectMarkdownLinkTargets(token.children, targets);
-    }
-  }
-  return targets;
-}
+const MARKDOWN_LINK_ATTRS = { link_open: 'href', image: 'src' };
+// cspell:words softbreak
+const HEADING_TEXT = {
+  text: (token) => token.content,
+  code_inline: (token) => token.content,
+  softbreak: () => ' ',
+};
 
-function collectTokensByType(tokens, types, matches = []) {
-  for (const token of tokens) {
-    if (types.has(token.type)) {
-      matches.push(token);
-    }
-    if (token.children) {
-      collectTokensByType(token.children, types, matches);
-    }
-  }
-  return matches;
-}
-
-function extractHeadingSlugs(source) {
-  const tokens = markdown.parse(stripFrontmatter(source), {});
-  const slugs = new Set();
-  const counts = new Map();
-
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (tokens[index].type === 'heading_open') {
-      const inlineToken = tokens[index + 1];
-      let text = '';
-      if (inlineToken && inlineToken.children) {
-        for (const child of inlineToken.children) {
-          if (child.type === 'text' || child.type === 'code_inline') {
-            text += child.content;
-          } else if (child.type === 'softbreak') {
-            text += ' ';
-          }
-        }
+function indexMarkdown(source) {
+  const index = {
+    links: [],
+    paths: [],
+    scripts: [],
+    blocks: [],
+    prose: [],
+    slugs: new Set(),
+  };
+  const slugCounts = new Map();
+  function visit(tokens) {
+    for (const [position, token] of tokens.entries()) {
+      const { type, content, children } = token;
+      const linkAttribute = MARKDOWN_LINK_ATTRS[type];
+      if (linkAttribute) index.links.push(token.attrGet(linkAttribute));
+      if (type === 'heading_open') {
+        const title = tokens[position + 1]?.children ?? [];
+        const slug = title
+          .map((child) => HEADING_TEXT[child.type]?.(child) ?? '')
+          .join('')
+          .trim()
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+          .replace(/\s/g, '-');
+        const count = slugCounts.get(slug) ?? 0;
+        slugCounts.set(slug, count + 1);
+        index.slugs.add(count ? `${slug}-${count}` : slug);
       }
-
-      const baseSlug = text
-        .trim()
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s_-]/gu, '')
-        .replace(/\s/g, '-');
-      const count = counts.get(baseSlug) ?? 0;
-      counts.set(baseSlug, count + 1);
-      slugs.add(count === 0 ? baseSlug : `${baseSlug}-${count}`);
+      if (type === 'code_inline') index.paths.push(content);
+      const isBlock = type === 'fence' || type === 'code_block';
+      if (isBlock || type === 'code_inline') {
+        const lines = content.split(/\r?\n/);
+        index.scripts.push(...lines);
+        if (isBlock) index.blocks.push(lines);
+      }
+      if (type === 'inline') index.prose.push(content.split(/\r?\n/));
+      if (children) visit(children);
     }
   }
-
-  return slugs;
+  visit(markdown.parse(stripFrontmatter(source), {}));
+  return index;
 }
 
-function getHeadingSlugsForFile(filePath, headingCache) {
-  const resolvedPath = fs.realpathSync(filePath);
-  if (!headingCache.has(resolvedPath)) {
-    headingCache.set(
-      resolvedPath,
-      extractHeadingSlugs(fs.readFileSync(resolvedPath, 'utf8')),
+function getMarkdownIndex(realPath, documentCache) {
+  if (!documentCache.has(realPath)) {
+    documentCache.set(
+      realPath,
+      indexMarkdown(fs.readFileSync(realPath, 'utf8')),
     );
   }
-  return headingCache.get(resolvedPath);
+  return documentCache.get(realPath);
 }
 
 function validateMarkdownLink({
-  displayPath,
-  errors,
   filePath,
-  headingCache,
+  documentCache,
   linkTarget,
+  report,
   rootDir,
 }) {
   if (!linkTarget || /^(?:data:|https?:|mailto:|skill:|\/)/i.test(linkTarget)) {
@@ -343,7 +333,7 @@ function validateMarkdownLink({
     try {
       decodedTarget = decodeURIComponent(targetWithoutQuery);
     } catch {
-      errors.push(`${displayPath}: invalid link: ${targetWithoutQuery}`);
+      report(`invalid link: ${targetWithoutQuery}`);
       return;
     }
   }
@@ -353,20 +343,19 @@ function validateMarkdownLink({
     : filePath;
   const relativeFromRoot = path.relative(rootDir, resolvedTarget);
   if (relativeFromRoot.startsWith('..') || path.isAbsolute(relativeFromRoot)) {
-    errors.push(
-      `${displayPath}: relative link escapes repository root: ${linkTarget}`,
-    );
+    report(`relative link escapes repository root: ${linkTarget}`);
     return;
   }
 
-  if (decodedTarget && !fs.existsSync(resolvedTarget)) {
-    errors.push(`${displayPath}: missing relative link: ${targetWithoutQuery}`);
+  const targetExists = fs.existsSync(resolvedTarget);
+  if (decodedTarget && !targetExists) {
+    report(`missing relative link: ${targetWithoutQuery}`);
     return;
   }
 
   if (
     rawAnchor &&
-    fs.existsSync(resolvedTarget) &&
+    targetExists &&
     fs.statSync(resolvedTarget).isFile() &&
     /\.(?:md|mdc)$/i.test(resolvedTarget)
   ) {
@@ -374,46 +363,22 @@ function validateMarkdownLink({
     try {
       decodedAnchor = decodeURIComponent(rawAnchor);
     } catch {
-      errors.push(`${displayPath}: invalid link anchor: ${linkTarget}`);
+      report(`invalid link anchor: ${linkTarget}`);
       return;
     }
 
-    const slugs = getHeadingSlugsForFile(resolvedTarget, headingCache);
+    const { slugs } = getMarkdownIndex(
+      fs.realpathSync(resolvedTarget),
+      documentCache,
+    );
     if (!slugs.has(decodedAnchor.toLowerCase())) {
-      errors.push(`${displayPath}: missing heading anchor: ${linkTarget}`);
+      report(`missing heading anchor: ${linkTarget}`);
     }
   }
 }
 
-function validateMarkdownLinks(
-  filePath,
-  tokens,
-  rootDir,
-  headingCache,
-  errors,
-) {
-  const displayPath = relative(rootDir, filePath);
-  for (const linkTarget of collectMarkdownLinkTargets(tokens)) {
-    validateMarkdownLink({
-      displayPath,
-      errors,
-      filePath,
-      headingCache,
-      linkTarget,
-      rootDir,
-    });
-  }
-}
-
-function validateRepoFilePaths(filePath, tokens, rootDir, errors) {
-  const displayPath = relative(rootDir, filePath);
-  const inlineCodeTokens = collectTokensByType(
-    tokens,
-    new Set(['code_inline']),
-  );
-
-  for (const token of inlineCodeTokens) {
-    const code = token.content;
+function validateRepoFilePaths(paths, rootDir, report) {
+  for (const code of paths) {
     for (const match of code.matchAll(REPO_FILE_PATH_PATTERN)) {
       const candidate = match[1].replace(/[.,;:')]+$/, '');
       const nextChar = code[match.index + match[0].length] ?? '';
@@ -422,11 +387,8 @@ function validateRepoFilePaths(filePath, tokens, rootDir, errors) {
         KNOWN_REPO_FILE_EXTENSIONS.test(candidate) &&
         !candidate.includes('...') &&
         !IGNORED_REPO_PATH_SEGMENTS.test(candidate);
-
       if (shouldCheck && !fs.existsSync(path.join(rootDir, candidate))) {
-        errors.push(
-          `${displayPath}: missing referenced repo path: ${candidate}`,
-        );
+        report(`missing referenced repo path: ${candidate}`);
       }
     }
   }
@@ -445,114 +407,67 @@ function loadPackageScripts(rootDir) {
   }
 }
 
-function validatePackageScripts(
-  filePath,
-  tokens,
-  rootDir,
-  packageScripts,
-  errors,
-) {
+function validatePackageScripts(lines, packageScripts, report) {
   if (!packageScripts) return;
-
-  const displayPath = relative(rootDir, filePath);
-  const codeTokens = collectTokensByType(
-    tokens,
-    new Set(['code_inline', 'fence', 'code_block']),
+  const checkedLines = lines.filter(
+    (line) => !/^\s*#|\byarn\s+(?:--cwd|workspace)\b/.test(line),
   );
-
-  for (const token of codeTokens) {
-    for (const line of token.content.split(/\r?\n/)) {
-      const isCheckedLine =
-        !/^\s*#/.test(line) && !/\byarn\s+(?:--cwd|workspace)\b/.test(line);
-
-      if (isCheckedLine) {
-        for (const match of line.matchAll(YARN_SCOPED_SCRIPT_PATTERN)) {
-          const scriptName = match[1].replace(/[.,;:')]+$/, '');
-          const isWildcard =
-            /[*<>{}$]/.test(scriptName) || scriptName.endsWith(':');
-          if (!isWildcard && !packageScripts.has(scriptName)) {
-            errors.push(
-              `${displayPath}: unknown package.json script: yarn ${scriptName}`,
-            );
-          }
-        }
+  for (const line of checkedLines) {
+    for (const match of line.matchAll(YARN_SCOPED_SCRIPT_PATTERN)) {
+      const scriptName = match[1].replace(/[.,;:')]+$/, '');
+      if (!/[*<>{}$]|:$/.test(scriptName) && !packageScripts.has(scriptName)) {
+        report(`unknown package.json script: yarn ${scriptName}`);
       }
     }
   }
 }
 
-function validateSafetyRedlines(filePath, tokens, rootDir, errors) {
-  const displayPath = relative(rootDir, filePath);
+const REQUIRED_GIT_SAFETY_PATTERNS = [
+  SAFETY_NO_VERIFY_PATTERN,
+  SAFETY_AUTO_STAGE_PATTERN,
+];
+const ALL_GIT_SAFETY_PATTERNS = [
+  SAFETY_GIT_ADD_ALL_PATTERN,
+  ...REQUIRED_GIT_SAFETY_PATTERNS,
+];
 
-  const codeBlockTokens = collectTokensByType(
-    tokens,
-    new Set(['fence', 'code_block']),
-  );
-  for (const token of codeBlockTokens) {
+function validateSafetyLine(line, patterns, report) {
+  for (const pattern of patterns) {
+    const match = line.match(pattern);
+    if (match) report(`forbidden git safety pattern: ${match[0]}`);
+  }
+}
+
+function validateSafetyRedlines({ blocks, prose }, report) {
+  for (const lines of blocks) {
+    const content = lines.join('\n');
     const isScratchRepo =
-      /\bmktemp\b/.test(token.content) && /\bgit\s+init\b/.test(token.content);
+      /\bmktemp\b/.test(content) && /\bgit\s+init\b/.test(content);
+    const patterns = isScratchRepo
+      ? REQUIRED_GIT_SAFETY_PATTERNS
+      : [...REQUIRED_GIT_SAFETY_PATTERNS, SAFETY_GIT_ADD_ALL_PATTERN];
     let inNegativeExample = false;
 
-    for (const line of token.content.split(/\r?\n/)) {
+    for (const line of lines) {
       if (!line.trim()) {
         inNegativeExample = false;
       } else if (/^\s*#/.test(line)) {
-        if (NEGATIVE_COMMENT_PATTERN.test(line)) {
-          inNegativeExample = true;
-        } else if (POSITIVE_COMMENT_PATTERN.test(line)) {
-          inNegativeExample = false;
-        }
+        if (NEGATIVE_COMMENT_PATTERN.test(line)) inNegativeExample = true;
+        else if (POSITIVE_COMMENT_PATTERN.test(line)) inNegativeExample = false;
       } else if (!inNegativeExample) {
-        const noVerifyMatch = line.match(SAFETY_NO_VERIFY_PATTERN);
-        if (noVerifyMatch) {
-          errors.push(
-            `${displayPath}: forbidden git safety pattern: ${noVerifyMatch[0]}`,
-          );
-        }
-
-        const autoStageMatch = line.match(SAFETY_AUTO_STAGE_PATTERN);
-        if (autoStageMatch) {
-          errors.push(
-            `${displayPath}: forbidden git safety pattern: ${autoStageMatch[0]}`,
-          );
-        }
-
-        if (!isScratchRepo) {
-          const gitAddMatch = line.match(SAFETY_GIT_ADD_ALL_PATTERN);
-          if (gitAddMatch) {
-            errors.push(
-              `${displayPath}: forbidden git safety pattern: ${gitAddMatch[0]}`,
-            );
-          }
-        }
+        validateSafetyLine(line, patterns, report);
       }
     }
   }
 
-  const inlineTokens = collectTokensByType(tokens, new Set(['inline']));
-  for (const token of inlineTokens) {
-    const lines = token.content.split(/\r?\n/);
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index];
-      const previousLine = index > 0 ? lines[index - 1] : '';
+  for (const lines of prose) {
+    for (const [index, line] of lines.entries()) {
+      const previousLine = lines[index - 1] ?? '';
       const wrappedFromNegativeLine =
-        previousLine &&
         !/[.!?。！？]\s*$/.test(previousLine) &&
         NEGATIVE_CONTEXT_PATTERN.test(previousLine);
-
       if (!NEGATIVE_CONTEXT_PATTERN.test(line) && !wrappedFromNegativeLine) {
-        for (const pattern of [
-          SAFETY_GIT_ADD_ALL_PATTERN,
-          SAFETY_NO_VERIFY_PATTERN,
-          SAFETY_AUTO_STAGE_PATTERN,
-        ]) {
-          const match = line.match(pattern);
-          if (match) {
-            errors.push(
-              `${displayPath}: forbidden git safety pattern: ${match[0]}`,
-            );
-          }
-        }
+        validateSafetyLine(line, ALL_GIT_SAFETY_PATTERNS, report);
       }
     }
   }
@@ -560,19 +475,27 @@ function validateSafetyRedlines(filePath, tokens, rootDir, errors) {
 
 function validateMarkdownDocument(
   filePath,
-  { errors, headingCache, packageScripts, rootDir, validatedRealPaths },
+  { errors, documentCache, packageScripts, rootDir, validatedRealPaths },
 ) {
   const realPath = fs.realpathSync(filePath);
   if (validatedRealPaths.has(realPath)) return;
   validatedRealPaths.add(realPath);
 
-  const source = fs.readFileSync(filePath, 'utf8');
-  const tokens = markdown.parse(stripFrontmatter(source), {});
-
-  validateMarkdownLinks(filePath, tokens, rootDir, headingCache, errors);
-  validateRepoFilePaths(filePath, tokens, rootDir, errors);
-  validatePackageScripts(filePath, tokens, rootDir, packageScripts, errors);
-  validateSafetyRedlines(filePath, tokens, rootDir, errors);
+  const index = getMarkdownIndex(realPath, documentCache);
+  const displayPath = relative(rootDir, filePath);
+  const report = (message) => errors.push(`${displayPath}: ${message}`);
+  for (const linkTarget of index.links) {
+    validateMarkdownLink({
+      filePath,
+      documentCache,
+      linkTarget,
+      report,
+      rootDir,
+    });
+  }
+  validateRepoFilePaths(index.paths, rootDir, report);
+  validatePackageScripts(index.scripts, packageScripts, report);
+  validateSafetyRedlines(index, report);
 }
 
 function collectAdditionalMarkdownDocs(config, rootDir) {
@@ -630,7 +553,7 @@ function auditAgentContext({ config, rootDir }) {
 
   const validationContext = {
     errors,
-    headingCache: new Map(),
+    documentCache: new Map(),
     packageScripts: loadPackageScripts(rootDir),
     rootDir,
     validatedRealPaths: new Set(),

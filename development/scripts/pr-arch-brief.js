@@ -23,7 +23,7 @@ const path = require('node:path');
 const { DIMENSIONS, selectTriggeredRules } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
-const REVIEW_EVIDENCE_VERSION = 7;
+const REVIEW_EVIDENCE_VERSION = 10;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -82,7 +82,7 @@ const HTML_SOURCE_FILE_RE = /\.html?$/i;
 const DOC_FILE_RE = /\.(?:md|mdc|mdx|txt)$/i;
 const GENERATED_DIFF_RE =
   /\/locale\/json\/|(?:^|\/)(?:yarn\.lock|module-id-registry\.json|translations\.ts)$/i;
-const COMMENT_LINE_RE = /^(?:\/\/|\/\*|\*\/|\*\s|#(?:\s|!))/;
+const COMMENT_LINE_RE = /^(?:\/\/|\/\*|\*\/|\*\s|#(?:\s|!)|<!--)/;
 
 const PLATFORM_EXT_RE =
   /^(.*)\.(ios|android|native|desktop|web|ext)(\.[cm]?[jt]sx?)$/i;
@@ -96,10 +96,12 @@ const CORE_CRYPTO_RE =
   /(?:^packages\/core\/src\/(?:secret|chains|api)\/|vaults\/|signing|keyring|hardware|mnemonic|src-electron\/(?:preload|ipc|main)|apps\/desktop\/app\/(?:preload|app|ipc)|manifest(?:\.[^/]+)?\.json$)/i;
 
 const RAW_CONSOLE_RE = /\bconsole\.(?:log|warn|error|debug|info)\s*\(/;
-const SENSITIVE_LOG_RE =
-  /\b(?:console\.\w+|logger\.\w+|defaultLogger\.\w+|OneKeyLog\.\w+|Sentry\.\w+|LogToServer|trackEvent)\b.*\b(?:mnemonic|seed|privateKey|secret|password|pin\b|xpub|accessToken|refreshToken|balance|address|entropy|passphrase)\b/i;
+const LOG_CHANNEL_RE =
+  /\b(?:console\.\w+|logger\.\w+|defaultLogger\.\w+|OneKeyLog\.\w+|Sentry\.\w+|LogToServer|trackEvent)\b/i;
+const SENSITIVE_FIELD_RE =
+  /\b(?:mnemonic|seed|privateKey|secret|password|pin|xpub|accessToken|refreshToken|balance|address|entropy|passphrase)\b/i;
 const SILENT_CATCH_RE =
-  /catch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\(\s*\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null)\s*\)/;
+  /catch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\(\s*\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null)\s*\)/g;
 const ASYNC_ERROR_RE = /\btry\s*\{|\.catch\s*\(|\bthrow\s+new\s+Error\b/;
 const UI_THROW_RE = /\bthrow\s+new\s+(?:Error|TypeError|RangeError)\b/;
 const EXPO_WRAPPER_RE = /\bfrom\s+['"]expo-[a-z0-9-]+['"]/;
@@ -199,11 +201,32 @@ function stableStringify(value) {
 }
 
 function computeSemanticDigest(facts, triggeredRules) {
+  // Preserve executable classifications while allowing the same hunks to shift.
+  const executableSignals = [
+    'rawConsoleHits',
+    'silentCatchHits',
+    'sensitiveLogHits',
+  ];
+  const executableLines = new Set(
+    executableSignals.flatMap((key) =>
+      (facts.signals?.[key] || []).map(
+        ({ file, line }) => `${key}:${file}:${line}`,
+      ),
+    ),
+  );
   const diffHunks = (facts.diffFiles || [])
     .map((file) => {
       const normalizedLines = (file.hunkLines || [])
         .filter((line) => !line.startsWith('@@ '))
-        .map((line) => line.replace(/^\[(?:head|base):\d+\]\s*/, ''));
+        .map((line) =>
+          line.replace(/^\[(head|base):(\d+)\]\s*/, (_match, side, number) => {
+            if (side !== 'head') return '';
+            const anchor = `${file.path}:${number}`;
+            return executableSignals
+              .filter((key) => executableLines.has(`${key}:${anchor}`))
+              .join(',');
+          }),
+        );
       return {
         path: file.path,
         added: file.added || 0,
@@ -655,6 +678,12 @@ function relocateDiffAnchor(diffAnchor, filesByPath) {
   );
   if (
     exactEntry &&
+    allowsDiffLine(
+      file,
+      diffAnchor.side,
+      diffAnchor.line,
+      exactEntry.slice(exactPrefix.length),
+    ) &&
     sha256(exactEntry.slice(exactPrefix.length).trim()) ===
       diffAnchor.lineDigest
   ) {
@@ -670,7 +699,7 @@ function relocateDiffAnchor(diffAnchor, filesByPath) {
         const content = entry.slice(markerEnd + 1 + sign.length).trim();
         if (
           Number.isSafeInteger(lineNum) &&
-          !file.commentOnlyLines.has(`${diffAnchor.side}:${lineNum}`) &&
+          allowsDiffLine(file, diffAnchor.side, lineNum, content) &&
           sha256(content) === diffAnchor.lineDigest
         ) {
           matches.push(lineNum);
@@ -728,39 +757,207 @@ function evaluateGateCompatibility(
   };
 }
 
-function scanDiffComment(text, openComment, isJsx) {
+const REGEX_PREFIX_RE =
+  /^(?:[=([{:,;?!~+*%&|^<>/-]|=>|control|return|throw|yield|await|case|typeof|void|delete|instanceof|in|of|else|do)?$/;
+const CONTROL_PAREN_RE = /^(?:if|for|while|with|switch|catch)$/;
+const BLOCK_PREFIX_RE = /^(?:;|else|do|try|finally|catch)?$/;
+const DECLARATION_PREFIX_RE = /^(?:async|export|default|declare|abstract)$/;
+
+function createDiffLexer(isJsx, classicScript = false) {
+  const state = {
+    block: null,
+    quote: null,
+    previous: '',
+    declarationPrefix: false,
+    scopes: [{ statements: true }],
+    templates: [],
+  };
+  return (text) => scanDiffLine(text, state, isJsx, classicScript);
+}
+
+function matchDiffToken(text, offset, previous, isJsx) {
   const tokens =
-    /\/\/|\/\*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60/g;
+    /\/\/|\/\*|<!--|-->|#!|[$_\p{ID_Start}][$\p{ID_Continue}]*|=>|\+\+|--|\S/gu;
+  tokens.lastIndex = offset;
+  const match = tokens.exec(text);
+  if (!match) return { start: text.length };
+
+  // A slash can start a regex only where an expression can begin.
+  const [token] = match;
+  if (
+    token === '/' &&
+    REGEX_PREFIX_RE.test(previous) &&
+    !(isJsx && previous === '<')
+  ) {
+    const regexLiteral = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/[\\])+\/[a-z]*/y;
+    regexLiteral.lastIndex = match.index;
+    const regex = regexLiteral.exec(text);
+    if (regex) return { start: match.index, token: regex[0], literal: true };
+  }
+  return { start: match.index, token };
+}
+
+function updateDiffScope(state, token, literal, startsLine) {
+  const { previous, scopes } = state;
+  const scope = scopes.at(-1);
+  const statement = BLOCK_PREFIX_RE.test(previous);
+  const declaration =
+    statement ||
+    state.declarationPrefix ||
+    (startsLine && !REGEX_PREFIX_RE.test(previous) && previous !== '.');
+  const labelEnd = token === ':' && scope.label;
+  scope.label = statement && !literal && /^[$_\p{ID_Start}]/u.test(token);
+  state.declarationPrefix = declaration && DECLARATION_PREFIX_RE.test(token);
+  state.previous = literal || previous === '.' ? 'literal' : token;
+  if (labelEnd) state.previous = ';';
+
+  if ((token === 'function' || token === 'class') && previous !== '.') {
+    scope.header = { kind: token, declaration };
+  } else if (token === '(') {
+    const header = scope.header?.kind === 'function' && scope.header;
+    scopes.push({
+      close: ')',
+      control: CONTROL_PAREN_RE.test(previous),
+      functionParams: header,
+    });
+    if (header) delete scope.header;
+  } else if (token === '{') {
+    const header = scope.header;
+    // A TypeScript return annotation can contain braces before the function body.
+    const typeLiteral = header?.kind === 'body' && /^[:<|&]$/.test(previous);
+    const closesStatement =
+      !typeLiteral &&
+      (header?.declaration ??
+        (statement ||
+          previous === 'control' ||
+          (startsLine &&
+            scope.statements &&
+            (previous === ')' || previous === 'return'))));
+    const statements =
+      !typeLiteral &&
+      Boolean(
+        closesStatement || header || previous === '=>' || previous === ')',
+      );
+    scopes.push({ close: '}', closesStatement, statements });
+    if (header && !typeLiteral) delete scope.header;
+    if (statements) state.previous = ';';
+  } else if (token === '[') {
+    scopes.push({ close: ']' });
+  } else if (token === scope.close) {
+    scopes.pop();
+    if (scope.control) state.previous = 'control';
+    if (scope.closesStatement) state.previous = ';';
+    if (scope.functionParams)
+      scopes.at(-1).header = { ...scope.functionParams, kind: 'body' };
+  } else if (token === ';') {
+    delete scope.header;
+  }
+}
+
+function scanDiffLine(text, state, isJsx, classicScript) {
+  const templateBoundary = /(?:\\.|[^\\\x60$]|\$(?!\{))*(\x60|\$\{)/y;
+  const quoteBoundary = {
+    '"': /(?:\\.|[^"\\])*("|\\$)?/y,
+    "'": /(?:\\.|[^'\\])*('|\\$)?/y,
+  };
   let offset = 0;
-  let hasCode = false;
   let hasComment = false;
-  let block = openComment;
-  while (offset < text.length || block) {
-    if (block) {
+  let snippet = '';
+  let code = '';
+  while (offset < text.length || state.block || state.quote) {
+    if (state.block) {
       const end = text.indexOf('*/', offset);
-      if (end === -1) return { block, only: !hasCode };
       hasComment = true;
+      if (end === -1) break;
       offset = end + 2;
-      if (block === 'jsx') {
-        offset += text.slice(offset).match(/^\s*\}/)?.[0].length || 0;
+      if (state.block === 'jsx') {
+        const closing = text.slice(offset).match(/^\s*\}/)?.[0];
+        if (closing && state.scopes.at(-1).close === '}') {
+          offset += closing.length;
+          if (state.scopes.pop() === state.templates.at(-1)?.scope)
+            state.templates.at(-1).scope = null;
+        }
       }
-      block = null;
+      state.block = null;
     }
-    tokens.lastIndex = offset;
-    const match = tokens.exec(text);
-    const prefix = text.slice(offset, match?.index ?? text.length).trim();
-    if (match?.[0] === '/*') {
-      block = isJsx && prefix === '{' && !hasCode ? 'jsx' : 'plain';
-      hasCode ||= Boolean(prefix) && block !== 'jsx';
-      offset = tokens.lastIndex;
+
+    const template = state.templates.at(-1);
+    if (state.quote) {
+      const boundary = quoteBoundary[state.quote];
+      boundary.lastIndex = offset;
+      const [value, end] = boundary.exec(text);
+      snippet += value;
+      code += ' '.repeat(value.length);
+      offset = boundary.lastIndex;
+      if (end === state.quote) state.quote = null;
+      else {
+        // Only an escaped line ending carries a quoted string to the next line.
+        if (end !== '\\') state.quote = null;
+        break;
+      }
+    } else if (template?.scope === null) {
+      templateBoundary.lastIndex = offset;
+      const boundary = templateBoundary.exec(text);
+      snippet += text.slice(
+        offset,
+        boundary ? templateBoundary.lastIndex : text.length,
+      );
+      code += ' '.repeat(
+        (boundary ? templateBoundary.lastIndex : text.length) - offset,
+      );
+      if (!boundary) break;
+      offset = templateBoundary.lastIndex;
+      if (boundary[1] === '`') {
+        state.templates.pop();
+        state.previous = 'literal';
+      } else {
+        template.scope = { close: '}' };
+        state.scopes.push(template.scope);
+        state.previous = '';
+      }
     } else {
-      hasCode ||= Boolean(prefix) || Boolean(match && match[0] !== '//');
-      if (match?.[0] === '//') hasComment = true;
-      if (!match || match[0] === '//') break;
-      offset = tokens.lastIndex;
+      const {
+        start,
+        token: matchedToken,
+        literal,
+      } = matchDiffToken(text, offset, state.previous, isJsx);
+      let token = matchedToken;
+      if (token === '<!--' || token === '-->') {
+        const comment = classicScript && (token === '<!--' || !snippet.trim());
+        if (comment) token = '//';
+        else token = token === '<!--' ? '<' : '--';
+      }
+      if (token === '#!' && !snippet.trim()) token = '//';
+      const spacing = text.slice(offset, start);
+      snippet += spacing;
+      code += spacing;
+      if (token === '//') hasComment = true;
+      if (!token || token === '//') break;
+      offset = start + token.length;
+      if (token === '/*') {
+        const jsxComment = isJsx && snippet.trim() === '{';
+        state.block = jsxComment ? 'jsx' : 'plain';
+        snippet = jsxComment ? '' : `${snippet} `;
+        code = jsxComment ? '' : `${code} `;
+      } else {
+        const startsLine = !code.trim();
+        snippet += token;
+        if (token === '`') state.templates.push({ scope: null });
+        if (token === "'" || token === '"') state.quote = token;
+        if (token === '}' && template?.scope === state.scopes.at(-1)) {
+          template.scope = null;
+          state.scopes.pop();
+          code += ' ';
+        } else {
+          const isLiteral = literal || state.quote || token === '`';
+          // Mask literal text, retaining its width and a token for nonempty blocks.
+          code += isLiteral ? '0'.padEnd(token.length) : token;
+          updateDiffScope(state, token, isLiteral, startsLine);
+        }
+      }
     }
   }
-  return { block, only: hasComment && !hasCode };
+  return { only: hasComment && !code.trim(), snippet, code };
 }
 
 function parsePrDiff(diffText) {
@@ -771,14 +968,14 @@ function parsePrDiff(diffText) {
   let leftLine = 0;
   let rightLine = 0;
   let inHunk = false;
-  let leftComment = null;
-  let rightComment = null;
+  let leftLexer;
+  let rightLexer;
 
   for (const line of lines) {
     if (line.startsWith('diff --git ')) {
       inHunk = false;
-      leftComment = null;
-      rightComment = null;
+      leftLexer = undefined;
+      rightLexer = undefined;
       const match = line.match(/^diff --git\s+(\S+)\s+(\S+)/);
       const filePath = match ? normalizePath(match[2]) : '';
       current = {
@@ -789,7 +986,7 @@ function parsePrDiff(diffText) {
         isDeletedFile: false,
         addedLines: [],
         hunkLines: [],
-        commentOnlyLines: new Set(),
+        lineSyntax: new Map(),
       };
       if (filePath) files.push(current);
     } else if (current) {
@@ -808,8 +1005,8 @@ function parsePrDiff(diffText) {
         );
         inHunk = Boolean(hunkMatch);
         if (inHunk) {
-          if (leftLine !== Number(hunkMatch[1])) leftComment = null;
-          if (rightLine !== Number(hunkMatch[2])) rightComment = null;
+          if (leftLine !== Number(hunkMatch[1])) leftLexer = undefined;
+          if (rightLine !== Number(hunkMatch[2])) rightLexer = undefined;
           leftLine = Number(hunkMatch[1]);
           rightLine = Number(hunkMatch[2]);
           current.hunkLines.push(line);
@@ -820,14 +1017,12 @@ function parsePrDiff(diffText) {
         const isJsSource = JS_SOURCE_FILE_RE.test(current.path);
         const isJsx = /\.[jt]sx$/i.test(current.path);
         if (isJsSource && !line.startsWith('+')) {
-          const state = scanDiffComment(text, leftComment, isJsx);
-          leftComment = state.block;
-          if (state.only) current.commentOnlyLines.add(`LEFT:${leftLine}`);
+          leftLexer ??= createDiffLexer(isJsx);
+          current.lineSyntax.set(`LEFT:${leftLine}`, [leftLexer(text)]);
         }
         if (isJsSource && !line.startsWith('-')) {
-          const state = scanDiffComment(text, rightComment, isJsx);
-          rightComment = state.block;
-          if (state.only) current.commentOnlyLines.add(`RIGHT:${rightLine}`);
+          rightLexer ??= createDiffLexer(isJsx);
+          current.lineSyntax.set(`RIGHT:${rightLine}`, [rightLexer(text)]);
         }
         if (line.startsWith('+')) {
           current.added += 1;
@@ -918,8 +1113,25 @@ function buildPlatformMatrix(changedFiles, repoRoot) {
   return matrix;
 }
 
+const RESTRICTED_PACKAGE_IMPORTS = [
+  [
+    'packages/kit-bg/',
+    /['"]@onekeyhq\/(?:kit|components)(?:\/|['"])/,
+    'kit-bg must not import kit or components',
+  ],
+  [
+    'packages/shared/',
+    /['"]@onekeyhq\/(?:components|core|kit-bg|kit)(?:\/|['"])/,
+    'shared must not import other @onekeyhq packages',
+  ],
+  [
+    'packages/components/',
+    /['"]@onekeyhq\/(?:core|kit-bg|kit)(?:\/|['"])/,
+    'components may only import shared',
+  ],
+];
+
 function checkRestrictedImports(filePath, lineText) {
-  if (!JS_SOURCE_FILE_RE.test(filePath)) return null;
   // Repository lint rules explicitly allow `import type` from `@onekeyfe/hd-core`.
   if (
     !/^\s*import\s+type\b/.test(lineText) &&
@@ -935,26 +1147,275 @@ function checkRestrictedImports(filePath, lineText) {
   ) {
     return 'Direct reference to localDbInstance (must use localDb)';
   }
-  if (
-    filePath.startsWith('packages/kit-bg/') &&
-    /['"]@onekeyhq\/(?:kit|components)(?:\/|['"])/.test(lineText)
-  ) {
-    return 'Import hierarchy violation: kit-bg must not import kit or components';
+  const rule = RESTRICTED_PACKAGE_IMPORTS.find(
+    ([folder, pattern]) =>
+      filePath.startsWith(folder) && pattern.test(lineText),
+  );
+  return rule ? `Import hierarchy violation: ${rule[2]}` : null;
+}
+
+function readCommittedBlob(root, commitRef, relative) {
+  const buf = execFileSync(
+    'git',
+    ['cat-file', 'blob', `${commitRef}:${relative}`],
+    {
+      cwd: root,
+      maxBuffer: MAX_FILE_BYTES + 64,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    },
+  );
+  if (buf.length > MAX_FILE_BYTES || buf.includes(0)) {
+    throw new Error('File unavailable');
   }
+  return buf;
+}
+
+function matchingHeadLines(file, repoRoot, headSha) {
   if (
-    filePath.startsWith('packages/shared/') &&
-    /['"]@onekeyhq\/(?:components|core|kit-bg|kit)(?:\/|['"])/.test(lineText)
+    repoRoot &&
+    /^[a-f0-9]{40}$/.test(headSha) &&
+    validRelativePath(file.path)
   ) {
-    return 'Import hierarchy violation: shared must not import other @onekeyhq packages';
-  }
-  if (
-    filePath.startsWith('packages/components/') &&
-    /['"]@onekeyhq\/(?:core|kit-bg|kit)(?:\/|['"])/.test(lineText)
-  ) {
-    return 'Import hierarchy violation: components may only import shared';
+    try {
+      const lines = readCommittedBlob(repoRoot, headSha, file.path)
+        .toString('utf8')
+        .split(/\r?\n/);
+      if (file.addedLines.every(({ line, text }) => lines[line - 1] === text)) {
+        return lines;
+      }
+    } catch {
+      // The diff may be available without its matching Git object.
+    }
   }
   return null;
 }
+
+function* diffHeadSegments(file) {
+  let line = 0;
+  let lines = [];
+  for (const entry of file.hunkLines) {
+    const match = entry.match(/^\[head:(\d+)\] [ +](.*)$/);
+    if (match) {
+      const nextLine = Number(match[1]);
+      if (nextLine !== line + lines.length) {
+        if (lines.length) yield { line, lines };
+        line = nextLine;
+        lines = [];
+      }
+      lines.push(match[2]);
+    }
+  }
+  if (lines.length) yield { line, lines };
+}
+
+function decodeScriptAttribute(value) {
+  // Only ASCII references can contribute to a JavaScript MIME type.
+  const named = { Tab: '\t', NewLine: '\n', sol: '/', period: '.' };
+  return value.replace(
+    /&#(?:[xX]([\da-fA-F]+)|(\d+));?|&(Tab|NewLine|sol|period);/g,
+    (entity, hex, decimal, name) => {
+      if (name) return named[name];
+      const point = hex ? Number.parseInt(hex, 16) : Number(decimal);
+      return point > 0 && point < 128 ? String.fromCharCode(point) : entity;
+    },
+  );
+}
+
+function inlineScriptKind(tagAttributes) {
+  const attrs = new Map();
+  for (const [, name, quoted, singleQuoted, unquoted] of tagAttributes.matchAll(
+    /([^ \t\n\f\r=/]+)(?:[ \t\n\f\r]*=[ \t\n\f\r]*(?:"([^"]*)"|'([^']*)'|([^ \t\n\f\r>]+)))?/g,
+  )) {
+    const key = name.toLowerCase();
+    if (!attrs.has(key))
+      attrs.set(key, quoted ?? singleQuoted ?? unquoted ?? '');
+  }
+  if (attrs.has('src')) return null;
+  const language = attrs.get('language');
+  const type = decodeScriptAttribute(
+    attrs.get('type') ?? (language ? `text/${language}` : ''),
+  )
+    .replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '')
+    .toLowerCase();
+  if (type === 'module') return 'module';
+  if (
+    /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:jscript|livescript|javascript1\.[0-5]))?$/.test(
+      type,
+    )
+  )
+    return 'classic';
+  return null;
+}
+
+function newlineCount(text) {
+  return text.match(/\n/g)?.length ?? 0;
+}
+
+function* inlineScriptSegments(source) {
+  // Consume whole tags and comments before looking for script boundaries.
+  const tags =
+    /<(?:!--[\s\S]*?(?:--!?>|$)|(\/?)([a-z][\w:-]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'">])*)>)/gi;
+  const rawTextTags =
+    /^(?:script|textarea|title|style|xmp|iframe|noembed|noframes|noscript)$/;
+  let templateDepth = 0;
+  let sourceOffset = 0;
+  let line = 1;
+  for (let tag = tags.exec(source); tag; tag = tags.exec(source)) {
+    const [, closing, rawName, attributes] = tag;
+    const name = rawName?.toLowerCase();
+    if (name === 'template')
+      templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
+    if (name === 'plaintext' && !closing) break;
+    if (name && !closing && rawTextTags.test(name)) {
+      const start = tags.lastIndex;
+      const endTag = new RegExp(`</${name}(?=[\\s/>])[^>]*>`, 'gi');
+      endTag.lastIndex = start;
+      const end = endTag.exec(source);
+      tags.lastIndex = end ? endTag.lastIndex : source.length;
+      const kind =
+        end &&
+        name === 'script' &&
+        !templateDepth &&
+        inlineScriptKind(attributes);
+      if (kind) {
+        line += newlineCount(source.slice(sourceOffset, start));
+        sourceOffset = start;
+        const lines = source
+          .slice(start, end.index)
+          .split('\n')
+          .map(createDiffLexer(false, kind === 'classic'));
+        yield { line, lines };
+      }
+    }
+  }
+}
+
+function* executableSegments(file, repoRoot, headSha) {
+  if (JS_SOURCE_FILE_RE.test(file.path)) {
+    if (!file.addedLines.length) return;
+    // Diff hunks can start inside a template or block comment opened earlier.
+    const source = matchingHeadLines(file, repoRoot, headSha);
+    if (source) {
+      const scan = createDiffLexer(/\.[jt]sx$/i.test(file.path));
+      yield { line: 1, lines: source.map(scan) };
+    } else {
+      for (const { line, lines } of diffHeadSegments(file)) {
+        yield {
+          line,
+          lines: lines.map(
+            (_, index) => file.lineSyntax.get(`RIGHT:${line + index}`)[0],
+          ),
+        };
+      }
+    }
+  } else if (HTML_SOURCE_FILE_RE.test(file.path)) {
+    const source = matchingHeadLines(file, repoRoot, headSha);
+    // Without the blob, only a contiguous prefix has a known HTML parsing state.
+    const prefix = source ? null : diffHeadSegments(file).next().value;
+    yield* inlineScriptSegments(
+      source?.join('\n') ?? (prefix?.line === 1 ? prefix.lines.join('\n') : ''),
+    );
+  }
+}
+
+function allowsDiffLine(file, side, line, text) {
+  const syntax = file.lineSyntax.get(`${side}:${line}`);
+  const looksLikeComment = COMMENT_LINE_RE.test(text.trimStart());
+  return syntax
+    ? syntax.some(
+        ({ only, code }) => code.trim() || (!only && !looksLikeComment),
+      )
+    : !looksLikeComment;
+}
+
+function findSensitiveLog(code, snippet) {
+  const channel = LOG_CHANNEL_RE.exec(code);
+  return (
+    channel &&
+    SENSITIVE_FIELD_RE.test(snippet.slice(channel.index + channel[0].length))
+  );
+}
+
+function checkExecutableLines(
+  file,
+  segments,
+  { rawConsoleHits, silentCatchHits },
+  isScript,
+) {
+  const addedLines = new Set(file.addedLines.map(({ line }) => line));
+  const catchLines = new Set();
+  const addedSyntax = new Map();
+  for (const { line, lines } of segments) {
+    const codeLines = lines.map((syntax, index) => {
+      const currentLine = line + index;
+      if (addedLines.has(currentLine)) {
+        if (!addedSyntax.has(currentLine)) addedSyntax.set(currentLine, []);
+        addedSyntax.get(currentLine).push(syntax);
+        if (!isScript && RAW_CONSOLE_RE.test(syntax.code)) {
+          rawConsoleHits.push({
+            file: file.path,
+            line: currentLine,
+            snippet: syntax.snippet.trim().slice(0, 120),
+          });
+        }
+      }
+      return syntax.code;
+    });
+
+    const code = codeLines.join('\n');
+    let offset = 0;
+    let startLine = line;
+    for (const match of code.matchAll(SILENT_CATCH_RE)) {
+      startLine += newlineCount(code.slice(offset, match.index));
+      offset = match.index;
+      const endLine = startLine + newlineCount(match[0]);
+      for (let changed = startLine; changed <= endLine; changed += 1) {
+        if (addedLines.has(changed) && codeLines[changed - line].trim()) {
+          catchLines.add(changed);
+          break;
+        }
+      }
+    }
+  }
+  for (const line of catchLines)
+    silentCatchHits.push({ file: file.path, line });
+  for (const [line, syntax] of addedSyntax)
+    file.lineSyntax.set(`RIGHT:${line}`, syntax);
+}
+
+const JS_FILE_SIGNALS = [
+  ['asyncErrorFiles', ASYNC_ERROR_RE],
+  ['expoOrThirdPartyWrapperFiles', EXPO_WRAPPER_RE],
+  ['globalAtomFiles', GLOBAL_ATOM_RE],
+  ['pollingOrFocusFiles', POLLING_FOCUS_RE],
+];
+const FILE_SIGNAL_RULES = [
+  ...JS_FILE_SIGNALS.map(([signal, pattern]) => [
+    signal,
+    pattern,
+    (file) => file.isJs,
+  ]),
+  [
+    'uiThrowFiles',
+    UI_THROW_RE,
+    ({ isJs, path: file }) =>
+      isJs &&
+      (SHARED_COMPONENT_RE.test(file) ||
+        /(?:validation|validator|schema|parser)/i.test(file)),
+  ],
+  [
+    'singletonMutableStateFiles',
+    SINGLETON_MUTABLE_RE,
+    ({ isJs, path: file }) =>
+      isJs && /(?:Service|Manager)[A-Za-z0-9]*\.[cm]?[jt]sx?$/.test(file),
+  ],
+  ['mmkvFiles', MMKV_DIFF_RE, (file) => file.isCode],
+  [
+    'securityBoundaryFiles',
+    SECURITY_DIFF_RE,
+    (file) => !DOC_FILE_RE.test(file.path),
+  ],
+];
 
 function extractArchFacts(prContext, { repoRoot = null } = {}) {
   const diffFiles = parsePrDiff(prContext.diffText || '');
@@ -974,45 +1435,36 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     .filter((file) => file.isDeletedFile)
     .map((file) => file.path);
 
-  let additions = 0;
-  let deletions = 0;
-  let prodAdditions = 0;
-  let testAdditions = 0;
+  const productionFiles = diffFiles.filter(
+    ({ path: file }) => !TEST_FILE_RE.test(file),
+  );
+  const sumAdditions = (files) =>
+    files.reduce((total, file) => total + file.added, 0);
+  const additions = sumAdditions(diffFiles);
+  const prodAdditions = sumAdditions(productionFiles);
+  const deletions = diffFiles.reduce((total, file) => total + file.deleted, 0);
 
-  const rawConsoleHits = [];
-  const sensitiveLogHits = [];
-  const restrictedImportHits = [];
-  const silentCatchHits = [];
-  const asyncErrorFiles = [];
-  const uiThrowFiles = [];
+  const hits = {
+    rawConsoleHits: [],
+    sensitiveLogHits: [],
+    restrictedImportHits: [],
+    silentCatchHits: [],
+  };
   const deadStubFiles = [];
-  const expoOrThirdPartyWrapperFiles = [];
-  const mmkvFiles = [];
-  const globalAtomFiles = [];
-  const singletonMutableStateFiles = [];
-  const pollingOrFocusFiles = [];
-  const securityBoundaryFiles = [];
+  const fileSignals = new Map(
+    FILE_SIGNAL_RULES.map(([signal]) => [signal, new Set()]),
+  );
 
-  for (const file of diffFiles) {
+  for (const file of productionFiles) {
     const filePath = file.path;
-    const isTest = TEST_FILE_RE.test(filePath);
     const isJsSource = JS_SOURCE_FILE_RE.test(filePath);
     const isNativeSource = NATIVE_SOURCE_FILE_RE.test(filePath);
     const isHtmlSource = HTML_SOURCE_FILE_RE.test(filePath);
     const isCodeSource = isJsSource || isNativeSource;
-    const isDoc = DOC_FILE_RE.test(filePath);
     const isScript =
       filePath.startsWith('development/') || filePath.startsWith('.github/');
-    additions += file.added;
-    deletions += file.deleted;
-    if (isTest) {
-      testAdditions += file.added;
-    } else {
-      prodAdditions += file.added;
-    }
 
     if (
-      !isTest &&
       isJsSource &&
       file.deleted >= 15 &&
       file.added > 0 &&
@@ -1026,70 +1478,50 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
       deadStubFiles.push(filePath);
     }
 
-    for (const { line, text } of file.addedLines) {
+    if (isJsSource || isHtmlSource) {
+      checkExecutableLines(
+        file,
+        executableSegments(
+          file,
+          repoRoot,
+          prContext.headRefOid ?? prContext.headSha,
+        ),
+        hits,
+        isScript,
+      );
+    }
+
+    const fileType = { path: filePath, isJs: isJsSource, isCode: isCodeSource };
+    const lineRules = FILE_SIGNAL_RULES.filter(([, , applies]) =>
+      applies(fileType),
+    );
+    const changedCode = file.addedLines.filter(({ line, text }) =>
+      allowsDiffLine(file, 'RIGHT', line, text),
+    );
+    for (const { line, text } of changedCode) {
+      const syntax = file.lineSyntax.get(`RIGHT:${line}`);
+      const restricted =
+        isJsSource && checkRestrictedImports(filePath, syntax[0].snippet);
+      if (restricted)
+        hits.restrictedImportHits.push({
+          file: filePath,
+          line,
+          reason: restricted,
+        });
       if (
-        !isTest &&
-        !file.commentOnlyLines.has(`RIGHT:${line}`) &&
-        !COMMENT_LINE_RE.test(text.trimStart())
+        (isCodeSource || isHtmlSource) &&
+        (syntax
+          ? syntax.some(({ code, snippet }) => findSensitiveLog(code, snippet))
+          : findSensitiveLog(text, text))
       ) {
-        if (isJsSource) {
-          const restricted = checkRestrictedImports(filePath, text);
-          if (restricted) {
-            restrictedImportHits.push({
-              file: filePath,
-              line,
-              reason: restricted,
-            });
-          }
-          if (!isScript && RAW_CONSOLE_RE.test(text)) {
-            rawConsoleHits.push({
-              file: filePath,
-              line,
-              snippet: text.trim().slice(0, 120),
-            });
-          }
-          if (SILENT_CATCH_RE.test(text)) {
-            silentCatchHits.push({ file: filePath, line });
-          }
-          if (ASYNC_ERROR_RE.test(text)) {
-            asyncErrorFiles.push(filePath);
-          }
-          if (
-            UI_THROW_RE.test(text) &&
-            (SHARED_COMPONENT_RE.test(filePath) ||
-              /(?:validation|validator|schema|parser)/i.test(filePath))
-          ) {
-            uiThrowFiles.push(filePath);
-          }
-          if (EXPO_WRAPPER_RE.test(text)) {
-            expoOrThirdPartyWrapperFiles.push(filePath);
-          }
-          if (GLOBAL_ATOM_RE.test(text)) {
-            globalAtomFiles.push(filePath);
-          }
-          if (
-            /(?:Service|Manager)[A-Za-z0-9]*\.[cm]?[jt]sx?$/.test(filePath) &&
-            SINGLETON_MUTABLE_RE.test(text)
-          ) {
-            singletonMutableStateFiles.push(filePath);
-          }
-          if (POLLING_FOCUS_RE.test(text)) {
-            pollingOrFocusFiles.push(filePath);
-          }
-        }
-        if ((isCodeSource || isHtmlSource) && SENSITIVE_LOG_RE.test(text)) {
-          sensitiveLogHits.push({
-            file: filePath,
-            line,
-            snippet: text.trim().slice(0, 120),
-          });
-        }
-        if (isCodeSource && MMKV_DIFF_RE.test(text)) {
-          mmkvFiles.push(filePath);
-        }
-        if (!isDoc && SECURITY_DIFF_RE.test(text)) {
-          securityBoundaryFiles.push(filePath);
-        }
+        hits.sensitiveLogHits.push({
+          file: filePath,
+          line,
+          snippet: text.trim().slice(0, 120),
+        });
+      }
+      for (const [signal, pattern] of lineRules) {
+        if (pattern.test(text)) fileSignals.get(signal).add(filePath);
       }
     }
   }
@@ -1118,29 +1550,23 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     additions,
     deletions,
     prodAdditions,
-    testAdditions,
+    testAdditions: additions - prodAdditions,
     packages,
     boundaries,
     platformMatrix,
     diffFiles,
     signals: {
-      rawConsoleHits,
-      rawConsoleFiles: uniq(rawConsoleHits.map((hit) => hit.file)),
-      sensitiveLogHits,
-      sensitiveLogFiles: uniq(sensitiveLogHits.map((hit) => hit.file)),
-      restrictedImportHits,
-      restrictedImportFiles: uniq(restrictedImportHits.map((hit) => hit.file)),
-      silentCatchHits,
-      silentCatchFiles: uniq(silentCatchHits.map((hit) => hit.file)),
-      asyncErrorFiles: uniq(asyncErrorFiles),
-      uiThrowFiles: uniq(uiThrowFiles),
+      ...hits,
+      ...Object.fromEntries(
+        Object.entries(hits).map(([signal, entries]) => [
+          signal.replace(/Hits$/, 'Files'),
+          uniq(entries.map(({ file }) => file)),
+        ]),
+      ),
       deadStubFiles: uniq(deadStubFiles),
-      expoOrThirdPartyWrapperFiles: uniq(expoOrThirdPartyWrapperFiles),
-      mmkvFiles: uniq(mmkvFiles),
-      globalAtomFiles: uniq(globalAtomFiles),
-      singletonMutableStateFiles: uniq(singletonMutableStateFiles),
-      pollingOrFocusFiles: uniq(pollingOrFocusFiles),
-      securityBoundaryFiles: uniq(securityBoundaryFiles),
+      ...Object.fromEntries(
+        [...fileSignals].map(([signal, files]) => [signal, [...files]]),
+      ),
     },
   };
 
@@ -1241,18 +1667,7 @@ function createRepoTools(
   function readCommittedBuffer(relative) {
     const rel = normalizeRepoRelative(relative);
     if (!committedTree.files.has(rel)) throw new Error('Path denied');
-    const buf = execFileSync(
-      'git',
-      ['show', `${committedTree.commitRef}:${rel}`],
-      {
-        cwd: root,
-        maxBuffer: MAX_FILE_BYTES + 64,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
-    if (buf.length > MAX_FILE_BYTES || buf.includes(0)) {
-      throw new Error('File unavailable');
-    }
+    const buf = readCommittedBlob(root, committedTree.commitRef, rel);
     return { rel, buf };
   }
 
@@ -2655,11 +3070,7 @@ function verifyDiffAnchor(item, filesByPath) {
     .find((entry) => entry.startsWith(prefix))
     ?.slice(prefix.length)
     .trim();
-  if (
-    !changedLine ||
-    file.commentOnlyLines.has(`${side}:${line}`) ||
-    COMMENT_LINE_RE.test(changedLine)
-  ) {
+  if (!changedLine || !allowsDiffLine(file, side, line, changedLine)) {
     return null;
   }
   const lineDigest = sha256(changedLine);

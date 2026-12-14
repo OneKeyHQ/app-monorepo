@@ -7,13 +7,15 @@ This command helps you create well-formatted commits with conventional commit me
 Use `/1k-commit` for the approved changes. Follow the
 [repository commit workflow](../../.skillshare/skills/1k-dev-commands/references/git-workflow.md#committing-changes).
 
-1. Review the index, unstaged changes and untracked files. Keep unrelated work
-   separate. Use an isolated worktree when checks could affect unrelated edits.
-2. Stage only intended files or hunks. Review `git diff --cached` and split
-   distinct logical changes where appropriate.
-3. Run `yarn agent:check --profile commit` before each commit. Inspect auto-fixes,
-   re-stage intended fixes and recheck if the index changed. Stop on failure.
-4. Check the final staged diff and use a conventional message without attribution.
+1. Review the index, unstaged changes and untracked files. Preserve existing work.
+2. Stage only intended files or hunks. When unrelated changes are already
+   staged, assemble the intended index in an isolated worktree and preserve
+   the original index. Review `git diff --cached`.
+3. Run `yarn agent:check --profile commit` on the reviewed index using the shared
+   snapshot rules, including for related unstaged and untracked dependencies.
+   Review auto-fixes and validate again when the index or checked inputs change.
+4. Confirm the final index matches the passing snapshot and commit in that
+   worktree using a conventional message without attribution.
 
 ## Best Practices for Commits
 
