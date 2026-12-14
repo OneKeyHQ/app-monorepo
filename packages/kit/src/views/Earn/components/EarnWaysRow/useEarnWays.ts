@@ -86,9 +86,6 @@ const SETTLE_POLL_MS = 3000;
 const SETTLE_MS = 30_000;
 // How long balances are polled after Card or Another wallet opened.
 const WATCH_MS = 15 * 60_000;
-// A whole payment its order says arrived waits on this much longer for the
-// balance to show it, at the funding pace (12-10)
-const LATE_SETTLE_MS = 10 * 60_000;
 const ADDED_MS = 1600;
 // Swap calls an order this old long pending: a bridge or swap holds the row
 // at most this long, and an older order is not taken up again.
@@ -112,14 +109,11 @@ type IEarnWayRun = {
   /** Set once the bridge or swap stopped being in flight */
   settleUntil?: number;
   /**
-   * A whole payment whose order Swap reports arrived (12-10): it waits past
-   * the settle for the balance, and lands no more than the order received
-   * (Swap writes that over the quote where the service reports it)
+   * What a whole payment's order received, where Swap reports it arrived
+   * (12-10): it lands no more than this (Swap writes that over the quote
+   * where the service reports it)
    */
-  isDelivered?: boolean;
   deliveredAmount?: string;
-  /** Waiting on past the settle, at the funding pace */
-  isLateSettle?: boolean;
   /**
    * The order taken up from Swap history when the form opened again. It is
    * followed there alone: no intent was armed for it.
@@ -656,7 +650,6 @@ export function useEarnWays({
             ...(isOver
               ? {
                   settleUntil: Date.now() + SETTLE_MS,
-                  isDelivered,
                   deliveredAmount: isDelivered
                     ? getPositiveAmount(order?.baseInfo.toAmount)
                     : undefined,
@@ -725,15 +718,12 @@ export function useEarnWays({
   useEffect(() => {
     if (!fundingRun || !isFundingOver || fundingRun.settleUntil) return;
     disarmFunding();
-    // A whole payment its order says arrived is waited for until the balance
-    // shows it, however late the wallet's balances catch up (12-10)
     const isDelivered =
       Boolean(fundingRun.isTransfer) &&
       fundingHistory?.status === ESwapTxHistoryStatus.SUCCESS;
     setRun({
       ...fundingRun,
       settleUntil: Date.now() + SETTLE_MS,
-      isDelivered,
       deliveredAmount: isDelivered
         ? getPositiveAmount(fundingHistory?.baseInfo.toAmount)
         : undefined,
@@ -753,7 +743,7 @@ export function useEarnWays({
     if (!run || !isPolling) return;
     const timer = setInterval(
       callRefresh,
-      run.settleUntil && !run.isLateSettle ? SETTLE_POLL_MS : FUNDING_POLL_MS,
+      run.settleUntil ? SETTLE_POLL_MS : FUNDING_POLL_MS,
     );
     return () => clearInterval(timer);
   }, [callRefresh, isPolling, run]);
@@ -770,20 +760,6 @@ export function useEarnWays({
     // A new run clears this timer, so it always ends the run it was set for.
     const timer = setTimeout(
       () => {
-        // Arrived by its order, not yet in the balance: wait on before
-        // letting it go, so the form never offers to pay it twice (12-10)
-        if (run.settleUntil && run.isDelivered && !run.isLateSettle) {
-          setRun((current) =>
-            current === run
-              ? {
-                  ...run,
-                  settleUntil: Date.now() + LATE_SETTLE_MS,
-                  isLateSettle: true,
-                }
-              : current,
-          );
-          return;
-        }
         if (isOwn) disarmFunding();
         forgetEarnSentTransfer(run.transferKey);
         setRun((current) => (current === run ? undefined : current));

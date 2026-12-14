@@ -587,12 +587,9 @@ it('lands a whole payment once its order is over and the balance grew, saying by
   }
 });
 
-it.each([
-  { waited: 5 * 60_000, isLanding: true },
-  { waited: 10 * 60_000, isLanding: false },
-])(
-  'waits on for a whole payment its order says arrived ($waited ms, landing: $isLanding), landing no more than it received',
-  async ({ waited, isLanding }) => {
+it.each([{ isLanding: true }, { isLanding: false }])(
+  'lands a whole payment its order says arrived within the settle wait, no more than it received, and otherwise lets it go (landing: $isLanding)',
+  async ({ isLanding }) => {
     jest.useFakeTimers();
     try {
       const base = props({
@@ -628,19 +625,19 @@ it.each([
         rerender(base);
       });
       act(() => {
-        jest.advanceTimersByTime(30_000);
+        jest.advanceTimersByTime(20_000);
       });
       expect(result.current.phase).toBe('funding');
-      act(() => {
-        jest.advanceTimersByTime(waited);
-      });
       if (!isLanding) {
-        // Never shown: let go, with nothing landed
+        act(() => {
+          jest.advanceTimersByTime(10_000);
+        });
+        // Not in the balance once the settle wait is over: let go with
+        // nothing landed, as a failed order is
         expect(result.current.phase).toBe('idle');
         expect(result.current.landed).toBeUndefined();
         return;
       }
-      expect(result.current.phase).toBe('funding');
       // It shows, with other money beside it: what the order received lands
       await act(async () => {
         rerender({ ...base, need: { ...need, amount: '0.01', held: '0.52' } });
