@@ -133,7 +133,7 @@ export function DialogHeaderCloseButton({
         <IconButton
           testID={testID ?? 'dialog-header-close'}
           trackID={trackID}
-          icon="CrossedSmallOutline"
+          icon={headerProps.exitButtonIcon ?? 'CrossedSmallOutline'}
           iconProps={closeButtonIconProps}
           size="small"
           hotKey

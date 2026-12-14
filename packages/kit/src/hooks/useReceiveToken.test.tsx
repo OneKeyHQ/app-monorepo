@@ -113,6 +113,23 @@ function renderReceive(
   );
 }
 
+it('opens the receive method selector for the supplied token and account', async () => {
+  const { result } = renderReceive();
+  await act(async () => {
+    await result.current.handleOnReceive({ token: TOKEN, useSelector: true });
+  });
+  expect(mockPushModal).toHaveBeenLastCalledWith('ReceiveModal', {
+    screen: 'ReceiveSelector',
+    params: {
+      token: TOKEN,
+      accountId: 'hd-1--btc',
+      networkId: 'btc--0',
+      walletId: 'hd-1',
+      indexedAccountId: 'hd-1--0',
+    },
+  });
+});
+
 describe('useReceiveToken direct-to-QR switch opt-in', () => {
   beforeEach(() => {
     mockPush.mockReset();

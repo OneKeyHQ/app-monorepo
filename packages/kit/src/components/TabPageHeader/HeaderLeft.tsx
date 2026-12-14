@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useMemo } from 'react';
+import { Fragment, type ReactNode, useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet, TouchableOpacity } from 'react-native';
@@ -25,7 +25,12 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EDiscoveryModalRoutes,
+  EModalRoutes,
+  ETabMarketRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import useAppNavigation from '../../hooks/useAppNavigation';
@@ -152,29 +157,41 @@ export function DiscoveryHeaderSegment({
   selectedHeaderTab?: ETranslations;
   pageScrollPosition?: SharedValue<number>;
 }) {
-  if (pageScrollPosition) {
-    return (
-      <XStack gap="$4">
-        {discoveryTabs.map((tab, index) => (
-          <AnimatedSegmentText
-            key={tab}
-            translationId={tab}
-            index={index}
-            pageScrollPosition={pageScrollPosition}
-          />
-        ))}
-      </XStack>
-    );
-  }
-
+  const navigation = useAppNavigation();
   return (
-    <XStack gap="$4">
-      {discoveryTabs.map((tab) => (
-        <SegmentText
-          key={tab}
-          translationId={tab}
-          selected={selectedHeaderTab === tab}
-        />
+    <XStack gap="$4" ai="center">
+      {discoveryTabs.map((tab, index) => (
+        <Fragment key={tab}>
+          {pageScrollPosition ? (
+            <AnimatedSegmentText
+              translationId={tab}
+              index={index}
+              pageScrollPosition={pageScrollPosition}
+            />
+          ) : (
+            <SegmentText
+              translationId={tab}
+              selected={selectedHeaderTab === tab}
+            />
+          )}
+          {platformEnv.isNative &&
+          platformEnv.isDev &&
+          tab === ETranslations.global_earn ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              testID="discovery-gacha-demo"
+              onPress={() =>
+                navigation.pushFullModal(EModalRoutes.DiscoveryModal, {
+                  screen: EDiscoveryModalRoutes.GachaDemo,
+                })
+              }
+            >
+              <SizableText size="$headingXl" color="$textSubdued">
+                Gacha
+              </SizableText>
+            </TouchableOpacity>
+          ) : null}
+        </Fragment>
       ))}
     </XStack>
   );
