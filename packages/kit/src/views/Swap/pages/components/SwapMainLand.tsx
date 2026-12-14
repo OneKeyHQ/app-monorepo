@@ -468,17 +468,16 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-  // On a phone the system keyboard covers half the page the user just
-  // opened, so the pay input takes the focus on entry only where it raises
-  // the in-app keypad instead (Swap & Bridge on phones and tablets), and on
-  // pointer platforms. Embedded in a Market page or the home's trade column,
-  // the swap panel is not what the user came for, so it must not take the
-  // focus. A page opened to resume an approved trade gets its amount shortly
-  // after it opens, and the focus must not land on that trade.
+  // On phones and tablets a focused pay amount raises a keypad (in-app or
+  // system) over the positions, history and recent pairs below it, so only
+  // pointer platforms focus it on entry; a tap on the pay card raises it.
+  // Embedded in a Market page or the home's trade column, the swap panel is
+  // not what the user came for, so it must not take the focus. A page opened
+  // to resume an approved trade gets its amount shortly after it opens, and
+  // the focus must not land on that trade.
   const autoFocusFromInput =
-    (platformEnv.isNative
-      ? swapTypeSwitch !== ESwapTabSwitchType.LIMIT
-      : !platformEnv.isWebMobile) &&
+    !platformEnv.isNative &&
+    !platformEnv.isWebMobile &&
     !isEmbeddedSwap &&
     analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
   // The pay amount's in-app keypad on phones and tablets: this page's parts
@@ -1676,33 +1675,6 @@ const SwapMainLoad = ({
     [onActionHandlerBefore],
   );
 
-  const onPreSwapClose = useCallback(
-    (reviewGeneration: number) => {
-      if (reviewGeneration !== reviewGenerationRef.current) {
-        return;
-      }
-      endGasAccountReviewSession();
-      dialogClose();
-      setSwapBuildTxFetching(false);
-      void backgroundApiProxy.serviceGas.abortEstimateFee();
-      setTimeout(() => {
-        if (reviewGeneration !== reviewGenerationRef.current) {
-          return;
-        }
-        setSwapSteps({
-          steps: [],
-          preSwapData: {},
-        });
-      }, 100);
-    },
-    [
-      setSwapBuildTxFetching,
-      endGasAccountReviewSession,
-      dialogClose,
-      setSwapSteps,
-    ],
-  );
-
   const handleSelectAccountClick = useCallback(() => {
     dismissKeyboard();
     navigation.pushModal(EModalRoutes.AccountManagerStacks, {
@@ -2047,10 +2019,6 @@ const SwapMainLoad = ({
       } else if (pageType === EPageType.modal) {
         analyticsCreateFrom = 'modal';
       }
-      const closeReview = () => {
-        reviewAnalytics.close('user');
-        onPreSwapClose(reviewGeneration);
-      };
       beginGasAccountReviewSession();
       parseQuoteResultToSteps(
         stockReviewToken,
@@ -2078,7 +2046,15 @@ const SwapMainLoad = ({
               invalidateSwapReview();
             }
           },
-          onClose: closeReview,
+          onClose: () => {
+            reviewAnalytics.close('user');
+            // Keep the result visible until the dialog finishes exiting.
+            if (reviewGeneration === reviewGenerationRef.current) {
+              // A native host dismissal can skip onCloseStart.
+              reviewQuoteAbortRef.current?.abort();
+              resetPendingReview();
+            }
+          },
           title: intl.formatMessage({
             id: ETranslations.global_review_order,
           }),
@@ -2117,7 +2093,9 @@ const SwapMainLoad = ({
                   showCustomNetworkFeeOption={
                     showSwapProReviewCustomNetworkFeeOption
                   }
-                  onDone={closeReview}
+                  onDone={() => {
+                    if (activeReviewRef.current === review) dialogClose();
+                  }}
                   onConfirm={(isQuoteValid, onCancelConfirmation) => {
                     if (activeReviewRef.current !== review) return;
                     void handleConfirm(isQuoteValid, onCancelConfirmation);
@@ -2152,7 +2130,7 @@ const SwapMainLoad = ({
       cleanQuoteInterval,
       setSwapShouldRefreshQuote,
       reviewDialogController,
-      onPreSwapClose,
+      dialogClose,
       intl,
       preSwapBeforeStepActions,
       startCheckedReview,

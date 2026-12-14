@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import { SizableText, Skeleton, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 
@@ -11,22 +11,35 @@ export function SimplePortfolioTabs({
   positionCount,
   orderCount,
   testIDPrefix,
+  entry,
   initialTab,
   children,
 }: {
-  positionCount: number;
+  // Undefined preserves a previously visible tab until its snapshot arrives.
+  positionCount: number | undefined;
   orderCount: number;
   testIDPrefix: string;
+  // Split view replaces params even when reopening the same coin and tab.
+  entry?: object;
   initialTab?: IPerpSimplePortfolioTab;
   children: (tab: IPerpSimplePortfolioTab) => ReactNode;
 }) {
   const intl = useIntl();
-  const [selectedTab, setSelectedTab] = useState<
-    IPerpSimplePortfolioTab | undefined
-  >(initialTab);
+  const [selection, setSelection] = useState<{
+    entry: typeof entry;
+    tab: IPerpSimplePortfolioTab;
+  }>();
+  const selectedTab =
+    selection && selection.entry === entry ? selection.tab : initialTab;
+  // Both callers key the tabs by account. Remember only whether a position
+  // was visible, never its stale values or actions.
+  const hadPositions = useRef(false);
+  useLayoutEffect(() => {
+    if (positionCount !== undefined) hadPositions.current = positionCount > 0;
+  }, [positionCount]);
   const counts = { positions: positionCount, orders: orderCount };
-  const tabs = (['positions', 'orders'] as const).filter(
-    (tab) => counts[tab] > 0,
+  const tabs = (['positions', 'orders'] as const).filter((tab) =>
+    counts[tab] === undefined ? hadPositions.current : counts[tab] > 0,
   );
   const activeTab =
     selectedTab && tabs.includes(selectedTab) ? selectedTab : tabs[0];
@@ -49,7 +62,7 @@ export function SimplePortfolioTabs({
             gap="$2"
             minHeight={44}
             cursor="pointer"
-            onPress={() => setSelectedTab(tab)}
+            onPress={() => setSelection({ entry, tab })}
           >
             <SizableText
               size="$headingLg"
@@ -66,13 +79,17 @@ export function SimplePortfolioTabs({
               size="$bodyMd"
               color={activeTab === tab ? '$text' : '$textSubdued'}
             >
-              {counts[tab]}
+              {counts[tab] ?? '--'}
             </SizableText>
           </XStack>
         ))}
       </XStack>
       <YStack key={activeTab} gap="$3">
-        {children(activeTab)}
+        {activeTab === 'positions' && positionCount === undefined ? (
+          <Skeleton height={72} borderRadius="$6" />
+        ) : (
+          children(activeTab)
+        )}
       </YStack>
     </YStack>
   );

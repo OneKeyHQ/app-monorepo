@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { ComponentProps } from 'react';
 
+import { useHeaderHeight } from '@react-navigation/elements';
 import { useIsFocused, useRoute } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -26,6 +27,7 @@ import {
   Skeleton,
   XStack,
   YStack,
+  useIsModalPage,
   useTheme,
 } from '@onekeyhq/components';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
@@ -46,6 +48,7 @@ import {
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
@@ -689,8 +692,17 @@ function SimpleMarketQuotes({
   );
 }
 
-function SimpleMarketContent() {
+type ISimpleMarketRoute = RouteProp<
+  IModalPerpParamList,
+  EModalPerpRoutes.MobilePerpSimpleMarket
+>;
+
+function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const theme = useTheme();
+  const isModal = useIsModalPage();
+  const headerHeight = useHeaderHeight();
+  const headerInset =
+    platformEnv.isNativeIOS26Plus && !isModal ? headerHeight : 0;
   const themeVariant = useThemeVariant();
   const simplePageBackground =
     themeVariant === 'light' ? '$bgSubdued' : '$bgApp';
@@ -700,10 +712,6 @@ function SimpleMarketContent() {
     () => ({ backgroundColor: headerBackgroundColor }),
     [headerBackgroundColor],
   );
-  const route =
-    useRoute<
-      RouteProp<IModalPerpParamList, EModalPerpRoutes.MobilePerpSimpleMarket>
-    >();
   const navigation = useAppNavigation();
   const focused = useIsFocused();
   const { width } = useWindowDimensions();
@@ -805,21 +813,22 @@ function SimpleMarketContent() {
     () => <FavoriteButton coin={route.params.coin} iconSize="$6" />,
     [route.params.coin],
   );
+  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
   useEffect(() => {
     if (!focused || isSimpleMode) return;
     if (!simpleAvailable) {
-      navigation.popStack();
+      exitSimpleMode();
       return;
     }
     let active = true;
     void perpsCustomSettingsAtom.ready().then(async () => {
       const saved = await perpsCustomSettingsAtom.get();
-      if (active && saved.mobileTradingMode !== 'simple') navigation.popStack();
+      if (active && saved.mobileTradingMode !== 'simple') exitSimpleMode();
     });
     return () => {
       active = false;
     };
-  }, [focused, isSimpleMode, navigation, simpleAvailable]);
+  }, [exitSimpleMode, focused, isSimpleMode, simpleAvailable]);
   return (
     <Page backgroundColor={simplePageBackground}>
       <Page.Header
@@ -829,7 +838,7 @@ function SimpleMarketContent() {
         headerTitle={renderHeaderTitle}
         headerRight={renderHeaderRight}
       />
-      <Page.Body>
+      <Page.Body mt={headerInset}>
         <ScrollView
           testID="perps-simple-market-scroll"
           contentContainerStyle={{
@@ -864,6 +873,7 @@ function SimpleMarketContent() {
             coin={route.params.coin}
             position={currentPosition}
             positionAccountAddress={positionAccountAddress}
+            entry={route.params}
             initialTab={route.params.initialPortfolioTab}
           />
           <MemoSimpleOrderBook
@@ -893,10 +903,12 @@ function SimpleMarketContent() {
   );
 }
 export default function PerpSimpleMarket() {
+  // The split navigator reuses the route. Each coin starts at its own chart.
+  const route = useRoute<ISimpleMarketRoute>();
   return (
     <PerpsAccountSelectorProviderMirror>
       <PerpsProviderMirror>
-        <SimpleMarketContent />
+        <SimpleMarketContent key={route.params.coin} route={route} />
       </PerpsProviderMirror>
     </PerpsAccountSelectorProviderMirror>
   );
