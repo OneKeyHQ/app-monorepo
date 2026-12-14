@@ -25,6 +25,7 @@ import {
   buildSwapBalanceAccountIdentity,
   buildSwapBalanceOwner,
   isSameSwapBalanceOwner,
+  stripSwapTokenAccountFields,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceOwnerUtils';
 import { getSwapTokenBalanceContractAddress } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
 import {
@@ -301,6 +302,15 @@ export function buildSwapInputAmountDraft({
     };
   }
   return undefined;
+}
+
+// Keep live details for an unchanged side. A saved pair owns the selection,
+// but its account balances may predate a trade in another tab.
+function restoreSwapToken(saved?: ISwapToken, current?: ISwapToken) {
+  if (!saved) return undefined;
+  return current && getTokenIdentityKey(current) === getTokenIdentityKey(saved)
+    ? current
+    : stripSwapTokenAccountFields(saved);
 }
 
 function isSameOptionalSwapToken({
@@ -5518,6 +5528,37 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       if (isCrossingStockBoundary) {
         set(swapStockSelectedFromTokenBalanceAtom(), '');
       }
+      // Stock has its own pair. Only the selections on the non-Stock side
+      // can identify balances that arrived before their account metadata.
+      const previousFromKey =
+        oldType === ESwapTabSwitchType.STOCK
+          ? undefined
+          : getTokenIdentityKey(currentFromToken);
+      const previousToKey =
+        oldType === ESwapTabSwitchType.STOCK
+          ? undefined
+          : getTokenIdentityKey(currentToToken);
+      if (
+        isCrossingStockBoundary &&
+        normalizedType === ESwapTabSwitchType.STOCK
+      ) {
+        const meta = get(swapSelectedTokenBalanceMetaAtom());
+        const from =
+          !meta.from.tokenKey &&
+          previousFromKey &&
+          get(swapSelectedFromTokenBalanceAtom())
+            ? { tokenKey: previousFromKey, unverified: true }
+            : meta.from;
+        const to =
+          !meta.to.tokenKey &&
+          previousToKey &&
+          get(swapSelectedToTokenBalanceAtom())
+            ? { tokenKey: previousToKey, unverified: true }
+            : meta.to;
+        if (from !== meta.from || to !== meta.to) {
+          set(swapSelectedTokenBalanceMetaAtom(), { from, to });
+        }
+      }
       if (
         oldType === ESwapTabSwitchType.STOCK &&
         (normalizedType === ESwapTabSwitchType.LIMIT ||
@@ -5583,8 +5624,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           supportsToken(lastNonLimitSelectedTokens.fromToken) &&
           supportsToken(lastNonLimitSelectedTokens.toToken);
         if (shouldRestoreLastNonLimitSelectedTokens) {
-          currentFromToken = lastNonLimitSelectedTokens.fromToken;
-          currentToToken = lastNonLimitSelectedTokens.toToken;
+          currentFromToken = restoreSwapToken(
+            lastNonLimitSelectedTokens.fromToken,
+          );
+          currentToToken = restoreSwapToken(lastNonLimitSelectedTokens.toToken);
         } else if (
           normalizedType === ESwapTabSwitchType.SWAP &&
           options?.initializeSwapDefaultsFromHome
@@ -5664,17 +5707,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapQuoteEventCompletedAtom(), false);
       set(swapQuoteEventTotalCountAtom(), { count: 0 });
       set(swapTypeSwitchAtom(), normalizedType);
-      if (
-        isSwitchingFromStockToNonStock &&
-        normalizedType === ESwapTabSwitchType.SWAP &&
-        options?.initializeSwapDefaultsFromHome &&
-        !currentFromToken &&
-        !currentToToken
-      ) {
-        this.cleanManualSelectQuoteProviders.call(set);
-        restoreTargetInputAmountDraft();
-        return;
-      }
       if (isSwapProModeActive(normalizedType, platformEnv.isNative)) {
         return get(swapSelectFromTokenAtom());
       }
@@ -5687,14 +5719,25 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         if (normalizedType !== ESwapTabSwitchType.STOCK) {
           const meta = get(swapSelectedTokenBalanceMetaAtom());
           const fromChanged =
-            (meta.from.tokenKey ?? getTokenIdentityKey(currentFromToken)) !==
+            (meta.from.tokenKey ?? previousFromKey) !==
             getTokenIdentityKey(fromToken);
           const toChanged =
-            (meta.to.tokenKey ?? getTokenIdentityKey(currentToToken)) !==
+            (meta.to.tokenKey ?? previousToKey) !==
             getTokenIdentityKey(toToken);
           if (fromChanged) set(swapSelectedFromTokenBalanceAtom(), '');
           if (toChanged) set(swapSelectedToTokenBalanceAtom(), '');
           if (fromChanged || toChanged) {
+            // A fast round trip can reselect the old token before the next
+            // debounced load. Retire only replaced sides so an unchanged
+            // token's pending refresh still takes priority over its cache.
+            set(swapSelectTokenDetailRequestIdAtom(), ({ from, to }) => ({
+              from: fromChanged ? from + 1 : from,
+              to: toChanged ? to + 1 : to,
+            }));
+            set(swapSelectTokenDetailFetchingAtom(), ({ from, to }) => ({
+              from: !fromChanged && from,
+              to: !toChanged && to,
+            }));
             set(swapSelectedTokenBalanceMetaAtom(), {
               from: fromChanged
                 ? EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META
@@ -5706,6 +5749,16 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         restoreTargetInputAmountDraft();
         return fromToken;
       };
+      if (
+        isSwitchingFromStockToNonStock &&
+        normalizedType === ESwapTabSwitchType.SWAP &&
+        options?.initializeSwapDefaultsFromHome &&
+        !currentFromToken &&
+        !currentToToken
+      ) {
+        this.cleanManualSelectQuoteProviders.call(set);
+        return finishTokenSwitch();
+      }
       if (
         (oldType === ESwapTabSwitchType.LIMIT ||
           oldType === ESwapTabSwitchType.TWAP) &&
@@ -5739,8 +5792,20 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           isToTokenSupported
         ) {
           this.cleanManualSelectQuoteProviders.call(set);
-          set(swapSelectFromTokenAtom(), lastNonLimitSelectedTokens.fromToken);
-          set(swapSelectToTokenAtom(), lastNonLimitSelectedTokens.toToken);
+          set(
+            swapSelectFromTokenAtom(),
+            restoreSwapToken(
+              lastNonLimitSelectedTokens.fromToken,
+              currentFromToken,
+            ),
+          );
+          set(
+            swapSelectToTokenAtom(),
+            restoreSwapToken(
+              lastNonLimitSelectedTokens.toToken,
+              currentToToken,
+            ),
+          );
           const sortNetworkId =
             lastNonLimitSelectedTokens.fromToken?.networkId ??
             lastNonLimitSelectedTokens.toToken?.networkId;
