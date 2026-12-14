@@ -456,6 +456,106 @@ test('an unassociated PASS cannot raise the run order of an associated PASS on t
   assert.equal(result.history().latestMatchedRunId, 3);
 });
 
+for (const [scanOrder, pages] of [
+  ['in ascending order', [[2, 3, 4]]],
+  ['in descending order', [[4, 3, 2]]],
+  ['out of order across pages', [[4, 2], [3]]],
+]) {
+  test(`retains the cross-head failure when scanning runs ${scanOrder}`, async () => {
+    const runs = {
+      2: run(2),
+      3: run(3),
+      4: run(4, { pull_requests: [] }),
+    };
+    const result = fixture({
+      runs: (currentPage) =>
+        page(
+          'workflow_runs',
+          pages[currentPage - 1].map((id) => runs[id]),
+          3,
+          currentPage < pages.length,
+        ),
+      jobs: {
+        '2/1': [comparison(21, 9, 'PASS')],
+        '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
+        '4/1': [comparison(41, 7, 'REFACTOR_REQUIRED')],
+      },
+    });
+    await result.enforce();
+    assertRetainedFailure(result);
+    assert.equal(result.history().latestMatchedRunId, 3);
+    assert.equal(result.history().pagesScanned, pages.length);
+    assert.ok(result.writes[0].includes(`failed-comparison:${nextHead} 3`));
+  });
+}
+
+test('a sticky failure preserves its identity without raising an associated PASS run order', async () => {
+  const original = fixture({
+    runs: () => page('workflow_runs', [run(4, { pull_requests: [] })]),
+    jobs: { '4/1': [comparison(41, 7, 'REFACTOR_REQUIRED')] },
+  });
+  await original.enforce();
+  assertRetainedFailure(original);
+  assert.equal(original.history().latestMatchedRunId, 4);
+  assert.ok(original.writes[0].includes(`failed-comparison:${head} 4`));
+
+  const later = fixture({
+    comments: [failureComment(10, original.writes[0])],
+    runs: () => page('workflow_runs', [run(3), run(2)]),
+    jobs: {
+      '2/1': [comparison(21, 9, 'PASS')],
+      '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
+    },
+  });
+  await later.enforce();
+  assertRetainedFailure(later);
+  assert.equal(later.history().latestMatchedRunId, 3);
+  assert.ok(later.writes[0].includes(`failed-comparison:${nextHead} 3`));
+});
+
+for (const [timing, failureMinute] of [
+  ['earlier', 7],
+  ['at the same time', 8],
+  ['later', 9],
+]) {
+  test(`uses comparison time for an unassociated same-head failure that completes ${timing}`, async () => {
+    const result = fixture({
+      runs: () =>
+        page('workflow_runs', [run(3, { pull_requests: [] }), run(2)]),
+      jobs: {
+        '2/1': [comparison(21, 8, 'PASS')],
+        '3/1': [comparison(31, failureMinute, 'REFACTOR_REQUIRED')],
+      },
+    });
+    await result.enforce();
+    if (timing === 'earlier') {
+      assert.deepEqual(result.failures, []);
+      assert.equal(result.outputs.history_unverified, undefined);
+      assert.equal(result.history().latestMatchedVerdict, 'PASS');
+      assert.match(result.writes[0], /Gate: Incomplete\n/);
+    } else {
+      assertRetainedFailure(result);
+      assert.equal(result.history().latestMatchedRunId, 3);
+    }
+  });
+}
+
+test('an associated PASS on a newer head clears an unassociated failure from an older run', async () => {
+  const result = fixture({
+    runs: () => page('workflow_runs', [run(3), run(2, { pull_requests: [] })]),
+    jobs: {
+      '2/1': [comparison(21, 9, 'REFACTOR_REQUIRED')],
+      '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
+    },
+  });
+  await result.enforce();
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.equal(result.history().latestMatchedRunId, 3);
+  assert.equal(result.history().latestMatchedVerdict, 'PASS');
+  assert.match(result.writes[0], /Gate: Incomplete\n/);
+});
+
 test('a late PASS from an older head cannot clear a newer head failure', async () => {
   const result = fixture({
     runs: () => page('workflow_runs', [run(3), run(2, { run_attempt: 2 })]),

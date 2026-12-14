@@ -264,8 +264,8 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
-              const headVerdicts = new Map();
-              const legacyVerdicts = [];
+              const associatedHeadVerdicts = new Map();
+              const ungroupedVerdicts = [];
               const unknownHistory = [];
               let pagesScanned = 0;
               let historyComplete = !commentsReadFailed;
@@ -273,20 +273,20 @@ jobs:
               const laterResult = (left, right) =>
                 left.at > right.at || (left.at === right.at && left.verdict === 'REFACTOR_REQUIRED' && right.verdict !== left.verdict);
               const recordVerdict = (evidence) => {
-                if (evidence.verdict === 'PASS' &&
-                    (!evidence.associatedWithPr || !Number.isFinite(evidence.at))) {
+                const { associatedWithPr, at, head, runNumber, verdict } = evidence;
+                if (verdict === 'PASS' && (!associatedWithPr || !Number.isFinite(at))) {
                   unknownHistory.push(evidence);
                   return;
                 }
-                const { head, runNumber } = evidence;
-                if (!head || !runNumber) {
-                  legacyVerdicts.push({ ...evidence, order: runNumber ?? 0 });
+                // Sticky comments can also carry failures from runs without a PR association.
+                if (!associatedWithPr || !head || !runNumber) {
+                  ungroupedVerdicts.push({ ...evidence, order: runNumber ?? 0 });
                   return;
                 }
                 // Collapse same-head results first so a late attempt cannot change a head's original run order.
-                const previous = headVerdicts.get(head);
+                const previous = associatedHeadVerdicts.get(head);
                 const latest = !previous || laterResult(evidence, previous) ? evidence : previous;
-                headVerdicts.set(head, { ...latest, order: Math.max(previous?.order ?? 0, runNumber) });
+                associatedHeadVerdicts.set(head, { ...latest, order: Math.max(previous?.order ?? 0, runNumber) });
               };
               if (stickyFailure) recordVerdict(stickyFailure);
 
@@ -435,7 +435,7 @@ jobs:
                 historyError(err);
               }
 
-              const verdicts = [...headVerdicts.values(), ...legacyVerdicts];
+              const verdicts = [...associatedHeadVerdicts.values(), ...ungroupedVerdicts];
               const latestByRun = (latest, entry) =>
                 !latest || entry.order > latest.order || (entry.order === latest.order && laterResult(entry, latest))
                   ? entry : latest;
