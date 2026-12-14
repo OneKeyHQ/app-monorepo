@@ -261,6 +261,14 @@ function ColumnLabel({
   );
 }
 
+// What a desktop row opens with lights up 4 past its words, as an address does, while the words stay where they were.
+const LIT_BOX = {
+  m: -4,
+  p: 4,
+  borderRadius: '$1.5',
+  borderCurve: 'continuous',
+} as const;
+
 // On a phone as narrow as 375, what is left beside such a label takes an address's longest line, 22 characters and ↗.
 const BESIDE_WHOLE_VALUE: ISizableTextProps = {
   maxWidth: '34%',
@@ -291,16 +299,16 @@ export function SignatureConfirmRow({
 }) {
   const isWide = useIsConfirmWide();
   const column = useContext(LabelColumnContext);
+  const hasValue = children !== null && children !== undefined;
   // At the column, the value runs on to the row's end, and a row's mark follows its value.
   const valueArea = column
     ? ({ flex: 1, minWidth: 0 } as const)
     : ({ flexShrink: 1 } as const);
   // A row that opens something and has no value of its own (Data) ends in its mark, as on the phone, rather than leaving
   // it where a value would start.
-  const pressedValueArea =
-    children === null || children === undefined
-      ? ({ flex: 1 } as const)
-      : ({ flexShrink: 1 } as const);
+  const pressedValueArea = hasValue
+    ? ({ flexShrink: 1 } as const)
+    : ({ flex: 1 } as const);
   const value = (
     <YStack
       {...(onPress ? pressedValueArea : valueArea)}
@@ -323,20 +331,36 @@ export function SignatureConfirmRow({
     ) : (
       label
     );
+  // In the desktop modal only what opens is lit, as an address on the page is: the value and its mark. A row with no value
+  // of its own (Data) is its word and mark together, lit the same way. On a phone the whole line is pressed.
+  if (onPress && isWide && !hasValue) {
+    return (
+      <XStack py="$3" alignItems="center">
+        <XStack
+          {...getSignatureConfirmPressProps(onPress)}
+          {...LIT_BOX}
+          alignItems="center"
+          gap="$0.5"
+        >
+          {labelNode}
+          <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
+        </XStack>
+      </XStack>
+    );
+  }
+  const isLinePressed = Boolean(onPress) && !isWide;
   return (
     <XStack
       py="$3"
       gap="$4"
       justifyContent={column ? 'flex-start' : 'space-between'}
       alignItems={alignTop ? 'flex-start' : 'center'}
-      {...(onPress
+      {...(isLinePressed && onPress
         ? {
             ...getSignatureConfirmPressProps(onPress),
             // Its hover reaches a little past the words.
             mx: '$-2',
             px: '$2',
-            // In the desktop modal, it keeps clear of the rows around it.
-            ...(isWide ? { my: '$1' as const, py: '$2' as const } : null),
             borderRadius: '$2',
             borderCurve: 'continuous' as const,
             // One element for a screen reader, its label and value read together; a label with controls of its own
@@ -353,8 +377,21 @@ export function SignatureConfirmRow({
         labelNode
       )}
       {onPress ? (
-        // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below.
-        <XStack ref={valueRef} {...valueArea} alignItems="flex-start" gap="$1">
+        // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below. Lit, the value
+        // reaches 4 past its words, as an address's does, and stays where it was.
+        <XStack
+          ref={valueRef}
+          {...(isLinePressed
+            ? valueArea
+            : {
+                ...getSignatureConfirmPressProps(onPress),
+                ...LIT_BOX,
+                flexShrink: 1,
+                minWidth: 0,
+              })}
+          alignItems="flex-start"
+          gap="$1"
+        >
           {value}
           <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
         </XStack>
