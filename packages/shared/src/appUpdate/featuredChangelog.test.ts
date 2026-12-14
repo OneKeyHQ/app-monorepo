@@ -194,6 +194,64 @@ describe('Featured Changelog entry keys', () => {
     ).toEqual(card('package'));
   });
 
+  it('uses legacy OTA cards only for their target or the matching running bundle', () => {
+    const ota = card('legacy OTA');
+    const installed = card('package');
+    const state = {
+      latestVersion: '1.0.0',
+      jsBundleVersion: '5',
+      featuredChangelog: ota,
+      featuredChangelogs: { '1.0.0': installed },
+    };
+    expect(getFeaturedChangelogForEntry(state, true)).toEqual(ota);
+    expect(getFeaturedChangelogForEntry(state, false)).toEqual(installed);
+    expect(
+      getFeaturedChangelogForEntry({ ...state, featuredChangelogs: {} }, false),
+    ).toBeUndefined();
+
+    const running = { ...state, jsBundleVersion: '1' };
+    expect(getFeaturedChangelogForEntry(running, false)).toEqual(ota);
+    const removed = {
+      ...running,
+      featuredChangelogs: { ...state.featuredChangelogs, '1.0.0+1': null },
+    };
+    expect(getFeaturedChangelogForEntry(removed, true)).toBeUndefined();
+    expect(getFeaturedChangelogForEntry(removed, false)).toBeUndefined();
+    expect(buildFeaturedChangelogs(removed, {}, ['1.0.0+1'])).toEqual(
+      removed.featuredChangelogs,
+    );
+  });
+
+  it('migrates legacy OTA cards by bundle key and keeps priority entries within the cap', () => {
+    const ota = card('legacy OTA');
+    const installed = card('package');
+    const target = card('pending');
+    const state = {
+      latestVersion: '1.0.0',
+      jsBundleVersion: '1',
+      featuredChangelog: ota,
+      featuredChangelogs: { '1.0.0': installed, '9.0.0': card('old') },
+    };
+    const priorityKeys = ['1.0.0', '1.0.0+1', '1.0.0+5'];
+    expect(
+      buildFeaturedChangelogs(state, { '1.0.0+5': target }, priorityKeys),
+    ).toEqual({ '1.0.0': installed, '1.0.0+1': ota, '1.0.0+5': target });
+    const updated = card('already mapped');
+    expect(
+      buildFeaturedChangelogs(
+        {
+          ...state,
+          featuredChangelogs: {
+            ...state.featuredChangelogs,
+            '1.0.0+1': updated,
+          },
+        },
+        { '1.0.0+5': target },
+        priorityKeys,
+      )['1.0.0+1'],
+    ).toEqual(updated);
+  });
+
   it('reads a new package changelog despite an old OTA version in the snapshot', () => {
     const packageCard = { ...card('force update'), version: '2.0.0' };
     expect(
@@ -206,6 +264,15 @@ describe('Featured Changelog entry keys', () => {
         true,
       ),
     ).toEqual(packageCard);
+    const legacy = {
+      latestVersion: '2.0.0',
+      jsBundleVersion: '5',
+      featuredChangelog: packageCard,
+    };
+    expect(getFeaturedChangelogForEntry(legacy, true)).toEqual(packageCard);
+    expect(buildFeaturedChangelogs(legacy, {}, ['2.0.0'])).toEqual({
+      '2.0.0': packageCard,
+    });
   });
 
   it("What's New prefers the running OTA bundle's entry, including null", () => {

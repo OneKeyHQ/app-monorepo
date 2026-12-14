@@ -340,11 +340,21 @@ describe('ServiceAppUpdate state transitions', () => {
 
     test('clears a seamless ready target before cold-start dispatch and retains quarantine across restarts', async () => {
       syncStorageBackingMap.set(FAILED_OTA_BUNDLE_KEY, failedTarget);
+      const failedBundleCard = {
+        version: '1.0.0',
+        features: [
+          {
+            mediaUrl: 'https://cdn.onekey.so/a.png',
+            mediaType: 'image' as const,
+          },
+        ],
+      };
       resetAtom({
         latestVersion: '1.0.0',
         jsBundleVersion: '5',
         updateStrategy: EUpdateStrategy.seamless,
         status: EAppUpdateStatus.ready,
+        featuredChangelog: failedBundleCard,
         downloadedEvent: {
           latestVersion: '1.0.0',
           bundleVersion: '5',
@@ -363,6 +373,8 @@ describe('ServiceAppUpdate state transitions', () => {
         expiresAt: Number.MAX_SAFE_INTEGER,
       });
       expect(info.freezeUntil).toBeUndefined();
+      expect(info.featuredChangelog).toBeNull();
+      expect(getFeaturedChangelogForEntry(info, false)).toBeUndefined();
 
       service = createService();
       await service.reconcileAppShellPackage();
@@ -2999,6 +3011,76 @@ describe('ServiceAppUpdate state transitions', () => {
   // refreshUpdateStatus (first launch after update)
   // =========================================================================
   describe('refreshUpdateStatus', () => {
+    test('migrates running legacy OTA cards before clearing the installed target', async () => {
+      const ota = {
+        version: '1.0.0',
+        features: [
+          {
+            mediaUrl: 'https://cdn.onekey.so/ota.png',
+            mediaType: 'image' as const,
+          },
+        ],
+      };
+      const installed = {
+        ...ota,
+        features: [
+          { ...ota.features[0], mediaUrl: 'https://cdn.onekey.so/package.png' },
+        ],
+      };
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '1',
+        status: EAppUpdateStatus.ready,
+        featuredChangelog: ota,
+        featuredChangelogs: { '1.0.0': installed },
+      });
+
+      await service.refreshUpdateStatus();
+
+      expect(atomValue.status).toBe(EAppUpdateStatus.done);
+      expect(atomValue.jsBundleVersion).toBeUndefined();
+      expect(atomValue.featuredChangelog).toBeNull();
+      expect(atomValue.featuredChangelogs).toEqual({
+        '1.0.0': installed,
+        '1.0.0+1': ota,
+      });
+      expect(getFeaturedChangelogForEntry(atomValue, false)).toEqual(ota);
+    });
+
+    test('keeps a pending OTA published while completing an earlier install', async () => {
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '1',
+        status: EAppUpdateStatus.ready,
+      });
+      const pending = {
+        latestVersion: '1.0.0',
+        jsBundleVersion: '5',
+        status: EAppUpdateStatus.notify,
+        featuredChangelog: {
+          version: '1.0.0',
+          features: [
+            {
+              mediaUrl: 'https://cdn.onekey.so/ota.png',
+              mediaType: 'image' as const,
+            },
+          ],
+        },
+      };
+      mockAtom.get.mockImplementationOnce(async () => {
+        const installed = atomValue;
+        resetAtom(pending);
+        return installed;
+      });
+
+      await service.refreshUpdateStatus();
+
+      expect(atomValue).toMatchObject(pending);
+      expect(getFeaturedChangelogForEntry(atomValue, true)).toEqual(
+        pending.featuredChangelog,
+      );
+    });
+
     test('resets status to done when first launch after app shell update', async () => {
       // Simulate: latestVersion matches platformEnv.version (1.0.0),
       // and status is not done → isFirstLaunchAfterUpdated returns true
@@ -3034,6 +3116,60 @@ describe('ServiceAppUpdate state transitions', () => {
   });
 
   describe('refreshDownloadUrlForRetry', () => {
+    test.each<[EUpdateStrategy, EUpdateFileType]>([
+      [EUpdateStrategy.silent, EUpdateFileType.appShell],
+      [EUpdateStrategy.silent, EUpdateFileType.jsBundle],
+      [EUpdateStrategy.seamless, EUpdateFileType.appShell],
+      [EUpdateStrategy.seamless, EUpdateFileType.jsBundle],
+    ])(
+      're-signs the same target without resetting auto strategy %s for %s',
+      async (strategy, fileType) => {
+        const isBundle = fileType === EUpdateFileType.jsBundle;
+        const version = isBundle ? '1.0.0' : '2.0.0';
+        const bundleVersion = isBundle ? '5' : undefined;
+        const staleUrl = 'https://cdn.onekey.so/update?token=stale';
+        const freshUrl = 'https://cdn.onekey.so/update?token=fresh';
+        const bundle = {
+          sha256: 'a'.repeat(64),
+          signature: 'fixture-signature',
+          fileSize: 1024,
+        };
+        resetAtom({
+          latestVersion: version,
+          jsBundleVersion: bundleVersion,
+          status: EAppUpdateStatus.downloadPackage,
+          updateStrategy: strategy,
+          downloadUrl: isBundle ? undefined : staleUrl,
+          jsBundle: isBundle ? { ...bundle, downloadUrl: staleUrl } : undefined,
+        });
+        const get = jest.fn().mockResolvedValue({
+          data: {
+            code: 0,
+            data: {
+              version,
+              jsBundleVersion: bundleVersion,
+              jsBundleCount: isBundle ? 1 : undefined,
+              downloadUrl: isBundle ? undefined : freshUrl,
+              jsBundle: isBundle
+                ? { ...bundle, downloadUrl: freshUrl }
+                : undefined,
+            },
+          },
+        });
+        jest.spyOn(service, 'getClient').mockResolvedValue({ get });
+
+        const result = await service.refreshDownloadUrlForRetry();
+
+        expect(result).toEqual({
+          refreshed: true,
+          downloadUrl: isBundle ? undefined : freshUrl,
+          jsBundleDownloadUrl: isBundle ? freshUrl : undefined,
+        });
+        expect(atomValue.updateStrategy).toBe(strategy);
+        expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+      },
+    );
+
     test('forces a server re-sign so the sync throttle cannot serve the dead URL — calls fetchAppUpdateInfo(true)', async () => {
       // The dead-URL refresh fires on a 401/403 download retry, which can land
       // inside the normal sync-throttle window. It MUST force: with the
@@ -3156,49 +3292,64 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.status).toBe(EAppUpdateStatus.done);
     });
 
-    test('triggers jsBundleRollbackToBuiltin when jsBundleCount is 0 and custom bundle is active, resetting stale atom status', async () => {
-      const {
-        BundleUpdate,
-      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
-      BundleUpdate.getJsBundlePath.mockResolvedValueOnce('/custom/bundle.js');
-      resetAtom({
-        status: EAppUpdateStatus.ready,
-        jsBundleVersion: '5',
-        jsBundle: {
-          downloadUrl: 'https://cdn.onekey.so/bundle-5.zip',
-          sha256: 'a'.repeat(64),
-          fileSize: 1024,
-        },
-        downloadedEvent: {
+    test.each([false, true])(
+      'resets stale OTA state on rollback to builtin (custom bundle found on recheck: %s)',
+      async (foundOnRecheck) => {
+        const {
+          BundleUpdate,
+        } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+        if (foundOnRecheck) {
+          BundleUpdate.getJsBundlePath.mockResolvedValueOnce('');
+        }
+        BundleUpdate.getJsBundlePath.mockResolvedValueOnce('/custom/bundle.js');
+        resetAtom({
           latestVersion: '1.0.0',
-          bundleVersion: '5',
-        },
-        isRollbackTarget: true,
-        errorText: 'stale-error' as any,
-        updateAt: 0,
-      });
-      mockLatestInfo({
-        version: '1.0.0',
-        jsBundleVersion: undefined,
-        jsBundleCount: 0,
-        updateStrategy: EUpdateStrategy.manual,
-      });
-      jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
-      jest.spyOn(service, 'refreshUpdateStatus').mockResolvedValue(undefined);
+          status: EAppUpdateStatus.ready,
+          jsBundleVersion: '5',
+          featuredChangelog: {
+            version: '1.0.0',
+            features: [
+              { mediaUrl: 'https://cdn.onekey.so/a.png', mediaType: 'image' },
+            ],
+          },
+          jsBundle: {
+            downloadUrl: 'https://cdn.onekey.so/bundle-5.zip',
+            sha256: 'a'.repeat(64),
+            fileSize: 1024,
+          },
+          downloadedEvent: {
+            latestVersion: '1.0.0',
+            bundleVersion: '5',
+          },
+          isRollbackTarget: true,
+          errorText: 'stale-error' as any,
+          updateAt: 0,
+        });
+        mockLatestInfo({
+          version: '1.0.0',
+          jsBundleVersion: undefined,
+          jsBundleCount: 0,
+          updateStrategy: EUpdateStrategy.manual,
+        });
+        jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
+        jest.spyOn(service, 'refreshUpdateStatus').mockResolvedValue(undefined);
 
-      await service.fetchAppUpdateInfo(true);
+        await service.fetchAppUpdateInfo(true);
 
-      expect(pendingInstallTaskValue).toMatchObject({
-        type: EPendingInstallTaskType.jsBundleSwitch,
-        targetBundleVersion: '0',
-      });
-      expect(atomValue.status).toBe(EAppUpdateStatus.done);
-      expect(atomValue.jsBundleVersion).toBeUndefined();
-      expect(atomValue.jsBundle).toBeUndefined();
-      expect(atomValue.downloadedEvent).toBeUndefined();
-      expect(atomValue.isRollbackTarget).toBe(false);
-      expect(atomValue.errorText).toBeUndefined();
-    });
+        expect(pendingInstallTaskValue).toMatchObject({
+          type: EPendingInstallTaskType.jsBundleSwitch,
+          targetBundleVersion: '0',
+        });
+        expect(atomValue.status).toBe(EAppUpdateStatus.done);
+        expect(atomValue.jsBundleVersion).toBeUndefined();
+        expect(atomValue.jsBundle).toBeUndefined();
+        expect(atomValue.downloadedEvent).toBeUndefined();
+        expect(atomValue.isRollbackTarget).toBe(false);
+        expect(atomValue.errorText).toBeUndefined();
+        expect(atomValue.featuredChangelog).toBeNull();
+        expect(getFeaturedChangelogForEntry(atomValue, false)).toBeUndefined();
+      },
+    );
 
     test('sets notify status when new version is available', async () => {
       resetAtom({ status: EAppUpdateStatus.done, updateAt: 0 });
@@ -3282,11 +3433,57 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.updateStrategy).toBe(EUpdateStrategy.force);
     });
 
-    test('preempts ready state to notify and clears downloadedEvent when server returns a different target', async () => {
+    test('uses an explicit silent strategy for the same target when the server changes policy', async () => {
+      resetAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.seamless,
+      });
+      mockLatestInfo({
+        version: '2.0.0',
+        updateStrategy: EUpdateStrategy.silent,
+      });
+
+      await service.fetchAppUpdateInfo(true);
+
+      expect(atomValue.updateStrategy).toBe(EUpdateStrategy.silent);
+      expect(atomValue.status).toBe(EAppUpdateStatus.downloadPackage);
+    });
+
+    test('keeps the OTA hash and strategy of an in-flight target when the same bundle version is republished', async () => {
+      const bundle = {
+        downloadUrl: 'https://cdn.onekey.so/original.zip',
+        sha256: 'a'.repeat(64),
+      };
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '5',
+        jsBundle: bundle,
+        status: EAppUpdateStatus.verifyPackage,
+        updateStrategy: EUpdateStrategy.seamless,
+      });
+      mockLatestInfo({
+        version: '1.0.0',
+        jsBundleVersion: '5',
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/replacement.zip',
+          sha256: 'b'.repeat(64),
+        },
+      });
+
+      await service.fetchAppUpdateInfo(true);
+
+      expect(atomValue.jsBundle).toEqual(bundle);
+      expect(atomValue.updateStrategy).toBe(EUpdateStrategy.seamless);
+      expect(atomValue.status).toBe(EAppUpdateStatus.verifyPackage);
+    });
+
+    test('preempts a ready target and defaults a new target without strategy to manual', async () => {
       resetAtom({
         status: EAppUpdateStatus.ready,
         latestVersion: '1.0.0',
         jsBundleVersion: '2',
+        updateStrategy: EUpdateStrategy.silent,
         downloadedEvent: {
           latestVersion: '1.0.0',
           bundleVersion: '2',
@@ -3296,7 +3493,6 @@ describe('ServiceAppUpdate state transitions', () => {
       mockLatestInfo({
         version: '2.0.0',
         downloadUrl: 'https://cdn.onekey.so/app-2.0.0.dmg',
-        updateStrategy: EUpdateStrategy.manual,
       });
       jest.spyOn(service, 'isNeedSyncAppUpdateInfo').mockResolvedValue(true);
 
@@ -3306,6 +3502,7 @@ describe('ServiceAppUpdate state transitions', () => {
       expect(atomValue.latestVersion).toBe('2.0.0');
       expect(atomValue.jsBundleVersion).toBeUndefined();
       expect(atomValue.downloadedEvent).toBeUndefined();
+      expect(atomValue.updateStrategy).toBe(EUpdateStrategy.manual);
     });
 
     test('does not overwrite active update or persisted target with staleRemote / no-update response', async () => {
@@ -6075,8 +6272,9 @@ describe('Featured Changelog preview and post-install refresh', () => {
   let service: ReturnType<typeof createService>;
   let get: jest.Mock;
   beforeEach(() => {
+    jest.useFakeTimers();
     jest.clearAllMocks();
-    Object.assign(platformEnv, { version: '6.6.0' });
+    Object.assign(platformEnv, { version: '6.6.0', bundleVersion: '1' });
     resetAtom({
       latestVersion: '6.6.0',
       featuredChangelog: cached,
@@ -6091,6 +6289,7 @@ describe('Featured Changelog preview and post-install refresh', () => {
     });
     jest.spyOn(service, 'getClient').mockResolvedValue({ get } as any);
   });
+  afterEach(() => jest.useRealTimers());
   test('passes simulated version only to the read-only preview and does not persist', async () => {
     await service.previewFeaturedChangelog({
       version: '6.6.0',
@@ -6125,7 +6324,7 @@ describe('Featured Changelog preview and post-install refresh', () => {
       { params: { version: '6.6.0' }, timeout: 5000 },
     );
   });
-  test('preserves cache when offline or when a different version is returned', async () => {
+  test('preserves cache when offline or when the response has a different version or malformed cards', async () => {
     get.mockRejectedValueOnce(new Error('offline'));
     await service.refreshCurrentFeaturedChangelog();
     expect(getFeaturedChangelogForVersion(atomValue, '6.6.0')).toEqual(cached);
@@ -6140,31 +6339,96 @@ describe('Featured Changelog preview and post-install refresh', () => {
     });
     await service.refreshCurrentFeaturedChangelog();
     expect(getFeaturedChangelogForVersion(atomValue, '6.6.0')).toEqual(cached);
-  });
-  test('clears cards on a valid empty response and ignores an update-state race', async () => {
     get.mockResolvedValueOnce({
-      data: { code: 0, data: { version: '6.6.0' } },
+      data: { code: 0, data: { version: '6.6.0', featuredChangelog: false } },
     });
-    await service.refreshCurrentFeaturedChangelog();
-    expect(atomValue.featuredChangelogs?.['6.6.0']).toBeNull();
-    expect(getFeaturedChangelogForVersion(atomValue, '6.6.0')).toBeUndefined();
-    resetAtom({ latestVersion: '6.7.0', featuredChangelog: cached });
     await service.refreshCurrentFeaturedChangelog();
     expect(getFeaturedChangelogForVersion(atomValue, '6.6.0')).toEqual(cached);
   });
-  test('does not attach full-release cards when the update state changes to a hot update', async () => {
-    get.mockImplementationOnce(() => {
-      resetAtom({ latestVersion: '6.6.0', jsBundleVersion: '222' });
-      return Promise.resolve({
+
+  test('skips a refresh that starts with an unrelated pending target', async () => {
+    resetAtom({ latestVersion: '6.7.0', featuredChangelog: cached });
+    await service.refreshCurrentFeaturedChangelog();
+    expect(get).not.toHaveBeenCalled();
+    expect(getFeaturedChangelogForVersion(atomValue, '6.6.0')).toEqual(cached);
+  });
+
+  test.each([
+    { latestVersion: '6.6.0', jsBundleVersion: '222', empty: false },
+    { latestVersion: '6.7.0', jsBundleVersion: undefined, empty: false },
+    { latestVersion: '6.6.0', jsBundleVersion: '222', empty: true },
+  ])(
+    'refreshes only installed package cards when target changes to $latestVersion+$jsBundleVersion (empty: $empty)',
+    async ({ latestVersion, jsBundleVersion, empty }) => {
+      const running = {
+        ...cached,
+        features: [{ ...cached.features[0], title: 'Running OTA' }],
+      };
+      const pending = {
+        ...cached,
+        version: latestVersion,
+        features: [{ ...cached.features[0], title: 'Pending update' }],
+      };
+      const pendingKey = jsBundleVersion
+        ? `${latestVersion}+${jsBundleVersion}`
+        : latestVersion;
+      const pendingState = {
+        latestVersion,
+        jsBundleVersion,
+        status: EAppUpdateStatus.notify,
+        updateStrategy: EUpdateStrategy.seamless,
+        updateAt: 42,
+      };
+      get.mockImplementationOnce(() => {
+        resetAtom({
+          ...pendingState,
+          featuredChangelog: jsBundleVersion ? pending : null,
+          featuredChangelogs: {
+            '6.6.0': cached,
+            '6.6.0+1': running,
+            ...(jsBundleVersion ? {} : { [pendingKey]: pending }),
+          },
+        });
+        return {
+          data: {
+            code: 0,
+            data: {
+              version: '6.6.0',
+              featuredChangelog: empty ? undefined : featured,
+            },
+          },
+        };
+      });
+
+      await service.refreshCurrentFeaturedChangelog();
+
+      expect(atomValue).toMatchObject(pendingState);
+      expect(atomValue.featuredChangelog).toBeNull();
+      expect(atomValue.featuredChangelogs).toEqual({
+        '6.6.0': empty ? null : featured,
+        '6.6.0+1': running,
+        [pendingKey]: pending,
+      });
+      expect(getFeaturedChangelogForEntry(atomValue, true)).toEqual(pending);
+      expect(getFeaturedChangelogForEntry(atomValue, false)).toEqual(running);
+    },
+  );
+
+  test('does not restore installed cards from a request started before clearing update cache', async () => {
+    get.mockImplementationOnce(async () => {
+      await service.clearCache();
+      return {
         data: {
           code: 0,
           data: { version: '6.6.0', featuredChangelog: featured },
         },
-      });
+      };
     });
+
     await service.refreshCurrentFeaturedChangelog();
-    expect(atomValue.featuredChangelog).toBeUndefined();
-    expect(atomValue.jsBundleVersion).toBe('222');
+
+    expect(atomValue.featuredChangelog).toBeNull();
+    expect(atomValue.featuredChangelogs).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ import {
   EUpdateStrategy,
   getUpdateFileType,
   isAutoUpdateStrategy,
+  migrateLegacyFeaturedChangelogBeforeBundleReset,
   resolveUpdateDecision,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
@@ -394,6 +395,7 @@ class ServicePendingInstallTask {
         ...prev,
         ...(isFailedBundle
           ? {
+              ...migrateLegacyFeaturedChangelogBeforeBundleReset(prev),
               latestVersion: platformEnv.version,
               jsBundleVersion: platformEnv.bundleVersion,
               status: EAppUpdateStatus.done,

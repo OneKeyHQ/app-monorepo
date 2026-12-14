@@ -45,6 +45,8 @@ export type IFeaturedChangelogsByVersion = Record<
 interface IFeaturedChangelogState {
   featuredChangelog?: IFeaturedChangelog | null;
   featuredChangelogs?: IFeaturedChangelogsByVersion | null;
+  latestVersion?: string;
+  jsBundleVersion?: string;
 }
 
 function hasOwnVersion(
@@ -65,7 +67,9 @@ function lookupFeaturedChangelog(
     return featuredChangelogs[version] ?? null;
   }
   const legacy = state?.featuredChangelog;
-  return legacy?.version === version ? legacy : undefined;
+  return legacy && getLegacyFeaturedChangelogKey(state) === version
+    ? legacy
+    : undefined;
 }
 
 export function getFeaturedChangelogForVersion(
@@ -93,9 +97,28 @@ export function getFeaturedChangelogKey(
   return jsBundleVersion ? `${version}+${jsBundleVersion}` : version;
 }
 
-interface IFeaturedChangelogTargetState extends IFeaturedChangelogState {
-  latestVersion?: string;
-  jsBundleVersion?: string;
+function getFeaturedChangelogTargetKey(
+  version: string | undefined,
+  jsBundleVersion: string | undefined,
+): string | undefined {
+  if (!jsBundleVersion) return version;
+  const currentVersion = semver.valid(platformEnv.version);
+  const targetVersion = semver.valid(version);
+  // A stale bundle field must not change the key of a full-package release.
+  return currentVersion &&
+    targetVersion &&
+    semver.eq(currentVersion, targetVersion)
+    ? getFeaturedChangelogKey(version, jsBundleVersion)
+    : version;
+}
+
+function getLegacyFeaturedChangelogKey(
+  state: IFeaturedChangelogState | null | undefined,
+): string | undefined {
+  const version = state?.featuredChangelog?.version;
+  return version && version === state?.latestVersion
+    ? getFeaturedChangelogTargetKey(version, state.jsBundleVersion)
+    : version;
 }
 
 /**
@@ -105,36 +128,27 @@ interface IFeaturedChangelogTargetState extends IFeaturedChangelogState {
  * included), otherwise the app package's entry.
  */
 export function getFeaturedChangelogForEntry(
-  state: IFeaturedChangelogTargetState | null | undefined,
+  state: IFeaturedChangelogState | null | undefined,
   isPreInstall: boolean,
 ): IFeaturedChangelog | undefined {
   if (isPreInstall) {
-    const currentVersion = semver.valid(platformEnv.version);
-    const targetVersion = semver.valid(state?.latestVersion);
-    // A bundle can only target the installed app version. Ignore an old OTA
-    // field when a full-package update arrives from the background runtime.
-    const bundleVersion =
-      currentVersion &&
-      targetVersion &&
-      semver.eq(currentVersion, targetVersion)
-        ? state?.jsBundleVersion
-        : undefined;
     return getFeaturedChangelogForVersion(
       state,
-      getFeaturedChangelogKey(state?.latestVersion, bundleVersion),
+      getFeaturedChangelogTargetKey(
+        state?.latestVersion,
+        state?.jsBundleVersion,
+      ),
     );
   }
   const bundleKey = getFeaturedChangelogKey(
     platformEnv.version,
     platformEnv.bundleVersion,
   );
-  const featuredChangelogs = state?.featuredChangelogs;
-  if (
-    bundleKey &&
-    featuredChangelogs &&
-    hasOwnVersion(featuredChangelogs, bundleKey)
-  ) {
-    return getFeaturedChangelogForVersion(state, bundleKey);
+  const bundleChangelog = bundleKey
+    ? lookupFeaturedChangelog(state, bundleKey)
+    : undefined;
+  if (bundleChangelog !== undefined) {
+    return hasFeaturedChangelog(bundleChangelog) ? bundleChangelog : undefined;
   }
   return getFeaturedChangelogForVersion(state, platformEnv.version);
 }
@@ -149,7 +163,7 @@ export function getFeaturedChangelogPriorityKeys(
   return [
     getFeaturedChangelogKey(platformEnv.version),
     getFeaturedChangelogKey(platformEnv.version, platformEnv.bundleVersion),
-    getFeaturedChangelogKey(target?.version, target?.jsBundleVersion),
+    getFeaturedChangelogTargetKey(target?.version, target?.jsBundleVersion),
   ];
 }
 
@@ -182,8 +196,9 @@ export function buildFeaturedChangelogs(
   );
   const entries: IFeaturedChangelogsByVersion = {};
   const legacy = state?.featuredChangelog;
-  if (legacy?.version && priority.includes(legacy.version)) {
-    entries[legacy.version] = legacy;
+  const legacyKey = getLegacyFeaturedChangelogKey(state);
+  if (legacy && legacyKey && priority.includes(legacyKey)) {
+    entries[legacyKey] = legacy;
   }
   Object.assign(entries, state?.featuredChangelogs, updates);
 
@@ -198,6 +213,23 @@ export function buildFeaturedChangelogs(
     }
   }
   return result;
+}
+
+/** Preserves installed cards before the update state clears or replaces its OTA target. */
+export function migrateLegacyFeaturedChangelogBeforeBundleReset(
+  state: IFeaturedChangelogState,
+):
+  | Pick<IFeaturedChangelogState, 'featuredChangelog' | 'featuredChangelogs'>
+  | undefined {
+  if (!state.jsBundleVersion || !state.featuredChangelog) return undefined;
+  return {
+    featuredChangelog: null,
+    featuredChangelogs: buildFeaturedChangelogs(
+      state,
+      {},
+      getFeaturedChangelogPriorityKeys(undefined),
+    ),
+  };
 }
 
 const VALID_MODE_VALUES = new Set<number>([

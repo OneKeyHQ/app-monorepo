@@ -33,6 +33,7 @@ export {
   MAX_FEATURED_CHANGELOG_VERSIONS,
   buildFeaturedChangelogs,
   isAllowedFeaturedHref,
+  migrateLegacyFeaturedChangelogBeforeBundleReset,
   normalizeFeaturedChangelog,
 } from './featuredChangelog';
 
