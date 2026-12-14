@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -17,6 +25,7 @@ import {
   YStack,
   resetToRoute,
 } from '@onekeyhq/components';
+import type { IInputProps, IInputRef } from '@onekeyhq/components';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -33,7 +42,6 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
-  formatSwapTwapDuration,
   getSwapTwapTotalDurationSeconds,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -50,9 +58,58 @@ import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
   formatTwapCurrentRate,
+  formatTwapDuration,
+  getTwapDurationLabelParts,
 } from '../utils/twapDisplayUtils';
 
 import { showTwapSchedulePreviewSheet } from './TwapSchedulePreview';
+
+// Number field that is exactly as wide as its text. iOS text fields do not
+// grow when their text gets longer, and a field that only gets the space left
+// over can be narrower than the number, so both clipped "10" to "1". A hidden
+// copy of the text sets the width and the field fills it.
+const TwapNumberInput = forwardRef<
+  IInputRef,
+  Omit<IInputProps, 'value' | 'testID'> & { value: string; testID: string }
+>(function TwapNumberInput({ value, testID, ...props }, ref) {
+  return (
+    <Stack position="relative" flexShrink={0}>
+      <SizableText
+        fontSize={20}
+        fontWeight="600"
+        lineHeight={28}
+        // Room for the caret so the text does not scroll while editing.
+        pr="$0.5"
+        opacity={0}
+        numberOfLines={1}
+        aria-hidden
+      >
+        {value || '0'}
+      </SizableText>
+      <Input
+        ref={ref}
+        testID={testID}
+        size="small"
+        value={value}
+        containerProps={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          borderWidth: 0,
+          bg: 'transparent',
+        }}
+        pl="$0"
+        pr="$0"
+        textAlign="right"
+        fontSize={20}
+        fontWeight="600"
+        {...props}
+      />
+    </Stack>
+  );
+});
 
 export const TwapScheduleControls = memo(function TwapScheduleControls({
   intervalSeconds,
@@ -66,6 +123,7 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
   onPartsChange: (parts: number) => void;
 }) {
   const intl = useIntl();
+  const partsInputRef = useRef<IInputRef>(null);
   const [partsDraft, setPartsDraft] = useState(() => String(numberOfParts));
 
   useEffect(() => {
@@ -78,10 +136,10 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
   const intervalItems = useMemo(
     () =>
       SWAP_TWAP_INTERVAL_PRESETS_SECONDS.map((seconds) => ({
-        label: formatSwapTwapDuration(seconds),
+        label: formatTwapDuration(intl, seconds),
         value: String(seconds),
       })),
-    [],
+    [intl],
   );
 
   const commitPartsDraft = useCallback(
@@ -131,14 +189,10 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
     [numberOfParts, onPartsChange],
   );
 
-  const intervalDisplayParts = useMemo(() => {
-    const formatted = formatSwapTwapDuration(intervalSeconds);
-    const matched = /^(\d+)\s*([a-z]+)$/i.exec(formatted);
-    if (!matched) {
-      return { amount: formatted, unit: '' };
-    }
-    return { amount: matched[1], unit: matched[2] };
-  }, [intervalSeconds]);
+  const intervalDisplayParts = useMemo(
+    () => getTwapDurationLabelParts(intl, intervalSeconds),
+    [intl, intervalSeconds],
+  );
 
   return (
     <XStack gap="$2">
@@ -178,14 +232,16 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
                 })}
               </SizableText>
               <XStack alignItems="center" gap="$1">
+                {/* One text run so the unit keeps the copy's own spacing. */}
                 <SizableText size="$headingXl" color="$text">
-                  {intervalDisplayParts.amount}
-                </SizableText>
-                {intervalDisplayParts.unit ? (
-                  <SizableText size="$headingXl" color="$text">
-                    {intervalDisplayParts.unit}
+                  <SizableText size="$bodyLgMedium" color="$textSubdued">
+                    {intervalDisplayParts.prefix}
                   </SizableText>
-                ) : null}
+                  {intervalDisplayParts.count}
+                  <SizableText size="$bodyLgMedium" color="$textSubdued">
+                    {intervalDisplayParts.suffix}
+                  </SizableText>
+                </SizableText>
                 <Icon
                   name="ChevronDownSmallOutline"
                   size="$5"
@@ -208,34 +264,29 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
         alignItems="center"
         justifyContent="space-between"
         gap="$1.5"
+        // The field is only as wide as the number; the whole card focuses it.
+        onPress={() => partsInputRef.current?.focus()}
       >
-        <SizableText size="$bodyMd" color="$textSubdued">
+        <SizableText
+          size="$bodyMd"
+          color="$textSubdued"
+          numberOfLines={1}
+          flexShrink={1}
+        >
           {intl.formatMessage({
             id: ETranslations.swap_twap_over__title,
           })}
         </SizableText>
-        <XStack alignItems="center" gap="$1" flex={1} justifyContent="flex-end">
-          <Input
+        <XStack alignItems="baseline" gap="$1" flexShrink={0}>
+          <TwapNumberInput
+            ref={partsInputRef}
             testID="swap-twap-parts-input"
-            size="small"
             value={partsDraft}
             keyboardType="number-pad"
             onChangeText={handlePartsChangeText}
             onBlur={() => commitPartsDraft(partsDraft)}
-            containerProps={{
-              borderWidth: 0,
-              bg: 'transparent',
-              px: '$0',
-              py: '$0',
-              height: 28,
-              flex: 1,
-              minWidth: 28,
-            }}
-            textAlign="right"
-            fontSize={20}
-            fontWeight="600"
           />
-          <SizableText size="$headingXl" color="$text">
+          <SizableText size="$bodyLgMedium" color="$textSubdued">
             {intl.formatMessage({
               id: ETranslations.swap_twap_parts_unit__title,
             })}
@@ -368,8 +419,8 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
     <YStack px="$4" py="$3.5" gap="$2.5" bg="$bgSubdued" borderRadius="$3">
       <XStack alignItems="center" justifyContent="space-between" gap="$2">
         <XStack alignItems="center" gap="$1.5" flexShrink={1}>
-          <Icon name="ShieldCheckDoneOutline" size="$4" color="$icon" />
-          <SizableText size="$bodyMdMedium" color="$text">
+          <Icon name="ShieldCheckDoneOutline" size="$5" color="$icon" />
+          <SizableText size="$bodyLgMedium" color="$text">
             {intl.formatMessage({
               id: ETranslations.swap_twap_price_protection__title,
             })}
@@ -384,7 +435,8 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
           py="$1.5"
           alignItems="center"
           gap="$1.5"
-          width={120}
+          // Grows for long values such as 12.34 instead of clipping them.
+          minWidth={120}
           justifyContent="space-between"
         >
           <YStack justifyContent="center" alignItems="center">
@@ -420,25 +472,12 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             gap="$0.5"
             flex={1}
           >
-            <Input
+            <TwapNumberInput
               testID="swap-twap-protection-input"
-              size="small"
               value={percentDraft}
               keyboardType="decimal-pad"
               onChangeText={handlePercentChangeText}
               onBlur={() => commitPercentDraft(percentDraft)}
-              containerProps={{
-                borderWidth: 0,
-                bg: 'transparent',
-                px: '$0',
-                py: '$0',
-                height: 28,
-                minWidth: 24,
-                maxWidth: 58,
-              }}
-              textAlign="right"
-              fontSize={20}
-              fontWeight="600"
             />
             <SizableText size="$bodyLgMedium" color="$textSubdued">
               %
@@ -448,7 +487,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
       </XStack>
 
       <YStack gap="$2">
-        <SizableText size="$bodySm" color="$textSubdued">
+        <SizableText size="$bodyMd" color="$textSubdued">
           {intl.formatMessage(
             { id: ETranslations.swap_twap_price_protection__desc },
             { percent: priceProtectionPercent },
@@ -463,13 +502,13 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             alignSelf="flex-start"
             onPress={onToggleRateInverted}
           >
-            <SizableText size="$bodySm" color="$textSubdued">
+            <SizableText size="$bodyMd" color="$textSubdued">
               {intl.formatMessage(
                 { id: ETranslations.swap_twap_current_rate__desc },
                 { rate: currentRateText },
               )}
             </SizableText>
-            <Icon name="RepeatOutline" size="$3.5" color="$iconSubdued" />
+            <Icon name="RepeatOutline" size="$4" color="$iconSubdued" />
           </XStack>
         ) : null}
       </YStack>
@@ -511,6 +550,7 @@ export const TwapProviderAndActionSection = memo(
     intervalSeconds,
     totalDurationSeconds,
     quote,
+    displayToAmount,
     quoteLoading,
     quoteError,
     formError,
@@ -525,6 +565,8 @@ export const TwapProviderAndActionSection = memo(
     intervalSeconds: number;
     totalDurationSeconds: number;
     quote?: ISwapTwapQuoteResult;
+    // "To" as the form shows it, including the estimate while re-quoting.
+    displayToAmount?: string;
     quoteLoading: boolean;
     quoteError?: string;
     formError: ESwapTwapFormError;
@@ -588,8 +630,8 @@ export const TwapProviderAndActionSection = memo(
           { id: ETranslations.swap_twap_schedule_summary__desc },
           {
             count: effectiveParts,
-            interval: formatSwapTwapDuration(effectiveIntervalSeconds),
-            duration: formatSwapTwapDuration(effectiveTotalDurationSeconds),
+            interval: formatTwapDuration(intl, effectiveIntervalSeconds),
+            duration: formatTwapDuration(intl, effectiveTotalDurationSeconds),
           },
         ),
       [
@@ -605,16 +647,22 @@ export const TwapProviderAndActionSection = memo(
         title: intl.formatMessage({
           id: ETranslations.swap_twap_schedule_preview__title,
         }),
+        marketEstimateNote: intl.formatMessage({
+          id: ETranslations.swap_twap_estimated_at_market__desc,
+        }),
         fromToken,
         toToken,
         fromAmount,
-        toAmount: quote?.toAmount,
+        // Same inputs as the wide-screen schedule card, so the parts add up to
+        // the "to" amount on the form.
+        toAmount: displayToAmount,
         instantRate: quote?.instantRate,
         quote,
         numberOfParts,
         intervalSeconds,
       });
     }, [
+      displayToAmount,
       fromAmount,
       fromToken,
       intervalSeconds,

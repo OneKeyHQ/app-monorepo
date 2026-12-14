@@ -222,6 +222,7 @@ import {
   markReplacedDeposit,
 } from './ServiceLiveActivity/replacementGuard';
 import { liveActivityRemoteTracking } from './ServiceLiveActivity/subscriptionTransport';
+import { assertUSDaiSwapBatch, verifyUSDaiSwap } from './ServiceSwap/usdAiSwap';
 import {
   buildPerpDepositOrderStatusRequestParams,
   buildSwapReferralBuildTxParams,
@@ -5828,6 +5829,18 @@ export default class ServiceSwap extends ServiceBase {
       }
     }
     return initialQuote;
+  }
+
+  @backgroundMethod()
+  async verifyUSDaiSwap(params: Parameters<typeof verifyUSDaiSwap>[0]) {
+    return verifyUSDaiSwap(params);
+  }
+
+  @backgroundMethod()
+  async assertUSDaiSwapBatch(
+    params: Parameters<typeof assertUSDaiSwapBatch>[0],
+  ) {
+    assertUSDaiSwapBatch(params);
   }
 
   @backgroundMethod()
