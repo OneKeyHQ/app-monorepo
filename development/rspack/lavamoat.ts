@@ -50,6 +50,8 @@ export interface IApplyLavaMoatOptions {
   HtmlWebpackPluginInterop?: boolean;
   /** Optional SWC ECMAScript target (e.g. 'es2017') for transpiling the injected SES prelude. */
   swcTarget?: string;
+  /** Optional pre-harden static shim files executed between repairIntrinsics() and hardenIntrinsics(). */
+  staticShims?: string[];
 }
 
 export const DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS: ILavaMoatLockdownOptions = {
@@ -90,6 +92,9 @@ export function applyLavaMoatToRspackConfig(
       lockdownWorkerChildCompilations:
         options.lockdownWorkerChildCompilations ?? false,
       ...(options.swcTarget ? { swcTarget: options.swcTarget } : {}),
+      ...(options.staticShims?.length
+        ? { staticShims: options.staticShims }
+        : {}),
       lockdown: {
         ...DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS,
         ...options.lockdown,

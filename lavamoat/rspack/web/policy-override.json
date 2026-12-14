@@ -1,6 +1,6 @@
 {
   "resources": {
-    "external:../../node_modules/@onekeyfe/kaspa-wasm/kaspa.js": {
+    "@onekeyhq/core>@onekeyfe/kaspa-wasm": {
       "globals": {
         "crypto.getRandomValues": true,
         "location.protocol": true
@@ -9,16 +9,7 @@
         "reason": "Kaspa WASM browser glue reads crypto.getRandomValues and location.protocol dynamically during initialization, which static policy inference misses."
       }
     },
-    "external:../../node_modules/@onekeyfe/kaspa-wasm/kaspa_bg.wasm.js": {
-      "globals": {
-        "crypto.getRandomValues": true,
-        "location.protocol": true
-      },
-      "meta": {
-        "reason": "Kaspa WASM glue companion module reads crypto.getRandomValues and location.protocol dynamically during initialization."
-      }
-    },
-    "external:../../node_modules/node-fetch/browser.js": {
+    "@onekeyhq/core>near-api-js>node-fetch": {
       "globals": {
         "Headers": true,
         "Request": true,

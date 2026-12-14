@@ -1,5 +1,6 @@
 /* eslint-disable onekey/no-raw-error -- standalone node:test smoke suite */
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -14,6 +15,10 @@ const REPO_ROOT = path.resolve(__dirname, '../../..');
 const WEB_DIR = path.resolve(__dirname, '..');
 const WEB_BUILD_DIR = path.join(WEB_DIR, 'web-build');
 const POLICY_LOCATION = path.join(REPO_ROOT, 'lavamoat/rspack/web');
+const LIT_SYMBOL_METADATA_SHIM = path.join(
+  REPO_ROOT,
+  'development/rspack/lavamoat-shims/lit-symbol-metadata.js',
+);
 
 function loadWebConfigWithEnv(envOverrides) {
   const jitiFactory = require('jiti');
@@ -97,6 +102,11 @@ test('default production Web Rspack config enables LavaMoat without duplicating 
     POLICY_LOCATION,
     'LavaMoatRspackPlugin must point to lavamoat/rspack/web',
   );
+  assert.deepEqual(
+    lavamoatPlugin?.options?.staticShims,
+    [LIT_SYMBOL_METADATA_SHIM],
+    'LavaMoatRspackPlugin must register the Lit Symbol.metadata pre-harden shim',
+  );
 });
 
 test('ONEKEY_LAVAMOAT=0 kill-switch disables LavaMoat in production Web Rspack config', () => {
@@ -122,6 +132,35 @@ test('ONEKEY_LAVAMOAT=0 kill-switch disables LavaMoat in production Web Rspack c
     true,
     'kill-switch Web build must still keep InjectManifest',
   );
+});
+
+test('lit-symbol-metadata staticShim warms up Symbol.metadata before hardenIntrinsics()', () => {
+  const shimSource = fs.readFileSync(LIT_SYMBOL_METADATA_SHIM, 'utf8');
+  const script = `
+    require('ses');
+    delete Symbol.metadata;
+    repairIntrinsics({
+      consoleTaming: 'unsafe',
+      errorTaming: 'unsafe',
+      evalTaming: 'no-eval',
+      overrideTaming: 'severe',
+      stackFiltering: 'concise',
+    });
+    ${shimSource}
+    hardenIntrinsics();
+    if (!Object.isFrozen(Symbol)) {
+      throw new Error('Symbol must be frozen after hardenIntrinsics()');
+    }
+    if (typeof Symbol.metadata !== 'symbol') {
+      throw new Error('Symbol.metadata must be pre-initialized as a symbol');
+    }
+    // Simulate @lit/reactive-element lazy initialization after lockdown.
+    Symbol.metadata ??= Symbol('metadata');
+  `;
+  execFileSync(process.execPath, ['-e', script], {
+    cwd: REPO_ROOT,
+    stdio: 'pipe',
+  });
 });
 
 test('Web LavaMoat policy and policy-override are valid and documented', () => {

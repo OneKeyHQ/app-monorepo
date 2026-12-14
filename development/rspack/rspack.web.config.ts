@@ -92,6 +92,9 @@ export function createWebConfig({
         target: platform,
         context: basePath,
         enableSri: false,
+        staticShims: [
+          path.resolve(__dirname, 'lavamoat-shims/lit-symbol-metadata.js'),
+        ],
       });
     }
     case 'development':
