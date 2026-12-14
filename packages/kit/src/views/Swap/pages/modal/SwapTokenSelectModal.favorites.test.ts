@@ -933,6 +933,95 @@ describe('Swap token selector favorites', () => {
         ).toEqual([]);
       });
 
+      it('is the asset of a native coin on any network the asset lists', () => {
+        const baseEth = swapToken({
+          networkId: 'evm--8453',
+          symbol: 'ETH',
+          name: 'Ethereum',
+          isNative: true,
+        });
+        const multiNetworkListings = new Map([
+          [
+            'asset:eth',
+            buildSwapFavoriteAssetListing({
+              asset: {
+                assetId: 'eth',
+                symbol: 'ETH',
+                name: 'Ethereum',
+                logoUrl: '',
+              },
+              selectedVariant: ethMainnetVariant,
+              variants: [
+                ethMainnetVariant,
+                {
+                  ...ethMainnetVariant,
+                  variantId: 'eth-base',
+                  networkId: 'evm--8453',
+                  isDefault: false,
+                },
+              ],
+            }),
+          ],
+        ]);
+
+        // Swap saves either coin as the asset, so either menu removes it.
+        [eth, baseEth].forEach((token) => {
+          expect(
+            findSwapTokenListingFavorites({
+              token,
+              favorites: [ethFavorite],
+              listings: multiNetworkListings,
+              entries: [],
+            }),
+          ).toEqual([ethFavorite]);
+        });
+      });
+
+      it('is not an asset a contract token is only one of several tokens of', () => {
+        const usdcFavorite = {
+          chainId: '',
+          contractAddress: '',
+          assetId: 'usdc',
+        };
+        const usdcVariant = {
+          ...ethMainnetVariant,
+          variantId: 'usdc-ethereum',
+          tokenAddress: USDC_ADDRESS,
+          isNative: false,
+        };
+
+        expect(
+          findSwapTokenListingFavorites({
+            token: usdc,
+            favorites: [usdcFavorite],
+            listings: new Map([
+              [
+                'asset:usdc',
+                buildSwapFavoriteAssetListing({
+                  asset: {
+                    assetId: 'usdc',
+                    symbol: 'USDC',
+                    name: 'USD Coin',
+                    logoUrl: '',
+                  },
+                  selectedVariant: usdcVariant,
+                  variants: [
+                    usdcVariant,
+                    {
+                      ...usdcVariant,
+                      variantId: 'usdc-solana',
+                      networkId: 'sol--101',
+                      tokenAddress: SOL_USDC_ADDRESS,
+                    },
+                  ],
+                }),
+              ],
+            ]),
+            entries: [],
+          }),
+        ).toEqual([]);
+      });
+
       it('is not a stock the token is only one of several tokens of', () => {
         const { entries } = resolveRows({
           favorites,

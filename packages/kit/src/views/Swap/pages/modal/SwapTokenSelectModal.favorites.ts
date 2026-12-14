@@ -501,7 +501,8 @@ export function findSwapFavoriteRowFavorite(
 /**
  * The asset and stock favorites a token stands for on its own: it is the one
  * row they give in Favorites, or the only token they are traded as. A
- * favorite traded as several tokens is a group, which no one token stands for.
+ * favorite traded as several tokens is a group, which no one token stands
+ * for, except that a native coin stands for its Top Coins asset.
  */
 export function findSwapTokenListingFavorites({
   token,
@@ -534,9 +535,16 @@ export function findSwapTokenListingFavorites({
       return true;
     }
     const tokens = listings.get(key)?.tokens;
-    return (
-      tokens?.length === 1 &&
-      Boolean(findSwapTokenFavorite([tokens[0].favorite], token))
+    // Swap saves a native coin of a Top Coins asset as the asset, from any
+    // of its networks.
+    const candidates =
+      (token.isNative && favorite.assetId) || tokens?.length === 1
+        ? tokens
+        : undefined;
+    return Boolean(
+      candidates?.some(({ favorite: listed }) =>
+        findSwapTokenFavorite([listed], token),
+      ),
     );
   });
 }

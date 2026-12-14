@@ -410,8 +410,8 @@ export function useSwapTokenSelectorFavorites({
     void Image.preloadImages(uris.map((uri) => ({ uri, optimize: false })));
   }, [prefetchImageUris, prefetching]);
 
-  // The favorites that stand for a token: its own, and the asset or stock
-  // favorites it is the one token of.
+  // The favorites that stand for a token: its own, the asset or stock
+  // favorites it is the one token of, and the Top Coins asset of a native coin.
   const findTokenFavorites = useCallback(
     (token: ISwapToken) =>
       favorites
