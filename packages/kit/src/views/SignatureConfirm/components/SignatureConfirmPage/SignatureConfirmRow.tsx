@@ -44,7 +44,6 @@ import type {
   Path,
   UseControllerProps,
 } from 'react-hook-form';
-import type { LayoutChangeEvent } from 'react-native';
 
 // With a keyboard, a focused button acts as a real one does: Enter when it goes down, Space when it comes up. A key held
 // down never repeats the press, so holding Enter can't wait out a fill and confirm.
@@ -238,20 +237,22 @@ function ColumnLabel({
   const ref = useRef<TamaguiElement | null>(null);
   const keyRef = useRef({});
   const { report, remove } = column;
-  // Read before the first frame, so no value shows where it then leaves. The column is the desktop modal's alone.
+  // The label's own width, as laid out: the modal opens from 95% of its size, and a width read through that would move
+  // the column as it grows. The column is the desktop modal's alone.
+  const reportWidth = useCallback(() => {
+    const element = ref.current as HTMLElement | null;
+    if (!platformEnv.isNative && element) {
+      report(keyRef.current, element.offsetWidth);
+    }
+  }, [report]);
+  // Read before the first frame, so no value shows where it then leaves.
   useLayoutEffect(() => {
     const key = keyRef.current;
-    if (!platformEnv.isNative && ref.current) {
-      report(key, (ref.current as HTMLElement).getBoundingClientRect().width);
-    }
+    reportWidth();
     return () => remove(key);
-  }, [remove, report]);
+  }, [remove, reportWidth]);
   // A later change (the font arriving) comes as a layout.
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) =>
-      report(keyRef.current, event.nativeEvent.layout.width),
-    [report],
-  );
+  const handleLayout = useCallback(() => reportWidth(), [reportWidth]);
   return (
     <YStack minWidth={column.width} flexShrink={0} alignItems="flex-start">
       <YStack ref={ref} onLayout={handleLayout}>
