@@ -1249,6 +1249,7 @@ export const {
 });
 
 export interface IPerpsUserConfigPersistAtom {
+  hyperliquidTermsAccepted?: boolean;
   perpUserConfig: IPerpUserConfig;
   // A cache reset must not re-enable agent signing for a main-wallet user.
   signingModeByAddress?: Record<string, IPerpsSigningMode>;

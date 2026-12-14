@@ -3888,6 +3888,35 @@ export default class ServiceHyperliquid extends ServiceBase {
   }
 
   @backgroundMethod()
+  async getHyperliquidTermsAccepted(): Promise<boolean> {
+    const { hyperliquidTermsAccepted } = await perpsUserConfigPersistAtom.get();
+    if (hyperliquidTermsAccepted !== undefined) {
+      return hyperliquidTermsAccepted === true;
+    }
+
+    // Older installs stored consent alongside disposable market snapshots.
+    const legacy = await this.backgroundApi.simpleDb.perp.getPerpData();
+    if (legacy.hyperliquidTermsAccepted === true) {
+      await perpsUserConfigPersistAtom.set((prev) =>
+        prev.hyperliquidTermsAccepted === undefined
+          ? { ...prev, hyperliquidTermsAccepted: true }
+          : prev,
+      );
+    }
+    return (
+      (await perpsUserConfigPersistAtom.get()).hyperliquidTermsAccepted === true
+    );
+  }
+
+  @backgroundMethod()
+  async setHyperliquidTermsAccepted(accepted: boolean) {
+    await perpsUserConfigPersistAtom.set((prev) => ({
+      ...prev,
+      hyperliquidTermsAccepted: accepted,
+    }));
+  }
+
+  @backgroundMethod()
   async setPerpsCustomSettings(settings: IPerpsCustomSettings) {
     await perpsCustomSettingsAtom.set(settings);
   }

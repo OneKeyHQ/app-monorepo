@@ -142,7 +142,7 @@ import {
   tradingLoadingAtom,
   unsettledAssetChangeRequestIdsAtom,
 } from './atoms';
-import { EActionType, withToast } from './utils';
+import { EActionType, formatErrorKind, withToast } from './utils';
 import {
   getPerpsAccountSwitchCleanupPlan,
   normalizePerpsAccountAddress,
@@ -4285,6 +4285,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
     },
   );
 
+  // The open order that amendChartOrder and cancelChartOrder act on.
+  getChartOrder = contextAtomMethod(
+    async (
+      get,
+      _set,
+      params: { oid: number; expectedAccountAddress?: string },
+    ) => this.findChartOrder(get, params.oid, params.expectedAccountAddress),
+  );
+
   amendChartOrder = contextAtomMethod(
     async (
       get,
@@ -4294,6 +4303,12 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         oid: number;
         newPrice: string;
         expectedAccountAddress?: string;
+        // The order as the user approved it. A fill or another change since
+        // then must not be signed, since the request carries the live size.
+        expectedOrder?: Pick<
+          HL.IPerpsFrontendOrder,
+          'sz' | 'reduceOnly' | 'orderType'
+        >;
       },
     ) => {
       // Side stays as placed — HL rejects modify that flips isBuy.
@@ -4305,6 +4320,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             throw new OneKeyLocalError(getPerpsOrderChangedMessage());
           }
           if (existing.coin !== params.coin) {
+            throw new OneKeyLocalError(getPerpsOrderChangedMessage());
+          }
+          const { expectedOrder } = params;
+          if (
+            expectedOrder &&
+            (!new BigNumber(existing.sz).eq(expectedOrder.sz) ||
+              existing.reduceOnly !== expectedOrder.reduceOnly ||
+              existing.orderType !== expectedOrder.orderType)
+          ) {
             throw new OneKeyLocalError(getPerpsOrderChangedMessage());
           }
           if (params.expectedAccountAddress) {
@@ -4439,9 +4463,17 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         });
         return undefined;
       }
-      const symbolMeta =
-        await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
-          coin: existing.coin,
+      // A lookup that fails ends like one that finds nothing: with the
+      // toast below, so the order is not taken for cancelled.
+      const symbolMeta = await backgroundApiProxy.serviceHyperliquid
+        .getSymbolMeta({ coin: existing.coin })
+        .catch((error: unknown) => {
+          defaultLogger.app.error.log(
+            `[HyperliquidActions.cancelChartOrder] failed at loadSymbolMeta: ${formatErrorKind(
+              error,
+            )}`,
+          );
+          return undefined;
         });
       if (!symbolMeta) {
         Toast.error({
@@ -5025,6 +5057,7 @@ export function useHyperliquidActions() {
   const updateAccountAbstractionMode =
     actions.updateAccountAbstractionMode.use();
   const ordersClose = actions.ordersClose.use();
+  const getChartOrder = actions.getChartOrder.use();
   const amendChartOrder = actions.amendChartOrder.use();
   const chaseOrder = actions.chaseOrder.use();
   const cancelChartOrder = actions.cancelChartOrder.use();
@@ -5107,6 +5140,7 @@ export function useHyperliquidActions() {
     updateIsolatedMargin,
     updateAccountAbstractionMode,
     ordersClose,
+    getChartOrder,
     amendChartOrder,
     chaseOrder,
     cancelChartOrder,

@@ -155,6 +155,9 @@ function formatPrice(value: number, priceDecimalPlaces?: number) {
     : '--';
 }
 
+// The pane of a compared symbol reads its price as the price row does.
+export { formatPrice as formatTradingViewNativeLegendPrice };
+
 function expandTradingViewNativeScientificNumber(value: string) {
   'worklet';
 

@@ -167,7 +167,10 @@ struct MarketWidgetQuote: Codable {
   var plotPoints: [MarketWidgetChartPoint]? {
     guard asset.kind == .stock else {
       guard let chart else { return nil }
-      if chartUsesSimpleDay == true { return chart }
+      if chartUsesSimpleDay == true {
+        return Self.mergingLivePrice(into: chart, livePrice: price, liveAt: fetchedAt,
+          chartFetchedAt: chartFetchedAt, bucketSeconds: Self.simpleDayBucketSeconds)
+      }
       guard chart.count >= 12, let first = chart.first, let last = chart.last,
             last.timestamp - first.timestamp >= 18 * 3600 else { return nil }
       return chart
@@ -177,6 +180,35 @@ struct MarketWidgetQuote: Codable {
     return withFreshChart().stockSparkline?.enumerated().map {
       MarketWidgetChartPoint(timestamp: Double($0.offset), value: $0.element)
     }
+  }
+
+  static func mergingLivePrice(
+    into chart: [MarketWidgetChartPoint],
+    livePrice: String,
+    liveAt: Date,
+    chartFetchedAt: Date?,
+    bucketSeconds: TimeInterval
+  ) -> [MarketWidgetChartPoint]? {
+    let cutoff = floor((chartFetchedAt ?? liveAt).timeIntervalSince1970)
+    var points = chart
+    // Drop still-open (or clock-ahead) trailing buckets that can carry stale backend prices.
+    while let last = points.last, last.timestamp > cutoff || last.timestamp + bucketSeconds > cutoff {
+      points.removeLast()
+    }
+    guard let lastClosed = points.last else { return nil }
+    let liveTimestamp = floor(liveAt.timeIntervalSince1970)
+    let lastClosedEnd = lastClosed.timestamp + bucketSeconds
+    if let decimal = Self.decimal(livePrice), decimal > 0 {
+      let value = NSDecimalNumber(decimal: decimal).doubleValue
+      if value.isFinite, value > 0, liveTimestamp >= lastClosedEnd {
+        if liveTimestamp == lastClosed.timestamp {
+          points[points.count - 1] = MarketWidgetChartPoint(timestamp: liveTimestamp, value: value)
+        } else {
+          points.append(MarketWidgetChartPoint(timestamp: liveTimestamp, value: value))
+        }
+      }
+    }
+    return points.count >= 2 ? points : nil
   }
 
   func merging(_ other: MarketWidgetQuote?, at now: Date = Date()) -> MarketWidgetQuote {
@@ -361,6 +393,7 @@ struct MarketWidgetEditorState: Codable {
   var searchAssets: [MarketWidgetAsset]? = nil
   var searchResults: [MarketWidgetAsset]? = nil
   var searchIncomplete: Bool? = nil
+  var unboundCounts: [String: Int]? = nil
   static let masked = MarketWidgetEditorState(profiles: [], settings: [], watchlist: [], hot: [], privacyMasked: true)
 }
 
@@ -473,6 +506,7 @@ struct MarketWidgetStore {
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("selected-hot-v1.json"))
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("lock-screen-assets-v1.json"))
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("lock-screen-catalog-v1.json"))
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("manual-refresh-v1.json"))
       }
       pruneQuotes(keeping: permittedAssets())
     }
@@ -557,7 +591,7 @@ struct MarketWidgetStore {
     }
   }
 
-  private func instanceSettings(for binding: MarketWidgetInstanceBinding) -> MarketWidgetProfile? {
+  func instanceSettings(for binding: MarketWidgetInstanceBinding) -> MarketWidgetProfile? {
     let id = binding.id.uuidString.lowercased()
     return (try? storedInstanceSettings())?.first { $0.id == id && $0.kind == binding.kind }
   }
@@ -1227,6 +1261,63 @@ struct MarketWidgetStore {
     let digest = digest(asset.id)
     let suffix = mode.map { "-\($0.rawValue)" } ?? ""
     return directory?.appendingPathComponent("quote-\(digest)\(suffix).json")
+  }
+
+  private static let manualRefreshLifetime: TimeInterval = 30
+
+  private static func manualRefreshKey(kind: MarketWidgetKind, instanceID: UUID?) -> String {
+    "\(kind.rawValue):\(instanceID?.uuidString.lowercased() ?? "default")"
+  }
+
+  func markManualRefresh(kind: MarketWidgetKind, instanceID: UUID? = nil, at now: Date = Date()) {
+    guard configuration().configuration?.privacyMasked != true,
+          let directory = try? preparedDirectory() else { return }
+    let url = directory.appendingPathComponent("manual-refresh-v1.json")
+    let cutoff = now.timeIntervalSince1970 - Self.manualRefreshLifetime
+    let key = Self.manualRefreshKey(kind: kind, instanceID: instanceID)
+    try? coordinateWrite(at: directory) {
+      var markers = ((try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: TimeInterval].self, from: $0) } ?? [:])
+        .filter { $0.value > cutoff && $0.value <= now.timeIntervalSince1970 + 60 }
+      markers[key] = now.timeIntervalSince1970
+      if let encoded = try? JSONEncoder().encode(markers) {
+        try? encoded.write(to: url, options: .atomic)
+      }
+    }
+  }
+
+  func consumeManualRefresh(kind: MarketWidgetKind, instanceID: UUID? = nil, at now: Date = Date()) -> Bool {
+    guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return false }
+    let url = directory.appendingPathComponent("manual-refresh-v1.json")
+    guard FileManager.default.fileExists(atPath: url.path) else { return false }
+    let cutoff = now.timeIntervalSince1970 - Self.manualRefreshLifetime
+    let key = Self.manualRefreshKey(kind: kind, instanceID: instanceID)
+    var matched = false
+    try? coordinateWrite(at: directory) {
+      var markers = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: TimeInterval].self, from: $0) } ?? [:]
+      if let requestedAt = markers.removeValue(forKey: key),
+         requestedAt > cutoff, requestedAt <= now.timeIntervalSince1970 + 60 {
+        matched = true
+      }
+      markers = markers.filter { $0.value > cutoff && $0.value <= now.timeIntervalSince1970 + 60 }
+      if markers.isEmpty {
+        try? FileManager.default.removeItem(at: url)
+      } else if let encoded = try? JSONEncoder().encode(markers) {
+        try? encoded.write(to: url, options: .atomic)
+      }
+    }
+    return matched
+  }
+
+  func clearAppQuotes(for asset: MarketWidgetAsset, olderThan cutoff: Date) {
+    guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return }
+    try? coordinateWrite(at: directory) {
+      for mode in MarketWidgetChartMode.allCases {
+        guard let url = quoteURL(for: asset, mode: mode),
+              let stored = storedQuote(for: asset, mode: mode),
+              stored.fetchedAt <= cutoff else { continue }
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
   }
 }
 

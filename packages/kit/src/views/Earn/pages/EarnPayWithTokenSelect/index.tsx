@@ -107,6 +107,7 @@ import {
 import {
   getPayTokenAddressesForNetwork,
   isPayWithTokenSelected,
+  listPayWithPickerNetworks,
   listWithPayTokens,
   matchesPayTokenKeyword,
   normalizeEarnPayTokenAddress,
@@ -369,15 +370,15 @@ function EarnPayWithTokenSelectPage() {
     [allNetworksLabel, swapNetworks],
   );
   // The networks a token can come from: the deposit's, and the ones a
-  // bridge leaves from
+  // bridge leaves from where the wallet holds something to pay with
   const columnNetworks = useMemo(
     () =>
-      swapNetworks.filter(
-        (item) =>
-          !item.isAllNetworks &&
-          (item.networkId === depositNetworkId || item.supportCrossChainSwap),
-      ),
-    [depositNetworkId, swapNetworks],
+      listPayWithPickerNetworks({
+        swapNetworks,
+        depositNetworkId,
+        heldTokens: heldTokens ?? NO_TOKENS,
+      }),
+    [depositNetworkId, heldTokens, swapNetworks],
   );
   const [listNetworkId, setListNetworkId] = useState(
     (acrossNetworks && selectedToken?.networkId) || depositNetworkId,
@@ -509,8 +510,10 @@ function EarnPayWithTokenSelectPage() {
           : undefined,
       };
     }, [accountId, networkId, selectorScopeKey, externalOwner]);
+  // Without an account on the network, Swap's list for it without balances,
+  // as Swap's own picker shows it, rather than no list at all
   let accountAddress: string | undefined;
-  if (isCapturedOwnerCurrent && !accountId && externalOwner) {
+  if (isCapturedOwnerCurrent && !accountId) {
     accountAddress = '';
   } else if (isCapturedOwnerCurrent && accountId) {
     accountAddress =
@@ -1494,8 +1497,9 @@ function EarnPayWithTokenSelectPage() {
             tokenSearchValue={searchInput}
             tokenSearchPlaceholder={searchPlaceholder}
             allNetworksLabel={allNetworksLabel}
-            // As the token selector's, a comma for Swap's dot
-            allSectionLabel={`${allNetworksLabel}, A–Z`}
+            // The order shows itself: the label alone, with no "A–Z" joined
+            // on as Swap's has it
+            allSectionLabel={allNetworksLabel}
             sameChainLabel=""
             onNetworkSearchChange={setNetworkSearch}
             onTokenSearchChange={setSearchInput}
