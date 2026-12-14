@@ -242,34 +242,47 @@ export function getPerpChartTokenItems({
 }
 
 /**
- * Already cached by the Perps page, so this resolves at once, unless the spot
+ * Already cached by the Perps page, so both resolve at once, unless the spot
  * volumes must be at most `spotVolumeMaxAgeMs` old and are not: they and the
- * spot pairs are fetched again first.
+ * spot pairs are fetched again first. Only `universe` waits for that; `perps`
+ * is the catalog without its spot pairs, for a list of perps alone.
  */
-export async function loadPerpChartTokenUniverse({
+export function startPerpChartTokenUniverseLoad({
   spotVolumeMaxAgeMs,
 }: {
   spotVolumeMaxAgeMs?: number;
-} = {}): Promise<IPerpChartTokenUniverse> {
+} = {}): Record<'perps' | 'universe', Promise<IPerpChartTokenUniverse>> {
   const { serviceHyperliquid } = backgroundApiProxy;
-  // As of this opening, so the results hold still as the volumes tick.
-  const spotAssetCtxs =
-    spotVolumeMaxAgeMs === undefined
-      ? await spotAssetCtxsMapAtom.get()
-      : await serviceHyperliquid.getRecentSpotAssetCtxsMap({
-          maxAgeMs: spotVolumeMaxAgeMs,
-        });
-  const [{ universesByDex }, { universes }, aliases] = await Promise.all([
-    serviceHyperliquid.getTradingUniverse(),
-    serviceHyperliquid.getSpotMeta(),
-    serviceHyperliquid.getTokenSearchAliases(),
-  ]);
-  return {
-    perpsByDex: universesByDex,
-    spot: universes,
-    spotAssetCtxs,
-    aliases,
+  const loadPerps = async (): Promise<IPerpChartTokenUniverse> => {
+    const [{ universesByDex }, aliases] = await Promise.all([
+      serviceHyperliquid.getTradingUniverse(),
+      serviceHyperliquid.getTokenSearchAliases(),
+    ]);
+    return { perpsByDex: universesByDex, spot: [], spotAssetCtxs: {}, aliases };
   };
+  const loadSpot = async () => {
+    // As of this opening, so the results hold still as the volumes tick.
+    const spotAssetCtxs =
+      spotVolumeMaxAgeMs === undefined
+        ? await spotAssetCtxsMapAtom.get()
+        : await serviceHyperliquid.getRecentSpotAssetCtxsMap({
+            maxAgeMs: spotVolumeMaxAgeMs,
+          });
+    // Read after the volumes: fetching those again updates the pairs too.
+    const { universes } = await serviceHyperliquid.getSpotMeta();
+    return { spot: universes, spotAssetCtxs };
+  };
+  const perps = loadPerps();
+  const universe = Promise.all([perps, loadSpot()]).then(
+    ([perpsOnly, spot]) => ({ ...perpsOnly, ...spot }),
+  );
+  return { perps, universe };
+}
+
+export async function loadPerpChartTokenUniverse(options?: {
+  spotVolumeMaxAgeMs?: number;
+}): Promise<IPerpChartTokenUniverse> {
+  return startPerpChartTokenUniverseLoad(options).universe;
 }
 
 const PerpChartTokenRow = memo(

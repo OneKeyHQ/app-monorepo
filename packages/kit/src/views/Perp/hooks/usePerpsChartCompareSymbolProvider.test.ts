@@ -23,8 +23,12 @@ const mockLoadPerpChartTokenUniverse = jest.fn(
 jest.mock('../components/TokenSelector/PerpChartTokenSelector', () => ({
   getPerpChartTokenItems: (...args: unknown[]) =>
     mockGetPerpChartTokenItems(...args),
-  loadPerpChartTokenUniverse: (options: unknown) =>
-    mockLoadPerpChartTokenUniverse(options),
+  // The lists here are those of All and Spot, which wait for the whole load.
+  // `PerpChartTokenSelector.test.tsx` covers the Perp tab with the real one.
+  startPerpChartTokenUniverseLoad: (options: unknown) => {
+    const universe = mockLoadPerpChartTokenUniverse(options);
+    return { perps: universe, universe };
+  },
 }));
 jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
   getTradingViewNativeSourceKey: ({ coin }: { coin: string }) =>

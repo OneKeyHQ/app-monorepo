@@ -2,14 +2,25 @@
 
 import type { ReactNode, Ref } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react';
 
+import type { ITradingViewNativeCompareSymbolCandidate } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/compare/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { toAssetId } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import type {
   IPerpsAssetCtx,
   IPerpsUniverse,
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
+
+import { usePerpsChartCompareSymbolProvider } from '../../hooks/usePerpsChartCompareSymbolProvider';
 
 import {
   PerpChartTokenSelector,
@@ -45,9 +56,23 @@ const mockPickerCtxs = [
 ];
 // The volumes the page holds, and newer ones the background fetches.
 const mockCachedSpotCtxs = { '@1': { markPx: '1', dayNtlVlm: '10' } };
-const mockGetRecentSpotAssetCtxsMap = jest.fn(async (_params: unknown) => ({
-  '@1': { markPx: '1', dayNtlVlm: '1500' },
+const mockGetRecentSpotAssetCtxsMap = jest.fn(
+  async (
+    _params: unknown,
+  ): Promise<IPerpChartTokenUniverse['spotAssetCtxs']> => ({
+    '@1': { markPx: '1', dayNtlVlm: '1500' },
+  }),
+);
+const mockGetSpotMeta = jest.fn(async () => ({
+  tokens: [],
+  universes: [] as ISpotUniverse[],
 }));
+const mockGetTradingUniverse = jest.fn(async () => ({
+  universesByDex: [] as IPerpsUniverse[][],
+}));
+const mockGetTokenSearchAliases = jest.fn(
+  async (): Promise<IPerpChartTokenUniverse['aliases']> => undefined,
+);
 
 jest.mock('@onekeyhq/components', () => {
   const { useImperativeHandle } =
@@ -120,15 +145,19 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHyperliquid: {
-      getTradingUniverse: async () => ({ universesByDex: [] }),
-      getSpotMeta: async () => ({ tokens: [], universes: [] }),
-      getTokenSearchAliases: async () => undefined,
+      getTradingUniverse: () => mockGetTradingUniverse(),
+      getSpotMeta: () => mockGetSpotMeta(),
+      getTokenSearchAliases: () => mockGetTokenSearchAliases(),
       getRecentSpotAssetCtxsMap: (params: unknown) =>
         mockGetRecentSpotAssetCtxsMap(params),
     },
   },
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
+  getTradingViewNativeSourceKey: ({ coin }: { coin: string }) =>
+    `hyperliquid:mainnet:${coin}`,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
   __esModule: true,
   default: () => undefined,
@@ -394,6 +423,134 @@ it('reads the spot volumes the page holds, or ones at most a given age', async (
   expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledWith({
     maxAgeMs: 60_000,
   });
+});
+
+describe('compare dialog', () => {
+  const perps = [
+    'BTCUSDC',
+    'ETHUSDC',
+    'SOLUSDC',
+    'SOPHUSDC',
+    'THEUSDC',
+    'SOXLUSDC',
+    'NVDAUSDC',
+  ];
+  let logError: jest.SpyInstance;
+
+  beforeEach(() => {
+    // The catalog the Perps page has cached. In the volumes the background
+    // answers with by default, @1 trades enough to be listed.
+    mockGetTradingUniverse.mockResolvedValue({
+      universesByDex: universe.perpsByDex,
+    });
+    mockGetTokenSearchAliases.mockResolvedValue(universe.aliases);
+    mockGetSpotMeta
+      .mockClear()
+      .mockResolvedValue({ tokens: [], universes: universe.spot });
+    mockGetRecentSpotAssetCtxsMap.mockClear();
+    logError = jest.spyOn(defaultLogger.app.error, 'log').mockImplementation();
+  });
+
+  afterEach(() => {
+    logError.mockRestore();
+  });
+
+  function openDialog() {
+    const { result } = renderHook(() =>
+      usePerpsChartCompareSymbolProvider(true),
+    );
+    if (!result.current) {
+      throw new OneKeyLocalError('The compare provider is off');
+    }
+    return result.current;
+  }
+
+  // Once everything already settled has been handled.
+  function nextTask() {
+    return new Promise<void>((resolve) => {
+      setTimeout(resolve);
+    });
+  }
+
+  // The rows of a list, or `loading` while the dialog still shows its spinner.
+  async function shown(
+    list: Promise<ITradingViewNativeCompareSymbolCandidate[]>,
+  ) {
+    const rows = await Promise.race([
+      list,
+      nextTask().then(() => 'loading' as const),
+    ]);
+    return rows === 'loading' ? rows : rows.map((row) => row.symbol);
+  }
+
+  it('lists the perps while the spot volumes are still being fetched', async () => {
+    // A fetch that never answers.
+    mockGetRecentSpotAssetCtxsMap.mockReturnValueOnce(
+      Promise.withResolvers<IPerpChartTokenUniverse['spotAssetCtxs']>().promise,
+    );
+    const provider = openDialog();
+    expect(await shown(provider.getDefaultSymbols('perp'))).toEqual(perps);
+    // By a server alias too.
+    expect(await shown(provider.searchSymbols('bitcoin', 'perp'))).toEqual([
+      'BTCUSDC',
+    ]);
+    // The spot pairs are read after the volumes, which bring new pairs along.
+    expect(mockGetSpotMeta).not.toHaveBeenCalled();
+  });
+
+  it('lists a query typed on the Perp tab by the volumes the opening fetches on All and Spot', async () => {
+    const refresh =
+      Promise.withResolvers<IPerpChartTokenUniverse['spotAssetCtxs']>();
+    mockGetRecentSpotAssetCtxsMap.mockReturnValueOnce(refresh.promise);
+    const provider = openDialog();
+    const opening = provider.getDefaultSymbols('perp');
+    const perpTab = provider.searchSymbols('so', 'perp');
+    // The other tabs wait for the fetch the opening started.
+    const spotTab = provider.searchSymbols('so', 'spot');
+    const allTab = provider.searchSymbols('so');
+    expect(await shown(spotTab)).toBe('loading');
+    expect(await shown(allTab)).toBe('loading');
+    // @1 trades enough as of this fetch, PURR no longer.
+    refresh.resolve({
+      '@1': { markPx: '1', dayNtlVlm: '1500' },
+      'PURR/USDC': { markPx: '1', dayNtlVlm: '20' },
+    });
+    const soPerps = ['SOLUSDC', 'SOPHUSDC', 'SOXLUSDC'];
+    expect(await shown(opening)).toEqual(perps);
+    expect(await shown(perpTab)).toEqual(soPerps);
+    expect(await shown(spotTab)).toEqual(['SOLV/USDC']);
+    expect(await shown(allTab)).toEqual([...soPerps, 'SOLV/USDC']);
+    expect(await shown(provider.searchSymbols('purr', 'spot'))).toEqual([]);
+    expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledTimes(1);
+    expect(mockGetSpotMeta).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['volumes', mockGetRecentSpotAssetCtxsMap],
+    ['pairs', mockGetSpotMeta],
+  ])(
+    'lists the perps when the spot %s fail to load, and loads again for the next spot query',
+    async (_step, read) => {
+      read.mockRejectedValueOnce(new OneKeyLocalError('Catalog unavailable'));
+      const provider = openDialog();
+      // Nothing on the Perp tab waits for the spot part, which fails unseen.
+      const lists = await Promise.all([
+        shown(provider.getDefaultSymbols('perp')),
+        shown(provider.searchSymbols('so', 'perp')),
+      ]);
+      expect(lists).toEqual([perps, ['SOLUSDC', 'SOPHUSDC', 'SOXLUSDC']]);
+      await nextTask();
+      const failure =
+        'Compare catalog failed to load: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}';
+      expect(logError.mock.calls).toEqual([[failure]]);
+      // The failed load is not kept: the Spot tab loads again.
+      expect(await shown(provider.searchSymbols('so', 'spot'))).toEqual([
+        'SOLV/USDC',
+      ]);
+      expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledTimes(2);
+      expect(logError.mock.calls).toEqual([[failure]]);
+    },
+  );
 });
 
 describe('picker', () => {

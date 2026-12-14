@@ -29,13 +29,10 @@ import type { ITradingViewNativeSource } from '@onekeyhq/shared/types/tradingVie
 
 import {
   getPerpChartTokenItems,
-  loadPerpChartTokenUniverse,
+  startPerpChartTokenUniverseLoad,
 } from '../components/TokenSelector/PerpChartTokenSelector';
 
-import type {
-  IPerpChartTokenItem,
-  IPerpChartTokenUniverse,
-} from '../components/TokenSelector/PerpChartTokenSelector';
+import type { IPerpChartTokenItem } from '../components/TokenSelector/PerpChartTokenSelector';
 
 // The spot volumes the dialog's lists follow. Nothing streams them while no
 // spot market is in view, so older ones are fetched again as it opens.
@@ -90,9 +87,9 @@ export function usePerpsChartCompareSymbolProvider(
     perpFavorites.favorites,
     spotFavorites.favorites,
   ]);
-  const universeLoadRef = useRef<Promise<IPerpChartTokenUniverse> | undefined>(
-    undefined,
-  );
+  const universeLoadRef = useRef<
+    ReturnType<typeof startPerpChartTokenUniverseLoad> | undefined
+  >(undefined);
 
   return useMemo(() => {
     if (!enabled) {
@@ -120,13 +117,13 @@ export function usePerpsChartCompareSymbolProvider(
       // for that load, which may still be fetching the volumes, so the
       // results and the default list come from one snapshot.
       if (!query || !universeLoadRef.current) {
-        const load = loadPerpChartTokenUniverse({
+        const load = startPerpChartTokenUniverseLoad({
           spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
         });
         universeLoadRef.current = load;
         // A failed load is not kept, so the next query loads again. Logged
         // here, once per load, as the dialog only lists nothing for it.
-        void load.catch((error: unknown) => {
+        void load.universe.catch((error: unknown) => {
           if (universeLoadRef.current === load) {
             universeLoadRef.current = undefined;
           }
@@ -140,7 +137,10 @@ export function usePerpsChartCompareSymbolProvider(
           );
         });
       }
-      const universe = await universeLoadRef.current;
+      // The Perp tab lists no spot pairs, so it does not wait for their
+      // volumes, and still lists when those fail to load.
+      const { perps, universe: withSpot } = universeLoadRef.current;
+      const universe = await (categoryId === 'perp' ? perps : withSpot);
       const state = listStateRef.current;
       return getPerpChartTokenItems({
         assetCtxsByDex: state.assetCtxsByDex,
