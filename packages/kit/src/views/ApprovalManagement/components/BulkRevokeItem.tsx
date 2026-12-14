@@ -391,7 +391,7 @@ function BulkRevokeItem(props: IProps) {
                 })}
               </SizableText>
               {status.txId ? (
-                <XStack alignItems="center" gap="$2" justifyContent="flex-end">
+                <XStack alignItems="center" gap="$3" justifyContent="flex-end">
                   <SizableText size="$bodyMdMedium">
                     {accountUtils.shortenAddress({
                       address: status.txId,

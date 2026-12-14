@@ -95,7 +95,7 @@ function ContractAddressView(props: IProps) {
   );
 
   return (
-    <XStack alignItems="center" gap="$1">
+    <XStack alignItems="center" gap="$3">
       {fullAddressPopover ? (
         <Popover
           title={intl.formatMessage({ id: ETranslations.global_address })}
@@ -106,7 +106,7 @@ function ContractAddressView(props: IProps) {
                 {address}
               </SizableText>
               {fullAddressPopover === 'addressWithActions' ? (
-                <XStack alignItems="center" gap="$1">
+                <XStack alignItems="center" gap="$3">
                   {actions}
                 </XStack>
               ) : null}
