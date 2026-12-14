@@ -2629,11 +2629,17 @@ class ServiceSend extends ServiceBase {
       // its write only if none of its requests could have been accepted.
       // A later rejection must never erase an earlier ambiguous attempt.
       let hasAmbiguousAttemptThisSubmit = false;
+      const isSponsoredReview =
+        isGasAccountSubmit && reviewQuoteValidUntil !== undefined;
       const broadcastOnce = async () => {
         ensureBroadcastDeadline();
         if (isSwapReviewQuoteExpired()) {
+          // A sponsor retry after an explicit admission refusal has not
+          // submitted anything unless a previous attempt is still uncertain.
           throw createSwapReviewQuoteExpiredError(
-            !hasAttemptedBroadcast && !hasEarlierAmbiguousAttempt,
+            !hasEarlierAmbiguousAttempt &&
+              (!hasAttemptedBroadcast ||
+                (isSponsoredReview && !hasAmbiguousAttemptThisSubmit)),
           );
         }
         if (!hasAttemptedBroadcast && primeBroadcastDiagnosticContext) {
@@ -2721,7 +2727,7 @@ class ServiceSend extends ServiceBase {
             ...getSolanaDiagnosticError(error),
           });
           if (
-            unsignedTx.uuid &&
+            (unsignedTx.uuid || isSponsoredReview) &&
             !(await vault.isSignedTxRejectedByBroadcast(error, {
               useDefaultRpc,
             }))
@@ -2871,7 +2877,7 @@ class ServiceSend extends ServiceBase {
           unsignedTx.uuid &&
           !hasEarlierAmbiguousAttempt &&
           !hasAmbiguousAttemptThisSubmit &&
-          ((!hasAttemptedBroadcast &&
+          (((!hasAttemptedBroadcast || isSponsoredReview) &&
             isLocallyCreatedSwapReviewQuoteExpiredError(error)) ||
             (await vault.isSignedTxRejectedByBroadcast(error, {
               useDefaultRpc,
