@@ -289,3 +289,18 @@ describe('extension Earn handoff', () => {
     });
   });
 });
+
+it('carries only the USDC preference from USD.AI to the expansion tab', () => {
+  const details = {
+    symbol: 'USDai',
+    networkId: 'evm--42161',
+    provider: 'usdai',
+    payUsdc: true,
+  } as const;
+  expect(
+    getEarnExpandTabRoute({ ...details, kind: 'vault' }, 10).params,
+  ).toMatchObject({ earnPayUsdc: '1' });
+  expect(
+    getEarnExpandTabRoute({ ...details, kind: 'offers' }, 10).params,
+  ).toMatchObject({ earnPayUsdc: '1' });
+});

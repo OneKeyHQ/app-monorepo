@@ -85,6 +85,7 @@ export const useTokenListViewContext = () => useContext(TokenListViewContext);
 export type IHomeAggregateSwapMember = {
   token: IAccountToken;
   balanceParsed?: string;
+  fiatValue?: string;
 };
 
 export const HomeAggregateSwapContext = createContext<{

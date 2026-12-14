@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
+import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStockChannelUtils';
 import { buildSwapTokenFetchParams } from '@onekeyhq/kit/src/views/Swap/hooks/swapTokenFetchParamsUtils';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount.utils';
@@ -24,6 +25,7 @@ import {
   buildSwapBalanceAccountIdentity,
   buildSwapBalanceOwner,
   isSameSwapBalanceOwner,
+  stripSwapTokenAccountFields,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceOwnerUtils';
 import { getSwapTokenBalanceContractAddress } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
 import {
@@ -70,6 +72,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IEventSourceMessageEvent } from '@onekeyhq/shared/src/eventSource';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoFn } from '@onekeyhq/shared/src/utils/cacheUtils';
@@ -300,6 +303,15 @@ export function buildSwapInputAmountDraft({
     };
   }
   return undefined;
+}
+
+// Keep live details for an unchanged side. A saved pair owns the selection,
+// but its account balances may predate a trade in another tab.
+function restoreSwapToken(saved?: ISwapToken, current?: ISwapToken) {
+  if (!saved) return undefined;
+  return current && getTokenIdentityKey(current) === getTokenIdentityKey(saved)
+    ? current
+    : stripSwapTokenAccountFields(saved);
 }
 
 function isSameOptionalSwapToken({
@@ -1909,6 +1921,17 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
     },
   );
 
+  // Before the first provider response the list may still contain the
+  // previous request's quotes. A failed refresh cannot confirm any of them.
+  private clearUnconfirmedQuotes = contextAtomMethod((get, set) => {
+    if (
+      !get(swapQuoteCurrentEventProviderKeysAtom()).length &&
+      get(swapQuoteListAtom()).length
+    ) {
+      set(swapQuoteListAtom(), []);
+    }
+  });
+
   quoteEventHandler = contextAtomMethod(
     (get, set, event: ISwapQuoteEventPayload) => {
       const quoteActionLock = get(swapQuoteActionLockAtom());
@@ -1934,6 +1957,13 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         })
       ) {
         return;
+      }
+      if (
+        event.type === 'error' ||
+        event.type === 'close' ||
+        event.type === 'done'
+      ) {
+        this.clearUnconfirmedQuotes.call(set);
       }
       switch (event.type) {
         case 'open': {
@@ -2447,17 +2477,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         return;
       }
       const handleQuoteRequestFailure = () => {
-        if (!isActiveQuoteRequest()) {
-          return;
+        if (isActiveQuoteRequest()) {
+          this.requireManualQuoteRefresh.call(set, quoteRequestId);
         }
-        this.closeQuoteEvent(quoteRequestId);
-        set(swapQuoteEventCompletedAtom(), true);
-        set(swapQuoteFetchingAtom(), false);
-        set(swapShouldRefreshQuoteAtom(), true);
-        set(swapQuoteActionLockAtom(), (value) => ({
-          ...value,
-          actionLock: false,
-        }));
       };
       try {
         await backgroundApiProxy.serviceSwap.closeApproving();
@@ -2511,24 +2533,62 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
               }
             : {}),
         });
+        // The background call resolves after the transport is registered.
+        // Give it the full stream timeout independently of setup latency.
+        if (isActiveQuoteRequest() && !get(swapQuoteEventCompletedAtom())) {
+          set(swapQuoteActionLockAtom(), (lock) => ({
+            ...lock,
+            streamStartedAt: Date.now(),
+          }));
+        }
       } catch {
         handleQuoteRequestFailure();
       }
     },
   );
 
-  requireManualQuoteRefresh = contextAtomMethod((get, set) => {
-    this.cleanQuoteInterval.call(set);
-    const quoteRequestId = get(swapQuoteActionLockAtom()).quoteRequestId;
-    this.closeQuoteEvent(quoteRequestId);
-    set(swapQuoteEventCompletedAtom(), true);
-    set(swapQuoteFetchingAtom(), false);
-    set(swapShouldRefreshQuoteAtom(), true);
-    set(swapQuoteActionLockAtom(), (value) => ({
-      ...value,
-      actionLock: false,
-    }));
-  });
+  requireManualQuoteRefresh = contextAtomMethod(
+    (
+      get,
+      set,
+      expectedQuoteRequestId?: string,
+      timeout?: { elapsedMs: number; streamStartedAt?: number },
+    ) => {
+      const { quoteRequestId, actionLock, streamStartedAt } = get(
+        swapQuoteActionLockAtom(),
+      );
+      if (expectedQuoteRequestId !== undefined) {
+        if (
+          !actionLock ||
+          expectedQuoteRequestId !== quoteRequestId ||
+          (timeout && timeout.streamStartedAt !== streamStartedAt) ||
+          get(swapQuoteEventCompletedAtom())
+        ) {
+          return;
+        }
+        this.clearUnconfirmedQuotes.call(set);
+      }
+      this.cleanQuoteInterval.call(set);
+      this.closeQuoteEvent(quoteRequestId);
+      set(swapQuoteEventCompletedAtom(), true);
+      set(swapQuoteFetchingAtom(), false);
+      set(swapShouldRefreshQuoteAtom(), true);
+      set(swapQuoteActionLockAtom(), (value) => ({
+        ...value,
+        actionLock: false,
+      }));
+      if (expectedQuoteRequestId !== undefined && timeout) {
+        defaultLogger.swap.swapQuote.swapQuoteTimeout({
+          elapsedMs: timeout.elapsedMs,
+          preparing: streamStartedAt === undefined,
+          receivedCount: get(swapQuoteCurrentEventReceivedCountAtom()),
+          totalReceived:
+            get(swapQuoteEventTotalCountAtom()).totalQuoteCountReceived ===
+            true,
+        });
+      }
+    },
+  );
 
   resetQuoteAction = contextAtomMethod(async (get, set, invalidate = false) => {
     const fromToken = get(swapSelectFromTokenAtom());
@@ -3076,6 +3136,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         address,
         receivingAddress,
         quoteRequestId,
+        streamStartedAt: undefined,
         manualRefresh: quoteOverride?.manualRefresh ?? false,
         hasMultiplierMismatch: false,
         multiplierMismatch: undefined,
@@ -3252,6 +3313,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapQuoteActionLockAtom(), {
         ...requestToRetry,
         quoteRequestId: preparationId,
+        streamStartedAt: undefined,
         actionLock: true,
         manualRefresh: true,
       });
@@ -5517,9 +5579,41 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       if (isCrossingStockBoundary) {
         set(swapStockSelectedFromTokenBalanceAtom(), '');
       }
+      // Stock has its own pair. Only the selections on the non-Stock side
+      // can identify balances that arrived before their account metadata.
+      const previousFromKey =
+        oldType === ESwapTabSwitchType.STOCK
+          ? undefined
+          : getTokenIdentityKey(currentFromToken);
+      const previousToKey =
+        oldType === ESwapTabSwitchType.STOCK
+          ? undefined
+          : getTokenIdentityKey(currentToToken);
+      if (
+        isCrossingStockBoundary &&
+        normalizedType === ESwapTabSwitchType.STOCK
+      ) {
+        const meta = get(swapSelectedTokenBalanceMetaAtom());
+        const from =
+          !meta.from.tokenKey &&
+          previousFromKey &&
+          get(swapSelectedFromTokenBalanceAtom())
+            ? { tokenKey: previousFromKey, unverified: true }
+            : meta.from;
+        const to =
+          !meta.to.tokenKey &&
+          previousToKey &&
+          get(swapSelectedToTokenBalanceAtom())
+            ? { tokenKey: previousToKey, unverified: true }
+            : meta.to;
+        if (from !== meta.from || to !== meta.to) {
+          set(swapSelectedTokenBalanceMetaAtom(), { from, to });
+        }
+      }
       if (
         oldType === ESwapTabSwitchType.STOCK &&
-        normalizedType === ESwapTabSwitchType.LIMIT
+        (normalizedType === ESwapTabSwitchType.LIMIT ||
+          normalizedType === ESwapTabSwitchType.TWAP)
       ) {
         set(swapSelectedFromTokenBalanceAtom(), '');
         set(swapSelectedTokenBalanceMetaAtom(), (previous) => ({
@@ -5527,10 +5621,13 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           from: EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
         }));
       }
+      // Only the market tab owns this pair. Limit and TWAP may replace a
+      // native token with its wrapped equivalent or force a single network.
       if (
-        oldType !== ESwapTabSwitchType.STOCK &&
-        oldType !== ESwapTabSwitchType.LIMIT &&
-        normalizedType === ESwapTabSwitchType.STOCK
+        oldVisibleType === ESwapTabSwitchType.SWAP &&
+        (normalizedType === ESwapTabSwitchType.STOCK ||
+          normalizedType === ESwapTabSwitchType.LIMIT ||
+          normalizedType === ESwapTabSwitchType.TWAP)
       ) {
         set(
           swapLastNonLimitSelectedTokensAtom(),
@@ -5578,8 +5675,10 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           supportsToken(lastNonLimitSelectedTokens.fromToken) &&
           supportsToken(lastNonLimitSelectedTokens.toToken);
         if (shouldRestoreLastNonLimitSelectedTokens) {
-          currentFromToken = lastNonLimitSelectedTokens.fromToken;
-          currentToToken = lastNonLimitSelectedTokens.toToken;
+          currentFromToken = restoreSwapToken(
+            lastNonLimitSelectedTokens.fromToken,
+          );
+          currentToToken = restoreSwapToken(lastNonLimitSelectedTokens.toToken);
         } else if (
           normalizedType === ESwapTabSwitchType.SWAP &&
           options?.initializeSwapDefaultsFromHome
@@ -5618,18 +5717,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         set(swapToTokenAmountAtom(), { value: '', isInput: false });
         set(swapSelectedTokensColdStartContextAtom(), undefined);
         set(swapInitialSelectedTokensSyncedAtom(), false);
-      }
-      if (
-        !isSwitchingFromStockToNonStock &&
-        oldType !== ESwapTabSwitchType.LIMIT &&
-        normalizedType === ESwapTabSwitchType.LIMIT &&
-        (currentFromToken || currentToToken)
-      ) {
-        set(swapLastNonLimitSelectedTokensAtom(), {
-          sourceSwapType: oldVisibleType,
-          fromToken: currentFromToken,
-          toToken: currentToToken,
-        });
       }
       if (
         options?.carryTargetToken &&
@@ -5671,6 +5758,48 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       set(swapQuoteEventCompletedAtom(), false);
       set(swapQuoteEventTotalCountAtom(), { count: 0 });
       set(swapTypeSwitchAtom(), normalizedType);
+      if (isSwapProModeActive(normalizedType, platformEnv.isNative)) {
+        return get(swapSelectFromTokenAtom());
+      }
+      const finishTokenSwitch = () => {
+        carrySwapProTargetToSwap();
+        const fromToken = get(swapSelectFromTokenAtom());
+        const toToken = get(swapSelectToTokenAtom());
+        // Max and percentage shortcuts can run before the debounced balance
+        // refresh. Stock keeps the market balances while showing its own pair.
+        if (normalizedType !== ESwapTabSwitchType.STOCK) {
+          const meta = get(swapSelectedTokenBalanceMetaAtom());
+          const fromChanged =
+            (meta.from.tokenKey ?? previousFromKey) !==
+            getTokenIdentityKey(fromToken);
+          const toChanged =
+            (meta.to.tokenKey ?? previousToKey) !==
+            getTokenIdentityKey(toToken);
+          if (fromChanged) set(swapSelectedFromTokenBalanceAtom(), '');
+          if (toChanged) set(swapSelectedToTokenBalanceAtom(), '');
+          if (fromChanged || toChanged) {
+            // A fast round trip can reselect the old token before the next
+            // debounced load. Retire only replaced sides so an unchanged
+            // token's pending refresh still takes priority over its cache.
+            set(swapSelectTokenDetailRequestIdAtom(), ({ from, to }) => ({
+              from: fromChanged ? from + 1 : from,
+              to: toChanged ? to + 1 : to,
+            }));
+            set(swapSelectTokenDetailFetchingAtom(), ({ from, to }) => ({
+              from: !fromChanged && from,
+              to: !toChanged && to,
+            }));
+            set(swapSelectedTokenBalanceMetaAtom(), {
+              from: fromChanged
+                ? EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META
+                : meta.from,
+              to: toChanged ? EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META : meta.to,
+            });
+          }
+        }
+        restoreTargetInputAmountDraft();
+        return fromToken;
+      };
       if (
         isSwitchingFromStockToNonStock &&
         normalizedType === ESwapTabSwitchType.SWAP &&
@@ -5679,15 +5808,12 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         !currentToToken
       ) {
         this.cleanManualSelectQuoteProviders.call(set);
-        restoreTargetInputAmountDraft();
-        return;
-      }
-      if (isSwapProModeActive(normalizedType, platformEnv.isNative)) {
-        return get(swapSelectFromTokenAtom());
+        return finishTokenSwitch();
       }
       if (
-        oldType === ESwapTabSwitchType.LIMIT &&
-        normalizedType !== ESwapTabSwitchType.LIMIT
+        (oldType === ESwapTabSwitchType.LIMIT ||
+          oldType === ESwapTabSwitchType.TWAP) &&
+        normalizedType === ESwapTabSwitchType.SWAP
       ) {
         const lastNonLimitSelectedTokens = get(
           swapLastNonLimitSelectedTokensAtom(),
@@ -5717,17 +5843,27 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           isToTokenSupported
         ) {
           this.cleanManualSelectQuoteProviders.call(set);
-          set(swapSelectFromTokenAtom(), lastNonLimitSelectedTokens.fromToken);
-          set(swapSelectToTokenAtom(), lastNonLimitSelectedTokens.toToken);
+          set(
+            swapSelectFromTokenAtom(),
+            restoreSwapToken(
+              lastNonLimitSelectedTokens.fromToken,
+              currentFromToken,
+            ),
+          );
+          set(
+            swapSelectToTokenAtom(),
+            restoreSwapToken(
+              lastNonLimitSelectedTokens.toToken,
+              currentToToken,
+            ),
+          );
           const sortNetworkId =
             lastNonLimitSelectedTokens.fromToken?.networkId ??
             lastNonLimitSelectedTokens.toToken?.networkId;
           if (sortNetworkId) {
             void this.syncNetworksSort.call(set, sortNetworkId);
           }
-          carrySwapProTargetToSwap();
-          restoreTargetInputAmountDraft();
-          return get(swapSelectFromTokenAtom());
+          return finishTokenSwitch();
         }
       }
       const fromTokenAmount = get(swapFromTokenAmountAtom());
@@ -5902,9 +6038,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           }
         }
       }
-      carrySwapProTargetToSwap();
-      restoreTargetInputAmountDraft();
-      return get(swapSelectFromTokenAtom());
+      return finishTokenSwitch();
     },
   );
 

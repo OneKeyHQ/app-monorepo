@@ -152,6 +152,7 @@ export function reserveEarnFundingContinuation({
   amount,
   fundingKey,
   fundingTxId,
+  multiStep,
   accountId,
   networkId,
   accountAddress,
@@ -159,6 +160,8 @@ export function reserveEarnFundingContinuation({
   amount: string;
   fundingKey: string;
   fundingTxId: string;
+  // A multi-step caller verifies its own output and consumes the source atomically.
+  multiStep?: { group: string; approval: boolean };
 }) {
   if (
     !depositKey ||
@@ -172,6 +175,7 @@ export function reserveEarnFundingContinuation({
     return undefined;
   const reservation = reserveEarnFunding(depositKey, {
     amount,
+    ...(multiStep ? { group: multiStep.group } : {}),
     source: { scope: fundingKey, txId: fundingTxId },
   });
   if (!reservation) return undefined;
@@ -224,7 +228,7 @@ export function reserveEarnFundingContinuation({
         params?.unsignedTxs?.length === 1 ? params.unsignedTxs[0] : undefined;
       if (
         !tx?.uuid?.trim() ||
-        tx.approveInfo ||
+        Boolean(tx.approveInfo) !== Boolean(multiStep?.approval) ||
         (tx.accountId && tx.accountId !== accountId) ||
         (tx.networkId && tx.networkId !== networkId)
       )
@@ -291,6 +295,7 @@ export function reserveEarnFundingContinuation({
         } finally {
           endLiveSend();
         }
+        if (multiStep) return;
         void reconcileEarnFundingContinuation({
           depositKey,
           accountId,
