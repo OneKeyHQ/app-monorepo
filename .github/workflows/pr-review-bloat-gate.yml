@@ -273,7 +273,8 @@ jobs:
               const laterResult = (left, right) =>
                 left.at > right.at || (left.at === right.at && left.verdict === 'REFACTOR_REQUIRED' && right.verdict !== left.verdict);
               const recordVerdict = (evidence) => {
-                if (evidence.verdict === 'PASS' && !Number.isFinite(evidence.at)) {
+                if (evidence.verdict === 'PASS' &&
+                    (!evidence.associatedWithPr || !Number.isFinite(evidence.at))) {
                   unknownHistory.push(evidence);
                   return;
                 }
@@ -317,7 +318,7 @@ jobs:
                 core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
               };
 
-              const inspectJob = (job, origin, owned) => {
+              const inspectJob = (job, origin, exclusivelyAssociated) => {
                 if (job.conclusion === 'skipped') return;
                 if (job.status !== 'completed') {
                   unknownHistory.push({ ...origin, at: Infinity });
@@ -330,7 +331,7 @@ jobs:
                 if (candidate) {
                   const [, version, number, verdict, details] = candidate;
                   if (Number(number) !== prNumber) {
-                    if (owned) unknownHistory.push({ ...origin, at });
+                    if (exclusivelyAssociated) unknownHistory.push({ ...origin, at });
                     return;
                   }
                   if (record.status === 'completed' && record.conclusion === 'success') {
@@ -356,7 +357,7 @@ jobs:
                   const enforce = steps.find((step) => step.name === 'Update PR comment and enforce gate');
                   const download = steps.find((step) => step.name === 'Download bloat report artifact');
                   // The legacy enforcement failure is the only job result that carried failure evidence.
-                  if (owned && job.conclusion === 'failure' &&
+                  if (exclusivelyAssociated && job.conclusion === 'failure' &&
                       enforce?.conclusion === 'failure' && download?.conclusion === 'success') {
                     recordVerdict({ ...origin, verdict: 'REFACTOR_REQUIRED', at: evidenceTime(enforce.completed_at || job.completed_at) });
                     return;
@@ -366,11 +367,12 @@ jobs:
                 unknownHistory.push({ ...origin, at });
               };
 
-              const inspectRun = async (run, lastAttempt, owned) => {
+              const inspectRun = async (run, lastAttempt, prAssociation) => {
                 const origin = {
                   runId: run.id,
                   runNumber: positiveInteger(run.run_number),
                   head: run.id === context.runId ? eventHead : null,
+                  associatedWithPr: prAssociation === 'exclusive' || prAssociation === 'shared',
                   source: 'workflow-runs',
                 };
                 for (let attempt = lastAttempt; attempt > 0; attempt -= 1) {
@@ -384,7 +386,7 @@ jobs:
                       for (const job of jobs) {
                         if (job.name !== 'report-and-gate') continue;
                         foundGate = true;
-                        inspectJob(job, { ...origin, attempt }, owned);
+                        inspectJob(job, { ...origin, attempt }, prAssociation === 'exclusive');
                       }
                     }
                     if (!foundGate) unknownHistory.push({ ...origin, at: evidenceTime(run.updated_at) });
@@ -396,7 +398,8 @@ jobs:
 
               const currentAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
               if (Number.isInteger(currentAttempt) && currentAttempt >= 1) {
-                await inspectRun(currentRun, currentAttempt - 1, true);
+                // Earlier attempts of this run share the current pull request event.
+                await inspectRun(currentRun, currentAttempt - 1, 'exclusive');
               } else {
                 historyError(new Error('Missing current workflow attempt number'));
               }
@@ -422,7 +425,10 @@ jobs:
                       continue;
                     }
                     const lastAttempt = run.status === 'completed' ? run.run_attempt : run.run_attempt - 1;
-                    await inspectRun(run, lastAttempt, associated.length === 1);
+                    const prAssociation = associated.length === 0
+                      ? 'none'
+                      : associated.length === 1 ? 'exclusive' : 'shared';
+                    await inspectRun(run, lastAttempt, prAssociation);
                   }
                 }
               } catch (err) {

@@ -349,9 +349,8 @@ test('excludes unassociated runs from a different fork before reading their atte
     result.jobRequests.map(({ run_id }) => run_id),
     [3, 2],
   );
-  assert.equal(result.history().latestMatchedVerdict, 'PASS');
-  assert.equal(result.outputs.history_unverified, undefined);
-  assert.match(result.writes[0], /Gate: Incomplete\n/);
+  assertRetainedFailure(result);
+  assert.equal(result.history().latestMatchedRunId, 2);
 });
 
 test('keeps unassociated history when the current head repository is unavailable', async () => {
@@ -365,10 +364,16 @@ test('keeps unassociated history when the current head repository is unavailable
   assert.equal(result.jobRequests[0].run_id, 2);
 });
 
-test('an explicitly scoped real PASS clears older failures and a stale failed comment', async () => {
+test('a scoped PASS from a run associated with the PR clears older failures and a stale failed comment', async () => {
   const result = fixture({
     comments: [scopedFailureComment(8, head, 3)],
-    runs: () => page('workflow_runs', [run(3), run(2, { pull_requests: [] })]),
+    runs: () =>
+      page('workflow_runs', [
+        run(3),
+        run(2, {
+          pull_requests: [{ number: 43 }, { number: pullRequest.number }],
+        }),
+      ]),
     jobs: {
       '3/1': [comparison(31, 6, 'REFACTOR_REQUIRED')],
       '2/1': [comparison(21, 10, 'PASS')],
@@ -380,6 +385,75 @@ test('an explicitly scoped real PASS clears older failures and a stale failed co
   assert.deepEqual(result.failures, []);
   assert.equal(result.outputs.history_unverified, undefined);
   assert.match(result.writes[0], /Gate: Incomplete\n/);
+});
+
+for (const legacy of [true, false]) {
+  const version = legacy ? 'v1' : 'v2';
+  for (const [relationship, sha] of [
+    ['same-head', head],
+    ['cross-head', nextHead],
+  ]) {
+    test(`an unassociated ${version} PASS cannot clear a ${relationship} failure`, async () => {
+      const result = fixture({
+        runs: () =>
+          page('workflow_runs', [
+            run(3, { pull_requests: [], head_sha: sha }),
+            run(2, { head_sha: head }),
+          ]),
+        jobs: {
+          '3/1': [comparison(31, 9, 'PASS', { legacy, sha })],
+          '2/1': [comparison(21, 8, 'REFACTOR_REQUIRED')],
+        },
+      });
+      await result.enforce();
+      assertRetainedFailure(result);
+      assert.equal(result.history().latestMatchedRunId, 2);
+    });
+  }
+
+  test(`an unassociated ${version} PASS alone leaves history unverified`, async () => {
+    const result = fixture({
+      runs: () => page('workflow_runs', [run(2, { pull_requests: [] })]),
+      jobs: { '2/1': [comparison(21, 8, 'PASS', { legacy })] },
+    });
+    await result.enforce();
+    assertUnverified(result);
+    assert.equal(result.history().latestMatchedVerdict, null);
+    assert.equal(result.history().historyComplete, true);
+  });
+
+  test(`a ${version} PASS from an earlier attempt of the current run can clear a failure`, async () => {
+    const result = fixture({
+      attempt: '2',
+      runNumber: 3,
+      runs: () => page('workflow_runs', [run(2)]),
+      jobs: {
+        '999/1': [comparison(91, 9, 'PASS', { legacy, runNumber: 3 })],
+        '2/1': [comparison(21, 8, 'REFACTOR_REQUIRED')],
+      },
+    });
+    await result.enforce();
+    assert.equal(result.history().latestMatchedRunId, 999);
+    assert.equal(result.history().latestMatchedAttempt, 1);
+    assert.equal(result.history().latestMatchedVerdict, 'PASS');
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.outputs.history_unverified, undefined);
+  });
+}
+
+test('an unassociated PASS cannot raise the run order of an associated PASS on the same head', async () => {
+  const result = fixture({
+    runs: () =>
+      page('workflow_runs', [run(4, { pull_requests: [] }), run(3), run(2)]),
+    jobs: {
+      '4/1': [comparison(41, 7, 'PASS')],
+      '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
+      '2/1': [comparison(21, 9, 'PASS')],
+    },
+  });
+  await result.enforce();
+  assertRetainedFailure(result);
+  assert.equal(result.history().latestMatchedRunId, 3);
 });
 
 test('a late PASS from an older head cannot clear a newer head failure', async () => {
