@@ -452,6 +452,10 @@ export function MobileLayout({
     networkId === routeNetworkId && tokenAddress === routeTokenAddress
       ? routeIsNative
       : storeIsNative;
+  const informationTabsTokenIdentity = useMemo(
+    () => ({ networkId, tokenAddress, isNative }),
+    [isNative, networkId, tokenAddress],
+  );
   const tokenSymbol = tokenDetail?.symbol;
   const isStockDetailChart = isStockRoute && Boolean(stockId);
   const stockPreviousClose = isStockDetailChart
@@ -1347,6 +1351,7 @@ export function MobileLayout({
               tokenLogoUrl={tokenDetail?.logoUrl}
               detailKind={detailKind}
               marketAssetDetail={marketAssetDetail}
+              tokenIdentity={informationTabsTokenIdentity}
               isMarketAssetDetailLoading={
                 Boolean(pendingMarketAsset) || isMarketAssetDetailLoading
               }
