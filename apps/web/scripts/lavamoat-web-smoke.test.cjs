@@ -55,7 +55,7 @@ function getPluginNames(config) {
   );
 }
 
-test('default production Web Rspack config keeps LavaMoat disabled', () => {
+test('default production Web Rspack config enables LavaMoat without duplicating SRI', () => {
   const config = loadWebConfigWithEnv({
     NODE_ENV: 'production',
     ONEKEY_LAVAMOAT: undefined,
@@ -64,39 +64,19 @@ test('default production Web Rspack config keeps LavaMoat disabled', () => {
 
   const pluginNames = getPluginNames(config);
   assert.equal(
-    pluginNames.includes(LAVAMOAT_PLUGIN_CLASS_NAME),
-    false,
-    'LavaMoatRspackPlugin must not be enabled in default production build',
+    pluginNames.filter((name) => name === LAVAMOAT_PLUGIN_CLASS_NAME).length,
+    1,
+    'default production Web build must inject exactly one LavaMoatRspackPlugin',
   );
   assert.equal(
     pluginNames.filter((name) => name === 'SubresourceIntegrityPlugin').length,
     1,
-    'default production build must keep exactly one SubresourceIntegrityPlugin',
+    'default production Web build must keep exactly one SubresourceIntegrityPlugin',
   );
   assert.equal(
     (config.plugins || []).some((plugin) => plugin instanceof InjectManifest),
     true,
-    'default production build must keep InjectManifest',
-  );
-});
-
-test('ONEKEY_LAVAMOAT=1 injects LavaMoatRspackPlugin for Web without duplicating SRI', () => {
-  const config = loadWebConfigWithEnv({
-    NODE_ENV: 'production',
-    ONEKEY_LAVAMOAT: '1',
-    ONEKEY_LAVAMOAT_GENERATE_POLICY: undefined,
-  });
-
-  const pluginNames = getPluginNames(config);
-  assert.equal(
-    pluginNames.filter((name) => name === LAVAMOAT_PLUGIN_CLASS_NAME).length,
-    1,
-    'ONEKEY_LAVAMOAT=1 must inject exactly one LavaMoatRspackPlugin',
-  );
-  assert.equal(
-    pluginNames.filter((name) => name === 'SubresourceIntegrityPlugin').length,
-    1,
-    'LavaMoat Web build must not duplicate SubresourceIntegrityPlugin',
+    'default production Web build must keep InjectManifest',
   );
   assert.equal(
     config.optimization?.concatenateModules,
@@ -116,6 +96,31 @@ test('ONEKEY_LAVAMOAT=1 injects LavaMoatRspackPlugin for Web without duplicating
     lavamoatPlugin?.options?.policyLocation,
     POLICY_LOCATION,
     'LavaMoatRspackPlugin must point to lavamoat/rspack/web',
+  );
+});
+
+test('ONEKEY_LAVAMOAT=0 kill-switch disables LavaMoat in production Web Rspack config', () => {
+  const config = loadWebConfigWithEnv({
+    NODE_ENV: 'production',
+    ONEKEY_LAVAMOAT: '0',
+    ONEKEY_LAVAMOAT_GENERATE_POLICY: undefined,
+  });
+
+  const pluginNames = getPluginNames(config);
+  assert.equal(
+    pluginNames.includes(LAVAMOAT_PLUGIN_CLASS_NAME),
+    false,
+    'ONEKEY_LAVAMOAT=0 must disable LavaMoatRspackPlugin',
+  );
+  assert.equal(
+    pluginNames.filter((name) => name === 'SubresourceIntegrityPlugin').length,
+    1,
+    'kill-switch Web build must still keep exactly one SubresourceIntegrityPlugin',
+  );
+  assert.equal(
+    (config.plugins || []).some((plugin) => plugin instanceof InjectManifest),
+    true,
+    'kill-switch Web build must still keep InjectManifest',
   );
 });
 

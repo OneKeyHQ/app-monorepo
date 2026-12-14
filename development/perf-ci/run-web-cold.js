@@ -469,31 +469,71 @@ function installMetricObservers() {
   }
 }
 
-async function waitForMarketListReady(page, timeoutMs) {
-  await page
-    .waitForFunction(
-      () => {
-        const perfGlobal = globalThis;
-        const readyAt = Number(perfGlobal.__onekeyMarketListReadyAt);
-        const readyCount = Number(perfGlobal.__onekeyMarketListReadyCount);
-        if (
-          Number.isFinite(readyAt) &&
-          readyAt > 0 &&
-          Number.isFinite(readyCount) &&
-          readyCount > 0
-        ) {
-          return true;
-        }
-        return (
-          document.querySelectorAll('[data-testid^="market-token-item-"]')
-            .length >= 3
-        );
-      },
-      { timeout: timeoutMs },
-    )
-    .catch(() => {});
+async function evaluateViaCdp(cdp, fn) {
+  // Use CDP Runtime.evaluate instead of Playwright page.evaluate so telemetry
+  // reads work under SES lockdown({ evalTaming: 'no-eval' }) without relaxing
+  // production page security.
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
+    expression: `(${fn.toString()})()`,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (exceptionDetails) {
+    const message =
+      exceptionDetails.exception?.description ||
+      exceptionDetails.text ||
+      'CDP Runtime.evaluate failed';
+    throw new Error(message);
+  }
+  return result?.value;
+}
 
-  return page.evaluate(() => {
+async function waitForFunctionViaCdp(
+  cdp,
+  fn,
+  { timeout, intervalMs = 100 } = {},
+) {
+  const deadline = Date.now() + (timeout || 30_000);
+  while (Date.now() < deadline) {
+    try {
+      const value = await evaluateViaCdp(cdp, fn);
+      if (value) {
+        return value;
+      }
+    } catch {
+      // Ignore transient evaluation errors during page navigation/boot.
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, intervalMs);
+    });
+  }
+  return undefined;
+}
+
+async function waitForMarketListReady(cdp, timeoutMs) {
+  await waitForFunctionViaCdp(
+    cdp,
+    () => {
+      const perfGlobal = globalThis;
+      const readyAt = Number(perfGlobal.__onekeyMarketListReadyAt);
+      const readyCount = Number(perfGlobal.__onekeyMarketListReadyCount);
+      if (
+        Number.isFinite(readyAt) &&
+        readyAt > 0 &&
+        Number.isFinite(readyCount) &&
+        readyCount > 0
+      ) {
+        return true;
+      }
+      return (
+        document.querySelectorAll('[data-testid^="market-token-item-"]')
+          .length >= 3
+      );
+    },
+    { timeout: timeoutMs },
+  ).catch(() => {});
+
+  return evaluateViaCdp(cdp, () => {
     const perfGlobal = globalThis;
     const readyAt = Number(perfGlobal.__onekeyMarketListReadyAt);
     const readyCount = Number(perfGlobal.__onekeyMarketListReadyCount);
@@ -522,9 +562,9 @@ async function waitForMarketListReady(page, timeoutMs) {
   });
 }
 
-async function waitForBusinessReady({ page, scenario, timeoutMs }) {
+async function waitForBusinessReady({ cdp, scenario, timeoutMs }) {
   if (scenario.businessReady === 'marketList') {
-    return waitForMarketListReady(page, timeoutMs);
+    return waitForMarketListReady(cdp, timeoutMs);
   }
   return null;
 }
@@ -655,25 +695,24 @@ async function runOne({
       );
     }
 
-    await page
-      .waitForFunction(
-        () =>
-          globalThis.__onekeyColdStartMetrics?.firstText !== null &&
-          globalThis.__onekeyColdStartMetrics?.firstText !== undefined,
-        { timeout: navigationTimeoutMs },
-      )
-      .catch(() => {});
+    await waitForFunctionViaCdp(
+      cdp,
+      () =>
+        globalThis.__onekeyColdStartMetrics?.firstText !== null &&
+        globalThis.__onekeyColdStartMetrics?.firstText !== undefined,
+      { timeout: navigationTimeoutMs },
+    ).catch(() => {});
 
     const [businessReady] = await Promise.all([
       waitForBusinessReady({
-        page,
+        cdp,
         scenario,
         timeoutMs: businessTimeoutMs,
       }),
       page.waitForTimeout(waitAfterLoadMs),
     ]);
 
-    const metrics = await page.evaluate(() => {
+    const metrics = await evaluateViaCdp(cdp, () => {
       const navigation = performance.getEntriesByType('navigation')[0];
       const resources = performance.getEntriesByType('resource');
       const observerMetrics = globalThis.__onekeyColdStartMetrics || {};
