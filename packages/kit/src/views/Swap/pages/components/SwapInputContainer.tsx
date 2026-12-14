@@ -89,6 +89,7 @@ import {
 } from '../../utils/swapBalanceDisplayCacheUtils';
 import {
   buildSwapBalanceAccountIdentity,
+  isSwapBalanceScaleUnknown,
   resolveVerifiedSwapBalance,
 } from '../../utils/swapBalanceOwnerUtils';
 import { isSwapBalanceLoadedZero } from '../../utils/swapDepositActionUtils';
@@ -382,7 +383,17 @@ const SwapInputContainer = ({
     isScopedSource && !verifiedFromBalance;
   const canRefreshScopedSourceBalance =
     isScopedSourceBalanceUnavailable && isAddressInfoReady && !!address;
+  // The From row, whose number Max copies, shows a number only once the
+  // token's multiplier is known; see isSwapBalanceScaleUnknown. Until then it
+  // is a skeleton, or "--" with a refresh once the lookup has failed and
+  // nothing is in flight.
+  const isBalanceScaleUnknown =
+    direction === ESwapDirectionType.FROM &&
+    isSwapBalanceScaleUnknown(balanceDisplayToken, swapTypeSwitch);
+  const isBalanceScaleUnavailable =
+    isBalanceScaleUnknown && multiplierStatus === 'failed' && !!address;
   const displayBalance = useMemo(() => {
+    if (isBalanceScaleUnknown) return undefined;
     if (isScopedSource) {
       return verifiedFromBalance
         ? getSwapDisplayAmount(
@@ -434,6 +445,7 @@ const SwapInputContainer = ({
     balanceDisplayToken,
     coldStartBalanceDisplayEntry?.balance,
     direction,
+    isBalanceScaleUnknown,
     isScopedSource,
     isXmrBalance,
     swapAddressInfo.isAddressInfoReady,
@@ -447,7 +459,10 @@ const SwapInputContainer = ({
         balanceDisplayToken &&
         address &&
         !displayBalance &&
-        (balanceLoading || (!isScopedSource && !isXmrBalance && !balance)),
+        !isBalanceScaleUnavailable &&
+        (balanceLoading ||
+          isBalanceScaleUnknown ||
+          (!isScopedSource && !isXmrBalance && !balance)),
       ),
     [
       address,
@@ -455,6 +470,8 @@ const SwapInputContainer = ({
       balanceDisplayToken,
       balanceLoading,
       displayBalance,
+      isBalanceScaleUnavailable,
+      isBalanceScaleUnknown,
       isScopedSource,
       isXmrBalance,
     ],
@@ -699,12 +716,14 @@ const SwapInputContainer = ({
           isLoadedZero: isFromBalanceLoadedZero,
           isUnavailable:
             canRefreshScopedSourceBalance ||
+            isBalanceScaleUnavailable ||
             (isXmrBalance && !!address && !displayBalance),
           refreshing: !!balanceLoading,
           onRefresh: refreshTokenBalance,
-          onMax: isScopedSourceBalanceUnavailable
-            ? undefined
-            : onBalanceMaxPress,
+          onMax:
+            isScopedSourceBalanceUnavailable || isBalanceScaleUnknown
+              ? undefined
+              : onBalanceMaxPress,
         })
       : undefined;
 
@@ -784,6 +803,8 @@ const SwapInputContainer = ({
       <SwapAccountAddressContainer type={direction} hideLabel />
     </XStack>
   ) : undefined;
+  const isBalanceUnavailable =
+    canRefreshScopedSourceBalance || isBalanceScaleUnavailable;
   const amountInput = (
     <AmountInput
       borderRadius="$0"
@@ -797,8 +818,8 @@ const SwapInputContainer = ({
         fromInputHasError.accountError || fromInputHasError.hasBalanceError
       }
       balanceProps={{
-        value: canRefreshScopedSourceBalance ? '--' : displayBalance,
-        valueText: canRefreshScopedSourceBalance ? '--' : undefined,
+        value: isBalanceUnavailable ? '--' : displayBalance,
+        valueText: isBalanceUnavailable ? '--' : undefined,
         loading: showBalanceSkeleton,
         ...balanceActionProps,
       }}

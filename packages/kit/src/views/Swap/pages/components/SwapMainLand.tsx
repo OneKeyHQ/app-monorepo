@@ -208,6 +208,7 @@ import {
 import { fetchSwapReviewQuote } from '../../utils/fetchSwapReviewQuote';
 import {
   buildSwapBalanceAccountIdentity,
+  isSwapBalanceScaleUnknown,
   resolveVerifiedSwapBalance,
 } from '../../utils/swapBalanceOwnerUtils';
 import { getSwapSafeInputBalanceAmount } from '../../utils/swapBalanceUtils';
@@ -875,27 +876,30 @@ const SwapMainLoad = ({
     swapFromAddressInfo.address,
   ]);
   const safeFromTokenBalanceAmount = useMemo(() => {
+    const verifiedBalance = resolveVerifiedSwapBalance({
+      balance: fromTokenBalance,
+      balanceMeta: swapTokenBalanceMeta.from,
+      token: fromSelectToken,
+      accountAddress: swapFromAddressInfo.address,
+      accountIdentity: buildSwapBalanceAccountIdentity(
+        swapFromAddressInfo.activeAccount,
+      ),
+      isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      isSourceAccountUnresolved: isFormSourceAccountUnresolved,
+    });
     if (isFormSourceAccountUnresolved === undefined) {
       return getSwapSafeInputBalanceAmount({
-        balance: fromTokenBalance,
+        // The Swap balance atom keeps the previous token's figure until the
+        // new token's detail loads, so only a figure recorded for this token
+        // and account may fill Max. Swap Pro reads its own token's balance.
+        balance: focusSwapPro ? fromTokenBalance : verifiedBalance,
         fallbackBalance: fallbackFromTokenBalance,
       });
     }
-    return getSwapSafeInputBalanceAmount({
-      balance: resolveVerifiedSwapBalance({
-        balance: fromTokenBalance,
-        balanceMeta: swapTokenBalanceMeta.from,
-        token: fromSelectToken,
-        accountAddress: swapFromAddressInfo.address,
-        accountIdentity: buildSwapBalanceAccountIdentity(
-          swapFromAddressInfo.activeAccount,
-        ),
-        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-        isSourceAccountUnresolved: isFormSourceAccountUnresolved,
-      }),
-    });
+    return getSwapSafeInputBalanceAmount({ balance: verifiedBalance });
   }, [
     fallbackFromTokenBalance,
+    focusSwapPro,
     fromSelectToken,
     fromTokenBalance,
     isFormSourceAccountUnresolved,
@@ -1186,8 +1190,16 @@ const SwapMainLoad = ({
       balance: verifiedXmrBalance,
     });
   const onBalanceMaxPress = useCallback(() => {
-    if (multiplierStatus !== 'ready' || !fromSelectToken) return;
+    if (!fromSelectToken) return;
     if (isXmrFromNetwork && !canUseXmrMax) return;
+    if (focusSwapPro || isXmrFromNetwork) {
+      if (multiplierStatus !== 'ready') return;
+    } else if (isSwapBalanceScaleUnknown(fromSelectToken, swapTypeSwitch)) {
+      // No balance number is on screen yet, so there is nothing to fill. Once
+      // one is, Max copies it; a check still running for either token only
+      // holds the quote back.
+      return;
+    }
 
     const balance = isXmrFromNetwork
       ? getSwapSafeInputBalanceAmount({ balance: verifiedXmrBalance })
@@ -1242,6 +1254,7 @@ const SwapMainLoad = ({
     applyMaxAmount,
     canUseXmrMax,
     currentXmrMax,
+    focusSwapPro,
     fromSelectToken,
     intl,
     isXmrFromNetwork,
@@ -1250,6 +1263,7 @@ const SwapMainLoad = ({
     retryXmrPaymentCheck,
     safeFromTokenBalanceAmount,
     shouldReserveFromTokenGas,
+    swapTypeSwitch,
     verifiedXmrBalance,
     xmrPaymentStatus,
   ]);
