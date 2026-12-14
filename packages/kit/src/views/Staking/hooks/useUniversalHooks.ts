@@ -71,6 +71,10 @@ import { useShowClaimEstimateGasAlert } from '../components/EstimateNetworkFee';
 import { runDirectDepositTask } from '../earnDepositTask/directDepositTask';
 import { withStakeFundingConfirmation } from '../earnDepositTask/fundedStakeConfirmation';
 import {
+  getEarnOrderTrackingInfo,
+  recordStakeOrder,
+} from '../earnDepositTask/recordStakeOrder';
+import {
   depositTaskRegistry,
   getDepositTaskOwnerKey,
 } from '../earnDepositTask/registry';
@@ -86,6 +90,7 @@ import {
   watchWithdrawSend,
   withdrawSendRegistry,
 } from '../earnWithdrawTask/withdrawSendRegistry';
+import { withUSDaiConfirmation } from '../usdAiFunding/usdAiSend';
 import { isValidWrappedStakeToken } from '../utils/stakeProtocolPolicy';
 
 import { useCommittedEarnScopeGuard } from './useCommittedEarnScopeGuard';
@@ -269,47 +274,6 @@ const showRetryBlocked = (intl: IntlShape) =>
       id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
     }),
   });
-
-const getEarnOrderTrackingInfo = (stakingInfo?: IStakingInfo) => ({
-  stakingLabel: stakingInfo?.label,
-  stakingProtocol: stakingInfo?.protocol,
-  stakingTags: stakingInfo?.tags,
-});
-
-const recordStakeOrder = async ({
-  data,
-  stakeInfo,
-  networkId,
-  remoteSync,
-  preserveExistingTx,
-}: {
-  data: ISendTxOnSuccessData[];
-  stakeInfo?: IStakingInfo;
-  networkId: string;
-  remoteSync?: 'once';
-  preserveExistingTx?: true;
-}) => {
-  const orderTx = Array.isArray(data) ? data[data.length - 1] : undefined;
-  const txid =
-    orderTx?.signedTx?.txid?.trim() || orderTx?.decodedTx?.txid?.trim();
-  if (orderTx && txid && stakeInfo?.orderId) {
-    return backgroundApiProxy.serviceStaking.addEarnOrder(
-      {
-        orderId: stakeInfo.orderId,
-        networkId,
-        txId: txid,
-        status: orderTx.decodedTx.status,
-        ...getEarnOrderTrackingInfo(stakeInfo),
-      },
-      remoteSync
-        ? {
-            remoteSync,
-            ...(preserveExistingTx ? { preserveExistingTx } : undefined),
-          }
-        : undefined,
-    );
-  }
-};
 
 function createSubmittedFactReporter({
   onSubmitted,
@@ -740,14 +704,17 @@ export function useUniversalStake({
             error,
           );
       };
-      const navigateToStakeConfirm = fundingGuard
-        ? withStakeFundingConfirmation({
-            navigationToTxConfirm,
-            guard: fundingGuard,
-            onFundingError,
-            intl,
-          })
-        : navigationToTxConfirm;
+      const navigateToStakeConfirm = withUSDaiConfirmation(
+        provider,
+        fundingGuard
+          ? withStakeFundingConfirmation({
+              navigationToTxConfirm,
+              guard: fundingGuard,
+              onFundingError,
+              intl,
+            })
+          : navigationToTxConfirm,
+      );
       const submittedFacts = createSubmittedFactReporter({
         networkId,
         onSubmitted: fundingGuard
@@ -2183,17 +2150,20 @@ export function useUniversalWithdraw({
         vault: protocolVault,
       });
       const withdrawSendAttemptId = generateUUID();
-      const navigateToTxConfirm = watchWithdrawSend(navigationToTxConfirm, {
-        onUnknown: ({ uuids }) =>
-          withdrawSendRegistry.block(withdrawSendKey, withdrawSendAttemptId, {
-            accountId,
-            networkId,
-            uuids,
-          }),
-        onKnown: () => {
-          withdrawSendRegistry.settle(withdrawSendKey, withdrawSendAttemptId);
+      const navigateToTxConfirm = watchWithdrawSend(
+        withUSDaiConfirmation(provider, navigationToTxConfirm),
+        {
+          onUnknown: ({ uuids }) =>
+            withdrawSendRegistry.block(withdrawSendKey, withdrawSendAttemptId, {
+              accountId,
+              networkId,
+              uuids,
+            }),
+          onKnown: () => {
+            withdrawSendRegistry.settle(withdrawSendKey, withdrawSendAttemptId);
+          },
         },
-      });
+      );
       const stakingInfo =
         originalStakingInfo && withdrawType
           ? { ...originalStakingInfo, withdrawType }
@@ -4543,7 +4513,10 @@ export function useUniversalClaim({
           prepare: prepareClaim,
           navigate: async (payload, callbacks) => {
             if ('serverOrderId' in payload) return;
-            await navigationToTxConfirm({
+            await withUSDaiConfirmation(
+              provider,
+              navigationToTxConfirm,
+            )({
               encodedTx: payload.encodedTx,
               stakingInfo: payload.stakeInfoWithOrderId,
               onSuccess: callbacks.onSuccess,

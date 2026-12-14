@@ -6,8 +6,8 @@ import {
 
 import {
   ESwapTwapFormError,
-  formatSwapTwapDuration,
   getSwapTwapAveragePrice,
+  getSwapTwapDuration,
   getSwapTwapOrderProgress,
   getSwapTwapPriceCap,
   getSwapTwapProtectionTier,
@@ -43,13 +43,16 @@ describe('swapTwapUtils', () => {
     });
   });
 
-  test('formats compact durations', () => {
-    expect(formatSwapTwapDuration(300)).toBe('5m');
-    expect(formatSwapTwapDuration(HOUR)).toBe('1h');
-    expect(formatSwapTwapDuration(6 * HOUR)).toBe('6h');
-    expect(formatSwapTwapDuration(48 * HOUR)).toBe('2d');
-    expect(formatSwapTwapDuration(90 * 60)).toBe('1.5h');
-    expect(formatSwapTwapDuration(7 * DAY)).toBe('1w');
+  test('picks the largest unit with at most one decimal', () => {
+    expect(getSwapTwapDuration(300)).toEqual({ count: '5', unit: 'minute' });
+    expect(getSwapTwapDuration(HOUR)).toEqual({ count: '1', unit: 'hour' });
+    expect(getSwapTwapDuration(90 * 60)).toEqual({
+      count: '1.5',
+      unit: 'hour',
+    });
+    expect(getSwapTwapDuration(48 * HOUR)).toEqual({ count: '2', unit: 'day' });
+    expect(getSwapTwapDuration(7 * DAY)).toEqual({ count: '1', unit: 'week' });
+    expect(getSwapTwapDuration(30)).toEqual({ count: '0.5', unit: 'minute' });
   });
 
   describe('validateSwapTwapForm', () => {

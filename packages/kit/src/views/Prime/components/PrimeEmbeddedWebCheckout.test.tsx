@@ -333,3 +333,16 @@ it('starts the SDK only once under Strict Mode', async () => {
     await complete;
   });
 });
+
+it('keeps narrow-viewport sheet height within the 92vh overlay cap so the browser button is not clipped', async () => {
+  const { complete } = await openCheckout();
+  const container = screen.getByTestId('prime-embedded-checkout-container');
+  const styleText = container.querySelector('style')?.textContent ?? '';
+  expect(styleText).toContain('@media (max-width: 767px)');
+  expect(styleText).not.toContain('100dvh');
+  expect(styleText).toContain('max-height: 92dvh');
+  await act(async () => {
+    fixture?.cancel();
+    await complete;
+  });
+});
