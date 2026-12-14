@@ -365,7 +365,7 @@ export function PerpApiTests() {
       <Stack gap="$3">
         <Button
           onPress={() => {
-            void backgroundApiProxy.simpleDb.perp.setHyperliquidTermsAccepted(
+            void backgroundApiProxy.serviceHyperliquid.setHyperliquidTermsAccepted(
               false,
             );
             Toast.success({ title: 'Terms Accepted Cleared' });
