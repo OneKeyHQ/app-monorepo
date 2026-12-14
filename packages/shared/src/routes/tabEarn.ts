@@ -66,6 +66,7 @@ export type ITabEarnParamList = {
         // The offer the window opens on and the campaign link's attribution
         // (a vault page's Deposit in the popup, VAULT-07)
         earnOfferKey?: string;
+        earnPayUsdc?: string;
         earnUtmSource?: string;
         earnUtmMedium?: string;
         earnUtmCampaign?: string;
@@ -139,6 +140,7 @@ export type ITabEarnParamList = {
   };
   // utm*: campaign attribution from the link, forwarded to the stake request
   [ETabEarnRoutes.EarnProtocolDetailsShare]: IEarnUtmParams & {
+    earnPayUsdc?: string;
     network: string; // network name, like 'ethereum', 'bitcoin'
     symbol: string;
     provider: string;
