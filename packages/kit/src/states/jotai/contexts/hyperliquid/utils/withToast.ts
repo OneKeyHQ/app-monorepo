@@ -52,21 +52,12 @@ function extractErrorMessage(error: unknown): string {
   return extractRawErrorMessage(error);
 }
 
-function formatDiagnosticError(error: unknown): string {
-  try {
-    return String(error instanceof Error ? error.message : error);
-  } catch {
-    return 'Unable to format error';
-  }
-}
-
 // For a log that must not hold the error's text: the message can quote what
 // it failed on, and an HTTP error also carries its request and response.
 export function formatErrorKind(error: unknown): string {
   const { name, className, code } = toPlainErrorObject(error);
   return stringUtils.stableStringify({ name, className, code });
 }
-
 async function resolveErrorToastTitle(
   error: unknown,
   errorMessage: string,
@@ -80,19 +71,13 @@ async function resolveErrorToastTitle(
       case EErrorType.INVALID_AGENT: {
         defaultLogger.perp.agentLifeCycle.trackReason({
           reason: 'runtime_invalid_agent_error',
-          statusDetails: {
-            errorMessage,
-          },
         });
-        // Pass isEnableTradingTrigger to trigger full agent re-creation if needed
+        // The order may belong to a previous account. Never authorize on error.
         void backgroundApiProxy.serviceHyperliquid
-          .checkPerpsAccountStatus({ isEnableTradingTrigger: true })
-          .catch((e: unknown) => {
+          .checkPerpsAccountStatus({ refreshAgentOnly: true })
+          .catch(() => {
             defaultLogger.perp.agentLifeCycle.trackReason({
               reason: 'runtime_invalid_agent_recovery_failed',
-              statusDetails: {
-                errorMessage: formatDiagnosticError(e),
-              },
             });
           });
         break;
@@ -177,13 +162,10 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
         );
         showResult('error', { title: title ?? fallbackTitle });
       })
-      .catch((e: unknown) => {
+      .catch(() => {
         loadingToast?.close();
         defaultLogger.perp.agentLifeCycle.trackReason({
           reason: 'runtime_handle_error_failed',
-          statusDetails: {
-            errorMessage: formatDiagnosticError(e),
-          },
         });
       });
     throw error;

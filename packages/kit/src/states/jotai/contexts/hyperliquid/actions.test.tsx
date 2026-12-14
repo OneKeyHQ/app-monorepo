@@ -18,13 +18,14 @@ import {
   perpsTestSdk,
 } from '@onekeyhq/kit/src/views/Perp/__fixtures__/perpsTestExchange';
 import { showCloseAllPositionsDialog } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/CloseAllPositionsModal';
+import { showEnableTradingStepsDialog } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/modals/EnableTradingStepsDialog';
 import { useFirstDepositAction } from '@onekeyhq/kit/src/views/Perp/hooks/useEnableTradingWithDepositFallback';
 import { usePerpsAccountScopedPositionsState } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsAccountScopedActivePositions';
 import { PerpsRootProvider } from '@onekeyhq/kit/src/views/Perp/PerpsProvider';
 import {
   perpsActiveAccountAtom,
-  perpsActiveAccountIsAgentReadyAtom,
   perpsActiveAccountStatusAtom,
+  perpsActiveAccountStatusInfoAtom,
   perpsActiveAssetAtom,
   perpsActiveAssetCtxAtom,
   perpsActiveAssetCtxDisplayAtom,
@@ -46,6 +47,7 @@ import type {
   ISpotActiveAssetAtom,
   ISpotActiveAssetCtxAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -102,6 +104,10 @@ const mockRequestPositionSnapshot = jest.fn<
   Promise<void>,
   [IPerpsPositionSession]
 >();
+const mockPlaceOrderByCoin = jest.fn<
+  Promise<unknown>,
+  Parameters<ReturnType<typeof createPerpsTestExchange>['placeOrderByCoin']>
+>();
 const mockOrdersClose = jest.fn<
   Promise<unknown>,
   Parameters<ReturnType<typeof createPerpsTestExchange>['ordersClose']>
@@ -136,7 +142,7 @@ const mockShowDepositWithdrawModal = jest.fn<Promise<void>, []>();
 const mockShowHyperliquidTermsDialog = jest.fn<Promise<boolean>, []>();
 const mockEnableTrading = jest.fn<
   Promise<IPerpsActiveAccountStatusAtom | undefined>,
-  []
+  [unknown]
 >();
 const mockGetTwapStates = jest.fn<
   Promise<Pick<HL.IWsWebData2, 'user' | 'twapStates'> | undefined>,
@@ -343,6 +349,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceHyperliquidExchange: {
+      placeOrderByCoin: (...args: Parameters<typeof mockPlaceOrderByCoin>) =>
+        mockPlaceOrderByCoin(...args),
       ordersClose: (...args: Parameters<typeof mockOrdersClose>) =>
         mockOrdersClose(...args),
       amendOrderPriceByOid: (...args: unknown[]) =>
@@ -377,7 +385,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       setActiveOrderBookOptions: (params: IMockOrderBookOptionsParams) =>
         mockSetActiveOrderBookOptions(params),
       checkPerpsAccountStatus: () => mockCheckPerpsAccountStatus(),
-      enableTrading: () => mockEnableTrading(),
+      enableTrading: (signing: unknown) => mockEnableTrading(signing),
       getTwapStates: (params: HL.IEventWebData2Parameters) =>
         mockGetTwapStates(params),
       getTwapHistory: () => mockGetTwapHistory(),
@@ -448,6 +456,7 @@ function buildPerpsAccountStatus(
     accountAddress: '0xabc',
     details: {
       activatedOk: true,
+      signingMode: 'agent',
       agentOk: canTrade,
       referralCodeOk: true,
       builderFeeOk: true,
@@ -2667,6 +2676,12 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
       getForm: () => undefined,
       isExist: () => true,
     });
+    jest.spyOn(perpsActiveAccountAtom, 'get').mockResolvedValue({
+      accountId: 'hd-1',
+      accountAddress: '0xabc',
+      indexedAccountId: null,
+      deriveType: 'default',
+    });
     mockRefreshHyperLiquidAgentPasswordStatus.mockResolvedValue({
       isPasswordSet: true,
       requiresPasswordSetupOrVerify: true,
@@ -2680,13 +2695,37 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
     jest.restoreAllMocks();
   });
 
+  it.each([undefined, 'agent'] as const)(
+    'rejects a stale enable dialog before password or authorization (%s)',
+    async (signingMode) => {
+      const accountStatus = buildPerpsAccountStatus(false);
+      if (accountStatus.details) accountStatus.details.signingMode = 'main';
+      const live = jest.spyOn(perpsActiveAccountStatusAtom, 'get');
+      live.mockResolvedValue(accountStatus);
+      const onConfirm = jest.fn();
+      void showEnableTradingStepsDialog({
+        accountStatus,
+        signingMode,
+        onConfirm,
+      });
+      await waitFor(() => expect(mockDialogShow).toHaveBeenCalledTimes(1));
+      const dialog = render(
+        mockDialogShow.mock.calls[0][0].renderContent as ReactElement,
+      );
+      live.mockResolvedValue({ ...accountStatus, accountAddress: '0xdef' });
+      fireEvent.click(dialog.getByTestId('perp-enable-trading-steps-continue'));
+      await waitFor(() => expect(mockDialogClose).toHaveBeenCalled());
+      expect(onConfirm).not.toHaveBeenCalled();
+      expect(
+        mockPromptHyperLiquidAgentPasswordSetupOrVerify,
+      ).not.toHaveBeenCalled();
+    },
+  );
+
   it('uses the fresh, password- and terms-gated enable-trading flow', async () => {
     const passwordDeferred = createDeferred<void>();
     const enabledStatus = buildPerpsAccountStatus(true);
     const callOrder: string[] = [];
-    jest
-      .spyOn(perpsActiveAccountIsAgentReadyAtom, 'get')
-      .mockResolvedValue({ isAgentReady: false });
     jest
       .spyOn(perpsActiveAccountStatusAtom, 'get')
       .mockResolvedValue(buildPerpsAccountStatus(false));
@@ -2750,6 +2789,12 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
     });
 
     await waitFor(() => expect(mockEnableTrading).toHaveBeenCalledTimes(1));
+    expect(mockEnableTrading).toHaveBeenCalledWith({
+      accountId: 'hd-1',
+      accountAddress: '0xabc',
+      mode: 'agent',
+      requireCurrentMode: true,
+    });
     expect(await ensureTradingErrorPromise).toBeInstanceOf(Error);
     expect(callOrder).toEqual([
       'checkStatus',
@@ -2759,6 +2804,25 @@ describe('useHyperliquidActions.ensureTradingEnabled', () => {
     ]);
   });
 });
+
+const pageSigner = { accountId: 'wallet-a', mode: 'agent' } as const;
+
+function setPageSigner() {
+  const accountAddress = '0xabcd';
+  jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), {
+    accountId: pageSigner.accountId,
+    accountAddress,
+    indexedAccountId: null,
+    deriveType: 'default',
+  });
+  const { details } = buildPerpsAccountStatus(true);
+  if (details) {
+    jotaiDefaultStore.set(perpsActiveAccountStatusInfoAtom.atom(), {
+      accountAddress,
+      details,
+    });
+  }
+}
 
 describe('useHyperliquidActions.loadTwapData', () => {
   const accountAddress = '0xabcd';
@@ -2785,6 +2849,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
   } satisfies IPerpsActiveAccountAtom;
 
   beforeEach(() => {
+    setPageSigner();
     mockChangeActivePerpsAccount.mockReset();
     mockGetTwapStates.mockReset();
     mockGetTwapHistory.mockReset().mockResolvedValue([]);
@@ -2904,6 +2969,8 @@ describe('useHyperliquidActions.loadTwapData', () => {
         try {
           await result.current.current.submitOrder({
             assetId: 0,
+            expectedAccountAddress: accountAddress,
+            expectedSigner: result.current.current.getOrderSigner(),
             price: '100',
             formData: {
               ...store.get(tradingFormAtom()),
@@ -2918,6 +2985,14 @@ describe('useHyperliquidActions.loadTwapData', () => {
       });
 
       expect(mockPlaceTwapOrder).toHaveBeenCalledTimes(isSubmitted ? 1 : 0);
+      if (isSubmitted) {
+        expect(mockPlaceTwapOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            expectedAccountAddress: accountAddress,
+            expectedSigner: pageSigner,
+          }),
+        );
+      }
       expect(failure === undefined).toBe(isSubmitted);
     },
   );
@@ -2960,6 +3035,8 @@ describe('useHyperliquidActions.loadTwapData', () => {
       try {
         await result.current.current.submitOrder({
           assetId: 0,
+          expectedAccountAddress: accountAddress,
+          expectedSigner: result.current.current.getOrderSigner(),
           price: '100',
           formData: {
             ...store.get(tradingFormAtom()),
@@ -3127,6 +3204,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
 describe('useHyperliquidActions open orders', () => {
   const accountAddress = '0xabcd';
 
+  beforeEach(setPageSigner);
   afterEach(() => jest.restoreAllMocks());
 
   function setup(overrides: Partial<HL.IPerpsFrontendOrder> = {}) {
@@ -3173,6 +3251,22 @@ describe('useHyperliquidActions open orders', () => {
     return { result, order, store };
   }
 
+  it('forwards the original Main signer for an add or reverse order after switching to Agent', async () => {
+    const { result, order } = setup();
+    mockPlaceOrderByCoin.mockResolvedValueOnce({ status: 'ok' });
+    const params = {
+      coin: order.coin,
+      expectedAccountAddress: accountAddress,
+      expectedSigner: { ...pageSigner, mode: 'main' },
+      isBuy: true,
+      size: order.sz,
+      price: order.limitPx,
+      orderType: 'market',
+    } as const;
+    await result.current.current.placeOrderByCoin(params);
+    expect(mockPlaceOrderByCoin).toHaveBeenCalledWith(params);
+  });
+
   it('keeps current DEX orders when a previous account sends a late frame', async () => {
     const { result, order, store } = setup();
     jest.spyOn(spotActiveOpenOrdersAtom, 'set').mockResolvedValue(undefined);
@@ -3208,6 +3302,7 @@ describe('useHyperliquidActions open orders', () => {
     'chases %s at %s only when price or TIF changes',
     async (tif, newPrice, shouldAmend) => {
       const { result, order } = setup({ tif });
+      const expectedSigner = { ...pageSigner, mode: 'main' } as const;
       await act(async () => {
         await result.current.current.chaseOrder({
           coin: order.coin,
@@ -3215,6 +3310,7 @@ describe('useHyperliquidActions open orders', () => {
           expiresAfter: Date.now() + 30_000,
           newPrice,
           expectedAccountAddress: accountAddress,
+          expectedSigner,
         });
       });
 
@@ -3226,6 +3322,7 @@ describe('useHyperliquidActions open orders', () => {
         expect(mockAmendOrderPriceByOid).toHaveBeenCalledWith(
           expect.objectContaining({
             newPrice,
+            expectedSigner,
             amendKind: { kind: 'limit', tif: 'Alo' },
           }),
         );
@@ -3250,6 +3347,7 @@ describe('useHyperliquidActions open orders', () => {
           oid: order.oid,
           expiresAfter: Date.now() + 30_000,
           newPrice: '100.00',
+          expectedSigner: pageSigner,
           expectedAccountAddress:
             scenario === 'changed account' ? '0xdef0' : accountAddress,
         }),
@@ -3424,10 +3522,11 @@ describe('position owner and foreground session', () => {
   } satisfies IPerpsActiveAccountAtom;
   beforeEach(() => {
     jest.clearAllMocks();
+    setPageSigner();
     mockGetScopedAccountAddress.mockReturnValue(owner);
     jest
-      .spyOn(perpsActiveAccountIsAgentReadyAtom, 'get')
-      .mockResolvedValue({ isAgentReady: true });
+      .spyOn(perpsActiveAccountStatusAtom, 'get')
+      .mockResolvedValue(buildPerpsAccountStatus(true));
     mockDialogShow.mockReturnValue({
       close: mockDialogClose,
       getForm: () => undefined,
@@ -3683,7 +3782,7 @@ describe('position owner and foreground session', () => {
       await act(close);
       expect(mockOrdersClose).toHaveBeenCalledWith(
         [{ assetId: 0, isBuy: true, size: '1.25', midPx: '100' }],
-        { expectedAccountAddress: owner },
+        { expectedAccountAddress: owner, expectedSigner: pageSigner },
       );
 
       account.mockResolvedValue({
@@ -3713,7 +3812,7 @@ describe('position owner and foreground session', () => {
         .mockResolvedValue({ ...initialAccount, accountAddress: '0xbeef' });
       jest.spyOn(perpsActiveAccountStatusAtom, 'get').mockResolvedValue({
         canTrade: true,
-        details: { agentOk: true },
+        details: { signingMode: 'main', agentOk: false },
       } as IPerpsActiveAccountStatusAtom);
       const exchange = createPerpsTestExchange();
       await exchange.setup({
