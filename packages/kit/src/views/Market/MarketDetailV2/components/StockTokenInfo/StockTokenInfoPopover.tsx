@@ -43,7 +43,8 @@ import type { LayoutChangeEvent } from 'react-native';
 // Matches the trade panel's own Output row (Figma 25672:55964).
 const VALUE_FALLBACK = '--';
 // Figma 25881:22529: the block matches the trade panel content width (344),
-// rows are 20 high with a 14 gap and the card keeps a 16 inset.
+// rows are 20 high with a 14 gap and the card keeps a 16 inset. Pages also
+// cap themselves at `100%`: a sheet on a narrow screen is less wide.
 const POPOVER_WIDTH = 344;
 const ADDRESS_FORMAT_OPTIONS = { leadingLength: 6, trailingLength: 4 };
 const PRESSABLE_HOVER_STYLE = { opacity: 0.8 } as const;
@@ -152,6 +153,7 @@ function StockTokenInfoContent({
     <YStack
       testID="stock-token-info-content"
       width={POPOVER_WIDTH}
+      maxWidth="100%"
       p="$4"
       gap="$3.5"
     >
@@ -325,6 +327,7 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
       <YStack
         testID="stock-token-info-corporate-actions"
         width={POPOVER_WIDTH}
+        maxWidth="100%"
         p="$4"
         gap="$4"
       >
@@ -343,6 +346,7 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
       <ScrollView
         testID="stock-token-info-corporate-actions"
         width={POPOVER_WIDTH}
+        maxWidth="100%"
         height={infoPageHeight}
         nestedScrollEnabled
         contentContainerStyle={{ p: '$4', gap: '$4' }}
