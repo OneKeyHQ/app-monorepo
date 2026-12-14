@@ -19,8 +19,9 @@ import {
 
 import { createExternalEarnReturnGuard } from './externalEarnReturnGuard';
 import {
+  disproveExternalWalletOwner,
   getExternalAccountIdentity,
-  getExternalWalletRevision,
+  invalidateExternalWalletOwner,
   rememberExternalWalletOwner,
 } from './hooks/externalWalletOwnerRegistry';
 
@@ -64,14 +65,24 @@ const account = {
   selectedAddress: { evm: 0 },
 } as IDBAccount;
 
-function createOwner() {
-  const identity = getExternalAccountIdentity(account, accountId);
+function readIdentity(target: IDBAccount) {
+  const identity = getExternalAccountIdentity(target, accountId);
   if (!identity) throw new OneKeyLocalError('Missing account identity');
+  return identity;
+}
+
+// The owner the window scope carries: the token the owner check minted
+function createOwner() {
   return {
     accountId,
-    ownerToken: rememberExternalWalletOwner(accountId, identity),
-    ownerRevision: getExternalWalletRevision(accountId),
+    ownerToken: rememberExternalWalletOwner(accountId, readIdentity(account)),
   };
+}
+
+function showAccount(next: IDBAccount) {
+  const active =
+    mockStore.get(activeAccountsAtom())[0] ?? defaultActiveAccountInfo();
+  mockStore.set(activeAccountsAtom(), { 0: { ...active, dbAccount: next } });
 }
 
 beforeEach(() => {
@@ -151,6 +162,40 @@ it('keeps the same owner when only the selector network epoch changes', () => {
   mockStore.set(activeAccountEpochAtom(), { 0: 2 });
   expect(guard?.isCurrent()).toBe(true);
   guard?.dispose();
+});
+
+it('keeps the way back through a chain switch and a routine owner check', async () => {
+  const guard = createExternalEarnReturnGuard(createOwner());
+  // MetaMask files the same addresses under the new chain
+  const switched = {
+    ...account,
+    createAtNetwork: 'evm--8453',
+    connectedAddresses: { 'evm--8453': '0xaaa,0xbbb' },
+    selectedAddress: { 'evm--8453': 0 },
+  } as IDBAccount;
+  mockGetDBAccount.mockResolvedValue(switched);
+  showAccount(switched);
+  void appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
+  invalidateExternalWalletOwner(accountId);
+  expect(guard?.isCurrent()).toBe(true);
+  await expect(guard?.verify()).resolves.toBe(true);
+  guard?.dispose();
+});
+
+it('drops the way back once the wallet resolves another address', async () => {
+  const guard = createExternalEarnReturnGuard(createOwner());
+  const moved = { ...account, selectedAddress: { evm: 1 } } as IDBAccount;
+  mockGetDBAccount.mockResolvedValue(moved);
+  showAccount(moved);
+  expect(guard?.isCurrent()).toBe(false);
+  await expect(guard?.verify()).resolves.toBe(false);
+});
+
+it('drops the way back once a check finds the wallet holding another identity', async () => {
+  const guard = createExternalEarnReturnGuard(createOwner());
+  disproveExternalWalletOwner(accountId, readIdentity(account));
+  expect(guard?.isCurrent()).toBe(false);
+  await expect(guard?.verify()).resolves.toBe(false);
 });
 
 // Native reaches this module too now: with no home account selector store

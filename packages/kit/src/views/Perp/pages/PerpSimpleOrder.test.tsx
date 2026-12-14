@@ -84,6 +84,7 @@ const orderOpen = jest.fn();
 const submitOrder = jest.fn().mockResolvedValue(undefined);
 const showDepositWithdrawModal = jest.fn();
 const selectedWalletIdAtom = atom('wallet-a');
+const activeSignerAtom = atom({ accountId: 'wallet-a', signingMode: 'main' });
 const accountA = '0x1111111111111111111111111111111111111111';
 const activeAddress = accountA;
 const testStore = createStore();
@@ -132,7 +133,6 @@ let mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
 >({});
-const isAgentReady = true;
 const quoteFresh = true;
 let dialogContent: ReactNode;
 const closeSettings = jest.fn((onClose?: () => void) => onClose?.());
@@ -246,6 +246,7 @@ const switchTradeInstrument = jest.fn(async () => true);
 const actions = {
   current: {
     submitOrder,
+    getOrderSigner: jest.fn(),
     updateLeverage,
     switchTradeInstrument,
     refreshAllPerpsData: jest.fn(),
@@ -257,12 +258,16 @@ const Box = ({
   testID,
   onPress,
   disabled,
+  loading,
+  opacity,
   variant,
   collapsable,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
+  loading?: boolean;
+  opacity?: number;
   variant?: string;
   collapsable?: boolean;
 }>) =>
@@ -272,6 +277,8 @@ const Box = ({
       data-testid={testID}
       onClick={onPress}
       disabled={disabled}
+      data-loading={loading}
+      data-opacity={opacity}
       data-variant={variant}
     >
       {children}
@@ -519,11 +526,16 @@ const mocks = {
       get: async () => testStore.get(publishedFrameAtom) ?? buildAssetData(),
     },
     perpsActiveAccountStatusAtom: {
-      get: async () => ({ canTrade: true, details: { agentOk: true } }),
+      atom: () => atom({ details: testStore.get(activeSignerAtom) }),
+      get: async () => ({
+        canTrade: true,
+        details: { signingMode: 'main', agentOk: false },
+      }),
     },
     perpsCommonConfigPersistAtom: { get: async () => ({ perpConfigCommon }) },
     perpsActiveAccountAtom: {
-      atom: () => atom({ accountAddress: activeAddress }),
+      atom: () =>
+        atom({ accountAddress: activeAddress, accountId: 'wallet-a' }),
       get: async () => ({ accountAddress: activeAddress }),
     },
     EJotaiContextStoreNames: { perps: 'perps' },
@@ -534,12 +546,20 @@ const mocks = {
       get: async () => ({ mobileTradingMode: mobileMode }),
     },
     usePerpsCommonConfigPersistAtom: () => [{ perpConfigCommon }],
-    usePerpsActiveAccountStatusAtom: () => [{}],
+    usePerpsActiveAccountStatusAtom: () => [
+      {
+        canTrade: true,
+        details: useAtomValue(activeSignerAtom, { store: testStore }),
+      },
+    ],
     usePerpsActiveAccountEnableTradingModeAtom: () => [{}],
-    usePerpsActiveAccountIsAgentReadyAtom: () => [{ isAgentReady }],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     usePerpsActiveAccountAtom: () => [
-      { accountId: 'wallet-a', accountAddress: activeAddress },
+      {
+        accountId: useAtomValue(activeSignerAtom, { store: testStore })
+          .accountId,
+        accountAddress: activeAddress,
+      },
     ],
     usePerpsActiveAccountSummaryAtom: () => [{ accountAddress: accountA }],
     usePerpsActiveAssetAtom: () => [
@@ -677,6 +697,10 @@ const { default: PerpSimpleOrder } =
 beforeEach(() => {
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
   testStore.set(selectedWalletIdAtom, 'wallet-a');
+  testStore.set(activeSignerAtom, {
+    accountId: 'wallet-a',
+    signingMode: 'main',
+  });
   testStore.set(positionsAtom(), {
     accountAddress: activeAddress,
     activePositions: [],
@@ -854,6 +878,34 @@ it.each([
   const view = render(<PerpSimpleOrder />);
   const header = within(view.getByTestId('perps-simple-order-token-selector'));
   expect(header.getByText(`${direction} BTC`)).toBeTruthy();
+});
+
+it('shows initial loading only on the order action while keeping leverage and size locked', async () => {
+  setManualAmount('');
+  testStore.set(publishedFrameAtom, { ...buildAssetData(), coin: 'ETH' });
+  const page = render(<PerpSimpleOrder />);
+  const leverage = page.getByTestId('perps-simple-leverage');
+  const slider = page.getByRole('slider');
+  const action = page.getByTestId('perps-simple-submit');
+
+  expect(leverage.hasAttribute('disabled')).toBe(true);
+  expect(leverage.dataset.opacity).toBe('1');
+  expect(slider.getAttribute('aria-disabled')).toBe('true');
+  expect(slider.style.opacity).toBe('1');
+  expect(action.dataset.loading).toBe('true');
+  expect(action.textContent).toBe(ETranslations.tray_loading_title);
+  expect(action.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(leverage);
+  tapPercentage(page, 50);
+  expect(showDialog).not.toHaveBeenCalled();
+  expect(slider.getAttribute('aria-valuenow')).toBe('0');
+
+  await publishAssetFrame();
+  expect(leverage.hasAttribute('disabled')).toBe(false);
+  expect(slider.getAttribute('aria-disabled')).toBe('false');
+  expect(slider.style.opacity).toBe('1');
+  expect(action.dataset.loading).toBe('false');
+  expect(action.hasAttribute('disabled')).toBe(true);
 });
 
 it('paints the selected slider gradient over the light track color', () => {
@@ -1121,6 +1173,9 @@ describe('Easy orders at the exchange SDK', () => {
       response: { type: 'default' },
     });
     updateLeverage.mockImplementation(result.current.current.updateLeverage);
+    actions.current.getOrderSigner.mockImplementation(
+      result.current.current.getOrderSigner,
+    );
     submitOrder.mockImplementation(result.current.current.submitOrder);
     sdkOrder.mockResolvedValue({
       status: 'ok',
@@ -1192,6 +1247,32 @@ describe('Easy orders at the exchange SDK', () => {
       expect(sdkOrder).toHaveBeenCalledTimes(veto === 'none' ? 0 : 1);
     },
   );
+
+  it('keeps the direct signer from the click while an Easy quote is pending', async () => {
+    skipOrderConfirm = true;
+    const quote = Promise.withResolvers<string>();
+    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+    testStore.set(activeSignerAtom, {
+      accountId: 'wallet-a',
+      signingMode: 'agent',
+    });
+    const page = render(<PerpSimpleOrder />);
+    fireEvent.click(page.getByTestId('perps-simple-submit'));
+    expect(getMarketOrderReferencePrice).toHaveBeenCalledTimes(1);
+    act(() =>
+      testStore.set(activeSignerAtom, {
+        accountId: 'wallet-a',
+        signingMode: 'main',
+      }),
+    );
+    await act(async () => quote.resolve('49000'));
+    expect(orderOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedSigner: { accountId: 'wallet-a', mode: 'agent' },
+      }),
+    );
+    expect(sdkOrder).not.toHaveBeenCalled();
+  });
 
   it('discards a pending market quote after switching coins', async () => {
     skipOrderConfirm = true;
@@ -1723,6 +1804,58 @@ describe('Easy orders at the exchange SDK', () => {
           ],
         }),
       );
+    },
+  );
+
+  it.each([
+    ['refresh', true],
+    ['wallet', true],
+    ['mode', true],
+    ['wallet', false],
+    ['mode', false],
+  ] as const)(
+    'only submits a Pro limit order for the reviewed signer after a same-address %s update (UI synced: %s)',
+    async (change, synced) => {
+      const { showOrderConfirmDialog: show } = jest.requireActual<
+        typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+      >('../components/TradingPanel/modals/OrderConfirmModal');
+      const { tradingFormAtom } =
+        await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+      testStore.set(activeSignerAtom, {
+        accountId: change === 'wallet' ? 'wallet-b' : 'wallet-a',
+        signingMode: change === 'mode' ? 'agent' : 'main',
+      });
+      show({
+        sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+        intl: createIntl({ locale: 'en', onError: () => {} }),
+        expectedCoin: 'BTC',
+        expectedAccountAddress: accountA,
+        formData: {
+          ...testStore.get(tradingFormAtom()),
+          type: 'limit',
+          price: '52000',
+          size: '0.00192',
+        },
+      });
+      const dialog = render(<>{dialogContent}</>);
+      const confirm = dialog.getByTestId('perp-btn');
+      // The background already uses wallet-a/main. Extension pages can
+      // receive that update after the user presses Confirm.
+      if (synced) {
+        await act(async () =>
+          testStore.set(activeSignerAtom, {
+            accountId: 'wallet-a',
+            signingMode: 'main',
+          }),
+        );
+      }
+      expect(confirm.isConnected).toBe(!synced || change === 'refresh');
+      await act(async () => fireEvent.click(confirm));
+      expect(orderOpen).toHaveBeenCalledTimes(
+        !synced || change === 'refresh' ? 1 : 0,
+      );
+      expect(sdkOrder).toHaveBeenCalledTimes(change === 'refresh' ? 1 : 0);
+      expect(dialog.queryByTestId('perp-btn')).toBeNull();
     },
   );
 

@@ -6,7 +6,6 @@ import type { ComponentProps, ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EStakingActionType } from '@onekeyhq/shared/types/staking';
 import type { IProtocolInfo } from '@onekeyhq/shared/types/staking';
 
@@ -255,21 +254,6 @@ describe('NormalManageContent keyboard handoff', () => {
     );
   });
 
-  // WD-FOREIGN-3: a Recheck of an unknown withdrawal reads the position again
-  it('hands the position refresh to the withdrawal form', () => {
-    const onIndicatorRefresh = jest.fn();
-    render(
-      <NormalManageContent
-        {...defaultProps}
-        defaultTab="withdraw"
-        onIndicatorRefresh={onIndicatorRefresh}
-      />,
-    );
-    expect(mockWithdrawSection).toHaveBeenLastCalledWith(
-      expect.objectContaining({ onRefreshTokenInfo: onIndicatorRefresh }),
-    );
-  });
-
   it('waits for the keyboard to hide before switching tabs', () => {
     const onTabChange = jest.fn();
     render(<NormalManageContent {...defaultProps} onTabChange={onTabChange} />);
@@ -386,22 +370,20 @@ describe('NormalManageContent keyboard handoff', () => {
     expect(mockToastError).not.toHaveBeenCalled();
   });
 
-  it('does not apply a timed-out handoff while the keyboard remains visible', () => {
+  it('switches once the hide is overdue, while the keyboard still reports itself visible', () => {
     const onTabChange = jest.fn();
     render(<NormalManageContent {...defaultProps} onTabChange={onTabChange} />);
     fireEvent.click(screen.getByTestId('tab-1'));
     act(() => {
       jest.advanceTimersByTime(1500);
     });
-    expect(screen.getByTestId('stake-section')).toBeTruthy();
-    expect(onTabChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('withdraw-section')).toBeTruthy();
+    expect(onTabChange).toHaveBeenCalledWith('withdraw');
     expect(mockKeyboardListeners.size).toBe(0);
-    expect(mockToastError).toHaveBeenCalledWith({
-      title: ETranslations.global_try_again,
-    });
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
-  it('does not switch on timeout while the controller still reports a visible keyboard', () => {
+  it('switches once the hide is overdue, while the controller still reports a visible keyboard', () => {
     const onTabChange = jest.fn();
     render(<NormalManageContent {...defaultProps} onTabChange={onTabChange} />);
     mockKeyboardVisible = false;
@@ -410,11 +392,9 @@ describe('NormalManageContent keyboard handoff', () => {
     act(() => {
       jest.advanceTimersByTime(1500);
     });
-    expect(screen.getByTestId('stake-section')).toBeTruthy();
-    expect(onTabChange).not.toHaveBeenCalled();
-    expect(mockToastError).toHaveBeenCalledWith({
-      title: ETranslations.global_try_again,
-    });
+    expect(screen.getByTestId('withdraw-section')).toBeTruthy();
+    expect(onTabChange).toHaveBeenCalledWith('withdraw');
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it('does not report an error for a tab change the user has cancelled', () => {

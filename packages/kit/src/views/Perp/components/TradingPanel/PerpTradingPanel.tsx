@@ -21,6 +21,7 @@ import {
 import {
   useHyperLiquidAgentPasswordStatusAtom,
   usePerpsAccountLoadingInfoAtom,
+  usePerpsActiveAccountAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
   usePerpsActiveAssetDataAtom,
   usePerpsComputedAccountValueAtom,
@@ -66,6 +67,7 @@ function PerpTradingDisabledPlaceOrderButton({
   const intl = useIntl();
   const sourcePage = useOverlayPageScope();
   const [perpsAccountLoading] = usePerpsAccountLoadingInfoAtom();
+  const [perpsAccount] = usePerpsActiveAccountAtom();
   const [computedValue] = usePerpsComputedAccountValueAtom();
   const [activeAssetData] = usePerpsActiveAssetDataAtom();
   const [formData] = useTradingFormAtom();
@@ -167,6 +169,7 @@ function PerpTradingDisabledPlaceOrderButton({
       showOrderConfirmDialog({
         sourcePage,
         intl,
+        expectedAccountAddress: perpsAccount?.accountAddress ?? undefined,
         aggressiveLimitPriceWarning,
       });
     } else {
@@ -177,6 +180,7 @@ function PerpTradingDisabledPlaceOrderButton({
     effectivePriceBN,
     formData,
     getAggressiveLimitPriceWarning,
+    perpsAccount?.accountAddress,
     perpsCustomSettings.skipOrderConfirm,
     handleConfirm,
     intl,

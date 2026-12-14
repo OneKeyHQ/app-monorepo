@@ -8,6 +8,7 @@ import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
   perpsAbstractionModeAtom,
+  perpsAccountLoadingInfoAtom,
   perpsActiveAccountAtom,
   perpsComputedAccountValueAtom,
   perpsLiquidationRiskInputsAtom,
@@ -72,6 +73,7 @@ describe('liquidation risk snapshot lifecycle', () => {
   let service: ServiceHyperliquid;
   let subscription: ServiceHyperliquidSubscription;
   let backgroundApi: IBackgroundApi;
+  const disposeExchange = jest.fn();
 
   beforeAll(() => {
     globalJotaiStorageReadyHandler.resolveReady(true);
@@ -84,6 +86,7 @@ describe('liquidation risk snapshot lifecycle', () => {
   beforeEach(async () => {
     globalThis.$onekeyIsInBackground = true;
     backgroundApi = {
+      serviceHyperliquidExchange: { dispose: disposeExchange.mockClear() },
       simpleDb: {
         perp: {
           getPerpData: jest.fn().mockResolvedValue({}),
@@ -190,6 +193,50 @@ describe('liquidation risk snapshot lifecycle', () => {
     },
   );
 
+  it('keeps a same-account refresh but ends signing on a watch copy or an unavailable account', async () => {
+    const { accountId } = await perpsActiveAccountAtom.get();
+    Object.assign(backgroundApi, {
+      serviceAccountProfile: { _getRequestWalletType: async () => 'software' },
+      serviceAccount: {
+        isBtcOnlyFirmwareByWalletId: async () => false,
+        getNetworkAccount: async ({
+          accountId: id,
+        }: {
+          accountId: string;
+        }) => ({ id, address: USER }),
+        saveAccountAddresses: jest.fn(),
+      },
+    });
+    Object.assign(backgroundApi.serviceHyperliquidCache, {
+      hydratePerpsAccountDisplayCache: jest.fn(),
+    });
+    const select = (id: string | null) =>
+      service.changeActivePerpsAccount({
+        accountId: id,
+        walletId: null,
+        indexedAccountId: null,
+        deriveType: 'default',
+      });
+    await select(accountId);
+    expect(disposeExchange).not.toHaveBeenCalled();
+    await perpsAccountLoadingInfoAtom.set((prev) => ({
+      ...prev,
+      enableTradingLoading: true,
+      enableTradingStatusPending: true,
+    }));
+    await select(`watching--60--${USER}`);
+    expect(disposeExchange).toHaveBeenCalledTimes(1);
+    expect(await perpsAccountLoadingInfoAtom.get()).toMatchObject({
+      enableTradingLoading: false,
+      enableTradingStatusPending: false,
+    });
+    await select(accountId);
+    await select(null);
+    expect(disposeExchange).toHaveBeenCalledTimes(3);
+    await select(accountId);
+    expect(disposeExchange).toHaveBeenCalledTimes(4);
+  });
+
   it.each([false, true])(
     'retains the newly selected balance when older frames finish (return to A: %s)',
     async (returnToA) => {
@@ -251,6 +298,7 @@ describe('liquidation risk snapshot lifecycle', () => {
           deriveType: 'default',
         });
       }
+      expect(disposeExchange).toHaveBeenCalledTimes(returnToA ? 2 : 1);
       const finalAddress = returnToA ? USER : other;
       await perpsAbstractionModeAtom.set({
         accountAddress: finalAddress,

@@ -183,7 +183,7 @@ export interface ISimpleDbPerpData {
   referralCode?: string;
   configVersion?: string;
   tradingviewDisplayPriceScale?: Record<string, number>; // decimal places for price display in tradingview chart
-  hyperliquidTermsAccepted?: boolean;
+  hyperliquidTermsAccepted?: boolean; // Legacy, migrated to perpsUserConfigPersistAtom.
   perpOrderOpenFlags?: Record<string, boolean>; // user address -> whether orderOpen has succeeded
   hyperliquidErrorLocales?: IHyperLiquidErrorLocaleItem[];
   dexAbstractionEnabledUsers?: Record<string, boolean>; // user address -> HIP-3 DEX abstraction enabled status
@@ -327,22 +327,6 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
       Object.entries(entries)
         .toSorted((a, b) => b[1].updatedAt - a[1].updatedAt)
         .slice(0, limit),
-    );
-  }
-
-  @backgroundMethod()
-  async getHyperliquidTermsAccepted(): Promise<boolean> {
-    const config = await this.getPerpData();
-    return config.hyperliquidTermsAccepted ?? false;
-  }
-
-  @backgroundMethod()
-  async setHyperliquidTermsAccepted(termsAccepted: boolean) {
-    await this.setPerpData(
-      (prevConfig): ISimpleDbPerpData => ({
-        ...prevConfig,
-        hyperliquidTermsAccepted: termsAccepted,
-      }),
     );
   }
 

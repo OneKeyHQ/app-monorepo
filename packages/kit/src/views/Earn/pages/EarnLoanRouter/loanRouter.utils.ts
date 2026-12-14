@@ -1538,30 +1538,6 @@ export function hasLoanSupplySettled({
   );
 }
 
-/** Shared execution group for all funding and loan steps in a market. */
-export function loanFundingGroup({
-  accountId,
-  networkId,
-  address,
-  provider,
-  marketAddress,
-}: {
-  accountId: string;
-  networkId: string;
-  address: string;
-  provider: string;
-  marketAddress: string;
-}) {
-  return JSON.stringify([
-    'loan-market',
-    accountId,
-    networkId,
-    normalizeTaskAccountAddress(networkId, address),
-    provider.toLowerCase(),
-    normalizeTaskAccountAddress(networkId, marketAddress),
-  ]);
-}
-
 export function loanOperationKey(
   {
     route,

@@ -86,6 +86,7 @@ export function showPrimeTransferProcessingDialog(
   };
   const dialog = Dialog.show({
     ...primeTransferProgressDialogProps,
+    title: intl.formatMessage({ id: ETranslations.transfer_transfer_data }),
     renderContent: <PrimeTransferProcessingDialogContent />,
     onBeforeClose: async () => {
       if (!(await isActive())) return true;

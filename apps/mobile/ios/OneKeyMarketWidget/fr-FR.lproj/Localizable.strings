@@ -37,3 +37,4 @@
 "market_widget_asset__title" = "Actif";
 "market_widget_new_configuration__title" = "Nouvelle configuration";
 "global.default" = "Défaut";
+"global.refresh" = "Actualiser";

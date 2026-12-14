@@ -789,6 +789,39 @@ describe('Earn permit payload verification', () => {
   });
 });
 
+// QA 094: a small amount read back out of its display text was "0.0"
+describe('an amount read out of a display text', () => {
+  it('reads the first number', () => {
+    expect(earnUtils.extractAmountFromText({ text: '1,204.5 USDC' })).toBe(
+      '1204.5',
+    );
+    expect(earnUtils.extractAmountFromText({ text: '≈ 7.32 USDC' })).toBe(
+      '7.32',
+    );
+    expect(earnUtils.extractAmountFromText(undefined)).toBe('0');
+    expect(earnUtils.extractAmountFromText({ text: 'USDC' })).toBe('0');
+  });
+
+  it('writes counted zeros back before reading', () => {
+    expect(
+      earnUtils.extractAmountFromText({
+        text: '0.0<subscripts>5</subscripts>182 WBTC',
+      }),
+    ).toBe('0.00000182');
+    expect(earnUtils.extractAmountFromText({ text: '0.0₇918 ETH' })).toBe(
+      '0.0000000918',
+    );
+    expect(earnUtils.expandCountedZeros('0.0₁₂3')).toBe('0.0000000000003');
+    expect(earnUtils.expandCountedZeros('1.25 USDC')).toBe('1.25 USDC');
+  });
+
+  it('leaves a count that is no amount as it is', () => {
+    expect(
+      earnUtils.expandCountedZeros('0.0<subscripts>999</subscripts>1'),
+    ).toBe('0.0<subscripts>999</subscripts>1');
+  });
+});
+
 describe('earnUtils USD.AI provider behavior', () => {
   it('recognizes usdai as a vault-based queued-withdrawal provider on Arbitrum', () => {
     expect(earnUtils.getEarnProviderEnumKey('usdai')).toBe('USDai');
