@@ -120,6 +120,18 @@ it('keeps the existing grouped-header capsule spacing', () => {
   expect(screen.getByTestId('capsule-inset').dataset.px).toBe('$1.5');
 });
 
+it('drops the inset for a child that fills the capsule', () => {
+  render(
+    <GlassButtonCapsule circular flush>
+      Filled button
+    </GlassButtonCapsule>,
+  );
+  expect(screen.getByTestId('capsule-inset').dataset).toMatchObject({
+    px: '$0',
+    py: '$0',
+  });
+});
+
 it('keeps the original close control and context when glass is unavailable', () => {
   mockGlassAvailable = false;
   const onClose = jest.fn();

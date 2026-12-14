@@ -53,6 +53,41 @@ export const DESKTOP_HEADER_TRIGGER_PROPS: IXStackProps = {
   },
 };
 
+// Phone home header: the search and network triggers are the round pill
+// itself, so the whole pill presses. Without Liquid Glass the trigger draws
+// the 40 gray pill and its press tint; in a glass capsule it fills the 44
+// capsule edge to edge and leaves the look and the press to the glass.
+export type IHomeHeaderPill = 'plain' | 'glass';
+export const HOME_HEADER_PILL_SIZE: Record<IHomeHeaderPill, number> = {
+  plain: 40,
+  glass: 44,
+};
+const HOME_HEADER_PILL_SHAPE: IXStackProps = {
+  p: 0,
+  px: '$2',
+  m: 0,
+  justifyContent: 'center',
+  borderRadius: '$full',
+};
+export const HOME_HEADER_PILL_TRIGGER_PROPS: Record<
+  IHomeHeaderPill,
+  IXStackProps
+> = {
+  plain: {
+    ...HOME_HEADER_PILL_SHAPE,
+    h: HOME_HEADER_PILL_SIZE.plain,
+    minWidth: HOME_HEADER_PILL_SIZE.plain,
+    bg: '$bgStrong',
+    hoverStyle: { bg: '$bgStrongHover' },
+    pressStyle: { bg: '$bgStrongActive' },
+  },
+  glass: {
+    ...HOME_HEADER_PILL_SHAPE,
+    h: HOME_HEADER_PILL_SIZE.glass,
+    minWidth: HOME_HEADER_PILL_SIZE.glass,
+  },
+};
+
 // A 44 target around the 34 high medium tertiary button.
 const TERTIARY_TRIGGER_HIT_SLOP = { top: 5, bottom: 5 };
 // The chevron sits right after the name and the fill ends 2 past it, so the
