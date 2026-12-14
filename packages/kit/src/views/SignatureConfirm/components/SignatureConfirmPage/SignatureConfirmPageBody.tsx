@@ -7,13 +7,14 @@ import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import {
   HeightTransition,
   Icon,
+  ScrollView,
   SizableText,
   Skeleton,
   XStack,
   YStack,
   useTheme,
 } from '@onekeyhq/components';
-import type { ISizableTextProps } from '@onekeyhq/components';
+import type { IScrollViewRef, ISizableTextProps } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
@@ -21,12 +22,14 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { openExplorerAddressUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EParseTxComponentType,
   ETransferDirection,
 } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
+import { SignatureConfirmTestIDs } from '../../testIDs';
 import { formatHeroAmount } from '../../utils/exactAmount';
 import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
 import {
@@ -285,6 +288,10 @@ function MessageFields({
   );
 }
 
+// The tallest a message stands before it scrolls in its card: about half of what the page shows, so the site, network
+// and account under it stay in view however long it is.
+const MESSAGE_MAX_HEIGHT = 280;
+
 // A message reads as written, on a card: text in the page's type, typed data field by field under its type and app, and
 // bytes that aren't text in mono; the footer's card says nobody could read them (T1.12).
 export function SignatureConfirmMessage({
@@ -292,6 +299,7 @@ export function SignatureConfirmMessage({
 }: {
   content: ISignatureConfirmMessageContent;
 }) {
+  const scrollRef = useRef<IScrollViewRef>(null);
   let body: ReactNode;
   if (content.kind === 'text') {
     body = (
@@ -324,9 +332,35 @@ export function SignatureConfirmMessage({
       </>
     );
   }
+  // A longer one scrolls in the card, under its edge, with the bar the findings card scrolls with, so it shows there is
+  // more. On the web a thin one in the card's right padding (its look is the web CSS's, by this testID), the words kept
+  // where they were; Android's stays, iOS's comes up for a moment. Android scrolls a scroll view inside the page's only
+  // when let to.
   return (
-    <YStack borderRadius="$3" bg="$bgSubdued" px="$3.5" py="$3" gap="$3">
-      {body}
+    <YStack borderRadius="$3" bg="$bgSubdued" overflow="hidden">
+      <ScrollView
+        ref={scrollRef}
+        testID={SignatureConfirmTestIDs.MessageConfirmMessage}
+        maxHeight={MESSAGE_MAX_HEIGHT}
+        mr={platformEnv.isNative ? undefined : '$1'}
+        showsVerticalScrollIndicator
+        persistentScrollbar
+        nestedScrollEnabled
+        onContentSizeChange={
+          platformEnv.isNative
+            ? () => scrollRef.current?.flashScrollIndicators()
+            : undefined
+        }
+      >
+        <YStack
+          pl="$3.5"
+          pr={platformEnv.isNative ? '$3.5' : '$1.5'}
+          py="$3"
+          gap="$3"
+        >
+          {body}
+        </YStack>
+      </ScrollView>
     </YStack>
   );
 }
