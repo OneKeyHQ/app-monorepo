@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -188,7 +189,9 @@ function StockTokenInfoContent({
           testID="stock-token-info-shares"
         >
           <InfoValueText>
-            {[sharesPerToken, ticker].filter(Boolean).join(' ')}
+            {[new BigNumber(sharesPerToken).decimalPlaces(6).toFixed(), ticker]
+              .filter(Boolean)
+              .join(' ')}
           </InfoValueText>
         </InfoRow>
       ) : null}

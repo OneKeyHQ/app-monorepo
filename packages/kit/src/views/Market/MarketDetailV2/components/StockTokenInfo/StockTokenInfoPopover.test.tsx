@@ -171,17 +171,23 @@ describe('StockTokenInfoPopover shares', () => {
     },
   );
 
-  it.each(['1', '0.9985', ' 0.12345678901234567890123456789 '])(
-    'displays valid conversion ratio %p without losing precision',
-    (ratio) => {
+  it.each([
+    ['1', '1'],
+    ['0.9985', '0.9985'],
+    ['1.001135424170860199', '1.001135'],
+    [' 0.12345678901234567890123456789 ', '0.123457'],
+    ['2.5000004', '2.5'],
+  ])(
+    'displays conversion ratio %p rounded to at most 6 decimals as %p',
+    (ratio, shown) => {
       useStockDetailMock.mockReturnValue({
         selectedTokenVariant: { ...variant, tokenToAssetRatio: ratio },
         stockId: 'AAPL',
       });
       render(<StockTokenInfoPopover label="$319.97" />);
-      expect(
-        screen.getByTestId('stock-token-info-shares').textContent,
-      ).toContain(`${ratio.trim()} AAPL`);
+      expect(screen.getByTestId('stock-token-info-shares').textContent).toBe(
+        `market.shares_per_token${shown} AAPL`,
+      );
     },
   );
 });
