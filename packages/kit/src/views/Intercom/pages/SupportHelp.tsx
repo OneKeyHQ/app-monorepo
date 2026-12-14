@@ -33,6 +33,7 @@ import type {
 import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
+import { SupportPageHeader } from '../components/SupportPageHeader';
 import { SupportSessionBoundary } from '../components/SupportSessionBoundary';
 import { useSupportResource } from '../hooks/useSupportResource';
 
@@ -214,7 +215,7 @@ function SupportHelpContent({
   }
   return (
     <Page>
-      <Page.Header
+      <SupportPageHeader
         title={intl.formatMessage({ id: ETranslations.settings_help_center })}
       />
       <Page.Body>
