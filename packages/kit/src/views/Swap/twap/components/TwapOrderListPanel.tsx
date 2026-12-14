@@ -9,6 +9,7 @@ import {
   Notice,
   Progress,
   ScrollView,
+  SegmentControl,
   SizableText,
   Stack,
   XStack,
@@ -294,6 +295,21 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
   );
 });
 
+function TwapOrdersEmpty() {
+  const intl = useIntl();
+  return (
+    <Empty
+      illustration="Orders"
+      title={intl.formatMessage({
+        id: ETranslations.Limit_order_history_empty,
+      })}
+      description={intl.formatMessage({
+        id: ETranslations.Limit_order_history_empty_content,
+      })}
+    />
+  );
+}
+
 export const TwapOrderList = memo(function TwapOrderList({
   type,
   orders,
@@ -305,20 +321,10 @@ export const TwapOrderList = memo(function TwapOrderList({
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
-  const intl = useIntl();
-
   if (!orders.length) {
     return (
       <YStack py="$8" alignItems="center" justifyContent="center">
-        <Empty
-          illustration="Orders"
-          title={intl.formatMessage({
-            id: ETranslations.Limit_order_history_empty,
-          })}
-          description={intl.formatMessage({
-            id: ETranslations.Limit_order_history_empty_content,
-          })}
-        />
+        <TwapOrdersEmpty />
       </YStack>
     );
   }
@@ -340,6 +346,61 @@ export const TwapOrderList = memo(function TwapOrderList({
             onPress={onOrderPress}
           />
         ),
+      )}
+    </YStack>
+  );
+});
+
+// Order history dialog body. Same layout as the Limit order dialog
+// (LimitOrderListModal): full-width segment control and no outer card, so
+// switching the dialog's order type does not change its frame.
+export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
+  openOrders,
+  historyOrders,
+  warningsByOrderId,
+  onOrderPress,
+}: {
+  openOrders: ISwapTwapLocalOrder[];
+  historyOrders: ISwapTwapLocalOrder[];
+  warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
+  onOrderPress: (order: ISwapTwapLocalOrder) => void;
+}) {
+  const intl = useIntl();
+  const [activeTab, setActiveTab] = useState<ITwapOrderPanelTab>('open');
+  const orders = activeTab === 'open' ? openOrders : historyOrders;
+
+  return (
+    <YStack px="$4" pt="$2" gap="$4" flex={1}>
+      <SegmentControl
+        w="100%"
+        fullWidth
+        options={[
+          {
+            label: intl.formatMessage({ id: ETranslations.Limit_open_order }),
+            value: 'open',
+          },
+          {
+            label: intl.formatMessage({
+              id: ETranslations.Limit_order_history,
+            }),
+            value: 'history',
+          },
+        ]}
+        onChange={(value) => setActiveTab(value as ITwapOrderPanelTab)}
+        value={activeTab}
+      />
+      {/* The Limit dialog shows its empty state without extra padding. */}
+      {orders.length ? (
+        <ScrollView flex={1} showsVerticalScrollIndicator={false}>
+          <TwapOrderList
+            type={activeTab}
+            orders={orders}
+            warningsByOrderId={warningsByOrderId}
+            onOrderPress={onOrderPress}
+          />
+        </ScrollView>
+      ) : (
+        <TwapOrdersEmpty />
       )}
     </YStack>
   );

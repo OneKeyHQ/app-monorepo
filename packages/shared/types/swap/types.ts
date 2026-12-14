@@ -108,6 +108,7 @@ export enum ESwapQuoteKind {
 }
 
 export enum ESwapQuoteSource {
+  EARN = 'earn',
   MARKET = 'Market',
   SWEEP = 'Sweep',
 }
@@ -374,7 +375,9 @@ export interface IFetchTokensParams {
   isAllNetworkFetchAccountTokens?: boolean;
   throwOnError?: boolean;
   isTokenListPrefetch?: boolean;
-  tokenListPriority?: 'foreground' | 'background';
+  // 'unqueued' skips the shared token list queue. Only for reads asked once
+  // per network and account and shared through a cache.
+  tokenListPriority?: 'foreground' | 'background' | 'unqueued';
   lpToken?: boolean;
   currency?: string;
 }
@@ -684,6 +687,11 @@ export interface ISwapGasInfo {
   gasAccountQuote?: IGasAccountQuote;
   gasAccountScenarioReason?: string;
   gasAccountSkipReason?: string;
+  // Client-side mark on the later legs of a sequence whose first leg holds a
+  // Gas Account quote (OK-68612): that one quote funds the wallet for every
+  // leg, so this leg's fee is not the user's to cover although its own
+  // estimate reads `payer: 'user'` and it is broadcast without a quoteId.
+  gasAccountSequenceFunded?: boolean;
   // Raw megafuel eligibility kept for the external-wallet promo hint
   // (OK-61254). The effective sponsor state above is stripped at the estimate
   // source for external-wallet accounts — they always pay the real fee — but

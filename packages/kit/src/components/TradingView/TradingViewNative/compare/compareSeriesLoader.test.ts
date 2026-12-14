@@ -698,6 +698,88 @@ describe('TradingViewNative compare series loader', () => {
     }
   });
 
+  describe('status of the first read', () => {
+    const latest = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+    const candles = { points: [candle(latest, 50)], total: 1 };
+
+    function createLoader(
+      fetchHistory: ITradingViewNativeDataProvider['fetchHistory'],
+    ) {
+      mockProvider.current = {
+        fetchHistory,
+        getHistoryRequestCandleCount: () => 100,
+        hasMoreHistory: () => false,
+        isReady: true,
+        key: 'test',
+        subscribeRealtime: jest.fn(),
+        supportsRealtime: false,
+      };
+      const loader = new TradingViewNativeCompareSeriesLoader(
+        { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+        'hyperliquid:mainnet:ETH',
+      );
+      return { getStatus: () => loader.getSnapshot('60').status, loader };
+    }
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('is ready once it is answered, also with no candles', async () => {
+      const { getStatus, loader } = createLoader(async () => ({
+        points: [],
+        total: 0,
+      }));
+      expect(getStatus()).toBe('idle');
+      loader.sync({ blocks: [], interval: HOUR_INTERVAL });
+      expect(getStatus()).toBe('loading');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(loader.getSnapshot('60')).toMatchObject({
+        points: [],
+        status: 'ready',
+      });
+      loader.dispose();
+    });
+
+    it('tells at once that it failed and is sent again', async () => {
+      const fetchHistory = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue(candles);
+      const { getStatus, loader } = createLoader(fetchHistory);
+      loader.sync({ blocks: [], interval: HOUR_INTERVAL });
+      const listener = jest.fn();
+      loader.subscribe(listener);
+      await jest.advanceTimersByTimeAsync(0);
+      // The next send is a second away.
+      expect(fetchHistory).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(getStatus()).toBe('retrying');
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(fetchHistory).toHaveBeenCalledTimes(2);
+      expect(getStatus()).toBe('ready');
+      // A later read has not failed yet.
+      loader.refreshLatest();
+      expect(getStatus()).toBe('loading');
+      loader.dispose();
+    });
+
+    it('tells at once that a rate limit holds it back', async () => {
+      const { getStatus, loader } = createLoader(({ onRateLimitWait }) => {
+        onRateLimitWait?.(5000);
+        return new Promise(() => undefined);
+      });
+      loader.sync({ blocks: [], interval: HOUR_INTERVAL });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getStatus()).toBe('retrying');
+      loader.dispose();
+    });
+  });
+
   it('sends no request once disposed during a retry wait', async () => {
     jest.useFakeTimers();
     try {

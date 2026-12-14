@@ -74,6 +74,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ],
   filterSwapHistoryPendingList: (items: unknown[]) => items,
 }));
+jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () => ({
+  useHandleAppStateActive: jest.fn(),
+}));
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -372,6 +376,52 @@ describe('PreSwapDialogContent approval failure result', () => {
 });
 
 describe('PreSwapDialogContent analytics integration', () => {
+  it('resumes the original quote deadline after a batch fee change', async () => {
+    jest.useFakeTimers();
+    try {
+      const initial = makeState();
+      initial.preSwapData.supportPreBuild = false;
+      initial.steps[0].type = ESwapStepType.BATCH_APPROVE_SWAP;
+      if (initial.quoteResult) initial.quoteResult.expiredTime = 10;
+      const onConfirm = jest.fn(() => {
+        mockSetReviewState((prev) => ({
+          ...prev,
+          preSwapData: {
+            ...prev.preSwapData,
+            reviewRequiresConfirmation: true,
+          },
+        }));
+      });
+      const refresh = jest.fn(async () => {});
+      render(
+        <StateProvider initialState={initial}>
+          <PreSwapDialogContent
+            onConfirm={onConfirm}
+            refreshReviewQuote={refresh}
+            onDone={jest.fn()}
+            preSwapBeforeStepActions={jest.fn()}
+            preSwapStepsStart={jest.fn()}
+          />
+        </StateProvider>,
+      );
+      act(() => {
+        jest.advanceTimersByTime(8000);
+      });
+      fireEvent.click(screen.getByTestId('swap-btn'));
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      act(() => {
+        jest.advanceTimersByTime(2000);
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('swap-btn'));
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it.each([
     { isSwapPro: true, protocol: EProtocolOfExchange.LIMIT, category: 'Pro' },
     {
