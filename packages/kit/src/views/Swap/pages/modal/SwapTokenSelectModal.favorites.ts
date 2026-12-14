@@ -73,12 +73,20 @@ export type ISwapFavoriteListing = {
 export function buildSwapFavoriteAssetListing({
   asset,
   variants,
-}: Pick<IMarketAssetDetailData, 'asset' | 'variants'>): ISwapFavoriteListing {
+  selectedVariant,
+}: Pick<IMarketAssetDetailData, 'asset' | 'variants'> &
+  Partial<
+    Pick<IMarketAssetDetailData, 'selectedVariant'>
+  >): ISwapFavoriteListing {
+  let resolvedVariants = variants;
+  if (resolvedVariants.length === 0 && selectedVariant) {
+    resolvedVariants = [selectedVariant];
+  }
   return {
     symbol: asset.symbol,
     name: asset.name,
     logoURI: asset.logoUrl || undefined,
-    tokens: variants.map((variant) => ({
+    tokens: resolvedVariants.map((variant) => ({
       favorite: {
         chainId: variant.networkId,
         contractAddress: variant.tokenAddress,
@@ -229,18 +237,6 @@ export function findSwapFavoriteToken(
       ? networkTokens.find((token) => token.isNative)
       : undefined)
   );
-}
-
-/** Token metadata without the fields that belong to one account. */
-export function stripSwapTokenAccountFields(token: ISwapToken): ISwapToken {
-  const {
-    balanceParsed: _balanceParsed,
-    fiatValue: _fiatValue,
-    accountAddress: _accountAddress,
-    reservationValue: _reservationValue,
-    ...metadata
-  } = token;
-  return metadata;
 }
 
 export type ISwapFavoriteGroupMember = {

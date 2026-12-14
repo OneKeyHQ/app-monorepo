@@ -17,6 +17,7 @@ const featureOrder = [
   EPrimeFeatures.BulkCopyAddresses,
   EPrimeFeatures.HistoryExport,
   EPrimeFeatures.DAppTranslate,
+  EPrimeFeatures.PrioritySupport,
   EPrimeFeatures.Notifications,
 ];
 
@@ -47,7 +48,7 @@ describe.each([
     });
   });
 
-  it('preserves all ten benefits in their existing order', () => {
+  it('lists priority support second to last', () => {
     expect(utils.PRIME_FEATURE_INTROS.map(({ id }) => id)).toEqual(
       featureOrder,
     );

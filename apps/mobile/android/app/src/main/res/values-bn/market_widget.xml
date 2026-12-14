@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">বন্ধ</string>
     <string name="market_widget_stock_chart">চার্ট</string>
     <string name="market_widget_asset">সম্পদ</string>
+    <string name="market_widget_refresh">রিফ্রেশ</string>
 </resources>

@@ -25,7 +25,6 @@ import {
   getSwapTwapTotalDurationSeconds,
   validateSwapTwapForm,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
-import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   SWAP_TWAP_MAX_PARTS,
   SWAP_TWAP_MIN_INTERVAL_SECONDS,
@@ -48,6 +47,22 @@ const TWAP_QUOTE_POLL_MS = 15_000;
 // Zero address fallback allows previewing quotes before wallet connection.
 const PREVIEW_FALLBACK_EVM_ADDRESS =
   '0x000000000000000000000000000000000000dEaD';
+
+// "To" as the form shows it: rounded down to at most 6 places (8 under
+// 0.0001), never past the token's own decimals.
+function formatTwapToAmountForInput(amount: string, decimals: number) {
+  const rawBn = new BigNumber(amount);
+  if (!rawBn.isFinite()) {
+    return '';
+  }
+  const maxDisplayDecimals = Math.min(
+    decimals,
+    rawBn.gt(0) && rawBn.lt(0.0001) ? 8 : 6,
+  );
+  return rawBn
+    .decimalPlaces(maxDisplayDecimals, BigNumber.ROUND_DOWN)
+    .toFixed();
+}
 
 export function useSwapTwapQuote({
   paused = false,
@@ -75,11 +90,75 @@ export function useSwapTwapQuote({
     useSwapTwapPriceProtectionConfirmedAtom();
   const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
 
-  const [quote, setQuote] = useState<ISwapTwapQuoteResult | undefined>(
-    undefined,
-  );
+  const [quoteState, setQuoteState] = useState<
+    | {
+        quote: ISwapTwapQuoteResult;
+        pairKey: string;
+        contextKey: string;
+        fromAmount: string;
+      }
+    | undefined
+  >(undefined);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState<string | undefined>(undefined);
+
+  const pairKey = [
+    fromToken?.networkId ?? '',
+    fromToken?.contractAddress?.toLowerCase() ?? '',
+    Boolean(fromToken?.isNative),
+    toToken?.networkId ?? '',
+    toToken?.contractAddress?.toLowerCase() ?? '',
+    Boolean(toToken?.isNative),
+  ].join('|');
+  const contextKey = [
+    pairKey,
+    fromTokenAmount.value,
+    numberOfParts,
+    intervalSeconds,
+    priceProtectionPercent,
+    fromAddressInfo.address?.toLowerCase() ?? '',
+    toAddressInfo.address?.toLowerCase() ?? '',
+  ].join('|');
+  // `quote` answers the form as it stands, so review never runs on numbers from
+  // an earlier amount or schedule. `displayQuote` also covers the moment a
+  // change is being re-quoted: the last answer for the same pair stays on
+  // screen instead of blanking out and coming back.
+  const quote =
+    quoteState?.contextKey === contextKey ? quoteState.quote : undefined;
+  const displayQuote = useMemo(
+    () =>
+      quoteState?.pairKey === pairKey
+        ? {
+            ...quoteState.quote,
+            // The rate is read from the quote's own amounts. Without its
+            // amount the card would divide the old result by the new input.
+            fromAmount: quoteState.quote.fromAmount ?? quoteState.fromAmount,
+          }
+        : undefined,
+    [pairKey, quoteState],
+  );
+  // TWAP quotes take seconds, so while a new amount is being re-quoted "to"
+  // follows the form at the last quoted rate rather than pairing the new
+  // amount with the old result.
+  const displayToAmount = useMemo(() => {
+    const quotedTo = displayQuote?.toAmount;
+    if (!quotedTo || quote) {
+      return quotedTo;
+    }
+    // Multiply before dividing: the ratio of a tiny amount to the quoted one
+    // can round to 0.
+    const estimate = new BigNumber(quotedTo)
+      .multipliedBy(fromTokenAmount.value)
+      .dividedBy(quoteState?.fromAmount ?? '');
+    return estimate.isFinite() && estimate.gte(0)
+      ? estimate.toFixed()
+      : undefined;
+  }, [
+    displayQuote?.toAmount,
+    fromTokenAmount.value,
+    quote,
+    quoteState?.fromAmount,
+  ]);
 
   const isTwapActive = swapTypeSwitch === ESwapTabSwitchType.TWAP;
 
@@ -213,7 +292,6 @@ export function useSwapTwapQuote({
       !fromToken ||
       !toToken ||
       fromToken.networkId !== toToken.networkId ||
-      checkWrappedTokenPair({ fromToken, toToken }) ||
       !amount.isFinite() ||
       amount.lte(0) ||
       !Number.isInteger(numberOfParts) ||
@@ -241,20 +319,6 @@ export function useSwapTwapQuote({
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  const contextKey = [
-    fromToken?.networkId ?? '',
-    fromToken?.contractAddress?.toLowerCase() ?? '',
-    Boolean(fromToken?.isNative),
-    toToken?.networkId ?? '',
-    toToken?.contractAddress?.toLowerCase() ?? '',
-    Boolean(toToken?.isNative),
-    fromTokenAmount.value,
-    numberOfParts,
-    intervalSeconds,
-    priceProtectionPercent,
-    fromAddressInfo.address?.toLowerCase() ?? '',
-    toAddressInfo.address?.toLowerCase() ?? '',
-  ].join('|');
   const prevContextKeyRef = useRef(contextKey);
 
   const clearPollTimer = useCallback(() => {
@@ -296,20 +360,19 @@ export function useSwapTwapQuote({
         if (requestId !== requestIdRef.current) {
           return;
         }
-        setQuote(res);
+        setQuoteState(
+          res
+            ? {
+                quote: res,
+                pairKey,
+                contextKey,
+                fromAmount: fromTokenAmount.value,
+              }
+            : undefined,
+        );
         if (res?.toAmount) {
-          const rawBn = new BigNumber(res.toAmount);
-          const maxDisplayDecimals = Math.min(
-            toToken.decimals,
-            rawBn.gt(0) && rawBn.lt(0.0001) ? 8 : 6,
-          );
-          const formattedTo = rawBn.isFinite()
-            ? rawBn
-                .decimalPlaces(maxDisplayDecimals, BigNumber.ROUND_DOWN)
-                .toFixed()
-            : '';
           setToTokenAmount({
-            value: formattedTo,
+            value: formatTwapToAmountForInput(res.toAmount, toToken.decimals),
             isInput: false,
           });
         } else if (!silent) {
@@ -329,7 +392,7 @@ export function useSwapTwapQuote({
           error instanceof Error ? error.message : String(error ?? '');
         setQuoteError(message);
         if (!silent) {
-          setQuote(undefined);
+          setQuoteState(undefined);
           setToTokenAmount({
             value: '',
             isInput: false,
@@ -349,6 +412,7 @@ export function useSwapTwapQuote({
     [
       canFetchQuote,
       clearPollTimer,
+      contextKey,
       fromAddressInfo.accountInfo?.account?.id,
       fromAddressInfo.address,
       fromToken,
@@ -356,6 +420,7 @@ export function useSwapTwapQuote({
       intervalSeconds,
       isFocused,
       numberOfParts,
+      pairKey,
       paused,
       priceProtectionPercent,
       setToTokenAmount,
@@ -378,7 +443,7 @@ export function useSwapTwapQuote({
     if (!canFetchQuote) {
       requestIdRef.current += 1;
       clearPollTimer();
-      setQuote(undefined);
+      setQuoteState(undefined);
       setQuoteError(undefined);
       setQuoteLoading(false);
       setToTokenAmount({
@@ -391,8 +456,12 @@ export function useSwapTwapQuote({
     if (contextChanged) {
       requestIdRef.current += 1;
       setQuoteLoading(false);
-      setQuote(undefined);
       setQuoteError(undefined);
+      // A quote only answers the form it was fetched for. Once the form moves
+      // on it stays for display, even if the form later returns to it.
+      setQuoteState((prev) =>
+        prev?.contextKey ? { ...prev, contextKey: '' } : prev,
+      );
     }
 
     if (paused || !isFocused) {
@@ -424,7 +493,7 @@ export function useSwapTwapQuote({
     if (!isTwapActive) {
       return;
     }
-    if (!canFetchQuote || !quote?.toAmount || !toToken) {
+    if (!canFetchQuote || !displayToAmount || !toToken) {
       if (!quoteLoading) {
         setToTokenAmount((prev) =>
           prev.value === '' && !prev.isInput
@@ -434,14 +503,10 @@ export function useSwapTwapQuote({
       }
       return;
     }
-    const rawBn = new BigNumber(quote.toAmount);
-    const maxDisplayDecimals = Math.min(
+    const formattedTo = formatTwapToAmountForInput(
+      displayToAmount,
       toToken.decimals,
-      rawBn.gt(0) && rawBn.lt(0.0001) ? 8 : 6,
     );
-    const formattedTo = rawBn.isFinite()
-      ? rawBn.decimalPlaces(maxDisplayDecimals, BigNumber.ROUND_DOWN).toFixed()
-      : '';
     setToTokenAmount((prev) =>
       prev.value === formattedTo && !prev.isInput
         ? prev
@@ -449,8 +514,8 @@ export function useSwapTwapQuote({
     );
   }, [
     canFetchQuote,
+    displayToAmount,
     isTwapActive,
-    quote?.toAmount,
     quoteLoading,
     setToTokenAmount,
     toToken,
@@ -478,6 +543,8 @@ export function useSwapTwapQuote({
     rateInverted,
     setRateInverted,
     quote,
+    displayQuote,
+    displayToAmount,
     quoteLoading,
     quoteError,
     formError,

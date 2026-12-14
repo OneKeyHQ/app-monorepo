@@ -14,8 +14,8 @@ import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 import { resolveEarnFundingTxOutcome } from '../../tasks/earnFundingTxOutcome';
 
 import {
+  EarnFundingUnavailableError,
   completeEarnFunding,
-  holdEarnFundingSend,
   recoverEarnFundingDestination,
   refreshEarnFunding,
   releaseEarnFunding,
@@ -98,8 +98,8 @@ export async function reconcileEarnFundingContinuation({
       return 'failed' as const;
     }
     // History's status of a replaced hash says nothing of the one that runs.
-    // An unreplaced send may advance once History confirms success, while any
-    // failure release below still requires a finalized revert receipt.
+    // An unreplaced send may advance once History confirms success, while a
+    // failure release below goes by the send's own receipt.
     const latest = await refreshEarnFunding(depositKey);
     if (
       latest?.status !== 'submitted' ||
@@ -146,12 +146,17 @@ export async function reconcileEarnFundingContinuation({
     : ('pending' as const);
 }
 
-/** Keeps the source receipt reserved until its destination confirms on-chain. */
+/**
+ * Ties a deposit to the funded receipt it spends, until the deposit confirms
+ * on-chain. Only a safe cancellation frees the receipt. An uncertain send
+ * keeps the original reservation for recovery or a late acceptance.
+ */
 export function reserveEarnFundingContinuation({
   depositKey,
   amount,
   fundingKey,
   fundingTxId,
+  multiStep,
   accountId,
   networkId,
   accountAddress,
@@ -159,6 +164,8 @@ export function reserveEarnFundingContinuation({
   amount: string;
   fundingKey: string;
   fundingTxId: string;
+  // A multi-step caller verifies its own output and consumes the source atomically.
+  multiStep?: { group: string; approval: boolean };
 }) {
   if (
     !depositKey ||
@@ -170,51 +177,56 @@ export function reserveEarnFundingContinuation({
     !accountAddress
   )
     return undefined;
-  const reservation = reserveEarnFunding(depositKey, {
-    amount,
-    source: { scope: fundingKey, txId: fundingTxId },
-  });
+  const reserve = () =>
+    reserveEarnFunding(depositKey, {
+      amount,
+      ...(multiStep ? { group: multiStep.group } : {}),
+      source: { scope: fundingKey, txId: fundingTxId },
+    });
+  let reservation = reserve();
   if (!reservation) return undefined;
 
-  let cancelled = false;
-  let uncertain = false;
   let acceptedTxId: string | undefined;
   let claim: Promise<void> | undefined;
-  let release: Promise<void> | undefined;
-  // Keep tracking the active send from before the claim until confirmation ends.
-  let liveSend: Promise<() => void> | undefined;
-  const endLiveSend = () => {
-    const held = liveSend;
-    liveSend = undefined;
-    void held?.then((releaseHold) => releaseHold());
-  };
+  let uncertain = false;
+  let ending: Promise<void> | undefined;
   const accepted = new Map<string, Promise<void>>();
   const sentNonces = new Map<string, number>();
-  const startClaim = (recovery?: IEarnDestinationRecovery) => {
-    if (cancelled)
-      throw new OneKeyLocalError('Earn funding continuation was cancelled');
+  const startClaim = async (recovery?: IEarnDestinationRecovery) => {
+    if (ending) {
+      await ending.catch(() => undefined);
+      if (uncertain) {
+        // A late acceptance belongs to the original persisted claim.
+        if (!recovery) return claim;
+        throw new EarnFundingUnavailableError('Earn funding is still pending');
+      }
+      ending = undefined;
+      claim = undefined;
+      reservation = reserve();
+    }
+    if (!reservation)
+      throw new EarnFundingUnavailableError(
+        'Earn funding is already pending or unavailable',
+      );
     claim ??= reservation.markUnknown(undefined, undefined, recovery);
     return claim;
   };
-  const onSafeCancel = () => {
+  const end = (keepStoredClaim: boolean) => {
     if (acceptedTxId) return Promise.resolve();
-    cancelled = true;
-    release ??= (async () => {
+    if (keepStoredClaim) uncertain = true;
+    const held = reservation;
+    const pendingClaim = claim;
+    ending ??= (async () => {
+      let claimed = Boolean(pendingClaim);
       try {
-        await claim;
+        await pendingClaim;
       } catch {
-        // A failed claim can still leave a local reservation to release.
+        claimed = false;
       }
-      try {
-        await reservation.release({ retrySafeCancel: true });
-      } finally {
-        endLiveSend();
-      }
-    })().catch((error: unknown) => {
-      release = undefined;
-      throw error;
-    });
-    return release;
+      if (keepStoredClaim && claimed) held?.abandon();
+      else await held?.release();
+    })();
+    return ending;
   };
   return {
     beforeSend: async (params?: {
@@ -224,42 +236,26 @@ export function reserveEarnFundingContinuation({
         params?.unsignedTxs?.length === 1 ? params.unsignedTxs[0] : undefined;
       if (
         !tx?.uuid?.trim() ||
-        tx.approveInfo ||
+        Boolean(tx.approveInfo) !== Boolean(multiStep?.approval) ||
         (tx.accountId && tx.accountId !== accountId) ||
         (tx.networkId && tx.networkId !== networkId)
       )
         throw new OneKeyLocalError('Missing destination transaction identity');
       const order = toEarnFundingOrder(tx.stakingInfo?.orderId, tx.stakingInfo);
-      liveSend ??= holdEarnFundingSend(depositKey);
-      try {
-        await liveSend;
-        await startClaim({
-          uuid: tx.uuid,
-          accountId,
-          networkId,
-          accountAddress,
-          ...(order ? { order } : {}),
-        });
-        if (cancelled)
-          throw new OneKeyLocalError('Earn funding continuation was cancelled');
-      } catch (error) {
-        endLiveSend();
-        throw error;
-      }
+      await startClaim({
+        uuid: tx.uuid,
+        accountId,
+        networkId,
+        accountAddress,
+        ...(order ? { order } : {}),
+      });
     },
-    onSafeCancel,
-    onUncertain: () => {
-      uncertain = true;
-      // Runs the claim at once, as before; a cancelled guard rejects
-      const claimed = (async () => startClaim())();
-      void claimed.then(endLiveSend, endLiveSend);
-      return claimed;
-    },
-    onNotStarted: () => {
-      if (!claim && !uncertain) return onSafeCancel();
-      endLiveSend();
-      return Promise.resolve();
-    },
+    // Nothing was sent: the receipt is free again
+    onSafeCancel: () => end(false),
+    // A send may be out with no result. The stored claim keeps its uuid, so a
+    // hash found for it later is picked up without letting another send consume the same receipt
+    onUncertain: () => end(true),
+    onNotStarted: () => end(false),
     // The wallet's report of the destination it sent, before it is accepted:
     // its nonce lets a recheck rule History's replacements out (PR-30)
     onSent: (data: ISendTxOnSuccessData[]) => {
@@ -276,21 +272,15 @@ export function reserveEarnFundingContinuation({
         );
       const existing = accepted.get(id);
       if (existing) return existing;
-      if (cancelled)
-        return Promise.reject(
-          new OneKeyLocalError('Earn funding continuation was cancelled'),
-        );
       acceptedTxId = id;
       const operation = (async () => {
-        try {
-          await startClaim();
-          const nonce = sentNonces.get(id);
-          await (nonce === undefined
-            ? reservation.markSubmitted(id)
-            : reservation.markSubmitted(id, { nonce }));
-        } finally {
-          endLiveSend();
-        }
+        // Also for a hash that arrives after the receipt was let go
+        await startClaim();
+        const nonce = sentNonces.get(id);
+        await (nonce === undefined
+          ? reservation?.markSubmitted(id)
+          : reservation?.markSubmitted(id, { nonce }));
+        if (multiStep) return;
         void reconcileEarnFundingContinuation({
           depositKey,
           accountId,

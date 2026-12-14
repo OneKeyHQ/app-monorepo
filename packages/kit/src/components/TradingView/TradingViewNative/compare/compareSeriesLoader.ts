@@ -31,6 +31,8 @@ import type { ITradingViewNativeSource } from '../types';
 export type ITradingViewNativeCompareSeriesStatus =
   | 'idle'
   | 'loading'
+  // A read failed and is sent again; an error once none is left to send.
+  | 'retrying'
   | 'ready'
   | 'error';
 
@@ -71,6 +73,8 @@ interface IIntervalState {
   // A page failed; a heal goes on from it.
   fillFailed: boolean;
   isFilling: boolean;
+  // The read of the latest candles failed and is sent again.
+  isRetrying: boolean;
   latest: 'idle' | 'loading' | 'loaded' | 'failed';
   // Start of the live candles shown before a read first got through; no read
   // has covered the time from there.
@@ -260,7 +264,7 @@ export class TradingViewNativeCompareSeriesLoader {
     if (state.latest === 'failed') {
       status = 'error';
     } else if (state.latest !== 'loaded') {
-      status = 'loading';
+      status = state.isRetrying ? 'retrying' : 'loading';
     }
     const { covered, liveFrom, points } = state;
     return {
@@ -449,6 +453,7 @@ export class TradingViewNativeCompareSeriesLoader {
         fillFailed: false,
         interval,
         isFilling: false,
+        isRetrying: false,
         latest: 'idle',
         liveFrom: null,
         points: [],
@@ -468,12 +473,15 @@ export class TradingViewNativeCompareSeriesLoader {
   private async fetchPage({
     followsLatest,
     interval,
+    onRetryWait,
     signal,
     timeFrom,
     timeTo,
   }: {
     followsLatest?: boolean;
     interval: ITradingViewNativeKLineInterval;
+    /** A send failed, e.g. on a rate limit, and the next one waits. */
+    onRetryWait?: () => void;
     signal: AbortSignal;
     timeFrom: number;
     timeTo: number;
@@ -484,12 +492,14 @@ export class TradingViewNativeCompareSeriesLoader {
     };
     const response = await retryHistoryRequest({
       beforeAttempt: startRead,
+      beforeRetry: onRetryWait,
       request: () =>
         this.provider.fetchHistory({
           allowEarlierHistory: false,
           followsLatest,
           interval,
           onRateLimitRetry: startRead,
+          onRateLimitWait: onRetryWait,
           rateLimitRetries: this.rateLimitRetries,
           signal,
           timeFrom,
@@ -527,6 +537,7 @@ export class TradingViewNativeCompareSeriesLoader {
       return;
     }
     state.latest = 'loading';
+    state.isRetrying = false;
     this.emit();
     const { interval } = state;
     const { signal } = state.abortController;
@@ -539,6 +550,10 @@ export class TradingViewNativeCompareSeriesLoader {
       const { readSequence, response } = await this.fetchPage({
         followsLatest: true,
         interval,
+        onRetryWait: () => {
+          state.isRetrying = true;
+          this.emit();
+        },
         signal,
         timeFrom,
         timeTo,

@@ -49,6 +49,9 @@ jest.mock('@onekeyhq/components', () => {
       </div>
     );
   return {
+    HeightTransition: ({ children }: { children?: React.ReactNode }) => (
+      <div>{children}</div>
+    ),
     Icon: () => null,
     SizableText: Box,
     XStack: Box,
