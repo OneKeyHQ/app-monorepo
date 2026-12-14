@@ -4914,7 +4914,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     checkSeq?: number;
     accountId: string | null;
     approvalExchange?: ServiceHyperliquidExchange;
-    checkBuilderFee?: () => Promise<void>;
+    checkBuilderFee?: () => Promise<boolean>;
     statusDetails: IPerpsActiveAccountStatusDetails;
     includeExpiringAgent?: boolean;
     replaceAgent?: IAgentRotationParams;
@@ -5071,8 +5071,29 @@ export default class ServiceHyperliquid extends ServiceBase {
     // A fee grant survives a failed switch. Require a reusable agent or a free
     // slot before requesting it, then keep the final name check at submission.
     if (checkBuilderFee) {
-      await checkBuilderFee();
+      const feeJustApproved = await checkBuilderFee();
       if (!isCurrent()) return undefined;
+      // Another device can revoke or replace the selected grant during signing.
+      if (feeJustApproved && agentCredential) {
+        const { agentName, agentAddress } = agentCredential;
+        void this.fetchExtraAgentsWithCache.delete({ user: accountAddress });
+        const rows = await this.readFreshAgents(accountAddress);
+        if (!isCurrent()) return undefined;
+        if (
+          !rows.some(
+            (row) =>
+              row.name === agentName &&
+              row.address.toLowerCase() === agentAddress.toLowerCase() &&
+              (row.validUntil ?? Number.MAX_SAFE_INTEGER) > validThreshold,
+          )
+        ) {
+          throw new OneKeyLocalError(
+            appLocale.intl.formatMessage({
+              id: ETranslations.perp_active_agent_changed__msg,
+            }),
+          );
+        }
+      }
     }
     if (approvalExchange && agentNameToApprove) {
       await this.backgroundApi.servicePassword.ensureHyperLiquidAgentPasswordSessionReady();
@@ -5308,6 +5329,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     return { walletId, referenceAddress, referenceNetworkId };
   }
 
+  // Returns true only for a new approval. Existing grants update statusDetails only.
   private async checkBuilderFeeStatus({
     accountAddress,
     checkSeq,
@@ -5330,7 +5352,7 @@ export default class ServiceHyperliquid extends ServiceBase {
         userAddress: accountAddress,
         builderAddress: expectBuilderAddress,
       });
-      if (!this.isAccountStatusCheckCurrent(checkSeq)) return;
+      if (!this.isAccountStatusCheckCurrent(checkSeq)) return false;
       if (maxBuilderFee === expectMaxBuilderFee) {
         statusDetails.builderFeeOk = true;
       } else {
@@ -5364,9 +5386,11 @@ export default class ServiceHyperliquid extends ServiceBase {
           approveBuilderFeeResult.response.type === 'default'
         ) {
           statusDetails.builderFeeOk = true;
+          return true;
         }
       }
     }
+    return false;
   }
 
   async getUserApprovedMaxBuilderFee({

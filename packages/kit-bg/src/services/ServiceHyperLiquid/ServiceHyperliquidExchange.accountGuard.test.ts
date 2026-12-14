@@ -1158,6 +1158,45 @@ describe('ServiceHyperliquidExchange account guard', () => {
     return { checker, account, store, credential };
   }
 
+  it.each(['removed', 'replaced'])(
+    'keeps main signing if a reusable agent is %s during builder fee approval',
+    async (change) => {
+      const { checker, account, store, credential } = prepareSwitchWithAgent();
+      mockUserSettings = { signingModeByAddress: { [ADDRESS_A]: 'main' } };
+      await checker.checkPerpsAccountStatus();
+      mockTradingPrerequisites(checker, 0);
+      const row = {
+        name: credential.agentName,
+        address: credential.agentAddress,
+      };
+      mockExtraAgents
+        .mockResolvedValueOnce([row])
+        .mockResolvedValue(
+          change === 'removed' ? [] : [{ ...row, address: ADDRESS_B }],
+        );
+      const selection = { ...account, mode: 'agent' as const };
+      await expect(checker.enableTrading(selection)).rejects.toThrow(
+        ETranslations.perp_active_agent_changed__msg,
+      );
+      expect(
+        mockExchangeClients.flatMap((c) => c.approveBuilderFee.mock.calls),
+      ).toHaveLength(1);
+      expect(mockPersistSettings).not.toHaveBeenCalled();
+      expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
+      expect(await service.getAccount()).toBe(ADDRESS_A);
+      expect(
+        store.get(perpsActiveAccountStatusAtom.atom()).details?.signingMode,
+      ).toBe('main');
+
+      mockExtraAgents.mockResolvedValue([row]);
+      mockTradingPrerequisites(checker);
+      mockExtraAgents.mockClear();
+      await checker.enableTrading(selection);
+      expect(mockExtraAgents).toHaveBeenCalledTimes(1);
+      expect(await service.getAccount()).toBe(credential.agentAddress);
+    },
+  );
+
   it.each(['main', 'agent'] as const)(
     'blocks new orders during a switch to %s, restores the prior signer on write failure and permits retry',
     async (mode) => {
