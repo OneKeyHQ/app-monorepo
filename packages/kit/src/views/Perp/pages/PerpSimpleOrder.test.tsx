@@ -510,7 +510,8 @@ const mocks = {
     },
     perpsCommonConfigPersistAtom: { get: async () => ({ perpConfigCommon }) },
     perpsActiveAccountAtom: {
-      atom: () => atom({ accountAddress: activeAddress }),
+      atom: () =>
+        atom({ accountAddress: activeAddress, accountId: 'wallet-a' }),
       get: async () => ({ accountAddress: activeAddress }),
     },
     EJotaiContextStoreNames: { perps: 'perps' },
@@ -1599,9 +1600,15 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
-  it.each(['refresh', 'wallet', 'mode'])(
-    'keeps a Pro limit confirmation only for the original signer after a same-address %s update',
-    async (change) => {
+  it.each([
+    ['refresh', true],
+    ['wallet', true],
+    ['mode', true],
+    ['wallet', false],
+    ['mode', false],
+  ] as const)(
+    'only submits a Pro limit order for the reviewed signer after a same-address %s update (UI synced: %s)',
+    async (change, synced) => {
       const { showOrderConfirmDialog: show } = jest.requireActual<
         typeof import('../components/TradingPanel/modals/OrderConfirmModal')
       >('../components/TradingPanel/modals/OrderConfirmModal');
@@ -1625,14 +1632,21 @@ describe('Easy orders at the exchange SDK', () => {
       });
       const dialog = render(<>{dialogContent}</>);
       const confirm = dialog.getByTestId('perp-btn');
-      await act(async () =>
-        testStore.set(activeSignerAtom, {
-          accountId: 'wallet-a',
-          signingMode: 'main',
-        }),
-      );
-      expect(confirm.isConnected).toBe(change === 'refresh');
+      // The background already uses wallet-a/main. Extension pages can
+      // receive that update after the user presses Confirm.
+      if (synced) {
+        await act(async () =>
+          testStore.set(activeSignerAtom, {
+            accountId: 'wallet-a',
+            signingMode: 'main',
+          }),
+        );
+      }
+      expect(confirm.isConnected).toBe(!synced || change === 'refresh');
       await act(async () => fireEvent.click(confirm));
+      expect(orderOpen).toHaveBeenCalledTimes(
+        !synced || change === 'refresh' ? 1 : 0,
+      );
       expect(sdkOrder).toHaveBeenCalledTimes(change === 'refresh' ? 1 : 0);
       expect(dialog.queryByTestId('perp-btn')).toBeNull();
     },

@@ -39,6 +39,7 @@ import {
 import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
 import {
   EJotaiContextStoreNames,
+  type IPerpsOrderSigner,
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountStatusAtom,
   usePerpsCustomSettingsAtom,
@@ -183,6 +184,7 @@ export function useSubmitReviewedPerpsOrder(
       price: string;
       formData: ITradingFormData;
       expectedAccountAddress?: string;
+      expectedSigner?: IPerpsOrderSigner;
       tradingUiMode?: IPerpsTradingUiMode;
     }) => {
       let price = order.price;
@@ -313,10 +315,11 @@ function OrderConfirmContent({
     [perpsAccount],
   );
   // Another extension page can switch signers without changing the address.
-  const [openingSigner] = useState(() => ({
-    accountKey: currentAccountKey,
-    mode: details?.signingMode,
-  }));
+  const [openingSigner] = useState(() =>
+    perpsAccount.accountId && details?.signingMode
+      ? { accountId: perpsAccount.accountId, mode: details.signingMode }
+      : undefined,
+  );
   const currentAccountKeyRef = useRef(currentAccountKey);
   useLayoutEffect(() => {
     isDialogClosedRef.current = false;
@@ -331,7 +334,8 @@ function OrderConfirmContent({
   const selectionResolved = useIsPerpsAccountSelectionResolved();
   const accountMatchesSnapshot =
     (tradingUiMode !== 'simple' || selectionResolved) &&
-    currentAccountKey === openingSigner.accountKey &&
+    !!openingSigner &&
+    perpsAccount.accountId === openingSigner.accountId &&
     details?.signingMode === openingSigner.mode &&
     !!expectedAccountAddress &&
     perpsAccount.accountAddress?.toLowerCase() ===
@@ -361,6 +365,7 @@ function OrderConfirmContent({
   const { isSubmitting: atomIsSubmitting, handleConfirm: confirmOrder } =
     useOrderConfirm({
       expectedAccountAddress,
+      expectedSigner: openingSigner,
       onSuccess: () => {
         closeDialog();
       },
@@ -722,6 +727,7 @@ function OrderConfirmContent({
         shouldIgnore: () => isDialogClosedRef.current,
         assetId: activeInstrument.assetId,
         expectedAccountAddress,
+        expectedSigner: openingSigner,
         tradingUiMode,
         formData: formDataOverride,
         price: priceOverride ?? formDataOverride.price,
@@ -743,6 +749,7 @@ function OrderConfirmContent({
     closeDialog,
     expectedCoin,
     expectedAccountAddress,
+    openingSigner,
     tradingUiMode,
     formDataOverride,
     isDialogClosedRef,

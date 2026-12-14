@@ -443,6 +443,11 @@ export const {
 
 export type IPerpsSigningMode = 'agent' | 'main';
 
+export type IPerpsOrderSigner = {
+  accountId: string;
+  mode: IPerpsSigningMode;
+};
+
 export type IPerpsActiveAccountStatusDetails = {
   signingMode?: IPerpsSigningMode;
   // undefined = activation not confirmed (check pending or failed);

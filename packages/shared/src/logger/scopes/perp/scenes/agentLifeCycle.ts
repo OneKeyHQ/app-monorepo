@@ -79,7 +79,6 @@ export class AgentLifeCycleScene extends BaseScene {
         builderFeeOk: details.builderFeeOk,
         internalRebateBoundOk: details.internalRebateBoundOk,
         stage: details.stage,
-        validUntil: details.validUntil,
         extraAgentsCount: details.extraAgentsCount,
         removeResultStatus: details.removeResultStatus,
         configVersionOld: details.configVersionOld,

@@ -116,6 +116,7 @@ import type { IHyperLiquidSignatureRSV } from '@onekeyhq/shared/types/hyperliqui
 import { ERookieTaskType } from '@onekeyhq/shared/types/rookieGuide';
 
 import {
+  type IPerpsOrderSigner,
   perpsAbstractionModeAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
@@ -176,6 +177,7 @@ interface IOrderLogOptions {
 interface IOrderAccountGuardOptions extends IPerpsTradeAnalyticsContext {
   // Account the user confirmed; the signing client must still belong to it.
   expectedAccountAddress?: string;
+  expectedSigner?: IPerpsOrderSigner;
 }
 
 interface IAccountStatusSigningOptions {
@@ -592,7 +594,21 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     if (options.expectedClient !== undefined) {
       this.assertOrderClientUnchanged(options.expectedClient);
     }
-    if (mainSigner !== (status.details?.signingMode === 'main')) {
+    // A different extension page can finish a switch before the confirming
+    // page receives the new account or mode.
+    const { expectedSigner, expectedAccountAddress } = options;
+    if (expectedSigner && expectedAccountAddress) {
+      this.assertCurrentAccount(
+        expectedSigner.accountId,
+        expectedAccountAddress,
+      );
+    }
+    if (
+      mainSigner !== (status.details?.signingMode === 'main') ||
+      (expectedSigner &&
+        (expectedSigner.accountId !== this._userAccountId ||
+          expectedSigner.mode !== status.details?.signingMode))
+    ) {
       throw new OneKeyLocalError(
         appLocale.intl.formatMessage({
           id: ETranslations.active_trading_account_changed__msg,
@@ -1217,6 +1233,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     );
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
       expectedClient,
     });
     const requestPayload: IHyperLiquidOrderRequestPayload = {
@@ -1384,6 +1401,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   @backgroundMethod()
   async placeScaleOrder({
     expectedAccountAddress,
+    expectedSigner,
     ...params
   }: IPlaceScaleOrderParams &
     IOrderAccountGuardOptions): Promise<IOrderResponse> {
@@ -1440,6 +1458,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         {
           action: 'multiOrder',
           expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             orderCount: orders.length,
@@ -1474,6 +1493,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   @backgroundMethod()
   async placeSpotOrder({
     expectedAccountAddress,
+    expectedSigner,
     ...params
   }: ISpotOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
     const client = this._exchangeClient;
@@ -1518,6 +1538,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         {
           action: 'placeSpotOrder',
           expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             isMarket,
@@ -1535,7 +1556,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
   @backgroundMethod()
   async orderOpen(
-    { expectedAccountAddress, ...params }: IOrderOpenParams,
+    {
+      expectedAccountAddress,
+      expectedSigner,
+      ...params
+    }: IOrderOpenParams & IOrderAccountGuardOptions,
     options: IOrderAccountGuardOptions = {},
   ): Promise<IOrderResponse> {
     const client = this._exchangeClient;
@@ -1633,6 +1658,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           tradingUiMode: params.tradingUiMode ?? 'pro',
           expectedAccountAddress:
             options.expectedAccountAddress ?? expectedAccountAddress,
+          expectedSigner: options.expectedSigner ?? expectedSigner,
           originalParams: params,
           extra: {
             hasTp: Boolean(params.tpTriggerPx),
@@ -1655,6 +1681,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   @backgroundMethod()
   async orderTrigger({
     expectedAccountAddress,
+    expectedSigner,
     ...params
   }: ITriggerOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
     const client = this._exchangeClient;
@@ -1717,6 +1744,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         {
           action: 'orderTrigger',
           expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             triggerOrderType: params.triggerOrderType,
@@ -1929,6 +1957,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   @backgroundMethod()
   async placeTwapOrder({
     expectedAccountAddress,
+    expectedSigner,
     ...params
   }: IPlaceTwapOrderParams &
     IOrderAccountGuardOptions): Promise<ITwapOrderResponse> {
@@ -2056,6 +2085,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         : undefined;
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner,
       expectedClient,
     });
     const requestPayload = {

@@ -12,6 +12,7 @@ import {
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  type IPerpsOrderSigner,
   usePerpsActiveAccountAtom,
   usePerpsTradingPreferencesAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -64,6 +65,7 @@ import { useTwapReferencePrice } from './useTwapReferencePrice';
 
 interface IUseOrderConfirmOptions {
   expectedAccountAddress?: string;
+  expectedSigner?: IPerpsOrderSigner;
   onSuccess?: () => void;
   onError?: (error: unknown) => void;
 }
@@ -205,6 +207,7 @@ function useOrderConfirmWithMarketDataFreshness({
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
             expectedAccountAddress,
+            expectedSigner: options.expectedSigner,
             formData: formDataSnapshot,
             price: '0', // not used for trigger orders
           });
@@ -355,6 +358,7 @@ function useOrderConfirmWithMarketDataFreshness({
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
             expectedAccountAddress,
+            expectedSigner: options.expectedSigner,
             formData: effectiveFormData,
             price: referencePrice.toFixed(),
           });
@@ -547,6 +551,7 @@ function useOrderConfirmWithMarketDataFreshness({
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
             expectedAccountAddress,
+            expectedSigner: options.expectedSigner,
             formData: effectiveFormData,
             price: twapReferencePriceBN.toFixed(),
             twapTriggerAbove: triggerAbove,
@@ -632,6 +637,7 @@ function useOrderConfirmWithMarketDataFreshness({
         await hyperliquidActions.current.submitOrder({
           assetId: activeTradeInstrument.assetId,
           expectedAccountAddress,
+          expectedSigner: options.expectedSigner,
           formData: effectiveFormData,
           price:
             effectiveFormData.type === 'market'

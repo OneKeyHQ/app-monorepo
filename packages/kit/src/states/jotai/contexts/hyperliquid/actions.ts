@@ -30,6 +30,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
   IPerpsActiveOrderBookOptionsAtom,
+  IPerpsOrderSigner,
   ISpotActiveAssetCtxAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
@@ -3377,6 +3378,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        expectedSigner?: IPerpsOrderSigner;
         reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
@@ -3426,6 +3428,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 reviewedMarket: params.reviewedMarket,
                 tradingUiMode: params.tradingUiMode,
                 expectedAccountAddress: params.expectedAccountAddress,
+                expectedSigner: params.expectedSigner,
                 isBuy: formData.side === 'long',
                 size: resolvedSize,
                 price: params.price,
@@ -3472,6 +3475,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        expectedSigner?: IPerpsOrderSigner;
         formData?: ITradingFormData;
         slippage?: number;
       },
@@ -3582,6 +3586,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               await backgroundApiProxy.serviceHyperliquidExchange.orderTrigger({
                 assetId: params.assetId,
                 expectedAccountAddress: params.expectedAccountAddress,
+                expectedSigner: params.expectedSigner,
                 isBuy: formData.side === 'long',
                 size: resolvedSize,
                 triggerPx: formData.triggerPrice ?? '',
@@ -3610,6 +3615,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        expectedSigner?: IPerpsOrderSigner;
         formData?: ITradingFormData;
       },
     ) => {
@@ -3729,6 +3735,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 {
                   assetId: params.assetId,
                   expectedAccountAddress: params.expectedAccountAddress,
+                  expectedSigner: params.expectedSigner,
                   coin: activeTradeInstrument.coin,
                   isBuy: formData.side === 'long',
                   size: resolvedSize,
@@ -3761,6 +3768,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        expectedSigner?: IPerpsOrderSigner;
         formData?: ITradingFormData;
         price?: string;
         triggerAbove?: boolean;
@@ -3928,6 +3936,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
                 {
                   assetId: params.assetId,
                   expectedAccountAddress: params.expectedAccountAddress,
+                  expectedSigner: params.expectedSigner,
                   isBuy: formData.side === 'long',
                   size: resolvedSize,
                   reduceOnly,
@@ -3959,6 +3968,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress?: string;
+        expectedSigner?: IPerpsOrderSigner;
         formData?: ITradingFormData;
         price: string;
         slippage?: number;
@@ -3999,6 +4009,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               {
                 assetId: params.assetId,
                 expectedAccountAddress: params.expectedAccountAddress,
+                expectedSigner: params.expectedSigner,
                 isBuy: formData.side === 'long',
                 sz: resolvedSize,
                 limitPx: params.price,
@@ -4023,6 +4034,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       params: {
         assetId: number;
         expectedAccountAddress: string | undefined;
+        expectedSigner?: IPerpsOrderSigner;
         reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
@@ -4085,30 +4097,28 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         },
       });
       const tradingMode = submitInstrument.mode;
+      const order = {
+        assetId: params.assetId,
+        expectedAccountAddress: params.expectedAccountAddress,
+        expectedSigner: params.expectedSigner,
+        formData,
+      };
 
       if (formData.orderMode === 'twap') {
         return this.placeTwapOrder.call(set, {
-          assetId: params.assetId,
-          expectedAccountAddress: params.expectedAccountAddress,
-          formData,
+          ...order,
           price: params.price,
           triggerAbove: params.twapTriggerAbove,
         });
       }
 
       if (formData.orderMode === 'scale') {
-        return this.placeScaleOrder.call(set, {
-          assetId: params.assetId,
-          expectedAccountAddress: params.expectedAccountAddress,
-          formData,
-        });
+        return this.placeScaleOrder.call(set, order);
       }
 
       if (tradingMode === 'spot') {
         return this.placeSpotOrder.call(set, {
-          assetId: params.assetId,
-          expectedAccountAddress: params.expectedAccountAddress,
-          formData,
+          ...order,
           slippage: params.slippage,
           price: params.price,
         });
@@ -4116,19 +4126,15 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
 
       if (formData.orderMode === 'trigger') {
         return this.triggerOrder.call(set, {
-          assetId: params.assetId,
-          expectedAccountAddress: params.expectedAccountAddress,
-          formData,
+          ...order,
           slippage: params.slippage,
         });
       }
 
       return this.orderOpen.call(set, {
-        assetId: params.assetId,
+        ...order,
         reviewedMarket: params.reviewedMarket,
-        expectedAccountAddress: params.expectedAccountAddress,
         tradingUiMode: params.tradingUiMode,
-        formData,
         slippage: params.slippage,
         price: params.price,
       });

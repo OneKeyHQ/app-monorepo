@@ -125,6 +125,7 @@ describe('hyperliquid log payload', () => {
         agentName: accountAddress,
         chainAgentAddress: accountAddress,
         localAgentAddress: exchangeAccountAddress,
+        validUntil: 1_799_040_320_123,
         errorMessage: `Unknown ${accountAddress}`,
         agentOk: false,
         extraAgentsCount: 2,
@@ -172,10 +173,6 @@ describe('hyperliquid log payload', () => {
             walletType: 'hd',
             status,
             duration: 12,
-            ...(status === 'success' && {
-              request,
-              extra: { originalParams: { assetId: 1 } },
-            }),
           },
         ],
         [expect.objectContaining({ type: 'server' })],
@@ -183,89 +180,94 @@ describe('hyperliquid log payload', () => {
     },
   );
 
-  test('drops wallet addresses nested inside extra.originalParams', () => {
-    const payload = stripSensitiveFields({
-      accountAddress,
-      exchangeAccountAddress,
+  test('omits exchange identifiers from successful orders and cancellations', () => {
+    const scene = new HyperLiquidScene();
+    const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+    const outcome = {
       walletType: 'hd',
-      status: 'success',
+      status: 'success' as const,
       duration: 12,
-      request: { orders: [], grouping: 'positionTpsl' as const },
-      extra: {
-        originalParams: {
-          assetId: 1,
-          expectedAccountAddress: accountAddress,
-          positionSize: '0.5',
-          isBuy: true,
-          tpTriggerPx: '100',
+      isFirstTime: true,
+      tradingUiMode: 'pro' as const,
+    };
+    const context = { ...outcome, accountAddress, exchangeAccountAddress };
+    scene.orderOpen({
+      ...context,
+      request: { orders: [], grouping: 'na' },
+      response: {
+        status: 'ok',
+        response: {
+          type: 'order',
+          data: { statuses: [{ resting: { oid: 10 } }] },
         },
-        hasTp: true,
-        hasSl: false,
       },
     });
-
-    const serialized = JSON.stringify(payload);
-    expect(serialized).not.toContain(accountAddress);
-    expect(serialized).not.toContain(exchangeAccountAddress);
-    expect(payload.extra).toEqual({
-      originalParams: {
-        assetId: 1,
-        positionSize: '0.5',
-        isBuy: true,
-        tpTriggerPx: '100',
+    scene.twapOrder({
+      ...context,
+      request: {
+        twap: {
+          assetId: 1,
+          isBuy: true,
+          size: '1',
+          reduceOnly: false,
+          minutes: 5,
+          randomize: false,
+          referencePrice: '100',
+          markPrice: '100',
+        },
       },
-      hasTp: true,
-      hasSl: false,
+      response: {
+        status: 'ok',
+        response: {
+          type: 'twapOrder',
+          data: { status: { running: { twapId: 11 } } },
+        },
+      },
     });
-    expect(payload.request).toEqual({ orders: [], grouping: 'positionTpsl' });
-    expect(payload.status).toBe('success');
-  });
-
-  test('drops account keys inside arrays of nested params', () => {
-    const payload = stripSensitiveFields({
-      accountAddress,
-      exchangeAccountAddress,
-      walletType: 'hd',
-      status: 'success',
-      duration: 3,
-      request: { cancels: [] },
+    scene.cancelOrder({
+      ...context,
+      request: { cancels: [{ a: 1, o: 10 }] },
       extra: {
-        originalParams: [
-          { assetId: 1, oid: 10, accountAddress },
-          { assetId: 2, oid: 11, expectedAccountAddress: accountAddress },
-        ],
-        cancelCount: 2,
+        originalParams: [{ oid: 10, expectedAccountAddress: accountAddress }],
       },
     });
-
-    expect(JSON.stringify(payload)).not.toContain(accountAddress);
-    expect(payload.extra).toEqual({
-      originalParams: [
-        { assetId: 1, oid: 10 },
-        { assetId: 2, oid: 11 },
-      ],
-      cancelCount: 2,
-    });
+    scene.twapCancel({ ...context, request: { assetId: 1, twapId: 11 } });
+    for (const event of [
+      'orderOpen',
+      'twapOrder',
+      'cancelOrder',
+      'twapCancel',
+    ]) {
+      expect(emit).toHaveBeenCalledWith(
+        event,
+        [outcome],
+        [expect.objectContaining({ type: 'server' })],
+      );
+    }
   });
 
-  test('leaves payloads without extra unchanged apart from the account context', () => {
-    const payload = stripSensitiveFields({
+  test('preserves non-order analytics while removing nested account keys', () => {
+    const scene = new HyperLiquidScene();
+    const emit = jest.spyOn(scene, '_emitLog').mockImplementation(() => {});
+    const event = {
+      walletType: 'hw',
+      status: 'success' as const,
+      duration: 1,
+      request: { asset: 0, leverage: 5, isCross: true },
+      response: { success: true as const },
+    };
+    scene.updateLeverage({
+      ...event,
       accountAddress,
       exchangeAccountAddress,
-      walletType: 'hw',
-      status: 'success',
-      duration: 1,
-      request: { leverage: 5 },
-      response: { status: 'ok' },
+      extra: {
+        originalParams: [{ asset: 0, expectedAccountAddress: accountAddress }],
+      },
     });
-
-    expect(payload).toEqual({
-      walletType: 'hw',
-      status: 'success',
-      duration: 1,
-      request: { leverage: 5 },
-      response: { status: 'ok' },
-    });
-    expect(payload).not.toHaveProperty('extra');
+    expect(emit).toHaveBeenCalledWith(
+      'updateLeverage',
+      [{ ...event, extra: { originalParams: [{ asset: 0 }] } }],
+      [expect.objectContaining({ type: 'server' })],
+    );
   });
 });

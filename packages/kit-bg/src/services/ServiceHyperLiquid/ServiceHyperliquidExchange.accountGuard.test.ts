@@ -333,7 +333,10 @@ describe('ServiceHyperliquidExchange account guard', () => {
     getSymbolMeta.mockResolvedValue(symbolMeta);
     getTradingUniverse.mockResolvedValue(tradingUniverse);
     service = new ServiceHyperliquidExchange({
-      backgroundApi: backgroundApi as unknown as IBackgroundApi,
+      backgroundApi: {
+        ...backgroundApi,
+        serviceAccount: { getAccountDeviceSafe: async () => undefined },
+      } as unknown as IBackgroundApi,
     });
     await switchTo(ADDRESS_A);
   });
@@ -366,18 +369,40 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expectedAccountAddress: ADDRESS_A,
   };
 
-  it('rejects Pro orders confirmed before the background switched accounts', async () => {
-    await switchTo(ADDRESS_B);
+  it.each(['address', 'mode'])('blocks stale %s orders', async (change) => {
+    if (change === 'address') {
+      await switchTo(ADDRESS_B);
+    } else {
+      // The page reviewed Main, but the background now has an unlocked agent.
+      mockActiveAccountState.value = {
+        accountAddress: ADDRESS_A,
+        accountId: ADDRESS_A,
+      };
+      await service.setup({
+        userAddress: ADDRESS_A,
+        userAccountId: ADDRESS_A,
+        agentCredential: credentialFor(ADDRESS_A),
+      });
+      mockTradingStatus.mockResolvedValue({
+        canTrade: true,
+        details: { agentOk: true, signingMode: 'agent' },
+      });
+    }
+    const expectedSigner =
+      change === 'mode'
+        ? { accountId: ADDRESS_A, mode: 'main' as const }
+        : undefined;
     const order = {
+      expectedSigner,
       expectedAccountAddress: ADDRESS_A,
       assetId: 0,
       isBuy: true,
       size: '1',
       reduceOnly: false,
     };
-    await expect(service.orderOpen(confirmedOrder)).rejects.toThrow(
-      accountChangedMessage,
-    );
+    await expect(
+      service.orderOpen({ ...confirmedOrder, expectedSigner }),
+    ).rejects.toThrow(accountChangedMessage);
     await expect(
       service.placeSpotOrder({
         ...order,
@@ -679,7 +704,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
               ]
             : [];
         },
-        { clear: jest.fn() },
+        { clear: jest.fn(), delete: jest.fn() },
       ),
     });
     mockAgentApprovalResponse.mockImplementationOnce(
@@ -865,14 +890,20 @@ describe('ServiceHyperliquidExchange account guard', () => {
     ).rejects.toThrow(ETranslations.perp_agent_signer_mismatch__msg);
   });
 
-  function mockTradingPrerequisites(checker: ServiceHyperliquid) {
+  function mockTradingPrerequisites(
+    checker: ServiceHyperliquid,
+    approvedFee = 10,
+  ) {
     Object.assign(checker, {
       fetchUserAbstraction: async () => 'unifiedAccount',
       getBuilderFeeConfig: async () => ({
         expectBuilderAddress: ADDRESS_B,
         expectMaxBuilderFee: 10,
       }),
-      getUserApprovedMaxBuilderFeeWithCache: async () => 10,
+      getUserApprovedMaxBuilderFeeWithCache: Object.assign(
+        async () => approvedFee,
+        { clear: jest.fn() },
+      ),
     });
   }
 
@@ -958,11 +989,18 @@ describe('ServiceHyperliquidExchange account guard', () => {
         { name: 'second', address: ADDRESS_A },
         { name: 'third', address: ADDRESS_B },
       ]);
+      mockTradingPrerequisites(checker, 0);
       await checker.enableTrading({ ...account, mode: 'agent' });
+      expect(
+        mockExchangeClients.flatMap((c) => c.approveBuilderFee.mock.calls),
+      ).toHaveLength(1);
       expect(await service.getAccount()).toBe(credential.agentAddress);
       expect(mockUserSettings.signingModeByAddress?.[ADDRESS_A]).toBe('agent');
       expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
-      await service.orderOpen(confirmedOrder);
+      await service.orderOpen({
+        ...confirmedOrder,
+        expectedSigner: { accountId: ADDRESS_A, mode: 'agent' },
+      });
       expect(mockExchangeClients.at(-1)?.order).toHaveBeenCalledTimes(1);
     } finally {
       mockStatusWrite.mockReset();
@@ -1011,9 +1049,13 @@ describe('ServiceHyperliquidExchange account guard', () => {
         names.map((name) => ({ name, address: ADDRESS_B })),
       );
       await checker.checkPerpsAccountStatus();
+      mockTradingPrerequisites(checker, 0);
       await expect(
         checker.enableTrading({ ...account, mode: 'agent' }),
       ).rejects.toThrow(/revoke/i);
+      expect(
+        mockExchangeClients.flatMap((c) => c.approveBuilderFee.mock.calls),
+      ).toHaveLength(0);
       expect(
         api.servicePassword.ensureHyperLiquidAgentPasswordSessionReady,
       ).not.toHaveBeenCalled();
@@ -1027,6 +1069,7 @@ describe('ServiceHyperliquidExchange account guard', () => {
     'keeps all grants during ordinary Agent enablement with no local signer (%s)',
     async (entry) => {
       const { checker, account, api } = prepareModeSwitch();
+      mockTradingPrerequisites(checker, 0);
       mockExtraAgents.mockResolvedValue(
         ['OneKeyAgent1', 'other', 'OneKeyAgent2'].map((name) => ({
           name,
@@ -1044,6 +1087,9 @@ describe('ServiceHyperliquidExchange account guard', () => {
               },
         ),
       ).rejects.toThrow(/revoke/i);
+      expect(
+        mockExchangeClients.flatMap((c) => c.approveBuilderFee.mock.calls),
+      ).toHaveLength(0);
       expect(
         api.servicePassword.ensureHyperLiquidAgentPasswordSessionReady,
       ).not.toHaveBeenCalled();

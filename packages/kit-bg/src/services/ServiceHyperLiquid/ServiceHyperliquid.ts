@@ -4314,13 +4314,16 @@ export default class ServiceHyperliquid extends ServiceBase {
           });
           if (!isCurrent()) return;
         }
-        await this.checkBuilderFeeStatus({
+        const approvalParams = {
           accountAddress,
           checkSeq,
           accountId: selectedAccount.accountId,
           approvalExchange,
           statusDetails,
-        });
+        };
+        if (!useAgent || !approvalExchange) {
+          await this.checkBuilderFeeStatus(approvalParams);
+        }
 
         // Perps no longer gates account status on the legacy rebate batch-check
         // result. Keep bind-wallet reporting in reportAgentApprovalToBackend,
@@ -4329,23 +4332,22 @@ export default class ServiceHyperliquid extends ServiceBase {
 
         if (!isCurrent()) return;
         if (useAgent) {
-          if (switching || refreshAgentOnly) {
-            void this.fetchExtraAgentsWithCache.delete({
-              user: accountAddress,
-            });
-          }
           const previousApproval =
             this.pendingAgentApprovals.get(accountAddress);
           if (previousApproval) {
             await previousApproval.catch(() => undefined);
             if (!isCurrent()) return;
           }
+          if (approvalExchange || switching || refreshAgentOnly) {
+            void this.fetchExtraAgentsWithCache.delete({
+              user: accountAddress,
+            });
+          }
           const agentCheck = this.checkAgentStatus({
-            accountAddress,
-            checkSeq,
-            accountId: selectedAccount.accountId,
-            approvalExchange,
-            statusDetails,
+            ...approvalParams,
+            checkBuilderFee: approvalExchange
+              ? () => this.checkBuilderFeeStatus(approvalParams)
+              : undefined,
           });
           if (approvalExchange)
             this.pendingAgentApprovals.set(accountAddress, agentCheck);
@@ -4903,6 +4905,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     checkSeq,
     accountId,
     approvalExchange,
+    checkBuilderFee,
     statusDetails,
     replaceAgent,
     includeExpiringAgent = Boolean(replaceAgent),
@@ -4911,6 +4914,7 @@ export default class ServiceHyperliquid extends ServiceBase {
     checkSeq?: number;
     accountId: string | null;
     approvalExchange?: ServiceHyperliquidExchange;
+    checkBuilderFee?: () => Promise<void>;
     statusDetails: IPerpsActiveAccountStatusDetails;
     includeExpiringAgent?: boolean;
     replaceAgent?: IAgentRotationParams;
@@ -5048,9 +5052,10 @@ export default class ServiceHyperliquid extends ServiceBase {
       EHyperLiquidAgentName.OneKeyAgent3,
     ];
     if (!isCurrent()) return undefined;
+    let agentNameToApprove: string | undefined;
     if (approvalExchange && (!agentCredential || replaceAgent)) {
       // Only an explicit rotation can reuse an occupied name.
-      const agentNameToApprove = replaceAgent
+      agentNameToApprove = replaceAgent
         ? replaceAgent.agentName
         : onekeyAgentNames.find(
             (name) => !extraAgents.some((agent) => agent.name === name),
@@ -5062,6 +5067,14 @@ export default class ServiceHyperliquid extends ServiceBase {
             : 'Revoke an agent in Manage all agent wallets before switching.',
         );
       }
+    }
+    // A fee grant survives a failed switch. Require a reusable agent or a free
+    // slot before requesting it, then keep the final name check at submission.
+    if (checkBuilderFee) {
+      await checkBuilderFee();
+      if (!isCurrent()) return undefined;
+    }
+    if (approvalExchange && agentNameToApprove) {
       await this.backgroundApi.servicePassword.ensureHyperLiquidAgentPasswordSessionReady();
       const { ethers } = await import('ethersV6');
       if (!isCurrent()) return undefined;

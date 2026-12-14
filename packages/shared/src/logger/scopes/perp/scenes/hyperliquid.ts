@@ -117,15 +117,22 @@ function getEventOutcome({
 
 export function stripSensitiveFields<TRequest, TResponse>(
   params: IHyperLiquidLogParams<TRequest, TResponse>,
+) {
+  // Order IDs can appear in both successful responses and cancellation requests.
+  return {
+    ...getEventOutcome(params),
+    isFirstTime: params.isFirstTime,
+    tradingUiMode: params.tradingUiMode,
+    deviceType: params.deviceType,
+  };
+}
+
+function getNonOrderLogPayload<TRequest, TResponse>(
+  params: IHyperLiquidLogParams<TRequest, TResponse>,
 ): IHyperLiquidServerLogPayload<TRequest, TResponse> {
   // The exchange can echo the wallet or signer in multiple error fields.
   if (params.status === 'fail') {
-    return {
-      ...getEventOutcome(params),
-      isFirstTime: params.isFirstTime,
-      tradingUiMode: params.tradingUiMode,
-      deviceType: params.deviceType,
-    };
+    return stripSensitiveFields(params);
   }
   const { accountAddress, exchangeAccountAddress, extra, ...rest } = params;
   void accountAddress;
@@ -178,7 +185,7 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -188,7 +195,7 @@ export class HyperLiquidScene extends BaseScene {
       { success: true } | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -198,7 +205,7 @@ export class HyperLiquidScene extends BaseScene {
       ISuccessResponse | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -208,7 +215,7 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -218,7 +225,7 @@ export class HyperLiquidScene extends BaseScene {
       ISuccessResponse | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -382,7 +389,7 @@ export class HyperLiquidScene extends BaseScene {
       { success: true } | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   // ============ Referral Binding Flow Logs ============
