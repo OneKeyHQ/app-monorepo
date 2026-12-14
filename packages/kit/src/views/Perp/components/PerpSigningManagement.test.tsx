@@ -11,7 +11,7 @@ import {
 } from '@testing-library/react';
 import { RawIntlProvider, createIntl } from 'react-intl';
 
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { OneKeyLocalError, UserCancel } from '@onekeyhq/shared/src/errors';
 import messages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 
 import { showPerpSigningManagementDialog } from './PerpSigningManagement';
@@ -281,6 +281,28 @@ describe('Perps trading signer dialog', () => {
     expect(screen.queryByTestId('perp-signing-continue-revoke')).toBeNull();
     expect(mockClose).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['device', new UserCancel(), '已取消'],
+    ['external', { code: 4001 }, '已取消'],
+    ['WalletConnect', { code: 5000 }, '已取消'],
+    [
+      'pending removal',
+      new OneKeyLocalError('User has pending agent removal'),
+      '未完成',
+    ],
+  ] as const)(
+    'stops on %s and reports the interruption',
+    async (_, error, label) => {
+      mockRevoke.mockRejectedValueOnce(error);
+      await switchAndRevoke();
+      await screen.findByTestId('perp-signing-continue-revoke');
+      expect(mockRevoke).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('perp-signing-progress').textContent).toContain(
+        label,
+      );
+    },
+  );
 
   it('only rechecks after a verification error and preserves cancellation status', async () => {
     mockRevoke.mockImplementationOnce(() => {

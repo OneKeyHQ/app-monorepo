@@ -51,6 +51,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { isWalletSignRejection } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -769,9 +770,11 @@ function PerpSigningManagementAccountContent({
       if (stopRevoking.current && completed < items.length)
         interruption = 'stopped';
     } catch (error) {
-      interruption = errorToastUtils.isUserCancelStyleError(error)
-        ? 'canceled'
-        : 'failed';
+      interruption =
+        errorToastUtils.isUserCancelStyleError(error) ||
+        isWalletSignRejection(error)
+          ? 'canceled'
+          : 'failed';
     } finally {
       if (await canContinue()) {
         setBatch({ items, completed, phase: 'checking' });
