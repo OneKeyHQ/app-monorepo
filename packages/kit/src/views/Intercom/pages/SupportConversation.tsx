@@ -53,6 +53,7 @@ import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { MessagePart, MessagePartSkeleton } from '../components/MessagePart';
 import { SupportAvatars } from '../components/SupportAvatar';
 import { SupportError } from '../components/SupportError';
+import { SupportPageHeader } from '../components/SupportPageHeader';
 import {
   SupportPrimeNote,
   useSupportIsPrime,
@@ -808,7 +809,7 @@ function SupportConversationContent({
     <Page>
       <Page.Body>
         <YStack flex={1} bg="$bgApp">
-          <Page.Header headerTitle={renderHeaderTitle} />
+          <SupportPageHeader headerTitle={renderHeaderTitle} />
           <FlatList
             testID="support-chat-messages"
             ref={list}
