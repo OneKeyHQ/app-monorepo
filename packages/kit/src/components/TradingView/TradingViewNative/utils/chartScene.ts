@@ -1075,18 +1075,16 @@ export function buildTradingViewNativeChartScene({
         ];
   const appendWatermark = (layout: ITradingViewNativeChartLayout | null) => {
     'worklet';
-    // Floating price labels overlay the full grid between the first and last price ticks.
-    const plot = compactPriceLabels ? layout : null;
     const rect = getTradingViewNativeWatermarkLayout({
       canvasWidth: chartWidth,
       isMobileLayout,
       mainChartBottom:
-        plot?.priceChartHeight ??
+        layout?.priceChartHeight ??
         height - timeAxisHeight - subIndicatorPaneStackHeight,
     });
     if (rect) {
       rect.x += axisOverlayWidth / 2;
-      rect.y += plot?.priceChartTop ?? 0;
+      rect.y += layout?.priceChartTop ?? 0;
       commands.push({ kind: 'watermark', opacity: watermarkOpacity, rect });
     }
   };
