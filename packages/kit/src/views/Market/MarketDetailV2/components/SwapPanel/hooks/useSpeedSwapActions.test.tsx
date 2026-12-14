@@ -739,6 +739,149 @@ describe('useSpeedSwapActions', () => {
     );
   });
 
+  describe('Max on the paying balance', () => {
+    const useSolAccount = () => {
+      mockNetAccountPromiseResult = {
+        result: {
+          id: 'net-account-sol',
+          addressDetail: { address: 'sol-user', networkId: solToken.networkId },
+        },
+        run: mockNetAccountRun,
+      };
+    };
+    const countBalanceRequests = () =>
+      mockFetchSwapTokenDetails.mock.calls.filter(
+        ([params]: [IFetchSwapTokenDetailsParams]) => params.accountId,
+      ).length;
+
+    it('fills a scaled SOL balance the moment it shows, and the multiplier check never changes it', async () => {
+      useSolAccount();
+      const check = createDeferred<void>();
+      mockFetchMultiplierDetails.mockImplementation(
+        async ({ networkId, contractAddress }) => {
+          await check.promise;
+          return createTokenDetail({
+            networkId,
+            contractAddress,
+            ...(contractAddress === solToken.contractAddress
+              ? { balanceMultiplier: '2' }
+              : {}),
+          });
+        },
+      );
+      // Wallet's raw balance and multiplier, from one response.
+      mockFetchSwapTokenDetails.mockResolvedValue(
+        createTokenDetail({
+          networkId: solToken.networkId,
+          contractAddress: solToken.contractAddress,
+          decimals: solToken.decimals,
+          balanceParsed: '10',
+          balanceMultiplier: '2',
+        }),
+      );
+      const initialProps: {
+        amount: string;
+        snapshot?: ISwapMaxAmountSnapshot;
+      } = { amount: '0' };
+      const { result, rerender } = renderSwapHook(
+        ({ amount, snapshot }) =>
+          useSpeedSwapActions({
+            ...createHookProps({ tradeToken: solToken }),
+            fromTokenAmount: amount,
+            maxAmountSnapshot: snapshot,
+          }),
+        { initialProps },
+      );
+      await waitFor(() => {
+        expect(result.current.balance?.toFixed()).toBe('10');
+      });
+      expect(result.current.multiplierMetadataReady).toBe(false);
+      expect(result.current.balanceToken.balanceMultiplier).toBe('2');
+
+      const snapshot = result.current.createMaxAmountSnapshot('10');
+      expect(snapshot).toEqual(
+        expect.objectContaining({ rawAmount: '10', displayAmount: '20' }),
+      );
+      rerender({ amount: '20', snapshot });
+      expect(mockFetchQuotesEvents).not.toHaveBeenCalled();
+      const balanceRequests = countBalanceRequests();
+
+      await act(async () => {
+        check.resolve();
+      });
+      await waitFor(() => {
+        expect(result.current.multiplierMetadataReady).toBe(true);
+      });
+      expect(result.current.isMaxAmountStale).toBe(false);
+      expect(result.current.balance?.toFixed()).toBe('10');
+      expect(countBalanceRequests()).toBe(balanceRequests);
+      await waitFor(() => {
+        expect(mockFetchQuotesEvents).toHaveBeenCalledWith(
+          expect.objectContaining({ fromTokenAmount: '10' }),
+        );
+      });
+    });
+
+    it('shows no SOL balance, so offers no Max, while its unit is unknown', async () => {
+      useSolAccount();
+      const check = createDeferred<void>();
+      mockFetchMultiplierDetails.mockImplementation(async (params) => {
+        await check.promise;
+        return createTokenDetail({
+          networkId: params.networkId,
+          contractAddress: params.contractAddress,
+        });
+      });
+      mockFetchSwapTokenDetails.mockResolvedValue(
+        createTokenDetail({
+          networkId: solToken.networkId,
+          contractAddress: solToken.contractAddress,
+          balanceParsed: '10',
+        }),
+      );
+      const { result } = renderSwapHook(() =>
+        useSpeedSwapActions(createHookProps({ tradeToken: solToken })),
+      );
+      await waitFor(() => {
+        expect(countBalanceRequests()).toBe(1);
+        expect(result.current.fetchBalanceLoading).toBe(false);
+      });
+      expect(result.current.balance).toBeUndefined();
+    });
+
+    it('fills an EVM balance the moment it shows, without waiting for either check', async () => {
+      const check = createDeferred<void>();
+      mockFetchMultiplierDetails.mockImplementation(async (params) => {
+        await check.promise;
+        return createTokenDetail({
+          networkId: params.networkId,
+          contractAddress: params.contractAddress,
+        });
+      });
+      mockFetchSwapTokenDetails.mockResolvedValue(
+        createTokenDetail({
+          networkId: usdcToken.networkId,
+          contractAddress: usdcToken.contractAddress,
+          decimals: usdcToken.decimals,
+          balanceParsed: '100',
+        }),
+      );
+      const { result } = renderSwapHook(() =>
+        useSpeedSwapActions(createHookProps()),
+      );
+      await waitFor(() => {
+        expect(result.current.balance?.toFixed()).toBe('100');
+      });
+      expect(result.current.multiplierMetadataReady).toBe(false);
+      expect(result.current.createMaxAmountSnapshot('100')).toEqual(
+        expect.objectContaining({ rawAmount: '100', displayAmount: '100' }),
+      );
+      await act(async () => {
+        check.resolve();
+      });
+    });
+  });
+
   it('clears allowance loading when an expired quote has no replacement request', async () => {
     mockFetchSwapTokenDetails.mockResolvedValue([]);
     const allowanceRequest = createDeferred<{
@@ -2650,14 +2793,18 @@ describe('useSpeedSwapActions', () => {
   });
 
   it('waits for the matching network account before refreshing the current token balance', async () => {
-    mockFetchSwapTokenDetails.mockResolvedValue(
-      createTokenDetail({
-        networkId: usdcToken.networkId,
-        contractAddress: usdcToken.contractAddress,
-        symbol: usdcToken.symbol,
-        decimals: usdcToken.decimals,
-        balanceParsed: '100',
-      }),
+    // A TON jetton's balance comes back with the multiplier Wallet confirmed.
+    mockFetchSwapTokenDetails.mockImplementation(
+      async ({ networkId, contractAddress }: IFetchSwapTokenDetailsParams) =>
+        createTokenDetail({
+          networkId,
+          contractAddress,
+          decimals: 6,
+          balanceParsed: '100',
+          ...(networkId === tonUsdtToken.networkId
+            ? { balanceMultiplier: '1' }
+            : {}),
+        }),
     );
     const getBalanceFetchCalls = () =>
       mockFetchSwapTokenDetails.mock.calls.filter(
