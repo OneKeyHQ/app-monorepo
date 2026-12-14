@@ -546,7 +546,7 @@ describe('market widget destination mapping', () => {
     platformEnv.isNativeAndroid = false;
     platformEnv.isNativeIOS = true;
     await handleMarketWidgetLink({
-      target: { kind: 'editor', needsBinding: true },
+      target: { kind: 'editor' },
       shouldContinue: () => true,
     });
     expect(pushModal).toHaveBeenCalledWith(EModalRoutes.MarketModal, {

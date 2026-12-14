@@ -324,35 +324,78 @@ it('retries a stalled asset list instead of retaining its pending lookup', async
   }
 });
 
-describe('resolveNativeMarketAssetId', () => {
-  it('finds the Top Coins asset of a native coin, as search does', async () => {
-    const { service } = createService();
-    expect(
-      await service.resolveNativeMarketAssetId({
-        networkId: 'btc--0',
-        symbol: 'btc',
+describe('resolveNativeMarketAssetId and getCanonicalNativeWatchlistNetworkId', () => {
+  const makeAssetDetail = (
+    assetId: string,
+    symbol: string,
+    networkIds: string[],
+    isNative = true,
+  ): IMarketAssetDetailData => {
+    const variants = networkIds.map((networkId, index) => ({
+      ...bitcoinDetail.selectedVariant,
+      variantId: `${assetId}-${networkId}`,
+      networkId,
+      networkSymbol: symbol,
+      isNative,
+      isDefault: index === 0,
+    }));
+    return {
+      ...bitcoinDetail,
+      asset: { assetId, name: symbol, symbol, logoUrl: '' },
+      selectedVariant: variants[0],
+      variants,
+    };
+  };
+
+  it('resolves native coins via local network metadata and returns canonical native network IDs', async () => {
+    const { service, list, detail } = createService();
+    list.mockResolvedValue({
+      list: [
+        { ...bitcoinAsset, assetId: 'xrp', symbol: 'XRP' },
+        { ...bitcoinAsset, assetId: 'eth', symbol: 'ETH' },
+      ],
+      total: 2,
+    });
+    detail.mockImplementation(async ({ assetId }) => {
+      if (assetId === 'xrp') return makeAssetDetail('xrp', 'XRP', ['xrp--0']);
+      if (assetId === 'bitcoin') return bitcoinDetail;
+      if (assetId === 'usdc') {
+        return makeAssetDetail('usdc', 'USDC', ['evm--1'], false);
+      }
+      return makeAssetDetail('eth', 'ETH', ['evm--1', 'evm--42161']);
+    });
+
+    await expect(
+      service.resolveNativeMarketAssetId({ networkId: 'xrp--0' }),
+    ).resolves.toBe('xrp');
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'evm--42161',
+        symbol: 'ETH',
       }),
-    ).toBe('bitcoin');
+    ).resolves.toBe('eth');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'xrp' }),
+    ).resolves.toBe('xrp--0');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'bitcoin' }),
+    ).resolves.toBe('btc--0');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'eth' }),
+    ).resolves.toBe('evm--1');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'usdc' }),
+    ).resolves.toBeUndefined();
   });
 
-  it('finds no asset for a same-symbol native coin of another network', async () => {
-    const { service } = createService();
-    expect(
-      await service.resolveNativeMarketAssetId({
-        networkId: 'btc--1',
-        symbol: 'BTC',
-      }),
-    ).toBeUndefined();
-  });
-
-  it('finds no asset when the lookup fails', async () => {
+  it('skips testnets without querying Market APIs', async () => {
     const { service, list } = createService();
-    list.mockRejectedValueOnce(new Error('offline'));
-    expect(
-      await service.resolveNativeMarketAssetId({
-        networkId: 'btc--0',
-        symbol: 'BTC',
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'evm--11155111',
+        symbol: 'ETH',
       }),
-    ).toBeUndefined();
+    ).resolves.toBeUndefined();
+    expect(list).not.toHaveBeenCalled();
   });
 });

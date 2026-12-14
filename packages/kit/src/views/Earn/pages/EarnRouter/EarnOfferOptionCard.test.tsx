@@ -22,6 +22,7 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     role,
+    bg,
     onPress,
     'aria-label': label,
     'aria-disabled': ariaDisabled,
@@ -29,6 +30,7 @@ jest.mock('@onekeyhq/components', () => {
     children?: ReactNode;
     testID?: string;
     role?: string;
+    bg?: string;
     onPress?: () => void;
     'aria-label'?: string;
     'aria-disabled'?: boolean;
@@ -38,6 +40,7 @@ jest.mock('@onekeyhq/components', () => {
         type="button"
         data-testid={testID}
         data-role={role}
+        data-bg={bg}
         aria-label={label}
         aria-disabled={ariaDisabled}
         onClick={onPress}
@@ -48,6 +51,7 @@ jest.mock('@onekeyhq/components', () => {
       <div
         data-testid={testID}
         data-role={role}
+        data-bg={bg}
         aria-label={label}
         aria-disabled={ariaDisabled}
       >
@@ -82,6 +86,10 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({
   Token: () => null,
+}));
+let mockThemeVariant: 'light' | 'dark' = 'light';
+jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
+  useThemeVariant: () => mockThemeVariant,
 }));
 jest.mock('../../../Staking/components/ProtocolDisplayShared', () => ({
   ProtocolImage: () => null,
@@ -207,5 +215,51 @@ describe("an Offers page card's marks (P417, P494)", () => {
     expect(
       screen.getByTestId('offer-marks').getAttribute('data-wait'),
     ).toBeNull();
+  });
+});
+
+describe("the picked card's layer (QA 12-10)", () => {
+  afterEach(() => {
+    mockThemeVariant = 'light';
+  });
+
+  it('is white inside its line in the light theme, a step up in the dark', () => {
+    const view = render(
+      <EarnOfferOptionCard
+        testID="card"
+        offer={offer}
+        isSelected
+        onSelect={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId('card').getAttribute('data-bg')).toBe('$bg');
+    mockThemeVariant = 'dark';
+    view.rerender(
+      <EarnOfferOptionCard
+        testID="card"
+        offer={offer}
+        isSelected
+        onSelect={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId('card').getAttribute('data-bg')).toBe(
+      '$bgActive',
+    );
+  });
+
+  it('leaves the cards not picked on the subdued layer in either theme', () => {
+    const view = render(
+      <EarnOfferOptionCard testID="card" offer={offer} onSelect={jest.fn()} />,
+    );
+    expect(screen.getByTestId('card').getAttribute('data-bg')).toBe(
+      '$bgSubdued',
+    );
+    mockThemeVariant = 'dark';
+    view.rerender(
+      <EarnOfferOptionCard testID="card" offer={offer} onSelect={jest.fn()} />,
+    );
+    expect(screen.getByTestId('card').getAttribute('data-bg')).toBe(
+      '$bgSubdued',
+    );
   });
 });

@@ -17,8 +17,8 @@ import { usePortfolioTableLayout } from './portfolioTableLayout';
 import type { IPositionTableColumns } from '../desktop/positionTableLayout';
 
 /**
- * A group's rewards table columns, as the holdings tables place a row's
- * action (demo 11-03); the values end under the group's total
+ * A group's rewards table columns, the holdings tables' own: a row's button
+ * is its last cell, under the group's total (12-11)
  */
 export function rewardTableColumns(hasActions: boolean): IPositionTableColumns {
   return positionTableColumns({
@@ -29,8 +29,8 @@ export function rewardTableColumns(hasActions: boolean): IPositionTableColumns {
 
 /**
  * The header strip over a group's rewards table, the holdings tables'
- * strip: three labels in the table's columns. No room held for the rows'
- * actions, which sit beside the name
+ * strip: three labels in the table's columns, and the room of the rows'
+ * buttons where the table has any
  */
 export function RewardTableStrip({
   columns,
@@ -77,6 +77,7 @@ export function RewardTableStrip({
           {intl.formatMessage({ id: ETranslations.global_value })}
         </SizableText>
       </Stack>
+      {columns.action ? <Stack {...columns.action} /> : null}
     </XStack>
   );
 }
@@ -104,8 +105,9 @@ export function RewardTableHeader({
 }
 
 /**
- * A rewards table line in the table's columns: the token and amount with
- * the row's action beside it, the second column, the value
+ * A rewards table line in the table's columns: the token and amount, with
+ * the mark of what explains them right after, the second column, the value,
+ * and the row's button last
  */
 export function RewardTableLine({
   columns,
@@ -114,13 +116,17 @@ export function RewardTableLine({
   second,
   value,
   action,
+  note,
 }: {
   columns: IPositionTableColumns;
   logoURI?: string;
   title: React.ReactNode;
   second: React.ReactNode;
   value: React.ReactNode;
+  /** the row's button */
   action?: React.ReactNode;
+  /** what explains the amount (an info mark): no button, it stays with it */
+  note?: React.ReactNode;
 }) {
   return (
     <XStack
@@ -132,17 +138,18 @@ export function RewardTableLine({
     >
       <XStack {...columns.first} ai="center" gap="$2">
         <Token size="sm" tokenImageUri={logoURI} />
-        <Stack flex={1} minWidth={0}>
+        <Stack flexShrink={1} minWidth={0}>
           {title}
         </Stack>
-        {action ? (
-          <XStack flexShrink={0} ml="$1">
-            {action}
-          </XStack>
-        ) : null}
+        {note ? <XStack flexShrink={0}>{note}</XStack> : null}
       </XStack>
       <Stack {...columns.second}>{second}</Stack>
       <Stack {...columns.value}>{value}</Stack>
+      {columns.action ? (
+        <XStack {...columns.action} ai="center" jc="flex-end">
+          {action}
+        </XStack>
+      ) : null}
     </XStack>
   );
 }
@@ -162,6 +169,7 @@ export function ClaimableRewardRow({
   fiatValue,
   isValueUnknown = false,
   action,
+  note,
   columns,
 }: {
   /** the wide layout's table columns (rewardTableColumns) */
@@ -178,6 +186,8 @@ export function ClaimableRewardRow({
   /** the amount itself is unknown (Lista's, until Check): "–" for its value */
   isValueUnknown?: boolean;
   action?: React.ReactNode;
+  /** what explains the amount, shown right after it */
+  note?: React.ReactNode;
 }) {
   const currencyInfo = useCurrency();
   const isTableLayout = usePortfolioTableLayout();
@@ -235,6 +245,7 @@ export function ClaimableRewardRow({
         second={subtitleNode}
         value={fiatNode}
         action={action}
+        note={note}
       />
     );
   }
@@ -256,6 +267,7 @@ export function ClaimableRewardRow({
       </XStack>
       <XStack ai="center" gap="$2" flexShrink={0}>
         {fiatNode}
+        {note}
         {action}
       </XStack>
     </XStack>

@@ -260,6 +260,7 @@ jest.mock('../../hooks/useUtilsHooks', () => ({
   }),
 }));
 jest.mock('../StakingAmountInput', () => ({
+  useEarnAmountBoxCarry: () => null,
   StakingAmountInput: ({
     value,
     onChange,

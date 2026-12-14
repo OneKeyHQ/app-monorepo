@@ -5,7 +5,10 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
-import { getEarnLegacyEntityKey } from '../base/earnLegacyStorage';
+import {
+  getEarnLegacyEntityKey,
+  parseLegacySimpleDbEnvelope,
+} from '../base/earnLegacyStorage';
 
 import { SimpleDbEntityBroadcastRecords } from './SimpleDbEntityBroadcastRecords';
 import { SimpleDbEntityEarnFunding } from './SimpleDbEntityEarnFunding';
@@ -176,7 +179,8 @@ it('keeps simple_db_v5:earnFunding shared across older and newer Web tabs withou
         attemptId: 'old-tab-attempt',
         updatedAt: 100,
         state: {
-          status: 'unknown',
+          status: 'submitted',
+          txId: '0xold',
           intentAmount: '10',
         },
       },
@@ -188,9 +192,10 @@ it('keeps simple_db_v5:earnFunding shared across older and newer Web tabs withou
     legacyStorage: sharedStorage,
   });
 
-  // New tab sees the old tab's reservation, rejects a duplicate claim, and never deletes the shared key
+  // New tab sees the transaction the old tab sent, rejects a duplicate claim, and never deletes the shared key
   await expect(newTabFunding.getFunding(scopeFromOldTab)).resolves.toEqual({
-    status: 'unknown',
+    status: 'submitted',
+    txId: '0xold',
     intentAmount: '10',
   });
   await expect(
@@ -228,6 +233,42 @@ it('keeps simple_db_v5:earnFunding shared across older and newer Web tabs withou
   });
 });
 
+it('keeps the original Web claim across tabs and after closing with no known hash', async () => {
+  const storage = createMemoryStorage(null);
+  const first = new SimpleDbEntityEarnFunding({ legacyStorage: storage });
+  const second = new SimpleDbEntityEarnFunding({ legacyStorage: storage });
+  const scope = 'wallet|evm--1|vault';
+  await expect(
+    first.changeFunding(scope, {
+      type: 'claim',
+      attemptId: 'signing',
+      swapTxUuid: 'uuid-a',
+    }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(
+    second.changeFunding(scope, {
+      type: 'claim',
+      attemptId: 'other',
+      swapTxUuid: 'uuid-b',
+    }),
+  ).resolves.toMatchObject({
+    applied: false,
+    funding: { status: 'unknown', swapTxUuid: 'uuid-a' },
+  });
+  await expect(
+    first.changeFunding(scope, {
+      type: 'submitted',
+      attemptId: 'signing',
+      txId: 'late-hash',
+    }),
+  ).resolves.toMatchObject({ applied: true });
+  await expect(second.getFunding(scope)).resolves.toMatchObject({
+    status: 'submitted',
+    txId: 'late-hash',
+    swapTxUuid: 'uuid-a',
+  });
+});
+
 it('preserves ordinary storage access without Web Locks', async () => {
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
@@ -235,7 +276,9 @@ it('preserves ordinary storage access without Web Locks', async () => {
   });
   const historyEntity = new SimpleDbEntitySwapHistory();
   const broadcastEntity = new SimpleDbEntityBroadcastRecords();
-  const fundingEntity = new SimpleDbEntityEarnFunding();
+  const fundingEntity = new SimpleDbEntityEarnFunding({
+    legacyStorage: createMemoryStorage(null),
+  });
   Reflect.set(historyEntity, 'appStorage', createMemoryStorage(null));
   Reflect.set(broadcastEntity, 'appStorage', createMemoryStorage(null));
   await expect(historyEntity.addSwapHistoryItem(history('tx'))).resolves.toBe(
@@ -251,4 +294,57 @@ it('preserves ordinary storage access without Web Locks', async () => {
       attemptId: 'attempt',
     }),
   ).rejects.toThrow('Earn funding requires cross-tab storage locking');
+  await expect(fundingEntity.getFunding('scope')).resolves.toBeNull();
+});
+
+it.each([true, false])(
+  'admits at most one simultaneous funding claim across tabs (Web Locks: %s)',
+  async (hasLocks) => {
+    if (!hasLocks) {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {},
+      });
+    }
+    const storage = createMemoryStorage(null);
+    const tabs = ['first', 'second'].map((attemptId) => {
+      const tab = new SimpleDbEntityEarnFunding({ legacyStorage: storage });
+      return tab.changeFunding('same-intent', { type: 'claim', attemptId });
+    });
+    const results = await Promise.allSettled(tabs);
+    const applied = results.filter(
+      (result) => result.status === 'fulfilled' && result.value.applied,
+    );
+    expect(applied).toHaveLength(hasLocks ? 1 : 0);
+    expect(storage.setItem).toHaveBeenCalledTimes(hasLocks ? 1 : 0);
+  },
+);
+
+it('preserves an unreadable Web reservation across unrelated writes and tab reloads', async () => {
+  const bad = {
+    attemptId: 'first',
+    state: {
+      status: 'submitted',
+      txId: 'original',
+      replacements: [{ txId: '' }],
+    },
+  };
+  const storage = createMemoryStorage({ data: { bad }, updatedAt: 1 });
+  const tab = new SimpleDbEntityEarnFunding({ legacyStorage: storage });
+  await expect(
+    tab.changeFunding('other', { type: 'claim', attemptId: 'other' }),
+  ).resolves.toMatchObject({ applied: true });
+  const reopened = new SimpleDbEntityEarnFunding({ legacyStorage: storage });
+  await expect(
+    reopened.changeFunding('bad', { type: 'claim', attemptId: 'second' }),
+  ).resolves.toMatchObject({
+    applied: false,
+    funding: { status: 'unknown' },
+  });
+  await expect(reopened.getFunding('bad')).resolves.toEqual({
+    status: 'unknown',
+  });
+  expect(
+    parseLegacySimpleDbEnvelope(storage.value, { entityName: 'earnFunding' }),
+  ).toMatchObject({ bad });
 });

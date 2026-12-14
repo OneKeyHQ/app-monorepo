@@ -7,7 +7,6 @@ import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountS
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
 import { EarnNavigation } from '../../earnUtils';
 
 import {
@@ -19,7 +18,6 @@ import {
 import { earnGuideStore } from './earnGuideStore';
 import { useEarnDesktopGuide } from './useEarnDesktopGuide';
 import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
-import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
 
 import type { IEarnHomeModel } from '../phoneHome/useEarnHomeModel';
 
@@ -110,14 +108,6 @@ export function useEarnGuideHome({
     resolvedScope: currentScope,
     isScopePending: isPending,
   });
-  const selectorGuard = useEarnGuideSelectorGuard({
-    scope: guide.scope,
-    currentScope,
-    isScopePending: isPending,
-  });
-  const viewGuard = useCommittedEarnScopeGuard(
-    isActive ? 'active' : 'inactive',
-  );
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -125,17 +115,14 @@ export function useEarnGuideHome({
   const { scope, isShown, isCollapsed, isCardOpen, live, flow } = guide;
   const isCurrentScope = scope === currentScope && !isPending;
   const hasWallet = Boolean(live?.hasWallet);
-  const canActNow = useCallback(
-    () =>
-      enabled &&
-      isCurrentScope &&
-      isActive &&
-      viewGuard.isCurrent() &&
-      selectorGuard.isCurrent(),
-    [enabled, isActive, isCurrentScope, selectorGuard, viewGuard],
-  );
+  // What a press on the guide does belongs to no account's state: the connect
+  // window, the Earn window (which reads its own account as it opens), the
+  // card folded or hidden. It answers whenever the guide is on, on the page
+  // in view. Held to the account checks a send goes through, a press made
+  // while one of them lagged was dropped with nothing said (QA 077)
+  const isOn = enabled && isActive;
   const onEarn = useCallback(() => {
-    if (!canActNow()) return;
+    if (!isOn) return;
     // From here the pill keeps the progress: the window closed, the guide is
     // folded (D123)
     earnGuideStore.setCollapsed(scope, true);
@@ -146,24 +133,24 @@ export function useEarnGuideHome({
       allNetworks: true,
       guide: true,
     });
-  }, [canActNow, navigation, scope]);
+  }, [isOn, navigation, scope]);
   const onConnectWallet = useCallback(() => {
-    if (canActNow()) showAccountSelector();
-  }, [canActNow, showAccountSelector]);
+    if (isOn) showAccountSelector();
+  }, [isOn, showAccountSelector]);
   const onFold = useCallback(() => {
-    if (canActNow()) earnGuideStore.setCollapsed(scope, true);
-  }, [canActNow, scope]);
+    if (isOn) earnGuideStore.setCollapsed(scope, true);
+  }, [isOn, scope]);
   const onOpenStep = useCallback(() => {
-    if (!canActNow()) return;
+    if (!isOn) return;
     if (!hasWallet) {
       earnGuideStore.setCollapsed(scope, false);
       return;
     }
     onEarn();
-  }, [canActNow, hasWallet, onEarn, scope]);
+  }, [isOn, hasWallet, onEarn, scope]);
   const hideRevisionRef = useRef(0);
   const onHide = useCallback(() => {
-    if (!canActNow()) return;
+    if (!isOn) return;
     hideRevisionRef.current += 1;
     const revision = hideRevisionRef.current;
     earnGuideStore.hideForSession(scope);
@@ -186,7 +173,7 @@ export function useEarnGuideHome({
         },
       ],
     });
-  }, [canActNow, intl, scope]);
+  }, [isOn, intl, scope]);
 
   // No pill while a window shows a step card (D120)
   const isVisible =

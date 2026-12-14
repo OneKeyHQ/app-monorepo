@@ -26,12 +26,19 @@ jest.mock('@onekeyhq/components', () => ({
     icon,
     disabled,
     onPress,
+    'aria-disabled': ariaDisabled,
   }: {
     icon: string;
     disabled?: boolean;
     onPress?: () => void;
+    'aria-disabled'?: boolean;
   }) => (
-    <button type="button" disabled={disabled} onClick={onPress}>
+    <button
+      type="button"
+      disabled={disabled}
+      aria-disabled={ariaDisabled}
+      onClick={onPress}
+    >
       {icon === 'SliderHorOutline' ? 'Slippage' : icon}
     </button>
   ),
@@ -145,15 +152,24 @@ describe('history clock (EARN-22, MANAGE-04)', () => {
     expect(screen.queryByText('History button')).toBeNull();
   });
 
-  it("holds a loading form's clock in place, not pressable", () => {
-    render(<HeaderRightView {...LOADING_HEADER_CONTROLS} historyIconOnly />);
-    expect(
-      (
-        screen.getByRole('button', {
-          name: 'ClockTimeHistoryOutline',
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+  // QA 053: dimmed while each protocol's form loaded and back as it landed,
+  // the clock blinked at every switch
+  it("holds a loading form's clock in its place and its look, answering no press", () => {
+    const onHistory = jest.fn();
+    render(
+      <HeaderRightView
+        {...LOADING_HEADER_CONTROLS}
+        onHistory={onHistory}
+        historyIconOnly
+      />,
+    );
+    const clock = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'ClockTimeHistoryOutline',
+    });
+    expect(clock.disabled).toBe(false);
+    expect(clock.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(clock);
+    expect(onHistory).not.toHaveBeenCalled();
   });
 
   it('shows no stand-in in the phone header while the form loads', () => {

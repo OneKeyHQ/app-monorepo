@@ -1185,6 +1185,38 @@ describe('Swap token selector favorites', () => {
 
       expect(group).toMatchObject({ kind: 'group', expanded: true });
     });
+
+    it('falls back to selectedVariant when an asset listing omits variants', () => {
+      const btcListing = buildSwapFavoriteAssetListing({
+        asset: {
+          assetId: 'bitcoin',
+          symbol: 'BTC',
+          name: 'Bitcoin',
+          logoUrl: '',
+        },
+        variants: [],
+        selectedVariant: {
+          variantId: 'bitcoin-mainnet',
+          networkId: 'btc--0',
+          tokenAddress: '',
+          networkName: 'Bitcoin',
+          networkSymbol: 'BTC',
+          networkLogoUrl: '',
+          isNative: true,
+          isDefault: true,
+        },
+      });
+
+      expect(btcListing.tokens).toEqual([
+        {
+          favorite: {
+            chainId: 'btc--0',
+            contractAddress: '',
+            isNative: true,
+          },
+        },
+      ]);
+    });
   });
 });
 
@@ -1235,6 +1267,20 @@ describe('resolveSwapFavoriteWatchlistItem', () => {
         Promise.reject(new Error('offline')),
       ),
     ).toEqual(buildSwapFavoriteWatchlistItem(eth));
+  });
+
+  it('saves a token of its network when the lookup takes over 2 seconds', async () => {
+    jest.useFakeTimers();
+    try {
+      const saved = resolveSwapFavoriteWatchlistItem(
+        eth,
+        () => new Promise<string | undefined>(() => {}),
+      );
+      await jest.advanceTimersByTimeAsync(2000);
+      expect(await saved).toEqual(buildSwapFavoriteWatchlistItem(eth));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

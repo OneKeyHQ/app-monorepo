@@ -6,6 +6,7 @@ import {
   getMarketWatchlistKey,
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
 import type {
   IMarketAssetDetailData,
   IMarketAssetVariant,
@@ -75,21 +76,23 @@ export function buildSwapFavoriteAssetListing({
   asset,
   selectedVariant,
   variants,
-}: Pick<
-  IMarketAssetDetailData,
-  'asset' | 'selectedVariant' | 'variants'
->): ISwapFavoriteListing {
+}: Pick<IMarketAssetDetailData, 'asset' | 'variants'> &
+  Partial<
+    Pick<IMarketAssetDetailData, 'selectedVariant'>
+  >): ISwapFavoriteListing {
   const tokens = variants.map((variant) => toAssetListingToken(variant));
   // Market matches a coin against the selected variant as well, which the
   // variants may leave out: Swap saves such a coin by asset too.
-  const selected = toAssetListingToken(selectedVariant);
-  const selectedKey = getMarketWatchlistKey(selected.favorite);
-  if (
-    !tokens.some(
-      ({ favorite }) => getMarketWatchlistKey(favorite) === selectedKey,
-    )
-  ) {
-    tokens.unshift(selected);
+  if (selectedVariant) {
+    const selected = toAssetListingToken(selectedVariant);
+    const selectedKey = getMarketWatchlistKey(selected.favorite);
+    if (
+      !tokens.some(
+        ({ favorite }) => getMarketWatchlistKey(favorite) === selectedKey,
+      )
+    ) {
+      tokens.unshift(selected);
+    }
   }
   return {
     symbol: asset.symbol,
@@ -204,6 +207,8 @@ export function buildSwapFavoriteWatchlistItem(token: ISwapTokenIdentity) {
  * The favorite a token is saved as. Market saves a native coin of a Top Coins
  * asset as that asset, so Swap does too, or Market would list the coin twice.
  */
+const SWAP_FAVORITE_ASSET_LOOKUP_TIMEOUT_MS = 2000;
+
 export async function resolveSwapFavoriteWatchlistItem(
   token: ISwapTokenIdentity & Pick<ISwapToken, 'symbol'>,
   resolveNativeAssetId: (native: {
@@ -211,11 +216,18 @@ export async function resolveSwapFavoriteWatchlistItem(
     symbol: string;
   }) => Promise<string | undefined>,
 ): Promise<IMarketWatchListItemV2> {
+  // Market's lookup throws on a failure and can stall: the favorite then
+  // falls back to the token rather than wait.
   const assetId = token.isNative
-    ? await resolveNativeAssetId({
-        networkId: token.networkId,
-        symbol: token.symbol,
-      }).catch(() => undefined)
+    ? await createTimeoutPromise<string | undefined>({
+        timeout: SWAP_FAVORITE_ASSET_LOOKUP_TIMEOUT_MS,
+        timeoutResult: undefined,
+        asyncFunc: () =>
+          resolveNativeAssetId({
+            networkId: token.networkId,
+            symbol: token.symbol,
+          }).catch(() => undefined),
+      })
     : undefined;
   return assetId
     ? { chainId: '', contractAddress: '', assetId }
