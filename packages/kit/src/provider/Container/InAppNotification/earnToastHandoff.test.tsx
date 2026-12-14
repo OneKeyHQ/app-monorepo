@@ -33,6 +33,7 @@ jest.mock('@onekeyhq/components', () => ({
     error: jest.fn(),
     notification: jest.fn(() => ({ close: jest.fn() })),
   },
+  isIconName: () => false,
   rootNavigationRef: { current: null },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification', () => ({
