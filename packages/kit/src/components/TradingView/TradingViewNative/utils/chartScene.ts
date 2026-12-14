@@ -1073,18 +1073,23 @@ export function buildTradingViewNativeChartScene({
             paint: 'background',
           },
         ];
-  const watermarkRect = getTradingViewNativeWatermarkLayout({
-    canvasWidth: chartWidth,
-    isMobileLayout,
-    mainChartBottom: height - timeAxisHeight - subIndicatorPaneStackHeight,
-  });
-  if (watermarkRect) {
-    commands.push({
-      kind: 'watermark',
-      opacity: watermarkOpacity,
-      rect: watermarkRect,
+  const appendWatermark = (layout: ITradingViewNativeChartLayout | null) => {
+    'worklet';
+    // Floating price labels overlay the full grid between the first and last price ticks.
+    const plot = compactPriceLabels ? layout : null;
+    const rect = getTradingViewNativeWatermarkLayout({
+      canvasWidth: chartWidth,
+      isMobileLayout,
+      mainChartBottom:
+        plot?.priceChartHeight ??
+        height - timeAxisHeight - subIndicatorPaneStackHeight,
     });
-  }
+    if (rect) {
+      rect.x += axisOverlayWidth / 2;
+      rect.y += plot?.priceChartTop ?? 0;
+      commands.push({ kind: 'watermark', opacity: watermarkOpacity, rect });
+    }
+  };
 
   const normalizedViewport = {
     ...(viewport.initialRightOffset
@@ -1109,6 +1114,7 @@ export function buildTradingViewNativeChartScene({
     visiblePointRange,
   };
   if (!points.length || chartWidth <= 0) {
+    appendWatermark(null);
     return emptyScene;
   }
 
@@ -1192,6 +1198,7 @@ export function buildTradingViewNativeChartScene({
     visiblePointRange,
     width,
   });
+  appendWatermark(layout);
   if (!layout) {
     return emptyScene;
   }

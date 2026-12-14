@@ -347,6 +347,20 @@ describe('TradingViewNative shared chart scene', () => {
       watermarkOpacity: 0,
       width,
     });
+    const watermark = scene.commands.find(
+      (command) => command.kind === 'watermark',
+    );
+    expect(watermark).toBeDefined();
+    const priceTicks = scene.layout?.priceTicks ?? [];
+    expect(priceTicks.length).toBeGreaterThan(1);
+    if (watermark?.kind === 'watermark') {
+      expect(watermark.rect.x + watermark.rect.width / 2).toBeCloseTo(
+        width / 2,
+      );
+      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(
+        (priceTicks[0].y + priceTicks[priceTicks.length - 1].y) / 2,
+      );
+    }
     expect(scene.autoPriceRange).toEqual({ maxPrice: 210, minPrice: 50 });
     for (const text of ['210', '50']) {
       expect(scene.commands).toContainEqual(
