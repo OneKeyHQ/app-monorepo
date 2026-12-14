@@ -43,5 +43,16 @@
       "#15067"
     ],
     "notes": "Fix TRON bulk-send fee limits and hardware recipient limits (#14929), prevent an iOS Market image-load crash (#15044), add overnight sessions to US stock charts (#15056), and restore BIP49 fresh-address rotation for legacy hardware accounts (#15067)."
+  },
+  {
+    "seq": 4,
+    "commit": "1f354eac704c59334b467e1e8dda8629c26a08af",
+    "date": "2026-12-11T12:56:38Z",
+    "prs": [
+      "#15090",
+      "#15112",
+      "#15151"
+    ],
+    "notes": "Upgrade the Sui SDK to v3 gRPC-Web and fix multisig support (#15090), default stock charts to All Sessions on re-entry during pre-market (#15112), and migrate Onramper buy/sell web links to Signature V2 to fix MoonPay checkout (#15151)."
   }
 ]
