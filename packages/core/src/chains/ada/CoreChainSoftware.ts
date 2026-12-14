@@ -1,3 +1,4 @@
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { checkIsDefined } from '@onekeyhq/shared/src/utils/assertUtils';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
@@ -50,16 +51,22 @@ export default class CoreChainSoftware extends CoreChainApiBase {
     password,
     account,
     hdCredential,
+    kdfBackend,
+    enablePbkdf2Cache,
   }: ICoreApiGetPrivateKeysMapHdQuery & {
     curve: ICurveName;
   }): Promise<ICoreApiPrivateKeysMap> {
     const { path } = account;
+    const kdfParams = kdfBackend
+      ? { kdfBackend, enablePbkdf2Cache }
+      : getPbkdf2KdfParamsForNonDbTx();
 
     const xprv = await generateExportedCredential(password, hdCredential, path);
     const privateKey = decodePrivateKeyByXprv(xprv);
     const privateKeyEncrypt = await encryptAsync({
       password,
       data: privateKey,
+      ...kdfParams,
     });
 
     const map: ICoreApiPrivateKeysMap = {

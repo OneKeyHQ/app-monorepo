@@ -5,6 +5,7 @@ import {
 import { sha256 as sha256ByNoble } from '@noble/hashes/sha256';
 
 import { OneKeyLocalError } from '../../errors';
+import { defaultLogger } from '../../logger/logger';
 import platformEnv from '../../platformEnv';
 import bufferUtils from '../../utils/bufferUtils';
 import { PBKDF2_CURRENT_NUM_OF_ITERATIONS, PBKDF2_KEY_LENGTH } from '../consts';
@@ -403,8 +404,54 @@ async function pbkdf2(params: IPbkdf2DispatchParams): Promise<Buffer> {
   });
 }
 
+const PBKDF2_SYNC_HIGH_ITERATION_WARN_THRESHOLD = 100_000;
+const PBKDF2_SYNC_WARN_COOLDOWN_MS = 60_000;
+const PBKDF2_SYNC_WARN_MAX_KEYS = 32;
+const pbkdf2SyncWarnLastLoggedAt = new Map<string, number>();
+
+function warnIfHighIterationSyncPbkdf2(params: IPbkdf2DispatchParams): void {
+  if (
+    platformEnv.isNative ||
+    platformEnv.isJest ||
+    (!platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isExtension)
+  ) {
+    return;
+  }
+  const iterations = params.iterations ?? PBKDF2_CURRENT_NUM_OF_ITERATIONS;
+  if (iterations < PBKDF2_SYNC_HIGH_ITERATION_WARN_THRESHOLD) {
+    return;
+  }
+  const message = `[appCrypto] Synchronous JS PBKDF2 called with ${iterations} iterations on web runtime. Pass getPbkdf2KdfParamsForNonDbTx() for non-IndexedDB-transaction callers.`;
+  const stack = new Error(message).stack ?? message;
+  const stackSignature = stack.split('\n').slice(1, 6).join('|');
+  const dedupeKey = `${iterations}:${stackSignature}`;
+  const now = Date.now();
+  const lastLoggedAt = pbkdf2SyncWarnLastLoggedAt.get(dedupeKey);
+  if (
+    lastLoggedAt !== undefined &&
+    now - lastLoggedAt < PBKDF2_SYNC_WARN_COOLDOWN_MS
+  ) {
+    return;
+  }
+  if (pbkdf2SyncWarnLastLoggedAt.size >= PBKDF2_SYNC_WARN_MAX_KEYS) {
+    pbkdf2SyncWarnLastLoggedAt.clear();
+  }
+  pbkdf2SyncWarnLastLoggedAt.set(dedupeKey, now);
+  try {
+    defaultLogger.app.error.log(stack.slice(0, 1500));
+  } catch {
+    // Ignore logger errors if called before logger initialization.
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    console.warn(stack);
+  }
+}
+
 function pbkdf2Sync(params: IPbkdf2DispatchParams): Buffer {
-  return runPbkdf2SyncWithCache(params, () => pbkdf2ByNobleSync(params));
+  return runPbkdf2SyncWithCache(params, () => {
+    warnIfHighIterationSyncPbkdf2(params);
+    return pbkdf2ByNobleSync(params);
+  });
 }
 
 async function pbkdf2ByRNAes(params: IPbkdf2Params): Promise<Buffer> {

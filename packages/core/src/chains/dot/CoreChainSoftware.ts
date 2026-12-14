@@ -109,7 +109,10 @@ export default class CoreChainSoftware extends CoreChainApiBase {
       const pathComponents = account.path.split('/');
       const usedRelativePaths = relPaths || [pathComponents.pop() as string];
       const basePath = pathComponents.join('/');
-      const mnemonic = await mnemonicFromEntropy(credentials.hd, password);
+      const mnemonic = await mnemonicFromEntropy(credentials.hd, password, {
+        kdfBackend,
+        enablePbkdf2Cache,
+      });
       const keysPromised = usedRelativePaths.map(async (relPath) => {
         const path = `${basePath}/${relPath}`;
 
@@ -119,6 +122,8 @@ export default class CoreChainSoftware extends CoreChainApiBase {
           key: await encryptAsync({
             password,
             data: Buffer.from(keyPair.secretKey.slice(0, 32)),
+            kdfBackend,
+            enablePbkdf2Cache,
           }),
         };
       });
