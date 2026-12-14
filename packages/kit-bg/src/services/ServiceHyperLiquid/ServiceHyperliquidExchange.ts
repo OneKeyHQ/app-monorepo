@@ -589,11 +589,10 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     this._assertExchangeUserAddress(status.accountAddress ?? undefined);
     const mainSigner =
       this._account?.toLowerCase() === this._userAddress?.toLowerCase();
-    if (
-      (options.expectedClient !== undefined &&
-        options.expectedClient !== client) ||
-      mainSigner !== (status.details?.signingMode === 'main')
-    ) {
+    if (options.expectedClient !== undefined) {
+      this.assertOrderClientUnchanged(options.expectedClient);
+    }
+    if (mainSigner !== (status.details?.signingMode === 'main')) {
       throw new OneKeyLocalError(
         appLocale.intl.formatMessage({
           id: ETranslations.active_trading_account_changed__msg,
@@ -1318,9 +1317,21 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
+  private assertOrderClientUnchanged(client: ExchangeClient | null) {
+    if (this._exchangeClient !== client) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
+  }
+
   @backgroundMethod()
   async placeOrder(params: IPlaceOrderParams): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     try {
       const price = params.limitPx || '0';
 
@@ -1376,7 +1387,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     ...params
   }: IPlaceScaleOrderParams &
     IOrderAccountGuardOptions): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     if (!this._account) {
       throw new OneKeyLocalError(
         'Exchange client not setup. Call setup() first.',
@@ -1463,7 +1476,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     expectedAccountAddress,
     ...params
   }: ISpotOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     if (
       typeof params.assetId !== 'number' ||
       params.assetId < SPOT_ASSET_ID_OFFSET
@@ -1523,7 +1538,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     { expectedAccountAddress, ...params }: IOrderOpenParams,
     options: IOrderAccountGuardOptions = {},
   ): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     try {
       const isMarket = params.type === 'market';
 
@@ -1640,7 +1657,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     expectedAccountAddress,
     ...params
   }: ITriggerOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     try {
       const { isMarket } = mapTriggerOrderType(params.triggerOrderType);
       const { tpsl } = params;

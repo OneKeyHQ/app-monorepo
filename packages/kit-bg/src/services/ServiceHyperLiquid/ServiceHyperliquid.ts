@@ -4292,20 +4292,19 @@ export default class ServiceHyperliquid extends ServiceBase {
             userAddress: accountAddress,
             userAccountId,
             checkSeq,
-            verifyAgentApproval:
-              switching && useAgent
-                ? async (signedName) => {
-                    const [name] = signedName.split(' valid_until ');
-                    const rows = await this.readFreshAgents(accountAddress);
-                    if (!name || rows.some((row) => row.name === name)) {
-                      throw new OneKeyLocalError(
-                        appLocale.intl.formatMessage({
-                          id: ETranslations.perp_active_agent_changed__msg,
-                        }),
-                      );
-                    }
+            verifyAgentApproval: useAgent
+              ? async (signedName) => {
+                  const [name] = signedName.split(' valid_until ');
+                  const rows = await this.readFreshAgents(accountAddress);
+                  if (!name || rows.some((row) => row.name === name)) {
+                    throw new OneKeyLocalError(
+                      appLocale.intl.formatMessage({
+                        id: ETranslations.perp_active_agent_changed__msg,
+                      }),
+                    );
                   }
-                : undefined,
+                }
+              : undefined,
             assertBeforeSign: () =>
               this.exchangeService.assertCurrentAccount(
                 userAccountId,
@@ -4344,7 +4343,6 @@ export default class ServiceHyperliquid extends ServiceBase {
           const agentCheck = this.checkAgentStatus({
             accountAddress,
             checkSeq,
-            preserveExistingAgents: switching,
             accountId: selectedAccount.accountId,
             approvalExchange,
             statusDetails,
@@ -4903,7 +4901,6 @@ export default class ServiceHyperliquid extends ServiceBase {
   private async checkAgentStatus({
     accountAddress,
     checkSeq,
-    preserveExistingAgents = false,
     accountId,
     approvalExchange,
     statusDetails,
@@ -4912,7 +4909,6 @@ export default class ServiceHyperliquid extends ServiceBase {
   }: {
     accountAddress: IHex;
     checkSeq?: number;
-    preserveExistingAgents?: boolean;
     accountId: string | null;
     approvalExchange?: ServiceHyperliquidExchange;
     statusDetails: IPerpsActiveAccountStatusDetails;
@@ -5051,27 +5047,21 @@ export default class ServiceHyperliquid extends ServiceBase {
       EHyperLiquidAgentName.OneKeyAgent2,
       EHyperLiquidAgentName.OneKeyAgent3,
     ];
-    const needsSlotRecovery = extraAgents.length === 3;
-    if (!agentCredential && needsSlotRecovery) {
-      statusDetails.requiresAgentRemovalSignature = extraAgents.some(
-        (agent) =>
-          !onekeyAgentNames.includes(agent.name as EHyperLiquidAgentName),
-      );
-    }
     if (!isCurrent()) return undefined;
     if (approvalExchange && (!agentCredential || replaceAgent)) {
-      const freeName = onekeyAgentNames.find(
-        (name) => !extraAgents.some((agent) => agent.name === name),
-      );
-      // Switching signers never authorizes slot recovery or a same-name replacement.
-      if (preserveExistingAgents && (needsSlotRecovery || !freeName)) {
+      // Only an explicit rotation can reuse an occupied name.
+      const agentNameToApprove = replaceAgent
+        ? replaceAgent.agentName
+        : onekeyAgentNames.find(
+            (name) => !extraAgents.some((agent) => agent.name === name),
+          );
+      if (!agentNameToApprove || (!replaceAgent && extraAgents.length >= 3)) {
         throw new OneKeyLocalError(
           appLocale.getLocale() === 'zh-CN'
             ? '请先在「管理所有代理钱包」中撤销一个授权，再切换'
             : 'Revoke an agent in Manage all agent wallets before switching.',
         );
       }
-      const replacementName = replaceAgent && agentCredential?.agentName;
       await this.backgroundApi.servicePassword.ensureHyperLiquidAgentPasswordSessionReady();
       const { ethers } = await import('ethersV6');
       if (!isCurrent()) return undefined;
@@ -5088,85 +5078,6 @@ export default class ServiceHyperliquid extends ServiceBase {
         const agentAddress =
           candidate?.nextAgentAddress ??
           (new ethers.Wallet(privateKeyHex).address as IHex);
-
-        let agentNameToApprove = replacementName;
-        if (!replaceAgent && needsSlotRecovery) {
-          const nonOneKeyAgents = extraAgents.filter(
-            (agent) =>
-              !onekeyAgentNames.includes(agent.name as EHyperLiquidAgentName),
-          );
-          const agentToRemove = (
-            nonOneKeyAgents.length ? nonOneKeyAgents : extraAgents
-          ).toSorted(
-            (a, b) =>
-              (a.validUntil ?? Number.MAX_SAFE_INTEGER) -
-              (b.validUntil ?? Number.MAX_SAFE_INTEGER),
-          )?.[0];
-          const agentNameToRemove = agentToRemove?.name as
-            | EHyperLiquidAgentName
-            | undefined;
-          if (agentToRemove) {
-            if (
-              agentNameToRemove &&
-              onekeyAgentNames.includes(agentNameToRemove)
-            ) {
-              agentNameToApprove = agentNameToRemove;
-            } else {
-              const approveAgentResult = await approvalExchange.removeAgent(
-                {
-                  agentName: agentNameToRemove,
-                },
-                signingOptions,
-              );
-              if (!isCurrent()) return undefined;
-              defaultLogger.perp.agentLifeCycle.trackReason({
-                reason: 'agent_removed_for_slot_recovery',
-                accountAddress,
-                accountId,
-                isEnableTradingTrigger,
-                statusDetails: {
-                  ...statusDetails,
-                  agentName: agentNameToRemove,
-                  removeResultStatus: approveAgentResult?.status,
-                },
-              });
-              // Poll to verify agent removal instead of fixed delay
-              const pollStartTime = Date.now();
-              const pollTimeoutMs = 10_000; // 10 seconds total polling timeout
-              const requestTimeoutMs = 3000; // 3 seconds per request timeout
-              const { infoClient } = hyperLiquidApiClients;
-
-              while (Date.now() - pollStartTime < pollTimeoutMs) {
-                if (!isCurrent()) return undefined;
-                try {
-                  const currentExtraAgents = await pTimeout(
-                    infoClient.extraAgents({
-                      user: accountAddress,
-                    }),
-                    {
-                      milliseconds: requestTimeoutMs,
-                    },
-                  );
-
-                  // Check if the agent was successfully removed
-                  if (
-                    !currentExtraAgents.some(
-                      (agent) => agent.name === agentNameToRemove,
-                    )
-                  ) {
-                    break;
-                  }
-                } catch (error) {
-                  console.error('Polling request failed:', error);
-                }
-
-                // Wait 500ms before next poll attempt
-                await timerUtils.wait(500);
-              }
-            }
-          }
-        }
-        agentNameToApprove ||= freeName ?? EHyperLiquidAgentName.OneKeyAgent1;
 
         const { agentTTL = HYPERLIQUID_AGENT_TTL_DEFAULT } =
           await this.backgroundApi.simpleDb.perp.getPerpData();

@@ -184,7 +184,25 @@ export function useEnableTradingWithDepositFallback() {
         status: undefined,
       };
       try {
-        const accountStatus = await perpsActiveAccountStatusAtom.get();
+        let accountStatus = await perpsActiveAccountStatusAtom.get();
+        if (!options?.signing && !accountStatus?.details?.signingMode) {
+          const address = accountStatus?.accountAddress;
+          if (!address) return stopResult;
+          await errorToastUtils.withErrorAutoToast(() =>
+            backgroundApiProxy.serviceHyperliquid.checkPerpsAccountStatus(),
+          );
+          accountStatus = await perpsActiveAccountStatusAtom.get();
+          if (
+            !accountStatus?.details?.signingMode ||
+            accountStatus.accountAddress?.toLowerCase() !==
+              address.toLowerCase() ||
+            options?.shouldIgnoreResult?.()
+          ) {
+            return stopResult;
+          }
+          if (accountStatus.canTrade)
+            return { shouldContinue: true, status: accountStatus };
+        }
         const mode =
           options?.signing?.mode ?? accountStatus?.details?.signingMode;
         if (

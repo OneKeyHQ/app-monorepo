@@ -241,6 +241,7 @@ describe('useEnableTradingWithDepositFallback', () => {
       ...buildPerpsAccountStatus(true),
       canTrade: false,
       details: {
+        signingMode: 'agent',
         activatedOk: true,
         agentOk: false,
         referralCodeOk: true,
@@ -259,6 +260,35 @@ describe('useEnableTradingWithDepositFallback', () => {
       status: mockLatestPerpsAccountStatus,
     });
   });
+
+  it.each(['main', 'changed', 'unknown'])(
+    'rechecks an unknown signing mode before asking for an Agent password (%s)',
+    async (outcome) => {
+      const initial = buildPerpsAccountStatus(true);
+      mockLatestPerpsAccountStatus = {
+        ...initial,
+        canTrade: false,
+        details: undefined,
+      };
+      mockCheckPerpsAccountStatus.mockImplementationOnce(async () => {
+        if (outcome === 'unknown') return;
+        if (initial.details) initial.details.signingMode = 'main';
+        if (outcome === 'changed') initial.accountAddress = '0xdef';
+        mockLatestPerpsAccountStatus = initial;
+      });
+      const { result } = renderHook(() =>
+        useEnableTradingWithDepositFallback(),
+      );
+      await act(async () => {
+        expect((await result.current()).shouldContinue).toBe(
+          outcome === 'main',
+        );
+      });
+      expect(mockCheckPerpsAccountStatus).toHaveBeenCalledTimes(1);
+      expect(mockRefreshHyperLiquidAgentPasswordStatus).not.toHaveBeenCalled();
+      expect(mockEnableTrading).not.toHaveBeenCalled();
+    },
+  );
 
   it('uses the requested agent mode even if main trading is already enabled', async () => {
     const status = buildPerpsAccountStatus(true);
@@ -340,6 +370,7 @@ describe('useFirstDepositAction', () => {
       ...buildPerpsAccountStatus(true),
       canTrade: false,
       details: {
+        signingMode: 'agent',
         activatedOk: true,
         agentOk: false,
         referralCodeOk: true,

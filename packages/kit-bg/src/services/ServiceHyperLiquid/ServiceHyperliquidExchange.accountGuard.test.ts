@@ -1023,6 +1023,54 @@ describe('ServiceHyperliquidExchange account guard', () => {
     },
   );
 
+  it.each(['direct', 'dialog'])(
+    'keeps all grants during ordinary Agent enablement with no local signer (%s)',
+    async (entry) => {
+      const { checker, account, api } = prepareModeSwitch();
+      mockExtraAgents.mockResolvedValue(
+        ['OneKeyAgent1', 'other', 'OneKeyAgent2'].map((name) => ({
+          name,
+          address: ADDRESS_B,
+        })),
+      );
+      await expect(
+        checker.enableTrading(
+          entry === 'direct'
+            ? undefined
+            : {
+                ...account,
+                mode: 'agent',
+                requireCurrentMode: true,
+              },
+        ),
+      ).rejects.toThrow(/revoke/i);
+      expect(
+        api.servicePassword.ensureHyperLiquidAgentPasswordSessionReady,
+      ).not.toHaveBeenCalled();
+      expect(mockAgentApprovalResponse).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not route a pending opening order to a new signer at the same address', async () => {
+    prepareModeSwitch();
+    jest
+      .spyOn(service, 'checkAccountCanTrade')
+      .mockImplementationOnce(async () => {
+        await service.setup({
+          userAddress: ADDRESS_A,
+          userAccountId: ADDRESS_A,
+        });
+        mockTradingStatus.mockResolvedValue({
+          canTrade: true,
+          details: { agentOk: false, signingMode: 'main' },
+        });
+      });
+    await expect(service.orderOpen(confirmedOrder)).rejects.toThrow(
+      accountChangedMessage,
+    );
+    expect(orderCalls()).toBe(0);
+  });
+
   function prepareSwitchWithAgent() {
     const { checker, account, api, store } = prepareModeSwitch();
     const credential = credentialFor(ADDRESS_A);

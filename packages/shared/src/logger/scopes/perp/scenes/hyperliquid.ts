@@ -27,6 +27,7 @@ import type {
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
+import { redactErrorMessageForLocalLog } from '../../../utils/redactErrorMessage';
 
 import type { IDeviceType } from '@onekeyfe/hd-core';
 
@@ -129,7 +130,12 @@ export interface IHyperLiquidOrderRequestPayload {
 export class HyperLiquidScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public apiRequestFailure(params: IHyperLiquidApiFailureLogParams) {
-    return omitSensitiveAccountKeys(params);
+    // Both requests and responses can identify the wallet in exported logs.
+    return {
+      endpoint: params.endpoint,
+      action: params.action,
+      message: redactErrorMessageForLocalLog(params.message),
+    };
   }
 
   @LogToServer()
