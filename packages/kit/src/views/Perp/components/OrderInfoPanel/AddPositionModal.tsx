@@ -594,18 +594,9 @@ const AddPositionForm = memo(
           leverage: latestPositionSnapshot?.leverage?.value ?? leverage,
           szDecimals: latestSzDecimals,
         });
-        // Re-resolve slider sizes against the refreshed max so a 100% drag
-        // cannot fall out of range while the dialog was open.
-        const latestSize = resolveTradingSize({
-          sizeInputMode,
-          manualSize: amount,
-          sizePercent,
-          side: isBuy ? 'long' : 'short',
-          maxSize: latestMaxSize,
-          szDecimals: latestSzDecimals,
-        });
+        // A new maximum must not resize the quantity used for the cost preview.
         const latestValidation = validateAddPositionOrder({
-          size: latestSize,
+          size: localValidation.size,
           price: latestPrice,
           maxSize: latestMaxSize,
           szDecimals: latestSzDecimals,
@@ -668,7 +659,6 @@ const AddPositionForm = memo(
     }, [
       accountAddress,
       actions,
-      amount,
       coin,
       effectivePrice,
       ensureTradingEnabled,
@@ -687,8 +677,6 @@ const AddPositionForm = memo(
       orderType,
       resolvedSize,
       showValidationToast,
-      sizeInputMode,
-      sizePercent,
       slType,
       slValue,
       szDecimals,
