@@ -224,6 +224,83 @@ describe('TradingViewNative compare scene', () => {
   it('reads a value from the bar or the last one before it', () => {
     expect(getTradingViewNativeCompareValueAt([1, null, null], 2)).toBe(1);
     expect(getTradingViewNativeCompareValueAt([null, 2], 0)).toBeNull();
+    // None on a bar the symbol has not loaded, nor carried across one.
+    const unloadedBars = [{ endIndex: 3, startIndex: 1 }];
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        2,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt(
+        [1, null, null, null],
+        3,
+        unloadedBars,
+      ),
+    ).toBeNull();
+    expect(
+      getTradingViewNativeCompareValueAt([1, null, null, 4], 3, unloadedBars),
+    ).toBe(4);
+  });
+
+  it('breaks the lines over bars a symbol has not loaded', () => {
+    const unloadedBars = [{ endIndex: 4, startIndex: 2 }];
+    const symbol = {
+      color: '#3179F5',
+      key: 'btc',
+      mode: 'pane' as const,
+      source: {
+        coin: 'BTC',
+        environment: 'mainnet' as const,
+        kind: 'hyperliquid' as const,
+      },
+      symbol: 'BTCUSDC',
+    };
+    // Points of each line and dots, on the main chart and in the pane.
+    const draw = (values: (number | null)[], bars?: typeof unloadedBars) => {
+      const scene = buildScene({
+        compareSeries: [
+          compareSeries({ values, ...(bars ? { unloadedBars: bars } : {}) }),
+        ],
+        points: buildPoints(values.map((_, index) => 100 + index * 10)),
+        subIndicatorPanes: [
+          buildTradingViewNativeComparePane({
+            color: '#3179F5',
+            symbol,
+            title: 'BTCUSDC',
+            ...(bars ? { unloadedBars: bars } : {}),
+            values,
+          }),
+        ],
+      });
+      return (['chart.compare.eth', 'btc'] as const).map((id) =>
+        scene.commands.flatMap((command): (number | 'dot')[] => {
+          if (
+            command.kind === 'polyline' &&
+            command.customPaintId?.includes(id)
+          ) {
+            return [command.points.length];
+          }
+          return command.kind === 'circle' &&
+            command.customPaintId?.includes(id)
+            ? ['dot']
+            : [];
+        }),
+      );
+    };
+    // Across bars the symbol did not trade in, each line joins.
+    expect(draw([10, 11, null, null, 14, 15])).toEqual([[4], [4]]);
+    expect(draw([10, 11, null, null, 14, 15], unloadedBars)).toEqual([
+      [2, 2],
+      [2, 2],
+    ]);
+    // The first live candle after the stretch shows as a dot.
+    expect(draw([10, 11, null, null, 14], unloadedBars)).toEqual([
+      [2, 'dot'],
+      [2, 'dot'],
+    ]);
   });
 
   it('picks the label text color by the color behind it', () => {
@@ -673,7 +750,7 @@ describe('TradingViewNative compare scene', () => {
     });
   });
 
-  it('leaves a hidden symbol in the legend only', () => {
+  it('leaves a hidden symbol in the legend only, still reading its value', () => {
     const scene = buildScene({
       compareSeries: [compareSeries({ hidden: true })],
     });
@@ -684,11 +761,93 @@ describe('TradingViewNative compare scene', () => {
           command.customPaintId === 'chart.compare.eth',
       ),
     ).toBe(false);
+    const rowTexts = scene.commands.flatMap((command) =>
+      command.kind === 'text' && command.paint === 'legendTextMuted'
+        ? [command.text]
+        : [],
+    );
+    // The value of the last bar, faded with the rest of the row.
+    expect(rowTexts).toEqual(['●', 'ETH', '30.00%']);
+    // No label of it on the price axis, which stays in price.
+    expect(texts(scene.commands).filter((text) => text.endsWith('%'))).toEqual([
+      '30.00%',
+    ]);
+  });
+
+  it('gives a hidden symbol no price scale of its own', () => {
+    const hidden = compareSeries({
+      hidden: true,
+      key: 'btc',
+      label: 'BTC',
+      mode: 'priceScale',
+      values: [70, 71, 72, 73],
+    });
+    const shown = compareSeries({
+      key: 'sol',
+      label: 'SOL',
+      mode: 'priceScale',
+      values: [1, 2, 3, 4],
+    });
+    const prepared = prepareTradingViewNativeCompareScene({
+      compareSeries: [hidden, shown],
+      points: buildPoints([100, 110, 120, 130]),
+      scalePointRange: { endIndex: 4, startIndex: 0 },
+      visiblePointRange: { endIndex: 4, startIndex: 0 },
+    });
+    // The shown symbol takes the first column.
+    expect(prepared.series.map((series) => series.columnIndex)).toEqual([
+      null,
+      0,
+    ]);
+
+    const scene = buildScene({
+      comparePriceAxisWidths: [56],
+      compareSeries: [hidden, shown],
+    });
+    const axisCommands = scene.compareAxisCommands ?? [];
+    const axisTexts = texts(axisCommands);
+    expect(axisTexts).toContain('4.00');
+    expect(axisTexts.some((text) => text.startsWith('7'))).toBe(false);
+    // The scale's top tick reads 4.00 too, so check the labels themselves: the
+    // value on the scale and the name at the plot's right edge.
+    for (const commands of [axisCommands, scene.commands]) {
+      expect(labelRects(commands, 'sol')).toHaveLength(1);
+      expect(labelRects(commands, 'btc')).toEqual([]);
+    }
+    // Its legend row keeps its price and change.
     expect(
       scene.commands.some(
         (command) =>
-          command.kind === 'text' && command.paint === 'legendTextMuted',
+          command.kind === 'text' &&
+          command.paint === 'legendTextMuted' &&
+          command.text.startsWith('73.00 '),
       ),
     ).toBe(true);
+  });
+
+  it('keeps the value of a hidden symbol in the legend of its pane', () => {
+    const pane = buildTradingViewNativeComparePane({
+      color: '#3179F5',
+      symbol: {
+        color: '#3179F5',
+        hidden: true,
+        key: 'btc',
+        mode: 'pane',
+        source: { kind: 'hyperliquid', environment: 'mainnet', coin: 'BTC' },
+        symbol: 'BTCUSDC',
+      },
+      title: 'BTCUSDC',
+      values: [10, 11, 12, 13],
+    });
+    const scene = buildScene({ subIndicatorPanes: [pane] });
+    const valueText = scene.commands.find(
+      (command) => command.kind === 'text' && command.text === '13.00',
+    );
+    // Faded, and not in the color of the line, which is not drawn.
+    expect(valueText).toMatchObject({ paint: 'legendTextMuted' });
+    expect(valueText).not.toHaveProperty('customPaintId');
+    expect(scene.commands.some((command) => command.kind === 'polyline')).toBe(
+      false,
+    );
   });
 });

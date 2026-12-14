@@ -1831,7 +1831,6 @@ export function useSwapProTokenSearch(
               ? finalList.filter((item) => !!item.stock).length
               : finalList.length;
           defaultLogger.swap.tokenSelectorSearch.swapTokenSelectorSearch({
-            query: input,
             resultCount,
             networkId: currentNetworkId,
             networkName,

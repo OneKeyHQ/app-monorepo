@@ -6,6 +6,7 @@ import {
   swapFromTokenAmountAtom,
   swapSelectFromTokenAtom,
   swapSelectToTokenAtom,
+  swapStockFundingSourceLoadingAtom,
   swapTypeSwitchAtom,
   useSwapActions,
   useSwapContextData,
@@ -27,12 +28,25 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
   const { selectFromToken } = useSwapActions().current;
   const checkRiskToken = useSwapTokenRiskCheck();
   const fromSelectionChanged = useRef(false);
+  // Seeded while rendering, like the store's other first-frame state: the
+  // pay side reads it on its first frame, before any effect has run.
+  const sourceLoadingSeeded = useRef(false);
+  if (stockFunding && importToToken && store && !sourceLoadingSeeded.current) {
+    sourceLoadingSeeded.current = true;
+    store.set(swapStockFundingSourceLoadingAtom(), true);
+  }
 
   useEffect(() => {
     if (!stockFunding || !importToToken || !store) return;
     let cancelled = false;
+    const setSourceLoading = (loading: boolean) =>
+      store.set(swapStockFundingSourceLoadingAtom(), loading);
+    // Set synchronously: the token selector preload, an effect later in the
+    // same commit, reads it to stay out of this lookup's way.
+    setSourceLoading(!fromSelectionChanged.current);
     const unsubscribe = store.sub(swapSelectFromTokenAtom(), () => {
       fromSelectionChanged.current = true;
+      setSourceLoading(false);
     });
     void (async () => {
       const { serviceSwap } = backgroundApiProxy;
@@ -98,10 +112,16 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
       ) {
         store.set(swapFromTokenAmountAtom(), { value: prefill, isInput: true });
       }
-    })().catch(() => undefined);
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        // A cancelled run was already cleared, and a newer run may own it now.
+        if (!cancelled) setSourceLoading(false);
+      });
     return () => {
       cancelled = true;
       unsubscribe();
+      setSourceLoading(false);
     };
   }, [
     stockFunding,

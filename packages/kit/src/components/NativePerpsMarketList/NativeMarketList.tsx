@@ -199,6 +199,39 @@ export function NativeMarketList({
   const columnMode = platformEnv.isNative
     ? resolveMarketColumnMode(listWidth, hasLeadingAction)
     : 'compact';
+  const reconfigureQuotes = platformEnv.isNativeIOS && columnMode === 'compact';
+  // iOS invalidates the entire list's action anchor when any row reconfigures.
+  // Keep using quote-only patches while a badge or menu owns the anchor.
+  const activeAnchor = useRef<string | undefined>(undefined);
+  const bindList = useCallback(
+    (list: NativeListRef | null) => {
+      if (!list || !platformEnv.isNativeIOS) {
+        listRef.current = list;
+        return;
+      }
+      listRef.current = {
+        ...list,
+        setActionAnchorState(state) {
+          if (state.open) {
+            activeAnchor.current = state.token;
+          } else if (activeAnchor.current === state.token) {
+            activeAnchor.current = undefined;
+          }
+          list.setActionAnchorState(state);
+        },
+      };
+    },
+    [listRef],
+  );
+  const handleAnchorInvalidated = useCallback(
+    (event: ActionAnchorInvalidatedEvent) => {
+      if (activeAnchor.current === event.token) {
+        activeAnchor.current = undefined;
+      }
+      onActionAnchorInvalidated?.(event);
+    },
+    [onActionAnchorInvalidated],
+  );
   const responsiveRows = useMemo(
     () =>
       rows.map((row) => {
@@ -280,10 +313,17 @@ export function NativeMarketList({
     responsiveRows,
     showEnd,
   ]);
+  const planPatches = useCallback<typeof buildMarketNativeRowPatches>(
+    (previous, next) =>
+      buildMarketNativeRowPatches(previous, next, {
+        reconfigureQuotes: reconfigureQuotes && !activeAnchor.current,
+      }),
+    [reconfigureQuotes],
+  );
   const nativeSnapshot = useNativeListSnapshot({
     snapshot,
     listRef,
-    planPatches: buildMarketNativeRowPatches,
+    planPatches,
   });
   const listHeader =
     columnMode !== 'compact' ? (
@@ -335,7 +375,7 @@ export function NativeMarketList({
     ) : undefined;
   return (
     <NativeList
-      ref={listRef}
+      ref={bindList}
       style={NATIVE_LIST_STYLE.fill}
       snapshot={nativeSnapshot}
       listHeader={listHeader}
@@ -344,7 +384,7 @@ export function NativeMarketList({
       testID={testID}
       onLayout={onListLayout}
       onRowAction={onRowAction}
-      onActionAnchorInvalidated={onActionAnchorInvalidated}
+      onActionAnchorInvalidated={handleAnchorInvalidated}
       onEndReached={onEndReached}
     />
   );

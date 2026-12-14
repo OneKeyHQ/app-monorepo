@@ -457,6 +457,13 @@ export const {
   use: useSwapInitialSelectedTokensSyncedAtom,
 } = contextAtom<boolean>(false);
 
+// True while a stock funding entry is still looking up its source token, so
+// the pay side stays a skeleton instead of offering an empty selector.
+export const {
+  atom: swapStockFundingSourceLoadingAtom,
+  use: useSwapStockFundingSourceLoadingAtom,
+} = contextAtom<boolean>(false);
+
 export const {
   atom: swapSwapModalSelectFromTokenAtom,
   use: useSwapModalSelectFromTokenAtom,
