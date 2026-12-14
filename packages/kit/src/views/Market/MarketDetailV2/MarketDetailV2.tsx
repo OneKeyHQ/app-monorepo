@@ -549,11 +549,20 @@ function MarketDetail({
     usesTranslucentHeader && !usesInPageHeader ? settledHeaderHeight : 0;
 
   useEffect(() => {
-    preloadMarketDetailV2BodyModules({
-      layout: isDesktopLayout ? 'desktop' : 'mobile',
-      includeHeavyModules: true,
-      isStockRoute,
-    });
+    const preload = () =>
+      preloadMarketDetailV2BodyModules({
+        layout: isDesktopLayout ? 'desktop' : 'mobile',
+        includeHeavyModules: true,
+        isStockRoute,
+      });
+    if (!platformEnv.isNative) {
+      preload();
+      return undefined;
+    }
+    // On native these modules load through the shared native module queue.
+    // Wait until the push transition settles so they do not compete with the first frame.
+    const timer = setTimeout(preload, 300);
+    return () => clearTimeout(timer);
   }, [isDesktopLayout, isStockRoute]);
 
   return (
