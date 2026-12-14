@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
+import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStockChannelUtils';
 import { buildSwapTokenFetchParams } from '@onekeyhq/kit/src/views/Swap/hooks/swapTokenFetchParamsUtils';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount.utils';
@@ -5519,7 +5520,8 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       }
       if (
         oldType === ESwapTabSwitchType.STOCK &&
-        normalizedType === ESwapTabSwitchType.LIMIT
+        (normalizedType === ESwapTabSwitchType.LIMIT ||
+          normalizedType === ESwapTabSwitchType.TWAP)
       ) {
         set(swapSelectedFromTokenBalanceAtom(), '');
         set(swapSelectedTokenBalanceMetaAtom(), (previous) => ({
@@ -5527,10 +5529,13 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           from: EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
         }));
       }
+      // Only the market tab owns this pair. Limit and TWAP may replace a
+      // native token with its wrapped equivalent or force a single network.
       if (
-        oldType !== ESwapTabSwitchType.STOCK &&
-        oldType !== ESwapTabSwitchType.LIMIT &&
-        normalizedType === ESwapTabSwitchType.STOCK
+        oldVisibleType === ESwapTabSwitchType.SWAP &&
+        (normalizedType === ESwapTabSwitchType.STOCK ||
+          normalizedType === ESwapTabSwitchType.LIMIT ||
+          normalizedType === ESwapTabSwitchType.TWAP)
       ) {
         set(
           swapLastNonLimitSelectedTokensAtom(),
@@ -5620,18 +5625,6 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         set(swapInitialSelectedTokensSyncedAtom(), false);
       }
       if (
-        !isSwitchingFromStockToNonStock &&
-        oldType !== ESwapTabSwitchType.LIMIT &&
-        normalizedType === ESwapTabSwitchType.LIMIT &&
-        (currentFromToken || currentToToken)
-      ) {
-        set(swapLastNonLimitSelectedTokensAtom(), {
-          sourceSwapType: oldVisibleType,
-          fromToken: currentFromToken,
-          toToken: currentToToken,
-        });
-      }
-      if (
         options?.carryTargetToken &&
         options.tokenCarryUtils &&
         isSwapOrBridgeQuoteType(oldType) &&
@@ -5685,9 +5678,38 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
       if (isSwapProModeActive(normalizedType, platformEnv.isNative)) {
         return get(swapSelectFromTokenAtom());
       }
+      const finishTokenSwitch = () => {
+        carrySwapProTargetToSwap();
+        const fromToken = get(swapSelectFromTokenAtom());
+        const toToken = get(swapSelectToTokenAtom());
+        // Max and percentage shortcuts can run before the debounced balance
+        // refresh. Stock keeps the market balances while showing its own pair.
+        if (normalizedType !== ESwapTabSwitchType.STOCK) {
+          const meta = get(swapSelectedTokenBalanceMetaAtom());
+          const fromChanged =
+            (meta.from.tokenKey ?? getTokenIdentityKey(currentFromToken)) !==
+            getTokenIdentityKey(fromToken);
+          const toChanged =
+            (meta.to.tokenKey ?? getTokenIdentityKey(currentToToken)) !==
+            getTokenIdentityKey(toToken);
+          if (fromChanged) set(swapSelectedFromTokenBalanceAtom(), '');
+          if (toChanged) set(swapSelectedToTokenBalanceAtom(), '');
+          if (fromChanged || toChanged) {
+            set(swapSelectedTokenBalanceMetaAtom(), {
+              from: fromChanged
+                ? EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META
+                : meta.from,
+              to: toChanged ? EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META : meta.to,
+            });
+          }
+        }
+        restoreTargetInputAmountDraft();
+        return fromToken;
+      };
       if (
-        oldType === ESwapTabSwitchType.LIMIT &&
-        normalizedType !== ESwapTabSwitchType.LIMIT
+        (oldType === ESwapTabSwitchType.LIMIT ||
+          oldType === ESwapTabSwitchType.TWAP) &&
+        normalizedType === ESwapTabSwitchType.SWAP
       ) {
         const lastNonLimitSelectedTokens = get(
           swapLastNonLimitSelectedTokensAtom(),
@@ -5725,9 +5747,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           if (sortNetworkId) {
             void this.syncNetworksSort.call(set, sortNetworkId);
           }
-          carrySwapProTargetToSwap();
-          restoreTargetInputAmountDraft();
-          return get(swapSelectFromTokenAtom());
+          return finishTokenSwitch();
         }
       }
       const fromTokenAmount = get(swapFromTokenAmountAtom());
@@ -5902,9 +5922,7 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
           }
         }
       }
-      carrySwapProTargetToSwap();
-      restoreTargetInputAmountDraft();
-      return get(swapSelectFromTokenAtom());
+      return finishTokenSwitch();
     },
   );
 
