@@ -148,6 +148,39 @@ describe('TradingViewNative web canvas layout', () => {
     ).toBe(false);
   });
 
+  it('leaves a liquidation rail at the end of the axis out of the price scale', () => {
+    const canvas = createCanvas();
+    const labels = { ...LABELS, extraWidth: 64 };
+    const priceScale = { mode: 'linear' as const, rangeScale: 1 };
+    const axisWidth = getTradingViewNativeCanvasPriceAxisWidth(
+      canvas,
+      labels,
+      priceScale,
+    );
+    const { right } = canvas.getBoundingClientRect();
+    const isAxis = (
+      clientX: number,
+      axisLabels: ITradingViewNativeCanvasPriceAxisLabels = labels,
+    ) =>
+      isTradingViewNativeCanvasMainPriceAxisPointer({
+        canvas,
+        clientX,
+        clientY: 200,
+        labels: axisLabels,
+        paneCount: 1,
+        priceScale,
+      });
+
+    // Over the price labels, up to the rail.
+    expect(isAxis(right - axisWidth + 1)).toBe(true);
+    expect(isAxis(right - 65)).toBe(true);
+    // Over the rail: the wheel there moves the chart.
+    expect(isAxis(right - 64)).toBe(false);
+    expect(isAxis(right - 1)).toBe(false);
+    // Without a rail the end of the axis is the price scale.
+    expect(isAxis(right - 1, LABELS)).toBe(true);
+  });
+
   it('hit-tests the price axis with the compact font it is rendered with', () => {
     const canvas = createCanvas({ scaleWithFont: true });
     const labels = { ...LABELS, widestPrice: '88888888.88' };

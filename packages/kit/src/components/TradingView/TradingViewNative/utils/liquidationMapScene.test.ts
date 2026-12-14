@@ -5,6 +5,7 @@ import {
   formatTradingViewNativeLiquidationMapUsd,
   getTradingViewNativeLiquidationMapAxisInset,
   getTradingViewNativeLiquidationMapScene,
+  isTradingViewNativeLiquidationMapBucketOpen,
 } from './liquidationMapScene';
 
 import type {
@@ -794,6 +795,69 @@ describe('TradingViewNative liquidation map scene', () => {
         scene.plotCommands.some((command) => command.kind === 'circle'),
       ).toBe(false);
     });
+  });
+});
+
+describe('isTradingViewNativeLiquidationMapBucketOpen', () => {
+  const long: ITradingViewNativeLiquidationMapBucket = {
+    priceLow: 95,
+    priceHigh: 96,
+    side: 'long',
+    notionalUsd: 1000,
+  };
+  const short: ITradingViewNativeLiquidationMapBucket = {
+    priceLow: 104,
+    priceHigh: 105,
+    side: 'short',
+    notionalUsd: 1000,
+  };
+
+  it('closes a range once the price has gone through it', () => {
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(long, 100, undefined),
+    ).toBe(true);
+    // Into the range is not through it.
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(long, 100, {
+        low: 95.5,
+        high: 100,
+      }),
+    ).toBe(true);
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(long, 100, {
+        low: 95,
+        high: 100,
+      }),
+    ).toBe(false);
+
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(short, 100, {
+        low: 100,
+        high: 104.5,
+      }),
+    ).toBe(true);
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(short, 100, {
+        low: 100,
+        high: 105,
+      }),
+    ).toBe(false);
+  });
+
+  it('closes a range on the wrong side of the price', () => {
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(long, 95, undefined),
+    ).toBe(false);
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(long, 95.5, undefined),
+    ).toBe(true);
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(short, 105, undefined),
+    ).toBe(false);
+    // Without a price only the traded range decides.
+    expect(
+      isTradingViewNativeLiquidationMapBucketOpen(short, undefined, undefined),
+    ).toBe(true);
   });
 });
 

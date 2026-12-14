@@ -337,9 +337,27 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     reportPrice(result, 60_300);
     reportPrice(result, 60_100);
 
-    expect(
-      findMap(result.current.chartComponents)?.props.tradedPriceRange,
-    ).toEqual({ high: 60_300, low: 59_400 });
+    const tradedPriceRange = findMap(result.current.chartComponents)?.props
+      .tradedPriceRange;
+    expect(tradedPriceRange).toEqual({ high: 60_300, low: 59_400 });
+    // The card counts with the same range.
+    expect(result.current.card.tradedPriceRange).toBe(tradedPriceRange);
+  });
+
+  it('leaves what the price went through out of the what-if total', () => {
+    mockSettings = { whatIf: true };
+    const { result } = renderMap(BTC);
+    reportPrice(result, 60_000);
+    const title = () =>
+      findWhatIfLine(result.current.chartComponents)?.props.title ?? '';
+    expect(title()).toMatch(/^60,600 \(\+1\.0%\) → \$[\d.]+[KM]? shorts/);
+    expect(title()).not.toContain('→ $0 ');
+
+    // Up through the line's price and back: those shorts are gone.
+    reportPrice(result, 61_000);
+    reportPrice(result, 60_000);
+
+    expect(title()).toBe('60,600 (+1.0%) → $0 shorts liquidated · 0 positions');
   });
 
   it('puts a what-if line 1% above the price that the trader can drag', async () => {

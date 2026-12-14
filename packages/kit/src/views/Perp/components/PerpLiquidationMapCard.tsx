@@ -20,6 +20,7 @@ import type {
   IPerpLiquidationMapBucketGroup,
   IPerpLiquidationMapCardData,
   IPerpLiquidationMapSide,
+  IPerpLiquidationMapTradedPriceRange,
 } from '../utils/perpLiquidationMap';
 import type { IntlShape } from 'react-intl';
 
@@ -377,6 +378,7 @@ export function PerpLiquidationMapCard({
   longColor,
   shortColor,
   snapshotLabel,
+  tradedPriceRange,
 }: {
   ref: RefObject<IPerpLiquidationMapCardHandle | null>;
   /** The groups the chart draws, as given to its liquidation map. */
@@ -387,6 +389,8 @@ export function PerpLiquidationMapCard({
   shortColor: string;
   /** When the map was taken and when the next one is due. */
   snapshotLabel?: string;
+  /** The lowest and highest price since the snapshot, as the chart has it. */
+  tradedPriceRange?: IPerpLiquidationMapTradedPriceRange;
 }) {
   const [hover, setHover] =
     useState<ITradingViewNativeLiquidationMapHover | null>(null);
@@ -399,9 +403,10 @@ export function PerpLiquidationMapCard({
             buckets: group.buckets,
             range: hover,
             referencePrice: hover.referencePrice,
+            tradedPriceRange,
           })
         : null,
-    [group, hover],
+    [group, hover, tradedPriceRange],
   );
   if (!isEnabled || !hover || !data) return null;
   // The card opens away from the map's edge, over the chart.

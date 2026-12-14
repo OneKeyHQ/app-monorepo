@@ -226,6 +226,10 @@ export function isTradingViewNativeCanvasMainPriceAxisPointer({
   );
   const x = clientX - canvasRect.left;
   const y = clientY - canvasRect.top;
+  // The axis has grown by `extraWidth` to hold a liquidation rail at its end.
+  // The rail is not the price scale: a wheel over it moves the chart.
+  const extraWidth = labels.extraWidth ?? 0;
+  if (extraWidth > 0 && x >= canvasRect.width - extraWidth) return false;
   return isTradingViewNativeMainPriceAxisTouch({
     height: canvasRect.height,
     paneCount,

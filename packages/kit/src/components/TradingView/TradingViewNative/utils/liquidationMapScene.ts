@@ -138,6 +138,26 @@ function isTradedThrough(
     : range.high >= bucket.priceHigh;
 }
 
+/**
+ * Whether a range's positions are still there to liquidate: the price has not
+ * gone through it since the snapshot, and it starts on its side of the
+ * current price. Only these count in the cumulative curve and in a total; the
+ * others stay on the map as faded bars.
+ */
+export function isTradingViewNativeLiquidationMapBucketOpen(
+  bucket: ITradingViewNativeLiquidationMapBucket,
+  referencePrice: number | undefined,
+  tradedPriceRange: ILiquidationMapProps['tradedPriceRange'],
+) {
+  'worklet';
+
+  if (isTradedThrough(bucket, tradedPriceRange)) return false;
+  if (referencePrice === undefined) return true;
+  return bucket.side === 'long'
+    ? bucket.priceLow < referencePrice
+    : bucket.priceHigh > referencePrice;
+}
+
 function isMostlyIsolated(bucket: ITradingViewNativeLiquidationMapBucket) {
   'worklet';
 
@@ -740,10 +760,11 @@ export function getTradingViewNativeLiquidationMapScene({
               if (
                 bucket.side === entry.side &&
                 isDrawableBucket(bucket) &&
-                !isTradedThrough(bucket, tradedPriceRange) &&
-                (entry.side === 'long'
-                  ? bucket.priceLow < referencePrice
-                  : bucket.priceHigh > referencePrice)
+                isTradingViewNativeLiquidationMapBucketOpen(
+                  bucket,
+                  referencePrice,
+                  tradedPriceRange,
+                )
               ) {
                 sideBuckets.push(bucket);
               }

@@ -2,6 +2,7 @@ import type {
   ITradingViewNativeLiquidationMapBucket,
   ITradingViewNativeLiquidationMapBucketGroup,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
+import { isTradingViewNativeLiquidationMapBucketOpen } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -183,6 +184,15 @@ export type IPerpLiquidationMapVerdict =
   | { type: 'only'; side: IPerpLiquidationMapSide }
   | { type: 'more'; side: IPerpLiquidationMapSide; ratio: number };
 
+/**
+ * The lowest and highest price since a snapshot was taken. The positions of
+ * a range the price went through are gone, so no total counts them.
+ */
+export interface IPerpLiquidationMapTradedPriceRange {
+  low: number;
+  high: number;
+}
+
 /** What the hover card says about one price range of the map. */
 export interface IPerpLiquidationMapCardData {
   priceLow: number;
@@ -228,6 +238,7 @@ export function getPerpLiquidationMapCardData({
   buckets,
   range,
   referencePrice,
+  tradedPriceRange,
 }: {
   buckets: readonly ITradingViewNativeLiquidationMapBucket[];
   range: {
@@ -237,9 +248,12 @@ export function getPerpLiquidationMapCardData({
   };
   /** The current price. */
   referencePrice?: number;
+  /** The lowest and highest price since the snapshot. */
+  tradedPriceRange?: IPerpLiquidationMapTradedPriceRange;
 }): IPerpLiquidationMapCardData {
   const { bucket, priceHigh, priceLow } = range;
   const middlePrice = (priceLow + priceHigh) / 2;
+  let currentPrice: number | undefined;
   let distancePercent: number | undefined;
   let mirrorPrice: number | undefined;
   if (
@@ -247,6 +261,7 @@ export function getPerpLiquidationMapCardData({
     Number.isFinite(referencePrice) &&
     referencePrice > 0
   ) {
+    currentPrice = referencePrice;
     distancePercent = ((middlePrice - referencePrice) / referencePrice) * 100;
     mirrorPrice = 2 * referencePrice - middlePrice;
   }
@@ -258,7 +273,18 @@ export function getPerpLiquidationMapCardData({
   let cumulativeUsd = 0;
   let mirrorUsd = 0;
   for (const other of buckets) {
-    if (side && Number.isFinite(other.notionalUsd) && other.notionalUsd > 0) {
+    if (
+      side &&
+      Number.isFinite(other.notionalUsd) &&
+      other.notionalUsd > 0 &&
+      // As the map's cumulative curve counts: a range the price already went
+      // through has no positions left, on either side.
+      isTradingViewNativeLiquidationMapBucketOpen(
+        other,
+        currentPrice,
+        tradedPriceRange,
+      )
+    ) {
       if (other.side === side) {
         const isOnTheWay =
           side === 'long'
@@ -478,11 +504,14 @@ export function getPerpLiquidationMapWhatIf({
   buckets,
   price,
   referencePrice,
+  tradedPriceRange,
 }: {
   buckets: readonly ITradingViewNativeLiquidationMapBucket[];
   price: number;
   /** The current price. */
   referencePrice: number;
+  /** The lowest and highest price since the snapshot. */
+  tradedPriceRange?: IPerpLiquidationMapTradedPriceRange;
 }): IPerpLiquidationMapWhatIf | undefined {
   if (
     !Number.isFinite(price) ||
@@ -499,12 +528,16 @@ export function getPerpLiquidationMapWhatIf({
   for (const bucket of buckets) {
     // A range counts once the price reaches into it.
     const isReached =
-      side === 'short'
-        ? bucket.priceLow < price && bucket.priceHigh > referencePrice
-        : bucket.priceHigh > price && bucket.priceLow < referencePrice;
+      side === 'short' ? bucket.priceLow < price : bucket.priceHigh > price;
     if (
       bucket.side === side &&
       isReached &&
+      // On the way from the current price, and not already gone through.
+      isTradingViewNativeLiquidationMapBucketOpen(
+        bucket,
+        referencePrice,
+        tradedPriceRange,
+      ) &&
       Number.isFinite(bucket.notionalUsd) &&
       bucket.notionalUsd > 0
     ) {

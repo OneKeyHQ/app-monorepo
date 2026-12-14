@@ -511,6 +511,114 @@ describe('getPerpLiquidationMapCardData', () => {
     expect(unanchored.mirror).toBeUndefined();
     expect(unanchored.cumulativeUsd).toBe(3_000_000);
   });
+
+  describe('after the price went through some ranges', () => {
+    // From 100 the price went up to 103 and came back.
+    const tradedPriceRange = { low: 100, high: 103 };
+    const spent: ITradingViewNativeLiquidationMapBucket = {
+      priceLow: 101,
+      priceHigh: 102,
+      side: 'short',
+      notionalUsd: 5_000_000,
+    };
+    // The price went into this one, not through it.
+    const entered: ITradingViewNativeLiquidationMapBucket = {
+      priceLow: 102.5,
+      priceHigh: 103.5,
+      side: 'short',
+      notionalUsd: 400_000,
+    };
+    const hovered: ITradingViewNativeLiquidationMapBucket = {
+      priceLow: 104,
+      priceHigh: 105,
+      side: 'short',
+      notionalUsd: 1_000_000,
+    };
+    const longs: ITradingViewNativeLiquidationMapBucket = {
+      priceLow: 95,
+      priceHigh: 96,
+      side: 'long',
+      notionalUsd: 2_000_000,
+    };
+    const moved = [spent, entered, hovered, longs];
+    const input = {
+      buckets: moved,
+      range: { ...hovered, bucket: hovered },
+      referencePrice: 100,
+    };
+
+    it('counts what is left, as the cumulative curve does', () => {
+      // A snapshot the price has not moved in counts every range.
+      const fresh = getPerpLiquidationMapCardData(input);
+      expect(fresh.cumulativeUsd).toBe(6_400_000);
+      expect(fresh.mirror?.verdict).toEqual({
+        type: 'more',
+        side: 'short',
+        ratio: 3.2,
+      });
+
+      const data = getPerpLiquidationMapCardData({
+        ...input,
+        tradedPriceRange,
+      });
+      expect(data.cumulativeUsd).toBe(1_400_000);
+      // The shorts that are gone no longer outweigh the longs.
+      expect(data.mirror).toEqual({
+        price: 95.5,
+        side: 'long',
+        cumulativeUsd: 2_000_000,
+        verdict: { type: 'more', side: 'long', ratio: 2_000_000 / 1_400_000 },
+      });
+    });
+
+    it('leaves them out on the other side too', () => {
+      // The price also went down to 97, through these longs.
+      const spentLongs: ITradingViewNativeLiquidationMapBucket = {
+        priceLow: 97.5,
+        priceHigh: 98.5,
+        side: 'long',
+        notionalUsd: 9_000_000,
+      };
+      const data = getPerpLiquidationMapCardData({
+        ...input,
+        buckets: [...moved, spentLongs],
+        tradedPriceRange: { low: 97, high: 103 },
+      });
+
+      expect(data.cumulativeUsd).toBe(1_400_000);
+      expect(data.mirror?.cumulativeUsd).toBe(2_000_000);
+    });
+
+    it('still describes a range the price went through', () => {
+      const data = getPerpLiquidationMapCardData({
+        ...input,
+        range: { ...spent, bucket: spent },
+        tradedPriceRange,
+      });
+
+      expect(data.bucket?.notionalUsd).toBe(5_000_000);
+      // Nothing is left on the way to it, nor as near on the other side.
+      expect(data.cumulativeUsd).toBe(0);
+      expect(data.mirror).toBeUndefined();
+    });
+
+    it('leaves out a range on the wrong side of the price', () => {
+      // Longs above the price: it is already below them.
+      const passed: ITradingViewNativeLiquidationMapBucket = {
+        priceLow: 100.5,
+        priceHigh: 101,
+        side: 'long',
+        notionalUsd: 8_000_000,
+      };
+      const data = getPerpLiquidationMapCardData({
+        buckets: [...moved, passed],
+        range: { ...longs, bucket: longs },
+        referencePrice: 100,
+      });
+
+      expect(data.cumulativeUsd).toBe(2_000_000);
+    });
+  });
 });
 
 describe('liquidation map card formats', () => {
@@ -634,6 +742,37 @@ describe('getPerpLiquidationMapWhatIf', () => {
     expect(
       getPerpLiquidationMapWhatIf({ buckets, price: 100, referencePrice: 0 }),
     ).toBeUndefined();
+  });
+
+  it('leaves out what the price already went through', () => {
+    // From 100 the price went up to 103 and came back: the shorts at 101-102
+    // are gone.
+    expect(
+      getPerpLiquidationMapWhatIf({
+        buckets,
+        price: 104.5,
+        referencePrice: 100,
+        tradedPriceRange: { low: 100, high: 103 },
+      }),
+    ).toEqual({
+      side: 'short',
+      distancePercent: 4.5,
+      notionalUsd: 3000,
+      positionCount: 5,
+    });
+    // And down to 96.5 and back: so are the longs at 97-98.
+    const moveDown = { buckets, price: 97.5, referencePrice: 100 };
+    expect(getPerpLiquidationMapWhatIf(moveDown)).toMatchObject({
+      side: 'long',
+      notionalUsd: 2000,
+      positionCount: 4,
+    });
+    expect(
+      getPerpLiquidationMapWhatIf({
+        ...moveDown,
+        tradedPriceRange: { low: 96.5, high: 100 },
+      }),
+    ).toMatchObject({ side: 'long', notionalUsd: 0, positionCount: 0 });
   });
 
   it('reads like the provider label', () => {

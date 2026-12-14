@@ -37,6 +37,7 @@ import type {
   IHydromancerLiquidationMap,
   IHydromancerLiquidationMapSnapshot,
   IPerpLiquidationMapBucketGroup,
+  IPerpLiquidationMapTradedPriceRange,
 } from '../utils/perpLiquidationMap';
 import type { IntlShape } from 'react-intl';
 
@@ -320,6 +321,24 @@ export function usePerpsNativeChartLiquidationMap(
     settings.grouping === 'auto'
       ? undefined
       : groups.findIndex((group) => group.groupSize === settings.grouping);
+  const tradedRange =
+    tradedPriceRange &&
+    mapSource &&
+    tradedPriceRange.coin === coin &&
+    tradedPriceRange.snapshotId === mapSource.snapshot.snapshotId
+      ? tradedPriceRange
+      : undefined;
+  const tradedLow = tradedRange?.low;
+  const tradedHigh = tradedRange?.high;
+  // Faded on the chart, and left out of the totals of the what-if line and
+  // of the card.
+  const tradedPrices = useMemo(
+    (): IPerpLiquidationMapTradedPriceRange | undefined =>
+      tradedLow !== undefined && tradedHigh !== undefined
+        ? { high: tradedHigh, low: tradedLow }
+        : undefined,
+    [tradedHigh, tradedLow],
+  );
   let whatIfPrice: number | undefined;
   if (isWhatIfShown && isCurrentSource && mapSource) {
     whatIfPrice =
@@ -340,11 +359,12 @@ export function usePerpsNativeChartLiquidationMap(
       buckets: groups[0]?.buckets ?? [],
       price: whatIfPrice,
       referencePrice: whatIfReferencePrice,
+      tradedPriceRange: tradedPrices,
     });
     return summary
       ? formatPerpLiquidationMapWhatIfLabel(intl, whatIfPrice, summary)
       : undefined;
-  }, [groups, intl, whatIfPrice, whatIfReferencePrice]);
+  }, [groups, intl, tradedPrices, whatIfPrice, whatIfReferencePrice]);
   const totalLabels = useMemo(
     () => ({
       longLabel: intl.formatMessage({
@@ -357,15 +377,6 @@ export function usePerpsNativeChartLiquidationMap(
     [intl],
   );
 
-  const tradedRange =
-    tradedPriceRange &&
-    mapSource &&
-    tradedPriceRange.coin === coin &&
-    tradedPriceRange.snapshotId === mapSource.snapshot.snapshotId
-      ? tradedPriceRange
-      : undefined;
-  const tradedLow = tradedRange?.low;
-  const tradedHigh = tradedRange?.high;
   const chartComponents =
     useMemo((): ITradingViewNativeChartComponentNode[] => {
       if (groups.length === 0) return EMPTY_COMPONENTS;
@@ -389,10 +400,7 @@ export function usePerpsNativeChartLiquidationMap(
           shortColor,
           showChanges: settings.changes,
           side: settings.side,
-          tradedPriceRange:
-            tradedLow !== undefined && tradedHigh !== undefined
-              ? { high: tradedHigh, low: tradedLow }
-              : undefined,
+          tradedPriceRange: tradedPrices,
           whatIf:
             whatIfPrice === undefined
               ? undefined
@@ -437,8 +445,7 @@ export function usePerpsNativeChartLiquidationMap(
       settings.widthPercent,
       shortColor,
       totalLabels,
-      tradedHigh,
-      tradedLow,
+      tradedPrices,
       whatIfColor,
       whatIfLabel,
       whatIfLineId,
@@ -462,8 +469,16 @@ export function usePerpsNativeChartLiquidationMap(
       longColor,
       shortColor,
       snapshotLabel,
+      tradedPriceRange: tradedPrices,
     }),
-    [groups, longColor, settings.tooltip, shortColor, snapshotLabel],
+    [
+      groups,
+      longColor,
+      settings.tooltip,
+      shortColor,
+      snapshotLabel,
+      tradedPrices,
+    ],
   );
 
   return {
