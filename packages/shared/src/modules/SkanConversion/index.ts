@@ -6,5 +6,5 @@ export { ESkanMilestone, SKAN_COARSE_RULE } from './types';
 export const markSkanMilestones: ISkanConversion['markSkanMilestones'] = () =>
   Promise.resolve();
 
-export const markSkanAppOpened: ISkanConversion['markSkanAppOpened'] = () =>
-  Promise.resolve();
+export const installSkanAppStateListener: ISkanConversion['installSkanAppStateListener'] =
+  () => () => undefined;

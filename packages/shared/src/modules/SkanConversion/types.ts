@@ -1,3 +1,5 @@
+import type { AppStateStatus } from 'react-native';
+
 // Bits of the SKAdNetwork fine conversion value (0-63). The schema configured
 // for the ad network (TikTok Events Manager) must map the same bits, so never
 // renumber an existing milestone.
@@ -19,10 +21,11 @@ export const SKAN_COARSE_RULE = {
 
 export interface ISkanConversion {
   markSkanMilestones: (...milestones: ESkanMilestone[]) => Promise<void>;
-  /**
-   * Reports an app open. SKAdNetwork 4 needs an update during every
-   * conversion window, so call this on launch and when the app returns to
-   * the foreground; repeated calls inside the throttle window are dropped.
-   */
-  markSkanAppOpened: () => Promise<void>;
+  installSkanAppStateListener: (appState: {
+    readonly currentState: string | null | undefined;
+    addEventListener: (
+      event: 'change',
+      listener: (state: AppStateStatus) => void,
+    ) => { remove: () => void };
+  }) => () => void;
 }

@@ -30,12 +30,22 @@ describe('moduleIdRegistry', () => {
   it.each([
     'packages/kit/src/views/Setting/pages/PrivacyNetwork/PrivacyAccountRow.tsx',
     'packages/kit/src/views/Developer/pages/Gallery/Components/stories/PrivacyAccountManagement.tsx',
+    'packages/shared/src/modules/SkanConversion/index.ios.ts',
+    'packages/shared/src/modules/SkanConversion/index.ts',
+    'packages/shared/src/modules/SkanConversion/types.ts',
   ])('registers %s for strict native builds', (moduleKey) => {
     const registry = loadRegistry();
     const fileMap = createFileToIdMap({ registry, strict: true });
+    const moduleId = fileMap.get(moduleKey);
 
-    expect(fileMap.get(moduleKey)).toBe(registry.modules[moduleKey]);
-    expect(isModuleIdInDomain(fileMap.get(moduleKey), 'workspace')).toBe(true);
+    expect(moduleId).toBe(registry.modules[moduleKey]);
+    expect(isModuleIdInDomain(moduleId, 'workspace')).toBe(true);
+    expect(
+      [
+        ...Object.values(registry.modules),
+        ...Object.values(registry.tombstones),
+      ].filter((id) => id === moduleId),
+    ).toHaveLength(1);
   });
 
   it('normalizes the same relative source path across worktrees', () => {

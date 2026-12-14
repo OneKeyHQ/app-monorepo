@@ -1,4 +1,26 @@
+import type { AppStateStatus } from 'react-native';
+
 let mockDeviceUtils: Record<string, unknown> = {};
+let mockCurrentState: AppStateStatus | null;
+const mockListeners = new Set<(state: AppStateStatus) => void>();
+const mockRemoveListener = jest.fn(
+  (listener: (state: AppStateStatus) => void) => {
+    mockListeners.delete(listener);
+  },
+);
+const mockAddEventListener = jest.fn(
+  (_type: string, listener: (state: AppStateStatus) => void) => {
+    mockListeners.add(listener);
+    return { remove: () => mockRemoveListener(listener) };
+  },
+);
+
+const appState = {
+  get currentState() {
+    return mockCurrentState;
+  },
+  addEventListener: mockAddEventListener,
+};
 
 jest.mock('@onekeyfe/react-native-device-utils', () => ({
   get ReactNativeDeviceUtils() {
@@ -16,10 +38,18 @@ function loadModule(): IModule {
   return loaded as IModule;
 }
 
+function notifyAppState(state: AppStateStatus) {
+  mockCurrentState = state;
+  mockListeners.forEach((notify) => notify(state));
+}
+
 describe('SkanConversion (iOS)', () => {
   let markNative: jest.Mock;
 
   beforeEach(() => {
+    jest.clearAllMocks();
+    mockCurrentState = null;
+    mockListeners.clear();
     markNative = jest.fn(() => Promise.resolve(undefined));
     mockDeviceUtils = { markSkanMilestones: markNative };
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -61,16 +91,101 @@ describe('SkanConversion (iOS)', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('throttles app opens to one per hour', async () => {
+  it('reports an active launch even when the first foreground lasts under 2.5 seconds', () => {
     jest.useFakeTimers({ now: 1_000_000 });
-    const { markSkanAppOpened } = loadModule();
-    await markSkanAppOpened();
-    await markSkanAppOpened();
-    expect(markNative).toHaveBeenCalledTimes(1);
-    expect(markNative).toHaveBeenLastCalledWith(1, expect.any(Object));
+    mockCurrentState = 'active';
+    const { installSkanAppStateListener, SKAN_COARSE_RULE } = loadModule();
+    installSkanAppStateListener(appState);
+    jest.advanceTimersByTime(500);
+    notifyAppState('background');
 
-    jest.setSystemTime(1_000_000 + 60 * 60 * 1000);
-    await markSkanAppOpened();
+    expect(markNative).toHaveBeenCalledTimes(1);
+    expect(markNative).toHaveBeenCalledWith(1, SKAN_COARSE_RULE);
+  });
+
+  it.each([null, 'unknown', 'inactive', 'background'] as const)(
+    'waits for the first active event when launched in state %s',
+    (initialState) => {
+      mockCurrentState = initialState;
+      loadModule().installSkanAppStateListener(appState);
+      expect(markNative).not.toHaveBeenCalled();
+
+      notifyAppState('inactive');
+      notifyAppState('active');
+      expect(markNative).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('ignores duplicate active and interruptions within a foreground session', () => {
+    mockCurrentState = 'active';
+    loadModule().installSkanAppStateListener(appState);
+    notifyAppState('active');
+    notifyAppState('inactive');
+    notifyAppState('active');
+    expect(markNative).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a new foreground even seconds after the previous app open', () => {
+    jest.useFakeTimers({ now: 1_000_000 });
+    mockCurrentState = 'active';
+    loadModule().installSkanAppStateListener(appState);
+
+    jest.advanceTimersByTime(1000);
+    notifyAppState('background');
+    notifyAppState('background');
+    notifyAppState('inactive');
+    expect(markNative).toHaveBeenCalledTimes(1);
+    notifyAppState('active');
+    notifyAppState('active');
     expect(markNative).toHaveBeenCalledTimes(2);
+  });
+
+  it('tries again on the next foreground after a native rejection', async () => {
+    mockCurrentState = 'active';
+    markNative.mockRejectedValueOnce(new Error('submission pending'));
+    loadModule().installSkanAppStateListener(appState);
+    await Promise.resolve();
+    expect(console.warn).toHaveBeenCalledWith(
+      '[SkanConversion] Conversion value update failed',
+      'submission pending',
+    );
+    notifyAppState('background');
+    notifyAppState('active');
+    expect(markNative).toHaveBeenCalledTimes(2);
+  });
+
+  it('installs once and can be reinstalled after cleanup', () => {
+    mockCurrentState = 'active';
+    const { installSkanAppStateListener } = loadModule();
+    const stop = installSkanAppStateListener(appState);
+    expect(installSkanAppStateListener(appState)).toBe(stop);
+    expect(mockAddEventListener).toHaveBeenCalledTimes(1);
+    expect(markNative).toHaveBeenCalledTimes(1);
+
+    stop();
+    stop();
+    expect(mockRemoveListener).toHaveBeenCalledTimes(1);
+    notifyAppState('background');
+    notifyAppState('active');
+    expect(markNative).toHaveBeenCalledTimes(1);
+
+    const stopAgain = installSkanAppStateListener(appState);
+    stop();
+    expect(mockAddEventListener).toHaveBeenCalledTimes(2);
+    expect(mockRemoveListener).toHaveBeenCalledTimes(1);
+    expect(markNative).toHaveBeenCalledTimes(2);
+    stopAgain();
+  });
+
+  it('does not observe app state in the non-iOS implementation', () => {
+    mockCurrentState = 'active';
+    const { installSkanAppStateListener } =
+      jest.requireActual<typeof import('./index')>('./index');
+    const stop = installSkanAppStateListener(appState);
+    notifyAppState('background');
+    notifyAppState('active');
+    stop();
+    expect(mockAddEventListener).not.toHaveBeenCalled();
+    expect(markNative).not.toHaveBeenCalled();
   });
 });

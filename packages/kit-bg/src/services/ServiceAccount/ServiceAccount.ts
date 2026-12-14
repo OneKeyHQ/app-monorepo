@@ -4113,6 +4113,13 @@ class ServiceAccount extends ServiceBase {
     );
   }
 
+  private markSkanHardwareWalletConnected() {
+    void markSkanMilestones(
+      ESkanMilestone.WalletActivated,
+      ESkanMilestone.HardwareWalletConnected,
+    );
+  }
+
   @backgroundMethod()
   @toastIfError()
   async createQrWallet(params: IDBCreateQRWalletParams) {
@@ -4122,6 +4129,13 @@ class ServiceAccount extends ServiceBase {
     });
     // const { name, deviceId, xfp, version } = qrDevice;
     const result = await localDb.createQrWallet({ ...params, fullXfp });
+    if (
+      !params.isMockedStandardHwWallet &&
+      !result.wallet.isMocked &&
+      !result.isOverrideWallet
+    ) {
+      this.markSkanHardwareWalletConnected();
+    }
     appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
     return result;
   }
@@ -4398,10 +4412,7 @@ class ServiceAccount extends ServiceBase {
     }
 
     if (!isMockedStandardHwWallet) {
-      void markSkanMilestones(
-        ESkanMilestone.WalletActivated,
-        ESkanMilestone.HardwareWalletConnected,
-      );
+      this.markSkanHardwareWalletConnected();
     }
     appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
     return result;
@@ -8341,10 +8352,7 @@ class ServiceAccount extends ServiceBase {
     });
     appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
 
-    // Fire backup-completion analytics here so every code path that flips
-    // wallet.backuped (manual recovery-phrase verify, future cloud / KeyTag
-    // / Lite confirmations, etc.) is covered without each caller having
-    // to remember.
+    // A wallet already marked by cloud backup needs no second submission.
     if (isBackedUp && !wallet.backuped) {
       defaultLogger.account.wallet.backupCompleted({
         walletId,
@@ -8389,6 +8397,7 @@ class ServiceAccount extends ServiceBase {
 
     if (Object.keys(walletsBackedUpStatusMap).length > 0) {
       appEventBus.emit(EAppEventBusNames.WalletUpdate, undefined);
+      void markSkanMilestones(ESkanMilestone.BackupCompleted);
     }
   }
 

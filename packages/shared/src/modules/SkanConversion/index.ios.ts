@@ -6,11 +6,7 @@ import type { ISkanConversion } from './types';
 
 export { ESkanMilestone, SKAN_COARSE_RULE } from './types';
 
-const APP_OPENED_THROTTLE_MS = 60 * 60 * 1000;
-
-// Per JS runtime: main and bg each keep their own copy, which only means an
-// extra submission at most. The native store merges and orders every call.
-let lastAppOpenedAt = 0;
+let stopObservingAppState: (() => void) | undefined;
 
 export const markSkanMilestones: ISkanConversion['markSkanMilestones'] = async (
   ...milestones
@@ -36,11 +32,31 @@ export const markSkanMilestones: ISkanConversion['markSkanMilestones'] = async (
   }
 };
 
-export const markSkanAppOpened: ISkanConversion['markSkanAppOpened'] = () => {
-  const now = Date.now();
-  if (lastAppOpenedAt && now - lastAppOpenedAt < APP_OPENED_THROTTLE_MS) {
-    return Promise.resolve();
-  }
-  lastAppOpenedAt = now;
-  return markSkanMilestones(ESkanMilestone.AppOpened);
-};
+export const installSkanAppStateListener: ISkanConversion['installSkanAppStateListener'] =
+  (appState) => {
+    if (stopObservingAppState) {
+      return stopObservingAppState;
+    }
+
+    let reportedThisForeground = false;
+    const onChange = (state: typeof appState.currentState) => {
+      // iOS also reports inactive for interruptions within a foreground session.
+      if (state === 'background') {
+        reportedThisForeground = false;
+      } else if (state === 'active' && !reportedThisForeground) {
+        reportedThisForeground = true;
+        void markSkanMilestones(ESkanMilestone.AppOpened);
+      }
+    };
+
+    const subscription = appState.addEventListener('change', onChange);
+    const stop = () => {
+      if (stopObservingAppState === stop) {
+        stopObservingAppState = undefined;
+        subscription.remove();
+      }
+    };
+    stopObservingAppState = stop;
+    onChange(appState.currentState);
+    return stop;
+  };
