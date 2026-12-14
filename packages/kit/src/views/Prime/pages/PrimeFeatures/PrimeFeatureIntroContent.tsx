@@ -53,10 +53,12 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { useBulkSendModeDialog } from '../../../BulkSend/hooks/useBulkSendModeDialog';
 import { useNavigateToBulkSend } from '../../../BulkSend/hooks/useNavigateToBulkSend';
 import { useNavigateToApprovalList } from '../../../Home/hooks/useNavigateToApprovalList';
+import { showIntercom } from '../../../Intercom/client';
 import { PrimePackagesFetchFailed } from '../../components/PrimePurchaseDialog/PrimePackagesFetchFailed';
 import { usePrimeRequirements } from '../../hooks/usePrimeRequirements';
 import { usePrimeSubscriptionPackages } from '../../hooks/usePrimeSubscriptionPackages';
 
+import { formatPrimeFeatureIntroText } from './primeFeatureIntroText';
 import {
   PRIME_FEATURE_INTROS,
   getPrimeFeatureIntroCtaKind,
@@ -705,6 +707,11 @@ export function PrimeFeatureIntroContent({
       return;
     }
 
+    if (activeFeature.action === 'support') {
+      void showIntercom();
+      return;
+    }
+
     if (activeFeature.action === 'addressRiskCheck') {
       navigation.pushModal(EModalRoutes.AddressRiskCheckModal, {
         screen: EModalAddressRiskCheckRoutes.AddressRiskCheckInput,
@@ -771,9 +778,7 @@ export function PrimeFeatureIntroContent({
       return '';
     }
     if (shouldUseFeatureActionCta && activeFeature.actionLabel) {
-      return intl.formatMessage({
-        id: activeFeature.actionLabel,
-      });
+      return formatPrimeFeatureIntroText(intl, activeFeature.actionLabel);
     }
     if (shouldUseComingSoonCta) {
       return intl.formatMessage({
@@ -1003,9 +1008,7 @@ export function PrimeFeatureIntroContent({
         flexWrap="wrap"
       >
         <SizableText textAlign="center" size="$headingXl" flexShrink={1}>
-          {intl.formatMessage({
-            id: activeFeature.title,
-          })}
+          {formatPrimeFeatureIntroText(intl, activeFeature.title)}
         </SizableText>
         {isComingSoon ? (
           <Badge badgeSize="sm" flexShrink={0}>
@@ -1034,10 +1037,9 @@ export function PrimeFeatureIntroContent({
         numberOfLines={2}
         ellipsizeMode="tail"
       >
-        {intl.formatMessage(
-          {
-            id: activeFeature.description,
-          },
+        {formatPrimeFeatureIntroText(
+          intl,
+          activeFeature.description,
           activeFeature.descriptionValues,
         )}
       </SizableText>

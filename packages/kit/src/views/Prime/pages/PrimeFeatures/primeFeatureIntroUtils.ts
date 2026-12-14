@@ -3,6 +3,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 
+import type { IPrimeFeatureIntroText } from './primeFeatureIntroText';
 import type { ImageSourcePropType } from 'react-native';
 
 export type IPrimeFeatureIntroPosterSource = ImageSourcePropType | string;
@@ -26,13 +27,14 @@ export type IPrimeFeatureIntroAction =
   | 'notifications'
   | 'addressRiskCheck'
   | 'receiveRiskMonitoring'
+  | 'support'
   | 'browser';
 
 export type IPrimeFeatureIntro = {
   id: EPrimeFeatures;
   listIcon: IKeyOfIcons;
-  title: ETranslations;
-  description: ETranslations;
+  title: IPrimeFeatureIntroText;
+  description: IPrimeFeatureIntroText;
   descriptionValues?: Record<string, string | number>;
   media: IPrimeFeatureIntroMedia;
   details: {
@@ -43,7 +45,7 @@ export type IPrimeFeatureIntro = {
   isComingSoon?: boolean;
   isAppOnly?: boolean;
   action?: IPrimeFeatureIntroAction;
-  actionLabel?: ETranslations;
+  actionLabel?: IPrimeFeatureIntroText;
 };
 
 export type IPrimeFeatureIntroCtaKind =
@@ -309,6 +311,28 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
           ETranslations.prime_features_increase_notification_limit_one_desc,
       },
     ],
+  },
+  {
+    id: EPrimeFeatures.PrioritySupport,
+    listIcon: 'HelpSupportOutline',
+    // TODO(i18n): switch to prime_feature_priority_support__title / __desc /
+    // _cta__action once they are released from onekey-i18n.
+    title: { text: 'Priority support' },
+    description: {
+      text: 'Your support conversations are picked up and handled with priority.',
+    },
+    media: {
+      type: 'video',
+      getSource: () =>
+        getPrimeFeatureVideoSource(
+          'prime-feature-priority-support-20261214.mp4',
+        ),
+      getPosterSource: () =>
+        require('@onekeyhq/kit/assets/prime/priority_support_poster.png') as ImageSourcePropType,
+    },
+    action: 'support',
+    actionLabel: { text: 'Contact Support' },
+    details: [],
   },
 ];
 

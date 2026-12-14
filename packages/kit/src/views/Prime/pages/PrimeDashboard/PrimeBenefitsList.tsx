@@ -24,6 +24,7 @@ import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import type { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 
 import { showPrimeFeatureIntroDialog } from '../PrimeFeatures/PrimeFeatureIntroContent';
+import { formatPrimeFeatureIntroText } from '../PrimeFeatures/primeFeatureIntroText';
 import { PRIME_FEATURE_INTROS } from '../PrimeFeatures/primeFeatureIntroUtils';
 
 import type { ISubscriptionPeriod } from '../../hooks/usePrimePaymentTypes';
@@ -108,13 +109,10 @@ export function PrimeBenefitsItem({
   return (
     <PrimeBenefitsBaseItem
       icon={feature.listIcon}
-      title={intl.formatMessage({
-        id: feature.title,
-      })}
-      subtitle={intl.formatMessage(
-        {
-          id: feature.description,
-        },
+      title={formatPrimeFeatureIntroText(intl, feature.title)}
+      subtitle={formatPrimeFeatureIntroText(
+        intl,
+        feature.description,
         feature.descriptionValues,
       )}
       isComingSoon={feature.isComingSoon}

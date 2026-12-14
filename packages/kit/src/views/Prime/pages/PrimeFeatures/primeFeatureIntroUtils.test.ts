@@ -18,6 +18,7 @@ const featureOrder = [
   EPrimeFeatures.HistoryExport,
   EPrimeFeatures.DAppTranslate,
   EPrimeFeatures.Notifications,
+  EPrimeFeatures.PrioritySupport,
 ];
 
 const browserFeatures = new Set([
@@ -47,7 +48,7 @@ describe.each([
     });
   });
 
-  it('preserves all ten benefits in their existing order', () => {
+  it('lists priority support after the ten existing benefits', () => {
     expect(utils.PRIME_FEATURE_INTROS.map(({ id }) => id)).toEqual(
       featureOrder,
     );

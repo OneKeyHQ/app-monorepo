@@ -55,6 +55,7 @@ import {
 } from '../../components/PrimeRedemptionViews';
 import { usePrimeRedemptionSubmit } from '../../hooks/usePrimeRedemptionSubmit';
 import { PrimeTestIDs } from '../../testIDs';
+import { formatPrimeFeatureIntroText } from '../PrimeFeatures/primeFeatureIntroText';
 import { PRIME_FEATURE_INTROS } from '../PrimeFeatures/primeFeatureIntroUtils';
 
 const LANDING_ACTION_BUTTON = {
@@ -186,7 +187,7 @@ function RedeemLandingBenefitsPanel() {
             <XStack key={feature.id} gap="$3" alignItems="flex-start">
               <Icon name={feature.listIcon} size="$5" color="$iconSubdued" />
               <SizableText size="$bodyMd" flex={1} minWidth={0}>
-                {intl.formatMessage({ id: feature.title })}
+                {formatPrimeFeatureIntroText(intl, feature.title)}
               </SizableText>
             </XStack>
           ))}
