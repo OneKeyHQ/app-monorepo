@@ -72,6 +72,9 @@ const mockRoute: {
   key: 'chat',
   params: { userId: null },
 };
+// The support stack as the navigator reports it: by default a page pushed onto
+// the support home.
+let mockStackRoutes = [{ key: 'home' }, { key: 'chat' }];
 // Exercise the independent router pages with the same route fixtures.
 function SupportScreen() {
   if (mockRoute.name === 'IntercomHome') return <SupportHome />;
@@ -157,6 +160,14 @@ jest.mock('../utils/pickSupportImage', () => ({
 }));
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => mockRoute,
+  useNavigation: () => ({ getState: () => ({ routes: mockStackRoutes }) }),
+}));
+jest.mock('@react-navigation/elements', () => ({
+  HeaderTitle: ({ children }: PropsWithChildren) => (
+    <div role="heading" aria-level={1}>
+      {children}
+    </div>
+  ),
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -291,20 +302,28 @@ jest.mock('@onekeyhq/components', () => {
     useTheme: () => ({
       bgApp: { val: '#ffffff' },
       bgSubdued: { val: '#eeeeee' },
+      text: { val: '#000000' },
     }),
     Page: Object.assign(View, {
       Header: ({
         title,
         headerTitle,
         headerRight,
+        headerShown,
       }: {
         title?: string;
         headerTitle?: () => ReactNode;
         headerRight?: () => ReactNode;
+        headerShown?: boolean;
       }) => (
         // Like the real navigation bar, keyed by its title: a new title
         // remounts the bar together with its buttons.
-        <div key={title}>
+        <div
+          key={title}
+          data-testid="navigation-bar"
+          data-shown={headerShown !== false}
+          data-title={title}
+        >
           {headerTitle?.()}
           {headerRight?.()}
         </div>
@@ -317,6 +336,13 @@ jest.mock('@onekeyhq/components', () => {
     GlassButtonCapsule: ({ children }: PropsWithChildren) => children,
     isLiquidGlassAvailable: () => false,
     HeaderIconButton: Button,
+    HeaderButtonGroup: View,
+    NavBackButton: ({ onPress }: { onPress?: () => void }) => (
+      <Button testID="nav-header-back" onPress={onPress} />
+    ),
+    NavCloseButton: ({ onPress }: { onPress?: () => void }) => (
+      <Button testID="nav-header-close" onPress={onPress} />
+    ),
     YStack: View,
     XStack: View,
     // Only the unread dot is a Stack here; expose its color token and size.
@@ -710,6 +736,7 @@ beforeEach(() => {
   mockResponses.clear();
   mockRoute.name = 'IntercomConversation';
   mockRoute.params = { userId: null };
+  mockStackRoutes = [{ key: 'home' }, { key: 'chat' }];
   mockRequest.mockReset().mockImplementation(async (path) => {
     if (path === 'home')
       return {
@@ -2259,6 +2286,96 @@ it('keeps keyboard focus on the refresh action while the message list title load
   expect(screen.getByTestId('support-refresh')).toBe(refresh);
   expect(document.activeElement).toBe(refresh);
 });
+
+// On web, desktop and the extension the modal navigator slides only a page's
+// body, so a pushed page's navigation bar would stand over the support home
+// for the whole slide (OK-69294). The page draws its header itself instead.
+it.each(['IntercomConversation', 'IntercomHelp'] as const)(
+  'draws the header of a pushed page inside the page on web (%s)',
+  async (name) => {
+    mockRoute.name = name;
+    mockRoute.params = { userId: null, conversationId: '42' };
+    render(<SupportScreen />);
+    const header = await screen.findByTestId('support-page-header');
+    // The navigation bar is off: its place is over the page underneath.
+    const bars = screen.getAllByTestId('navigation-bar');
+    expect(bars.map((bar) => bar.dataset.shown)).toEqual(['false']);
+    expect(bars[0].contains(header)).toBe(false);
+    fireEvent.click(within(header).getByTestId('nav-header-back'));
+    expect(mockNavigation.pop).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.popStack).not.toHaveBeenCalled();
+  },
+);
+
+it('shows the title of a pushed page in its own header on web', async () => {
+  mockRoute.params = { userId: null, conversationId: '42' };
+  mockRequest.mockImplementation(async (path) =>
+    path === 'conversations/42'
+      ? {
+          ...conversation,
+          header: { collapsed: { title: 'Support team' } },
+        }
+      : { conversations: [], new_conversation: {} },
+  );
+  render(<SupportScreen />);
+  const header = await screen.findByTestId('support-page-header');
+  await waitFor(() =>
+    expect(within(header).getByText('Support team')).toBeTruthy(),
+  );
+});
+
+it('keeps the back arrow while a popped page slides out', async () => {
+  mockRoute.params = { userId: null, conversationId: '42' };
+  const { rerender } = render(<SupportScreen />);
+  const header = await screen.findByTestId('support-page-header');
+  expect(within(header).getByTestId('nav-header-back')).toBeTruthy();
+  // After the pop the navigator no longer lists the page, which stays
+  // mounted, and re-renders, until its slide has ended.
+  mockStackRoutes = [{ key: 'home' }];
+  mockFocused = false;
+  rerender(<SupportScreen />);
+  expect(
+    within(screen.getByTestId('support-page-header')).getByTestId(
+      'nav-header-back',
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByTestId('nav-header-close')).toBeNull();
+});
+
+it('closes support from a conversation opened as the first page', async () => {
+  // As from a notification: no support home underneath.
+  mockStackRoutes = [{ key: 'chat' }];
+  mockRoute.params = { userId: null, conversationId: '42' };
+  render(<SupportScreen />);
+  const header = await screen.findByTestId('support-page-header');
+  expect(within(header).queryByTestId('nav-header-back')).toBeNull();
+  fireEvent.click(within(header).getByTestId('nav-header-close'));
+  expect(mockNavigation.popStack).toHaveBeenCalledTimes(1);
+  expect(mockNavigation.pop).not.toHaveBeenCalled();
+});
+
+it.each(['IntercomConversation', 'IntercomHelp'] as const)(
+  'leaves the header of a pushed page to the navigation bar in the apps (%s)',
+  async (name) => {
+    const restore = setPlatform('isNative');
+    try {
+      mockRoute.name = name;
+      mockRoute.params = { userId: null, conversationId: '42' };
+      render(<SupportScreen />);
+      await screen.findByTestId(
+        name === 'IntercomHelp'
+          ? 'support-help-search-input'
+          : 'support-message-input',
+      );
+      expect(screen.queryByTestId('support-page-header')).toBeNull();
+      expect(
+        screen.getAllByTestId('navigation-bar').map((bar) => bar.dataset.shown),
+      ).toEqual(['true']);
+    } finally {
+      restore();
+    }
+  },
+);
 
 function setPlatform(flag: 'isNative' | 'isWebMobile') {
   platformEnv[flag] = true;
