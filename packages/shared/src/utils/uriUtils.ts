@@ -865,6 +865,49 @@ function sanitizeUrlForTelemetry(rawUrl: string): string {
   return `${host}${normalizedPath}`;
 }
 
+// What a request log line holds in place of a URL it cannot name.
+const REQUEST_LOG_URL_PLACEHOLDER = '<redacted-url>';
+
+// Local resources: the line holds the scheme alone, never what follows it.
+const REQUEST_LOG_LOCAL_SCHEMES = new Set([
+  'data:',
+  'blob:',
+  'file:',
+  'chrome-extension:',
+  'moz-extension:',
+]);
+
+// Empty, or a path with one leading slash. `//host` and `/\host` name a host,
+// also with tabs or line breaks in between, which the URL parser removes.
+const REQUEST_LOG_RELATIVE_PATH_REGEXP = /^(?:$|[?#]|\/(?![\t\n\r]*[/\\]))/;
+
+/**
+ * The URL of a request as the local request log holds it. Users export that
+ * log: the login (`user:password@`) of a URL, its query and its fragment stay
+ * out of it.
+ * - An absolute http(s) URL: origin and path, as the URL parser reads them.
+ * - A relative path: up to the first `?` or `#`.
+ * - Anything else (no parse, `//host`, a login without a scheme, another
+ *   scheme): the scheme alone for a local resource, else a fixed placeholder.
+ */
+function sanitizeUrlForRequestLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.origin}${parsed.pathname}`;
+    }
+    // `user:password@host` parses with the user name as its scheme, so only a
+    // known scheme is logged.
+    return REQUEST_LOG_LOCAL_SCHEMES.has(parsed.protocol)
+      ? parsed.protocol
+      : REQUEST_LOG_URL_PLACEHOLDER;
+  } catch {
+    return REQUEST_LOG_RELATIVE_PATH_REGEXP.test(rawUrl)
+      ? (rawUrl.split(/[?#]/, 1)[0] ?? '')
+      : REQUEST_LOG_URL_PLACEHOLDER;
+  }
+}
+
 /**
  * Sanitizes a free-text telemetry field (such as `dappName` / page title) when
  * it matches the original URL or contains a URL (including scheme-less hosts
@@ -958,6 +1001,7 @@ export default {
   ensureHttpPrefix,
   buildGoogleSearchUrl,
   sanitizeUrlForTelemetry,
+  sanitizeUrlForRequestLog,
   sanitizeTextForTelemetry,
   sanitizeWebsiteEntryForTelemetry,
   stripWebSearchQuery,
