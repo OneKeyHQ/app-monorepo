@@ -33,9 +33,10 @@ const mockSettings = {
   currencyInfo: { id: 'cny', symbol: '¥' },
 };
 
-jest.mock('@react-navigation/core', () => ({
-  useNavigation: () => ({ isFocused: () => true, addListener: () => () => {} }),
-}));
+jest.mock('@react-navigation/core', () => {
+  const navigation = { isFocused: () => true, addListener: () => () => {} };
+  return { useNavigation: () => navigation };
+});
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
 }));
@@ -227,7 +228,11 @@ jest.mock('./usePerpsHomePortfolio', () => ({
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IPerpsHomeView } from '@onekeyhq/shared/src/utils/perpsHomeViewUtils';
@@ -428,28 +433,49 @@ describe('PerpsContainer asset values and positions', () => {
       expect(screen.getByText('N/A')).toBeTruthy();
     });
 
-    it('opens Easy positions in the detail pane from a Home position', async () => {
-      mockSplitMain = true;
-      mockMedia.gtMd = true;
-      mockActiveAccount.account = { id: 'account' };
-      mockAccountChange.mockResolvedValueOnce({ accountAddress: '0xabc' });
-      mockPortfolioView = buildView({});
-      render(<PerpsContainer />);
-      await act(async () => {
-        fireEvent.keyDown(screen.getByRole('button', { name: /BTC/ }), {
-          key: 'Enter',
+    it.each([
+      [true, true],
+      [false, true],
+      [true, false],
+    ])(
+      'opens a Home position in the current Easy layout (split %s to %s)',
+      async (atPress, atOpen) => {
+        mockNavigate.mockClear();
+        mockPushModal.mockClear();
+        mockSplitMain = atPress;
+        mockMedia.gtMd = true;
+        mockActiveAccount.account = { id: 'account' };
+        const account = Promise.withResolvers<{ accountAddress: string }>();
+        mockAccountChange.mockReturnValueOnce(account.promise);
+        mockPortfolioView = buildView({});
+        const { rerender } = render(<PerpsContainer />);
+        await act(async () => {
+          fireEvent.keyDown(screen.getByRole('button', { name: /BTC/ }), {
+            key: 'Enter',
+          });
         });
-      });
-      expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
-        screen: ETabRoutes.Perp,
-        params: {
-          initial: false,
+        mockSplitMain = atOpen;
+        rerender(<PerpsContainer />);
+        await act(async () => account.resolve({ accountAddress: '0xabc' }));
+        const detail = {
           screen: EModalPerpRoutes.MobilePerpSimpleMarket,
           params: { coin: 'BTC', initialPortfolioTab: 'positions' },
-        },
-      });
-      expect(mockPushModal).not.toHaveBeenCalled();
-    });
+        };
+        if (atOpen) {
+          expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+            screen: ETabRoutes.Perp,
+            params: { ...detail, initial: false },
+          });
+          expect(mockPushModal).not.toHaveBeenCalled();
+        } else {
+          expect(mockPushModal).toHaveBeenCalledWith(
+            EModalRoutes.PerpModal,
+            detail,
+          );
+          expect(mockNavigate).not.toHaveBeenCalled();
+        }
+      },
+    );
 
     it('answers to Enter and Space on wide screens only', async () => {
       mockActiveAccount.account = { id: 'account' };

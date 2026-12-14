@@ -206,6 +206,10 @@ let homePerpsNavigationInFlight = false;
 function useOpenPerpAsset() {
   const navigation = useAppNavigation();
   const splitMain = useIsSplitMainActive();
+  const splitMainRef = useRef(splitMain);
+  useLayoutEffect(() => {
+    splitMainRef.current = splitMain;
+  }, [splitMain]);
   const { isFocused, addListener } = useNavigation();
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
   const generation = useRef(0);
@@ -324,7 +328,7 @@ function useOpenPerpAsset() {
                   : {}),
               },
             } as const;
-            if (splitMain) {
+            if (splitMainRef.current) {
               rootNavigationRef.current?.navigate(ERootRoutes.Main, {
                 screen: ETabRoutes.Perp,
                 params: { ...details, initial: false },
@@ -389,7 +393,7 @@ function useOpenPerpAsset() {
         }
       })();
     },
-    [ensureHomePerpsAccount, isFocused, navigation, splitMain],
+    [ensureHomePerpsAccount, isFocused, navigation],
   );
 }
 
