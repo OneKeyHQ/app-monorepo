@@ -3,7 +3,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
 
-import type { IPrimeFeatureIntroText } from './primeFeatureIntroText';
 import type { ImageSourcePropType } from 'react-native';
 
 export type IPrimeFeatureIntroPosterSource = ImageSourcePropType | string;
@@ -33,8 +32,8 @@ export type IPrimeFeatureIntroAction =
 export type IPrimeFeatureIntro = {
   id: EPrimeFeatures;
   listIcon: IKeyOfIcons;
-  title: IPrimeFeatureIntroText;
-  description: IPrimeFeatureIntroText;
+  title: ETranslations;
+  description: ETranslations;
   descriptionValues?: Record<string, string | number>;
   media: IPrimeFeatureIntroMedia;
   details: {
@@ -45,7 +44,7 @@ export type IPrimeFeatureIntro = {
   isComingSoon?: boolean;
   isAppOnly?: boolean;
   action?: IPrimeFeatureIntroAction;
-  actionLabel?: IPrimeFeatureIntroText;
+  actionLabel?: ETranslations;
 };
 
 export type IPrimeFeatureIntroCtaKind =
@@ -291,10 +290,8 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
   {
     id: EPrimeFeatures.PrioritySupport,
     listIcon: 'HelpSupportOutline',
-    // TODO(i18n): switch to prime_feature_priority_support__title / __desc /
-    // _cta__action once onekey-i18n#179 is released.
-    title: { text: 'Priority support' },
-    description: { text: 'Get priority handling when you contact support.' },
+    title: ETranslations.prime_feature_priority_support__title,
+    description: ETranslations.prime_feature_priority_support__desc,
     media: {
       type: 'video',
       getSource: () =>
@@ -305,7 +302,7 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
         require('@onekeyhq/kit/assets/prime/priority_support_poster.png') as ImageSourcePropType,
     },
     action: 'support',
-    actionLabel: { text: 'Contact Support' },
+    actionLabel: ETranslations.prime_feature_priority_support_cta__action,
     details: [],
   },
   {

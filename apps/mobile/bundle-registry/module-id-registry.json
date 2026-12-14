@@ -27101,7 +27101,6 @@
     "packages/kit/src/views/Prime/pages/PrimeFeatures/PagePrimeFeatures.tsx": 3037,
     "packages/kit/src/views/Prime/pages/PrimeFeatures/PrimeFeatureIntroContent.tsx": 16849,
     "packages/kit/src/views/Prime/pages/PrimeFeatures/index.tsx": 22156,
-    "packages/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureIntroText.ts": 23016,
     "packages/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureIntroUtils.ts": 7787,
     "packages/kit/src/views/Prime/pages/PrimeGift/index.tsx": 15168,
     "packages/kit/src/views/Prime/pages/PrimeInfiniPayment/index.tsx": 20396,

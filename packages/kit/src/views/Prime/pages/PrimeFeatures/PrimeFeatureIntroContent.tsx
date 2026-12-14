@@ -58,7 +58,6 @@ import { PrimePackagesFetchFailed } from '../../components/PrimePurchaseDialog/P
 import { usePrimeRequirements } from '../../hooks/usePrimeRequirements';
 import { usePrimeSubscriptionPackages } from '../../hooks/usePrimeSubscriptionPackages';
 
-import { formatPrimeFeatureIntroText } from './primeFeatureIntroText';
 import {
   PRIME_FEATURE_INTROS,
   getPrimeFeatureIntroCtaKind,
@@ -778,7 +777,9 @@ export function PrimeFeatureIntroContent({
       return '';
     }
     if (shouldUseFeatureActionCta && activeFeature.actionLabel) {
-      return formatPrimeFeatureIntroText(intl, activeFeature.actionLabel);
+      return intl.formatMessage({
+        id: activeFeature.actionLabel,
+      });
     }
     if (shouldUseComingSoonCta) {
       return intl.formatMessage({
@@ -1008,7 +1009,9 @@ export function PrimeFeatureIntroContent({
         flexWrap="wrap"
       >
         <SizableText textAlign="center" size="$headingXl" flexShrink={1}>
-          {formatPrimeFeatureIntroText(intl, activeFeature.title)}
+          {intl.formatMessage({
+            id: activeFeature.title,
+          })}
         </SizableText>
         {isComingSoon ? (
           <Badge badgeSize="sm" flexShrink={0}>
@@ -1037,9 +1040,10 @@ export function PrimeFeatureIntroContent({
         numberOfLines={2}
         ellipsizeMode="tail"
       >
-        {formatPrimeFeatureIntroText(
-          intl,
-          activeFeature.description,
+        {intl.formatMessage(
+          {
+            id: activeFeature.description,
+          },
           activeFeature.descriptionValues,
         )}
       </SizableText>

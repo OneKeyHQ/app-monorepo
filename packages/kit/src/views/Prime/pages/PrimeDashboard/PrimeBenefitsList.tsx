@@ -24,7 +24,6 @@ import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 
 import { showIntercom } from '../../../Intercom/client';
 import { showPrimeFeatureIntroDialog } from '../PrimeFeatures/PrimeFeatureIntroContent';
-import { formatPrimeFeatureIntroText } from '../PrimeFeatures/primeFeatureIntroText';
 import {
   PRIME_FEATURE_INTROS,
   getPrimeFeatureIntroCtaKind,
@@ -112,10 +111,13 @@ export function PrimeBenefitsItem({
   return (
     <PrimeBenefitsBaseItem
       icon={feature.listIcon}
-      title={formatPrimeFeatureIntroText(intl, feature.title)}
-      subtitle={formatPrimeFeatureIntroText(
-        intl,
-        feature.description,
+      title={intl.formatMessage({
+        id: feature.title,
+      })}
+      subtitle={intl.formatMessage(
+        {
+          id: feature.description,
+        },
         feature.descriptionValues,
       )}
       isComingSoon={feature.isComingSoon}

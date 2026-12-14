@@ -295,19 +295,21 @@ describe('Prime priority support introduction', () => {
     mockFeatures = [
       {
         id: 'PrioritySupport',
-        title: { text: 'Priority support' },
-        description: { text: 'Support description' },
+        title: ETranslations.prime_feature_priority_support__title,
+        description: ETranslations.prime_feature_priority_support__desc,
         action: 'support',
-        actionLabel: { text: 'Contact Support' },
+        actionLabel: ETranslations.prime_feature_priority_support_cta__action,
       },
     ];
     mockShowIntercom.mockResolvedValue(undefined);
   });
 
-  it('renders copy that has no i18n key yet', () => {
+  it('renders the priority support copy and CTA', () => {
     renderIntro('dialog');
     expect(screen.getByText('Priority support')).toBeTruthy();
-    expect(screen.getByText('Support description')).toBeTruthy();
+    expect(
+      screen.getByText('Get priority handling when you contact support.'),
+    ).toBeTruthy();
     expect(screen.getByText('Contact Support')).toBeTruthy();
   });
 
