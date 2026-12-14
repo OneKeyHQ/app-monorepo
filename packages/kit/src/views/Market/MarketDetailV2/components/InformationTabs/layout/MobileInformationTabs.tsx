@@ -158,6 +158,7 @@ export function MobileInformationTabs({
   showTrendingOverview = true,
   marketAssetDetail,
   isMarketAssetDetailLoading,
+  tokenIdentity,
 }: {
   initialHeaderHeight?: number;
   renderHeader: () => ReactElement | null;
@@ -177,10 +178,22 @@ export function MobileInformationTabs({
   showTrendingOverview?: boolean;
   marketAssetDetail?: IMarketAssetDetailData;
   isMarketAssetDetailLoading?: boolean;
+  // The layout's resolved token identity. The store receives the same values
+  // one commit later; reading them here first would mount the pending header
+  // for a frame and then remount the chart inside the pager.
+  tokenIdentity?: {
+    networkId: string;
+    tokenAddress: string;
+    isNative: boolean;
+  };
 }) {
   const intl = useIntl();
-  const { tokenAddress, networkId, tokenDetail, isNative, isStockToken } =
-    useTokenDetail();
+  const tokenDetailState = useTokenDetail();
+  const { tokenDetail, isStockToken } = tokenDetailState;
+  const networkId = tokenIdentity?.networkId ?? tokenDetailState.networkId;
+  const tokenAddress =
+    tokenIdentity?.tokenAddress ?? tokenDetailState.tokenAddress;
+  const isNative = tokenIdentity?.isNative ?? tokenDetailState.isNative;
   const { stockId } = useStockDetail();
   const financials = useStockFinancials(
     detailKind === 'stock' ? stockId : undefined,
