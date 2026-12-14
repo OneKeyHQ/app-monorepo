@@ -433,19 +433,6 @@ function ConfirmStep({
       ) : null}
       <YStack gap="$2">
         {delivery}
-        {challengeTime > 0 ? (
-          <SizableText
-            color="$textSubdued"
-            size="$bodySm"
-            role="timer"
-            testID="otp-expiry-countdown"
-          >
-            {intl.formatMessage(
-              { id: ETranslations.device_stage_expires_in_seconds__desc },
-              { count: challengeTime },
-            )}
-          </SizableText>
-        ) : null}
         {challenge ? (
           <SizableText
             color="$textSubdued"

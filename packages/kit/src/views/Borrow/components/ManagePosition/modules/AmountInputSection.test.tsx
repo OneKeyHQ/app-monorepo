@@ -67,6 +67,7 @@ jest.mock('@onekeyhq/kit/src/components/EarnAlertContent', () => ({
 jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput',
   () => ({
+    useEarnAmountBoxCarry: () => null,
     StakingAmountInput: ({
       onSelectPercentageStage,
       onAmountFocusChange,

@@ -32,10 +32,22 @@ type IConfirmSwap = typeof import('./earnRouterSwap').confirmEarnSwap;
 type IWaitForSwap = typeof import('./earnRouterSwap').waitForEarnSwap;
 let mockRetainedFunding: IRetainedFunding;
 const mockReleaseReservation = jest.fn(async () => undefined);
-const mockReserveFunding = jest.fn(() => ({ release: mockReleaseReservation }));
+const mockReserveFunding = jest.fn((..._args: unknown[]) => ({
+  release: mockReleaseReservation,
+  abandon: jest.fn(),
+  markUnknown: jest.fn(async () => undefined),
+  markSubmitted: jest.fn(async (txId: string) => {
+    mockRetainedFunding = { status: 'submitted', txId };
+  }),
+}));
 const mockRefreshFunding = jest.fn<Promise<IRetainedFunding>, [string]>();
-const mockReadDeliveredAmount = jest.fn<
-  Promise<string | undefined>,
+const mockReadSwapCredit = jest.fn<
+  Promise<
+    | { type: 'credit'; amount: string }
+    | { type: 'reverted' }
+    | { type: 'noCredit' }
+    | undefined
+  >,
   [unknown]
 >();
 const mockReadBalance = jest.fn<Promise<string>, [unknown]>();
@@ -54,10 +66,9 @@ const mockWaitForSwap = jest.fn<
   Parameters<IWaitForSwap>
 >();
 const mockShowDialog = jest.fn<void, [{ onConfirm: () => Promise<void> }]>();
-// The live-send hold (T5): the swap's claim is held while its run lasts
-const mockReleaseLive = jest.fn();
-const mockHoldSend = jest.fn(async (_scope: string) => mockReleaseLive);
-let mockHeldScopes = new Set<string>();
+const mockRecoverSwapFunding = jest.fn<Promise<unknown>, [string]>();
+// This runtime has the confirmation of the swap's claim open
+let mockOwnConfirmationOpen = false;
 const mockQuote = jest.fn<Promise<IFetchQuoteResult>, [IQuoteRequest]>();
 const mockStakeSummary = jest.fn(async (_params: { amount: string }) => ({}));
 const mockLendingSummary = jest.fn(
@@ -70,7 +81,11 @@ let mockIsDesktopDesign = true;
 // The phone panel's phase (EARN_PHONE_ROLLOUT.earnSheet) and its keyboard
 let mockEarnSheetOn = true;
 let mockKeyboardShown = false;
-let mockWaysPhase: 'idle' | 'added' = 'idle';
+const mockNavigateToConfirm = jest.fn<Promise<void>, [unknown]>();
+const mockPersistHistory = jest.fn<Promise<void>, [unknown]>();
+let mockWaysPhase: 'idle' | 'funding' | 'added' = 'idle';
+// What a whole payment brought, as the ways report it once it landed
+let mockWaysLanded: string | undefined;
 // The ways row's hooks (WAYS-01/02): a short need gets one way, which takes
 // the button
 type IUseEarnWays = typeof import('../../components/EarnWaysRow').useEarnWays;
@@ -78,6 +93,11 @@ type IFeeShortfall = ReturnType<
   typeof import('../../components/EarnWaysRow').useEarnFeeShortfall
 >;
 const mockRunWays = jest.fn(async () => undefined);
+// A whole payment sent before the window closed (12-10)
+const mockTransferSent = jest.fn((_params: unknown) => false);
+// Buy and Receive both as buttons (12-10): Receive is the second one
+let mockWaysSecondary: { key: string; label: string } | undefined;
+const mockRunWayByKey = jest.fn(async (_key: string) => undefined);
 const mockUseEarnWays = jest.fn(
   (params: Parameters<IUseEarnWays>[0]): ReturnType<IUseEarnWays> => {
     const isShort = Boolean(
@@ -103,6 +123,9 @@ const mockUseEarnWays = jest.fn(
           }
         : undefined,
       run: mockRunWays,
+      secondary: isShort ? mockWaysSecondary : undefined,
+      runWay: mockRunWayByKey,
+      landed: mockWaysLanded,
       networkNames: {},
     };
   },
@@ -117,7 +140,11 @@ const mockUseFeeShortfall = jest.fn(
 );
 
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => ({
+    // The shortfall line names how much is missing
+    formatMessage: ({ id }: { id: string }, values?: { short?: string }) =>
+      values?.short ? `${id} ${values.short}` : id,
+  }),
 }));
 jest.mock('@onekeyhq/components', () => ({
   Dialog: {
@@ -187,6 +214,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceStaking: {
       getTransactionConfirmation: mockStakeSummary,
       getBorrowTransactionConfirmation: mockLendingSummary,
+      recoverEarnSwapFunding: (scope: string) => mockRecoverSwapFunding(scope),
     },
   },
 }));
@@ -209,7 +237,9 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
-  useSignatureConfirm: () => ({ navigationToTxConfirm: jest.fn() }),
+  useSignatureConfirm: () => ({
+    navigationToTxConfirm: (params: unknown) => mockNavigateToConfirm(params),
+  }),
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
@@ -253,6 +283,7 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     confirmButtonProps,
     confirmText,
     extraContent,
+    secondaryAction,
   }: {
     confirmButtonProps: {
       testID: string;
@@ -261,9 +292,19 @@ jest.mock('../../../Staking/components/EarnFormFooter', () => ({
     };
     confirmText: string;
     extraContent?: ReactNode;
+    secondaryAction?: { label: string; onPress: () => void };
   }) => (
     <div>
       {extraContent}
+      {secondaryAction ? (
+        <button
+          type="button"
+          data-testid="earn-form-secondary-action"
+          onClick={secondaryAction.onPress}
+        >
+          {secondaryAction.label}
+        </button>
+      ) : null}
       <button
         type="button"
         data-testid={confirmButtonProps.testID}
@@ -280,6 +321,7 @@ jest.mock('../../components/EarnWaysRow', () => ({
     typeof import('../../components/EarnWaysRow/earnWays.utils')
   >('../../components/EarnWaysRow/earnWays.utils'),
   useEarnWays: (params: Parameters<IUseEarnWays>[0]) => mockUseEarnWays(params),
+  isEarnTransferSent: (params: unknown) => mockTransferSent(params),
   useEarnFeeShortfall: (
     params: Parameters<
       typeof import('../../components/EarnWaysRow').useEarnFeeShortfall
@@ -292,6 +334,19 @@ jest.mock('../../components/EarnWaysRow', () => ({
   ),
   EarnFeeShortReason: Box,
   EarnWaysFundingValue: () => null,
+  // As the row's own does: the second button runs its way by key
+  getEarnWaysSecondaryAction: (state?: ReturnType<IUseEarnWays>) => {
+    const secondary = state?.secondary;
+    const runWay = state?.runWay;
+    return secondary && runWay
+      ? {
+          label: secondary.label,
+          onPress: () => {
+            void runWay(secondary.key);
+          },
+        }
+      : undefined;
+  },
 }));
 jest.mock('../../../Staking/components/ProtocolDetails/EarnText', () => ({
   EarnText: () => null,
@@ -305,6 +360,7 @@ jest.mock('../../../Staking/components/StakeProgress', () => ({
   StakeProgress: () => null,
 }));
 jest.mock('../../../Staking/components/StakingAmountInput', () => ({
+  useEarnAmountBoxCarry: () => null,
   useOnBlurAmountValue: () => () => undefined,
   StakingAmountInput: ({
     value,
@@ -363,8 +419,23 @@ jest.mock('../../../Staking/components/UniversalStake/EarnFormSummary', () => ({
   EARN_BUTTON_LOOK_TRANSITION: {},
   EarnFormCompactContext: createContext(false),
   EarnFormOffersInlineContext: createContext(false),
-  EarnFormRow: ({ label, value }: { label: string; value?: ReactNode }) => (
-    <div>
+  EarnFormFold: ({
+    shows,
+    children,
+  }: {
+    shows: boolean;
+    children?: ReactNode;
+  }) => (shows ? children : null),
+  EarnFormRow: ({
+    label,
+    value,
+    testID,
+  }: {
+    label: string;
+    value?: ReactNode;
+    testID?: string;
+  }) => (
+    <div data-testid={testID}>
       {label}
       {value}
     </div>
@@ -401,12 +472,15 @@ jest.mock('./earnFirstFrameCache', () => ({
 }));
 jest.mock('./earnFundingRegistry', () => ({
   useEarnFunding: () => mockRetainedFunding,
+  readHeldEarnFunding: () => mockRetainedFunding,
   refreshEarnFunding: (scope: string) => mockRefreshFunding(scope),
   getEarnFunding: () => mockRetainedFunding,
-  reserveEarnFunding: () => mockReserveFunding(),
+  reserveEarnFunding: (...args: unknown[]) => mockReserveFunding(...args),
   releaseEarnFunding: jest.fn(),
-  holdEarnFundingSend: (scope: string) => mockHoldSend(scope),
-  isEarnFundingSendHeld: (scope: string) => mockHeldScopes.has(scope),
+  EarnFundingUnavailableError: jest.requireActual<
+    typeof import('./earnFundingRegistry')
+  >('./earnFundingRegistry').EarnFundingUnavailableError,
+  isEarnFundingActive: () => mockOwnConfirmationOpen,
 }));
 jest.mock('./earnRouterSwap', () => ({
   EarnSwapError: class EarnSwapError extends Error {
@@ -418,7 +492,7 @@ jest.mock('./earnRouterSwap', () => ({
     }
   },
   fetchEarnSwapQuote: (params: IQuoteRequest) => mockQuote(params),
-  readDeliveredSwapAmount: (params: unknown) => mockReadDeliveredAmount(params),
+  readEarnSwapCredit: (params: unknown) => mockReadSwapCredit(params),
   readEarnSwapBalance: (params: unknown) => mockReadBalance(params),
   finishUnquantifiedEarnSwap: (params: unknown) =>
     mockFinishUnquantified(params),
@@ -433,7 +507,7 @@ jest.mock('./earnRouterSwap', () => ({
 }));
 jest.mock('./earnRouterSwapHistory', () => ({
   createEarnSwapRecovery: jest.fn(),
-  persistEarnSwapHistory: jest.fn(),
+  persistEarnSwapHistory: (params: unknown) => mockPersistHistory(params),
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -502,7 +576,7 @@ beforeEach(() => {
   mockRetainedFunding = undefined;
   mockReserveFunding.mockClear();
   mockRefreshFunding.mockReset().mockResolvedValue(undefined);
-  mockReadDeliveredAmount.mockReset().mockResolvedValue(undefined);
+  mockReadSwapCredit.mockReset().mockResolvedValue(undefined);
   mockReadBalance.mockReset().mockResolvedValue('10');
   mockFinishUnquantified.mockReset().mockResolvedValue(undefined);
   mockReconcile.mockReset().mockResolvedValue(undefined);
@@ -514,10 +588,16 @@ beforeEach(() => {
   mockWaitForSwap.mockReset();
   mockShowDialog.mockClear();
   mockRunWays.mockClear();
+  mockNavigateToConfirm.mockReset().mockResolvedValue(undefined);
+  mockPersistHistory.mockReset().mockResolvedValue(undefined);
+  mockTransferSent.mockReset().mockReturnValue(false);
+  mockWaysSecondary = undefined;
+  mockRunWayByKey.mockClear();
   mockUseEarnWays.mockClear();
   mockEarnSheetOn = true;
   mockKeyboardShown = false;
   mockWaysPhase = 'idle';
+  mockWaysLanded = undefined;
   mockUseFeeShortfall.mockClear();
   mockFeeShortfall = {
     feeShortfall: undefined,
@@ -525,9 +605,8 @@ beforeEach(() => {
     need: undefined,
     refresh: jest.fn(),
   };
-  mockReleaseLive.mockClear();
-  mockHoldSend.mockClear();
-  mockHeldScopes = new Set();
+  mockRecoverSwapFunding.mockReset().mockResolvedValue(undefined);
+  mockOwnConfirmationOpen = false;
   mockReleaseReservation.mockClear();
   mockLendingSummary.mockClear();
   mockStakeSummary.mockClear();
@@ -603,16 +682,23 @@ describe.each([
       expect(openPayWith).toHaveBeenCalledTimes(1);
     });
 
-    it.each([undefined, '3.25'])(
-      'requires fresh proof for retained funding before deposit continuation (RPC amount %s)',
-      async (verifiedAmount) => {
+    it.each([
+      [undefined, undefined],
+      ['8', '7'],
+      ['3.25', '3.25'],
+    ])(
+      'carries on with a funded swap by its record, bounded by its receipt (receipt amount %s)',
+      async (verifiedAmount, expected) => {
+        const evidence = verifiedAmount
+          ? { type: 'credit' as const, amount: verifiedAmount }
+          : undefined;
         mockRetainedFunding = {
           status: 'funded',
           txId: 'old-swap',
           receivedAmount: '7',
         };
         mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
-        mockReadDeliveredAmount.mockResolvedValue(verifiedAmount);
+        mockReadSwapCredit.mockResolvedValue(evidence);
         const onSwapped = jest.fn();
         render(
           <EarnRouterSwapDepositForm
@@ -624,14 +710,51 @@ describe.each([
         await act(async () => {});
         expect(action().disabled).toBe(false);
         await act(async () => fireEvent.click(action()));
-        expect(mockReadDeliveredAmount).toHaveBeenCalledWith(
+        expect(mockReadSwapCredit).toHaveBeenCalledWith(
           expect.objectContaining({ txId: 'old-swap' }),
         );
-        expect(mockReadBalance).not.toHaveBeenCalled();
-        expect(onSwapped).not.toHaveBeenCalled();
-        expect(mockShowDialog).toHaveBeenCalledTimes(1);
+        if (!expected) {
+          expect(mockReadBalance).not.toHaveBeenCalled();
+          expect(onSwapped).not.toHaveBeenCalled();
+          expect(mockFinishUnquantified).not.toHaveBeenCalled();
+          return;
+        }
+        expect(mockReadBalance).toHaveBeenCalledTimes(1);
+        expect(onSwapped).toHaveBeenCalledTimes(1);
+        expect(onSwapped).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amount: expected,
+            fundingTxId: 'old-swap',
+          }),
+        );
+        // No window asks about an amount it cannot prove
+        expect(mockShowDialog).not.toHaveBeenCalled();
         expect(mockFinishUnquantified).not.toHaveBeenCalled();
-        await mockShowDialog.mock.calls[0]?.[0].onConfirm();
+      },
+    );
+
+    it.each(['reverted', 'noCredit'] as const)(
+      'lets a funded swap go once its receipt shows %s, whatever its record says',
+      async (type) => {
+        mockRetainedFunding = {
+          status: 'funded',
+          txId: 'old-swap',
+          receivedAmount: '7',
+        };
+        mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+        mockReadSwapCredit.mockResolvedValue({ type });
+        const onSwapped = jest.fn();
+        render(
+          <EarnRouterSwapDepositForm
+            {...props}
+            summaryRequest={summary}
+            onSwapped={onSwapped}
+          />,
+        );
+        await act(async () => {});
+        await act(async () => fireEvent.click(action()));
+        expect(onSwapped).not.toHaveBeenCalled();
+        expect(mockShowDialog).not.toHaveBeenCalled();
         expect(mockFinishUnquantified).toHaveBeenCalledWith(
           expect.objectContaining({
             txId: 'old-swap',
@@ -641,6 +764,35 @@ describe.each([
       },
     );
 
+    it('lets a funded swap go once its tokens have left the wallet, with no window', async () => {
+      mockRetainedFunding = {
+        status: 'funded',
+        txId: 'old-swap',
+        receivedAmount: '7',
+      };
+      mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+      mockReadSwapCredit.mockResolvedValue({ type: 'credit', amount: '7' });
+      mockReadBalance.mockResolvedValue('0');
+      const onSwapped = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={summary}
+          onSwapped={onSwapped}
+        />,
+      );
+      await act(async () => {});
+      await act(async () => fireEvent.click(action()));
+      expect(onSwapped).not.toHaveBeenCalled();
+      expect(mockShowDialog).not.toHaveBeenCalled();
+      expect(mockFinishUnquantified).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txId: 'old-swap',
+          expectedStatus: 'funded',
+        }),
+      );
+    });
+
     it('keeps the payment picker available without quoting an unsupported funding path', async () => {
       const openPicker = jest.fn();
       render(
@@ -648,6 +800,7 @@ describe.each([
           {...props}
           summaryRequest={summary}
           supportsSwapFunding={false}
+          depositToken={{ ...depositToken, address: '', isNative: true }}
           onOpenPayWith={openPicker}
         />,
       );
@@ -655,16 +808,22 @@ describe.each([
       await act(async () => {
         jest.advanceTimersByTime(1000);
       });
-      expect(action().disabled).toBe(true);
-      fireEvent.click(action());
+      const unavailable = screen.getByTestId<HTMLButtonElement>(
+        'earn-router-swap-deposit',
+      );
+      expect(unavailable.disabled).toBe(true);
+      expect(unavailable.textContent).toBe('global.not_available');
+      fireEvent.click(unavailable);
       expect(mockQuote).not.toHaveBeenCalled();
       expect(mockReserveFunding).not.toHaveBeenCalled();
-      expect(screen.getByText('global.not_available')).toBeTruthy();
+      expect(screen.getByTestId('alert').textContent).toBe(
+        'global.not_available',
+      );
       fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
       expect(openPicker).toHaveBeenCalledTimes(1);
     });
 
-    it('shows a recovery notice only when funding requires reconciliation', async () => {
+    it('shows Pending for submitted and unresolved swaps', async () => {
       mockRetainedFunding = { status: 'preparing' };
       const draw = () => (
         <EarnRouterSwapDepositForm
@@ -677,13 +836,12 @@ describe.each([
       const view = render(draw());
       await act(async () => Promise.resolve());
       expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
-      // Unknown is not running: its own line, not Pending (T5)
       mockRetainedFunding = { status: 'unknown' };
       view.rerender(draw());
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
       expect(
-        screen.getByTestId('earn-router-funding-unknown-recheck'),
-      ).toBeTruthy();
-      expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
+        screen.queryByTestId('earn-router-funding-unknown-recheck'),
+      ).toBeNull();
       mockRetainedFunding = { status: 'submitted', txId: 'tx' };
       view.rerender(draw());
       expect(screen.getByTestId('earn-router-funding-notice').textContent).toBe(
@@ -712,100 +870,10 @@ describe.each([
       await act(async () => jest.advanceTimersByTimeAsync(350));
     };
 
-    it('keeps an unknown swap blocked after rechecking and reopening', async () => {
+    it('blocks another swap on a claim with no hash, here or after reopening', async () => {
       mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
       mockRetainedFunding = { status: 'unknown' };
       mockRefreshFunding.mockImplementation(async () => mockRetainedFunding);
-      const openPicker = jest.fn();
-      const draw = () => (
-        <EarnRouterSwapDepositForm
-          {...props}
-          summaryRequest={sendable}
-          onOpenPayWith={openPicker}
-        />
-      );
-      const view = render(draw());
-      await settleQuote();
-      expect(
-        screen.getByTestId('earn-router-funding-unknown-recheck'),
-      ).toBeTruthy();
-      expect(screen.queryByTestId('earn-router-funding-notice')).toBeNull();
-      expect(
-        screen.queryByTestId('earn-router-funding-unknown-dismiss'),
-      ).toBeNull();
-      // The pair's amount and button hold; another token is another pair
-      expect(action().disabled).toBe(true);
-      expect(screen.getByTestId<HTMLButtonElement>('max').disabled).toBe(true);
-      fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
-      expect(openPicker).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        fireEvent.click(
-          screen.getByTestId('earn-router-funding-unknown-recheck'),
-        );
-      });
-      const scope = mockRefreshFunding.mock.calls.at(-1)?.[0];
-      expect(scope).toBeTruthy();
-      // Nothing to recover from a claim without a transaction
-      expect(mockReconcile).not.toHaveBeenCalled();
-      expect(action().disabled).toBe(true);
-      expect(
-        screen.queryByTestId('earn-router-funding-unknown-dismiss'),
-      ).toBeNull();
-      expect(
-        screen.getByTestId<HTMLButtonElement>(
-          'earn-router-funding-unknown-recheck',
-        ).disabled,
-      ).toBe(false);
-
-      view.unmount();
-      render(draw());
-      await settleQuote();
-      expect(action().disabled).toBe(true);
-      expect(
-        screen.getByTestId<HTMLButtonElement>(
-          'earn-router-funding-unknown-recheck',
-        ).disabled,
-      ).toBe(false);
-    });
-
-    it('reconciles an unknown swap with recovery metadata and keeps it blocked if still unresolved', async () => {
-      mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
-      mockRetainedFunding = {
-        status: 'unknown',
-        swapTxUuid: 'uuid',
-        swapRecovery: {} as IEarnSwapRecovery,
-      };
-      mockRefreshFunding.mockImplementation(async () => mockRetainedFunding);
-      render(
-        <EarnRouterSwapDepositForm {...props} summaryRequest={sendable} />,
-      );
-      await settleQuote();
-      // Rechecked from its own line, never from the button
-      expect(action().disabled).toBe(true);
-      expect(screen.getByTestId('earn-router-swap-deposit').textContent).toBe(
-        'Deposit',
-      );
-      await act(async () => {
-        fireEvent.click(
-          screen.getByTestId('earn-router-funding-unknown-recheck'),
-        );
-      });
-      expect(mockReconcile).toHaveBeenCalledTimes(1);
-      expect(action().disabled).toBe(true);
-      expect(
-        screen.queryByTestId('earn-router-funding-unknown-dismiss'),
-      ).toBeNull();
-      expect(
-        screen.getByTestId<HTMLButtonElement>(
-          'earn-router-funding-unknown-recheck',
-        ).disabled,
-      ).toBe(false);
-    });
-
-    it('keeps Pending, without Dismiss, for a swap on its way or still in the wallet', async () => {
-      mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
-      mockRetainedFunding = { status: 'submitted', txId: 'swap' };
       const draw = () => (
         <EarnRouterSwapDepositForm {...props} summaryRequest={sendable} />
       );
@@ -815,18 +883,74 @@ describe.each([
       expect(
         screen.queryByTestId('earn-router-funding-unknown-recheck'),
       ).toBeNull();
-      // Its own run's claim stays Pending in this runtime until it ends
-      mockRetainedFunding = undefined;
-      view.rerender(draw());
-      await settleQuote();
+      expect(action().disabled).toBe(true);
       await act(async () => fireEvent.click(action()));
-      const scope = mockRefreshFunding.mock.calls.at(-1)?.[0];
-      expect(scope).toBeTruthy();
-      expect(mockHoldSend).toHaveBeenCalledWith(scope);
-      // The run stops at the preparation here, and lets its hold go
-      expect(mockReleaseLive).toHaveBeenCalledTimes(1);
-      mockHeldScopes.add(scope ?? '');
+      expect(mockRecoverSwapFunding).not.toHaveBeenCalled();
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+
+      view.unmount();
+      render(draw());
+      await settleQuote();
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
+      expect(action().disabled).toBe(true);
+    });
+
+    it.each([
+      ['found: it is the pending swap it is, and nothing new is sent', true],
+      ['not found: recheck without a new swap', false],
+    ])(
+      'looks a lost swap up by its uuid on opening and at the press (%s)',
+      async (_case, isFound) => {
+        mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
+        mockRetainedFunding = {
+          status: 'unknown',
+          swapTxUuid: 'uuid',
+          swapRecovery: {} as IEarnSwapRecovery,
+        };
+        mockRefreshFunding.mockImplementation(async () => mockRetainedFunding);
+        const draw = () => (
+          <EarnRouterSwapDepositForm {...props} summaryRequest={sendable} />
+        );
+        const view = render(draw());
+        await settleQuote();
+        const lookedUp = mockRecoverSwapFunding.mock.calls.length;
+        expect(lookedUp).toBeGreaterThan(0);
+        expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
+        if (isFound) {
+          mockReconcile.mockImplementationOnce(async () => {
+            mockRetainedFunding = { status: 'submitted', txId: 'swap' };
+          });
+        }
+        await act(async () =>
+          fireEvent.click(
+            screen.getByRole('button', { name: 'global.refresh' }),
+          ),
+        );
+        expect(mockReconcile).toHaveBeenCalledTimes(1);
+        expect(mockReserveFunding).not.toHaveBeenCalled();
+        view.rerender(draw());
+        if (isFound) {
+          expect(
+            screen.getByTestId('earn-router-funding-notice').textContent,
+          ).toBe('global.pending');
+        }
+      },
+    );
+
+    it('shows Pending for a swap on its way, or one whose confirmation this window has open', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
+      mockRetainedFunding = { status: 'submitted', txId: 'swap' };
+      const draw = () => (
+        <EarnRouterSwapDepositForm {...props} summaryRequest={sendable} />
+      );
+      const view = render(draw());
+      await settleQuote();
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
+      // A pending claim remains visible before and after the local confirmation.
       mockRetainedFunding = { status: 'unknown' };
+      view.rerender(draw());
+      expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
+      mockOwnConfirmationOpen = true;
       view.rerender(draw());
       expect(screen.getByTestId('earn-router-funding-notice')).toBeTruthy();
       expect(
@@ -845,9 +969,7 @@ describe.each([
       mockPrepareSwap.mockResolvedValue({
         execution: { swapInfo: {} },
       } as Awaited<ReturnType<IPrepareSwap>>);
-      // As confirmEarnSwap does, the confirmation ends after it rejects
-      mockConfirmSwap.mockImplementation(async ({ onConfirmationEnd }) => {
-        setTimeout(() => onConfirmationEnd?.(), 0);
+      mockConfirmSwap.mockImplementation(async () => {
         throw new EarnSwapError('expired');
       });
       render(
@@ -856,40 +978,235 @@ describe.each([
       await settleQuote();
       expect(action().disabled).toBe(false);
       await act(async () => fireEvent.click(action()));
-      // EARN-13: held until the wallet's confirmation can send nothing more
-      expect(mockReleaseLive).not.toHaveBeenCalled();
       await act(async () => jest.advanceTimersByTimeAsync(0));
       expect(Toast.error).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'buy_error_quote_expired__msg' }),
+        expect.objectContaining({ title: 'global.try_again' }),
       );
       expect(
         screen.getByRole('button', { name: 'swap_page.button_refresh_quotes' }),
       ).toBeTruthy();
-      expect(mockReleaseLive).toHaveBeenCalledTimes(1);
+    });
+
+    // The press sends the payment from the form (12-11): the provider's own
+    // check of what will reach it, the swap service's transaction, then the
+    // wallet's confirmation. The reservation covers the send until Swap history takes over.
+    it.each([false, true])(
+      'sends the whole payment across after the provider check (confirmation retry: %s)',
+      async (retry) => {
+        mockQuote.mockResolvedValue({
+          toAmount: '0.99',
+          minToAmount: '0.98',
+        } as IFetchQuoteResult);
+        mockConfirmSwap.mockImplementation(
+          jest.requireActual<typeof import('./earnRouterSwap')>(
+            './earnRouterSwap',
+          ).confirmEarnSwap,
+        );
+        const swapInfo = { orderId: 'order-1' };
+        mockPrepareSwap.mockReset().mockResolvedValue({
+          payer: {
+            accountId: 'payer',
+            networkId: 'evm--56',
+            address: '0xowner',
+          },
+          execution: { encodedTx: { to: '0xrouter' }, swapInfo },
+          approvesInfo: [],
+        } as unknown as Awaited<ReturnType<IPrepareSwap>>);
+        const beforeTransfer = jest.fn().mockResolvedValue(true);
+        render(
+          <EarnRouterSwapDepositForm
+            {...props}
+            payNetworkId="evm--56"
+            summaryRequest={sendable}
+            beforeTransfer={beforeTransfer}
+          />,
+        );
+        await settleQuote();
+        const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+        const way = {
+          key: 'bridge:pay',
+          kind: 'bridge' as const,
+          source: payToken,
+          fromAmount: '1',
+        };
+        mockNavigateToConfirm.mockImplementation(async (params) => {
+          const { onConfirmationFail, onFail, onSuccess } = params as {
+            onConfirmationFail?: (error: Error) => void;
+            onFail: (error: Error) => void;
+            onSuccess: (data: unknown[]) => void;
+          };
+          if (retry)
+            (onConfirmationFail ?? onFail)(new Error('Retry on confirm'));
+          onSuccess([{ signedTx: { txid: '0xbridge', swapInfo } }]);
+        });
+        const onBroadcast = jest.fn();
+        let sent: boolean | undefined;
+        await act(async () => {
+          sent = await ways?.sendTransfer?.(way, { onBroadcast });
+        });
+        expect(sent).toBe(true);
+        expect(beforeTransfer).toHaveBeenCalledWith('0.98');
+        expect(mockPrepareSwap).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amount: '1',
+            account: expect.objectContaining({ networkId: 'evm--56' }),
+            toAccount: expect.objectContaining({ networkId: 'evm--1' }),
+          }),
+        );
+        expect(mockNavigateToConfirm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isInternalSwap: true,
+            encodedTx: { to: '0xrouter' },
+            swapInfo,
+          }),
+        );
+        expect(onBroadcast).toHaveBeenCalledTimes(1);
+        expect(mockPersistHistory).toHaveBeenCalledTimes(1);
+        expect(mockPersistHistory).toHaveBeenCalledWith(
+          expect.objectContaining({ txId: '0xbridge', swapInfo }),
+        );
+        expect(mockReserveFunding).toHaveBeenCalledWith(
+          expect.stringContaining('standalone'),
+          { amount: '1' },
+        );
+        expect(mockConfirmSwap).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('lets a whole payment go on a preview run out, as its send asks for its own quote (12-11)', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />,
+      );
+      await settleQuote();
+      const label = action().textContent;
+      expect(action().disabled).toBe(false);
+      // Its preview is past its 15 s: a swap's press asks for a fresh one
+      // first, the payment across does not
+      await act(async () => {
+        jest.advanceTimersByTime(15_001);
+      });
+      expect(
+        screen.queryByRole('button', {
+          name: 'swap_page.button_refresh_quotes',
+        }),
+      ).toBeNull();
+      expect(action().textContent).toBe(label);
+      expect(action().disabled).toBe(false);
+      mockRunWays.mockClear();
+      await act(async () => fireEvent.click(action()));
+      expect(mockRunWays).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends nothing where the provider turns the amount down, or the wallet is closed on it', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      mockPrepareSwap.mockReset().mockResolvedValue({
+        execution: { encodedTx: { to: '0xrouter' }, swapInfo: {} },
+        approvesInfo: [],
+      } as unknown as Awaited<ReturnType<IPrepareSwap>>);
+      const beforeTransfer = jest.fn().mockResolvedValue(false);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+          beforeTransfer={beforeTransfer}
+        />,
+      );
+      await settleQuote();
+      const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+      const way = {
+        key: 'bridge:pay',
+        kind: 'bridge' as const,
+        source: payToken,
+        fromAmount: '1',
+      };
+      const onBroadcast = jest.fn();
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await ways?.sendTransfer?.(way, { onBroadcast });
+      });
+      expect(sent).toBe(false);
+      expect(mockPrepareSwap).not.toHaveBeenCalled();
+      expect(mockNavigateToConfirm).not.toHaveBeenCalled();
+
+      mockConfirmSwap.mockImplementation(
+        jest.requireActual<typeof import('./earnRouterSwap')>(
+          './earnRouterSwap',
+        ).confirmEarnSwap,
+      );
+      beforeTransfer.mockResolvedValue(true);
+      mockNavigateToConfirm.mockImplementation(async (params) => {
+        (params as { onCancel: () => void }).onCancel();
+      });
+      await act(async () => {
+        sent = await ways?.sendTransfer?.(way, { onBroadcast });
+      });
+      expect(sent).toBe(false);
+      expect(onBroadcast).not.toHaveBeenCalled();
+      expect(mockPersistHistory).not.toHaveBeenCalled();
+    });
+
+    // Where the protocol runs the deposit itself (Unitas) no combined order
+    // can follow a swap on its own network either: the swap is a step of its
+    // own from the ways, as a bridge is, and Pay with stays a picker (12-10)
+    it('runs a swap for a protocol that deposits itself in two steps, the picker kept', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const openPicker = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={sendable}
+          supportsSwapFunding={false}
+          onOpenPayWith={openPicker}
+        />,
+      );
+      await settleQuote();
+      const button = action();
+      expect(button.disabled).toBe(false);
+      expect(screen.queryByText('global.not_available')).toBeNull();
+      const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
+      expect(ways?.transfer).toEqual({ source: payToken, fromAmount: '1' });
+      // A swap on the deposit's own network, quoted for its line
+      expect(mockQuote.mock.calls.at(-1)?.[0]).toMatchObject({
+        amount: '1',
+        fromToken: { networkId: 'evm--1' },
+        toToken: { networkId: 'evm--1' },
+      });
+      fireEvent.click(button);
+      expect(mockRunWays).toHaveBeenCalledTimes(1);
+      expect(mockReserveFunding).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Pay with' }));
+      expect(openPicker).toHaveBeenCalledTimes(1);
     });
 
     // No combined order across networks (#312): the bridge is a step of
-    // its own, run from the ways row, then the offer's own form deposits
-    // (PHONE-BUILD-PLAN Phase 1, the two-step table)
-    it('runs a cross-chain deposit in two steps, the bridge first, while keeping a historical bridge recoverable', async () => {
+    // its own, run from the ways, then the offer's own form deposits
+    // (PHONE-BUILD-PLAN Phase 1, the two-step table). Pay with's token pays
+    // the whole amount (12-10): all of it goes across, quoted for its line
+    it('runs a cross-chain deposit in two steps, the whole amount across first, while keeping a historical bridge recoverable', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
       const draw = () => (
         <EarnRouterSwapDepositForm
           {...props}
           payNetworkId="evm--56"
-          summaryRequest={summary}
+          summaryRequest={sendable}
         />
       );
       const view = render(draw());
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
+      await settleQuote();
       const button = screen.getByTestId<HTMLButtonElement>(
         'earn-router-swap-deposit',
       );
-      // The ways row has the button: it brings the amount to the offer's
-      // network, from what Pay with picked
-      expect(button.textContent).toBe('get 1');
+      // The press names both steps and runs the payment across from the
+      // ways, once what lands is quoted
+      expect(button.textContent).toBe('Deposit');
       expect(button.disabled).toBe(false);
+      expect(amountLine()).toContain('0.99');
       const ways = mockUseEarnWays.mock.calls.at(-1)?.[0];
       expect(ways?.purpose).toBe('balance');
       expect(ways?.need).toMatchObject({
@@ -899,11 +1216,19 @@ describe.each([
         token: { symbol: 'ONE', address: depositToken.address },
       });
       expect(ways?.sources).toEqual([payToken]);
-      // Nothing says the route is missing, and no combined order is quoted
+      expect(ways?.transfer).toEqual({ source: payToken, fromAmount: '1' });
+      // The bridge's own quote, to the deposit's account on its network
+      expect(mockQuote.mock.calls.at(-1)?.[0]).toMatchObject({
+        amount: '1',
+        fromToken: { networkId: 'evm--56' },
+        toToken: { networkId: 'evm--1' },
+        toAccount: { networkId: 'evm--1' },
+      });
+      // Nothing says the route is missing, and there is no way to pick
       expect(screen.queryByTestId('alert')).toBeNull();
+      expect(screen.queryByTestId('earn-ways-row')).toBeNull();
       fireEvent.click(button);
       expect(mockRunWays).toHaveBeenCalledTimes(1);
-      expect(mockQuote).not.toHaveBeenCalled();
       expect(mockReserveFunding).not.toHaveBeenCalled();
 
       mockRetainedFunding = { status: 'submitted', txId: 'bridge' };
@@ -918,10 +1243,64 @@ describe.each([
       view.rerender(draw());
       expect(button.textContent).toBe('global.refresh');
       expect(button.disabled).toBe(false);
-      expect(mockQuote).not.toHaveBeenCalled();
     });
 
-    it("waits for an amount, then hands over to the offer network's money once it is there", async () => {
+    it('waits for what lands to be quoted before the payment goes', async () => {
+      const quote = Promise.withResolvers<IFetchQuoteResult>();
+      mockQuote.mockReturnValue(quote.promise);
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />,
+      );
+      await settleQuote();
+      expect(action().disabled).toBe(true);
+      fireEvent.click(action());
+      expect(mockRunWays).not.toHaveBeenCalled();
+      await act(async () =>
+        quote.resolve({ toAmount: '0.99' } as IFetchQuoteResult),
+      );
+      await settleQuote();
+      expect(action().disabled).toBe(false);
+    });
+
+    it('stays on a whole payment sent before the window closed, though what pays went short by it (12-10)', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const spent = { ...payToken, amount: '0.2' };
+      const draw = () => (
+        <EarnRouterSwapDepositForm
+          {...props}
+          payToken={spent}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />
+      );
+      // Not sent: short, so Pay with's token comes in first on its network
+      const view = render(draw());
+      await settleQuote();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].transfer).toBeUndefined();
+      // Sent from here before: the payment stays, its order to take up
+      mockTransferSent.mockReturnValue(true);
+      view.rerender(draw());
+      await settleQuote();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].transfer).toEqual({
+        source: spent,
+        fromAmount: '1',
+      });
+      expect(mockTransferSent).toHaveBeenLastCalledWith({
+        need: expect.objectContaining({
+          networkId: 'evm--1',
+          accountId: props.accountId,
+        }),
+        source: spent,
+        fromAmount: '1',
+      });
+    });
+
+    it("pays the whole amount across even where the offer's network holds it (12-10)", async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
       const onBridgeLanded = jest.fn();
       const landed = {
         ...payToken,
@@ -935,60 +1314,91 @@ describe.each([
           initialAmount={initialAmount}
           payNetworkId="evm--56"
           payTokens={[payToken, { ...landed, amount }]}
-          summaryRequest={summary}
+          summaryRequest={sendable}
           onBridgeLanded={onBridgeLanded}
         />
       );
       const view = render(draw('0'));
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
-      // No amount yet (P410): the offer's own action, off
+      await settleQuote();
+      // No amount yet (P410): the action, off
       expect(action().disabled).toBe(true);
       view.unmount();
 
-      // The offer's network already holds it: the press takes that money
+      // The offer's network holds more than the amount: Pay with's pick
+      // pays anyway, all of it
       render(draw('5', '1'));
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
+      await settleQuote();
+      expect(mockUseEarnWays.mock.calls.at(-1)?.[0].need).toMatchObject({
+        amount: '1',
+        held: '5',
       });
       expect(action().disabled).toBe(false);
       fireEvent.click(action());
-      expect(onBridgeLanded).toHaveBeenCalledTimes(1);
-      expect(mockRunWays).not.toHaveBeenCalled();
+      expect(mockRunWays).toHaveBeenCalledTimes(1);
+      expect(onBridgeLanded).not.toHaveBeenCalled();
     });
 
-    it('takes the landed money on its own after the bridge, once', async () => {
-      const onBridgeLanded = jest.fn();
-      const draw = (amount: string) => (
+    it.each([
+      { landed: '0.98', handed: '0.98', title: 'what landed' },
+      { landed: '3', handed: '1', title: 'no more than was sent' },
+    ])(
+      'hands over to the offer network with $title, once',
+      async ({ landed, handed }) => {
+        mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+        const onBridgeLanded = jest.fn();
+        const draw = (amount: string) => (
+          <EarnRouterSwapDepositForm
+            {...props}
+            payNetworkId="evm--56"
+            payTokens={[
+              payToken,
+              { ...payToken, key: 'landed', isDepositToken: true, amount },
+            ]}
+            summaryRequest={sendable}
+            onBridgeLanded={onBridgeLanded}
+          />
+        );
+        const view = render(draw('0'));
+        await settleQuote();
+        // It landed: the ways say so with what came, then Pay with takes it
+        mockWaysPhase = 'added';
+        mockWaysLanded = landed;
+        view.rerender(draw(landed));
+        expect(onBridgeLanded).not.toHaveBeenCalled();
+        mockWaysPhase = 'idle';
+        view.rerender(draw(landed));
+        expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+        expect(onBridgeLanded).toHaveBeenCalledWith(handed);
+        view.rerender(draw(landed));
+        expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('holds what pays while the payment is out, then lets it go (12-10)', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '0.99' } as IFetchQuoteResult);
+      const onTransferHold = jest.fn();
+      const draw = () => (
         <EarnRouterSwapDepositForm
           {...props}
           payNetworkId="evm--56"
-          payTokens={[
-            payToken,
-            { ...payToken, key: 'landed', isDepositToken: true, amount },
-          ]}
-          summaryRequest={summary}
-          onBridgeLanded={onBridgeLanded}
+          summaryRequest={sendable}
+          onTransferHold={onTransferHold}
         />
       );
-      const view = render(draw('0'));
-      await act(async () => {
-        jest.advanceTimersByTime(1000);
-      });
-      expect(
-        screen.getByTestId<HTMLButtonElement>('earn-router-swap-deposit')
-          .textContent,
-      ).toBe('get 1');
-      // The bridge landed: the ways row says so, then Pay with takes it
+      const view = render(draw());
+      await settleQuote();
+      expect(onTransferHold).toHaveBeenLastCalledWith(undefined);
+      // Sent: Pay with keeps this token, whatever its balance now
+      mockWaysPhase = 'funding';
+      view.rerender(draw());
+      expect(onTransferHold).toHaveBeenLastCalledWith(payToken);
+      const held = onTransferHold.mock.calls.length;
       mockWaysPhase = 'added';
-      view.rerender(draw('1.02'));
-      expect(onBridgeLanded).not.toHaveBeenCalled();
+      view.rerender(draw());
+      expect(onTransferHold).toHaveBeenCalledTimes(held);
       mockWaysPhase = 'idle';
-      view.rerender(draw('1.02'));
-      expect(onBridgeLanded).toHaveBeenCalledTimes(1);
-      view.rerender(draw('1.02'));
-      expect(onBridgeLanded).toHaveBeenCalledTimes(1);
+      view.rerender(draw());
+      expect(onTransferHold).toHaveBeenLastCalledWith(undefined);
     });
 
     it.each([
@@ -1033,89 +1443,56 @@ describe.each([
       },
     );
 
-    it.each([
-      { swap: {}, title: 'swap_page.toast.swap_successful' },
-      {
-        swap: { reportedFailed: true as const },
-        title: 'swap_page.toast.swap_failed',
-      },
-    ])(
-      'lets the user finish a recorded swap the chain cannot settle ($title)',
-      async ({ swap, title }) => {
-        mockRetainedFunding = { status: 'submitted', txId: 'swap' };
-        mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
-        const finish = jest.fn(async () => undefined);
-        mockReconcile.mockImplementation(async ({ onUnquantified }) => {
-          onUnquantified?.(finish, swap);
-          return undefined;
-        });
-        render(
-          <EarnRouterSwapDepositForm {...props} summaryRequest={summary} />,
-        );
-        await act(async () => {
-          jest.advanceTimersByTime(1000);
-        });
-        const refresh = screen.getByTestId<HTMLButtonElement>(
-          'earn-router-swap-deposit',
-        );
-        expect(refresh.textContent).toBe('global.refresh');
-        await act(async () => fireEvent.click(refresh));
-        expect(mockReconcile).toHaveBeenCalledTimes(1);
-        expect(mockShowDialog).toHaveBeenCalledTimes(1);
-        expect(mockShowDialog).toHaveBeenCalledWith(
-          expect.objectContaining({ title }),
-        );
-        expect(finish).not.toHaveBeenCalled();
-        await act(async () => mockShowDialog.mock.calls[0]?.[0].onConfirm());
-        expect(finish).toHaveBeenCalledTimes(1);
-      },
-    );
+    it('rechecks a recorded swap from the button, with no window', async () => {
+      mockRetainedFunding = { status: 'submitted', txId: 'swap' };
+      mockRefreshFunding.mockResolvedValue(mockRetainedFunding);
+      render(<EarnRouterSwapDepositForm {...props} summaryRequest={summary} />);
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      const refresh = screen.getByTestId<HTMLButtonElement>(
+        'earn-router-swap-deposit',
+      );
+      expect(refresh.textContent).toBe('global.refresh');
+      await act(async () => fireEvent.click(refresh));
+      expect(mockReconcile).toHaveBeenCalledTimes(1);
+      expect(mockShowDialog).not.toHaveBeenCalled();
+    });
 
-    it.each([
-      { swap: {}, title: 'swap_page.toast.swap_successful' },
-      {
-        swap: { reportedFailed: true as const },
-        title: 'swap_page.toast.swap_failed',
-      },
-    ])(
-      'lets the user finish a sent swap that ends without a proven amount ($title)',
-      async ({ swap, title }) => {
-        mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
-        mockPrepareSwap.mockResolvedValue({
-          execution: { swapInfo: {} },
-        } as Awaited<ReturnType<IPrepareSwap>>);
-        mockConfirmSwap.mockImplementation(async ({ onAccepted }) => {
-          const sent = {} as NonNullable<Awaited<ReturnType<IConfirmSwap>>>;
-          await onAccepted('0xswap', sent);
-          return sent;
-        });
-        mockWaitForSwap.mockResolvedValue(swap);
-        render(
-          <EarnRouterSwapDepositForm
-            {...props}
-            summaryRequest={{ ...summary, provider: 'spark' }}
-          />,
-        );
-        await act(async () => {});
-        await act(async () => jest.advanceTimersByTimeAsync(500));
-        await act(async () => jest.advanceTimersByTimeAsync(350));
-        expect(action().disabled).toBe(false);
-        await act(async () => fireEvent.click(action()));
-        await act(async () => jest.advanceTimersByTimeAsync(0));
-        expect(mockWaitForSwap).toHaveBeenCalledWith(
-          expect.objectContaining({ txId: '0xswap' }),
-        );
-        expect(mockShowDialog).toHaveBeenCalledTimes(1);
-        expect(mockShowDialog).toHaveBeenCalledWith(
-          expect.objectContaining({ title }),
-        );
-        expect(mockFinishUnquantified).not.toHaveBeenCalled();
-        await act(async () => mockShowDialog.mock.calls[0]?.[0].onConfirm());
-        expect(mockFinishUnquantified).toHaveBeenCalledWith(
-          expect.objectContaining({ txId: '0xswap' }),
-        );
-      },
-    );
+    it('finishes a sent swap that lands with no amount to carry on with, with no window', async () => {
+      mockQuote.mockResolvedValue({ toAmount: '5' } as IFetchQuoteResult);
+      mockPrepareSwap.mockResolvedValue({
+        execution: { swapInfo: {} },
+      } as Awaited<ReturnType<IPrepareSwap>>);
+      mockConfirmSwap.mockImplementation(async ({ onAccepted }) => {
+        const sent = {} as NonNullable<Awaited<ReturnType<IConfirmSwap>>>;
+        await onAccepted('0xswap', sent);
+        return sent;
+      });
+      mockWaitForSwap.mockResolvedValue({});
+      const onSwapped = jest.fn();
+      render(
+        <EarnRouterSwapDepositForm
+          {...props}
+          summaryRequest={{ ...summary, provider: 'spark' }}
+          onSwapped={onSwapped}
+        />,
+      );
+      await act(async () => {});
+      await act(async () => jest.advanceTimersByTimeAsync(500));
+      await act(async () => jest.advanceTimersByTimeAsync(350));
+      expect(action().disabled).toBe(false);
+      await act(async () => fireEvent.click(action()));
+      await act(async () => jest.advanceTimersByTimeAsync(0));
+      expect(mockWaitForSwap).toHaveBeenCalledWith(
+        expect.objectContaining({ txId: '0xswap' }),
+      );
+      expect(mockShowDialog).not.toHaveBeenCalled();
+      expect(mockFinishUnquantified).toHaveBeenCalledWith(
+        expect.objectContaining({ txId: '0xswap' }),
+      );
+      expect(onSwapped).not.toHaveBeenCalled();
+    });
 
     it('keeps the active CTA and estimate while funding is tracked, and only refreshes the expired preview on press', async () => {
       const preflight = Promise.withResolvers<boolean>();
@@ -1377,7 +1754,6 @@ it('returns to idle when the external owner changes during a run', async () => {
   });
   expect(mockPrepareSwap).not.toHaveBeenCalled();
   expect(mockReleaseReservation).toHaveBeenCalledTimes(1);
-  expect(mockReleaseLive).toHaveBeenCalledTimes(1);
   expect(payWith().disabled).toBe(false);
 });
 
@@ -1746,6 +2122,12 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(screen.getByTestId('earn-ways-row').textContent).toBe('balance-way');
     expect(button().textContent).toBe('get 2');
     expect(button().disabled).toBe(false);
+    // How much is missing, in the line under the amount (12-10)
+    expect(
+      screen.getByText('defi_emode_amount_short__desc 2 PAY'),
+    ).toBeTruthy();
+    // A way from what is held: one button
+    expect(screen.queryByTestId('earn-form-secondary-action')).toBeNull();
     // The fee row and its balance read are the window's alone
     expect(screen.queryByText('global.est_network_fee')).toBeNull();
     expect(lastFeeCheck()).toMatchObject({
@@ -1754,8 +2136,30 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     });
     fireEvent.click(button());
     expect(mockRunWays).toHaveBeenCalledTimes(1);
-    expect(mockHoldSend).not.toHaveBeenCalled();
     expect(mockPrepareSwap).not.toHaveBeenCalled();
+  });
+
+  it('gives Receive the second button beside Buy where nothing held covers the amount (12-10)', async () => {
+    mockWaysSecondary = { key: 'receive', label: 'Receive PAY' };
+    mockQuote.mockResolvedValue({ toAmount: '12' } as IFetchQuoteResult);
+    render(
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          initialAmount="12"
+          summaryRequest={sendable}
+          payTokens={[payToken]}
+        />,
+      ),
+    );
+    await flushQuote();
+    const second = screen.getByTestId('earn-form-secondary-action');
+    expect(second.textContent).toBe('Receive PAY');
+    fireEvent.click(second);
+    expect(mockRunWayByKey).toHaveBeenCalledWith('receive');
+    expect(mockRunWays).not.toHaveBeenCalled();
+    fireEvent.click(button());
+    expect(mockRunWays).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the phone's ways to the phone's own forms", async () => {
@@ -1819,6 +2223,37 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(screen.queryByTestId('earn-ways-row')).toBeNull();
     expect(button().textContent).toBe('Deposit');
     expect(button().disabled).toBe(false);
+  });
+
+  it('says a payment on its way in the fee line, until it lands (12-11)', async () => {
+    mockQuote.mockResolvedValue({
+      toAmount: '0.99',
+      fee: { percentageFee: 0, estimatedFeeFiatValue: 0.42 },
+    } as IFetchQuoteResult);
+    const draw = () =>
+      inWindow(
+        <EarnRouterSwapDepositForm
+          {...props}
+          payNetworkId="evm--56"
+          summaryRequest={sendable}
+        />,
+      );
+    const view = render(draw());
+    await flushQuote();
+    expect(screen.getByText('global.est_network_fee')).toBeTruthy();
+    expect(screen.queryByTestId('earn-transfer-wait')).toBeNull();
+    // Sent: the line is the bridge's own, where it comes from and its wait
+    mockWaysPhase = 'funding';
+    view.rerender(draw());
+    expect(screen.getByTestId('earn-transfer-wait').textContent).toBe(
+      'swap_page.bridge',
+    );
+    expect(screen.queryByText('global.est_network_fee')).toBeNull();
+    // Landed and taken up: the deposit's fee has the line again
+    mockWaysPhase = 'idle';
+    view.rerender(draw());
+    expect(screen.queryByTestId('earn-transfer-wait')).toBeNull();
+    expect(screen.getByText('global.est_network_fee')).toBeTruthy();
   });
 
   it('holds the swap on a fee the wallet cannot pay, and runs its way', async () => {

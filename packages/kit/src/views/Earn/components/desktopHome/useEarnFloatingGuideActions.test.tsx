@@ -19,10 +19,6 @@ import {
   deriveGuideFlow,
   getDesktopGuideScope,
 } from './earnGuide.utils';
-import {
-  getExternalGuideScopeSnapshot,
-  verifyExternalGuideScope,
-} from './externalGuideScopeRegistry';
 import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
 import { useEarnFloatingGuideActions as useRealEarnFloatingGuideActions } from './useEarnFloatingGuideActions';
 import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
@@ -522,7 +518,7 @@ test('waits for the active account to catch up to the selection before handing o
   expect(mockNative).toHaveBeenCalled();
 });
 
-test('requires both external Base address reads to agree before handing out the account', async () => {
+test("hands out the external account only while its Base address is the guide's", async () => {
   selectExternal(ADDRESS_B);
   const { result, rerender } = renderHook(
     ({ currentGuide }) =>
@@ -530,57 +526,33 @@ test('requires both external Base address reads to agree before handing out the 
     { initialProps: { currentGuide: externalGuide(ADDRESS_A) } },
   );
   expect(result.current.account).toBeUndefined();
-  act(() => {
-    verifyExternalGuideScope(
-      getExternalGuideScopeSnapshot().generation,
-      externalGuide(ADDRESS_B).scope,
-    );
-  });
   rerender({ currentGuide: externalGuide(ADDRESS_B) });
   expect(result.current.account?.accountId).toBe(EXTERNAL);
   mockAccount = { ...mockAccount, accountAddress: ADDRESS_A };
   rerender({ currentGuide: externalGuide(ADDRESS_B) });
   expect(result.current.account).toBeUndefined();
-  act(() => {
-    verifyExternalGuideScope(
-      getExternalGuideScopeSnapshot().generation,
-      externalGuide(ADDRESS_A).scope,
-    );
-  });
   rerender({ currentGuide: externalGuide(ADDRESS_A) });
   expect(result.current.account?.accountId).toBe(EXTERNAL);
   await act(async () => {});
 });
 
-test("stops an external account's fee ways at once on an account update", async () => {
+test("keeps an external account's fee ways through an account update that changes nothing (a chain switch)", async () => {
   selectExternal(ADDRESS_A);
   const currentGuide = externalGuide(ADDRESS_A);
   const { result } = renderHook(() =>
     useEarnFloatingGuideActions({ guide: currentGuide, enabled: true }),
   );
-  act(() => {
-    verifyExternalGuideScope(
-      getExternalGuideScopeSnapshot().generation,
-      currentGuide.scope,
-    );
-  });
   await waitFor(() => expect(result.current.account).toBeDefined());
-  const oldWays = lastWaysParams();
-  expect(oldWays.isCurrent?.()).toBe(true);
+  const ways = lastWaysParams();
+  expect(ways.isCurrent?.()).toBe(true);
   act(() => {
     void appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
-    expect(oldWays.isCurrent?.()).toBe(false);
-    // The same address verified again does not revive the old closure
-    verifyExternalGuideScope(
-      getExternalGuideScopeSnapshot().generation,
-      currentGuide.scope,
-    );
-    expect(oldWays.isCurrent?.()).toBe(false);
   });
-  await waitFor(() => expect(lastWaysParams().isCurrent?.()).toBe(true));
+  expect(ways.isCurrent?.()).toBe(true);
+  expect(result.current.account?.accountId).toBe(EXTERNAL);
 });
 
-test('hands the external account out again only after a fresh Base address is resolved', async () => {
+test('hands the external account out again only after its new Base address is resolved', async () => {
   let finishNext: (result: unknown) => void = () => {};
   selectExternal(ADDRESS_A);
   mockGetEarnAccount
@@ -590,9 +562,8 @@ test('hands the external account out again only after a fresh Base address is re
         new Promise((resolve) => {
           finishNext = resolve;
         }),
-    )
-    .mockResolvedValue({ accountId: EXTERNAL, accountAddress: ADDRESS_B });
-  const { result } = renderHook(() => {
+    );
+  const { result, rerender } = renderHook(() => {
     const resolved = useEarnDesktopGuideScope({ accountId: EXTERNAL });
     const currentGuide = {
       ...guideFor(resolved.scope),
@@ -607,12 +578,10 @@ test('hands the external account out again only after a fresh Base address is re
     };
   });
   await waitFor(() => expect(result.current.actions.account).toBeDefined());
-  act(() => {
-    void appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
-  });
+  mockAccount = { ...mockAccount, accountAddress: ADDRESS_B };
+  rerender();
   expect(result.current.resolved.isPending).toBe(true);
   expect(result.current.actions.account).toBeUndefined();
-  mockAccount = { ...mockAccount, accountAddress: ADDRESS_B };
   await act(async () => {
     finishNext({ accountId: EXTERNAL, accountAddress: ADDRESS_B });
   });

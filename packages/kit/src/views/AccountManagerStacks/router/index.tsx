@@ -43,9 +43,18 @@ export const AccountManagerStacks: IModalFlowNavigatorConfig<
   {
     name: EAccountManagerStacksRoutes.AccountSelectorStack,
     component: AccountSelectorStackPage,
-    options: {
+    options: ({ route }) => ({
       headerShown: false,
-    },
+      // Opened from a window that asks for it, it dims that window as a
+      // window over a page does
+      ...((
+        route.params as
+          | IAccountManagerStacksParamList[EAccountManagerStacksRoutes.AccountSelectorStack]
+          | undefined
+      )?.dimWindowUnder
+        ? { stackBackdrop: 'separate' as const }
+        : undefined),
+    }),
     // Web-only. This screen visually behaves like a popover; the default
     // modal `scale(0.95) -> 1` bouncy enter animation makes avatars,
     // right-edge action buttons, and other row content appear to jump

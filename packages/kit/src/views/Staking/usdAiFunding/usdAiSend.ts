@@ -164,7 +164,6 @@ export async function sendUSDaiContinuation({
     const result = await waitForEarnTransactionConfirm({
       navigationToTxConfirm,
       signal,
-      expiredMessage,
       isNavigationCurrent: canSend,
       canSendNow: canSend,
       encodedTx: built?.encodedTx,
@@ -269,6 +268,6 @@ export async function sendUSDaiContinuation({
     return { txId, orderId: built?.stakeInfoWithOrderId?.orderId };
   } finally {
     if (!started) await guard.onSafeCancel();
-    else await guard.onNotStarted();
+    else await guard.onUncertain();
   }
 }

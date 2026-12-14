@@ -78,12 +78,10 @@ export function RewardsPendingList({
   return (
     <YStack gap="$4">
       {groups.map((group) => {
-        // A reward's explanation sits where a row's action goes
-        const columns = isTableLayout
-          ? rewardTableColumns(
-              group.positionRows.some((row) => Boolean(row.asset.tooltip)),
-            )
-          : undefined;
+        // Nothing here is pressed: every group has the same columns, so the
+        // Position column starts at one x down the list (QA 114). A reward's
+        // explanation is a mark right after its amount
+        const columns = isTableLayout ? rewardTableColumns(false) : undefined;
         const ledgerColumns = isTableLayout
           ? ledgerRewardTableColumns(group.ledgerItems.map(({ item }) => item))
           : undefined;
@@ -124,7 +122,7 @@ export function RewardsPendingList({
                         ? undefined
                         : row.asset.value
                     }
-                    action={
+                    note={
                       row.asset.tooltip ? (
                         <EarnTooltip tooltip={row.asset.tooltip} />
                       ) : null

@@ -23,9 +23,7 @@ export type IRecordingResult =
   | 'superseded'
   | 'remoteUnknown'
   | 'localUnavailable'
-  | 'notTracked'
-  | 'recordedAwaitingOwner'
-  | 'untrackedAwaitingOwner';
+  | 'notTracked';
 
 export type IRecoverableDepositTaskHandle = IDepositTaskHandle & {
   subscribeRecovery: (listener: () => void) => () => void;
@@ -97,9 +95,7 @@ export function createDepositRecording({
       }
       if (!state) return;
       let nextStatus: IRecordingState['status'] = 'succeeded';
-      if (result === 'untrackedAwaitingOwner') nextStatus = 'notTracked';
-      else if (result && result !== 'recordedAwaitingOwner')
-        nextStatus = result;
+      if (result) nextStatus = result;
       state = {
         ...state,
         status: nextStatus,
@@ -117,11 +113,6 @@ export function createDepositRecording({
           );
         return;
       }
-      if (
-        result === 'recordedAwaitingOwner' ||
-        result === 'untrackedAwaitingOwner'
-      )
-        return;
       if (active && isCurrent()) {
         try {
           await onComplete?.();

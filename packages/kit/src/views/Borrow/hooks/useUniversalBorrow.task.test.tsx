@@ -2,6 +2,7 @@
 
 import { renderHook, waitFor } from '@testing-library/react';
 
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
   IBroadcastAcceptedFact,
@@ -537,9 +538,8 @@ describe.each([
     const beforeSend = mockNavigation.mock.calls[0][0].onBeforeSend?.();
     rerender({ ...owner, accountAddress: '0xBbB' });
     gate.resolve();
-    await expect(beforeSend).rejects.toThrow(
-      'Borrow transaction confirmation expired',
-    );
+    // The form moved on: the confirmation page closes
+    await expect(beforeSend).rejects.toBeInstanceOf(BeforeSendAbortError);
   });
 
   it('rejects a mismatched background account address before opening the page', async () => {

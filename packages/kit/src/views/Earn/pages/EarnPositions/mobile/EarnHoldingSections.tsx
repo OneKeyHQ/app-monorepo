@@ -16,7 +16,10 @@ import { ProtocolValueCell } from '@onekeyhq/kit/src/components/DeFi/ProtocolVal
 import { isProtocolAssetValueUnavailable } from '@onekeyhq/kit/src/components/DeFi/protocolValueUtils';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { DottedUnderlineText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
+import {
+  DOTTED_UNDERLINE_PROPS,
+  DottedUnderlineText,
+} from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/DottedUnderline';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -86,16 +89,22 @@ export function upcomingUnlockAt(
 }
 
 /**
- * A reward the user cannot claim yet: the detail page's badge, in the slot
- * a button would take, which opens the reason when the server gave one. The
- * badge is 20 pt tall; padding that the negative margins take back makes
- * its tap area 44 pt without moving it.
+ * A reward the user cannot claim yet: the detail page's badge, with the
+ * row's name, which opens the reason when the server gave one. One that
+ * opens a reason says so with the app's dotted rule under its word, as every
+ * figure with an explanation behind it does (QA 093: nothing told the two
+ * apart). The badge is 20 pt tall; padding that the negative margins take
+ * back makes its tap area 44 pt without moving it.
  */
 export function PendingBadge({ asset }: { asset: IEarnPositionSectionAsset }) {
   const intl = useIntl();
   const badge = (
     <Badge badgeType="info" badgeSize="sm">
-      <Badge.Text>
+      <Badge.Text
+        {...(asset.tooltip
+          ? { ...DOTTED_UNDERLINE_PROPS, textDecorationColor: '$textInfo' }
+          : undefined)}
+      >
         {intl.formatMessage({ id: ETranslations.global_pending })}
       </Badge.Text>
     </Badge>

@@ -1171,7 +1171,7 @@ describe('useStakingPendingTxsByInfo history verification', () => {
     });
   });
 
-  it('does not start overlapping local history reads after a timeout', async () => {
+  it('reads local history again after a read timed out, and recovers once one answers', async () => {
     backgroundMock.getAccountLocalHistoryPendingTxs.mockResolvedValue([]);
     const networkIds = ['evm--1'];
     const view = renderHook(() =>
@@ -1199,19 +1199,21 @@ describe('useStakingPendingTxsByInfo history verification', () => {
         await jest.advanceTimersByTimeAsync(15_000);
         await first;
       });
-      let second: Promise<unknown> | undefined;
+      expect(view.result.current.isPendingHistoryVerified).toBe(false);
+
+      // The hung read never answers; the next one does
+      backgroundMock.getAccountLocalHistoryPendingTxs.mockResolvedValue([]);
+      const callsBefore =
+        backgroundMock.getAccountLocalHistoryPendingTxs.mock.calls.length;
       await act(async () => {
-        second = view.result.current.refreshPending();
-        await Promise.resolve();
-      });
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(15_000);
-        await second;
+        const retry = view.result.current.refreshPending();
+        await jest.advanceTimersByTimeAsync(16_000);
+        await retry;
       });
       expect(
-        backgroundMock.getAccountLocalHistoryPendingTxs,
-      ).toHaveBeenCalledTimes(1);
-      expect(view.result.current.isPendingHistoryVerified).toBe(false);
+        backgroundMock.getAccountLocalHistoryPendingTxs.mock.calls.length,
+      ).toBeGreaterThan(callsBefore);
+      expect(view.result.current.isPendingHistoryVerified).toBe(true);
     } finally {
       view.unmount();
       jest.useRealTimers();
@@ -1513,6 +1515,35 @@ describe('useStakingPendingTxsByInfo history verification', () => {
         });
         expect(view.result.current.pendingCount).toBe(0);
         expect(onRefresh).toHaveBeenCalledTimes(1);
+      } finally {
+        view.unmount();
+      }
+    });
+
+    // QA 103: the button a transaction came from was free again while the
+    // figures on screen were still the ones from before it
+    it('reads as settling until the refresh it sets off has landed', async () => {
+      let finishRefresh = () => {};
+      const onRefresh = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishRefresh = resolve;
+          }),
+      );
+      const view = await renderBothPending(onRefresh, 0);
+      try {
+        expect(view.result.current.isSettling).toBe(false);
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        expect(view.result.current.pendingCount).toBe(0);
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+        expect(view.result.current.isSettling).toBe(true);
+        await act(async () => {
+          finishRefresh();
+        });
+        expect(view.result.current.isSettling).toBe(false);
       } finally {
         view.unmount();
       }
