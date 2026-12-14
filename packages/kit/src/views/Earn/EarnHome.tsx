@@ -74,6 +74,7 @@ import {
   useEarnPendingTxsSharedMeta,
   useStakingPendingTxsByInfo,
 } from './hooks/useStakingPendingTxs';
+import { USD_AI_USDC_PAY_KEY } from './utils/usdAiOtherStrategy';
 
 import type { IStakePendingTx } from './hooks/useStakingPendingTxs';
 
@@ -792,6 +793,7 @@ function BasicEarnHome({
       logoURI: request.logoURI,
       allNetworks: request.allNetworks,
       offerKey: request.offerKey,
+      ...(request.payUsdc ? { payKey: USD_AI_USDC_PAY_KEY } : {}),
       utm: request.utm,
       guide: request.guide,
     });

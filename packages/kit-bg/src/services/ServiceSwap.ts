@@ -222,6 +222,7 @@ import {
   markReplacedDeposit,
 } from './ServiceLiveActivity/replacementGuard';
 import { liveActivityRemoteTracking } from './ServiceLiveActivity/subscriptionTransport';
+import { assertUSDaiSwapBatch, verifyUSDaiSwap } from './ServiceSwap/usdAiSwap';
 import {
   buildPerpDepositOrderStatusRequestParams,
   buildSwapReferralBuildTxParams,
@@ -5831,6 +5832,18 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   @backgroundMethod()
+  async verifyUSDaiSwap(params: Parameters<typeof verifyUSDaiSwap>[0]) {
+    return verifyUSDaiSwap(params);
+  }
+
+  @backgroundMethod()
+  async assertUSDaiSwapBatch(
+    params: Parameters<typeof assertUSDaiSwapBatch>[0],
+  ) {
+    assertUSDaiSwapBatch(params);
+  }
+
+  @backgroundMethod()
   async assertTwapDirectTxAllowed({
     networkId,
     spender,
@@ -6044,18 +6057,6 @@ export default class ServiceSwap extends ServiceBase {
       })
     ) {
       throw new OneKeyLocalError('TWAP quote token mismatch');
-    }
-    if (this.backgroundApi.serviceApproval?.getDelegationCode) {
-      const accountCode =
-        await this.backgroundApi.serviceApproval.getDelegationCode(
-          networkId,
-          userAddress,
-        );
-      if (accountCode === '0x') {
-        throw new OneKeyLocalError(
-          'TWAP requires an ERC-1271 smart account or EIP-7702 delegated account',
-        );
-      }
     }
     const expectedTotalSellBN = new BigNumber(fromTokenAmount)
       .shiftedBy(verifiedSellToken.decimals)
