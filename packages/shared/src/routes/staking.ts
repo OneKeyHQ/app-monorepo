@@ -160,6 +160,8 @@ export type IModalStakingParamList = {
     // The side the modal shows, alone: every entry is a Deposit/Buy or a
     // Withdraw/Redeem. Without one (USDe's Manage) both sides show
     tab?: 'deposit' | 'withdraw';
+    // Initial Pay-with token key (e.g. Arbitrum USDC from Other strategy entry).
+    payKey?: string;
     tokenImageUri?: string;
     enableProtocolSwitch?: boolean;
     // Campaign attribution from the Earn link that opened the detail page;
@@ -209,6 +211,8 @@ export type IModalStakingParamList = {
   [EModalStakingRoutes.EarnPayWithTokenSelect]: {
     accountId: string;
     networkId: string;
+    // USD.AI supports only Arbitrum USDC for funding or USDai for direct deposits.
+    usdAiOnly?: boolean;
     // Pay with's own tokens by address, listed also where Swap files them
     // under DeFi tokens
     payTokenAddresses?: string[];
