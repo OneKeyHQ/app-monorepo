@@ -98,12 +98,12 @@ if (require.main === module) {
   const overrideOnly = process.argv.includes('--override-only');
   try {
     const summary = validateWebLavaMoatPolicy({ overrideOnly });
-    console.log(
-      `[lavamoat:web] Policy validation passed (policy resources: ${summary.policyResourceCount}, overrides: ${summary.overrideResourceCount}, merged: ${summary.mergedResourceCount}).`,
+    process.stdout.write(
+      `[lavamoat:web] Policy validation passed (policy resources: ${summary.policyResourceCount}, overrides: ${summary.overrideResourceCount}, merged: ${summary.mergedResourceCount}).\n`,
     );
   } catch (error) {
-    console.error(
-      `[lavamoat:web] ${error instanceof Error ? error.message : String(error)}`,
+    process.stderr.write(
+      `[lavamoat:web] ${error instanceof Error ? error.message : String(error)}\n`,
     );
     process.exit(1);
   }

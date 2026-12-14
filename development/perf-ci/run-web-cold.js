@@ -494,18 +494,28 @@ async function waitForFunctionViaCdp(
   { timeout, intervalMs = 100 } = {},
 ) {
   const deadline = Date.now() + (timeout || 30_000);
+  let lastError;
   while (Date.now() < deadline) {
     try {
       const value = await evaluateViaCdp(cdp, fn);
       if (value) {
         return value;
       }
-    } catch {
-      // Ignore transient evaluation errors during page navigation/boot.
+    } catch (error) {
+      // Ignore transient evaluation errors during page navigation/boot,
+      // but keep the latest error for timeout diagnostics.
+      lastError = error;
     }
     await new Promise((resolve) => {
       setTimeout(resolve, intervalMs);
     });
+  }
+  if (lastError) {
+    const message =
+      lastError instanceof Error ? lastError.message : String(lastError);
+    process.stderr.write(
+      `[perf-ci:web-cold] waitForFunctionViaCdp timed out after transient CDP error: ${message}\n`,
+    );
   }
   return undefined;
 }

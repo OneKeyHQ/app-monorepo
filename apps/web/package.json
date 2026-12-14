@@ -18,10 +18,7 @@
   },
   "dependencies": {
     "@onekeyhq/components": "*",
-    "@onekeyhq/core": "*",
     "@onekeyhq/kit": "*",
-    "@onekeyhq/kit-bg": "*",
-    "@onekeyhq/qr-wallet-sdk": "*",
     "@onekeyhq/shared": "*"
   },
   "devDependencies": {

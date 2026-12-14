@@ -10969,7 +10969,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@onekeyhq/core@npm:*, @onekeyhq/core@workspace:*, @onekeyhq/core@workspace:packages/core":
+"@onekeyhq/core@workspace:*, @onekeyhq/core@workspace:packages/core":
   version: 0.0.0-use.local
   resolution: "@onekeyhq/core@workspace:packages/core"
   dependencies:
@@ -11077,7 +11077,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@onekeyhq/kit-bg@npm:*, @onekeyhq/kit-bg@workspace:packages/kit-bg":
+"@onekeyhq/kit-bg@workspace:packages/kit-bg":
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit-bg@workspace:packages/kit-bg"
   dependencies:
@@ -11300,7 +11300,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@onekeyhq/qr-wallet-sdk@npm:*, @onekeyhq/qr-wallet-sdk@workspace:packages/qr-wallet-sdk":
+"@onekeyhq/qr-wallet-sdk@workspace:packages/qr-wallet-sdk":
   version: 0.0.0-use.local
   resolution: "@onekeyhq/qr-wallet-sdk@workspace:packages/qr-wallet-sdk"
   dependencies:
@@ -11352,10 +11352,7 @@ __metadata:
   dependencies:
     "@aaroon/workbox-rspack-plugin": "npm:^1.0.1"
     "@onekeyhq/components": "npm:*"
-    "@onekeyhq/core": "npm:*"
     "@onekeyhq/kit": "npm:*"
-    "@onekeyhq/kit-bg": "npm:*"
-    "@onekeyhq/qr-wallet-sdk": "npm:*"
     "@onekeyhq/shared": "npm:*"
     rimraf: "npm:3.0.2"
   languageName: unknown
