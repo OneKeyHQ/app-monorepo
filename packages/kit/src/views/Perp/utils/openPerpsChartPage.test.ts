@@ -16,6 +16,7 @@ const mockSwitchTab = jest.fn(async (_route: string) => {
   mockOrder.push('switchTab');
 });
 let mockWillTransition = true;
+let mockIsInPageTwoColumn = false;
 let mockTarget: {
   mode: 'perp' | 'spot';
   perpAsset?: { coin: string };
@@ -39,6 +40,7 @@ jest.mock('@onekeyhq/components', () => ({
   },
   switchTabAsync: (route: string) => mockSwitchTab(route),
   willTabFocusTransition: () => mockWillTransition,
+  getIsInPageTwoColumn: () => mockIsInPageTwoColumn,
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -100,6 +102,7 @@ describe('openPerpsChartPage', () => {
     jest.clearAllMocks();
     mockOrder.length = 0;
     mockWillTransition = true;
+    mockIsInPageTwoColumn = false;
     mockTarget = { mode: 'perp', perpAsset: { coin: 'ETH' } };
     consumePerpPageEnterSource();
   });
@@ -177,6 +180,17 @@ describe('openPerpsChartPage', () => {
 
   it('pushes nothing where the chart is beside the trade page', async () => {
     await open('BTC', true);
+    expect(mockOrder).toEqual([
+      'setInstrument',
+      'switchTab',
+      'switchInstrument',
+    ]);
+  });
+
+  it('pushes nothing on iPad landscape, where the Perps tab shows the chart beside the form', async () => {
+    mockIsInPageTwoColumn = true;
+    await open('BTC');
+    expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockOrder).toEqual([
       'setInstrument',
       'switchTab',

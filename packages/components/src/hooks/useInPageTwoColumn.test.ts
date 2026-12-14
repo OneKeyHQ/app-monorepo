@@ -1,4 +1,19 @@
-import { isInPageTwoColumnWindow } from './useInPageTwoColumn';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import {
+  getIsInPageTwoColumn,
+  isInPageTwoColumnWindow,
+} from './useInPageTwoColumn';
+
+let mockWindow = { width: 0, height: 0 };
+jest.mock('react-native', () => ({
+  Dimensions: { get: () => mockWindow },
+  useWindowDimensions: () => mockWindow,
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNativeIOSPad: false },
+}));
 
 describe('isInPageTwoColumnWindow', () => {
   it.each([
@@ -11,4 +26,19 @@ describe('isInPageTwoColumnWindow', () => {
   ])('%o → %s', (args, expected) => {
     expect(isInPageTwoColumnWindow(args)).toBe(expected);
   });
+});
+
+describe('getIsInPageTwoColumn', () => {
+  it.each([
+    [true, 1158, 756, true], // iPad mini landscape
+    [true, 756, 1158, false], // iPad mini portrait
+    [false, 1200, 800, false], // Android tablet
+  ])(
+    'isNativeIOSPad=%s window %ix%i → %s',
+    (isNativeIOSPad, width, height, expected) => {
+      platformEnv.isNativeIOSPad = isNativeIOSPad;
+      mockWindow = { width, height };
+      expect(getIsInPageTwoColumn()).toBe(expected);
+    },
+  );
 });

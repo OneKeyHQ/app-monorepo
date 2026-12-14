@@ -1,4 +1,5 @@
 import {
+  getIsInPageTwoColumn,
   rootNavigationRef,
   switchTabAsync,
   willTabFocusTransition,
@@ -84,7 +85,8 @@ export async function openPerpsChartPage({
     appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, instrument);
   }
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
-  if (getIsSplitDetailActive()) return;
+  // iPad landscape: the Perps tab already shows the chart beside the form.
+  if (getIsSplitDetailActive() || getIsInPageTwoColumn()) return;
   rootNavigationRef.current?.navigate(ERootRoutes.Main, {
     screen: ETabRoutes.Perp,
     // Back to a chart page that is open under another page, instead of

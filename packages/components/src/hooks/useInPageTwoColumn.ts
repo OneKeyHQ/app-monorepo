@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 
-import { useWindowDimensions } from 'react-native';
+import { Dimensions, useWindowDimensions } from 'react-native';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -26,6 +26,16 @@ export function isInPageTwoColumnWindow({
 // Stage Manager resize the window without rotating it.
 export function useIsInPageTwoColumn(): boolean {
   const { width, height } = useWindowDimensions();
+  return isInPageTwoColumnWindow({
+    isIPad: !!platformEnv.isNativeIOSPad,
+    width,
+    height,
+  });
+}
+
+// The same rule for navigation helpers that run outside React.
+export function getIsInPageTwoColumn(): boolean {
+  const { width, height } = Dimensions.get('window');
   return isInPageTwoColumnWindow({
     isIPad: !!platformEnv.isNativeIOSPad,
     width,

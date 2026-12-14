@@ -16,6 +16,7 @@ import {
   Stack,
   XStack,
   YStack,
+  getIsInPageTwoColumn,
   rootNavigationRef,
   useIsSplitMainActive,
   useMedia,
@@ -338,7 +339,9 @@ function useOpenPerpAsset() {
             }
             return;
           }
-          if (platformEnv.isNative && openMarket) {
+          // iPad landscape: the Perps tab already shows the chart beside the
+          // form, so no chart page is pushed over it.
+          if (platformEnv.isNative && openMarket && !getIsInPageTwoColumn()) {
             // Only complete the delayed stack push while still on the Perps tab.
             setTimeout(() => {
               if (
