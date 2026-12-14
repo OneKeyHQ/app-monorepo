@@ -31,7 +31,7 @@ import { SIGNATURE_CONFIRM_TITLE_ALIGN } from './SignatureConfirmHeaderTitle';
 import { setInertOnWeb } from './SignatureConfirmRow';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
-import type { LayoutChangeEvent, ViewStyle } from 'react-native';
+import type { HostInstance, LayoutChangeEvent, ViewStyle } from 'react-native';
 import type { WithTimingConfig } from 'react-native-reanimated';
 
 // A page goes in and out of the same sheet without moving sideways (as in Family's sheets): pushed in, it rises 16 pt into
@@ -615,11 +615,13 @@ function HeaderButtonLayer({
     opacity: opacity.value,
     transform: [{ scale: scale.value }],
   }));
-  // The one that doesn't show is out of Tab's reach too.
-  const ref = useCallback(
-    (element: unknown) => setInertOnWeb(element, !isShown),
-    [isShown],
-  );
+  // The one that doesn't show is out of Tab's reach too, set each time it changes: Animated.View hands its element to a
+  // ref only as it mounts, so a ref remade with each change would keep the button as it first came (a ✕ that came
+  // hidden, when a page first opened in place, would stay out of reach once the page is back).
+  const ref = useRef<HostInstance>(null);
+  useLayoutEffect(() => {
+    setInertOnWeb(ref.current, !isShown);
+  }, [isShown]);
   return (
     <Animated.View
       ref={ref}
