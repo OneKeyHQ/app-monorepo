@@ -24,8 +24,9 @@ function ownerKey({ accountId, networkId, accountAddress }: ILutOwner) {
   ]);
 }
 
-// The caller owns the retained task's lifecycle. This registry is scoped to
-// one JS runtime and never infers completion or releases a reservation by time.
+// One retained task per address, in this JS runtime. Two account ids of one
+// address share it. The caller owns the task's lifecycle and replaces what an
+// earlier press left behind.
 export function createBorrowLutTaskRegistry<
   TController extends { getTask: () => unknown },
 >() {
@@ -42,14 +43,9 @@ export function createBorrowLutTaskRegistry<
     },
     findReservation: (owner: ILutOwner) => {
       const entry = entries.get(ownerKey(owner));
-      if (!entry) return undefined;
-      if (entry.accountId !== owner.accountId)
-        return { type: 'conflict' as const };
-      return {
-        type: 'owned' as const,
-        controller: entry.controller,
-        token: entry.token,
-      };
+      return entry
+        ? { controller: entry.controller, token: entry.token }
+        : undefined;
     },
     reserve: (owner: ILutOwner, controller: TController) => {
       const key = ownerKey(owner);
@@ -64,12 +60,7 @@ export function createBorrowLutTaskRegistry<
     replace: (owner: ILutOwner, token: symbol, controller: TController) => {
       const key = ownerKey(owner);
       const existing = entries.get(key);
-      if (
-        !existing ||
-        existing.accountId !== owner.accountId ||
-        existing.token !== token
-      )
-        return undefined;
+      if (!existing || existing.token !== token) return undefined;
       const nextToken = Symbol('borrow-lut-task');
       entries.set(key, {
         accountId: owner.accountId,
@@ -81,12 +72,7 @@ export function createBorrowLutTaskRegistry<
     release: (owner: ILutOwner, token: symbol) => {
       const key = ownerKey(owner);
       const existing = entries.get(key);
-      if (
-        !existing ||
-        existing.accountId !== owner.accountId ||
-        existing.token !== token
-      )
-        return false;
+      if (!existing || existing.token !== token) return false;
       return entries.delete(key);
     },
   };

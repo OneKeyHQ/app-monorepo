@@ -882,10 +882,15 @@ class ServiceSend extends ServiceBase {
           const status = statuses[index];
           return status ? [{ tx, status }] : [];
         });
-        if (!settled.length) return unknown('replacementUnresolved');
         if (settled.length > 1) return unknown('replacementConflict');
-        signedTx = settled[0].tx;
-        sourceTxFailed = settled[0].status === EOnChainHistoryTxStatus.Failed;
+        if (settled.length === 1) {
+          signedTx = settled[0].tx;
+          sourceTxFailed = settled[0].status === EOnChainHistoryTxStatus.Failed;
+        } else if (!record.isBroadcast) {
+          return unknown('replacementUnresolved');
+        }
+        // None has settled: the node accepted the latest payload, which is the
+        // one still on its way
       } else {
         try {
           const status = await readTerminalStatus(signedTx.txid);

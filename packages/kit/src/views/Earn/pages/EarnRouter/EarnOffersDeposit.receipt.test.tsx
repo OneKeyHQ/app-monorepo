@@ -305,6 +305,7 @@ jest.mock('./earnFirstFrameCache', () => ({
   readFirstFrame: () => undefined,
 }));
 jest.mock('./EarnOfferFacts', () => ({
+  warmEarnOfferFacts: jest.fn(),
   EarnOfferFacts: ({
     offer,
     onDetails,
@@ -845,9 +846,9 @@ it('ignores a hidden form amount callback while its external owner is being reva
 
 it.each([
   ['Unitas', 'USDC', 'evm--1', null, null],
-  ['Unitas', 'USDT', 'evm--1', null, 'swap'],
-  ['Unitas', 'USDC', 'evm--56', null, 'bridge'],
-  ['Unitas', 'USDT', 'evm--56', null, 'bridge'],
+  ['Unitas', 'USDT', 'evm--1', 'swap', 'swap'],
+  ['Unitas', 'USDC', 'evm--56', 'bridge', 'bridge'],
+  ['Unitas', 'USDT', 'evm--56', 'bridge', 'bridge'],
   ['USDai', 'USDC', 'evm--42161', 'swap', 'bridge'],
   ['USDai', 'USDT', 'evm--42161', null, 'bridge'],
   ['USDai', 'USDC', 'evm--1', null, null],
@@ -891,6 +892,8 @@ it.each([
         isPicked: true,
       });
     });
+    // Unitas runs the deposit itself, and a bridge or a swap still comes
+    // first, a step of its own (12-10)
     expect(
       screen.getByTestId('offer-card-a').getAttribute('data-pay-route'),
     ).toBe(firstRoute);
@@ -1131,8 +1134,21 @@ describe('the window while its form works (EARN-01, EARN-07, EARN-09, EARN-12, E
   ): IEarnNetworkAssets =>
     ({
       tokens: [
-        { symbol: 'USDC', type: 'stable', rate: 4, logoURI: 'usdc.png' },
-        { symbol: 'USDT', type: 'stable', rate: 6, logoURI: 'usdt.png' },
+        // Both in the server's Earn catalog: the home's list has their rows
+        {
+          symbol: 'USDC',
+          type: 'stable',
+          rate: 4,
+          logoURI: 'usdc.png',
+          isListed: true,
+        },
+        {
+          symbol: 'USDT',
+          type: 'stable',
+          rate: 6,
+          logoURI: 'usdt.png',
+          isListed: true,
+        },
       ],
       offersBySymbol: new Map([['usdc', offers]]),
       heldNetworkIdsBySymbol: new Map([['usdc', heldNetworkIds]]),

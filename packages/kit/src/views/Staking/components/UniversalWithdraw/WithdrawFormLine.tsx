@@ -4,12 +4,16 @@ import { uniqBy } from 'lodash';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import type { IColorTokens } from '@onekeyhq/components';
+import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import type {
   ICheckAmountAlert,
   IEarnText,
 } from '@onekeyhq/shared/types/staking';
 
 import { EarnText, resolveEarnAlertType } from '../ProtocolDetails/EarnText';
+
+// As the form's figures dim while new ones are on their way
+const HELD_OPACITY = 0.4;
 
 /** A server tip or alert type as the color of the line or row it is on */
 export function getWithdrawLineColor(type?: string): IColorTokens {
@@ -54,10 +58,14 @@ export function WithdrawFormLine({
   text,
   description,
   action,
+  isHeld = false,
   testID,
 }: {
   // A server tip or alert type, or the form's own ('critical', 'warning')
   type?: string;
+  // The last answer's line, kept while the next answer is on its way: dimmed
+  // as the figures under it are, rather than gone and back
+  isHeld?: boolean;
   // The form's own words, or the server's
   text: string | IEarnText;
   description?: IEarnText | IEarnText[];
@@ -72,7 +80,16 @@ export function WithdrawFormLine({
     descriptions = [description];
   }
   return (
-    <XStack testID={testID} ai="center" gap="$3">
+    <XStack
+      testID={testID}
+      ai="center"
+      gap="$3"
+      opacity={isHeld ? HELD_OPACITY : 1}
+      // From the first render, held or not: a view that takes a transition
+      // later takes more hooks with it
+      transition="quick"
+      animateOnly={ANIMATE_ONLY_OPACITY}
+    >
       <YStack flex={1} minWidth={0} gap="$1">
         {typeof text === 'string' ? (
           <SizableText size="$bodyMd" color={color}>

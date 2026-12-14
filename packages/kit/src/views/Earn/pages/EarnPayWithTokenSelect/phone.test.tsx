@@ -721,6 +721,17 @@ describe('outside the phone design', () => {
   });
 });
 
+describe('a network the wallet has no account on', () => {
+  it("still lists Swap's tokens there, without balances", async () => {
+    mockRouteParams = { ...pickerParams(false), accountId: '' };
+    render(<EarnPayWithTokenSelectPage />);
+    expect(await screen.findByTestId('token-row-ETH')).toBeTruthy();
+    expect(mockReadTokens).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: '', accountAddress: '' }),
+    );
+  });
+});
+
 describe('USD.AI payments', () => {
   const networkId = getNetworkIdsMap().arbitrum;
   const usdc = { ...mockUsdc, networkId, contractAddress: ArbitrumUSDC };

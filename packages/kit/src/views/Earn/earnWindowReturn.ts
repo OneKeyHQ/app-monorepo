@@ -88,11 +88,10 @@ export function leaveEarnWindowFor(
     // desktop design runs; native's owner guard is a stub until the phone
     // design brings it
     if ('accountId' in scope && isEarnOwnerGuardedAccount(scope.accountId)) {
-      if (scope.ownerToken && scope.ownerRevision) {
+      if (scope.ownerToken) {
         ownerGuard = createExternalEarnReturnGuard({
           accountId: scope.accountId,
           ownerToken: scope.ownerToken,
-          ownerRevision: scope.ownerRevision,
         });
       }
       if (!ownerGuard) {
