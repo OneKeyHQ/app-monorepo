@@ -831,11 +831,11 @@ function SimpleOrderContent() {
         { amount: minimumAmount?.label },
       )
     : undefined;
+  const scopeChanged = Boolean(openedScope && scope !== openedScope);
   const readinessLabel = intl.formatMessage({
-    id:
-      openedScope && scope !== openedScope
-        ? ETranslations.perp_simple_reopen_order__action
-        : ETranslations.tray_loading_title,
+    id: scopeChanged
+      ? ETranslations.perp_simple_reopen_order__action
+      : ETranslations.tray_loading_title,
   });
   const marginModeLabel = intl.formatMessage({
     id:
@@ -853,6 +853,8 @@ function SimpleOrderContent() {
           : ETranslations.perp_button_disable_perp,
       })
     : undefined;
+  const loadingOrderData =
+    pageActive && !ready && !scopeChanged && !tradingDisabled && !submitting;
   const canSubmit = ready && !preview.error && !submitting && !tradingDisabled;
   const showDeposit =
     !tradingDisabled &&
@@ -1064,6 +1066,7 @@ function SimpleOrderContent() {
       mx="$0"
       my="$0"
       disabled={!scopeReady || submitting || tradingDisabled}
+      {...(loadingOrderData && { opacity: 1 })}
       onPress={() => {
         if (
           !canEditDialog(scope) ||
@@ -1173,7 +1176,7 @@ function SimpleOrderContent() {
             disabled={
               showDeposit ? submitting || isDepositDisabled : !canSubmit
             }
-            loading={submitting}
+            loading={loadingOrderData || submitting}
             accessibilityLabel={
               tradingDisabledLabel || depositLabel || validationMessage
             }
@@ -1362,6 +1365,7 @@ function SimpleOrderContent() {
               snapTapToSegment
               showBubble
               disabled={!ready || submitting}
+              dimWhenDisabled={!loadingOrderData}
             />
           </YStack>
           {keypadBesideForm ? <YStack pt="$1">{orderAction}</YStack> : null}

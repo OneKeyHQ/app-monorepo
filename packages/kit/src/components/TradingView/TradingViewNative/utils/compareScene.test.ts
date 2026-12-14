@@ -93,6 +93,36 @@ function getTagRect(
   return { height, width, x, y };
 }
 
+/** The pane of a compared symbol with the price decimals the host gives. */
+function comparePane(priceDecimalPlaces: number, values: number[]) {
+  return buildTradingViewNativeComparePane({
+    color: '#3179F5',
+    symbol: {
+      color: '#3179F5',
+      key: 'compared',
+      mode: 'pane',
+      priceDecimalPlaces,
+      source: { kind: 'hyperliquid', environment: 'mainnet', coin: '@107' },
+      symbol: 'COMPARED',
+    },
+    title: 'COMPARED',
+    values,
+  });
+}
+
+/** The value in the legend of that pane. */
+function paneLegendValues(
+  commands: readonly ITradingViewNativeChartSceneCommand[],
+) {
+  return commands.flatMap((command) =>
+    command.kind === 'text' &&
+    command.customPaintId ===
+      'subIndicator:compare:compared:series:close:legend'
+      ? [command.text]
+      : [],
+  );
+}
+
 function buildScene(
   options: Partial<Parameters<typeof buildTradingViewNativeChartScene>[0]>,
 ) {
@@ -833,6 +863,7 @@ describe('TradingViewNative compare scene', () => {
         hidden: true,
         key: 'btc',
         mode: 'pane',
+        priceDecimalPlaces: 3,
         source: { kind: 'hyperliquid', environment: 'mainnet', coin: 'BTC' },
         symbol: 'BTCUSDC',
       },
@@ -840,8 +871,12 @@ describe('TradingViewNative compare scene', () => {
       values: [10, 11, 12, 13],
     });
     const scene = buildScene({ subIndicatorPanes: [pane] });
+    // Its price as the price row reads it: no zeros after it.
     const valueText = scene.commands.find(
-      (command) => command.kind === 'text' && command.text === '13.00',
+      (command) =>
+        command.kind === 'text' &&
+        command.font === 'legend' &&
+        command.text === '13',
     );
     // Faded, and not in the color of the line, which is not drawn.
     expect(valueText).toMatchObject({ paint: 'legendTextMuted' });
@@ -849,5 +884,36 @@ describe('TradingViewNative compare scene', () => {
     expect(scene.commands.some((command) => command.kind === 'polyline')).toBe(
       false,
     );
+  });
+
+  it('reads the price in a pane as the price row of the symbol own chart', () => {
+    // Six price decimals, as a spot pair has: no zeros after the price.
+    const pane = comparePane(6, [60.5, 61.2, 61.25, 60.972]);
+    expect(
+      paneLegendValues(buildScene({ subIndicatorPanes: [pane] }).commands),
+    ).toEqual(['60.972']);
+
+    // Under the crosshair, the close of its bar.
+    const crosshairScene = buildScene({
+      crosshair: { visible: true, x: 730, y: 50 },
+      subIndicatorPanes: [pane],
+    });
+    expect(crosshairScene.crosshairPointIndex).toBe(2);
+    expect(paneLegendValues(crosshairScene.commands)).toEqual(['61.25']);
+  });
+
+  it.each([
+    ['a whole price', 3, [47_000, 47_300, 47_391, 47_395], '47395'],
+    [
+      'a very cheap token',
+      8,
+      [0.000_569, 0.000_572, 0.000_57, 0.000_568],
+      '0.000568',
+    ],
+  ])('drops the zeros of %s in a pane', (_name, decimals, values, text) => {
+    const pane = comparePane(decimals, values);
+    expect(
+      paneLegendValues(buildScene({ subIndicatorPanes: [pane] }).commands),
+    ).toEqual([text]);
   });
 });

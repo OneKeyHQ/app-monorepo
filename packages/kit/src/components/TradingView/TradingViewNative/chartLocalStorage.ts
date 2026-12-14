@@ -7,12 +7,14 @@ const pendingWrites = new Map<string, Promise<void>>();
 export interface IChartLocalStorageWriteObserver {
   /**
    * Runs in the key's queue before the stored value changes, so `previous`
-   * reads exactly the value the write replaces. A failure here does not stop
-   * the write.
+   * reads exactly the value the write replaces. The value changes once this
+   * is done, or already as it calls `write`, e.g. under a lock it holds. A
+   * failure here does not stop the write.
    */
   beforeWrite?: (
     key: string,
     previous: () => Promise<string | null>,
+    write: () => Promise<void>,
   ) => Promise<void> | void;
   /** Runs once the new value is stored. */
   afterWrite?: (key: string) => void;
@@ -61,14 +63,19 @@ async function observeWrite(
   { silent = false }: IChartLocalStorageWriteOptions = {},
 ) {
   const observers = silent ? [] : [...writeObservers];
+  let written: Promise<void> | undefined;
+  const write = () => {
+    written ??= operation();
+    return written;
+  };
   for (const observer of observers) {
     try {
-      await observer.beforeWrite?.(key, () => appStorage.getItem(key));
+      await observer.beforeWrite?.(key, () => appStorage.getItem(key), write);
     } catch {
       // An observer never costs the chart its write.
     }
   }
-  await operation();
+  await write();
   for (const observer of observers) {
     try {
       observer.afterWrite?.(key);
@@ -120,6 +127,24 @@ export function removeChartLocalStorage(
 ) {
   return enqueueChartLocalStorageTask(key, () =>
     observeWrite(key, () => appStorage.removeItem(key), options),
+  );
+}
+
+/**
+ * Runs `step` as one step of the key's queue: a write of the key comes before
+ * it or after it, never in between. `store` puts a value under the key,
+ * nothing for null, without telling the observers.
+ */
+export function runChartLocalStorageStep<T>(
+  key: string,
+  step: (store: (serialized: string | null) => Promise<void>) => Promise<T>,
+) {
+  return enqueueChartLocalStorageTask(key, () =>
+    step((serialized) =>
+      serialized === null
+        ? appStorage.removeItem(key)
+        : appStorage.setItem(key, serialized),
+    ),
   );
 }
 
