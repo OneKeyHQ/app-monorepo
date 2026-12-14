@@ -24,19 +24,44 @@ const timestamp = (minute) =>
   new Date(Date.UTC(2026, 6, 1, 0, minute)).toISOString();
 const marker = '<!-- onekey-pr-review-bloat-gate -->';
 const failedMarker = '<!-- onekey-bloat-gate-state:failed -->';
+const head = 'a'.repeat(40);
+const nextHead = 'b'.repeat(40);
+const latestHead = 'c'.repeat(40);
 const incomplete = { outcome: 'INCOMPLETE', verdict: 'PASS', skipped: true };
 const pass = {
   outcome: 'PASS',
   verdict: 'PASS',
   skipped: false,
   preReviewSha: 'reviewedsha',
+  targetRef: head,
+};
+const failure = {
+  ...pass,
+  outcome: 'REFACTOR_REQUIRED',
+  verdict: 'REFACTOR_REQUIRED',
+  amplification: {
+    origNet: 100,
+    fixNet: 200,
+    fixAdded: 200,
+    fixDeleted: 0,
+    amplificationRatio: 2,
+    deletionRatio: 0,
+    triggered: true,
+  },
+  stateFlags: { netStateFlags: 0 },
+  thresholds: {
+    maxAmplificationRatio: 0.5,
+    minDeletionRatio: 0.25,
+    minFixNetLines: 100,
+    maxNetStateFlags: 6,
+  },
 };
 const skipped = { ...incomplete, outcome: 'NO_CODE_CHANGES' };
 
 const pullRequest = {
   number: 42,
   created_at: timestamp(0),
-  head: { sha: 'head', ref: 'work', repo: { full_name: 'onekey/app' } },
+  head: { sha: head, ref: 'work', repo: { full_name: 'onekey/app' } },
   user: { login: 'author' },
 };
 
@@ -50,6 +75,7 @@ function run(id, options = {}) {
     status: 'completed',
     conclusion: 'success',
     run_attempt: 1,
+    run_number: id,
     ...options,
   };
 }
@@ -72,12 +98,17 @@ function comparison(id, minute, verdict, options = {}) {
     prNumber = pullRequest.number,
     conclusion = verdict === 'REFACTOR_REQUIRED' ? 'failure' : 'success',
     recordConclusion = 'success',
+    sha = head,
+    runNumber = Math.trunc(id / 10),
+    legacy = false,
   } = options;
   return job(id, minute, {
     conclusion,
     steps: [
       {
-        name: `Bloat comparison v1 for PR #${prNumber}: ${verdict}`,
+        name: legacy
+          ? `Bloat comparison v1 for PR #${prNumber}: ${verdict}`
+          : `Bloat comparison v2 for PR #${prNumber}: ${verdict}${verdict === 'NONE' ? '' : ` ${sha} ${runNumber} ${Date.parse(timestamp(minute))}`}`,
         status: 'completed',
         conclusion: recordConclusion,
         completed_at: timestamp(minute),
@@ -105,6 +136,18 @@ function failureComment(minute, body = `${marker}\n${failedMarker}`) {
   };
 }
 
+function scopedFailureComment(minute, sha, runNumber) {
+  return failureComment(
+    minute,
+    [
+      marker,
+      failedMarker,
+      `<!-- onekey-bloat-gate-failed-at:${Date.parse(timestamp(minute))} -->`,
+      `<!-- onekey-bloat-gate-failed-comparison:${sha} ${runNumber} -->`,
+    ].join('\n'),
+  );
+}
+
 const page = (key, items, total = items.length, next = false) => ({
   data: { [key]: items, total_count: total },
   headers: next ? { link: '<https://example.invalid/next>; rel="next"' } : {},
@@ -119,8 +162,16 @@ function fixture({
   jobs = {},
   commentsError = false,
   commentWriteError = false,
-  liveHead = pullRequest.head.sha,
+  eventHead = head,
+  liveHead = eventHead,
+  headRepo = pullRequest.head.repo,
+  runNumber = 999,
+  now = 10,
 } = {}) {
+  const eventPr = {
+    ...pullRequest,
+    head: { ...pullRequest.head, sha: eventHead, repo: headRepo },
+  };
   const outputs = {};
   const writes = [];
   const jobRequests = [];
@@ -138,8 +189,8 @@ function fixture({
       pulls: {
         get: () => ({
           data: {
-            ...pullRequest,
-            head: { ...pullRequest.head, sha: liveHead },
+            ...eventPr,
+            head: { ...eventPr.head, sha: liveHead },
             labels: labelActor ? [{ name: 'bloat-reviewed' }] : [],
           },
         }),
@@ -167,16 +218,6 @@ function fixture({
           runRequests.push(params);
           return runs(params.page);
         },
-        listJobsForWorkflowRun: ({ run_id }) => {
-          const prefix = `${run_id}/`;
-          const lastAttempt = Math.max(
-            ...Object.keys(jobs)
-              .filter((key) => key.startsWith(prefix))
-              .map((key) => Number(key.slice(prefix.length))),
-          );
-          const response = jobs[`${run_id}/${lastAttempt}`] ?? [];
-          return Array.isArray(response) ? page('jobs', response) : response(1);
-        },
         listJobsForWorkflowRunAttempt: (params) => {
           jobRequests.push(params);
           const response = jobs[`${params.run_id}/${params.attempt_number}`];
@@ -191,7 +232,7 @@ function fixture({
   const execute = (script, env) =>
     runInNewContext(`(async () => {\n${script}\n})()`, {
       context: {
-        payload: { pull_request: pullRequest },
+        payload: { pull_request: eventPr },
         repo: { owner: 'onekey', repo: 'app' },
         runId: 999,
       },
@@ -204,6 +245,11 @@ function fixture({
         info: (message) => info.push(message),
       },
       github,
+      Date: class extends Date {
+        static now() {
+          return Date.parse(timestamp(now));
+        }
+      },
       process: { env },
       require: (name) => {
         assert.equal(name, 'fs');
@@ -230,6 +276,7 @@ function fixture({
         BYPASSED: outputs.bypassed,
         SELF_BYPASS_REJECTED: outputs.self_bypass_rejected,
         GITHUB_RUN_ATTEMPT: attempt,
+        GITHUB_RUN_NUMBER: String(runNumber),
       });
     },
   };
@@ -276,9 +323,51 @@ test('keeps fork history without PR association or a scoped verdict unverified',
   assertUnverified(result);
 });
 
+test('excludes unassociated runs from a different fork before reading their attempts', async () => {
+  const result = fixture({
+    headRepo: { full_name: 'fork/app' },
+    runs: () =>
+      page('workflow_runs', [
+        run(4, {
+          pull_requests: [],
+          head_repository: { full_name: 'other-fork/app' },
+        }),
+        run(3, {
+          pull_requests: [],
+          head_repository: { full_name: 'FORK/App' },
+        }),
+        run(2, { head_repository: { full_name: 'previous-fork/app' } }),
+      ]),
+    jobs: {
+      '4/1': [job(41, 12)],
+      '3/1': [comparison(31, 10, 'PASS', { sha: nextHead })],
+      '2/1': [comparison(21, 8, 'REFACTOR_REQUIRED')],
+    },
+  });
+  await result.enforce();
+  assert.deepEqual(
+    result.jobRequests.map(({ run_id }) => run_id),
+    [3, 2],
+  );
+  assert.equal(result.history().latestMatchedVerdict, 'PASS');
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.match(result.writes[0], /Gate: Incomplete\n/);
+});
+
+test('keeps unassociated history when the current head repository is unavailable', async () => {
+  const result = fixture({
+    headRepo: null,
+    runs: () => page('workflow_runs', [run(2, { pull_requests: [] })]),
+    jobs: { '2/1': [job(21, 6)] },
+  });
+  await result.enforce();
+  assertUnverified(result);
+  assert.equal(result.jobRequests[0].run_id, 2);
+});
+
 test('an explicitly scoped real PASS clears older failures and a stale failed comment', async () => {
   const result = fixture({
-    comments: [failureComment(8)],
+    comments: [scopedFailureComment(8, head, 3)],
     runs: () => page('workflow_runs', [run(3), run(2, { pull_requests: [] })]),
     jobs: {
       '3/1': [comparison(31, 6, 'REFACTOR_REQUIRED')],
@@ -293,7 +382,69 @@ test('an explicitly scoped real PASS clears older failures and a stale failed co
   assert.match(result.writes[0], /Gate: Incomplete\n/);
 });
 
-test('uses step completion time to retain a newer failure from an older run', async () => {
+test('a late PASS from an older head cannot clear a newer head failure', async () => {
+  const result = fixture({
+    runs: () => page('workflow_runs', [run(3), run(2, { run_attempt: 2 })]),
+    jobs: {
+      '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
+      '2/2': [comparison(22, 9, 'PASS')],
+      '2/1': [comparison(21, 6, 'NONE')],
+    },
+  });
+  await result.enforce();
+  assertRetainedFailure(result);
+  assert.equal(result.history().latestMatchedRunId, 3);
+});
+
+test('a late failure from an older head cannot restore a failure cleared by a newer PASS', async () => {
+  const result = fixture({
+    comments: [scopedFailureComment(9, head, 2)],
+    runs: () => page('workflow_runs', [run(3), run(2, { run_attempt: 2 })]),
+    jobs: {
+      '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
+      '2/2': [comparison(22, 9, 'REFACTOR_REQUIRED')],
+      '2/1': [comparison(21, 6, 'REFACTOR_REQUIRED')],
+    },
+  });
+  await result.enforce();
+  assert.equal(result.history().latestMatchedRunId, 3);
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.deepEqual(result.failures, []);
+  assert.match(result.writes[0], /Gate: Incomplete\n/);
+});
+
+test('groups repeated heads before comparing original run numbers on out-of-order pages', async () => {
+  const result = fixture({
+    runs: (currentPage) =>
+      currentPage === 1
+        ? page('workflow_runs', [run(2), run(3)], 3, true)
+        : page('workflow_runs', [run(4)], 3),
+    jobs: {
+      '2/1': [comparison(21, 10, 'PASS')],
+      '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
+      '4/1': [comparison(41, 9, 'REFACTOR_REQUIRED')],
+    },
+  });
+  await result.enforce();
+  assert.equal(result.history().latestMatchedRunId, 2);
+  assert.equal(result.history().latestMatchedVerdict, 'PASS');
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.deepEqual(result.failures, []);
+});
+
+test('keeps a same-head failure when a PASS has the same comparison time', async () => {
+  const result = fixture({
+    runs: () => page('workflow_runs', [run(2), run(3)]),
+    jobs: {
+      '2/1': [comparison(21, 8, 'REFACTOR_REQUIRED')],
+      '3/1': [comparison(31, 8, 'PASS')],
+    },
+  });
+  await result.enforce();
+  assertRetainedFailure(result);
+});
+
+test('uses same-head comparison time to retain a newer failure from an older run', async () => {
   const result = fixture({
     runs: () => page('workflow_runs', [run(3), run(2, { run_attempt: 2 })]),
     jobs: {
@@ -359,6 +510,22 @@ test('inspects earlier attempts of the current run and ignores current or active
       [2, 1],
     ],
   );
+});
+
+test('orders earlier attempts of the current rerun against other heads', async () => {
+  const result = fixture({
+    attempt: '2',
+    runNumber: 2,
+    runs: () => page('workflow_runs', [run(3)]),
+    jobs: {
+      '999/1': [comparison(91, 9, 'REFACTOR_REQUIRED', { runNumber: 2 })],
+      '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
+    },
+  });
+  await result.enforce();
+  assert.equal(result.history().latestMatchedRunId, 3);
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.deepEqual(result.failures, []);
 });
 
 test('reads every workflow run and job page before accepting a PASS', async () => {
@@ -449,6 +616,75 @@ test('distinguishes recognizable legacy failures from ambiguous legacy successes
   assertUnverified(oldSuccess);
 });
 
+test('only clears legacy run evidence when both run order and comparison time agree', async () => {
+  const runs = () => page('workflow_runs', [run(3), run(2)]);
+  const legacyRun = comparison(21, 8, 'REFACTOR_REQUIRED', { legacy: true });
+  const cleared = fixture({
+    runs,
+    jobs: { '2/1': [legacyRun], '3/1': [comparison(31, 9, 'PASS')] },
+  });
+  await cleared.enforce();
+  assert.deepEqual(cleared.failures, []);
+  assert.equal(cleared.outputs.history_unverified, undefined);
+
+  const ambiguous = fixture({
+    runs,
+    jobs: { '2/1': [legacyRun], '3/1': [comparison(31, 7, 'PASS')] },
+  });
+  await ambiguous.enforce();
+  assertRetainedFailure(ambiguous);
+
+  const unscopedComment = fixture({
+    comments: [failureComment(6)],
+    runs: () => page('workflow_runs', [run(3)]),
+    jobs: { '3/1': [comparison(31, 9, 'PASS')] },
+  });
+  await unscopedComment.enforce();
+  assertRetainedFailure(unscopedComment);
+});
+
+test('an ambiguous legacy PASS cannot restore a failed head already covered by a proven PASS', async () => {
+  const result = fixture({
+    runs: () => page('workflow_runs', [run(4), run(3), run(2)]),
+    jobs: {
+      '4/1': [comparison(41, 7, 'PASS', { legacy: true })],
+      '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
+      '2/1': [comparison(21, 10, 'REFACTOR_REQUIRED')],
+    },
+  });
+  await result.enforce();
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.match(result.writes[0], /Gate: Incomplete\n/);
+});
+
+test('does not attribute a legacy failure to comparison markers embedded in rendered text', async () => {
+  const comment = scopedFailureComment(6, head, 2);
+  const result = fixture({
+    comments: [
+      failureComment(
+        6,
+        `${marker}\n${failedMarker}\n\nRendered report\n${comment.body}`,
+      ),
+    ],
+    runs: () => page('workflow_runs', [run(3)]),
+    jobs: { '3/1': [comparison(31, 9, 'PASS', { sha: nextHead })] },
+  });
+  await result.enforce();
+  assertRetainedFailure(result);
+});
+
+test('keeps malformed or inconsistent comparison identities unverified', async () => {
+  for (const invalid of [{ sha: 'invalid' }, { runNumber: 1 }]) {
+    const result = fixture({
+      runs: () => page('workflow_runs', [run(2)]),
+      jobs: { '2/1': [comparison(21, 8, 'PASS', invalid)] },
+    });
+    await result.enforce();
+    assertUnverified(result);
+  }
+});
+
 test('does not accept a PASS record from a failed job or failed recording step', async () => {
   const result = fixture({
     runs: () => page('workflow_runs', [run(4), run(3), run(2)]),
@@ -524,7 +760,7 @@ test('records a real comparison despite missing comment write permission and res
 
   const stale = fixture({
     report: pass,
-    liveHead: 'new-head',
+    liveHead: nextHead,
     comments: [failureComment(6)],
   });
   await stale.enforce();
@@ -534,27 +770,8 @@ test('records a real comparison despite missing comment write permission and res
 
 test('records REFACTOR_REQUIRED independently of comment writes for later attempts', async () => {
   const result = fixture({
-    report: {
-      ...pass,
-      outcome: 'REFACTOR_REQUIRED',
-      verdict: 'REFACTOR_REQUIRED',
-      amplification: {
-        origNet: 100,
-        fixNet: 200,
-        fixAdded: 200,
-        fixDeleted: 0,
-        amplificationRatio: 2,
-        deletionRatio: 0,
-        triggered: true,
-      },
-      stateFlags: { netStateFlags: 0 },
-      thresholds: {
-        maxAmplificationRatio: 0.5,
-        minDeletionRatio: 0.25,
-        minFixNetLines: 100,
-        maxNetStateFlags: 6,
-      },
-    },
+    report: failure,
+    runNumber: 2,
     commentWriteError: true,
   });
   await result.enforce();
@@ -562,7 +779,7 @@ test('records REFACTOR_REQUIRED independently of comment writes for later attemp
   assert.equal(result.outputs.comparison, 'REFACTOR_REQUIRED');
 
   const recordStep = gateSteps.find((step) =>
-    step.name?.startsWith('Bloat comparison v1'),
+    step.name?.startsWith('Bloat comparison v2'),
   );
   const name = recordStep.name
     .replace(
@@ -570,8 +787,8 @@ test('records REFACTOR_REQUIRED independently of comment writes for later attemp
       String(pullRequest.number),
     )
     .replace(
-      /\$\{\{ steps\.enforce\.outputs\.comparison \|\| 'NONE' \}\}/,
-      result.outputs.comparison,
+      /\$\{\{ steps\.enforce\.outputs\.comparison_record \|\| 'NONE' \}\}/,
+      result.outputs.comparison_record,
     );
   const later = fixture({
     runs: () => page('workflow_runs', [run(2, { pull_requests: [] })]),
@@ -593,6 +810,47 @@ test('records REFACTOR_REQUIRED independently of comment writes for later attemp
   });
   await later.enforce();
   assertRetainedFailure(later);
+});
+
+test('inherits failure identity through bypass and skips, then clears it from a newer head', async () => {
+  const failed = fixture({ report: failure, now: 10, runNumber: 2 });
+  await failed.enforce();
+  const bypass = fixture({
+    comments: [failureComment(10, failed.writes[0])],
+    eventHead: nextHead,
+    labelActor: 'reviewer',
+  });
+  await bypass.enforce();
+  const noChanges = fixture({
+    comments: [failureComment(11, bypass.writes[0])],
+    eventHead: nextHead,
+    report: skipped,
+  });
+  await noChanges.enforce();
+  assert.ok(noChanges.writes[0].includes(`failed-comparison:${head} 2`));
+  assert.ok(
+    noChanges.writes[0].includes(`failed-at:${Date.parse(timestamp(10))}`),
+  );
+
+  const result = fixture({
+    comments: [failureComment(12, noChanges.writes[0])],
+    eventHead: latestHead,
+    runs: () => page('workflow_runs', [run(3)]),
+    jobs: { '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })] },
+  });
+  await result.enforce();
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.match(result.writes[0], /Gate: Incomplete\n/);
+});
+
+test('rejects PASS artifacts with a missing or different checked head', async () => {
+  for (const targetRef of [undefined, nextHead]) {
+    const result = fixture({ report: { ...pass, targetRef } });
+    await assert.rejects(() => result.enforce(), /comparison head/);
+    assert.equal(result.outputs.comparison_record, undefined);
+    assert.deepEqual(result.writes, []);
+  }
 });
 
 test('distinguishes an empty readable history from unavailable sticky comments', async () => {

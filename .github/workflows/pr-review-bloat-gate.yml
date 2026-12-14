@@ -161,6 +161,16 @@ jobs:
             const pullRequest = context.payload.pull_request;
             const prNumber = pullRequest.number;
             const { owner, repo } = context.repo;
+            const commitSha = (value) =>
+              typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value) ? value.toLowerCase() : null;
+            const repoName = (repository) =>
+              typeof repository?.full_name === 'string' ? repository.full_name.toLowerCase() : null;
+            const positiveInteger = (value) => {
+              const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+              return Number.isSafeInteger(number) && number > 0 ? number : null;
+            };
+            const eventHead = commitSha(pullRequest.head.sha);
+            const currentRun = { id: context.runId, run_number: positiveInteger(process.env.GITHUB_RUN_NUMBER) };
 
             let existing = null;
             let commentsReadFailed = false;
@@ -187,21 +197,29 @@ jobs:
               /^### ⚠️ Review-Fix Bloat Gate: (?:Refactor Recommended|Incomplete After Failure)\s*$/m.test(
                 existingBody,
               );
-            // Bypass and skip comments retain the original failure time.
-            const commentFailureTime = existingBody.match(/^<!-- onekey-bloat-gate-failed-at:(\d+) -->$/m)?.[1];
             const evidenceTime = (date) => {
               const time = Date.parse(date);
               return Number.isFinite(time) ? time : Infinity;
             };
+            const [, stateLine, timeLine, identityLine] = existingBody.trimStart().split(/\r?\n/, 4);
+            const commentFailureTime = stateLine === failedMarker
+              ? positiveInteger(timeLine?.match(/^<!-- onekey-bloat-gate-failed-at:(\d+) -->$/)?.[1]) : null;
+            const commentIdentity = commentFailureTime && identityLine?.match(/^<!-- onekey-bloat-gate-failed-comparison:([0-9a-f]{40}) (\d+) -->$/);
             const stickyFailure = hasFailureComment && {
               verdict: 'REFACTOR_REQUIRED',
-              at: commentFailureTime ? Number(commentFailureTime) : evidenceTime(existing.updated_at),
+              at: commentFailureTime ?? evidenceTime(existing.updated_at),
+              head: commentFailureTime ? commitSha(commentIdentity?.[1]) : null,
+              runNumber: commentFailureTime ? positiveInteger(commentIdentity?.[2]) : null,
               source: 'sticky-comment',
             };
-            const failureMarkers = ({ at }) =>
-              Number.isFinite(at)
-                ? `${failedMarker}\n<!-- onekey-bloat-gate-failed-at:${at} -->\n`
-                : `${failedMarker}\n`;
+            const failureMarkers = ({ at, head, runNumber }) => {
+              const lines = [failedMarker];
+              if (Number.isFinite(at)) {
+                lines.push(`<!-- onekey-bloat-gate-failed-at:${at} -->`);
+                if (head && runNumber) lines.push(`<!-- onekey-bloat-gate-failed-comparison:${head} ${runNumber} -->`);
+              }
+              return `${lines.join('\n')}\n`;
+            };
 
             const upsertComment = async (body) => {
               try {
@@ -246,21 +264,30 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
-              let latestVerdict = stickyFailure || null;
-              let latestUnknownAt = -Infinity;
+              const headVerdicts = new Map();
+              const legacyVerdicts = [];
+              const unknownHistory = [];
               let pagesScanned = 0;
               let historyComplete = !commentsReadFailed;
 
-              const recordVerdict = (verdict, at, runId, attempt) => {
-                if (verdict === 'PASS' && !Number.isFinite(at)) {
-                  latestUnknownAt = Infinity;
+              const laterResult = (left, right) =>
+                left.at > right.at || (left.at === right.at && left.verdict === 'REFACTOR_REQUIRED' && right.verdict !== left.verdict);
+              const recordVerdict = (evidence) => {
+                if (evidence.verdict === 'PASS' && !Number.isFinite(evidence.at)) {
+                  unknownHistory.push(evidence);
                   return;
                 }
-                if (!latestVerdict || at > latestVerdict.at ||
-                    (at === latestVerdict.at && verdict === 'REFACTOR_REQUIRED')) {
-                  latestVerdict = { verdict, at, runId, attempt, source: 'workflow-runs' };
+                const { head, runNumber } = evidence;
+                if (!head || !runNumber) {
+                  legacyVerdicts.push({ ...evidence, order: runNumber ?? 0 });
+                  return;
                 }
+                // Collapse same-head results first so a late attempt cannot change a head's original run order.
+                const previous = headVerdicts.get(head);
+                const latest = !previous || laterResult(evidence, previous) ? evidence : previous;
+                headVerdicts.set(head, { ...latest, order: Math.max(previous?.order ?? 0, runNumber) });
               };
+              if (stickyFailure) recordVerdict(stickyFailure);
 
               const readPages = async function* (request, params, key) {
                 const seen = new Set();
@@ -290,27 +317,39 @@ jobs:
                 core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
               };
 
-              const inspectJob = (job, run, attempt, owned) => {
+              const inspectJob = (job, origin, owned) => {
                 if (job.conclusion === 'skipped') return;
                 if (job.status !== 'completed') {
-                  latestUnknownAt = Infinity;
+                  unknownHistory.push({ ...origin, at: Infinity });
                   return;
                 }
                 const steps = job.steps || [];
-                const record = steps.find((step) => step.name.startsWith('Bloat comparison v1 for PR #'));
-                const candidate = record?.name.match(/^Bloat comparison v1 for PR #(\d+): (PASS|REFACTOR_REQUIRED|NONE)$/);
+                const record = steps.find((step) => /^Bloat comparison v[12] for PR #/.test(step.name));
+                const candidate = record?.name.match(/^Bloat comparison v([12]) for PR #(\d+): (PASS|REFACTOR_REQUIRED|NONE)(?: (.*))?$/);
                 const at = evidenceTime(job.completed_at);
                 if (candidate) {
-                  const [, number, verdict] = candidate;
+                  const [, version, number, verdict, details] = candidate;
                   if (Number(number) !== prNumber) {
-                    if (owned) latestUnknownAt = Math.max(latestUnknownAt, at);
+                    if (owned) unknownHistory.push({ ...origin, at });
                     return;
                   }
                   if (record.status === 'completed' && record.conclusion === 'success') {
-                    if (verdict === 'NONE') return;
-                    if (verdict === 'REFACTOR_REQUIRED' || job.conclusion === 'success') {
-                      recordVerdict(verdict, evidenceTime(record.completed_at), run.id, attempt);
-                      return;
+                    if (verdict === 'NONE' && details === undefined) return;
+                    if (verdict === 'REFACTOR_REQUIRED' || (verdict === 'PASS' && job.conclusion === 'success')) {
+                      if (version === '1' && details === undefined) {
+                        recordVerdict({ ...origin, verdict, at: evidenceTime(record.completed_at) });
+                        return;
+                      }
+                      const identity = details?.match(/^([0-9a-f]{40}) (\d+) (\d+)$/);
+                      const head = commitSha(identity?.[1]);
+                      const runNumber = positiveInteger(identity?.[2]);
+                      const resultAt = positiveInteger(identity?.[3]);
+                      if (version === '2' && head && runNumber && resultAt &&
+                          (!origin.head || head === origin.head) &&
+                          (!origin.runNumber || runNumber === origin.runNumber)) {
+                        recordVerdict({ ...origin, verdict, head, runNumber, at: resultAt });
+                        return;
+                      }
                     }
                   }
                 } else if (!record) {
@@ -319,15 +358,21 @@ jobs:
                   // The legacy enforcement failure is the only job result that carried failure evidence.
                   if (owned && job.conclusion === 'failure' &&
                       enforce?.conclusion === 'failure' && download?.conclusion === 'success') {
-                    recordVerdict('REFACTOR_REQUIRED', evidenceTime(enforce.completed_at || job.completed_at), run.id, attempt);
+                    recordVerdict({ ...origin, verdict: 'REFACTOR_REQUIRED', at: evidenceTime(enforce.completed_at || job.completed_at) });
                     return;
                   }
                   if (enforce?.conclusion === 'skipped') return;
                 }
-                latestUnknownAt = Math.max(latestUnknownAt, at);
+                unknownHistory.push({ ...origin, at });
               };
 
               const inspectRun = async (run, lastAttempt, owned) => {
+                const origin = {
+                  runId: run.id,
+                  runNumber: positiveInteger(run.run_number),
+                  head: run.id === context.runId ? eventHead : null,
+                  source: 'workflow-runs',
+                };
                 for (let attempt = lastAttempt; attempt > 0; attempt -= 1) {
                   try {
                     let foundGate = false;
@@ -339,10 +384,10 @@ jobs:
                       for (const job of jobs) {
                         if (job.name !== 'report-and-gate') continue;
                         foundGate = true;
-                        inspectJob(job, run, attempt, owned);
+                        inspectJob(job, { ...origin, attempt }, owned);
                       }
                     }
-                    if (!foundGate) latestUnknownAt = Math.max(latestUnknownAt, evidenceTime(run.updated_at));
+                    if (!foundGate) unknownHistory.push({ ...origin, at: evidenceTime(run.updated_at) });
                   } catch (err) {
                     historyError(err);
                   }
@@ -351,10 +396,11 @@ jobs:
 
               const currentAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
               if (Number.isInteger(currentAttempt) && currentAttempt >= 1) {
-                await inspectRun({ id: context.runId }, currentAttempt - 1, true);
+                await inspectRun(currentRun, currentAttempt - 1, true);
               } else {
                 historyError(new Error('Missing current workflow attempt number'));
               }
+              const prHeadRepo = repoName(pullRequest.head.repo);
               try {
                 for await (const runs of readPages(github.rest.actions.listWorkflowRuns, {
                   workflow_id: 'pr-review-bloat-gate.yml',
@@ -367,6 +413,10 @@ jobs:
                     if (run.id === context.runId) continue;
                     const associated = run.pull_requests || [];
                     if (associated.length && !associated.some((p) => p.number === prNumber)) continue;
+                    if (!associated.length && prHeadRepo) {
+                      const runHeadRepo = repoName(run.head_repository);
+                      if (runHeadRepo && runHeadRepo !== prHeadRepo) continue;
+                    }
                     if (!Number.isInteger(run.run_attempt) || run.run_attempt < 1) {
                       historyError(new Error(`Missing attempt number for run ${run.id}`));
                       continue;
@@ -379,9 +429,27 @@ jobs:
                 historyError(err);
               }
 
-              const previouslyFailed = latestVerdict?.verdict === 'REFACTOR_REQUIRED';
+              const verdicts = [...headVerdicts.values(), ...legacyVerdicts];
+              const latestByRun = (latest, entry) =>
+                !latest || entry.order > latest.order || (entry.order === latest.order && laterResult(entry, latest))
+                  ? entry : latest;
+              const supersedes = (pass, evidence) => {
+                const order = evidence.order ?? evidence.runNumber ?? 0;
+                if (pass.head && pass.runNumber && evidence.head && evidence.runNumber) {
+                  return pass.head === evidence.head ? pass.at > evidence.at : pass.order > order;
+                }
+                // With no checked SHA, either chronological order could apply to the evidence.
+                return order > 0 && pass.order >= order && pass.at > evidence.at;
+              };
+              const passes = verdicts.filter((entry) => entry.verdict === 'PASS');
+              const clearedByPass = (entry) => passes.some((pass) => supersedes(pass, entry));
+              const unresolvedFailure = verdicts
+                .filter((entry) => entry.verdict === 'REFACTOR_REQUIRED' && !clearedByPass(entry))
+                .reduce(latestByRun, null);
+              const latestVerdict = unresolvedFailure || passes.reduce(latestByRun, null);
+              const previouslyFailed = Boolean(unresolvedFailure);
               const priorHistoryUnverified = !previouslyFailed && (!historyComplete ||
-                (latestUnknownAt > -Infinity && latestUnknownAt >= (latestVerdict?.at ?? -Infinity)));
+                unknownHistory.some((entry) => !clearedByPass(entry)));
               core.info(
                 JSON.stringify({
                   event: 'bloat-gate-incomplete-history',
@@ -431,6 +499,15 @@ jobs:
                 (!failed && report.verdict !== 'PASS')) {
               throw new Error('Invalid bloat comparison verdict');
             }
+            const head = commitSha(report.targetRef);
+            if (!head || head !== eventHead || !currentRun.run_number) {
+              throw new Error('Invalid bloat comparison head or workflow run number');
+            }
+            const comparison = { head, runNumber: currentRun.run_number, at: Date.now() };
+            const recordComparison = () => {
+              core.setOutput('comparison', report.verdict);
+              core.setOutput('comparison_record', `${report.verdict} ${head} ${comparison.runNumber} ${comparison.at}`);
+            };
             const hasScopeWarnings = (report.scopeCreepWarnings || []).length > 0;
             const complexity = report.complexity;
             const hasComplexityNotice = complexity && (complexity.score < 0 || complexity.hotspots.length > 0);
@@ -440,7 +517,7 @@ jobs:
                   `${marker}\n### ✅ Review-Fix Bloat Gate Passed\n\nLatest changes are within review-fix thresholds (baseline: \`${report.preReviewSha.slice(0, 10)}\`).`,
                 );
               }
-              core.setOutput('comparison', report.verdict);
+              recordComparison();
               return;
             }
 
@@ -468,7 +545,7 @@ jobs:
                 : '';
             const lines = [
               marker,
-              ...(failed ? [failedMarker] : []),
+              ...(failed ? [failureMarkers(comparison).trimEnd()] : []),
               failed
                 ? '### ⚠️ Review-Fix Bloat Gate: Refactor Recommended'
                 : '### ℹ️ Review-Fix Notice',
@@ -520,10 +597,10 @@ jobs:
             }
 
             await upsertComment(lines.join('\n'));
-            core.setOutput('comparison', report.verdict);
+            recordComparison();
 
       # The completed step name is read by later attempts through the Actions Jobs API.
-      - name: 'Bloat comparison v1 for PR #${{ github.event.pull_request.number }}: ${{ steps.enforce.outputs.comparison || ''NONE'' }}'
+      - name: 'Bloat comparison v2 for PR #${{ github.event.pull_request.number }}: ${{ steps.enforce.outputs.comparison_record || ''NONE'' }}'
         if: ${{ !cancelled() }}
         run: 'true'
 
