@@ -72,14 +72,14 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
   }: {
     item: IDBCloudSyncItem;
     watchListItem: IMarketWatchListItemV2;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const serviceMarket = this.backgroundApi.serviceMarket;
     if (
       !isLegacyNativeFavorite(watchListItem) ||
       typeof serviceMarket?.resolveNativeMarketAssetId !== 'function' ||
       typeof serviceMarket?.getCanonicalNativeWatchlistNetworkId !== 'function'
     ) {
-      return;
+      return true;
     }
     try {
       const currentWatchList =
@@ -87,15 +87,15 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
       if (
         !(currentWatchList?.data ?? []).some((entry) => Boolean(entry.assetId))
       ) {
-        return;
+        return true;
       }
       const assetId = await serviceMarket.resolveNativeMarketAssetId({
         networkId: watchListItem.chainId,
       });
-      if (!assetId) return;
+      if (!assetId) return true;
       const canonicalNetworkId =
         await serviceMarket.getCanonicalNativeWatchlistNetworkId({ assetId });
-      if (canonicalNetworkId !== watchListItem.chainId) return;
+      if (canonicalNetworkId !== watchListItem.chainId) return true;
 
       const listingIdentity: IMarketWatchListItemV2 = {
         chainId: '',
@@ -106,7 +106,7 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
         await this.backgroundApi.serviceMarketV2.getMarketWatchListItemV2(
           listingIdentity,
         );
-      if (!existingListing) return;
+      if (!existingListing) return true;
 
       // Preserve a migrated listing if it was starred after the legacy chain deletion.
       if (
@@ -129,7 +129,7 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
           listingSyncItem?.dataTime &&
           listingSyncItem.dataTime > item.dataTime
         ) {
-          return;
+          return true;
         }
       }
 
@@ -138,12 +138,18 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
         skipEventEmit: true,
         callerName: 'cloudSync_syncToSceneEachItem_legacyNativeAlias',
       });
+      const remainingListing =
+        await this.backgroundApi.serviceMarketV2.getMarketWatchListItemV2(
+          listingIdentity,
+        );
+      return !remainingListing;
     } catch (error) {
       defaultLogger.app?.error?.log(
         `[CloudSyncFlowManagerMarketWatchList] removeMigratedAssetListingForDeletedLegacyNative failed (${watchListItem.chainId}): ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+      return false;
     }
   }
 
@@ -197,10 +203,11 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
           skipEventEmit: true,
           callerName: 'cloudSync_syncToSceneEachItem',
         });
-        await this.removeMigratedAssetListingForDeletedLegacyNative({
-          item,
-          watchListItem,
-        });
+        const aliasCleanupSucceeded =
+          await this.removeMigratedAssetListingForDeletedLegacyNative({
+            item,
+            watchListItem,
+          });
         const removedItemExists =
           await this.backgroundApi.serviceMarketV2.getMarketWatchListItemV2({
             chainId: payload.chainId,
@@ -209,7 +216,7 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
             assetId: payload.assetId,
             stockId: payload.stockId,
           });
-        return !removedItemExists;
+        return aliasCleanupSucceeded && !removedItemExists;
       }
       defaultLogger.cloudSync.market.addWatchList(watchListItem);
       await this.backgroundApi.serviceMarketV2.addMarketWatchListV2({

@@ -1,4 +1,5 @@
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 
 import { SimpleDbEntityMarketWatchListV2 } from '../../../dbs/simple/entity/SimpleDbEntityMarketWatchListV2';
@@ -124,6 +125,10 @@ it('removes a migrated canonical asset listing on legacy native Cloud Sync delet
     'asset:xrp': { dataTime: 100 },
     'asset:eth': { dataTime: 100 },
   };
+  const resolveNativeMarketAssetId = jest.fn(
+    async ({ networkId }: { networkId: string }) =>
+      networkId === 'xrp--0' ? 'xrp' : 'eth',
+  );
   const manager = new CloudSyncFlowManagerMarketWatchList({
     backgroundApi: {
       serviceMarketV2: db,
@@ -133,10 +138,7 @@ it('removes a migrated canonical asset listing on legacy native Cloud Sync delet
         ),
       },
       serviceMarket: {
-        resolveNativeMarketAssetId: jest.fn(
-          async ({ networkId }: { networkId: string }) =>
-            networkId === 'xrp--0' ? 'xrp' : 'eth',
-        ),
+        resolveNativeMarketAssetId,
         getCanonicalNativeWatchlistNetworkId: jest.fn(
           async ({ assetId }: { assetId: string }) =>
             assetId === 'xrp' ? 'xrp--0' : 'evm--1',
@@ -163,13 +165,31 @@ it('removes a migrated canonical asset listing on legacy native Cloud Sync delet
     callerName: 'test',
   });
 
-  // Older deletion must not remove a newer migrated asset listing.
+  // Transient lookup failure must return false so Cloud Sync retries cleanup.
   const xrpLegacy = { chainId: 'xrp--0', contractAddress: '', isNative: true };
-  await manager.syncToSceneEachItem({
-    payload: xrpLegacy,
-    target: target(xrpLegacy),
-    item: { isDeleted: true, dataTime: 50 } as IDBCloudSyncItem,
-  });
+  resolveNativeMarketAssetId.mockRejectedValueOnce(
+    new OneKeyLocalError('timeout'),
+  );
+  expect(
+    await manager.syncToSceneEachItem({
+      payload: xrpLegacy,
+      target: target(xrpLegacy),
+      item: { isDeleted: true, dataTime: 200 } as IDBCloudSyncItem,
+    }),
+  ).toBe(false);
+  expect((await db.getMarketWatchListV2()).data.map((i) => i.assetId)).toEqual([
+    'xrp',
+    'eth',
+  ]);
+
+  // Older deletion must not remove a newer migrated asset listing.
+  expect(
+    await manager.syncToSceneEachItem({
+      payload: xrpLegacy,
+      target: target(xrpLegacy),
+      item: { isDeleted: true, dataTime: 50 } as IDBCloudSyncItem,
+    }),
+  ).toBe(true);
   expect((await db.getMarketWatchListV2()).data.map((i) => i.assetId)).toEqual([
     'xrp',
     'eth',
@@ -181,16 +201,20 @@ it('removes a migrated canonical asset listing on legacy native Cloud Sync delet
     contractAddress: '',
     isNative: true,
   };
-  await manager.syncToSceneEachItem({
-    payload: xrpLegacy,
-    target: target(xrpLegacy),
-    item: { isDeleted: true, dataTime: 200 } as IDBCloudSyncItem,
-  });
-  await manager.syncToSceneEachItem({
-    payload: arbLegacy,
-    target: target(arbLegacy),
-    item: { isDeleted: true, dataTime: 200 } as IDBCloudSyncItem,
-  });
+  expect(
+    await manager.syncToSceneEachItem({
+      payload: xrpLegacy,
+      target: target(xrpLegacy),
+      item: { isDeleted: true, dataTime: 200 } as IDBCloudSyncItem,
+    }),
+  ).toBe(true);
+  expect(
+    await manager.syncToSceneEachItem({
+      payload: arbLegacy,
+      target: target(arbLegacy),
+      item: { isDeleted: true, dataTime: 200 } as IDBCloudSyncItem,
+    }),
+  ).toBe(true);
   expect((await db.getMarketWatchListV2()).data.map((i) => i.assetId)).toEqual([
     'eth',
   ]);

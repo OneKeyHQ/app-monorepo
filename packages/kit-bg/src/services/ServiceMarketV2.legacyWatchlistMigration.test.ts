@@ -133,20 +133,40 @@ function createWatchlistService(
 }
 
 describe('ServiceMarketV2 legacy native watchlist migration', () => {
-  it('migrates legacy native favorites locally without deleting legacy Cloud Sync records and dedupes listings', async () => {
+  it('migrates canonical legacy native favorites locally without deleting Cloud Sync records, dedupes listings, and preserves non-canonical L2 favorites', async () => {
     const legacyXrp = legacyNative('xrp--0', 42);
+    const arbitrumEth = legacyNative('evm--42161', 99);
     const {
       service,
       resolveNativeMarketAssetId,
+      getCanonicalNativeWatchlistNetworkId,
       buildSyncItemByDBQuery,
       getStored,
-    } = createWatchlistService([legacyXrp]);
-    resolveNativeMarketAssetId.mockResolvedValue('xrp');
+    } = createWatchlistService([
+      legacyXrp,
+      assetListing('eth', 1),
+      arbitrumEth,
+    ]);
+    resolveNativeMarketAssetId.mockImplementation(async ({ networkId }) =>
+      networkId === 'xrp--0' ? 'xrp' : 'eth',
+    );
+    getCanonicalNativeWatchlistNetworkId.mockImplementation(
+      async ({ assetId }) => (assetId === 'xrp' ? 'xrp--0' : 'evm--1'),
+    );
 
     await expect(
-      service.migrateLegacyNativeWatchListItemsV2({ items: [legacyXrp] }),
-    ).resolves.toEqual({ migratedKeys: ['xrp--0:'], unresolvedKeys: [] });
-    expect(getStored()).toEqual([assetListing('xrp', 42)]);
+      service.migrateLegacyNativeWatchListItemsV2({
+        items: [legacyXrp, arbitrumEth],
+      }),
+    ).resolves.toEqual({
+      migratedKeys: ['xrp--0:'],
+      unresolvedKeys: ['evm--42161:'],
+    });
+    expect(getStored()).toEqual([
+      assetListing('eth', 1),
+      arbitrumEth,
+      assetListing('xrp', 42),
+    ]);
     expect(buildSyncItemByDBQuery).toHaveBeenCalledTimes(1);
     expect(buildSyncItemByDBQuery).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -161,6 +181,7 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
       legacyNative('xrp--0', 10),
     ]);
     dup.resolveNativeMarketAssetId.mockResolvedValue('xrp');
+    dup.getCanonicalNativeWatchlistNetworkId.mockResolvedValue('xrp--0');
     await dup.service.migrateLegacyNativeWatchListItemsV2({
       items: [legacyNative('xrp--0', 10)],
     });
@@ -176,6 +197,9 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
       removedRace.setStored([]);
       return 'xrp';
     });
+    removedRace.getCanonicalNativeWatchlistNetworkId.mockResolvedValue(
+      'xrp--0',
+    );
     await expect(
       removedRace.service.migrateLegacyNativeWatchListItemsV2({
         items: [legacyXrp],
@@ -185,6 +209,7 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
 
     const writeFail = createWatchlistService([legacyXrp]);
     writeFail.resolveNativeMarketAssetId.mockResolvedValue('xrp');
+    writeFail.getCanonicalNativeWatchlistNetworkId.mockResolvedValue('xrp--0');
     writeFail.addMarketWatchListV2.mockRejectedValueOnce(
       new OneKeyLocalError('db write failed'),
     );
@@ -234,17 +259,24 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
     expect(getStored()).toEqual([arbitrumEth]);
   });
 
-  it('propagates removal to a live migrated legacy Cloud Sync record without creating spurious tombstones', async () => {
+  it('propagates removal to live migrated legacy Cloud Sync records including native aliases without creating spurious tombstones', async () => {
     const withLegacySync = createWatchlistService(
-      [assetListing('xrp', 1), assetListing('doge', 2)],
-      { 'xrp--0:': { isDeleted: false } },
+      [assetListing('xrp', 1), assetListing('btc', 2), assetListing('doge', 3)],
+      {
+        'xrp--0:': { isDeleted: false },
+        'btc--0:native': { isDeleted: false },
+      },
     );
     withLegacySync.getCanonicalNativeWatchlistNetworkId.mockImplementation(
-      async ({ assetId }) => (assetId === 'xrp' ? 'xrp--0' : 'doge--0'),
+      async ({ assetId }) => {
+        if (assetId === 'xrp') return 'xrp--0';
+        if (assetId === 'btc') return 'btc--0';
+        return 'doge--0';
+      },
     );
 
     await withLegacySync.service.removeMarketWatchListV2({
-      items: [assetListing('xrp'), assetListing('doge')],
+      items: [assetListing('xrp'), assetListing('btc'), assetListing('doge')],
       callerName: 'test',
     });
 
@@ -252,6 +284,12 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
       ([arg]: [{ dbRecord: IMarketWatchListItemV2 }]) =>
         getMarketWatchlistKey(arg.dbRecord),
     );
-    expect(deletedKeys).toEqual(['asset:xrp', 'asset:doge', 'xrp--0:']);
+    expect(deletedKeys).toEqual([
+      'asset:xrp',
+      'asset:btc',
+      'asset:doge',
+      'xrp--0:',
+      'btc--0:native',
+    ]);
   });
 });

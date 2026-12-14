@@ -31,6 +31,7 @@ import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
 import {
+  getLegacyNativeAliasAddresses,
   getMarketWatchlistKey,
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
@@ -946,17 +947,32 @@ class ServiceMarketV2 extends ServiceBase {
             }
           });
           if (hasCloudSyncLookup) {
-            const legacyAlias: IMarketWatchListItemV2 = {
-              chainId: canonicalNetworkId,
-              contractAddress: '',
-              isNative: true,
-            };
-            const aliasKey = getMarketWatchlistKey(legacyAlias);
-            if (
-              !deduped.has(aliasKey) &&
-              (await this._hasLiveMarketWatchListCloudSyncItem(legacyAlias))
-            ) {
-              deduped.set(aliasKey, legacyAlias);
+            const nativeTokenAddress =
+              typeof this.backgroundApi.serviceToken?.getNativeTokenAddress ===
+              'function'
+                ? await this.backgroundApi.serviceToken
+                    .getNativeTokenAddress({ networkId: canonicalNetworkId })
+                    .catch(() => '')
+                : '';
+            const candidateAddresses = [
+              ...new Set([
+                ...getLegacyNativeAliasAddresses(canonicalNetworkId),
+                ...(nativeTokenAddress ? [nativeTokenAddress] : []),
+              ]),
+            ];
+            for (const contractAddress of candidateAddresses) {
+              const legacyAlias: IMarketWatchListItemV2 = {
+                chainId: canonicalNetworkId,
+                contractAddress,
+                isNative: true,
+              };
+              const aliasKey = getMarketWatchlistKey(legacyAlias);
+              if (
+                !deduped.has(aliasKey) &&
+                (await this._hasLiveMarketWatchListCloudSyncItem(legacyAlias))
+              ) {
+                deduped.set(aliasKey, legacyAlias);
+              }
             }
           }
         } catch (error) {
@@ -1058,7 +1074,15 @@ class ServiceMarketV2 extends ServiceBase {
                 await this.backgroundApi.serviceMarket.resolveNativeMarketAssetId(
                   { networkId: existing.chainId },
                 );
-              if (assetId) {
+              const canonicalNetworkId =
+                assetId &&
+                typeof this.backgroundApi.serviceMarket
+                  .getCanonicalNativeWatchlistNetworkId === 'function'
+                  ? await this.backgroundApi.serviceMarket.getCanonicalNativeWatchlistNetworkId(
+                      { assetId },
+                    )
+                  : existing.chainId;
+              if (assetId && canonicalNetworkId === existing.chainId) {
                 resolvedEntries.push({ existing, assetId });
               } else {
                 unresolvedKeys.push(getMarketWatchlistKey(existing));
