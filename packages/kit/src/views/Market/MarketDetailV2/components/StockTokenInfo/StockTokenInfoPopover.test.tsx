@@ -10,6 +10,7 @@ import { StockTokenInfoPopover } from './StockTokenInfoPopover';
 
 const mockClosePopover = jest.fn();
 const mockOpenUrlExternal = jest.fn();
+const mockOverlayWidthClass = jest.fn(() => 'compact');
 const useStockDetailMock = jest.fn<
   { selectedTokenVariant: IMarketStockTokenVariant; stockId: string },
   []
@@ -44,18 +45,29 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Stack,
     YStack: Stack,
     Popover: ({
+      title,
       renderContent,
     }: {
+      title: ReactNode;
       renderContent: ReactElement | ComponentType;
     }) => {
+      let content: ReactNode = renderContent as ReactElement;
       if (typeof renderContent === 'function') {
         const Content = renderContent;
-        return <Content />;
+        content = <Content />;
       }
-      return renderContent;
+      return (
+        <>
+          <div data-testid="popover-title">{title}</div>
+          {content}
+        </>
+      );
     },
     usePopoverContext: () => ({ closePopover: mockClosePopover }),
     useClipboard: () => ({ copyText: jest.fn() }),
+    // Jest maps every @onekeyhq/components path to this mock, so the
+    // src/hooks/useOverlayWidthClass import resolves here too.
+    useOverlayWidthClass: () => mockOverlayWidthClass(),
     runAfterActionListClose,
   };
 });
@@ -66,9 +78,42 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/kit/src/components/StockTokenDividend', () => ({
   StockTokenCorporateActionRow: ({
     token,
+    onOpen,
   }: {
     token: IMarketStockTokenVariant;
-  }) => <div data-testid="stocks-corporate-actions-row">{token.symbol}</div>,
+    onOpen?: () => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="stocks-corporate-actions-row"
+      onClick={onOpen}
+    >
+      {token.symbol}
+    </button>
+  ),
+  StockCorporateActionContent: ({
+    showHeading,
+    onBack,
+  }: {
+    showHeading?: boolean;
+    onBack?: () => void;
+  }) => (
+    <div data-testid="corporate-action-content">
+      {showHeading ? (
+        <button type="button" data-testid="content-back" onClick={onBack}>
+          heading
+        </button>
+      ) : null}
+    </div>
+  ),
+  StockPopoverPage: ({ children }: { children?: ReactNode }) => children,
+  getStockCorporateActionSubtitle: ({
+    symbol,
+    issuer,
+  }: {
+    symbol?: string;
+    issuer: string;
+  }) => `${symbol ?? ''} · ${issuer}`,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
@@ -118,6 +163,7 @@ const variant: IMarketStockTokenVariant = {
 beforeEach(() => {
   mockClosePopover.mockReset();
   mockOpenUrlExternal.mockReset();
+  mockOverlayWidthClass.mockReturnValue('compact');
 });
 
 it('shows the selected token corporate actions row', () => {
@@ -129,6 +175,51 @@ it('shows the selected token corporate actions row', () => {
   expect(screen.getByTestId('stocks-corporate-actions-row').textContent).toBe(
     'AAPLon',
   );
+});
+
+describe('StockTokenInfoPopover dividends page', () => {
+  it('pushes the dividends page into the sheet and goes back', () => {
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variant,
+      stockId: 'AAPL',
+    });
+    render(<StockTokenInfoPopover label="$319.97" />);
+    expect(screen.getByTestId('popover-title').textContent).toBe(
+      'trade_stocks.token_details',
+    );
+
+    fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
+    expect(screen.queryByTestId('stock-token-info-content')).toBeNull();
+    expect(screen.getByTestId('corporate-action-content')).toBeTruthy();
+    // The sheet header carries the title, subtitle and back button.
+    expect(screen.getByTestId('popover-title').textContent).toContain(
+      'stock_dividends_splits__title',
+    );
+    expect(
+      screen.getByTestId('stock-token-info-corporate-actions-subtitle')
+        .textContent,
+    ).toBe('AAPLon · ondo');
+    expect(screen.queryByTestId('content-back')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('stock-token-info-back'));
+    expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+    expect(screen.getByTestId('popover-title').textContent).toBe(
+      'trade_stocks.token_details',
+    );
+  });
+
+  it('gives the dividends page its own heading in the anchored panel', () => {
+    mockOverlayWidthClass.mockReturnValue('expanded');
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variant,
+      stockId: 'AAPL',
+    });
+    render(<StockTokenInfoPopover label="$319.97" />);
+
+    fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
+    fireEvent.click(screen.getByTestId('content-back'));
+    expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+  });
 });
 
 describe('StockTokenInfoPopover shares', () => {

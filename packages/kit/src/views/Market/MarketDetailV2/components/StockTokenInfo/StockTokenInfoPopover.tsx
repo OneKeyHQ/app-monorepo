@@ -7,6 +7,7 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   Icon,
+  IconButton,
   InteractiveIcon,
   Popover,
   SizableText,
@@ -18,7 +19,13 @@ import {
   useClipboard,
   usePopoverContext,
 } from '@onekeyhq/components';
-import { StockTokenCorporateActionRow } from '@onekeyhq/kit/src/components/StockTokenDividend';
+import { useOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
+import {
+  StockCorporateActionContent,
+  StockPopoverPage,
+  StockTokenCorporateActionRow,
+  getStockCorporateActionSubtitle,
+} from '@onekeyhq/kit/src/components/StockTokenDividend';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { getValidStockTokenToAssetRatio } from '@onekeyhq/kit/src/views/Swap/utils/swapStockReviewUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -108,11 +115,11 @@ function InfoValueText({ children }: { children: ReactNode }) {
 function StockTokenInfoContent({
   variant,
   stockId,
-  reopenPopover,
+  onOpenCorporateActions,
 }: {
   variant: IMarketStockTokenVariant;
   stockId?: string;
-  reopenPopover: () => void;
+  onOpenCorporateActions: () => void;
 }) {
   const intl = useIntl();
   const { copyText } = useClipboard();
@@ -244,18 +251,40 @@ function StockTokenInfoContent({
         <StockTokenCorporateActionRow
           token={{ ...variant, stockId }}
           inPopover
-          reopenPopover={reopenPopover}
+          onOpen={onOpenCorporateActions}
         />
       ) : null}
     </YStack>
   );
 }
 
+type IStockTokenInfoPage = 'info' | 'corporateActions';
+
 export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
   const intl = useIntl();
   const { selectedTokenVariant, stockId } = useStockDetail();
   const [open, setOpen] = useState(false);
-  const reopenPopover = useCallback(() => setOpen(true), []);
+  const [page, setPage] = useState<IStockTokenInfoPage>('info');
+  const [pageDirection, setPageDirection] = useState<'forward' | 'back'>();
+  // The anchored panel on expanded windows draws no title header, so there
+  // the dividends page carries its own title and back button.
+  const isAnchoredPanel = useOverlayWidthClass() === 'expanded';
+
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      setPage('info');
+      setPageDirection(undefined);
+    }
+    setOpen(nextOpen);
+  }, []);
+  const openCorporateActions = useCallback(() => {
+    setPage('corporateActions');
+    setPageDirection('forward');
+  }, []);
+  const goBack = useCallback(() => {
+    setPage('info');
+    setPageDirection('back');
+  }, []);
 
   // The variant only goes missing while its request is in flight or after it
   // failed, so this is a loading window rather than a state to design around:
@@ -275,13 +304,53 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
     );
   }
 
+  // The dividends row, the only way to this page, needs a stock id.
+  const corporateActionsToken =
+    page === 'corporateActions' && stockId
+      ? { ...selectedTokenVariant, stockId }
+      : undefined;
+
   return (
     <Popover
       open={open}
-      onOpenChange={setOpen}
-      title={intl.formatMessage({
-        id: ETranslations.trade_stocks_token_details,
-      })}
+      onOpenChange={handleOpenChange}
+      title={
+        corporateActionsToken ? (
+          // The subtitle hangs under the title text, clear of the back button,
+          // which centers on the title's 28pt line.
+          <XStack alignItems="flex-start" gap="$1" ml="$-1.5">
+            <Stack height="$7" justifyContent="center">
+              <IconButton
+                testID="stock-token-info-back"
+                icon="ChevronLeftOutline"
+                size="small"
+                variant="tertiary"
+                accessibilityLabel={intl.formatMessage({
+                  id: ETranslations.global_back,
+                })}
+                onPress={goBack}
+              />
+            </Stack>
+            <YStack flexShrink={1}>
+              <SizableText size="$headingXl" color="$text">
+                {intl.formatMessage({
+                  id: ETranslations.stock_dividends_splits__title,
+                })}
+              </SizableText>
+              <SizableText
+                size="$bodyMd"
+                color="$textSubdued"
+                pt="$2"
+                testID="stock-token-info-corporate-actions-subtitle"
+              >
+                {getStockCorporateActionSubtitle(corporateActionsToken)}
+              </SizableText>
+            </YStack>
+          </XStack>
+        ) : (
+          intl.formatMessage({ id: ETranslations.trade_stocks_token_details })
+        )
+      }
       placement="bottom-end"
       floatingPanelProps={{ width: POPOVER_WIDTH }}
       renderTrigger={
@@ -321,11 +390,27 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
         />
       }
       renderContent={
-        <StockTokenInfoContent
-          variant={selectedTokenVariant}
-          stockId={stockId}
-          reopenPopover={reopenPopover}
-        />
+        <StockPopoverPage key={page} direction={pageDirection}>
+          {corporateActionsToken ? (
+            <YStack
+              testID="stock-token-info-corporate-actions"
+              width={POPOVER_WIDTH}
+              p="$4"
+            >
+              <StockCorporateActionContent
+                token={corporateActionsToken}
+                showHeading={isAnchoredPanel}
+                onBack={goBack}
+              />
+            </YStack>
+          ) : (
+            <StockTokenInfoContent
+              variant={selectedTokenVariant}
+              stockId={stockId}
+              onOpenCorporateActions={openCorporateActions}
+            />
+          )}
+        </StockPopoverPage>
       }
     />
   );

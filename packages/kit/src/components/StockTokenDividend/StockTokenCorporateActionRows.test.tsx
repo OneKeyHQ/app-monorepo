@@ -2,13 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import {
   StockTokenCorporateActionRow,
@@ -26,14 +20,9 @@ const mockShowDialog = jest.fn<
     },
   ]
 >();
-const mockClosePopover = jest.fn();
-const mockCloseDialog = jest.fn();
 const mockOpenUrlExternal = jest.fn();
 
 jest.mock('@onekeyhq/components', () => {
-  const { runAfterActionListClose } = jest.requireActual<
-    typeof import('../../../../components/src/actions/ActionList/runAfterClose')
-  >('../../../../components/src/actions/ActionList/runAfterClose');
   function Stack({
     children,
     testID,
@@ -60,23 +49,12 @@ jest.mock('@onekeyhq/components', () => {
     },
     Icon: () => null,
     IconButton: Stack,
-    Popover: ({
-      renderContent,
-      open,
-    }: {
-      renderContent: ReactNode;
-      open?: boolean;
-    }) => (
-      <div data-testid="popover" data-open={String(open)}>
-        {renderContent}
-      </div>
+    Popover: ({ renderContent }: { renderContent: ReactNode }) => (
+      <div data-testid="popover">{renderContent}</div>
     ),
     SizableText: Stack,
     XStack: Stack,
     YStack: Stack,
-    runAfterActionListClose,
-    useDialogInstance: () => ({ close: mockCloseDialog }),
-    usePopoverContext: () => ({ closePopover: mockClosePopover }),
   };
 });
 jest.mock('react-intl', () => ({
@@ -175,8 +153,6 @@ function openDialogFromRow(
 
 beforeEach(() => {
   mockShowDialog.mockClear();
-  mockClosePopover.mockClear();
-  mockCloseDialog.mockClear();
   mockOpenUrlExternal.mockClear();
 });
 
@@ -335,26 +311,21 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   expect(screen.queryByTestId('wallet-stock-dividend-empty')).toBeNull();
 });
 
-it('goes back from the dialog to the token details popover', async () => {
-  const reopenPopover = jest.fn();
+it('opens the details through the surface that shows the row', () => {
+  const onOpen = jest.fn();
   render(
     <StockTokenCorporateActionRow
       token={{ stockId: 'AAPL', symbol: 'AAPLB', issuer: 'bstock' }}
       inPopover
-      reopenPopover={reopenPopover}
+      onOpen={onOpen}
     />,
   );
   fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
-  expect(mockClosePopover).toHaveBeenCalledTimes(1);
-  await waitFor(() => expect(mockShowDialog).toHaveBeenCalledTimes(1));
-  render(<>{mockShowDialog.mock.lastCall?.[0].renderContent}</>);
-
-  fireEvent.click(screen.getByTestId('stock-action-back'));
-  expect(mockCloseDialog).toHaveBeenCalledTimes(1);
-  await waitFor(() => expect(reopenPopover).toHaveBeenCalledTimes(1));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(mockShowDialog).not.toHaveBeenCalled();
 });
 
-it('goes back from the dialog to the Wallet dividend popover', async () => {
+it('shows the details inside the Wallet dividend popover and goes back', () => {
   render(
     <WalletStockDividendPopover
       token={{
@@ -365,14 +336,18 @@ it('goes back from the dialog to the Wallet dividend popover', async () => {
       }}
     />,
   );
-  expect(screen.getByTestId('popover').dataset.open).toBe('false');
 
   fireEvent.click(screen.getByTestId('wallet-stock-dividend-details'));
-  await waitFor(() => expect(mockShowDialog).toHaveBeenCalledTimes(1));
-  render(<>{mockShowDialog.mock.lastCall?.[0].renderContent}</>);
+  expect(mockShowDialog).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('wallet-stock-dividend-summary')).toBeNull();
+  expect(screen.getByTestId('stock-action-subtitle').textContent).toBe(
+    'AAPLx · xStocks',
+  );
+  expect(
+    screen.getByTestId('stock-action-effective-date').textContent,
+  ).toContain('2026-11-12');
 
   fireEvent.click(screen.getByTestId('stock-action-back'));
-  await waitFor(() =>
-    expect(screen.getByTestId('popover').dataset.open).toBe('true'),
-  );
+  expect(screen.queryByTestId('stock-corporate-action-content')).toBeNull();
+  expect(screen.getByTestId('wallet-stock-dividend-summary')).toBeTruthy();
 });

@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -10,9 +11,6 @@ import {
   SizableText,
   XStack,
   YStack,
-  runAfterActionListClose,
-  useDialogInstance,
-  usePopoverContext,
 } from '@onekeyhq/components';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { getIssuerLabel } from '@onekeyhq/kit/src/utils/stockIssuerLabel';
@@ -107,62 +105,66 @@ function getActionNote(
   );
 }
 
-function StockCorporateActionDialogContent({
+export function getStockCorporateActionSubtitle(
+  token: IStockCorporateActionToken,
+) {
+  return [token.symbol ?? token.stockId, getIssuerLabel(token.issuer)].join(
+    ' · ',
+  );
+}
+
+// Dividends and splits details for the token: the latest verified action, or
+// the empty state. As a page pushed inside a popover sheet the sheet header
+// carries the title and the back button, so `showHeading` is off there.
+export function StockCorporateActionContent({
   token,
-  change,
+  showHeading = true,
   onBack,
 }: {
   token: IStockCorporateActionToken;
-  change?: IVerifiedStockMultiplierChange;
+  showHeading?: boolean;
   onBack?: () => void;
 }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
-  const dialog = useDialogInstance();
-  const handleBack = useCallback(() => {
-    if (!onBack) return;
-    void runAfterActionListClose(() => dialog.close(), onBack);
-  }, [dialog, onBack]);
-
-  const subtitle = [
-    token.symbol ?? token.stockId,
-    getIssuerLabel(token.issuer),
-  ].join(' · ');
+  const change = getVerifiedStockMultiplierChange(token.latestMultiplierChange);
   const sourceUrl = change?.sourceUrl;
 
   return (
-    <YStack gap="$4" testID="stock-corporate-action-dialog">
-      <YStack gap="$1" alignItems="center">
-        {onBack ? (
-          <IconButton
-            testID="stock-action-back"
-            icon="ChevronLeftOutline"
-            size="small"
-            variant="tertiary"
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.global_back,
+    <YStack gap="$4" testID="stock-corporate-action-content">
+      {showHeading ? (
+        <YStack gap="$1" alignItems="center">
+          {onBack ? (
+            <IconButton
+              testID="stock-action-back"
+              icon="ChevronLeftOutline"
+              size="small"
+              variant="tertiary"
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.global_back,
+              })}
+              position="absolute"
+              left={0}
+              top={0}
+              zIndex={1}
+              onPress={onBack}
+            />
+          ) : null}
+          <SizableText size="$headingSm" color="$text" textAlign="center">
+            {intl.formatMessage({
+              id: ETranslations.stock_dividends_splits__title,
             })}
-            position="absolute"
-            left={0}
-            top={0}
-            zIndex={1}
-            onPress={handleBack}
-          />
-        ) : null}
-        <SizableText size="$headingSm" color="$text" textAlign="center">
-          {intl.formatMessage({
-            id: ETranslations.stock_dividends_splits__title,
-          })}
-        </SizableText>
-        <SizableText
-          size="$bodySm"
-          color="$textSubdued"
-          textAlign="center"
-          testID="stock-action-subtitle"
-        >
-          {subtitle}
-        </SizableText>
-      </YStack>
+          </SizableText>
+          <SizableText
+            size="$bodySm"
+            color="$textSubdued"
+            textAlign="center"
+            testID="stock-action-subtitle"
+          >
+            {getStockCorporateActionSubtitle(token)}
+          </SizableText>
+        </YStack>
+      ) : null}
 
       {change ? (
         <YStack
@@ -266,14 +268,9 @@ function StockCorporateActionDialogContent({
 function showStockCorporateActionDialog({
   intl,
   token,
-  change,
-  onBack,
 }: {
   intl: IntlShape;
   token: IStockCorporateActionToken;
-  change?: IVerifiedStockMultiplierChange;
-  // Reopens the popover the dialog was opened from.
-  onBack?: () => void;
 }) {
   Dialog.show({
     showHeader: false,
@@ -286,28 +283,47 @@ function showStockCorporateActionDialog({
       width: 420,
       borderRadius: '$5',
     },
-    renderContent: (
-      <StockCorporateActionDialogContent
-        token={token}
-        change={change}
-        onBack={onBack}
-      />
-    ),
+    renderContent: <StockCorporateActionContent token={token} />,
   });
+}
+
+// A page shown inside a popover. Opening the popover shows its first page
+// still; after a page change the new page slides in from the side it came
+// from, so pushing in and going back read as moves within one surface.
+export function StockPopoverPage({
+  direction,
+  children,
+}: {
+  direction?: 'forward' | 'back';
+  children: ReactNode;
+}) {
+  return (
+    <YStack
+      transition={direction ? 'quick' : undefined}
+      enterStyle={
+        direction
+          ? { opacity: 0, x: direction === 'forward' ? 24 : -24 }
+          : undefined
+      }
+    >
+      {children}
+    </YStack>
+  );
 }
 
 export function StockTokenCorporateActionRow({
   token,
   inPopover,
-  reopenPopover,
+  onOpen,
 }: {
   token: IStockCorporateActionToken;
   inPopover?: boolean;
-  reopenPopover?: () => void;
+  // Opens the details inside the surface that shows the row; without it the
+  // row opens them in a dialog.
+  onOpen?: () => void;
 }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
-  const { closePopover } = usePopoverContext();
   const change = getVerifiedStockMultiplierChange(token.latestMultiplierChange);
 
   let summaryText = intl.formatMessage({
@@ -322,19 +338,12 @@ export function StockTokenCorporateActionRow({
   }
 
   const handleOpen = useCallback(() => {
-    const show = () =>
-      showStockCorporateActionDialog({
-        intl,
-        token,
-        change,
-        onBack: inPopover ? reopenPopover : undefined,
-      });
-    if (inPopover) {
-      void runAfterActionListClose(() => closePopover?.(), show);
-    } else {
-      show();
+    if (onOpen) {
+      onOpen();
+      return;
     }
-  }, [change, closePopover, inPopover, intl, reopenPopover, token]);
+    showStockCorporateActionDialog({ intl, token });
+  }, [intl, onOpen, token]);
 
   return (
     <XStack
@@ -383,31 +392,16 @@ export function StockTokenCorporateActionRow({
   );
 }
 
-function WalletStockDividendContent({
+function WalletStockDividendSummary({
   token,
-  reopenPopover,
+  onOpenDetails,
 }: {
   token: IStockCorporateActionToken;
-  reopenPopover: () => void;
+  onOpenDetails: () => void;
 }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
-  const { closePopover } = usePopoverContext();
   const dividend = getVerifiedStockDividend(token.latestMultiplierChange);
-
-  const handleOpenDetails = useCallback(() => {
-    if (!dividend) return;
-    void runAfterActionListClose(
-      () => closePopover?.(),
-      () =>
-        showStockCorporateActionDialog({
-          intl,
-          token,
-          change: dividend,
-          onBack: reopenPopover,
-        }),
-    );
-  }, [closePopover, dividend, intl, reopenPopover, token]);
 
   if (!dividend) {
     return (
@@ -478,7 +472,7 @@ function WalletStockDividendContent({
           testID="wallet-stock-dividend-details"
           cursor={!platformEnv.isNativeAndroid ? 'pointer' : undefined}
           hoverStyle={PRESSABLE_HOVER_STYLE}
-          onPress={handleOpenDetails}
+          onPress={onOpenDetails}
         >
           <SizableText size="$bodySmMedium" color="$text">
             {intl.formatMessage({ id: ETranslations.global_details })}
@@ -490,14 +484,39 @@ function WalletStockDividendContent({
   );
 }
 
+// The last move picks the page: none yet or back shows the summary. The
+// popover unmounts its content when it closes, so each opening starts there.
+function WalletStockDividendContent({
+  token,
+}: {
+  token: IStockCorporateActionToken;
+}) {
+  const [direction, setDirection] = useState<'forward' | 'back'>();
+  const showDetails = direction === 'forward';
+  const openDetails = useCallback(() => setDirection('forward'), []);
+  const goBack = useCallback(() => setDirection('back'), []);
+  return (
+    <StockPopoverPage
+      key={showDetails ? 'details' : 'summary'}
+      direction={direction}
+    >
+      {showDetails ? (
+        <YStack px="$4" py="$3.5">
+          <StockCorporateActionContent token={token} onBack={goBack} />
+        </YStack>
+      ) : (
+        <WalletStockDividendSummary token={token} onOpenDetails={openDetails} />
+      )}
+    </StockPopoverPage>
+  );
+}
+
 export function WalletStockDividendPopover({
   token,
 }: {
   token: IStockCorporateActionToken;
 }) {
   const intl = useIntl();
-  const [open, setOpen] = useState(false);
-  const reopenPopover = useCallback(() => setOpen(true), []);
   if (isNonDividendMultiplierChange(token.latestMultiplierChange)) {
     return null;
   }
@@ -506,8 +525,6 @@ export function WalletStockDividendPopover({
   });
   return (
     <Popover
-      open={open}
-      onOpenChange={setOpen}
       title={title}
       showHeader={false}
       placement="bottom-start"
@@ -522,12 +539,7 @@ export function WalletStockDividendPopover({
           accessibilityLabel={title}
         />
       }
-      renderContent={
-        <WalletStockDividendContent
-          token={token}
-          reopenPopover={reopenPopover}
-        />
-      }
+      renderContent={<WalletStockDividendContent token={token} />}
     />
   );
 }
