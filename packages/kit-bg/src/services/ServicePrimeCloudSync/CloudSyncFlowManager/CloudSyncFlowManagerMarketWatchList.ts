@@ -135,7 +135,11 @@ export class CloudSyncFlowManagerMarketWatchList extends CloudSyncFlowManagerBas
 
       await this.backgroundApi.serviceMarketV2.removeMarketWatchListV2({
         items: [existingListing],
+        skipExpandLegacyAliases: true,
         skipEventEmit: true,
+        ...(item.dataTime !== undefined
+          ? { dataTime: item.dataTime, allowHistoricalTime: true }
+          : undefined),
         callerName: 'cloudSync_syncToSceneEachItem_legacyNativeAlias',
       });
       const remainingListing =

@@ -201,6 +201,7 @@ it('removes a migrated canonical asset listing on legacy native Cloud Sync delet
     contractAddress: '',
     isNative: true,
   };
+  const removeSpy = jest.spyOn(db, 'removeMarketWatchListV2');
   expect(
     await manager.syncToSceneEachItem({
       payload: xrpLegacy,
@@ -208,6 +209,14 @@ it('removes a migrated canonical asset listing on legacy native Cloud Sync delet
       item: { isDeleted: true, dataTime: 200 } as IDBCloudSyncItem,
     }),
   ).toBe(true);
+  expect(removeSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      items: [expect.objectContaining({ assetId: 'xrp' })],
+      skipExpandLegacyAliases: true,
+      dataTime: 200,
+      allowHistoricalTime: true,
+    }),
+  );
   expect(
     await manager.syncToSceneEachItem({
       payload: arbLegacy,

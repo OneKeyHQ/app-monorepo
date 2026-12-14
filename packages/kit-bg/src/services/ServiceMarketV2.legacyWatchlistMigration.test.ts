@@ -43,7 +43,10 @@ const assetListing = (
 
 function createWatchlistService(
   initialItems: IMarketWatchListItemV2[],
-  initialCloudSyncItems: Record<string, { isDeleted?: boolean }> = {},
+  initialCloudSyncItems: Record<
+    string,
+    { isDeleted?: boolean; dataTime?: number }
+  > = {},
 ) {
   let stored = [...initialItems];
   const resolveNativeMarketAssetId = jest.fn<
@@ -80,6 +83,9 @@ function createWatchlistService(
           getMarketWatchListV2: jest.fn(async () => ({ data: [...stored] })),
           addMarketWatchListV2,
           removeMarketWatchListV2,
+          clearAllMarketWatchListV2: jest.fn(async () => {
+            stored = [];
+          }),
         },
       },
       localDb: {
@@ -142,11 +148,10 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
       getCanonicalNativeWatchlistNetworkId,
       buildSyncItemByDBQuery,
       getStored,
-    } = createWatchlistService([
-      legacyXrp,
-      assetListing('eth', 1),
-      arbitrumEth,
-    ]);
+    } = createWatchlistService(
+      [legacyXrp, assetListing('eth', 1), arbitrumEth],
+      { 'xrp--0:': { isDeleted: false, dataTime: 100 } },
+    );
     resolveNativeMarketAssetId.mockImplementation(async ({ networkId }) =>
       networkId === 'xrp--0' ? 'xrp' : 'eth',
     );
@@ -171,6 +176,8 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
     expect(buildSyncItemByDBQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         dbRecord: assetListing('xrp', 42),
+        dataTime: 100,
+        allowHistoricalTime: true,
         isDeleted: false,
       }),
     );
@@ -291,5 +298,64 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
       'xrp--0:',
       'btc--0:native',
     ]);
+
+    // Synced alias cleanup skips re-expanding sibling aliases and preserves historical dataTime.
+    const syncedCleanup = createWatchlistService([assetListing('btc', 1)], {
+      'btc--0:native': { isDeleted: false, dataTime: 300 },
+    });
+    syncedCleanup.getCanonicalNativeWatchlistNetworkId.mockResolvedValue(
+      'btc--0',
+    );
+    await syncedCleanup.service.removeMarketWatchListV2({
+      items: [assetListing('btc')],
+      skipExpandLegacyAliases: true,
+      dataTime: 200,
+      allowHistoricalTime: true,
+      callerName: 'cloudSync_syncToSceneEachItem_legacyNativeAlias',
+    });
+    expect(syncedCleanup.buildSyncItemByDBQuery).toHaveBeenCalledTimes(1);
+    expect(syncedCleanup.buildSyncItemByDBQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dbRecord: assetListing('btc'),
+        dataTime: 200,
+        allowHistoricalTime: true,
+        isDeleted: true,
+      }),
+    );
+  });
+
+  it('serializes migration writes with concurrent removals and skips tombstoned legacy sync items', async () => {
+    const legacyXrp = legacyNative('xrp--0', 1);
+    const tombstoned = createWatchlistService([legacyXrp], {
+      'xrp--0:': { isDeleted: true, dataTime: 200 },
+    });
+    tombstoned.resolveNativeMarketAssetId.mockResolvedValue('xrp');
+    tombstoned.getCanonicalNativeWatchlistNetworkId.mockResolvedValue('xrp--0');
+    await expect(
+      tombstoned.service.migrateLegacyNativeWatchListItemsV2({
+        items: [legacyXrp],
+      }),
+    ).resolves.toEqual({ migratedKeys: [], unresolvedKeys: [] });
+    expect(tombstoned.addMarketWatchListV2).not.toHaveBeenCalled();
+
+    const raced = createWatchlistService([legacyXrp]);
+    raced.resolveNativeMarketAssetId.mockResolvedValue('xrp');
+    raced.getCanonicalNativeWatchlistNetworkId.mockResolvedValue('xrp--0');
+    let releaseAdd: (() => void) | undefined;
+    const origAdd = raced.addMarketWatchListV2.getMockImplementation();
+    raced.addMarketWatchListV2.mockImplementationOnce(async (args) => {
+      await new Promise<void>((resolve) => {
+        releaseAdd = resolve;
+      });
+      return origAdd?.(args);
+    });
+    const migrationPromise = raced.service.migrateLegacyNativeWatchListItemsV2({
+      items: [legacyXrp],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const clearPromise = raced.service.clearAllMarketWatchListV2();
+    releaseAdd?.();
+    await Promise.all([migrationPromise, clearPromise]);
+    expect(raced.getStored()).toEqual([]);
   });
 });
