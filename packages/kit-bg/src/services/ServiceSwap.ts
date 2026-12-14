@@ -6221,18 +6221,6 @@ export default class ServiceSwap extends ServiceBase {
     ) {
       throw new OneKeyLocalError('TWAP quote token mismatch');
     }
-    if (this.backgroundApi.serviceApproval?.getDelegationCode) {
-      const accountCode =
-        await this.backgroundApi.serviceApproval.getDelegationCode(
-          networkId,
-          userAddress,
-        );
-      if (accountCode === '0x') {
-        throw new OneKeyLocalError(
-          'TWAP requires an ERC-1271 smart account or EIP-7702 delegated account',
-        );
-      }
-    }
     const expectedTotalSellBN = new BigNumber(fromTokenAmount)
       .shiftedBy(verifiedSellToken.decimals)
       .integerValue(BigNumber.ROUND_FLOOR);

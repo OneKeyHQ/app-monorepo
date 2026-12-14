@@ -5,6 +5,8 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { stripSwapTokenAccountFields } from '../../utils/swapBalanceOwnerUtils';
+
 import {
   buildSwapFavoriteAssetListing,
   buildSwapFavoriteListItems,
@@ -20,7 +22,6 @@ import {
   getSwapFavoriteSuggestions,
   getSwapWatchlistFavorites,
   resolveSwapFavoriteEntries,
-  stripSwapTokenAccountFields,
 } from './SwapTokenSelectModal.favorites';
 
 import type {
