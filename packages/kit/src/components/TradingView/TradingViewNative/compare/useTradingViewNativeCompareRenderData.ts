@@ -7,7 +7,6 @@ import {
   alignTradingViewNativeCompareCloses,
   getTradingViewNativeCompareUnloadedBars,
 } from '../utils/chartCompare';
-import { getTradingViewNativePriceAxisDecimalPlaces } from '../utils/priceAxisDecimalPlaces';
 import { TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR } from '../utils/subIndicatorRender/types';
 
 import type { ITradingViewNativeCompareSeriesSnapshot } from './compareSeriesLoader';
@@ -60,7 +59,6 @@ export function buildTradingViewNativeComparePane({
   color,
   legendLabels,
   preferredHeight,
-  priceAxisDecimalPlaces,
   symbol,
   title,
   unloadedBars,
@@ -69,14 +67,11 @@ export function buildTradingViewNativeComparePane({
   color: string;
   legendLabels?: readonly string[];
   preferredHeight?: number;
-  /** Decimals of the pane's axis; the symbol's price decimals when absent. */
-  priceAxisDecimalPlaces?: number;
   symbol: ITradingViewNativeCompareSymbol;
   title: string;
   unloadedBars?: readonly ITradingViewNativeVisiblePointRange[];
   values: (number | null)[];
 }): ITradingViewNativeSubIndicatorRenderPane {
-  const axisDecimalPlaces = priceAxisDecimalPlaces ?? symbol.priceDecimalPlaces;
   return {
     ...(preferredHeight ? { preferredHeight } : {}),
     bands: [],
@@ -85,18 +80,15 @@ export function buildTradingViewNativeComparePane({
     fills: [],
     format: {
       type: 'price',
-      ...(axisDecimalPlaces === undefined
+      ...(symbol.priceDecimalPlaces === undefined
         ? {}
-        : { precision: axisDecimalPlaces }),
+        : { precision: symbol.priceDecimalPlaces }),
     },
     indicator: TRADING_VIEW_NATIVE_COMPARE_PANE_INDICATOR,
     inputValues: {},
     instanceId: `compare:${symbol.key}`,
     isVisible: true,
     key: `compare:${symbol.key}`,
-    ...(symbol.priceDecimalPlaces === undefined
-      ? {}
-      : { priceDecimalPlaces: symbol.priceDecimalPlaces }),
     scale: {
       includeValues: [],
       kind: 'auto',
@@ -159,24 +151,11 @@ export function useTradingViewNativeCompareRenderData({
         : symbol.symbol;
       const legendLabels = getLegendLabels?.(symbol.source);
       const snapshot = seriesData.get(symbol.key);
-      const comparePoints = snapshot?.points ?? [];
       const values = getAlignedValues({
         candleIntervalSeconds,
-        comparePoints,
+        comparePoints: snapshot?.points ?? [],
         mainPoints,
       });
-      // From the symbol's own latest close, as on a chart of its own.
-      const priceAxisDecimalPlaces = getTradingViewNativePriceAxisDecimalPlaces(
-        {
-          coin:
-            symbol.source.kind === 'hyperliquid'
-              ? symbol.source.coin
-              : undefined,
-          latestPrice: comparePoints[comparePoints.length - 1]?.c,
-          priceDecimalPlaces: symbol.priceDecimalPlaces,
-          sourceKind: symbol.source.kind,
-        },
-      );
       const unloadedBars = getTradingViewNativeCompareUnloadedBars({
         mainPoints,
         unloadedRanges: snapshot?.unloadedRanges ?? [],
@@ -193,7 +172,6 @@ export function useTradingViewNativeCompareRenderData({
             legendLabels,
             preferredHeight:
               chartHeight > 0 ? Math.round(chartHeight / 3) : undefined,
-            priceAxisDecimalPlaces,
             symbol,
             title,
             unloadedBars,
@@ -208,9 +186,6 @@ export function useTradingViewNativeCompareRenderData({
           label: symbol.symbol,
           legendLabels,
           mode: symbol.mode,
-          ...(priceAxisDecimalPlaces === undefined
-            ? {}
-            : { priceAxisDecimalPlaces }),
           ...(symbol.priceDecimalPlaces === undefined
             ? {}
             : { priceDecimalPlaces: symbol.priceDecimalPlaces }),

@@ -384,29 +384,6 @@ function formatCompareValue(
   return formatTradingViewNativePriceTick(value, 4, series.priceDecimalPlaces);
 }
 
-type ICompareAxisDecimalPlaces = Pick<
-  ITradingViewNativeCompareRenderSeries,
-  'priceAxisDecimalPlaces' | 'priceDecimalPlaces'
->;
-
-/**
- * A value on a symbol's own price scale: a tick, its latest value or the
- * crosshair's. No more decimals than the axis of its own chart shows, and no
- * zeros after them.
- */
-function formatCompareAxisValue(
-  series: ICompareAxisDecimalPlaces,
-  value: number,
-) {
-  'worklet';
-
-  return formatTradingViewNativePriceTick(
-    value,
-    4,
-    series.priceAxisDecimalPlaces ?? series.priceDecimalPlaces,
-  );
-}
-
 /**
  * One legend row per compared symbol, under the main rows: a dot and the
  * value in its color, as TradingView lists compared symbols. A hidden one
@@ -914,9 +891,10 @@ export function appendTradingViewNativeCompareAxisCommands({
       const tickCount = Math.max(layout.priceTicks.length, 2);
       for (let index = 0; index < tickCount; index += 1) {
         const progress = index / (tickCount - 1);
-        const text = formatCompareAxisValue(
-          series,
+        const text = formatTradingViewNativePriceTick(
           range.maxPrice - (range.maxPrice - range.minPrice) * progress,
+          4,
+          series.priceDecimalPlaces,
         );
         compareAxisCommands.push({
           font: 'priceAxis',
@@ -964,10 +942,7 @@ export function appendTradingViewNativeCompareAxisCommands({
         isOutlined: !isLatestVisible,
         key: series.key,
         tag: series.label,
-        text:
-          series.mode === 'percent'
-            ? formatCompareValue(series, value, true)
-            : formatCompareAxisValue(series, value),
+        text: formatCompareValue(series, value, true),
         top: y - CURRENT_PRICE_LABEL_HEIGHT / 2,
       };
       if (series.mode === 'percent') {
@@ -1051,11 +1026,12 @@ export function appendTradingViewNativeCompareAxisCommands({
       ) {
         const range = series.ownRange;
         const column = getColumn(series.columnIndex);
-        const text = formatCompareAxisValue(
-          series,
+        const text = formatTradingViewNativePriceTick(
           range.maxPrice -
             ((crosshairY - chartTop) / priceChartHeight) *
               (range.maxPrice - range.minPrice),
+          4,
+          series.priceDecimalPlaces,
         );
         const top = Math.min(
           Math.max(crosshairY - CURRENT_PRICE_LABEL_HEIGHT / 2, 0),
@@ -1095,7 +1071,7 @@ export function appendTradingViewNativeCompareAxisCommands({
 export function getTradingViewNativeCompareAxisColumnLabel(
   series: Pick<
     ITradingViewNativeCompareRenderSeries,
-    'priceAxisDecimalPlaces' | 'priceDecimalPlaces' | 'values'
+    'priceDecimalPlaces' | 'values'
   >,
 ) {
   let minValue = Number.POSITIVE_INFINITY;
@@ -1110,7 +1086,7 @@ export function getTradingViewNativeCompareAxisColumnLabel(
     return '';
   }
   const labels = [minValue, maxValue].map((value) =>
-    formatCompareAxisValue(series, value),
+    formatTradingViewNativePriceTick(value, 4, series.priceDecimalPlaces),
   );
   return labels[0].length > labels[1].length ? labels[0] : labels[1];
 }

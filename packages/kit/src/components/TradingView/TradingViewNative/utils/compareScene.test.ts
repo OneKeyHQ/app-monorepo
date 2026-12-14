@@ -12,10 +12,7 @@ import {
 } from './compareScene';
 
 import type { ITradingViewNativeCompareRenderSeries } from './chartCompare';
-import type {
-  ITradingViewNativeChartSceneCommand,
-  ITradingViewNativeChartScenePaint,
-} from './chartScene';
+import type { ITradingViewNativeChartSceneCommand } from './chartScene';
 
 const CANDLE_LABELS = { close: 'C', high: 'H', low: 'L', open: 'O' };
 
@@ -96,22 +93,10 @@ function getTagRect(
   return { height, width, x, y };
 }
 
-/**
- * The pane of a compared Hyperliquid symbol, with its price decimals and
- * those of its axis as the Perps chart gives them.
- */
-function comparePane({
-  priceAxisDecimalPlaces,
-  priceDecimalPlaces,
-  values,
-}: {
-  priceAxisDecimalPlaces: number;
-  priceDecimalPlaces: number;
-  values: number[];
-}) {
+/** The pane of a compared symbol with the price decimals the host gives. */
+function comparePane(priceDecimalPlaces: number, values: number[]) {
   return buildTradingViewNativeComparePane({
     color: '#3179F5',
-    priceAxisDecimalPlaces,
     symbol: {
       color: '#3179F5',
       key: 'compared',
@@ -133,20 +118,6 @@ function paneLegendValues(
     command.kind === 'text' &&
     command.customPaintId ===
       'subIndicator:compare:compared:series:close:legend'
-      ? [command.text]
-      : [],
-  );
-}
-
-/** The texts of one paint on a price axis: its ticks or one of its labels. */
-function priceAxisTexts(
-  commands: readonly ITradingViewNativeChartSceneCommand[],
-  paint: ITradingViewNativeChartScenePaint,
-) {
-  return commands.flatMap((command) =>
-    command.kind === 'text' &&
-    command.font === 'priceAxis' &&
-    command.paint === paint
       ? [command.text]
       : [],
   );
@@ -388,22 +359,6 @@ describe('TradingViewNative compare scene', () => {
       }),
     ).toBe('1234.5');
     expect(getTradingViewNativeCompareAxisColumnLabel({ values: [] })).toBe('');
-    // No wider than the decimals of the symbol's own axis allow.
-    expect(
-      getTradingViewNativeCompareAxisColumnLabel({
-        priceAxisDecimalPlaces: 1,
-        priceDecimalPlaces: 2,
-        values: [1450.26, 1526],
-      }),
-    ).toBe('1450.3');
-    // And no zeros filled in after a value.
-    expect(
-      getTradingViewNativeCompareAxisColumnLabel({
-        priceAxisDecimalPlaces: 6,
-        priceDecimalPlaces: 6,
-        values: [57.5, null, 64.25],
-      }),
-    ).toBe('64.25');
   });
 
   it('reads the main axis in percent with a 0% line and labels', () => {
@@ -933,11 +888,7 @@ describe('TradingViewNative compare scene', () => {
 
   it('reads the price in a pane as the price row of the symbol own chart', () => {
     // Six price decimals, as a spot pair has: no zeros after the price.
-    const pane = comparePane({
-      priceAxisDecimalPlaces: 6,
-      priceDecimalPlaces: 6,
-      values: [60.5, 61.2, 61.25, 60.972],
-    });
+    const pane = comparePane(6, [60.5, 61.2, 61.25, 60.972]);
     expect(
       paneLegendValues(buildScene({ subIndicatorPanes: [pane] }).commands),
     ).toEqual(['60.972']);
@@ -949,138 +900,20 @@ describe('TradingViewNative compare scene', () => {
     });
     expect(crosshairScene.crosshairPointIndex).toBe(2);
     expect(paneLegendValues(crosshairScene.commands)).toEqual(['61.25']);
-
-    // A whole price of three decimals.
-    expect(
-      paneLegendValues(
-        buildScene({
-          subIndicatorPanes: [
-            comparePane({
-              priceAxisDecimalPlaces: 3,
-              priceDecimalPlaces: 3,
-              values: [47_000, 47_300, 47_391, 47_395],
-            }),
-          ],
-        }).commands,
-      ),
-    ).toEqual(['47395']);
-
-    // A price far below 1 keeps the decimals it has.
-    expect(
-      paneLegendValues(
-        buildScene({
-          subIndicatorPanes: [
-            comparePane({
-              priceAxisDecimalPlaces: 6,
-              priceDecimalPlaces: 6,
-              values: [0.000_569, 0.000_572, 0.000_57, 0.000_568],
-            }),
-          ],
-        }).commands,
-      ),
-    ).toEqual(['0.000568']);
   });
 
-  it('reads the axis of a pane at the decimals of the symbol own axis', () => {
-    // A perp at 1 or more: two price decimals, one of them on its axis.
-    const scene = buildScene({
-      crosshair: { visible: true, x: 300, y: 330 },
-      subIndicatorPanes: [
-        comparePane({
-          priceAxisDecimalPlaces: 1,
-          priceDecimalPlaces: 2,
-          values: [1450.2, 1460, 1470.5, 1483.1],
-        }),
-      ],
-    });
-    expect(priceAxisTexts(scene.commands, 'axisText')).toEqual(
-      expect.arrayContaining(['1476.5', '1456.8']),
-    );
-    expect(priceAxisTexts(scene.commands, 'crosshairLabelText')).toEqual([
-      '1480.3',
-    ]);
-
-    // A spot pair: every tick with all its six decimals.
-    const spotScene = buildScene({
-      subIndicatorPanes: [
-        comparePane({
-          priceAxisDecimalPlaces: 6,
-          priceDecimalPlaces: 6,
-          values: [60.5, 61.2, 61.25, 60.972],
-        }),
-      ],
-    });
-    expect(priceAxisTexts(spotScene.commands, 'axisText')).toEqual(
-      expect.arrayContaining(['61.100000', '60.650000']),
-    );
-  });
-
-  it('caps a price scale of its own at the decimals of the symbol own axis', () => {
-    const ownScale = (
-      series: Pick<
-        ITradingViewNativeCompareRenderSeries,
-        'priceAxisDecimalPlaces' | 'priceDecimalPlaces' | 'values'
-      >,
-    ) => {
-      const scene = buildScene({
-        comparePriceAxisWidths: [70],
-        compareSeries: [
-          compareSeries({
-            key: 'own',
-            label: 'OWN',
-            mode: 'priceScale',
-            ...series,
-          }),
-        ],
-        crosshair: { visible: true, x: 300, y: 120 },
-      });
-      const axisCommands = scene.compareAxisCommands ?? [];
-      return {
-        crosshair: priceAxisTexts(axisCommands, 'crosshairLabelText'),
-        latest: priceAxisTexts(axisCommands, 'currentPriceLabelText'),
-        ticks: priceAxisTexts(axisCommands, 'axisText'),
-      };
-    };
-
-    // A perp at 1 or more: two price decimals, one of them on its axis. A
-    // whole value stays whole.
+  it.each([
+    ['a whole price', 3, [47_000, 47_300, 47_391, 47_395], '47395'],
+    [
+      'a very cheap token',
+      8,
+      [0.000_569, 0.000_572, 0.000_57, 0.000_568],
+      '0.000568',
+    ],
+  ])('drops the zeros of %s in a pane', (_name, decimals, values, text) => {
+    const pane = comparePane(decimals, values);
     expect(
-      ownScale({
-        priceAxisDecimalPlaces: 1,
-        priceDecimalPlaces: 2,
-        values: [1450, 1460, 1470.5, 1490],
-      }),
-    ).toEqual({
-      crosshair: ['1478.8'],
-      latest: ['1490'],
-      ticks: ['1490', '1483.3', '1476.7', '1470', '1463.3', '1456.7', '1450'],
-    });
-
-    // An axis of whole prices.
-    expect(
-      ownScale({
-        priceAxisDecimalPlaces: 0,
-        priceDecimalPlaces: 1,
-        values: [47_000, 47_300, 47_391, 47_395],
-      }),
-    ).toEqual({
-      crosshair: ['47285'],
-      latest: ['47395'],
-      ticks: ['47395', '47329', '47263', '47198', '47132', '47066', '47000'],
-    });
-
-    // A spot pair shows all its six decimals on its axis, so nothing is cut,
-    // and no zeros are filled in after a value.
-    expect(
-      ownScale({
-        priceAxisDecimalPlaces: 6,
-        priceDecimalPlaces: 6,
-        values: [60.5, 61.2, 61.25, 60.972],
-      }),
-    ).toEqual({
-      crosshair: ['61.040698'],
-      latest: ['60.972'],
-      ticks: ['61.25', '61.125', '61', '60.875', '60.75', '60.625', '60.5'],
-    });
+      paneLegendValues(buildScene({ subIndicatorPanes: [pane] }).commands),
+    ).toEqual([text]);
   });
 });

@@ -112,7 +112,7 @@ function getTradingViewNativeSubIndicatorLegendLayout({
         value: isCompare
           ? formatTradingViewNativeLegendPrice(
               value,
-              paneLayout.pane.priceDecimalPlaces,
+              paneLayout.pane.format.precision,
             )
           : formatTradingViewNativeSubIndicatorReadoutValue(
               value,
