@@ -1,17 +1,29 @@
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ArbitrumUSDC } from '@onekeyhq/shared/src/consts/addresses';
+import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
-
-import type { IEarnRouterPayToken } from '../pages/EarnRouter/earnRouter.utils';
 
 export const USD_AI_OTHER_STRATEGY_LABEL = 'Other strategy';
 export const USD_AI_OTHER_STRATEGY_SUBTITLE = 'USDC to sUSDai';
 export const DEFAULT_ARBITRUM_USDC_LOGO =
   'https://uni.onekey-asset.com/static/token/usdc.png';
 
-const PICKED_PAY_TOKEN_KEY = 'earn-pay-picked';
+// Navigation carries a token preference only. Resolve the payer at the destination.
+export const USD_AI_USDC_PAY_KEY = 'usdai-usdc';
+
+export function getUSDaiUsdcToken(): IEarnPayWithToken {
+  return {
+    networkId: getNetworkIdsMap().arbitrum,
+    contractAddress: ArbitrumUSDC,
+    decimals: 6,
+    isNative: false,
+    symbol: 'USDC',
+    name: 'USD Coin',
+    logoURI: DEFAULT_ARBITRUM_USDC_LOGO,
+  };
+}
 
 export function filterUSDaiOtherStrategyProtocols(
   items: IStakeProtocolListItem[],
@@ -45,60 +57,4 @@ export async function fetchUSDaiOtherStrategyProtocols({
   } catch {
     return [];
   }
-}
-
-export async function seedUsdcPayKeyForUSDai({
-  accountId,
-  indexedAccountId,
-  usdcLogoURI,
-}: {
-  accountId?: string;
-  indexedAccountId?: string;
-  usdcLogoURI?: string;
-}): Promise<string> {
-  const arbitrumNetworkId = getNetworkIdsMap().arbitrum;
-  const payerId = accountId || undefined;
-  const pickerOwnerKey = indexedAccountId || payerId || '';
-  const normalizedAddress = ArbitrumUSDC.toLowerCase();
-  const key = `${PICKED_PAY_TOKEN_KEY}|${arbitrumNetworkId}|${normalizedAddress}${
-    payerId ? `|${payerId}` : ''
-  }`;
-  const pickedUsdc: IEarnRouterPayToken = {
-    key,
-    token: {
-      $key: key,
-      address: ArbitrumUSDC,
-      decimals: 6,
-      isNative: false,
-      logoURI: usdcLogoURI || DEFAULT_ARBITRUM_USDC_LOGO,
-      name: 'USD Coin',
-      symbol: 'USDC',
-      networkId: arbitrumNetworkId,
-    },
-    networkId: arbitrumNetworkId,
-    accountId: payerId,
-    amount: '0',
-    fiatValueUsd: '0',
-    priceUsd: '0',
-    isDepositToken: false,
-  };
-  if (pickerOwnerKey) {
-    const { refreshPickedPayToken, rememberPickedPayTokenIfMissing } =
-      await import('../pages/EarnRouter/EarnRouterPayWith');
-    rememberPickedPayTokenIfMissing(
-      arbitrumNetworkId,
-      pickedUsdc,
-      undefined,
-      pickerOwnerKey,
-    );
-    if (payerId) {
-      void refreshPickedPayToken({
-        accountId: payerId,
-        networkId: arbitrumNetworkId,
-        item: pickedUsdc,
-        pickerOwnerKey,
-      });
-    }
-  }
-  return pickedUsdc.key;
 }

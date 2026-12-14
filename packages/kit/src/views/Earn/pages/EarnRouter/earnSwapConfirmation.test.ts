@@ -11,6 +11,7 @@ import { EInternalDappEnum } from '@onekeyhq/shared/types/staking';
 import {
   EProtocolOfExchange,
   ESwapCrossChainStatus,
+  ESwapQuoteSource,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -1546,5 +1547,79 @@ it.each([
       networkId: btcPayer.networkId,
       address: btcPayer.address,
     });
+  },
+);
+
+it('carries the Earn source, payer and amount into both quote and build', async () => {
+  const params = {
+    fromToken,
+    toToken,
+    amount: '1',
+    account: payer,
+    source: ESwapQuoteSource.EARN,
+  };
+  const controller = new AbortController();
+  const request = fetchEarnSwapQuote({ ...params, signal: controller.signal });
+  const expected = expect.objectContaining({
+    source: 'earn',
+    accountId: payer.accountId,
+    userAddress: payer.address,
+    fromTokenAmount: '1',
+  });
+  expect(mockFetchQuote).toHaveBeenCalledWith(expected);
+  controller.abort();
+  await expect(request).rejects.toMatchObject({ reason: 'cancelled' });
+  const fixture = prepareSwapFixture();
+  const quote = {
+    ...fixture.buildRes.result,
+    fromAmount: '1',
+    toAmount: '4',
+    allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
+  };
+  mockBuildSwap.mockResolvedValue({ result: quote });
+  mockCheckAllowance.mockResolvedValue({ isApproved: false });
+  jest.mocked(buildMarketExecutionPayload).mockResolvedValue(fixture.execution);
+  const prepared = await prepareEarnSwap({ ...params, quote });
+  expect(mockBuildSwap).toHaveBeenCalledWith(expected);
+  expect(prepared.approvesInfo).toMatchObject([
+    {
+      amount: '1',
+      owner: payer.address,
+      spender: '0xspender',
+      isMax: false,
+    },
+  ]);
+});
+
+it.each([
+  { info: { provider: 'other', providerName: 'other' } },
+  { fromAmount: '2' },
+  { allowanceResult: { amount: '1', allowanceTarget: '0xother' } },
+])(
+  'rejects a change to the selected Earn swap before preparing approval %j',
+  async (change) => {
+    const fixture = prepareSwapFixture();
+    const quote = {
+      ...fixture.buildRes.result,
+      fromAmount: '1',
+      toAmount: '4',
+      allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
+    };
+    mockBuildSwap.mockResolvedValue({ result: { ...quote, ...change } });
+    jest
+      .mocked(buildMarketExecutionPayload)
+      .mockResolvedValue(fixture.execution);
+    mockCheckAllowance.mockResolvedValue({ isApproved: false });
+    await expect(
+      prepareEarnSwap({
+        fromToken,
+        toToken,
+        amount: '1',
+        account: payer,
+        source: ESwapQuoteSource.EARN,
+        quote,
+      }),
+    ).rejects.toMatchObject({ reason: 'noRoute' });
+    expect(mockCheckAllowance).not.toHaveBeenCalled();
   },
 );

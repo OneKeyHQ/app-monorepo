@@ -480,13 +480,17 @@ export function UniversalWithdraw({
   const shouldUseLiveBalanceForMax = maxWithdrawAmountMode !== 'fixed';
   const isCancelWithdrawal = initialWithdrawType === 'cancel';
   const requiresConfirmedWithdrawal = Boolean(withdrawalSafetyPolicy);
+  const earnProtocol = useMemo(
+    () => getEarnProtocol(providerName ?? ''),
+    [providerName],
+  );
   const areWithdrawAssetsReady =
     isCancelWithdrawal ||
     amountUnit !== 'shares' ||
     (!!withdrawAssetsReady &&
       !!transactionInputTokenAddress &&
       transactionInputTokenAddress.toLowerCase() ===
-        protocolInfo?.withdrawApprove?.tokenAddress?.toLowerCase());
+        earnProtocol.getWithdrawShareAddress(protocolInfo)?.toLowerCase());
   const [typedAmountValue, setAmountValue] = useState(
     isCancelWithdrawal ? '0' : (initialAmount ?? ''),
   );
@@ -531,10 +535,6 @@ export function UniversalWithdraw({
   const transactionConfirmationRequestIdRef = useRef(0);
   const transactionConfirmationRequestKeyRef = useRef('');
 
-  const earnProtocol = useMemo(
-    () => getEarnProtocol(providerName ?? ''),
-    [providerName],
-  );
   const {
     allowNonQueuedApproval,
     requireCurrentQuoteAfterApproval,
@@ -3296,12 +3296,10 @@ export function UniversalWithdraw({
             );
             // What comes out is priced as the token it is: a share withdrawal
             // pays out another token than the share typed
-            const isShareTokenWithdraw =
-              amountUnit === 'shares' ||
-              earnUtils.isUSDaiProvider({ providerName: providerName ?? '' });
-            const receivePrice = isShareTokenWithdraw
-              ? receiveInputConfig?.price
-              : (receiveInputConfig?.price ?? price);
+            const receivePrice =
+              amountUnit === 'shares'
+                ? receiveInputConfig?.price
+                : (receiveInputConfig?.price ?? price);
             values.push({
               main: pathAmountText.text.trim(),
               suffix:

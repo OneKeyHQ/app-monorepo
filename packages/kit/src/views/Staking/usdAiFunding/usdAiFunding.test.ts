@@ -8,7 +8,7 @@ import {
 } from '.';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
+import { ESwapQuoteSource } from '@onekeyhq/shared/types/swap/types';
 
 import type { IUSDaiFundingAdapter, IUSDaiFundingRecord } from './types';
 
@@ -36,6 +36,9 @@ function createMockAdapter(
     allowances,
     persisted,
     isAccountCurrent: jest.fn(() => true),
+    readReceiptCredit: jest.fn(
+      async ({ tokenAddress }) => balances[tokenAddress],
+    ),
     readTokenBalance: jest.fn(async ({ tokenAddress }) => {
       const val = balances[tokenAddress.toLowerCase()];
       if (val === undefined) {
@@ -86,6 +89,20 @@ function createMockAdapter(
 }
 
 describe('USD.AI multi-step funding engine', () => {
+  it('rejects a different vault before spending USDC or approving USDai', () => {
+    expect(() =>
+      createUSDaiFundingPlan({
+        id: 'invalid-vault',
+        route: 'route_c_pyusd_mint',
+        accountId: ACCOUNT_ID,
+        accountAddress: ACCOUNT_ADDRESS,
+        networkId: ARBITRUM_NETWORK_ID,
+        vault: ACCOUNT_ADDRESS,
+        amount: '5',
+      }),
+    ).toThrow('Unsupported USD.AI vault');
+  });
+
   it('runs Route C end-to-end with actual onchain received amounts and EARN swap source', async () => {
     const adapter = createMockAdapter();
     const plan = createUSDaiFundingPlan({
@@ -108,7 +125,7 @@ describe('USD.AI multi-step funding engine', () => {
       fromTokenAddress: USD_AI_ARBITRUM_ADDRESSES.usdc,
       toTokenAddress: USD_AI_ARBITRUM_ADDRESSES.pyusd,
       amount: '100',
-      swapSource: ESwapSource.EARN,
+      swapSource: ESwapQuoteSource.EARN,
     });
     expect(adapter.executeApprove).toHaveBeenNthCalledWith(1, {
       accountId: ACCOUNT_ID,
@@ -203,7 +220,7 @@ describe('USD.AI multi-step funding engine', () => {
     expect(adapter.executeSwap).toHaveBeenCalledWith(
       expect.objectContaining({
         toTokenAddress: USD_AI_ARBITRUM_ADDRESSES.usdAi,
-        swapSource: ESwapSource.EARN,
+        swapSource: ESwapQuoteSource.EARN,
       }),
     );
     expect(adapter.executeStakeUSDai).toHaveBeenCalledWith(
@@ -432,6 +449,7 @@ describe('USD.AI multi-step funding engine', () => {
         async ({ tokenAddress }) => balances[tokenAddress.toLowerCase()] ?? '0',
       ),
       executeSwap,
+      readReceiptCredit: jest.fn(async () => '88.503791'),
       waitForTxConfirmed: jest.fn(async () => undefined),
       onPersist: (rec) => {
         persisted.push(rec);
@@ -458,7 +476,7 @@ describe('USD.AI multi-step funding engine', () => {
       fromTokenAddress: USD_AI_ARBITRUM_ADDRESSES.usdc,
       toTokenAddress: USD_AI_ARBITRUM_ADDRESSES.sUSDai,
       amount: '100',
-      swapSource: ESwapSource.EARN,
+      swapSource: ESwapQuoteSource.EARN,
     });
     expect(completed.steps[0]).toMatchObject({
       kind: 'swap',
@@ -495,5 +513,50 @@ describe('USD.AI multi-step funding engine', () => {
         amountUsdc: '500000',
       }),
     ).toEqual({ level: 'high_slippage', recommendedMaxSingleUsdc: '250000' });
+  });
+
+  it.each([undefined, '0', 'NaN', '-1'])(
+    'stops when the receipt cannot prove a credit (%s)',
+    async (credit) => {
+      const adapter = createMockAdapter({
+        readReceiptCredit: async () => credit,
+      });
+      const plan = createUSDaiFundingPlan({
+        id: 'missing',
+        route: 'route_c_pyusd_mint',
+        accountId: ACCOUNT_ID,
+        accountAddress: ACCOUNT_ADDRESS,
+        networkId: ARBITRUM_NETWORK_ID,
+        amount: '100',
+      });
+      await expect(
+        runUSDaiFundingFlow({ initialRecord: plan, adapter }),
+      ).rejects.toThrow('Unverified transaction output');
+      expect(adapter.executeApprove).not.toHaveBeenCalled();
+      expect(adapter.executeMintUSDai).not.toHaveBeenCalled();
+    },
+  );
+
+  it('never spends unrelated wallet credits when minting or staking', async () => {
+    const adapter = createMockAdapter({
+      readTokenBalance: async () => '9000',
+      readReceiptCredit: async ({ txId }) =>
+        txId === '0xswap1' ? '87.123456' : '86.123456789012345678',
+    });
+    const plan = createUSDaiFundingPlan({
+      id: 'extra',
+      route: 'route_c_pyusd_mint',
+      accountId: ACCOUNT_ID,
+      accountAddress: ACCOUNT_ADDRESS,
+      networkId: ARBITRUM_NETWORK_ID,
+      amount: '100',
+    });
+    await runUSDaiFundingFlow({ initialRecord: plan, adapter });
+    expect(adapter.executeMintUSDai).toHaveBeenCalledWith(
+      expect.objectContaining({ pyusdAmount: '87.123456' }),
+    );
+    expect(adapter.executeStakeUSDai).toHaveBeenCalledWith(
+      expect.objectContaining({ usdAiAmount: '86.123456789012345678' }),
+    );
   });
 });

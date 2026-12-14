@@ -211,7 +211,7 @@ export function findEarnFundingGroupConflicts(
 
 // A group's records, read again whenever a funding record changes here or in
 // the background; undefined until the first read
-export function useEarnFundingGroup(group?: string) {
+export function useEarnFundingGroup(group?: string, refreshKey = 0) {
   const [read, setRead] = useState<{
     group: string;
     records: IEarnFundingGroupRecord[];
@@ -269,7 +269,7 @@ export function useEarnFundingGroup(group?: string) {
         );
       }
     };
-  }, [group]);
+  }, [group, refreshKey]);
   return read && read.group === group ? read.records : undefined;
 }
 

@@ -2,11 +2,11 @@ import { createUSDaiFundingPlan } from './planner';
 import {
   buildUSDaiProgressSteps,
   buildUSDaiSwapRouteNodes,
-  clearUSDaiFundingRecord,
   formatUSDaiSwapProviderLabel,
-  getUSDaiFundingRecord,
+  getUSDaiProgress,
   isLifiSwapQuote,
-  saveUSDaiFundingRecord,
+  usdAiGroup,
+  usdAiScope,
 } from './usdAiFundingStore';
 
 const ACCOUNT = 'hd-1--m/44/60/0/0/0';
@@ -15,14 +15,6 @@ const ARBITRUM = 'evm--42161';
 const VAULT = '0x0b2b2b2076d95dda7817e785989fe353fe955ef9';
 
 describe('usdAiFundingStore', () => {
-  afterEach(() => {
-    clearUSDaiFundingRecord({
-      accountId: ACCOUNT,
-      networkId: ARBITRUM,
-      vault: VAULT,
-    });
-  });
-
   it('recognizes LI.FI provider identifiers and rejects non-LI.FI quotes', () => {
     expect(isLifiSwapQuote({ info: { provider: 'SwapLifi' } })).toBe(true);
     expect(
@@ -124,36 +116,81 @@ describe('usdAiFundingStore', () => {
     ).toEqual(['1. Approve', '2. Deposit']);
   });
 
-  it('saves, reads, and clears funding records by account/network/vault scope', () => {
-    const record = createUSDaiFundingPlan({
-      id: 'run-2',
-      route: 'route_c_pyusd_mint',
+  it('restores only the verified receipt in the same wallet, vault and network', () => {
+    const identity = {
       accountId: ACCOUNT,
+      networkId: ARBITRUM,
       accountAddress: ADDRESS,
-      networkId: ARBITRUM,
       vault: VAULT,
-      amount: '250',
+    };
+    const record = createUSDaiFundingPlan({
+      ...identity,
+      id: 'run',
+      route: 'route_c_pyusd_mint',
+      amount: '100',
     });
-    saveUSDaiFundingRecord(record);
+    const scope = usdAiScope(record, 'swap');
+    const swap = {
+      scope,
+      funding: {
+        status: 'funded',
+        txId: 'swap1',
+        receivedAmount: '93',
+        intentAmount: '100',
+      },
+    } as const;
+    expect(usdAiGroup(identity)).toBe(
+      usdAiGroup({ ...identity, accountAddress: ADDRESS.toUpperCase() }),
+    );
+    expect(getUSDaiProgress(identity, []).kind).toBe('new');
     expect(
-      getUSDaiFundingRecord({
-        accountId: ACCOUNT,
-        networkId: ARBITRUM,
-        vault: VAULT.toUpperCase(),
-      }),
-    ).toEqual(record);
-
-    clearUSDaiFundingRecord({
-      accountId: ACCOUNT,
-      networkId: ARBITRUM,
-      vault: VAULT,
+      getUSDaiProgress({ ...identity, accountId: 'other' }, [swap]).kind,
+    ).toBe('blocked');
+    expect(
+      getUSDaiProgress(identity, [{ scope, funding: { status: 'unknown' } }])
+        .kind,
+    ).toBe('recheck');
+    expect(getUSDaiProgress(identity, [swap])).toMatchObject({
+      kind: 'resume',
+      amount: '93',
     });
+    const mint = {
+      scope: usdAiScope(record, 'mint_usdai'),
+      funding: {
+        status: 'submitted',
+        txId: 'mint1',
+        source: { scope, txId: 'swap1' },
+      },
+    } as const;
+    expect(getUSDaiProgress(identity, [mint, swap])).toMatchObject({
+      kind: 'recheck',
+      step: 'mint_usdai',
+    });
+    expect(getUSDaiProgress(identity, [mint]).kind).toBe('blocked');
     expect(
-      getUSDaiFundingRecord({
-        accountId: ACCOUNT,
-        networkId: ARBITRUM,
-        vault: VAULT,
-      }),
-    ).toBeUndefined();
+      getUSDaiProgress(identity, [
+        {
+          scope: mint.scope,
+          funding: { status: 'funded', txId: 'mint1', receivedAmount: '92' },
+        },
+      ]),
+    ).toMatchObject({
+      kind: 'resume',
+      amount: '92',
+      record: {
+        steps: [
+          { status: 'confirmed' },
+          { status: 'confirmed' },
+          { status: 'confirmed' },
+          { status: 'idle' },
+          { status: 'idle' },
+        ],
+      },
+    });
+  });
+  it('does not treat a partial match or a misleading display label as LI.FI', () => {
+    expect(
+      isLifiSwapQuote({ info: { provider: 'notlifi', providerName: 'LI.FI' } }),
+    ).toBe(false);
   });
 });

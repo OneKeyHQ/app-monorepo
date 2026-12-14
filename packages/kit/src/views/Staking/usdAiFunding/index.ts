@@ -9,19 +9,14 @@ export {
   getUSDaiFundingStepKinds,
   getUSDaiSwapTargetTokenAddress,
   reconcileUSDaiFundingRecovery,
-  resolveOnchainReceivedDelta,
 } from './planner';
 export { runUSDaiFundingFlow } from './runner';
 export {
   DEFAULT_USD_AI_ROUTE_LOGOS,
   buildUSDaiProgressSteps,
   buildUSDaiSwapRouteNodes,
-  clearUSDaiFundingRecord,
   formatUSDaiSwapProviderLabel,
-  getUSDaiFundingRecord,
   isLifiSwapQuote,
-  saveUSDaiFundingRecord,
-  useUSDaiFundingRecord,
 } from './usdAiFundingStore';
 export type {
   IUSDaiFundingAdapter,

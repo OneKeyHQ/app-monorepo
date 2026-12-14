@@ -339,8 +339,21 @@ export class EarnProtocol {
     return false;
   }
 
+  getWithdrawShareSource(): 'vault' | 'approval' | undefined {
+    // USD.AI redeems the caller's vault shares without an ERC-20 approval.
+    return earnUtils.isUSDaiProvider({ providerName: this.providerName })
+      ? 'vault'
+      : undefined;
+  }
+
   getWithdrawAmountUnit(): 'shares' | 'asset' {
-    return 'asset';
+    return this.getWithdrawShareSource() ? 'shares' : 'asset';
+  }
+
+  getWithdrawShareAddress(protocol?: IProtocolInfo) {
+    return this.getWithdrawShareSource() === 'vault'
+      ? protocol?.vault
+      : protocol?.withdrawApprove?.tokenAddress;
   }
 
   getOrderTrackingPolicy(): 'babylon' | 'standard' {

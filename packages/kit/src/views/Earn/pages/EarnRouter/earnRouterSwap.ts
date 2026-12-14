@@ -23,6 +23,7 @@ import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.
 import {
   EProtocolOfExchange,
   ESwapQuoteKind,
+  ESwapQuoteSource,
   ESwapTabSwitchType,
   ESwapTradeSource,
   ESwapTxHistoryStatus,
@@ -121,6 +122,7 @@ export function fetchEarnSwapQuote({
   onBest,
   distinguishQuoteErrors,
   acceptQuote,
+  source,
 }: {
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -134,6 +136,7 @@ export function fetchEarnSwapQuote({
   onBest?: (quote: IFetchQuoteResult) => void;
   distinguishQuoteErrors?: boolean;
   acceptQuote?: (quote: IFetchQuoteResult) => boolean;
+  source?: ESwapQuoteSource;
 }): Promise<IFetchQuoteResult> {
   const isBridge = isEarnBridge({ fromToken, toToken });
   // A same-network swap funds the next step only with an output its receipt
@@ -286,6 +289,7 @@ export function fetchEarnSwapQuote({
           ? ESwapTabSwitchType.BRIDGE
           : ESwapTabSwitchType.SWAP,
         quoteRequestId,
+        ...(source ? { source } : {}),
         cancelOnGlobalStop: false,
       })
       .catch((error: unknown) => {
@@ -691,7 +695,9 @@ export async function prepareEarnSwap({
   amount,
   account,
   toAccount,
+  source,
 }: {
+  source?: ESwapQuoteSource;
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -723,6 +729,7 @@ export async function prepareEarnSwap({
     slippagePercentage: slippage,
     accountId: account.accountId,
     quoteResultCtx: quote.quoteResultCtx,
+    ...(source ? { source } : {}),
     protocol: EProtocolOfExchange.SWAP,
     kind: ESwapQuoteKind.SELL,
     tradeSource: ESwapTradeSource.SWAP_BRIDGE,
@@ -734,7 +741,14 @@ export async function prepareEarnSwap({
     buildRes.result.allowanceResult || buildRes.result.approvedInfo
       ? buildRes.result
       : quote;
+  // A build may supply a previously unknown target, but cannot redirect a quoted approval.
+  const quotedSpender = getEarnSwapSpender(fromToken, quote);
+  const builtSpender = getEarnSwapSpender(fromToken, approvalQuote);
   if (
+    (source === ESwapQuoteSource.EARN &&
+      quotedSpender &&
+      builtSpender &&
+      quotedSpender.toLowerCase() !== builtSpender.toLowerCase()) ||
     buildRes.result.info.provider !== quote.info.provider ||
     !isUsableEarnSwapQuote({
       quote: {

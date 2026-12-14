@@ -70,8 +70,8 @@ import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 import {
   USD_AI_OTHER_STRATEGY_LABEL,
   USD_AI_OTHER_STRATEGY_SUBTITLE,
+  USD_AI_USDC_PAY_KEY,
   fetchUSDaiOtherStrategyProtocols,
-  seedUsdcPayKeyForUSDai,
 } from '../../utils/usdAiOtherStrategy';
 import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
@@ -624,11 +624,6 @@ function TokenOffers({
   const handleOtherStrategyPress = useCallback(
     (item: IStakeProtocolListItem) => {
       void (async () => {
-        const payKey = await seedUsdcPayKeyForUSDai({
-          accountId,
-          indexedAccountId,
-          usdcLogoURI: asset.logoURI,
-        });
         await EarnNavigation.pushToEarnProtocolDetails(navigation, {
           networkId: item.network.networkId,
           symbol: 'USDai',
@@ -637,11 +632,11 @@ function TokenOffers({
             ? item.provider.vault
             : undefined,
           vaultName: item.provider.vaultName,
-          payKey,
+          payKey: USD_AI_USDC_PAY_KEY,
         });
       })();
     },
-    [accountId, asset.logoURI, indexedAccountId, navigation],
+    [navigation],
   );
 
   const offers = useMemo<IEarnDesktopTokenOffer[]>(

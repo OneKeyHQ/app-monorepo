@@ -64,8 +64,8 @@ import {
 import {
   USD_AI_OTHER_STRATEGY_LABEL,
   USD_AI_OTHER_STRATEGY_SUBTITLE,
+  USD_AI_USDC_PAY_KEY,
   fetchUSDaiOtherStrategyProtocols,
-  seedUsdcPayKeyForUSDai,
 } from '../../utils/usdAiOtherStrategy';
 
 import type { IEarnSortOption } from '../../components/EarnMobileSortControl';
@@ -253,7 +253,7 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
   }, [fetchProtocolData]);
 
   const protocolCategoryCounts = useMemo(() => {
-    let simpleEarnCount = 0;
+    let simpleEarnCount = otherStrategyProtocols.length;
     let fixedRateCount = 0;
     protocolData.forEach((item) => {
       if (getProtocolCategory(item) === EProtocolCategory.FixedRate) {
@@ -263,7 +263,7 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
       }
     });
     return { simpleEarnCount, fixedRateCount };
-  }, [protocolData]);
+  }, [protocolData, otherStrategyProtocols.length]);
 
   useEffect(() => {
     // Auto-switch only when the current category has no protocols
@@ -343,12 +343,6 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
           layout: getEarnAnalyticsLayout(isDesktopLayout),
         });
 
-        const payKey = await seedUsdcPayKeyForUSDai({
-          accountId,
-          indexedAccountId: activeAccount.indexedAccount?.id,
-          usdcLogoURI: logoURI,
-        });
-
         await EarnNavigation.pushToEarnProtocolDetails(navigation, {
           networkId: protocol.network.networkId,
           symbol: 'USDai',
@@ -359,19 +353,13 @@ function BasicEarnProtocols({ route }: { route: IRouteProps }) {
             ? protocol.provider.vault
             : undefined,
           vaultName: protocol.provider.vaultName,
-          payKey,
+          payKey: USD_AI_USDC_PAY_KEY,
         });
       } catch (_error) {
         // ignore error
       }
     },
-    [
-      accountId,
-      activeAccount.indexedAccount?.id,
-      isDesktopLayout,
-      logoURI,
-      navigation,
-    ],
+    [isDesktopLayout, navigation],
   );
 
   const visibleOtherStrategyProtocols = useMemo(() => {

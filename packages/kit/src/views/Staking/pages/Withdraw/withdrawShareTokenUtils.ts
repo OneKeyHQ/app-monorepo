@@ -1,5 +1,4 @@
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
-import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type {
   IEarnToken,
   IEarnTokenInfo,
@@ -41,10 +40,10 @@ export function resolveWithdrawShareToken({
   initialAmount: string | undefined;
   balance?: string;
 } {
-  const isUSDai = earnUtils.isUSDaiProvider({ providerName: provider });
+  const policy = getEarnProtocol(provider);
   if (
     withdrawType === 'cancel' ||
-    (getEarnProtocol(provider).getWithdrawAmountUnit() !== 'shares' && !isUSDai)
+    policy.getWithdrawAmountUnit() !== 'shares'
   ) {
     return { ready: true, tokenInfo, initialAmount };
   }
@@ -52,11 +51,7 @@ export function resolveWithdrawShareToken({
   if (!protocolInfo) {
     return { ready: false, tokenInfo: undefined, initialAmount: undefined };
   }
-  // USD.AI requestRedeem burns the caller's own sUSDai vault shares directly
-  // without ERC-20 approval, so the vault address itself identifies the share token.
-  const shareAddress = isUSDai
-    ? protocolInfo.vault
-    : protocolInfo.withdrawApprove?.tokenAddress;
+  const shareAddress = policy.getWithdrawShareAddress(protocolInfo);
   const originalMatches = matchesShareToken(tokenInfo?.token, shareAddress);
   const actionData = protocolInfo.withdrawAction?.data;
   const actionToken =

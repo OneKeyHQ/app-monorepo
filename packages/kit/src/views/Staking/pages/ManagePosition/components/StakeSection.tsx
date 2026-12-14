@@ -87,6 +87,10 @@ import { EarnRouterSwapDepositForm } from '@onekeyhq/kit/src/views/Earn/pages/Ea
 import type { IEarnRouterSummaryRequest } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnRouterSwapDepositForm';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { normalizeTaskAccountAddress } from '@onekeyhq/kit/src/views/Earn/tasks/taskAddress';
+import {
+  USD_AI_USDC_PAY_KEY,
+  getUSDaiUsdcToken,
+} from '@onekeyhq/kit/src/views/Earn/utils/usdAiOtherStrategy';
 import type { IEarnStakeConfirmParams } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/types';
 import {
   useSettingsPersistAtom,
@@ -605,9 +609,22 @@ const StakeSectionContent = ({
   const protocolExecutesStake = earnUtils.isProtocolExecutedStake({
     providerName,
   });
+  const prefersUsdAiUsdc =
+    payKey === USD_AI_USDC_PAY_KEY &&
+    networkId === getNetworkIdsMap().arbitrum &&
+    earnUtils.isUSDaiProvider({ providerName });
   const payToken = useMemo(() => {
     if (!canPayWith) {
       return undefined;
+    }
+    if (prefersUsdAiUsdc) {
+      return toPickedPayToken({
+        token: getUSDaiUsdcToken(),
+        tokens: pay.tokens,
+        accountId,
+        depositSymbol,
+        depositNetworkId: networkId,
+      });
     }
     const picked = findPayToken(pay.tokens, payKey);
     if (picked) {
@@ -662,6 +679,9 @@ const StakeSectionContent = ({
     pay.defaultToken,
     pay.heldTokens,
     pay.tokens,
+    accountId,
+    networkId,
+    prefersUsdAiUsdc,
     payKey,
     payWith?.preferDepositToken,
     payWith?.preferSymbol,
@@ -670,7 +690,8 @@ const StakeSectionContent = ({
   const onPayTokenChange = payWith?.onTokenChange;
   const payTokenSymbol = payToken?.token.symbol;
   const payTokenNetworkId = payToken?.networkId || networkId;
-  const isPayTokenPicked = Boolean(findPayToken(pay.tokens, payKey));
+  const isPayTokenPicked =
+    prefersUsdAiUsdc || Boolean(findPayToken(pay.tokens, payKey));
   useEffect(() => {
     onPayTokenChange?.(
       payTokenSymbol
@@ -2799,7 +2820,7 @@ const StakeSectionContent = ({
     ) {
       return renderPayForm(
         <USDaiUsdcDepositForm
-          key={`usd-ai-usdc|${protocolInfo?.vault ?? ''}|${payToken.key}`}
+          key={`usd-ai-usdc|${accountId}|${networkId}|${protocolInfo?.vault ?? ''}|${payToken.key}`}
           accountId={accountId}
           networkId={networkId}
           vault={protocolInfo?.vault || undefined}
@@ -2813,8 +2834,15 @@ const StakeSectionContent = ({
           initialAmount={inputStartAmount}
           onAmountChange={handleAmountChange}
           onRefreshBalance={handleRefreshPayBalance}
+          beforeSwap={handleBeforeSwap}
+          offerSwitch={offerSwitch}
           isDisabled={
-            isDisabled || (isExternalForm && !formOwnerCapability?.isCurrent())
+            isDisabled ||
+            isPaymentSelectionBlocked ||
+            (pay.isExternalOwner && !pay.owner?.isCurrent()) ||
+            Boolean(payToken.accountId && payToken.accountId !== accountId) ||
+            Boolean(footerActionOverride) ||
+            (isExternalForm && !formOwnerCapability?.isCurrent())
           }
           isPaymentIntentCurrent={isPaymentIntentCurrent}
           isInModalContext={isInModalContext}

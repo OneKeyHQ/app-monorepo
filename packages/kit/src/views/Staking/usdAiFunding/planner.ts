@@ -8,7 +8,7 @@ import {
   ArbitrumUSDai,
 } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
+import { ESwapQuoteSource } from '@onekeyhq/shared/types/swap/types';
 
 import type {
   IUSDaiFundingRecord,
@@ -19,7 +19,7 @@ import type {
   TUSDaiFundingStepKind,
 } from './types';
 
-export const USD_AI_FUNDING_SWAP_SOURCE = ESwapSource.EARN;
+export const USD_AI_FUNDING_SWAP_SOURCE = ESwapQuoteSource.EARN;
 
 /**
  * Primary approved USDC entry route on Arbitrum One: single-step swap to sUSDai
@@ -113,6 +113,9 @@ export function createUSDaiFundingPlan({
       `USD.AI funding is only supported on Arbitrum (${arbitrumNetworkId})`,
     );
   }
+  if (normalizeEvmAddress(vault) !== USD_AI_ARBITRUM_ADDRESSES.sUSDai) {
+    throw new OneKeyLocalError('Unsupported USD.AI vault');
+  }
   if (!accountId.trim() || !accountAddress.trim()) {
     throw new OneKeyLocalError('USD.AI funding requires a valid account');
   }
@@ -130,41 +133,12 @@ export function createUSDaiFundingPlan({
     accountId,
     accountAddress: normalizeEvmAddress(accountAddress),
     networkId,
-    vault: normalizeEvmAddress(vault),
+    vault: USD_AI_ARBITRUM_ADDRESSES.sUSDai,
     initialAmount: normalizedAmount.toFixed(),
     steps,
     createdAt: now,
     updatedAt: now,
   };
-}
-
-/**
- * Computes exact onchain received delta between pre- and post-step balances.
- * Never falls back to quoted estimates when delta is non-positive.
- */
-export function resolveOnchainReceivedDelta({
-  balanceBefore,
-  balanceAfter,
-  stepLabel,
-}: {
-  balanceBefore: string;
-  balanceAfter: string;
-  stepLabel: string;
-}): string {
-  const before = new BigNumber(balanceBefore);
-  const after = new BigNumber(balanceAfter);
-  if (!before.isFinite() || before.lt(0) || !after.isFinite() || after.lt(0)) {
-    throw new OneKeyLocalError(
-      `Invalid onchain balance snapshot around ${stepLabel}`,
-    );
-  }
-  const delta = after.minus(before);
-  if (delta.lte(0)) {
-    throw new OneKeyLocalError(
-      `No positive onchain receipt detected after ${stepLabel}`,
-    );
-  }
-  return delta.toFixed();
 }
 
 /**
@@ -225,11 +199,11 @@ function clampToAvailableBalance(
     return undefined;
   }
   if (!preferredAmount) {
-    return wallet.toFixed();
+    return undefined;
   }
   const preferred = new BigNumber(preferredAmount);
   if (!preferred.isFinite() || preferred.lte(0)) {
-    return wallet.toFixed();
+    return undefined;
   }
   return BigNumber.min(preferred, wallet).toFixed();
 }
@@ -346,6 +320,8 @@ export function reconcileUSDaiFundingRecovery({
   if (!firstUnfinished) {
     return { kind: 'completed', record: persisted };
   }
+  // There is nothing to resume when the first prompt was dismissed.
+  if (firstUnfinished.kind === 'swap') return { kind: 'none' };
   return {
     kind: 'resume',
     record: persisted,

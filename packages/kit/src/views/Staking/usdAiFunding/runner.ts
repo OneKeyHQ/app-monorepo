@@ -6,7 +6,6 @@ import {
   USD_AI_ARBITRUM_ADDRESSES,
   USD_AI_FUNDING_SWAP_SOURCE,
   getUSDaiSwapTargetTokenAddress,
-  resolveOnchainReceivedDelta,
 } from './planner';
 
 import type {
@@ -136,6 +135,26 @@ export async function runUSDaiFundingFlow({
     await adapter.onPersist?.(cloneRecord(record));
   };
 
+  const requireBalance = async (tokenAddress: string, amount = '0') => {
+    const value = new BigNumber(
+      await adapter.readTokenBalance({
+        accountId: record.accountId,
+        networkId: record.networkId,
+        tokenAddress,
+      }),
+    );
+    if (!value.isFinite() || value.lt(amount))
+      throw new OneKeyLocalError('Token balance unavailable or insufficient');
+  };
+  const receiptCredit = async (txId: string, tokenAddress: string) => {
+    const credit = new BigNumber(
+      (await adapter.readReceiptCredit({ txId, tokenAddress })) ?? '',
+    );
+    if (!credit.isFinite() || credit.lte(0))
+      throw new OneKeyLocalError('Unverified transaction output');
+    return credit.toFixed();
+  };
+
   const executeSingleStep = async (
     stepKind: TUSDaiFundingStepKind,
   ): Promise<void> => {
@@ -154,7 +173,6 @@ export async function runUSDaiFundingFlow({
         }
         let txId =
           latestStep?.status === 'pending' ? latestStep.txId : undefined;
-        let balanceBefore = latestStep?.balanceBefore;
 
         if (!txId) {
           const stepAmount = resolveCurrentWorkingAmount({
@@ -163,17 +181,12 @@ export async function runUSDaiFundingFlow({
             resumeAmount,
             producedInThisRun,
           });
-          balanceBefore = await adapter.readTokenBalance({
-            accountId: record.accountId,
-            networkId: record.networkId,
-            tokenAddress: targetToken,
-          });
+          await requireBalance(targetToken);
           assertCurrentAccount(adapter);
           await persist(
             updateStep(record, 'swap', {
               status: 'signing',
               inputAmount: stepAmount,
-              balanceBefore,
               errorMessage: undefined,
             }),
           );
@@ -201,16 +214,7 @@ export async function runUSDaiFundingFlow({
           networkId: record.networkId,
           txId,
         });
-        const balanceAfter = await adapter.readTokenBalance({
-          accountId: record.accountId,
-          networkId: record.networkId,
-          tokenAddress: targetToken,
-        });
-        const receivedAmount = resolveOnchainReceivedDelta({
-          balanceBefore: balanceBefore ?? '0',
-          balanceAfter,
-          stepLabel: 'swap',
-        });
+        const receivedAmount = await receiptCredit(txId, targetToken);
         producedInThisRun.add('swap');
         await persist(
           updateStep(record, 'swap', {
@@ -241,12 +245,14 @@ export async function runUSDaiFundingFlow({
           const spenderAddress =
             stepKind === 'approve_pyusd'
               ? USD_AI_ARBITRUM_ADDRESSES.usdAi
-              : record.vault;
+              : USD_AI_ARBITRUM_ADDRESSES.sUSDai;
           if (!adapter.readTokenAllowance || !adapter.executeApprove) {
             throw new OneKeyLocalError(
               'Missing approval handlers for USD.AI multi-step route',
             );
           }
+          if (record.route !== 'direct_usdai')
+            await requireBalance(tokenAddress, stepAmount);
           const allowance = await adapter.readTokenAllowance({
             accountId: record.accountId,
             networkId: record.networkId,
@@ -307,7 +313,6 @@ export async function runUSDaiFundingFlow({
       if (stepKind === 'mint_usdai') {
         let txId =
           latestStep?.status === 'pending' ? latestStep.txId : undefined;
-        let balanceBefore = latestStep?.balanceBefore;
 
         if (!txId) {
           const stepAmount = resolveCurrentWorkingAmount({
@@ -316,17 +321,13 @@ export async function runUSDaiFundingFlow({
             resumeAmount,
             producedInThisRun,
           });
-          balanceBefore = await adapter.readTokenBalance({
-            accountId: record.accountId,
-            networkId: record.networkId,
-            tokenAddress: USD_AI_ARBITRUM_ADDRESSES.usdAi,
-          });
+          await requireBalance(USD_AI_ARBITRUM_ADDRESSES.usdAi);
+          await requireBalance(USD_AI_ARBITRUM_ADDRESSES.pyusd, stepAmount);
           assertCurrentAccount(adapter);
           await persist(
             updateStep(record, 'mint_usdai', {
               status: 'signing',
               inputAmount: stepAmount,
-              balanceBefore,
               errorMessage: undefined,
             }),
           );
@@ -354,16 +355,10 @@ export async function runUSDaiFundingFlow({
           networkId: record.networkId,
           txId,
         });
-        const balanceAfter = await adapter.readTokenBalance({
-          accountId: record.accountId,
-          networkId: record.networkId,
-          tokenAddress: USD_AI_ARBITRUM_ADDRESSES.usdAi,
-        });
-        const receivedAmount = resolveOnchainReceivedDelta({
-          balanceBefore: balanceBefore ?? '0',
-          balanceAfter,
-          stepLabel: 'mint_usdai',
-        });
+        const receivedAmount = await receiptCredit(
+          txId,
+          USD_AI_ARBITRUM_ADDRESSES.usdAi,
+        );
         producedInThisRun.add('mint_usdai');
         await persist(
           updateStep(record, 'mint_usdai', {
@@ -394,6 +389,9 @@ export async function runUSDaiFundingFlow({
             errorMessage: undefined,
           }),
         );
+        if (record.route !== 'direct_usdai')
+          await requireBalance(USD_AI_ARBITRUM_ADDRESSES.usdAi, stepAmount);
+        assertCurrentAccount(adapter);
         if (!adapter.executeStakeUSDai) {
           throw new OneKeyLocalError(
             'Missing executeStakeUSDai handler for USD.AI stake step',

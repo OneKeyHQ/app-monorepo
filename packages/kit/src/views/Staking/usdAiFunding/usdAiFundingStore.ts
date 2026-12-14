@@ -1,8 +1,8 @@
-import { useSyncExternalStore } from 'react';
+import BigNumber from 'bignumber.js';
 
 import type { IStakeTransactionConfirmation } from '@onekeyhq/shared/types/staking';
 
-import { USD_AI_ARBITRUM_ADDRESSES } from './planner';
+import { USD_AI_ARBITRUM_ADDRESSES, createUSDaiFundingPlan } from './planner';
 
 import type {
   IUSDaiFundingRecord,
@@ -10,6 +10,7 @@ import type {
   TUSDaiFundingRoute,
   TUSDaiFundingStepKind,
 } from './types';
+import type { IEarnFundingGroupRecord } from '../../Earn/pages/EarnRouter/earnFundingRegistry';
 import type { IStakeTaskProgressStep } from '../components/StakeProgress';
 
 export type IUSDaiRouteNode = NonNullable<
@@ -32,120 +33,106 @@ export const DEFAULT_USD_AI_ROUTE_LOGOS: IUSDaiRouteLogos = {
   sUSDai: 'https://uni.onekey-asset.com/static/token/susdai.png',
 };
 
-const STORAGE_KEY_PREFIX = 'onekey-earn-usdai-funding-v1:';
-const recordMap = new Map<string, IUSDaiFundingRecord>();
-const listeners = new Set<() => void>();
+export type IUSDaiIdentity = Pick<
+  IUSDaiFundingRecord,
+  'accountId' | 'networkId' | 'accountAddress' | 'vault'
+>;
 
-function notifyListeners() {
-  listeners.forEach((listener) => listener());
-}
-
-function buildScopeKey({
+export function usdAiGroup({
   accountId,
   networkId,
+  accountAddress,
   vault,
-}: {
-  accountId: string;
-  networkId: string;
-  vault: string;
-}): string {
-  return `${accountId}|${networkId}|${vault.toLowerCase()}`;
+}: IUSDaiIdentity) {
+  return [
+    'usdai-v1',
+    networkId,
+    encodeURIComponent(accountId),
+    accountAddress.toLowerCase(),
+    vault.toLowerCase(),
+  ].join('|');
 }
 
-function readWebStorage(scopeKey: string): IUSDaiFundingRecord | undefined {
-  try {
-    if (typeof globalThis.localStorage === 'undefined') return undefined;
-    const raw = globalThis.localStorage.getItem(
-      `${STORAGE_KEY_PREFIX}${scopeKey}`,
-    );
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as IUSDaiFundingRecord;
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      !Array.isArray(parsed.steps) ||
-      typeof parsed.route !== 'string'
-    ) {
-      return undefined;
-    }
-    return parsed;
-  } catch {
-    return undefined;
-  }
-}
-
-function writeWebStorage(
-  scopeKey: string,
-  record: IUSDaiFundingRecord | undefined,
-): void {
-  try {
-    if (typeof globalThis.localStorage === 'undefined') return;
-    const storageKey = `${STORAGE_KEY_PREFIX}${scopeKey}`;
-    if (record) {
-      globalThis.localStorage.setItem(storageKey, JSON.stringify(record));
-    } else {
-      globalThis.localStorage.removeItem(storageKey);
-    }
-  } catch {
-    // Best-effort persistence on web; in-memory state remains authoritative in session.
-  }
-}
-
-export function getUSDaiFundingRecord(params: {
-  accountId: string;
-  networkId: string;
-  vault: string;
-}): IUSDaiFundingRecord | undefined {
-  if (!params.accountId || !params.networkId || !params.vault) return undefined;
-  const scopeKey = buildScopeKey(params);
-  if (recordMap.has(scopeKey)) {
-    return recordMap.get(scopeKey);
-  }
-  const restored = readWebStorage(scopeKey);
-  if (restored) {
-    recordMap.set(scopeKey, restored);
-  }
-  return restored;
-}
-
-export function saveUSDaiFundingRecord(record: IUSDaiFundingRecord): void {
-  const scopeKey = buildScopeKey({
-    accountId: record.accountId,
-    networkId: record.networkId,
-    vault: record.vault,
-  });
-  recordMap.set(scopeKey, record);
-  writeWebStorage(scopeKey, record);
-  notifyListeners();
-}
-
-export function clearUSDaiFundingRecord(params: {
-  accountId: string;
-  networkId: string;
-  vault: string;
-}): void {
-  if (!params.accountId || !params.networkId || !params.vault) return;
-  const scopeKey = buildScopeKey(params);
-  recordMap.delete(scopeKey);
-  writeWebStorage(scopeKey, undefined);
-  notifyListeners();
-}
-
-function subscribeFundingRecords(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function useUSDaiFundingRecord(params: {
-  accountId: string;
-  networkId: string;
-  vault: string;
-}): IUSDaiFundingRecord | undefined {
-  return useSyncExternalStore(subscribeFundingRecords, () =>
-    getUSDaiFundingRecord(params),
+export function usdAiScope(
+  record: IUSDaiFundingRecord,
+  kind: TUSDaiFundingStepKind,
+) {
+  return [usdAiGroup(record), record.route, record.initialAmount, kind].join(
+    '|',
   );
+}
+
+// The persisted receipt is authoritative. The progress component gets a projection,
+// never a second mutable copy of the funding state.
+export function getUSDaiProgress(
+  identity: IUSDaiIdentity,
+  rows: IEarnFundingGroupRecord[],
+) {
+  if (!rows.length) return { kind: 'new' } as const;
+  const group = usdAiGroup(identity);
+  const row = rows.find((item) => item.funding.source) ?? rows[0];
+  const [route, amount, kind] = row.scope.slice(group.length + 1).split('|');
+  if (
+    (route !== 'route_a_direct_susdai' && route !== 'route_c_pyusd_mint') ||
+    !/^[0-9]+(?:[.][0-9]{1,6})?$/.test(amount) ||
+    !new BigNumber(amount).gt(0)
+  )
+    return { kind: 'blocked' } as const;
+  const record = createUSDaiFundingPlan({
+    ...identity,
+    id: row.scope,
+    route,
+    amount,
+  });
+  const index = record.steps.findIndex(
+    (step) => step.kind === kind && usdAiScope(record, step.kind) === row.scope,
+  );
+  if (index < 0 || rows.length !== (row.funding.source ? 2 : 1))
+    return { kind: 'blocked' } as const;
+  const step = record.steps[index];
+  const { funding } = row;
+  if (funding.source) {
+    const sourceKind =
+      step.kind === 'approve_pyusd' || step.kind === 'mint_usdai'
+        ? 'swap'
+        : 'mint_usdai';
+    const source = rows.find(
+      (item) => item.scope === usdAiScope(record, sourceKind),
+    );
+    if (
+      !source ||
+      source.scope !== funding.source.scope ||
+      source.funding.status !== 'funded' ||
+      source.funding.txId !== funding.source.txId
+    )
+      return { kind: 'blocked' } as const;
+  }
+  for (const prior of record.steps.slice(0, index)) prior.status = 'confirmed';
+  step.inputAmount = funding.intentAmount;
+  if (funding.status !== 'unknown') step.txId = funding.txId;
+  if (
+    funding.status !== 'funded' ||
+    funding.source ||
+    route === 'route_a_direct_susdai'
+  ) {
+    step.status = 'pending';
+    return { kind: 'recheck', record, row, step: step.kind } as const;
+  }
+  if (step.kind !== 'swap' && step.kind !== 'mint_usdai')
+    return { kind: 'blocked' } as const;
+  const amountBN = new BigNumber(funding.receivedAmount);
+  if (!amountBN.isFinite() || amountBN.lte(0))
+    return { kind: 'blocked' } as const;
+  step.status = 'confirmed';
+  step.receivedAmount = funding.receivedAmount;
+  return {
+    kind: 'resume',
+    record,
+    row,
+    txId: funding.txId,
+    amount: funding.receivedAmount,
+    symbol: step.kind === 'mint_usdai' ? 'USDai' : 'PYUSD',
+  } as const;
 }
 
 type IUSDaiSwapQuoteLike = {
@@ -163,14 +150,8 @@ type IUSDaiSwapQuoteLike = {
 export function isLifiSwapQuote(
   quote: IUSDaiSwapQuoteLike | undefined,
 ): boolean {
-  const provider = quote?.info?.provider?.toLowerCase() ?? '';
-  const providerName = quote?.info?.providerName?.toLowerCase() ?? '';
-  return (
-    provider.includes('lifi') ||
-    provider.includes('li.fi') ||
-    providerName.includes('lifi') ||
-    providerName.includes('li.fi')
-  );
+  const id = quote?.info?.provider?.trim() || quote?.info?.providerName?.trim();
+  return Boolean(id && /^(?:swap)?li[.]?fi$/i.test(id));
 }
 
 export function formatUSDaiSwapProviderLabel(
@@ -189,10 +170,14 @@ export function formatUSDaiSwapProviderLabel(
 export function buildUSDaiSwapRouteNodes({
   route,
   swapProviderLabel = 'LI.FI',
+  mintLabel = 'Mint',
+  depositLabel = 'Deposit',
   logos,
 }: {
   route: TUSDaiFundingRoute;
   swapProviderLabel?: string;
+  mintLabel?: string;
+  depositLabel?: string;
   logos?: Partial<IUSDaiRouteLogos>;
 }): IUSDaiRouteNode[] {
   const resolved: IUSDaiRouteLogos = {
@@ -220,7 +205,7 @@ export function buildUSDaiSwapRouteNodes({
           decimals: 6,
           logoURI: resolved.pyusd,
         },
-        connector: { text: { text: 'Mint' } },
+        connector: { text: { text: mintLabel } },
       },
       {
         token: {
@@ -229,7 +214,7 @@ export function buildUSDaiSwapRouteNodes({
           decimals: 18,
           logoURI: resolved.usdAi,
         },
-        connector: { text: { text: 'Deposit' } },
+        connector: { text: { text: depositLabel } },
       },
       {
         token: {

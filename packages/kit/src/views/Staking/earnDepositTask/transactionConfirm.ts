@@ -20,6 +20,7 @@ type ITransactionParams = Pick<
   | 'useFeeInTx'
   | 'feeInfoEditable'
   | 'isNavigationCurrent'
+  | 'onBeforePreActions'
   | 'onLateBroadcastAccepted'
 >;
 
@@ -49,7 +50,11 @@ export function waitForEarnTransactionConfirm({
   navigationToTxConfirm: INavigateToTxConfirm;
   expiredMessage: string;
   signal?: AbortSignal;
-  beforeSendGuard?: () => Promise<void>;
+  beforeSendGuard?: (
+    params?: Parameters<
+      NonNullable<Parameters<INavigateToTxConfirm>[0]['onBeforeSend']>
+    >[0],
+  ) => Promise<void>;
   canSendNow?: () => boolean;
   allowDeviceRejectionRetry?: boolean;
   allowManualResubmission?: boolean;
@@ -158,7 +163,7 @@ export function waitForEarnTransactionConfirm({
         }
         resolveCancelledPreActions();
       },
-      onBeforeSend: () => {
+      onBeforeSend: (sendParams) => {
         if (!allowManualResubmission) {
           if (isExpired() || sendStarted || sendGuardInProgress)
             throw new OneKeyLocalError(expiredMessage);
@@ -183,7 +188,8 @@ export function waitForEarnTransactionConfirm({
               sendGuardInProgress = false;
             }
           };
-          if (beforeSendGuard) return beforeSendGuard().then(markSending);
+          if (beforeSendGuard)
+            return beforeSendGuard(sendParams).then(markSending);
           markSending();
           return;
         }
@@ -206,7 +212,7 @@ export function waitForEarnTransactionConfirm({
         };
         if (beforeSendGuard)
           return Promise.resolve()
-            .then(beforeSendGuard)
+            .then(() => beforeSendGuard(sendParams))
             .then(markSending)
             .finally(() => {
               sendGuardInProgress = false;

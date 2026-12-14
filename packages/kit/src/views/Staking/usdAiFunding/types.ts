@@ -1,4 +1,4 @@
-import type { ESwapSource } from '@onekeyhq/shared/types/swap/types';
+import type { ESwapQuoteSource } from '@onekeyhq/shared/types/swap/types';
 
 export type TUSDaiFundingRoute =
   | 'route_a_direct_susdai'
@@ -27,7 +27,6 @@ export type IUSDaiFundingStep = {
   txId?: string;
   orderId?: string;
   inputAmount?: string;
-  balanceBefore?: string;
   receivedAmount?: string;
   errorMessage?: string;
 };
@@ -91,7 +90,7 @@ export type IUSDaiFundingAdapter = {
     fromTokenAddress: string;
     toTokenAddress: string;
     amount: string;
-    swapSource: ESwapSource;
+    swapSource: ESwapQuoteSource;
   }) => Promise<{ txId: string }>;
   executeApprove?: (params: {
     accountId: string;
@@ -116,6 +115,10 @@ export type IUSDaiFundingAdapter = {
     inputTokenAddress: string;
     stakeType: 'normal';
   }) => Promise<{ txId: string; orderId?: string }>;
+  readReceiptCredit: (params: {
+    txId: string;
+    tokenAddress: string;
+  }) => Promise<string | undefined>;
   waitForTxConfirmed: (params: {
     accountId: string;
     networkId: string;

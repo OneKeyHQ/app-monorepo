@@ -122,8 +122,21 @@ jest.mock(
     },
   }),
 );
+const mockUsdRender = jest.fn<
+  void,
+  [
+    {
+      isDisabled: boolean;
+      beforeSwap: (amount: string) => Promise<boolean>;
+      payToken: NonNullable<typeof mockPayToken>;
+    },
+  ]
+>();
 jest.mock('../../../usdAiFunding/USDaiUsdcDepositForm', () => ({
-  USDaiUsdcDepositForm: () => null,
+  USDaiUsdcDepositForm: (props: Parameters<typeof mockUsdRender>[0]) => {
+    mockUsdRender(props);
+    return null;
+  },
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnPayWithPickerData',
@@ -601,6 +614,9 @@ import {
 } from '@testing-library/react';
 
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDC,
+  ArbitrumUSDai,
   EthereumUSDT,
   EthereumWETH,
 } from '@onekeyhq/shared/src/consts/addresses';
@@ -697,6 +713,7 @@ beforeEach(() => {
   mockPayHeldTokens = [];
   mockAvailablePayTokens = undefined;
   mockSwapRender.mockReset();
+  mockUsdRender.mockReset();
   mockPayOwner.revision = '1';
   mockPayOwner.isCurrent = () => true;
   mockFormOwnerOverride = undefined;
@@ -4157,5 +4174,80 @@ it.each<[string, boolean]>([
     expect(mockBorrowHandoff.mock.lastCall?.[0].preserveSubmittedAmount).toBe(
       isEarnLending,
     );
+  },
+);
+
+it.each([true, false])(
+  'binds the USD.AI USDC route to the current payer and forwards the action lock (%s)',
+  async (locked) => {
+    const networkId = 'evm--42161';
+    const asset = {
+      networkId,
+      uniqueKey: `${networkId}--${ArbitrumUSDai}`,
+      decimals: 18,
+      isNative: false,
+      logoURI: '',
+      riskLevel: 0,
+      coingeckoId: 'usdai',
+      totalSupply: '1000',
+      address: ArbitrumUSDai,
+      symbol: 'USDai',
+      name: 'USDai',
+    };
+    mockPayToken = {
+      key: 'other',
+      token: {
+        ...weth,
+        address: ArbitrumUSDC,
+        symbol: 'USDC',
+        networkId,
+        decimals: 6,
+        $key: 'other',
+      },
+      networkId,
+      accountId: 'account-1',
+      amount: '100',
+      fiatValueUsd: '100',
+      priceUsd: '1',
+      isDepositToken: false,
+    };
+    mockPayHeldTokens = [mockPayToken];
+    mockGetEarnAssetsList.mockResolvedValue({ assets: [item(asset)] });
+    const earnAccount = {
+      accountId: 'account-1',
+      networkId,
+      accountAddress: '0xowner',
+      account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
+    };
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId={networkId}
+        tokenInfo={{ ...tokenInfo, token: asset }}
+        protocolInfo={{
+          ...nativeProtocol,
+          networkId,
+          provider: 'usdai',
+          vault: ArbitrumSUSDai,
+          symbol: 'USDai',
+          earnAccount,
+        }}
+        footerActionOverride={
+          locked
+            ? { disabled: true, text: 'Deposit', onPress: jest.fn() }
+            : undefined
+        }
+        payWith={{ selectedKey: 'usdai-usdc', onSelectedKeyChange: jest.fn() }}
+      />,
+    );
+    await waitFor(() => expect(mockUsdRender).toHaveBeenCalled());
+    const props = mockUsdRender.mock.lastCall?.[0];
+    expect(Boolean(props?.isDisabled)).toBe(locked);
+    expect(props?.beforeSwap).toEqual(expect.any(Function));
+    expect(props?.payToken).toMatchObject({
+      accountId: 'account-1',
+      networkId,
+      amount: '100',
+    });
   },
 );

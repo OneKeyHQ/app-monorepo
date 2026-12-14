@@ -80,6 +80,7 @@ import { useBorrowApiParams } from '../../../hooks/useBorrowApiParams';
 import { useEarnWithdrawAssets } from '../../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../../hooks/useUniversalHooks';
 import { buildBorrowTag, resolveStakeTokenAddress } from '../../../utils/utils';
+import { resolveWithdrawShareToken } from '../../Withdraw/withdrawShareTokenUtils';
 import { buildManagePageApproveInfo } from '../hooks/useManagePage.utils';
 
 import {
@@ -124,7 +125,7 @@ type IBorrowSelectedAssetState = {
 export const WithdrawSection = ({
   accountId,
   networkId,
-  tokenInfo,
+  tokenInfo: suppliedTokenInfo,
   protocolInfo,
   isDisabled,
   onSuccess,
@@ -202,7 +203,6 @@ export const WithdrawSection = ({
   const navigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isOrderInWindow = useWithdrawOrderInWindow();
-  const hasRequiredData = tokenInfo && protocolInfo;
   const providerName = useMemo(
     () => protocolInfo?.provider ?? '',
     [protocolInfo?.provider],
@@ -211,12 +211,36 @@ export const WithdrawSection = ({
     () => getEarnProtocol(providerName),
     [providerName],
   );
+  const vaultShares = earnProtocol.getWithdrawShareSource() === 'vault';
+  const shareInput = useMemo(
+    () =>
+      vaultShares
+        ? resolveWithdrawShareToken({
+            accountId,
+            networkId,
+            provider: providerName,
+            protocolInfo,
+            tokenInfo: suppliedTokenInfo,
+          })
+        : undefined,
+    [
+      vaultShares,
+      accountId,
+      networkId,
+      providerName,
+      protocolInfo,
+      suppliedTokenInfo,
+    ],
+  );
+  const tokenInfo = shareInput ? shareInput.tokenInfo : suppliedTokenInfo;
+  const hasRequiredData = tokenInfo && protocolInfo;
   const withdrawUiPolicy = earnProtocol.getWithdrawUiPolicy();
   const amountUnit =
     earnProtocol.getWithdrawAmountUnit() === 'shares' ? 'shares' : undefined;
   const supportsReceiveAssetSelection =
     withdrawUiPolicy.receiveAssetSelection === 'enabled';
   const hasWithdrawApprove = Boolean(
+    !vaultShares &&
     protocolInfo?.withdrawApprove?.approveTarget &&
     protocolInfo.withdrawApprove.tokenAddress,
   );
@@ -1139,8 +1163,7 @@ export const WithdrawSection = ({
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
       const isQueued = Boolean(useEthenaCooldown) || withdrawType === 'queued';
-      const isShareTokenWithdraw =
-        amountUnit === 'shares' || earnUtils.isUSDaiProvider({ providerName });
+      const isShareTokenWithdraw = amountUnit === 'shares';
       const notifySuccess = (result?: IUniversalWithdrawResult) => {
         onSuccess?.({
           amount,
@@ -1750,14 +1773,20 @@ export const WithdrawSection = ({
           offerSwitch={shownOfferSwitch}
           accountAddress={protocolInfo?.earnAccount?.accountAddress || ''}
           price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
-          decimals={protocolInfo?.protocolInputDecimals ?? token?.decimals}
-          balance={protocolInfo?.activeBalance || '0'}
+          decimals={
+            vaultShares
+              ? token?.decimals
+              : (protocolInfo?.protocolInputDecimals ?? token?.decimals)
+          }
+          balance={shareInput?.balance ?? (protocolInfo?.activeBalance || '0')}
           accountId={accountId}
           networkId={networkId}
           tokenSymbol={effectiveTokenSymbol}
           requestSymbol={withdrawRequestSymbol}
           amountUnit={amountUnit}
-          withdrawAssetsReady={!!selectedReceiveAsset}
+          withdrawAssetsReady={
+            shareInput ? shareInput.ready : !!selectedReceiveAsset
+          }
           withdrawAssetsStatus={withdrawAssetsStatus}
           onRetryWithdrawAssets={() => void retryWithdrawAssets()}
           tokenImageUri={token?.logoURI || fallbackTokenImageUri}

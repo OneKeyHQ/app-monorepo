@@ -129,6 +129,7 @@ import { useStakingPendingTxs } from '../../hooks/useStakingPendingTxs';
 import { shouldHandEarnWindowsToExpandTab } from '../../openExtensionEarnHomeInExpandTab';
 import { getEarnProtocol } from '../../protocols';
 import { isEarnDepositOffer } from '../../utils/availableAssetsUtils';
+import { USD_AI_USDC_PAY_KEY } from '../../utils/usdAiOtherStrategy';
 import {
   getEtherFiManagedRedeem,
   isActivationPending,
@@ -1518,6 +1519,9 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         networkId,
         symbol,
         provider: normalizedProvider.toLowerCase(), // Keep lowercase for API consistency
+        ...(routeParams.earnPayUsdc === '1'
+          ? { payKey: USD_AI_USDC_PAY_KEY }
+          : {}),
         vault,
         utm: earnUtils.normalizeEarnUtmParams(routeParams),
       };

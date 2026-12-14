@@ -3,36 +3,10 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import {
   filterUSDaiOtherStrategyProtocols,
-  seedUsdcPayKeyForUSDai,
+  getUSDaiUsdcToken,
 } from './usdAiOtherStrategy';
 
-const mockRememberPicked = jest.fn();
-const mockRefreshPicked = jest.fn();
-
-jest.mock('../pages/EarnRouter/EarnRouterPayWith', () => ({
-  rememberPickedPayTokenIfMissing: (...args: unknown[]) => {
-    mockRememberPicked(...args);
-  },
-  refreshPickedPayToken: (...args: unknown[]) => {
-    mockRefreshPicked(...args);
-  },
-}));
-
-jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
-  __esModule: true,
-  default: {
-    serviceStaking: {
-      getProtocolList: jest.fn(),
-    },
-  },
-}));
-
 describe('usdAiOtherStrategy', () => {
-  beforeEach(() => {
-    mockRememberPicked.mockReset();
-    mockRefreshPicked.mockReset();
-  });
-
   it('filters only active Arbitrum USD.AI deposit protocols', () => {
     const items = [
       {
@@ -64,17 +38,15 @@ describe('usdAiOtherStrategy', () => {
     expect(filtered[0].network.networkId).toBe('evm--42161');
   });
 
-  it('seeds Arbitrum USDC payKey and refreshes balance/price when accountId is set', async () => {
-    const key = await seedUsdcPayKeyForUSDai({
-      accountId: 'acc-1',
-      indexedAccountId: 'idx-1',
-      usdcLogoURI: 'https://example.com/usdc.png',
+  it('prefers canonical Arbitrum USDC without carrying a source account', () => {
+    const token = getUSDaiUsdcToken();
+    expect(token).toMatchObject({
+      networkId: 'evm--42161',
+      contractAddress: ArbitrumUSDC,
+      symbol: 'USDC',
+      decimals: 6,
+      isNative: false,
     });
-
-    expect(key).toBe(
-      `earn-pay-picked|evm--42161|${ArbitrumUSDC.toLowerCase()}|acc-1`,
-    );
-    expect(mockRememberPicked).toHaveBeenCalledTimes(1);
-    expect(mockRefreshPicked).toHaveBeenCalledTimes(1);
+    expect(token.payWithAccountId).toBeUndefined();
   });
 });

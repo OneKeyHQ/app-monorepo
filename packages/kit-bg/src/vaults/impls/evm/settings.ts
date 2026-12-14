@@ -335,7 +335,6 @@ const stakingConfig: IStakingConfig = {
             tokenAddress: ArbitrumUSDai,
             displayProfit: true,
             stakingWithApprove: true,
-            withdrawWithTx: true,
             claimWithTx: true,
             allowPartialWithdraw: true,
           },

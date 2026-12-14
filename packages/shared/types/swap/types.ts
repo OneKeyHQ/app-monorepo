@@ -108,6 +108,7 @@ export enum ESwapQuoteKind {
 }
 
 export enum ESwapQuoteSource {
+  EARN = 'earn',
   MARKET = 'Market',
   SWEEP = 'Sweep',
 }
