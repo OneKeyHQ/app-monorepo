@@ -76,3 +76,19 @@ export function getSwapTradePaneLayout({
   }
   return NO_PANES;
 }
+
+// Limit shows its orders in the panel beside the form, not the providers, so
+// only Swap and Bridge can drop the quote row's own provider list.
+export function isProviderListBesideForm({
+  panelShown,
+  swapTypeSwitch,
+}: {
+  panelShown: boolean;
+  swapTypeSwitch: ESwapTabSwitchType;
+}): boolean {
+  return (
+    panelShown &&
+    (swapTypeSwitch === ESwapTabSwitchType.SWAP ||
+      swapTypeSwitch === ESwapTabSwitchType.BRIDGE)
+  );
+}

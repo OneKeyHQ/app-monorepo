@@ -1,6 +1,9 @@
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
-import { getSwapTradePaneLayout } from './swapTradePaneLayout';
+import {
+  getSwapTradePaneLayout,
+  isProviderListBesideForm,
+} from './swapTradePaneLayout';
 
 type IArgs = Parameters<typeof getSwapTradePaneLayout>[0];
 
@@ -155,5 +158,40 @@ describe('getSwapTradePaneLayout', () => {
       hideSecondPane: false,
       capSinglePane: false,
     });
+  });
+});
+
+describe('isProviderListBesideForm', () => {
+  it('lists the providers beside Swap and Bridge, so their quote row need not open them', () => {
+    expect(
+      isProviderListBesideForm({
+        panelShown: true,
+        swapTypeSwitch: ESwapTabSwitchType.SWAP,
+      }),
+    ).toBe(true);
+    expect(
+      isProviderListBesideForm({
+        panelShown: true,
+        swapTypeSwitch: ESwapTabSwitchType.BRIDGE,
+      }),
+    ).toBe(true);
+  });
+
+  it('shows Limit orders beside the form, so the Limit quote row still opens the providers', () => {
+    expect(
+      isProviderListBesideForm({
+        panelShown: true,
+        swapTypeSwitch: ESwapTabSwitchType.LIMIT,
+      }),
+    ).toBe(false);
+  });
+
+  it('lists nothing beside the form while the panel is hidden', () => {
+    expect(
+      isProviderListBesideForm({
+        panelShown: false,
+        swapTypeSwitch: ESwapTabSwitchType.SWAP,
+      }),
+    ).toBe(false);
   });
 });

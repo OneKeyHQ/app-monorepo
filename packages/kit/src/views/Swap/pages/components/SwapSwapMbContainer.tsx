@@ -30,6 +30,7 @@ import SwapOrderTypeSelect from '../../components/SwapOrderTypeSelect';
 import SwapProviderListPanel from '../../components/SwapProviderListPanel';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
+import { isProviderListBesideForm } from '../../utils/swapTradePaneLayout';
 
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
@@ -221,7 +222,14 @@ const SwapSwapMbContainer = ({
         hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         // The panel beside the form already lists the providers.
-        onOpenProviderList={showProviderPanel ? undefined : onOpenProviderList}
+        onOpenProviderList={
+          isProviderListBesideForm({
+            panelShown: showProviderPanel,
+            swapTypeSwitch,
+          })
+            ? undefined
+            : onOpenProviderList
+        }
         quoteResult={quoteResult}
       />
       <SwapQuoteStockMarketStatusAlert onMarketReopen={refreshAction} />
