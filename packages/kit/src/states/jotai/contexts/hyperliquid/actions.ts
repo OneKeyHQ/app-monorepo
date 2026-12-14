@@ -3471,6 +3471,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       set,
       params: {
         assetId: number;
+        expectedAccountAddress?: string;
         formData?: ITradingFormData;
         slippage?: number;
       },
@@ -3580,6 +3581,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             const result =
               await backgroundApiProxy.serviceHyperliquidExchange.orderTrigger({
                 assetId: params.assetId,
+                expectedAccountAddress: params.expectedAccountAddress,
                 isBuy: formData.side === 'long',
                 size: resolvedSize,
                 triggerPx: formData.triggerPrice ?? '',
@@ -3607,6 +3609,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       set,
       params: {
         assetId: number;
+        expectedAccountAddress?: string;
         formData?: ITradingFormData;
       },
     ) => {
@@ -3725,6 +3728,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               await backgroundApiProxy.serviceHyperliquidExchange.placeScaleOrder(
                 {
                   assetId: params.assetId,
+                  expectedAccountAddress: params.expectedAccountAddress,
                   coin: activeTradeInstrument.coin,
                   isBuy: formData.side === 'long',
                   size: resolvedSize,
@@ -3756,6 +3760,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       set,
       params: {
         assetId: number;
+        expectedAccountAddress?: string;
         formData?: ITradingFormData;
         price?: string;
         triggerAbove?: boolean;
@@ -3922,6 +3927,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
               await backgroundApiProxy.serviceHyperliquidExchange.placeTwapOrder(
                 {
                   assetId: params.assetId,
+                  expectedAccountAddress: params.expectedAccountAddress,
                   isBuy: formData.side === 'long',
                   size: resolvedSize,
                   reduceOnly,
@@ -3952,6 +3958,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       set,
       params: {
         assetId: number;
+        expectedAccountAddress?: string;
         formData?: ITradingFormData;
         price: string;
         slippage?: number;
@@ -3991,6 +3998,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
             return await backgroundApiProxy.serviceHyperliquidExchange.placeSpotOrder(
               {
                 assetId: params.assetId,
+                expectedAccountAddress: params.expectedAccountAddress,
                 isBuy: formData.side === 'long',
                 sz: resolvedSize,
                 limitPx: params.price,
@@ -4014,7 +4022,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       set,
       params: {
         assetId: number;
-        expectedAccountAddress?: string;
+        expectedAccountAddress: string | undefined;
         reviewedMarket?: IOrderOpenParams['reviewedMarket'];
         tradingUiMode?: IPerpsTradingUiMode;
         formData?: ITradingFormData;
@@ -4030,6 +4038,9 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         actionType: EActionType.ORDER_OPEN,
         shouldShowSuccess: () => false,
         asyncFn: async () => {
+          if (!params.expectedAccountAddress) {
+            throw new OneKeyLocalError(getPerpsActiveAccountChangedMessage());
+          }
           const activeTradeInstrument = get(activeTradeInstrumentAtom());
           const instrument = resolveSubmitOrderTradeInstrument({
             activeTradeInstrument,
@@ -4078,6 +4089,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (formData.orderMode === 'twap') {
         return this.placeTwapOrder.call(set, {
           assetId: params.assetId,
+          expectedAccountAddress: params.expectedAccountAddress,
           formData,
           price: params.price,
           triggerAbove: params.twapTriggerAbove,
@@ -4087,6 +4099,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (formData.orderMode === 'scale') {
         return this.placeScaleOrder.call(set, {
           assetId: params.assetId,
+          expectedAccountAddress: params.expectedAccountAddress,
           formData,
         });
       }
@@ -4094,6 +4107,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (tradingMode === 'spot') {
         return this.placeSpotOrder.call(set, {
           assetId: params.assetId,
+          expectedAccountAddress: params.expectedAccountAddress,
           formData,
           slippage: params.slippage,
           price: params.price,
@@ -4103,6 +4117,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
       if (formData.orderMode === 'trigger') {
         return this.triggerOrder.call(set, {
           assetId: params.assetId,
+          expectedAccountAddress: params.expectedAccountAddress,
           formData,
           slippage: params.slippage,
         });

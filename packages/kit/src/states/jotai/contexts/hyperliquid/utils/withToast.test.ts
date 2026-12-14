@@ -63,6 +63,35 @@ describe('withToast', () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it('logs only reason codes when an invalid agent and its refresh both fail', async () => {
+    const diagnostic = jest
+      .spyOn(defaultLogger.perp.agentLifeCycle, 'trackReason')
+      .mockImplementation((params) => params);
+    try {
+      const error = new Error(
+        'User or API Wallet fixture_address does not exist',
+      );
+      mockCheckStatus.mockRejectedValueOnce(
+        new Error('fixture_body fixture_signature'),
+      );
+      await expect(
+        withToast({
+          actionType: EActionType.PLACE_ORDER,
+          asyncFn: async () => {
+            throw error;
+          },
+        }),
+      ).rejects.toBe(error);
+      await waitFor(() => expect(diagnostic).toHaveBeenCalledTimes(2));
+      expect(diagnostic.mock.calls).toEqual([
+        [{ reason: 'runtime_invalid_agent_error' }],
+        [{ reason: 'runtime_invalid_agent_recovery_failed' }],
+      ]);
+    } finally {
+      diagnostic.mockRestore();
+    }
+  });
+
   it.each([true, false])(
     'shows an order result after a loading card (in place=%s)',
     async (canSettle) => {
@@ -179,11 +208,6 @@ describe('withToast', () => {
         expect(settle).not.toHaveBeenCalled();
         expect(diagnostic).toHaveBeenCalledWith({
           reason: 'runtime_handle_error_failed',
-          statusDetails: {
-            errorMessage: getterThrows
-              ? 'Unable to format error'
-              : expect.any(String),
-          },
         });
       } finally {
         diagnostic.mockRestore();

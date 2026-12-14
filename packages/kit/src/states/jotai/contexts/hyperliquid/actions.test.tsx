@@ -2892,6 +2892,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
         try {
           await result.current.current.submitOrder({
             assetId: 0,
+            expectedAccountAddress: accountAddress,
             price: '100',
             formData: {
               ...store.get(tradingFormAtom()),
@@ -2906,6 +2907,11 @@ describe('useHyperliquidActions.loadTwapData', () => {
       });
 
       expect(mockPlaceTwapOrder).toHaveBeenCalledTimes(isSubmitted ? 1 : 0);
+      if (isSubmitted) {
+        expect(mockPlaceTwapOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ expectedAccountAddress: accountAddress }),
+        );
+      }
       expect(failure === undefined).toBe(isSubmitted);
     },
   );
@@ -2948,6 +2954,7 @@ describe('useHyperliquidActions.loadTwapData', () => {
       try {
         await result.current.current.submitOrder({
           assetId: 0,
+          expectedAccountAddress: accountAddress,
           price: '100',
           formData: {
             ...store.get(tradingFormAtom()),

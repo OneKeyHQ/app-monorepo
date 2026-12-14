@@ -1371,9 +1371,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeScaleOrder(
-    params: IPlaceScaleOrderParams,
-  ): Promise<IOrderResponse> {
+  async placeScaleOrder({
+    expectedAccountAddress,
+    ...params
+  }: IPlaceScaleOrderParams &
+    IOrderAccountGuardOptions): Promise<IOrderResponse> {
     await this.checkAccountCanTrade();
     if (!this._account) {
       throw new OneKeyLocalError(
@@ -1424,6 +1426,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'multiOrder',
+          expectedAccountAddress,
           originalParams: params,
           extra: {
             orderCount: orders.length,
@@ -1456,7 +1459,10 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeSpotOrder(params: ISpotOrderParams): Promise<IOrderResponse> {
+  async placeSpotOrder({
+    expectedAccountAddress,
+    ...params
+  }: ISpotOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
     await this.checkAccountCanTrade();
     if (
       typeof params.assetId !== 'number' ||
@@ -1496,6 +1502,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'placeSpotOrder',
+          expectedAccountAddress,
           originalParams: params,
           extra: {
             isMarket,
@@ -1513,7 +1520,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
   @backgroundMethod()
   async orderOpen(
-    params: IOrderOpenParams,
+    { expectedAccountAddress, ...params }: IOrderOpenParams,
     options: IOrderAccountGuardOptions = {},
   ): Promise<IOrderResponse> {
     await this.checkAccountCanTrade();
@@ -1608,7 +1615,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           reviewedMarket: params.reviewedMarket,
           tradingUiMode: params.tradingUiMode ?? 'pro',
           expectedAccountAddress:
-            options.expectedAccountAddress ?? params.expectedAccountAddress,
+            options.expectedAccountAddress ?? expectedAccountAddress,
           originalParams: params,
           extra: {
             hasTp: Boolean(params.tpTriggerPx),
@@ -1629,7 +1636,10 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async orderTrigger(params: ITriggerOrderParams): Promise<IOrderResponse> {
+  async orderTrigger({
+    expectedAccountAddress,
+    ...params
+  }: ITriggerOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
     await this.checkAccountCanTrade();
     try {
       const { isMarket } = mapTriggerOrderType(params.triggerOrderType);
@@ -1687,6 +1697,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'orderTrigger',
+          expectedAccountAddress,
           originalParams: params,
           extra: {
             triggerOrderType: params.triggerOrderType,
@@ -1897,9 +1908,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeTwapOrder(
-    params: IPlaceTwapOrderParams,
-  ): Promise<ITwapOrderResponse> {
+  async placeTwapOrder({
+    expectedAccountAddress,
+    ...params
+  }: IPlaceTwapOrderParams &
+    IOrderAccountGuardOptions): Promise<ITwapOrderResponse> {
     const expectedClient = this._exchangeClient;
     await this.checkAccountCanTrade();
 
@@ -2022,7 +2035,10 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
             s: stopPrice ?? null,
           }
         : undefined;
-    const client = await this.getExchangeClientForTrading({ expectedClient });
+    const client = await this.getExchangeClientForTrading({
+      expectedAccountAddress,
+      expectedClient,
+    });
     const requestPayload = {
       twap: {
         assetId: params.assetId,

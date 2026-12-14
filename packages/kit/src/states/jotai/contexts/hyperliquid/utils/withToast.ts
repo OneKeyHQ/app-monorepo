@@ -50,14 +50,6 @@ function extractErrorMessage(error: unknown): string {
   return extractRawErrorMessage(error);
 }
 
-function formatDiagnosticError(error: unknown): string {
-  try {
-    return String(error instanceof Error ? error.message : error);
-  } catch {
-    return 'Unable to format error';
-  }
-}
-
 async function resolveErrorToastTitle(
   error: unknown,
   errorMessage: string,
@@ -71,19 +63,13 @@ async function resolveErrorToastTitle(
       case EErrorType.INVALID_AGENT: {
         defaultLogger.perp.agentLifeCycle.trackReason({
           reason: 'runtime_invalid_agent_error',
-          statusDetails: {
-            errorMessage,
-          },
         });
         // The order may belong to a previous account. Never authorize on error.
         void backgroundApiProxy.serviceHyperliquid
           .checkPerpsAccountStatus({ refreshAgentOnly: true })
-          .catch((e: unknown) => {
+          .catch(() => {
             defaultLogger.perp.agentLifeCycle.trackReason({
               reason: 'runtime_invalid_agent_recovery_failed',
-              statusDetails: {
-                errorMessage: formatDiagnosticError(e),
-              },
             });
           });
         break;
@@ -168,13 +154,10 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
         );
         showResult('error', { title: title ?? fallbackTitle });
       })
-      .catch((e: unknown) => {
+      .catch(() => {
         loadingToast?.close();
         defaultLogger.perp.agentLifeCycle.trackReason({
           reason: 'runtime_handle_error_failed',
-          statusDetails: {
-            errorMessage: formatDiagnosticError(e),
-          },
         });
       });
     throw error;

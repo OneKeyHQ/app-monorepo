@@ -105,6 +105,7 @@ function useOrderConfirmWithMarketDataFreshness({
 
   const handleConfirm = useCallback(
     async (overrideSide?: 'long' | 'short') => {
+      const expectedAccountAddress = currentUser?.accountAddress ?? undefined;
       if (shouldBlockForMarketData) {
         const blocked =
           getPerpsMarketDataBlockedMessageIds(marketDataFreshness);
@@ -199,6 +200,7 @@ function useOrderConfirmWithMarketDataFreshness({
         try {
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
+            expectedAccountAddress,
             formData: formDataSnapshot,
             price: '0', // not used for trigger orders
           });
@@ -348,6 +350,7 @@ function useOrderConfirmWithMarketDataFreshness({
         try {
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
+            expectedAccountAddress,
             formData: effectiveFormData,
             price: referencePrice.toFixed(),
           });
@@ -539,6 +542,7 @@ function useOrderConfirmWithMarketDataFreshness({
         try {
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
+            expectedAccountAddress,
             formData: effectiveFormData,
             price: twapReferencePriceBN.toFixed(),
             twapTriggerAbove: triggerAbove,
@@ -623,6 +627,7 @@ function useOrderConfirmWithMarketDataFreshness({
       try {
         await hyperliquidActions.current.submitOrder({
           assetId: activeTradeInstrument.assetId,
+          expectedAccountAddress,
           formData: effectiveFormData,
           price:
             effectiveFormData.type === 'market'

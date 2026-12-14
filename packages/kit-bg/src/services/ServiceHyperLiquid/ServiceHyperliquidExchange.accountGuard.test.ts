@@ -13,6 +13,7 @@ import type {
   IOrderRequest,
   IOrderResponse,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
+import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 import type { IBuilderFeeRequest } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
@@ -364,6 +365,59 @@ describe('ServiceHyperliquidExchange account guard', () => {
     type: 'limit' as const,
     expectedAccountAddress: ADDRESS_A,
   };
+
+  it('rejects Pro orders confirmed before the background switched accounts', async () => {
+    await switchTo(ADDRESS_B);
+    const order = {
+      expectedAccountAddress: ADDRESS_A,
+      assetId: 0,
+      isBuy: true,
+      size: '1',
+      reduceOnly: false,
+    };
+    await expect(service.orderOpen(confirmedOrder)).rejects.toThrow(
+      accountChangedMessage,
+    );
+    await expect(
+      service.placeSpotOrder({
+        ...order,
+        assetId: 10_001,
+        sz: order.size,
+        limitPx: '100',
+        orderType: 'limit',
+      }),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.orderTrigger({
+        ...order,
+        triggerPx: '100',
+        triggerOrderType: ETriggerOrderType.TRIGGER_MARKET,
+        tpsl: 'tp',
+      }),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.placeScaleOrder({
+        ...order,
+        coin: 'BTC',
+        lowerPrice: '100',
+        upperPrice: '110',
+        orderCount: 2,
+      }),
+    ).rejects.toThrow(accountChangedMessage);
+    await expect(
+      service.placeTwapOrder({
+        ...order,
+        referencePrice: '100',
+        markPrice: '100',
+        minutes: 5,
+        randomize: false,
+      }),
+    ).rejects.toThrow(accountChangedMessage);
+    for (const client of mockExchangeClients) {
+      expect(client.order).not.toHaveBeenCalled();
+      expect(client.twapOrder).not.toHaveBeenCalled();
+    }
+  });
 
   it.each([
     ['order', 'signing mode'],
