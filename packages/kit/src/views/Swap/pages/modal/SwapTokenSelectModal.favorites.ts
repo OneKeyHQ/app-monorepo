@@ -231,18 +231,6 @@ export function findSwapFavoriteToken(
   );
 }
 
-/** Token metadata without the fields that belong to one account. */
-export function stripSwapTokenAccountFields(token: ISwapToken): ISwapToken {
-  const {
-    balanceParsed: _balanceParsed,
-    fiatValue: _fiatValue,
-    accountAddress: _accountAddress,
-    reservationValue: _reservationValue,
-    ...metadata
-  } = token;
-  return metadata;
-}
-
 export type ISwapFavoriteGroupMember = {
   token: ISwapToken;
   issuer?: string;
