@@ -20,6 +20,24 @@
         "reason": "Browser shim for node-fetch delegates directly to native Fetch API globals."
       }
     },
+    "@onekeyhq/core>tronweb": {
+      "globals": {
+        "TronWebProto": "write",
+        "proto": "write"
+      },
+      "meta": {
+        "reason": "tronweb registers generated TronWebProto and proto protobuf namespaces onto globalThis via goog.exportSymbol."
+      }
+    },
+    "@onekeyhq/core>tronweb>google-protobuf": {
+      "globals": {
+        "proto": "write",
+        "proto.google.protobuf": false
+      },
+      "meta": {
+        "reason": "google-protobuf exports generated proto.google.protobuf.* namespaces onto globalThis via goog.exportSymbol, requiring writable top-level proto instead of a read-only nested endowment shell."
+      }
+    },
     "@onekeyhq/shared>posthog-js": {
       "globals": {
         "addEventListener": true,
@@ -27,6 +45,16 @@
       },
       "meta": {
         "reason": "posthog-js registers lifecycle listeners through a window alias parameter that static policy inference cannot trace."
+      }
+    },
+    "external:../../node_modules/engine.io-client/build/esm/globalThis.browser.js": {
+      "globals": {
+        "WebSocket": true,
+        "clearTimeout": true,
+        "setTimeout": true
+      },
+      "meta": {
+        "reason": "engine.io-client re-exports its Compartment globalThis to util.js (setTimeout/clearTimeout) and websocket-constructor.browser.js (WebSocket), which static policy inference cannot trace across modules."
       }
     },
     "external:../../node_modules/engine.io-client/build/esm/util.js": {

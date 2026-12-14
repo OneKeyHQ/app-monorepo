@@ -969,13 +969,24 @@ export function hydrateContextColdStartCacheForProvider({
         const { EAppEventBusNames: busNames, appEventBus: bus } =
           require('@onekeyhq/shared/src/eventBus/appEventBus') as typeof import('@onekeyhq/shared/src/eventBus/appEventBus');
         bus.once(busNames.HomePageReady, () => {
-          delete (globalThis as any).__ONEKEY_CTX_ATOM_SNAPSHOT__;
-          delete (globalThis as any).__ONEKEY_CTX_SNAPSHOT_CLEANUP_SCHEDULED__;
+          try {
+            // Assign undefined instead of `delete` so compartments with
+            // non-configurable globalThis descriptors (e.g. LavaMoat) do not throw.
+            (globalThis as any).__ONEKEY_CTX_ATOM_SNAPSHOT__ = undefined;
+            (globalThis as any).__ONEKEY_CTX_SNAPSHOT_CLEANUP_SCHEDULED__ =
+              undefined;
+          } catch {
+            /* best-effort */
+          }
         });
       } catch {
         // Fallback: clean up after 10s if event bus unavailable
         setTimeout(() => {
-          delete (globalThis as any).__ONEKEY_CTX_ATOM_SNAPSHOT__;
+          try {
+            (globalThis as any).__ONEKEY_CTX_ATOM_SNAPSHOT__ = undefined;
+          } catch {
+            /* best-effort */
+          }
         }, 10_000);
       }
     }

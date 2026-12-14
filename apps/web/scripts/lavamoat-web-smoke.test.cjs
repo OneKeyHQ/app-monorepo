@@ -193,8 +193,17 @@ test('lit-symbol-metadata staticShim warms up Symbol.metadata before hardenIntri
     if (typeof Symbol.metadata !== 'symbol') {
       throw new Error('Symbol.metadata must be pre-initialized as a symbol');
     }
-    // Simulate @lit/reactive-element lazy initialization after lockdown.
+    // Simulate @lit/reactive-element lazy initialization after lockdown,
+    // both on main realm and inside a Compartment sharing frozen Symbol.
     Symbol.metadata ??= Symbol('metadata');
+    const c = new Compartment({ Symbol });
+    if (typeof c.globalThis.Symbol.metadata !== 'symbol') {
+      throw new Error('Compartment Symbol.metadata must be a symbol');
+    }
+    if (!Object.isFrozen(c.globalThis.Symbol)) {
+      throw new Error('Compartment Symbol must remain frozen');
+    }
+    c.globalThis.Symbol.metadata ??= c.globalThis.Symbol('metadata');
   `;
   execFileSync(process.execPath, ['-e', script], {
     cwd: REPO_ROOT,

@@ -37,7 +37,7 @@ const {
   entries,
 } = Object;
 
-const { Proxy, Math, Date, Float32Array, Float64Array } = globalThis;
+const { Proxy, Math, Date, Float32Array, Float64Array, Symbol } = globalThis;
 const { harden } = globalThis;
 
 const sharedCompartmentEndowments = { Math, Date };
@@ -46,6 +46,9 @@ if (typeof Float32Array === 'function') {
 }
 if (typeof Float64Array === 'function') {
   sharedCompartmentEndowments.Float64Array = Float64Array;
+}
+if (typeof Symbol === 'function' && typeof Symbol.metadata === 'symbol') {
+  sharedCompartmentEndowments.Symbol = Symbol;
 }
 
 const knownWritableFields = new Set();
