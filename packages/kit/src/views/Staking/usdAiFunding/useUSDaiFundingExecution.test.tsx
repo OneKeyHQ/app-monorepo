@@ -1,0 +1,210 @@
+/** @jest-environment jsdom */
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+import { USD_AI_ARBITRUM_ADDRESSES, createUSDaiFundingPlan } from './planner';
+import { DEFAULT_USD_AI_ROUTE_LOGOS, usdAiScope } from './usdAiFundingStore';
+import { useUSDaiFundingExecution } from './useUSDaiFundingExecution';
+
+import type { IEarnFundingGroupRecord } from '../../Earn/pages/EarnRouter/earnFundingRegistry';
+
+const mockBeforeSwap = jest.fn(async () => true);
+const mockValidate = jest.fn(async () => true);
+const mockSuccess = jest.fn();
+const mockBalance = jest.fn<Promise<string | undefined>, [unknown]>();
+const mockSwap = jest.fn(async () => ({ signedTx: { txid: 'swap' } }));
+const mockSend = jest.fn(async ({ kind }: { kind: string }) => ({
+  txId: kind,
+}));
+const mockRelease = jest.fn<void, unknown[]>();
+const mockAllowance = jest.fn(async () => ({ approveAmounted: '100' }));
+let mockRows: IEarnFundingGroupRecord[];
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceSwap: {
+      fetchApproveAllowanceForDisplay: () => mockAllowance(),
+    },
+  },
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
+  useSignatureConfirm: () => ({}),
+}));
+jest.mock('../../Earn/tasks/taskAccount', () => ({
+  isTaskAccountCurrent: async () => true,
+}));
+jest.mock('../../Earn/pages/EarnRouter/earnFundingRegistry', () => ({
+  useEarnFundingGroup: () => mockRows,
+  listEarnFundingGroup: async () => mockRows,
+  refreshEarnFunding: async () => undefined,
+  reserveEarnFunding: () => ({}),
+  holdEarnFundingSend: async () => () => undefined,
+  releaseEarnFunding: (...args: unknown[]) => mockRelease(...args),
+}));
+jest.mock('../../Earn/pages/EarnRouter/earnRouterSwapHistory', () => ({
+  createEarnSwapRecovery: () => ({}),
+}));
+jest.mock('../../Earn/pages/EarnRouter/earnRouterSwap', () => ({
+  readEarnSwapBalance: (params: unknown) => mockBalance(params),
+  fetchEarnSwapQuote: async () => ({ minToAmount: '88', toAmount: '90' }),
+  prepareEarnSwap: async () => ({}),
+  confirmEarnSwap: () => mockSwap(),
+}));
+jest.mock('./usdAiSend', () => ({
+  USDaiCancelled: class extends Error {},
+  sendUSDaiContinuation: (params: { kind: string }) => mockSend(params),
+}));
+jest.mock('./usdAiSettlement', () => ({
+  settleUSDaiStep: async ({ kind }: { kind: string }) => ({
+    txId: kind,
+    credit: kind === 'swap' ? '89.012345' : '88.000000000000000001',
+  }),
+}));
+
+const route = 'route_c_pyusd_mint';
+const amount = '100';
+const { pyusd, usdAi, sUSDai } = USD_AI_ARBITRUM_ADDRESSES;
+const initialProps = {
+  accountId: 'payer',
+  accountAddress: '0x1111111111111111111111111111111111111111',
+  networkId: 'evm--42161',
+  vault: sUSDai,
+  logos: DEFAULT_USD_AI_ROUTE_LOGOS,
+  currencyInfo: { id: 'usd', symbol: '$' },
+  isPaymentIntentCurrent: () => true,
+  beforeSwap: mockBeforeSwap,
+  validateStakeAmount: mockValidate,
+  onSuccess: mockSuccess,
+};
+
+function fund(step: Parameters<typeof usdAiScope>[1]) {
+  const record = createUSDaiFundingPlan({
+    ...initialProps,
+    id: 'fixture',
+    route,
+    amount,
+  });
+  mockRows = [
+    {
+      scope: usdAiScope(record, step),
+      funding: { status: 'funded', txId: step, receivedAmount: '99' },
+    },
+  ];
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockRows = [];
+  mockBalance.mockResolvedValue('100');
+});
+
+it('keeps the risk gate without checking direct sUSDai shares as a deposit', async () => {
+  const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+  const submit = () =>
+    result.current.execute({ route: 'route_a_direct_susdai', amount });
+  mockBeforeSwap.mockResolvedValueOnce(false);
+  await act(submit);
+  expect(mockSwap).not.toHaveBeenCalled();
+  await act(submit);
+  expect(mockBeforeSwap).toHaveBeenCalledWith();
+  expect(mockSwap).toHaveBeenCalledTimes(1);
+  expect(mockValidate).not.toHaveBeenCalled();
+  expect(mockSend).not.toHaveBeenCalled();
+  expect(mockSuccess).toHaveBeenCalledTimes(1);
+});
+
+it('checks each settled route C input, even when no approval is needed', async () => {
+  const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+  await act(() => result.current.execute({ route, amount }));
+  expect(mockValidate.mock.calls).toEqual([
+    ['89.012345', { stakeType: 'mint', inputTokenAddress: pyusd }],
+    [
+      '88.000000000000000001',
+      { stakeType: 'normal', inputTokenAddress: usdAi },
+    ],
+  ]);
+  expect(mockSend).toHaveBeenCalledTimes(2);
+  expect(mockSuccess).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['swap', pyusd, '89.1234567', '89.123456', 'mint_usdai'],
+  [
+    'mint_usdai',
+    usdAi,
+    '89.123456789012345678',
+    '89.123456789012345678',
+    'stake',
+  ],
+  ['mint_usdai', usdAi, '113', '99', 'stake'],
+] as const)(
+  'shows and validates spendable %s credit for %s with balance %s',
+  async (step, address, balance, expected, kind) => {
+    fund(step);
+    mockBalance.mockResolvedValue(balance);
+    const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+    await waitFor(() => expect(result.current.resumeAmount).toBe(expected));
+    expect(mockBalance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        token: expect.objectContaining({ contractAddress: address }),
+      }),
+    );
+    expect(result.current.progress).toMatchObject({
+      kind: 'resume',
+      amount: '99',
+    });
+    await act(() => result.current.execute({ route, amount }));
+    expect(mockBeforeSwap).toHaveBeenCalledWith();
+    expect(mockValidate).toHaveBeenNthCalledWith(1, expected, {
+      inputTokenAddress: address,
+      stakeType: step === 'swap' ? 'mint' : 'normal',
+    });
+    expect(mockSwap).not.toHaveBeenCalled();
+    expect(mockSend).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ kind, amount: expected }),
+    );
+    expect(mockSuccess).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('requires confirmation again after a balance change and stops before approval on a provider alert', async () => {
+  fund('swap');
+  const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+  await waitFor(() => expect(result.current.resumeAmount).toBe('99'));
+  mockBalance.mockResolvedValue('83');
+  await act(() => result.current.execute({ route, amount }));
+  expect(result.current.resumeAmount).toBe('83');
+  expect(mockBeforeSwap).not.toHaveBeenCalled();
+  mockValidate.mockResolvedValueOnce(false);
+  await act(() => result.current.execute({ route, amount }));
+  expect(mockValidate).toHaveBeenCalledWith(
+    '83',
+    expect.objectContaining({ stakeType: 'mint' }),
+  );
+  expect(mockAllowance).not.toHaveBeenCalled();
+  expect(mockSend).not.toHaveBeenCalled();
+  expect(mockSwap).not.toHaveBeenCalled();
+});
+
+it.each(['0', undefined])(
+  'allows only retry or dismissal when the balance is %s',
+  async (balance) => {
+    fund('mint_usdai');
+    mockBalance.mockResolvedValue(balance);
+    const { result } = renderHook(useUSDaiFundingExecution, { initialProps });
+    await waitFor(() =>
+      expect(result.current.resumeAmount).toBe(balance ? '' : null),
+    );
+    await act(() => result.current.execute({ route, amount }));
+    expect(mockSwap).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockRelease).not.toHaveBeenCalled();
+    await act(() => result.current.execute({ route, amount, dismiss: true }));
+    expect(mockRelease).toHaveBeenCalledWith(
+      mockRows[0].scope,
+      'mint_usdai',
+      'funded',
+    );
+  },
+);

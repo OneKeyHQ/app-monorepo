@@ -4,6 +4,10 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { buildMarketExecutionPayload } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/marketBuildExecutionUtils';
 import { checkSwapLatestBalanceSufficient } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceUtils';
+import type {
+  IUSDaiSwapRequest,
+  IVerifiedUSDaiSwap,
+} from '@onekeyhq/kit-bg/src/services/ServiceSwap/usdAiSwap';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { isWalletSignRejection } from '@onekeyhq/shared/src/errors/utils/errorUtils';
@@ -315,13 +319,15 @@ async function prepareEarnSwapApprovals({
   fromToken,
   amount,
   account,
+  verifiedSpender,
 }: {
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
   amount: string;
   account: IEarnSwapAccount;
+  verifiedSpender?: string;
 }): Promise<IApproveInfo[]> {
-  const spender = getEarnSwapSpender(fromToken, quote);
+  const spender = verifiedSpender ?? getEarnSwapSpender(fromToken, quote);
   if (spender === null) return [];
   if (!spender) {
     throw new EarnSwapError('unsupported');
@@ -355,6 +361,7 @@ async function prepareEarnSwapApprovals({
 }
 
 export type IEarnSwapPrepared = {
+  verifiedUSDaiSwap?: IVerifiedUSDaiSwap;
   buildRes: IFetchBuildTxResponse;
   execution: Awaited<ReturnType<typeof buildMarketExecutionPayload>>;
   approvesInfo: IApproveInfo[];
@@ -606,6 +613,15 @@ export function confirmEarnSwap({
             ? swapTx.uuid
             : undefined;
         if (swapRecovery && !swapTxId) throw new EarnSwapError('unknown');
+        if (prepared.verifiedUSDaiSwap) {
+          if (!txs) throw new EarnSwapError('unsupported');
+          await backgroundApiProxy.serviceSwap.assertUSDaiSwapBatch({
+            verified: prepared.verifiedUSDaiSwap,
+            approvalCount: prepared.approvesInfo.length,
+            unsignedTxs: txs,
+          });
+          assertOpen();
+        }
         await startClaim();
         assertOpen();
         await assertEarnSwapSendAllowed(prepared, signal);
@@ -696,7 +712,9 @@ export async function prepareEarnSwap({
   account,
   toAccount,
   source,
+  usdAiRoute,
 }: {
+  usdAiRoute?: IUSDaiSwapRequest['route'];
   source?: ESwapQuoteSource;
   quote: IFetchQuoteResult;
   fromToken: ISwapToken;
@@ -806,14 +824,28 @@ export async function prepareEarnSwap({
   ) {
     throw new EarnSwapError('unsupported');
   }
+  const verifiedUSDaiSwap = usdAiRoute
+    ? await backgroundApiProxy.serviceSwap.verifyUSDaiSwap({
+        route: usdAiRoute,
+        accountId: account.accountId,
+        networkId: account.networkId,
+        owner: account.address,
+        amount,
+        quote,
+        build: buildRes.result,
+        encodedTx: execution.encodedTx,
+      })
+    : undefined;
   const approvesInfo = await prepareEarnSwapApprovals({
     quote: approvalQuote,
+    verifiedSpender: verifiedUSDaiSwap?.spender,
     fromToken,
     amount,
     account,
   });
   return {
     buildRes,
+    verifiedUSDaiSwap,
     execution,
     approvesInfo,
     payer: account,

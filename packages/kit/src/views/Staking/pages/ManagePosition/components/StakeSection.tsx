@@ -171,6 +171,7 @@ import type {
 } from './ManagePositionContent';
 import type { IWithdrawSuccessInfo } from './WithdrawSection';
 import type { IManagePageV2ReceiveInputConfig } from '../../../components/ManagePageV2ReceiveInput';
+import type { IUSDaiStakeInput } from '../../../usdAiFunding/types';
 
 function isSameStakeAsset(a: IEarnTokenItem, b: IEarnTokenItem) {
   return (
@@ -1520,6 +1521,11 @@ const StakeSectionContent = ({
     stakeAssetsList.status === 'error',
   );
   const isStakeAssetReady =
+    earnProtocol.supportsStakeAsset({
+      networkId,
+      vault: protocolInfo?.vault,
+      token: effectiveStakeTokenInfo?.token,
+    }) &&
     (!canPayWith ||
       isSwapPath ||
       stakeAssetPolicy.selection === 'fixed' ||
@@ -2245,32 +2251,39 @@ const StakeSectionContent = ({
   );
 
   const ensureRiskAccepted = useEarnRiskWarningGate();
-  // Before a swap is sent: the provider's risk notice, then its own check of
-  // what will reach it, so swapped tokens are never left without a deposit
-  const handleBeforeSwap = useCallback(
-    async (expectedAmount: string) => {
-      if (protocolExecutesStake) {
-        Toast.error({
-          title: intl.formatMessage({ id: ETranslations.global_not_available }),
-        });
-        return false;
-      }
-      if (!destinationKey || (await refreshEarnFunding(destinationKey))) {
-        Toast.error({
-          title: intl.formatMessage({
-            id: ETranslations.earn_pending_transactions_data_out_of_sync,
-          }),
-        });
-        return false;
-      }
-      const isAccepted = await ensureRiskAccepted({
-        provider: providerName,
-        symbol: depositSymbol,
-        networkId,
+  const handleBeforeFunding = useCallback(async () => {
+    if (protocolExecutesStake) {
+      Toast.error({
+        title: intl.formatMessage({ id: ETranslations.global_not_available }),
       });
-      if (!isAccepted) {
-        return false;
-      }
+      return false;
+    }
+    if (!destinationKey || (await refreshEarnFunding(destinationKey))) {
+      Toast.error({
+        title: intl.formatMessage({
+          id: ETranslations.earn_pending_transactions_data_out_of_sync,
+        }),
+      });
+      return false;
+    }
+    return ensureRiskAccepted({
+      provider: providerName,
+      symbol: depositSymbol,
+      networkId,
+    });
+  }, [
+    depositSymbol,
+    destinationKey,
+    ensureRiskAccepted,
+    intl,
+    networkId,
+    protocolExecutesStake,
+    providerName,
+  ]);
+  // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
+  // and its provider checks the balance of each actual input after settlement.
+  const validateStakeAmount = useCallback(
+    async (expectedAmount: string, usdAiInput?: IUSDaiStakeInput) => {
       let failure: string | undefined;
       const failureMessage = (value: unknown) =>
         typeof value === 'string' && value.trim()
@@ -2300,7 +2313,7 @@ const StakeSectionContent = ({
           const response = await backgroundApiProxy.serviceStaking.checkAmount({
             accountId,
             networkId,
-            symbol: stakeRequestSymbol || depositSymbol,
+            symbol: usdAiInput ? 'USDai' : stakeRequestSymbol || depositSymbol,
             provider: providerName,
             action: ECheckAmountActionType.STAKING,
             amount: expectedAmount,
@@ -2310,7 +2323,10 @@ const StakeSectionContent = ({
               ? protocolInfo?.vault || ''
               : undefined,
             withdrawAll: false,
-            stakeType: stakeType,
+            stakeType: usdAiInput?.stakeType ?? stakeType,
+            ...(usdAiInput
+              ? { inputTokenAddress: usdAiInput.inputTokenAddress }
+              : {}),
             // Pendle's buy with the token the swap brings, checked as its own
             // form checks a buy
             ...(isPendleProvider && tokenInfo?.token
@@ -2348,21 +2364,23 @@ const StakeSectionContent = ({
       accountId,
       borrowApiCtx.borrowApiParams,
       depositSymbol,
-      destinationKey,
-      ensureRiskAccepted,
       intl,
       isBorrowStake,
       isPendleProvider,
       stakeType,
       networkId,
       pendleSlippage,
-      protocolExecutesStake,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
       stakeRequestSymbol,
       tokenInfo?.token,
     ],
+  );
+  const handleBeforeSwap = useCallback(
+    async (expectedAmount: string) =>
+      (await handleBeforeFunding()) && validateStakeAmount(expectedAmount),
+    [handleBeforeFunding, validateStakeAmount],
   );
   // The balance the swap left, read on chain, until the page's own catches up
   const handoffBalance = useMemo(() => {
@@ -2834,7 +2852,8 @@ const StakeSectionContent = ({
           initialAmount={inputStartAmount}
           onAmountChange={handleAmountChange}
           onRefreshBalance={handleRefreshPayBalance}
-          beforeSwap={handleBeforeSwap}
+          beforeSwap={handleBeforeFunding}
+          validateStakeAmount={validateStakeAmount}
           offerSwitch={offerSwitch}
           isDisabled={
             isDisabled ||

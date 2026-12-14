@@ -1,0 +1,211 @@
+import { Interface } from '@ethersproject/abi';
+import BigNumber from 'bignumber.js';
+
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  ArbitrumPYUSD,
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import type {
+  IStakeBaseParams,
+  IStakeClaimBaseParams,
+  IWithdrawBaseParams,
+} from '@onekeyhq/shared/types/staking';
+
+const vault = ArbitrumSUSDai.toLowerCase();
+const usdAi = ArbitrumUSDai.toLowerCase();
+const mintCall = new Interface(['function deposit(uint256,address)']);
+const staking = new Interface([
+  'function deposit(uint256,address,uint256,uint16)',
+  'function requestRedeem(uint256,address,address)',
+  'function redeem(uint256,address,address)',
+  'function maxRedeem(address) view returns (uint256)',
+  'function maxWithdraw(address) view returns (uint256)',
+  'function convertToShares(uint256) view returns (uint256)',
+]);
+
+function invalid(): never {
+  throw new OneKeyLocalError('Unexpected USD.AI transaction');
+}
+
+function units(amount: string, decimals = 18) {
+  const raw = new BigNumber(amount).shiftedBy(decimals);
+  if (!raw.isInteger() || !raw.gt(0) || raw.gte('1e78')) invalid();
+  return raw.toFixed();
+}
+
+// Capture primitives before the wallet can edit gas and nonce. Fee changes
+// must never change the call or attach an EIP-7702 authorization.
+export function captureUSDaiCall(tx: unknown) {
+  if (
+    !tx ||
+    typeof tx !== 'object' ||
+    !('from' in tx) ||
+    typeof tx.from !== 'string' ||
+    !/^0x[\da-f]{40}$/i.test(tx.from) ||
+    !('to' in tx) ||
+    typeof tx.to !== 'string' ||
+    !('value' in tx) ||
+    typeof tx.value !== 'string' ||
+    !/^(?:0x)?0+$/i.test(tx.value) ||
+    ('chainId' in tx &&
+      tx.chainId !== undefined &&
+      Number(tx.chainId) !== 42_161) ||
+    ('authorizationList' in tx && tx.authorizationList !== undefined) ||
+    ('customData' in tx && tx.customData !== undefined) ||
+    ('type' in tx &&
+      tx.type !== undefined &&
+      ![0, 1, 2].includes(Number(tx.type))) ||
+    !('data' in tx) ||
+    typeof tx.data !== 'string' ||
+    !/^0x[\da-f]{136,264}$/i.test(tx.data) ||
+    ('input' in tx && tx.input !== undefined && tx.input !== tx.data)
+  )
+    invalid();
+  const to = tx.to.toLowerCase();
+  if (to !== vault && to !== usdAi) invalid();
+  return { from: tx.from.toLowerCase(), to, data: tx.data.toLowerCase() };
+}
+
+export function verifyUSDaiCall(
+  tx: unknown,
+  identity: { networkId: string; accountAddress: string },
+  mint: boolean,
+  amount: string,
+  reviewedData?: string,
+) {
+  const { from, to, data } = captureUSDaiCall(tx);
+  if (
+    identity.networkId !== getNetworkIdsMap().arbitrum ||
+    from !== identity.accountAddress.toLowerCase() ||
+    to !== (mint ? usdAi : vault) ||
+    data.length !== (mint ? 138 : 266) ||
+    (reviewedData !== undefined && data !== reviewedData)
+  )
+    invalid();
+  const raw = units(amount, mint ? 6 : 18);
+  const args = [raw, from];
+  if (!mint) {
+    const [, , minShares, referral]: readonly unknown[] =
+      staking.decodeFunctionData('deposit', data);
+    if (
+      !new BigNumber(String(minShares)).gt(0) ||
+      typeof referral !== 'number' ||
+      referral <= 0
+    )
+      invalid();
+    args.push(String(minShares), String(referral));
+  }
+  if (data !== (mint ? mintCall : staking).encodeFunctionData('deposit', args))
+    invalid();
+  return data;
+}
+
+type IUSDaiRequest =
+  | { action: 'stake'; params: IStakeBaseParams }
+  | { action: 'withdraw'; params: IWithdrawBaseParams }
+  | { action: 'claim'; params: IStakeClaimBaseParams };
+
+export async function verifyUSDaiTransaction(
+  request: IUSDaiRequest,
+  accountAddress: string,
+  tx: unknown,
+  readVault: (to: string, data: string) => Promise<unknown>,
+) {
+  const { networkId } = request.params;
+  const requestedVault =
+    request.action === 'claim'
+      ? request.params.vault
+      : request.params.protocolVault;
+  const owner = accountAddress.toLowerCase();
+  const call = captureUSDaiCall(tx);
+  if (
+    networkId !== getNetworkIdsMap().arbitrum ||
+    requestedVault?.toLowerCase() !== vault ||
+    call.from !== owner
+  )
+    invalid();
+
+  async function read(method: string, arg: string) {
+    const result = await readVault(
+      vault,
+      staking.encodeFunctionData(method, [arg]),
+    );
+    if (typeof result !== 'string' || !/^0x[\da-f]{64}$/i.test(result))
+      invalid();
+    const raw = new BigNumber(result);
+    if (!raw.gt(0)) invalid();
+    return raw;
+  }
+
+  if (request.action === 'stake') {
+    const { inputTokenAddress, stakeType, amount, slippage } = request.params;
+    const mint = stakeType === 'mint';
+    if (
+      (!mint && stakeType && stakeType !== 'normal') ||
+      (inputTokenAddress &&
+        inputTokenAddress.toLowerCase() !==
+          (mint ? ArbitrumPYUSD.toLowerCase() : usdAi))
+    )
+      invalid();
+    const data = verifyUSDaiCall(
+      tx,
+      { networkId, accountAddress },
+      mint,
+      amount,
+    );
+    if (mint) return;
+    // Earn uses a 50 bps default, or the requested percentage rounded to bps.
+    const bps =
+      slippage === undefined
+        ? 50
+        : Math.round(new BigNumber(slippage).times(100).toNumber());
+    if (!Number.isFinite(bps) || bps < 0 || bps >= 10_000) invalid();
+    const expected = await read('convertToShares', units(amount));
+    const floor = expected.times(10_000 - bps).dividedToIntegerBy(10_000);
+    const [, , minimum]: readonly unknown[] = staking.decodeFunctionData(
+      'deposit',
+      data,
+    );
+    if (floor.gt(String(minimum))) invalid();
+    return;
+  }
+
+  if (call.to !== vault) invalid();
+  if (request.action === 'withdraw') {
+    const { withdrawType, amount } = request.params;
+    if (
+      (withdrawType && withdrawType !== 'queued') ||
+      call.data !==
+        staking.encodeFunctionData('requestRedeem', [
+          units(amount),
+          owner,
+          owner,
+        ])
+    )
+      invalid();
+    return;
+  }
+
+  // Claiming rewards uses a separate proxy. No independently pinned Arbitrum
+  // deployment is available for this action.
+  const { claimType, amount, claimTokenAddress } = request.params;
+  if (
+    (claimType && claimType !== 'normal') ||
+    (claimTokenAddress && claimTokenAddress.toLowerCase() !== usdAi)
+  )
+    invalid();
+  // A principal claim displays assets, but redeem consumes settled shares.
+  const [shares, assets] = await Promise.all([
+    read('maxRedeem', owner),
+    read('maxWithdraw', owner),
+  ]);
+  if (
+    (amount !== undefined && !assets.eq(units(amount))) ||
+    call.data !==
+      staking.encodeFunctionData('redeem', [shares.toFixed(), owner, owner])
+  )
+    invalid();
+}

@@ -253,6 +253,12 @@ export async function runUSDaiFundingFlow({
           }
           if (record.route !== 'direct_usdai')
             await requireBalance(tokenAddress, stepAmount);
+          assertCurrentAccount(adapter);
+          await adapter.assertStakeAmount(stepAmount, {
+            stakeType: stepKind === 'approve_pyusd' ? 'mint' : 'normal',
+            inputTokenAddress: tokenAddress,
+          });
+          assertCurrentAccount(adapter);
           const allowance = await adapter.readTokenAllowance({
             accountId: record.accountId,
             networkId: record.networkId,

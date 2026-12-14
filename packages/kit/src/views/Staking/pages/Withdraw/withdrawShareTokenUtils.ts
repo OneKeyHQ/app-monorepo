@@ -57,11 +57,11 @@ export function resolveWithdrawShareToken({
   const actionToken =
     actionData && 'token' in actionData ? actionData.token : undefined;
   const actionReceipt =
-    actionToken && 'info' in actionToken ? actionToken : undefined;
-  const actionMatches = matchesShareToken(actionReceipt?.info, shareAddress);
+    actionToken && 'info' in actionToken ? actionToken.info : actionToken;
+  const actionMatches = matchesShareToken(actionReceipt, shareAddress);
   let receiptToken = originalMatches ? tokenInfo?.token : undefined;
   if (actionMatches) {
-    receiptToken = actionReceipt?.info;
+    receiptToken = actionReceipt;
   }
 
   if (!receiptToken) {
@@ -77,7 +77,9 @@ export function resolveWithdrawShareToken({
     (originalMatches ? tokenInfo?.balanceParsed : undefined) ??
     '0';
   const price =
-    (receiptToken === actionReceipt?.info ? actionReceipt?.price : undefined) ??
+    (actionMatches && actionToken && 'info' in actionToken
+      ? actionToken.price
+      : undefined) ??
     (originalMatches ? tokenInfo?.price : undefined) ??
     '0';
 

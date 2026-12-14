@@ -2,6 +2,8 @@ import { getEarnProtocol } from '.';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   MorphoBaseBundlerContract,
   MorphoBundlerContract,
@@ -51,6 +53,35 @@ describe('earnUtils Spark provider integration', () => {
       }),
     ).toBe(true);
   });
+});
+
+it('uses the Arbitrum sUSDai vault and standard ERC20 approval despite server overrides', () => {
+  const policy = getEarnProtocol('usdai');
+  const deposit = {
+    networkId: getNetworkIdsMap().arbitrum,
+    vault: ArbitrumSUSDai,
+    token: { address: ArbitrumUSDai, decimals: 18, isNative: false },
+  };
+  expect(policy.supportsStakeAsset(deposit)).toBe(true);
+  for (const token of [
+    { ...deposit.token, address: ArbitrumSUSDai },
+    { ...deposit.token, decimals: 6 },
+    { ...deposit.token, isNative: true },
+  ]) {
+    expect(policy.supportsStakeAsset({ ...deposit, token })).toBe(false);
+  }
+  const approveSpenderAddress = policy.resolveApproveSpenderAddress({
+    protocolVault: ArbitrumSUSDai.toLowerCase(),
+    backendApproveTarget: '0x1111111111111111111111111111111111111111',
+  });
+  expect(approveSpenderAddress).toBe(ArbitrumSUSDai);
+  expect(
+    policy.resolveApproveType({
+      networkId: getNetworkIdsMap().arbitrum,
+      approveSpenderAddress,
+      backendApproveType: EApproveType.Permit,
+    }),
+  ).toBe(EApproveType.Legacy);
 });
 
 describe('earnUtils permit allowance spender', () => {

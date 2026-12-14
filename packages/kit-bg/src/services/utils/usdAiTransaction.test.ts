@@ -1,0 +1,137 @@
+import { Interface } from '@ethersproject/abi';
+
+import {
+  ArbitrumPYUSD,
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
+
+import { verifyUSDaiTransaction } from './usdAiTransaction';
+
+const abi = new Interface([
+  'function deposit(uint256,address,uint256,uint16)',
+  'function requestRedeem(uint256,address,address)',
+  'function redeem(uint256,address,address)',
+  'function maxRedeem(address) view returns (uint256)',
+  'function maxWithdraw(address) view returns (uint256)',
+  'function convertToShares(uint256) view returns (uint256)',
+]);
+const owner = '0x1111111111111111111111111111111111111111';
+const amount = '1.000000000000000001';
+const raw = '1000000000000000001';
+const params = {
+  provider: 'usdai',
+  symbol: 'USDai',
+  networkId: 'evm--42161',
+  accountId: 'test',
+  protocolVault: ArbitrumSUSDai,
+  amount,
+};
+const claim = {
+  action: 'claim' as const,
+  params: {
+    ...params,
+    vault: ArbitrumSUSDai,
+    claimTokenAddress: ArbitrumUSDai,
+  },
+};
+const stake = {
+  action: 'stake' as const,
+  params: { ...params, inputTokenAddress: ArbitrumUSDai },
+};
+const withdraw = { action: 'withdraw' as const, params };
+const transaction = (name: string, args: string[]) => ({
+  from: owner,
+  to: ArbitrumSUSDai,
+  value: '0x0',
+  data: abi.encodeFunctionData(name, args),
+});
+const call = transaction('deposit', [raw, owner, '995', '42']);
+const read = async (to: string, data: string) => {
+  expect(to).toBe(ArbitrumSUSDai.toLowerCase());
+  const { name, args } = abi.parseTransaction({ data });
+  if (name === 'convertToShares') expect(String(args[0])).toBe(raw);
+  else expect(String(args[0])).toBe(owner);
+  return abi.encodeFunctionResult(name, [
+    name === 'maxWithdraw' ? raw : '1000',
+  ]);
+};
+
+it('checks standard stake input, owner and minimum shares against the fixed deployment', async () => {
+  await verifyUSDaiTransaction(stake, owner, call, read);
+  for (const changed of [
+    null,
+    { ...call, from: ArbitrumUSDai },
+    { ...call, value: '0x1' },
+    { ...call, chainId: 1 },
+    { ...call, to: ArbitrumPYUSD },
+    { ...call, authorizationList: [] },
+    { ...call, data: `${call.data}00` },
+    transaction('deposit', [raw, owner, '994', '42']),
+    transaction('deposit', [raw, ArbitrumPYUSD, '995', '42']),
+    transaction('deposit', ['1', owner, '995', '42']),
+  ])
+    await expect(
+      verifyUSDaiTransaction(stake, owner, changed, read),
+    ).rejects.toThrow();
+  for (const change of [
+    { networkId: 'evm--1' },
+    { protocolVault: ArbitrumUSDai },
+    { inputTokenAddress: ArbitrumPYUSD },
+    { slippage: 0 },
+  ])
+    await expect(
+      verifyUSDaiTransaction(
+        { action: 'stake', params: { ...stake.params, ...change } },
+        owner,
+        call,
+        read,
+      ),
+    ).rejects.toThrow();
+});
+it('binds queued withdrawals, including Max, to the reviewed sUSDai shares and both owners', async () => {
+  const queue = transaction('requestRedeem', [raw, owner, owner]);
+  await verifyUSDaiTransaction(withdraw, owner, queue, read);
+  for (const changed of [
+    transaction('redeem', [raw, owner, owner]),
+    transaction('requestRedeem', [raw, ArbitrumUSDai, owner]),
+    transaction('requestRedeem', [raw, owner, ArbitrumPYUSD]),
+    transaction('requestRedeem', ['1000000000000000002', owner, owner]),
+  ])
+    await expect(
+      verifyUSDaiTransaction(
+        { action: 'withdraw', params: { ...params, withdrawAll: true } },
+        owner,
+        changed,
+        read,
+      ),
+    ).rejects.toThrow();
+});
+it('checks principal assets separately from shares and refuses an unverified reward proxy or missing reads', async () => {
+  const redeem = transaction('redeem', ['1000', owner, owner]);
+  await verifyUSDaiTransaction(claim, owner, redeem, read);
+  for (const changed of [
+    call,
+    transaction('redeem', [raw, owner, owner]),
+    transaction('redeem', ['1000', ArbitrumUSDai, owner]),
+  ])
+    await expect(
+      verifyUSDaiTransaction(claim, owner, changed, read),
+    ).rejects.toThrow();
+  await expect(
+    verifyUSDaiTransaction(claim, owner, redeem, async () => '0x0'),
+  ).rejects.toThrow();
+  for (const change of [
+    { amount: '1' },
+    { claimType: 'airdrop' as const },
+    { claimTokenAddress: ArbitrumPYUSD },
+  ])
+    await expect(
+      verifyUSDaiTransaction(
+        { action: 'claim', params: { ...claim.params, ...change } },
+        owner,
+        redeem,
+        read,
+      ),
+    ).rejects.toThrow();
+});

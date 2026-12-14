@@ -36,6 +36,7 @@ function createMockAdapter(
     allowances,
     persisted,
     isAccountCurrent: jest.fn(() => true),
+    assertStakeAmount: jest.fn(async () => undefined),
     readReceiptCredit: jest.fn(
       async ({ tokenAddress }) => balances[tokenAddress],
     ),
@@ -445,6 +446,7 @@ describe('USD.AI multi-step funding engine', () => {
     const persisted: IUSDaiFundingRecord[] = [];
     const routeAAdapter: IUSDaiFundingAdapter = {
       isAccountCurrent: () => true,
+      assertStakeAmount: jest.fn(async () => undefined),
       readTokenBalance: jest.fn(
         async ({ tokenAddress }) => balances[tokenAddress.toLowerCase()] ?? '0',
       ),
@@ -470,6 +472,7 @@ describe('USD.AI multi-step funding engine', () => {
       initialRecord: plan,
       adapter: routeAAdapter,
     });
+    expect(routeAAdapter.assertStakeAmount).not.toHaveBeenCalled();
     expect(executeSwap).toHaveBeenCalledWith({
       accountId: ACCOUNT_ID,
       networkId: ARBITRUM_NETWORK_ID,

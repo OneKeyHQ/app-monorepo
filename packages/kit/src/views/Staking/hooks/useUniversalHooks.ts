@@ -90,6 +90,7 @@ import {
   watchWithdrawSend,
   withdrawSendRegistry,
 } from '../earnWithdrawTask/withdrawSendRegistry';
+import { withUSDaiConfirmation } from '../usdAiFunding/usdAiSend';
 import { isValidWrappedStakeToken } from '../utils/stakeProtocolPolicy';
 
 import { useCommittedEarnScopeGuard } from './useCommittedEarnScopeGuard';
@@ -703,14 +704,17 @@ export function useUniversalStake({
             error,
           );
       };
-      const navigateToStakeConfirm = fundingGuard
-        ? withStakeFundingConfirmation({
-            navigationToTxConfirm,
-            guard: fundingGuard,
-            onFundingError,
-            intl,
-          })
-        : navigationToTxConfirm;
+      const navigateToStakeConfirm = withUSDaiConfirmation(
+        provider,
+        fundingGuard
+          ? withStakeFundingConfirmation({
+              navigationToTxConfirm,
+              guard: fundingGuard,
+              onFundingError,
+              intl,
+            })
+          : navigationToTxConfirm,
+      );
       const submittedFacts = createSubmittedFactReporter({
         networkId,
         onSubmitted: fundingGuard
@@ -2146,17 +2150,20 @@ export function useUniversalWithdraw({
         vault: protocolVault,
       });
       const withdrawSendAttemptId = generateUUID();
-      const navigateToTxConfirm = watchWithdrawSend(navigationToTxConfirm, {
-        onUnknown: ({ uuids }) =>
-          withdrawSendRegistry.block(withdrawSendKey, withdrawSendAttemptId, {
-            accountId,
-            networkId,
-            uuids,
-          }),
-        onKnown: () => {
-          withdrawSendRegistry.settle(withdrawSendKey, withdrawSendAttemptId);
+      const navigateToTxConfirm = watchWithdrawSend(
+        withUSDaiConfirmation(provider, navigationToTxConfirm),
+        {
+          onUnknown: ({ uuids }) =>
+            withdrawSendRegistry.block(withdrawSendKey, withdrawSendAttemptId, {
+              accountId,
+              networkId,
+              uuids,
+            }),
+          onKnown: () => {
+            withdrawSendRegistry.settle(withdrawSendKey, withdrawSendAttemptId);
+          },
         },
-      });
+      );
       const stakingInfo =
         originalStakingInfo && withdrawType
           ? { ...originalStakingInfo, withdrawType }
@@ -4506,7 +4513,10 @@ export function useUniversalClaim({
           prepare: prepareClaim,
           navigate: async (payload, callbacks) => {
             if ('serverOrderId' in payload) return;
-            await navigationToTxConfirm({
+            await withUSDaiConfirmation(
+              provider,
+              navigationToTxConfirm,
+            )({
               encodedTx: payload.encodedTx,
               stakingInfo: payload.stakeInfoWithOrderId,
               onSuccess: callbacks.onSuccess,

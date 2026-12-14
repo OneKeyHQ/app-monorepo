@@ -1,9 +1,10 @@
-import { Interface } from '@ethersproject/abi';
 import BigNumber from 'bignumber.js';
 
-import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  captureUSDaiCall,
+  verifyUSDaiCall,
+} from '@onekeyhq/kit-bg/src/services/utils/usdAiTransaction';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
@@ -11,10 +12,7 @@ import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { reserveEarnFundingContinuation } from '../../Earn/pages/EarnRouter/earnFundingContinuation';
 import { refreshEarnFunding } from '../../Earn/pages/EarnRouter/earnFundingRegistry';
-import {
-  isTaskAccountCurrent,
-  isTaskEncodedTxOwner,
-} from '../../Earn/tasks/taskAccount';
+import { isTaskAccountCurrent } from '../../Earn/tasks/taskAccount';
 import { recordStakeOrder } from '../earnDepositTask/recordStakeOrder';
 import { buildEarnStakeConfirmation } from '../earnDepositTask/transactionBuilder';
 import { waitForEarnTransactionConfirm } from '../earnDepositTask/transactionConfirm';
@@ -31,63 +29,34 @@ type INavigate = ReturnType<
   typeof useSignatureConfirm
 >['navigationToTxConfirm'];
 
-const mintCall = new Interface(['function deposit(uint256,address)']);
-const stakeCall = new Interface([
-  'function deposit(uint256,address,uint256,uint16)',
-]);
-
-// Bind the call reviewed in the wallet to the funded step. Fee and nonce edits
-// are allowed, but even the quoted minShares and referral must stay unchanged.
-export function verifyUSDaiCall(
-  tx: IEncodedTx | undefined,
-  identity: Pick<IUSDaiFundingRecord, 'networkId' | 'accountAddress'>,
-  mint: boolean,
-  amount: string,
-  reviewedData?: string,
-) {
-  const target = mint
-    ? USD_AI_ARBITRUM_ADDRESSES.usdAi
-    : USD_AI_ARBITRUM_ADDRESSES.sUSDai;
-  const invalid = () =>
-    new OneKeyLocalError('Unexpected USD.AI deposit transaction');
-  if (
-    identity.networkId !== getNetworkIdsMap().arbitrum ||
-    !tx ||
-    typeof tx !== 'object' ||
-    !isTaskEncodedTxOwner(identity, tx) ||
-    !('to' in tx) ||
-    typeof tx.to !== 'string' ||
-    tx.to.toLowerCase() !== target ||
-    !('value' in tx) ||
-    typeof tx.value !== 'string' ||
-    !/^(?:0x)?0+$/i.test(tx.value) ||
-    ('chainId' in tx &&
-      tx.chainId !== undefined &&
-      Number(tx.chainId) !== 42_161) ||
-    !('data' in tx) ||
-    typeof tx.data !== 'string' ||
-    tx.data.length !== (mint ? 138 : 266) ||
-    (reviewedData !== undefined && tx.data.toLowerCase() !== reviewedData)
-  )
-    throw invalid();
-  const raw = new BigNumber(amount).shiftedBy(mint ? 6 : 18);
-  if (!raw.isInteger() || !raw.gt(0)) throw invalid();
-  const args = [raw.toFixed(), identity.accountAddress.toLowerCase()];
-  const abi = mint ? mintCall : stakeCall;
-  if (!mint) {
-    const [, , minShares, referral]: readonly unknown[] =
-      abi.decodeFunctionData('deposit', tx.data);
-    if (
-      !new BigNumber(String(minShares)).gt(0) ||
-      typeof referral !== 'number' ||
-      referral <= 0
-    )
-      throw invalid();
-    args.push(String(minShares), String(referral));
-  }
-  const expected = abi.encodeFunctionData('deposit', args);
-  if (tx.data.toLowerCase() !== expected) throw invalid();
-  return expected;
+// Bind the background-validated call to the final signed transaction. Keep
+// the snapshot separate from the mutable transaction used for fee editing.
+export function withUSDaiConfirmation(
+  provider: string,
+  navigate: INavigate,
+): INavigate {
+  if (!earnUtils.isUSDaiProvider({ providerName: provider })) return navigate;
+  return async (params) => {
+    if (!params.encodedTx && params.approvesInfo?.length)
+      return navigate(params);
+    const reviewed = captureUSDaiCall(params.encodedTx);
+    return navigate({
+      ...params,
+      onBeforeSend: async (args) => {
+        const txs = args?.unsignedTxs;
+        if (txs?.length !== 1)
+          throw new OneKeyLocalError('Unexpected USD.AI transaction batch');
+        const final = captureUSDaiCall(txs[0].encodedTx);
+        if (
+          reviewed.from !== final.from ||
+          reviewed.to !== final.to ||
+          reviewed.data !== final.data
+        )
+          throw new OneKeyLocalError('USD.AI transaction changed');
+        await params.onBeforeSend?.(args);
+      },
+    });
+  };
 }
 
 export async function sendUSDaiContinuation({

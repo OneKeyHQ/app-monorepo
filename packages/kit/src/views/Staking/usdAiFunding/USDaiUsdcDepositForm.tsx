@@ -14,7 +14,6 @@ import {
   Divider,
   Icon,
   Notice,
-  NumberSizeableText,
   SizableText,
   Stack,
   XStack,
@@ -65,6 +64,7 @@ import {
   buildUSDaiProgressSteps,
   buildUSDaiSwapRouteNodes,
 } from './usdAiFundingStore';
+import { USDaiNetworkFees } from './USDaiNetworkFees';
 import {
   type TUSDaiRoutePreference,
   useUSDaiFundingExecution,
@@ -72,9 +72,9 @@ import {
   useUSDaiUsdcQuote,
 } from './useUSDaiFundingExecution';
 
-import type { TUSDaiFundingRoute } from './types';
+import type { IUSDaiFundingChecks, TUSDaiFundingRoute } from './types';
 
-type IUSDaiUsdcDepositFormProps = {
+type IUSDaiUsdcDepositFormProps = IUSDaiFundingChecks & {
   accountId: string;
   networkId: string;
   vault?: string;
@@ -89,7 +89,6 @@ type IUSDaiUsdcDepositFormProps = {
   onAmountChange?: (amount: string) => void;
   onRefreshBalance?: () => void;
   isDisabled?: boolean;
-  beforeSwap: (amount: string) => Promise<boolean>;
   offerSwitch?: ReactNode;
   isPaymentIntentCurrent: () => boolean;
   isInModalContext?: boolean;
@@ -115,6 +114,7 @@ export function USDaiUsdcDepositForm({
   onRefreshBalance,
   isDisabled: actionsDisabled,
   beforeSwap,
+  validateStakeAmount,
   offerSwitch,
   isPaymentIntentCurrent,
   isInModalContext,
@@ -173,12 +173,15 @@ export function USDaiUsdcDepositForm({
     isPaymentIntentCurrent,
     currencyInfo,
     beforeSwap,
+    validateStakeAmount,
     isDisabled,
     onSuccess,
   });
 
   useReportEarnFormRunning(execution.isRunning);
-  const { progress } = execution;
+  const { progress, resumeAmount } = execution;
+  const checkingBalance =
+    progress?.kind === 'resume' && resumeAmount === undefined;
   const hasRecovery =
     progress?.kind === 'resume' || progress?.kind === 'recheck';
   const displayAmount = hasRecovery
@@ -359,8 +362,6 @@ export function USDaiUsdcDepositForm({
     [amount, effectiveRoute, hasAmount],
   );
 
-  const estimatedFeeFiat = quote.estimatedFeeFiat?.toString();
-
   const handleOpenTrade = useCallback(() => {
     const token: IToken = {
       name: payToken.token.name || 'USD Coin',
@@ -446,6 +447,7 @@ export function USDaiUsdcDepositForm({
 
   const isConfirmDisabled =
     locked ||
+    checkingBalance ||
     progress?.kind === 'blocked' ||
     (progress?.kind === 'new' &&
       (!hasAmount ||
@@ -458,15 +460,27 @@ export function USDaiUsdcDepositForm({
       void execution.execute({ route: effectiveRoute, amount });
   };
   const retryOrDeposit =
-    !progress || progress.kind === 'recheck'
-      ? ETranslations.global_retry
-      : ETranslations.earn_deposit;
+    progress?.kind === 'new'
+      ? ETranslations.earn_deposit
+      : ETranslations.global_retry;
   const confirmText = intl.formatMessage({
     id:
-      progress?.kind === 'resume'
+      progress?.kind === 'resume' && resumeAmount
         ? ETranslations.global_resume
         : retryOrDeposit,
   });
+
+  const recoveryTitle = () => {
+    if (progress?.kind !== 'resume' || resumeAmount === undefined)
+      return intl.formatMessage({
+        id: ETranslations.earn_guide_verification_pending__msg,
+      });
+    if (resumeAmount === null)
+      return intl.formatMessage({ id: ETranslations.global_network_error });
+    if (!resumeAmount)
+      return `${intl.formatMessage({ id: ETranslations.earn_insufficient_balance })} · ${progress.symbol}`;
+    return `${intl.formatMessage({ id: ETranslations.global_resume })} · ${resumeAmount} ${progress.symbol}`;
+  };
 
   return (
     <StakingFormWrapper>
@@ -565,13 +579,7 @@ export function USDaiUsdcDepositForm({
           <Notice
             testID="usdai-usdc-recovery-notice"
             type="info"
-            title={
-              progress.kind === 'resume'
-                ? `${intl.formatMessage({ id: ETranslations.global_resume })} · ${progress.amount} ${progress.symbol}`
-                : intl.formatMessage({
-                    id: ETranslations.earn_guide_verification_pending__msg,
-                  })
-            }
+            title={recoveryTitle()}
             action={
               progress.kind === 'resume' && !locked
                 ? {
@@ -673,27 +681,16 @@ export function USDaiUsdcDepositForm({
 
             {detailsExpanded ? (
               <YStack gap="$2.5">
-                <XStack ai="center" jc="space-between">
-                  <SizableText size="$bodyMd" color="$textSubdued">
-                    {intl.formatMessage({
-                      id: ETranslations.global_est_network_fee,
-                    })}
-                  </SizableText>
-                  {estimatedFeeFiat ? (
-                    <NumberSizeableText
-                      size="$bodyMdMedium"
-                      color="$text"
-                      formatter="value"
-                      formatterOptions={{ currency: currencyInfo.symbol }}
-                    >
-                      {estimatedFeeFiat}
-                    </NumberSizeableText>
-                  ) : (
-                    <SizableText size="$bodyMdMedium" color="$textSubdued">
-                      –
-                    </SizableText>
-                  )}
-                </XStack>
+                <USDaiNetworkFees
+                  swapFee={quote.estimatedFeeFiat}
+                  currency={currencyInfo.symbol}
+                  route={effectiveRoute}
+                  needsSwapApproval={quote.needsSwapApproval}
+                  resumeFrom={
+                    progress?.kind === 'resume' ? progress.symbol : undefined
+                  }
+                  mintLabel={mintLabel}
+                />
 
                 <XStack ai="center" jc="space-between">
                   <SizableText size="$bodySm" color="$textSubdued">
@@ -768,7 +765,10 @@ export function USDaiUsdcDepositForm({
         confirmButtonProps={{
           testID: 'usdai-usdc-deposit-submit',
           onPress: handleConfirm,
-          loading: execution.isRunning || (hasAmount && quote.isQuoting),
+          loading:
+            execution.isRunning ||
+            checkingBalance ||
+            (hasAmount && quote.isQuoting),
           disabled: isConfirmDisabled,
         }}
         keyboardStage={

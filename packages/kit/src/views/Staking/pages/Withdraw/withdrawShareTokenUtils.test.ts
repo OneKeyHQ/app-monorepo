@@ -188,7 +188,10 @@ describe('独立赎回页份额身份', () => {
     expect(result.tokenInfo).toBe(tokenInfo);
   });
 
-  it('USD.AI 独立赎回页解析 sUSDai 金库份额且不要求 withdrawApprove', () => {
+  it.each([
+    EStakingActionType.Withdraw,
+    EStakingActionType.CancelWithdrawal,
+  ] as const)('USD.AI 独立赎回页从 %s 解析金库份额', (type) => {
     const sUSDaiAddress = '0x0b2b2b2076d95dda7817e785989fe353fe955ef9';
     const usdAiAddress = '0x0a1a1a107e45b7ced86833863f482bc5f4ed82ef';
     const sUSDaiToken: IEarnToken = {
@@ -218,18 +221,24 @@ describe('独立赎回页份额身份', () => {
         vault: sUSDaiAddress,
         stakeTag: 'usdai-usdai',
         providerDetail: { name: 'USD.AI', logoURI: '' },
-        maxUnstakeAmount: '25',
-        withdrawAction: {
-          // Match withReceipt(): runtime withdrawButton returns { info, price },
-          // which shares the CancelWithdrawal action payload type.
-          type: EStakingActionType.CancelWithdrawal,
-          disabled: false,
-          text: { text: 'Withdraw' },
-          data: {
-            balance: '25',
-            token: { info: sUSDaiToken, price: '1.12977' },
-          },
-        },
+        maxUnstakeAmount: '26',
+        withdrawAction:
+          type === EStakingActionType.Withdraw
+            ? {
+                type,
+                disabled: false,
+                text: { text: 'Withdraw' },
+                data: { balance: '25', token: sUSDaiToken },
+              }
+            : {
+                type,
+                disabled: false,
+                text: { text: 'Withdraw' },
+                data: {
+                  balance: '25',
+                  token: { info: sUSDaiToken, price: '1.12977' },
+                },
+              },
       },
       tokenInfo: {
         accountId: 'account-id',
@@ -249,7 +258,7 @@ describe('独立赎回页份额身份', () => {
       initialAmount: undefined,
       tokenInfo: {
         token: sUSDaiToken,
-        price: '1.12977',
+        price: type === EStakingActionType.Withdraw ? '0' : '1.12977',
         balanceParsed: '25',
       },
     });

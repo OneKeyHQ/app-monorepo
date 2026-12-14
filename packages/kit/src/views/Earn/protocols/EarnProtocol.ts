@@ -1,10 +1,11 @@
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IStakingFlowConfig } from '@onekeyhq/shared/types/earn';
-import { EApproveType, EClaimType } from '@onekeyhq/shared/types/staking';
+import { EClaimType } from '@onekeyhq/shared/types/staking';
 import type {
+  EApproveType,
   IEarnClaimType,
   IEarnStakeType,
+  IEarnToken,
   IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
 
@@ -191,14 +192,13 @@ export class EarnProtocol {
     approveSpenderAddress?: string;
     backendApproveType?: EApproveType;
   }): EApproveType | undefined {
-    if (
-      tokenIsNative ||
-      !approveSpenderAddress ||
-      !networkUtils.isEvmNetwork({ networkId })
-    ) {
-      return undefined;
-    }
-    return backendApproveType ?? EApproveType.Legacy;
+    return earnUtils.resolveEarnApproveType({
+      providerName: this.providerName,
+      networkId,
+      tokenIsNative,
+      approveSpenderAddress,
+      backendApproveType,
+    });
   }
 
   resolvePermitSpenderAddress(_params: {
@@ -314,6 +314,29 @@ export class EarnProtocol {
 
   getWithdrawApprovalSource(): 'detail' | 'manage-page' {
     return 'manage-page';
+  }
+
+  supportsStakeAsset({
+    networkId,
+    vault,
+    token,
+  }: {
+    networkId: string;
+    vault?: string;
+    token?: Pick<IEarnToken, 'address' | 'isNative' | 'decimals'>;
+  }): boolean {
+    if (!earnUtils.isUSDaiProvider({ providerName: this.providerName })) {
+      return true;
+    }
+    return (
+      token?.isNative === false &&
+      token.decimals === 18 &&
+      earnUtils.isUSDaiDepositAsset({
+        networkId,
+        vault,
+        tokenAddress: token.address,
+      })
+    );
   }
 
   getStakeAssetPolicy(): IEarnStakeAssetPolicy {

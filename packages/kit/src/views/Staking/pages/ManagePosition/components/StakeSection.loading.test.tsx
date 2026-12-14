@@ -125,9 +125,8 @@ jest.mock(
 const mockUsdRender = jest.fn<
   void,
   [
-    {
+    IUSDaiFundingChecks & {
       isDisabled: boolean;
-      beforeSwap: (amount: string) => Promise<boolean>;
       payToken: NonNullable<typeof mockPayToken>;
     },
   ]
@@ -614,6 +613,7 @@ import {
 } from '@testing-library/react';
 
 import {
+  ArbitrumPYUSD,
   ArbitrumSUSDai,
   ArbitrumUSDC,
   ArbitrumUSDai,
@@ -649,6 +649,7 @@ import { getDepositTaskOwnerKey } from '../../../earnDepositTask/useRetainedDepo
 import { StakeSection } from './StakeSection';
 
 import type { IStakeWorkflowHandoff } from '../../../earnDepositTask/types';
+import type { IUSDaiFundingChecks } from '../../../usdAiFunding/types';
 
 const weth = {
   address: EthereumWETH,
@@ -4249,5 +4250,54 @@ it.each([true, false])(
       networkId,
       amount: '100',
     });
+    if (!locked) {
+      mockRefreshFunding.mockResolvedValueOnce({ status: 'submitted' });
+      expect(await props?.beforeSwap()).toBe(false);
+      expect(await props?.beforeSwap()).toBe(true);
+      expect(mockCheckAmount).not.toHaveBeenCalled();
+
+      const common = {
+        accountId: 'account-1',
+        networkId,
+        provider: 'usdai',
+        protocolVault: ArbitrumSUSDai,
+        symbol: 'USDai',
+        action: 'stake',
+      };
+      const mint = {
+        stakeType: 'mint',
+        inputTokenAddress: ArbitrumPYUSD,
+      } as const;
+      const stake = {
+        stakeType: 'normal',
+        inputTokenAddress: ArbitrumUSDai,
+      } as const;
+      mockCheckAmount.mockResolvedValueOnce({ code: 0, data: { alerts: [] } });
+      expect(await props?.validateStakeAmount('89.123456', mint)).toBe(true);
+      mockCheckAmount.mockResolvedValueOnce({
+        code: 0,
+        data: { alerts: [{ text: { text: 'limit' } }] },
+      });
+      expect(
+        await props?.validateStakeAmount('88.000000000000000001', stake),
+      ).toBe(false);
+      expect(mockCheckAmount).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          ...common,
+          ...mint,
+          amount: '89.123456',
+        }),
+      );
+      expect(mockCheckAmount).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          ...common,
+          ...stake,
+          amount: '88.000000000000000001',
+        }),
+      );
+      expect(mockToastError).toHaveBeenLastCalledWith({ title: 'limit' });
+    }
   },
 );

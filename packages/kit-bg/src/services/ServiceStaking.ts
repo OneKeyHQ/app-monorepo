@@ -176,6 +176,7 @@ import {
   parseEarnEarningsResponse,
   readEarnServerError,
 } from './utils/portfolioEarningsValidate';
+import { verifyUSDaiTransaction } from './utils/usdAiTransaction';
 
 import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppStatus';
 import type {
@@ -1333,6 +1334,34 @@ class ServiceStaking extends ServiceBase {
     return undefined;
   }
 
+  private async checkUSDaiTransaction(
+    request: Parameters<typeof verifyUSDaiTransaction>[0],
+    accountAddress: string,
+    tx: IStakeTx | null,
+  ) {
+    if (!earnUtils.isUSDaiProvider({ providerName: request.params.provider }))
+      return;
+    await verifyUSDaiTransaction(
+      request,
+      accountAddress,
+      tx,
+      async (to, data) => {
+        const [read] =
+          await this.backgroundApi.serviceDApp.proxyRPCCall<unknown>({
+            networkId: getNetworkIdsMap().arbitrum,
+            origin: 'onekey://earn',
+            request: {
+              id: 0,
+              jsonrpc: '2.0',
+              method: 'eth_call',
+              params: [{ to, data }, 'latest'],
+            },
+          });
+        return read;
+      },
+    );
+  }
+
   @backgroundMethod()
   async buildStakeTransaction(
     params: IStakeBaseParams & { expectedAccountAddress?: string },
@@ -1431,6 +1460,11 @@ class ServiceStaking extends ServiceBase {
     const resp = await client.post<{
       data: IStakeTxResponse;
     }>(`/earn/v2/stake`, paramsToSend);
+    await this.checkUSDaiTransaction(
+      { action: 'stake', params },
+      account.address,
+      resp.data.data.tx,
+    );
     return resp.data.data;
   }
 
@@ -1480,6 +1514,11 @@ class ServiceStaking extends ServiceBase {
       effectiveApy,
       ...rest,
     });
+    await this.checkUSDaiTransaction(
+      { action: 'withdraw', params },
+      account.address,
+      resp.data.data.tx,
+    );
     return resp.data.data;
   }
 
@@ -1553,6 +1592,14 @@ class ServiceStaking extends ServiceBase {
   async buildClaimTransaction(
     params: IStakeClaimBaseParams & { expectedAccountAddress?: string },
   ) {
+    // The reward proxy is separate from the vault. Do not create an Earn
+    // order until the Arbitrum production deployment can be verified.
+    if (
+      params.claimType === 'airdrop' &&
+      earnUtils.isUSDaiProvider({ providerName: params.provider })
+    ) {
+      throw new OneKeyLocalError('USD.AI reward claim unavailable');
+    }
     const {
       networkId,
       accountId,
@@ -1604,6 +1651,11 @@ class ServiceStaking extends ServiceBase {
     const resp = await client.post<{
       data: IStakeTxResponse;
     }>(`/earn/v2/claim`, sendParams);
+    await this.checkUSDaiTransaction(
+      { action: 'claim', params },
+      account.address,
+      resp.data.data.tx,
+    );
     return {
       ...resp.data.data,
       ...(earnUtils.isBabylonProvider({ providerName: params.provider })
@@ -1820,6 +1872,20 @@ class ServiceStaking extends ServiceBase {
       });
     if (!sameAddress(accountAddress, params.expectedAccountAddress)) {
       throw new OneKeyLocalError('Earn approval account changed');
+    }
+    if (
+      earnUtils.isUSDaiProvider({ providerName: params.provider }) &&
+      (params.action !== 'stake' ||
+        !earnUtils.isUSDaiDepositAsset({
+          networkId: params.networkId,
+          vault,
+          tokenAddress: params.tokenAddress,
+        }) ||
+        !sameAddress(params.spenderAddress, vault))
+    ) {
+      throw new OneKeyLocalError(
+        'Earn approval does not match the selected protocol',
+      );
     }
     let target: string | undefined;
     let tokenAddress: string | undefined;

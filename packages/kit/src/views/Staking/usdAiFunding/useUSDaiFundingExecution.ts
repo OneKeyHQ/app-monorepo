@@ -5,6 +5,7 @@ import BigNumber from 'bignumber.js';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import {
+  getEarnSwapDepositAmount,
   getEarnSwapFee,
   getEarnSwapSpender,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnRouter.utils';
@@ -66,6 +67,7 @@ import { pendingFunding, settleUSDaiStep } from './usdAiSettlement';
 
 import type {
   IUSDaiFundingAdapter,
+  IUSDaiFundingChecks,
   IUSDaiFundingRecord,
   TUSDaiFundingRoute,
   TUSDaiFundingStepKind,
@@ -399,6 +401,7 @@ export function useUSDaiUsdcQuote({
               source: USD_AI_FUNDING_SWAP_SOURCE,
               signal: abortController.signal,
               distinguishQuoteErrors: true,
+              acceptQuote: isLifiSwapQuote,
             }).catch(onFailure('quoteC'));
 
       void Promise.all([fetchRouteA, fetchRouteC]).then(
@@ -551,6 +554,37 @@ export function useUSDaiUsdcQuote({
   };
 }
 
+type IUSDaiResume = Extract<
+  ReturnType<typeof getUSDaiProgress>,
+  { kind: 'resume' }
+>;
+
+async function readUSDaiResumeAmount({ record, symbol, amount }: IUSDaiResume) {
+  const { accountId, networkId, accountAddress } = record;
+  const address =
+    symbol === 'PYUSD'
+      ? USD_AI_ARBITRUM_ADDRESSES.pyusd
+      : USD_AI_ARBITRUM_ADDRESSES.usdAi;
+  const token = toSwapToken({
+    networkId,
+    address,
+    ...getTokenMetaByAddress(address),
+    logoURI: '',
+  });
+  const balanceAfter = await readEarnSwapBalance({
+    account: { accountId, networkId, address: accountAddress },
+    token,
+  });
+  const balance = new BigNumber(balanceAfter ?? '');
+  if (!balance.isFinite() || balance.lt(0)) return null;
+  const available = getEarnSwapDepositAmount({
+    receivedAmount: amount,
+    balanceAfter,
+    decimals: token.decimals,
+  });
+  return available === '0' ? '' : available;
+}
+
 export function useUSDaiFundingExecution({
   accountId,
   accountAddress,
@@ -559,6 +593,7 @@ export function useUSDaiFundingExecution({
   logos,
   isPaymentIntentCurrent,
   beforeSwap,
+  validateStakeAmount,
   currencyInfo,
   isDisabled,
   onSuccess,
@@ -570,7 +605,6 @@ export function useUSDaiFundingExecution({
   logos: IUSDaiRouteLogos;
   isPaymentIntentCurrent: () => boolean;
   isDisabled?: boolean;
-  beforeSwap: (amount: string) => Promise<boolean>;
   currencyInfo: { id: string; symbol: string };
   onSuccess?: (result: {
     route: TUSDaiFundingRoute;
@@ -578,7 +612,7 @@ export function useUSDaiFundingExecution({
     receivedAmount?: string;
     txId?: string;
   }) => void;
-}) {
+} & IUSDaiFundingChecks) {
   const { navigationToTxConfirm } = useSignatureConfirm({
     accountId,
     networkId,
@@ -597,6 +631,29 @@ export function useUSDaiFundingExecution({
   const [running, setRunning] = useState<IUSDaiFundingRecord>();
   const [isRunning, setIsRunning] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
+  const recovery = progress?.kind === 'resume' ? progress : undefined;
+  const [preview, setPreview] = useState<{
+    recovery: IUSDaiResume;
+    amount: string | null;
+  }>();
+  // A refreshed receipt or a changed account invalidates the old spendable amount.
+  const resumeAmount =
+    preview?.recovery === recovery ? preview?.amount : undefined;
+  useEffect(() => {
+    if (!recovery || isRunning) return;
+    let active = true;
+    void readUSDaiResumeAmount(recovery).then(
+      (value) => {
+        if (active) setPreview({ recovery, amount: value });
+      },
+      () => {
+        if (active) setPreview({ recovery, amount: null });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [isRunning, recovery]);
   const flight = useRef<AbortController | undefined>(undefined);
   const current = useRef<() => boolean>(() => false);
   useLayoutEffect(() => {
@@ -690,8 +747,17 @@ export function useUSDaiFundingExecution({
       if (!(await isTaskAccountCurrent(record))) throw new USDaiCancelled();
       check();
       const resume = fresh.kind === 'resume' ? fresh : undefined;
-      if (resume && !(await beforeSwap(resume.amount))) return;
-      check();
+      if (resume) {
+        // A changed balance must be shown and confirmed again, even on retry.
+        const available = await readUSDaiResumeAmount(resume);
+        check();
+        if (!available || available !== resumeAmount) {
+          if (recovery) setPreview({ recovery, amount: available });
+          return;
+        }
+        if (!(await beforeSwap())) return;
+        check();
+      }
       const account = { accountId, networkId, address: accountAddress };
       const token = (address: string, logoURI = '') =>
         toSwapToken({
@@ -726,6 +792,10 @@ export function useUSDaiFundingExecution({
       };
       const adapter: IUSDaiFundingAdapter = {
         isAccountCurrent: isCurrent,
+        assertStakeAmount: async (value, input) => {
+          if (!(await validateStakeAmount(value, input)))
+            throw new USDaiCancelled();
+        },
         onPersist: (next) => {
           if (!signal.aborted) setRunning(next);
         },
@@ -758,6 +828,11 @@ export function useUSDaiFundingExecution({
           amount: input,
           swapSource: source,
         }) => {
+          if (
+            route !== 'route_a_direct_susdai' &&
+            route !== 'route_c_pyusd_mint'
+          )
+            throw pendingFunding();
           const direct = route === 'route_a_direct_susdai';
           const fromToken = token(fromTokenAddress, logos.usdc);
           const toToken = token(
@@ -768,14 +843,20 @@ export function useUSDaiFundingExecution({
           const quote = await fetchEarnSwapQuote({
             ...params,
             signal,
-            acceptQuote: direct ? isLifiSwapQuote : undefined,
+            acceptQuote: isLifiSwapQuote,
           });
           check();
-          const expected = quote.minToAmount || quote.toAmount;
-          if (!expected || !(await beforeSwap(expected)))
+          const expected = new BigNumber(
+            quote.minToAmount || quote.toAmount || '',
+          );
+          if (!expected.isFinite() || expected.lte(0) || !(await beforeSwap()))
             throw new USDaiCancelled();
           check();
-          const prepared = await prepareEarnSwap({ ...params, quote });
+          const prepared = await prepareEarnSwap({
+            ...params,
+            quote,
+            usdAiRoute: route,
+          });
           check();
           const swapRecovery = createEarnSwapRecovery({
             prepared,
@@ -844,7 +925,7 @@ export function useUSDaiFundingExecution({
       const completed = await runUSDaiFundingFlow({
         initialRecord: record,
         adapter,
-        resumeAmount: resume?.amount,
+        resumeAmount: resumeAmount || undefined,
       });
       check();
       const last = completed.steps.at(-1);
@@ -872,5 +953,12 @@ export function useUSDaiFundingExecution({
   }
   const persistedRecord =
     running ?? (progress && 'record' in progress ? progress.record : undefined);
-  return { persistedRecord, progress, isRunning, errorMessage, execute };
+  return {
+    persistedRecord,
+    progress,
+    resumeAmount,
+    isRunning,
+    errorMessage,
+    execute,
+  };
 }

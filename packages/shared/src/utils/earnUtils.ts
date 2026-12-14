@@ -5,6 +5,8 @@ import { EEarnProviderEnum } from '../../types/earn';
 import { EApproveType } from '../../types/staking';
 import { getNetworkIdsMap } from '../config/networkIds';
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   MorphoBaseBundlerContract,
   MorphoBundlerContract,
@@ -301,10 +303,27 @@ const shouldSendEarnProtocolVault = ({
   );
 };
 
+function isUSDaiDepositAsset({
+  networkId,
+  vault,
+  tokenAddress,
+}: {
+  networkId: string;
+  vault?: string;
+  tokenAddress?: string;
+}) {
+  return (
+    networkId === getNetworkIdsMap().arbitrum &&
+    vault?.toLowerCase() === ArbitrumSUSDai.toLowerCase() &&
+    tokenAddress?.toLowerCase() === ArbitrumUSDai.toLowerCase()
+  );
+}
+
 const providerApproveTypeOverrides: Partial<
   Record<EEarnProviderEnum, EApproveType>
 > = {
   [EEarnProviderEnum.Pendle]: EApproveType.Legacy,
+  [EEarnProviderEnum.USDai]: EApproveType.Legacy,
 };
 
 function resolveEarnApproveSpenderAddress({
@@ -318,6 +337,7 @@ function resolveEarnApproveSpenderAddress({
 }) {
   if (isEtherFiProvider({ providerName })) return backendApproveTarget ?? '';
   if (isPendleProvider({ providerName })) return PendleRouterContract;
+  if (isUSDaiProvider({ providerName })) return ArbitrumSUSDai;
   if (isListaProvider({ providerName })) return verifiedProtocolVault ?? '';
   if (backendApproveTarget) return backendApproveTarget;
   if (isUnitasProvider({ providerName })) return '';
@@ -579,6 +599,7 @@ export default {
   isBitwayProvider,
   isUnitasProvider,
   isUSDaiProvider,
+  isUSDaiDepositAsset,
   isListaProvider,
   isLidoProvider,
   isBabylonProvider,

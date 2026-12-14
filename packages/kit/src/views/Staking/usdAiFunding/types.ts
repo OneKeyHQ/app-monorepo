@@ -71,7 +71,21 @@ export type IUSDaiFundingRecoveryDecision =
       resumeAmount: string;
     };
 
+export type IUSDaiStakeInput = {
+  stakeType: 'mint' | 'normal';
+  inputTokenAddress: string;
+};
+
+export type IUSDaiFundingChecks = {
+  beforeSwap: () => Promise<boolean>;
+  validateStakeAmount: (
+    amount: string,
+    input: IUSDaiStakeInput,
+  ) => Promise<boolean>;
+};
+
 export type IUSDaiFundingAdapter = {
+  assertStakeAmount: (amount: string, input: IUSDaiStakeInput) => Promise<void>;
   isAccountCurrent: () => boolean;
   readTokenBalance: (params: {
     accountId: string;

@@ -1,7 +1,9 @@
 import { Interface } from '@ethersproject/abi';
 
+import { verifyUSDaiCall } from '@onekeyhq/kit-bg/src/services/utils/usdAiTransaction';
+
 import { USD_AI_ARBITRUM_ADDRESSES } from './planner';
-import { verifyUSDaiCall } from './usdAiSend';
+import { withUSDaiConfirmation } from './usdAiSend';
 
 jest.mock(
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
@@ -78,4 +80,26 @@ it('checks 18-decimal stake input and binds minimum shares and referral across c
   for (const invalid of [stake('0', 1), stake('4', 0)])
     expect(() => verifyUSDaiCall(invalid, account, false, amount)).toThrow();
   expect(() => verifyUSDaiCall(stake('4', 1), account, false, '5')).toThrow();
+});
+
+it('binds the reviewed call by value before fee edits and rejects a changed batch', async () => {
+  const send = jest.fn();
+  const reviewed = { ...tx };
+  const navigate = withUSDaiConfirmation('usdai', async ({ onBeforeSend }) => {
+    const unsigned = {
+      encodedTx: { ...reviewed, gasLimit: '0x1234' },
+      uuid: 'deposit',
+    };
+    await onBeforeSend?.({ unsignedTxs: [unsigned] });
+    expect(send).toHaveBeenCalledTimes(1);
+    await expect(
+      onBeforeSend?.({ unsignedTxs: [unsigned, unsigned] }),
+    ).rejects.toThrow();
+    reviewed.data = mint.encodeFunctionData('deposit', ['1234568', owner]);
+    await expect(
+      onBeforeSend?.({ unsignedTxs: [{ ...unsigned, encodedTx: reviewed }] }),
+    ).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+  await navigate({ encodedTx: reviewed, onBeforeSend: send });
 });

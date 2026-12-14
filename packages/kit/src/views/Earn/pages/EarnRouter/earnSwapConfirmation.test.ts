@@ -40,6 +40,8 @@ const mockFetchState = jest.fn<
   [unknown]
 >();
 const mockBuildSwap = jest.fn<Promise<unknown>, [unknown]>();
+const mockVerifyUSDaiSwap = jest.fn<Promise<unknown>, [unknown]>();
+const mockAssertUSDaiSwapBatch = jest.fn<Promise<void>, [unknown]>();
 const mockBuildInternalDappTx = jest.fn<Promise<string>, [unknown]>();
 const mockGetAddressEncoding = jest.fn<
   Promise<EAddressEncodings | undefined>,
@@ -74,6 +76,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     serviceSwap: {
       fetchBuildTx: (params: unknown) => mockBuildSwap(params),
+      verifyUSDaiSwap: (params: unknown) => mockVerifyUSDaiSwap(params),
+      assertUSDaiSwapBatch: (params: unknown) =>
+        mockAssertUSDaiSwapBatch(params),
       fetchApproveAllowanceForDisplay: (params: unknown) =>
         mockCheckAllowance(params),
       fetchTxState: (params: unknown) => mockFetchState(params),
@@ -227,6 +232,37 @@ it('blocks a stale send after a claim and releases its reservation', async () =>
   await expect(result).rejects.toThrow('stale plan');
   expect(reservation.release).toHaveBeenCalledTimes(1);
   expect(reservation.markSubmitted).not.toHaveBeenCalled();
+});
+
+it('blocks a changed USD.AI unsigned batch before claiming funds', async () => {
+  const { prepared, confirm, reservation, result } = startConfirmation();
+  prepared.verifiedUSDaiSwap = {
+    accountId: payer.accountId,
+    owner: payer.address,
+    amount: '1',
+    data: '0x02',
+    spender: '0xswap',
+  };
+  const unsignedTxs = [
+    {
+      encodedTx: 'changed',
+      uuid: 'swap',
+      swapInfo: prepared.execution.swapInfo,
+    },
+  ];
+  mockAssertUSDaiSwapBatch.mockRejectedValue(new Error('unverified batch'));
+  await expect(confirm.onBeforeSend?.({ unsignedTxs })).rejects.toThrow(
+    'unverified batch',
+  );
+  expect(mockAssertUSDaiSwapBatch).toHaveBeenCalledWith({
+    verified: prepared.verifiedUSDaiSwap,
+    approvalCount: 0,
+    unsignedTxs,
+  });
+  confirm.onSafePreSendFail?.(new Error('unverified batch'));
+  await expect(result).rejects.toThrow('unverified batch');
+  expect(reservation.markUnknown).not.toHaveBeenCalled();
+  expect(reservation.release).toHaveBeenCalledTimes(1);
 });
 
 it('persists an accepted broadcast after its send fence becomes stale', async () => {
@@ -1549,6 +1585,39 @@ it.each([
     });
   },
 );
+
+it('checks the USD.AI executable transaction before preparing a token approval', async () => {
+  const fixture = prepareSwapFixture();
+  const quote = {
+    ...fixture.buildRes.result,
+    fromAmount: '1',
+    toAmount: '4',
+    allowanceResult: { amount: '1', allowanceTarget: '0xspender' },
+  };
+  mockBuildSwap.mockResolvedValue({ result: quote });
+  jest.mocked(buildMarketExecutionPayload).mockResolvedValue(fixture.execution);
+  mockVerifyUSDaiSwap.mockRejectedValue(new Error('unsupported call'));
+  await expect(
+    prepareEarnSwap({
+      fromToken,
+      toToken,
+      amount: '1',
+      account: payer,
+      source: ESwapQuoteSource.EARN,
+      quote,
+      usdAiRoute: 'route_c_pyusd_mint',
+    }),
+  ).rejects.toThrow('unsupported call');
+  expect(mockVerifyUSDaiSwap).toHaveBeenCalledWith(
+    expect.objectContaining({
+      route: 'route_c_pyusd_mint',
+      encodedTx: fixture.execution.encodedTx,
+      quote,
+      build: quote,
+    }),
+  );
+  expect(mockCheckAllowance).not.toHaveBeenCalled();
+});
 
 it('carries the Earn source, payer and amount into both quote and build', async () => {
   const params = {
