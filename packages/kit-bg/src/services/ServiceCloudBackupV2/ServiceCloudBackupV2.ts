@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 import { cloneDeep } from 'lodash';
 
 import { decryptAsync } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   backgroundClass,
   backgroundMethod,
@@ -490,6 +491,7 @@ class ServiceCloudBackupV2 extends ServiceBase {
       ),
       allowRawPassword: true,
       sharedScene: EAppCryptoSharedEncryptScene.cloudBackupV2PrivateData,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
 
     console.log('serviceCloudBackupV2__toBase64');
@@ -679,6 +681,7 @@ class ServiceCloudBackupV2 extends ServiceBase {
         accountInfo,
       ),
       allowRawPassword: true,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
 
     // Parse and return data
