@@ -324,18 +324,19 @@ it('retries a stalled asset list instead of retaining its pending lookup', async
   }
 });
 
-describe('resolveNativeMarketAssetId', () => {
+describe('resolveNativeMarketAssetId and getCanonicalNativeWatchlistNetworkId', () => {
   const makeAssetDetail = (
     assetId: string,
     symbol: string,
     networkIds: string[],
+    isNative = true,
   ): IMarketAssetDetailData => {
     const variants = networkIds.map((networkId, index) => ({
       ...bitcoinDetail.selectedVariant,
       variantId: `${assetId}-${networkId}`,
       networkId,
       networkSymbol: symbol,
-      isNative: true,
+      isNative,
       isDefault: index === 0,
     }));
     return {
@@ -346,7 +347,7 @@ describe('resolveNativeMarketAssetId', () => {
     };
   };
 
-  it('resolves single-variant native coins via local network metadata and filters multi-variant ones', async () => {
+  it('resolves native coins via local network metadata and returns canonical native network IDs', async () => {
     const { service, list, detail } = createService();
     list.mockResolvedValue({
       list: [
@@ -355,20 +356,17 @@ describe('resolveNativeMarketAssetId', () => {
       ],
       total: 2,
     });
-    detail.mockImplementation(async ({ assetId }) =>
-      assetId === 'xrp'
-        ? makeAssetDetail('xrp', 'XRP', ['xrp--0'])
-        : makeAssetDetail('eth', 'ETH', ['evm--1', 'evm--42161']),
-    );
+    detail.mockImplementation(async ({ assetId }) => {
+      if (assetId === 'xrp') return makeAssetDetail('xrp', 'XRP', ['xrp--0']);
+      if (assetId === 'bitcoin') return bitcoinDetail;
+      if (assetId === 'usdc') {
+        return makeAssetDetail('usdc', 'USDC', ['evm--1'], false);
+      }
+      return makeAssetDetail('eth', 'ETH', ['evm--1', 'evm--42161']);
+    });
 
     await expect(
       service.resolveNativeMarketAssetId({ networkId: 'xrp--0' }),
-    ).resolves.toBe('xrp');
-    await expect(
-      service.resolveNativeMarketAssetId({
-        networkId: 'xrp--0',
-        singleVariantOnly: true,
-      }),
     ).resolves.toBe('xrp');
     await expect(
       service.resolveNativeMarketAssetId({
@@ -377,11 +375,16 @@ describe('resolveNativeMarketAssetId', () => {
       }),
     ).resolves.toBe('eth');
     await expect(
-      service.resolveNativeMarketAssetId({
-        networkId: 'evm--42161',
-        symbol: 'ETH',
-        singleVariantOnly: true,
-      }),
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'xrp' }),
+    ).resolves.toBe('xrp--0');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'bitcoin' }),
+    ).resolves.toBe('btc--0');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'eth' }),
+    ).resolves.toBe('evm--1');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'usdc' }),
     ).resolves.toBeUndefined();
   });
 

@@ -28,7 +28,6 @@ import {
   requestMarketBasicConfig,
 } from '@onekeyhq/shared/src/request/marketBasicConfigApi';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
-import { resolveMarketAssetVariant } from '@onekeyhq/shared/src/utils/marketAssetVariant';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
 import {
@@ -891,7 +890,7 @@ class ServiceMarketV2 extends ServiceBase {
     if (
       removedAssetIds.length === 0 ||
       typeof this.backgroundApi.serviceMarket
-        ?._fetchMarketAssetNativeVariants !== 'function'
+        ?.getCanonicalNativeWatchlistNetworkId !== 'function'
     ) {
       return items;
     }
@@ -909,30 +908,23 @@ class ServiceMarketV2 extends ServiceBase {
     await Promise.all(
       removedAssetIds.map(async (assetId) => {
         try {
-          const detail =
-            await this.backgroundApi.serviceMarket._fetchMarketAssetNativeVariants(
-              assetId,
+          const canonicalNetworkId =
+            await this.backgroundApi.serviceMarket.getCanonicalNativeWatchlistNetworkId(
+              { assetId },
             );
+          if (!canonicalNetworkId) return;
           legacyNativeEntries.forEach((entry) => {
-            const isCanonicalNativeVariant =
-              detail.totalVariantCount === 1 ||
-              (detail.selectedVariant?.isNative &&
-                detail.selectedVariant.networkId === entry.chainId);
-            if (
-              isCanonicalNativeVariant &&
-              resolveMarketAssetVariant({
-                detail,
-                networkId: entry.chainId,
-                tokenAddress: '',
-                isNative: true,
-              })
-            ) {
+            if (entry.chainId === canonicalNetworkId) {
               const key = getMarketWatchlistKey(entry);
               if (!deduped.has(key)) deduped.set(key, entry);
             }
           });
-        } catch {
+        } catch (error) {
           // Optional alias cleanup must never block removing the listing favorite.
+          console.warn(
+            '[ServiceMarketV2] _expandLegacyNativeAliasesForRemoval failed:',
+            { assetId, error },
+          );
         }
       }),
     );
@@ -1030,8 +1022,12 @@ class ServiceMarketV2 extends ServiceBase {
               } else {
                 unresolvedKeys.push(getMarketWatchlistKey(existing));
               }
-            } catch {
+            } catch (error) {
               // Leave transient lookup failures retryable on a later refresh.
+              console.warn(
+                '[ServiceMarketV2] migrateLegacyNativeWatchListItemsV2 lookup failed:',
+                { networkId: existing.chainId, error },
+              );
             }
           }),
         ),
@@ -1074,8 +1070,11 @@ class ServiceMarketV2 extends ServiceBase {
           callerName: 'migrateLegacyNativeWatchListItemsV2',
         });
       }
+      // Keep legacy chain records intact on Cloud Sync so older clients
+      // (which skip empty-chainId asset listings) do not lose existing favorites.
       await this.removeMarketWatchListV2({
         items: toRemove,
+        skipSaveLocalSyncItem: true,
         callerName: 'migrateLegacyNativeWatchListItemsV2',
       });
       return {

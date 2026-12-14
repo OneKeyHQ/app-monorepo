@@ -41,28 +41,19 @@ const assetListing = (
   ...(sortIndex !== undefined ? { sortIndex } : {}),
 });
 
-const nativeVariants = (assetId: string, networkIds: string[]) => {
-  const variants = networkIds.map((networkId) => ({
-    variantId: `${assetId}-${networkId}`,
-    networkId,
-    tokenAddress: '',
-    isNative: true,
-  }));
-  return {
-    assetId,
-    selectedVariant: variants[0],
-    variants,
-    totalVariantCount: variants.length,
-  };
-};
-
 function createWatchlistService(initialItems: IMarketWatchListItemV2[]) {
   let stored = [...initialItems];
   const resolveNativeMarketAssetId = jest.fn<
     Promise<string | undefined>,
-    [{ networkId: string; symbol?: string; singleVariantOnly?: boolean }]
+    [{ networkId: string; symbol?: string }]
   >();
-  const fetchNativeVariants = jest.fn();
+  const getCanonicalNativeWatchlistNetworkId = jest.fn<
+    Promise<string | undefined>,
+    [{ assetId: string }]
+  >();
+  const buildSyncItemByDBQuery = jest.fn(
+    async ({ dbRecord }: { dbRecord: IMarketWatchListItemV2 }) => dbRecord,
+  );
   const addMarketWatchListV2 = jest.fn(
     async ({ watchList }: { watchList: IMarketWatchListItemV2[] }) => {
       const map = new Map(
@@ -96,17 +87,14 @@ function createWatchlistService(initialItems: IMarketWatchListItemV2[]) {
       servicePrimeCloudSync: {
         syncManagers: {
           marketWatchList: {
-            buildSyncItemByDBQuery: jest.fn(
-              async ({ dbRecord }: { dbRecord: IMarketWatchListItemV2 }) =>
-                dbRecord,
-            ),
+            buildSyncItemByDBQuery,
           },
         },
         getSyncCredentialSafe: jest.fn(async () => ({})),
       },
       serviceMarket: {
         resolveNativeMarketAssetId,
-        _fetchMarketAssetNativeVariants: fetchNativeVariants,
+        getCanonicalNativeWatchlistNetworkId,
       },
     },
   });
@@ -114,7 +102,8 @@ function createWatchlistService(initialItems: IMarketWatchListItemV2[]) {
   return {
     service,
     resolveNativeMarketAssetId,
-    fetchNativeVariants,
+    getCanonicalNativeWatchlistNetworkId,
+    buildSyncItemByDBQuery,
     addMarketWatchListV2,
     getStored: () => stored,
     setStored: (next: IMarketWatchListItemV2[]) => {
@@ -124,16 +113,27 @@ function createWatchlistService(initialItems: IMarketWatchListItemV2[]) {
 }
 
 describe('ServiceMarketV2 legacy native watchlist migration', () => {
-  it('migrates legacy native favorites to assetId preserving sortIndex and dedupes existing listings', async () => {
+  it('migrates legacy native favorites locally without deleting legacy Cloud Sync records and dedupes listings', async () => {
     const legacyXrp = legacyNative('xrp--0', 42);
-    const { service, resolveNativeMarketAssetId, getStored } =
-      createWatchlistService([legacyXrp]);
+    const {
+      service,
+      resolveNativeMarketAssetId,
+      buildSyncItemByDBQuery,
+      getStored,
+    } = createWatchlistService([legacyXrp]);
     resolveNativeMarketAssetId.mockResolvedValue('xrp');
 
     await expect(
       service.migrateLegacyNativeWatchListItemsV2({ items: [legacyXrp] }),
     ).resolves.toEqual({ migratedKeys: ['xrp--0:'], unresolvedKeys: [] });
     expect(getStored()).toEqual([assetListing('xrp', 42)]);
+    expect(buildSyncItemByDBQuery).toHaveBeenCalledTimes(1);
+    expect(buildSyncItemByDBQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dbRecord: assetListing('xrp', 42),
+        isDeleted: false,
+      }),
+    );
 
     // Existing listing is preserved without calling add again.
     const dup = createWatchlistService([
@@ -145,6 +145,7 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
       items: [legacyNative('xrp--0', 10)],
     });
     expect(dup.addMarketWatchListV2).not.toHaveBeenCalled();
+    expect(dup.buildSyncItemByDBQuery).not.toHaveBeenCalled();
     expect(dup.getStored()).toEqual([assetListing('xrp', 5)]);
   });
 
@@ -195,16 +196,15 @@ describe('ServiceMarketV2 legacy native watchlist migration', () => {
 
   it('removes matching canonical legacy aliases on asset removal without removing L2 native favorites', async () => {
     const arbitrumEth = legacyNative('evm--42161', 3);
-    const { service, fetchNativeVariants, getStored } = createWatchlistService([
-      assetListing('xrp', 1),
-      legacyNative('xrp--0', 2),
-      assetListing('eth', 4),
-      arbitrumEth,
-    ]);
-    fetchNativeVariants.mockImplementation(async (assetId: string) =>
-      assetId === 'xrp'
-        ? nativeVariants('xrp', ['xrp--0'])
-        : nativeVariants('eth', ['evm--1', 'evm--42161']),
+    const { service, getCanonicalNativeWatchlistNetworkId, getStored } =
+      createWatchlistService([
+        assetListing('xrp', 1),
+        legacyNative('xrp--0', 2),
+        assetListing('eth', 4),
+        arbitrumEth,
+      ]);
+    getCanonicalNativeWatchlistNetworkId.mockImplementation(
+      async ({ assetId }) => (assetId === 'xrp' ? 'xrp--0' : 'evm--1'),
     );
 
     await service.removeMarketWatchListV2({

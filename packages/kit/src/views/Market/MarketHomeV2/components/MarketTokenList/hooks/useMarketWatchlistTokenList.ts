@@ -794,7 +794,12 @@ export function useMarketWatchlistTokenList({
           handledLegacyNativeKeysRef.current.add(key),
         );
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        console.warn(
+          '[useMarketWatchlistTokenList] migrateLegacyNativeWatchListItemsV2 failed:',
+          { keys, error },
+        );
+      })
       .finally(() => {
         keys.forEach((key) => inFlightLegacyNativeMigrationKeys.delete(key));
       });
