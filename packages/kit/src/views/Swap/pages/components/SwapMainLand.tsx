@@ -468,17 +468,16 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-  // On a phone the system keyboard covers half the page the user just
-  // opened, so the pay input takes the focus on entry only where it raises
-  // the in-app keypad instead (Swap & Bridge on phones and tablets), and on
-  // pointer platforms. Embedded in a Market page or the home's trade column,
-  // the swap panel is not what the user came for, so it must not take the
-  // focus. A page opened to resume an approved trade gets its amount shortly
-  // after it opens, and the focus must not land on that trade.
+  // On phones and tablets a focused pay amount raises a keypad (in-app or
+  // system) over the positions, history and recent pairs below it, so only
+  // pointer platforms focus it on entry; a tap on the pay card raises it.
+  // Embedded in a Market page or the home's trade column, the swap panel is
+  // not what the user came for, so it must not take the focus. A page opened
+  // to resume an approved trade gets its amount shortly after it opens, and
+  // the focus must not land on that trade.
   const autoFocusFromInput =
-    (platformEnv.isNative
-      ? swapTypeSwitch !== ESwapTabSwitchType.LIMIT
-      : !platformEnv.isWebMobile) &&
+    !platformEnv.isNative &&
+    !platformEnv.isWebMobile &&
     !isEmbeddedSwap &&
     analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
   // The pay amount's in-app keypad on phones and tablets: this page's parts
