@@ -9,7 +9,7 @@ import { StyleSheet } from 'react-native';
 import { XStack, YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
 
-import { MarketSideList } from '../MarketHomeV2/MarketHomeV2';
+import { LazyLoadPage } from '../../../components/LazyLoadPage';
 
 import {
   MARKET_SIDE_LIST_WIDTH,
@@ -27,6 +27,18 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/routers';
 
 // The push animation normally reports its end well within this.
+// Loaded on first use so the tab router does not pull the Market home into
+// app startup; by then the wide table has already loaded the same module.
+const MarketSideList = LazyLoadPage(
+  () =>
+    import('../MarketHomeV2/MarketHomeV2').then((module) => ({
+      default: module.MarketSideList,
+    })),
+  undefined,
+  true,
+  null,
+);
+
 const PUSH_SETTLE_FALLBACK_MS = 1000;
 
 // iPad landscape: a token detail opened from the market home shows the market
