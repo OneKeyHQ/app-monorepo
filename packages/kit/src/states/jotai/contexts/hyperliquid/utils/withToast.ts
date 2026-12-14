@@ -1,10 +1,12 @@
 import { type IToastProps, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   extractHyperLiquidErrorMessage,
   hyperLiquidErrorResolver,
 } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { resolveBeforeTimeout } from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { ERROR_MESSAGES, ERROR_PATTERNS, TOAST_CONFIGS } from './config';
@@ -56,6 +58,13 @@ function formatDiagnosticError(error: unknown): string {
   } catch {
     return 'Unable to format error';
   }
+}
+
+// For a log that must not hold the error's text: the message can quote what
+// it failed on, and an HTTP error also carries its request and response.
+export function formatErrorKind(error: unknown): string {
+  const { name, className, code } = toPlainErrorObject(error);
+  return stringUtils.stableStringify({ name, className, code });
 }
 
 async function resolveErrorToastTitle(

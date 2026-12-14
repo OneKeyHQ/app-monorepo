@@ -58,6 +58,11 @@ export interface IModalFlowNavigatorConfig<
    * and everything behind it. A shared backdrop leaves the parent at full brightness.
    */
   stackBackdrop?: 'shared' | 'separate';
+  /**
+   * Web-only, wide windows: whatever modal opens over this one dims it and
+   * opens as over a page, with no flag of its own.
+   */
+  dimsWhenCovered?: boolean;
 }
 
 interface IModalFlowNavigatorProps<
@@ -227,6 +232,7 @@ function ModalFlowNavigator<RouteName extends string, P extends ParamListBase>({
       disableEnterScaleAnimation,
       disableEnterExitAnimation,
       stackBackdrop,
+      dimsWhenCovered,
     }) => {
       const staticOptions: IModalNavigationOptions = {
         ...(typeof options === 'function' ? {} : options),
@@ -237,6 +243,7 @@ function ModalFlowNavigator<RouteName extends string, P extends ParamListBase>({
         disableEnterScaleAnimation,
         disableEnterExitAnimation,
         stackBackdrop,
+        dimsWhenCovered,
         title: translationId
           ? intl.formatMessage({
               id: translationId as ETranslations,

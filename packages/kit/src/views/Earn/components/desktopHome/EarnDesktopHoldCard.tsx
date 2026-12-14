@@ -403,7 +403,8 @@ function BasicHoldRow({
                 onPressIn={handleButtonPressIn}
                 onPress={onPress}
               >
-                {intl.formatMessage({ id: ETranslations.earn_title })}
+                {/* The one word of every way in: the window it opens (12-11) */}
+                {intl.formatMessage({ id: ETranslations.earn_deposit })}
               </Button>
             </XStack>
           </>

@@ -1778,26 +1778,12 @@ export function useEarnDesktopWalletHoldings({
   // Cached numbers show at once and the fetch corrects them quietly. With no
   // cache the page waits for the first fetch; networks the Earn lists add
   // later update the numbers in place
+  // An external wallet fails as a whole only when its owner check or the
+  // read of its accounts failed. A network whose balances could not be read
+  // is left out, and the forms stay
   const hasError = Boolean(
     isExternal &&
-    (hasOwnerError ||
-      (visibleCache.scope === scope &&
-        (visibleCache.hasError ||
-          Boolean(visibleCache.unverifiedNetworkKeys?.length) ||
-          (visibleFresh.scope === scope &&
-            visibleCache.accounts.some(
-              (item) =>
-                visibleFresh.failedAttempts?.has(walletGroupKey(item)) ||
-                visibleFresh.groups.get(walletGroupKey(item))?.hasError,
-            )) ||
-          visibleCache.failedNetworkKeys?.some(
-            (key) =>
-              visibleFresh.scope !== scope ||
-              !visibleFresh.groups.has(key) ||
-              visibleFresh.groups.get(key)?.hasError ||
-              (visibleFresh.groups.get(key)?.sequence ?? 0) <=
-                (visibleCache.failedAtSequence ?? 0),
-          )))),
+    (hasOwnerError || (visibleCache.scope === scope && visibleCache.hasError)),
   );
   const isLoaded =
     ownerReady &&
