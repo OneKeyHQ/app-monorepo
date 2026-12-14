@@ -95,8 +95,8 @@ export interface IDevSettings {
   showWebviewDevTools?: boolean;
   // strict signature alert display
   strictSignatureAlert?: boolean;
-  // the redesigned confirm page body
-  newConfirmLayout?: boolean;
+  // go back to the confirm page from before the redesign
+  legacyConfirmLayout?: boolean;
   // enable analytics requests in dev environment
   enableAnalyticsRequest?: boolean;
   autoNavigation?: {
@@ -218,6 +218,14 @@ export function getDevSettingsIgnoreReviewControl(
   return Boolean(devSettings.settings?.ignoreReviewControl);
 }
 
+// The redesigned confirm page is what everyone gets. A developer can switch
+// back to the page from before the redesign to compare the two.
+export function getDevSettingsNewConfirmLayout(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  return !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout);
+}
+
 export function getDevSettingsForceEarnClientFeatures(
   devSettings: IDevSettingsPersistAtom,
 ) {
@@ -254,7 +262,7 @@ export const {
       disableAllShortcuts: false,
       webviewDebuggingEnabled: false,
       strictSignatureAlert: false,
-      newConfirmLayout: false,
+      legacyConfirmLayout: false,
       enableAnalyticsRequest: false,
       enableKeylessDebugInfo: false,
       enableBotWalletFeature: false,

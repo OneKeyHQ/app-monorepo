@@ -982,7 +982,7 @@ class ServiceSend extends ServiceBase {
         : [],
       (tx) => tx.rawTx,
     ).filter((tx) => tx.rawTx !== sanitizedSignedTx.rawTx);
-    await this.broadcastRecords.upsertRecord({
+    const attempt: IBroadcastRecord = {
       uuid: unsignedTx.uuid,
       networkId,
       accountId,
@@ -991,7 +991,31 @@ class ServiceSend extends ServiceBase {
       isBroadcast: false,
       isSettled: false,
       ...(supersededSignedTxs.length ? { supersededSignedTxs } : {}),
-    });
+    };
+    await this.broadcastRecords.upsertRecord(attempt);
+
+    // A cancellation before dispatch must undo only this write. A newer
+    // attempt or an acceptance for the same uuid may already have won.
+    return async () => {
+      const { uuid } = attempt;
+      await this.broadcastRecords.setRawData((data) => {
+        const records = { ...data?.records };
+        const current = records[uuid];
+        if (
+          current &&
+          !current.isBroadcast &&
+          current.attemptedAt === attempt.attemptedAt &&
+          current.signedTx.rawTx === attempt.signedTx.rawTx
+        ) {
+          if (previous) {
+            records[uuid] = previous;
+          } else {
+            delete records[uuid];
+          }
+        }
+        return { records };
+      });
+    };
   }
 
   // `isSettled` is set at once for direct callers (swap, perps deposit,
@@ -1232,9 +1256,24 @@ class ServiceSend extends ServiceBase {
 
   @backgroundMethod()
   public async abortGasAccountSubmit(submitId: string): Promise<void> {
-    const controller = this.gasAccountSubmitAborters.get(submitId);
-    if (controller) {
-      controller.abort();
+    this.gasAccountSubmitAborters.get(submitId)?.abort();
+  }
+
+  // Runs one submit under its abort controller. It is registered before
+  // anything is awaited and dropped when the submit settles, so a cancel sent
+  // while the request is still being prepared or signed stops it before its
+  // first broadcast, and no cancel outlives its submit.
+  private async withGasAccountSubmitAborter<T>(
+    submitId: string | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (!submitId || this.gasAccountSubmitAborters.has(submitId)) {
+      return fn();
+    }
+    this.gasAccountSubmitAborters.set(submitId, new AbortController());
+    try {
+      return await fn();
+    } finally {
       this.gasAccountSubmitAborters.delete(submitId);
     }
   }
@@ -1347,9 +1386,23 @@ class ServiceSend extends ServiceBase {
       rawTxType,
       tronResourceRentalInfo,
       gasAccountUiState,
+      gasAccountSubmitId,
       isPrivateSend,
       useDefaultRpc,
     } = params;
+    // The retry loop reads the cancel before it calls the vault, and this
+    // method then awaits (the custom RPC lookup, the client, the request
+    // headers) before the signed payload leaves. A cancel that lands in
+    // between is read again as the last step before each dispatch. A request
+    // already on its way is left to finish: its outcome is still recorded.
+    const throwIfGasAccountSubmitCancelled = () => {
+      if (
+        gasAccountSubmitId &&
+        this.gasAccountSubmitAborters.get(gasAccountSubmitId)?.signal.aborted
+      ) {
+        throw new GasAccountSubmitCancelledError();
+      }
+    };
 
     // check if the network has custom rpc
     const customRpcInfo =
@@ -1374,6 +1427,7 @@ class ServiceSend extends ServiceBase {
     if (customRpcInfo?.rpc && customRpcInfo?.enabled && !useDefaultRpc) {
       disableBroadcast = true;
       const vault = await vaultFactory.getVault({ accountId, networkId });
+      throwIfGasAccountSubmitCancelled();
       const result = await vault.broadcastTransactionFromCustomRpc({
         ...params,
         customRpcInfo,
@@ -1412,6 +1466,11 @@ class ServiceSend extends ServiceBase {
       reportingOnly: Boolean(disableBroadcast),
       rpcMode: disableBroadcast ? ('custom' as const) : ('default' as const),
     };
+    // With a custom RPC the payload is already out, and this request only
+    // reports it.
+    if (!disableBroadcast) {
+      throwIfGasAccountSubmitCancelled();
+    }
     logSolanaTxDiagnostic(signedTx.solanaTxDiagnostic, {
       ...requestDiagnostic,
       status: 'started',
@@ -2052,9 +2111,10 @@ class ServiceSend extends ServiceBase {
     };
     let errorDetails: ReturnType<typeof getSolanaDiagnosticError> | undefined;
     try {
-      return await this.signAndSendTransactionWithDiagnostics(
-        params,
-        diagnosticState,
+      return await this.withGasAccountSubmitAborter(
+        params.gasAccountSubmitId,
+        () =>
+          this.signAndSendTransactionWithDiagnostics(params, diagnosticState),
       );
     } catch (error) {
       errorDetails = getSolanaDiagnosticError(error);
@@ -2545,15 +2605,30 @@ class ServiceSend extends ServiceBase {
         );
       }
 
+      // 90212 GasAccountAdmissionOverloaded is a transient, idempotent retry
+      // signal. Prime + BFF guarantee that re-sending the same signedTx with
+      // the same quoteId + idempotencyKey will not double-charge or consume
+      // the quote, so we can deep-retry up to N times without re-signing and
+      // without re-estimating. Only engage when the user actually picked the
+      // gas account payer and we have a live quote.
+      const isGasAccountSubmit =
+        gasAccountUiState?.selectedPayer === 'gasAccount' &&
+        !!gasAccountUiState.gasAccountQuote?.quoteId;
+
+      // The controller registered for this submit before it was signed: the
+      // confirm page aborts it via `serviceSend.abortGasAccountSubmit(submitId)`
+      // to stop the first broadcast or break the retry sleep.
+      const abortController =
+        isGasAccountSubmit && gasAccountSubmitId
+          ? this.gasAccountSubmitAborters.get(gasAccountSubmitId)
+          : undefined;
+
       let hasAttemptedBroadcast = false;
       let hasUncertainBroadcast = false;
-      // Set when an attempt failed without the node positively rejecting
-      // the payload (timeout, reset): it may have been accepted, so a later
-      // rejection of the same payload must not erase the record. An attempt
-      // of an earlier call counts too: "nonce already used" for this tx is
-      // then exactly what that attempt having landed looks like, and with
-      // the record gone a retry on a fresh nonce would pay a second time.
-      let hadAmbiguousBroadcastAttempt = hasEarlierAmbiguousAttempt;
+      // Track uncertainty in this submit separately. Cancellation can undo
+      // its write only if none of its requests could have been accepted.
+      // A later rejection must never erase an earlier ambiguous attempt.
+      let hasAmbiguousAttemptThisSubmit = false;
       const broadcastOnce = async () => {
         ensureBroadcastDeadline();
         if (isSwapReviewQuoteExpired()) {
@@ -2589,6 +2664,11 @@ class ServiceSend extends ServiceBase {
             rawTxType,
             tronResourceRentalInfo,
             gasAccountUiState,
+            // The transport reads this submit's cancel once more as its last
+            // step before the signed payload leaves.
+            gasAccountSubmitId: isGasAccountSubmit
+              ? gasAccountSubmitId
+              : undefined,
             isPrivateSend,
             useDefaultRpc,
             reviewQuoteValidUntil,
@@ -2601,9 +2681,17 @@ class ServiceSend extends ServiceBase {
           });
           return result;
         } catch (error) {
+          // Only the local transport throws this before dispatch. A network
+          // error still needs a verdict even if the user cancelled in flight.
+          if (
+            isGasAccountSubmit &&
+            error instanceof GasAccountSubmitCancelledError
+          ) {
+            throw error;
+          }
           if (isLocallyCreatedSwapReviewQuoteExpiredError(error)) {
             throw createSwapReviewQuoteExpiredError(
-              !hadAmbiguousBroadcastAttempt,
+              !hasEarlierAmbiguousAttempt && !hasAmbiguousAttemptThisSubmit,
             );
           }
           if (preserveBroadcastTxIdOnError) {
@@ -2638,30 +2726,11 @@ class ServiceSend extends ServiceBase {
               useDefaultRpc,
             }))
           ) {
-            hadAmbiguousBroadcastAttempt = true;
+            hasAmbiguousAttemptThisSubmit = true;
           }
           throw error;
         }
       };
-
-      // 90212 GasAccountAdmissionOverloaded is a transient, idempotent retry
-      // signal. Prime + BFF guarantee that re-sending the same signedTx with
-      // the same quoteId + idempotencyKey will not double-charge or consume
-      // the quote, so we can deep-retry up to N times without re-signing and
-      // without re-estimating. Only engage when the user actually picked the
-      // gas account payer and we have a live quote.
-      const isGasAccountSubmit =
-        gasAccountUiState?.selectedPayer === 'gasAccount' &&
-        !!gasAccountUiState.gasAccountQuote?.quoteId;
-
-      // Register an AbortController against the UI-provided submitId so the
-      // confirm page can break the retry sleep via
-      // `serviceSend.abortGasAccountSubmit(submitId)`. Cleaned up in finally.
-      let abortController: AbortController | undefined;
-      if (isGasAccountSubmit && gasAccountSubmitId) {
-        abortController = new AbortController();
-        this.gasAccountSubmitAborters.set(gasAccountSubmitId, abortController);
-      }
 
       const broadcastWithGasAccountRetry = async () => {
         let lastError: unknown;
@@ -2774,14 +2843,18 @@ class ServiceSend extends ServiceBase {
       // Local-scan chains keep none at rest: their payload carries view keys
       // and spend details. A retry signs again and the chain refuses the
       // duplicate spend.
-      if (!vaultSettings.localWallet) {
-        await this.rememberBroadcastAttempt({
-          unsignedTx,
-          signedTx,
-          networkId,
-          accountId,
-        });
-      }
+      // Nor does a Gas Account submit cancelled by now (while it was being
+      // signed) leave one: its retry loop refuses it before the first
+      // request, so there is nothing to ask the chain about.
+      const undoAttempt =
+        !vaultSettings.localWallet && !abortController?.signal.aborted
+          ? await this.rememberBroadcastAttempt({
+              unsignedTx,
+              signedTx,
+              networkId,
+              accountId,
+            })
+          : undefined;
       const { txid } = await runBroadcast().catch(async (error) => {
         // A node that evaluated and refused the payload never held it, so
         // the retry may sign at once instead of waiting for a chain verdict.
@@ -2789,8 +2862,15 @@ class ServiceSend extends ServiceBase {
         // may have been accepted even if the last one hit an expired
         // blockhash.
         if (
+          isGasAccountSubmit &&
+          error instanceof GasAccountSubmitCancelledError &&
+          !hasAmbiguousAttemptThisSubmit
+        ) {
+          await undoAttempt?.();
+        } else if (
           unsignedTx.uuid &&
-          !hadAmbiguousBroadcastAttempt &&
+          !hasEarlierAmbiguousAttempt &&
+          !hasAmbiguousAttemptThisSubmit &&
           ((!hasAttemptedBroadcast &&
             isLocallyCreatedSwapReviewQuoteExpiredError(error)) ||
             (await vault.isSignedTxRejectedByBroadcast(error, {
@@ -2983,7 +3063,10 @@ class ServiceSend extends ServiceBase {
     params: ISendTxBaseParams & IBatchSignTransactionParamsBase,
   ) {
     try {
-      return await this.batchSignAndSendTransactionInternal(params);
+      return await this.withGasAccountSubmitAborter(
+        params.gasAccountSubmitId,
+        () => this.batchSignAndSendTransactionInternal(params),
+      );
     } catch (error) {
       throw sanitizeSwapReviewQuoteExpiredError(error);
     }
