@@ -20,6 +20,9 @@ export interface ITradingViewNativeRateLimitRetries {
 export interface ITradingViewNativeHistoryRequest {
   // Initial/latest and backward pagination may cross non-trading windows.
   allowEarlierHistory?: boolean;
+  // False keeps a failure out of the app's error toast, for a request the
+  // user did not ask for.
+  autoHandleError?: boolean;
   // A load of the latest candles, whose end moves to the time of a retry.
   // A chart drops live updates until this history loads.
   followsLatest?: boolean;
