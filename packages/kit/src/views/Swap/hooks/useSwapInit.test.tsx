@@ -53,6 +53,7 @@ import {
   getLatestHomeSelectedAccountInfo,
 } from '../utils/swapHomeSelectedAccountUtils';
 import {
+  adoptSwapSharedPairBeforeLink,
   linkSwapStoreToSharedPair,
   resetSwapSharedPair,
 } from '../utils/swapSharedPairUtils';
@@ -2679,6 +2680,108 @@ describe('empty Swap bootstrap with a newer restored account revision', () => {
         );
         expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(expectedFrom);
         expect(mockStore.get(swapSelectToTokenAtom())).toEqual(expectedTo);
+      },
+    );
+
+    it.each([true, false])(
+      'keeps a receive-only draft when Home remounts after rejecting a bridge (new store=%s)',
+      async (newStore) => {
+        sharePair(marketToken);
+        const storeName = EJotaiContextStoreNames.swapHomeTradePanel;
+        const unlink = linkSwapStoreToSharedPair({
+          store: mockStore,
+          storeName,
+        });
+        const view = renderMarket(params, undefined, undefined, networkId);
+        await waitFor(() =>
+          expect(view.result.current.showUnsupportedHomeNetwork).toBe(true),
+        );
+        expectEmptyPair();
+        await act(async () => {
+          mockStore.set(swapTabPrefillEditRevisionAtom(), (value) => value + 1);
+          mockStore.set(swapSelectToTokenAtom(), solUsdt);
+        });
+        view.unmount();
+        unlink();
+
+        if (newStore) mockStore = createStore();
+        adoptSwapSharedPairBeforeLink({
+          store: mockStore,
+          storeName,
+          ownerKey: params.importAccountKey,
+        });
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(solUsdt);
+        mockCompatibleNetworks.mockClear();
+        const next = renderMarket(params, undefined, undefined, networkId);
+        await waitFor(() => {
+          expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success');
+          expect(mockStore.get(swapInitialSelectedTokensSyncedAtom())).toBe(
+            true,
+          );
+        });
+        expect(mockStore.get(swapSelectFromTokenAtom())).toBeUndefined();
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(solUsdt);
+        expect(next.result.current.showUnsupportedHomeNetwork).toBe(false);
+        expect(mockCompatibleNetworks).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['removed', undefined, undefined],
+      ['kept', sol, marketToken],
+      ['edited', sol, marketToken],
+      ['amount', sol, marketToken],
+      ['replaced', sol, solUsdt],
+    ] as const)(
+      'revalidates a cached bridge when the catalog recovers (%s)',
+      async (scenario, expectedFrom, expectedTo) => {
+        jest.useFakeTimers();
+        sharePair(marketToken);
+        mockStore.set(swapNetworks(), [freshNetwork, solNetwork]);
+        mockCompatibleNetworks.mockResolvedValue({
+          mainnetItems: [{ id: sol.networkId }, { id: marketToken.networkId }],
+          testnetItems: [],
+        });
+        mockFetchNetworks
+          .mockRejectedValueOnce(new Error('offline'))
+          .mockResolvedValue([
+            { ...freshNetwork, supportCrossChainSwap: scenario === 'kept' },
+            solNetwork,
+          ]);
+        const view = renderMarket(params, undefined, undefined, networkId);
+        await waitFor(() =>
+          expect(mockStore.get(swapSelectToTokenAtom())).toEqual(marketToken),
+        );
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('failed');
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(sol);
+        act(() => {
+          if (scenario === 'edited') {
+            mockStore.set(
+              swapTabPrefillEditRevisionAtom(),
+              (value) => value + 1,
+            );
+          }
+          if (scenario === 'amount') {
+            mockStore.set(swapFromTokenAmountAtom(), {
+              value: '25',
+              isInput: true,
+            });
+          }
+          if (scenario === 'replaced') {
+            mockStore.set(swapSelectToTokenAtom(), solUsdt);
+          }
+        });
+        await act(async () => jest.advanceTimersByTimeAsync(30_000));
+        expect(mockStore.get(swapNetworkConfigStatusAtom())).toBe('success');
+        expect(mockCompatibleNetworks).toHaveBeenCalledTimes(1);
+        expect(view.result.current.showUnsupportedHomeNetwork).toBe(
+          scenario === 'removed',
+        );
+        expect(mockStore.get(swapSelectFromTokenAtom())).toEqual(expectedFrom);
+        expect(mockStore.get(swapSelectToTokenAtom())).toEqual(expectedTo);
+        expect(mockStore.get(swapFromTokenAmountAtom()).value).toBe(
+          scenario === 'amount' ? '25' : '',
+        );
       },
     );
 

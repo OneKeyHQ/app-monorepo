@@ -58,6 +58,7 @@ import { hasSelectedAccountIdentity } from '../../../states/jotai/contexts/accou
 import { ESelectionUpdateOutcome } from '../../../states/jotai/contexts/accountSelector/outcomes';
 import {
   type ISwapInputAmountDraft,
+  type ISwapTokenPair,
   useGetSwapTabPrefillEditRevision,
   useSwapActions,
   useSwapColdStartScopeKey,
@@ -109,6 +110,7 @@ import {
   shouldDeferSwapDefaultTokenSeedContextUpdate,
 } from '../utils/swapDefaultTokenSeedUtils';
 import {
+  isHomeSwapPairSupported,
   isUnsupportedHomeSwapNetwork,
   resolveHomeSwapFallback,
 } from '../utils/swapHomePairUtils';
@@ -1474,18 +1476,30 @@ export function useSwapInit(
   const unsupportedHomeNetwork =
     isHomeFallbackEntry &&
     isUnsupportedHomeSwapNetwork(homeNetworkId, swapNetworks);
+  // The mirror restores same-entry drafts before the hook captures its
+  // edit revision. Protect them even while the catalog is still loading.
+  const hasPartialHomeDraft =
+    isHomeFallbackEntry &&
+    Boolean(homeNetworkId && params.importAccountKey) &&
+    Boolean(swapFromToken) !== Boolean(toToken) &&
+    !selectedTokensColdStartContext?.defaultTokenSeed &&
+    (!selectedTokensColdStartContext ||
+      selectedTokensColdStartContext.accountKey === params.importAccountKey);
+  const deferHomeDefaults =
+    unsupportedHomeNetwork ||
+    (hasPartialHomeDraft && networkConfigStatus !== 'success');
   // Each Home entry owns one fallback, valid only until its first edit.
-  const [pendingHomeRevision, setPendingHomeRevision] = useState<
-    number | undefined
-  >(swapTabPrefillEditRevision);
+  const [pendingHomeFallback, setPendingHomeFallback] = useState<
+    { revision: number; cachedPair?: ISwapTokenPair } | undefined
+  >(() => ({ revision: swapTabPrefillEditRevision }));
   useEffect(() => {
     const accountKey = params?.importAccountKey;
     if (
-      !unsupportedHomeNetwork ||
+      !deferHomeDefaults ||
       networkConfigStatus === 'pending' ||
       !accountKey ||
       !isFocused ||
-      pendingHomeRevision === undefined
+      pendingHomeFallback === undefined
     ) {
       return;
     }
@@ -1501,11 +1515,34 @@ export function useSwapInit(
     };
     const home = readOwner();
     if (!home) return;
+    if (hasPartialHomeDraft) {
+      markInitialSelectedTokensSynced();
+      return;
+    }
     const readPair = () => ({
       fromToken: fromTokenRef.current,
       toToken: toTokenRef.current,
     });
     const previous = readPair();
+    const { revision, cachedPair } = pendingHomeFallback;
+    const hasEdits = () =>
+      revision !== getSwapTabPrefillEditRevision() ||
+      fromTokenAmountRef.current.value ||
+      toTokenAmountRef.current.value;
+    if (cachedPair) {
+      // Account compatibility is known. Only the catalog was provisional.
+      if (
+        networkConfigStatus === 'success' &&
+        isSameSwapPair(cachedPair, previous) &&
+        !hasEdits()
+      ) {
+        if (!isHomeSwapPairSupported(cachedPair, swapNetworks)) {
+          clearSelectedTokensColdStartCache();
+        }
+        setPendingHomeFallback(undefined);
+      }
+      return;
+    }
     let cancelled = false;
     // The Home form is keyed by owner and network. A later entry, user
     // selection or Trade tab handoff wins over the eligibility lookup.
@@ -1522,15 +1559,10 @@ export function useSwapInit(
       }
       // A failed lookup cannot establish incompatibility. Let the next
       // focus or network refresh retry it without replacing user input.
-      if (
-        pair === null ||
-        pendingHomeRevision !== getSwapTabPrefillEditRevision() ||
-        fromTokenAmountRef.current.value ||
-        toTokenAmountRef.current.value
-      ) {
+      if (pair === null || hasEdits()) {
         // Show a confirmed rejection without clearing a newly typed amount.
         if (pair === undefined && !previous.fromToken && !previous.toToken) {
-          setPendingHomeRevision(undefined);
+          setPendingHomeFallback(undefined);
         }
         markInitialSelectedTokensSynced();
         return;
@@ -1551,17 +1583,22 @@ export function useSwapInit(
         clearSelectedTokensColdStartCache();
       }
       markInitialSelectedTokensSynced();
-      setPendingHomeRevision(undefined);
+      setPendingHomeFallback(
+        pair && networkConfigStatus === 'failed'
+          ? { revision, cachedPair: pair }
+          : undefined,
+      );
     })();
     return () => {
       cancelled = true;
     };
   }, [
-    unsupportedHomeNetwork,
+    deferHomeDefaults,
+    hasPartialHomeDraft,
     networkConfigStatus,
     homeNetworkId,
     params?.importAccountKey,
-    pendingHomeRevision,
+    pendingHomeFallback,
     isFocused,
     swapNetworks,
     getSwapTabPrefillEditRevision,
@@ -1573,7 +1610,7 @@ export function useSwapInit(
   ]);
 
   const syncDefaultSelectedToken = useCallback(async () => {
-    if (unsupportedHomeNetwork) return;
+    if (deferHomeDefaults) return;
     if (params?.stockFunding) {
       // This entry deliberately starts with an empty From. Its asynchronous
       // funding selection must not compete with regular counterpart defaults.
@@ -2778,7 +2815,7 @@ export function useSwapInit(
       switchSwapTypeIfNeeded(getCurrentRouteSwapType(ESwapTabSwitchType.SWAP));
     }
   }, [
-    unsupportedHomeNetwork,
+    deferHomeDefaults,
     params?.fromAmount,
     params?.stockFunding,
     params?.tradeAgainFromHistory,
@@ -3194,7 +3231,7 @@ export function useSwapInit(
     fetchLoading: networkListFetching,
     showUnsupportedHomeNetwork: Boolean(
       unsupportedHomeNetwork &&
-      pendingHomeRevision === undefined &&
+      pendingHomeFallback === undefined &&
       !fromToken &&
       !toToken,
     ),

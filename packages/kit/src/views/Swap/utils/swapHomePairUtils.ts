@@ -62,6 +62,13 @@ function supportsPair(
         networks.get(toToken.networkId)?.supportCrossChainSwap;
 }
 
+export function isHomeSwapPairSupported(
+  pair: ISwapTokenPair,
+  swapNetworks: ISwapNetwork[],
+) {
+  return supportsPair(pair, new Map(swapNetworks.map((n) => [n.networkId, n])));
+}
+
 // The initial default deadline may already have elapsed. A new network
 // selection can use a catalog that arrived after that deadline.
 export function getHomeSwapDraftPair({
@@ -90,8 +97,7 @@ export function getHomeSwapDraftPair({
   }
   const previous = getLastCompleteSwapPair();
   if (previous?.accountKey !== accountKey) return undefined;
-  const networks = new Map(swapNetworks.map((n) => [n.networkId, n]));
-  return supportsPair(previous, networks)
+  return isHomeSwapPairSupported(previous, swapNetworks)
     ? homePairForOwner(previous, accountKey)
     : undefined;
 }
