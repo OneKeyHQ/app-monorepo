@@ -12,6 +12,7 @@ import {
   buildSwapFavoriteListItems,
   buildSwapFavoriteStockListing,
   buildSwapFavoriteSuggestionItem,
+  buildSwapFavoriteTokenListing,
   buildSwapFavoriteWatchlistItem,
   filterSwapFavoriteEntries,
   findSwapFavoriteRowFavorite,
@@ -24,6 +25,7 @@ import {
   getSwapWatchlistFavorites,
   resolveSwapFavoriteEntries,
   resolveSwapFavoriteWatchlistItem,
+  withSwapSavedFromListings,
 } from './SwapTokenSelectModal.favorites';
 
 import type {
@@ -1281,6 +1283,78 @@ describe('resolveSwapFavoriteWatchlistItem', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('withSwapSavedFromListings', () => {
+  // ETH starred on Ethereum in this session, which Market saved as its asset.
+  const savedFromTokens = new Map([
+    ['asset:eth', buildSwapFavoriteTokenListing(eth)],
+  ]);
+  const savedEth = (
+    listings: ReadonlyMap<string, ISwapFavoriteListing | null>,
+  ) => {
+    const { rowListings, knownListings } = withSwapSavedFromListings({
+      listings,
+      savedFromTokens,
+    });
+    const resolved = resolveRows({
+      favorites: [ethFavorite],
+      networks,
+      tokenDetails: detailsOf(eth),
+      listings: rowListings,
+    });
+    return {
+      ...resolved,
+      saved: findSwapTokenListingFavorites({
+        token: eth,
+        favorites: [ethFavorite],
+        listings: knownListings,
+        entries: resolved.entries,
+      }),
+    };
+  };
+
+  it("keeps a coin saved as its asset listed and removable when Market's listing fails", () => {
+    const failed = new Map([['asset:eth', null]]);
+    // Without the coin it was saved from, the favorite has no row and the
+    // coin's star would offer to add it again.
+    const unresolved = resolveRows({
+      favorites: [ethFavorite],
+      networks,
+      tokenDetails: detailsOf(eth),
+      listings: failed,
+    });
+    expect(unresolved.rows).toEqual([]);
+    expect(
+      findSwapTokenListingFavorites({
+        token: eth,
+        favorites: [ethFavorite],
+        listings: failed,
+        entries: unresolved.entries,
+      }),
+    ).toEqual([]);
+
+    const { rows, saved } = savedEth(failed);
+    expect(rows).toEqual(['evm--1:ETH']);
+    expect(saved).toEqual([ethFavorite]);
+  });
+
+  it("counts the coin as saved while Market's listing loads, but waits for it to list a row", () => {
+    const { rows, pendingListings, saved } = savedEth(new Map());
+    expect(rows).toEqual([]);
+    expect(pendingListings).toEqual([ethFavorite]);
+    expect(saved).toEqual([ethFavorite]);
+  });
+
+  it("uses Market's listing once it is known", () => {
+    const listings = new Map([['asset:eth', ethListing]]);
+    const { rowListings, knownListings } = withSwapSavedFromListings({
+      listings,
+      savedFromTokens,
+    });
+    expect(rowListings.get('asset:eth')).toBe(ethListing);
+    expect(knownListings.get('asset:eth')).toBe(ethListing);
   });
 });
 

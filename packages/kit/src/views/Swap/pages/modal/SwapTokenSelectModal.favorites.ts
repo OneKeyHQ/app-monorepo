@@ -194,6 +194,52 @@ export function getSwapFavoriteSuggestions<T extends ISwapFavoriteSuggestion>({
   return [...suggestions.values()].slice(0, limit);
 }
 
+/** A listing of the one token an asset favorite was saved from. */
+export function buildSwapFavoriteTokenListing(
+  token: ISwapTokenIdentity & Pick<ISwapToken, 'symbol' | 'name' | 'logoURI'>,
+): ISwapFavoriteListing {
+  return {
+    symbol: token.symbol,
+    name: token.name ?? token.symbol,
+    logoURI: token.logoURI,
+    tokens: [{ favorite: buildSwapFavoriteWatchlistItem(token) }],
+  };
+}
+
+/**
+ * Market's listings, with the listing of the token each asset favorite was
+ * saved from in this session (`savedFromTokens`, by watchlist key). Rows use
+ * it only where Market's listing could not be loaded, so a row never stands
+ * in for a listing still on its way; matching a token to its favorites also
+ * uses it while Market's listing is unknown.
+ */
+export function withSwapSavedFromListings({
+  listings,
+  savedFromTokens,
+}: {
+  listings: ReadonlyMap<string, ISwapFavoriteListing | null>;
+  savedFromTokens: ReadonlyMap<string, ISwapFavoriteListing>;
+}): {
+  rowListings: ReadonlyMap<string, ISwapFavoriteListing | null>;
+  knownListings: ReadonlyMap<string, ISwapFavoriteListing | null>;
+} {
+  if (!savedFromTokens.size) {
+    return { rowListings: listings, knownListings: listings };
+  }
+  return {
+    rowListings: new Map(
+      [...listings].map(([key, listing]) => [
+        key,
+        listing ?? savedFromTokens.get(key) ?? null,
+      ]),
+    ),
+    knownListings: new Map([
+      ...savedFromTokens,
+      ...[...listings].filter(([, listing]) => listing),
+    ]),
+  };
+}
+
 /** The item Market's own star writes for this token. */
 export function buildSwapFavoriteWatchlistItem(token: ISwapTokenIdentity) {
   return {
