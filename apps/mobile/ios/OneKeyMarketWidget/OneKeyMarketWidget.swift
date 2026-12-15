@@ -220,17 +220,25 @@ struct MarketWidgetView: View {
           HStack(alignment: .top, spacing: 0) {
             MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
             Spacer(minLength: 0)
-            refreshButton
+            if row.quote?.marketClosed == true {
+              Text(localized("market_widget_market_closed__title"))
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(secondary)
+                .lineLimit(1).minimumScaleFactor(0.8)
+            }
           }
           .padding(.top, 17)
           Spacer(minLength: 10)
           VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
-                .font(.system(size: 14, weight: .medium)).lineLimit(1)
-              change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
-                .layoutPriority(1)
+            HStack(spacing: 6) {
+              HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
+                  .font(.system(size: 14, weight: .medium)).lineLimit(1)
+                change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
+                  .layoutPriority(1)
+              }
               Spacer(minLength: 0)
+              // Edit sits in the refresh column, well below refresh, to avoid mistaken taps.
+              editLink(glyphSize: 12)
             }
             quotePrice(row.quote?.price, size: 28, minimumScaleFactor: 0.5)
               .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
@@ -276,28 +284,31 @@ struct MarketWidgetView: View {
     }
   }
 
+  // Brand leads, refresh time and refresh trail; edit lives in the change row below refresh.
+  // A failed refresh shows the last quote's time instead.
   private func header(lastQuoteDate: Date? = nil) -> some View {
-    HStack(spacing: 10) {
-      Group {
-        if let lastQuoteDate {
-          Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
-        } else {
-          Text(localized(entry.rows.first?.quote?.marketClosed == true ? "market_widget_market_closed__title"
-            : entry.manualSelection ? "market_widget_single__title"
-            : entry.source == .hot ? "market_widget_hot_coins__title" : "market_widget_watchlist__title"))
-        }
-      }
-      .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
-      .lineLimit(1).minimumScaleFactor(0.65)
-      .allowsTightening(true)
-      .frame(maxWidth: .infinity, alignment: lastQuoteDate == nil ? .leading : .trailing)
+    HStack(spacing: 6) {
+      brandLogo(size: 18)
       if let number = entry.instanceNumber {
         Text(verbatim: "#\(number)")
           .font(.system(size: 11, weight: .medium)).monospacedDigit()
           .foregroundStyle(secondary)
       }
-      editLink(glyphSize: 13)
-      brandLogo(size: 18)
+      Spacer(minLength: 4)
+      if let date = lastQuoteDate ?? lastRefreshDate {
+        // The small card drops the date for today's refreshes so the header fits.
+        Group {
+          if Calendar.current.isDateInToday(date) {
+            Text(date, format: .dateTime.hour().minute())
+          } else {
+            Text(date, format: .dateTime.month(.defaultDigits).day())
+          }
+        }
+        .font(.system(size: 11, weight: .medium)).monospacedDigit()
+        .foregroundStyle(secondary)
+        .lineLimit(1).minimumScaleFactor(0.8)
+      }
+      refreshButton
     }
   }
 

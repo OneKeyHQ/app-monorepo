@@ -154,9 +154,10 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             ? R.mipmap.ic_launcher_travel : R.drawable.market_widget_logo);
         views.setContentDescription(R.id.market_widget_brand, configuration.privacyMasked ? null : "OneKey");
         boolean hot = MarketWidgetStore.HOT.equals(MarketWidgetStore.source(context, id));
-        views.setTextViewText(R.id.market_widget_title, textContext.getString(MarketWidgetStore.hasManualSelection(context, id)
-            ? (single ? R.string.market_widget_single_title : R.string.market_widget_watchlist_title)
-            : (hot ? R.string.market_widget_source_hot : R.string.market_widget_source_watchlist)));
+        // The single card has no title: its header carries only the brand and edit, like the list.
+        if (!single) views.setTextViewText(R.id.market_widget_title, textContext.getString(
+            MarketWidgetStore.hasManualSelection(context, id) ? R.string.market_widget_watchlist_title
+                : hot ? R.string.market_widget_source_hot : R.string.market_widget_source_watchlist));
         views.setContentDescription(R.id.market_widget_configure, textContext.getString(R.string.market_widget_configure));
         Intent configure = configureIntent(context, id);
         PendingIntent configureIntent = PendingIntent.getActivity(context, id, configure,
@@ -201,7 +202,10 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(symbols[index], symbol);
             if (!single) views.setTextViewText(identities[index], closed
                 ? textContext.getString(R.string.market_widget_market_closed) : name);
-            else if (closed) views.setTextViewText(R.id.market_widget_title, textContext.getString(R.string.market_widget_market_closed));
+            else {
+                views.setTextViewText(R.id.market_widget_closed, textContext.getString(R.string.market_widget_market_closed));
+                views.setViewVisibility(R.id.market_widget_closed, closed ? View.VISIBLE : View.GONE);
+            }
             views.setTextViewText(prices[index], quote == null ? "—" : price(quote.price, locale));
             Bitmap icon = MarketWidgetImages.cached(context, asset);
             if (icon == null) views.setImageViewResource(icons[index], R.drawable.market_widget_token_placeholder);
@@ -254,13 +258,11 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(rows[index], PendingIntent.getActivity(context, id * 3 + index, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
-        if (!single) {
-            // The list reports when it last refreshed; a closed stock's trade time can be hours old.
-            boolean showUpdated = !configuration.privacyMasked && lastRefreshAt > 0;
-            views.setTextViewText(R.id.market_widget_updated, showUpdated
-                ? refreshTimeFormat(context, locale).format(new Date(lastRefreshAt)) : "");
-            views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE : View.GONE);
-        }
+        // Both cards report when they last refreshed; a closed stock's trade time can be hours old.
+        boolean showUpdated = !configuration.privacyMasked && lastRefreshAt > 0;
+        views.setTextViewText(R.id.market_widget_updated, showUpdated
+            ? refreshTimeFormat(context, locale, single, lastRefreshAt).format(new Date(lastRefreshAt)) : "");
+        views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE : View.GONE);
         views.setTextViewText(R.id.market_widget_status, status);
         views.setViewVisibility(R.id.market_widget_status, status.isEmpty() ? View.GONE : View.VISIBLE);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -270,9 +272,12 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             "slotCount", assets.size(), "hasStatus", !status.isEmpty(), "privacyMasked", configuration.privacyMasked);
     }
 
-    static SimpleDateFormat refreshTimeFormat(Context context, Locale locale) {
+    static SimpleDateFormat refreshTimeFormat(Context context, Locale locale, boolean compact, long at) {
         // Compact month/day and time that follow the locale and the device 12/24-hour setting.
-        String skeleton = android.text.format.DateFormat.is24HourFormat(context) ? "MdHm" : "Mdhm";
+        // The narrow single card drops the date for today's refreshes so the header fits.
+        boolean hour24 = android.text.format.DateFormat.is24HourFormat(context);
+        String skeleton = compact && android.text.format.DateUtils.isToday(at)
+            ? (hour24 ? "Hm" : "hm") : hour24 ? "MdHm" : "Mdhm";
         return new SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale);
     }
 
