@@ -65,16 +65,23 @@ const navigation = {
   popToTop: jest.fn(),
 } as unknown as IAppNavigation;
 
+const mockSystemTime = 1_733_456_789_000;
+let expectedOpenAt = mockSystemTime;
+
 function lastExpandTabRoute() {
-  return mockOpenExtensionExpandTab.mock.lastCall?.[0] as {
+  const route = mockOpenExtensionExpandTab.mock.lastCall?.[0] as {
     path: string;
     params: Record<string, string>;
   };
+  const { openAt, ...params } = route.params;
+  expect(openAt).toBe(String(expectedOpenAt));
+  expectedOpenAt += 1;
+  return { path: route.path, params };
 }
 
 beforeEach(() => {
   jest.useFakeTimers();
-  jest.setSystemTime(1_733_456_789_000);
+  jest.setSystemTime(mockSystemTime);
   mockOpenExtensionExpandTab.mockResolvedValue(undefined);
 });
 
@@ -96,7 +103,7 @@ describe('Earn pages where the extension shows no tab bar', () => {
       await safePushToEarnRoute(navigation, ETabEarnRoutes.EarnHome);
       expect(lastExpandTabRoute()).toEqual({
         path: '/defi',
-        params: { openAt: '1733456789000' },
+        params: {},
       });
       expect(mockClosePopup).toHaveBeenCalledTimes(1);
       expect(navigation.switchTab).not.toHaveBeenCalled();
@@ -113,7 +120,6 @@ describe('Earn pages where the extension shows no tab bar', () => {
     });
     expect(lastExpandTabRoute().params).toEqual({
       tab: 'portfolio',
-      openAt: '1733456789000',
     });
 
     EarnNavigation.pushToEarnPositions(navigation, {
@@ -123,7 +129,6 @@ describe('Earn pages where the extension shows no tab bar', () => {
     expect(lastExpandTabRoute().params).toEqual({
       tab: 'portfolio',
       focusProtocols: 'morpho',
-      openAt: '1733456789000',
     });
 
     await EarnNavigation.pushToEarnProtocolDetails(navigation, {
@@ -135,7 +140,7 @@ describe('Earn pages where the extension shows no tab bar', () => {
     });
     expect(lastExpandTabRoute()).toEqual({
       path: '/earn/ethereum/BTC/babylon',
-      params: { vault: '0xvault', openAt: '1733456789000' },
+      params: { vault: '0xvault' },
     });
 
     EarnNavigation.pushToEarnProtocolDetailsShare(navigation, {
@@ -153,7 +158,7 @@ describe('Earn pages where the extension shows no tab bar', () => {
     await Promise.resolve();
     expect(lastExpandTabRoute()).toEqual({
       path: '/defi',
-      params: { openSymbol: 'USDC', openAt: '1733456789000' },
+      params: { openSymbol: 'USDC' },
     });
 
     await safePushToEarnRoute(navigation, ETabEarnRoutes.BorrowReserveDetails, {
@@ -169,7 +174,6 @@ describe('Earn pages where the extension shows no tab bar', () => {
       params: {
         marketAddress: '0xmarket',
         reserveAddress: '0xreserve',
-        openAt: '1733456789000',
       },
     });
 
@@ -177,12 +181,11 @@ describe('Earn pages where the extension shows no tab bar', () => {
     await Promise.resolve();
     expect(lastExpandTabRoute().params).toEqual({
       mode: 'borrow',
-      openAt: '1733456789000',
     });
 
     EarnNavigation.pushToEarnTokens(navigation);
     await Promise.resolve();
-    expect(lastExpandTabRoute().params).toEqual({ openAt: '1733456789000' });
+    expect(lastExpandTabRoute().params).toEqual({});
     expect(navigation.switchTab).not.toHaveBeenCalled();
   });
 
@@ -192,7 +195,7 @@ describe('Earn pages where the extension shows no tab bar', () => {
     await EarnNavigation.popToEarnHome(navigation, { tab: 'portfolio' });
     expect(lastExpandTabRoute()).toEqual({
       path: '/defi',
-      params: { tab: 'portfolio', openAt: '1733456789000' },
+      params: { tab: 'portfolio' },
     });
 
     await EarnNavigation.popToEarnHome(navigation, {
@@ -202,7 +205,6 @@ describe('Earn pages where the extension shows no tab bar', () => {
     expect(lastExpandTabRoute().params).toEqual({
       mode: 'borrow',
       openSymbol: 'USDC',
-      openAt: '1733456789000',
     });
 
     // A deposit's done view, and the Earn window's Compare all
@@ -213,12 +215,10 @@ describe('Earn pages where the extension shows no tab bar', () => {
     expect(lastExpandTabRoute().params).toEqual({
       tab: 'portfolio',
       focusProtocols: 'morpho',
-      openAt: '1733456789000',
     });
     await EarnNavigation.popToEarnHome(navigation, { openCategory: 'eth' });
     expect(lastExpandTabRoute().params).toEqual({
       openCategory: 'eth',
-      openAt: '1733456789000',
     });
     expect(mockSwitchTab).not.toHaveBeenCalled();
   });

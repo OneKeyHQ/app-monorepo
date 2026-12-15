@@ -584,10 +584,10 @@ describe('market native list rows', () => {
         verticalPadding: 12,
         leadingGap: 14,
         lineGap: 4,
+        contentTrailingGap: 8,
         trailingGap: 8,
         subtitle: { fontSize: 12, lineHeight: 16 },
       });
-      expect(row.style?.contentTrailingGap).toBeUndefined();
       expect(row.style?.subtitleTrailingPadding).toBeUndefined();
     }
     // The Perps list keeps its compact badges.

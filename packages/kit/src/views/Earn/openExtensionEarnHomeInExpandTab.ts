@@ -161,10 +161,13 @@ export function getEarnExpandTabRoute(
   return { path, params };
 }
 
+let lastOpenAt = 0;
+
 /** Opens the target in the expand tab, then closes the popup. */
 export function openExtensionEarnInExpandTab(target: IEarnExpandTabTarget) {
+  lastOpenAt = Math.max(Date.now(), lastOpenAt + 1);
   return backgroundApiProxy.serviceApp
-    .openExtensionExpandTab(getEarnExpandTabRoute(target, Date.now()))
+    .openExtensionExpandTab(getEarnExpandTabRoute(target, lastOpenAt))
     .then(closeExtensionPopupAfterExpandTabOpen);
 }
 

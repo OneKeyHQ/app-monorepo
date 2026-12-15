@@ -2,6 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { selectAtom } from 'jotai/utils';
+import { groupBy } from 'lodash';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -36,6 +37,8 @@ import {
   type IScaleOrderSizeDistribution,
   type IScaleOrderTif,
 } from '@onekeyhq/shared/types/hyperliquid/types';
+
+import { isPerpOpenOrder } from './utils/coldStartMergeUtils';
 
 import type {
   IPerpsBboWithLocalReceivedAt,
@@ -103,6 +106,47 @@ export function useSimpleMarketAssetCtxs(active: boolean) {
   );
   const getSnapshot = useCallback(
     () => store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+    [store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+const EMPTY_PERPS_ASSET_CTXS_BY_DEX: HL.IPerpsAssetCtx[][] = [];
+
+function hasAnyPerpsAssetCtxs(assetCtxsByDex?: HL.IPerpsAssetCtx[][]) {
+  return Boolean(assetCtxsByDex?.some((ctxs) => ctxs?.length > 0));
+}
+
+// Re-renders on quote pushes only while `live` (or until the first data
+// arrives). Renders caused by anything else still read the latest snapshot,
+// so callers that only need prices at a user action skip the push renders.
+export function usePerpsAllAssetCtxsByDex(live: boolean) {
+  const { store } = useHyperliquidContextData();
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!store) {
+        return () => {};
+      }
+      let hasData = hasAnyPerpsAssetCtxs(
+        store.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+      );
+      return store.sub(perpsAllAssetCtxsAtom(), () => {
+        if (live || !hasData) {
+          notify();
+        }
+        hasData =
+          hasData ||
+          hasAnyPerpsAssetCtxs(
+            store.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+          );
+      });
+    },
+    [live, store],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex ??
+      EMPTY_PERPS_ASSET_CTXS_BY_DEX,
     [store],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -653,6 +697,15 @@ export function isCurrentPerpsPositionSession(
   );
 }
 
+// Sessions cross the bg -> main bridge as fresh objects on every frame, so
+// compare them by value.
+export function isSamePerpsPositionSession(
+  a?: IPerpsPositionSession,
+  b?: IPerpsPositionSession,
+) {
+  return a?.runtimeId === b?.runtimeId && a?.revision === b?.revision;
+}
+
 export function usePerpsPositionSessionGuard() {
   const openedInSession = useRef(getPerpsPositionSession());
   return useCallback(
@@ -715,6 +768,16 @@ export const {
     coldStartCache: true,
     coldStartCacheKey:
       CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActiveOpenOrdersAtom,
+    coldStartCacheTransform: (snapshot) => {
+      const { openOrders = [] } = snapshot;
+      if (openOrders.every(isPerpOpenOrder)) return snapshot;
+      const perpOrders = openOrders.filter(isPerpOpenOrder);
+      return {
+        ...snapshot,
+        openOrders: perpOrders,
+        openOrdersByCoin: groupBy(perpOrders, (order) => order.coin),
+      };
+    },
   },
 );
 

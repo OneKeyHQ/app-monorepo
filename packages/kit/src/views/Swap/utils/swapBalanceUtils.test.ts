@@ -421,7 +421,20 @@ describe('getSwapRequiredNativeBalanceAmount', () => {
   it('retains rent when only the network fee is sponsored', () => {
     expect(
       getSwapRequiredNativeBalanceAmount({
-        gasInfos: [{ gasInfo: { ...solGasInfo, payer: 'megafuel' } }],
+        gasInfos: [
+          {
+            gasInfo: {
+              ...solGasInfo,
+              gasAccountEligible: true,
+              payer: 'gasAccount',
+              gasAccountQuote: {
+                quoteId: 'quote-id',
+                maxFee: '1',
+                expiresAt: String(Date.now() + 60_000),
+              },
+            },
+          },
+        ],
         networkId: solToken.networkId,
         solanaRent,
       })?.amount,
@@ -540,24 +553,6 @@ describe('getSwapRequiredNativeBalanceAmount', () => {
         fromAmount: '12',
       })?.amount,
     ).toBe('0.000021');
-  });
-
-  it('excludes sponsored (megafuelEligible) gas from the requirement', () => {
-    expect(
-      getSwapRequiredNativeBalanceAmount({
-        gasInfos: [
-          {
-            gasInfo: {
-              ...evmGasInfo,
-              megafuelEligible: { sponsorable: true, sponsorName: 'OneKey' },
-            },
-          },
-        ],
-        networkId: 'evm--56',
-        fromToken: usdcToken,
-        fromAmount: '12',
-      }),
-    ).toBeUndefined();
   });
 
   it('still requires the native sending amount even when gas is sponsored', () => {

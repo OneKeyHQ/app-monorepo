@@ -1333,6 +1333,7 @@ export function buildTradingViewNativeChartScene({
   }
   // Under the price axis labels.
   commands.push(...liquidationMap.axisCommands);
+  commands.push(...liquidationMap.plotBackgroundCommands);
   const detailPriceTicks: { text: string; y: number }[] = [];
   const mainAxisTicks =
     percentBase === null
