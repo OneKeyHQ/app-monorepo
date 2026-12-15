@@ -28318,6 +28318,7 @@
     "packages/kit/src/views/Swap/components/SwapOrderTypeSelect.tsx": 13174,
     "packages/kit/src/views/Swap/components/SwapPercentageStageBadge.tsx": 12757,
     "packages/kit/src/views/Swap/components/SwapPopularTokenGroup.tsx": 12943,
+    "packages/kit/src/views/Swap/components/SwapPreQuoteIntro/index.tsx": 12758,
     "packages/kit/src/views/Swap/components/SwapProBuySellInfo.tsx": 12349,
     "packages/kit/src/views/Swap/components/SwapProErrorAlert.tsx": 16885,
     "packages/kit/src/views/Swap/components/SwapProLimitPriceInput.tsx": 22280,

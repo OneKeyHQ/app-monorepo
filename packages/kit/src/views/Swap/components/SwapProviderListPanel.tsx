@@ -67,6 +67,7 @@ import {
   isSwapQuoteAvailable,
 } from '../utils/swapErrorUtils';
 
+import { SwapPreQuoteIntro } from './SwapPreQuoteIntro';
 import SwapProviderListItem from './SwapProviderListItem';
 import SwapRefreshButton from './SwapRefreshButton';
 
@@ -88,6 +89,15 @@ const SWAP_PROVIDER_PANEL_COMPACT_PROPS = {
   borderRadius: '$3',
   backgroundColor: '$bgApp',
 } as const;
+
+// CSS property names: the web animation driver writes these keys into the
+// CSS transition as they are.
+const PANEL_FRAME_ANIMATE_ONLY = [
+  'background-color',
+  'border-color',
+  'box-shadow',
+];
+const INTRO_FRAME_WEB_STYLE = { boxShadow: 'none' } as const;
 
 // Animated wrapper for each provider item
 const AnimatedProviderItem = memo(
@@ -185,12 +195,6 @@ const SWAP_PANEL_TITLE_IDS = [
 ] as const;
 
 const swapPanelStyles = StyleSheet.create({
-  title: {
-    fontSize: 32,
-    fontWeight: '900',
-    lineHeight: 38,
-    letterSpacing: -0.5,
-  },
   compactTitle: {
     fontSize: 24,
     fontWeight: '900',
@@ -565,12 +569,13 @@ const SwapProviderListPanel = ({
     [intl],
   );
 
+  // Compact only: the desktop panel shows SwapPreQuoteIntro instead.
   const renderInitialState = useCallback(
     () => (
       <XStack
         overflow="hidden"
-        px={compact ? '$5' : '$10'}
-        py={compact ? '$5' : '$12'}
+        px="$5"
+        py="$5"
         gap="$4"
         justifyContent="space-between"
       >
@@ -582,9 +587,7 @@ const SwapProviderListPanel = ({
               <SizableText
                 key={id}
                 color="$text"
-                style={
-                  compact ? swapPanelStyles.compactTitle : swapPanelStyles.title
-                }
+                style={swapPanelStyles.compactTitle}
                 $platform-web={{
                   // @ts-ignore
                   WebkitTextStroke: '0.3px currentColor',
@@ -638,7 +641,7 @@ const SwapProviderListPanel = ({
         </YStack>
       </XStack>
     ),
-    [compact, intl],
+    [intl],
   );
 
   const hasFromAndToToken = fromToken && toToken;
@@ -795,20 +798,30 @@ const SwapProviderListPanel = ({
     </AnimatePresence>
   );
 
+  // Before a quote the desktop card explains Swap on a plain fill, without the
+  // list's border and halo; the frame fades between the two.
+  const showIntro = !shouldShowContent && !compact;
+
   return (
     <YStack
       minHeight={480}
       maxHeight={820}
       borderRadius="$6"
       borderWidth={1}
-      borderColor="$borderSubdued"
+      borderColor={showIntro ? 'transparent' : '$borderSubdued'}
+      bg={showIntro ? '$bgSubdued' : undefined}
       elevationAndroid="$1"
       $platform-web={{
         ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
         // Limit max height to viewport height minus some spacing
         maxHeight: 'calc(100vh - 200px)',
+        ...(showIntro ? INTRO_FRAME_WEB_STYLE : undefined),
       }}
-      style={compact ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
+      style={
+        compact || showIntro ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE
+      }
+      transition={compact ? undefined : 'smooth'}
+      animateOnly={compact ? undefined : PANEL_FRAME_ANIMATE_ONLY}
       {...(compact ? SWAP_PROVIDER_PANEL_COMPACT_PROPS : undefined)}
     >
       {shouldShowContent ? (
@@ -866,11 +879,12 @@ const SwapProviderListPanel = ({
       ) : null}
 
       {/* Initial state - no tokens/amount selected - rendered outside ScrollView */}
-      {!shouldShowContent ? (
+      {!shouldShowContent && compact ? (
         <Stack flex={1} justifyContent="center">
           {renderInitialState()}
         </Stack>
       ) : null}
+      {showIntro ? <SwapPreQuoteIntro /> : null}
 
       {/* ScrollView only shown when content is available */}
       {shouldShowContent ? (

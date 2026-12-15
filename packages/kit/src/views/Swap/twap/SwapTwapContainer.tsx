@@ -6,7 +6,6 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  AnimatePresence,
   EPageType,
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
@@ -17,10 +16,6 @@ import {
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import {
-  ANIMATE_ONLY_OPACITY,
-  ANIMATE_ONLY_TRANSFORM,
-} from '@onekeyhq/components/src/utils/animationConstants';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
   useSwapActions,
@@ -46,6 +41,7 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { TwapPreQuoteIntro } from '../components/SwapPreQuoteIntro';
 import { SwapThirdPartyNotice } from '../components/SwapThirdPartyNotice';
 import { useSwapAddressInfo } from '../hooks/useSwapAccount';
 import SwapHeaderRightActionContainer from '../pages/components/SwapHeaderRightActionContainer';
@@ -74,8 +70,6 @@ import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
 
 import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
-
-const TWAP_RIGHT_COLUMN_HIDDEN_STYLE = { opacity: 0 } as const;
 
 interface ISwapTwapContainerProps {
   pageType?: EPageType;
@@ -362,7 +356,41 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     const showRightSchedule = hasPositiveAmount && !forceOrdersPanel;
     const showRightOrders =
       forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
-    const hasRightColumn = showRightSchedule || showRightOrders;
+
+    let rightColumnContent: ReactNode;
+    if (showRightSchedule) {
+      rightColumnContent = (
+        <TwapSchedulePreviewCard
+          fromToken={fromToken}
+          toToken={toToken}
+          fromAmount={fromAmount}
+          toAmount={displayToAmount}
+          instantRate={quote?.instantRate}
+          quote={quote}
+          numberOfParts={numberOfParts}
+          intervalSeconds={intervalSeconds}
+        />
+      );
+    } else if (showRightOrders) {
+      rightColumnContent = (
+        <TwapDesktopOrderPanel
+          openOrders={openOrders}
+          historyOrders={historyOrders}
+          warningsByOrderId={warningsByOrderId}
+          onOrderPress={handleOpenOrderDetail}
+        />
+      );
+    } else {
+      // Before a quote, with no orders to list, the right column explains
+      // TWAP, as the Swap & Bridge tab does with its provider panel.
+      rightColumnContent = (
+        <TwapPreQuoteIntro
+          intervalSeconds={intervalSeconds}
+          numberOfParts={numberOfParts}
+          priceProtectionPercent={priceProtectionPercent}
+        />
+      );
+    }
 
     const desktopFormCard = (
       <YStack
@@ -407,64 +435,23 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         ) : null}
 
         <XStack
+          gap="$1"
           px="$5"
           flex={1}
           width="100%"
           maxWidth={1140}
           marginHorizontal="auto"
         >
-          {/* The form always takes the left column of the two-column grid.
-              With nothing on the right the grid is shifted a quarter of its
-              width, which centers the form. Going between the two is then one
-              transform on the grid: both columns slide as one piece instead
-              of jumping, the form keeps its size, and it is never remounted
-              (a remount drops the amount input's focus after the first
-              digit). */}
-          <XStack
-            gap="$1"
-            flex={1}
-            x={hasRightColumn ? 0 : '25%'}
-            transition="smooth"
-            animateOnly={ANIMATE_ONLY_TRANSFORM}
-          >
-            <YStack p="$5" flexBasis="50%" gap="$4">
-              {desktopFormCard}
-              {thirdPartyNotice}
-            </YStack>
-            <AnimatePresence initial={false}>
-              {hasRightColumn ? (
-                <YStack
-                  key="twapRightColumn"
-                  p="$5"
-                  flexBasis="50%"
-                  transition="smooth"
-                  animateOnly={ANIMATE_ONLY_OPACITY}
-                  enterStyle={TWAP_RIGHT_COLUMN_HIDDEN_STYLE}
-                  exitStyle={TWAP_RIGHT_COLUMN_HIDDEN_STYLE}
-                >
-                  {showRightSchedule ? (
-                    <TwapSchedulePreviewCard
-                      fromToken={fromToken}
-                      toToken={toToken}
-                      fromAmount={fromAmount}
-                      toAmount={displayToAmount}
-                      instantRate={quote?.instantRate}
-                      quote={quote}
-                      numberOfParts={numberOfParts}
-                      intervalSeconds={intervalSeconds}
-                    />
-                  ) : (
-                    <TwapDesktopOrderPanel
-                      openOrders={openOrders}
-                      historyOrders={historyOrders}
-                      warningsByOrderId={warningsByOrderId}
-                      onOrderPress={handleOpenOrderDetail}
-                    />
-                  )}
-                </YStack>
-              ) : null}
-            </AnimatePresence>
-          </XStack>
+          {/* Both columns are always shown; only the right column's content
+              changes. The form is never remounted, which keeps the amount
+              input's focus while typing. */}
+          <YStack p="$5" flexBasis="50%" gap="$4">
+            {desktopFormCard}
+            {thirdPartyNotice}
+          </YStack>
+          <YStack p="$5" flexBasis="50%">
+            {rightColumnContent}
+          </YStack>
         </XStack>
       </ScrollView>
     );
