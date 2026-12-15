@@ -7,8 +7,6 @@ import type { ReactNode } from 'react';
 import { SizableText, YStack, useTheme } from '@onekeyhq/components';
 
 const JUMP_MS = 1600;
-const DIP_OUT_MS = 150;
-const DIP_IN_MS = 260;
 const DISSOLVE_MS = 300;
 const STILL_ATTR = 'data-stage-still';
 
@@ -144,22 +142,14 @@ export function useStageWidth() {
 // Clock: plays the demo once and rests on its last moment. While something is
 // pointed at it eases to a pinned moment, and back to the rest afterwards.
 // Far moves cut straight to the moment instead of racing through, and a still
-// of the old one fades out over the stage, so it never goes blank.
-
-// Why the stage is fading out: to play the demo again from its start, or,
-// when pointed at during that, to go to a pinned moment instead.
-type IJumpKind = 'pin' | 'replay';
+// of the old one fades out over the stage, so it never goes blank. A replay
+// cuts back to the start the same way.
 
 export interface IStageClock {
   t: number;
-  dip: number;
-  dipPhase: 'none' | 'out' | 'in';
-  dipStart: number;
-  dipTarget: number;
-  jumpKind: IJumpKind;
   last: number;
   phase: number;
-  // Whether the demo is still on its one run.
+  // Whether a run of the demo is still playing.
   playing: boolean;
   // The replay count the clock has caught up with.
   replay: number;
@@ -170,29 +160,12 @@ export interface IStageClock {
 function createClock(): IStageClock {
   return {
     t: 0,
-    dip: 1,
-    dipPhase: 'none',
-    dipStart: 0,
-    dipTarget: 0,
-    jumpKind: 'pin',
     last: 0,
     phase: -1,
     playing: true,
     replay: 0,
     amounts: {},
   };
-}
-
-function beginJump(
-  clock: IStageClock,
-  target: number,
-  now: number,
-  kind: IJumpKind,
-) {
-  clock.dipPhase = 'out';
-  clock.dipStart = now;
-  clock.dipTarget = target;
-  clock.jumpKind = kind;
 }
 
 interface IClockInput {
@@ -234,44 +207,11 @@ function stepClock(
     clock.replay = replay;
     clock.playing = !reduced;
     if (!reduced) {
-      beginJump(clock, 0, now, 'replay');
-      return false;
+      // The run fades itself in from its start, under a still of the moment
+      // it leaves.
+      clock.t = 0;
+      return true;
     }
-  }
-  if (clock.dipPhase === 'out') {
-    if (clock.jumpKind === 'pin' && pinTarget === undefined) {
-      // Let go before the jump: fade back in without moving.
-      clock.dipPhase = 'in';
-      clock.dipStart = now - clock.dip * DIP_IN_MS;
-      return false;
-    }
-    if (pinTarget !== undefined) {
-      clock.dipTarget = pinTarget;
-      clock.jumpKind = 'pin';
-    }
-    const p = clamp01((now - clock.dipStart) / DIP_OUT_MS);
-    clock.dip = 1 - easeInOutCubic(p);
-    if (p >= 1) {
-      clock.t = clock.dipTarget;
-      if (clock.jumpKind === 'replay') {
-        // The run fades itself in from its start.
-        clock.dipPhase = 'none';
-        clock.dip = 1;
-      } else {
-        clock.dipPhase = 'in';
-        clock.dipStart = now;
-      }
-    }
-    return false;
-  }
-  if (clock.dipPhase === 'in') {
-    const p = clamp01((now - clock.dipStart) / DIP_IN_MS);
-    clock.dip = easeInOutCubic(p);
-    if (p >= 1) {
-      clock.dipPhase = 'none';
-      clock.dip = 1;
-    }
-    return false;
   }
   if (pinTarget !== undefined) {
     if (reduced) {
@@ -365,6 +305,8 @@ interface IStageInput<TScene> extends IClockInput {
   // The stage's element, copied for the stills.
   host: HTMLElement | null;
   onPhase: (phase: number) => void;
+  // Called with the replay count of a run once it has played to its end.
+  onRunEnd: (run: number) => void;
 }
 
 // Frames in a row that change nothing before the loop stops asking for more.
@@ -398,6 +340,7 @@ export function useStageLoop<TScene>(
         return;
       }
       const writesBefore = writeCount;
+      const wasPlaying = clock.playing;
       const cut = stepClock(clock, now, current);
       // Copied before the draw, while the stage still shows the old moment.
       if (cut && current.host) {
@@ -408,6 +351,9 @@ export function useStageLoop<TScene>(
       if (phase !== clock.phase) {
         clock.phase = phase;
         current.onPhase(phase);
+      }
+      if (wasPlaying && !clock.playing) {
+        current.onRunEnd(clock.replay);
       }
       // The run, or an ease that has yet to arrive, moves the clock on even
       // through moments that look the same.
@@ -420,11 +366,7 @@ export function useStageLoop<TScene>(
             Math.abs((clock.amounts[key] ?? goal) - goal) < 0.001,
         );
       const busy =
-        writeCount !== writesBefore ||
-        stills.length > 0 ||
-        clock.dipPhase !== 'none' ||
-        running ||
-        !arrived;
+        writeCount !== writesBefore || stills.length > 0 || running || !arrived;
       idleFrames = busy ? 0 : idleFrames + 1;
       if (idleFrames < IDLE_FRAMES) {
         frame = requestAnimationFrame(tick);
@@ -459,10 +401,15 @@ export function runFade(t: number) {
 // so it starts hidden.
 export function StageCorner({
   side,
+  top = 8,
+  inset = 10,
   cornerRef,
   children,
 }: {
   side: 'left' | 'right';
+  // From the stage's top edge, and from its edge on this side.
+  top?: number;
+  inset?: number;
   cornerRef?: (el: HTMLDivElement | null) => void;
   children: ReactNode;
 }) {
@@ -471,8 +418,8 @@ export function StageCorner({
       ref={cornerRef}
       style={{
         position: 'absolute',
-        top: 8,
-        ...(side === 'left' ? { left: 10 } : { right: 10 }),
+        top,
+        ...(side === 'left' ? { left: inset } : { right: inset }),
         display: 'flex',
         alignItems: 'center',
         gap: 10,

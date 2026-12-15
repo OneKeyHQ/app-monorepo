@@ -21,6 +21,7 @@ import {
   FadeSwapText,
   FeaturesOrSteps,
   ReplayButton,
+  useIntroRuns,
   usePrefersReducedMotion,
   useSettledValue,
   useTwapFeatures,
@@ -294,10 +295,10 @@ const tickShownFor = (count: number) => (index: number) =>
 
 function drawChart(scene: IChartScene, clock: IStageClock): number {
   const { nodes, layout, timeline: tl, count } = scene;
-  const { t, dip, amounts } = clock;
+  const { t, amounts } = clock;
   const { x0, x1, parts } = layout;
   const tickShown = tickShownFor(count);
-  writeOpacity(nodes.content, runFade(t) * dip);
+  writeOpacity(nodes.content, runFade(t));
 
   // The whole amount rises as one thick column at the start of the window and
   // spreads along it into one long bar. That bar then splits: each part
@@ -357,7 +358,7 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
   const framed = progress(t, tl.frameIn, FRAME_IN_MS);
   writeOpacity(nodes.axis, framed);
   // The legend sits over the SVG, so it fades along with the drawing.
-  writeOpacity(nodes.legend, framed * runFade(t) * dip);
+  writeOpacity(nodes.legend, framed * runFade(t));
 
   // Time runs left to right at an even pace; the price is only known up to
   // now, so the line draws behind the cursor.
@@ -610,6 +611,7 @@ function ChartStage({
   hoveredPart,
   onHoverPart,
   onPhase,
+  onRunEnd,
   replay,
   onReplay,
   texts,
@@ -620,6 +622,7 @@ function ChartStage({
   hoveredPart: number | undefined;
   onHoverPart: (index: number | undefined) => void;
   onPhase: (phase: number) => void;
+  onRunEnd: (run: number) => void;
   replay: number;
   onReplay: () => void;
   texts: IStageTexts;
@@ -660,6 +663,7 @@ function ChartStage({
       reduced,
       replay,
       onPhase,
+      onRunEnd,
       goals: {
         focus: pinnedStep === 0 ? 1 : 0,
         bracket: pinnedStep === 1 && count > 1 ? 1 : 0,
@@ -950,8 +954,12 @@ function ChartStage({
           ) : null}
         </>
       ) : null}
+      {/* The legend's first mark starts where the chart does, and the row
+          lines up with the replay button across the top. */}
       <StageCorner
         side="left"
+        top={13}
+        inset={PAD_X - 1}
         cornerRef={(el) => {
           nodes.legend = el;
         }}
@@ -972,12 +980,20 @@ export function TwapChartIntro({
 }: ITwapPreQuoteIntroProps) {
   const intl = useIntl();
   const colors = useStageColors();
-  const [hoveredStep, setHoveredStep] = useState<number | undefined>();
-  const settledStep = useSettledValue(hoveredStep);
+  const {
+    replay,
+    playAgain,
+    onRunEnd,
+    playing,
+    hoveredStep,
+    setHoveredStep,
+    settledStep,
+  } = useIntroRuns();
   const [pointedPart, setPointedPart] = useState<number | undefined>();
-  const hoveredPart = useSettledValue(pointedPart, 90);
+  const settledPart = useSettledValue(pointedPart, 90);
+  // A part pointed at while the demo plays counts once the run has ended.
+  const hoveredPart = playing ? undefined : settledPart;
   const [phase, setPhase] = useState(0);
-  const [replay, setReplay] = useState(0);
   const steps = useTwapIntroSteps({
     intervalSeconds,
     numberOfParts,
@@ -1094,8 +1110,9 @@ export function TwapChartIntro({
           hoveredPart={hoveredPart}
           onHoverPart={setPointedPart}
           onPhase={setPhase}
+          onRunEnd={onRunEnd}
           replay={replay}
-          onReplay={() => setReplay((previous) => previous + 1)}
+          onReplay={playAgain}
           texts={texts}
           legend={
             <>

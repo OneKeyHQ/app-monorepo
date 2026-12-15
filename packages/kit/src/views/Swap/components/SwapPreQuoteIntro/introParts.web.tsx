@@ -1,7 +1,14 @@
 // Parts shared by the pre-quote intro cards: the card's hover state, the
 // feature and step cells, the replay control, fading text, and the ring
 // that points at a field of the form on the left.
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -40,16 +47,63 @@ export function usePrefersReducedMotion() {
 
 // Follows a hovered item only once the pointer rests on it, so passing over
 // the steps on the way elsewhere does not flick the demo through each one.
-export function useSettledValue<T>(value: T, delayMs = 100) {
+// onSettle runs in the same update as the new value.
+export function useSettledValue<T>(
+  value: T,
+  delayMs = 100,
+  onSettle?: (next: T) => void,
+) {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
     if (Object.is(value, settled)) {
       return undefined;
     }
-    const timer = setTimeout(() => setSettled(value), delayMs);
+    const timer = setTimeout(() => {
+      setSettled(value);
+      onSettle?.(value);
+    }, delayMs);
     return () => clearTimeout(timer);
-  }, [value, settled, delayMs]);
+  }, [value, settled, delayMs, onSettle]);
   return settled;
+}
+
+// The demo's runs and the steps under it. The first run plays by itself, and
+// the replay button plays it again from its start. A run always plays
+// through: until it ends, the stage does not answer the pointer, so the demo
+// calls its stage hover off while `playing`. The steps may stop a run; when
+// the pointer leaves them, a stopped run starts again from its start, while
+// after a run has ended the demo goes back to its last moment.
+export function useIntroRuns() {
+  const reduced = usePrefersReducedMotion();
+  const [replay, setReplay] = useState(0);
+  // The last run that played to its end, as the stage loop reports it.
+  const [endedRun, setEndedRun] = useState(-1);
+  const playing = !reduced && endedRun !== replay;
+  const playAgain = useCallback(
+    () => setReplay((previous) => previous + 1),
+    [],
+  );
+  const [hoveredStep, setHoveredStep] = useState<number | undefined>();
+  // In the same update that lets the step go, so the stage goes straight
+  // to the start instead of first going on from the step's moment.
+  const replayOnLeave = useCallback(
+    (step: number | undefined) => {
+      if (step === undefined && playing) {
+        playAgain();
+      }
+    },
+    [playAgain, playing],
+  );
+  const settledStep = useSettledValue(hoveredStep, 100, replayOnLeave);
+  return {
+    replay,
+    playAgain,
+    onRunEnd: setEndedRun,
+    playing,
+    hoveredStep,
+    setHoveredStep,
+    settledStep,
+  };
 }
 
 // ---------------------------------------------------------------------------

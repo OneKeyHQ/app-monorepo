@@ -16,6 +16,7 @@ import {
   FadeSwapText,
   FeaturesOrSteps,
   ReplayButton,
+  useIntroRuns,
   usePrefersReducedMotion,
   useSettledValue,
   useSwapFeatures,
@@ -217,8 +218,8 @@ interface IStageScene {
 
 function drawStage(scene: IStageScene, clock: IStageClock): number {
   const { nodes, layout, timeline: tl } = scene;
-  const { t, dip, amounts } = clock;
-  writeOpacity(nodes.content, runFade(t) * dip);
+  const { t, amounts } = clock;
+  writeOpacity(nodes.content, runFade(t));
   writeOpacity(nodes.focus, amounts.focus ?? 0);
 
   // The swap asks every source at once, and all the quotes come back
@@ -286,7 +287,7 @@ function drawStage(scene: IStageScene, clock: IStageClock): number {
     )}px) scale(${fmt(medalScale)})`,
   );
   // It sits over the SVG, so it fades along with the drawing.
-  writeOpacity(nodes.medal, medalIn * runFade(t) * dip);
+  writeOpacity(nodes.medal, medalIn * runFade(t));
   writeOpacity(nodes.medalLit, amounts[`chosen${BEST}`] ?? 0);
   // The route leaves whichever bar is chosen and slides when that changes.
   const from = {
@@ -429,6 +430,7 @@ function FlowStage({
   onHoverQuote,
   onSelectQuote,
   onPhase,
+  onRunEnd,
   replay,
   onReplay,
 }: {
@@ -436,8 +438,10 @@ function FlowStage({
   hoveredQuote: number | undefined;
   selected: number | undefined;
   onHoverQuote: (index: number | undefined) => void;
-  onSelectQuote: (index: number) => void;
+  // Left out while the demo plays, so a click does not change its story.
+  onSelectQuote: ((index: number) => void) | undefined;
   onPhase: (phase: number) => void;
+  onRunEnd: (run: number) => void;
   replay: number;
   onReplay: () => void;
 }) {
@@ -486,6 +490,7 @@ function FlowStage({
       reduced,
       replay,
       onPhase,
+      onRunEnd,
       goals,
     },
     drawStage,
@@ -625,9 +630,9 @@ function FlowStage({
               width={layout.barMax + 44}
               height={ROW_GAP}
               fill="transparent"
-              style={{ cursor: 'pointer' }}
+              style={onSelectQuote ? { cursor: 'pointer' } : undefined}
               onMouseEnter={() => onHoverQuote(index)}
-              onClick={() => onSelectQuote(index)}
+              onClick={onSelectQuote ? () => onSelectQuote(index) : undefined}
             />
           ))}
         </svg>
@@ -728,13 +733,21 @@ function useQuotePickCaption({
 
 export function SwapFlowIntro() {
   const intl = useIntl();
-  const [hoveredStep, setHoveredStep] = useState<number | undefined>();
-  const settledStep = useSettledValue(hoveredStep);
+  const {
+    replay,
+    playAgain,
+    onRunEnd,
+    playing,
+    hoveredStep,
+    setHoveredStep,
+    settledStep,
+  } = useIntroRuns();
   const [pointedQuote, setPointedQuote] = useState<number | undefined>();
-  const hoveredQuote = useSettledValue(pointedQuote, 90);
+  const settledQuote = useSettledValue(pointedQuote, 90);
+  // A quote pointed at while the demo plays counts once the run has ended.
+  const hoveredQuote = playing ? undefined : settledQuote;
   const [selected, setSelected] = useState<number | undefined>();
   const [phase, setPhase] = useState(0);
-  const [replay, setReplay] = useState(0);
   const steps = useSwapIntroSteps();
   const features = useSwapFeatures();
   const pickCaption = useQuotePickCaption({ hoveredQuote, selected });
@@ -764,10 +777,11 @@ export function SwapFlowIntro() {
           hoveredQuote={hoveredQuote}
           selected={selected}
           onHoverQuote={setPointedQuote}
-          onSelectQuote={setSelected}
+          onSelectQuote={playing ? undefined : setSelected}
           onPhase={setPhase}
+          onRunEnd={onRunEnd}
           replay={replay}
-          onReplay={() => setReplay((previous) => previous + 1)}
+          onReplay={playAgain}
         />
         <FlowLabels
           active={active}
