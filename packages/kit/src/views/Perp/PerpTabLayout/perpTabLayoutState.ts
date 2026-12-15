@@ -12,6 +12,7 @@ export const perpChartFullscreenStore = createInPageFullscreenStore();
 const ROUTES_BESIDE_CHART = new Set<string>([
   ETabRoutes.Perp,
   EModalPerpRoutes.MobilePerpSimpleMarket,
+  EModalPerpRoutes.MobilePerpSimpleOrder,
 ]);
 
 // Pushed onto the Perps tab (opened in iPad landscape) these pages own the

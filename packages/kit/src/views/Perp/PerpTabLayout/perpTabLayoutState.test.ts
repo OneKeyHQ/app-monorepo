@@ -20,15 +20,16 @@ describe('getPerpTwoColumnLayout', () => {
     });
   });
 
-  it.each([ETabRoutes.Perp, EModalPerpRoutes.MobilePerpSimpleMarket])(
-    'shows the chart beside %s',
-    (topRouteName) => {
-      expect(getPerpTwoColumnLayout({ ...base, topRouteName })).toEqual({
-        mountChart: true,
-        showChart: true,
-      });
-    },
-  );
+  it.each([
+    ETabRoutes.Perp,
+    EModalPerpRoutes.MobilePerpSimpleMarket,
+    EModalPerpRoutes.MobilePerpSimpleOrder,
+  ])('shows the chart beside %s', (topRouteName) => {
+    expect(getPerpTwoColumnLayout({ ...base, topRouteName })).toEqual({
+      mountChart: true,
+      showChart: true,
+    });
+  });
 
   it('keeps the chart mounted but hidden over other pages', () => {
     expect(
