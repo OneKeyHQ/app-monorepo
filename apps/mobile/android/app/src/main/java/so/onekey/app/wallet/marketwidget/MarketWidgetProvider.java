@@ -274,10 +274,12 @@ public class MarketWidgetProvider extends AppWidgetProvider {
 
     static SimpleDateFormat refreshTimeFormat(Context context, Locale locale, boolean compact, long at) {
         // Compact month/day and time that follow the locale and the device 12/24-hour setting.
-        // The narrow single card drops the date for today's refreshes so the header fits.
+        // The narrow single card shows only the time for today's refreshes and only the date
+        // for older ones, so the header fits.
         boolean hour24 = android.text.format.DateFormat.is24HourFormat(context);
-        String skeleton = compact && android.text.format.DateUtils.isToday(at)
-            ? (hour24 ? "Hm" : "hm") : hour24 ? "MdHm" : "Mdhm";
+        String skeleton = compact
+            ? (android.text.format.DateUtils.isToday(at) ? (hour24 ? "Hm" : "hm") : "Md")
+            : hour24 ? "MdHm" : "Mdhm";
         return new SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale);
     }
 

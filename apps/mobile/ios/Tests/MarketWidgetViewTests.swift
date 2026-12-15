@@ -54,7 +54,15 @@ struct MarketWidgetViewTests {
     for scheme in [ColorScheme.light, .dark] {
       let fresh = render(change: "2.5", age: 0, failed: false, at: now, scheme: scheme, size: size, isWatchlist: false)
       let delayed = render(change: "2.5", age: 1800, failed: false, at: now, scheme: scheme, size: size, isWatchlist: false)
-      precondition(fresh == delayed, "The single widget must show the quote without a timestamp until a refresh fails")
+      precondition(fresh != delayed, "The single widget header must show the refresh time")
+
+      // Refreshes before the timeline's day show only the month and day.
+      let olderDay = render(change: "2.5", age: 3 * 86_400, failed: false, at: now, scheme: scheme, size: size,
+        isWatchlist: false)
+      let olderDayLater = render(change: "2.5", age: 3 * 86_400 - 60, failed: false, at: now, scheme: scheme,
+        size: size, isWatchlist: false)
+      precondition(olderDay == olderDayLater && olderDay != fresh,
+        "An older single widget refresh must show the date without the time")
 
       let failed = render(change: "2.5", age: 0, failed: true, at: now, scheme: scheme, size: size, isWatchlist: false)
       let otherQuote = render(change: "-9.25", age: 0, failed: true, at: now, scheme: scheme, size: size,
@@ -64,7 +72,12 @@ struct MarketWidgetViewTests {
 
       let failedWithOlderQuote = render(change: "2.5", age: 7200, failed: true, at: now, scheme: scheme, size: size,
         isWatchlist: false)
-      precondition(failed != failedWithOlderQuote, "The retry state must show the last quote's timestamp")
+      precondition(failed != failedWithOlderQuote, "The retry state must show the last refresh time")
+
+      // A closed stock's older trade time must not replace the last refresh time.
+      let failedAfterClose = render(change: "2.5", age: 0, failed: true, at: now, scheme: scheme, size: size,
+        isWatchlist: false, tradeAge: 7200)
+      precondition(failedAfterClose == failed, "The retry state must show the refresh time, not the trade time")
     }
     print("PASS: single coin hides cached values after a failed refresh in both themes")
   }
@@ -126,12 +139,14 @@ struct MarketWidgetViewTests {
 
   @MainActor private static func render(change: String, age: TimeInterval, failed: Bool,
                                         at now: Date, scheme: ColorScheme, size: CGSize, changedRow: Int? = nil,
-                                        isWatchlist: Bool = true, price: String = "123.45", recoveredRow: Int? = nil) -> Data {
+                                        isWatchlist: Bool = true, price: String = "123.45", recoveredRow: Int? = nil,
+                                        tradeAge: TimeInterval? = nil) -> Data {
     let rows = MarketWidgetAsset.defaults.prefix(isWatchlist ? 3 : 1).enumerated().map { index, asset in
       let selected = changedRow == nil || changedRow == index
-      return MarketWidgetRow(asset: asset, quote: MarketWidgetQuote(asset: asset, price: price,
-        change24h: selected ? change : "2.5", fetchedAt: now.addingTimeInterval(-(selected ? age : 1800))),
-        failed: failed && recoveredRow != index)
+      var quote = MarketWidgetQuote(asset: asset, price: price,
+        change24h: selected ? change : "2.5", fetchedAt: now.addingTimeInterval(-(selected ? age : 1800)))
+      quote.priceUpdatedAt = tradeAge.map { now.addingTimeInterval(-$0) }
+      return MarketWidgetRow(asset: asset, quote: quote, failed: failed && recoveredRow != index)
     }
     let entry = MarketWidgetEntry(date: now, configuration: .initial, rows: rows,
       isWatchlist: isWatchlist, selectionUnavailable: false, isGalleryPreview: true)

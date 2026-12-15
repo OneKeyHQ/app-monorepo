@@ -213,9 +213,14 @@ struct MarketWidgetView: View {
       VStack(alignment: .leading, spacing: 0) {
         let row = entry.rows.first
         let needsRetry = row.map { $0.failed || $0.quote == nil } ?? false
-        header(lastQuoteDate: needsRetry ? row?.priceDate : nil)
+        header
         if needsRetry {
           retryState
+          // Keep edit in the same corner so a failing coin can still be replaced.
+          HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            editLink(glyphSize: 12)
+          }
         } else if let row {
           HStack(alignment: .top, spacing: 0) {
             MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
@@ -285,8 +290,8 @@ struct MarketWidgetView: View {
   }
 
   // Brand leads, refresh time and refresh trail; edit lives in the change row below refresh.
-  // A failed refresh shows the last quote's time instead.
-  private func header(lastQuoteDate: Date? = nil) -> some View {
+  // Like the list, the time is the last successful fetch, also after a failed refresh.
+  private var header: some View {
     HStack(spacing: 6) {
       brandLogo(size: 18)
       if let number = entry.instanceNumber {
@@ -295,10 +300,10 @@ struct MarketWidgetView: View {
           .foregroundStyle(secondary)
       }
       Spacer(minLength: 4)
-      if let date = lastQuoteDate ?? lastRefreshDate {
-        // The small card drops the date for today's refreshes so the header fits.
+      if let date = lastRefreshDate {
+        // The small card drops the date for the timeline day's refreshes so the header fits.
         Group {
-          if Calendar.current.isDateInToday(date) {
+          if Calendar.current.isDate(date, inSameDayAs: entry.date) {
             Text(date, format: .dateTime.hour().minute())
           } else {
             Text(date, format: .dateTime.month(.defaultDigits).day())
