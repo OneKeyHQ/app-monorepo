@@ -29402,6 +29402,7 @@
     "packages/shared/src/utils/evmUtils.ts": 5235,
     "packages/shared/src/utils/extUtils.ts": 23279,
     "packages/shared/src/utils/extensionExpandTabLookup.ts": 22970,
+    "packages/shared/src/utils/extensionExpandTabTargets.ts": 17676,
     "packages/shared/src/utils/extensionStoreUtils.ts": 9958,
     "packages/shared/src/utils/externalWalletLogoUtils.ts": 12337,
     "packages/shared/src/utils/feeUtils.ts": 22288,

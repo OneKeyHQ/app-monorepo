@@ -30,13 +30,17 @@ import {
   getEarnHomeOffersRequest,
 } from '@onekeyhq/kit/src/views/Earn/EarnHome.utils';
 import { getEarnExpandTabRoute } from '@onekeyhq/kit/src/views/Earn/openExtensionEarnHomeInExpandTab';
+import { USD_AI_USDC_PAY_KEY } from '@onekeyhq/kit/src/views/Earn/utils/usdAiOtherStrategy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
+  EModalRoutes,
+  EModalStakingRoutes,
   ERootRoutes,
   ETabEarnRoutes,
   ETabHomeRoutes,
   ETabMarketRoutes,
   ETabRoutes,
+  type IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
 import { setupExpandedTabLookup } from '@onekeyhq/shared/src/utils/extensionExpandTabLookup';
 
@@ -81,6 +85,8 @@ jest.mock('./getStateFromPath', () =>
 );
 jest.mock('../router', () => {
   const {
+    EModalRoutes: Modals,
+    EModalStakingRoutes: StakingRoutes,
     ERootRoutes: Root,
     ETabEarnRoutes: EarnRoutes,
     ETabHomeRoutes: HomeRoutes,
@@ -144,7 +150,19 @@ jest.mock('../router', () => {
         },
       ],
     },
-    { name: Root.Modal },
+    {
+      name: Root.Modal,
+      children: [
+        { name: Modals.ApprovalManagementModal },
+        {
+          name: Modals.StakingModal,
+          children: [
+            { name: StakingRoutes.ManagePosition, exact: true },
+            { name: StakingRoutes.ProtocolDetails },
+          ],
+        },
+      ],
+    },
   ];
   return {
     rootRouter: [],
@@ -179,6 +197,8 @@ const MainTabs = createTestNavigator(TabRouter);
 const HomeStack = createTestNavigator(StackRouter);
 const MarketStack = createTestNavigator(StackRouter);
 const EarnStack = createTestNavigator(StackRouter);
+const ModalStack = createTestNavigator(StackRouter);
+const StakingStack = createTestNavigator(StackRouter);
 
 function Home() {
   return useIsFocused() ? <div>Wallet home</div> : null;
@@ -197,6 +217,16 @@ function DustSweep() {
   return useIsFocused() ? <div>Dust Sweep</div> : null;
 }
 const mockConsumeOffers = jest.fn();
+type IManagePositionParams =
+  IModalStakingParamList[EModalStakingRoutes.ManagePosition];
+
+function managePositionModal(params: IManagePositionParams) {
+  return {
+    screen: EModalRoutes.StakingModal,
+    params: { screen: EModalStakingRoutes.ManagePosition, params },
+  };
+}
+
 function EarnScreen() {
   const route = useRoute();
   const navigation = useNavigation();
@@ -210,7 +240,30 @@ function EarnScreen() {
         CommonActions.setParams(EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS),
       );
       mockConsumeOffers(request);
-      navigation.dispatch(CommonActions.navigate(ERootRoutes.Modal));
+      if (
+        mockNavigation.getCurrentRoute()?.name !==
+        EModalStakingRoutes.ManagePosition
+      ) {
+        navigation.dispatch(
+          StackActions.push(
+            ERootRoutes.Modal,
+            managePositionModal({
+              networkId: request.networkId,
+              symbol: request.symbol,
+              provider: '',
+              tab: 'deposit',
+              tokenImageUri: request.logoURI,
+              utm: request.utm,
+              earnOffers: {
+                allNetworks: request.allNetworks,
+                offerKey: request.offerKey,
+                payKey: request.payUsdc ? USD_AI_USDC_PAY_KEY : undefined,
+                guide: request.guide,
+              },
+            }),
+          ),
+        );
+      }
     } else if (params?.tab === 'portfolio') {
       navigation.dispatch(CommonActions.setParams({ tab: undefined }));
       navigation.dispatch(StackActions.push(ETabEarnRoutes.EarnPositions));
@@ -221,7 +274,40 @@ function EarnScreen() {
 }
 
 function ApprovalModal() {
-  return <input aria-label="Approval selection" defaultValue="selected" />;
+  return useIsFocused() ? (
+    <input aria-label="Approval selection" defaultValue="selected" />
+  ) : null;
+}
+function ManagePosition() {
+  return useIsFocused() ? <input aria-label="Deposit amount" /> : null;
+}
+function StakingModal() {
+  return (
+    <StakingStack.Navigator>
+      <StakingStack.Screen
+        name={EModalStakingRoutes.ManagePosition}
+        component={ManagePosition}
+      />
+      <StakingStack.Screen
+        name={EModalStakingRoutes.ProtocolDetails}
+        component={ApprovalModal}
+      />
+    </StakingStack.Navigator>
+  );
+}
+function Modal() {
+  return (
+    <ModalStack.Navigator>
+      <ModalStack.Screen
+        name={EModalRoutes.ApprovalManagementModal}
+        component={ApprovalModal}
+      />
+      <ModalStack.Screen
+        name={EModalRoutes.StakingModal}
+        component={StakingModal}
+      />
+    </ModalStack.Navigator>
+  );
 }
 function Market() {
   return useIsFocused() ? <div>Market home</div> : null;
@@ -323,6 +409,17 @@ function changeHash(path: string) {
   writeHash(path);
   globalThis.dispatchEvent(new Event('hashchange'));
 }
+async function navigateHash(path: string) {
+  await act(async () => {
+    const hashChanged = new Promise<void>((resolve) => {
+      globalThis.addEventListener('hashchange', () => resolve(), {
+        once: true,
+      });
+    });
+    globalThis.location.hash = path;
+    await hashChanged;
+  });
+}
 
 function TestApp({
   mountNavigator = true,
@@ -365,10 +462,7 @@ function TestApp({
       {mountNavigator ? (
         <RootStack.Navigator>
           <RootStack.Screen name={ERootRoutes.Main} component={Main} />
-          <RootStack.Screen
-            name={ERootRoutes.Modal}
-            component={ApprovalModal}
-          />
+          <RootStack.Screen name={ERootRoutes.Modal} component={Modal} />
         </RootStack.Navigator>
       ) : null}
     </NavigationContainer>
@@ -573,7 +667,9 @@ it.each([
     await act(async () => {
       changeHash('/market');
     });
-    expect(mockNavigation.getCurrentRoute()?.name).toBe(ERootRoutes.Modal);
+    expect(mockNavigation.getCurrentRoute()?.name).toBe(
+      EModalRoutes.ApprovalManagementModal,
+    );
     expect(input.isConnected).toBe(true);
     expect(input.value).toBe('edited input');
 
@@ -618,7 +714,16 @@ it.each([
   [{ kind: 'home', openCategory: 'stable' }, ETabEarnRoutes.EarnHome],
   [{ kind: 'home', tab: 'portfolio' }, ETabEarnRoutes.EarnHome],
   [
-    { kind: 'offers', networkId: 'evm--1', symbol: 'USDC' },
+    {
+      kind: 'offers',
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      allNetworks: true,
+      offerKey: 'offer-one',
+      payUsdc: true,
+      guide: true,
+      utm: { utmSource: 'campaign' },
+    },
     ETabEarnRoutes.EarnHome,
   ],
   [
@@ -652,21 +757,20 @@ it.each([
     });
     const mounted = screen.getByTestId(route);
     expect(mounted.textContent).toBe('1');
+    const depositInput =
+      target.kind === 'offers'
+        ? screen.getByRole<HTMLInputElement>('textbox', {
+            name: 'Deposit amount',
+          })
+        : undefined;
+    if (depositInput) depositInput.value = '123';
     writeHash('/');
     expect(queryRenderer('earn')).toHaveBeenCalledTimes(1);
     expect(queryRenderer('idle')).not.toHaveBeenCalled();
     mockDispatch.mockClear();
 
     const next = earnPath(target, 2);
-    await act(async () => {
-      const hashChanged = new Promise<void>((resolve) => {
-        globalThis.addEventListener('hashchange', () => resolve(), {
-          once: true,
-        });
-      });
-      globalThis.location.hash = next;
-      await hashChanged;
-    });
+    await navigateHash(next);
     expect(screen.getByTestId(route)).toBe(mounted);
     expect(mounted.textContent).toBe('2');
     await act(async () => {
@@ -678,7 +782,133 @@ it.each([
         [expect.objectContaining({ at: 1, symbol: 'USDC' })],
         [expect.objectContaining({ at: 2, symbol: 'USDC' })],
       ]);
-      expect(mockNavigation.getCurrentRoute()?.name).toBe(ERootRoutes.Modal);
+      expect(mockNavigation.getCurrentRoute()?.name).toBe(
+        EModalStakingRoutes.ManagePosition,
+      );
+      expect(depositInput?.isConnected).toBe(true);
+      expect(depositInput?.value).toBe('123');
     }
   },
 );
+
+const usdcOffers = {
+  kind: 'offers',
+  networkId: 'evm--1',
+  symbol: 'USDC',
+} as const;
+const usdcDeposit = {
+  networkId: usdcOffers.networkId,
+  symbol: usdcOffers.symbol,
+  provider: '',
+  tab: 'deposit',
+  earnOffers: {},
+} satisfies IManagePositionParams;
+
+it.each([
+  ['another token', { symbol: 'ETH' }],
+  ['another network', { networkId: 'evm--10' }],
+  ['another offer', { earnOffers: { offerKey: 'offer-two' } }],
+  ['another payment token', { earnOffers: { payKey: USD_AI_USDC_PAY_KEY } }],
+  ['all networks', { earnOffers: { allNetworks: true } }],
+  ['guide entry', { earnOffers: { guide: true } }],
+  ['another campaign', { utm: { utmMedium: 'other' } }],
+  ['withdrawal', { tab: 'withdraw' }],
+  ['regular deposit', { earnOffers: undefined }],
+] satisfies [string, Partial<IManagePositionParams>][])(
+  'protects the active form when the mounted offers request differs from %s',
+  async (_description, overrides) => {
+    writeHash(earnPath(usdcOffers, 1));
+    await act(async () => {
+      render(<TestApp />);
+    });
+    expect(queryRenderer('earn')).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      mockNavigation.dispatch(
+        StackActions.replace(
+          ERootRoutes.Modal,
+          managePositionModal({ ...usdcDeposit, ...overrides }),
+        ),
+      );
+    });
+    const reply = queryRenderer('earn');
+    const input = screen.getByRole<HTMLInputElement>('textbox', {
+      name: 'Deposit amount',
+    });
+    input.value = '456';
+    mockDispatch.mockClear();
+
+    await navigateHash(earnPath(usdcOffers, 2));
+
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
+    expect(screen.getByTestId(ETabEarnRoutes.EarnHome).textContent).toBe('1');
+    expect(mockConsumeOffers).toHaveBeenCalledTimes(1);
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe('456');
+  },
+);
+
+it.each([
+  ['a deposit window', managePositionModal(usdcDeposit), 'Deposit amount'],
+  ['an unrelated modal', undefined, 'Approval selection'],
+] as const)(
+  'rejects a home handoff while %s is open and accepts it after closing',
+  async (_description, modalParams, label) => {
+    const target = { kind: 'home' } as const;
+    writeHash(earnPath(target, 1));
+    await act(async () => {
+      render(<TestApp />);
+    });
+    expect(queryRenderer('earn').mock.calls).toEqual([
+      [{ id: 23, identity: '/defi?' }],
+    ]);
+    await act(async () => {
+      mockNavigation.dispatch(
+        StackActions.push(ERootRoutes.Modal, modalParams),
+      );
+    });
+    const reply = queryRenderer('earn');
+    const input = screen.getByRole<HTMLInputElement>('textbox', {
+      name: label,
+    });
+    input.value = 'edited';
+    mockDispatch.mockClear();
+
+    await navigateHash(earnPath(target, 2));
+
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
+    expect(screen.getByTestId(ETabEarnRoutes.EarnHome).textContent).toBe('1');
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe('edited');
+
+    await act(async () => {
+      mockNavigation.goBack();
+    });
+    expect(queryRenderer('earn').mock.calls).toEqual([
+      [{ id: 23, identity: '/defi?' }],
+    ]);
+    await navigateHash(earnPath(target, 3));
+    expect(screen.getByTestId(ETabEarnRoutes.EarnHome).textContent).toBe('3');
+  },
+);
+
+it('requires ManagePosition to be the active staking screen', async () => {
+  writeHash(earnPath(usdcOffers, 1));
+  await act(async () => {
+    render(<TestApp />);
+  });
+  const modal = mockNavigation.getRootState().routes.at(-1);
+  const staking = modal?.state?.routes[0]?.state;
+  expect(staking?.key).toBeDefined();
+  await act(async () => {
+    mockNavigation.dispatch({
+      ...StackActions.push(EModalStakingRoutes.ProtocolDetails),
+      target: staking?.key,
+    });
+  });
+  expect(mockNavigation.getCurrentRoute()?.name).toBe(
+    EModalStakingRoutes.ProtocolDetails,
+  );
+  expect(queryRenderer('earn')).not.toHaveBeenCalled();
+});

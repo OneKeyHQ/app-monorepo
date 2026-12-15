@@ -869,6 +869,35 @@ describe('expand tab trading navigation', () => {
     },
   );
 
+  it('opens a new Earn home tab when the existing renderer declines reuse', async () => {
+    const original = { id: 23, windowId, url: `${expandPage}#/ManagePosition` };
+    const opened = { id: 24, windowId };
+    const path = '/defi';
+    mockValues[walletReservationKey] = original.id;
+    getTab.mockImplementationOnce((_id, callback) => callback(original));
+    createTab.mockImplementationOnce((_options, callback) => callback(opened));
+
+    await expect(
+      openExpandTab({ path, params: { openAt: '2' } }),
+    ).resolves.toBe(opened);
+
+    expect(sendMessage.mock.calls).toEqual([
+      [
+        {
+          type: lookup,
+          candidate: 'earn',
+          tabIds: [original.id],
+          walletTabId: undefined,
+        },
+      ],
+    ]);
+    expect(createTab).toHaveBeenCalledWith(
+      { url: `${expandPage}#${path}?openAt=2` },
+      expect.any(Function),
+    );
+    expect(updateTab).not.toHaveBeenCalled();
+  });
+
   it.each([
     'same target',
     'closed during update',

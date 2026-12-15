@@ -4,13 +4,18 @@ import { findFocusedRoute, getActionFromState } from '@react-navigation/core';
 import { CommonActions, StackActions } from '@react-navigation/native';
 
 import { rootNavigationRef } from '@onekeyhq/components';
+import { getEarnHomeOffersRequest } from '@onekeyhq/kit/src/views/Earn/EarnHome.utils';
+import { USD_AI_USDC_PAY_KEY } from '@onekeyhq/kit/src/views/Earn/utils/usdAiOtherStrategy';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
+  EModalRoutes,
+  EModalStakingRoutes,
   ERootRoutes,
   ETabEarnRoutes,
   ETabHomeRoutes,
   ETabMarketRoutes,
   ETabRoutes,
+  type IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
 import {
   getExpandTabHashPath,
@@ -26,12 +31,9 @@ import {
 
 import { getStateFromPath } from './getStateFromPath';
 
-import type { LinkingOptions } from '@react-navigation/native';
+import type { LinkingOptions, NavigationState } from '@react-navigation/native';
 
-function getActiveMainTabs() {
-  const navigation = rootNavigationRef.current;
-  if (!navigation?.isReady()) return undefined;
-  const root = navigation.getRootState();
+function getActiveMainTabs(root: NavigationState | undefined) {
   const main = root?.routes[0];
   const active = root?.routes[root.index]?.name;
   if (
@@ -43,8 +45,55 @@ function getActiveMainTabs() {
   return undefined;
 }
 
-function getMountedEarnHandoff() {
-  const tabs = getActiveMainTabs();
+function matchesActiveEarnOffers(
+  modal: NavigationState['routes'][number]['state'],
+  request: NonNullable<ReturnType<typeof getEarnExpandTabRequest>>,
+) {
+  const staking =
+    modal?.index === undefined ? undefined : modal.routes[modal.index];
+  if (staking?.name !== EModalRoutes.StakingModal) return false;
+  const stack = staking.state;
+  const leaf =
+    stack?.index === undefined ? undefined : stack.routes[stack.index];
+  if (leaf?.name !== EModalStakingRoutes.ManagePosition || leaf.state) {
+    return false;
+  }
+
+  const requested = getEarnHomeOffersRequest({
+    ...Object.fromEntries(request.params),
+    openAt: request.openAt,
+  });
+  const params = leaf.params as
+    | IModalStakingParamList[EModalStakingRoutes.ManagePosition]
+    | undefined;
+  const offers = params?.earnOffers;
+  return (
+    requested !== undefined &&
+    params?.tab === 'deposit' &&
+    params.provider === '' &&
+    !!offers &&
+    typeof offers === 'object' &&
+    !Array.isArray(offers) &&
+    params.symbol === requested.symbol &&
+    params.networkId === requested.networkId &&
+    params.tokenImageUri === requested.logoURI &&
+    offers.offerKey === requested.offerKey &&
+    (offers.allNetworks ?? false) === requested.allNetworks &&
+    (offers.guide ?? false) === (requested.guide ?? false) &&
+    offers.payKey === (requested.payUsdc ? USD_AI_USDC_PAY_KEY : undefined) &&
+    !offers.offerOnly &&
+    !offers.assetClass &&
+    !offers.assetPick &&
+    !offers.draftOwner &&
+    !offers.fromVaultPage &&
+    params.utm?.utmSource === requested.utm?.utmSource &&
+    params.utm?.utmMedium === requested.utm?.utmMedium &&
+    params.utm?.utmCampaign === requested.utm?.utmCampaign
+  );
+}
+
+function getMountedEarnHandoff(root: NavigationState | undefined) {
+  const tabs = getActiveMainTabs(root);
   const tab = tabs?.routes[tabs.index ?? 0];
   const stack = tab?.state;
   if (tab?.name !== ETabRoutes.Earn || !stack?.key) return undefined;
@@ -69,7 +118,13 @@ function getMountedEarnHandoff() {
     (onPositions && request.params.get('tab') !== 'portfolio')
   )
     return undefined;
-  return { route, request, stackKey: stack.key, onPositions };
+  const active = root?.routes[root.index];
+  const canReuse =
+    active?.name === ERootRoutes.Main ||
+    (request.path === '/defi' &&
+      !onPositions &&
+      matchesActiveEarnOffers(active?.state, request));
+  return { route, request, stackKey: stack.key, onPositions, canReuse };
 }
 
 function readExpandedTabCandidate() {
@@ -81,7 +136,7 @@ function readExpandedTabCandidate() {
   if (!navigation?.isReady()) return trading ? 'trading' : undefined;
 
   const root = navigation.getRootState();
-  const mainTabs = getActiveMainTabs();
+  const mainTabs = getActiveMainTabs(root);
   if (!trading && mainTabs) {
     const route = findFocusedRoute(mainTabs);
     for (const candidate of Object.keys(walletExpandTabRoutes)) {
@@ -94,8 +149,8 @@ function readExpandedTabCandidate() {
         return identity === undefined ? undefined : { candidate, identity };
       }
     }
-    const earn = getMountedEarnHandoff();
-    if (earn)
+    const earn = getMountedEarnHandoff(root);
+    if (earn?.canReuse)
       return { candidate: 'earn' as const, identity: earn.request.identity };
   }
   if (root?.routes.length !== 1 || root.routes[0]?.name !== ERootRoutes.Main) {
@@ -117,14 +172,18 @@ function readExpandedTabCandidate() {
   return undefined;
 }
 
-function getEarnHandoffToReplay(hash: string) {
+function getMountedEarnHandoffForHash(hash: string) {
   const incoming = getEarnExpandTabRequest(hash.slice(1));
-  if (!incoming) return undefined;
-  const mounted = getMountedEarnHandoff();
+  const navigation = rootNavigationRef.current;
+  if (!incoming || !navigation?.isReady()) return undefined;
+  const mounted = getMountedEarnHandoff(navigation.getRootState());
   if (!mounted || mounted.request.identity !== incoming.identity)
     return undefined;
   const current = mounted.route.params as { openAt?: unknown } | undefined;
-  return incoming.openAt === Number(current?.openAt) ? undefined : mounted;
+  return {
+    ...mounted,
+    isNewRequest: incoming.openAt !== Number(current?.openAt),
+  };
 }
 
 function replayEarnHandoff(
@@ -133,8 +192,8 @@ function replayEarnHandoff(
     LinkingOptions<Record<string, object | undefined>>['config']
   >,
 ) {
-  const handoff = getEarnHandoffToReplay(hash);
-  if (!handoff) return;
+  const handoff = getMountedEarnHandoffForHash(hash);
+  if (!handoff?.canReuse || !handoff.isNewRequest) return;
   const { route, stackKey, onPositions } = handoff;
   const state = getStateFromPath(hash.slice(1), config);
   const target = state && findFocusedRoute(state);
@@ -207,10 +266,10 @@ export function useExtensionTradingHashNavigation(
       const historyState: unknown = event.state;
       if (
         (historyState === null || historyState === undefined) &&
-        getEarnHandoffToReplay(globalThis.location.hash)
+        getMountedEarnHandoffForHash(globalThis.location.hash)
       ) {
-        // A new fragment can fire popstate before hashchange. Keep Linking's
-        // history handler from resetting the navigator for this same route.
+        // A fragment can arrive after the foreground changes. Let only the
+        // replay check handle it so Linking cannot reset the mounted form.
         event.stopImmediatePropagation();
         sync();
       }

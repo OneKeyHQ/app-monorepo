@@ -37,6 +37,7 @@ describe('moduleIdRegistry', () => {
     'packages/kit/src/views/Setting/pages/PrivacyNetwork/PrivacyAccountRow.tsx',
     'packages/kit/src/views/Developer/pages/Gallery/Components/stories/PrivacyAccountManagement.tsx',
     'packages/shared/src/utils/extensionExpandTabLookup.ts',
+    'packages/shared/src/utils/extensionExpandTabTargets.ts',
   ])('registers %s for strict native builds', (moduleKey) => {
     const registry = loadRegistry();
     const fileMap = createFileToIdMap({ registry, strict: true });
