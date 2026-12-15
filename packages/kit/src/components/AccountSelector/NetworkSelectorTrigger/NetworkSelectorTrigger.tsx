@@ -27,6 +27,7 @@ import { NetworkAvatar } from '../../NetworkAvatar';
 import {
   DESKTOP_HEADER_TRIGGER_PROPS,
   DesktopHeaderHitArea,
+  HOME_HEADER_PILL_TRIGGER_PROPS,
   handleDesktopHeaderKeyDown,
 } from '../AccountSelectorTrigger/AccountSelectorTriggerBase';
 import { useNetworkSelectorTrigger } from '../hooks/useNetworkSelectorTrigger';
@@ -34,6 +35,7 @@ import { useUnifiedNetworkSelectorTrigger } from '../hooks/useUnifiedNetworkSele
 import { AccountSelectorTestIDs } from '../testIDs';
 
 import type { IChainSelectorInputProps } from '../../ChainSelectorInput';
+import type { IHomeHeaderPill } from '../AccountSelectorTrigger/AccountSelectorTriggerBase';
 
 function useNetworkSelectorItems() {
   const { serviceNetwork } = backgroundApiProxy;
@@ -102,6 +104,7 @@ function NetworkSelectorTriggerHomeCmp({
   desktopHeader = false,
   hideChevron = false,
   hidePressStyle = false,
+  homeHeaderPill,
 }: {
   num: number;
   recordNetworkHistoryEnabled?: boolean;
@@ -113,6 +116,8 @@ function NetworkSelectorTriggerHomeCmp({
   hideChevron?: boolean;
   // For a host whose glass already reacts to the press.
   hidePressStyle?: boolean;
+  // Be the phone home header's pill itself, so the whole pill presses.
+  homeHeaderPill?: IHomeHeaderPill;
 }) {
   const {
     activeAccount: { network, accountName },
@@ -177,6 +182,7 @@ function NetworkSelectorTriggerHomeCmp({
       }}
       hitSlop={NATIVE_HIT_SLOP}
       userSelect="none"
+      {...(homeHeaderPill && HOME_HEADER_PILL_TRIGGER_PROPS[homeHeaderPill])}
       onPress={handlePress}
       // The logo alone names nothing for a screen reader.
       aria-label={networkTriggerText}
