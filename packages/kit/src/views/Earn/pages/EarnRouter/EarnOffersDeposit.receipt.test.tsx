@@ -23,6 +23,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 
 import { EarnOutcomeCarryContext } from '../../../Staking/components/UniversalStake/EarnFormSummary';
+import { EARN_GUIDE_VAULT } from '../../components/desktopHome/earnGuide.utils';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 
 import { EarnFormRunningContext } from './earnFormRunning';
@@ -329,9 +330,6 @@ jest.mock('../EarnAssetSelect/earnAssetClassLabel', () => ({
 jest.mock('../EarnAssetSelect/EarnAssetLogos', () => ({
   EarnAssetLogos: () => null,
 }));
-jest.mock('../EarnAssetSelect/earnAssetSelect.utils', () => ({
-  scopeAssetSelectTokens: () => [],
-}));
 jest.mock('./earnFirstFrameCache', () => ({
   catalogFrameKey: () => 'desktop-holding',
   buildOffersFirstFrameKey: () => '',
@@ -509,6 +507,53 @@ it('keeps a recommended second offer and blocks an unavailable candidate even on
   ).toBe('true');
   expect(onOfferChange.mock.calls).toEqual([['b']]);
 });
+
+it.each(['id', 'network', 'symbol'])(
+  'opens only the Base USDC vault for the guide despite a catalog %s collision',
+  (collision) => {
+    platformEnv.isDesktop = true;
+    const [first] = mockOffers;
+    const offerKey = `evm--8453-morpho-${EARN_GUIDE_VAULT}`;
+    const target = {
+      ...first,
+      key: 'guide-vault',
+      catalogOffer: { disable: false },
+      item: {
+        ...first.item,
+        network: { networkId: 'evm--8453' },
+        provider: {
+          name: 'Morpho',
+          vaultName: 'Base',
+          vault: EARN_GUIDE_VAULT,
+        },
+      },
+    };
+    mockVisibleOffers = [
+      {
+        ...target,
+        key: collision === 'id' ? offerKey : 'other',
+        item: {
+          ...target.item,
+          symbol: collision === 'symbol' ? 'USDT' : 'USDC',
+          network:
+            collision === 'network' ? first.item.network : target.item.network,
+          provider:
+            collision === 'id' ? first.item.provider : target.item.provider,
+        },
+      },
+      target,
+    ];
+    render(
+      <EarnOffersDeposit
+        isGuide
+        symbol="USDC"
+        networkId="evm--8453"
+        offerKey={offerKey}
+      />,
+    );
+    expect(mockCurrentForm.catalogProtocol).toBe(target.item);
+  },
+);
 
 it('does not adopt a different catalog vault on first read without an explicit selection', () => {
   platformEnv.isDesktop = true;
@@ -1507,6 +1552,47 @@ describe('the window while its form works (EARN-01, EARN-07, EARN-09, EARN-12, E
       stableSymbols: new Set(['usdc', 'usdt']),
       isLoaded: true,
     }) as unknown as IEarnNetworkAssets;
+
+  it.each([
+    ['ETH', 'usdc|a'],
+    ['USDC', 'usdc|b'],
+  ])(
+    'switches from a manual %s pick to %s in stablecoins',
+    (symbol, expected) => {
+      platformEnv.isDesktop = true;
+      const catalog = mockOffers.map((offer) => ({
+        ...offer,
+        catalogOffer: { disable: false },
+      }));
+      mockHoldingFrame = catalog.map((offer) => ({
+        ...offer,
+        item: { ...offer.item, symbol },
+      }));
+      const assets = stableAssets([], catalog);
+      assets.tokens.push({ ...assets.tokens[0], symbol: 'ETH', type: 'eth' });
+      const onOfferChange = jest.fn();
+      const draw = (compare: boolean) => (
+        <EarnOffersDeposit
+          symbol={symbol}
+          networkId="evm--1"
+          offerKey="a"
+          networkAssets={assets}
+          assetPick={
+            compare
+              ? { kind: 'class', assetClass: 'stable' }
+              : { kind: 'token', symbol }
+          }
+          onOfferChange={onOfferChange}
+        />
+      );
+      const view = render(draw(false));
+      fireEvent.click(screen.getByRole('button', { name: 'b' }));
+      expect(onOfferChange).toHaveBeenLastCalledWith('b');
+      view.rerender(draw(true));
+      expect(screen.queryByTestId('earn-offer-first-choice')).toBeNull();
+      expect(onOfferChange).toHaveBeenLastCalledWith(expected);
+    },
+  );
 
   it("ends one token's offers on its whole kind, under an offer alone too", () => {
     const onCompareClass = jest.fn();

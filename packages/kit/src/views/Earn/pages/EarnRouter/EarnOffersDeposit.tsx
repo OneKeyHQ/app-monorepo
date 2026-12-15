@@ -1088,12 +1088,24 @@ function EarnOffersDepositContent({
             tokenSymbol)
         : undefined,
     );
-    const wasToken = keyPickId.startsWith('token:');
-    if (pickedClass && wasToken && pickedKey) {
+    const previousSymbol = keyPickId.startsWith('token:')
+      ? keyPickId.slice('token:'.length)
+      : undefined;
+    if (
+      pickedClass &&
+      previousSymbol &&
+      pickedKey &&
+      (!pick.route ||
+        scopedTokens.some(
+          (token) =>
+            token.type === pickedClass &&
+            token.symbol.toLowerCase() === previousSymbol,
+        ))
+    ) {
       setPick({
         ...pick,
         assetScope,
-        key: `${keyPickId.slice('token:'.length)}|${pickedKey}`,
+        key: `${previousSymbol}|${pickedKey}`,
       });
     } else if (!pickedClass && pickedKey?.includes('|')) {
       const prefix = `${tokenSymbol.toLowerCase()}|`;
@@ -1167,15 +1179,18 @@ function EarnOffersDepositContent({
       switchingSource,
     ],
   );
+  const openingGuide = isGuide && !expectedRoute && pickedKey === offerKey;
   const match =
     offers.find(
       (offer) =>
         !offer.catalogOffer?.disable &&
+        // A catalog ID can coincide with the guide's legacy vault key.
+        (!openingGuide || !offer.catalogOffer || isGuideVaultOffer(offer)) &&
         (switchingSource || matchesOfferKey(offer, pickedKey)) &&
         (!expectedRoute || getDepositRoute(offer) === expectedRoute),
     ) ??
     // The guide names its vault by a key the list may spell otherwise
-    (isGuide && !expectedRoute && pickedKey === offerKey
+    (openingGuide
       ? offers.find((o) => !o.catalogOffer?.disable && isGuideVaultOffer(o))
       : undefined);
   const firstEnabled = offers.find((offer) => !offer.catalogOffer?.disable);
