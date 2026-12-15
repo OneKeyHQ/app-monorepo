@@ -209,13 +209,16 @@ export type ITradingViewNativeLiquidationMapLayout =
   | 'axis'
   | 'ribbons';
 
-/** One grouping of the same map: every bucket spans the same share of price. */
+/**
+ * One grouping of the same map: each bucket is a cell of one price grid, or
+ * the part of a cell one side holds when both sides share it.
+ */
 export interface ITradingViewNativeLiquidationMapBucketGroup {
   buckets: readonly ITradingViewNativeLiquidationMapBucket[];
   /**
-   * `priceHigh / priceLow` of every bucket, when all of them sit on one
-   * geometric grid through price 1. With it the chart can name a hovered range
-   * that has no bucket.
+   * `priceHigh / priceLow` of a whole cell, when the cells sit on one
+   * geometric grid through price 1. The chart sizes the grouping by it, and
+   * names a hovered range that has no bucket.
    */
   priceRatio?: number;
 }

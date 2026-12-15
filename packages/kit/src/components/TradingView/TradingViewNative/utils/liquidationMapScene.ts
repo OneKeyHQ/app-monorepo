@@ -404,12 +404,16 @@ export function getTradingViewNativeLiquidationMapScene({
           if (sample) {
             activeGroup = group;
             activeGroupIndex = groupIndex;
+            // A whole cell of the grid: a bucket can be part of one.
+            const cellRatio =
+              group.priceRatio !== undefined &&
+              Number.isFinite(group.priceRatio) &&
+              group.priceRatio > 1
+                ? group.priceRatio
+                : sample.priceHigh / sample.priceLow;
             const barHeight =
               getTradingViewNativePriceY(middlePrice, priceLayout) -
-              getTradingViewNativePriceY(
-                (middlePrice * sample.priceHigh) / sample.priceLow,
-                priceLayout,
-              );
+              getTradingViewNativePriceY(middlePrice * cellRatio, priceLayout);
             if (barHeight >= MIN_GROUP_BAR_HEIGHT) {
               break;
             }

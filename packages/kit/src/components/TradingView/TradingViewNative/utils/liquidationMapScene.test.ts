@@ -325,6 +325,51 @@ describe('TradingViewNative liquidation map scene', () => {
       });
     });
 
+    it('sizes a grouping by its cells, also when its first bucket is part of one', () => {
+      const short = (priceLow: number, priceHigh: number) => ({
+        priceLow,
+        priceHigh,
+        side: 'short' as const,
+        notionalUsd: 10,
+      });
+      // Cells of 0.4%, 2% and 10%: 1.2px, 6px and 30px around the middle of
+      // the pane. In the 2% one the only long shares its cell with shorts, so
+      // it ends at the mark, 2.4px up, and comes first.
+      const groups = [
+        { buckets: [short(150, 150.6)], priceRatio: 1.004 },
+        {
+          buckets: [
+            {
+              priceLow: 147,
+              priceHigh: 148.2,
+              side: 'long' as const,
+              notionalUsd: 10,
+            },
+            short(148.2, 149.94),
+            short(149.94, 152.94),
+            short(152.94, 156),
+          ],
+          priceRatio: 1.02,
+        },
+        { buckets: [short(147, 161.7)], priceRatio: 1.1 },
+      ];
+      const { rectsOf, scene } = buildScene([
+        {
+          id: 'map',
+          type: 'liquidationMap',
+          props: { groups, longColor: '#ff0000', shortColor: '#00ff00' },
+        },
+      ]);
+
+      // The 2% grouping, the finest whose cells are tall enough.
+      const tops = rectsOf(scene.plotCommands)
+        .map((rect) => rect.y)
+        .toSorted((a, b) => a - b);
+      expect(tops).toEqual(
+        [156, 152.94, 149.94, 148.2].map((price) => near(yOf(price))),
+      );
+    });
+
     it('skips buckets it cannot place', () => {
       const { rectsOf, scene } = buildScene([
         createMap([
