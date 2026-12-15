@@ -720,6 +720,12 @@ export default class ServiceHyperliquidCache extends ServiceBase {
       prevEntry &&
       now - prevEntry.updatedAt <
         PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS &&
+      // Cold start falls back to the newest entry of an account before its
+      // address is known, and an external wallet swaps addresses under one
+      // account id: an entry that lost that spot must be rewritten.
+      Object.values(prevEntries).every(
+        (entry) => entry.updatedAt <= prevEntry.updatedAt,
+      ) &&
       isSamePerpsAccountDisplaySnapshotEntry(prevEntry, nextEntry)
     ) {
       // Every bg write is broadcast to main, which re-renders every snapshot

@@ -75,7 +75,10 @@ import {
   normalizeL2BookData,
   useL2Book,
 } from '../hooks/usePerpMarketData';
-import { usePerpMarketForeground } from '../hooks/usePerpMarketForeground';
+import {
+  usePerpMarketForeground,
+  usePerpNativeMarketForeground,
+} from '../hooks/usePerpMarketForeground';
 import { usePerpsAccountDisplayState } from '../hooks/usePerpsAccountDisplayState';
 import { usePerpsActiveAssetCtxDisplay } from '../hooks/usePerpsActiveAssetCtxDisplay';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
@@ -373,7 +376,7 @@ function FundingDialogDivider() {
 function MobileHeader() {
   const intl = useIntl();
   const layoutRef = useRef<IPerpsMobileLayoutTraceRect | undefined>(undefined);
-  const isForeground = usePerpMarketForeground();
+  const isForeground = usePerpNativeMarketForeground();
   const countdown = useFundingCountdown(undefined, {
     enabled: isForeground,
   });
@@ -1077,7 +1080,7 @@ function PerpOrderBookLadder({
   );
 
   const enableVisualSnapshot = isMobileLayout;
-  const isForeground = usePerpMarketForeground();
+  const isForeground = usePerpNativeMarketForeground();
   const [renderL2Book, setRenderL2Book] = useState<IL2BookData | null>(null);
   const [isOrderBookInteractive, setIsOrderBookInteractive] = useState(false);
   const initialCachedL2Book = useMemo(() => {

@@ -68,6 +68,7 @@ import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { useVisibleSpotHoldingsCount } from '../hooks/useVisibleSpotHoldingsCount';
+import { useVisitedTabs } from '../hooks/useVisitedTabs';
 import { isHyperLiquidUnifiedAccountMode } from '../utils';
 import { getPerpsAccountScopedListData } from '../utils/accountScopedData';
 import {
@@ -348,6 +349,9 @@ export function PerpMobileLayout() {
     getMobileInfoPanelTab(tradeRouteViewState.infoPanelTab),
   );
   const [refreshing, setRefreshing] = useState(false);
+  // Positions and open orders keep local state (chase guards, page, size
+  // unit); once shown they stay mounted and hide with display instead.
+  const visitedTabs = useVisitedTabs(activeTab);
   const layoutRectsRef = useRef<
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
   >({});
@@ -547,8 +551,9 @@ export function PerpMobileLayout() {
             flex={1}
             onLayout={(event) => handleTraceLayout('tabContent', event)}
           >
-            {activeTab === ETabName.Positions ? (
+            {visitedTabs.has(ETabName.Positions) ? (
               <YStack
+                display={activeTab === ETabName.Positions ? 'flex' : 'none'}
                 flex={1}
                 onLayout={(event) => handleTraceLayout('positionsPanel', event)}
               >
@@ -561,8 +566,9 @@ export function PerpMobileLayout() {
                 </PerpsCensusProfiler>
               </YStack>
             ) : null}
-            {activeTab === ETabName.OpenOrders ? (
+            {visitedTabs.has(ETabName.OpenOrders) ? (
               <YStack
+                display={activeTab === ETabName.OpenOrders ? 'flex' : 'none'}
                 flex={1}
                 onLayout={(event) =>
                   handleTraceLayout('openOrdersPanel', event)

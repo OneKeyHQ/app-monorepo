@@ -8,6 +8,7 @@ import type { IBook } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { SimpleDbEntityPerp } from '../../dbs/simple/entity/SimpleDbEntityPerp';
 import {
+  getPerpsAccountDisplaySnapshotEntry,
   perpsAbstractionModeAtom,
   perpsAccountDisplaySnapshotAtom,
   perpsActiveAccountAtom,
@@ -581,6 +582,60 @@ describe('ServiceHyperliquidCache account display hydration', () => {
       ).resolves.toBeUndefined();
     },
   );
+
+  it('rewrites an unchanged entry that is no longer the newest for its account', async () => {
+    const service = new ServiceHyperliquidCache({ backgroundApi: {} });
+    const account = {
+      accountId: 'external-account',
+      indexedAccountId: null,
+      deriveType: 'default',
+    } as const;
+    let now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    let accountValue = '111';
+    jest
+      .spyOn(perpsComputedAccountValueAtom, 'get')
+      .mockImplementation(async () => ({
+        isLoading: false,
+        accountValue,
+        withdrawable: '1',
+        availableUsdc: '1',
+        hasOutcomeBalances: false,
+      }));
+    await perpsAccountDisplaySnapshotAtom.set({ entries: {} });
+    const writeFor = async (accountAddress: `0x${string}`) => {
+      await perpsActiveAccountAtom.set({ ...account, accountAddress });
+      await service.writePerpsAccountDisplaySnapshot({ accountAddress });
+    };
+
+    // An external wallet swaps addresses in place under one account id.
+    await writeFor('0xaaa');
+    now += 60_000;
+    accountValue = '222';
+    await writeFor('0xbbb');
+    now += 60_000;
+    accountValue = '111';
+    await writeFor('0xaaa');
+
+    const snapshot = await perpsAccountDisplaySnapshotAtom.get();
+    expect(snapshot?.entries['0xaaa']?.updatedAt).toBe(now);
+    // Before the address is known, cold start shows the newest entry.
+    expect(
+      getPerpsAccountDisplaySnapshotEntry({
+        snapshot,
+        accountAddress: null,
+        accountId: account.accountId,
+      })?.accountValue,
+    ).toBe('111');
+
+    // Still the newest and unchanged: no rewrite inside the refresh window.
+    now += 60_000;
+    await writeFor('0xaaa');
+    expect(
+      (await perpsAccountDisplaySnapshotAtom.get())?.entries['0xaaa']
+        ?.updatedAt,
+    ).toBe(now - 60_000);
+  });
 
   it('discards a display snapshot when the account switches during the equity read', async () => {
     const service = new ServiceHyperliquidCache({ backgroundApi: {} });
