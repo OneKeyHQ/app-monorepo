@@ -508,16 +508,24 @@ it('keeps a recommended second offer and blocks an unavailable candidate even on
   expect(onOfferChange.mock.calls).toEqual([['b']]);
 });
 
-it.each(['id', 'network', 'symbol'])(
-  'opens only the Base USDC vault for the guide despite a catalog %s collision',
-  (collision) => {
+it.each([
+  ['catalog', 'id'],
+  ['catalog', 'network'],
+  ['catalog', 'symbol'],
+  ['legacy', 'id'],
+  ['legacy', 'network'],
+  ['legacy', 'symbol'],
+])(
+  'opens only the Base USDC vault for the guide despite a %s %s collision',
+  (source, collision) => {
     platformEnv.isDesktop = true;
+    mockIsPhoneSheet = source === 'legacy';
     const [first] = mockOffers;
     const offerKey = `evm--8453-morpho-${EARN_GUIDE_VAULT}`;
     const target = {
       ...first,
       key: 'guide-vault',
-      catalogOffer: { disable: false },
+      ...(source === 'catalog' && { catalogOffer: { disable: false } }),
       item: {
         ...first.item,
         network: { networkId: 'evm--8453' },
@@ -543,15 +551,20 @@ it.each(['id', 'network', 'symbol'])(
       },
       target,
     ];
+    const onOfferChange = jest.fn();
     render(
       <EarnOffersDeposit
         isGuide
+        onOfferChange={onOfferChange}
         symbol="USDC"
         networkId="evm--8453"
         offerKey={offerKey}
       />,
     );
-    expect(mockCurrentForm.catalogProtocol).toBe(target.item);
+    expect(onOfferChange.mock.calls).toEqual([[target.key]]);
+    if (source === 'catalog') {
+      expect(mockCurrentForm.catalogProtocol).toBe(target.item);
+    }
   },
 );
 
@@ -1109,6 +1122,134 @@ it('keeps amount and pay token with the external wallet address that owns them',
   view.rerender(tree);
   expect(mockCurrentForm.initialAmount).toBe('2');
   expect(mockCurrentForm.payWith?.selectedKey).toBe('token-a');
+});
+
+it.each([false, true])(
+  'carries the legacy deposit route from details only on platforms that can enter a wide layout (native=%s)',
+  async (native) => {
+    platformEnv.isNative = native;
+    const onLeaveForDetails = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        onLeaveForDetails={onLeaveForDetails}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'details-a' }));
+    });
+    expect(onLeaveForDetails).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        offerKey: 'a',
+        depositRoute: native
+          ? undefined
+          : JSON.stringify(['protocol', 'evm--1', 'usdc', 'a', '0xa']),
+      }),
+    );
+  },
+);
+
+it.each(['vault', 'market', 'reserve'])(
+  'ignores a catalog ID collision with a legacy %s key on first mount',
+  (target) => {
+    const key = target === 'vault' ? 'evm--1-A-0xA' : 'aave:evm--1:0x34:0x12';
+    const candidate = (
+      matches: boolean,
+    ): NonNullable<typeof mockHoldingFrame>[number] => {
+      const base = {
+        key: matches ? 'new-id' : key,
+        apr: 5,
+        catalogOffer: { disable: false },
+      };
+      return target === 'vault'
+        ? { ...mockOffers[matches ? 0 : 1], ...base }
+        : {
+            ...base,
+            kind: 'lending',
+            isFixedRate: false,
+            offer: {
+              symbol: 'USDC',
+              reserveAddress:
+                !matches && target === 'reserve' ? '0x99' : '0x12',
+              market: {
+                networkId: 'evm--1',
+                provider: 'aave',
+                marketAddress:
+                  !matches && target === 'market' ? '0x99' : '0x34',
+              },
+            },
+          };
+    };
+    mockVisibleOffers = [candidate(false), candidate(true)];
+    const onOfferChange = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey={key}
+        onOfferChange={onOfferChange}
+      />,
+    );
+    expect(onOfferChange.mock.calls).toEqual([['new-id']]);
+  },
+);
+
+it.each([true, false])(
+  'checks an explicit route on first narrow mount with an implicit token symbol (same vault=%s)',
+  (sameVault) => {
+    mockIsPhoneSheet = true;
+    const target = mockOffers[sameVault ? 0 : 1];
+    mockVisibleOffers = [
+      { ...target, key: 'reused', item: { ...target.item, symbol: '' } },
+    ];
+    const onOfferChange = jest.fn();
+    render(
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey="reused"
+        depositRoute={JSON.stringify([
+          'protocol',
+          'evm--1',
+          'usdc',
+          'a',
+          '0xa',
+        ])}
+        onOfferChange={onOfferChange}
+      />,
+    );
+    expect(onOfferChange.mock.calls).toEqual(sameVault ? [['reused']] : []);
+  },
+);
+
+it('does not mount a substituted case-sensitive vault when the legacy target is missing', () => {
+  const key = 'sol--101-A-Vault';
+  const [first] = mockOffers;
+  mockVisibleOffers = [
+    {
+      ...first,
+      key,
+      catalogOffer: { disable: false },
+      item: {
+        ...first.item,
+        network: { networkId: 'sol--101' },
+        provider: { ...first.item.provider, vault: 'vault' },
+      },
+    },
+  ];
+  const onOfferChange = jest.fn();
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="sol--101"
+      offerKey={key}
+      onOfferChange={onOfferChange}
+    />,
+  );
+  expect(onOfferChange).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('deposit-form')).toBeNull();
 });
 
 it('forwards the verified external owner with a draft opened in protocol details', async () => {

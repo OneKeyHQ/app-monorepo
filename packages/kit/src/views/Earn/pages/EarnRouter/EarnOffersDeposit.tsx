@@ -40,7 +40,6 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
-import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { EarnAmountBoxCarryContext } from '../../../Staking/components/StakingAmountInput';
 import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
 import {
@@ -58,6 +57,7 @@ import {
 } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import { EManagePositionType } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
 import {
+  buildDepositRoute,
   getCatalogDepositRoute,
   getDepositRoute,
 } from '../../components/desktopHome/desktopCatalog';
@@ -147,22 +147,31 @@ import type {
   IEarnAssetSelectToken,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
 
-// Existing detail links carry a route key instead of a directory offerId.
-function matchesOfferKey(offer: IEarnDesktopHoldOffer, key?: string) {
-  if (offer.key === key) return true;
-  if (!key || !offer.catalogOffer) return false;
-  if (offer.kind === 'lending') {
-    return (
-      key ===
-      `${buildBorrowMarketKey(offer.offer.market)}:${offer.offer.reserveAddress}`
-    );
+// A narrow window or extension popup may hand off just the old route key.
+// Resolve it before looking at catalog IDs, which can reuse the same string.
+function legacyDepositRoute(key: string, networkId: string, symbol: string) {
+  const protocol = parseEarnProtocolOfferKey(key, networkId);
+  if (protocol) {
+    return buildDepositRoute({ kind: 'protocol', symbol, ...protocol });
   }
-  const { provider, network } = offer.item;
-  const route = parseEarnProtocolOfferKey(key, network.networkId);
-  return (
-    route?.provider === provider.name &&
-    (route.vault ?? '') === (provider.vault ?? '')
-  );
+  const [provider, marketNetworkId, marketAddress, reserveAddress, extra] =
+    key.split(':');
+  if (
+    !provider ||
+    marketNetworkId !== networkId ||
+    !marketAddress ||
+    reserveAddress === undefined ||
+    extra !== undefined
+  )
+    return undefined;
+  return buildDepositRoute({
+    kind: 'lending',
+    networkId,
+    symbol,
+    provider,
+    marketAddress,
+    reserveAddress,
+  });
 }
 
 // The protocol row over a form for a token's one offer on a network: the
@@ -1094,7 +1103,8 @@ function EarnOffersDepositContent({
       pickedClass &&
       previousSymbol &&
       pickedKey &&
-      (!pick.route ||
+      (!desktopCatalog ||
+        !pick.route ||
         scopedTokens.some(
           (token) =>
             token.type === pickedClass &&
@@ -1148,9 +1158,25 @@ function EarnOffersDepositContent({
   const pinned = offerOnly && offerKey ? heldOffer : undefined;
   const expectedRoute =
     heldOffer && (switchingSource || heldOffer.catalogOffer)
-      ? getDepositRoute(heldOffer)
+      ? getDepositRoute(heldOffer, tokenSymbol)
       : pickedRoute;
   const heldCatalogKey = heldOffer?.catalogOffer ? heldOffer.key : undefined;
+  const legacyRoute = useMemo(() => {
+    if (!offerKey || isGuide || offerKey !== pickedKey) return undefined;
+    const prefix = pickedClass ? offerKey.indexOf('|') : -1;
+    return legacyDepositRoute(
+      offerKey.slice(prefix + 1),
+      networkId,
+      prefix < 0 ? symbol : offerKey.slice(0, prefix),
+    );
+  }, [isGuide, networkId, offerKey, pickedClass, pickedKey, symbol]);
+  const matchesOfferKey = useCallback(
+    (offer: IEarnDesktopHoldOffer, key?: string) =>
+      key === offerKey && legacyRoute && offer.catalogOffer
+        ? getDepositRoute(offer, tokenSymbol) === (expectedRoute ?? legacyRoute)
+        : offer.key === key,
+    [expectedRoute, legacyRoute, offerKey, tokenSymbol],
+  );
   const offers = useMemo(
     () =>
       allOffers.filter(
@@ -1158,13 +1184,14 @@ function EarnOffersDepositContent({
           isInScope(offer) &&
           // A reused ID must not mark another product as the open form's card.
           (offer.key !== heldCatalogKey ||
-            getDepositRoute(offer) === expectedRoute) &&
+            getDepositRoute(offer, tokenSymbol) === expectedRoute) &&
           (!offerOnly ||
             !offerKey ||
             matchesOfferKey(offer, offerKey) ||
             (pinned &&
               (switchingSource
-                ? getDepositRoute(offer) === getDepositRoute(pinned)
+                ? getDepositRoute(offer, tokenSymbol) ===
+                  getDepositRoute(pinned, tokenSymbol)
                 : pinned.key === offer.key))),
       ),
     [
@@ -1172,6 +1199,8 @@ function EarnOffersDepositContent({
       offerKey,
       offerOnly,
       isInScope,
+      matchesOfferKey,
+      tokenSymbol,
       heldCatalogKey,
       expectedRoute,
       pinned,
@@ -1183,10 +1212,11 @@ function EarnOffersDepositContent({
     offers.find(
       (offer) =>
         !offer.catalogOffer?.disable &&
-        // A catalog ID can coincide with the guide's legacy vault key.
-        (!openingGuide || !offer.catalogOffer || isGuideVaultOffer(offer)) &&
+        // A key alone cannot bind the guide to the Base USDC vault.
+        (!openingGuide || isGuideVaultOffer(offer)) &&
         (switchingSource || matchesOfferKey(offer, pickedKey)) &&
-        (!expectedRoute || getDepositRoute(offer) === expectedRoute),
+        (!expectedRoute ||
+          getDepositRoute(offer, tokenSymbol) === expectedRoute),
     ) ??
     // The guide names its vault by a key the list may spell otherwise
     (openingGuide
@@ -1208,7 +1238,9 @@ function EarnOffersDepositContent({
   // The offer asked for, where it is a vault: its own form opens in the
   // window's place rather than the prompt for another (VAULT-07 step 4)
   const missingVault =
-    needsFirstChoice && !pickedRoute && offerKey
+    needsFirstChoice &&
+    offerKey &&
+    (!pickedRoute || (!desktopCatalog && legacyRoute === pickedRoute))
       ? parseEarnProtocolOfferKey(offerKey, scopeNetworkId ?? networkId)
       : undefined;
   const missingVaultKey = missingVault ? offerKey : undefined;
@@ -1637,7 +1669,9 @@ function EarnOffersDepositContent({
             : ETabEarnRoutes.EarnProtocolDetails,
           {
             offerKey: offer.key,
-            depositRoute: getCatalogDepositRoute(offer),
+            depositRoute: isEarnDesktopDesignPlatform()
+              ? getDepositRoute(offer, tokenSymbol)
+              : undefined,
             networkId: targetNetworkId,
             accountId: resolvedAccountId,
             ...carried,

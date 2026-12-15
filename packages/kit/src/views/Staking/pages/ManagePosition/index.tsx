@@ -40,7 +40,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
-import { getCatalogDepositRoute } from '../../../Earn/components/desktopHome/desktopCatalog';
+import { getDepositRoute } from '../../../Earn/components/desktopHome/desktopCatalog';
 import { EarnAccountMarketsError } from '../../../Earn/components/desktopHome/EarnAccountMarketsError';
 import { getEarnDoneReturn } from '../../../Earn/components/desktopHome/earnGuide.utils';
 import {
@@ -665,7 +665,9 @@ const ManagePositionPage = () => {
         }
         setOffersEntry({
           offerKey: receipt.offer.key,
-          depositRoute: getCatalogDepositRoute(receipt.offer),
+          depositRoute: isEarnDesktopDesignPlatform()
+            ? getDepositRoute(receipt.offer, symbol)
+            : undefined,
           amount: receipt.amount,
           tokenImageUri: receipt.tokenImageUri,
         });

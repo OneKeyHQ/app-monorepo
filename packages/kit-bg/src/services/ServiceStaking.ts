@@ -1848,9 +1848,8 @@ class ServiceStaking extends ServiceBase {
     const usesVault = earnUtils.shouldSendEarnProtocolVault({
       providerName: params.provider,
     });
-    const verifyGroup =
-      !usesVault && intent === 'deposit' && params.fromDepositCatalog;
-    if (!usesVault && !verifyGroup) return undefined;
+    const catalogDeposit = intent === 'deposit' && params.fromDepositCatalog;
+    if (!usesVault && !catalogDeposit) return undefined;
     const protocols = await this.getProtocolList({
       symbol: params.symbol,
       accountId: params.accountId,
@@ -1859,7 +1858,8 @@ class ServiceStaking extends ServiceBase {
       filterNetworkId: params.networkId,
       includeWithdrawOnly: true,
       skipStakingConfigFilter: intent === 'position',
-      ...(verifyGroup && { throwOnReadError: true }),
+      // Registration can close between rendering, approval and stake construction.
+      ...(catalogDeposit && { skipCache: true, throwOnReadError: true }),
     });
     const protocol = earnUtils.findEarnProtocol({
       protocols,
@@ -2420,6 +2420,7 @@ class ServiceStaking extends ServiceBase {
     includeWithdrawOnly?: boolean;
     requestId?: string;
     throwOnReadError?: boolean;
+    skipCache?: boolean;
   }) {
     const accountNetworkId = params.networkId ?? params.filterNetworkId;
     let accountAddress: string | undefined;
@@ -2442,12 +2443,12 @@ class ServiceStaking extends ServiceBase {
       requestId: params.requestId,
     });
     try {
-      if (controller) {
+      if (controller || params.skipCache) {
         allItems = await this._fetchProtocolList({
           symbol: params.symbol,
           type: params.type,
           accountAddress,
-          signal: controller.signal,
+          signal: controller?.signal,
         });
       } else {
         allItems = await this._getProtocolList({

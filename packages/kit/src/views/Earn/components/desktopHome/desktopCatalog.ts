@@ -47,35 +47,52 @@ export function compareCatalogValues(
 
 // Directory IDs may be reused. Pin the actual target independently of the
 // rate, display metadata and key format used by the current layout.
-export function getDepositRoute(
-  offer: IEarnDesktopHoldOffer | IEarnDesktopTokenOffer,
+export function buildDepositRoute(
+  target: {
+    networkId: string;
+    symbol: string;
+    provider: string;
+  } & (
+    | { kind: 'protocol'; vault?: string }
+    | { kind: 'lending'; marketAddress: string; reserveAddress: string }
+  ),
 ) {
-  const networkId =
-    offer.kind === 'protocol'
-      ? offer.item.network.networkId
-      : offer.offer.market.networkId;
-  const normalize = (address?: string) =>
+  const { kind, networkId, symbol } = target;
+  return JSON.stringify([
+    kind,
+    networkId,
+    symbol.toLowerCase(),
+    kind === 'protocol'
+      ? target.provider.toLowerCase()
+      : buildBorrowMarketKey(target),
     normalizeTokenContractAddress({
       networkId,
-      contractAddress: address ?? '',
-    });
-  return JSON.stringify(
-    offer.kind === 'protocol'
-      ? [
-          offer.kind,
-          networkId,
-          offer.item.symbol?.toLowerCase() ?? '',
-          offer.item.provider.name.toLowerCase(),
-          normalize(offer.item.provider.vault),
-        ]
-      : [
-          offer.kind,
-          networkId,
-          offer.offer.symbol.toLowerCase(),
-          buildBorrowMarketKey(offer.offer.market),
-          normalize(offer.offer.reserveAddress),
-        ],
-  );
+      contractAddress:
+        kind === 'protocol' ? (target.vault ?? '') : target.reserveAddress,
+    }),
+  ]);
+}
+
+export function getDepositRoute(
+  offer: IEarnDesktopHoldOffer | IEarnDesktopTokenOffer,
+  fallbackSymbol = '',
+) {
+  return offer.kind === 'protocol'
+    ? buildDepositRoute({
+        kind: offer.kind,
+        networkId: offer.item.network.networkId,
+        symbol: offer.item.symbol || fallbackSymbol,
+        provider: offer.item.provider.name,
+        vault: offer.item.provider.vault,
+      })
+    : buildDepositRoute({
+        kind: offer.kind,
+        networkId: offer.offer.market.networkId,
+        provider: offer.offer.market.provider,
+        marketAddress: offer.offer.market.marketAddress,
+        symbol: offer.offer.symbol,
+        reserveAddress: offer.offer.reserveAddress,
+      });
 }
 
 export function getCatalogDepositRoute(
