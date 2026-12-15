@@ -1,4 +1,12 @@
-import { cloneDeep, debounce, isNumber, merge, uniq, uniqBy } from 'lodash';
+import {
+  cloneDeep,
+  debounce,
+  isNumber,
+  merge,
+  omit,
+  uniq,
+  uniqBy,
+} from 'lodash';
 
 import {
   backgroundMethod,
@@ -17,6 +25,11 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
+import {
+  NOTIFICATION_SWITCHES_VERSION_CATEGORIES,
+  buildNextNotificationSettings,
+  isNotificationCategorySettings,
+} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import notificationsUtils, {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
   getSupportConversationFromNotification,
@@ -635,8 +648,9 @@ export default class ServiceNotification extends ServiceBase {
       try {
         const permissionPromise = this.getPermissionWithoutLog();
         if (pushEnabledSnapshot === undefined) {
-          const [serverSettings, permission] = await Promise.all([
-            this.fetchServerNotificationSettingsWithCache(),
+          // The real server, not the dev mock of the settings page.
+          const [{ serverSettings }, permission] = await Promise.all([
+            this.getServerSettingsWithCache(),
             permissionPromise,
           ]);
           permissionDetail = permission;
@@ -1685,8 +1699,9 @@ export default class ServiceNotification extends ServiceBase {
   // TODO clear cache if prime expired, onekeyID logout
   getServerSettingsWithCache = memoizee(
     async () => {
-      const serverSettings =
-        await this.fetchServerNotificationSettingsWithoutToast();
+      // Registration reads the account quota from here, so the dev mock of
+      // the settings page stays out of it.
+      const serverSettings = await this.fetchRealServerNotificationSettings();
 
       let supportNetworks:
         | {
@@ -1834,11 +1849,22 @@ export default class ServiceNotification extends ServiceBase {
     if (mockMode) {
       return { ...this.getMockSettings(mockMode) };
     }
+    return this.fetchRealServerNotificationSettings();
+  }
+
+  // switchesVersion of the real server's last config read or write.
+  private realSwitchesVersion: number | undefined;
+
+  private async fetchRealServerNotificationSettings() {
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
     >('/notification/v1/config/query');
-    return result?.data?.data;
+    const settings = result?.data?.data;
+    if (settings) {
+      this.realSwitchesVersion = settings.switchesVersion ?? 0;
+    }
+    return settings;
   }
 
   @backgroundMethod()
@@ -1849,6 +1875,11 @@ export default class ServiceNotification extends ServiceBase {
 
   @backgroundMethod()
   async fetchServerNotificationSettingsWithCache(): Promise<INotificationPushSettings> {
+    // Feature prompts read and write the same source as the settings page.
+    const mockMode = await this.getMockServerConfigMode();
+    if (mockMode) {
+      return { ...this.getMockSettings(mockMode) };
+    }
     const { serverSettings } = await this.getServerSettingsWithCache();
     return serverSettings;
   }
@@ -1868,6 +1899,30 @@ export default class ServiceNotification extends ServiceBase {
   @backgroundMethod()
   @toastIfError()
   async patchServerNotificationSettings(patch: INotificationPushSettingsPatch) {
+    if (
+      !(await this.getMockServerConfigMode()) &&
+      (this.realSwitchesVersion ?? 0) < NOTIFICATION_SWITCHES_VERSION_CATEGORIES
+    ) {
+      // The caller saw a switchesVersion 2 config the real server has not
+      // confirmed (a stale page, the dev mock just turned off, or a server
+      // rolled back). An older server would replace the whole config with
+      // this partial one, so merge it into a fresh read instead.
+      const current = await this.fetchRealServerNotificationSettings();
+      if (!isNotificationCategorySettings(current)) {
+        const legacyPatch = omit(patch, [
+          'referralEnabled',
+          'serviceNotificationEnabled',
+          'marketUpdatesEnabled',
+          'campaignsEnabled',
+        ]);
+        if (Object.keys(legacyPatch).length === 0) {
+          return current;
+        }
+        return this.postServerNotificationSettings(
+          buildNextNotificationSettings(current, legacyPatch),
+        );
+      }
+    }
     return this.postServerNotificationSettings({
       ...patch,
       partialUpdate: true,
@@ -1900,7 +1955,11 @@ export default class ServiceNotification extends ServiceBase {
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
     >('/notification/v1/config/update', body, { signal });
-    if (result?.data?.data?.pushEnabled) {
+    const updated = result?.data?.data;
+    if (updated) {
+      this.realSwitchesVersion = updated.switchesVersion ?? 0;
+    }
+    if (updated?.pushEnabled) {
       void this.registerClientWithOverrideAllAccounts();
     }
     await this.clearServerSettingsCache();

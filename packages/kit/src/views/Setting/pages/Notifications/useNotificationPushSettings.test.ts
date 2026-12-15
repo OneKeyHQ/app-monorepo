@@ -73,7 +73,7 @@ async function flush() {
 
 // The store is module state that outlives the page, so each test loads a
 // fresh copy of it, sharing the renderer's React.
-function loadHook() {
+function loadModule() {
   let hookModule!: IHookModule;
   jest.isolateModules(() => {
     jest.doMock('react', () => React);
@@ -81,7 +81,15 @@ function loadHook() {
       './useNotificationPushSettings',
     );
   });
+  return hookModule;
+}
+
+function renderStore(hookModule: IHookModule) {
   return renderHook(() => hookModule.useNotificationPushSettings());
+}
+
+function loadHook() {
+  return renderStore(loadModule());
 }
 
 describe('useNotificationPushSettings', () => {
@@ -170,5 +178,24 @@ describe('useNotificationPushSettings', () => {
     expect(mockPatch).toHaveBeenNthCalledWith(2, { referralEnabled: false });
     expect(result.current.settings?.campaignsEnabled).toBe(false);
     expect(result.current.settings?.referralEnabled).toBe(true);
+  });
+
+  it('ignores a reload that resolves after a newer one', async () => {
+    const firstLoad = deferred<INotificationPushSettings>();
+    mockFetch
+      .mockReturnValueOnce(firstLoad.promise)
+      .mockResolvedValueOnce({ ...categoryServer, campaignsEnabled: false });
+    const hookModule = loadModule();
+    // Reopening the page reloads while the first query is still pending.
+    renderStore(hookModule).unmount();
+    const { result } = renderStore(hookModule);
+    await flush();
+    await act(async () => {
+      firstLoad.resolve(categoryServer);
+    });
+    await flush();
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(result.current.settings?.campaignsEnabled).toBe(false);
   });
 });

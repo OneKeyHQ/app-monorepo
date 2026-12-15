@@ -500,6 +500,19 @@ describe('isNotificationFullyEnabled', () => {
     await expect(isNotificationFullyEnabled()).resolves.toBe(true);
   });
 
+  it('returns false when the feature category is off on a switchesVersion 2 server', async () => {
+    mockPlatformEnv.isDesktop = true;
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      switchesVersion: 2,
+      pushEnabled: true,
+      serviceNotificationEnabled: false,
+    });
+    await expect(
+      isNotificationFullyEnabled({ category: 'serviceNotificationEnabled' }),
+    ).resolves.toBe(false);
+    await expect(isNotificationFullyEnabled()).resolves.toBe(true);
+  });
+
   it('ignores the unknowable system permission on desktop', async () => {
     // The desktop notification provider cannot resolve the real OS permission
     // and always reports `default`; the master switch alone must decide there.
@@ -602,6 +615,22 @@ describe('notification setup on the Prime gift success page', () => {
     });
     expect(mockPatchServerNotificationSettings).not.toHaveBeenCalled();
     expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
+  });
+
+  it('also turns on the feature category on a switchesVersion 2 server', async () => {
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      switchesVersion: 2,
+      pushEnabled: true,
+      serviceNotificationEnabled: false,
+    });
+    await enableNotificationsBestEffort({
+      navigation,
+      category: 'serviceNotificationEnabled',
+      stayOnCurrentPage: true,
+    });
+    expect(mockPatchServerNotificationSettings).toHaveBeenCalledWith({
+      serviceNotificationEnabled: true,
+    });
   });
 
   it('abandons notification setup when the recipient is no longer current', async () => {

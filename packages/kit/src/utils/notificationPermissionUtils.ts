@@ -11,6 +11,7 @@ import {
   ENotificationPermission,
   ENotificationPermissionRecoverySource,
   type INotificationPermissionDetail,
+  type INotificationPushSettingsPatch,
 } from '@onekeyhq/shared/types/notification';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
@@ -138,10 +139,21 @@ export async function canSendOsNotificationTest(): Promise<boolean> {
   return recovered?.permission === ENotificationPermission.granted;
 }
 
+// The category switch a feature's pushes depend on, on a switchesVersion 2+
+// server (an older one has no per-feature switch to check).
+export type INotificationFeatureCategory = Exclude<
+  keyof INotificationPushSettingsPatch,
+  'pushEnabled'
+>;
+
 // Notifications are considered "fully enabled" only when the OneKey master
 // switch (pushEnabled) is on AND the system permission is granted. Either one
 // missing means the user could silently miss feature push alerts.
-export async function isNotificationFullyEnabled(): Promise<boolean> {
+export async function isNotificationFullyEnabled({
+  category,
+}: {
+  category?: INotificationFeatureCategory;
+} = {}): Promise<boolean> {
   // Web dapp mode has no push capability; mirror NotificationEnableAlert and skip.
   if (platformEnv.isWebDappMode) {
     return true;
@@ -149,6 +161,13 @@ export async function isNotificationFullyEnabled(): Promise<boolean> {
   const serverSettings =
     await backgroundApiProxy.serviceNotification.fetchServerNotificationSettingsWithCache();
   if (!serverSettings?.pushEnabled) {
+    return false;
+  }
+  if (
+    category &&
+    isNotificationCategorySettings(serverSettings) &&
+    serverSettings[category] === false
+  ) {
     return false;
   }
   // The desktop provider cannot resolve the real OS permission (neither the
@@ -175,10 +194,13 @@ export async function isNotificationFullyEnabled(): Promise<boolean> {
 // rejection or interrupt the caller's feature flow.
 export async function enableNotificationsBestEffort({
   navigation,
+  category,
   stayOnCurrentPage = false,
   shouldContinue = () => true,
 }: {
   navigation: IAppNavigation;
+  // Also turned on, so the feature's pushes are not left disabled.
+  category?: INotificationFeatureCategory;
   stayOnCurrentPage?: boolean;
   shouldContinue?: () => boolean;
 }): Promise<void> {
@@ -191,11 +213,18 @@ export async function enableNotificationsBestEffort({
     }
     if (isNotificationCategorySettings(serverSettings)) {
       // A switchesVersion 2+ server takes a partial write and starts an
-      // empty config with every category on, so the master switch alone can
-      // be sent even before the client is registered.
+      // empty config with every category on, so only the switches that are
+      // off are sent, even before the client is registered.
+      const patch: INotificationPushSettingsPatch = {};
       if (!serverSettings.pushEnabled) {
+        patch.pushEnabled = true;
+      }
+      if (category && serverSettings[category] === false) {
+        patch[category] = true;
+      }
+      if (Object.keys(patch).length > 0) {
         await backgroundApiProxy.serviceNotification.patchServerNotificationSettings(
-          { pushEnabled: true },
+          patch,
         );
       }
     } else {

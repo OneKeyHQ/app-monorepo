@@ -41,6 +41,8 @@ let mutationVersion = 0;
 // Bumped on every identity change, so a save or reload started for an earlier
 // session of the same identity cannot touch the current one.
 let identityEpoch = 0;
+// Only the latest reload may apply; an earlier one can resolve later.
+let reloadGeneration = 0;
 
 function setState(next: INotificationSettingsState) {
   state = next;
@@ -146,6 +148,8 @@ const scheduleSave = debounce(
 );
 
 async function reloadSettings(identityKey: string) {
+  reloadGeneration += 1;
+  const generation = reloadGeneration;
   const requestVersion = mutationVersion;
   let settings: INotificationPushSettings | undefined;
   try {
@@ -155,7 +159,7 @@ async function reloadSettings(identityKey: string) {
     // The service already shows the error toast.
     return;
   }
-  if (requestVersion !== mutationVersion) {
+  if (generation !== reloadGeneration || requestVersion !== mutationVersion) {
     return;
   }
   applyServerSettings(identityKey, settings);

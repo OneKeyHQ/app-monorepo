@@ -94,7 +94,10 @@ function Success({
   });
   const [{ lastSettingsUpdateTime }] = useNotificationsAtom();
   const { result: isNotificationEnabled } = usePromiseResult(
-    async () => isEnabled && isNotificationFullyEnabled(),
+    async () =>
+      isEnabled &&
+      // KYT risk alerts are part of wallet activity.
+      isNotificationFullyEnabled({ category: 'accountActivityPushEnabled' }),
     // Settings changes invalidate the permission read even while this page stays open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [isEnabled, lastSettingsUpdateTime],
