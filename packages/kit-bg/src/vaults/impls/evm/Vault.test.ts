@@ -411,32 +411,16 @@ describe('EvmVault.getTokenApproveBalanceOnChain', () => {
     ]);
   });
 
-  it('reads a network the user added through its own RPC', async () => {
+  it('reads nothing on a network the user added, whose own RPC is the only source', async () => {
     const { vault, sendProxyRequest, isCustomNetwork, approval } =
-      setup('0x01');
+      setup('0x01f4');
     isCustomNetwork.mockResolvedValue(true);
-    const call = jest.fn().mockResolvedValue('0x01f4');
-    jest
-      .spyOn(vault, 'getRpcClient')
-      .mockResolvedValue({ client: { call } } as unknown as Awaited<
-        ReturnType<EvmVault['getRpcClient']>
-      >);
+    const getRpcClient = jest.spyOn(vault, 'getRpcClient');
     const encodedTx = await approval();
     await expect(
       vault.getTokenApproveBalanceOnChain({ encodedTx }),
-    ).resolves.toBe('5');
-    expect(call.mock.calls).toEqual([
-      [
-        'eth_call',
-        [
-          {
-            to: token.address,
-            data: `0x70a08231${owner.slice(2).padStart(64, '0')}`,
-          },
-          'latest',
-        ],
-      ],
-    ]);
+    ).resolves.toBeUndefined();
+    expect(getRpcClient).not.toHaveBeenCalled();
     expect(sendProxyRequest).not.toHaveBeenCalled();
   });
 
