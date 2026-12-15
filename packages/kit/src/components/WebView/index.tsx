@@ -104,6 +104,10 @@ export interface IWebViewProps
    * @see IInpageProviderWebViewProps.partition
    */
   partition?: string;
+  /** @platform desktop
+   * @see IInpageProviderWebViewProps.webFrame
+   */
+  webFrame?: boolean;
 }
 
 const WebView: FC<IWebViewProps> = ({

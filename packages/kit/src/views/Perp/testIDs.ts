@@ -158,6 +158,7 @@ export const PerpTestIDs = {
   FloatingChartWindow: 'perp-floating-chart-window',
   FloatingChartWindowTitle: 'perp-floating-chart-window-title',
   FloatingChartWindowChart: 'perp-floating-chart-window-chart',
+  FloatingChartWindowDepth: 'perp-floating-chart-window-depth',
   FloatingChartWindowSplitView: 'perp-floating-chart-window-split-view',
 
   // -- Portfolio --

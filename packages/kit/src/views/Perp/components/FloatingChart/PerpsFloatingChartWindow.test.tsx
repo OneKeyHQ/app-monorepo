@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
-import type { ComponentProps, ReactNode } from 'react';
+import { useContext } from 'react';
+import type { ComponentProps, Context, ReactNode } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
 
@@ -22,6 +23,16 @@ const mockMirrorDocument = jest.fn(
 );
 const mockCompareSymbolProvider = { getDefaultSymbols: jest.fn() };
 let mockChartProps: ComponentProps<typeof PerpsFloatingSplitChart> | undefined;
+type IMockChartModeSelect = { value: string } | null;
+let mockChartModeSelect: IMockChartModeSelect = null;
+const mockChartSwitch = jest.fn();
+const createMockMode = (value: 'native' | 'tradingView' | 'depth') => ({
+  engine: value === 'depth' ? 'native' : value,
+  showsDepthChart: value === 'depth',
+  select: { value },
+  onChartSwitch: mockChartSwitch,
+});
+let mockMode = createMockMode('native');
 const mockStorage = new Map<string, unknown>();
 const mockStorageSet = jest.fn((key: string, value: unknown) =>
   mockStorage.set(key, value),
@@ -34,6 +45,7 @@ let mockRendersCharts = false;
 const mockCharts = new Map<string, ITradingViewNativeProps>();
 // The window's saved split view; none opens a single chart.
 let mockSavedLayout: string | null = null;
+let mockGridProps: ITradingViewNativeMultiChartProps | undefined;
 // The page's trade instrument, which the window's first chart follows.
 let mockTradeInstrument: IActiveTradeInstrument = {
   mode: 'perp',
@@ -63,6 +75,39 @@ jest.mock('@onekeyhq/components', () => {
   );
   return { SizableText: Box, XStack: Box, YStack: Box };
 });
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls',
+  () => ({
+    TradingViewChartModeSelectContext: jest
+      .requireActual<typeof import('react')>('react')
+      .createContext(null),
+  }),
+);
+jest.mock('./PerpsFloatingChartModes', () => ({
+  usePerpsFloatingChartMode: () => mockMode,
+  PerpsFloatingTradingViewChart: ({
+    coin,
+    onChartSwitch,
+  }: {
+    coin: string;
+    onChartSwitch?: () => void;
+  }) => (
+    <div data-testid="floating-trading-view" data-switch={!!onChartSwitch}>
+      {coin}
+    </div>
+  ),
+  PerpsFloatingDepthChart: ({
+    coin,
+    engine,
+  }: {
+    coin: string;
+    engine: string;
+  }) => (
+    <div data-testid="floating-depth">
+      {coin} over {engine}
+    </div>
+  ),
+}));
 jest.mock('./PerpsFloatingSplitChart', () => {
   const actual = jest.requireActual<typeof import('./PerpsFloatingSplitChart')>(
     './PerpsFloatingSplitChart',
@@ -72,6 +117,10 @@ jest.mock('./PerpsFloatingSplitChart', () => {
       props: ComponentProps<typeof PerpsFloatingSplitChart>,
     ) => {
       mockChartProps = props;
+      const { TradingViewChartModeSelectContext } = jest.requireMock<{
+        TradingViewChartModeSelectContext: Context<IMockChartModeSelect>;
+      }>('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls');
+      mockChartModeSelect = useContext(TradingViewChartModeSelectContext);
       return mockRendersCharts ? (
         <actual.PerpsFloatingSplitChart {...props} />
       ) : (
@@ -89,11 +138,9 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
     mockCharts.set(props.testID ?? '', props);
     return null;
   },
-  TradingViewNativeMultiChart: ({
-    activeSource,
-    layout,
-    renderPanel,
-  }: ITradingViewNativeMultiChartProps) => {
+  TradingViewNativeMultiChart: (props: ITradingViewNativeMultiChartProps) => {
+    mockGridProps = props;
+    const { activeSource, layout, renderPanel } = props;
     const { Fragment } = jest.requireActual<typeof import('react')>('react');
     const { getTradingViewNativeMultiChartPanelIds } = jest.requireActual<
       typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewNative/multiChart/multiChartLayout')
@@ -128,7 +175,9 @@ jest.mock(
   '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartLocalStorage',
   () => ({
     readChartLocalStorage: async () => mockSavedLayout,
-    writeChartLocalStorage: async () => undefined,
+    writeChartLocalStorage: async (_key: string, value: string) => {
+      mockSavedLayout = value;
+    },
   }),
 );
 jest.mock(
@@ -298,6 +347,11 @@ describe('floating chart window of the web and the desktop app', () => {
     mockStorage.clear();
     mockChartProps = undefined;
     mockRendersCharts = false;
+    mockChartModeSelect = null;
+    mockMode = createMockMode('native');
+    mockSavedLayout = null;
+    mockGridProps = undefined;
+    mockCharts.clear();
   });
   afterEach(cleanup);
 
@@ -426,6 +480,135 @@ describe('floating chart window of the web and the desktop app', () => {
     unmount();
     render(<PerpsFloatingChartWindow coin="ETH" host={createHost(true)} />);
     expect(mockChartProps?.drawingToolsCollapse.isCollapsed).toBe(false);
+  });
+
+  describe("with the window's own chart view", () => {
+    const solana = {
+      kind: 'hyperliquid',
+      coin: 'SOL',
+      environment: 'mainnet',
+    } as const;
+    const renderWindow = (host: IFloatingChartHost) => {
+      const view = render(<PerpsFloatingChartWindow coin="BTC" host={host} />);
+      let shownCoin = 'BTC';
+      let shownHost = host;
+      const update = () =>
+        view.rerender(
+          <PerpsFloatingChartWindow coin={shownCoin} host={shownHost} />,
+        );
+      return {
+        showMode: async (value: 'native' | 'tradingView' | 'depth') => {
+          mockMode = createMockMode(value);
+          // The split view reads what it saved before it shows.
+          await act(async () => update());
+        },
+        // As the window module does when the page trades another token.
+        movePage: (coin: string) => {
+          shownCoin = coin;
+          shownHost = { ...host, title: `${coin}-USDC` };
+          update();
+        },
+      };
+    };
+    const getShown = (host: IFloatingChartHost) => ({
+      title: find(host, 'perp-floating-chart-window-title')?.textContent,
+      pageTitle: host.window.document.title,
+      chart: [
+        'perp-floating-chart-window-chart',
+        'floating-trading-view',
+        'floating-depth',
+      ].flatMap((testID) => find(host, testID)?.textContent ?? []),
+    });
+
+    it('offers the switch in each of them', async () => {
+      const host = createHost(true);
+      const { showMode } = renderWindow(host);
+      expect(mockChartProps?.chartProps.onChartSwitch).toBe(mockChartSwitch);
+      expect(mockChartModeSelect).toBe(mockMode.select);
+
+      await showMode('tradingView');
+      expect(
+        find(host, 'floating-trading-view')?.getAttribute('data-switch'),
+      ).toBe('true');
+      // The depth chart keeps the engine it leaves for the switch.
+      await showMode('depth');
+      expect(find(host, 'floating-depth')?.textContent).toBe('BTC over native');
+    });
+
+    it('names the token on screen and follows the page in each of them', async () => {
+      const host = createHost(false);
+      const { showMode, movePage } = renderWindow(host);
+      const named = (title: string, chart: string) => ({
+        title,
+        pageTitle: title,
+        chart: [chart],
+      });
+      await act(async () => {
+        await mockChartProps?.firstPanel.selectSource(solana);
+      });
+      expect(getShown(host)).toEqual(named('SOLUSDC', 'chart of SOL'));
+
+      // Both show the token the page trades, and the window says so.
+      await showMode('tradingView');
+      expect(getShown(host)).toEqual(named('BTC-USDC', 'BTC'));
+      await showMode('depth');
+      expect(getShown(host)).toEqual(named('BTC-USDC', 'BTC over native'));
+      // The token picked in the split view is still there.
+      await showMode('native');
+      expect(getShown(host)).toEqual(named('SOLUSDC', 'chart of SOL'));
+
+      // The page moves on while another chart shows.
+      await showMode('tradingView');
+      mockTokenSync.mockClear();
+      movePage('ETH');
+      expect(mockTokenSync).toHaveBeenCalled();
+      expect(getShown(host)).toEqual(named('ETH-USDC', 'ETH'));
+      await showMode('depth');
+      mockTokenSync.mockClear();
+      movePage('HYPE');
+      expect(mockTokenSync).toHaveBeenCalled();
+      expect(getShown(host)).toEqual(named('HYPE-USDC', 'HYPE over native'));
+      await showMode('native');
+      expect(getShown(host)).toEqual(named('HYPE-USDC', 'chart of HYPE'));
+    });
+
+    it.each(['tradingView', 'depth'] as const)(
+      'keeps the split view while %s shows',
+      async (mode) => {
+        mockRendersCharts = true;
+        const { showMode } = renderWindow(createHost(true));
+        await act(async () => {});
+        await act(async () => {
+          await mockGridProps?.onSelectPanel(solana);
+          await mockGridProps?.onLayoutChange((current) => ({
+            ...current,
+            preset: '2h',
+            panels: { 'panel-2': { source: { ...solana, coin: 'ETH' } } },
+          }));
+        });
+        const getCharts = () =>
+          [...mockCharts].map(([testID, props]) => [
+            testID,
+            props.source,
+            props.onChartSwitch,
+          ]);
+        const split = [
+          ['perp-floating-chart-window-chart', solana, mockChartSwitch],
+          [
+            'perp-native-chart-panel-panel-2',
+            { ...solana, coin: 'ETH' },
+            mockChartSwitch,
+          ],
+        ];
+        expect(getCharts()).toEqual(split);
+
+        mockCharts.clear();
+        await showMode(mode);
+        expect(getCharts()).toEqual([]);
+        await showMode('native');
+        expect(getCharts()).toEqual(split);
+      },
+    );
   });
 
   // The window renders its real split view here: each chart's name comes from
