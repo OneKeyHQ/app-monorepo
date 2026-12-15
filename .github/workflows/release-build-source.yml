@@ -12,7 +12,7 @@ on:
       skip_non_default_branch:
         type: boolean
         default: false
-      allow_mobile_upgrade_test:
+      mobile_release:
         type: boolean
         default: false
     outputs:
@@ -22,8 +22,15 @@ on:
         value: ${{ jobs.resolve.outputs.branch }}
       upgrade_test_build_number:
         value: ${{ jobs.resolve.outputs.upgrade_test_build_number }}
+      source_kind:
+        value: ${{ jobs.resolve.outputs.source_kind }}
+      mobile_store_eligible:
+        value: ${{ jobs.resolve.outputs.mobile_store_eligible }}
+      upstream_run_id:
+        value: ${{ jobs.resolve.outputs.upstream_run_id }}
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -36,11 +43,15 @@ jobs:
       }}
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       branch: ${{ steps.resolve.outputs.branch }}
       upgrade_test_build_number: ${{ steps.resolve.outputs.upgrade_test_build_number }}
+      source_kind: ${{ steps.resolve.outputs.source_kind }}
+      mobile_store_eligible: ${{ steps.resolve.outputs.mobile_store_eligible }}
+      upstream_run_id: ${{ steps.resolve.outputs.upstream_run_id }}
     steps:
       - name: Resolve release source
         id: resolve
@@ -50,33 +61,68 @@ jobs:
           INPUT_COMMIT: ${{ inputs.commit }}
           INPUT_BRANCH: ${{ inputs.branch || github.ref_name }}
           SKIP_NON_DEFAULT_BRANCH: ${{ inputs.skip_non_default_branch }}
-          ALLOW_MOBILE_UPGRADE_TEST: ${{ inputs.allow_mobile_upgrade_test }}
+          MOBILE_RELEASE: ${{ inputs.mobile_release }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          REF_PROTECTED: ${{ github.ref_protected }}
         with:
           script: |
             const { eventName, payload, ref, sha, repo } = context;
+            const repository = `${repo.owner}/${repo.repo}`;
+            const defaultBranch = payload.repository?.default_branch;
+            const defaultRef = typeof defaultBranch === 'string' && defaultBranch ? `refs/heads/${defaultBranch}` : '';
+            const mobileRelease = process.env.MOBILE_RELEASE === 'true';
             const isFullSha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/u.test(value);
             let checkoutSha = process.env.INPUT_CHECKOUT_REF || sha;
             let branch = process.env.INPUT_BRANCH;
             let upgradeTestBuildNumber;
+            let sourceKind = 'manual';
+            let mobileStoreEligible = false;
+            let upstream = eventName === 'workflow_run' ? payload.workflow_run : undefined;
 
-            if (eventName === 'workflow_run') {
-              const upstream = payload.workflow_run;
-              const defaultBranch = payload.repository?.default_branch;
-              if (upstream?.path !== '.github/workflows/daily-build.yml' ||
-                  upstream.conclusion !== 'success' ||
-                  upstream.head_repository?.full_name !== `${repo.owner}/${repo.repo}`) {
+            const approval = mobileRelease && eventName === 'workflow_dispatch' ? payload.inputs : undefined;
+            const wantsStore = Boolean(approval?.upgrade_run_id || approval?.upgrade_store_build_number ||
+              approval?.upgrade_recovery_confirmed === 'true');
+            if (wantsStore) {
+              const mobileWorkflow = ['ios', 'android'].some((platform) =>
+                process.env.WORKFLOW_REF === `${repository}/.github/workflows/release-${platform}.yml@${defaultRef}`);
+              if (!defaultRef || ref !== defaultRef || process.env.REF_PROTECTED !== 'true' || !mobileWorkflow ||
+                  !/^[1-9][0-9]*$/u.test(approval.upgrade_run_id) ||
+                  approval.upgrade_recovery_confirmed !== 'true' ||
+                  (approval.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false') !== 'false' ||
+                  (approval.ENABLE_STARTUP_PROFILE || 'false') !== 'false') {
+                throw new Error('Mobile upgrade store submission requires a protected default-branch dispatch with a run ID, recovery confirmation, and GPG verification.');
+              }
+              const { data } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: approval.upgrade_run_id });
+              if (String(data?.id) !== approval.upgrade_run_id) {
+                throw new Error('Mobile upgrade store approval does not match the upstream run ID.');
+              }
+              upstream = data;
+            }
+
+            if (eventName === 'workflow_run' || wantsStore) {
+              const workflowFile = typeof upstream?.path === 'string' &&
+                /^\.github\/workflows\/(daily-build(?:-dev)?\.yml)(?:@[^\s]+)?$/u.exec(upstream.path)?.[1];
+              const isDev = workflowFile === 'daily-build-dev.yml';
+              if (!workflowFile || (isDev && (!mobileRelease || wantsStore)) ||
+                  upstream.conclusion !== 'success' || upstream.head_repository?.full_name !== repository ||
+                  !Number.isSafeInteger(upstream.id) || upstream.id < 1 ||
+                  !Number.isSafeInteger(upstream.workflow_id) || upstream.workflow_id < 1) {
                 throw new Error('Release requires a successful same-repository daily-build run.');
               }
+              const { data: workflow } = await github.rest.actions.getWorkflow({ ...repo, workflow_id: workflowFile });
+              if (workflow?.id !== upstream.workflow_id || workflow.path !== `.github/workflows/${workflowFile}`) {
+                throw new Error('Daily-build run does not match the canonical workflow identity.');
+              }
               // Actions expressions compare strings case-insensitively, unlike Git refs.
-              const isDefaultBranch = typeof defaultBranch === 'string' &&
-                defaultBranch && upstream.head_branch === defaultBranch;
-              const upgradeBranch = !isDefaultBranch &&
-                process.env.ALLOW_MOBILE_UPGRADE_TEST === 'true' &&
+              const isDefaultBranch = defaultRef && upstream.head_branch === defaultBranch;
+              const upgradeBranch = !isDev && !isDefaultBranch && mobileRelease &&
                 upstream.event === 'workflow_dispatch' && typeof upstream.head_branch === 'string' &&
                 /^v9906\.17\.2-(20[0-9]{6}(?:0[1-9]|[1-9][0-9]))$/u.exec(upstream.head_branch);
-              if (!isDefaultBranch && !upgradeBranch && process.env.SKIP_NON_DEFAULT_BRANCH === 'true') return;
-              if ((!isDefaultBranch && !upgradeBranch) || typeof defaultBranch !== 'string' ||
-                  !defaultBranch || ref !== `refs/heads/${defaultBranch}`) {
+              if (wantsStore && (!upgradeBranch || approval.upgrade_store_build_number !== upgradeBranch[1])) {
+                throw new Error('Mobile upgrade store approval must match the upstream upgrade branch build number.');
+              }
+              if (!isDev && !isDefaultBranch && !upgradeBranch && process.env.SKIP_NON_DEFAULT_BRANCH === 'true') return;
+              if ((!isDev && !isDefaultBranch && !upgradeBranch) || !defaultRef || ref !== defaultRef) {
                 throw new Error('Release requires a daily-build run from the default branch.');
               }
               branch = upstream.head_branch;
@@ -96,14 +142,13 @@ jobs:
                 }
               }
 
-              // Upgrade test branches supply a build number only. Build the event commit.
-              // Default-branch releases pin the upstream SHA and check its ancestry.
-              checkoutSha = upgradeBranch ? sha : upstream.head_sha;
-              if (checkoutSha !== sha) {
+              // Development workflow code may come from a feature branch. Dev builds use
+              // the event checkout and receive only allowlisted build parameters.
+              if (!isDev && upstream.head_sha !== sha) {
                 let status;
                 try {
                   const { data } = await github.request(
-                    `GET /repos/{owner}/{repo}/compare/${checkoutSha}...${sha}`,
+                    `GET /repos/{owner}/{repo}/compare/${upstream.head_sha}...${sha}`,
                     { ...repo, per_page: 1 },
                   );
                   status = data.status;
@@ -118,12 +163,15 @@ jobs:
                   const httpStatus = error?.response?.status ?? (networkCode ? undefined : error?.status);
                   const diagnostic = Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
                     ? `HTTP ${httpStatus}` : networkCode || 'unknown error';
-                  throw new Error(`Failed to compare daily-build commit ${checkoutSha} with event commit ${sha} (${diagnostic}).`);
+                  throw new Error(`Failed to compare daily-build commit ${upstream.head_sha} with event commit ${sha} (${diagnostic}).`);
                 }
                 if (status !== 'ahead' && status !== 'identical') {
-                  throw new Error(`Daily-build commit ${checkoutSha} is not an ancestor of event commit ${sha}.`);
+                  throw new Error(`Daily-build commit ${upstream.head_sha} is not an ancestor of event commit ${sha}.`);
                 }
               }
+              sourceKind = isDev ? 'dev' : upgradeBranch ? 'mobile-upgrade' : 'daily';
+              checkoutSha = sourceKind === 'daily' ? upstream.head_sha : sha;
+              mobileStoreEligible = mobileRelease && (sourceKind === 'daily' || wantsStore);
             }
 
             if (!isFullSha(checkoutSha)) {
@@ -134,4 +182,7 @@ jobs:
             }
             core.setOutput('sha', checkoutSha);
             core.setOutput('branch', branch);
+            core.setOutput('source_kind', sourceKind);
+            core.setOutput('mobile_store_eligible', String(mobileStoreEligible));
+            if (upstream) core.setOutput('upstream_run_id', String(upstream.id));
             if (upgradeTestBuildNumber) core.setOutput('upgrade_test_build_number', upgradeTestBuildNumber);

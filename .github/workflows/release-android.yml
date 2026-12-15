@@ -20,6 +20,17 @@ on:
         type: boolean
         default: false
 
+      upgrade_run_id:
+        description: 'Successful daily-build run ID for the mobile upgrade test. Set all three upgrade submission inputs together.'
+        type: string
+      upgrade_store_build_number:
+        description: 'Exact build number from the upgrade branch for store submission.'
+        type: string
+      upgrade_recovery_confirmed:
+        description: 'Confirm dedicated test devices, data backup, and recovery to a lower app version are ready.'
+        type: boolean
+        default: false
+
 permissions:
   actions: read
   contents: read
@@ -38,19 +49,23 @@ jobs:
   source:
     if: >-
       ${{
-        github.event_name == 'workflow_run' &&
-        github.event.workflow_run.path == '.github/workflows/daily-build.yml' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.repository.default_branch != '' &&
-        (github.event.workflow_run.head_branch == github.event.repository.default_branch ||
-          (github.event.workflow_run.event == 'workflow_dispatch' &&
-            startsWith(github.event.workflow_run.head_branch, 'v9906.17.2-')))
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.repository.default_branch != '' &&
+          (github.event.workflow_run.path == '.github/workflows/daily-build-dev.yml' ||
+            startsWith(github.event.workflow_run.path, '.github/workflows/daily-build-dev.yml@') ||
+            ((github.event.workflow_run.path == '.github/workflows/daily-build.yml' ||
+                startsWith(github.event.workflow_run.path, '.github/workflows/daily-build.yml@')) &&
+              (github.event.workflow_run.head_branch == github.event.repository.default_branch ||
+                (github.event.workflow_run.event == 'workflow_dispatch' &&
+                  startsWith(github.event.workflow_run.head_branch, 'v9906.17.2-'))))))
       }}
     uses: ./.github/workflows/release-build-source.yml
     with:
       skip_non_default_branch: true
-      allow_mobile_upgrade_test: true
+      mobile_release: true
 
   fonts:
     needs: source
@@ -62,43 +77,13 @@ jobs:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
 
-  # Dev and manual builds use the event checkout and fetch its fonts directly.
-  private-fonts:
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        (github.event.workflow_run.path == '.github/workflows/daily-build-dev.yml' &&
-          github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.head_repository.full_name == github.repository)
-      }}
-    uses: ./.github/workflows/private-fonts.yml
-    secrets:
-      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
-      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
-
   release-android:
-    needs: [source, fonts, private-fonts]
+    needs: [source, fonts]
     runs-on: ubuntu-24.04
-    # Exactly one font job is eligible. A skipped daily source leaves both skipped.
-    if: >-
-      ${{
-        !cancelled() && !failure() &&
-        (needs.fonts.result == 'success' || needs['private-fonts'].result == 'success')
-      }}
     steps:
       - name: Show executed time
         run: |
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
-
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        env:
-          WORKFLOW_RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
-        run: |
-          if [ "$WORKFLOW_RUN_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
 
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -108,16 +93,16 @@ jobs:
 
       # fonts:sync verifies decrypted fonts against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.fonts.outputs.artifact != '' || needs['private-fonts'].outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.fonts.outputs.artifact || needs['private-fonts'].outputs.artifact }}
+          name: ${{ needs.fonts.outputs.artifact }}
           github-token: ${{ needs.fonts.outputs.upstream_run_id != '' && github.token || '' }}
           run-id: ${{ needs.fonts.outputs.upstream_run_id || github.run_id }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.fonts.outputs.artifact != '' || needs['private-fonts'].outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -148,6 +133,7 @@ jobs:
         with:
           source_sha: ${{ needs.source.outputs.sha }}
           source_ref_name: ${{ needs.source.outputs.branch }}
+          verified_upstream_run_id: ${{ needs.source.outputs.upstream_run_id }}
           upgrade_test_build_number: ${{ needs.source.outputs.upgrade_test_build_number }}
           additional_env: |
             NO_FLIPPER=1
@@ -250,7 +236,9 @@ jobs:
       - name: Build on EAS
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          IS_WORKFLOW_RUN: ${{ github.event_name == 'workflow_run' }}
+          MOBILE_RELEASE_SOURCE: ${{ needs.source.outputs.source_kind }}
+          MOBILE_STORE_ELIGIBLE: ${{ needs.source.outputs.mobile_store_eligible }}
+          UPGRADE_TEST_BUILD_NUMBER: ${{ needs.source.outputs.upgrade_test_build_number }}
         run: bash .github/scripts/mobile-release.sh android
 
       - name: Unmount dependency image

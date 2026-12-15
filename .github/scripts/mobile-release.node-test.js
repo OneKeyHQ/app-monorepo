@@ -69,7 +69,10 @@ function runRelease(t, platform, overrides = {}) {
     PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`,
     RECORD: path.join(root, 'calls.jsonl'),
     EXPO_TOKEN: 'fixture-expo-token',
-    IS_WORKFLOW_RUN: 'false',
+    MOBILE_RELEASE_SOURCE: 'manual',
+    MOBILE_STORE_ELIGIBLE: 'false',
+    UPGRADE_TEST_BUILD_NUMBER: '',
+    BUILD_NUMBER: '',
     ENABLE_STARTUP_PROFILE: 'false',
     ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'false',
     WORKFLOW_BUILD_NUMBER: '',
@@ -120,6 +123,20 @@ function runRelease(t, platform, overrides = {}) {
   return { result, calls };
 }
 
+const eligibleDaily = {
+  MOBILE_RELEASE_SOURCE: 'daily',
+  MOBILE_STORE_ELIGIBLE: 'true',
+  WORKFLOW_BUILD_NUMBER: '2026110901',
+  BUILD_NUMBER: '2026110901',
+};
+const confirmedUpgrade = {
+  MOBILE_RELEASE_SOURCE: 'mobile-upgrade',
+  MOBILE_STORE_ELIGIBLE: 'true',
+  UPGRADE_TEST_BUILD_NUMBER: '2026110904',
+  WORKFLOW_BUILD_NUMBER: '2026110904',
+  BUILD_NUMBER: '2026110904',
+};
+
 /** @type {[string, Record<string, string>, string[]][]} */
 const releaseCases = [
   ['manual production', {}, ['production']],
@@ -135,22 +152,68 @@ const releaseCases = [
   ],
   [
     'development workflow',
-    { IS_WORKFLOW_RUN: 'true', WORKFLOW_BUILD_NUMBER: '1000123' },
+    { MOBILE_RELEASE_SOURCE: 'dev', WORKFLOW_BUILD_NUMBER: '1000123' },
+    ['production'],
+  ],
+  ['daily store workflow', eligibleDaily, ['production-store']],
+  [
+    'development workflow with a release build number and unexpected eligibility',
+    { ...eligibleDaily, MOBILE_RELEASE_SOURCE: 'dev' },
     ['production'],
   ],
   [
-    'store workflow',
-    { IS_WORKFLOW_RUN: 'true', WORKFLOW_BUILD_NUMBER: '2026110901' },
-    ['production-store'],
+    'missing daily build number',
+    { ...eligibleDaily, WORKFLOW_BUILD_NUMBER: '' },
+    ['production'],
   ],
   [
-    'upgrade test store workflow',
-    { IS_WORKFLOW_RUN: 'true', WORKFLOW_BUILD_NUMBER: '2026110904' },
-    ['production-store'],
+    'malformed daily build number',
+    {
+      ...eligibleDaily,
+      WORKFLOW_BUILD_NUMBER: '2026110900',
+      BUILD_NUMBER: '2026110900',
+    },
+    ['production'],
+  ],
+  [
+    'unrecognized store eligibility',
+    { ...eligibleDaily, MOBILE_STORE_ELIGIBLE: 'TRUE' },
+    ['production'],
+  ],
+  [
+    'unverified workflow',
+    { ...eligibleDaily, MOBILE_RELEASE_SOURCE: '' },
+    ['production'],
+  ],
+  [
+    'unconfirmed upgrade build',
+    { ...confirmedUpgrade, MOBILE_STORE_ELIGIBLE: 'false' },
+    ['production'],
+  ],
+  ['confirmed upgrade store workflow', confirmedUpgrade, ['production-store']],
+  [
+    'upgrade approval for a different build number',
+    { ...confirmedUpgrade, UPGRADE_TEST_BUILD_NUMBER: '2026110905' },
+    ['production'],
+  ],
+  [
+    'native build number differing from the approved upstream build number',
+    { ...confirmedUpgrade, BUILD_NUMBER: '2026110905' },
+    ['production'],
+  ],
+  [
+    'upgrade store approval with GPG verification skipped',
+    { ...confirmedUpgrade, ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true' },
+    ['qa-internal'],
+  ],
+  [
+    'upgrade store approval without a GPG verification setting',
+    { ...confirmedUpgrade, ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: '' },
+    ['production'],
   ],
   [
     'QA store workflow',
-    { IS_WORKFLOW_RUN: 'true', ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true' },
+    { ...eligibleDaily, ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true' },
     ['qa-internal-store'],
   ],
 ];
@@ -243,7 +306,7 @@ test('cleans credentials and preserves a failed EAS exit status', (t) => {
 
 test('does not submit Android after the internal build fails', (t) => {
   const { result, calls } = runRelease(t, 'android', {
-    IS_WORKFLOW_RUN: 'true',
+    ...eligibleDaily,
     FAIL_EAS: 'true',
   });
   assert.equal(result.status, 17);

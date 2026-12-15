@@ -60,7 +60,7 @@ jobs:
   daily-build:
     runs-on: ubuntu-24.04
     outputs:
-      is_default_branch: ${{ steps.default-branch.outputs.is_default_branch }}
+      is_default_branch: ${{ steps.branch.outputs.is_default_branch }}
     # needs: get-commit-id
     strategy:
       matrix:
@@ -70,11 +70,15 @@ jobs:
       # - name: Check condition
       #   run: if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ needs.get-commit-id.outputs.current_id }}" = "${{ needs.get-commit-id.outputs.upstream_id }}" ]; then exit 1; fi
 
-      - name: Check default branch for private fonts
-        id: default-branch
+      - name: Classify daily-build branch
+        id: branch
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          case "$GITHUB_REF" in
+            refs/heads/[vV]9906.17.2-*) echo "is_mobile_upgrade_branch=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "is_mobile_upgrade_branch=false" >> "$GITHUB_OUTPUT" ;;
+          esac
           if [ -n "$DEFAULT_BRANCH" ] && [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
             echo "is_default_branch=true" >> "$GITHUB_OUTPUT"
           fi
@@ -87,7 +91,7 @@ jobs:
           echo "Executed at: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 
           run_created_at=""
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             run_created_at=$(gh api \
               "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
               --jq '.created_at // empty' 2>/dev/null || true)
@@ -105,7 +109,7 @@ jobs:
           DATE="${TODAY//-/}"
 
           min_run_today=""
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             min_run_today=$(gh api \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/daily-build.yml/runs?created=${TODAY}&per_page=100" \
               --jq "if any(.workflow_runs[]; .run_number == ${GITHUB_RUN_NUMBER}) then ([.workflow_runs[] | select(.run_number <= ${GITHUB_RUN_NUMBER}) | .run_number] | min // empty) else empty end" \
@@ -128,8 +132,13 @@ jobs:
 
           run_number=$(printf "%02d" "$daily_seq")
           build_number="${DATE}${run_number}"
-          echo '$build_number='$build_number
-          echo "BUILD_NUMBER=$build_number" >> $GITHUB_ENV
+          # An upgrade branch can point directly at a default-branch commit.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                "$GITHUB_REF" =~ ^refs/heads/v9906\.17\.2-(${DATE}(0[1-9]|[1-9][0-9]))$ ]]; then
+            build_number="${BASH_REMATCH[1]}"
+          fi
+          printf '$%s=%s\n' build_number "$build_number"
+          echo "BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
 
       - name: Warn if GPG verification is skipped
         if: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
@@ -156,6 +165,7 @@ jobs:
           retention-days: 7
 
       - name: Dispatch desktop release
+        if: steps.branch.outputs.is_mobile_upgrade_branch == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SOURCE_REF_NAME: ${{ github.ref_name }}

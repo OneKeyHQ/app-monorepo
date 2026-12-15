@@ -570,9 +570,11 @@ jobs:
               echo "::error::Manual dispatch cannot override checkout_ref (${CHECKOUT_REF}) to differ from dispatch SHA (${GITHUB_SHA}) without a verified upstream_run_id"
               exit 1
             fi
-            echo "upstream_verified=false" >> "$GITHUB_OUTPUT"
-            echo "checkout_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-            echo "source_ref_name=${INPUT_SOURCE_REF_NAME}" >> "$GITHUB_OUTPUT"
+            {
+              echo "upstream_verified=false"
+              echo "checkout_sha=${GITHUB_SHA}"
+              echo "source_ref_name=${INPUT_SOURCE_REF_NAME}"
+            } >> "$GITHUB_OUTPUT"
             echo "No upstream_run_id input; packaging dispatch SHA ${GITHUB_SHA}."
             exit 0
           fi
@@ -583,7 +585,8 @@ jobs:
           fi
 
           run=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}")
-          workflow_path=$(jq -r '.path' <<<"$run")
+          workflow_path=$(jq -r '.path | strings | capture("\\A(?<file>\\.github/workflows/daily-build(-dev)?\\.yml)(@[^[:space:]]+)?\\z").file' <<<"$run")
+          workflow_id=$(jq -r '.workflow_id // ""' <<<"$run")
           head_repo=$(jq -r '.head_repository.full_name // ""' <<<"$run")
           head_branch=$(jq -r '.head_branch // ""' <<<"$run")
           head_sha=$(jq -r '.head_sha' <<<"$run")
@@ -591,6 +594,10 @@ jobs:
 
           is_daily_build="false"
           if [[ "$workflow_path" == ".github/workflows/daily-build.yml" ]]; then
+            if [[ "$head_branch" == [vV]9906.17.2-* ]]; then
+              echo "::error::Mobile upgrade test run ${UPSTREAM_RUN_ID} cannot dispatch desktop releases"
+              exit 1
+            fi
             is_daily_build="true"
           elif [[ "$workflow_path" == ".github/workflows/daily-build-dev.yml" ]]; then
             if [[ "$INPUT_UPLOAD_MAS" == "true" || "$INPUT_UPLOAD_SNAP" == "true" ]]; then
@@ -603,6 +610,17 @@ jobs:
           fi
           if [[ "$head_repo" != "$GITHUB_REPOSITORY" ]]; then
             echo "::error::Run ${UPSTREAM_RUN_ID} belongs to ${head_repo}, not ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+          workflow=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_path##*/}")
+          if [[ ! "$workflow_id" =~ ^[1-9][0-9]*$ ]] ||
+              ! jq -e --arg id "$workflow_id" --arg path "$workflow_path" \
+                '(.id | tostring) == $id and .path == $path' <<<"$workflow" >/dev/null; then
+            echo "::error::Run ${UPSTREAM_RUN_ID} does not match the canonical workflow identity"
+            exit 1
+          fi
+          if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Run ${UPSTREAM_RUN_ID} has an invalid source SHA"
             exit 1
           fi
           if [[ "$head_branch" != "$GITHUB_REF_NAME" ]]; then
@@ -682,9 +700,11 @@ jobs:
           fi
           target_sha="$head_sha"
 
-          echo "upstream_verified=${is_daily_build}" >> "$GITHUB_OUTPUT"
-          echo "checkout_sha=${target_sha}" >> "$GITHUB_OUTPUT"
-          echo "source_ref_name=${head_branch}" >> "$GITHUB_OUTPUT"
+          {
+            echo "upstream_verified=${is_daily_build}"
+            echo "checkout_sha=${target_sha}"
+            echo "source_ref_name=${head_branch}"
+          } >> "$GITHUB_OUTPUT"
           echo "Verified ${workflow_path} run ${UPSTREAM_RUN_ID} for ${GITHUB_REF_NAME} at ${target_sha} (upstream_verified=${is_daily_build})."
 
   # ═══════════════════════════════════════════════════

@@ -22,6 +22,10 @@ inputs:
     required: false
     default: ''
     description: "Expected upstream build number for a verified mobile upgrade test."
+  verified_upstream_run_id:
+    required: false
+    default: ''
+    description: "Upstream parameter run ID from the release source resolver, including approved mobile upgrade dispatches."
   build_bundle_version:
     required: false
     default: ''
@@ -69,14 +73,18 @@ runs:
   using: "composite"
   steps:
     - name: Download workflow parameters
-      if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
+      if: ${{ inputs.verified_upstream_run_id != '' || github.event.workflow_run.conclusion == 'success' }}
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+        UPSTREAM_RUN_ID: ${{ inputs.verified_upstream_run_id || github.event.workflow_run.id }}
       run: |
         set -euo pipefail
 
+        if [[ ! "$UPSTREAM_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::error::Invalid upstream workflow run ID."
+          exit 1
+        fi
         artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
           --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
         if [[ -z "$artifact_id" ]]; then
@@ -93,17 +101,21 @@ runs:
         rm -f "$params_zip"
 
     - name: Load workflow parameters
-      if: ${{ github.event.workflow_run && github.event.workflow_run.conclusion == 'success' }}
+      if: ${{ inputs.verified_upstream_run_id != '' || github.event.workflow_run.conclusion == 'success' }}
       shell: bash
+      env:
+        UPSTREAM_RUN_ID: ${{ inputs.verified_upstream_run_id || github.event.workflow_run.id }}
+        EXPECTED_UPGRADE_BUILD_NUMBER: ${{ inputs.upgrade_test_build_number }}
       run: |
         set -euo pipefail
 
         PARAMS_FILE="${{ runner.temp }}/workflow-params/params.env"
         if [ ! -f "$PARAMS_FILE" ]; then
-          echo "::error::Missing workflow-params artifact from upstream workflow_run ${{ github.event.workflow_run.id }}"
+          echo "::error::Missing workflow-params artifact from upstream workflow run ${UPSTREAM_RUN_ID}"
           exit 1
         fi
 
+        allow_skip_gpg=''
         while IFS='=' read -r key value || [ -n "${key:-}" ]; do
           case "$key" in
             WORKFLOW_BUILD_NUMBER|WORKFLOW_BUNDLE_VERSION)
@@ -114,10 +126,11 @@ runs:
               printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
               ;;
             ONEKEY_ALLOW_SKIP_GPG_VERIFICATION)
-              if [[ "$value" != "true" && "$value" != "false" ]]; then
+              if [[ ( "$value" != "true" && "$value" != "false" ) || -n "$allow_skip_gpg" ]]; then
                 echo "::error::Invalid boolean workflow parameter: $key=$value"
                 exit 1
               fi
+              allow_skip_gpg="$value"
               printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
               ;;
             WORKFLOW_GITHUB_SHA|WORKFLOW_GITHUB_REF_NAME)
@@ -130,6 +143,10 @@ runs:
               ;;
           esac
         done < "$PARAMS_FILE"
+        if [[ -n "$EXPECTED_UPGRADE_BUILD_NUMBER" && "$allow_skip_gpg" != false ]]; then
+          echo "::error::Mobile upgrade tests require GPG verification in upstream parameters."
+          exit 1
+        fi
 
     - name: Load workflow_run metadata
       if: ${{ github.event.workflow_run }}
@@ -252,7 +269,7 @@ runs:
 
 
     - name: Setup ENV BUILD_NUMBER to 1
-      if: ${{ !github.event.workflow_run }}
+      if: ${{ !github.event.workflow_run && inputs.verified_upstream_run_id == '' }}
       shell: bash
       env:
         INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
@@ -272,13 +289,16 @@ runs:
 
 
     - name: Setup ENV BUILD_NUMBER by workflow_run
-      if: ${{ github.event.workflow_run }}
+      if: ${{ github.event.workflow_run || inputs.verified_upstream_run_id != '' }}
       shell: bash
       run: |
         set -euo pipefail
         echo "ActionTriggerBy = ${{ github.event.action }} / ${{ github.event_name }}"
         if [ ! -z "${WORKFLOW_BUILD_NUMBER:-}" ]; then
           echo "BUILD_NUMBER=$WORKFLOW_BUILD_NUMBER" >> $GITHUB_ENV
+        elif [[ -n "${VERIFIED_UPSTREAM_RUN_ID:-}" ]]; then
+          echo "::error::Verified upstream run is missing its build number."
+          exit 1
         else
           # Generate build number ------- start
           run_created_at="${workflow_run_created_at:-}"
@@ -338,6 +358,7 @@ runs:
         fi
       env:
         GH_TOKEN: ${{ github.token }}
+        VERIFIED_UPSTREAM_RUN_ID: ${{ inputs.verified_upstream_run_id }}
         workflow_id: ${{ github.event.workflow_run.workflow_id }}
         workflow_name: ${{ github.event.workflow_run.name }}
         workflow_run_id: ${{ github.event.workflow_run.id }}
