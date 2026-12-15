@@ -364,17 +364,19 @@ describe('EvmVault.getTokenApproveBalanceOnChain', () => {
     jest.spyOn(vault, 'getNetwork').mockResolvedValue(presetNetworksMap.base);
     jest.spyOn(vault, 'getAccountAddress').mockResolvedValue(owner);
     const sendProxyRequest = jest.fn().mockResolvedValue([chainResult]);
+    const isCustomNetwork = jest.fn().mockResolvedValue(false);
     Object.defineProperty(vault, 'backgroundApi', {
       value: {
         serviceToken: { getToken: jest.fn().mockResolvedValue(token) },
         serviceAccountProfile: { sendProxyRequest },
+        serviceNetwork: { isCustomNetwork },
       },
     });
     const approval = () =>
       vault.buildEncodedTx({
         approveInfo: { owner, spender, amount: '2', tokenInfo: token },
       });
-    return { vault, sendProxyRequest, approval };
+    return { vault, sendProxyRequest, isCustomNetwork, approval };
   };
 
   it('reads the token contract’s balanceOf for the signer, in the allowance’s units', async () => {
@@ -407,6 +409,35 @@ describe('EvmVault.getTokenApproveBalanceOnChain', () => {
         },
       ],
     ]);
+  });
+
+  it('reads a network the user added through its own RPC', async () => {
+    const { vault, sendProxyRequest, isCustomNetwork, approval } =
+      setup('0x01');
+    isCustomNetwork.mockResolvedValue(true);
+    const call = jest.fn().mockResolvedValue('0x01f4');
+    jest
+      .spyOn(vault, 'getRpcClient')
+      .mockResolvedValue({ client: { call } } as unknown as Awaited<
+        ReturnType<EvmVault['getRpcClient']>
+      >);
+    const encodedTx = await approval();
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBe('5');
+    expect(call.mock.calls).toEqual([
+      [
+        'eth_call',
+        [
+          {
+            to: token.address,
+            data: `0x70a08231${owner.slice(2).padStart(64, '0')}`,
+          },
+          'latest',
+        ],
+      ],
+    ]);
+    expect(sendProxyRequest).not.toHaveBeenCalled();
   });
 
   it('reads nothing for a request another account signs', async () => {

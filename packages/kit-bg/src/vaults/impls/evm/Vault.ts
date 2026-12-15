@@ -1242,20 +1242,26 @@ export default class Vault extends VaultBase {
     const data = `${EVMMethodIds.balanceOf}${defaultAbiCoder
       .encode(['address'], [owner])
       .slice(2)}`;
-    const [raw] =
-      await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>({
-        isJsonRpc: true,
+    const call = [{ to: encodedTx.to, data }, 'latest'];
+    // A network the user added is read through its own RPC, as its token details are (fetchTokenDetails); the others
+    // through the RPC proxy
+    const isCustomNetwork =
+      await this.backgroundApi.serviceNetwork.isCustomNetwork({
         networkId: this.networkId,
-        body: [
-          {
-            route: 'rpc',
-            params: {
-              method: 'eth_call',
-              params: [{ to: encodedTx.to, data }, 'latest'],
-            },
-          },
-        ],
       });
+    const raw = isCustomNetwork
+      ? await (await this.getRpcClient()).client.call<string>('eth_call', call)
+      : (
+          await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>(
+            {
+              isJsonRpc: true,
+              networkId: this.networkId,
+              body: [
+                { route: 'rpc', params: { method: 'eth_call', params: call } },
+              ],
+            },
+          )
+        )[0];
     const balance = new BigNumber(raw);
     if (!balance.isFinite() || balance.isNegative()) {
       return undefined;
