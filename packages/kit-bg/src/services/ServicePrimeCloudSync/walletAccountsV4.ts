@@ -31,6 +31,7 @@ import {
   PUBLIC_ACCOUNT_CHAIN_POLICIES,
   isPublicAccountSnapshotImpl,
 } from './publicAccountSnapshotV2';
+import { copyPublicAccountSnapshotWriteGuard } from './publicAccountSnapshotWriteGuard';
 
 import type {
   IDBAccount,
@@ -1105,6 +1106,7 @@ export async function coalesceWalletAccountsV4Items({
         if (rebuilt.data) {
           rebuilt.rawData = '';
         }
+        copyPublicAccountSnapshotWriteGuard(rebuilt, items[indices[0]]);
         mergedByFirstIndex.set(indices[0], rebuilt);
         for (let j = 1; j < indices.length; j += 1) {
           skipIndices.add(indices[j]);

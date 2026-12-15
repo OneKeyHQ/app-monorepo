@@ -13141,20 +13141,22 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
       if (!options.omitSync) {
         const info = existingSyncItemsInfoResult000025394378263443374653;
-        const syncCredentialForCoalesce = options.offline
-          ? undefined
-          : await syncManager.getSyncCredential();
-        if (info.newSyncItems.length > 1) {
-          info.newSyncItems = await this.coalesceV4SyncItems(
-            info.newSyncItems,
-            syncCredentialForCoalesce,
-          );
-        }
-        if (info.existingSyncItems.length > 1) {
-          info.existingSyncItems = await this.coalesceV4SyncItems(
-            info.existingSyncItems,
-            syncCredentialForCoalesce,
-          );
+        if (info.newSyncItems.length > 1 || info.existingSyncItems.length > 1) {
+          const syncCredentialForCoalesce = options.offline
+            ? undefined
+            : await syncManager.getSyncCredential?.();
+          if (info.newSyncItems.length > 1) {
+            info.newSyncItems = await this.coalesceV4SyncItems(
+              info.newSyncItems,
+              syncCredentialForCoalesce,
+            );
+          }
+          if (info.existingSyncItems.length > 1) {
+            info.existingSyncItems = await this.coalesceV4SyncItems(
+              info.existingSyncItems,
+              syncCredentialForCoalesce,
+            );
+          }
         }
       }
     });

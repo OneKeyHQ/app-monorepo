@@ -410,6 +410,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     existingDataTime,
     preserveUndefinedDataTime,
     dataTimeScope,
+    isDeleted,
     mutate,
   }: {
     walletDesc: IWalletAccountsV4Bundle['w'];
@@ -421,6 +422,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     existingDataTime?: number;
     preserveUndefinedDataTime?: boolean;
     dataTimeScope?: string;
+    isDeleted?: boolean;
     mutate: (
       bundle: IWalletAccountsV4Bundle,
       mutationTime: number,
@@ -431,6 +433,13 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         key: keyInfo.key,
         syncCredential,
       });
+
+    // Never overwrite an existing encrypted pool row whose v4 payload cannot
+    // be read with the current credential (missing/mismatched key or future
+    // unsupported snapshot format).
+    if (existing?.data && !existingBundle) {
+      return undefined;
+    }
 
     const finalDataTime =
       preserveUndefinedDataTime && dataTime === undefined
@@ -446,6 +455,16 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
             explicitHistoricalTime: dataTime,
             allowHistoricalTime,
           });
+    if (
+      isDeleted &&
+      allowHistoricalTime &&
+      ((existing?.dataTime &&
+        typeof finalDataTime === 'number' &&
+        finalDataTime <= existing.dataTime) ||
+        (typeof dataTime === 'number' && finalDataTime !== dataTime))
+    ) {
+      return undefined;
+    }
     const mutationTime =
       typeof finalDataTime === 'number' && finalDataTime > 0
         ? finalDataTime
@@ -484,7 +503,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     if (built.data) {
       built.rawData = '';
     }
-    return built;
+    return rememberPublicAccountSnapshotWrite(built, existing);
   }
 
   async buildWalletAccountsV4ItemForIndexedAccountMutation({
@@ -535,6 +554,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       existingDataTime,
       preserveUndefinedDataTime,
       dataTimeScope,
+      isDeleted,
       mutate: (bundle, mutationTime) => {
         const prevIa = bundle.ia?.[idxKey];
         const nextEntryTime = nextWalletAccountsV4EntryTime(
@@ -593,6 +613,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       existingDataTime,
       preserveUndefinedDataTime,
       dataTimeScope,
+      isDeleted,
       mutate: (bundle, mutationTime) => {
         const { accountKey, entry } = snapshotToWalletAccountsV4Entry(
           snapshot,
