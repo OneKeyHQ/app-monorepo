@@ -50,6 +50,9 @@ export type IChainSelectorParams = {
   // Per-network values the caller already holds (e.g. Dust sweep's balances),
   // shown and sorted like account values without reading the account cache.
   networkValues?: Record<string, string>;
+  // Values the caller is still loading when the page opens; the page shows
+  // them once this settles with them.
+  networkValuesRequest?: Promise<Record<string, string> | undefined>;
   networkValueCurrency?: string;
   // Grouped list only: lift valued networks into a top "Networks with assets"
   // section like the wallet network selector, instead of A-Z only. Rows in
