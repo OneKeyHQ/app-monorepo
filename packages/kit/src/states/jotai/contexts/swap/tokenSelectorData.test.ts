@@ -430,4 +430,32 @@ describe('shared selector data owner', () => {
     });
     expect(readHoldings()).toEqual({ [holdingsKey]: [eth, tron] });
   });
+
+  it('keeps every saved list while another account loads for the first time', () => {
+    const saved = Object.fromEntries(
+      ['a', 'b', 'c'].map((account) => [`hd-${account}--0__swap__usd`, [eth]]),
+    );
+    seed({ [scopedKey(canonicalScope, holdingsCacheKey)]: saved });
+    const store = data.getSwapTokenSelectorStore();
+
+    store.set(data.swapAllNetworkTokenListMapAtom(), (value) => ({
+      ...value,
+      [holdingsKey]: [eth],
+    }));
+    store.set(data.swapAllNetworkTokenListStatusAtom(), {
+      [holdingsKey]: {
+        requestKey: 'request',
+        status: 'partial',
+        dataReady: false,
+        updatedAt: 1,
+        identityVersion: 0,
+        refreshVersion: 0,
+      },
+    });
+    jest.advanceTimersByTime(3000);
+
+    expect(
+      readPersisted()[scopedKey(canonicalScope, holdingsCacheKey)],
+    ).toEqual(saved);
+  });
 });

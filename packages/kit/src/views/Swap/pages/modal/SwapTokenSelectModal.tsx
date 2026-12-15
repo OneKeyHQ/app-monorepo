@@ -43,7 +43,6 @@ import { TokenListItem } from '@onekeyhq/kit/src/components/TokenListItem';
 import { TokenSelectorLpTokenSwitch } from '@onekeyhq/kit/src/components/TokenSelectorFilter';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { useWaitForValue } from '@onekeyhq/kit/src/hooks/useWaitForValue';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import {
   useSwapActions,
@@ -109,6 +108,7 @@ import {
   getSwapTokenSelectorTokenKey,
 } from '../../components/SwapTokenSelectorDesktop';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { useSwapSelectorAssetNetworks } from '../../hooks/useSwapSelectorAssetNetworks';
 import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
 import {
   useSwapTokenList,
@@ -1645,23 +1645,12 @@ const SwapTokenSelectPage = ({
       swapAllSupportNetworks,
     ],
   );
-  const selectorNetworkValues = useMemo(
-    () =>
-      selectorAssetNetworks &&
-      Object.fromEntries(
-        selectorAssetNetworks.map(({ network, fiatValue }) => [
-          network.networkId,
-          fiatValue,
-        ]),
-      ),
-    [selectorAssetNetworks],
-  );
-  // Right after launch the "more networks" page opens on the last launch's
-  // values, or on none, and waits for the ones this launch is loading.
-  const networkValuesLoaded = Boolean(selectorAllNetworkStatus?.dataReady);
-  const waitForNetworkValues = useWaitForValue(
-    networkValuesLoaded ? selectorNetworkValues : undefined,
-  );
+  const { columnAssetNetworks, getMoreNetworksValues } =
+    useSwapSelectorAssetNetworks({
+      assetNetworks: selectorAssetNetworks,
+      status: selectorAllNetworkStatus,
+      refreshVersion: tokenSelectorCacheEpoch.refresh,
+    });
 
   const openChainSelector = useConfigurableChainSelector();
   const { bottom } = useSafeAreaInsets();
@@ -1786,7 +1775,7 @@ const SwapTokenSelectPage = ({
                   }
                 : undefined
             }
-            assetNetworks={selectorAssetNetworks}
+            assetNetworks={columnAssetNetworks}
             disableNetworks={disableNetworks}
             networkSearchValue={networkSearchInputValue}
             tokenSearchValue={searchInputValue}
@@ -1888,10 +1877,7 @@ const SwapTokenSelectPage = ({
                   // arrive. The page counts a network as holding assets above
                   // 1 unit of the display currency, the desktop column above
                   // zero.
-                  networkValues: selectorNetworkValues,
-                  networkValuesRequest: networkValuesLoaded
-                    ? undefined
-                    : waitForNetworkValues(),
+                  ...getMoreNetworksValues(),
                   networkValueCurrency: settingsPersistAtom.currencyInfo.id,
                   hideLowValueNetworkValue: true,
                   groupByNetworkValue: true,
