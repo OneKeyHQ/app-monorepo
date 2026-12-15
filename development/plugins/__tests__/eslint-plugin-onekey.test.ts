@@ -7,6 +7,32 @@ const tester = new RuleTester({
   parserOptions: { ecmaVersion: 2022, sourceType: 'module' },
 });
 
+describe('onekey/no-direct-runtime-require', () => {
+  const rule = 'no-direct-runtime-require';
+  tester.run(rule, plugin.rules[rule], {
+    valid: [
+      "require('@onekeyfe/hd-core/package.json').version;",
+      "require('@onekeyfe/hd-core-utils');",
+      "require('./localDb');",
+      "require('./localDbInstanceMock');",
+      'require(dynamicPath);',
+    ],
+    invalid: [
+      "require('@onekeyfe/hd-core');",
+      "require('@onekeyfe/hd-core/dist/index');",
+      'require(`@onekeyfe/hd-core`);',
+    ]
+      .map((code) => ({ code, errors: [{ messageId: 'sdk' }] }))
+      .concat(
+        [
+          "require('./localDbInstance');",
+          "require('../localDbInstance.native');",
+          "require('@onekeyhq/kit-bg/src/dbs/local/localDbInstance.ts');",
+        ].map((code) => ({ code, errors: [{ messageId: 'db' }] })),
+      ),
+  });
+});
+
 describe('onekey/no-raw-error', () => {
   tester.run('no-raw-error', plugin.rules['no-raw-error'], {
     valid: [

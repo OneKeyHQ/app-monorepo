@@ -1,4 +1,5 @@
 import { ExchangeClient } from '@nktkas/hyperliquid';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, createStore } from 'jotai';
 
 import { EHyperLiquidAgentName } from '@onekeyhq/shared/src/consts/perp';

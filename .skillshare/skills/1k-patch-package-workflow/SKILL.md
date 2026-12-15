@@ -1,6 +1,7 @@
 ---
 name: 1k-patch-package-workflow
-description: "Create or regenerate patch-package patches, including resolutions failures and build-artifact verification."
+description: Create or regenerate patch-package patches, handling resolutions failures and build-artifact verification.
+disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Bash, Edit, Write
 ---
 
