@@ -75,6 +75,8 @@ function convertWebPermissionToEnum(
 export const NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_ENABLED: true | false =
   false;
 export const NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT = 20;
+// Server limit for Prime members; the server returns it as `maxAccount`.
+export const NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT = 100;
 
 type IGetEarnAccountFunc = (params: {
   accountId: string;
