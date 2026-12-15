@@ -39,7 +39,9 @@ import {
 import { jotaiContextStore } from '@onekeyhq/kit/src/states/jotai/utils/jotaiContextStore';
 import {
   EJotaiContextStoreNames,
+  type IPerpsOrderSigner,
   usePerpsActiveAccountAtom,
+  usePerpsActiveAccountStatusAtom,
   usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
@@ -182,8 +184,11 @@ export function useSubmitReviewedPerpsOrder(
       price: string;
       formData: ITradingFormData;
       expectedAccountAddress?: string;
+      expectedSigner?: IPerpsOrderSigner;
       tradingUiMode?: IPerpsTradingUiMode;
     }) => {
+      const expectedSigner =
+        order.expectedSigner ?? actions.current.getOrderSigner();
       let price = order.price;
       if (
         order.tradingUiMode === 'simple' &&
@@ -267,6 +272,7 @@ export function useSubmitReviewedPerpsOrder(
       onDispatch?.();
       await actions.current.submitOrder({
         ...order,
+        expectedSigner,
         price,
         reviewedMarket: reviewedLeverage && {
           coin,
@@ -306,9 +312,16 @@ function OrderConfirmContent({
   const [isPreparingEnableTrading, setIsPreparingEnableTrading] =
     useState(false);
   const [perpsAccount] = usePerpsActiveAccountAtom();
+  const [{ details }] = usePerpsActiveAccountStatusAtom();
   const currentAccountKey = useMemo(
     () => getOrderConfirmAccountKey(perpsAccount),
     [perpsAccount],
+  );
+  // Another extension page can switch signers without changing the address.
+  const [openingSigner] = useState(() =>
+    perpsAccount.accountId && details?.signingMode
+      ? { accountId: perpsAccount.accountId, mode: details.signingMode }
+      : undefined,
   );
   const currentAccountKeyRef = useRef(currentAccountKey);
   useLayoutEffect(() => {
@@ -324,9 +337,12 @@ function OrderConfirmContent({
   const selectionResolved = useIsPerpsAccountSelectionResolved();
   const accountMatchesSnapshot =
     (tradingUiMode !== 'simple' || selectionResolved) &&
-    (!expectedAccountAddress ||
-      perpsAccount.accountAddress?.toLowerCase() ===
-        expectedAccountAddress.toLowerCase());
+    !!openingSigner &&
+    perpsAccount.accountId === openingSigner.accountId &&
+    details?.signingMode === openingSigner.mode &&
+    !!expectedAccountAddress &&
+    perpsAccount.accountAddress?.toLowerCase() ===
+      expectedAccountAddress.toLowerCase();
   useLayoutEffect(() => {
     if (!accountMatchesSnapshot) closeDialog();
   }, [accountMatchesSnapshot, closeDialog]);
@@ -351,6 +367,8 @@ function OrderConfirmContent({
   const overrideSubmitLock = useRef(false);
   const { isSubmitting: atomIsSubmitting, handleConfirm: confirmOrder } =
     useOrderConfirm({
+      expectedAccountAddress,
+      expectedSigner: openingSigner,
       onSuccess: () => {
         closeDialog();
       },
@@ -712,6 +730,7 @@ function OrderConfirmContent({
         shouldIgnore: () => isDialogClosedRef.current,
         assetId: activeInstrument.assetId,
         expectedAccountAddress,
+        expectedSigner: openingSigner,
         tradingUiMode,
         formData: formDataOverride,
         price: priceOverride ?? formDataOverride.price,
@@ -733,6 +752,7 @@ function OrderConfirmContent({
     closeDialog,
     expectedCoin,
     expectedAccountAddress,
+    openingSigner,
     tradingUiMode,
     formDataOverride,
     isDialogClosedRef,
@@ -743,7 +763,11 @@ function OrderConfirmContent({
   ]);
 
   const handleConfirm = useCallback(async () => {
-    if (isConfirmLoading) {
+    if (
+      isConfirmLoading ||
+      isDialogClosedRef.current ||
+      !accountMatchesSnapshot
+    ) {
       return;
     }
 
@@ -787,6 +811,7 @@ function OrderConfirmContent({
     closeDialog();
     void confirmOrder(overrideSide);
   }, [
+    accountMatchesSnapshot,
     closeDialog,
     confirmOrder,
     enableTradingBeforeConfirm,
@@ -1249,7 +1274,7 @@ export function showOrderConfirmDialog({
   price?: string;
   // Coin the override ticket was built for; submit aborts on a live-coin mismatch.
   expectedCoin?: string;
-  expectedAccountAddress?: string;
+  expectedAccountAddress: string | undefined;
   tradingUiMode?: IPerpsTradingUiMode;
   aggressiveLimitPriceWarning?: IAggressiveLimitPriceWarning;
   // Fired only after a successful override submit (chart popover closes itself).

@@ -1,4 +1,5 @@
 // cspell:ignore financials
+import { Semaphore } from 'async-mutex';
 import { chunk, isNil } from 'lodash';
 import pLimit from 'p-limit';
 
@@ -29,7 +30,11 @@ import {
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { normalizeMarketApiKLineInterval } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import { toMarketTokenBatchRequestItems } from '@onekeyhq/shared/src/utils/marketTokenBatchUtils';
-import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import {
+  getLegacyNativeAliasAddresses,
+  getMarketWatchlistKey,
+  isLegacyNativeFavorite,
+} from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { dedupeTokenSelectorFavoriteCoins } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import sortUtils from '@onekeyhq/shared/src/utils/sortUtils';
@@ -122,6 +127,16 @@ type IFetchMarketTokenListOptions = {
   forceRemote?: boolean;
 };
 
+function isLegacyNativeSpotWatchlistItem(item: IMarketWatchListItemV2) {
+  return (
+    !item.assetId &&
+    !item.stockId &&
+    !item.perpsCoin &&
+    Boolean(item.chainId) &&
+    isLegacyNativeFavorite(item)
+  );
+}
+
 @backgroundClass()
 class ServiceMarketV2 extends ServiceBase {
   @backgroundMethod()
@@ -166,6 +181,10 @@ class ServiceMarketV2 extends ServiceBase {
 
   // Cache for batch token list items with auto-expiration
   // Key: chainId:contractAddress, Value: { data, timestamp }
+  private _legacyWatchlistMigrationMutex = new Semaphore(1);
+
+  private _watchlistWriteMutex = new Semaphore(1);
+
   private _marketTokenBatchCache = new Map<
     string,
     { data: IMarketTokenListItem; timestamp: number }
@@ -774,9 +793,15 @@ class ServiceMarketV2 extends ServiceBase {
   async buildMarketWatchListV2SyncItems({
     watchList,
     isDeleted,
+    dataTime,
+    dataTimeByKey,
+    allowHistoricalTime,
   }: {
     watchList: IMarketWatchListItemV2[];
     isDeleted?: boolean;
+    dataTime?: number;
+    dataTimeByKey?: ReadonlyMap<string, number>;
+    allowHistoricalTime?: boolean;
   }): Promise<IDBCloudSyncItem[]> {
     const syncManagers = this.backgroundApi.servicePrimeCloudSync.syncManagers;
     const syncCredential =
@@ -785,10 +810,16 @@ class ServiceMarketV2 extends ServiceBase {
     const syncItems = (
       await Promise.all(
         watchList.map(async (watchListItem) => {
+          const itemDataTime =
+            dataTimeByKey?.get(getMarketWatchlistKey(watchListItem)) ??
+            dataTime;
           return syncManagers.marketWatchList.buildSyncItemByDBQuery({
             syncCredential,
             dbRecord: watchListItem,
-            dataTime: undefined,
+            dataTime: itemDataTime,
+            ...(itemDataTime !== undefined && allowHistoricalTime
+              ? { allowHistoricalTime: true }
+              : undefined),
             isDeleted,
           });
         }),
@@ -804,18 +835,27 @@ class ServiceMarketV2 extends ServiceBase {
     skipSaveLocalSyncItem,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     skipEventEmit,
+    dataTime,
+    dataTimeByKey,
+    allowHistoricalTime,
   }: {
     fn: () => Promise<void>;
     watchList: IMarketWatchListItemV2[];
     isDeleted: boolean;
     skipSaveLocalSyncItem?: boolean;
     skipEventEmit?: boolean;
+    dataTime?: number;
+    dataTimeByKey?: ReadonlyMap<string, number>;
+    allowHistoricalTime?: boolean;
   }) {
     let syncItems: IDBCloudSyncItem[] = [];
     if (!skipSaveLocalSyncItem) {
       syncItems = await this.buildMarketWatchListV2SyncItems({
         watchList,
         isDeleted,
+        dataTime,
+        dataTimeByKey,
+        allowHistoricalTime,
       });
     }
     await this.backgroundApi.localDb.addAndUpdateFreshSyncItems({
@@ -824,16 +864,21 @@ class ServiceMarketV2 extends ServiceBase {
     });
   }
 
-  @backgroundMethod()
-  async addMarketWatchListV2({
+  private async _addMarketWatchListV2Locked({
     watchList,
     skipSaveLocalSyncItem,
     skipEventEmit,
+    dataTime,
+    dataTimeByKey,
+    allowHistoricalTime,
     callerName,
   }: {
     watchList: IMarketWatchListItemV2[];
     skipSaveLocalSyncItem?: boolean;
     skipEventEmit?: boolean;
+    dataTime?: number;
+    dataTimeByKey?: ReadonlyMap<string, number>;
+    allowHistoricalTime?: boolean;
     callerName: string;
   }) {
     const currentData =
@@ -847,6 +892,9 @@ class ServiceMarketV2 extends ServiceBase {
       isDeleted: false,
       skipSaveLocalSyncItem,
       skipEventEmit,
+      dataTime,
+      dataTimeByKey,
+      allowHistoricalTime,
       fn: async () => {
         const result =
           await this.backgroundApi.simpleDb.marketWatchListV2.addMarketWatchListV2(
@@ -862,15 +910,156 @@ class ServiceMarketV2 extends ServiceBase {
   }
 
   @backgroundMethod()
-  async removeMarketWatchListV2({
+  async addMarketWatchListV2({
+    watchList,
+    skipSaveLocalSyncItem,
+    skipEventEmit,
+    callerName,
+  }: {
+    watchList: IMarketWatchListItemV2[];
+    skipSaveLocalSyncItem?: boolean;
+    skipEventEmit?: boolean;
+    callerName: string;
+  }) {
+    return this._watchlistWriteMutex.runExclusive(() =>
+      this._addMarketWatchListV2Locked({
+        watchList,
+        skipSaveLocalSyncItem,
+        skipEventEmit,
+        callerName,
+      }),
+    );
+  }
+
+  private async _getMarketWatchListCloudSyncItem(
+    item: IMarketWatchListItemV2,
+  ): Promise<IDBCloudSyncItem | undefined> {
+    const manager =
+      this.backgroundApi.servicePrimeCloudSync?.syncManagers?.marketWatchList;
+    if (
+      !manager ||
+      typeof manager.buildSyncTargetByDBQuery !== 'function' ||
+      typeof manager.buildSyncKeyInfo !== 'function' ||
+      typeof this.backgroundApi.localDb?.getSyncItemSafe !== 'function'
+    ) {
+      return undefined;
+    }
+    const target = await manager.buildSyncTargetByDBQuery({ dbRecord: item });
+    const keyInfo = await manager.buildSyncKeyInfo({ target });
+    if (!keyInfo?.key) return undefined;
+    return this.backgroundApi.localDb.getSyncItemSafe({
+      id: keyInfo.key,
+    });
+  }
+
+  private async _hasLiveMarketWatchListCloudSyncItem(
+    item: IMarketWatchListItemV2,
+  ): Promise<boolean> {
+    const existingSyncItem = await this._getMarketWatchListCloudSyncItem(item);
+    return Boolean(existingSyncItem && !existingSyncItem.isDeleted);
+  }
+
+  private async _expandLegacyNativeAliasesForRemoval(
+    items: IMarketWatchListItemV2[],
+  ): Promise<IMarketWatchListItemV2[]> {
+    const removedAssetIds = [
+      ...new Set(
+        items
+          .map((item) => item.assetId?.trim())
+          .filter((assetId): assetId is string => Boolean(assetId)),
+      ),
+    ];
+    if (
+      removedAssetIds.length === 0 ||
+      typeof this.backgroundApi.serviceMarket
+        ?.getCanonicalNativeWatchlistNetworkId !== 'function'
+    ) {
+      return items;
+    }
+    const currentData = await this.getMarketWatchListV2();
+    const legacyNativeEntries = (currentData?.data ?? []).filter(
+      isLegacyNativeSpotWatchlistItem,
+    );
+    const hasCloudSyncLookup = Boolean(
+      this.backgroundApi.servicePrimeCloudSync?.syncManagers?.marketWatchList &&
+      typeof this.backgroundApi.localDb?.getSyncItemSafe === 'function',
+    );
+    if (legacyNativeEntries.length === 0 && !hasCloudSyncLookup) {
+      return items;
+    }
+
+    const deduped = new Map(
+      items.map((item) => [getMarketWatchlistKey(item), item]),
+    );
+    await Promise.all(
+      removedAssetIds.map(async (assetId) => {
+        try {
+          const canonicalNetworkId =
+            await this.backgroundApi.serviceMarket.getCanonicalNativeWatchlistNetworkId(
+              { assetId },
+            );
+          if (!canonicalNetworkId) return;
+          legacyNativeEntries.forEach((entry) => {
+            if (entry.chainId === canonicalNetworkId) {
+              const key = getMarketWatchlistKey(entry);
+              if (!deduped.has(key)) deduped.set(key, entry);
+            }
+          });
+          if (hasCloudSyncLookup) {
+            const nativeTokenAddress =
+              typeof this.backgroundApi.serviceToken?.getNativeTokenAddress ===
+              'function'
+                ? await this.backgroundApi.serviceToken
+                    .getNativeTokenAddress({ networkId: canonicalNetworkId })
+                    .catch(() => '')
+                : '';
+            const candidateAddresses = [
+              ...new Set([
+                ...getLegacyNativeAliasAddresses(canonicalNetworkId),
+                ...(nativeTokenAddress ? [nativeTokenAddress] : []),
+              ]),
+            ];
+            for (const contractAddress of candidateAddresses) {
+              const legacyAlias: IMarketWatchListItemV2 = {
+                chainId: canonicalNetworkId,
+                contractAddress,
+                isNative: true,
+              };
+              const aliasKey = getMarketWatchlistKey(legacyAlias);
+              if (
+                !deduped.has(aliasKey) &&
+                (await this._hasLiveMarketWatchListCloudSyncItem(legacyAlias))
+              ) {
+                deduped.set(aliasKey, legacyAlias);
+              }
+            }
+          }
+        } catch (error) {
+          // Optional alias cleanup must never block removing the listing favorite.
+          defaultLogger.app?.error?.log(
+            `[ServiceMarketV2] _expandLegacyNativeAliasesForRemoval failed (${assetId}): ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }),
+    );
+    return [...deduped.values()];
+  }
+
+  private async _removeMarketWatchListV2Locked({
     items,
     skipSaveLocalSyncItem,
     skipEventEmit,
+    dataTime,
+    allowHistoricalTime,
     callerName,
   }: {
     items: IMarketWatchListItemV2[];
     skipSaveLocalSyncItem?: boolean;
     skipEventEmit?: boolean;
+    dataTime?: number;
+    allowHistoricalTime?: boolean;
     callerName: string;
   }) {
     return this.withMarketWatchListV2CloudSync({
@@ -878,6 +1067,8 @@ class ServiceMarketV2 extends ServiceBase {
       isDeleted: true,
       skipSaveLocalSyncItem,
       skipEventEmit,
+      dataTime,
+      allowHistoricalTime,
       fn: async () => {
         const result =
           await this.backgroundApi.simpleDb.marketWatchListV2.removeMarketWatchListV2(
@@ -889,6 +1080,200 @@ class ServiceMarketV2 extends ServiceBase {
         appEventBus.emit(EAppEventBusNames.MarketWatchListV2Changed, undefined);
         return result;
       },
+    });
+  }
+
+  @backgroundMethod()
+  async removeMarketWatchListV2({
+    items,
+    skipSaveLocalSyncItem,
+    skipExpandLegacyAliases,
+    skipEventEmit,
+    dataTime,
+    allowHistoricalTime,
+    callerName,
+  }: {
+    items: IMarketWatchListItemV2[];
+    skipSaveLocalSyncItem?: boolean;
+    skipExpandLegacyAliases?: boolean;
+    skipEventEmit?: boolean;
+    dataTime?: number;
+    allowHistoricalTime?: boolean;
+    callerName: string;
+  }) {
+    const itemsToRemove =
+      skipSaveLocalSyncItem || skipExpandLegacyAliases
+        ? items
+        : await this._expandLegacyNativeAliasesForRemoval(items);
+
+    return this._watchlistWriteMutex.runExclusive(() =>
+      this._removeMarketWatchListV2Locked({
+        items: itemsToRemove,
+        skipSaveLocalSyncItem,
+        skipEventEmit,
+        dataTime,
+        allowHistoricalTime,
+        callerName,
+      }),
+    );
+  }
+
+  @backgroundMethod()
+  async migrateLegacyNativeWatchListItemsV2({
+    items,
+  }: {
+    items: IMarketWatchListItemV2[];
+  }): Promise<{ migratedKeys: string[]; unresolvedKeys: string[] }> {
+    const candidateKeys = [
+      ...new Set(
+        items
+          .filter(isLegacyNativeSpotWatchlistItem)
+          .map(getMarketWatchlistKey),
+      ),
+    ];
+    if (
+      candidateKeys.length === 0 ||
+      typeof this.backgroundApi.serviceMarket?.resolveNativeMarketAssetId !==
+        'function'
+    ) {
+      return { migratedKeys: [], unresolvedKeys: [] };
+    }
+
+    return this._legacyWatchlistMigrationMutex.runExclusive(async () => {
+      const currentData = await this.getMarketWatchListV2();
+      const currentByKey = new Map(
+        (currentData?.data ?? []).map((entry) => [
+          getMarketWatchlistKey(entry),
+          entry,
+        ]),
+      );
+      const stillPresent = candidateKeys
+        .map((key) => currentByKey.get(key))
+        .filter((entry): entry is IMarketWatchListItemV2 => Boolean(entry));
+      if (stillPresent.length === 0) {
+        return { migratedKeys: [], unresolvedKeys: [] };
+      }
+
+      const limit = pLimit(4);
+      const resolvedEntries: Array<{
+        existing: IMarketWatchListItemV2;
+        assetId: string;
+      }> = [];
+      const unresolvedKeys: string[] = [];
+
+      await Promise.all(
+        stillPresent.map((existing) =>
+          limit(async () => {
+            try {
+              const assetId =
+                await this.backgroundApi.serviceMarket.resolveNativeMarketAssetId(
+                  { networkId: existing.chainId },
+                );
+              const canonicalNetworkId =
+                assetId &&
+                typeof this.backgroundApi.serviceMarket
+                  .getCanonicalNativeWatchlistNetworkId === 'function'
+                  ? await this.backgroundApi.serviceMarket.getCanonicalNativeWatchlistNetworkId(
+                      { assetId },
+                    )
+                  : existing.chainId;
+              if (assetId && canonicalNetworkId === existing.chainId) {
+                resolvedEntries.push({ existing, assetId });
+              } else {
+                unresolvedKeys.push(getMarketWatchlistKey(existing));
+              }
+            } catch (error) {
+              // Leave transient lookup failures retryable on a later refresh.
+              defaultLogger.app?.error?.log(
+                `[ServiceMarketV2] migrateLegacyNativeWatchListItemsV2 lookup failed (${existing.chainId}): ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+              );
+            }
+          }),
+        ),
+      );
+      if (resolvedEntries.length === 0) {
+        return { migratedKeys: [], unresolvedKeys };
+      }
+
+      // Hold the watchlist write mutex across the final re-read and writes so
+      // concurrent removals/clears cannot be resurrected by migration.
+      return this._watchlistWriteMutex.runExclusive(async () => {
+        const latestKeys = new Set(
+          ((await this.getMarketWatchListV2())?.data ?? []).map(
+            getMarketWatchlistKey,
+          ),
+        );
+        const toAddByKey = new Map<string, IMarketWatchListItemV2>();
+        const historicalDataTimeByKey = new Map<string, number>();
+        const toRemove: IMarketWatchListItemV2[] = [];
+
+        for (const { existing, assetId } of resolvedEntries) {
+          if (latestKeys.has(getMarketWatchlistKey(existing))) {
+            const existingSyncItem =
+              await this._getMarketWatchListCloudSyncItem(existing);
+            if (!existingSyncItem?.isDeleted) {
+              const listingItem: IMarketWatchListItemV2 = {
+                chainId: '',
+                contractAddress: '',
+                assetId,
+                sortIndex: existing.sortIndex,
+              };
+              const listingKey = getMarketWatchlistKey(listingItem);
+              const listingSyncItem =
+                await this._getMarketWatchListCloudSyncItem(listingItem);
+              // Do not write a listing locally when Cloud Sync already holds a
+              // newer deletion for it (the sync pool would reject the older add).
+              const listingHasNewerDeletion = Boolean(
+                listingSyncItem?.isDeleted &&
+                (existingSyncItem?.dataTime === undefined ||
+                  (listingSyncItem.dataTime !== undefined &&
+                    listingSyncItem.dataTime >= existingSyncItem.dataTime)),
+              );
+              if (
+                !listingHasNewerDeletion &&
+                !latestKeys.has(listingKey) &&
+                !toAddByKey.has(listingKey)
+              ) {
+                toAddByKey.set(listingKey, listingItem);
+                if (existingSyncItem?.dataTime !== undefined) {
+                  historicalDataTimeByKey.set(
+                    listingKey,
+                    existingSyncItem.dataTime,
+                  );
+                }
+              }
+              toRemove.push(existing);
+            }
+          }
+        }
+        if (toRemove.length === 0) {
+          return { migratedKeys: [], unresolvedKeys };
+        }
+
+        // Persist listing favorites before removing legacy records to avoid data loss on write failure.
+        // Preserve the legacy sync record's historical dataTime so migration never outranks an earlier removal.
+        if (toAddByKey.size > 0) {
+          await this._addMarketWatchListV2Locked({
+            watchList: [...toAddByKey.values()],
+            dataTimeByKey: historicalDataTimeByKey,
+            allowHistoricalTime: historicalDataTimeByKey.size > 0,
+            callerName: 'migrateLegacyNativeWatchListItemsV2',
+          });
+        }
+        // Keep legacy chain records intact on Cloud Sync so older clients
+        // (which skip empty-chainId asset listings) do not lose existing favorites.
+        await this._removeMarketWatchListV2Locked({
+          items: toRemove,
+          skipSaveLocalSyncItem: true,
+          callerName: 'migrateLegacyNativeWatchListItemsV2',
+        });
+        return {
+          migratedKeys: toRemove.map(getMarketWatchlistKey),
+          unresolvedKeys,
+        };
+      });
     });
   }
 
@@ -960,10 +1345,12 @@ class ServiceMarketV2 extends ServiceBase {
 
   @backgroundMethod()
   async clearAllMarketWatchListV2() {
-    const result =
-      await this.backgroundApi.simpleDb.marketWatchListV2.clearAllMarketWatchListV2();
-    appEventBus.emit(EAppEventBusNames.MarketWatchListV2Changed, undefined);
-    return result;
+    return this._watchlistWriteMutex.runExclusive(async () => {
+      const result =
+        await this.backgroundApi.simpleDb.marketWatchListV2.clearAllMarketWatchListV2();
+      appEventBus.emit(EAppEventBusNames.MarketWatchListV2Changed, undefined);
+      return result;
+    });
   }
 
   @backgroundMethod()

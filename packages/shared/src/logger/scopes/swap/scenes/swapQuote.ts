@@ -14,6 +14,26 @@ export interface ISwapQuoteProvideResult {
 }
 
 export class SwapQuoteScene extends BaseScene {
+  @LogToLocal({ level: 'warn' })
+  public swapQuoteTimeout({
+    elapsedMs,
+    preparing,
+    receivedCount,
+    totalReceived,
+  }: {
+    elapsedMs: number;
+    preparing: boolean;
+    receivedCount: number;
+    totalReceived: boolean;
+  }) {
+    if (preparing) {
+      return { reason: 'startupTimeout', elapsedMs, phase: 'preparing' };
+    }
+    let phase = totalReceived ? 'awaitingProvider' : 'awaitingEvent';
+    if (receivedCount > 0) phase = 'partial';
+    return { reason: 'streamTimeout', elapsedMs, phase };
+  }
+
   @LogToServer({ level: 'info' })
   @LogToLocal({ level: 'info' })
   public swapQuote({

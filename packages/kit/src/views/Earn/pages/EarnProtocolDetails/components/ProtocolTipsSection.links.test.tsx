@@ -56,6 +56,9 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Dialog: { show: jest.fn() },
     Divider: () => null,
+    HeightTransition: ({ children }: { children?: React.ReactNode }) => (
+      <div>{children}</div>
+    ),
     Icon: () => null,
     SizableText: Text,
     XStack: Box,

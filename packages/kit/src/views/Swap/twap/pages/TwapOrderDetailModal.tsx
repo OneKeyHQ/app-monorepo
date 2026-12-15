@@ -565,7 +565,9 @@ function TwapOrderDetailContent({
     if (!order) return;
     if (onTradeAgain) {
       onTradeAgain(order);
-      navigation.pop();
+      // Close the whole modal stack (history list included) so the
+      // prefilled form is in front, as Limit does.
+      navigation.popStack();
       return;
     }
     navigation.replace(

@@ -460,10 +460,12 @@ async function main() {
           await id('otp-delivery-status').textContent(),
           zh('prime.sent_to', { email: 'd***@example.invalid' }),
         );
+        assert.equal(await id('otp-expiry-countdown').count(), 0);
         assert.match(
-          await id('otp-expiry-countdown').textContent(),
-          /^\d+ 秒后到期$/,
+          await id('send-code').textContent(),
+          /^重新发送（\d+ 秒）$/,
         );
+        assert.ok(await id('send-code').isDisabled());
         // Code entry comes first; warnings sit right above the consent checkboxes.
         const order = await page.evaluate(() =>
           [
@@ -1022,9 +1024,7 @@ async function main() {
           await id('otp-delivery-status').textContent(),
           jaJP['prime.sent_to'].replace('{email}', 'd***@example.invalid'),
         );
-        await id('otp-expiry-countdown')
-          .filter({ hasText: /^\d+ 秒後に期限切れ$/ })
-          .waitFor();
+        assert.equal(await id('otp-expiry-countdown').count(), 0);
         assert.match(await id('send-code').textContent(), /再送/);
         await page
           .getByText(jaJP.keyless_deletion_scope__title, { exact: true })

@@ -55,6 +55,7 @@ function OrderTypeContent({
   const normalizedPrice = formatHlPrice(price, szDecimals);
   const validPrice =
     Boolean(normalizedPrice) && new BigNumber(normalizedPrice).eq(price);
+  const showPriceError = Boolean(price && !validPrice);
   const updatePrice = (next: string) => {
     if (/^\d*\.?\d*$/.test(next)) {
       setEdit((prev) => ({ ...prev, price: next }));
@@ -170,8 +171,13 @@ function OrderTypeContent({
                   },
                 })}
               />
-              {price && !validPrice ? (
-                <SizableText size="$bodySm" color="$textCritical">
+              {platformEnv.isNativeAndroid || showPriceError ? (
+                <SizableText
+                  size="$bodySm"
+                  color="$textCritical"
+                  opacity={showPriceError ? 1 : 0}
+                  aria-hidden={!showPriceError}
+                >
                   {intl.formatMessage({
                     id: ETranslations.perp_simple_invalid_limit_price__msg,
                   })}

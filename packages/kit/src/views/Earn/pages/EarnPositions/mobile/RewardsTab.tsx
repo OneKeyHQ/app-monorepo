@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -22,12 +22,16 @@ import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDeskt
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
 
 import { useGroupExpansion } from './GroupRow';
+import { mergeRewardGroups } from './myPortfolio.utils';
 import { PortfolioListEmpty } from './PortfolioEmptyRows';
 import { RewardsClaimableList } from './RewardsClaimableList';
 import { RewardsLedgerList } from './RewardsLedgerList';
 import { RewardsPendingList } from './RewardsPendingList';
 
 import type { IEarnPositionRewardGroup } from './earnPositionModel';
+
+// One empty list, so what is worked out from the stage's groups holds still
+const NO_LEDGER_GROUPS: IEarnRewardsPortfolioResponse['groups'] = [];
 
 export const REWARDS_STAGES: IEarnRewardsPortfolioStage[] = [
   'claimable',
@@ -106,6 +110,7 @@ function BasicRewardsTab({
   isPositionsUnavailable = false,
   isPositionsLoading = false,
   onRetryLedger,
+  onRetryPositions,
   claimableGroups,
   pendingGroups,
   positions,
@@ -121,6 +126,14 @@ function BasicRewardsTab({
   isPositionsUnavailable?: boolean;
   isPositionsLoading?: boolean;
   onRetryLedger: () => Promise<void>;
+  /**
+   * Reads the positions again, where the page has no failure line of its own
+   * (some protocols loaded, so its refresh sits beside Net Worth). Claimable
+   * and Pending then say so themselves when they have nothing to list: a
+   * source that failed is no empty list, and a blank tab says nothing at all
+   * (QA 045)
+   */
+  onRetryPositions?: () => Promise<void>;
   /** the positions' claimable rewards, one group per protocol per network */
   claimableGroups: IEarnPositionRewardGroup[];
   /** the positions' rewards the server marked pending, grouped the same way */
@@ -144,7 +157,8 @@ function BasicRewardsTab({
   // hook's loading flag lands a render after the stage changes, so a response
   // of another stage is itself the signal that the new one is on its way.
   const isStageLoaded = Boolean(rewards && rewards.stage === stage);
-  const groups = rewards && rewards.stage === stage ? rewards.groups : [];
+  const groups =
+    rewards && rewards.stage === stage ? rewards.groups : NO_LEDGER_GROUPS;
   const usesPositions = stage !== 'distributed';
   const isStageLoading =
     (!isStageLoaded && (isLoading || Boolean(rewards))) ||
@@ -152,6 +166,21 @@ function BasicRewardsTab({
   const isUnavailable =
     isLedgerUnavailable || (usesPositions && isPositionsUnavailable);
   const emptyTitle = intl.formatMessage({ id: EMPTY_TITLE_BY_STAGE[stage] });
+  const positionGroups =
+    stage === 'claimable' ? claimableGroups : pendingGroups;
+  const hasNothingToList = useMemo(
+    () =>
+      mergeRewardGroups({ positionGroups, ledgerGroups: groups }).length === 0,
+    [groups, positionGroups],
+  );
+  const saysPositionsFailed = Boolean(
+    onRetryPositions &&
+    usesPositions &&
+    isPositionsUnavailable &&
+    !isLedgerUnavailable &&
+    !isStageLoading &&
+    hasNothingToList,
+  );
 
   let content: React.ReactNode;
   if (stage === 'claimable') {
@@ -205,6 +234,12 @@ function BasicRewardsTab({
         <EarnAccountMarketsError
           onRetry={onRetryLedger}
           testID="earn-rewards-retry"
+        />
+      ) : null}
+      {saysPositionsFailed && onRetryPositions ? (
+        <EarnAccountMarketsError
+          onRetry={onRetryPositions}
+          testID="earn-rewards-positions-retry"
         />
       ) : null}
       {content}

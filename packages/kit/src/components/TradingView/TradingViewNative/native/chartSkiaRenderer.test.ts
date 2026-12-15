@@ -418,6 +418,41 @@ describe('TradingViewNative Skia scene renderer', () => {
     expect(getTradingViewNativeSkiaPriceAxisLabelWidth('', font, 8)).toBe(0);
   });
 
+  it.each([65.6, 93])(
+    'centers the fixed-size logo within a %s point watermark rect',
+    (width) => {
+      const height = (width * 25) / 82;
+      const resources = createResources();
+      resources.watermarkSvg = {
+        __typename__: 'SVG',
+        width: () => 82,
+        height: () => 25,
+        dispose: jest.fn(),
+        [Symbol.dispose]: jest.fn(),
+      };
+      mockBuildTradingViewNativeChartScene.mockReturnValueOnce(
+        createScene({
+          commands: [
+            {
+              kind: 'watermark',
+              opacity: 0.12,
+              rect: { x: 100 - width / 2, y: 50 - height / 2, width, height },
+            },
+          ],
+        }),
+      );
+
+      createPicture(resources);
+
+      expect(mockCanvas.translate).toHaveBeenCalledWith(59, 37.5);
+      expect(mockCanvas.drawSvg).toHaveBeenCalledWith(
+        resources.watermarkSvg,
+        82,
+        25,
+      );
+    },
+  );
+
   it.each(['B', 'S'] as const)(
     'draws %s as a centered vector without font metrics or reparsing on redraw',
     (label) => {
