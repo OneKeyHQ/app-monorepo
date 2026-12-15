@@ -1584,17 +1584,37 @@ const FILE_SIGNAL_RULES = [
   ],
 ];
 
+// GitHub can omit a large patch while still returning its path and counts.
+function missingSourcePatch(file, patch, meta) {
+  if (
+    TEST_FILE_RE.test(file) ||
+    patch?.isDeletedFile ||
+    meta?.status === 'removed' ||
+    meta?.changeType === 'DELETED' ||
+    (meta?.additions === 0 && meta?.deletions === 0)
+  )
+    return false;
+  const source =
+    JS_SOURCE_FILE_RE.test(file) ||
+    NATIVE_SOURCE_FILE_RE.test(file) ||
+    HTML_SOURCE_FILE_RE.test(file);
+  return (
+    source &&
+    (!patch?.hunkLines.length ||
+      patch.added < (meta?.additions ?? 0) ||
+      patch.deleted < (meta?.deletions ?? 0))
+  );
+}
+
 function extractArchFacts(prContext, { repoRoot = null } = {}) {
   const diffFiles = parsePrDiff(prContext.diffText || '');
-  const contextFiles = Array.isArray(prContext.files)
-    ? prContext.files.map((item) =>
-        normalizePath(typeof item === 'string' ? item : item?.path || ''),
-      )
-    : [];
-  const changedFiles = uniq([
-    ...diffFiles.map((file) => file.path),
-    ...contextFiles,
-  ]);
+  const contextFiles = new Map();
+  for (const item of Array.isArray(prContext.files) ? prContext.files : []) {
+    const file = normalizePath(typeof item === 'string' ? item : item?.path);
+    if (file) contextFiles.set(file, item);
+  }
+  const patches = new Map(diffFiles.map((file) => [file.path, file]));
+  const changedFiles = uniq([...patches.keys(), ...contextFiles.keys()]);
   const addedFiles = diffFiles
     .filter((file) => file.isNewFile)
     .map((file) => file.path);
@@ -1625,6 +1645,11 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     repoRoot,
     prContext.headRefOid ?? prContext.headSha,
   );
+  for (const file of changedFiles) {
+    if (missingSourcePatch(file, patches.get(file), contextFiles.get(file))) {
+      scan.recordGap('source_patch_missing', file);
+    }
+  }
   const { changed: scriptSources, selected } = scriptTemplateScanner(
     productionFiles,
     scan,

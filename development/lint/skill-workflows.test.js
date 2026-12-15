@@ -989,6 +989,39 @@ fi
     },
   );
 
+  it('excludes patch-equivalent fixes from a divergent release cut', () => {
+    temporaryDirectory('onekey-release-diff-', (directory) => {
+      const { base, git, worktree } = preparedReleaseFixture(directory);
+      const commit = (file, message) => {
+        writeFiles(worktree, { [file]: message });
+        git(['add', file]);
+        git(['commit', '-qm', message]);
+        return git(['rev-parse', 'HEAD']).toString().trim();
+      };
+      const cut = commit('fix.txt', 'Shipped (#101)');
+      git(['switch', '--quiet', '-c', 'next-release', base]);
+      git(['cherry-pick', '--no-commit', cut]);
+      git(['commit', '-qm', 'Backport (#102)']);
+      const tip = commit('new.txt', 'New (#103)');
+      const args = [
+        'log',
+        '--cherry-pick',
+        '--right-only',
+        '--no-merges',
+        '--oneline',
+      ];
+      expect(skill('bundle-release', 'references/rules/publish.md')).toContain(
+        `git ${args.join(' ')} "$base_sha...$commit_sha"`,
+      );
+      const subjects = (baseline) =>
+        git([...args, `${baseline}...${tip}`])
+          .toString()
+          .match(/#\d+/g);
+      expect(subjects(cut)).toEqual(['#103']);
+      expect(subjects(base)).toEqual(['#103', '#102']);
+    });
+  });
+
   function typeCheck(directory) {
     // This compilation is limited to the synthetic repository's caller and dependency.
     const result = spawnSync(

@@ -37,7 +37,7 @@ const {
 } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
-const REVIEW_EVIDENCE_VERSION = 15;
+const REVIEW_EVIDENCE_VERSION = 16;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -2234,7 +2234,12 @@ function collectPrContext(repository, prNumber) {
     );
     const pullFiles = pages.flat();
     diffText = buildDiffFromPullFiles(pullFiles);
-    files = pullFiles.map((entry) => ({ path: entry.filename }));
+    files = pullFiles.map(({ filename, status, additions, deletions }) => ({
+      path: filename,
+      status,
+      additions,
+      deletions,
+    }));
   }
   const current = view('baseRefOid,headRefOid');
   if (

@@ -467,6 +467,23 @@ test('limits OBS-02 to OneKey runtime code even in a mixed diff', async () => {
   assert.equal(item.diffAnchor.path, runtime);
 });
 
+test('includes runtime Tamagui modules without broadening OBS-02 to build configs', () => {
+  const runtime = ['tamagui.config.ts', 'tamagui.animations.native.ts'].map(
+    (name) => `packages/components/${name}`,
+  );
+  const files = [...runtime, 'packages/components/babel.config.js'];
+  const facts = extractArchFacts({
+    diffText: files
+      .map((file) => scanLineDiff(file, ['console.log(theme);'], [1]))
+      .join('\n'),
+  });
+  assert.deepEqual(facts.signals.rawConsoleFiles, runtime);
+  assert.deepEqual(
+    selectTriggeredRules(facts).find(({ id }) => id === 'OBS-02')?.files,
+    runtime,
+  );
+});
+
 test('rejects a model OBS-02 anchored to a release tool in a client logging diff', async () => {
   const tool = 'tools/logger.cjs';
   const quote = 'console.error(error.message);';
@@ -1137,6 +1154,51 @@ test('uses conservative diff fallbacks and never exposes paths in coverage diagn
   );
   assert.equal(summary.scanCoverageStatus, 'incomplete');
   assert.equal(gateSignals.recommendedAction, 'block_hard_redline');
+});
+
+test('defers prior findings when the files API provides only patch headers', async () => {
+  const file = 'packages/kit/src/theme.ts';
+  const analyze = (facts, cache) =>
+    analyzeArchWithModel(facts, selectTriggeredRules(facts), {
+      apiKey: '',
+      layerAOnly: true,
+      cache,
+    });
+  const previous = await analyze(
+    extractArchFacts({
+      diffText: scanLineDiff(file, ['console.log(theme);'], [1]),
+    }),
+  );
+  const header = `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}`;
+  const missing = extractArchFacts({ diffText: header });
+  assert.deepEqual(missing.scanCoverage.reasons, [
+    { reason: 'source_patch_missing', count: 1 },
+  ]);
+  assert.ok(missing.scanAffectedPaths.has(file));
+  const degraded = await analyze(missing, previous);
+  assert.equal(
+    degraded.ledger.find(({ ruleId }) => ruleId === 'OBS-02').state,
+    'DEFERRED',
+  );
+  assert.ok(!degraded.gateSignals.resolvedFixes.includes('OBS-02'));
+
+  const files = [
+    { path: file, additions: 0, deletions: 0 },
+    { path: 'removed.ts', status: 'removed', additions: 0, deletions: 1 },
+    { path: 'notes.md', additions: 1 },
+  ];
+  assert.equal(
+    extractArchFacts({ files, diffText: header }).scanCoverage.status,
+    'complete',
+  );
+  files.push({ path: 'omitted.swift', additions: 1 });
+  const partial = extractArchFacts({ files, diffText: header });
+  assert.deepEqual([...partial.scanAffectedPaths], ['omitted.swift']);
+  const truncated = extractArchFacts({
+    files: [{ path: file, additions: 2 }],
+    diffText: scanLineDiff(file, ['run();'], [1]),
+  });
+  assert.ok(truncated.scanAffectedPaths.has(file));
 });
 
 test('invalidates complete and degraded caches and rechecks deferred findings after recovery', async (t) => {

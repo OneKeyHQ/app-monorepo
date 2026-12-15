@@ -56,7 +56,18 @@ function isClientRuntimeFile(file) {
     return false;
   if (file === 'background.js') return true;
   const [root, project, entry, child] = file.split('/');
-  if (root === 'packages') return entry === 'src' || entry === 'colors';
+  if (root === 'packages') {
+    // Provider loads the theme and its platform animation modules at runtime.
+    return (
+      entry === 'src' ||
+      entry === 'colors' ||
+      (project === 'components' &&
+        !child &&
+        /^tamagui\.(?:config|animations)(?:\.(?:native|web|ios|android|desktop|ext))?\.[jt]sx?$/.test(
+          entry,
+        ))
+    );
+  }
   if (root !== 'apps' || project === 'cli' || project === 'playground')
     return false;
   if (!child)

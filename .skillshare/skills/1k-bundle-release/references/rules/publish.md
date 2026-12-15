@@ -56,17 +56,18 @@ This is the last code-change commit. It becomes the `commit` field in RELEASES.j
 
 ### Included PRs
 
-Use the verified baseline and pinned release tip:
+Compare patches against the verified baseline. A cut branch can contain the
+same fixes under different commit IDs.
 
 ```bash
-git log $base_sha..$commit_sha --oneline
+git log --cherry-pick --right-only --no-merges --oneline "$base_sha...$commit_sha"
+git log --right-only --merges --oneline "$base_sha...$commit_sha"
 ```
 
-Extract PR numbers from commit messages (handles both merge and squash formats):
-
-```bash
-git log $base_sha..$commit_sha --format="%s" | grep -oE '#[0-9]+' | sort -u
-```
+Collect PR numbers from the first list. For merge PRs, include the merge number
+only when its changes contribute a remaining patch or a new conflict resolution.
+Check the net diff and prior `RELEASES.json` entries for squashes and reverts.
+Deduplicate the included PRs and use that list for release notes.
 
 ### Sequence number
 
