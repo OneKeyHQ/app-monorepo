@@ -1,4 +1,4 @@
-/* cspell:words basehead gpgsig */
+/* cspell:words gpgsig */
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -159,40 +159,6 @@ function checkSignatures(commits) {
   console.log(`Checked signatures on ${commits.length} commit(s).`);
 }
 
-async function checkPullRequest(github, context) {
-  const pr = context.payload?.pull_request;
-  const base = pr?.base?.sha;
-  const head = pr?.head?.sha;
-  if (!isCommitSha(base) || !isCommitSha(head)) {
-    throw comparisonError('Event base or head SHA is missing or invalid.');
-  }
-
-  const pages = [];
-  try {
-    // SHA-pinned comparison includes merges and keeps the range fixed across pages.
-    for await (const { data } of github.paginate.iterator(
-      github.rest.repos.compareCommitsWithBasehead,
-      { ...context.repo, basehead: `${base}...${head}`, per_page: 100 },
-    )) {
-      pages.push({
-        total: data?.total_commits,
-        commits: Array.isArray(data?.commits)
-          ? data.commits.map((commit) => ({
-              sha: commit?.sha,
-              verified: commit?.commit?.verification?.verified,
-              reason: commit?.commit?.verification?.reason,
-            }))
-          : undefined,
-      });
-    }
-  } catch {
-    throw comparisonError(
-      `Could not read Compare API page ${pages.length + 1}.`,
-    );
-  }
-  checkSignatures(prCommits(pages, head));
-}
-
 function main() {
   if (process.env.GITHUB_EVENT_NAME === 'schedule') {
     console.log('No PR commits to check on scheduled runs.');
@@ -208,13 +174,9 @@ function main() {
   checkSignatures(localCommits(process.env.ONEKEY_SIGNATURE_BASE));
 }
 
-if (require.main === module) {
-  try {
-    main();
-  } catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
+try {
+  main();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
 }
-
-module.exports = { checkPullRequest };

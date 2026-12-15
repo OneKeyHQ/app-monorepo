@@ -182,6 +182,7 @@ export function EarnPhoneHomePage({
   onOpenPortfolio,
   loansContent,
   onOpenLoans,
+  earnRequestAt,
   loansRequestAt,
   openCategoryRequest,
   onCategoryRequestHandled,
@@ -208,6 +209,8 @@ export function EarnPhoneHomePage({
    */
   loansContent?: ReactNode;
   onOpenLoans?: () => void;
+  /** The extension opened the plain home: select the Earn tab. */
+  earnRequestAt?: number;
   /** A link asked for the borrow side: the Loans tab opens */
   loansRequestAt?: number;
   /** Compare all asked for one kind's list (P466) */
@@ -512,6 +515,11 @@ export function EarnPhoneHomePage({
     },
     [hasLoansTab, onOpenLoans],
   );
+  useEffect(() => {
+    if (earnRequestAt !== undefined) {
+      setTab('earn');
+    }
+  }, [earnRequestAt]);
   // A link that asked for the borrow side opens the Loans tab (acceptance 9)
   useEffect(() => {
     if (!loansRequestAt || isEarnHomeRequestAnswered('loans', loansRequestAt)) {
