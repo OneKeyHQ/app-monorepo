@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { useCallback } from 'react';
 
+// oxlint-disable-next-line no-restricted-imports -- Write-only tracker map update avoids subscribing to atom changes.
 import { useSetAtom } from 'jotai';
 import { cloneDeep, isEqual } from 'lodash';
 

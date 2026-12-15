@@ -1,3 +1,4 @@
+// oxlint-disable-next-line no-restricted-imports -- Test the actual SDK schema.
 import { DataManager } from '@onekeyfe/hd-core';
 import { Root } from 'protobufjs/light';
 

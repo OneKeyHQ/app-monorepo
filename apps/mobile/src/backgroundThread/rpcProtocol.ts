@@ -34,6 +34,12 @@ export type IBackgroundThreadServiceCallRequest = {
   sync: boolean;
 };
 
+export function isNotificationServiceMethod(
+  method: string | undefined,
+): boolean {
+  return method?.startsWith('serviceNotification.') === true;
+}
+
 export type IBackgroundThreadBridgeCallRequest = {
   type: 'bridge-call';
   payload: IJsBridgeMessagePayload;

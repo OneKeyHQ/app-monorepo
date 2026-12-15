@@ -307,6 +307,41 @@ describe('background thread RPC handler', () => {
   });
 
   it.each([
+    'serviceNotification.handleColdStartByNotification',
+    'serviceNotification.getPendingNotificationClick',
+    'serviceNotification.confirmNotificationClick',
+    'serviceNotification.requestOpenSupportConversation',
+  ])(
+    'preserves failure propagation without logging notification data for %s',
+    async (method) => {
+      const { setBackgroundThreadRequestExecutor } =
+        await import('./setupBackgroundThreadRPCHandler');
+      const privateText = 'Synthetic private title, body and account URL';
+      const error = new Error(privateText);
+      setBackgroundThreadRequestExecutor(() => Promise.reject(error));
+      mockNativeLoggerWrite.mockClear();
+      mockSharedRPCWrite.mockClear();
+
+      dispatchServiceRequest('notification-failure', method, [
+        { title: privateText },
+      ]);
+      await flushRequest();
+
+      expect(getResponse('notification-failure')).toMatchObject({
+        ok: false,
+        error: { message: privateText },
+      });
+      expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+        'error',
+        expect.stringContaining('message=notification-rpc-failure'),
+      );
+      expect(JSON.stringify(mockNativeLoggerWrite.mock.calls)).not.toContain(
+        privateText,
+      );
+    },
+  );
+
+  it.each([
     ['serviceSend.signAndSendTransaction', true],
     ['serviceSend.batchSignAndSendTransaction', false],
   ])(
