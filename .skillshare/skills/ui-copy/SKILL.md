@@ -1,6 +1,6 @@
 ---
 name: ui-copy
-description: 编写、精简或审查中英文界面文案：按钮、标题、表单、报错、空状态、toast、确认弹窗、设置项和 i18n 源文案，以及给产品内 AI 生成文案写约束。用于“改下文案”“这个报错怎么写”“界面字太多”“去 AI slop”“审一下这些 key”。长段落的 Slack、文档和文章交给 chinese-writing；翻译交给 gemini-translate。
+description: 编写、精简或审查中英文界面文案（按钮、标题、表单、报错、弹窗、i18n 源文案及产品内 AI 文案约束），用于改文案、审 key、去 AI slop。
 disable-model-invocation: true
 ---
 

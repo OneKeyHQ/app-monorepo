@@ -70,7 +70,12 @@ jobs:
             exit 0
           fi
           BRIEF_DIR=$(mktemp -d "$RUNNER_TEMP/pr-arch-brief.XXXXXX")
-          for script in agent-github-review.js arch-brief-rules.js pr-arch-brief.js; do
+          scripts=(agent-github-review.js arch-brief-rules.js pr-arch-brief.js)
+          # Older base revisions still contain the scanner in pr-arch-brief.js.
+          if git cat-file -e "origin/$PR_BASE:development/scripts/arch-brief-evidence.js" 2>/dev/null; then
+            scripts+=(arch-brief-evidence.js)
+          fi
+          for script in "${scripts[@]}"; do
             git show "origin/$PR_BASE:development/scripts/$script" > "$BRIEF_DIR/$script"
           done
           CACHE_ARGS=()

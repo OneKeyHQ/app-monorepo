@@ -17,6 +17,7 @@ import {
   ECoreApiExportedSecretKeyType,
   type ICoreCredentialsInfo,
 } from '@onekeyhq/core/src/types';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   DEFAULT_VERIFY_STRING,
   WALLET_TYPE_HD,
@@ -101,10 +102,12 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
     const credential = JSON.parse(credentialText);
     if (v4dbCredential.id.startsWith('imported-')) {
       const credentialImported = credential as IV4DBImportedCredentialRaw;
+      const kdfParams = getPbkdf2KdfParamsForNonDbTx();
       const privateKey = bufferUtils.bytesToHex(
         await decryptAsync({
           password: encodedPassword,
           data: credentialImported.privateKey,
+          ...kdfParams,
         }),
       );
       const v4account = await v4dbHubs.v4localDb.getRecordById({
@@ -123,6 +126,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
             privateKey,
           },
           password: encodedPassword,
+          ...kdfParams,
         }),
       };
       const { deriveInfo } =
@@ -195,6 +199,7 @@ export class V4MigrationForAccount extends V4MigrationManagerBase {
       const entropy = await decryptAsync({
         password: encodedPassword,
         data: credentialHD.entropy,
+        ...getPbkdf2KdfParamsForNonDbTx(),
       });
       const wallet = await v4dbHubs.v4localDb.getRecordById({
         name: EV4LocalDBStoreNames.Wallet,

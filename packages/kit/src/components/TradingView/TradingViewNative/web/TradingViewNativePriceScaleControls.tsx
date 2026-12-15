@@ -17,6 +17,8 @@ interface ITradingViewNativePriceScaleControlsProps {
   onLogScalePress: () => void;
   priceAxisWidth: number;
   priceScaleMode: ITradingViewNativePriceScaleMode;
+  /** Room at the right of the axis that holds something else, e.g. a rail. */
+  rightInset?: number;
   testID?: string;
 }
 
@@ -30,15 +32,19 @@ export function TradingViewNativePriceScaleControls({
   onLogScalePress,
   priceAxisWidth,
   priceScaleMode,
+  rightInset = 0,
   testID,
 }: ITradingViewNativePriceScaleControlsProps) {
   const testIDPrefix = testID
     ? `${testID}-price-scale`
     : 'trading-view-native-price-scale';
-  const layout = getTradingViewNativePriceScaleControlsLayout(priceAxisWidth, {
-    mainChartBottomInset,
-    sizing: PRICE_SCALE_CONTROL_COMPACT_SIZING,
-  });
+  const layout = getTradingViewNativePriceScaleControlsLayout(
+    priceAxisWidth - rightInset,
+    {
+      mainChartBottomInset,
+      sizing: PRICE_SCALE_CONTROL_COMPACT_SIZING,
+    },
+  );
 
   if (!layout) {
     return null;
@@ -52,7 +58,7 @@ export function TradingViewNativePriceScaleControls({
     <XStack
       testID={`${testIDPrefix}-controls`}
       position="absolute"
-      right={layout.right}
+      right={layout.right + rightInset}
       bottom={layout.bottom}
       zIndex={2}
       width={layout.width}
