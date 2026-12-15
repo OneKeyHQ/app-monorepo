@@ -502,6 +502,19 @@ public final class MarketWidgetContractTest {
     }
 
     @Test
+    public void narrowSingleCardsKeepRoomForTheTickerAndDailyChange() {
+        // 130dp minimum card: the ticker keeps a few characters and the change keeps its room.
+        assertEquals(28f, MarketWidgetProvider.singleSymbolMaxWidth(130f, 1f), 0.01f);
+        // At large font sizes the ticker floor grows so at least one character stays visible.
+        assertEquals(32f, MarketWidgetProvider.singleSymbolMaxWidth(130f, 2f), 0.01f);
+        // Typical cards keep the full 68dp ticker at the default font size.
+        assertEquals(68f, MarketWidgetProvider.singleSymbolMaxWidth(180f, 1f), 0.01f);
+        // Larger fonts give the change more room before the ticker reaches its cap.
+        assertTrue(MarketWidgetProvider.singleSymbolMaxWidth(180f, 1.5f)
+            < MarketWidgetProvider.singleSymbolMaxWidth(180f, 1f));
+    }
+
+    @Test
     public void subCentPricesAndInvalidNumbersAreNotRoundedIntoZeroQuotes() {
         assertEquals("$0.0000000321", MarketWidgetProvider.price(new BigDecimal("0.0000000321"), Locale.US));
         assertEquals("<$0.000000000001", MarketWidgetProvider.price(new BigDecimal("1e-20"), Locale.US));

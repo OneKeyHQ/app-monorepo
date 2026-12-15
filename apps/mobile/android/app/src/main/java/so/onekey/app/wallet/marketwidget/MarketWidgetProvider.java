@@ -267,7 +267,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.market_widget_status, status.isEmpty() ? View.GONE : View.VISIBLE);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         manager.updateAppWidget(id, single
-            ? singleSizedViews(views, manager.getAppWidgetOptions(id)) : views);
+            ? singleSizedViews(context, views, manager.getAppWidgetOptions(id)) : views);
         MarketWidgetLog.event("render.submitted", "widgetId", id, "kind", single ? "single" : "list",
             "slotCount", assets.size(), "hasStatus", !status.isEmpty(), "privacyMasked", configuration.privacyMasked);
     }
@@ -287,8 +287,30 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         return Math.min(height, width * 8f / 7f);
     }
 
-    private static RemoteViews singleSizedViews(RemoteViews views, Bundle options) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return views;
+    /**
+     * The symbol's maximum width on a single card of the given width: what is left after the
+     * padding, the edit button and room for the daily change, which grows with the font scale.
+     * The floor grows with the font scale so the ticker keeps at least one character and the
+     * ellipsis; the change then shrinks its text into the rest.
+     */
+    static float singleSymbolMaxWidth(float cardWidthDp, float fontScale) {
+        float scale = Math.max(1f, fontScale);
+        float content = cardWidthDp - 32f - 28f - 4f;
+        return Math.max(Math.max(28f, 16f * scale), Math.min(68f, content - 40f * scale));
+    }
+
+    private static void applySingleWidth(Context context, RemoteViews views, float cardWidthDp) {
+        float density = context.getResources().getDisplayMetrics().density;
+        float fontScale = context.getResources().getConfiguration().fontScale;
+        views.setInt(R.id.market_widget_symbol_1, "setMaxWidth",
+            Math.round(singleSymbolMaxWidth(cardWidthDp, fontScale) * density));
+    }
+
+    private static RemoteViews singleSizedViews(Context context, RemoteViews views, Bundle options) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            applySingleWidth(context, views, options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 140));
+            return views;
+        }
         List<SizeF> sizes = options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
         if (sizes == null || sizes.isEmpty()) {
             // Older launchers only expose the portrait and landscape bounds.
@@ -306,9 +328,11 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             sized.setViewLayoutHeight(R.id.market_widget_root,
                 singleCardHeight(size.getWidth(), size.getHeight()),
                 TypedValue.COMPLEX_UNIT_DIP);
+            applySingleWidth(context, sized, size.getWidth());
             layouts.put(size, sized);
             if (layouts.size() == 16) break;
         }
+        if (layouts.isEmpty()) applySingleWidth(context, views, 140);
         return layouts.isEmpty() ? views : new RemoteViews(layouts);
     }
 

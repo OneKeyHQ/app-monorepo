@@ -16,14 +16,10 @@
             <TextView android:id="@+id/market_widget_closed" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:textSize="11sp" android:textColor="@color/market_widget_secondary" android:text="@string/market_widget_market_closed" android:visibility="gone" />
         </LinearLayout>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal">
-            <!-- The wrap_content row keeps the change beside a short symbol; on narrow cards the
-                 symbol ellipsizes first so the change and edit always stay visible. -->
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
-                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
-                    <TextView android:id="@+id/market_widget_symbol_1" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:maxWidth="68dp" android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textColor="@color/market_widget_foreground" android:text="BTC" />
-                    <TextView android:id="@+id/market_widget_change_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp" android:maxLines="1" android:textSize="14sp" android:textColor="@color/market_widget_secondary" android:text="—" />
-                </LinearLayout>
-            </LinearLayout>
+            <!-- The provider caps the symbol per card width and font scale so the change keeps
+                 room on narrow cards; the change shrinks its text before it truncates. -->
+            <TextView android:id="@+id/market_widget_symbol_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="68dp" android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textColor="@color/market_widget_foreground" android:text="BTC" />
+            <TextView android:id="@+id/market_widget_change_1" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="4dp" android:maxLines="1" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="7sp" android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp" android:textSize="14sp" android:textColor="@color/market_widget_secondary" android:text="—" />
             <ImageView android:id="@+id/market_widget_configure" android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="4dp" android:paddingStart="6dp" android:paddingEnd="6dp" android:paddingTop="6dp" android:paddingBottom="6dp" android:src="@drawable/market_widget_edit" android:contentDescription="@string/market_widget_configure" />
         </LinearLayout>
         <TextView android:id="@+id/market_widget_price_1" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:maxLines="1" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="16sp" android:autoSizeMaxTextSize="24sp" android:autoSizeStepGranularity="1sp" android:textSize="24sp" android:textColor="@color/market_widget_foreground" android:text="—" />
