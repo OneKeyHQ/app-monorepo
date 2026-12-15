@@ -104,6 +104,10 @@ async function saveSettings() {
     }
     isSaving = false;
     if (epoch !== identityEpoch) {
+      // Edits made under the new identity waited for this save to finish.
+      if (hasPendingSave()) {
+        void saveSettings();
+      }
       return;
     }
     if (hasPendingSave()) {
@@ -119,6 +123,9 @@ async function saveSettings() {
     // The service already shows the error toast.
     isSaving = false;
     if (epoch !== identityEpoch) {
+      if (hasPendingSave()) {
+        void saveSettings();
+      }
       return;
     }
     if (confirmedSettings) {
