@@ -632,6 +632,7 @@ function FlowStage({
               fill="transparent"
               style={onSelectQuote ? { cursor: 'pointer' } : undefined}
               onMouseEnter={() => onHoverQuote(index)}
+              onMouseLeave={() => onHoverQuote(undefined)}
               onClick={onSelectQuote ? () => onSelectQuote(index) : undefined}
             />
           ))}

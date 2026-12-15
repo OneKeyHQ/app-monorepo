@@ -909,6 +909,7 @@ function ChartStage({
               height={BAR_Y + BAR_H - guideTop + 2}
               fill="transparent"
               onMouseEnter={() => onHoverPart(index)}
+              onMouseLeave={() => onHoverPart(undefined)}
             />
           ))}
         </svg>
