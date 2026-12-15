@@ -348,6 +348,93 @@ describe('EvmVault Swap approval confirmation', () => {
   );
 });
 
+describe('EvmVault.getTokenApproveBalanceOnChain', () => {
+  const owner = '0x1111111111111111111111111111111111111111';
+  const spender = '0x3333333333333333333333333333333333333333';
+  const token = {
+    address: baseEncodedTx.to,
+    name: 'Test token',
+    symbol: 'TEST',
+    networkId: presetNetworksMap.base.id,
+    decimals: 2,
+    isNative: false,
+  };
+  const setup = (chainResult: string) => {
+    const vault = buildVault();
+    jest.spyOn(vault, 'getNetwork').mockResolvedValue(presetNetworksMap.base);
+    jest.spyOn(vault, 'getAccountAddress').mockResolvedValue(owner);
+    const sendProxyRequest = jest.fn().mockResolvedValue([chainResult]);
+    Object.defineProperty(vault, 'backgroundApi', {
+      value: {
+        serviceToken: { getToken: jest.fn().mockResolvedValue(token) },
+        serviceAccountProfile: { sendProxyRequest },
+      },
+    });
+    const approval = () =>
+      vault.buildEncodedTx({
+        approveInfo: { owner, spender, amount: '2', tokenInfo: token },
+      });
+    return { vault, sendProxyRequest, approval };
+  };
+
+  it('reads the token contract’s balanceOf for the signer, in the allowance’s units', async () => {
+    // 500 raw at 2 decimals
+    const { vault, sendProxyRequest, approval } = setup('0x01f4');
+    const encodedTx = await approval();
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBe('5');
+    expect(sendProxyRequest.mock.calls).toEqual([
+      [
+        {
+          isJsonRpc: true,
+          networkId: vault.networkId,
+          body: [
+            {
+              route: 'rpc',
+              params: {
+                method: 'eth_call',
+                params: [
+                  {
+                    to: token.address,
+                    data: `0x70a08231${owner.slice(2).padStart(64, '0')}`,
+                  },
+                  'latest',
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('reads nothing for a request another account signs', async () => {
+    const { vault, sendProxyRequest, approval } = setup('0x01f4');
+    const encodedTx = { ...(await approval()), from: spender };
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBeUndefined();
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing for a transaction that isn’t an approval', async () => {
+    const { vault, sendProxyRequest } = setup('0x01f4');
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx: { ...baseEncodedTx } }),
+    ).resolves.toBeUndefined();
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing back when the chain returns no balance', async () => {
+    const { vault, approval } = setup('0x');
+    const encodedTx = await approval();
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe('EvmVault.buildUnsignedTx nonce chaining', () => {
   it('assigns nonce prevNonce + 1 when prevNonce is 0', async () => {
     const vault = buildVault();

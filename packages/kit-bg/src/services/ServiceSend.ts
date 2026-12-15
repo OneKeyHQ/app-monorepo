@@ -1363,6 +1363,29 @@ class ServiceSend extends ServiceBase {
     });
   }
 
+  // What the signer holds of the token an approval is for, read on chain: an approval's Wallet balance choice. Nothing when
+  // it can't be read that way, and the choice is left out.
+  @backgroundMethod()
+  public async getTokenApproveBalanceOnChain(params: {
+    accountId: string;
+    networkId: string;
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<string | undefined> {
+    const { networkId, accountId, unsignedTx } = params;
+    if (!unsignedTx.encodedTx) {
+      return undefined;
+    }
+    try {
+      const vault = await vaultFactory.getVault({ networkId, accountId });
+      return await vault.getTokenApproveBalanceOnChain({
+        encodedTx: unsignedTx.encodedTx,
+      });
+    } catch (error) {
+      console.error('[ServiceSend.getTokenApproveBalanceOnChain]', error);
+      return undefined;
+    }
+  }
+
   @backgroundMethod()
   public async buildReplaceEncodedTx(params: {
     accountId: string;

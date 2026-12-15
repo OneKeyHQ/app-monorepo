@@ -201,35 +201,29 @@ function useUpdateApprovalAmount({
   );
 }
 
-// What the wallet holds of the token, read as today's editor reads it: the request's own figure when it carries one, else
-// fetched.
+// What the wallet holds of the token, read from the token's contract on chain for the account signing: never the request's
+// own figure or the token API's, neither of which the chain backs. Left out when it can't be read that way.
 function useApprovalWalletBalance({
   accountId,
   networkId,
-  approval,
 }: IApprovalAmountProps) {
-  const known = approval.balanceParsed;
-  const tokenAddress = approval.token.info.address;
+  const { store } = useSignatureConfirmContextData();
   const { result, isLoading } = usePromiseResult(
     async () => {
-      if (!isNil(known)) {
-        return known;
+      const unsignedTx = store?.get(unsignedTxsAtom())[0];
+      if (!unsignedTx) {
+        return undefined;
       }
-      const [details] =
-        await backgroundApiProxy.serviceToken.fetchTokensDetails({
-          networkId,
-          accountId,
-          contractList: [tokenAddress],
-        });
-      return details?.balanceParsed;
+      return backgroundApiProxy.serviceSend.getTokenApproveBalanceOnChain({
+        accountId,
+        networkId,
+        unsignedTx,
+      });
     },
-    [accountId, known, networkId, tokenAddress],
+    [accountId, networkId, store],
     { watchLoading: true },
   );
-  return {
-    balance: known ?? result,
-    isLoading: isNil(known) && isLoading !== false,
-  };
+  return { balance: result, isLoading: isLoading !== false };
 }
 
 // Wallet balance is one more amount to pick, beside the others: what the wallet holds, never the most an approval can be.
