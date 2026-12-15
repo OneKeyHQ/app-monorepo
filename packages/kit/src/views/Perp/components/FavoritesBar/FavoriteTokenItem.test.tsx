@@ -4,6 +4,7 @@ import { createContext } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, getDefaultStore } from 'jotai';
 
 import { CtxPriceDisplay, FavoriteTokenItem } from './FavoriteTokenItem';

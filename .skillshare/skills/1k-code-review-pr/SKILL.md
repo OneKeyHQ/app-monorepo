@@ -1,6 +1,7 @@
 ---
 name: 1k-code-review-pr
-description: Review OneKey PRs and diffs for security, correctness, concurrency, React/RN pitfalls, and repository-specific regressions. Use for code review or 审查 PR.
+description: Review OneKey PRs/diffs for security, correctness, concurrency, React/RN pitfalls, and repo regressions (审查 PR).
+disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Bash, WebFetch
 ---
 
@@ -57,17 +58,18 @@ or mark them not applicable; retain findings, evidence, scoring, and validation.
    you explicitly skip.
 4. **Scope & Triage** — Inspect the selected diff's changed files, change size,
    and load only the matching review modules from the triage table.
-5. **Context-Grounded Primary Review** — Read each changed file in full repo
-   context (not the diff in isolation), applying the PR-type focus areas and
-   relevant checks from `references/`.
-6. **Codex Cross-Review** — If Codex available, run full parallel review (see below)
+5. **Context-Grounded Primary Review** — Read each changed file in context
+   and its sibling platform implementations, including unchanged variants.
+   Trace which implementation each supported target loads, including fallbacks.
+   Compare guards and runtime assumptions before applying the PR-specific checks.
+6. **Codex Cross-Review** — Use the independent review process below when available and in scope.
 7. **PR Comment Analysis** — For a specified PR, fetch existing comments
    (bot + human) and analyze them against the reviewed source (see below)
 8. **Merge & Filter Findings** — Combine primary + Codex + PR comment findings,
    deduplicate, apply **Hard Negative Constraints** (auto-drop forbidden noise),
    and annotate confidence.
-9. **Score** — Rate the PR across 4 dimensions (see Scoring System). **This step is MANDATORY — every report MUST include the scoring table.**
-10. **Report** — Generate structured report using the unified format. **Follow the template exactly — every section is required.**
+9. **Score** — Apply the scoring system and the PR score gate where applicable.
+10. **Report** — Use the reporting guidance below for the requested scope.
 11. **GH Comment** — When publishing is authorized for this PR, post qualifying
     inline comments (score-driven via `review-score-gate.js`) without
     reconfirming. Otherwise return findings locally.
@@ -78,36 +80,16 @@ both can auto-fix worktree files. For remote status use `--profile ci --pr <N>`
 
 ## Codex Cross-Review Integration
 
-Check if Codex is available by confirming the `codex:codex-rescue` subagent type can be dispatched. If uncertain, invoke `/codex:setup` to check readiness.
-
-**If available:**
-1. Dispatch a full independent review to Codex via `Agent(subagent_type="codex:codex-rescue")`:
-   ```
-   Agent(
-     subagent_type = "codex:codex-rescue",
-     prompt = "Review this PR diff for the OneKey crypto wallet monorepo. Focus on:
-   - Security vulnerabilities (secret leakage, auth bypass, supply-chain risks)
-   - Runtime bugs (race conditions, null safety, memory leaks)
-   - Architecture violations (import hierarchy, cross-platform issues)
-   - Code quality (hooks safety, error handling, performance)
-   Report each finding with: file:line, severity (Critical/High/Medium/Low), description, fix suggestion.
-
-   Diff:
-   ${FULL_DIFF}"
-   )
-   ```
-2. Parse Agent result for structured findings
-3. Merge into primary review:
-   - **Both found same issue** → Mark `{Cross-validated ✅}`; assign confidence from evidence, not agreement alone
-   - **Codex-only finding** → Include with tag `[Codex]`, review manually to assign confidence
-   - **Primary-only finding** → Include normally
-4. Add a **Codex 交叉验证摘要** table in the report (see report template)
-
-**If unavailable:** Skip silently. Set "Codex 交叉验证: ⏭️ 未启用" in the report header. Do NOT mention Codex anywhere else.
+When an independent Codex reviewer is available, give it the same reviewed
+snapshot, scope and read-only constraints. Ask for file and line, priority,
+execution path, impact and suggested fix. Cover security, runtime boundaries,
+concurrency, architecture and React Native regressions. Verify findings against
+source and deduplicate them. Record disagreements and the evidence that resolves
+them. Skip unavailable reviewers and never claim cross-validation without it.
 
 ## PR Comment Analysis
 
-Collect ALL existing comments on the PR — bot and human — then analyze each with your local codebase context. You have full source access, type system, and dependency graph; most commenters only saw the diff. Use this asymmetry.
+Check human and bot comments against the reviewed base and head.
 
 ### Fetching All Comments
 
@@ -115,7 +97,7 @@ Use `gh api` to get full user metadata (including `type` field for bot detection
 
 ```bash
 # Top-level PR reviews (review bodies)
-gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews \
+gh api --paginate repos/{owner}/{repo}/pulls/{pr_number}/reviews \
   --jq '[.[] | select(.body != "") | {author: .user.login, is_bot: (.user.type == "Bot"), body: .body, state: .state, association: .author_association}]'
 
 # Inline review comments (file:line annotations)
@@ -123,13 +105,13 @@ gh api --paginate --slurp 'repos/{owner}/{repo}/pulls/{pr_number}/comments?per_p
   --jq 'flatten | [.[] | {id, in_reply_to_id, original_commit_id, author: .user.login, is_bot: (.user.type == "Bot"), path: .path, line: .line, body: .body, association: .author_association}]'
 
 # General PR comments (issue-level)
-gh api repos/{owner}/{repo}/issues/{pr_number}/comments \
+gh api --paginate repos/{owner}/{repo}/issues/{pr_number}/comments \
   --jq '[.[] | {author: .user.login, is_bot: (.user.type == "Bot"), body: .body, association: .author_association}]'
 ```
 
 **Bot detection** — use the `user.type == "Bot"` field from GitHub API, not hardcoded username lists. This automatically covers any bot (current and future) without maintenance.
 
-If no comments exist, set "PR 评论分析: ⏭️ 无评论" in the report header and skip this section.
+Omit comment analysis when no comments exist.
 
 ### Analysis Framework
 
@@ -142,21 +124,9 @@ For each substantive comment (skip empty approvals, CI status badges, pure forma
 | **❌ Noise** | Not an issue given full codebase context | Note in "评论误报分析" with brief explanation of why |
 | **📋 Already Covered** | Your primary review caught it | Record both sources; assess supporting evidence |
 
-**Your local advantages — use them aggressively:**
-- **Full source** — trace data flow across files, not just the diff
-- **Type system** — run `yarn tsc` (TypeScript 7 native), verify types end-to-end
-- **Architecture** — you know OneKey's import hierarchy and platform patterns
-- **Dependencies** — `yarn info`, changelogs, actual vulnerability reachability
-- **Runtime reasoning** — state flows, async lifecycles, race conditions
-
-When someone flags something vague, dig into the source to confirm or refute. When a comment misses context (e.g., a function is safely guarded upstream), explain why. When a comment is right, amplify with richer context.
-
-### Cross-Validation Rules
-
-- Comment + primary review agree → Mark `{Cross-validated ✅}`; verify the claim against the reviewed source before assigning confidence
-- Comment-only finding you confirm → Include at appropriate confidence with `[<author>]` tag
-- Comment-only finding you can't confirm or refute → Include as ⚪ Low with note
-- Comment you refute with evidence → Add to "评论误报分析" section
+Trace the affected callers and check both revisions. Distinguish an
+unverified lead from a finding. Note unresolved questions as evidence gaps.
+If multiple sources flag one issue, report it once with the relevant evidence.
 
 ### Security Comment Special Handling
 
@@ -165,7 +135,7 @@ For security-related comments (from bots like Snyk/Dependabot or from human revi
 - **License issues** — verify against OneKey's license policy
 - **Dependency alerts** — check if the flagged version is actually used (not just in lockfile)
 
-## PR Characterization & Dynamic Focus (MANDATORY FIRST STEP)
+## PR Characterization & Dynamic Focus
 
 Before inspecting individual lines, read the PR title, description, linked ticket, and changed file list to classify the PR into **one primary type**. Your review effort must concentrate on that type's highest-leverage risks rather than running a flat line-by-line nitpick pass:
 
@@ -202,9 +172,10 @@ NEVER report or post comments about any of the following **unless the PR's expli
 
 ## Script-Verified Characterization & Quantitative Score Gate
 
-Do not rely solely on prose discipline to enforce PR characterization, noise filtering, or publication thresholds. Emit structured findings and run `development/scripts/review-score-gate.js` to verify PR characterization against independent `--context` (`gh pr view --json number,title,body,headRefOid,labels,files`), compute each finding's `SignalScore (0–100)`, and output score-driven `publishPayload` + a `### 量化门禁评分附录` appendix.
+For a specified PR, emit structured findings and run `development/scripts/review-score-gate.js` to verify PR characterization against independent `--context` (`gh pr view --json number,title,body,headRefOid,labels,files`), compute each finding's `SignalScore (0–100)`, and output score-driven `publishPayload` + a `### 量化门禁评分附录` appendix.
 
 - Supports progressive rollout modes `--mode shadow | soft | strict` (default `soft`: fail-open `exit 0`, high-risk non-speculative P0 safety valve, and collapsible `<details>` audit drawer).
+- For the opt-in closed-thread shadow pilot, use `collect-context` before drafting to read explicit decisions from resolved threads, then evaluate with `--mode shadow --closed-thread-shadow`. Report the simulated actions locally. Skip the GH Comment step in this pilot.
 - See [references/score-gate.md](references/score-gate.md) for the exact CLI flags, `--context`/`--input` JSON schemas, `SignalScore` formula, and publishing thresholds.
 
 ## Triage: Which Checks to Run
@@ -221,37 +192,12 @@ List changed files from the selected PR or local diff and match:
 
 **Always check** regardless of file type:
 - Accidental file commits (`.DS_Store`, `.env`, `node_modules`)
-- Import hierarchy violations (see below)
+- Trace re-exports and CommonJS calls against [package overrides](../../../.oxlintrc.json) and [import fixtures](../../../development/lint/eslint.node-test.js).
 - Avoidable reimplementation when stable existing helpers, hooks, services, or components already cover the same behavior (see below)
 - PR description matches actual changes
-- Run relevant commands from [quick-commands.md]
+- Run relevant read-only checks from [quick commands](references/quick-commands.md)
 
-## Import Hierarchy (ALWAYS verify)
-
-```
-@onekeyhq/shared     <- FORBIDDEN to import from other OneKey packages
-    ↓
-@onekeyhq/components <- ONLY imports shared
-    ↓
-@onekeyhq/core       <- ONLY imports shared
-    ↓
-@onekeyhq/kit-bg     <- imports shared, core (NEVER components or kit)
-    ↓
-@onekeyhq/kit        <- imports shared, components, kit-bg
-    ↓
-apps/*               <- imports all
-```
-
-```bash
-# Inspect imports from the selected scope and source version
-review_diff --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' |
-  while IFS= read -r f; do
-    printf '%s\n' "$f"
-    review_file "$f" | rg -n 'from.*@onekeyhq'
-  done
-```
-
-## Existing Implementation Reuse (ALWAYS verify)
+## Existing Implementation Reuse
 
 For newly added helpers, hooks, services, components, constants, formatters, validators, or business logic:
 - Search the codebase for existing implementations with the same intent before accepting the new code.
@@ -269,8 +215,6 @@ For newly added helpers, hooks, services, components, constants, formatters, val
 | **Low** | Comments, type-only, formatting, tests, docs | Scan for anomalies |
 
 ## Scoring System
-
-**MANDATORY** — every report must include this scoring table, no exceptions.
 
 Rate the PR on 4 dimensions (1-10 each):
 
@@ -297,7 +241,7 @@ Rate the PR on 4 dimensions (1-10 each):
 
 ## Confidence Levels
 
-**MANDATORY** — every finding must use exactly one of these three emoji tags. Do NOT use percentages, do NOT use plain text like "高/中/低" without the emoji. Always use this exact format:
+Use one confidence per finding. The score gate also accepts `high`, `medium` and `low`.
 
 | Tag | Meaning | When to use |
 |-----|---------|-------------|
@@ -312,24 +256,8 @@ the issue. State missing conditions when evidence is incomplete.
 
 ## Auto-Fix Patches
 
-**MANDATORY for these categories** — if a finding matches one of these, you MUST include a diff patch:
-- `console.error/warn/log` → project logger (`defaultLogger`)
-- Missing optional chaining on nullable refs
-- Import hierarchy violations
-- Missing cleanup in useEffect
-- BigNumber type coercion (`Number(decimals)`)
-- Missing type in union type definitions
-
-**Format — always use this exact structure:**
-```markdown
-**Auto-fix:**
-\```diff
-- old code
-+ new code
-\```
-```
-
-For other findings where the fix is unambiguous and doesn't require business context, also include auto-fix. When in doubt, include it — it's more useful to have a suggested fix than not.
+Offer a small diff when the fix is unambiguous and verifiable against the
+reviewed code. Keep suggestions separate from edits.
 
 Do NOT generate auto-fix for:
 - Logic changes requiring business context understanding
@@ -354,120 +282,31 @@ authorized remote target. Publishing never authorizes source edits.
 For a P0 with incomplete evidence, explicitly state its confidence and the
 conditions that still require verification in the posted comment.
 
-1. List the qualifying findings that warrant PR comments
-2. Post them in the same turn as the report, using `ManagePullRequest` `post_comment` (path + line) when available, otherwise:
+Use the validated `publishPayload` for the specified repository and PR.
+Attach suggestions only to the relevant changed lines. If the head moved,
+revalidate the finding and anchor before publishing.
 
-```bash
-# Inline comment on specific file:line
-gh api repos/{owner}/{repo}/pulls/{pr_number}/comments \
-  --field body="**[P1] 问题标题**: 描述...
-
-**建议修复:**
-\`\`\`suggestion
-修复代码
-\`\`\`
-
-_— Auto-review by Claude_" \
-  --field path="path/to/file.tsx" \
-  --field line=42 \
-  --field side="RIGHT" \
-  --field commit_id="{PR_HEAD_SHA}"
-```
-
-**Rules:**
-- Resolve `{PR_HEAD_SHA}` from the specified PR; if its head changed since
-  review, recheck the affected finding and diff location before posting.
-- Post qualifying findings in the same turn when authorized for that PR
-- Only post findings meeting the comment threshold (see above)
-- Include auto-fix in `suggestion` block when available
-- Score-driven inline publishing: publish every finding that meets both the comment threshold (`P0` any confidence, or `P1` with `🔵 High` confidence) and the quantitative `SignalScore` bar — do not truncate real blockers with an arbitrary fixed comment cap
-- Silent pass: if no finding meets the comment threshold and `SignalScore` bar, do not manufacture low-value P2 comments to look busy — post zero inline comments
-- GitHub can only attach review comments to lines in the PR diff; if the real site is unchanged, comment on the nearest changed line and name the unchanged site in the body
-- If an existing inline thread already states the same issue, reply to that thread instead of opening a duplicate
+Publish all findings that meet both thresholds. If none qualify, post nothing.
+Keep unanchored findings in the summary unless the gate supplies a valid
+alternative anchor or routes to an existing thread. Avoid duplicate comments.
 
 ## Unified Report Format
 
-**CRITICAL: Follow this template exactly. Every section marked [REQUIRED] must appear in every report. Do not skip or reorder sections.**
+Report in Chinese. Lead with verified findings in priority order, or state
+that none were found. Identify the comparison, PR type, validation performed
+and outstanding risks. Give each finding a priority, confidence, file and line,
+trigger, impact, evidence and suggested fix. Distinguish new regressions from
+pre-existing behavior. Include relevant tests and any material disagreements.
 
-```markdown
-# PR #NUMBER 代码审查报告
-
-## 审查概要 [REQUIRED]
-- **PR 定性**: `[类型]` 一句话概括 PR 真实意图、本次审查重点（及主动跳过的低信号项）
-- **变更范围**: X 个文件, +Y / -Z 行
-- **风险等级**: Critical / High / Medium / Low
-- **涉及平台**: Extension / Mobile / Desktop / Web
-- **Codex 交叉验证**: ✅ 已启用 / ⏭️ 未启用
-- **PR 评论分析**: ✅ 已分析 (N 条评论, 其中 M 条来自 Bot) / ⏭️ 无评论
-
-## 评分 [REQUIRED — NEVER SKIP THIS SECTION]
-
-| 维度 | 得分 | 说明 |
-|------|------|------|
-| 🔒 安全性 | X/10 | 简要说明 |
-| 💎 代码质量 | X/10 | 简要说明 |
-| 🏛️ 架构合理性 | X/10 | 简要说明 |
-| ✅ 完整性 | X/10 | 简要说明 |
-| **总分** | **X.X/10** | **✅ 可直接合入 / ⚠️ 需修改后复审 / ❌ 建议打回** |
-
-## Codex 交叉验证摘要 [REQUIRED if Codex was used, OMIT if not]
-
-| 发现 | Primary | Codex | 状态 |
-|------|---------|-------|------|
-| 问题描述 | Yes/No | Yes/No | 交叉验证 / 仅 Primary / 仅 Codex |
-
-## PR 评论分析 [REQUIRED if comments exist, OMIT if none]
-
-| 来源 | 类型 | 发现 | 判定 | 说明 |
-|------|------|------|------|------|
-| Snyk | 🤖 Bot | 依赖漏洞 CVE-XXXX | ✅ Confirmed | 漏洞路径在 OneKey 中可达 |
-| @reviewer | 👤 Human | 缺少 null check | 🔍 Enriched | 实际需要在上游 hook 中处理 |
-| Devin | 🤖 Bot | 变量命名建议 | ❌ Noise | 命名符合项目规范 |
-
-### 评论误报分析 [OMIT if no noise findings]
-- **[来源] 误报**: 具体说明为什么这不是问题（引用源码上下文）
-
-## 发现的问题 [REQUIRED]
-
-### [P0] [🔵 High] 问题标题 {Cross-validated ✅}
-**文件**: `path/to/file.tsx:42`
-**类型**: 安全 / 构建 / 运行时 / 性能 / 规范
-**描述**: 问题是什么，为什么有风险
-**Auto-fix:**
-\```diff
-- old code
-+ new code
-\```
-
----
-
-### [P1] [🟠 Medium] 问题标题
-**文件**: `path/to/file.tsx:18`
-**类型**: 运行时
-**描述**: ...
-**修复建议**: ...
-
----
-
-## 修改清单 [REQUIRED]
-
-| 优先级 | 置信度 | 文件 | 类型 | 描述 | Auto-fix |
-|--------|--------|------|------|------|----------|
-| P0 | 🔵 High | file1.tsx:42 | 安全 | 描述 | ✅ |
-| P1 | 🟠 Medium | file2.tsx:18 | 运行时 | 描述 | — |
-
-## 测试建议 [REQUIRED]
-1. 测试场景
-2. 测试场景
-
-## GH 评论操作 [REQUIRED if qualifying findings exist, OMIT if none]
-报告每项问题的实际状态：已发布（附评论链接）、已有评论覆盖、仅本地输出或发布失败（说明原因）。
-仅在工具结果确认发布成功后，才标记为已发布。
-```
+Include the four dimension scores, total and verdict without repeating each
+finding in a second table. Preserve the score gate's structured inputs,
+`publishPayload` and generated appendix. If publishing is in scope, report
+each actual outcome with its link or failure reason. Claim publication only
+after tool confirmation. Omit empty sections and PR-only fields for local diffs.
 
 ## Priority Definitions
 
-**MANDATORY** — every finding must carry exactly one `P0`–`P2` tag as its priority. Do NOT use 高/中/低 or Critical/High/Medium/Low as finding priority labels.
+Use one priority per finding.
 
 | Priority | Criteria | Action |
 |----------|----------|--------|
@@ -477,18 +316,8 @@ _— Auto-review by Claude_" \
 
 Historical PR threads may still use the legacy 5-tier scale; when analyzing them, map old P1 → P0, old P2 → P1, old P3/P4 → P2.
 
-## Review Discipline
-
-- **Characterize before scanning** — identify what the PR is actually trying to achieve first; never audit a `revert` PR like a new feature or drown a cross-platform migration in local micro-edge-cases while missing structural divergence.
-- **Read the code** — don't just grep. Read each changed file and sibling platform files to understand intent and full repo context.
-- **No false positives or speculative questions** — only report issues you can prove from code; drop `[Confirm/Verify/Check ...]` guesses and low-signal noise.
-- **No style or a11y nitpicks** — focus on security, correctness, cross-platform architecture, reuse, and real performance regressions; never inject VoiceOver/TalkBack/Reduce Motion/focus-ring nitpicks on non-a11y PRs.
-- **Context matters** — understand why the code was written this way before suggesting changes.
-- **Reuse first** — before accepting new abstractions or duplicated business logic, search for existing local implementations and flag unnecessary reimplementation with concrete reuse targets.
-- **Prioritize** — 3 high-quality findings beats 20 marginal complaints.
-- **Review-fix growth** — Report every verified defect at its actual priority. Use `yarn check:bloat` to guide fix suggestions, including whether several findings share a lifecycle or module boundary that should be refactored together.
-- **Score honestly** — the score reflects reality, not diplomacy.
-- **Auto-fix aggressively** — when the fix is clear, always include a diff patch. Reviewers prefer actionable suggestions.
+Use `yarn check:bloat` to assess clustered findings and recommend a shared
+boundary fix. Report each verified defect at its actual priority.
 
 ## Reference Files
 

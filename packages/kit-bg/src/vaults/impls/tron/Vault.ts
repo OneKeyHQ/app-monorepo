@@ -126,6 +126,8 @@ const TRON_FREE_ENERGY_INVENTORY_TIMEOUT_MS = 3000;
 
 const INFINITE_AMOUNT_HEX =
   '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+// balanceOf(address)
+const TRC20_BALANCE_OF_SELECTOR = '0x70a08231';
 
 // What a TRON tx does, apart from when it was built: a rebuild keeps the
 // contract and only moves the ref block, the expiration and the timestamp.
@@ -1270,6 +1272,58 @@ export default class Vault extends VaultBase {
       }
     }
     return encodedTx;
+  }
+
+  // An approval's Wallet balance choice, read as the EVM vault reads it: the TRC-20 contract's balanceOf for the signer
+  // through the node's JSON-RPC eth_call rather than any service's figure, in the decimals the allowance is encoded with
+  // (_updateTokenApproveInfo). Nothing unless the request is the account's own approval.
+  override async getTokenApproveBalanceOnChain({
+    encodedTx,
+  }: {
+    encodedTx: IEncodedTxTron;
+  }): Promise<string | undefined> {
+    if (encodedTx.raw_data?.contract?.[0]?.type !== 'TriggerSmartContract') {
+      return undefined;
+    }
+    const owner = await this.getAccountAddress();
+    const actionFromContract = await this._buildTxActionFromContract({
+      encodedTx,
+    });
+    const tokenApprove =
+      actionFromContract?.action?.type === EDecodedTxActionType.TOKEN_APPROVE
+        ? actionFromContract.action.tokenApprove
+        : undefined;
+    // The node's JSON-RPC takes an address as its 20 bytes, without TRON's 41 prefix
+    const toRpcAddress = (address: string) =>
+      TronWeb.utils.address.toHex(address).replace(/^41/, '0x');
+    if (
+      !tokenApprove ||
+      !owner ||
+      toRpcAddress(tokenApprove.from) !== toRpcAddress(owner)
+    ) {
+      return undefined;
+    }
+    const data = `${TRC20_BALANCE_OF_SELECTOR}${defaultAbiCoder
+      .encode(['address'], [toRpcAddress(owner)])
+      .slice(2)}`;
+    const [raw] =
+      await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>({
+        networkId: this.networkId,
+        body: [
+          {
+            route: 'rpc',
+            params: {
+              method: 'eth_call',
+              params: [{ to: toRpcAddress(tokenApprove.to), data }, 'latest'],
+            },
+          },
+        ],
+      });
+    const balance = new BigNumber(raw);
+    if (!balance.isFinite() || balance.isNegative()) {
+      return undefined;
+    }
+    return balance.shiftedBy(-tokenApprove.decimals).toFixed();
   }
 
   async _updateNativeTokenAmount(params: {

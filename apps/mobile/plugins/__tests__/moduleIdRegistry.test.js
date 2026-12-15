@@ -28,6 +28,7 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 
 describe('moduleIdRegistry', () => {
   it.each([
+    'packages/kit-bg/src/services/ServiceNotification/NotificationClickDelivery.ts',
     'packages/kit/src/components/StockTokenDividend/index.tsx',
     'packages/kit/src/components/StockTokenDividend/multiplierChange.ts',
     'packages/kit/src/utils/findMarketStockTokenVariant.ts',

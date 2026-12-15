@@ -29,10 +29,19 @@ const glassPillStyle = {
 export function GlassButtonCapsule({
   children,
   circular = false,
-}: PropsWithChildren<{ circular?: boolean }>) {
+  flush = false,
+}: PropsWithChildren<{
+  circular?: boolean;
+  // The child fills the capsule itself, edge to edge: the glass reacts to a
+  // touch anywhere on it, so an inset would leave a ring that moves but
+  // doesn't press.
+  flush?: boolean;
+}>) {
   if (!isLiquidGlassAvailable()) {
     return <>{children}</>;
   }
+  let insetX: '$0' | '$1' | '$1.5' = circular ? '$1' : '$1.5';
+  if (flush) insetX = '$0';
   return (
     <GlassView isInteractive glassEffectStyle="regular" style={glassPillStyle}>
       <GlassHeaderProvider>
@@ -44,8 +53,8 @@ export function GlassButtonCapsule({
             gap ≈ space between the two icons. */}
         <XStack
           alignItems="center"
-          py="$1"
-          px={circular ? '$1' : '$1.5'}
+          py={flush ? '$0' : '$1'}
+          px={insetX}
           gap="$2.5"
         >
           {children}
