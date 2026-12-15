@@ -14,6 +14,7 @@ import { useNavigation } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
+import type { IActionListItemProps } from '@onekeyhq/components';
 import {
   ActionList,
   Button,
@@ -29,6 +30,7 @@ import {
   Toast,
   XStack,
   YStack,
+  runAfterActionListClose,
   useClipboard,
   useMedia,
   useSafeAreaInsets,
@@ -44,6 +46,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { openTokenDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector';
 import SwapPopularTokenGroup from '@onekeyhq/kit/src/views/Swap/components/SwapPopularTokenGroup';
@@ -73,9 +76,9 @@ import type {
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import { isTokenContractAddressKeywords } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   ISwapNetwork,
@@ -84,6 +87,9 @@ import type {
 
 import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
+import { useIsEarnPhoneSheet } from '../../earnPhoneRollout';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
+import { getUSDaiPaymentToken } from '../../utils/usdAiOtherStrategy';
 import {
   buildPayWithPickerHeldDeFiKey,
   buildPayWithPickerRequestKey,
@@ -101,6 +107,7 @@ import {
 import {
   getPayTokenAddressesForNetwork,
   isPayWithTokenSelected,
+  listPayWithPickerNetworks,
   listWithPayTokens,
   matchesPayTokenKeyword,
   normalizeEarnPayTokenAddress,
@@ -174,6 +181,46 @@ function ListSkeleton() {
   );
 }
 
+// The phone's empty list, the selector's own as Swap's: a search icon and
+// one line (P453, P454)
+function PickerSearchEmpty({ title }: { title: string }) {
+  return (
+    <YStack
+      testID="earn-pay-with-search-empty"
+      alignItems="center"
+      gap="$2"
+      px="$5"
+      pt="$14"
+    >
+      <Icon name="SearchOutline" size="$6" color="$iconSubdued" />
+      <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
+        {title}
+      </SizableText>
+    </YStack>
+  );
+}
+
+// View in explorer, as Swap's picker opens it: on native once the menu's
+// sheet has closed, as iOS loses a link opened under it
+function openTokenInExplorer({
+  networkId,
+  contractAddress,
+}: Pick<IEarnPayWithToken, 'networkId' | 'contractAddress'>): NonNullable<
+  IActionListItemProps['onPress']
+> {
+  const open = () =>
+    openTokenDetailsUrl({
+      networkId,
+      tokenAddress: contractAddress,
+      openInExternal: true,
+    });
+  if (platformEnv.isNative) {
+    return (close) =>
+      runAfterActionListClose(close, open, { waitForAnimation: false });
+  }
+  return open;
+}
+
 // A token's row, fading in when it is among the first the list draws
 function PickerRow({
   fadesIn,
@@ -224,17 +271,30 @@ function EarnPayWithTokenSelectPage() {
     accountId: depositAccountId,
     networkId: depositNetworkId,
     payTokenAddresses,
-    modalHeight,
     selectedToken,
     selectedPayWithAccountId,
     verifiedBalance,
-    acrossNetworks = false,
+    acrossNetworks: allowAcrossNetworks = false,
+    usdAiOnly = false,
     heldTokens,
     accountIdByNetwork,
-    preservePayWithAccount = false,
     externalOwner,
     onSelect,
   } = route.params;
+  const acrossNetworks = allowAcrossNetworks && !usdAiOnly;
+  const acceptsToken = useCallback(
+    (token: ISwapToken) =>
+      !usdAiOnly ||
+      (token.networkId === depositNetworkId &&
+        Boolean(
+          getUSDaiPaymentToken({
+            networkId: token.networkId,
+            address: token.contractAddress,
+            isNative: token.isNative,
+          }),
+        )),
+    [depositNetworkId, usdAiOnly],
+  );
   const isCapturedOwnerCurrent = useSyncExternalStore(
     externalOwner?.subscribe ?? subscribeNoOwner,
     externalOwner?.isCurrent ?? isNoOwnerCurrent,
@@ -264,15 +324,17 @@ function EarnPayWithTokenSelectPage() {
   const ownerScope = externalOwner
     ? JSON.stringify([externalOwner.token, externalOwner.revision])
     : undefined;
-  const { gtMd, md } = useMedia();
+  const { md } = useMedia();
   const { bottom } = useSafeAreaInsets();
   const { copyText, getClipboard } = useClipboard();
   const [settingsPersist] = useSettingsPersistAtom();
   const [tokenSelectorFilter, setTokenSelectorFilter] =
     useTokenSelectorFilterPersistAtom();
   const listViewRef = useRef<FlatList<ITokenItem>>(null);
-  const useDesktopTokenSelector =
-    (platformEnv.isDesktop || platformEnv.isWeb) && gtMd;
+  const useDesktopTokenSelector = useIsEarnDesktopDesign();
+  // The phone design's selector (P420, P451-P454), with the Earn sheet's
+  // phase; with the phase off, the phone keeps Swap's picker as it was
+  const isPhoneDesign = useIsEarnPhoneSheet();
 
   // Across networks (the Earn window, 11-05): Swap's networks in a column,
   // All Networks listing what the wallet holds on each; a token elsewhere
@@ -308,15 +370,15 @@ function EarnPayWithTokenSelectPage() {
     [allNetworksLabel, swapNetworks],
   );
   // The networks a token can come from: the deposit's, and the ones a
-  // bridge leaves from
+  // bridge leaves from where the wallet holds something to pay with
   const columnNetworks = useMemo(
     () =>
-      swapNetworks.filter(
-        (item) =>
-          !item.isAllNetworks &&
-          (item.networkId === depositNetworkId || item.supportCrossChainSwap),
-      ),
-    [depositNetworkId, swapNetworks],
+      listPayWithPickerNetworks({
+        swapNetworks,
+        depositNetworkId,
+        heldTokens: heldTokens ?? NO_TOKENS,
+      }),
+    [depositNetworkId, heldTokens, swapNetworks],
   );
   const [listNetworkId, setListNetworkId] = useState(
     (acrossNetworks && selectedToken?.networkId) || depositNetworkId,
@@ -335,7 +397,7 @@ function EarnPayWithTokenSelectPage() {
   );
   // The wallet's account on the network listed, for its balances there
   const selectedListAccountId =
-    preservePayWithAccount && selectedToken?.networkId === networkId
+    acrossNetworks && selectedToken?.networkId === networkId
       ? selectedToken.payWithAccountId
       : undefined;
   const accountId =
@@ -343,7 +405,7 @@ function EarnPayWithTokenSelectPage() {
       ? depositAccountId
       : (selectedListAccountId ?? accountIdByNetwork?.[networkId] ?? '');
   const payWithAccountId =
-    preservePayWithAccount && !isAllNetworksView ? accountId : '';
+    acrossNetworks && !isAllNetworksView ? accountId : '';
   const withPayWithAccount = useCallback(
     (token: IEarnPayWithToken): IEarnPayWithToken =>
       payWithAccountId && token.networkId === networkId
@@ -367,14 +429,15 @@ function EarnPayWithTokenSelectPage() {
   const network = useLockedNetwork(
     isAllNetworksView ? depositNetworkId : networkId,
   );
-  const showLpTokenFilterSwitch = isPayWithPickerLpFilterShown({
+  const supportsLpFilter = isPayWithPickerLpFilterShown({
     networkId,
     network,
   });
+  const showLpTokenFilterSwitch = supportsLpFilter && !usdAiOnly;
   const showLpTokensOnly = showLpTokenFilterSwitch
     ? tokenSelectorFilter.swapShowLpTokensOnly
     : false;
-  const requestLpToken = showLpTokenFilterSwitch ? showLpTokensOnly : undefined;
+  const requestLpToken = supportsLpFilter ? showLpTokensOnly : undefined;
   const handleLpTokenFilterChange = useCallback(
     (value: boolean) => {
       setTokenSelectorFilter((prev) => ({
@@ -447,8 +510,10 @@ function EarnPayWithTokenSelectPage() {
           : undefined,
       };
     }, [accountId, networkId, selectorScopeKey, externalOwner]);
+  // Without an account on the network, Swap's list for it without balances,
+  // as Swap's own picker shows it, rather than no list at all
   let accountAddress: string | undefined;
-  if (isCapturedOwnerCurrent && !accountId && externalOwner) {
+  if (isCapturedOwnerCurrent && !accountId) {
     accountAddress = '';
   } else if (isCapturedOwnerCurrent && accountId) {
     accountAddress =
@@ -738,7 +803,8 @@ function EarnPayWithTokenSelectPage() {
   // the list itself doesn't carry it
   const networkLogoURI = network?.logoURI;
   const badgedTokens = useMemo(() => {
-    const tokens = shownTokens ?? NO_TOKENS;
+    const list = shownTokens ?? NO_TOKENS;
+    const tokens = usdAiOnly ? list.filter(acceptsToken) : list;
     return tokens.map((token) => {
       const current = withPayWithAccount(
         !isAllNetworksView && accountId === depositAccountId
@@ -750,11 +816,13 @@ function EarnPayWithTokenSelectPage() {
         : { ...current, networkLogoURI };
     });
   }, [
+    acceptsToken,
     accountId,
     depositAccountId,
     isAllNetworksView,
     networkLogoURI,
     shownTokens,
+    usdAiOnly,
     withPayWithAccount,
     withVerifiedBalance,
   ]);
@@ -779,8 +847,16 @@ function EarnPayWithTokenSelectPage() {
     const tokens = isAllNetworksView
       ? NO_TOKENS
       : (swapPopularTokens[networkId] ?? []);
+    if (usdAiOnly) return tokens.filter(acceptsToken);
     return payWithAccountId ? tokens.map(withPayWithAccount) : tokens;
-  }, [isAllNetworksView, networkId, payWithAccountId, withPayWithAccount]);
+  }, [
+    acceptsToken,
+    isAllNetworksView,
+    networkId,
+    payWithAccountId,
+    usdAiOnly,
+    withPayWithAccount,
+  ]);
   const showPopularTokens =
     popularTokens.length > 0 &&
     !keyword &&
@@ -935,6 +1011,7 @@ function EarnPayWithTokenSelectPage() {
   const checkRiskToken = useSwapTokenRiskCheck();
   const handleSelectToken = useCallback(
     async (token: IEarnPayWithToken) => {
+      if (!acceptsToken(token)) return;
       if (
         externalOwner &&
         (ownerSelectionPending.current || !screenNavigation.isFocused())
@@ -986,6 +1063,7 @@ function EarnPayWithTokenSelectPage() {
                 (fromRisk ? !isRiskFocused() : !screenNavigation.isFocused()))
             )
               return;
+            if (!acceptsToken(token)) return;
             ownerSelectionRevision.current += 1;
             navigation.popStack();
             onSelect(token);
@@ -1006,8 +1084,7 @@ function EarnPayWithTokenSelectPage() {
             storeName: EJotaiContextStoreNames.swap,
             token,
             onConfirm: () => void commit(true),
-            modalHeight,
-            wideDesktopPicker: platformEnv.isDesktop && acrossNetworks,
+            wideDesktopPicker: useDesktopTokenSelector && acrossNetworks,
           });
           return;
         }
@@ -1017,14 +1094,15 @@ function EarnPayWithTokenSelectPage() {
       }
     },
     [
+      acceptsToken,
       acrossNetworks,
       checkRiskToken,
       externalOwner,
       intl,
-      modalHeight,
       navigation,
       onSelect,
       screenNavigation,
+      useDesktopTokenSelector,
     ],
   );
 
@@ -1046,8 +1124,11 @@ function EarnPayWithTokenSelectPage() {
             : selectedToken,
         acrossNetworks,
       });
+      // The phone's search results keep the list's own rows (P452): the
+      // token's name, where Swap's search shows its contract
+      const showsContract = Boolean(keyword) && !isPhoneDesign;
       const tokenItem: ITokenListItemProps = {
-        isSearch: Boolean(keyword),
+        isSearch: showsContract,
         tokenImageSrc: raw.logoURI,
         tokenName:
           isAllNetworksView && raw.isNative
@@ -1055,7 +1136,9 @@ function EarnPayWithTokenSelectPage() {
             : raw.name,
         tokenSymbol: raw.symbol,
         networkImageSrc: raw.networkLogoURI,
-        tokenContrastAddress: keyword ? contractAddressDisplay : undefined,
+        tokenContrastAddress: showsContract
+          ? contractAddressDisplay
+          : undefined,
         balance: !balanceBN.isZero() ? raw.balanceParsed : undefined,
         valueProps:
           raw.fiatValue && !fiatValueBN.isZero()
@@ -1070,6 +1153,65 @@ function EarnPayWithTokenSelectPage() {
             ? item.matches?.find((match) => match.key === 'symbol')
             : undefined,
       };
+      const menuItems: IActionListItemProps[] = [
+        {
+          icon: 'Copy3Outline',
+          label: intl.formatMessage({
+            id: ETranslations.global_copy_token_contract,
+          }),
+          onPress: () => {
+            copyText(raw.contractAddress);
+          },
+          disabled: raw.isNative,
+        },
+        {
+          icon: 'OpenOutline',
+          label: intl.formatMessage({
+            id: ETranslations.swap_token_selector_contract_info,
+          }),
+          onPress: openTokenInExplorer(raw),
+          disabled: raw.isNative,
+        },
+      ];
+      // On the phone only a token with one contract has the menu (P451). Its
+      // button is a real 44 pt square on every platform: a halo pulled back
+      // with a negative margin would reach past the row, where Android takes
+      // no touch
+      const hasTokenMenu = !raw.isNative && Boolean(raw.contractAddress);
+      const phoneTrailing = isPhoneDesign ? (
+        <XStack alignSelf="center" alignItems="center" gap="$3">
+          {/* As drawn, the check takes room on the picked row only */}
+          {isSelected ? (
+            <Icon
+              name="CheckLargeOutline"
+              size="$5"
+              color="$iconSuccess"
+              flexShrink={0}
+            />
+          ) : null}
+          {hasTokenMenu ? (
+            <ActionList
+              title={tokenItem.tokenSymbol ?? ''}
+              renderTrigger={
+                <ListItem.IconButton
+                  testID="earn-pay-with-token-menu"
+                  icon="DotVerSolid"
+                  variant="tertiary"
+                  p="$2.5"
+                  m="$0"
+                  aria-label={intl.formatMessage({
+                    id: ETranslations.more_options,
+                  })}
+                />
+              }
+              items={menuItems}
+            />
+          ) : (
+            // The menu's place, so the figures line up
+            <Stack w="$11" flexShrink={0} />
+          )}
+        </XStack>
+      ) : undefined;
       return (
         <PickerRow fadesIn={rowsFadeInRef.current}>
           {searchTitle && index === 0 ? (
@@ -1102,62 +1244,37 @@ function EarnPayWithTokenSelectPage() {
           <TokenListItem
             {...tokenItem}
             {...(useDesktopTokenSelector ? { mx: '$4', px: '$1' } : {})}
+            // The menu's dots end 20 px in, as the page's other edges do
+            {...(isPhoneDesign ? { pr: '$0.5' } : {})}
             {...(isSelected ? { bg: '$bgHover' } : undefined)}
             aria-selected={isSelected}
             moreComponent={
-              <XStack alignSelf="center" ai="center" gap="$1">
-                {/* Its place kept on every row, so the figures line up */}
-                {isSelected ? (
-                  <Icon
-                    name="CheckLargeOutline"
-                    size="$5"
-                    color="$iconSuccess"
-                    flexShrink={0}
-                  />
-                ) : (
-                  <Stack w="$5" h="$5" flexShrink={0} />
-                )}
-                <ActionList
-                  title={tokenItem.tokenSymbol ?? ''}
-                  disabled={raw.isNative}
-                  renderTrigger={
-                    <ListItem.IconButton
-                      icon="DotVerSolid"
-                      variant="tertiary"
+              phoneTrailing ?? (
+                <XStack alignSelf="center" ai="center" gap="$1">
+                  {/* Its place kept on every row, so the figures line up */}
+                  {isSelected ? (
+                    <Icon
+                      name="CheckLargeOutline"
+                      size="$5"
+                      color="$iconSuccess"
+                      flexShrink={0}
                     />
-                  }
-                  items={[
-                    {
-                      icon: 'Copy3Outline',
-                      label: intl.formatMessage({
-                        id: ETranslations.global_copy_token_contract,
-                      }),
-                      onPress: () => {
-                        copyText(raw.contractAddress);
-                      },
-                      disabled: raw.isNative,
-                    },
-                    {
-                      icon: 'OpenOutline',
-                      label: intl.formatMessage({
-                        id: ETranslations.swap_token_selector_contract_info,
-                      }),
-                      onPress: async () => {
-                        const url =
-                          await backgroundApiProxy.serviceExplorer.buildExplorerUrl(
-                            {
-                              networkId: raw.networkId,
-                              type: 'token',
-                              param: raw.contractAddress,
-                            },
-                          );
-                        openUrlExternal(url);
-                      },
-                      disabled: raw.isNative,
-                    },
-                  ]}
-                />
-              </XStack>
+                  ) : (
+                    <Stack w="$5" h="$5" flexShrink={0} />
+                  )}
+                  <ActionList
+                    title={tokenItem.tokenSymbol ?? ''}
+                    disabled={raw.isNative}
+                    renderTrigger={
+                      <ListItem.IconButton
+                        icon="DotVerSolid"
+                        variant="tertiary"
+                      />
+                    }
+                    items={menuItems}
+                  />
+                </XStack>
+              )
             }
           />
         </PickerRow>
@@ -1170,6 +1287,7 @@ function EarnPayWithTokenSelectPage() {
       handleSelectToken,
       intl,
       isAllNetworksView,
+      isPhoneDesign,
       keyword,
       selectedPayWithAccountId,
       md,
@@ -1221,6 +1339,11 @@ function EarnPayWithTokenSelectPage() {
     openChainSelector,
   ]);
 
+  // All Networks lists the wallet's tokens on every network: no one network
+  // to name
+  const emptyNetworkName = isAllNetworksView
+    ? undefined
+    : (selectedListNetwork?.name ?? network?.name);
   const tokenListEmptyComponent = useMemo(() => {
     if (hasAddressError) {
       return (
@@ -1246,6 +1369,26 @@ function EarnPayWithTokenSelectPage() {
     if (listLoading) {
       return <ListSkeleton />;
     }
+    if (isPhoneDesign) {
+      // A pasted address that is no token here names the network the list
+      // looked on (P454): the list is that network's, and an address of
+      // another network is the usual miss. Anything else found no token
+      // (P453)
+      return (
+        <PickerSearchEmpty
+          title={
+            emptyNetworkName && isTokenContractAddressKeywords(keyword)
+              ? intl.formatMessage(
+                  {
+                    id: ETranslations.token_selector_no_match_on_network__desc,
+                  },
+                  { network: emptyNetworkName },
+                )
+              : intl.formatMessage({ id: ETranslations.empty_no_tokens_found })
+          }
+        />
+      );
+    }
     return (
       <Empty
         illustration="TwoBlocks"
@@ -1256,19 +1399,24 @@ function EarnPayWithTokenSelectPage() {
       />
     );
   }, [
+    emptyNetworkName,
     hasAddressError,
     hasTokenReadError,
     intl,
+    isPhoneDesign,
+    keyword,
     listLoading,
     retryAccount,
     retryHeldDeFi,
     retryTokens,
   ]);
 
+  // The same word in every selector, the phone's too (P452)
   const searchPlaceholder = intl.formatMessage({
-    id: platformEnv.isDesktop
-      ? ETranslations.global_search
-      : ETranslations.token_selector_search_placeholder,
+    id:
+      useDesktopTokenSelector || isPhoneDesign
+        ? ETranslations.global_search
+        : ETranslations.token_selector_search_placeholder,
   });
   // Swap's token column alone; across networks, with its network column
   let desktopPickerWidth: number | undefined;
@@ -1303,13 +1451,11 @@ function EarnPayWithTokenSelectPage() {
       <Page.Header
         // Named for what it picks, as the Deposit picker is (demo 10-29)
         title={earnCopy.payWith}
-        // Swap's token column alone: the app's usual modal width. Over a
-        // taller modal, its height (as on the route)
+        // Swap's token column alone: the app's usual modal width, at the
+        // picker's own height (as on the route)
         modalContentMaxWidth={desktopPickerWidth}
         modalContentMaxHeight={
-          useDesktopTokenSelector
-            ? (modalHeight ?? EARN_PAY_WITH_PICKER_SIZE.height)
-            : undefined
+          useDesktopTokenSelector ? EARN_PAY_WITH_PICKER_SIZE.height : undefined
         }
         {...(!useDesktopTokenSelector
           ? {
@@ -1351,8 +1497,9 @@ function EarnPayWithTokenSelectPage() {
             tokenSearchValue={searchInput}
             tokenSearchPlaceholder={searchPlaceholder}
             allNetworksLabel={allNetworksLabel}
-            // As the token selector's, a comma for Swap's dot
-            allSectionLabel={`${allNetworksLabel}, A–Z`}
+            // The order shows itself: the label alone, with no "A–Z" joined
+            // on as Swap's has it
+            allSectionLabel={allNetworksLabel}
             sameChainLabel=""
             onNetworkSearchChange={setNetworkSearch}
             onTokenSearchChange={setSearchInput}
@@ -1362,7 +1509,7 @@ function EarnPayWithTokenSelectPage() {
             listViewRef={listViewRef}
             popularTokens={popularTokens}
             showPopularTokens={showPopularTokens}
-            earnDesktopPopularTokens={platformEnv.isDesktop}
+            earnDesktopPopularTokens
             // The wallet's own list on every network: nothing to filter
             showLpTokenFilterSwitch={
               showLpTokenFilterSwitch && !isAllNetworksView
@@ -1370,9 +1517,7 @@ function EarnPayWithTokenSelectPage() {
             showLpTokensOnly={showLpTokensOnly}
             onLpTokenFilterChange={handleLpTokenFilterChange}
             tokens={isListShown ? displayTokens : NO_TOKENS}
-            tokenKeyExtractor={
-              preservePayWithAccount ? getPayWithTokenKey : undefined
-            }
+            tokenKeyExtractor={acrossNetworks ? getPayWithTokenKey : undefined}
             renderToken={renderItem}
             currencySymbol={settingsPersist.currencyInfo.symbol}
             tokenListEmptyComponent={
@@ -1421,16 +1566,15 @@ function EarnPayWithTokenSelectPage() {
                 testIDPrefix="earn-pay-with-network"
               />
             ) : null}
-            {/* Where Swap ends its header, under its network chips */}
-            {showPopularTokens ? <Divider /> : null}
+            {/* Where Swap ends its header, under its network chips; the
+              phone design keeps it in every state, a search's too */}
+            {showPopularTokens || isPhoneDesign ? <Divider /> : null}
             <YStack flex={1}>
               <ListView
                 useFlashList={platformEnv.isNative}
                 ref={listViewRef}
                 data={displayTokens}
-                keyExtractor={
-                  preservePayWithAccount ? getPayWithTokenKey : undefined
-                }
+                keyExtractor={acrossNetworks ? getPayWithTokenKey : undefined}
                 renderItem={renderItem}
                 estimatedItemSize={60}
                 ListHeaderComponent={

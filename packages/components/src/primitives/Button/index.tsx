@@ -10,7 +10,9 @@ import {
   useProps,
   withStaticProperties,
 } from '@onekeyhq/components/src/shared/tamagui';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { Haptics } from '../Haptics';
 import { Icon } from '../Icon';
 import { SizableText } from '../SizeableText';
 import { Spinner } from '../Spinner';
@@ -19,9 +21,11 @@ import {
   GLASS_HEADER_BAREIFY_RESET,
   useInGlassHeader,
 } from './GlassHeaderContext';
+import { useButtonPressHaptic } from './PressHapticContext';
 import { useSharedPress } from './useEvent';
 
 import type { IIconProps, IKeyOfIcons } from '../Icon';
+import type { GestureResponderEvent } from 'react-native';
 
 export interface IButtonProps extends ThemeableStackProps {
   'aria-controls'?: string;
@@ -104,9 +108,9 @@ const BUTTON_VARIANTS: Record<
   destructive: {
     color: '$textOnColor',
     iconColor: '$iconOnColor',
-    bg: '$bgCriticalStrong',
-    hoverBg: '$bgCriticalStrongHover',
-    activeBg: '$bgCriticalStrongActive',
+    bg: '$bgCriticalEmphasis',
+    hoverBg: '$bgCriticalEmphasisHover',
+    activeBg: '$bgCriticalEmphasisActive',
     focusRingColor: '$focusRingCritical',
   },
   secondary: {
@@ -303,6 +307,11 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
     const leadingPx = icon || isLoading ? iconEdgePx : framePx;
     const trailingPx = iconAfter ? iconEdgePx : framePx;
     const labelGap = hasLabel ? iconGap : '$2';
+    const hasOnlyTextChildren =
+      childrenAsText &&
+      Children.toArray(children).every(
+        (child) => typeof child === 'string' || typeof child === 'number',
+      );
 
     const { sharedFrameStyles, iconColor, color } = getSharedButtonStyles({
       variant,
@@ -313,10 +322,7 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
       // color, so only plain text counts as text here. A caller that sets
       // the opacity decides how its disabled button looks.
       disabledColors:
-        childrenAsText &&
-        Children.toArray(children).every(
-          (child) => typeof child === 'string' || typeof child === 'number',
-        ) &&
+        hasOnlyTextChildren &&
         !outerColor &&
         !outerIconColor &&
         !iconProps?.color &&
@@ -333,9 +339,22 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
     // Effective label color: caller override wins over the variant default.
     const buttonTextColor = outerColor || color;
 
+    // Inside a zone that asks for it, a handled press plays a haptic first
+    const pressHaptic = useButtonPressHaptic();
+    const onPressWithHaptic = useMemo(
+      () =>
+        pressHaptic !== undefined && onPressProp
+          ? (event: GestureResponderEvent) => {
+              Haptics.impact(pressHaptic);
+              return onPressProp(event);
+            }
+          : onPressProp,
+      [onPressProp, pressHaptic],
+    );
+
     const { onLongPress, onPress } = useSharedPress({
       ...rest,
-      onPress: onPressProp,
+      onPress: onPressWithHaptic,
     });
 
     const mergedHoverStyle = useMemo(
@@ -438,6 +457,11 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
             }
             textAlign={textAlign}
             ellipsis={textEllipsis}
+            userSelect={
+              !platformEnv.isNative && hasOnlyTextChildren
+                ? (rest.userSelect ?? 'none')
+                : undefined
+            }
           >
             {children}
           </SizableText>

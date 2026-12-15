@@ -421,7 +421,20 @@ describe('getSwapRequiredNativeBalanceAmount', () => {
   it('retains rent when only the network fee is sponsored', () => {
     expect(
       getSwapRequiredNativeBalanceAmount({
-        gasInfos: [{ gasInfo: { ...solGasInfo, payer: 'megafuel' } }],
+        gasInfos: [
+          {
+            gasInfo: {
+              ...solGasInfo,
+              gasAccountEligible: true,
+              payer: 'gasAccount',
+              gasAccountQuote: {
+                quoteId: 'quote-id',
+                maxFee: '1',
+                expiresAt: String(Date.now() + 60_000),
+              },
+            },
+          },
+        ],
         networkId: solToken.networkId,
         solanaRent,
       })?.amount,
@@ -497,22 +510,49 @@ describe('getSwapRequiredNativeBalanceAmount', () => {
     ).toBeUndefined();
   });
 
-  it('excludes sponsored (megafuelEligible) gas from the requirement', () => {
+  it('requires no native balance for a sponsored approve + swap sequence (OK-68612)', () => {
+    const sponsoredApprove = {
+      ...evmGasInfo,
+      gasAccountEligible: true,
+      payer: 'gasAccount' as const,
+      gasAccountQuote: {
+        quoteId: 'quote-id',
+        maxFee: '1',
+        expiresAt: String(Date.now() + 60_000),
+        sequenceId: 'sequence-id',
+        sequenceLegCount: 2,
+      },
+    };
+    // The swap leg comes back as `payer: 'user'`; the one funding covers it.
     expect(
       getSwapRequiredNativeBalanceAmount({
         gasInfos: [
+          { gasInfo: sponsoredApprove },
           {
             gasInfo: {
               ...evmGasInfo,
-              megafuelEligible: { sponsorable: true, sponsorName: 'OneKey' },
+              payer: 'user',
+              gasAccountSequenceFunded: true,
             },
           },
         ],
-        networkId: 'evm--56',
+        networkId: 'evm--42161',
         fromToken: usdcToken,
         fromAmount: '12',
       }),
     ).toBeUndefined();
+    // Without the mark the swap leg's fee stays the user's to cover.
+    expect(
+      getSwapRequiredNativeBalanceAmount({
+        gasInfos: [
+          { gasInfo: sponsoredApprove },
+          { gasInfo: { ...evmGasInfo, payer: 'user' } },
+        ],
+        networkId: 'evm--42161',
+        fromToken: usdcToken,
+        fromAmount: '12',
+      })?.amount,
+    ).toBe('0.000021');
   });
 
   it('still requires the native sending amount even when gas is sponsored', () => {

@@ -21,6 +21,7 @@ import {
   useHyperliquidActions,
   usePerpsActiveOpenOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -224,6 +225,7 @@ const SetTpslForm = memo(
     onClose = () => {},
   }: ISetTpslFormProps) => {
     const intl = useIntl();
+    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
     const dialogButtonSize = usePerpDialogButtonSize();
     const hyperliquidActions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
@@ -242,6 +244,7 @@ const SetTpslForm = memo(
     const [activeOpenOrders] = usePerpsActiveOpenOrdersAtom();
     const currentPosition = useMemo(() => {
       if (
+        !isPositionSessionCurrent() ||
         !selectionResolved ||
         !isPerpsAccountAddressMatched({
           activeAccountAddress: expectedAccountAddress,
@@ -255,6 +258,7 @@ const SetTpslForm = memo(
         return undefined;
       return activePositions.find((p) => p.position.coin === coin)?.position;
     }, [
+      isPositionSessionCurrent,
       selectionResolved,
       expectedAccountAddress,
       activeAccount.accountAddress,
@@ -363,6 +367,15 @@ const SetTpslForm = memo(
 
     const handleCancelOrder = useCallback(
       async (order: IPerpsFrontendOrder) => {
+        const expectedSigner = hyperliquidActions.current.getOrderSigner();
+        if (!expectedSigner) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.active_trading_account_changed__msg,
+            }),
+          });
+          return;
+        }
         try {
           await ensureTradingEnabled();
           const symbolMeta =
@@ -373,8 +386,10 @@ const SetTpslForm = memo(
             console.warn(`Token info not found for coin: ${order.coin}`);
             return;
           }
+          if (!isPositionSessionCurrent()) return;
           await hyperliquidActions.current.cancelOrder({
             expectedAccountAddress,
+            expectedSigner,
             tradingUiMode,
             orders: [
               {
@@ -388,9 +403,11 @@ const SetTpslForm = memo(
         }
       },
       [
+        isPositionSessionCurrent,
         expectedAccountAddress,
         ensureTradingEnabled,
         hyperliquidActions,
+        intl,
         tradingUiMode,
       ],
     );
@@ -507,6 +524,7 @@ const SetTpslForm = memo(
         setIsSubmitting(true);
 
         await ensureTradingEnabled();
+        if (!isPositionSessionCurrent()) return;
         const scopeChangeErrorTitle = getPositionTpslScopeChangeErrorTitle({
           initialScopeKey: initialScopeKeyRef.current,
           currentScopeKey: latestScopeKeyRef.current,
@@ -582,6 +600,7 @@ const SetTpslForm = memo(
         setIsSubmitting(false);
       }
     }, [
+      isPositionSessionCurrent,
       tradingUiMode,
       configureAmount,
       formData.amount,

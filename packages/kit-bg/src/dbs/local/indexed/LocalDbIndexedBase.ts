@@ -25,8 +25,12 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
+import { initializeDesktopWalletStorage } from '../../../migrations/indexedToBucketsMigration/desktopLegacyMigration';
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
-import { ownsDesktopAppResetLock } from '../../../services/appResetState';
+import {
+  isWalletMigrationBlockedByReset,
+  ownsDesktopAppResetLock,
+} from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
 import {
   DESKTOP_INDEXED_DB_BUCKET_VERSION,
@@ -52,6 +56,7 @@ import type {
   IIndexedBucketsMap,
   IIndexedDBSchemaMap,
   ILocalDBAgent,
+  ILocalDBResetOptions,
 } from '../types';
 
 const singletonWalletIds = [
@@ -96,6 +101,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   private _handleDbUpgrade(options: {
+    createDesktopMigrationStore: boolean;
     bucketName: EIndexedDBBucketNames;
     db: IndexedDBPromised<IIndexedDBSchemaMap>;
     nativeDB: IDBDatabase;
@@ -122,8 +128,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     }
 
     if (
-      platformEnv.isDesktop &&
-      bucketName !== EIndexedDBBucketNames.backupAccount &&
+      options.createDesktopMigrationStore &&
       !nativeDB.objectStoreNames.contains(DESKTOP_LEGACY_MIGRATION_STORE)
     ) {
       nativeDB.createObjectStore(DESKTOP_LEGACY_MIGRATION_STORE, {
@@ -203,21 +208,26 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     };
 
     const bucketNames = Object.values(EIndexedDBBucketNames);
+    const supportsDesktopLayout =
+      platformEnv.isDesktop === true &&
+      globalThis.desktopApi?.supportsWalletBucketVersion22 === true;
 
     // Open all IndexedDB buckets in parallel for faster DB initialization
     let openingFailed = false;
     await Promise.all(
       bucketNames.map(async (bucketName) => {
+        const useDesktopVersion =
+          supportsDesktopLayout &&
+          bucketName !== EIndexedDBBucketNames.backupAccount;
         const indexed = new IndexedDBPromised<IIndexedDBSchemaMap>({
           bucketName,
           name: indexedDBUtils.buildDbName(bucketName),
-          version:
-            platformEnv.isDesktop &&
-            bucketName !== EIndexedDBBucketNames.backupAccount
-              ? DESKTOP_INDEXED_DB_BUCKET_VERSION
-              : INDEXED_DB_VERSION,
+          version: useDesktopVersion
+            ? DESKTOP_INDEXED_DB_BUCKET_VERSION
+            : INDEXED_DB_VERSION,
           upgrade: (params) => {
             return self._handleDbUpgrade({
+              createDesktopMigrationStore: useDesktopVersion,
               bucketName,
               db: params.database,
               nativeDB: params.nativeDB,
@@ -269,69 +279,64 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
     const db = new IndexedDBAgent(buckets);
     if (forDesktopReset) return db;
-    if (!platformEnv.isDesktop) {
+    if (platformEnv.isDesktop) {
       try {
-        await this._initDBRecords(db);
-      } catch (error) {
-        Object.values(buckets).forEach((bucket) => bucket.close());
-        throw new OneKeyLocalError(
-          `Failed to init db records: ${(error as Error)?.message}`,
-        );
-      }
-    }
-
-    try {
-      const checkMigratedResult: ICheckCurrentDBIsMigratedToBucketResult =
-        await indexedToBucketsMigration.checkCurrentDBIsMigrated({
+        await initializeDesktopWalletStorage({
           buckets,
-        });
-      if (checkMigratedResult) {
-        if (platformEnv.isDesktop) {
-          checkMigratedResult.desktopInitialRecords = {
+          supportsDesktopLayout,
+          desktopInitialRecords: {
             context: this.buildInitialContext(),
             wallets: singletonWalletIds.map((walletId) =>
               this.buildSingletonWalletRecord({ walletId }),
             ),
-          };
-        }
-        let hasMigratedLegacyData: boolean | undefined;
-        try {
-          hasMigratedLegacyData =
-            await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
-              checkMigratedResult,
-            );
-        } catch (error) {
-          if (platformEnv.isDesktop) throw error;
-          console.error(
-            'migrateOneKeyV5LegacyDBToBucket ERROR: ',
-            error,
-            checkMigratedResult,
-          );
-        }
-        try {
-          if (!platformEnv.isDesktop || !hasMigratedLegacyData) {
-            await indexedToBucketsMigration.migrateBackupedDataToBucket(
-              checkMigratedResult,
-            );
-          }
-        } catch (error) {
-          if (platformEnv.isDesktop) throw error;
-          console.error(
-            'migrateBackupedDataToBucket ERROR: ',
-            error,
-            checkMigratedResult,
-          );
-        }
-
-        globalThis.$indexedDBIsMigratedToBucket = checkMigratedResult;
-      }
-      // Validate the saved desktop layout before filling default records.
-      if (platformEnv.isDesktop) await this._initDBRecords(db);
-    } catch (error) {
-      if (platformEnv.isDesktop) {
+          },
+          initializeRecords: () => this._initDBRecords(db),
+        });
+      } catch (error) {
         Object.values(buckets).forEach((bucket) => bucket.close());
         throw error;
       }
+      return db;
+    }
+
+    try {
+      await this._initDBRecords(db);
+    } catch (error) {
+      Object.values(buckets).forEach((bucket) => bucket.close());
+      throw new OneKeyLocalError(
+        `Failed to init db records: ${(error as Error)?.message}`,
+      );
+    }
+
+    try {
+      // A timed-out reset must not turn a leftover backup into the live wallet.
+      if (await isWalletMigrationBlockedByReset()) return db;
+      const checkMigratedResult: ICheckCurrentDBIsMigratedToBucketResult =
+        await indexedToBucketsMigration.checkCurrentDBIsMigrated({ buckets });
+      try {
+        await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(
+          checkMigratedResult,
+        );
+      } catch (error) {
+        console.error(
+          'migrateOneKeyV5LegacyDBToBucket ERROR: ',
+          error,
+          checkMigratedResult,
+        );
+      }
+      try {
+        await indexedToBucketsMigration.migrateBackupedDataToBucket(
+          checkMigratedResult,
+        );
+      } catch (error) {
+        console.error(
+          'migrateBackupedDataToBucket ERROR: ',
+          error,
+          checkMigratedResult,
+        );
+      }
+      globalThis.$indexedDBIsMigratedToBucket = checkMigratedResult;
+    } catch (error) {
       console.error('checkCurrentDBIsMigrated ERROR: ', error);
     }
 
@@ -505,28 +510,66 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
   // ---------------------------------------------- public methods
 
-  async deleteIndexedDb(onBlocked?: (bucket: string) => void) {
+  async deleteIndexedDb(options?: ILocalDBResetOptions) {
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
       operation: async () => {
         const bucketNames = Object.values(EIndexedDBBucketNames);
         const storageBuckets = (globalThis.navigator as INavigator | undefined)
           ?.storageBuckets;
+        const pending = new Map<string, number>();
+        // Observe delayed databases without changing their cleanup outcome.
+        const timer = options
+          ? setTimeout(() => {
+              for (const [name, start] of pending) {
+                options.onBucketStage(name, 'timeout', {
+                  elapsedMs: Date.now() - start,
+                  deadlineMs: options.reportAfterMs,
+                });
+              }
+            }, options.reportAfterMs)
+          : undefined;
         const results = await Promise.allSettled(
           bucketNames.map(async (bucketName) => {
-            if (storageBuckets) {
-              // Whole-bucket deletion closes the browser's bucket
-              // connections. Do not open or individually delete its IDB first.
-              await storageBuckets.delete(bucketName);
-              return;
+            const name = storageBuckets
+              ? bucketName
+              : indexedDBUtils.buildDbName(bucketName);
+            const start = Date.now();
+            pending.set(name, start);
+            const log = (
+              event: Parameters<ILocalDBResetOptions['onBucketStage']>[1],
+            ) =>
+              options?.onBucketStage(name, event, {
+                elapsedMs: Date.now() - start,
+              });
+            try {
+              if (options?.canClear?.() === false) {
+                log('timeout');
+                return;
+              }
+              log('start');
+              if (storageBuckets) {
+                // Whole-bucket deletion closes the browser's bucket
+                // connections. Do not open or individually delete its IDB first.
+                await storageBuckets.delete(bucketName);
+              } else {
+                await IndexedDBPromised.clearDatabaseForReset(
+                  globalThis.indexedDB,
+                  name,
+                  () => log('blocked'),
+                  options?.canClear,
+                );
+              }
+              if (options?.canClear?.() !== false) log('cleared');
+            } catch (error) {
+              log('failed');
+              throw error;
+            } finally {
+              pending.delete(name);
             }
-            await IndexedDBPromised.clearDatabaseForReset(
-              globalThis.indexedDB,
-              indexedDBUtils.buildDbName(bucketName),
-              () => onBlocked?.(bucketName),
-            );
           }),
         );
+        clearTimeout(timer);
         const failedIndex = results.findIndex(
           (result) => result.status === 'rejected',
         );

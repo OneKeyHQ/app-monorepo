@@ -18,10 +18,12 @@ import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import {
   APP_RESET_CONTROL_NAME,
   completeDesktopWalletLayout,
+  isWalletMigrationBlockedByReset,
   readAppResetMarker,
   readDesktopWalletLayoutCompleted,
 } from '../../services/appResetState';
 
+import indexedToBucketsMigration from './indexedToBucketsMigration';
 import legacyIndexedDb from './legacyIndexedDb';
 
 import type { ICheckCurrentDBIsMigratedToBucketResult } from './indexedToBucketsMigration';
@@ -29,6 +31,7 @@ import type {
   IDBContext,
   IDBWallet,
   IDesktopLegacyMigrationMarker,
+  IIndexedBucketsMap,
   IIndexedDBSchemaMap,
 } from '../../dbs/local/types';
 import type { IDBPTransaction } from 'idb';
@@ -43,7 +46,7 @@ type IMigrationTx = IDBPTransaction<
 type IRecord = IIndexedDBSchemaMap[ELocalDBStoreNames]['value'];
 type IBucketRecords = ReadonlyMap<ELocalDBStoreNames, IRecord[]>;
 
-export type IDesktopMigrationInitialRecords = {
+type IDesktopMigrationInitialRecords = {
   context: IDBContext;
   wallets: IDBWallet[];
 };
@@ -205,10 +208,34 @@ async function hasCurrentAccountData(
   return hasOtherRecords || hasUserRecords(current, initial);
 }
 
-type IMigrationInput = {
-  result: ICheckCurrentDBIsMigratedToBucketResult;
-  legacyExists: () => Promise<boolean>;
+type IDesktopMigrationResult = ICheckCurrentDBIsMigratedToBucketResult & {
+  desktopInitialRecords: IDesktopMigrationInitialRecords;
 };
+
+async function legacyExists(): Promise<boolean> {
+  try {
+    const databases = await globalThis.indexedDB.databases();
+    return databases.some(({ name }) => name === LEGACY_INDEXED_DB_NAME);
+  } catch (error) {
+    reportDesktopIndexedDbFault(LEGACY_INDEXED_DB_NAME, 'open', error);
+    throw error;
+  }
+}
+
+function hasPrimaryAccountData({
+  accountBucket,
+  desktopInitialRecords,
+  isMigrated,
+}: IDesktopMigrationResult) {
+  return (
+    isMigrated ||
+    hasCurrentAccountData(
+      (store) => accountBucket.count(store),
+      (store) => accountBucket.getAll(store),
+      desktopInitialRecords,
+    )
+  );
+}
 
 function throwMissingWalletBucket(bucket: IBucket): never {
   const error = new DOMException(
@@ -219,28 +246,16 @@ function throwMissingWalletBucket(bucket: IBucket): never {
   throw error;
 }
 
-async function initializeAccountBucket(
-  result: ICheckCurrentDBIsMigratedToBucketResult,
-  legacyExists: () => Promise<boolean>,
-) {
-  const {
-    accountBucket,
-    addressBucket,
-    archiveBucket,
-    desktopInitialRecords,
-    isMigrated,
-  } = result;
-  const [hasTargetAccount, hasTargetAddress, hasTargetArchive] =
-    await Promise.all([
-      isMigrated ||
-        hasCurrentAccountData(
-          (store) => accountBucket.count(store),
-          (store) => accountBucket.getAll(store),
-          desktopInitialRecords,
-        ),
-      hasRecords(addressStores, (store) => addressBucket.count(store)),
-      hasRecords(archiveStores, (store) => archiveBucket.count(store)),
-    ]);
+async function initializeAccountBucket(result: IDesktopMigrationResult) {
+  const { accountBucket, addressBucket, archiveBucket, desktopInitialRecords } =
+    result;
+  const hasTargetAccount = await hasPrimaryAccountData(result);
+  if (!hasTargetAccount) await checkDesktopWalletBackup(result);
+
+  const [hasTargetAddress, hasTargetArchive] = await Promise.all([
+    hasRecords(addressStores, (store) => addressBucket.count(store)),
+    hasRecords(archiveStores, (store) => archiveBucket.count(store)),
+  ]);
   if (hasTargetAccount || hasTargetAddress || hasTargetArchive) {
     // An established unmarked target has no proof of an interrupted old
     // migration. Empty stores can also reflect a deletion or revocation.
@@ -290,19 +305,12 @@ async function initializeAccountBucket(
     }
   }
 
-  await checkDesktopWalletBackup(result);
   return commitStage(accountBucket, accountStores, async () => 'kept');
 }
 
-async function migrateDesktopWalletLayout({
-  result,
-  legacyExists,
-}: IMigrationInput): Promise<boolean> {
-  // Another renderer could have released the lock after a failed reset.
-  // Until the owner clears its marker, the empty buckets still belong to reset.
-  if (await readAppResetMarker()) {
-    throw new OneKeyLocalError('Wallet storage reset is pending');
-  }
+async function migrateDesktopWalletLayout(
+  result: IDesktopMigrationResult,
+): Promise<void> {
   const { accountBucket, addressBucket, archiveBucket } = result;
   const [completed, accountMarker, addressMarker, archiveMarker] =
     await Promise.all([
@@ -315,15 +323,13 @@ async function migrateDesktopWalletLayout({
     if (!accountMarker) throwMissingWalletBucket(accountBucket);
     if (!addressMarker) throwMissingWalletBucket(addressBucket);
     if (!archiveMarker) throwMissingWalletBucket(archiveBucket);
-    return true;
+    return;
   }
 
   if (!accountMarker && (addressMarker || archiveMarker)) {
     throwMissingWalletBucket(accountBucket);
   }
-  const state =
-    accountMarker?.state ??
-    (await initializeAccountBucket(result, legacyExists));
+  const state = accountMarker?.state ?? (await initializeAccountBucket(result));
 
   if (state === 'copied') {
     if ((addressMarker && archiveMarker) || (await legacyExists())) {
@@ -344,24 +350,52 @@ async function migrateDesktopWalletLayout({
   // An incomplete first boot is resumable. A completed layout with a missing
   // bucket is storage loss and must never replay old rows.
   await completeDesktopWalletLayout();
-  return true;
 }
 
-export async function migrateDesktopLegacyData(
-  input: IMigrationInput,
-): Promise<boolean> {
+export async function initializeDesktopWalletStorage({
+  buckets,
+  supportsDesktopLayout,
+  desktopInitialRecords,
+  initializeRecords,
+}: {
+  buckets: IIndexedBucketsMap;
+  supportsDesktopLayout: boolean;
+  desktopInitialRecords: IDesktopMigrationInitialRecords;
+  initializeRecords: () => Promise<void>;
+}): Promise<void> {
+  const initialize = async () => {
+    // A failed reset can release its lock with a marker still on disk.
+    if (await readAppResetMarker()) {
+      throw new OneKeyLocalError('Wallet storage reset is pending');
+    }
+    if (await isWalletMigrationBlockedByReset()) return;
+    const result = {
+      ...(await indexedToBucketsMigration.checkCurrentDBIsMigrated({
+        buckets,
+      })),
+      desktopInitialRecords,
+    };
+    if (supportsDesktopLayout) {
+      await migrateDesktopWalletLayout(result);
+    } else if (!(await hasPrimaryAccountData(result))) {
+      // An older built-in renderer must be able to reopen these v21 buckets.
+      await checkDesktopWalletBackup(result);
+    }
+    await initializeRecords();
+    globalThis.$indexedDBIsMigratedToBucket = result;
+  };
   const locks = globalThis.navigator?.locks;
-  return locks
-    ? locks.request(APP_RESET_CONTROL_NAME, () =>
-        migrateDesktopWalletLayout(input),
-      )
-    : migrateDesktopWalletLayout(input);
+  if (locks) {
+    await locks.request(APP_RESET_CONTROL_NAME, initialize);
+  } else {
+    await initialize();
+  }
 }
 
-export async function checkDesktopWalletBackup({
+async function checkDesktopWalletBackup({
   backupAccountBucket,
   desktopInitialRecords,
-}: ICheckCurrentDBIsMigratedToBucketResult): Promise<void> {
+}: IDesktopMigrationResult): Promise<void> {
   if (
     await hasCurrentAccountData(
       (store) => backupAccountBucket.count(store),

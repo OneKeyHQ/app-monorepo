@@ -17,8 +17,8 @@ export const INDEXED_DB_NAME = (bucketName: EIndexedDBBucketNames) =>
   `${LOCAL_DB_NAME}-${bucketName.split('_')[0]}`;
 export const LEGACY_INDEXED_DB_NAME = LOCAL_DB_NAME;
 export const INDEXED_DB_VERSION = LOCAL_DB_VERSION;
-// Desktop bucket metadata is independent of the wallet record schema and legacy source.
-export const DESKTOP_INDEXED_DB_BUCKET_VERSION = LOCAL_DB_VERSION + 1;
+// The version for desktop migration metadata is part of the preload capability.
+export const DESKTOP_INDEXED_DB_BUCKET_VERSION = 22;
 export const DESKTOP_LEGACY_MIGRATION_STORE = 'LegacyBucketMigration';
 export const REALM_DB_NAME = LOCAL_DB_NAME;
 export const REALM_DB_VERSION = LOCAL_DB_VERSION;

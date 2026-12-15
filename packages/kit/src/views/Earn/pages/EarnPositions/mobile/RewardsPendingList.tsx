@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { Empty, Spinner, Stack, YStack } from '@onekeyhq/components';
+import { Spinner, Stack, YStack } from '@onekeyhq/components';
 import { isProtocolAssetValueUnavailable } from '@onekeyhq/kit/src/components/DeFi/protocolValueUtils';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
@@ -19,6 +19,7 @@ import {
   ledgerTimeOf,
 } from './LedgerRewardCard';
 import { mergeRewardGroups } from './myPortfolio.utils';
+import { PortfolioListEmpty } from './PortfolioEmptyRows';
 import { usePortfolioTableLayout } from './portfolioTableLayout';
 import {
   REWARD_ROWS_BOX_PROPS,
@@ -70,18 +71,17 @@ export function RewardsPendingList({
       );
     }
     if (isUnavailable) return null;
-    return <Empty illustration="BlockCoins" title={emptyTitle} />;
+    // The list's shape stays (dev-doc §3.8)
+    return <PortfolioListEmpty title={emptyTitle} />;
   }
 
   return (
     <YStack gap="$4">
       {groups.map((group) => {
-        // A reward's explanation sits where a row's action goes
-        const columns = isTableLayout
-          ? rewardTableColumns(
-              group.positionRows.some((row) => Boolean(row.asset.tooltip)),
-            )
-          : undefined;
+        // Nothing here is pressed: every group has the same columns, so the
+        // Position column starts at one x down the list (QA 114). A reward's
+        // explanation is a mark right after its amount
+        const columns = isTableLayout ? rewardTableColumns(false) : undefined;
         const ledgerColumns = isTableLayout
           ? ledgerRewardTableColumns(group.ledgerItems.map(({ item }) => item))
           : undefined;
@@ -122,7 +122,7 @@ export function RewardsPendingList({
                         ? undefined
                         : row.asset.value
                     }
-                    action={
+                    note={
                       row.asset.tooltip ? (
                         <EarnTooltip tooltip={row.asset.tooltip} />
                       ) : null

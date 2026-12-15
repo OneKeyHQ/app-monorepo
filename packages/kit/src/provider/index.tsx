@@ -12,7 +12,7 @@ import { useEffect, useMemo } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { Toast } from '@onekeyhq/components/src/actions/Toast';
+import { Toast } from '@onekeyhq/components';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
   EAppEventBusNames,
@@ -28,6 +28,7 @@ import { GlobalJotaiReady } from '../components/GlobalJotaiReady';
 import SupabaseAuthProvider from '../components/OneKeyAuth/supabase/SupabaseAuthProvider';
 import { SystemLocaleTracker } from '../components/SystemLocaleTracker';
 
+import { AppResetStartupGate } from './AppResetStartupGate';
 import { Container } from './Container';
 import { ColdStartByNotification } from './Container/ColdStartByNotification';
 import { DesktopIndexedDbRecovery } from './Container/DesktopIndexedDbRecovery';
@@ -116,29 +117,47 @@ export function KitProvider(props: any = {}) {
   //   Inter_600SemiBold,
   // });
 
-  const content = (
-    <SafeAreaProvider>
-      {platformEnv.isDesktop ? <DesktopIndexedDbRecovery /> : null}
-      <GlobalJotaiReady>
-        <SupabaseAuthProvider>
-          <KeyboardProvider>
-            <GestureHandlerRootView style={flexStyle}>
-              <ThemeProvider>
-                <NetworkReachabilityTracker />
-                <SplashProvider hasLaunchNotification={hasLaunchNotification}>
-                  <Container />
-                </SplashProvider>
-                <KitProviderLazyContentBeforeLocale />
-                <SystemLocaleTracker />
-                <KitProviderLazyContentAfterLocale />
-                <BackgroundNavigationRelay />
-              </ThemeProvider>
-            </GestureHandlerRootView>
-          </KeyboardProvider>
-        </SupabaseAuthProvider>
-      </GlobalJotaiReady>
-    </SafeAreaProvider>
+  const wallet = (
+    <>
+      <NetworkReachabilityTracker />
+      <SplashProvider hasLaunchNotification={hasLaunchNotification}>
+        <Container />
+      </SplashProvider>
+      <KitProviderLazyContentBeforeLocale />
+      <SystemLocaleTracker />
+      <KitProviderLazyContentAfterLocale />
+      <BackgroundNavigationRelay />
+    </>
   );
 
-  return content;
+  const readyContent = (
+    <GlobalJotaiReady>
+      <SupabaseAuthProvider>
+        <KeyboardProvider>
+          <GestureHandlerRootView style={flexStyle}>
+            <ThemeProvider>
+              {platformEnv.isDesktop ? (
+                wallet
+              ) : (
+                <AppResetStartupGate>{wallet}</AppResetStartupGate>
+              )}
+            </ThemeProvider>
+          </GestureHandlerRootView>
+        </KeyboardProvider>
+      </SupabaseAuthProvider>
+    </GlobalJotaiReady>
+  );
+
+  return (
+    <SafeAreaProvider>
+      {platformEnv.isDesktop ? (
+        <>
+          <DesktopIndexedDbRecovery />
+          <AppResetStartupGate>{readyContent}</AppResetStartupGate>
+        </>
+      ) : (
+        readyContent
+      )}
+    </SafeAreaProvider>
+  );
 }

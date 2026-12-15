@@ -113,7 +113,8 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
   default: {
     isBTCNetwork: (networkId: string) => networkId === 'btc--0',
-    isAggregateNetwork: () => false,
+    isAggregateNetwork: ({ networkId }: { networkId?: string }) =>
+      networkId === 'aggregate--0',
     getLocalNetworkInfo: () => undefined,
   },
 }));
@@ -545,6 +546,43 @@ it('shows a rejected hide action and releases its pending gate', async () => {
   } finally {
     toastIfError.mockRestore();
     showToastOfError.mockRestore();
+  }
+});
+
+it('tints the multichain badge with the active icon color off native (OK-68094)', () => {
+  // Off native `theme.accent` is the focus-ring grey that NativeList paints
+  // keyboard outlines with, so the badge must not borrow it.
+  mockIsNative = false;
+  const { focusRing, iconActive } = mockTheme;
+  mockTheme.focusRing = { val: '#777777' };
+  mockTheme.iconActive = { val: '#111111' };
+  try {
+    renderList({
+      sections: [
+        {
+          title: 'Added',
+          data: [
+            {
+              ...token,
+              $key: 'aggregate--0_eth',
+              networkId: 'aggregate--0',
+              isAggregateToken: true,
+            },
+          ],
+        },
+      ],
+    });
+    const row = mockSnapshot?.rows.find((item) => item.type === 'identity');
+    expect(mockSnapshot?.theme?.accent).toBe('#777777');
+    expect(row).toMatchObject({
+      badges: [{ text: ETranslations.global__multichain }],
+      leading: {
+        overlays: [{ name: 'AllNetworksSolid', tintColor: '#111111' }],
+      },
+    });
+  } finally {
+    mockTheme.focusRing = focusRing;
+    mockTheme.iconActive = iconActive;
   }
 });
 

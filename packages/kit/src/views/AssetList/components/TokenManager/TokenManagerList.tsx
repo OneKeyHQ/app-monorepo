@@ -470,7 +470,8 @@ function NativeTokenManagerList({
               padding: 2,
               offset: 4,
               backgroundColor: theme.rowBackground,
-              tintColor: theme.accent,
+              // Not theme.accent: off native that is the focus-ring grey.
+              tintColor: colors.iconActive.val,
             });
           } else if (showNetworkIcon) {
             networkOverlays.push({
@@ -645,6 +646,7 @@ function NativeTokenManagerList({
     allAggregateTokenMap,
     contextNetworksMap,
     theme,
+    colors.iconActive.val,
     colors.iconCritical.val,
     colors.neutral6Dark.val,
     colors.neutral2Dark.val,

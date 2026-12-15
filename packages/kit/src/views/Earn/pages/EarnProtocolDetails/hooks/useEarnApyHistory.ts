@@ -1,8 +1,16 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+
+import {
+  DESKTOP_APY_RANGES,
+  hasDesktopApyLine,
+  pickDesktopApyRange,
+} from '../components/ApyChart.utils';
+
+import type { IDesktopApyRange } from '../components/ApyChart.utils';
 
 type IEarnApyHistoryParams = {
   networkId: string;
@@ -17,7 +25,11 @@ async function fetchApyHistory({
   provider,
   vault,
   historySource,
-}: IEarnApyHistoryParams & { historySource: 'underlying' | 'standard' }) {
+  range,
+}: IEarnApyHistoryParams & {
+  historySource: 'underlying' | 'standard';
+  range?: IDesktopApyRange;
+}) {
   if (historySource === 'underlying') {
     // underlying-history returns both impliedApy and underlyingApy, single request suffices
     const underlyingApyHistoryData =
@@ -47,13 +59,25 @@ async function fetchApyHistory({
     };
   }
 
-  const impliedApyHistory =
-    await backgroundApiProxy.serviceStaking.getApyHistory({
-      networkId,
-      symbol,
-      provider,
-      vault,
-    });
+  // B16: a range the server cut comes back with `range` set; without it the
+  // answer is the full series, which the chart cuts for every range
+  const ranged = range
+    ? await backgroundApiProxy.serviceStaking.getApyHistoryForRange({
+        networkId,
+        symbol,
+        provider,
+        vault,
+        range,
+      })
+    : undefined;
+  const impliedApyHistory = ranged
+    ? ranged.items
+    : await backgroundApiProxy.serviceStaking.getApyHistory({
+        networkId,
+        symbol,
+        provider,
+        vault,
+      });
 
   // Second line = campaign boost + protocol reward APYs, summed by the
   // server. It keeps every base point and leaves the ones without an extra
@@ -84,8 +108,13 @@ async function fetchApyHistory({
     impliedApyHistory,
     extraApyHistory,
     extraApyKind,
+    rangeCut: range && ranged?.range ? { range, from: ranged.from } : undefined,
   };
 }
+
+type IApyHistoryData = Awaited<ReturnType<typeof fetchApyHistory>>;
+// A range the server cut, or the full series
+type IApyHistorySlot = IDesktopApyRange | 'full';
 
 /**
  * APY history for the detail page, loaded once: the APY chart draws it, and
@@ -98,10 +127,13 @@ export function useEarnApyHistory({
   vault,
   enabled,
   reportChartErrors = false,
+  desktopRange,
 }: IEarnApyHistoryParams & {
   /** Requests wait for this. Once it has been true for a market, they don't. */
   enabled: boolean;
   reportChartErrors?: boolean;
+  /** The wide chart's range, asked of the server while it cuts ranges (B16) */
+  desktopRange?: IDesktopApyRange;
 }) {
   const historySource =
     getEarnProtocol(provider).getApyHistoryPresentation().source;
@@ -129,6 +161,39 @@ export function useEarnApyHistory({
   }
   const isEnabled = enabledRequestKeyRef.current === requestKey;
 
+  // What this market has loaded, by the range the server cut it for or as
+  // the full series: going back to a range asks nothing again, and once the
+  // full series is in, the chart cuts every range from it
+  const scope = `${generation}|${requestKey}`;
+  const loadedRef = useRef({
+    scope,
+    bySlot: new Map<IApyHistorySlot, IApyHistoryData>(),
+  });
+  if (loadedRef.current.scope !== scope) {
+    loadedRef.current = { scope, bySlot: new Map() };
+  }
+  const loaded = loadedRef.current.bySlot;
+  const hasFullSeries = loaded.has('full');
+  // The ranges the server cut fewer than two points for are not offered
+  const rangesWithoutLineKey = hasFullSeries
+    ? ''
+    : DESKTOP_APY_RANGES.filter((range) => {
+        const series = loaded.get(range);
+        return series && !hasDesktopApyLine(series.impliedApyHistory);
+      }).join(',');
+  const rangesWithoutLine = useMemo(
+    () =>
+      DESKTOP_APY_RANGES.filter((range) =>
+        rangesWithoutLineKey.split(',').includes(range),
+      ),
+    [rangesWithoutLineKey],
+  );
+  const slot: IApyHistorySlot =
+    historySource === 'standard' && desktopRange && !hasFullSeries
+      ? pickDesktopApyRange(desktopRange, rangesWithoutLine)
+      : 'full';
+  const loadedHistory = loaded.get(slot);
+
   const { result, isLoading, run } = usePromiseResult(
     async () => {
       if (!isEnabled) {
@@ -136,23 +201,32 @@ export function useEarnApyHistory({
       }
       const startedRequestKey = requestKeyRef.current;
       const startedGeneration = generation;
+      const startedLoaded = loadedRef.current.bySlot;
       try {
-        return {
-          requestKey: startedRequestKey,
-          generation: startedGeneration,
-          history: await fetchApyHistory({
+        let history = startedLoaded.get(slot);
+        if (!history) {
+          history = await fetchApyHistory({
             networkId,
             symbol,
             provider,
             vault,
             historySource,
-          }),
+            range: slot === 'full' ? undefined : slot,
+          });
+          startedLoaded.set(history.rangeCut?.range ?? 'full', history);
+        }
+        return {
+          requestKey: startedRequestKey,
+          generation: startedGeneration,
+          slot,
+          history,
         };
       } catch (error) {
         if (!reportChartErrors) throw error;
         return {
           requestKey: startedRequestKey,
           generation: startedGeneration,
+          slot,
           error: true as const,
         };
       } finally {
@@ -171,6 +245,7 @@ export function useEarnApyHistory({
       isEnabled,
       generation,
       reportChartErrors,
+      slot,
     ],
     // Re-renders when the request fails too, so a chart waiting on the
     // history can leave its skeleton.
@@ -179,24 +254,35 @@ export function useEarnApyHistory({
 
   const isCurrentResult =
     result?.requestKey === requestKey &&
-    (!reportChartErrors || result.generation === generation);
+    (!reportChartErrors || result.generation === generation) &&
+    result.slot === slot;
   const chartData =
-    isCurrentResult && result && 'history' in result
+    loadedHistory ??
+    (isCurrentResult && result && 'history' in result
       ? result.history
-      : undefined;
+      : undefined);
   // Nothing for these inputs yet, and their request has not settled.
   const isChartLoading = reportChartErrors
-    ? isLoading === true || !isCurrentResult
+    ? !loadedHistory && (isLoading === true || !isCurrentResult)
     : chartData === undefined && settledRequestKeyRef.current !== requestKey;
   const isChartError = Boolean(
     reportChartErrors &&
+    !loadedHistory &&
     !isChartLoading &&
     isCurrentResult &&
     result &&
     'error' in result,
   );
 
-  return { chartData, isChartLoading, isChartError, retryChart: run };
+  return {
+    chartData,
+    isChartLoading,
+    isChartError,
+    retryChart: run,
+    /** The range asked of the server, a range without a line skipped (B16); undefined while the chart cuts the full series */
+    serverDesktopRange: slot === 'full' ? undefined : slot,
+    desktopRangesWithoutLine: rangesWithoutLine,
+  };
 }
 
 export type IEarnApyHistory = ReturnType<typeof useEarnApyHistory>;

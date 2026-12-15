@@ -54,7 +54,7 @@ export {
 type IQrWalletSceneSyncContext = {
   syncCredential: ICloudSyncCredential | undefined;
   localOnly: boolean | undefined;
-  onQrWalletsMaterialized?: () => void;
+  onQrWalletsMaterialized?: (walletIds: string[]) => void;
   onQrWalletsChanged?: () => void;
 };
 
@@ -229,7 +229,7 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     isCurrent?: () => boolean;
     localOnly?: boolean;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
-    onQrWalletsMaterialized?: () => void;
+    onQrWalletsMaterialized?: (walletIds: string[]) => void;
     onQrWalletsChanged?: () => void;
   }) {
     const scopedManager = Object.assign(
@@ -378,7 +378,9 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
       this.scopedSceneContext?.onQrWalletsChanged?.();
     }
     if (outcome.materializedWalletIds.length > 0) {
-      this.scopedSceneContext?.onQrWalletsMaterialized?.();
+      this.scopedSceneContext?.onQrWalletsMaterialized?.(
+        outcome.materializedWalletIds,
+      );
     }
     return true;
   }

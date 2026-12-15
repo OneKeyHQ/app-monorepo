@@ -36,11 +36,12 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: {},
 }));
 jest.mock('../../../components/desktopHome/earnDesktopPressable', () => ({}));
 jest.mock('../EarnLendingActions', () => ({}));
 jest.mock('../EarnPositionHealthFactorRow', () => ({}));
+jest.mock('./EarnActivationReveal', () => ({}));
 jest.mock('./EarnHoldingSections', () => ({}));
 
 function position(
@@ -54,10 +55,10 @@ const investment = { totalFiatValue: '1', earnings24hFiatValue: '0' };
 
 beforeEach(() => {
   mockHideValue = false;
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
 });
 
-it('hides both legacy PnL amounts on desktop while retaining them when shown', () => {
+it('hides both legacy PnL amounts on every platform while retaining them when shown', () => {
   const value = position({
     ...investment,
     netPnl: { text: '+1.25 USDC' },
@@ -71,13 +72,18 @@ it('hides both legacy PnL amounts on desktop while retaining them when shown', (
   expect(screen.queryByText('+1.25 USDC')).toBeNull();
   expect(screen.queryByText('+$1.25')).toBeNull();
   expect(screen.getAllByText('****')).toHaveLength(2);
-  platformEnv.isDesktop = false;
+  platformEnv.isNative = true;
+  rerender(<PositionPnlLine position={value} />);
+  expect(screen.queryByText('+1.25 USDC')).toBeNull();
+  expect(screen.queryByText('+$1.25')).toBeNull();
+  expect(screen.getAllByText('****')).toHaveLength(2);
+  mockHideValue = false;
   rerender(<PositionPnlLine position={value} />);
   expect(screen.getByText('+1.25 USDC')).toBeTruthy();
   expect(screen.getByText('+$1.25')).toBeTruthy();
 });
 
-it('hides the reward amount but keeps its label, and leaves mobile unchanged', () => {
+it('hides the reward amount but keeps its label on every platform', () => {
   const value = position({
     ...investment,
     totalReward: {
@@ -90,9 +96,11 @@ it('hides the reward amount but keeps its label, and leaves mobile unchanged', (
   expect(screen.getByText('Total earned')).toBeTruthy();
   expect(screen.queryByText('+3 USDT')).toBeNull();
   expect(screen.getByText('****')).toBeTruthy();
-  platformEnv.isDesktop = false;
+  platformEnv.isNative = true;
   rerender(<PositionPnlLine position={value} />);
-  expect(screen.getByText('+3 USDT')).toBeTruthy();
+  expect(screen.getByText('Total earned')).toBeTruthy();
+  expect(screen.queryByText('+3 USDT')).toBeNull();
+  expect(screen.getByText('****')).toBeTruthy();
 });
 
 it('keeps the percentage visible for the structured PnL when hidden', () => {

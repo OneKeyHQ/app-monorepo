@@ -19,7 +19,7 @@ let mockLayout: (event: { nativeEvent: { layout: { width: number } } }) => void;
 jest.mock('react-intl', () => ({ useIntl: () => ({ locale: 'en' }) }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -58,8 +58,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useFormatDate', () => ({
 
 const history = [{ timestamp: 1_700_000_000_000, apy: '0' }];
 
-it('shows zero APY on desktop and clears it when the pointer leaves', () => {
-  platformEnv.isDesktop = true;
+it('shows zero APY and clears it when the pointer leaves', () => {
   render(<ApyChartBase data={history} />);
   act(() => mockLayout({ nativeEvent: { layout: { width: 400 } } }));
   act(() => mockHover({ time: 1_700_000_000, price: 0, x: 0, y: 0 }));
@@ -70,10 +69,14 @@ it('shows zero APY on desktop and clears it when the pointer leaves', () => {
   expect(screen.queryByText('2.50%')).toBeNull();
 });
 
-it('keeps the existing non-desktop zero APY behavior', () => {
-  platformEnv.isDesktop = false;
-  render(<ApyChartBase data={history} />);
-  act(() => mockLayout({ nativeEvent: { layout: { width: 400 } } }));
-  act(() => mockHover({ time: 1_700_000_000, price: 0, x: 20, y: 20 }));
-  expect(screen.queryByText('0.00%')).toBeNull();
+it.each(['web', 'native'] as const)('shows zero APY on %s', (platform) => {
+  platformEnv.isNative = platform === 'native';
+  try {
+    render(<ApyChartBase data={history} />);
+    act(() => mockLayout({ nativeEvent: { layout: { width: 400 } } }));
+    act(() => mockHover({ time: 1_700_000_000, price: 0, x: 20, y: 20 }));
+    expect(screen.getByText('0.00%')).toBeTruthy();
+  } finally {
+    platformEnv.isNative = false;
+  }
 });

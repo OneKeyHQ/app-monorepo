@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useSyncExternalStore,
 } from 'react';
 
 import {
@@ -58,6 +59,8 @@ type IModalAnimationEntry = {
   disableScale: boolean;
   instant: boolean;
   flat: boolean;
+  // Its routes ask that whatever opens over it dims it
+  dimsWhenCovered: boolean;
 };
 
 type IModalAnimationStack = {
@@ -65,6 +68,10 @@ type IModalAnimationStack = {
   wide: boolean;
   screenHeight: number;
   unsubscribe?: () => void;
+  // Told when a modal's dimsWhenCovered comes, changes or goes, so the modal
+  // over it reads it again
+  coverVersion: number;
+  coverListeners: Set<() => void>;
 };
 
 type IRootNavigation = NavigationProp<ParamListBase>;
@@ -84,6 +91,8 @@ function getModalAnimationStack(getState?: IRootNavigation['getState']) {
     entries: new Map(),
     wide: false,
     screenHeight: 0,
+    coverVersion: 0,
+    coverListeners: new Set(),
   };
   if (getState) {
     modalAnimationStacks.set(getState, stack);
@@ -178,6 +187,11 @@ const isModalRootRoute = ({ name }: { name: string }) =>
 // dapp-approval modal — replaying the slide-up enter transition inside it
 // doubles the perceived motion, so the modal renders in place instead.
 const disableModalAnimation = platformEnv.isExtensionUiStandaloneWindow;
+
+function notifyCoverChange(stack: IModalAnimationStack) {
+  stack.coverVersion += 1;
+  stack.coverListeners.forEach((listener) => listener());
+}
 
 function updateModalStack(
   stack: IModalAnimationStack,
@@ -296,7 +310,7 @@ const modalScreenGtMdStyle = {
   height: '90%',
   maxWidth: '$160',
   maxHeight: '$160',
-  borderRadius: '$4',
+  borderRadius: '$6',
   outlineWidth: '$px',
   outlineStyle: 'solid',
   outlineColor: '$borderSubdued',
@@ -400,9 +414,44 @@ function WebModalNavigator({
     (route) => !!descriptors[route.key]?.options?.disableEnterExitAnimation,
   );
   // And the same way: the whole stack opens over another modal as over a page
-  const stackBackdrop = state.routes
+  const ownStackBackdrop = state.routes
     .map((route) => descriptors[route.key]?.options?.stackBackdrop)
     .find((backdrop) => backdrop !== undefined);
+  // The whole stack asks, once, that whatever opens over it dims it
+  const dimsWhenCovered = state.routes.some(
+    (route) => !!descriptors[route.key]?.options?.dimsWhenCovered,
+  );
+  // What the modal right under this one asked for. A modal fills its entry in
+  // as it mounts: subscribed to, so one mounted in the same pass as the modal
+  // under it still learns of it
+  const subscribeCover = useCallback(
+    (listener: () => void) => {
+      animationStack.coverListeners.add(listener);
+      return () => {
+        animationStack.coverListeners.delete(listener);
+      };
+    },
+    [animationStack],
+  );
+  const getCoverVersion = useCallback(
+    () => animationStack.coverVersion,
+    [animationStack],
+  );
+  useSyncExternalStore(subscribeCover, getCoverVersion, getCoverVersion);
+  const ownRootIndex =
+    rootRoutes?.findIndex((route) => route.key === rootRouteKey) ?? -1;
+  const routeUnder =
+    ownRootIndex > 0 ? rootRoutes?.[ownRootIndex - 1] : undefined;
+  const isUnderDimmed = Boolean(
+    routeUnder &&
+    isModalRootRoute(routeUnder) &&
+    animationStack.entries.get(routeUnder.key)?.dimsWhenCovered,
+  );
+  // Its own choice first; else the window under decides for everything that
+  // opens over it (a picker, a confirmation, another feature's window), so
+  // none of them needs a flag of its own
+  const stackBackdrop =
+    ownStackBackdrop ?? (isUnderDimmed ? 'separate' : undefined);
   const disableStackAnimation = !!stackBackdrop;
   const hasCustomContentSize =
     !!descriptor.options.modalContentMaxHeight ||
@@ -442,7 +491,11 @@ function WebModalNavigator({
       disableScale: disableEnterScaleAnimation,
       instant: disableEnterExitAnimation,
       flat: disableStackAnimation,
+      dimsWhenCovered,
     });
+    if (Boolean(existing?.dimsWhenCovered) !== dimsWhenCovered) {
+      notifyCoverChange(animationStack);
+    }
     animationStack.wide = media.gtMd;
     animationStack.screenHeight = screenHeight;
     if (!animationStack.unsubscribe && rootNavigation) {
@@ -456,6 +509,7 @@ function WebModalNavigator({
     disableEnterExitAnimation,
     disableEnterScaleAnimation,
     disableStackAnimation,
+    dimsWhenCovered,
     firstModalKey,
     getRootState,
     media.gtMd,
@@ -467,10 +521,14 @@ function WebModalNavigator({
   useLayoutEffect(() => {
     const screen = modalScreenRef.current;
     return () => {
-      if (animationStack.entries.get(rootRouteKey)?.screen !== screen) {
+      const entry = animationStack.entries.get(rootRouteKey);
+      if (entry?.screen !== screen) {
         return;
       }
       animationStack.entries.delete(rootRouteKey);
+      if (entry.dimsWhenCovered) {
+        notifyCoverChange(animationStack);
+      }
       if (animationStack.entries.size === 0) {
         animationStack.unsubscribe?.();
         animationStack.unsubscribe = undefined;

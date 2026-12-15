@@ -17,6 +17,7 @@ import {
 import { publicAccountTestSnapshot } from '../../services/ServicePrimeCloudSync/publicAccountSnapshot.test-utils';
 
 import {
+  DESKTOP_LEGACY_MIGRATION_STORE,
   INDEXED_DB_NAME,
   INDEXED_DB_VERSION,
   REALM_DB_VERSION,
@@ -28,6 +29,18 @@ import { EIndexedDBBucketNames } from './types';
 
 import type { IDBCloudSyncItem, IDBWallet } from './types';
 
+const desktopApiDescriptor = Object.getOwnPropertyDescriptor(
+  globalThis,
+  'desktopApi',
+);
+
+function setDesktopCapability(enabled: boolean) {
+  Object.defineProperty(globalThis, 'desktopApi', {
+    configurable: true,
+    value: enabled ? { supportsWalletBucketVersion22: true } : {},
+  });
+}
+
 const accountDbName = INDEXED_DB_NAME(EIndexedDBBucketNames.account);
 const canonical = { id: 'synthetic-account-row', data: 'canonical-fixture' };
 const historical = { id: 'synthetic-history-row', data: 'historical-fixture' };
@@ -36,9 +49,10 @@ function open(
   fixture: IDBFactory,
   version: number,
   initialize?: (db: IDBDatabase) => void,
+  name = accountDbName,
 ) {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = fixture.open(accountDbName, version);
+    const request = fixture.open(name, version);
     request.onupgradeneeded = () => initialize?.(request.result);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -60,19 +74,31 @@ function read(
   });
 }
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.restoreAllMocks();
+  if (desktopApiDescriptor) {
+    Object.defineProperty(globalThis, 'desktopApi', desktopApiDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, 'desktopApi');
+  }
+});
 
 it.each([
-  { platform: 'Desktop', desktop: true, mas: false },
-  { platform: 'Desktop MAS', desktop: true, mas: true },
-  { platform: 'Web or extension', desktop: false, mas: undefined },
+  { platform: 'old Desktop', desktop: true, mas: false, supported: false },
+  { platform: 'new Desktop', desktop: true, mas: false, supported: true },
+  { platform: 'old Desktop MAS', desktop: true, mas: true, supported: false },
+  { platform: 'new Desktop MAS', desktop: true, mas: true, supported: true },
+  { platform: 'Web', desktop: false, mas: undefined, supported: false },
+  { platform: 'Extension', desktop: false, mas: undefined, supported: false },
 ])(
-  'uses the shared ordinary indexed schema on $platform',
-  async ({ desktop, mas }) => {
+  'matches the bucket schema to the built-in renderer on $platform',
+  async ({ desktop, mas, supported, platform }) => {
     jest.replaceProperty(globalThis, 'indexedDB', new IDBFactory());
     jest.replaceProperty(platformEnv, 'isDesktop', desktop);
-    jest.replaceProperty(platformEnv, 'isMas', mas);
+    jest.replaceProperty(platformEnv, 'isExtension', platform === 'Extension');
     jest.replaceProperty(platformEnv, 'isDev', false);
+    jest.replaceProperty(platformEnv, 'isMas', mas);
+    setDesktopCapability(supported);
     expect(INDEXED_DB_VERSION).toBe(21);
     expect(REALM_DB_VERSION).toBe(21);
     const agent = await new LocalDbIndexed().readyDb;
@@ -80,13 +106,78 @@ it.each([
       throw new OneKeyLocalError('Expected IndexedDB agent');
     for (const bucket of Object.values(EIndexedDBBucketNames)) {
       const db = await agent.getIndexedByBucketName(bucket).open();
-      expect(db.version).toBe(21);
+      const upgraded =
+        supported && bucket !== EIndexedDBBucketNames.backupAccount;
+      expect(db.version).toBe(upgraded ? 22 : 21);
+      expect(db.objectStoreNames.contains(DESKTOP_LEGACY_MIGRATION_STORE)).toBe(
+        upgraded,
+      );
       expect(db.objectStoreNames.contains('CloudSyncAccountArchive')).toBe(
         false,
       );
     }
   },
 );
+
+it('lets an older built-in renderer reopen all buckets and a new installation upgrade them', async () => {
+  const fixture = new IDBFactory();
+  jest.replaceProperty(globalThis, 'indexedDB', fixture);
+  jest.replaceProperty(platformEnv, 'isDesktop', true);
+  setDesktopCapability(false);
+  const old = await open(fixture, 21, (db) => {
+    db.createObjectStore(ELocalDBStoreNames.Account, { keyPath: 'id' }).add(
+      canonical,
+    );
+    // A v21 bucket created by the installed renderer has all account stores.
+    for (const name of Object.values(ELocalDBStoreNames)) {
+      if (name !== ELocalDBStoreNames.Account)
+        db.createObjectStore(name, { keyPath: 'id' });
+    }
+  });
+  old.close();
+
+  const compatibilityAgent = await new LocalDbIndexed().readyDb;
+  if (!(compatibilityAgent instanceof IndexedDBAgent))
+    throw new OneKeyLocalError('Expected IndexedDB agent');
+  for (const bucket of Object.values(EIndexedDBBucketNames)) {
+    const reopened = await open(
+      fixture,
+      21,
+      undefined,
+      INDEXED_DB_NAME(bucket),
+    );
+    expect(reopened.version).toBe(21);
+    expect(
+      reopened.objectStoreNames.contains(DESKTOP_LEGACY_MIGRATION_STORE),
+    ).toBe(false);
+    if (bucket === EIndexedDBBucketNames.account) {
+      await expect(
+        read(reopened, ELocalDBStoreNames.Account, canonical.id),
+      ).resolves.toEqual(canonical);
+    }
+    reopened.close();
+    compatibilityAgent.getIndexedByBucketName(bucket).close();
+  }
+
+  setDesktopCapability(true);
+  const upgradedAgent = await new LocalDbIndexed().readyDb;
+  if (!(upgradedAgent instanceof IndexedDBAgent))
+    throw new OneKeyLocalError('Expected IndexedDB agent');
+  const account = upgradedAgent.getIndexedByBucketName(
+    EIndexedDBBucketNames.account,
+  );
+  await expect(
+    account.get(ELocalDBStoreNames.Account, canonical.id),
+  ).resolves.toEqual(canonical);
+  for (const bucket of Object.values(EIndexedDBBucketNames)) {
+    const db = await upgradedAgent.getIndexedByBucketName(bucket).open();
+    const primary = bucket !== EIndexedDBBucketNames.backupAccount;
+    expect(db.version).toBe(primary ? 22 : 21);
+    expect(db.objectStoreNames.contains(DESKTOP_LEGACY_MIGRATION_STORE)).toBe(
+      primary,
+    );
+  }
+});
 
 it('opens a previous ordinary bucket at 21 and preserves its existing rows', async () => {
   const fixture = new IDBFactory();

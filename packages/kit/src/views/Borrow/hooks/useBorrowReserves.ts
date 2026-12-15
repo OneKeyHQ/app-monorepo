@@ -6,6 +6,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { isBorrowReservesPayloadUsable } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
 import type {
   IBorrowReserveItem,
   IBorrowReserveRequestParams,
@@ -13,81 +14,13 @@ import type {
 
 import { shouldInvalidateAccountScopedData } from '../../../utils/accountUpdate';
 
+export { isBorrowReservesPayloadUsable };
+
 const inFlightReserves = new Map<string, Promise<IBorrowReserveItem>>();
 let hasRegisteredAccountInvalidation = false;
 let lastAccountInvalidationAt = 0;
 let accountGeneration = 0;
 const accountGenerationListeners = new Set<() => void>();
-
-function hasText(value: unknown): boolean {
-  return Boolean(
-    value &&
-    typeof value === 'object' &&
-    typeof (value as { text?: unknown }).text === 'string',
-  );
-}
-
-function hasPositionAmount(asset: Record<string, unknown>, key: string) {
-  const amount = asset[key] as
-    | { title?: unknown; description?: unknown }
-    | undefined;
-  return hasText(amount?.title) && hasText(amount?.description);
-}
-
-function hasAssetList(
-  value: unknown,
-  positionAmountKey?:
-    | 'suppliedAmount'
-    | 'borrowedAmount'
-    | 'walletBalance'
-    | 'available',
-): boolean {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-  const assets = (value as { assets?: unknown }).assets;
-  return (
-    Array.isArray(assets) &&
-    assets.every((entry: unknown) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-        return false;
-      }
-      const asset = entry as Record<string, unknown>;
-      const token = asset.token as { symbol?: unknown } | undefined;
-      return (
-        typeof asset.reserveAddress === 'string' &&
-        token &&
-        typeof token.symbol === 'string' &&
-        (!positionAmountKey || hasPositionAmount(asset, positionAmountKey))
-      );
-    })
-  );
-}
-
-// A successful HTTP response can still omit the payload. Zero balances and
-// empty asset lists are valid; the sections needed to render the page are not
-// optional in the reserves contract.
-export function isBorrowReservesPayloadUsable(
-  value: unknown,
-): value is IBorrowReserveItem {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return false;
-  }
-  const data = value as Partial<IBorrowReserveItem>;
-  return Boolean(
-    data.overview &&
-    hasText(data.overview.netWorth) &&
-    hasText(data.overview.netApy) &&
-    hasText(data.supplied?.suppliedBalance?.title) &&
-    hasText(data.supplied?.suppliedApy?.title) &&
-    hasText(data.borrowed?.borrowedBalance?.title) &&
-    hasText(data.borrowed?.borrowedApy?.title) &&
-    hasAssetList(data.supplied, 'suppliedAmount') &&
-    hasAssetList(data.borrowed, 'borrowedAmount') &&
-    hasAssetList(data.supply, 'walletBalance') &&
-    hasAssetList(data.borrow, 'available'),
-  );
-}
 
 class BorrowReservesRequestSupersededError extends OneKeyLocalError {
   constructor() {

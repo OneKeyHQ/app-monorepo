@@ -3,7 +3,6 @@ import {
   DEFAULT_VERIFY_STRING,
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
-import { reportDesktopIndexedDbFault } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -15,17 +14,12 @@ import {
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 
-import {
-  checkDesktopWalletBackup,
-  migrateDesktopLegacyData,
-} from './desktopLegacyMigration';
 import legacyIndexedDb from './legacyIndexedDb';
 import {
   migrateAccountBucketRecords,
   migrateRecords,
 } from './migrateRecordsFn';
 
-import type { IDesktopMigrationInitialRecords } from './desktopLegacyMigration';
 import type { IMigrateRecordsResult } from './types';
 import type {
   IDBAccount,
@@ -47,11 +41,7 @@ async function legacyDbExists(): Promise<boolean> {
   try {
     const databases = await globalThis.indexedDB.databases();
     return databases.some((db) => db.name === LEGACY_INDEXED_DB_NAME);
-  } catch (error) {
-    if (platformEnv.isDesktop) {
-      reportDesktopIndexedDbFault(LEGACY_INDEXED_DB_NAME, 'open', error);
-      throw error;
-    }
+  } catch {
     return false;
   }
 }
@@ -70,7 +60,6 @@ export type ICheckCurrentDBIsMigratedToBucketResult = {
   walletCount: number;
   contextCount: number;
   context: IDBContext | undefined;
-  desktopInitialRecords?: IDesktopMigrationInitialRecords;
 };
 
 async function checkCurrentDBIsMigrated({
@@ -133,10 +122,6 @@ async function migrateBackupedDataToBucket(
     return;
   }
 
-  if (platformEnv.isDesktop) {
-    return checkDesktopWalletBackup(result);
-  }
-
   const backupDB = backupAccountBucket;
 
   const cloudSyncItems: IDBCloudSyncItem[] = await backupDB.getAll(
@@ -194,9 +179,6 @@ async function migrateBackupedDataToBucket(
 async function migrateOneKeyV5LegacyDBToBucket(
   result: ICheckCurrentDBIsMigratedToBucketResult,
 ) {
-  if (platformEnv.isDesktop) {
-    return migrateDesktopLegacyData({ result, legacyExists: legacyDbExists });
-  }
   const {
     isMigrated,
     accountBucket,
@@ -386,8 +368,6 @@ async function migrateOneKeyV5LegacyDBToBucket(
   });
 
   await timerUtils.wait(1000);
-
-  return true;
 }
 
 export default {

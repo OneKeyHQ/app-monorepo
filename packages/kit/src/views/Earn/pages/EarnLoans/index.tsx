@@ -12,7 +12,6 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import {
@@ -115,9 +114,8 @@ function EarnLoansContent() {
               hasListError={hasListError}
               retryList={retryList}
               retryFailedReserves={retryFailedReserves}
-              isActive={isActive}
               walletNetworkGroups={wallet.networkGroups}
-              isWalletLoaded={!platformEnv.isDesktop || wallet.isLoaded}
+              isWalletLoaded={wallet.isLoaded}
               hasWalletError={wallet.hasError}
               retryWallet={wallet.refresh}
               onOpenPair={handleOpenPair}

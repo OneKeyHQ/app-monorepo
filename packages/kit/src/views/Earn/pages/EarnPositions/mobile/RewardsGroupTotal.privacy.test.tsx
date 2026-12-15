@@ -48,7 +48,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: {},
 }));
 jest.mock('./portfolioTableLayout', () => ({
   usePortfolioTableLayout: () => true,
@@ -65,8 +65,8 @@ const group: IRewardsStageGroup = {
   ledgerItems: [],
 };
 
-it('hides unpriced reward amounts on desktop and preserves the existing non-desktop behavior', () => {
-  platformEnv.isDesktop = true;
+it('hides unpriced reward amounts on every platform', () => {
+  platformEnv.isNative = false;
   mockHideValue = false;
   const { rerender } = render(<RewardsGroupTotal group={group} />);
   expect(screen.getByText('123.45')).toBeTruthy();
@@ -74,7 +74,11 @@ it('hides unpriced reward amounts on desktop and preserves the existing non-desk
   rerender(<RewardsGroupTotal group={group} />);
   expect(screen.queryByText('123.45')).toBeNull();
   expect(screen.getByText('****')).toBeTruthy();
-  platformEnv.isDesktop = false;
+  platformEnv.isNative = true;
+  rerender(<RewardsGroupTotal group={group} />);
+  expect(screen.queryByText('123.45')).toBeNull();
+  expect(screen.getByText('****')).toBeTruthy();
+  mockHideValue = false;
   rerender(<RewardsGroupTotal group={group} />);
   expect(screen.getByText('123.45')).toBeTruthy();
 });

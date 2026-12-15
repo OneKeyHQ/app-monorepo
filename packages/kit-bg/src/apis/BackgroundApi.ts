@@ -52,7 +52,13 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     if (storageResetReady) {
       void bootstrap.catch((error: unknown) => {
         storageResetReady.reject(error);
-        reportDesktopIndexedDbStartupFault('OneKeyV5-account', 'open', error);
+        reportDesktopIndexedDbStartupFault(
+          'OneKeyV5-account',
+          'open',
+          error,
+          undefined,
+          { terminal: true },
+        );
       });
     }
   }

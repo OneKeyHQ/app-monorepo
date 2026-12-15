@@ -216,6 +216,38 @@ it('retries a desktop upgrade without partially writing unreadable legacy data',
   }
 });
 
+it('does not copy a desktop legacy credential batch after reset has isolated storage', async () => {
+  jest.replaceProperty(platformEnv, 'isDesktop', true);
+  jest
+    .spyOn(indexedDB, 'databases')
+    .mockResolvedValue([{ name: 'OneKeyStorage' }]);
+  jest
+    .spyOn(WebStorageLegacy.prototype, 'getAllKeys')
+    .mockResolvedValue(['simple_db_v5:appStatus', 'simple_db_v5:lightning']);
+  const getItem = jest.spyOn(WebStorageLegacy.prototype, 'getItem');
+  const transactionAsync = jest.fn();
+  (IndexedDBPromised as unknown as jest.Mock).mockImplementation(() => ({
+    open: jest.fn().mockResolvedValue(undefined),
+    getAllKeys: jest.fn().mockResolvedValue([]),
+    transactionAsync,
+  }));
+  const storage = new WebStorage({
+    dbName: 'OneKeySimpleDB',
+    bucketName: 'simple-db_onekey-bucket',
+    tableName: 'keyvaluepairs',
+    legacyKeyPrefix: EWebStorageKeyPrefix.SimpleDB,
+  });
+  resetUtils.startResetting();
+  try {
+    await storage.indexed;
+    expect(getItem).not.toHaveBeenCalled();
+    expect(transactionAsync).not.toHaveBeenCalled();
+  } finally {
+    resetUtils.endResetting();
+    jest.restoreAllMocks();
+  }
+});
+
 it('verifies a desktop record within the write transaction without requiring a prior single-key read', async () => {
   const originalDesktop = platformEnv.isDesktop;
   platformEnv.isDesktop = true;

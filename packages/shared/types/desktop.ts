@@ -4,6 +4,15 @@ import type { IFetchStreamRequester } from './fetchStream';
 import type { ILocaleSymbol } from '../src/locale';
 import type { ITrayAction, ITrayData } from '../src/types/desktop/tray';
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
+import type { Contexts } from '@sentry/core';
+import type { Systeminformation } from 'systeminformation';
+
+export type IDesktopSystemInfo = {
+  system: Systeminformation.SystemData;
+  cpu: Systeminformation.CpuData;
+  os: Systeminformation.OsData;
+  sentryContexts: Contexts | undefined;
+};
 
 export type IPrefType =
   | 'default'
@@ -70,6 +79,8 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   qrScanner?: IDesktopQrScanner;
   // Older binaries omit this capability and cannot consume UA bridge headers.
   supportsCustomUserAgent?: boolean;
+  // The built-in renderer can reopen v22 wallet buckets after an OTA rollback.
+  supportsWalletBucketVersion22?: boolean;
   on: (
     channel: string,
     func: (...args: any[]) => any,
@@ -129,7 +140,10 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   markBootSuccess: () => void;
   setConsecutiveBootFailCount: (count: number) => void;
   recoveryExportLogs: () => Promise<{ error?: string }>;
-  recoveryTryAgain: () => Promise<void>;
+  recoveryTryAgain: () => Promise<{
+    error?: string;
+    needsManualRestart?: true;
+  }>;
   recoveryAutoRepair: () => Promise<{ error?: string }>;
   // macOS menu bar tray — methods exist on all platforms but are no-ops
   // outside macOS (main process only wires ipcMain handlers when isMac).
@@ -172,7 +186,6 @@ export type IInstanceMetaBackup = {
 
 export enum EDesktopStoreKeys {
   WinBounds = 'winBounds',
-  UpdateSettings = 'updateSettings',
   DevTools = 'devTools',
   Theme = 'theme',
   EncryptedData = 'EncryptedData',
@@ -194,10 +207,6 @@ export enum EDesktopStoreKeys {
   NetworkThrottle = 'networkThrottle',
 }
 
-export type IDesktopStoreUpdateSettings = {
-  useTestFeedUrl: boolean;
-};
-
 export type IDesktopStoreUpdateBundleData = {
   appVersion: string;
   bundleVersion: string;
@@ -216,7 +225,6 @@ export type IDesktopStoreNetworkThrottle = {
 
 export type IDesktopStoreMap = {
   [EDesktopStoreKeys.WinBounds]: Electron.Rectangle;
-  [EDesktopStoreKeys.UpdateSettings]: IDesktopStoreUpdateSettings;
   [EDesktopStoreKeys.DevTools]: boolean;
   [EDesktopStoreKeys.Theme]: string;
   [EDesktopStoreKeys.EncryptedData]: Record<string, string>;

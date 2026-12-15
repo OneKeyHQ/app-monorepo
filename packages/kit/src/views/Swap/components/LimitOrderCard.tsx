@@ -340,6 +340,7 @@ const LimitOrderCard = ({
             {label}
           </SizableText>
           <Progress
+            animated={false}
             w={gtMd ? progressWidth : 120}
             h="$1"
             progressColor="$neutral5"

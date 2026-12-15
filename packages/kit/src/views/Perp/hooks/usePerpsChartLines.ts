@@ -8,12 +8,12 @@ import { buildAllLinesForSymbol } from '@onekeyhq/kit/src/components/TradingView
 import {
   filterPerpsChartLines,
   getPerpsChartLineVisibility,
+  hasPerpsChartLiquidationLineSwitch,
 } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import {
   usePerpsCustomSettingsAtom,
   useSpotActiveOpenOrdersAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { normalizePerpsAccountAddress } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SPOT_ASSET_ID_OFFSET } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
@@ -48,8 +48,7 @@ export function usePerpsChartLines({
   const [customSettings] = usePerpsCustomSettingsAtom();
   const { showChartLines, showLiquidationLine } = getPerpsChartLineVisibility(
     customSettings,
-    // Only the desktop layout's chart controls have the switch.
-    { hasLiquidationLineSwitch: gtMd && !platformEnv.isNative },
+    { hasLiquidationLineSwitch: hasPerpsChartLiquidationLineSwitch({ gtMd }) },
   );
   const normalizedUserAddress = normalizePerpsAccountAddress(userAddress);
 

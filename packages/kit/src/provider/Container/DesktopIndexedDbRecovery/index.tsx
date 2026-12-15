@@ -8,6 +8,7 @@ import {
 
 import {
   type IDesktopIndexedDbFault,
+  dismissDesktopIndexedDbRuntimeFault,
   getDesktopIndexedDbRecoveryFault,
   getDesktopIndexedDbStartupFault,
   subscribeDesktopIndexedDbRecovery,
@@ -31,12 +32,16 @@ export function DesktopIndexedDbRecovery() {
     getDesktopIndexedDbStartupFault,
     getDesktopIndexedDbStartupFault,
   );
-  const [dismissed, setDismissed] = useState<IDesktopIndexedDbFault>();
-  if (!fault || (!startupFault && fault === dismissed)) return null;
+  if (!fault) return null;
   return (
     <RecoveryDialog
+      key={JSON.stringify(fault)}
       fault={fault}
-      dismiss={startupFault ? undefined : () => setDismissed(fault)}
+      dismiss={
+        startupFault
+          ? undefined
+          : () => dismissDesktopIndexedDbRuntimeFault(fault)
+      }
     />
   );
 }

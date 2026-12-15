@@ -52,12 +52,28 @@ export function resolveEarnAlertType(
 // The tags FormatHyperlinkText draws, and what a link or an action points to.
 const MARKUP = /<(?:url|urlInApp|action)>[^<]*|<[^>]*>/g;
 
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+const SUBSCRIPTS = /<subscripts>(\d+)<\/subscripts>/g;
+
+/**
+ * An amount where only a string can go (a window's title, words read aloud):
+ * "0.0<subscripts>7</subscripts>918" keeps its count of zeros, as subscript
+ * digits. With the tag only taken out it would read 0.07918, another amount.
+ */
+export function getEarnAmountPlainText(text: string) {
+  return text.replace(SUBSCRIPTS, (_, digits: string) =>
+    Array.from(digits, (digit) => SUBSCRIPT_DIGITS.charAt(Number(digit))).join(
+      '',
+    ),
+  );
+}
+
 /** Server text as plain words: links keep their words and lose their target. */
 export function getEarnPlainText(text?: IEarnText) {
   if (!text) return undefined;
   // Again until nothing changes, so that no tag is left that taking out another
   // one has put together.
-  let plain = text.text;
+  let plain = getEarnAmountPlainText(text.text);
   let previous;
   do {
     previous = plain;

@@ -46,6 +46,11 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/hooks/useNativeListSnapshot.ts',
     'packages/kit/src/hooks/useNativeListTheme.ts',
     'packages/kit/src/utils/nativeListText.ts',
+    'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
+    'packages/kit/src/provider/AppResetStartupGate.tsx',
+    'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/index.tsx',
+    'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/reloadProfile.ts',
+    'packages/shared/src/IndexedDBPromised/desktopIndexedDbFaults.ts',
   ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
     expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(

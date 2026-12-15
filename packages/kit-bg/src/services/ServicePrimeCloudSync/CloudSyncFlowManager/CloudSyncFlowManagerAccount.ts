@@ -9,6 +9,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { ICloudAccountRestoreDeferredReason } from '@onekeyhq/shared/src/logger/scopes/cloudSync/scenes/account';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import type {
@@ -113,7 +114,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
   ): Promise<boolean> {
     const { account } = target;
 
-    if (accountUtils.isUrlAccountFn({ accountId: account.id })) {
+    if (
+      accountUtils.isUrlAccountFn({ accountId: account.id }) ||
+      networkUtils.isLightningNetworkByImpl(account.impl)
+    ) {
       return false;
     }
 
@@ -671,6 +675,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       rawKey: string;
     }[] = [];
     const tombstones: typeof candidates = [];
+    const ignored: typeof candidates = [];
     let needsUpdate = 0;
     let rejected = 0;
     const issues = new Map<
@@ -723,6 +728,17 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         if (item.id !== this.rawKeyToHashKey(rawKey)) {
           rejected += 1;
           issues.set(item.id, 'rejected');
+          return;
+        }
+        // Lightning accounts are excluded from cloud sync; acknowledge legacy
+        // remote snapshots without importing/deleting or raising needsUpdate.
+        if (networkUtils.isLightningNetworkByImpl(snapshot.account.impl)) {
+          ignored.push({
+            item: decrypted.dbItem,
+            snapshot,
+            rawKey,
+          });
+          issues.set(item.id, undefined);
           return;
         }
         (decrypted.dbItem.isDeleted ? tombstones : candidates).push({
@@ -837,11 +853,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       await applyCandidates(tombstones, 'delete');
       const applied = new Set(result.appliedSnapshotIds);
       const byKey = new Map(
-        [...tombstones, ...candidates]
+        [
+          ...[...tombstones, ...candidates].filter((candidate) =>
+            applied.has(getPublicAccountSnapshotId(candidate.snapshot)),
+          ),
+          ...ignored,
+        ]
           .filter(
-            (candidate) =>
-              applied.has(getPublicAccountSnapshotId(candidate.snapshot)) &&
-              !foreignAccountsByWireId?.has(candidate.item.id),
+            (candidate) => !foreignAccountsByWireId?.has(candidate.item.id),
           )
           .map((candidate) => [candidate.item.id, candidate]),
       );

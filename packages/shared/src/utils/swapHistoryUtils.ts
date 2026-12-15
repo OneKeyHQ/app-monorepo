@@ -265,6 +265,49 @@ export function isPrivateSendSwapHistoryItem(
   );
 }
 
+export type IPrivateSendHistorySource = {
+  accountId: string;
+  networkId: string;
+  txId: string;
+};
+
+export function getPrivateSendHistorySourceKey({
+  accountId,
+  networkId,
+  txId,
+}: Partial<IPrivateSendHistorySource>) {
+  return accountId && networkId && txId
+    ? JSON.stringify([accountId, networkId, txId])
+    : undefined;
+}
+
+export function matchesPrivateSendHistorySource(
+  item: ISwapTxHistory | undefined,
+  { accountId, networkId, txId }: IPrivateSendHistorySource,
+) {
+  return (
+    !!accountId &&
+    !!networkId &&
+    !!txId &&
+    isPrivateSendSwapHistoryItem(item) &&
+    item?.accountInfo?.sender?.accountId === accountId &&
+    item.accountInfo.sender.networkId === networkId &&
+    item.txInfo.txId === txId
+  );
+}
+
+export function hasSamePrivateSendHistoryOwner(
+  a?: ISwapTxHistory | null,
+  b?: ISwapTxHistory | null,
+) {
+  return (
+    !!a?.accountInfo?.sender?.accountId &&
+    !!a.accountInfo.sender.networkId &&
+    a.accountInfo.sender.accountId === b?.accountInfo?.sender?.accountId &&
+    a.accountInfo.sender.networkId === b.accountInfo.sender.networkId
+  );
+}
+
 // Whether a history item is a stock trade. The token-level `isStock` flag is the
 // authoritative signal (preserved end-to-end when the item is recorded);
 // `protocol === STOCK` is only a secondary hint because it is backend-echoed and
@@ -286,6 +329,20 @@ export function isSamePrivateSendSwapHistoryItem(
   if (!isPrivateSendSwapHistoryItem(a) || !isPrivateSendSwapHistoryItem(b)) {
     return false;
   }
+  const sameOwner = hasSamePrivateSendHistoryOwner(a, b);
+  if (a?.txInfo.txId && b?.txInfo.txId) {
+    const aSender = a.accountInfo?.sender;
+    const bSender = b.accountInfo?.sender;
+    // Older records with no sender account can reconcile their exact funding
+    // transaction without becoming eligible for an account-scoped lookup.
+    const sameUnboundSource =
+      !aSender?.accountId &&
+      !bSender?.accountId &&
+      !!aSender?.networkId &&
+      aSender.networkId === bSender?.networkId;
+    return a.txInfo.txId === b.txInfo.txId && (sameOwner || sameUnboundSource);
+  }
+  if (!sameOwner) return false;
 
   const aIds = new Set(
     [a?.txInfo.txId, a?.txInfo.orderId, a?.swapInfo.orderId].filter(

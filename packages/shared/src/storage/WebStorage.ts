@@ -88,57 +88,77 @@ async function migrateFromLegacyStorage({
   }
   const legacyStorage = await createLegacyStorage();
   const keys = await legacyStorage.getAllKeys(undefined);
+  const matchingKeys = keys.filter((key) => key.startsWith(legacyKeyPrefix));
+  const isCredential = (key: string) =>
+    legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
+    resetUtils.simpleDbCredentialEntities.includes(
+      key.slice(legacyKeyPrefix.length),
+    );
+
   if (platformEnv.isDesktop) {
-    // Read the legacy source before touching the destination. A failure part
-    // way through must leave it empty so a later launch can retry migration.
-    const entries: [string, string][] = [];
-    for (const key of keys) {
-      if (key.startsWith(legacyKeyPrefix)) {
+    const copy = async () => {
+      // Read the entire source before opening the destination transaction.
+      const entries: [string, string][] = [];
+      for (const key of matchingKeys) {
         const value = await legacyStorage.getItem(key, undefined);
         if (value) entries.push([key, value]);
       }
+      if (entries.length === 0) return;
+      const tx = await indexed.transactionAsync([tableName], 'readwrite');
+      const store = tx.objectStore(tableName);
+      const done = tx.done;
+      const settled = done.catch(() => undefined);
+      try {
+        if ((await store.count()) === 0) {
+          await Promise.all(
+            entries.map(([key, value]) => store.add(value, key)),
+          );
+        }
+        await done;
+      } catch (error) {
+        try {
+          tx.abort();
+        } catch {
+          // A failing request may have aborted the transaction already.
+        }
+        await settled;
+        throw error;
+      }
+    };
+    if (matchingKeys.some(isCredential)) {
+      await resetUtils.runSimpleDbCredentialWrite(copy, () => undefined);
+    } else {
+      await copy();
     }
-    if (entries.length === 0) return;
-    const tx = await indexed.transactionAsync([tableName], 'readwrite');
-    const store = tx.objectStore(tableName);
-    if ((await store.count()) === 0) {
-      const writes = entries.map(([key, value]) => store.add(value, key));
-      await Promise.all(writes);
-    }
-    await tx.done;
     return;
   }
-  for (const key of keys) {
-    if (
-      legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
-      key.startsWith(legacyKeyPrefix)
-    ) {
-      // debugger;
-    }
-    if (key.startsWith(legacyKeyPrefix)) {
+
+  for (const key of matchingKeys) {
+    const copy = async () => {
       const value = await legacyStorage.getItem(key, undefined);
-      if (value) {
+      if (!value) return;
+      try {
+        await indexed.put(tableName, value, key);
+      } catch (error) {
+        console.error(
+          'migrateFromLegacyStorage put ERROR: ',
+          (error as Error | undefined)?.message,
+        );
         try {
-          await indexed.put(tableName, value, key);
-        } catch (error) {
+          await indexed.add(tableName, value, key);
+        } catch (error2) {
           console.error(
-            'migrateFromLegacyStorage put ERROR: ',
-            (error as Error | undefined)?.message,
+            'migrateFromLegacyStorage add ERROR: ',
+            (error2 as Error | undefined)?.message,
           );
-          try {
-            await indexed.add(tableName, value, key);
-          } catch (error2) {
-            // The transaction was aborted, so the request cannot be fulfilled.
-            // Internal error opening backing store for indexedDB.open.
-            // Encountered disk full while committing transaction.
-            // QuotaExceededError: Encountered full disk while opening backing store for indexedDB.open.
-            console.error(
-              'migrateFromLegacyStorage add ERROR: ',
-              (error2 as Error | undefined)?.message,
-            );
-          }
         }
       }
+    };
+    // Keep the legacy read and destination commit inside the same reset fence.
+    if (isCredential(key)) {
+      await resetUtils.runSimpleDbCredentialWrite(copy, () => undefined);
+    } else {
+      await copy();
     }
   }
 }

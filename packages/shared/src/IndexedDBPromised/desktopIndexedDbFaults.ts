@@ -122,6 +122,7 @@ const reported = new Map<string, IDesktopIndexedDbFault>();
 let reporter: ((fault: IDesktopIndexedDbFault) => void) | undefined;
 let recoveryFault: IDesktopIndexedDbFault | undefined;
 let startupFault: IDesktopIndexedDbFault | undefined;
+const dismissedRuntimeFaults = new Set<string>();
 const listeners = new Set<() => void>();
 
 export function getDesktopIndexedDbRecoveryFault() {
@@ -137,8 +138,13 @@ export function reportDesktopIndexedDbStartupFault(
   phase: 'open' | 'read',
   error: unknown,
   store?: string,
+  { terminal = false }: { terminal?: boolean } = {},
 ) {
-  if (!platformEnv.isDesktop || startupFault || resetUtils.getIsResetting())
+  if (
+    !platformEnv.isDesktop ||
+    startupFault ||
+    (!terminal && resetUtils.getIsResetting())
+  )
     return;
   const fault = normalizeFault(database, phase, error, store);
   startupFault =
@@ -149,10 +155,13 @@ export function reportDesktopIndexedDbStartupFault(
       : fault;
   listeners.forEach((listener) => listener());
   recordFault(fault);
+  return startupFault;
 }
 
-export function clearDesktopIndexedDbStartupFault() {
-  if (startupFault) {
+export function clearDesktopIndexedDbStartupFault(
+  expectedFault?: IDesktopIndexedDbFault,
+) {
+  if (startupFault && (!expectedFault || startupFault === expectedFault)) {
     startupFault = undefined;
     listeners.forEach((listener) => listener());
   }
@@ -165,7 +174,19 @@ export function subscribeDesktopIndexedDbRecovery(listener: () => void) {
   };
 }
 
+export function dismissDesktopIndexedDbRuntimeFault(
+  fault: IDesktopIndexedDbFault,
+) {
+  if (startupFault || recoveryFault !== fault) return;
+  dismissedRuntimeFaults.add(JSON.stringify(fault));
+  recoveryFault = undefined;
+  listeners.forEach((listener) => listener());
+}
+
 export function clearDesktopIndexedDbBlockedFault(database: string) {
+  dismissedRuntimeFaults.delete(
+    JSON.stringify(normalizeFault(database, 'blocked', undefined)),
+  );
   if (
     recoveryFault?.phase === 'blocked' &&
     recoveryFault.database === database
@@ -209,6 +230,7 @@ export function reportDesktopIndexedDbFault(
   if (
     (!recoveryFault ||
       (recoveryFault.phase === 'blocked' && phase !== 'blocked')) &&
+    !dismissedRuntimeFaults.has(JSON.stringify(fault)) &&
     fault.database !== 'other' &&
     databaseName !== 'onekey-ui-snapshot' &&
     category !== 'quota-or-disk-full' &&

@@ -8,6 +8,7 @@ import { assertValidTableIdentifier } from './types';
 
 import type {
   ITableListOptions,
+  ITableMutateBatchParams,
   ITableSchema,
   ITableStore,
   ITableUpsertOptions,
@@ -179,6 +180,39 @@ export function createTableStore<TRow extends Record<string, any>>(
   }
 
   return {
+    async getById(id: string | number): Promise<TRow | undefined> {
+      return runWithPersistence(
+        async (db) => {
+          const result = await db.execute(
+            `SELECT ${columnNames.join(', ')} FROM ${tableName} WHERE ${primaryKey} = ? LIMIT 1;`,
+            [id],
+          );
+          const rawRow = result.rows?.[0];
+          return rawRow ? fromSqlRow<TRow>(rawRow, columnNames) : undefined;
+        },
+        () => undefined,
+      );
+    },
+
+    async getByColumn(
+      column: keyof TRow & string,
+      value: string | number,
+    ): Promise<TRow[]> {
+      const safeCol = assertValidTableIdentifier(column);
+      return runWithPersistence(
+        async (db) => {
+          const result = await db.execute(
+            `SELECT ${columnNames.join(', ')} FROM ${tableName} WHERE ${safeCol} = ?;`,
+            [value],
+          );
+          return (result.rows ?? []).map((rawRow) =>
+            fromSqlRow<TRow>(rawRow, columnNames),
+          );
+        },
+        () => [],
+      );
+    },
+
     async upsertMany(
       rows: readonly TRow[],
       options?: ITableUpsertOptions<TRow>,
@@ -213,6 +247,54 @@ export function createTableStore<TRow extends Record<string, any>>(
           });
         },
         () => undefined,
+      );
+    },
+
+    async mutateBatch({
+      rows = [],
+      deleteIds = [],
+      conflictKey: rawConflictKey,
+    }: ITableMutateBatchParams<TRow>): Promise<boolean> {
+      if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+        return false;
+      }
+      const conflictKey = rawConflictKey
+        ? assertValidTableIdentifier(rawConflictKey)
+        : undefined;
+      return runWithPersistence(
+        async (db) => {
+          if (rows.length > 0 && resetUtils.isSnapshotWriteSuspended()) {
+            return false;
+          }
+          if (rows.length === 0 && deleteIds.length === 0) {
+            return true;
+          }
+          await db.transaction(async (tx) => {
+            for (const id of deleteIds) {
+              await tx.execute(
+                `DELETE FROM ${tableName} WHERE ${primaryKey} = ?;`,
+                [id],
+              );
+            }
+            for (const row of rows) {
+              if (conflictKey && conflictKey !== primaryKey) {
+                const conflictVal = toSqlScalar(row[conflictKey]);
+                if (conflictVal !== null) {
+                  await tx.execute(
+                    `DELETE FROM ${tableName} WHERE ${conflictKey} = ? AND ${primaryKey} != ?;`,
+                    [conflictVal, toSqlScalar(row[primaryKey])],
+                  );
+                }
+              }
+              await tx.execute(
+                insertSql,
+                columnNames.map((col) => toSqlScalar(row[col])),
+              );
+            }
+          });
+          return true;
+        },
+        () => false,
       );
     },
 

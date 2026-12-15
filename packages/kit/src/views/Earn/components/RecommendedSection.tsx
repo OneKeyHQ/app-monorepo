@@ -39,6 +39,10 @@ import type { IRecommendAsset } from '@onekeyhq/shared/types/staking';
 import { ListItem } from '../../../components/ListItem';
 import { Token } from '../../../components/Token';
 import useAppNavigation from '../../../hooks/useAppNavigation';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '../hooks/useEarnLayout';
 import { EarnTestIDs } from '../testIDs';
 import {
   EARN_MOBILE_RECOMMENDED_ASSET_COUNT,
@@ -56,8 +60,8 @@ const DESKTOP_SKELETON_ITEM_COUNT = 4;
 
 type IRecommendedLayoutVariant = 'mobile-list' | 'card-carousel';
 
-function getRecommendedLayoutVariant(isDesktop: boolean) {
-  return isDesktop ? 'card-carousel' : 'mobile-list';
+function getRecommendedLayoutVariant(isWide: boolean) {
+  return isWide ? 'card-carousel' : 'mobile-list';
 }
 
 const RecommendedBadges = memo(
@@ -149,6 +153,7 @@ function RecommendedListSkeletonItem() {
 
 function useRecommendedItemPress(token?: IRecommendAsset) {
   const navigation = useAppNavigation();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
 
   return useCallback(() => {
     if (!token) {
@@ -160,7 +165,10 @@ function useRecommendedItemPress(token?: IRecommendAsset) {
       return;
     }
 
-    defaultLogger.staking.page.selectAsset({ tokenSymbol: token.symbol });
+    defaultLogger.staking.page.selectAsset({
+      tokenSymbol: token.symbol,
+      layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
+    });
     navigation.pushModal(EModalRoutes.StakingModal, {
       screen: EModalStakingRoutes.ManagePosition,
       params: {
@@ -173,7 +181,7 @@ function useRecommendedItemPress(token?: IRecommendAsset) {
         enableProtocolSwitch: true,
       },
     });
-  }, [navigation, token]);
+  }, [isEarnDesktopDesign, navigation, token]);
 }
 
 const RecommendedItem = memo(

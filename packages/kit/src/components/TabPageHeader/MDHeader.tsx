@@ -1,13 +1,4 @@
-import {
-  type ReactNode,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-
-import { useWindowDimensions } from 'react-native';
+import { type ReactNode, useMemo } from 'react';
 
 import {
   GlassButtonCapsule,
@@ -18,15 +9,14 @@ import {
   isLiquidGlassAvailable,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
-import type { IElement } from '@onekeyhq/components';
 import { WALLET_TYPE_HD } from '@onekeyhq/shared/src/consts/dbConsts';
 import type { ETranslations } from '@onekeyhq/shared/src/locale';
-import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
+import { useWindowControlsLeadingMargin } from '../../hooks/useWindowControlsLeadingMargin';
 import {
   useActiveAccount,
   useIsAccountSelectorSyncLoading,
@@ -101,10 +91,9 @@ function HomeWalletConnectionRow({
 }
 
 // Phone wallet home: search and the network end the header row as two
-// buttons of one height, 44 in Liquid Glass (a 36 box in the capsule's 4
-// inset) and 40 on a plain pill.
-const HOME_HEADER_GLASS_BOX = 36;
-const HOME_HEADER_PLAIN_HEIGHT = 40;
+// buttons of one height (HOME_HEADER_PILL_SIZE): 44 in Liquid Glass, 40 on a
+// plain pill. Either way the button is the whole pill, so every point of it
+// presses.
 
 function HomeHeaderSearchButton({
   plain,
@@ -113,31 +102,23 @@ function HomeHeaderSearchButton({
   plain: boolean;
   tabRoute: ETabRoutes;
 }) {
-  // The icon button is 38 with its border; the box keeps the capsule at 44.
-  const search = (
-    <XStack
-      w={HOME_HEADER_GLASS_BOX}
-      h={HOME_HEADER_GLASS_BOX}
-      alignItems="center"
-      justifyContent="center"
-    >
-      <LegacyUniversalSearchInput size="small" tabRoute={tabRoute} />
-    </XStack>
-  );
   if (!plain && isLiquidGlassAvailable()) {
-    return <GlassButtonCapsule circular>{search}</GlassButtonCapsule>;
+    return (
+      <GlassButtonCapsule circular flush>
+        <LegacyUniversalSearchInput
+          size="small"
+          tabRoute={tabRoute}
+          homeHeaderPill="glass"
+        />
+      </GlassButtonCapsule>
+    );
   }
   return (
-    <XStack
-      w={HOME_HEADER_PLAIN_HEIGHT}
-      h={HOME_HEADER_PLAIN_HEIGHT}
-      alignItems="center"
-      justifyContent="center"
-      bg="$bgStrong"
-      borderRadius="$full"
-    >
-      {search}
-    </XStack>
+    <LegacyUniversalSearchInput
+      size="small"
+      tabRoute={tabRoute}
+      homeHeaderPill="plain"
+    />
   );
 }
 
@@ -166,6 +147,7 @@ function HomeHeaderNetworkTrigger({ plain }: { plain: boolean }) {
       unifiedMode
       hideChevron
       hidePressStyle={glass}
+      homeHeaderPill={glass ? 'glass' : 'plain'}
     />
   ) : (
     <NetworkSelectorTriggerHome
@@ -176,6 +158,7 @@ function HomeHeaderNetworkTrigger({ plain }: { plain: boolean }) {
       unifiedMode
       hideChevron
       hidePressStyle={glass}
+      homeHeaderPill={glass ? 'glass' : 'plain'}
     />
   );
   if (glass) {
@@ -183,32 +166,13 @@ function HomeHeaderNetworkTrigger({ plain }: { plain: boolean }) {
       // One network is a circle like the search button. The chips sit 8 from
       // the capsule's ends, as from its top and bottom, so their round ends
       // stay concentric with the capsule's.
-      <GlassButtonCapsule circular={!isAllNetworks}>
-        <XStack
-          h={HOME_HEADER_GLASS_BOX}
-          minWidth={HOME_HEADER_GLASS_BOX}
-          px={isAllNetworks ? '$0.5' : undefined}
-          alignItems="center"
-          justifyContent="center"
-        >
-          {trigger}
-        </XStack>
+      <GlassButtonCapsule circular={!isAllNetworks} flush>
+        {trigger}
       </GlassButtonCapsule>
     );
   }
-  return (
-    <XStack
-      h={HOME_HEADER_PLAIN_HEIGHT}
-      minWidth={HOME_HEADER_PLAIN_HEIGHT}
-      px="$2"
-      alignItems="center"
-      justifyContent="center"
-      bg="$bgStrong"
-      borderRadius="$full"
-    >
-      {trigger}
-    </XStack>
-  );
+  // Without glass the trigger draws the pill itself, so its press fills it.
+  return trigger;
 }
 
 export function MDHeader({
@@ -241,29 +205,12 @@ export function MDHeader({
   pageScrollPosition?: SharedValue<number>;
 }) {
   const { top } = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const headerRef = useRef<IElement | null>(null);
-  const measureRequest = useRef(0);
-  const [headerWindowX, setHeaderWindowX] = useState(0);
-  const windowLeadingOffset = useWindowControlsLeadingOffset(20);
-  const measureHeaderPosition = useCallback(() => {
-    if (!windowLeadingOffset) return;
-    const header = headerRef.current;
-    measureRequest.current += 1;
-    const request = measureRequest.current;
-    header?.measureInWindow((x) => {
-      if (request === measureRequest.current && header === headerRef.current) {
-        setHeaderWindowX(x);
-      }
-    });
-  }, [windowLeadingOffset]);
-  useLayoutEffect(measureHeaderPosition, [
-    measureHeaderPosition,
-    width,
-    height,
-  ]);
   // Measure the host before applying the row margin: a detail pane may start beyond the window controls.
-  const windowControlsOffset = Math.max(0, windowLeadingOffset - headerWindowX);
+  const {
+    ref: headerRef,
+    onLayout: measureHeaderPosition,
+    margin: windowControlsOffset,
+  } = useWindowControlsLeadingMargin({ contentPadding: 20 });
   const isHomeTab =
     tabRoute === ETabRoutes.Home &&
     sceneName !== EAccountSelectorSceneName.homeUrlAccount;

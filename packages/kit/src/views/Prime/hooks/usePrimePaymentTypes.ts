@@ -70,7 +70,7 @@ export type IUsePrimePayment = {
       }: {
         subscriptionPeriod: ISubscriptionPeriod;
         featureName?: EPrimeFeatures;
-      }) => Promise<MakePurchaseResult | IRevenueCatPurchaseResult>)
+      }) => Promise<MakePurchaseResult | IRevenueCatPurchaseResult | undefined>)
     | undefined;
   purchasePackageWeb:
     | (({

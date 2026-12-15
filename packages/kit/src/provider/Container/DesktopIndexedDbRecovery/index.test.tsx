@@ -5,10 +5,14 @@ import { DesktopIndexedDbRecovery } from '.';
 import { act, fireEvent, render } from '@testing-library/react';
 
 import {
+  clearDesktopIndexedDbBlockedFault,
   clearDesktopIndexedDbStartupFault,
+  dismissDesktopIndexedDbRuntimeFault,
+  getDesktopIndexedDbRecoveryFault,
   reportDesktopIndexedDbFault,
   reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import { reloadDesktopProfile } from './reloadProfile';
 
@@ -38,6 +42,10 @@ beforeAll(() => {
 
 afterEach(() => {
   clearDesktopIndexedDbStartupFault();
+  clearDesktopIndexedDbBlockedFault('OneKeyStorage');
+  const fault = getDesktopIndexedDbRecoveryFault();
+  if (fault) dismissDesktopIndexedDbRuntimeFault(fault);
+  resetUtils.endResetting();
   jest.useRealTimers();
   jest.clearAllMocks();
 });
@@ -80,7 +88,35 @@ it('allows the user to dismiss runtime recovery and reports a failed reload imme
   });
   fireEvent.click(view.getByRole('button', { name: 'Retry' }));
   expect(view.getByText(/Quit and reopen OneKey/)).toBeTruthy();
+  const dismissedFault = getDesktopIndexedDbRecoveryFault();
   fireEvent.click(view.getByRole('button', { name: 'Close' }));
+  expect(view.queryByRole('dialog')).toBeNull();
+  act(() => {
+    reportDesktopIndexedDbFault(
+      'OneKeyV5-account',
+      'read',
+      unreadableError,
+      'Wallet',
+    );
+  });
+  expect(view.queryByRole('dialog')).toBeNull();
+  act(() => {
+    reportDesktopIndexedDbFault(
+      'OneKeySimpleDB',
+      'read',
+      unreadableError,
+      'keyvaluepairs',
+    );
+    if (dismissedFault) dismissDesktopIndexedDbRuntimeFault(dismissedFault);
+  });
+  expect(view.getByRole('button', { name: 'Retry' })).toHaveProperty(
+    'disabled',
+    false,
+  );
+  fireEvent(
+    view.getByRole('dialog'),
+    new Event('cancel', { cancelable: true }),
+  );
   expect(view.queryByRole('dialog')).toBeNull();
 });
 
@@ -94,4 +130,55 @@ it('shows update guidance for an unsupported wallet database version', () => {
     );
   });
   expect(view.getByText(/using the latest version/)).toBeTruthy();
+});
+
+it('gives startup failures priority and still clears recovered blocked opens', () => {
+  const view = render(<DesktopIndexedDbRecovery />);
+  act(() => reportDesktopIndexedDbFault('OneKeyStorage', 'blocked', undefined));
+  expect(view.getByRole('button', { name: 'Close' })).toHaveProperty(
+    'disabled',
+    false,
+  );
+  const blocked = getDesktopIndexedDbRecoveryFault();
+  act(() => {
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyV5-address',
+      'read',
+      unreadableError,
+    );
+    if (blocked) dismissDesktopIndexedDbRuntimeFault(blocked);
+    clearDesktopIndexedDbBlockedFault('OneKeyStorage');
+  });
+  expect(view.getByRole('dialog')).toBeTruthy();
+  expect(view.queryByRole('button', { name: 'Close' })).toBeNull();
+  act(() => clearDesktopIndexedDbStartupFault());
+  expect(view.queryByRole('dialog')).toBeNull();
+});
+
+it('surfaces terminal startup failures while ordinary reset storage errors stay hidden', () => {
+  resetUtils.startResetting();
+  const view = render(<DesktopIndexedDbRecovery />);
+  act(() => {
+    reportDesktopIndexedDbFault('OneKeyStorage', 'read', unreadableError);
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyStorage',
+      'read',
+      unreadableError,
+    );
+  });
+  expect(view.queryByRole('dialog')).toBeNull();
+  act(() => {
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyStorage',
+      'read',
+      unreadableError,
+      undefined,
+      { terminal: true },
+    );
+  });
+  expect(view.getByRole('button', { name: 'Retry' })).toHaveProperty(
+    'disabled',
+    false,
+  );
+  expect(view.queryByRole('button', { name: 'Close' })).toBeNull();
 });

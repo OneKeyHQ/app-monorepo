@@ -11,10 +11,10 @@ import {
   getActivePerpAssetPositions,
   getActivePerpPositionsUnrealizedPnl,
   getIsolatedPerpPositionsMarginUsed,
+  hasSpotOutcomeBalances,
   isHyperliquidPortfolioSnapshotFresh,
   isUnifiedPortfolioMode,
   spotBalancesNeedPriceRefresh,
-  spotHasPositiveBalance,
   spotNeedsPrices,
 } from './hyperliquidPortfolioUtils';
 
@@ -22,7 +22,10 @@ import type {
   IHyperliquidPerpPositionSnapshot,
   IHyperliquidSpotBalanceSnapshot,
 } from '../../types/hyperliquid/portfolio';
-import type { ISpotClearinghouseStateResponse } from '../../types/hyperliquid/sdk';
+import type {
+  ISpotClearinghouseStateResponse,
+  ISpotMetaAndAssetCtxsResponse,
+} from '../../types/hyperliquid/sdk';
 
 const meta = {
   universe: [
@@ -95,15 +98,29 @@ describe('buildSpotPriceMap', () => {
     expect(m.PURR).toBe('0.5');
     expect(m.HYPE).toBe('30');
   });
-  it('ignores non-finite / non-positive markPx', () => {
+  it('accepts a zero mark and ignores non-finite marks', () => {
     const bad = [
       { ...ctxs[0], markPx: '0' },
       { ...ctxs[1], markPx: 'NaN' },
     ];
     const m = buildSpotPriceMap([meta, bad] as any);
     expect(m.USDC).toBe('1');
-    expect(m.PURR).toBeUndefined();
+    expect(m.PURR).toBe('0');
     expect(m.HYPE).toBeUndefined();
+  });
+  it('converts the first alternate quote to USDC and prefers a direct USDC market', () => {
+    const tokenQuoted = { ...meta.universe[0], tokens: [1, 2], name: '@8' };
+    const quotes = [...ctxs, { ...ctxs[0], coin: '@8', markPx: '2' }];
+    const converted = buildSpotPriceMap([
+      { ...meta, universe: [tokenQuoted, meta.universe[1]] },
+      quotes,
+    ] as ISpotMetaAndAssetCtxsResponse);
+    expect(converted.PURR).toBe('60');
+    const direct = buildSpotPriceMap([
+      { ...meta, universe: [tokenQuoted, ...meta.universe] },
+      quotes,
+    ] as ISpotMetaAndAssetCtxsResponse);
+    expect(direct.PURR).toBe('0.5');
   });
   it('does not treat token/token markPx as USD', () => {
     const tokenQuotedMeta = {
@@ -131,39 +148,24 @@ describe('buildSpotPriceMap', () => {
 });
 
 describe('spotBalancesNeedPriceRefresh', () => {
-  it('only treats non-stable positive spot balances as active', () => {
+  it('refreshes non-USDC balances even for stablecoins', () => {
     expect(
       spotBalancesNeedPriceRefresh([
         {
           coin: 'USDC',
-          token: 0,
           total: '100',
-          hold: '0',
-          entryNtl: '0',
-          priceUsd: '1',
-          valueUsd: '100',
         },
         {
           coin: 'USDT',
-          token: 3,
           total: '10',
-          hold: '0',
-          entryNtl: '0',
-          priceUsd: '1',
-          valueUsd: '10',
         },
       ]),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       spotBalancesNeedPriceRefresh([
         {
           coin: 'HYPE',
-          token: 2,
           total: '0',
-          hold: '0',
-          entryNtl: '0',
-          priceUsd: '30',
-          valueUsd: '0',
         },
       ]),
     ).toBe(false);
@@ -171,12 +173,7 @@ describe('spotBalancesNeedPriceRefresh', () => {
       spotBalancesNeedPriceRefresh([
         {
           coin: 'HYPE',
-          token: 2,
           total: '3',
-          hold: '0',
-          entryNtl: '0',
-          priceUsd: '30',
-          valueUsd: '90',
         },
       ]),
     ).toBe(true);
@@ -199,7 +196,7 @@ describe('spotNeedsPrices', () => {
           { coin: 'USDT', token: 3, total: '100', hold: '0', entryNtl: '0' },
         ],
       } as any),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       spotNeedsPrices({
         balances: [
@@ -210,28 +207,16 @@ describe('spotNeedsPrices', () => {
   });
 });
 
-describe('spotHasPositiveBalance', () => {
-  it('tracks stablecoin-only balances that still need universe mapping', () => {
+describe('hasSpotOutcomeBalances', () => {
+  it('requests outcome metadata only for non-empty outcome holdings', () => {
     expect(
-      spotHasPositiveBalance({
-        balances: [
-          { coin: 'USDT', token: 3, total: '100', hold: '0', entryNtl: '0' },
-        ],
-      } as any),
-    ).toBe(true);
-    expect(
-      spotHasPositiveBalance({
-        balances: [
-          { coin: 'USDB', token: 4, total: '0', hold: '0', entryNtl: '0' },
-        ],
-      } as any),
+      hasSpotOutcomeBalances([
+        { coin: 'USDT', total: '100' },
+        { coin: '+1', total: '0' },
+      ]),
     ).toBe(false);
-    expect(
-      spotHasPositiveBalance({
-        balances: [{ coin: '+1', total: '1', hold: '0', entryNtl: '1' }],
-      }),
-    ).toBe(true);
-    expect(spotHasPositiveBalance({ balances: [] } as any)).toBe(false);
+    expect(hasSpotOutcomeBalances([{ coin: '+1', total: '1' }])).toBe(true);
+    expect(hasSpotOutcomeBalances(undefined)).toBe(false);
   });
 });
 
@@ -581,6 +566,25 @@ describe('assembleHyperliquidSnapshot', () => {
 
     expect(snap.isDegraded).toBe(true);
   });
+  it('only requires all sub-dex balances for non-unified equity', () => {
+    const partial = {
+      address: '0x1',
+      clearinghouse: { ...clearing, assetPositions: [] },
+      spot: { balances: [] },
+      priceMap: {},
+      isDegraded: true,
+      now: 1,
+    };
+    expect(assembleHyperliquidSnapshot(partial).hasCompleteNetWorth).toBe(
+      false,
+    );
+    expect(
+      assembleHyperliquidSnapshot({
+        ...partial,
+        abstractionMode: EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT,
+      }).hasCompleteNetWorth,
+    ).toBe(true);
+  });
   it('can build a degraded perp-only snapshot without spot state', () => {
     const snap = assembleHyperliquidSnapshot({
       address: '0x1',
@@ -593,6 +597,7 @@ describe('assembleHyperliquidSnapshot', () => {
 
     expect(snap.accountValue).toBe('120');
     expect(snap.netWorthUsd).toBe('120');
+    expect(snap.hasCompleteNetWorth).toBe(false);
     expect(snap.spotBalances).toHaveLength(0);
     expect(snap.isDegraded).toBe(true);
     expect(snap.isEmpty).toBe(false);
@@ -644,7 +649,7 @@ describe('assembleHyperliquidSnapshot', () => {
     expect(snap.totalUnrealizedPnl).toBe('0');
     expect(snap.isEmpty).toBe(true);
   });
-  it('values stable coins and allMids-style fallback prices', () => {
+  it('uses context marks for stablecoins and other spot holdings', () => {
     const snap = assembleHyperliquidSnapshot({
       address: '0x1',
       clearinghouse: clearing as any,
@@ -654,24 +659,23 @@ describe('assembleHyperliquidSnapshot', () => {
           { coin: 'HYPE', token: 2, total: '2', hold: '0', entryNtl: '40' },
         ],
       } as any,
-      priceMap: {},
-      getSpotMarkPrice: (coin) => (coin === 'HYPE' ? '30' : undefined),
+      priceMap: { USDT: '0.99', HYPE: '30' },
       getSpotUniverseName: (coin) =>
         coin === 'HYPE' ? 'HYPE/USDC' : undefined,
       now: 1,
     });
 
-    expect(snap.spotTotalUsd).toBe('67');
-    expect(snap.netWorthUsd).toBe('187');
+    expect(snap.spotTotalUsd).toBe('66.93');
+    expect(snap.netWorthUsd).toBe('186.93');
     expect(snap.isDegraded).toBe(false);
     expect(snap.spotBalances.find((b) => b.coin === 'USDT')?.priceUsd).toBe(
-      '1',
+      '0.99',
     );
     expect(
       snap.spotBalances.find((b) => b.coin === 'HYPE')?.spotUniverseName,
     ).toBe('HYPE/USDC');
   });
-  it('omits outcome balances that have no spot token id', () => {
+  it('values outcomes by side mark and excludes the fallback market from equity', () => {
     const snap = assembleHyperliquidSnapshot({
       address: '0x1',
       clearinghouse: clearing as any,
@@ -679,15 +683,17 @@ describe('assembleHyperliquidSnapshot', () => {
         balances: [
           { coin: 'USDC', token: 0, total: '10', hold: '0', entryNtl: '10' },
           { coin: '+1', total: '5', hold: '0', entryNtl: '5' },
+          { coin: '+10', total: '100', hold: '0', entryNtl: '8' },
         ],
       } satisfies ISpotClearinghouseStateResponse,
-      priceMap: {},
+      priceMap: { '#1': '0.3', '#10': '0.9' },
+      fallbackOutcomes: new Set([1]),
       now: 1,
     });
 
     expect(snap.spotBalances.map((balance) => balance.coin)).toEqual(['USDC']);
-    expect(snap.spotTotalUsd).toBe('10');
-    expect(snap.isDegraded).toBe(true);
+    expect(snap.spotTotalUsd).toBe('11.5');
+    expect(snap.isDegraded).toBe(false);
   });
   it('uses spot-side account value and withdrawable for unified accounts', () => {
     const snap = assembleHyperliquidSnapshot({

@@ -20,6 +20,7 @@ import {
   reportDesktopIndexedDbFault,
 } from '../../IndexedDBPromised/desktopIndexedDbFaults';
 import platformEnv from '../../platformEnv';
+import resetUtils from '../../utils/resetUtils';
 
 import type { IDisplaySnapshotStorageSyncBackend } from './types';
 
@@ -83,6 +84,7 @@ const clearedNamespaces = new Set<string>();
 /** While a reset is in flight every write is dropped, so a writer that is
  *  mid-flush cannot put back what the reset is removing. */
 let isClearing = false;
+let resetPromise: Promise<void> | undefined;
 /** Consecutive failed flushes. A failure re-queues its keys, so without a
  *  bound the tail below would reopen a permanently broken database every
  *  couple of seconds for the life of the page. Any real write resets it. */
@@ -112,6 +114,13 @@ function getDatabase() {
   return databasePromise;
 }
 
+// No record may enter the map or the write queue while the store is being
+// cleared or an app reset is in progress (as on native): a late response
+// would otherwise write a wiped wallet's data back after the reset cleared it.
+function isWriteBlocked() {
+  return isClearing || resetUtils.isSnapshotWriteSuspended();
+}
+
 function armFlushTimer(delayMs: number) {
   if (flushTimer) {
     return;
@@ -123,7 +132,7 @@ function armFlushTimer(delayMs: number) {
 }
 
 function scheduleFlush(key: string) {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   dirtyKeys.add(key);
@@ -279,7 +288,8 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
         }
       });
     }
-    if (database && pendingWrites.length > 0) {
+    const writesSuspended = isWriteBlocked() && pendingWrites.length > 0;
+    if (database && pendingWrites.length > 0 && !writesSuspended) {
       try {
         const transaction = await database.createBucketTransaction(
           [RECORD_STORE],
@@ -296,7 +306,7 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
     }
     if (failedKeys.length === 0 && failedNamespaces.length === 0) {
       flushFailureStreak = 0;
-      return true;
+      return !writesSuspended;
     }
     // Re-queue so the next flush tries again. A cache that cannot reach
     // disk still serves the page from the map.
@@ -337,7 +347,7 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
 /** Load what the last session wrote. Later writes win: priming must not
  *  clobber a value this session has already produced. */
 export function primeWebUiSnapshotStore(entries: Iterable<[string, string]>) {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   const map = getMap();
@@ -484,7 +494,7 @@ export function readUiSnapshotMeta(key: string): string | undefined {
 }
 
 export function writeUiSnapshotMeta(key: string, value: string): void {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   const recordKey = buildUiSnapshotRecordKey(UI_SNAPSHOT_META_NAMESPACE, key);
@@ -504,7 +514,14 @@ async function closeAndResetDatabase(): Promise<void> {
 
 /** Wipe every namespace. Used by the app's own "clear data", which restarts
  *  afterwards, and by a build whose stored shapes no longer match. */
-export async function resetWebUiSnapshotStore(): Promise<void> {
+export function resetWebUiSnapshotStore(): Promise<void> {
+  resetPromise ??= clearWebUiSnapshotStore().finally(() => {
+    resetPromise = undefined;
+  });
+  return resetPromise;
+}
+
+async function clearWebUiSnapshotStore(): Promise<void> {
   isClearing = true;
   try {
     if (flushTimer) {
@@ -552,14 +569,14 @@ export function createWebUiSnapshotSyncBackend(
 ): IDisplaySnapshotStorageSyncBackend {
   const recordKey = (key: string) => buildUiSnapshotRecordKey(namespace, key);
   const write = (key: string, value: string) => {
-    if (isClearing) {
+    if (isWriteBlocked()) {
       return;
     }
     getMap().set(key, value);
     scheduleFlush(key);
   };
   const drop = (key: string) => {
-    if (isClearing) {
+    if (isWriteBlocked()) {
       return;
     }
     getMap().delete(key);
@@ -632,6 +649,7 @@ export function __resetWebUiSnapshotStoreForTests() {
   flushPromise = undefined;
   databasePromise = undefined;
   isClearing = false;
+  resetPromise = undefined;
   flushFailureStreak = 0;
   getMap().clear();
 }
