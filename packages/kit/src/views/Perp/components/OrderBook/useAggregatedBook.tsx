@@ -2,9 +2,11 @@ import { useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { startPerpsCensusTimer } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import {
   formatLocalizedNumberString,
-  numberFormat,
+  numberFormatUncached,
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IBookLevel } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
@@ -19,8 +21,13 @@ import type {
 } from './types';
 
 const MARKET_CAP_UNIT_SUFFIX = /(K|M|B|T)$/;
+const MARKET_CAP_FORMAT = { formatter: 'marketCap' } as const;
 
-const formatOrderBookValue = (
+// Runs on every cache miss of the book's own format cache (sizes and running
+// totals change each frame), so it skips `numberFormat`'s argument cache and
+// uses plain numbers for the range checks. Book sizes carry at most 8
+// significant digits, which a double holds exactly.
+export const formatOrderBookValue = (
   value: string,
   variant: IOrderBookVariant,
 ): string => {
@@ -28,18 +35,18 @@ const formatOrderBookValue = (
     return '0';
   }
   if (variant === 'mobileVertical') {
-    const valueBN = new BigNumber(value);
-    if (valueBN.isNaN()) {
+    const numeric = Number(value);
+    if (Number.isNaN(numeric)) {
       return value;
     }
-    if (valueBN.isZero()) {
+    if (numeric === 0) {
       return '0';
     }
-    if (valueBN.abs().lt(0.01)) {
+    if (Math.abs(numeric) < 0.01) {
       return value;
     }
   }
-  const formatted = numberFormat(value, { formatter: 'marketCap' });
+  const formatted = numberFormatUncached(value, MARKET_CAP_FORMAT);
   if (
     typeof formatted === 'string' &&
     (variant === 'mobileVertical' || MARKET_CAP_UNIT_SUFFIX.test(formatted))
@@ -49,16 +56,54 @@ const formatOrderBookValue = (
   return value;
 };
 
+// Consecutive book frames repeat most prices and sizes, and formatting each
+// level is the bulk of the per-frame cost. Results depend only on the value,
+// the variant and the app locale, so they are keyed on all three.
+const ORDER_BOOK_FORMAT_CACHE_MAX_ENTRIES = 4000;
+const orderBookFormatCache = new Map<string, string>();
+
+function getCachedOrderBookFormat(key: string, format: () => string) {
+  const cached = orderBookFormatCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const formatted = format();
+  if (orderBookFormatCache.size >= ORDER_BOOK_FORMAT_CACHE_MAX_ENTRIES) {
+    orderBookFormatCache.clear();
+  }
+  orderBookFormatCache.set(key, formatted);
+  return formatted;
+}
+
+const formatOrderBookPrice = (price: string) =>
+  getCachedOrderBookFormat(`${appLocale.intl.locale}|p|${price}`, () =>
+    formatLocalizedNumberString(price),
+  );
+
+const formatOrderBookValueCached = (
+  value: string,
+  variant: IOrderBookVariant,
+) =>
+  getCachedOrderBookFormat(`${appLocale.intl.locale}|${variant}|${value}`, () =>
+    formatOrderBookValue(value, variant),
+  );
+
 const withDisplayFields = (
   levels: IOBLevel[],
   variant: IOrderBookVariant,
-): IFormattedOBLevel[] =>
-  levels.map((level) => ({
+): IFormattedOBLevel[] => {
+  const stopFormatTimer = startPerpsCensusTimer(
+    `main.orderBook.formatMs.${variant}`,
+  );
+  const formatted = levels.map((level) => ({
     ...level,
-    displayPrice: formatLocalizedNumberString(level.price),
-    displaySize: formatOrderBookValue(level.size, variant),
-    displayCumSize: formatOrderBookValue(level.cumSize, variant),
+    displayPrice: formatOrderBookPrice(level.price),
+    displaySize: formatOrderBookValueCached(level.size, variant),
+    displayCumSize: formatOrderBookValueCached(level.cumSize, variant),
   }));
+  stopFormatTimer();
+  return formatted;
+};
 
 // Aggregates levels by tick size in one pass.
 // Size/cumSize tracking uses native Number — display-only values with ≤8 significant
@@ -223,6 +268,9 @@ export function useAggregatedBook(
   trackBookPrices = false,
 ): IAggregatedBookResult {
   return useMemo(() => {
+    const stopAggregateTimer = startPerpsCensusTimer(
+      `main.orderBook.aggregateMs.${variant}`,
+    );
     const maxBidLevels = maxLevelsPerSide + extraBidLevels;
     // Convert HL.IBookLevel to IOBLevel format with dynamic decimal places
     const { levels: convertedBids, prefixMaxSizes: bidsPrefixMaxSizes } =
@@ -241,6 +289,7 @@ export function useAggregatedBook(
     }
 
     if (!activeTickOption) {
+      stopAggregateTimer();
       return {
         bookPrices,
         bids: withDisplayFields(convertedBids, variant),
@@ -265,6 +314,7 @@ export function useAggregatedBook(
         bidsPrefixMaxSizes,
         asksPrefixMaxSizes,
       );
+      stopAggregateTimer();
       return {
         bookPrices,
         bids: withDisplayFields(rawBids, variant),
@@ -296,6 +346,7 @@ export function useAggregatedBook(
         bookPrices,
       );
 
+    stopAggregateTimer();
     return {
       bookPrices,
       bids: withDisplayFields(aggregatedBids, variant),
