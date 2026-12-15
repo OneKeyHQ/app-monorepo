@@ -59,7 +59,9 @@ const emitNavigationState = () => {
   }
 };
 
+let mockIsInPageTwoColumn = false;
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => mockIsInPageTwoColumn,
   rootNavigationRef: {
     get current() {
       return mockRootNavigationCurrent;
@@ -540,6 +542,41 @@ describe('marketDetailNavigation', () => {
         ).toBe(true);
       },
     );
+
+    describe('on an iPad that shows the detail beside its list', () => {
+      const banner = { key: 'banner', name: 'MarketBannerDetail' };
+      const detail = { key: 'detail', name: 'MarketNativeDetail' };
+      const openWith = (routes: Parameters<typeof createTabs>[0]) =>
+        getRootStateMock.mockReturnValue({
+          key: 'root',
+          routes: [{ name: 'main', state: createTabs(routes) }],
+        });
+
+      beforeEach(() => {
+        mockIsInPageTwoColumn = true;
+      });
+      afterEach(() => {
+        mockIsInPageTwoColumn = false;
+      });
+
+      it.each([
+        { place: 'the market home', routes: [list, detail] },
+        { place: 'a topic page', routes: [list, banner, detail] },
+      ])('keeps the detail beside $place', ({ routes }) => {
+        openWith(routes);
+        expect(
+          dismissDiscoveryMarketDetailForTrade('detail', ETabRoutes.Perp),
+        ).toBe('ready');
+        expect(dispatchMock).not.toHaveBeenCalled();
+      });
+
+      it('still stops a request that another detail has overtaken', () => {
+        openWith([list, detail]);
+        expect(
+          dismissDiscoveryMarketDetailForTrade('previous', ETabRoutes.Perp),
+        ).toBe('cancelled');
+      });
+    });
 
     it('preserves the banner list and earlier routes while removing every stacked detail', () => {
       const banner = {

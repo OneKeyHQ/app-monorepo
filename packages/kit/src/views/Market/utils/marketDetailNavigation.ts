@@ -5,7 +5,7 @@ import {
 } from '@react-navigation/native';
 import { isEqual, omit } from 'lodash';
 
-import { rootNavigationRef } from '@onekeyhq/components';
+import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -23,6 +23,11 @@ import {
   releaseHideTabBar,
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
+
+import {
+  MARKET_TWO_COLUMN_OPTIONS,
+  getMarketTwoColumnLayout,
+} from '../MarketTabLayout/marketTabLayoutState';
 
 import type {
   NavigatorScreenParams,
@@ -390,6 +395,8 @@ function findTabStackOwner(
   return undefined;
 }
 
+// Leaves the market for a trade. Coming back to it shows the list again, so a
+// detail that covers the list is closed on the way. One beside the list stays.
 export function dismissDiscoveryMarketDetailForTrade(
   expectedRouteKey?: string,
   targetTab?: ETabRoutes,
@@ -416,6 +423,14 @@ export function dismissDiscoveryMarketDetailForTrade(
   ) {
     return 'ready';
   }
+  const { isTwoColumnDetail } = getMarketTwoColumnLayout({
+    isTwoColumn: getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
+    routeNames: routes.map(({ name }) => name ?? ''),
+    index,
+    isFullscreen: false,
+    isChartFullscreen: false,
+  });
+  if (isTwoColumnDetail) return 'ready';
   let listIndex = index - 1;
   while (
     listIndex >= 0 &&
