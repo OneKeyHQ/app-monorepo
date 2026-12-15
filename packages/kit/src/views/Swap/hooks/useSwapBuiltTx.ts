@@ -77,7 +77,6 @@ import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type {
   IEstimateFeeParams,
-  IEstimateGasResp,
   IFeeAlgo,
   IFeeCkb,
   IFeeDot,
@@ -1959,7 +1958,6 @@ export function useSwapBuildTx({
         feeAlgo?: IFeeAlgo[];
         feeDot?: IFeeDot[];
         feeBudget?: IFeeSui[];
-        megafuelEligible?: IEstimateGasResp['megafuelEligible'];
         payer?: IGasPayer;
         gasAccountEligible?: boolean;
         gasAccountQuote?: IGasAccountQuote;
@@ -2029,31 +2027,17 @@ export function useSwapBuildTx({
         customPriorityFee: feeLevel?.customPriorityFee,
         estimateFeeParams,
       });
-      // Sponsorship (megafuel / Gas Account) never applies to external-wallet
-      // accounts, but `serviceGas.estimateFee` does not distinguish them.
-      // Strip the sponsored state at the source — restore the real gas price
-      // (megafuel zeroes `gasPrice`, keeping it in `originalGasPrice`) and
-      // drop the sponsor flags — so the native-balance precheck, the fee
+      // Gas Account sponsorship never applies to external-wallet accounts,
+      // but `serviceGas.estimateFee` does not distinguish them. Drop the
+      // sponsor flags at the source so the native-balance precheck, the fee
       // display, and the tx handed to the external wallet all use the real fee.
       if (accountUtils.isExternalAccount({ accountId: fromAccountId ?? '' })) {
-        return {
-          ...gasInfo,
-          gas: gasInfo.gas
-            ? {
-                ...gasInfo.gas,
-                gasPrice: gasInfo.gas.originalGasPrice ?? gasInfo.gas.gasPrice,
-              }
-            : undefined,
-          // Keep only the raw megafuel eligibility so the review UI can show
-          // the "zero network fee with OneKey wallet" promo hint (OK-61254).
-          externalSponsorPromoEligible: !!gasRes.megafuelEligible?.sponsorable,
-        };
+        return gasInfo;
       }
-      // Carry sponsorship result from estimate-fee so it flows into the preview
-      // badge and, for Gas Account, the send path broadcast quoteId.
+      // Carry the Gas Account result from estimate-fee so it flows into the
+      // preview badge and the send path broadcast quoteId.
       return {
         ...gasInfo,
-        megafuelEligible: gasRes.megafuelEligible,
         payer: gasRes.payer,
         gasAccountEligible: gasRes.gasAccountEligible,
         gasAccountQuote: gasRes.gasAccountQuote,
