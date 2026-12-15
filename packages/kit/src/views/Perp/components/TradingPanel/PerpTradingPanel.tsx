@@ -44,6 +44,7 @@ import {
   isPerpsMobileLayoutTraceRectChanged,
   tracePerpsMobileLayout,
 } from '../../utils/mobileLayoutTrace';
+import { PerpsCensusProfiler } from '../../utils/PerpsCensusProfiler';
 import {
   getPerpsOrderPanelEnableTradingModeByAccount,
   shouldReservePerpsMobileEnableTradingLayout,
@@ -446,18 +447,22 @@ function PerpTradingPanel({ isMobile = false }: { isMobile?: boolean }) {
       }
       onLayout={handleLayout}
     >
-      <PerpTradingForm
-        sizeInputRef={sizeInputRef}
-        minimumOrderActionRef={minimumOrderActionRef}
-        isSubmitting={isSubmitting}
-        isMobile={isMobile}
-        reserveMobileEnableTradingLayout={
-          shouldShowConnectWalletPrompt
-            ? false
-            : reserveMobileEnableTradingLayout
-        }
-      />
-      {tradingActionContent}
+      <PerpsCensusProfiler id="tradingPanel.form">
+        <PerpTradingForm
+          sizeInputRef={sizeInputRef}
+          minimumOrderActionRef={minimumOrderActionRef}
+          isSubmitting={isSubmitting}
+          isMobile={isMobile}
+          reserveMobileEnableTradingLayout={
+            shouldShowConnectWalletPrompt
+              ? false
+              : reserveMobileEnableTradingLayout
+          }
+        />
+      </PerpsCensusProfiler>
+      <PerpsCensusProfiler id="tradingPanel.action">
+        {tradingActionContent}
+      </PerpsCensusProfiler>
     </YStack>
   );
   return (
