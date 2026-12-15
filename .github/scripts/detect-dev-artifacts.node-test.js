@@ -77,6 +77,29 @@ test('classifyChangedFiles scopes ios Podfile changes to iosDevShell only', () =
   });
 });
 
+test('classifyChangedFiles routes split shell build inputs to their consumers', () => {
+  for (const file of [
+    'apps/mobile/scripts/build-ios-dev-shell.js',
+    'apps/mobile/scripts/install-ios-dev-shell-pods.js',
+  ]) {
+    assert.deepEqual(classifyChangedFiles([file]), {
+      webEmbed: false,
+      metroPrebundle: false,
+      androidDevShell: false,
+      iosDevShell: true,
+      anyMatch: true,
+    });
+  }
+  for (const file of [
+    'apps/mobile/scripts/build-mobile-dev-shell.js',
+    'apps/mobile/scripts/mobile-dev-shell-build-utils.js',
+  ]) {
+    const targets = classifyChangedFiles([file]);
+    assert.equal(targets.androidDevShell, true);
+    assert.equal(targets.iosDevShell, true);
+  }
+});
+
 test('classifyChangedFiles scopes native dependency resolver changes to both dev shells', () => {
   for (const file of [
     'apps/mobile/plugins/nativeShellYarnLock.js',

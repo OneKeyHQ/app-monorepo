@@ -17,14 +17,15 @@ const {
   getIosBuildSettings,
   getIosCompilationCacheSettings,
   getIosDevShellInfoPlistEntries,
-  getNativeBuildEnvironment,
   injectIosDevShellInfoPlist,
-  installIosPods,
   packageIosSimulatorApp,
-  parseArgs,
-  refreshStaleIosPodspecs,
   withIosDerivedData,
-} = require('../build-mobile-dev-shell');
+} = require('../build-ios-dev-shell');
+const { installIosPods, parseArgs } = require('../build-mobile-dev-shell');
+const { refreshStaleIosPodspecs } = require('../install-ios-dev-shell-pods');
+const {
+  getNativeBuildEnvironment,
+} = require('../mobile-dev-shell-build-utils');
 
 describe('build-mobile-dev-shell', () => {
   const repoRoot = path.resolve(__dirname, '../../../..');
@@ -41,20 +42,20 @@ describe('build-mobile-dev-shell', () => {
       jest.restoreAllMocks();
     });
 
-    it('keeps CI and same-volume builds in the worktree', () => {
+    it('keeps CI and same-volume builds in the worktree', async () => {
       const stat = jest.spyOn(fs, 'statSync');
       const build = jest.fn();
-      withIosDerivedData(build, { env: { CI: 'true' } });
+      await withIosDerivedData(build, { env: { CI: 'true' } });
       expect(stat).not.toHaveBeenCalled();
       stat.mockReturnValueOnce({ dev: 1 }).mockReturnValueOnce({ dev: 1 });
-      withIosDerivedData(build, { env: {} });
+      await withIosDerivedData(build, { env: {} });
       expect(build).toHaveBeenCalledTimes(2);
       for (const [directory] of build.mock.calls) {
         expect(directory).toBe(path.join(iosDirectory, 'outputs'));
       }
     });
 
-    it('isolates overlapping external builds and removes only their own output, even on failure', () => {
+    it('isolates overlapping external builds and removes only their own output, even on failure', async () => {
       const buildRoot = fs.mkdtempSync(
         path.join(os.tmpdir(), 'onekey-derived-'),
       );
@@ -64,16 +65,16 @@ describe('build-mobile-dev-shell', () => {
         stat.mockReturnValueOnce({ dev: 2 }).mockReturnValueOnce({ dev: 1 });
       try {
         external();
-        withIosDerivedData((outer) => {
+        await withIosDerivedData(async (outer) => {
           expect(path.dirname(outer)).toBe(path.join(buildRoot, 'DerivedData'));
           external();
-          expect(() =>
+          await expect(
             withIosDerivedData((inner) => {
               expect(inner).not.toBe(outer);
               fs.writeFileSync(path.join(inner, 'partial'), 'incomplete');
               fs.readFileSync(path.join(inner, 'missing.app'));
             }, options),
-          ).toThrow('ENOENT');
+          ).rejects.toThrow('ENOENT');
           expect(fs.readdirSync(path.dirname(outer))).toEqual([
             path.basename(outer),
           ]);
@@ -101,6 +102,39 @@ describe('build-mobile-dev-shell', () => {
         expect(getIosCompilationCacheSettings({})).toEqual([]);
       },
     );
+
+    it.each([
+      [
+        {
+          status: 1,
+          stderr:
+            'xcode-select: error: invalid active developer path (/private/example)',
+        },
+        'exit code 1, invalid active developer path',
+      ],
+      [{ status: null, signal: 'SIGTERM' }, 'signal SIGTERM'],
+      [
+        {
+          status: null,
+          error: Object.assign(new Error('PRIVATE_LAUNCH_DETAILS'), {
+            code: 'ENOENT',
+          }),
+        },
+        'launch error ENOENT',
+      ],
+      [{ status: 2, stderr: '   ' }, 'exit code 2'],
+      [
+        { status: 1, stderr: 'PRIVATE_ENV=value\n'.repeat(1000) },
+        'exit code 1, unrecognized stderr',
+      ],
+    ])('reports a bounded Xcode probe failure (%#)', (result, details) => {
+      spawnSync.mockReturnValueOnce(result);
+      expect(() => getIosCompilationCacheSettings({})).toThrow(
+        new Error(
+          `[buildMobileDevShell] Command failed: xcodebuild -version (${details})`,
+        ),
+      );
+    });
 
     it('shares only compiler outputs and maps sources above the iOS project', () => {
       spawnSync.mockReturnValue({
@@ -756,6 +790,8 @@ SPEC CHECKSUMS:
         `SPEC REPOS:
   trunk:
     - AppAuth
+PODS:
+  - AppAuth/Core (2.0.0)
 EXTERNAL SOURCES:
   AesCrypto:
     :path: "../../../node_modules/react-native-aes-crypto"
@@ -776,8 +812,196 @@ SPEC CHECKSUMS:
 
     const podArgs = () => spawnSync.mock.calls.map(([, args]) => args);
 
-    it('installs once when the lockfile matches', () => {
-      installIosPods(directory);
+    function writeTrunkSpec(contents = '{"name":') {
+      const trunk = path.join(directory, 'custom repo directory/trunk');
+      const spec = path.join(
+        trunk,
+        'Specs/b/b/9/AppAuth/2.0.0/AppAuth.podspec.json',
+      );
+      fs.mkdirSync(path.dirname(spec), { recursive: true });
+      fs.writeFileSync(
+        path.join(trunk, 'CocoaPods-version.yml'),
+        'prefix_lengths: ["1", "1", "1"]\n',
+      );
+      fs.writeFileSync(spec, contents);
+      fs.writeFileSync(`${spec}.etag`, 'old validator');
+      return { trunk, spec };
+    }
+
+    const parseFailure = (spec) => ({
+      status: 1,
+      stderr: `JSON::ParserError - Failed to parse JSON at file: '${spec}'.\n\nunexpected end of input`,
+    });
+    const repoList = (trunk) => ({
+      status: 0,
+      stdout: `\ntrunk\n- Type: CDN\n- URL:  https://cdn.cocoapods.org/\n- Path: ${trunk}\n\n1 repo\n`,
+    });
+
+    it.each([false, true])(
+      'redownloads only the corrupted trunk spec, with no stale ETag (retry fails: %s)',
+      async (retryFails) => {
+        const { spec, trunk } = writeTrunkSpec();
+        const lockPath = path.join(directory, 'Podfile.lock');
+        const lock = fs.readFileSync(lockPath);
+        const unrelated = path.join(
+          path.dirname(spec),
+          'unrelated.podspec.json',
+        );
+        fs.writeFileSync(unrelated, '{"name":"unrelated"}');
+        spawnSync
+          .mockReturnValueOnce(parseFailure(spec))
+          .mockReturnValueOnce(repoList(trunk))
+          .mockImplementationOnce(() => {
+            expect(fs.existsSync(spec)).toBe(false);
+            expect(fs.existsSync(`${spec}.etag`)).toBe(false);
+            fs.writeFileSync(
+              spec,
+              retryFails ? '{"name":' : '{"name":"AppAuth"}',
+            );
+            fs.writeFileSync(`${spec}.etag`, 'current validator');
+            return retryFails ? parseFailure(spec) : { status: 0 };
+          });
+
+        const installation = installIosPods(directory, '1.17.0');
+        if (retryFails) {
+          await expect(installation).rejects.toThrow(
+            'Command failed: pod install',
+          );
+        } else {
+          await installation;
+        }
+        expect(podArgs()).toEqual([
+          ['_1.17.0_', 'install', '--deployment'],
+          ['_1.17.0_', 'repo', 'list', '--no-ansi'],
+          ['_1.17.0_', 'install', '--deployment'],
+        ]);
+        expect(fs.readFileSync(lockPath)).toEqual(lock);
+        expect(fs.readFileSync(unrelated, 'utf8')).toBe('{"name":"unrelated"}');
+        expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe(
+          'current validator',
+        );
+        expect(fs.readdirSync(path.dirname(spec)).toSorted()).toEqual([
+          'AppAuth.podspec.json',
+          'AppAuth.podspec.json.etag',
+          'unrelated.podspec.json',
+        ]);
+      },
+    );
+
+    it('shares the recovered cache across overlapping deployment installers', async () => {
+      const { spec, trunk } = writeTrunkSpec();
+      let installs = 0;
+      let downloads = 0;
+      spawnSync.mockImplementation((command, args) => {
+        expect(command).toBe('pod');
+        if (args[0] === 'repo') return repoList(trunk);
+        expect(args).toEqual(['install', '--deployment']);
+        installs += 1;
+        if (installs <= 2) return parseFailure(spec);
+        if (!fs.existsSync(spec)) {
+          downloads += 1;
+          fs.writeFileSync(spec, '{"name":"AppAuth"}');
+          fs.writeFileSync(`${spec}.etag`, 'new validator');
+        }
+        expect(fs.readFileSync(spec, 'utf8')).toBe('{"name":"AppAuth"}');
+        expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe('new validator');
+        return { status: 0 };
+      });
+      await Promise.all([installIosPods(directory), installIosPods(directory)]);
+      expect(installs).toBe(4);
+      expect(downloads).toBe(1);
+    });
+
+    it.each([
+      'outside trunk',
+      'different version',
+      'spec symlink',
+      'etag symlink',
+      'ancestor symlink',
+      'valid JSON',
+      'non-trunk repo',
+      'local spec',
+      'non-deployment',
+    ])(
+      'preserves cache files when the parse failure involves %s',
+      async (scenario) => {
+        const content =
+          scenario === 'valid JSON' ? '{"name":"AppAuth"}' : '{"name":';
+        const { spec, trunk } = writeTrunkSpec(content);
+        const lockPath = path.join(directory, 'Podfile.lock');
+        const outside = path.join(directory, 'AppAuth.podspec.json');
+        fs.writeFileSync(outside, 'outside cache');
+        let reportedPath = spec;
+        if (scenario === 'outside trunk' || scenario === 'different version') {
+          reportedPath =
+            scenario === 'outside trunk'
+              ? path.join(directory, 'AppAuth/2.0.0/AppAuth.podspec.json')
+              : spec.replace('/2.0.0/', '/1.7.6/');
+          fs.mkdirSync(path.dirname(reportedPath), { recursive: true });
+          fs.writeFileSync(reportedPath, 'unrelated invalid JSON');
+        }
+        if (scenario === 'spec symlink' || scenario === 'etag symlink') {
+          const link = scenario === 'spec symlink' ? spec : `${spec}.etag`;
+          fs.unlinkSync(link);
+          fs.symlinkSync(outside, link);
+        }
+        if (scenario === 'ancestor symlink') {
+          const parent = path.dirname(spec);
+          const target = path.join(directory, 'linked-spec-version');
+          fs.renameSync(parent, target);
+          fs.symlinkSync(target, parent);
+        }
+        if (scenario === 'local spec' || scenario === 'non-trunk repo') {
+          const lock = fs.readFileSync(lockPath, 'utf8');
+          fs.writeFileSync(
+            lockPath,
+            scenario === 'local spec'
+              ? lock.replace(
+                  'EXTERNAL SOURCES:',
+                  'EXTERNAL SOURCES:\n  AppAuth:\n    :path: ./AppAuth',
+                )
+              : lock.replace('  trunk:', '  private:'),
+          );
+        }
+        const deployment = scenario !== 'non-deployment';
+        spawnSync
+          .mockReturnValueOnce(parseFailure(reportedPath))
+          .mockReturnValueOnce(repoList(trunk));
+        await expect(
+          installIosPods(directory, undefined, { deployment }),
+        ).rejects.toThrow('Command failed: pod install');
+        const expectedArgs = [
+          deployment ? ['install', '--deployment'] : ['install'],
+        ];
+        if (
+          [
+            'outside trunk',
+            'spec symlink',
+            'etag symlink',
+            'ancestor symlink',
+            'valid JSON',
+          ].includes(scenario)
+        ) {
+          expectedArgs.push(['repo', 'list', '--no-ansi']);
+        }
+        expect(podArgs()).toEqual(expectedArgs);
+        expect(fs.readFileSync(outside, 'utf8')).toBe('outside cache');
+        expect(fs.readFileSync(spec, 'utf8')).toBe(
+          scenario === 'spec symlink' ? 'outside cache' : content,
+        );
+        expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe(
+          scenario === 'etag symlink' ? 'outside cache' : 'old validator',
+        );
+        if (reportedPath !== spec) {
+          expect(fs.readFileSync(reportedPath, 'utf8')).toBe(
+            'unrelated invalid JSON',
+          );
+        }
+      },
+    );
+
+    it('installs once when the lockfile matches', async () => {
+      await installIosPods(directory);
       expect(podArgs()).toEqual([['install', '--deployment']]);
       expect(spawnSync.mock.calls[0][2].env.COCOAPODS_CDN_MAX_CONCURRENCY).toBe(
         process.env.COCOAPODS_CDN_MAX_CONCURRENCY || '12',
@@ -786,7 +1010,7 @@ SPEC CHECKSUMS:
 
     it.each([false, true])(
       'preserves semantic project changes from CocoaPods (%s)',
-      (changesSettings) => {
+      async (changesSettings) => {
         const installedProject = changesSettings
           ? '{\n setting = generated;\n}'
           : '{\n setting = original;\n}';
@@ -806,7 +1030,7 @@ SPEC CHECKSUMS:
             }),
           };
         });
-        installIosPods(directory, '1.17.0');
+        await installIosPods(directory, '1.17.0');
         expect(fs.readFileSync(projectFile, 'utf8')).toBe(
           changesSettings ? installedProject : '{ setting = original; }',
         );
@@ -814,7 +1038,7 @@ SPEC CHECKSUMS:
       },
     );
 
-    it('restores semantically identical PrivacyInfo.xcprivacy rewrites and supports --no-deployment', () => {
+    it('restores semantically identical PrivacyInfo.xcprivacy rewrites and supports --no-deployment', async () => {
       const originalPrivacy = fs.readFileSync(privacyFile, 'utf8');
       spawnSync.mockImplementation((command, args) => {
         if (command === 'pod') {
@@ -831,7 +1055,7 @@ SPEC CHECKSUMS:
           stdout: JSON.stringify({ a: true }),
         };
       });
-      installIosPods(directory, undefined, { deployment: false });
+      await installIosPods(directory, undefined, { deployment: false });
       expect(fs.readFileSync(privacyFile, 'utf8')).toBe(originalPrivacy);
       expect(parseArgs(['install-pods', '--no-deployment'])).toEqual({
         command: 'install-pods',
@@ -846,7 +1070,7 @@ SPEC CHECKSUMS:
       ['removes a reason from', ['CA92.1', 'C56D.1'], false],
     ])(
       'handles a pod install that %s the privacy manifest',
-      (_, reasons, restore) => {
+      async (_, reasons, restore) => {
         const userDefaults = {
           NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults',
           NSPrivacyAccessedAPITypeReasons: ['CA92.1', '1C8F.1', 'C56D.1'],
@@ -874,7 +1098,7 @@ SPEC CHECKSUMS:
           return { status: 0, stdout: options.input.toString('utf8') };
         });
 
-        installIosPods(directory);
+        await installIosPods(directory);
 
         expect(fs.readFileSync(privacyFile, 'utf8')).toBe(
           restore ? original : installed,
@@ -882,11 +1106,11 @@ SPEC CHECKSUMS:
       },
     );
 
-    it('updates the spec repos and retries once after a spec checksum change', () => {
+    it('updates the spec repos and retries once after a spec checksum change', async () => {
       spawnSync
         .mockReturnValueOnce({ status: 1, stdout: '', stderr: checksumChange })
         .mockReturnValueOnce({ status: 0, stdout: '', stderr: '' });
-      installIosPods(directory);
+      await installIosPods(directory);
       expect(podArgs()).toEqual([
         ['install', '--deployment'],
         ['install', '--deployment', '--repo-update'],
@@ -898,7 +1122,7 @@ SPEC CHECKSUMS:
       '[!] Unable to find a specification for `AppAuth/Core (= 1.7.6)`',
     ])(
       'updates the spec repos and retries once when a locked SPEC REPOS pod is missing (%s)',
-      (missingSpecError) => {
+      async (missingSpecError) => {
         spawnSync
           .mockReturnValueOnce({
             status: 1,
@@ -906,7 +1130,7 @@ SPEC CHECKSUMS:
             stderr: missingSpecError,
           })
           .mockReturnValueOnce({ status: 0, stdout: '', stderr: '' });
-        installIosPods(directory);
+        await installIosPods(directory);
         expect(podArgs()).toEqual([
           ['install', '--deployment'],
           ['install', '--deployment', '--repo-update'],
@@ -914,37 +1138,37 @@ SPEC CHECKSUMS:
       },
     );
 
-    it('fails after one retry when the checksums still differ', () => {
+    it('fails after one retry when the checksums still differ', async () => {
       spawnSync.mockReturnValue({
         status: 1,
         stdout: checksumChange,
         stderr: '',
       });
-      expect(() => installIosPods(directory)).toThrow(
+      await expect(installIosPods(directory)).rejects.toThrow(
         '[buildMobileDevShell] Command failed: pod install',
       );
       expect(spawnSync).toHaveBeenCalledTimes(2);
     });
 
-    it('does not update the spec repos when only local podspec checksums differ', () => {
+    it('does not update the spec repos when only local podspec checksums differ', async () => {
       spawnSync.mockReturnValue({
         status: 1,
         stdout: checksumChange.replace('AppAuth', 'AesCrypto'),
         stderr: '',
       });
-      expect(() => installIosPods(directory)).toThrow(
+      await expect(installIosPods(directory)).rejects.toThrow(
         '[buildMobileDevShell] Command failed: pod install',
       );
       expect(spawnSync).toHaveBeenCalledTimes(1);
     });
 
-    it('does not retry other install failures', () => {
+    it('does not retry other install failures', async () => {
       spawnSync.mockReturnValue({
         status: 1,
         stdout: '',
         stderr: '[!] Unable to find a specification for `Missing`',
       });
-      expect(() => installIosPods(directory)).toThrow(
+      await expect(installIosPods(directory)).rejects.toThrow(
         '[buildMobileDevShell] Command failed: pod install',
       );
       expect(spawnSync).toHaveBeenCalledTimes(1);

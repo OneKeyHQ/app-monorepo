@@ -266,7 +266,7 @@ jobs:
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
           gem install cocoapods -v 1.17.0
-          node <<'NODE'
+          node --unhandled-rejections=strict <<'NODE'
           const path = require('node:path');
           const { installIosPods } = require('./apps/mobile/scripts/build-mobile-dev-shell');
           installIosPods(path.resolve('apps/mobile/ios'), '1.17.0');
