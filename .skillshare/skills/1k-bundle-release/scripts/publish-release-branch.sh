@@ -16,23 +16,28 @@ allowed_pr=${9:-}
 ref="refs/heads/$head_branch"
 git check-ref-format "$ref"
 
-# GitHub repository identifiers are case-insensitive, while Git refs are exact.
-head_repo_key=$(printf '%s' "$head_repo" | LC_ALL=C tr 'A-Z' 'a-z')
-open_prs=$(gh api --method GET --paginate "repos/$pr_repo/pulls" \
-  -f state=open -f "head=${head_repo_key%/*}:$head_branch" \
-  --jq '.[] | [.head.repo.full_name, .head.ref, .base.ref, .html_url] | @tsv')
-while IFS=$'\t' read -r repo branch base url; do
-  [ "$branch" = "$head_branch" ] || continue
-  [ "$base" = "$base_branch" ] || [ "$mode" = push ] || continue
-  repo_key=$(printf '%s' "$repo" | LC_ALL=C tr 'A-Z' 'a-z')
-  if [ "$repo_key" = "$head_repo_key" ]; then
-    if [ "$base" = "$base_branch" ] && [ "$url" = "$allowed_pr" ]; then
-      continue
+if [ "$mode" = push ]; then
+  node "$(dirname -- "${BASH_SOURCE[0]}")/check-branch-push.cjs" \
+    "$head_repo" "$ref" "$push_url" "$pr_repo" "$allowed_pr" "$base_branch"
+else
+  # GitHub repository identifiers are case-insensitive, while Git refs are exact.
+  head_repo_key=$(printf '%s' "$head_repo" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  open_prs=$(gh api --method GET --paginate "repos/$pr_repo/pulls" \
+    --hostname github.com -f state=open -f "head=${head_repo_key%/*}:$head_branch" \
+    --jq '.[] | [.head.repo.full_name, .head.ref, .base.ref, .html_url] | @tsv')
+  while IFS=$'\t' read -r repo branch base url; do
+    [ "$branch" = "$head_branch" ] || continue
+    [ "$base" = "$base_branch" ] || continue
+    repo_key=$(printf '%s' "$repo" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+    if [ "$repo_key" = "$head_repo_key" ]; then
+      if [ "$url" = "$allowed_pr" ]; then
+        continue
+      fi
+      printf 'Existing PR requires separate update authorization: %s\n' "$url" >&2
+      exit 1
     fi
-    printf 'Existing PR requires separate update authorization: %s\n' "$url" >&2
-    exit 1
-  fi
-done <<< "$open_prs"
+  done <<< "$open_prs"
+fi
 
 # Recheck mutable local inputs after the PR lookup. Push the validated object
 # even if the branch moves again between this check and Git reading the refspec.

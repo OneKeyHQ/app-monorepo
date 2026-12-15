@@ -1343,8 +1343,7 @@ const SCRIPT_SINK =
 const SCRIPT_VALUE_RE = /^([\s(]*)(#|[$\w]+)(?:\s*(\())?/;
 const SCRIPT_BINDING_RE =
   /\b(export\s+)?const\s+([$\w]+)(?:\s*:\s*[$\w.]+)?\s*=\s*/g;
-const SCRIPT_FUNCTION_RE =
-  /\b(export\s+)?function\s+([$\w]+)\s*\(|\b(export\s+)?const\s+([$\w]+)\s*=\s*\(/g;
+const SCRIPT_FUNCTION_RE = /\b(export\s+)?function\s+([$\w]+)\s*\(/g;
 
 function scriptStructure(source, file) {
   const templates = [];
@@ -1398,43 +1397,100 @@ function scriptArguments(code, pairs, start, end) {
 
 // Trace the expression forms used at WebView call sites. Unknown expressions
 // and module specifiers do not provide evidence that a template is executed.
-function scriptDeclaration(code, pairs, match) {
-  const [, exportedFunction, functionName, exportedArrow, arrowName] = match;
-  const open = match.index + match[0].length - 1;
-  const close = pairs.get(open);
-  if (close === undefined) return null;
-  const header = code
-    .slice(close + 1)
-    .match(
-      functionName
-        ? /^\s*(?::\s*[$\w.]+\s*)?\{/
-        : /^\s*(?::\s*[$\w.]+\s*)?=>\s*/,
-    );
-  if (!header) return null;
+function scriptExpressionEnd(code, pairs, start) {
+  const punctuation = /[,;()[\]{}\n]/g;
+  punctuation.lastIndex = start;
+  for (let match; (match = punctuation.exec(code));) {
+    const { index, 0: token } = match;
+    if (pairs.has(index)) {
+      punctuation.lastIndex = pairs.get(index) + 1;
+    } else if (token !== '\n') {
+      return index;
+    } else {
+      // A line break can terminate a concise body through automatic semicolon
+      // insertion. Delimited expressions and continued operators stay in it.
+      const previous = code.slice(start, index).trimEnd().at(-1);
+      const next = code.slice(index + 1).trimStart()[0];
+      if (
+        previous &&
+        !/[.?=:!~+*/%&|^<>-]/.test(previous) &&
+        !/[.([?=!+*/%&|^<>-]/.test(next ?? '')
+      ) {
+        return index;
+      }
+    }
+  }
+  return code.length;
+}
 
-  const first = close + 1 + header[0].length;
-  const body = functionName ? first - 1 : first;
-  const block = code[body] === '{';
-  const end = pairs.get(body);
-  if (block && end === undefined) return null;
-  return {
-    index: match.index,
-    name: functionName ?? arrowName,
-    exported: Boolean(exportedFunction ?? exportedArrow),
-    open,
-    close,
-    body,
-    block,
-    end,
-  };
+function scriptArrows(code, pairs) {
+  const openings = new Map([...pairs].map(([open, close]) => [close, open]));
+  const arrows = new Map();
+  for (const match of code.matchAll(
+    /\)(?:\s*:\s*[$\w.]+)?\s*=>\s*|(?<![\w$.])([$\w]+)\s*=>\s*/g,
+  )) {
+    const name = match[1];
+    const start = name ? match.index : openings.get(match.index);
+    const body = match.index + match[0].length;
+    const end = pairs.get(body);
+    const block = code[body] === '{';
+    if (start !== undefined && (!block || end !== undefined)) {
+      arrows.set(start, {
+        open: name ? undefined : start,
+        close: match.index,
+        param: name,
+        body,
+        block,
+        end: block ? end : scriptExpressionEnd(code, pairs, body),
+      });
+    }
+  }
+  return arrows;
+}
+
+function scriptParameterNames(code, pairs, start, end) {
+  const names = [];
+  const pending = [[start, end]];
+  // Destructuring and rest still shadow outer bindings, but receiving an
+  // argument is insufficient evidence that any of its properties are injected.
+  for (const [from, to] of pending) {
+    const value =
+      from + code.slice(from, to).match(/^\s*(?:\.\.\.\s*)?/)[0].length;
+    const stop = pairs.get(value);
+    if ((code[value] === '{' || code[value] === '[') && stop < to) {
+      for (const part of scriptArguments(code, pairs, value + 1, stop)) {
+        const member = part + code.slice(part, stop).match(/^\s*/)[0].length;
+        const keyEnd =
+          code[member] === '[' && code[value] === '{'
+            ? pairs.get(member) + 1
+            : member;
+        const key =
+          code[value] === '{'
+            ? code.slice(keyEnd, stop).match(/^\s*(?:[$\w]+\s*)?:\s*/)
+            : null;
+        pending.push([key ? keyEnd + key[0].length : member, stop]);
+      }
+    } else {
+      const name = code.slice(value, to).match(/^([$\w]+)\s*(?:[,=?]|$)/)?.[1];
+      if (name) names.push(name);
+    }
+  }
+  return names;
 }
 
 function scriptModule(structure) {
   const { code, source } = structure;
   const { pairs, scopes } = scriptDelimiters(code);
+  const arrows = scriptArrows(code, pairs);
+  const declarations = [];
   const bindings = new Map();
-  const bind = (name, index, binding) => {
-    const scope = scopes.find(({ start, end }) => start < index && index < end);
+  const contains = ({ start, end }, point) => start < point && point < end;
+  const bind = (
+    name,
+    index,
+    binding,
+    scope = scopes.find((range) => contains(range, index)),
+  ) => {
     if (!bindings.has(name)) bindings.set(name, new Map());
     bindings.get(name).set(scope, binding);
   };
@@ -1442,58 +1498,73 @@ function scriptModule(structure) {
     const values = bindings.get(name);
     if (!values) return undefined;
     const scope = scopes.find(
-      (range) => range.start < point && point < range.end && values.has(range),
+      (range) => values.has(range) && contains(range, point),
     );
     return values.get(scope);
   };
 
+  for (const match of code.matchAll(SCRIPT_FUNCTION_RE)) {
+    const open = match.index + match[0].length - 1;
+    const close = pairs.get(open);
+    const header =
+      close === undefined
+        ? undefined
+        : code.slice(close + 1).match(/^\s*(?::\s*[$\w.]+\s*)?\{/)?.[0];
+    const body = header ? close + header.length : undefined;
+    const end = pairs.get(body);
+    if (end !== undefined) {
+      const declaration = { open, close, body, end, block: true };
+      declarations.push(declaration);
+      bind(match[2], match.index, { declaration, exported: Boolean(match[1]) });
+    }
+  }
+
+  const functions = [...declarations, ...arrows.values()];
+  for (const fn of functions) {
+    fn.scope = { start: fn.open ?? fn.body - 1, end: fn.end };
+    scopes.push(fn.scope);
+  }
+  scopes.sort((a, b) => b.start - a.start);
+  const functionScopes = new Set(functions.map(({ scope }) => scope));
+
   for (const match of code.matchAll(SCRIPT_BINDING_RE)) {
+    const value = match.index + match[0].length;
+    const asyncPrefix = code.slice(value).match(/^async\s+/)?.[0].length ?? 0;
+    const declaration = arrows.get(value + asyncPrefix);
     bind(match[2], match.index, {
-      value: match.index + match[0].length,
+      value: declaration ? undefined : value,
+      declaration: asyncPrefix ? undefined : declaration,
       exported: Boolean(match[1]),
     });
   }
-  const declarations = [...code.matchAll(SCRIPT_FUNCTION_RE)]
-    .map((match) => scriptDeclaration(code, pairs, match))
-    .filter(Boolean);
-  const functionBodies = new Set([
-    ...declarations.filter(({ block }) => block).map(({ body }) => body),
-    ...[...code.matchAll(/=>\s*\{/g)].map(
-      (match) => match.index + match[0].length - 1,
-    ),
-  ]);
-  const functionScopes = scopes.filter(({ start }) =>
-    functionBodies.has(start),
-  );
-  for (const declaration of declarations) {
-    const { name, exported, open, close, body, block, end, index } =
-      declaration;
-    declaration.returns = [body];
-    bind(name, index, { declaration, exported });
-    if (block) {
-      declaration.returns = [
-        ...code
-          .slice(body + 1, end)
-          .matchAll(/(?<![\w$.])return\b[ \t]*(?=[#($\w])/g),
-      ]
-        .map((match) => body + 1 + match.index + match[0].length)
-        .filter(
-          (point) =>
-            functionScopes.find(
-              ({ start, end: stop }) => start < point && point < stop,
-            )?.start === body,
-        );
-      for (const [argument, start] of scriptArguments(
-        code,
-        pairs,
-        open + 1,
-        close,
-      ).entries()) {
-        const param = code
-          .slice(start, close)
-          .match(/^\s*([$\w]+)\s*(?:[:,=?]|$)/);
-        if (param)
-          bind(param[1], body + 1, { parameter: { declaration, argument } });
+
+  for (const declaration of functions) {
+    const { open, close, param, body, block, end, scope } = declaration;
+    declaration.returns = block
+      ? [
+          ...code
+            .slice(body + 1, end)
+            .matchAll(/(?<![\w$.])return\b[ \t]*(?=[#($\w])/g),
+        ]
+          .map((match) => body + 1 + match.index + match[0].length)
+          .filter(
+            (point) =>
+              scopes.find(
+                (range) => functionScopes.has(range) && contains(range, point),
+              ) === scope,
+          )
+      : [body];
+    const args = param ? [body] : scriptArguments(code, pairs, open + 1, close);
+    for (const [argument, start] of args.entries()) {
+      const name =
+        param ??
+        code.slice(start, close).match(/^\s*([$\w]+)\s*(?:[:,=?]|$)/)?.[1];
+      if (name) {
+        bind(name, start, { parameter: { declaration, argument } }, scope);
+      } else {
+        for (const shadow of scriptParameterNames(code, pairs, start, close)) {
+          bind(shadow, start, {}, scope);
+        }
       }
     }
   }
@@ -1514,7 +1585,7 @@ function scriptModule(structure) {
       }
     }
   }
-  return { ...structure, pairs, valueAt };
+  return { ...structure, pairs, arrows, valueAt };
 }
 
 function committedScriptConsumers(repoRoot, headSha) {
@@ -1564,7 +1635,6 @@ function* wrapperArguments(module, { declaration, argument }) {
     const start = match.index + match[0].length;
     const end = pairs.get(start - 1);
     if (
-      match[1] === declaration.name &&
       start - 1 !== declaration.open &&
       end !== undefined &&
       valueAt(match[1], match.index)?.declaration === declaration
@@ -1575,40 +1645,58 @@ function* wrapperArguments(module, { declaration, argument }) {
   }
 }
 
-function importedScriptModule(modules, importer, specifier) {
+function importedScriptModule(loadModule, importer, specifier) {
   const target = path.posix.normalize(
     path.posix.join(path.posix.dirname(importer), specifier),
   );
-  return ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx']
-    .map((suffix) => modules.get(target + suffix))
-    .find(Boolean);
+  for (const suffix of [
+    '',
+    '.ts',
+    '.tsx',
+    '.js',
+    '.jsx',
+    '/index.ts',
+    '/index.tsx',
+  ]) {
+    const module = loadModule(target + suffix);
+    if (module) return module;
+  }
+  return undefined;
 }
 
-function injectedTemplates(modules) {
+function injectedTemplates(modules, loadModule) {
   const selected = new Map();
-  const visited = new Map();
+  const root = { visited: new Map() };
   const pending = [];
-  const follow = (module, offset) => {
+  const follow = (module, offset, context = root) => {
+    const { visited } = context;
     if (!visited.has(module)) visited.set(module, new Set());
     if (visited.get(module).has(offset)) return;
     visited.get(module).add(offset);
-    pending.push([module, offset]);
+    pending.push([module, offset, context]);
   };
 
-  const trace = (module, offset) => {
-    const { code, templates, valueAt } = module;
+  const trace = (module, offset, context) => {
+    const { code, pairs, arrows, templates, valueAt } = module;
     const expression = code.slice(offset);
     const memo = expression.match(
       /^\s*(?:React\.)?useMemo\s*\(\s*\(\s*\)\s*=>\s*(?:\{\s*return\s+)?/,
     );
     if (memo) {
-      follow(module, offset + memo[0].length);
+      follow(module, offset + memo[0].length, context);
       return;
     }
     const value = SCRIPT_VALUE_RE.exec(expression);
     if (!value) return;
 
     const [, spacing, name, call] = value;
+    if (
+      arrows.has(offset + spacing.length) ||
+      [...spacing.matchAll(/\(/g)].some(({ index }) =>
+        arrows.has(offset + index),
+      )
+    )
+      return;
     if (name === '#') {
       const template = templates.find(
         ({ start }) => start === offset + spacing.length,
@@ -1621,19 +1709,50 @@ function injectedTemplates(modules) {
     }
 
     let owner = module;
-    let binding = valueAt(name, offset);
+    const point = offset + spacing.length;
+    let binding = valueAt(name, point);
     if (binding?.specifier) {
-      owner = importedScriptModule(modules, module.file, binding.specifier);
+      owner = importedScriptModule(loadModule, module.file, binding.specifier);
       binding = owner?.valueAt(binding.imported, -1);
       if (!binding?.exported) return;
     }
     if (call && binding?.declaration) {
-      for (const next of binding.declaration.returns) follow(owner, next);
+      const { declaration } = binding;
+      const open = offset + value[0].length - 1;
+      const end = pairs.get(open);
+      if (end === undefined) return;
+      // A recursive traversal of the same call site adds no new evidence.
+      for (let frame = context; frame.parent; frame = frame.parent) {
+        if (frame.module === module && frame.open === open) return;
+      }
+      const frame = {
+        module,
+        declaration,
+        open,
+        end,
+        args: scriptArguments(code, pairs, open + 1, end),
+        parent: context,
+        visited: new Map(),
+      };
+      for (const next of declaration.returns) follow(owner, next, frame);
     } else if (!call && binding?.value !== undefined) {
-      follow(owner, binding.value);
+      follow(owner, binding.value, context);
     } else if (!call && binding?.parameter) {
-      for (const arg of wrapperArguments(module, binding.parameter))
-        follow(module, arg);
+      const { declaration, argument } = binding.parameter;
+      for (let frame = context; frame.parent; frame = frame.parent) {
+        if (frame.declaration === declaration) {
+          const arg = frame.args[argument];
+          if (arg !== undefined && arg < frame.end) {
+            follow(frame.module, arg, frame.parent);
+          }
+          return;
+        }
+      }
+      // The sink can be inside a wrapper itself, with no specific call in
+      // the value trace. Only then look for callers of that binding.
+      for (const arg of wrapperArguments(module, binding.parameter)) {
+        follow(module, arg, context);
+      }
     }
   };
 
@@ -1645,7 +1764,8 @@ function injectedTemplates(modules) {
     }
   }
   // Tracing a value can append its dependencies to this queue.
-  for (const [module, offset] of pending) trace(module, offset);
+  for (const [module, offset, context] of pending)
+    trace(module, offset, context);
   return selected;
 }
 
@@ -1673,26 +1793,45 @@ function scriptTemplateScanner(files, repoRoot, headSha) {
     }
   }
 
+  const missing = new Set();
+  const loadModule = (file) => {
+    if (modules.has(file)) return modules.get(file);
+    if (
+      missing.has(file) ||
+      !JS_SOURCE_FILE_RE.test(file) ||
+      !validRelativePath(file) ||
+      TEST_FILE_RE.test(file) ||
+      GENERATED_DIFF_RE.test(file)
+    )
+      return undefined;
+    try {
+      if (!changed.has(file) && (!repoRoot || !/^[a-f0-9]{40}$/.test(headSha)))
+        return undefined;
+      const source =
+        changed.get(file)?.source ??
+        readCommittedBlob(repoRoot, headSha, file)
+          .toString('utf8')
+          .replaceAll('\r\n', '\n');
+      const module = scriptModule(scriptStructure(source, file));
+      modules.set(file, module);
+      return module;
+    } catch {
+      // Evidence is limited to available, size-bounded source blobs.
+      missing.add(file);
+      return undefined;
+    }
+  };
+
   // Search the pinned tree for consumers even when only an exported script changed.
   const needsConsumers = [...modules.values()].some(
     ({ code, templates }) =>
       templates.length && /\bexport\s+(?:const|function)\b/.test(code),
   );
   if (needsConsumers) {
-    for (const file of committedScriptConsumers(repoRoot, headSha)) {
-      if (!modules.has(file)) {
-        try {
-          const source = readCommittedBlob(repoRoot, headSha, file)
-            .toString('utf8')
-            .replaceAll('\r\n', '\n');
-          modules.set(file, scriptModule(scriptStructure(source, file)));
-        } catch {
-          // Evidence is limited to available, size-bounded source blobs.
-        }
-      }
-    }
+    for (const file of committedScriptConsumers(repoRoot, headSha))
+      loadModule(file);
   }
-  return { changed, selected: injectedTemplates(modules) };
+  return { changed, selected: injectedTemplates(modules, loadModule) };
 }
 
 function markInterpolatedLogs(lines, interpolations, startLine, addedLines) {

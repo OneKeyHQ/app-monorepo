@@ -9,6 +9,8 @@ previous_sha=${5:?Pass the pre-edit PR head SHA}
 validated_sha=${6:?Pass the validated local commit SHA}
 push_remote=${7:?Pass the verified push remote}
 push_url=${8:?Pass its single verified effective push URL}
+authorization_tool=${9:?Pass the absolute pinned path to check-branch-push.cjs}
+[[ "$authorization_tool" = /* ]]
 
 ref="refs/heads/$head_branch"
 git check-ref-format "$ref"
@@ -22,7 +24,7 @@ test "$effective_urls" = "$effective_url"$'\n.'
 test "$effective_url" = "$push_url"
 
 read_pr_head() {
-  gh pr view "$pr_number" --repo "$pr_repo" --json state,headRepositoryOwner,headRepository,headRefName,headRefOid --jq \
+  gh pr view "$pr_number" --repo "github.com/$pr_repo" --json state,headRepositoryOwner,headRepository,headRefName,headRefOid --jq \
     '[.state, .headRepositoryOwner.login + "/" + .headRepository.name, .headRefName, .headRefOid] | join(":")'
 }
 
@@ -31,6 +33,11 @@ if [ "$before" != "OPEN:$head_repo:$head_branch:$previous_sha" ]; then
   printf '%s\n' 'The PR must be open and still point to the verified pre-edit head.' >&2
   exit 1
 fi
+node "$authorization_tool" "$head_repo" "$ref" "$push_url" "$pr_repo" \
+  "https://github.com/$pr_repo/pull/$pr_number"
+# Recheck the push URL after the paginated lookup.
+effective_urls=$(git remote get-url --push --all -- "$push_remote" && printf '.')
+test "$effective_urls" = "$push_url"$'\n.'
 # Address the verified remote explicitly so Git uses its configured transport.
 git push --no-follow-tags -- "$push_remote" "$validated_sha:$ref"
 if ! after=$(read_pr_head) || [ "$after" != "OPEN:$head_repo:$head_branch:$validated_sha" ]; then

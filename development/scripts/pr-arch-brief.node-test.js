@@ -527,6 +527,116 @@ test('checks WebView builder templates across hunks and preserves interpolation 
   );
 });
 
+for (const [name, calls] of [
+  [
+    'expression arrow parameter shadows an outer template',
+    [
+      'const render = (script: string) => view.injectJavaScript(script);',
+      'render("true");',
+    ],
+  ],
+  [
+    'unresolved destructured and rest parameters still shadow the outer template',
+    [
+      'const fromObject = ({ text: script }) => view.injectJavaScript(script);',
+      'const fromArray = ([script]) => view.injectJavaScript(script);',
+      'const fromRest = (...script) => view.injectJavaScript(script[0]);',
+      'fromObject({ text: "true" }); fromArray(["true"]); fromRest("true");',
+    ],
+  ],
+  [
+    'a return value does not inherit arguments from unrelated calls',
+    [
+      'function identity(value: string) { return value; }',
+      'const documentation = identity(script);',
+      'view.injectJavaScript(identity("true"));',
+      'view.injectJavaScript(identity());',
+    ],
+  ],
+]) {
+  test(name, () => {
+    const file = 'Injected.tsx';
+    const source = ['const script = `console.warn({ address });`;', ...calls];
+    const facts = extractArchFacts({
+      diffText: scanLineDiff(
+        file,
+        source,
+        source.map((_, index) => index + 1),
+      ),
+    });
+    assert.deepEqual(facts.signals.rawConsoleHits, []);
+    assert.deepEqual(facts.signals.sensitiveLogHits, []);
+    const rules = selectTriggeredRules(facts);
+    assert.ok(rules.every(({ id }) => id !== 'OBS-02' && id !== 'OBS-03'));
+  });
+}
+
+test('traces separate calls through nested returns and a committed imported wrapper', async (t) => {
+  const file = 'Injected.tsx';
+  const source = [
+    "import { forward as wrapper } from './wrapper';",
+    'const first = `console.warn({ address });`;',
+    'const second = `console.error({ address });`;',
+    'const documentation = `console.log({ address });`;',
+    'const identity = value => value;',
+    'const render = (value: string) => view.injectJavaScript(wrapper(identity(value)));',
+    'function recurse(value: string) { return recurse(value); }',
+    'const docs = wrapper(documentation);',
+    'const unused = wrapper(identity(documentation));',
+    'const list = [render(first), render(second), render(first), render()];',
+    'view.injectJavaScript(wrapper(identity(second)));',
+    'view.injectJavaScript(recurse(documentation));',
+    'const shadow = second => view.injectJavaScript(second)',
+    'shadow("true")',
+    'view.injectJavaScript(second);',
+  ];
+  const { repoRoot, headSha } = commitScanFixture(t, file, source, {
+    'wrapper.ts': [
+      'export const forward = (script: string) => pass(script);',
+      'function pass(value: string) { return value; }',
+    ],
+  });
+  const diffText = scanLineDiff(file, source, [2, 3, 4]);
+  const scan = (sha) =>
+    extractArchFacts({ headSha: sha, diffText }, { repoRoot });
+  const facts = scan(headSha);
+  for (const hits of [
+    facts.signals.rawConsoleHits,
+    facts.signals.sensitiveLogHits,
+  ]) {
+    assert.deepEqual(
+      hits.map(({ line }) => line),
+      [2, 3],
+    );
+  }
+  const brief = await analyzeArchWithModel(facts, selectTriggeredRules(facts), {
+    apiKey: '',
+  });
+  for (const ruleId of ['OBS-02', 'OBS-03']) {
+    const anchor = brief.items.find(
+      (item) => item.ruleId === ruleId,
+    )?.diffAnchor;
+    assert.equal(anchor?.path, file);
+    assert.equal(anchor?.line, 2);
+  }
+  fs.writeFileSync(
+    path.join(repoRoot, 'wrapper.ts'),
+    'export function forward(value: string) { return "true"; }\n',
+  );
+  const git = (...args) =>
+    execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim();
+  git('commit', '-qam', 'Stop forwarding the injected argument');
+  const changed = scan(git('rev-parse', 'HEAD'));
+  assert.deepEqual(
+    changed.signals.sensitiveLogHits.map(({ line }) => line),
+    [3],
+  );
+  assert.notEqual(
+    computeSemanticDigest(facts, []),
+    computeSemanticDigest(changed, []),
+  );
+});
+
 for (const [name, consumer] of [
   [
     'desktop method',

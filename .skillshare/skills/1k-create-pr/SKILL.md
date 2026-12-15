@@ -83,8 +83,8 @@ the remote branch already matches the validated SHA, or `PUBLISH_MODE=push`
 if publishing the unpublished or ahead branch is authorized.
 
 Use the [shared publish helper](../1k-bundle-release/scripts/publish-release-branch.sh).
-In push mode it checks every open PR in `PR_REPO` with this head repository and
-branch, including other base branches. Creation authorization alone leaves
+In push mode it checks every open PR with this head repository and exact
+branch, including other base branches and repositories. Creation authorization alone leaves
 `EXISTING_PR_URL` empty. For a separately authorized update, pass the verified
 URL of that exact matching PR. In check mode, the URL of a verified matching PR
 can be passed to reuse it without updating it. Any additional affected PR stops

@@ -59,10 +59,18 @@ Use `PUBLISH_MODE=check` if the remote branch already matches `expected_sha`. Us
 `PUBLISH_MODE=push` for an unpublished or ahead branch only with authorization.
 
 The [publish helper](../../scripts/publish-release-branch.sh) checks for an open
-PR with the verified head repository and branch before any push. It reports the
-existing PR URL and stops when the base matches. In push mode it also stops if
-another open PR in `PR_REPO` would receive the commits. Updating an existing PR
-requires separate authorization. Stop if the lookup or push fails.
+PR with the verified head repository and branch. In check mode it only looks
+for an existing PR targeting the requested base repository and branch. In
+push mode it checks every open PR associated with the exact head ref, including
+other target branches and repositories. Updating an existing PR requires
+separate authorization for its base repository and PR number. An additional PR,
+a missing authorized PR, or an incomplete lookup stops the push.
+
+The check uses GitHub's [Ref.associatedPullRequests](https://docs.github.com/en/graphql/reference/objects#ref)
+connection, which lists PRs with the queried ref as their head. The helper
+requires complete pagination and a public head repository. [Public fork networks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks)
+are publicly visible. A private or internal network can hide affected PRs, so
+publication stops if coverage cannot be established.
 
 ```bash
 bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \

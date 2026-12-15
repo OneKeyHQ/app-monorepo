@@ -24,8 +24,19 @@ Only `RELEASES.json` may have changes (or nothing — both are fine).
 Fetch the verified release ref and stop on failure.
 
 ```bash
-git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF"
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF" &&
+  commit_sha=$(git rev-parse --verify "$BASE_REF^{commit}") &&
+  release_baseline=$(node "$RELEASE_TOOLS_DIR/resolve-publish-baseline.cjs" \
+    "$commit_sha" "$BASE_REMOTE" "$RELEASE_BRANCH") &&
+  read -r base_sha seq <<< "$release_baseline"
 ```
+
+The helper reads `RELEASES.json` at the pinned commit and selects the commit
+from the highest sequence number. It verifies that the baseline is in the
+pinned tip's history. Only a missing record file or a valid empty array uses the
+App Shell tag, fetched from `BASE_REMOTE` and resolved immediately from
+`FETCH_HEAD`. Stop if the branch fetch, record validation or baseline
+verification fails. Cached tags cannot replace the verified remote tag.
 
 If the current branch is different, offer to switch to `RELEASE_BRANCH`. After
 confirmation, switch to the local release branch if it exists, or create it
@@ -34,8 +45,7 @@ local branch tip differs from the verified ref. Update the local branch from
 that ref before recording a release.
 
 ```bash
-commit_sha=$(git rev-parse --verify "$BASE_REF") &&
-  test "$(git rev-parse --verify HEAD)" = "$commit_sha" &&
+test "$(git rev-parse --verify HEAD)" = "$commit_sha" &&
   short_sha=$(git rev-parse --short "$commit_sha")
 ```
 
@@ -43,7 +53,7 @@ This is the last code-change commit. It becomes the `commit` field in RELEASES.j
 
 ### Included PRs
 
-Determine the baseline (last release commit from `git show "$BASE_REF:RELEASES.json"`, or the fetched `tag_sha` for a first release):
+Use the verified baseline and pinned release tip:
 
 ```bash
 git log $base_sha..$commit_sha --oneline
@@ -57,8 +67,8 @@ git log $base_sha..$commit_sha --format="%s" | grep -oE '#[0-9]+' | sort -u
 
 ### Sequence number
 
-If the verified release ref has entries in `RELEASES.json`: `seq = last_entry.seq + 1`
-If first release: `seq = 1`
+Use the sequence from the baseline helper. It increments the highest recorded
+sequence or starts at 1 for a first release.
 
 ### Release notes
 
@@ -74,7 +84,9 @@ Fix swap page crash (#1234), Add token search (#1256)
 
 ## Step 2: Update RELEASES.json
 
-Read the existing file (or initialize `[]` if first release). Append a new entry:
+Use the records from the pinned release tip (or initialize `[]` for the first
+release). Verify that any working copy edits preserve the existing entries and
+agree with the pinned baseline, tip and sequence before recording the new entry:
 
 ```json
 {

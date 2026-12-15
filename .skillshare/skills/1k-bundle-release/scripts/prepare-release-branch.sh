@@ -32,6 +32,7 @@ build_number=${4:?Pass the confirmed build number}
 approved_blob=${5:?Pass the confirmed .env.version blob SHA}
 push_remote=${6:?Pass the verified release push remote}
 push_url=${7:?Pass its single verified effective push URL}
+release_repo=${8:?Pass the verified release repository}
 [[ "$build_number" =~ ^[0-9]{10}$ ]]
 [[ "$approved_blob" =~ ^[0-9a-f]{40}$ ]]
 test "$status" = " M $file"
@@ -46,6 +47,11 @@ check_remote() {
 }
 
 check_remote "$base_sha"
+check_push_authorization() {
+  node "$(dirname -- "${BASH_SOURCE[0]}")/check-branch-push.cjs" \
+    "$release_repo" "$ref" "$push_url" "$release_repo"
+}
+check_push_authorization
 check_base
 git add -- "$file"
 test "$(git rev-parse --verify ":$file")" = "$approved_blob"
@@ -67,6 +73,7 @@ git commit -m "chore: set BUILD_NUMBER=$build_number for bundle release"
 
 validated_sha=$(git rev-parse --verify "$ref^{commit}")
 test "$(git show -s --format='%P %T' "$validated_sha")" = "$base_sha $tree_sha"
+check_push_authorization
 check_remote "$base_sha"
 git push --no-follow-tags -- "$push_remote" "$validated_sha:$ref"
 if ! check_remote "$validated_sha"; then

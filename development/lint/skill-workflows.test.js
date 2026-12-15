@@ -1,5 +1,6 @@
 const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
+const { createHash } = require('node:crypto');
 const os = require('os');
 const path = require('path');
 
@@ -32,6 +33,17 @@ function temporaryDirectory(prefix, run) {
   }
 }
 
+function associatedPr(head, ref, baseRef, base = 'upstream/app', number = 42) {
+  return {
+    number,
+    state: 'OPEN',
+    repository: { nameWithOwner: base },
+    headRepository: { nameWithOwner: head },
+    headRefName: ref,
+    baseRefName: baseRef,
+  };
+}
+
 function runWithOfflineCommands(group, script, args, fixture) {
   return temporaryDirectory('onekey-workflow-', (directory) => {
     const shim = `#!/bin/sh
@@ -40,6 +52,7 @@ exec "$WORKFLOW_NODE" "$WORKFLOW_FIXTURE/commands.cjs" "\${0##*/}" "$@"
     for (const command of ['git', 'gh']) {
       fs.writeFileSync(path.join(directory, command), shim, { mode: 0o700 });
     }
+    fs.symlinkSync(process.execPath, path.join(directory, 'node'));
     fs.writeFileSync(
       path.join(directory, 'fixture.json'),
       JSON.stringify(fixture),
@@ -60,6 +73,41 @@ exec "$WORKFLOW_NODE" "$WORKFLOW_FIXTURE/commands.cjs" "\${0##*/}" "$@"
         if (response === null) process.exit(7);
         process.stdout.write(response);
         if (!afterPush && fixture.advancedLocalHead) {
+          fs.writeFileSync(process.env.WORKFLOW_FIXTURE + '/head', fixture.advancedLocalHead);
+        }
+      } else if (tool === 'gh' && cmd === 'api' && args[0] === 'graphql') {
+        if (!args.includes('github.com')) process.exit(95);
+        if (fixture.lookupStatus) process.exit(fixture.lookupStatus);
+        const value = (key) => args.find((arg) => arg.startsWith(key + '='))?.slice(key.length + 1);
+        const query = value('query');
+        if (!query.includes('ref(qualifiedName: $ref)') ||
+            !query.includes('associatedPullRequests(first: 100, after: $cursor, states: [OPEN])')) process.exit(94);
+        const head = value('owner') + '/' + value('name');
+        const ref = value('ref').slice('refs/heads/'.length);
+        const page = fixture.pages ? fixture.pages[value('cursor') || 'first'] : null;
+        if (fixture.pages && !page) process.exit(93);
+        const nodes = page?.nodes || (fixture.openPrs || '').split('\\n').filter(Boolean).map((entry) => {
+          const [nameWithOwner, headRefName, baseRefName, url] = entry.split('\\t');
+          const [, base, id] = url.match(/github.com\\/(.+)\\/pull\\/(\\d+)$/);
+          return {
+            number: Number(id), state: 'OPEN', repository: { nameWithOwner: base },
+            headRepository: { nameWithOwner }, headRefName, baseRefName,
+          };
+        });
+        console.log(JSON.stringify({
+          errors: page?.errors,
+          data: { repository: {
+            nameWithOwner: fixture.responseRepo || head, visibility: fixture.visibility || 'PUBLIC',
+            ref: fixture.missingRef ? null : {
+              prefix: 'refs/heads/', name: fixture.responseRef || ref, target: { oid: fixture.validated },
+              associatedPullRequests: {
+                nodes, totalCount: page?.totalCount ?? nodes.length,
+                pageInfo: { hasNextPage: Boolean(page?.next), endCursor: page?.next ?? null },
+              },
+            },
+          } },
+        }));
+        if (fixture.advancedLocalHead) {
           fs.writeFileSync(process.env.WORKFLOW_FIXTURE + '/head', fixture.advancedLocalHead);
         }
       } else if (tool === 'gh' && cmd === 'api' && args[1] === 'GET') {
@@ -91,6 +139,7 @@ exec "$WORKFLOW_NODE" "$WORKFLOW_FIXTURE/commands.cjs" "\${0##*/}" "$@"
           case 'ls-remote': {
             const [remote, pattern] = args.slice(args.indexOf('--') + 1);
             if (remote === fixture.pushUrl) {
+              if (args.includes('--refs') && fixture.missingRemoteRef) process.exit(2);
               console.log((fixture.remoteSha || fixture.validated) + '\\t' + pattern);
               break;
             }
@@ -111,6 +160,9 @@ exec "$WORKFLOW_NODE" "$WORKFLOW_FIXTURE/commands.cjs" "\${0##*/}" "$@"
       [
         path.join(root, `.skillshare/skills/1k-${group}/scripts/${script}`),
         ...args,
+        ...(group === 'monitor-pr-ci'
+          ? [path.join(root, releaseTools, 'check-branch-push.cjs')]
+          : []),
       ],
       {
         encoding: 'utf8',
@@ -221,6 +273,7 @@ describe('repository skill workflow invariants', () => {
       'git check-ref-format "$ref"',
       'git remote get-url --push --all',
       'before=$(read_pr_head)',
+      'node "$authorization_tool"',
       'git push --no-follow-tags -- "$push_remote" "$validated_sha:$ref"',
       'after=$(read_pr_head)',
     ]);
@@ -314,8 +367,9 @@ describe('repository skill workflow invariants', () => {
       ],
       publish: [
         fetchRelease,
-        'git rev-parse --verify "$BASE_REF"',
-        'git show "$BASE_REF:RELEASES.json"',
+        'git rev-parse --verify "$BASE_REF^{commit}"',
+        'resolve-publish-baseline.cjs',
+        '"$commit_sha" "$BASE_REMOTE" "$RELEASE_BRANCH"',
         '"$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$release_branch_name" "$PUSH_REMOTE" "$PUBLISH_MODE"',
       ],
     };
@@ -344,6 +398,26 @@ describe('repository skill workflow invariants', () => {
       'test -r "$RELEASE_TOOLS_DIR/publish-release-branch.sh"',
       'bash "$RELEASE_TOOLS_DIR/resolve-release-branch.sh"',
     ]);
+    const monitor = skill('monitor-pr-ci');
+    expectOrderedTokens(monitor, [
+      'complete the pinned tool preflight below before switching',
+      'verify_monitor_publish_tools',
+      '### 3b.',
+      'verify_monitor_publish_tools &&',
+      'bash "$MONITOR_PUBLISH_TOOL"',
+      '"$SHARED_PUSH_TOOL"',
+      '### 3c.',
+    ]);
+    expect(monitor).not.toMatch(/bash \.skillshare\//);
+    expect(bundle).toContain('in `diff-check` and `audit`, fetch the tag');
+    for (const name of ['diff-check', 'audit']) {
+      expect(skill('bundle-release', `references/rules/${name}.md`)).toContain(
+        '$tag_sha..$BASE_REF',
+      );
+    }
+    expect(
+      skill('bundle-release', 'references/rules/publish.md'),
+    ).not.toContain('refs/tags/');
     for (const [name, mutation] of [
       ['checkout', 'git checkout -b'],
       ['pr', '"$RELEASE_TOOLS_DIR/publish-release-branch.sh"'],
@@ -543,7 +617,13 @@ describe('offline PR workflow verification', () => {
         'monitor-pr-ci',
         'publish-review-fix.sh',
         [baseRepo, '42', headRepo, branch, previous, validated, remote, url],
-        { urls, before, after, validated },
+        {
+          urls,
+          before,
+          after,
+          validated,
+          pages: { first: { nodes: [associatedPr(headRepo, branch, 'x')] } },
+        },
       );
       expect(result.status).toBe(status);
       const push = result.calls.filter(([, cmd]) => cmd === 'push');
@@ -561,10 +641,17 @@ describe('offline PR workflow verification', () => {
             ]
           : [],
       );
-      expect(result.calls.some(([, cmd]) => cmd === 'api')).toBe(false);
+      expect(
+        result.calls.filter(
+          ([tool, cmd, endpoint]) =>
+            tool === 'gh' && cmd === 'api' && endpoint !== 'graphql',
+        ),
+      ).toEqual([]);
       if (pushed) {
-        expect(result.calls.slice(-3).map(([, cmd]) => cmd)).toEqual([
+        expect(result.calls.slice(-5).map(([, cmd]) => cmd)).toEqual([
           'pr',
+          'api',
+          'remote',
           'push',
           'pr',
         ]);
@@ -585,11 +672,14 @@ describe('offline PR workflow verification', () => {
         after: head(headRepo, validated),
         validated,
         advancedLocalHead: 'd'.repeat(40),
+        pages: { first: { nodes: [associatedPr(headRepo, branch, 'x')] } },
       },
     );
     expect(result.status).toBe(0);
-    expect(result.calls.slice(-3).map(([, cmd]) => cmd)).toEqual([
+    expect(result.calls.slice(-5).map(([, cmd]) => cmd)).toEqual([
       'pr',
+      'api',
+      'remote',
       'push',
       'pr',
     ]);
@@ -597,8 +687,10 @@ describe('offline PR workflow verification', () => {
 
   const releaseBranch = 'release/v6.12.0';
   const existingPrUrl = 'https://github.com/upstream/app/pull/42';
-  const openPr = (repo, ref, base) =>
-    [repo, ref, base, existingPrUrl].join('\t');
+  const openPr = (repo, ref, base, number = 42) =>
+    [repo, ref, base, `https://github.com/${baseRepo}/pull/${number}`].join(
+      '\t',
+    );
   const publish = ({
     base = releaseBranch,
     mode = 'push',
@@ -655,13 +747,13 @@ describe('offline PR workflow verification', () => {
       'push',
       [
         openPr(baseRepo, branch, releaseBranch),
-        openPr('FoRk/App', 'feat/Work', releaseBranch),
+        openPr('FoRk/App', 'feat/Work', releaseBranch, 43),
       ].join('\n'),
       0,
       0,
       true,
     ],
-    ['failed lookup', 'push', '', 7, 7, false],
+    ['failed lookup', 'push', '', 7, 1, false],
   ])(
     'checks existing PRs before publishing for %s',
     (_case, mode, openPrs, lookupStatus, status, pushed) => {
@@ -679,19 +771,26 @@ describe('offline PR workflow verification', () => {
             ]
           : ['check-ref-format', 'api'],
       );
-      expect(result.calls[1].slice(0, 10)).toEqual([
-        'gh',
-        'api',
-        '--method',
-        'GET',
-        '--paginate',
-        `repos/${baseRepo}/pulls`,
-        '-f',
-        'state=open',
-        '-f',
-        `head=fork:${branch}`,
-      ]);
-      if (status === 1) expect(result.stderr).toContain(existingPrUrl);
+      if (mode === 'check') {
+        expect(result.calls[1].slice(0, 12)).toEqual([
+          'gh',
+          'api',
+          '--method',
+          'GET',
+          '--paginate',
+          `repos/${baseRepo}/pulls`,
+          '--hostname',
+          'github.com',
+          '-f',
+          'state=open',
+          '-f',
+          `head=fork:${branch}`,
+        ]);
+      } else {
+        expect(result.calls[1]).toContain(`ref=refs/heads/${branch}`);
+      }
+      if (status === 1 && !lookupStatus)
+        expect(result.stderr).toContain(existingPrUrl);
       if (pushed)
         expect(result.calls.find(([, cmd]) => cmd === 'push')).toEqual([
           'git',
@@ -725,7 +824,7 @@ describe('offline PR workflow verification', () => {
       'check-ref-format',
       'api',
     ]);
-    expect(result.calls[1]).toContain(`head=fork:${branch}`);
+    expect(result.calls[1]).toContain('owner=fOrK');
   });
 
   it.each([
@@ -766,13 +865,120 @@ describe('offline PR workflow verification', () => {
     expect(
       publish({ openPrs: matching, allowedPr: existingPrUrl }).status,
     ).toBe(0);
-    const other = openPr(headRepo, branch, 'x');
+    const other = openPr(headRepo, branch, 'x', 43);
     const result = publish({
       openPrs: [matching, other].join('\n'),
       allowedPr: existingPrUrl,
     });
     expect(result.status).toBe(1);
     expect(result.calls.some(([, cmd]) => cmd === 'push')).toBe(false);
+  });
+
+  const exactPr = associatedPr(headRepo, branch, releaseBranch);
+  const crossRepoPr = associatedPr(
+    headRepo,
+    branch,
+    releaseBranch,
+    'sibling/app',
+  );
+  it.each([
+    [
+      'another base branch',
+      {
+        first: {
+          nodes: [exactPr, associatedPr(headRepo, branch, 'x', baseRepo, 43)],
+        },
+      },
+    ],
+    [
+      'another base repository with the same PR number',
+      { first: { nodes: [exactPr, crossRepoPr] } },
+    ],
+    [
+      'another repository on page two',
+      {
+        first: { nodes: [exactPr], totalCount: 2, next: 'next' },
+        next: { nodes: [crossRepoPr], totalCount: 2 },
+      },
+    ],
+    ['authorized PR absent', { first: { nodes: [] } }],
+    [
+      'page two unavailable',
+      { first: { nodes: [exactPr], totalCount: 2, next: 'next' } },
+    ],
+    [
+      'pagination count mismatch',
+      { first: { nodes: [exactPr], totalCount: 2 } },
+    ],
+    [
+      'partial permissions response',
+      { first: { nodes: [exactPr], errors: [{ type: 'FORBIDDEN' }] } },
+    ],
+    [
+      'unverifiable head repository identity',
+      { first: { nodes: [{ ...exactPr, headRepository: null }] } },
+    ],
+    [
+      'duplicate page',
+      {
+        first: { nodes: [exactPr], totalCount: 2, next: 'next' },
+        next: { nodes: [exactPr], totalCount: 2 },
+      },
+    ],
+  ])('blocks both publishing entry points on %s', (_case, pages) => {
+    const result = publish({ pages, allowedPr: existingPrUrl });
+    const monitor = runWithOfflineCommands(
+      'monitor-pr-ci',
+      'publish-review-fix.sh',
+      [baseRepo, '42', headRepo, branch, previous, validated, 'fork', sshAlias],
+      {
+        urls: [sshAlias],
+        before: head(headRepo, previous),
+        after: head(headRepo, validated),
+        validated,
+        pages,
+      },
+    );
+    for (const outcome of [result, monitor]) {
+      expect(outcome.status).toBe(1);
+      expect(
+        outcome.calls.filter(
+          ([, cmd, endpoint]) =>
+            cmd === 'push' || (cmd === 'api' && endpoint !== 'graphql'),
+        ),
+      ).toEqual([]);
+      if (pages.next)
+        expect(outcome.calls.some((call) => call.includes('cursor=next'))).toBe(
+          true,
+        );
+    }
+  });
+
+  it.each([
+    [
+      'confirmed new public branch',
+      { missingRef: true, missingRemoteRef: true },
+      0,
+    ],
+    ['existing branch hidden from the lookup', { missingRef: true }, 1],
+    ['network with incomplete visibility', { visibility: 'PRIVATE' }, 1],
+    ['incorrect repository identity', { responseRepo: baseRepo }, 1],
+    ['incorrect ref casing', { responseRef: 'feat/Work' }, 1],
+  ])('handles the coverage check for %s', (_case, fixture, status) => {
+    const result = publish(fixture);
+    expect(result.status).toBe(status);
+    expect(result.calls.some(([, cmd]) => cmd === 'push')).toBe(status === 0);
+  });
+
+  it('keeps check mode scoped to the requested base and read-only', () => {
+    const result = publish({
+      mode: 'check',
+      openPrs: openPr(headRepo, branch, 'x'),
+      visibility: 'PRIVATE',
+    });
+    expect(result.status).toBe(0);
+    expect(result.calls.filter(([, cmd]) => cmd === 'push')).toEqual([]);
+    expect(result.calls[1]).toContain('GET');
   });
 
   it('stops on a changed push URL or mismatched published SHA', () => {
@@ -941,10 +1147,53 @@ describe('commit validation scope with an isolated index fixture', () => {
     const log = path.join(directory, 'pushed');
     fs.cpSync(path.join(root, releaseTools), tools, { recursive: true });
     fs.mkdirSync(bin);
+    fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+    fs.copyFileSync(
+      path.join(
+        root,
+        '.skillshare/skills/1k-monitor-pr-ci/scripts/publish-review-fix.sh',
+      ),
+      path.join(tools, 'publish-review-fix.sh'),
+    );
     fs.writeFileSync(
       path.join(bin, 'gh'),
-      '#!/bin/sh\n[ "$1" = api ] && [ "$3" = GET ]\n',
+      '#!/bin/sh\nexec node "$FIXTURE_HOST" "$@"\n',
       { mode: 0o700 },
+    );
+    const host = path.join(bin, 'host.cjs');
+    fs.writeFileSync(
+      host,
+      `
+      const fs = require('node:fs');
+      const { execFileSync } = require('node:child_process');
+      const [cmd, endpoint, ...args] = process.argv.slice(2);
+      const git = (...params) => execFileSync('/usr/bin/git', params, { encoding: 'utf8' }).trim();
+      const repo = 'upstream/app';
+      if (cmd === 'pr' && endpoint === 'view' && process.env.FIXTURE_PR_HEAD) {
+        const head = fs.existsSync(process.env.FIXTURE_PUSH_LOG) ? git('rev-parse', 'HEAD') : process.env.FIXTURE_PR_HEAD;
+        console.log('OPEN:' + repo + ':' + git('branch', '--show-current') + ':' + head);
+      } else if (cmd === 'api' && endpoint === 'graphql') {
+        const ref = args.find((arg) => arg.startsWith('ref=')).slice(4);
+        const url = git('remote', 'get-url', '--push', process.env.FIXTURE_REMOTE || 'upstream');
+        const line = git('ls-remote', '--refs', '--', url, ref);
+        const branch = ref.slice('refs/heads/'.length);
+        const field = (key) => args.find((arg) => arg.startsWith(key + '=')).slice(key.length + 1);
+        const head = { nameWithOwner: field('owner') + '/' + field('name') };
+        const nodes = process.env.FIXTURE_AFFECTED_PR ? [{
+          number: 42, state: 'OPEN', repository: head, baseRefName: 'x',
+          headRepository: head, headRefName: branch,
+        }] : [];
+        console.log(JSON.stringify({ data: { repository: {
+          ...head, visibility: 'PUBLIC', ref: line ? {
+            prefix: 'refs/heads/', name: branch, target: { oid: line.split('\\t')[0] },
+            associatedPullRequests: { nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } },
+          } : null,
+        } } }));
+      } else {
+        fs.appendFileSync(process.env.FIXTURE_PUSH_LOG, 'unexpected GitHub operation: ' + cmd + '\\n');
+        process.exit(1);
+      }
+    `,
     );
     fs.writeFileSync(
       path.join(bin, 'git'),
@@ -961,30 +1210,39 @@ fi
 `,
       { mode: 0o700 },
     );
+    function runCommand(command, cwd, args, overrides = {}) {
+      const result = spawnSync(command, args, {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`,
+          ...fixtureIdentity,
+          FIXTURE_TARGET: fs.realpathSync(cwd),
+          FIXTURE_PUSH_LOG: log,
+          FIXTURE_HOST: host,
+          ...overrides,
+        },
+      });
+      if (result.error) throw result.error;
+      return result;
+    }
     return {
       tools,
       pushed: () =>
         fs.existsSync(log)
           ? fs.readFileSync(log, 'utf8').trim().split('\n')
           : [],
-      run(script, cwd, args, moveHead = '') {
-        const result = spawnSync(
-          '/bin/bash',
-          [path.join(tools, script), ...args],
-          {
-            cwd,
-            encoding: 'utf8',
-            env: {
-              PATH: `${bin}:/usr/bin:/bin`,
-              ...fixtureIdentity,
-              FIXTURE_TARGET: fs.realpathSync(cwd),
-              FIXTURE_PUSH_LOG: log,
-              FIXTURE_MOVE_HEAD: moveHead,
-            },
-          },
-        );
-        if (result.error) throw result.error;
-        return result;
+      runCommand,
+      run(script, cwd, args, moveHead = '', overrides = {}) {
+        const command = script.endsWith('.cjs')
+          ? process.execPath
+          : '/bin/bash';
+        return runCommand(command, cwd, [path.join(tools, script), ...args], {
+          FIXTURE_MOVE_HEAD: moveHead,
+          FIXTURE_REMOTE:
+            script === 'publish-release-branch.sh' ? args[4] : 'upstream',
+          ...overrides,
+        });
       },
     };
   }
@@ -1075,6 +1333,7 @@ fi
     ['approved file also changes VERSION', '', false, false],
     ['validated release commit', '', true, false],
     ['HEAD moves after recording the release commit', '', true, true],
+    ['release head is shared with an open PR', '', false, false],
   ])(
     'publishes only the approved build-number commit for %s',
     (scenario, hook, success, moveHead) => {
@@ -1099,8 +1358,18 @@ fi
         const result = run(
           'prepare-release-branch.sh',
           worktree,
-          ['publish', release, base, buildNumber, blob, 'upstream', remote],
+          [
+            'publish',
+            release,
+            base,
+            buildNumber,
+            blob,
+            'upstream',
+            remote,
+            'upstream/app',
+          ],
           moveHead ? base : '',
+          { FIXTURE_AFFECTED_PR: scenario.includes('open PR') ? 'yes' : '' },
         );
         expect(result.status === 0).toBe(success);
         const remoteSha = git([
@@ -1176,6 +1445,178 @@ fi
         expect(git(['rev-list', '--count', 'HEAD']).toString().trim()).toBe(
           '1',
         );
+      });
+    },
+  );
+
+  it.each([
+    'old branch without a helper',
+    'branch containing a different helper',
+    'pinned helper symlink into the checkout',
+    'pinned directory inside the checkout',
+    'missing pinned helper',
+    'changed pinned helper',
+    'missing pinned authorization dependency',
+  ])('verifies monitor tools before publication on an %s', (scenario) => {
+    temporaryDirectory('onekey-monitor-tools-', (directory) => {
+      const { base, git, pushed, remote, runCommand, tools, worktree } =
+        preparedReleaseFixture(directory);
+      const monitor = skill('monitor-pr-ci');
+      const [preflight, publish] = [
+        ...monitor.matchAll(/```bash\n([\s\S]+?)```/g),
+      ]
+        .map(([, body]) => body)
+        .filter((body) => body.includes('verify_monitor_publish_tools'));
+      const helper = path.join(tools, 'publish-review-fix.sh');
+      const dependency = path.join(tools, 'check-branch-push.cjs');
+      const digest = (file) =>
+        createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      const monitorHash = digest(helper);
+      const dependencyHash = digest(dependency);
+
+      // The pre-edit remote branch is present, but its tree has no trusted tools.
+      expect(fs.existsSync(path.join(worktree, '.skillshare'))).toBe(false);
+      let monitorTools = tools;
+      if (
+        scenario.includes('different helper') ||
+        scenario.includes('checkout')
+      ) {
+        const target = path.join(
+          worktree,
+          '.skillshare/skills/1k-monitor-pr-ci/scripts',
+        );
+        fs.mkdirSync(target, { recursive: true });
+        const candidate = path.join(target, 'publish-review-fix.sh');
+        if (scenario.includes('symlink into')) {
+          fs.copyFileSync(helper, candidate);
+          fs.unlinkSync(helper);
+          fs.symlinkSync(candidate, helper);
+        } else if (scenario.includes('directory inside')) {
+          fs.symlinkSync(helper, candidate);
+          monitorTools = target;
+        } else {
+          fs.writeFileSync(candidate, 'git push should-never-run\n');
+        }
+      }
+      git(['commit', '--allow-empty', '-qm', 'Validated review fix']);
+      const validated = git(['rev-parse', 'HEAD']).toString().trim();
+      const env = {
+        MONITOR_TOOLS_DIR: monitorTools,
+        RELEASE_TOOLS_DIR: tools,
+        MONITOR_PUBLISH_SHA256: monitorHash,
+        SHARED_PUSH_SHA256: dependencyHash,
+        PR_REPO: 'upstream/app',
+        PR_NUMBER: '42',
+        PR_HEAD_REPO: 'upstream/app',
+        PR_HEAD_BRANCH: release,
+        PRE_EDIT_HEAD_SHA: base,
+        VALIDATED_SHA: validated,
+        PR_PUSH_REMOTE: 'upstream',
+        PR_PUSH_URL: remote,
+        FIXTURE_PR_HEAD: base,
+        FIXTURE_AFFECTED_PR: 'yes',
+      };
+      const preflightOnly = runCommand(
+        '/bin/bash',
+        worktree,
+        ['-c', preflight],
+        env,
+      );
+      expect(preflightOnly.status).toBe(scenario.includes('checkout') ? 1 : 0);
+      if (scenario === 'missing pinned helper') fs.unlinkSync(helper);
+      if (scenario === 'changed pinned helper')
+        fs.appendFileSync(helper, '# changed\n');
+      if (scenario.includes('dependency')) fs.unlinkSync(dependency);
+
+      const result = runCommand(
+        '/bin/bash',
+        worktree,
+        ['-ec', `${preflight}\n${publish}`],
+        env,
+      );
+      const passed =
+        scenario.startsWith('old branch') ||
+        scenario.includes('different helper');
+      expect(result.status).toBe(passed ? 0 : 1);
+      expect(pushed()).toEqual(
+        passed ? [`${validated}:refs/heads/${release}`] : [],
+      );
+    });
+  });
+
+  it.each([
+    ['recorded', 'recorded', false, true],
+    ['missing record, verified tag', undefined, true, true],
+    ['empty array, verified tag', '[]', true, true],
+    ['missing tag', undefined, false, false],
+    ['cached tag only', undefined, false, false],
+    ['malformed JSON despite remote tag', '[', true, false],
+    [
+      'invalid sequence despite remote tag',
+      '[{"seq":0,"commit":"invalid"}]',
+      true,
+      false,
+    ],
+    ['missing recorded commit despite remote tag', 'unresolved', true, false],
+    ['recorded commit outside branch history', 'diverged', true, false],
+  ])(
+    'selects the publish baseline for %s',
+    (scenario, record, remoteTag, passed) => {
+      temporaryDirectory('onekey-publish-baseline-', (directory) => {
+        const { base, git, gitIn, remote, run, worktree } =
+          preparedReleaseFixture(directory);
+        const versionTag = 'v6.12.0';
+        if (remoteTag) gitIn(remote, ['tag', versionTag, base]);
+        if (scenario.includes('cached')) git(['tag', versionTag, base]);
+        git(['commit', '--allow-empty', '-qm', 'Second release commit']);
+        const recent = git(['rev-parse', 'HEAD']).toString().trim();
+        let sequence = 1;
+        let baseline = base;
+        let records = record;
+        if (record === 'recorded') {
+          sequence = 4;
+          baseline = recent;
+          records = JSON.stringify([
+            { seq: 3, commit: recent },
+            { seq: 1, commit: base },
+          ]);
+        }
+        if (record === 'unresolved')
+          records = JSON.stringify([{ seq: 1, commit: '1'.repeat(40) }]);
+        if (record === 'diverged') {
+          const tree = git(['rev-parse', `${base}^{tree}`])
+            .toString()
+            .trim();
+          const unrelated = git([
+            'commit-tree',
+            tree,
+            '-m',
+            'No release parent',
+          ])
+            .toString()
+            .trim();
+          records = JSON.stringify([{ seq: 1, commit: unrelated }]);
+        }
+        if (records !== undefined) {
+          writeFiles(worktree, { 'RELEASES.json': records });
+          git(['add', 'RELEASES.json']);
+          git(['commit', '-qm', 'Release record']);
+        }
+        const tip = git(['rev-parse', 'HEAD']).toString().trim();
+        // Working tree data cannot replace records from the pinned release tip.
+        writeFiles(worktree, { 'RELEASES.json': 'not the pinned record' });
+        const result = run('resolve-publish-baseline.cjs', worktree, [
+          tip,
+          'upstream',
+          release,
+        ]);
+        if (passed) {
+          expect(result.status).toBe(0);
+          expect(result.stdout.trim()).toBe(`${baseline} ${sequence}`);
+        } else {
+          expect(result.status).toBe(1);
+          expect(result.stderr).toContain('Cannot verify the release baseline');
+        }
       });
     },
   );

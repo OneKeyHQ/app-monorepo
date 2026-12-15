@@ -11,7 +11,8 @@ and retain `PR_REPO`, `BASE_REMOTE`, `BASE_REF` and `X_REF`.
 
 ### 2. Pin the verified release baseline
 
-Check the pinned release tools first, including `prepare-release-branch.sh`.
+Check the pinned release tools first, including `prepare-release-branch.sh` and
+`check-branch-push.cjs`.
 Fetch the release branch and record its full commit SHA as `BASE_SHA`.
 
 ```bash
@@ -87,7 +88,10 @@ Do NOT proceed without explicit user confirmation.
 Verify that the unique effective push URL `RELEASE_PUSH_URL` of
 `RELEASE_PUSH_REMOTE` points to `PR_REPO`, using the shared remote identity
 checks. After confirmation, the helper rechecks the branch, pinned baseline and
-approved file. It stages only the build number change, verifies the committed
+approved file. It checks the exact release head for affected PRs before
+committing and again before pushing. A release branch push grants no PR update
+authorization, so any affected PR or incomplete lookup stops publication.
+It stages only the build number change, verifies the committed
 tree and sole parent against the approved index and baseline, and pushes the
 full verified commit SHA to the explicit release ref without force. It then
 checks that the remote ref matches. Stop on any failure and report whether a
@@ -95,7 +99,7 @@ push occurred.
 
 ```bash
 bash "$RELEASE_TOOLS_DIR/prepare-release-branch.sh" publish "$RELEASE_BRANCH" \
-  "$BASE_SHA" "$BUILD_NUMBER" "$APPROVED_BLOB" "$RELEASE_PUSH_REMOTE" "$RELEASE_PUSH_URL"
+  "$BASE_SHA" "$BUILD_NUMBER" "$APPROVED_BLOB" "$RELEASE_PUSH_REMOTE" "$RELEASE_PUSH_URL" "$PR_REPO"
 ```
 
 ## Step 5: Output

@@ -27,7 +27,10 @@ copies from the branch being modified or from PR content.
 
 For each subcommand, resolve the directory from the pinned installation again
 before using it. Check the files needed by the subcommand before any mutations.
-Run the helpers with the target repository worktree as the current directory,
+Verify the resolved `check-branch-push.cjs` from the same pinned installation
+for `prepare` and every PR publishing workflow. Verify
+`resolve-publish-baseline.cjs` for `publish`. Recheck the pinned revision and
+required files before publication. Run the helpers with the target repository worktree as the current directory,
 even after switching branches.
 
 ```bash
@@ -75,8 +78,11 @@ X_REF="refs/remotes/$BASE_REMOTE/x"
 Fetch the refs the guide needs from `BASE_REMOTE`. Stop if a fetch fails,
 even when a cached ref exists. Use `BASE_REF` and `X_REF` for release and
 `x` comparisons, even if there are local branches with the same names.
-For the App Shell baseline in diff-check, audit or publish, fetch the tag
-from the same base repository and resolve the fetched commit immediately:
+For the full App Shell baseline in `diff-check` and `audit`, fetch the tag
+from the same base repository and resolve the fetched commit immediately.
+Stop if either command fails. For `publish`, use the
+[publish baseline helper](references/rules/publish.md#verify-the-release-tip-before-releasesjson-commit)
+after pinning the verified release tip. It fetches the tag only for a first release.
 
 ```bash
 VERSION="${RELEASE_BRANCH#release/v}"
