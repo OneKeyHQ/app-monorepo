@@ -390,9 +390,9 @@ struct MarketWidgetDataTests {
     expect(quote.price == "205.25" && quote.marketClosed == true, "A closed exchange still returns its last real quote")
     expect(quote.priceUpdatedAt != nil && quote.priceUpdatedAt! < now.addingTimeInterval(-86400),
       "The last traded price timestamp is not replaced by the fetch timestamp")
-    expect(quote.stockSparkline?.count == 96 && quote.stockSparkline?.first == 200 && quote.stockSparkline?.last == 209.59,
+    expect(quote.stockSparkline?.count == 24 && quote.stockSparkline?.first == 200 && quote.stockSparkline?.last == 209.59,
       "Stock curves are bounded while preserving their endpoints")
-    expect(quote.withFreshChart(at: now).plotPoints?.count == 96,
+    expect(quote.withFreshChart(at: now).plotPoints?.count == 24,
       "A freshly fetched weekend curve does not require eighteen hours of candles")
     expect(quote.withFreshChart(at: now.addingTimeInterval(3601)).stockSparkline == nil,
       "A stock curve still expires when the client stops receiving updates")
@@ -866,7 +866,7 @@ struct MarketWidgetDataTests {
     }
     let dayResponse = json("{\"code\":0,\"data\":{\"points\":[\(dayRows.joined(separator: ","))]}}")
     let day = try MarketWidgetService.decodeChart(dayResponse, asset: bitcoin, now: now)
-    expect(day.count == 96 && day.first?.value == 60_870.50 && day.last?.value == 61_000,
+    expect(day.count == 24 && day.first?.value == 60_870.50 && day.last?.value == 61_000,
       "Downsampling the App's 5-minute series preserves its opening price")
     let dailyQuote = MarketWidgetQuote(asset: bitcoin, price: "61222.40", change24h: "2.55402",
       fetchedAt: now, chart: day, chartFetchedAt: now, chartUsesSimpleDay: true)
@@ -879,7 +879,7 @@ struct MarketWidgetDataTests {
       + ["{\"t\":\(nowSeconds - 15),\"c\":47575.4}"]
     let nativeChart = try MarketWidgetService.decodeChart(
       json("{\"code\":0,\"data\":{\"points\":[\(nativeRows.joined(separator: ","))]}}"), asset: nativeBtc, now: now)
-    expect(nativeChart.count == 96 && nativeChart.last?.value == 47_887.9, "Decode drops open trailing buckets before downsampling")
+    expect(nativeChart.count == 24 && nativeChart.last?.value == 47_887.9, "Decode drops open trailing buckets before downsampling")
     let healed = MarketWidgetQuote(asset: nativeBtc, price: "47893", change24h: "0.05", fetchedAt: now, chart: [
       .init(timestamp: Double(nowSeconds - 615), value: 47_880),
       .init(timestamp: Double(nowSeconds - 315), value: 47_887.9),

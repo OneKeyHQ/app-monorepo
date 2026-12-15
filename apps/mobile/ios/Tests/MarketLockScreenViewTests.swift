@@ -73,10 +73,14 @@ struct MarketLockScreenViewTests {
         fixedDecimals: true) == expected,
         "The large-price card retains two decimals above the compact-format threshold")
     }
-    expect(MarketLockScreenFormatting.price("0.028765", locale: locale) == "0.028765",
-           "Sub-dollar assets retain their significant fractional digits")
-    expect(MarketLockScreenFormatting.price("0.028765", locale: locale, compact: true) == "0.02876",
-           "The circular price limits significant digits to fit its smaller area")
+    expect(MarketLockScreenFormatting.price("0.028765", locale: locale) == "0.02877",
+           "Sub-dollar prices keep their leading zeros plus four significant digits, like the App")
+    expect(MarketLockScreenFormatting.price("0.028765", locale: locale, compact: true) == "0.02877",
+           "The circular price follows the same sub-dollar rule")
+    expect(MarketLockScreenFormatting.price("0.54088576", locale: locale) == "0.5409"
+      && MarketLockScreenFormatting.price("0.00303386", locale: locale) == "0.003034"
+      && MarketLockScreenFormatting.price("0.5", locale: locale) == "0.5",
+           "Sub-dollar prices round half up and drop trailing zeros")
     for (price, exponent) in [("0.000000001", "-9"), ("0.000000000000000001", "-18")] {
       expect(MarketLockScreenFormatting.price(price, locale: locale, compact: true) == "1E\(exponent)",
              "Tiny positive circular prices must not display a false zero")

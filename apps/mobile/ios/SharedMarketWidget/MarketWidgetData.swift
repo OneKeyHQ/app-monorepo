@@ -146,6 +146,21 @@ struct MarketWidgetQuote: Codable {
   static let chartLifetime: TimeInterval = 3600
   static let appQuoteLifetime: TimeInterval = 300
   static let simpleDayBucketSeconds: TimeInterval = 300
+  /// Points drawn in a ~90pt sparkline. Denser series read as noise at widget size.
+  static let maxPlotPoints = 24
+
+  /// Zeros between the decimal point and the first significant digit, e.g. 2 for 0.003.
+  /// Prices below 1 show these plus four significant digits, matching the App's `formatPrice`.
+  static func leadingZeroDecimals(_ value: Decimal) -> Int {
+    var remaining = abs(value)
+    guard remaining > 0, remaining < 1 else { return 0 }
+    var zeros = 0
+    while remaining < Decimal(sign: .plus, exponent: -1, significand: 1) {
+      remaining *= 10
+      zeros += 1
+    }
+    return zeros
+  }
   let asset: MarketWidgetAsset
   let price: String
   let change24h: String?

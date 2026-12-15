@@ -191,7 +191,7 @@ struct MarketWidgetView: View {
     if entry.isWatchlist {
       VStack(alignment: .leading, spacing: 0) {
         let needsRetry = !entry.rows.isEmpty && entry.rows.allSatisfy { $0.failed || $0.quote == nil }
-        header(lastQuoteDate: needsRetry ? entry.rows.compactMap(\.priceDate).max() : nil).padding(.bottom, 4)
+        listHeader.padding(.top, 2).padding(.bottom, 6)
         if needsRetry { retryState }
         else if entry.rows.isEmpty { emptyState }
         else {
@@ -200,7 +200,9 @@ struct MarketWidgetView: View {
               Link(destination: url) { listRow(row) }
             }
             if index < entry.rows.count - 1 {
+              // Start under the symbol, clear of the token icon column.
               Rectangle().fill(secondary.opacity(colorScheme == .dark ? 0.06 : 0.14)).frame(height: 0.5)
+                .padding(.leading, Self.listIconSize + Self.listIconSpacing)
             }
           }
         }
@@ -239,14 +241,48 @@ struct MarketWidgetView: View {
     }
   }
 
+  /// The latest successful quote fetch across the rows. A stock's own trade time can be hours
+  /// old while the market is closed, so the list reports when it last refreshed instead.
+  private var lastRefreshDate: Date? {
+    guard entry.configuration?.privacyMasked != true else { return nil }
+    return entry.rows.compactMap { $0.quote?.fetchedAt }.max()
+  }
+
+  static let listIconSize: CGFloat = 28
+  static let listIconSpacing: CGFloat = 10
+
+  // Brand, title and edit lead; refresh time and refresh trail, so edit sits away from refresh.
+  private var listHeader: some View {
+    HStack(spacing: 6) {
+      brandLogo(size: 18)
+      Text(localized("market_widget_list__title"))
+        .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
+        .lineLimit(1).minimumScaleFactor(0.65)
+        .allowsTightening(true)
+      if let number = entry.instanceNumber {
+        Text(verbatim: "#\(number)")
+          .font(.system(size: 11, weight: .medium)).monospacedDigit()
+          .foregroundStyle(secondary)
+      }
+      editLink(glyphSize: 12)
+      Spacer(minLength: 4)
+      if let lastRefreshDate {
+        Text(lastRefreshDate, format: .dateTime.month(.defaultDigits).day().hour().minute())
+          .font(.system(size: 11, weight: .medium)).monospacedDigit()
+          .foregroundStyle(secondary)
+          .lineLimit(1).fixedSize()
+      }
+      refreshButton
+    }
+  }
+
   private func header(lastQuoteDate: Date? = nil) -> some View {
     HStack(spacing: 10) {
       Group {
-        if let lastQuoteDate, !entry.isWatchlist {
+        if let lastQuoteDate {
           Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
         } else {
-          Text(localized(!entry.isWatchlist && entry.rows.first?.quote?.marketClosed == true
-            ? "market_widget_market_closed__title" : entry.isWatchlist ? "market_widget_list__title"
+          Text(localized(entry.rows.first?.quote?.marketClosed == true ? "market_widget_market_closed__title"
             : entry.manualSelection ? "market_widget_single__title"
             : entry.source == .hot ? "market_widget_hot_coins__title" : "market_widget_watchlist__title"))
         }
@@ -254,34 +290,33 @@ struct MarketWidgetView: View {
       .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
       .lineLimit(1).minimumScaleFactor(0.65)
       .allowsTightening(true)
-      .frame(maxWidth: .infinity, alignment: entry.isWatchlist || lastQuoteDate == nil ? .leading : .trailing)
-      if let lastQuoteDate, entry.isWatchlist {
-        Text(lastQuoteDate, format: .dateTime.month().day().hour().minute())
-          .font(.system(size: 11, weight: .medium)).foregroundStyle(secondary)
-          .lineLimit(1).minimumScaleFactor(0.65)
-      }
+      .frame(maxWidth: .infinity, alignment: lastQuoteDate == nil ? .leading : .trailing)
       if let number = entry.instanceNumber {
         Text(verbatim: "#\(number)")
           .font(.system(size: 11, weight: .medium)).monospacedDigit()
           .foregroundStyle(secondary)
       }
-      if entry.isWatchlist {
-        refreshButton
-      }
-      if #available(iOS 17.0, *), let editorURL = entry.editorURL {
-        Link(destination: editorURL) {
-          ZStack {
-            Image(systemName: "hexagon").font(.system(size: 15, weight: .medium))
-            Image(systemName: "diamond.fill").font(.system(size: 6))
-          }
+      editLink(glyphSize: 13)
+      brandLogo(size: 18)
+    }
+  }
+
+  // The App's pencil edit icon; the frame keeps a fixed tap area around the smaller glyph.
+  @ViewBuilder private func editLink(glyphSize: CGFloat) -> some View {
+    if #available(iOS 17.0, *), let editorURL = entry.editorURL {
+      Link(destination: editorURL) {
+        Image("MarketWidgetEdit").renderingMode(.template)
+          .resizable().scaledToFit().frame(width: glyphSize, height: glyphSize)
           .frame(width: 18, height: 18)
           .foregroundStyle(secondary)
-        }
-        .accessibilityLabel(localized("market_widget_edit__title"))
       }
-      Image(decorative: entry.configuration?.privacyMasked == true ? "MarketWidgetTravelMode" : "MarketWidgetOneKey")
-        .resizable().scaledToFit().frame(width: 18, height: 18)
+      .accessibilityLabel(localized("market_widget_edit__title"))
     }
+  }
+
+  private func brandLogo(size: CGFloat) -> some View {
+    Image(decorative: entry.configuration?.privacyMasked == true ? "MarketWidgetTravelMode" : "MarketWidgetOneKey")
+      .resizable().scaledToFit().frame(width: size, height: size)
   }
 
   private var widgetURL: URL? {
@@ -317,7 +352,7 @@ struct MarketWidgetView: View {
        entry.configuration?.privacyMasked != true {
       Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single, instanceID: entry.profileID)) {
         Image(systemName: "arrow.clockwise")
-          .font(.system(size: 13, weight: .medium))
+          .font(.system(size: 12, weight: .medium))
           .frame(width: 18, height: 18)
           .foregroundStyle(secondary)
       }
@@ -349,8 +384,8 @@ struct MarketWidgetView: View {
     let asset = row.quote?.asset ?? row.asset
     return GeometryReader { geometry in
       HStack(spacing: 0) {
-        HStack(spacing: 17) {
-          MarketWidgetTokenIcon(asset: asset, size: 32, isPreview: entry.isGalleryPreview)
+        HStack(spacing: Self.listIconSpacing) {
+          MarketWidgetTokenIcon(asset: asset, size: Self.listIconSize, isPreview: entry.isGalleryPreview)
           VStack(alignment: .leading, spacing: 1) {
             Text(asset.displaySymbol).font(.system(size: 14, weight: .medium)).lineLimit(1)
             Text(row.quote?.marketClosed == true ? localized("market_widget_market_closed__title") : asset.name)
@@ -360,12 +395,19 @@ struct MarketWidgetView: View {
         .frame(width: geometry.size.width * 0.46, alignment: .leading)
         Group {
           if let chart = row.quote?.plotPoints, chart.count >= 2 {
-            MarketWidgetSparkline(points: chart).stroke(changeColor(row.quote?.change24h), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+            let color = changeColor(row.quote?.change24h)
+            // Matches the App's market list: a line-colored fill fading from 20% to clear.
+            ZStack {
+              MarketWidgetSparkline(points: chart, closesToBottom: true)
+                .fill(LinearGradient(colors: [color.opacity(0.2), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+              MarketWidgetSparkline(points: chart)
+                .stroke(color, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+            }
           } else {
             Text("—").font(.system(size: 12)).foregroundStyle(secondary)
           }
         }
-        .frame(width: geometry.size.width * 0.195, height: 29)
+        .frame(width: geometry.size.width * 0.195, height: 24)
         .accessibilityLabel(asset.kind == .stock ? localized("market_widget_stock_chart__desc")
           : localized(row.quote?.plotPoints != nil ? "market_widget_chart__desc" : "market_widget_chart_unavailable__msg"))
         Spacer(minLength: 6)
@@ -429,8 +471,11 @@ struct MarketWidgetView: View {
     let formatter = NumberFormatter()
     formatter.locale = locale
     formatter.numberStyle = value > 0 && value < Decimal(sign: .plus, exponent: -8, significand: 1) ? .scientific : .decimal
-    formatter.minimumFractionDigits = value >= 1 ? 2 : 0
-    formatter.maximumFractionDigits = value >= 1 ? 2 : 8
+    // Mirrors the App's `formatPrice`: two fixed decimals from 1 up; below 1, the leading
+    // zero decimals plus four significant digits, rounded half up, trailing zeros dropped.
+    formatter.roundingMode = .halfUp
+    formatter.minimumFractionDigits = value >= 1 || value == 0 ? 2 : 0
+    formatter.maximumFractionDigits = value >= 1 || value == 0 ? 2 : MarketWidgetQuote.leadingZeroDecimals(value) + 4
     return formatter.string(from: NSDecimalNumber(decimal: value)).map { currency ? "$\($0)" : $0 } ?? "—"
   }
 
@@ -483,6 +528,8 @@ struct MarketWidgetTokenIcon: View {
 
 struct MarketWidgetSparkline: Shape {
   let points: [MarketWidgetChartPoint]
+  /// Closes the line down to the bottom edge, giving the area under the curve.
+  var closesToBottom = false
   func path(in rect: CGRect) -> Path {
     guard points.count >= 2, let minimum = points.map(\.value).min(),
           let maximum = points.map(\.value).max(), let first = points.first, let last = points.last,
@@ -494,6 +541,11 @@ struct MarketWidgetSparkline: Shape {
         let y = range > 0 ? (1 - (point.value - minimum) / range) * (rect.height - 2) + 1 : rect.midY
         if index == 0 { path.move(to: CGPoint(x: x, y: y)) }
         else { path.addLine(to: CGPoint(x: x, y: y)) }
+      }
+      if closesToBottom {
+        path.addLine(to: CGPoint(x: rect.width, y: rect.maxY))
+        path.addLine(to: CGPoint(x: 0, y: rect.maxY))
+        path.closeSubpath()
       }
     }
   }

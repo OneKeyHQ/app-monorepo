@@ -17,8 +17,10 @@ import android.graphics.Bitmap;
 import android.widget.RemoteViews;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.DateFormat;
 import java.text.NumberFormat;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.Date;
@@ -184,6 +186,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         int[] charts = {R.id.market_widget_chart_1, R.id.market_widget_chart_2, R.id.market_widget_chart_3};
         Locale locale = Locale.forLanguageTag(configuration.locale);
         String status = "";
+        long lastRefreshAt = 0;
         for (int index = 0; index < (single ? 1 : 3); index++) {
             views.setViewVisibility(rows[index], index < assets.size() ? View.VISIBLE : View.GONE);
             if (!single && index > 0) views.setViewVisibility(index == 1
@@ -231,6 +234,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             if (quote == null) {
                 status = textContext.getString(R.string.market_widget_unavailable);
             } else {
+                lastRefreshAt = Math.max(lastRefreshAt, quote.fetchedAt);
                 boolean stale = MarketWidgetStore.failed(context, asset)
                     || System.currentTimeMillis() - quote.fetchedAt > STALE_AFTER_MS;
                 String date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
@@ -250,6 +254,13 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(rows[index], PendingIntent.getActivity(context, id * 3 + index, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
+        if (!single) {
+            // The list reports when it last refreshed; a closed stock's trade time can be hours old.
+            boolean showUpdated = !configuration.privacyMasked && lastRefreshAt > 0;
+            views.setTextViewText(R.id.market_widget_updated, showUpdated
+                ? refreshTimeFormat(context, locale).format(new Date(lastRefreshAt)) : "");
+            views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE : View.GONE);
+        }
         views.setTextViewText(R.id.market_widget_status, status);
         views.setViewVisibility(R.id.market_widget_status, status.isEmpty() ? View.GONE : View.VISIBLE);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -257,6 +268,12 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             ? singleSizedViews(views, manager.getAppWidgetOptions(id)) : views);
         MarketWidgetLog.event("render.submitted", "widgetId", id, "kind", single ? "single" : "list",
             "slotCount", assets.size(), "hasStatus", !status.isEmpty(), "privacyMasked", configuration.privacyMasked);
+    }
+
+    static SimpleDateFormat refreshTimeFormat(Context context, Locale locale) {
+        // Compact month/day and time that follow the locale and the device 12/24-hour setting.
+        String skeleton = android.text.format.DateFormat.is24HourFormat(context) ? "MdHm" : "Mdhm";
+        return new SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale);
     }
 
     static float singleCardHeight(float width, float height) {
@@ -298,8 +315,12 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         NumberFormat format = includeCurrency
             ? NumberFormat.getCurrencyInstance(locale) : NumberFormat.getNumberInstance(locale);
         if (includeCurrency) format.setCurrency(Currency.getInstance("USD"));
-        format.setMinimumFractionDigits(2);
-        int decimals = displayed.compareTo(BigDecimal.ONE) >= 0 || displayed.signum() == 0 ? 2
+        // Mirrors the App's `formatPrice`: two fixed decimals from 1 up; below 1, the leading
+        // zero decimals plus four significant digits, rounded half up, trailing zeros dropped.
+        boolean wholeOrZero = displayed.compareTo(BigDecimal.ONE) >= 0 || displayed.signum() == 0;
+        format.setRoundingMode(RoundingMode.HALF_UP);
+        format.setMinimumFractionDigits(wholeOrZero ? 2 : 0);
+        int decimals = wholeOrZero ? 2
             : Math.min(12, Math.max(2, displayed.scale() - displayed.precision() + 4));
         format.setMaximumFractionDigits(decimals);
         return (belowMinimum ? "<" : "") + format.format(displayed);
