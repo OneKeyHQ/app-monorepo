@@ -534,6 +534,15 @@
   // The package import fixtures in eslint.node-test.js check shared restrictions.
   "overrides": [
     {
+      "files": ["packages/**/*", "apps/**/*"],
+      "rules": { "onekey/no-direct-runtime-require": "error" }
+    },
+    {
+      // Standalone CLI SDK adapter loads the CommonJS entry point.
+      "files": ["apps/cli/src/commands/device/hardware-sdk.ts"],
+      "rules": { "onekey/no-direct-runtime-require": "off" }
+    },
+    {
       // packages/components - cannot import from kit, kit-bg, or core + react_perf rules
       "files": [
         "packages/components/src/**/*.ts",

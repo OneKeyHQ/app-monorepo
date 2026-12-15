@@ -71,8 +71,3 @@ defaultLogger.myScope.myScene.myEventName({ key: 'foo', value: 'bar' });
 | `@LogToConsole()` | Console only                           | Dev-time debugging                       |
 
 Stack decorators for dual logging: `@LogToServer()` + `@LogToLocal()`.
-
-## Related Skills
-
-- `/1k-architecture` — Import hierarchy rules (logger is in `@onekeyhq/shared`)
-- `/1k-coding-patterns` — TypeScript and React conventions

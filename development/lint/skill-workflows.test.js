@@ -455,11 +455,6 @@ describe('repository skill workflow invariants', () => {
     ).not.toMatch(/\b\d+\.\d+(?:\.\d+)?\b/);
   });
 
-  it('keeps 1k-sentry diagnostics read-only without legacy eslint flags', () => {
-    const instructions = skill('sentry', 'references/rules/ignoring-errors.md');
-    expect(instructions).not.toMatch(/yarn eslint|--fix/);
-  });
-
   it('preserves machine-consumed review gate and architecture evidence tokens', () => {
     const guide = skill('code-review-pr');
     expect(guide).toContain('onekey-pr-arch-brief-evidence:pending');

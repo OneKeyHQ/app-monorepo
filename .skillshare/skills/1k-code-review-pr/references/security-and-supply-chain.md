@@ -66,6 +66,8 @@ npm view <pkg> time maintainers repository dist.tarball
 ```
 
 ### 3.3 Source Inspection (node_modules)
+For upgrades, compare both resolved versions and trace changed exports or behavior to callers, including transitive consumers.
+
 Inspect `node_modules/<pkg>/package.json` and entrypoints. Grep for:
 
 | Category | Patterns |

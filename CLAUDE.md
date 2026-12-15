@@ -1,30 +1,10 @@
 # OneKey agent instructions
 
-TypeScript / React Native monorepo for mobile, desktop, web and extension.
-Use `.skillshare/skills` for task-specific workflows.
+[Package boundaries and lint rules](.oxlintrc.json) · [OneKey checks](development/plugins/eslint-plugin-onekey.js) · [Workflows](.skillshare/skills/)
 
-## Code and dependencies
-
-- Preserve existing behavior outside the requested change. Isolate platform fixes
-  with platform files or `Platform.select`. Avoid fallback `never[]`, avoidable
-  `any` and unjustified `@ts-ignore`. Comment non-obvious logic in English.
-- Keep identifiers locale-independent. Use [CoreSDKLoader](packages/shared/src/hardware/coreSdkLoader.ts)
-  for runtime SDK access and [localDb](packages/kit-bg/src/dbs/local/localDb.ts)
-  for background DB access. See [Oxlint restrictions](.oxlintrc.json).
-- Never hand-edit generated translations (`translations.ts`, `localeJsonMap.ts`,
-  locale JSON). Use `1k-i18n` for synchronization.
-- Follow `1k-patch-package-workflow` for third-party patches. Exclude build artifacts.
-
-## Import hierarchy
-
-Allowed OneKey dependencies per package under `@onekeyhq/`:
-
-- `shared` → none
-- `components` → `shared`
-- `core` → `shared` for runtime imports
-- `kit-bg` → `shared`, `core` only (never `components` or `kit`)
-- `kit` → `shared`, `components`, `kit-bg`
-- Apps → all packages
+Preserve unrelated behavior and scope platform fixes to affected targets.
+Sync generated translations through [i18n](.skillshare/skills/1k-i18n/SKILL.md).
+Use the [patch workflow](.skillshare/skills/1k-patch-package-workflow/SKILL.md) for third-party dependencies.
 
 ## Runtime and storage
 
@@ -37,7 +17,7 @@ target platform first.
   runtime and ownership of native resources (MMKV, DB and singletons may be shared).
 - Desktop and web run `main` and `bg` in a single JS runtime/thread.
   Account for separate native and process resources.
-- Bump `LOCAL_DB_VERSION` in `packages/kit-bg/src/dbs/local/consts.ts` for Realm
+- Bump `LOCAL_DB_VERSION` in [the schema version history](packages/kit-bg/src/dbs/local/consts.ts) for Realm
   schema changes (including optional fields), IndexedDB store/index changes
   or version-gated migrations. Name the change and align schemas. Type-only
   edits and SimpleDB/serialized fields alone need compatibility review but no bump.

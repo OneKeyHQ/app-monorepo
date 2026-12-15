@@ -210,11 +210,3 @@ if (!capturedIsMain) {
 
 > **Key files**: `native-modules/react-native-background-thread/android/src/main/cpp/cpp-adapter.cpp` (upstream in `~/project/app-modules`), `apps/mobile/package.json` (dependency bump to `3.0.18`)
 > **Reference**: [android-background-thread-timers-microtasks.md](references/rules/android-background-thread-timers-microtasks.md)
-
----
-
-## Related Skills
-
-- `/1k-cross-platform` - Platform-specific development
-- `/1k-performance` - Performance optimization
-- `/1k-coding-patterns` - General coding patterns

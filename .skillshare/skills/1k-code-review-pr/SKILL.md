@@ -191,24 +191,10 @@ List changed files from the selected PR or local diff and match:
 
 **Always check** regardless of file type:
 - Accidental file commits (`.DS_Store`, `.env`, `node_modules`)
-- Import hierarchy violations (see below)
+- Trace re-exports and CommonJS calls against [package overrides](../../../.oxlintrc.json) and [import fixtures](../../../development/lint/eslint.node-test.js).
 - Avoidable reimplementation when stable existing helpers, hooks, services, or components already cover the same behavior (see below)
 - PR description matches actual changes
 - Run relevant read-only checks from [quick commands](references/quick-commands.md)
-
-## Import hierarchy
-
-Check new dependencies against the [package matrix](../../../CLAUDE.md#import-hierarchy).
-Inspect type-only imports separately from runtime dependencies.
-
-```bash
-# Inspect imports from the selected scope and source version
-review_diff --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' |
-  while IFS= read -r f; do
-    printf '%s\n' "$f"
-    review_file "$f" | rg -n 'from.*@onekeyhq'
-  done
-```
 
 ## Existing Implementation Reuse
 
