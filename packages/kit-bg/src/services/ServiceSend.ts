@@ -1386,7 +1386,10 @@ class ServiceSend extends ServiceBase {
         encodedTx: unsignedTx.encodedTx,
       });
     } catch (error) {
-      console.error('[ServiceSend.getTokenApproveBalanceOnChain]', error);
+      defaultLogger.transaction.send.tokenApproveBalanceReadFailed({
+        network: networkId,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return undefined;
     }
   }

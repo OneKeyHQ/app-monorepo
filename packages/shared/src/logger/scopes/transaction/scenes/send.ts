@@ -537,6 +537,18 @@ export class SendScene extends BaseScene {
     };
   }
 
+  // An approval's Wallet balance couldn't be read on chain, so the choice was left out
+  @LogToLocal()
+  public tokenApproveBalanceReadFailed({
+    network,
+    error,
+  }: {
+    network: string;
+    error: string;
+  }) {
+    return { network, error };
+  }
+
   @LogToLocal()
   public refTxFetchFailed({
     network,
