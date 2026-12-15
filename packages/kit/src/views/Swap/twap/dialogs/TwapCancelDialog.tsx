@@ -65,22 +65,35 @@ type ITwapCancelAllowance = {
 };
 
 async function waitForCancelSettled(networkId: string, txId: string) {
+  let readFailures = 0;
   for (let attempt = 0; attempt < 15; attempt += 1) {
-    const state = await backgroundApiProxy.serviceSwap
-      .fetchTxState({
+    let state: ESwapTxHistoryStatus | undefined;
+    try {
+      const receipt = await backgroundApiProxy.serviceSwap.fetchTxState({
         txId,
         networkId,
         requireValidStatus: true,
-      })
-      .catch(() => undefined);
-    if (state?.state === ESwapTxHistoryStatus.SUCCESS) return true;
-    if (state?.state === ESwapTxHistoryStatus.FAILED) {
+      });
+      state = receipt.state;
+    } catch {
+      readFailures += 1;
+      if (readFailures === 1) {
+        defaultLogger.app.error.log(
+          `[twap-cancel] stage=cancel-receipt outcome=retry reason=read-failed attempt=${attempt + 1}`,
+        );
+      }
+    }
+    if (state === ESwapTxHistoryStatus.SUCCESS) return true;
+    if (state === ESwapTxHistoryStatus.FAILED) {
+      defaultLogger.app.error.log(
+        '[twap-cancel] stage=cancel-receipt outcome=reverted',
+      );
       throw new OneKeyLocalError('Cancel transaction failed on-chain');
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   defaultLogger.app.error.log(
-    '[twap-cancel] stage=cancel-receipt outcome=timeout',
+    `[twap-cancel] stage=cancel-receipt outcome=timeout readFailures=${readFailures}`,
   );
   return false;
 }
@@ -194,7 +207,9 @@ function TwapCancelDialogContent({
           { autoHandleError: false },
         );
       } catch {
-        removeTx = undefined;
+        defaultLogger.app.error.log(
+          '[twap-cancel] stage=prepare-remove outcome=unavailable',
+        );
       }
 
       const estimateFiat = async (
@@ -268,6 +283,14 @@ function TwapCancelDialogContent({
           : Promise.resolve(undefined),
       ]);
 
+      if (
+        cancelFeeRes.status === 'rejected' ||
+        revokeFeeRes.status === 'rejected'
+      ) {
+        defaultLogger.app.error.log(
+          `[twap-cancel] stage=estimate-fee cancel=${cancelFeeRes.status} revoke=${revokeFeeRes.status}`,
+        );
+      }
       const feeParts = [
         cancelFeeRes.status === 'fulfilled' ? cancelFeeRes.value : undefined,
         revokeFeeRes.status === 'fulfilled' ? revokeFeeRes.value : undefined,
