@@ -13,6 +13,7 @@ import {
   getPerpsAccountDisplaySnapshotEntry,
   getPerpsSpotDustingNextState,
   perpsAbstractionModeAtom,
+  perpsAccountDisplayReadyAtom,
   perpsAccountLoadingInfoAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountEnableTradingModeAtom,
@@ -20,6 +21,8 @@ import {
   perpsActiveAccountStatusAtom,
   perpsActiveAccountStatusInfoAtom,
   perpsActiveAccountSummaryAtom,
+  perpsActiveAssetAvailableToTradeAtom,
+  perpsActiveAssetDataAtom,
   perpsComputedAccountValueAtom,
   perpsCustomSettingsAtom,
   perpsShouldShowEnableTradingButtonAtom,
@@ -1113,5 +1116,86 @@ describe('perpsActiveAccountMmrAtom', () => {
       mmr: null,
       mmrPercent: null,
     });
+  });
+});
+
+describe('perpsAccountDisplayReadyAtom', () => {
+  it('keeps the same object while the ready flags are unchanged', () => {
+    jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), {
+      accountAddress: '0xabc',
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+    });
+    jotaiDefaultStore.set(perpsActiveAccountStatusInfoAtom.atom(), undefined);
+    const first = jotaiDefaultStore.get(perpsAccountDisplayReadyAtom.atom());
+    // A new summary push that leaves every flag as it was.
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+      accountAddress: '0xother',
+      accountValue: '1',
+      totalMarginUsed: undefined,
+      crossAccountValue: undefined,
+      crossMaintenanceMarginUsed: undefined,
+      isolatedMarginUsed: undefined,
+      totalNtlPos: undefined,
+      totalRawUsd: undefined,
+      withdrawable: undefined,
+      totalUnrealizedPnl: undefined,
+    });
+    expect(jotaiDefaultStore.get(perpsAccountDisplayReadyAtom.atom())).toBe(
+      first,
+    );
+
+    jotaiDefaultStore.set(perpsActiveAccountStatusInfoAtom.atom(), {
+      accountAddress: '0xabc',
+      details: {
+        activatedOk: true,
+        agentOk: true,
+        referralCodeOk: true,
+        builderFeeOk: true,
+        internalRebateBoundOk: true,
+        abstractionOk: true,
+      },
+    });
+    const next = jotaiDefaultStore.get(perpsAccountDisplayReadyAtom.atom());
+    expect(next).not.toBe(first);
+    expect(next.statusReady).toBe(true);
+  });
+});
+
+describe('perpsActiveAssetAvailableToTradeAtom', () => {
+  it('keeps the same tuple while a push only moves the mark price', () => {
+    const data = {
+      accountAddress: '0xabc',
+      coin: 'BTC',
+      assetId: 0,
+      leverage: { type: 'cross', value: 10 },
+      maxTradeSzs: ['1', '1'],
+      availableToTrade: ['15', '15'],
+      markPx: '100',
+    } as NonNullable<Awaited<ReturnType<typeof perpsActiveAssetDataAtom.get>>>;
+    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), data);
+    const first = jotaiDefaultStore.get(
+      perpsActiveAssetAvailableToTradeAtom.atom(),
+    );
+    expect(first).toEqual(['15', '15']);
+
+    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
+      ...data,
+      markPx: '101',
+      maxTradeSzs: ['0.99', '0.99'],
+      availableToTrade: ['15', '15'],
+    });
+    expect(
+      jotaiDefaultStore.get(perpsActiveAssetAvailableToTradeAtom.atom()),
+    ).toBe(first);
+
+    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
+      ...data,
+      availableToTrade: ['14', '15'],
+    });
+    expect(
+      jotaiDefaultStore.get(perpsActiveAssetAvailableToTradeAtom.atom()),
+    ).toEqual(['14', '15']);
   });
 });
