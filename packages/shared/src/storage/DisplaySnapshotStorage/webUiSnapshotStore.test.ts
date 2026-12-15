@@ -8,6 +8,7 @@
  * quota, IndexedDB blocked — not an exotic one.
  */
 import { OneKeyLocalError } from '../../errors';
+import resetUtils from '../../utils/resetUtils';
 
 // The node test environment has no IndexedDB globals, and the store only
 // needs the range object to hand to its object store.
@@ -431,6 +432,30 @@ describe('webUiSnapshotStore write-behind', () => {
     });
 
     await expect(flushUiSnapshotStoreNow()).resolves.toBe(false);
+  });
+
+  it('keeps a late write out of the store while an app reset is running', async () => {
+    openShouldFail = false;
+    const backend = createWebUiSnapshotSyncBackend('perps-account-snapshot');
+    await resetWebUiSnapshotStore();
+    putCalls = [];
+    resetUtils.startResetting();
+    try {
+      // A response that arrives after the store was cleared, while the rest
+      // of the reset is still running.
+      backend.commit({
+        entries: [{ key: 'd:display/0xabc', value: 'old wallet' }],
+        commitMarker: { key: 'manifest', value: 'm1' },
+      });
+      jest.advanceTimersByTime(FLUSH_DEBOUNCE_MS);
+      await settle();
+      await flushUiSnapshotStoreNow();
+
+      expect(backend.read('d:display/0xabc')).toBeUndefined();
+      expect(putCalls).toEqual([]);
+    } finally {
+      resetUtils.endResetting();
+    }
   });
 
   it('does not prime back a namespace this session cleared', () => {
