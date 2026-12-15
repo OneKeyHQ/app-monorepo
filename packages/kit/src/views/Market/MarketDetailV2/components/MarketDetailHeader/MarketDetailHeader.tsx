@@ -12,6 +12,7 @@ import {
   IconButton,
   InteractiveIcon,
   NavBackButton,
+  NavCloseButton,
   Page,
   SizableText,
   Skeleton,
@@ -128,6 +129,11 @@ export function MarketDetailHeader({
     toggleFullscreen: toggleDetailFullscreen,
     detailMotion,
   } = useMarketTwoColumn();
+  // A detail beside the market list is closed there rather than gone back from.
+  const LeaveButton = canFullscreen ? NavCloseButton : NavBackButton;
+  const leaveLabel = intl.formatMessage({
+    id: canFullscreen ? ETranslations.global_close : ETranslations.global_back,
+  });
   // The width of the column beside the market list.
   const columnWidth = isListShown ? detailMotion?.besideListWidth : undefined;
   const headerBarWidth =
@@ -293,13 +299,16 @@ export function MarketDetailHeader({
   const customHeaderLeft = useMemo(
     () => (
       <XStack gap="$3" ai="center">
-        <NavBackButton onPress={handleBackPress} />
+        <LeaveButton
+          onPress={handleBackPress}
+          accessibilityLabel={leaveLabel}
+        />
         {platformEnv.isWeb || platformEnv.isExtensionUiExpandTab ? null : (
           <AccountSelectorTriggerHome num={0} />
         )}
       </XStack>
     ),
-    [handleBackPress],
+    [LeaveButton, handleBackPress, leaveLabel],
   );
 
   const customHeaderRight = useMemo(() => null, []);
@@ -574,7 +583,8 @@ export function MarketDetailHeader({
   const buildNativeHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
       buildMarketHeaderBackItem({
-        label: intl.formatMessage({ id: ETranslations.global_back }),
+        label: leaveLabel,
+        isClose: canFullscreen,
         onPress: handleBackPress,
       }),
       ...(isTitleInLeftItem
@@ -587,7 +597,13 @@ export function MarketDetailHeader({
           ]
         : []),
     ],
-    [handleBackPress, intl, isTitleInLeftItem, renderNativeHeaderTitle],
+    [
+      canFullscreen,
+      handleBackPress,
+      isTitleInLeftItem,
+      leaveLabel,
+      renderNativeHeaderTitle,
+    ],
   );
 
   if (inPageHeaderGeometry) {
@@ -608,9 +624,7 @@ export function MarketDetailHeader({
               onPress={handleBackPress}
               borderWidth={0}
               hitSlop={4}
-              accessibilityLabel={intl.formatMessage({
-                id: ETranslations.global_back,
-              })}
+              accessibilityLabel={leaveLabel}
             />
           </GlassButtonCapsule>
           <XStack flex={1} minWidth={0}>
@@ -676,7 +690,10 @@ export function MarketDetailHeader({
         <TabPageHeaderContainer
           hideNavigationHeader={!showDappHeaderAboveDetail}
         >
-          <NavBackButton onPress={handleBackPress} />
+          <LeaveButton
+            onPress={handleBackPress}
+            accessibilityLabel={leaveLabel}
+          />
           {platformEnv.isNativeIOS ? null : <XStack w="$3" flexShrink={0} />}
 
           {platformEnv.isNative || isCompactDetailLayout ? (

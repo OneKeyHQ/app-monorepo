@@ -47,6 +47,11 @@ const mockStarPress = jest.fn();
 const mockPageHeader = jest.fn(
   (_props: {
     headerShown?: boolean;
+    unstable_headerLeftItems?: () => {
+      accessibilityLabel?: string;
+      icon?: { name: string };
+      onPress?: () => void;
+    }[];
     unstable_headerRightItems?: () => { element: ReactNode }[];
   }) => null,
 );
@@ -135,6 +140,25 @@ jest.mock('@onekeyhq/components', () => {
       data-hit-slop={hitSlop}
     />
   );
+  const NavButton = ({
+    onPress,
+    accessibilityLabel,
+    borderWidth,
+    hitSlop,
+  }: {
+    onPress?: () => void;
+    accessibilityLabel?: string;
+    borderWidth?: number;
+    hitSlop?: number;
+  }) => (
+    <button
+      type="button"
+      aria-label={accessibilityLabel}
+      onClick={onPress}
+      data-border-width={borderWidth}
+      data-hit-slop={hitSlop}
+    />
+  );
   return {
     Divider: Frame,
     GlassButtonCapsule: ({ children }: PropsWithChildren) => (
@@ -144,25 +168,8 @@ jest.mock('@onekeyhq/components', () => {
     IconButton: ShareIconButton,
     Icon: Frame,
     InteractiveIcon: Frame,
-    NavBackButton: ({
-      onPress,
-      accessibilityLabel,
-      borderWidth,
-      hitSlop,
-    }: {
-      onPress?: () => void;
-      accessibilityLabel?: string;
-      borderWidth?: number;
-      hitSlop?: number;
-    }) => (
-      <button
-        type="button"
-        aria-label={accessibilityLabel}
-        onClick={onPress}
-        data-border-width={borderWidth}
-        data-hit-slop={hitSlop}
-      />
-    ),
+    NavBackButton: NavButton,
+    NavCloseButton: NavButton,
     Page: {
       Header: (props: Parameters<typeof mockPageHeader>[0]) => {
         mockPageHeader(props);
@@ -628,6 +635,60 @@ describe('Market detail global navigation', () => {
       ).toBe(titleWidth);
     },
   );
+
+  it.each([
+    {
+      where: 'beside the list',
+      context: uprightBesideList,
+      icon: 'xmark',
+      label: 'global.close',
+    },
+    {
+      where: 'in full screen',
+      context: uprightFullscreen,
+      icon: 'xmark',
+      label: 'global.close',
+    },
+    {
+      where: 'in one column',
+      context: undefined,
+      icon: 'chevron.backward',
+      label: 'global.back',
+    },
+  ])('leaves an iPad detail $where by $label', (testCase) => {
+    const { context, icon, label } = testCase;
+    mockWidth = 756;
+    mockHeight = 1158;
+    jest.replaceProperty(platformEnv, 'isWeb', false);
+    jest.replaceProperty(platformEnv, 'isWebDappMode', false);
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    jest.replaceProperty(platformEnv, 'isNativeIOSPad', true);
+    const header = context ? (
+      <MarketTwoColumnContext.Provider value={context}>
+        <MarketDetailHeader />
+      </MarketTwoColumnContext.Provider>
+    ) : (
+      <MarketDetailHeader />
+    );
+
+    // iPadOS 26 draws the button itself, earlier ones have ours.
+    jest.replaceProperty(platformEnv, 'isNativeIOS26Plus', true);
+    const view = render(header);
+    const [button] =
+      mockPageHeader.mock.calls.at(-1)?.[0].unstable_headerLeftItems?.() ?? [];
+    expect(button).toMatchObject({
+      accessibilityLabel: label,
+      icon: { name: icon },
+    });
+    button.onPress?.();
+    expect(mockBackPress).toHaveBeenCalledTimes(1);
+    view.unmount();
+
+    jest.replaceProperty(platformEnv, 'isNativeIOS26Plus', false);
+    render(header);
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(mockBackPress).toHaveBeenCalledTimes(2);
+  });
 
   it('shares the active contract address even while detail is loading', () => {
     mockWidth = 767;
