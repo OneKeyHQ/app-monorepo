@@ -711,6 +711,9 @@ function earnPath(
 }
 
 it.each([
+  [{ kind: 'home' }, ETabEarnRoutes.EarnHome],
+  [{ kind: 'home', mode: 'borrow' }, ETabEarnRoutes.EarnHome],
+  [{ kind: 'home', openSymbol: 'USDC' }, ETabEarnRoutes.EarnHome],
   [{ kind: 'home', openCategory: 'stable' }, ETabEarnRoutes.EarnHome],
   [{ kind: 'home', tab: 'portfolio' }, ETabEarnRoutes.EarnHome],
   [
@@ -790,6 +793,29 @@ it.each([
     }
   },
 );
+
+it('replaces stale breadcrumb params on a reused plain Earn home', async () => {
+  const target = { kind: 'home' } as const;
+  writeHash(earnPath(target, 1));
+  await act(async () => {
+    render(<TestApp />);
+  });
+  const mounted = screen.getByTestId(ETabEarnRoutes.EarnHome);
+  await act(async () => {
+    mockNavigation.dispatch(
+      CommonActions.setParams({ openCategory: 'stable', openAt: '2' }),
+    );
+  });
+  expect(mockNavigation.getCurrentRoute()?.params).toEqual({
+    openCategory: 'stable',
+    openAt: '2',
+  });
+
+  await navigateHash(earnPath(target, 3));
+
+  expect(mockNavigation.getCurrentRoute()?.params).toEqual({ openAt: '3' });
+  expect(screen.getByTestId(ETabEarnRoutes.EarnHome)).toBe(mounted);
+});
 
 const usdcOffers = {
   kind: 'offers',

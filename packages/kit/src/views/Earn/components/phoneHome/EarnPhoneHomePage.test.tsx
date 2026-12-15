@@ -550,6 +550,36 @@ describe("the phone home's sections and tabs", () => {
     );
     expect(screen.getByTestId('loans-preview')).toBeTruthy();
   });
+
+  it('selects Earn for a new home handoff and preserves manual selection on rerender', () => {
+    const home = (earnRequestAt: number) => (
+      <EarnPhoneHomePage
+        {...baseProps}
+        model={buildModel()}
+        loansContent={<div data-testid="loans-preview" />}
+        earnRequestAt={earnRequestAt}
+      />
+    );
+    const view = render(home(1001));
+    const earn = screen.getByTestId('earn-phone-tab-earn');
+    const loans = screen.getByTestId('earn-phone-tab-loans');
+
+    fireEvent.click(loans);
+    expect(loans.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('loans-preview')).toBeTruthy();
+    expect(screen.queryByTestId('controls')).toBeNull();
+
+    view.rerender(home(1002));
+    expect(earn.getAttribute('aria-selected')).toBe('true');
+    expect(loans.getAttribute('aria-selected')).toBe('false');
+    expect(screen.getByTestId('controls')).toBeTruthy();
+    expect(screen.queryByTestId('loans-preview')).toBeNull();
+
+    fireEvent.click(loans);
+    view.rerender(home(1002));
+    expect(loans.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('loans-preview')).toBeTruthy();
+  });
 });
 
 describe("the phone home's guide (P402, P456, P462)", () => {

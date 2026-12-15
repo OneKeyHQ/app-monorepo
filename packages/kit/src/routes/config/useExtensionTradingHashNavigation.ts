@@ -4,7 +4,10 @@ import { findFocusedRoute, getActionFromState } from '@react-navigation/core';
 import { CommonActions, StackActions } from '@react-navigation/native';
 
 import { rootNavigationRef } from '@onekeyhq/components';
-import { getEarnHomeOffersRequest } from '@onekeyhq/kit/src/views/Earn/EarnHome.utils';
+import {
+  EARN_HOME_HANDOFF_IDENTITY,
+  getEarnHomeOffersRequest,
+} from '@onekeyhq/kit/src/views/Earn/EarnHome.utils';
 import { USD_AI_USDC_PAY_KEY } from '@onekeyhq/kit/src/views/Earn/utils/usdAiOtherStrategy';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -194,16 +197,21 @@ function replayEarnHandoff(
 ) {
   const handoff = getMountedEarnHandoffForHash(hash);
   if (!handoff?.canReuse || !handoff.isNewRequest) return;
-  const { route, stackKey, onPositions } = handoff;
+  const { route, request, stackKey, onPositions } = handoff;
   const state = getStateFromPath(hash.slice(1), config);
   const target = state && findFocusedRoute(state);
   const params = target?.params;
   if (target?.name !== route.name || !params) return;
 
+  // The mounted home may still have params from an in-app breadcrumb.
+  const setParams =
+    request.identity === EARN_HOME_HANDOFF_IDENTITY
+      ? CommonActions.replaceParams
+      : CommonActions.setParams;
   rootNavigationRef.current?.dispatch({
     ...(onPositions
       ? StackActions.popTo(ETabEarnRoutes.EarnHome, params)
-      : CommonActions.setParams(params)),
+      : setParams(params)),
     source: route.key,
     target: stackKey,
   });

@@ -275,6 +275,90 @@ describe('expand tab trading navigation', () => {
     });
   });
 
+  describe.each(['focusExistWindow', 'focusTab'] as const)('%s', (caller) => {
+    const activate = async () => {
+      if (caller === 'focusTab') {
+        updateTab.mockImplementationOnce((_id, _options, callback) =>
+          callback(selectedTab),
+        );
+        await expect(extUtils.focusTab(selectedTab.id)).resolves.toBe(true);
+      } else {
+        extUtils.focusExistWindow({ windowId });
+      }
+      // Window focus runs independently of the tab activation result.
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    };
+
+    it.each([
+      ['query throws', 'window-query-failed'],
+      ['query lastError', 'window-query-failed'],
+      ['query empty', 'window-query-failed'],
+      ['update rejects', 'window-update-failed'],
+      ['update empty', 'window-update-failed'],
+    ] as const)(
+      'logs one sanitized warning when %s',
+      async (failure, reason) => {
+        switch (failure) {
+          case 'query throws':
+            getWindow.mockImplementationOnce(() => {
+              throw new OneKeyLocalError('Private window detail');
+            });
+            break;
+          case 'query lastError':
+            getWindow.mockImplementationOnce((_id, callback) =>
+              withRuntimeError('Private window detail', () =>
+                callback({ state: 'normal' }),
+              ),
+            );
+            break;
+          case 'query empty':
+            getWindow.mockImplementationOnce((_id, callback) => callback());
+            break;
+          case 'update rejects':
+            updateWindow.mockRejectedValueOnce(
+              new Error('Private window detail'),
+            );
+            break;
+          case 'update empty':
+            updateWindow.mockResolvedValueOnce(undefined);
+            break;
+          default:
+            break;
+        }
+
+        await activate();
+
+        expect(getWindow).toHaveBeenCalledWith(windowId, expect.any(Function));
+        expect(updateWindow).toHaveBeenCalledTimes(
+          reason === 'window-query-failed' ? 0 : 1,
+        );
+        expect(mockFallback.mock.calls).toEqual([[{ step: 'focus', reason }]]);
+      },
+    );
+
+    it('restores a minimized window without logging a warning', async () => {
+      await activate();
+
+      expect(updateWindow).toHaveBeenCalledWith(windowId, {
+        focused: true,
+        state: 'normal',
+      });
+      expect(mockFallback).not.toHaveBeenCalled();
+    });
+  });
+
+  it('returns false without focusing a window if tab activation fails', async () => {
+    updateTab.mockImplementationOnce((_id, _options, callback) =>
+      withRuntimeError('No tab with id: 23.', () => callback(selectedTab)),
+    );
+
+    await expect(extUtils.focusTab(selectedTab.id)).resolves.toBe(false);
+    expect(getWindow).not.toHaveBeenCalled();
+    expect(mockFallback).not.toHaveBeenCalled();
+  });
+
   it.each(['/market', '/perps'])(
     'activates an existing expand tab and restores its window for %s',
     async (path) => {

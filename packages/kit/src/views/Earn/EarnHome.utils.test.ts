@@ -6,12 +6,15 @@ import {
   getEarnHomeCategoryRequest,
   getEarnHomeLayout,
   getEarnHomeOffersRequest,
+  getEarnHomeSelectionRequestAt,
   getNextEarnPageBannerLoadStatus,
   parseEarnHomeFocusProtocols,
   parseEarnHomeOpenCategory,
   parseEarnHomeRequestAt,
 } from './EarnHome.utils';
 import { getEarnExpandTabRoute } from './openExtensionEarnHomeInExpandTab';
+
+import type { IEarnExpandTabTarget } from './openExtensionEarnHomeInExpandTab';
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -37,6 +40,73 @@ it('keeps an initialized Desktop Earn tab active only while still selected', () 
       keepDataActiveWhileCovered: true,
     }),
   ).toEqual({ isVisibleFocus: false, isDataActive: false });
+});
+
+describe('getEarnHomeSelectionRequestAt', () => {
+  it('uses the latest params of a plain home handoff with the original path', () => {
+    expect(
+      getEarnHomeSelectionRequestAt({
+        path: '/defi?openAt=1',
+        params: { openAt: '2' },
+      }),
+    ).toBe(2);
+  });
+
+  it.each<IEarnExpandTabTarget>([
+    { kind: 'home', mode: 'borrow' },
+    { kind: 'home', tab: 'portfolio' },
+    { kind: 'home', openCategory: 'stable' },
+    { kind: 'home', openSymbol: 'USDC' },
+    { kind: 'offers', symbol: 'USDC', networkId: 'evm--1' },
+    {
+      kind: 'vault',
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      provider: 'morpho',
+    },
+    {
+      kind: 'reserve',
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    },
+  ])('ignores a targeted handoff even with cleared params (%j)', (target) => {
+    const route = getEarnExpandTabRoute(target, 1);
+    expect(
+      getEarnHomeSelectionRequestAt({
+        path: `${route.path}?${new URLSearchParams(route.params)}`,
+        params: { openAt: '1' },
+      }),
+    ).toBeUndefined();
+  });
+
+  it.each([undefined, 0, -1, '1.5', 'NaN', Infinity, Number.MAX_VALUE])(
+    'ignores an invalid effective openAt (%s)',
+    (openAt) => {
+      expect(
+        getEarnHomeSelectionRequestAt({
+          path: '/defi?openAt=1',
+          params: { openAt },
+        }),
+      ).toBeUndefined();
+    },
+  );
+
+  it('ignores in-app navigation and duplicate query keys', () => {
+    const params = { openAt: '2', openCategory: 'stable' };
+    expect(
+      getEarnHomeSelectionRequestAt({ path: '/defi?openAt=1', params }),
+    ).toBeUndefined();
+    expect(getEarnHomeSelectionRequestAt({ params })).toBeUndefined();
+    expect(
+      getEarnHomeSelectionRequestAt({
+        path: '/defi?openAt=1&openAt=2',
+        params: { openAt: '2' },
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe('getEarnHomeOffersRequest', () => {

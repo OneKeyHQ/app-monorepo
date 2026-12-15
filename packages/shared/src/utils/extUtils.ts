@@ -314,13 +314,7 @@ async function openExpandedTabUrl(
       });
     }).catch(() => undefined);
     if (tab) {
-      const reason = await focusWindow(tab.windowId);
-      if (reason) {
-        defaultLogger.app.router.extensionExpandTabFallback({
-          step: 'focus',
-          reason,
-        });
-      }
+      await focusWindow(tab.windowId);
       return { tab, reused: true };
     }
     defaultLogger.app.router.extensionExpandTabFallback({
@@ -585,7 +579,7 @@ async function openPanelOnActionClick(enableSidePanel: boolean) {
   });
 }
 
-async function focusWindow(windowId: number | undefined | null) {
+async function tryFocusWindow(windowId: number | undefined | null) {
   if (!isExpandTabId(windowId)) return 'window-query-failed' as const;
 
   let win: chrome.windows.Window | undefined;
@@ -611,6 +605,16 @@ async function focusWindow(windowId: number | undefined | null) {
     return 'window-update-failed' as const;
   }
   return undefined;
+}
+
+async function focusWindow(windowId: number | undefined | null) {
+  const reason = await tryFocusWindow(windowId);
+  if (reason) {
+    defaultLogger.app.router.extensionExpandTabFallback({
+      step: 'focus',
+      reason,
+    });
+  }
 }
 
 function focusExistWindow({
