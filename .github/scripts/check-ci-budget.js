@@ -33,6 +33,11 @@ const ALLOWED_PUSH_TO_X_WORKFLOWS = new Set([
   'dev-artifacts-dispatch.yml',
 ]);
 
+const DEV_SHELL_WORKFLOWS = new Map([
+  ['mobile-dev-shell-android.yml', 'android'],
+  ['mobile-dev-shell-ios-simulator.yml', 'ios-simulator'],
+]);
+
 // Explicit allowlist of workflows allowed to trigger on `pull_request` or
 // `pull_request_target` targeting `x`. Adding a new PR workflow requires
 // conscious budget review.
@@ -118,33 +123,84 @@ function jobUsesMacos(job) {
   return /macos/iu.test(runsOn) || /macos/iu.test(matrix);
 }
 
-function hasQueuedDevShellRecheck(file, document) {
+function isExactShellRecheck(step, script, expectedTag, compatibility) {
+  return (
+    step?.id === 'shell' &&
+    step.run?.trim() === script &&
+    step.env?.EXPECTED_SHELL_TAG === expectedTag &&
+    step.env?.SHELL_COMPATIBILITY === compatibility &&
+    step.if === undefined &&
+    step['continue-on-error'] === undefined
+  );
+}
+
+function hasQueuedDevShellRecheck(platform, document) {
   if (
-    file !== 'mobile-dev-shell-ios-simulator.yml' ||
+    document.concurrency?.group !==
+      `mobile-dev-shell-${platform}-\${{ github.ref }}-\${{ inputs.resolved_tag || github.sha }}` ||
     document.concurrency?.['cancel-in-progress'] !== false
   ) {
     return false;
   }
+
   const resolve = document.jobs?.resolve;
-  // Serialize DevShell publication, then check on Linux before allocating macOS.
+  const resolver = platform === 'android' ? 'android' : 'ios';
+  const script = `node .github/scripts/resolve-mobile-dev-shell.js ${resolver}`;
+  const build = document.jobs?.[`build-${platform}-dev-shell`];
+  const steps = build?.steps || [];
+  const recheckIndex = steps.findIndex((step) =>
+    isExactShellRecheck(
+      step,
+      script,
+      `\${{ needs.resolve.outputs.tag }}`,
+      `\${{ needs.resolve.outputs.compatibility }}`,
+    ),
+  );
+  const miss = "steps.shell.outputs.exists == 'false'";
   return (
     resolve?.['runs-on'] === 'ubuntu-24.04' &&
     resolve.outputs?.exists === `\${{ steps.shell.outputs.exists }}` &&
-    resolve.steps?.some(
-      (step) =>
-        step.id === 'shell' &&
-        step.run?.trim() ===
-          'node .github/scripts/resolve-mobile-dev-shell.js ios' &&
-        step.env?.SHELL_COMPATIBILITY ===
-          `\${{ inputs.resolved_compatibility }}`,
+    resolve.outputs?.tag === `\${{ steps.shell.outputs.tag }}` &&
+    resolve.outputs?.compatibility ===
+      `\${{ steps.shell.outputs.compatibility }}` &&
+    resolve.steps?.some((step) =>
+      isExactShellRecheck(
+        step,
+        script,
+        `\${{ inputs.resolved_tag }}`,
+        `\${{ inputs.resolved_compatibility }}`,
+      ),
     ) &&
-    Object.values(document.jobs)
-      .filter(jobUsesMacos)
+    build?.needs === 'resolve' &&
+    build.if === "needs.resolve.outputs.exists == 'false'" &&
+    build.concurrency?.group ===
+      `mobile-dev-shell-build-${platform}-\${{ github.ref }}-\${{ fromJSON(needs.resolve.outputs.compatibility).compatibilityTag }}` &&
+    build.concurrency.queue === 'max' &&
+    build.concurrency['cancel-in-progress'] === false &&
+    recheckIndex !== -1 &&
+    steps
+      .slice(0, recheckIndex)
       .every(
-        (job) =>
-          job.needs === 'resolve' &&
-          job.if === "needs.resolve.outputs.exists == 'false'",
-      )
+        (step) =>
+          step.uses?.startsWith('actions/checkout@') ||
+          step.uses?.startsWith('actions/setup-node@') ||
+          step.name === 'Require x branch' ||
+          (platform === 'android' &&
+            step.run === 'rm -rf /opt/hostedtoolcache'),
+      ) &&
+    steps.slice(recheckIndex + 1).every((step) => {
+      if (step.uses === './.github/actions/publish-mobile-dev-shell') {
+        return step.if === `\${{ ${miss} && github.ref == 'refs/heads/x' }}`;
+      }
+      return (
+        step.if === miss ||
+        (step.name === 'Warn if GPG verification is skipped' &&
+          step.if ===
+            `\${{ ${miss} && env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}`) ||
+        (step.name === 'Report Android build resource usage after failure' &&
+          step.if === `failure() && ${miss}`)
+      );
+    })
   );
 }
 
@@ -323,6 +379,15 @@ function checkCiBudget(root) {
 
   for (const [file, doc] of workflowsByName.entries()) {
     const triggers = getTriggers(doc);
+    const devShellPlatform = DEV_SHELL_WORKFLOWS.get(file);
+    const guardedDevShellQueue =
+      devShellPlatform && hasQueuedDevShellRecheck(devShellPlatform, doc);
+
+    if (devShellPlatform && !guardedDevShellQueue) {
+      errors.push(
+        `.github/workflows/${file}: DevShell queue must isolate exact tags, serialize shared compatibility tags without replacing pending builds, and require an exact-tag miss before native builds`,
+      );
+    }
 
     if (triggers.pushToX && !ALLOWED_PUSH_TO_X_WORKFLOWS.has(file)) {
       errors.push(
@@ -341,16 +406,21 @@ function checkCiBudget(root) {
       Object.values(doc?.jobs || {}).some(jobUsesMacos)
     ) {
       const cancelInProgress = doc?.concurrency?.['cancel-in-progress'];
-      const guardedDevShellQueue =
+      const allowDevShellQueue =
         calledByDispatch.has(file) &&
         !triggers.pushToX &&
         !triggers.prToX &&
-        hasQueuedDevShellRecheck(file, doc);
+        guardedDevShellQueue &&
+        Object.entries(doc.jobs).every(
+          ([name, job]) =>
+            !jobUsesMacos(job) ||
+            name === `build-${devShellPlatform}-dev-shell`,
+        );
       if (
         !doc?.concurrency?.group ||
         cancelInProgress === undefined ||
         cancelInProgress === null ||
-        (cancelInProgress === false && !guardedDevShellQueue) ||
+        (cancelInProgress === false && !allowDevShellQueue) ||
         cancelInProgress === 'false'
       ) {
         errors.push(

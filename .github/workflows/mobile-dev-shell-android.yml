@@ -58,8 +58,8 @@ env:
   ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
 
 concurrency:
-  group: mobile-dev-shell-android-${{ github.ref }}
-  # A newer request for an unpublished tag must not interrupt the active build.
+  # Different exact tags must not replace each other while waiting.
+  group: mobile-dev-shell-android-${{ github.ref }}-${{ inputs.resolved_tag || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -72,6 +72,7 @@ jobs:
     outputs:
       exists: ${{ steps.shell.outputs.exists }}
       tag: ${{ steps.shell.outputs.tag }}
+      compatibility: ${{ steps.shell.outputs.compatibility }}
 
     steps:
       - name: Checkout Source Code
@@ -113,6 +114,12 @@ jobs:
     name: Build Android arm64 dev shell
     needs: resolve
     if: needs.resolve.outputs.exists == 'false'
+    concurrency:
+      # Different exact tags may share a first-write-wins compatibility tag.
+      # Keep each build queued so publication of that shared tag stays serialized.
+      group: mobile-dev-shell-build-android-${{ github.ref }}-${{ fromJSON(needs.resolve.outputs.compatibility).compatibilityTag }}
+      queue: max
+      cancel-in-progress: false
     permissions:
       attestations: write
       contents: read
@@ -134,10 +141,6 @@ jobs:
           echo "::error::Mobile dev shells may only be published from refs/heads/x."
           exit 1
 
-      - name: Show executed time
-        run: |
-          echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
-
       # https://github.com/orgs/community/discussions/25678
       - name: Delete huge unnecessary tools folder
         run: rm -rf /opt/hostedtoolcache
@@ -147,7 +150,28 @@ jobs:
         with:
           lfs: true
 
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@onekeyhq'
+
+      - name: Recheck exact OCI shell after acquiring build lock
+        id: shell
+        env:
+          EXPECTED_SHELL_TAG: ${{ needs.resolve.outputs.tag }}
+          SHELL_COMPATIBILITY: ${{ needs.resolve.outputs.compatibility }}
+        run: node .github/scripts/resolve-mobile-dev-shell.js android
+
+      - name: Show executed time
+        if: steps.shell.outputs.exists == 'false'
+        run: |
+          echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
+
       - name: Run Shared Env Setup
+        if: steps.shell.outputs.exists == 'false'
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env.expo'
@@ -163,26 +187,20 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: Warn if GPG verification is skipped
-        if: ${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
+        if: ${{ steps.shell.outputs.exists == 'false' && env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
         run: |
           echo "::warning::GPG verification is SKIPPED for this build. This should only be used in CI/dev builds."
 
       - name: Setup Java
+        if: steps.shell.outputs.exists == 'false'
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: 'zulu'
           java-version: '17'
           cache: 'gradle'
 
-      - name: Setup Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: ${{ matrix.node-version }}
-          package-manager-cache: false
-          registry-url: 'https://npm.pkg.github.com'
-          scope: '@onekeyhq'
-
       - name: Locate Yarn cache
+        if: steps.shell.outputs.exists == 'false'
         id: yarn-cache
         shell: bash
         run: |
@@ -202,6 +220,7 @@ jobs:
           NODE
 
       - name: Restore Yarn cache from x
+        if: steps.shell.outputs.exists == 'false'
         uses: actions/cache/restore@v4
         with:
           path: ${{ steps.yarn-cache.outputs.path }}
@@ -210,6 +229,7 @@ jobs:
             node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
 
       - name: Install dependencies
+        if: steps.shell.outputs.exists == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
@@ -217,9 +237,11 @@ jobs:
         run: yarn install --immutable
 
       - name: Restore web-embed prebundle
+        if: steps.shell.outputs.exists == 'false'
         uses: ./.github/actions/restore-web-embed
 
       - name: Add swap for Android build
+        if: steps.shell.outputs.exists == 'false'
         run: |
           # Keep the active swap file outside the runner-managed temp directory.
           swap_file="$(sudo mktemp /var/tmp/onekey-android-dev-shell-swap.XXXXXX)"
@@ -229,6 +251,7 @@ jobs:
           swapon --show
 
       - name: Build arm64 APK
+        if: steps.shell.outputs.exists == 'false'
         shell: bash
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
@@ -282,7 +305,7 @@ jobs:
           done
 
       - name: Report Android build resource usage after failure
-        if: failure()
+        if: failure() && steps.shell.outputs.exists == 'false'
         run: |
           df -h "$GITHUB_WORKSPACE"
           free -h
@@ -291,6 +314,7 @@ jobs:
           fi
 
       - name: Create arm64 APK manifest
+        if: steps.shell.outputs.exists == 'false'
         id: artifact
         env:
           EXPECTED_EXACT_TAG: ${{ needs.resolve.outputs.tag }}
@@ -316,7 +340,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Publish Android dev shell to GHCR
-        if: ${{ github.ref == 'refs/heads/x' }}
+        if: ${{ steps.shell.outputs.exists == 'false' && github.ref == 'refs/heads/x' }}
         uses: ./.github/actions/publish-mobile-dev-shell
         with:
           architecture: arm64-v8a
@@ -332,6 +356,7 @@ jobs:
           signer_workflow: OneKeyHQ/app-monorepo/.github/workflows/mobile-dev-shell-android.yml
 
       - name: Upload Android dev shell
+        if: steps.shell.outputs.exists == 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mobile-dev-shell-android-arm64-${{ github.sha }}

@@ -58,8 +58,8 @@ env:
   ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
 
 concurrency:
-  group: mobile-dev-shell-ios-simulator-${{ github.ref }}
-  # A newer request for an unpublished tag must not interrupt the active build.
+  # Different exact tags must not replace each other while waiting.
+  group: mobile-dev-shell-ios-simulator-${{ github.ref }}-${{ inputs.resolved_tag || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -72,6 +72,7 @@ jobs:
     outputs:
       exists: ${{ steps.shell.outputs.exists }}
       tag: ${{ steps.shell.outputs.tag }}
+      compatibility: ${{ steps.shell.outputs.compatibility }}
 
     steps:
       - name: Checkout Source Code
@@ -113,6 +114,12 @@ jobs:
     name: Build iOS Simulator arm64 dev shell
     needs: resolve
     if: needs.resolve.outputs.exists == 'false'
+    concurrency:
+      # Different exact tags may share a first-write-wins compatibility tag.
+      # Keep each build queued so publication of that shared tag stays serialized.
+      group: mobile-dev-shell-build-ios-simulator-${{ github.ref }}-${{ fromJSON(needs.resolve.outputs.compatibility).compatibilityTag }}
+      queue: max
+      cancel-in-progress: false
     permissions:
       attestations: write
       contents: read
@@ -134,16 +141,33 @@ jobs:
           echo "::error::Mobile dev shells may only be published from refs/heads/x."
           exit 1
 
-      - name: Show executed time
-        run: |
-          echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
-
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
 
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@onekeyhq'
+
+      - name: Recheck exact OCI shell after acquiring build lock
+        id: shell
+        env:
+          EXPECTED_SHELL_TAG: ${{ needs.resolve.outputs.tag }}
+          SHELL_COMPATIBILITY: ${{ needs.resolve.outputs.compatibility }}
+        run: node .github/scripts/resolve-mobile-dev-shell.js ios
+
+      - name: Show executed time
+        if: steps.shell.outputs.exists == 'false'
+        run: |
+          echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
+
       - name: Run Shared Env Setup
+        if: steps.shell.outputs.exists == 'false'
         uses: ./.github/actions/shared-env
         with:
           env_file_name: '.env.expo'
@@ -159,19 +183,12 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: Warn if GPG verification is skipped
-        if: ${{ env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
+        if: ${{ steps.shell.outputs.exists == 'false' && env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION == 'true' }}
         run: |
           echo "::warning::GPG verification is SKIPPED for this build. This should only be used in CI/dev builds."
 
-      - name: Setup Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: ${{ matrix.node-version }}
-          package-manager-cache: false
-          registry-url: 'https://npm.pkg.github.com'
-          scope: '@onekeyhq'
-
       - name: Locate Yarn cache
+        if: steps.shell.outputs.exists == 'false'
         id: yarn-cache
         shell: bash
         run: |
@@ -191,6 +208,7 @@ jobs:
           NODE
 
       - name: Restore Yarn cache from x
+        if: steps.shell.outputs.exists == 'false'
         uses: actions/cache/restore@v4
         with:
           path: ${{ steps.yarn-cache.outputs.path }}
@@ -199,14 +217,17 @@ jobs:
             node-cache-${{ runner.os }}-${{ steps.yarn-cache.outputs.arch }}-yarn-
 
       - name: Get yarn cache directory path
+        if: steps.shell.outputs.exists == 'false'
         id: yarn-cache-dir-path
         run: echo "dir=${{ github.workspace }}/.yarn" >> "$GITHUB_OUTPUT"
 
       - name: Show SDKs
+        if: steps.shell.outputs.exists == 'false'
         run: |
           xcodebuild -showsdks
 
       - name: Install Dep
+        if: steps.shell.outputs.exists == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
@@ -216,10 +237,12 @@ jobs:
           yarn install --immutable --mode=skip-build
 
       - name: Configure Git to use HTTPS instead of SSH
+        if: steps.shell.outputs.exists == 'false'
         run: |
           git config --global url."https://github.com/".insteadOf git@github.com:
 
       - name: Cache CocoaPods downloads
+        if: steps.shell.outputs.exists == 'false'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/Library/Caches/CocoaPods
@@ -228,6 +251,7 @@ jobs:
             cocoapods-downloads-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache CocoaPods specs repos
+        if: steps.shell.outputs.exists == 'false'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cocoapods/repos
@@ -236,6 +260,7 @@ jobs:
             cocoapods-repos-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Pods
+        if: steps.shell.outputs.exists == 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
@@ -248,6 +273,7 @@ jobs:
           NODE
 
       - name: Verify iOS shell inputs unchanged after pod install
+        if: steps.shell.outputs.exists == 'false'
         env:
           EXPECTED_EXACT_TAG: ${{ needs.resolve.outputs.tag }}
         run: |
@@ -259,9 +285,11 @@ jobs:
           fi
 
       - name: Restore web-embed prebundle
+        if: steps.shell.outputs.exists == 'false'
         uses: ./.github/actions/restore-web-embed
 
       - name: Build and verify signed arm64 Simulator app
+        if: steps.shell.outputs.exists == 'false'
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
@@ -270,6 +298,7 @@ jobs:
             --skip-pods
 
       - name: Create arm64 Simulator app manifest
+        if: steps.shell.outputs.exists == 'false'
         id: artifact
         env:
           EXPECTED_EXACT_TAG: ${{ needs.resolve.outputs.tag }}
@@ -294,7 +323,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Publish iOS Simulator dev shell to GHCR
-        if: ${{ github.ref == 'refs/heads/x' }}
+        if: ${{ steps.shell.outputs.exists == 'false' && github.ref == 'refs/heads/x' }}
         uses: ./.github/actions/publish-mobile-dev-shell
         with:
           architecture: arm64
@@ -310,6 +339,7 @@ jobs:
           signer_workflow: OneKeyHQ/app-monorepo/.github/workflows/mobile-dev-shell-ios-simulator.yml
 
       - name: Upload iOS Simulator dev shell
+        if: steps.shell.outputs.exists == 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mobile-dev-shell-ios-simulator-arm64-${{ github.sha }}
