@@ -4527,7 +4527,9 @@ describe('EtherFi USDT approval reset', () => {
     expect(second.queryAllByTestId('skeleton')).toHaveLength(0);
   });
 
-  it('starts a fresh EtherFi form after cancelling and unmounting', async () => {
+  function getWrapProps(
+    providerName = 'etherfi',
+  ): ComponentProps<typeof UniversalStake> {
     const nativeToken = {
       ...token,
       uniqueKey: 'eth',
@@ -4547,11 +4549,24 @@ describe('EtherFi USDT approval reset', () => {
       isNative: false,
     };
     if (!props.tokenInfo) throw new OneKeyLocalError('Missing token info');
-    const wrapProps: ComponentProps<typeof UniversalStake> = {
+    return {
       ...props,
+      providerName,
+      preparationPolicy:
+        providerName === props.providerName
+          ? props.preparationPolicy
+          : undefined,
       decimals: 18,
       tokenSymbol: 'ETH',
-      tokenInfo: { ...props.tokenInfo, token: nativeToken },
+      tokenInfo: {
+        ...props.tokenInfo,
+        provider: providerName,
+        token: nativeToken,
+      },
+      protocolInfo: props.protocolInfo && {
+        ...props.protocolInfo,
+        provider: providerName,
+      },
       approveType: undefined,
       approveTarget: { ...props.approveTarget, token: nativeToken },
       postWrapApproveTarget: {
@@ -4560,6 +4575,52 @@ describe('EtherFi USDT approval reset', () => {
       },
       stakeType: 'wrap',
     };
+  }
+
+  it.each(['0', '5'])(
+    'names the active Native step after wrapping ETH with WETH allowance %s',
+    async (allowance) => {
+      mockAllowance.mockResolvedValue({ allowanceParsed: allowance });
+      mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
+      const view = render(<RetainedStakeHarness {...getWrapProps('native')} />);
+      fireEvent.change(view.getByLabelText('amount'), {
+        target: { value: '2' },
+      });
+      const wrap = await view.findByRole('button', {
+        name: 'Limit.native_token_no_sell_wrap',
+      });
+      await waitFor(() => expect(wrap.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(wrap);
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      await submitConfirmation(0, 'wrap-tx');
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+
+      const checkStep = (id: string, label: string) => {
+        expect(mockStakeTaskProgress).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            steps: expect.arrayContaining([
+              expect.objectContaining({ id: 'wrap', status: 'completed' }),
+              expect.objectContaining({ id, label, status: 'current' }),
+            ]),
+          }),
+        );
+        const button = view.getByRole('button', { name: label });
+        expect(button.hasAttribute('disabled')).toBe(true);
+        expect(button.getAttribute('data-loading')).toBe('true');
+      };
+      if (allowance === '0') {
+        checkStep('approve', 'global.approve');
+        mockAllowance.mockResolvedValue({ allowanceParsed: '2' });
+        await submitConfirmation(1, 'approval-tx');
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(3));
+      }
+      checkStep('deposit', 'earn.deposit');
+      await act(async () => mockNavigate.mock.calls.at(-1)?.[0].onCancel?.());
+    },
+  );
+
+  it('starts a fresh EtherFi form after cancelling and unmounting', async () => {
+    const wrapProps = getWrapProps();
     mockAllowance.mockResolvedValue({ allowanceParsed: '0' });
     mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
     const first = render(<RetainedStakeHarness {...wrapProps} />);
