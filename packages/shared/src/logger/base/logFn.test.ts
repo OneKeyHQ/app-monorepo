@@ -1,6 +1,7 @@
 import appGlobals from '../../appGlobals';
 import platformEnv from '../../platformEnv';
 import { loggerConfig } from '../loggerConfig';
+import { CommonScene as NotificationCommonScene } from '../scopes/notification/scenes/common';
 import { KeylessScene } from '../scopes/wallet/scenes/keyless';
 import loggerUtils from '../utils';
 import { captureLoggerUtmParamsFromUrl } from '../utmParams';
@@ -87,6 +88,42 @@ describe('logFn', () => {
       expect(message).not.toContain('synthetic-');
       expect(message).not.toContain('"revision":');
       expect(trackEvent).not.toHaveBeenCalled();
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      dev.restore();
+      persist.mockRestore();
+    }
+  });
+
+  it('writes only the push badge diagnostics to the local log in production', () => {
+    const prevEnv = process.env.NODE_ENV;
+    const dev = jest.replaceProperty(platformEnv, 'isDev', false);
+    const persist = jest
+      .spyOn(loggerUtils, 'consoleFunc')
+      .mockImplementation(() => {});
+    try {
+      process.env.NODE_ENV = 'production';
+      const scene = new NotificationCommonScene();
+      scene.scopeName = 'notification';
+      scene.sceneName = 'common';
+      const fields = {
+        source: 'topic' as const,
+        fallbackReason: 'unknownIcon' as const,
+        icon: 'SyntheticIconName',
+      };
+      scene.pushBadgeIconSelected(fields);
+      jest.runOnlyPendingTimers();
+
+      expect(persist).toHaveBeenCalledTimes(1);
+      const [message] = persist.mock.calls[0];
+      expect(message).toContain(
+        'INFO : notification => common => pushBadgeIconSelected',
+      );
+      expect(message).toContain('"fallbackReason":"unknownIcon"');
+      expect(message).toContain('"source":"topic"');
+      expect(message).not.toContain('SyntheticIconName');
+      expect(trackEvent).not.toHaveBeenCalled();
+      expect(trackEventAsync).not.toHaveBeenCalled();
     } finally {
       process.env.NODE_ENV = prevEnv;
       dev.restore();
