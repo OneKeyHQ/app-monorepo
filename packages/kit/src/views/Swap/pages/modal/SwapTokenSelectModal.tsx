@@ -807,6 +807,7 @@ const SwapTokenSelectPage = ({
       swapNetworksIncludeAllNetwork,
       searchRound,
       isSearchKeywordSettling,
+      disableNetworks,
     );
   const stockSearchBaseNetworkId = currentSelectNetwork?.networkId;
   const stockSearchBaseTokensRef = useRef<{

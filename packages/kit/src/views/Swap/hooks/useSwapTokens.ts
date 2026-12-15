@@ -180,6 +180,8 @@ export function useSwapTokenList(
   supportNetworksOverride?: ISwapNetwork[],
   searchRound = 0,
   isSearchPending = false,
+  // Networks this side of the swap cannot choose
+  disabledNetworkIds?: readonly string[],
 ) {
   // 32-byte hex may be a private key and is not searched. The list below is
   // then the one without search text, and useSwapTokenContractLookup answers
@@ -983,6 +985,17 @@ export function useSwapTokenList(
         swapTokenFetching ||
         !isAllNetworkListReady);
 
+  // A contract is matched and looked up only on the networks this side can
+  // choose: a token found elsewhere would be a row that cannot be selected.
+  const contractNetworks = useMemo(
+    () =>
+      disabledNetworkIds?.length
+        ? swapSupportAllNetworks.filter(
+            (network) => !disabledNetworkIds.includes(network.networkId),
+          )
+        : swapSupportAllNetworks,
+    [disabledNetworkIds, swapSupportAllNetworks],
+  );
   // What the selector already has on the device: the wallet's holdings, the
   // list shown without search text, and the popular tokens. With the DeFi
   // tokens switch on, the first two hold the wallet's DeFi tokens only, and
@@ -992,7 +1005,7 @@ export function useSwapTokenList(
       return EMPTY_SWAP_TOKEN_SOURCES;
     }
     const networkIds = new Set(
-      swapSupportAllNetworks.map((network) => network.networkId),
+      contractNetworks.map((network) => network.networkId),
     );
     return [
       swapAllNetworkTokenList,
@@ -1007,16 +1020,16 @@ export function useSwapTokenList(
     );
   }, [
     contractKeyword,
+    contractNetworks,
     lpToken,
     swapAllNetworkTokenList,
-    swapSupportAllNetworks,
     unfilteredTokens,
   ]);
   const contractLookupNetworks = useMemo(
     () =>
       lpToken
         ? EMPTY_SWAP_TOKEN_CONTRACT_LOOKUP_NETWORKS
-        : swapSupportAllNetworks
+        : contractNetworks
             .filter((network) => !network.isAllNetworks)
             .map((network) => {
               const account = swapSupportAllAccounts.find(
@@ -1030,7 +1043,7 @@ export function useSwapTokenList(
                 accountId: account?.accountId,
               };
             }),
-    [lpToken, swapSupportAllAccounts, swapSupportAllNetworks],
+    [contractNetworks, lpToken, swapSupportAllAccounts],
   );
   const contractLookup = useSwapTokenContractLookup({
     keywords: contractKeyword,

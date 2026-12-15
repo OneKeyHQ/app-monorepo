@@ -1794,10 +1794,12 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
       networks = [allNetwork, network, aptosNetwork],
       from = ESwapTabSwitchType.SWAP,
       lpToken = false,
+      disabledNetworkIds,
     }: {
       networks?: ISwapNetwork[];
       from?: ESwapTabSwitchType;
       lpToken?: boolean;
+      disabledNetworkIds?: string[];
     } = {},
   ) {
     mockNetworks = networks;
@@ -1812,6 +1814,8 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
         undefined,
         undefined,
         1,
+        false,
+        disabledNetworkIds,
       ),
     );
   }
@@ -2066,6 +2070,37 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     expect(result.current.contractLookup.suggestions).toEqual([]);
     expect(searchedKeywords()).toEqual([]);
     expect(mockLogTokenSelectorSearch).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('matches and suggests only on networks this side can choose', async () => {
+    const starknetNetwork: ISwapNetwork = {
+      ...network,
+      networkId: 'starknet--mainnet',
+      name: 'Starknet',
+      symbol: 'STRK',
+      logoURI: 'starknet-logo',
+    };
+    // Held on a network the selector shows but disables, as the To side does
+    // for a bridge-only source network.
+    cacheAllNetworks([{ ...aptosToken, balanceParsed: '3' }]);
+    const { result, unmount } = renderHexSearch(contract, {
+      networks: [allNetwork, network, aptosNetwork, starknetNetwork],
+      disabledNetworkIds: [aptosNetwork.networkId],
+    });
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      {
+        networkId: starknetNetwork.networkId,
+        name: starknetNetwork.name,
+        logoURI: starknetNetwork.logoURI,
+        isLookingUp: false,
+      },
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
     unmount();
   });
 
