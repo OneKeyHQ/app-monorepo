@@ -21,17 +21,14 @@ export function isGasAccountQuoteEligible({
 export interface IResolveSponsorPayerStateParams {
   /** Raw `payer` returned by the fee service (defaulted to 'user'). */
   serverPayer: IGasPayer;
-  /** Raw `megafuelEligible.sponsorable` from the fee service, pre-filtering. */
-  megafuelSponsorable: boolean;
   /** Whether the estimate carries an eligible gas account quote. */
   gasAccountQuoteEligible: boolean;
   isCustomRpcEnabled: boolean;
   sponsorDisabledForBatch: boolean;
   /**
    * External-wallet accounts sign and broadcast through the connected wallet
-   * (`ServiceSend` skips the OneKey broadcast for them), so neither megafuel
-   * nor a gas account quote can actually sponsor the tx — suppress both and
-   * fall back to user-paid.
+   * (`ServiceSend` skips the OneKey broadcast for them), so a gas account
+   * quote cannot actually sponsor the tx — fall back to user-paid.
    */
   sponsorDisabledForExternalAccount: boolean;
   gasAccountDisabledByScenario: boolean;
@@ -49,15 +46,12 @@ export interface ISponsorPayerState {
  * two can never drift apart (see the atom docs in
  * `states/jotai/contexts/signatureConfirm/atoms.ts`).
  *
- * Megafuel wins over a coexisting gas account quote when it is actually
- * available: it sponsors at the chain level (zeroed gas price), so the quote
- * must not be attached on top of it. Private Send follows the same rules as a
- * normal send: it broadcasts through the same send-transaction endpoint, so
- * sponsor eligibility returned for its deposit tx is honored as-is.
+ * Private Send follows the same rules as a normal send: it broadcasts through
+ * the same send-transaction endpoint, so sponsor eligibility returned for its
+ * deposit tx is honored as-is.
  */
 export function resolveSponsorPayerState({
   serverPayer,
-  megafuelSponsorable,
   gasAccountQuoteEligible,
   isCustomRpcEnabled,
   sponsorDisabledForBatch,
@@ -71,32 +65,13 @@ export function resolveSponsorPayerState({
     sponsorDisabledForExternalAccount ||
     gasAccountDisabledByScenario ||
     gasAccountTemporarilyDisabled;
-  const megafuelSuppressed =
-    isCustomRpcEnabled ||
-    sponsorDisabledForBatch ||
-    sponsorDisabledForExternalAccount;
-
-  const megafuelAvailable = !megafuelSuppressed && megafuelSponsorable;
 
   const selectedPayer: 'user' | 'gasAccount' =
     gasAccountQuoteEligible &&
     !gasAccountSuppressed &&
-    !megafuelAvailable &&
     serverPayer === 'gasAccount'
       ? 'gasAccount'
       : 'user';
 
-  let effectiveFeePayer: IGasPayer = serverPayer;
-  if (
-    isCustomRpcEnabled ||
-    sponsorDisabledForBatch ||
-    sponsorDisabledForExternalAccount ||
-    (!gasAccountQuoteEligible && serverPayer === 'gasAccount') ||
-    (gasAccountDisabledByScenario && serverPayer === 'gasAccount') ||
-    (gasAccountTemporarilyDisabled && serverPayer === 'gasAccount')
-  ) {
-    effectiveFeePayer = 'user';
-  }
-
-  return { effectiveFeePayer, selectedPayer };
+  return { effectiveFeePayer: selectedPayer, selectedPayer };
 }

@@ -537,6 +537,19 @@ export class SendScene extends BaseScene {
     };
   }
 
+  // An approval's Wallet balance couldn't be read on chain, so the choice was left out. The reason is the app's own, never
+  // the node's message, which can carry the account's address.
+  @LogToLocal()
+  public tokenApproveBalanceReadFailed({
+    network,
+    reason,
+  }: {
+    network: string;
+    reason: 'rpcReadFailed';
+  }) {
+    return { network, reason };
+  }
+
   @LogToLocal()
   public refTxFetchFailed({
     network,

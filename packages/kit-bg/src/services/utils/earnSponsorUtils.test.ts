@@ -20,16 +20,16 @@ describe('parseEarnSponsor', () => {
     expect(
       parseEarnSponsor({
         sponsored: true,
-        payer: 'megafuel',
-        sponsorName: ' MegaFuel ',
+        payer: 'gasAccount',
+        sponsorName: ' OneKey ',
         reason: '',
         coversApproval: false,
         policy: 'unknown field',
       }),
     ).toEqual({
       sponsored: true,
-      payer: 'megafuel',
-      sponsorName: 'MegaFuel',
+      payer: 'gasAccount',
+      sponsorName: 'OneKey',
       coversApproval: false,
     });
     expect(parseEarnSponsor({ sponsored: false, payer: 'user' })).toEqual({
@@ -42,9 +42,11 @@ describe('parseEarnSponsor', () => {
     [undefined],
     [null],
     ['sponsored'],
-    [{ sponsored: 'true', payer: 'megafuel' }],
+    [{ sponsored: 'true', payer: 'gasAccount' }],
     [{ sponsored: true }],
     [{ sponsored: true, payer: 'onekey' }],
+    // A retired payer is no longer known, so the fee is shown.
+    [{ sponsored: true, payer: 'megafuel' }],
   ])('reads %j as no sponsor block', (raw) => {
     expect(parseEarnSponsor(raw)).toBeUndefined();
   });
@@ -82,7 +84,7 @@ describe('parseEarnSponsor', () => {
 
 describe('isEarnSponsorCovering', () => {
   it('needs the server to sponsor, someone but the user to pay, and the approval covered', () => {
-    const sponsored = { sponsored: true, payer: 'megafuel' as const };
+    const sponsored = { sponsored: true, payer: 'gasAccount' as const };
     expect(isEarnSponsorCovering(sponsored, false)).toBe(true);
     expect(isEarnSponsorCovering(sponsored, true)).toBe(false);
     expect(
@@ -92,7 +94,7 @@ describe('isEarnSponsorCovering', () => {
       isEarnSponsorCovering({ sponsored: true, payer: 'user' }, false),
     ).toBe(false);
     expect(
-      isEarnSponsorCovering({ sponsored: false, payer: 'megafuel' }, false),
+      isEarnSponsorCovering({ sponsored: false, payer: 'gasAccount' }, false),
     ).toBe(false);
   });
 });
@@ -100,7 +102,7 @@ describe('isEarnSponsorCovering', () => {
 describe('sponsor eligibility', () => {
   const answer = {
     sponsored: true,
-    payer: 'megafuel',
+    payer: 'gasAccount',
     coversApproval: true,
     expiresAt: NOW + 60_000,
     policyId: 'policy-1',
