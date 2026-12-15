@@ -193,23 +193,6 @@ export default function DesktopApiProxyTestDevSettings() {
     }
   }, []);
 
-  const testSystemReloadBridgeProcess = useCallback(async () => {
-    try {
-      const result =
-        await globalThis.desktopApiProxy.system.reloadBridgeProcess();
-      Dialog.debugMessage({
-        debugMessage: {
-          result: 'reloadBridgeProcess() called successfully',
-          returnValue: result,
-        },
-      });
-    } catch (error) {
-      Dialog.debugMessage({
-        debugMessage: { error: (error as Error)?.message },
-      });
-    }
-  }, []);
-
   const testSystemGetAppName = useCallback(async () => {
     try {
       const result = await globalThis.desktopApiProxy.system.getAppName();
@@ -679,13 +662,6 @@ export default function DesktopApiProxyTestDevSettings() {
           subtitle="Open logger file directory"
           drillIn
           onPress={testSystemOpenLoggerFile}
-        />
-
-        <ListItem
-          title="reloadBridgeProcess()"
-          subtitle="Reload bridge process"
-          drillIn
-          onPress={testSystemReloadBridgeProcess}
         />
 
         <ListItem

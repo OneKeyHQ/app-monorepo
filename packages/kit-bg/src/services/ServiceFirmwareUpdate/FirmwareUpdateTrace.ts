@@ -1,10 +1,7 @@
 import loggerUtils from '@onekeyhq/shared/src/logger/utils';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-export type IFirmwareUpdateTraceInputMode =
-  | 'artifact-reader'
-  | 'bridge-binary'
-  | 'sdk-managed';
+export type IFirmwareUpdateTraceInputMode = 'artifact-reader' | 'sdk-managed';
 
 export type IFirmwareUpdateTraceStage =
   | 'preflight-start'

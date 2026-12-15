@@ -8,10 +8,8 @@ import type {
 export const ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE = 903;
 
 export enum ECustomOneKeyHardwareError {
-  NeedOneKeyBridge = 3030,
   // TODO: remove this error code
   NeedFirmwareUpgrade = 4030,
-  NeedOneKeyBridgeUpgrade = 4031,
   NeedFirmwareUpgradeFromWeb = 4032,
   UnknownHardwareError = 4033,
   DeviceMethodCallTimeout = 4080,

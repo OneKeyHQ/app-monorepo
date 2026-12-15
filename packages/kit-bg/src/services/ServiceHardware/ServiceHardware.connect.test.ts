@@ -1185,7 +1185,10 @@ describe('ServiceHardware.connect WebUSB reuse', () => {
     expect(switchTransport).not.toHaveBeenCalled();
   });
 
-  it.each([EHardwareTransportType.WEBUSB, EHardwareTransportType.Bridge])(
+  it.each([
+    EHardwareTransportType.WEBUSB,
+    EHardwareTransportType.DesktopWebBle,
+  ])(
     'commits the extension transport only after initializing %s',
     async (transportType) => {
       mutablePlatformEnv.isExtensionBackgroundServiceWorker = true;
@@ -1202,7 +1205,7 @@ describe('ServiceHardware.connect WebUSB reuse', () => {
       const setHardwareTransportType = jest.fn(async () => undefined);
       const previousType =
         transportType === EHardwareTransportType.WEBUSB
-          ? EHardwareTransportType.Bridge
+          ? EHardwareTransportType.DesktopWebBle
           : EHardwareTransportType.WEBUSB;
       const service = new ServiceHardware({
         backgroundApi: {

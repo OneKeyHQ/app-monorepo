@@ -127,6 +127,5 @@ export enum ETxActionComponentType {
 export enum EHardwareTransportType {
   BLE = 'ble',
   WEBUSB = 'webusb',
-  Bridge = 'bridge',
   DesktopWebBle = 'desktop-web-ble',
 }

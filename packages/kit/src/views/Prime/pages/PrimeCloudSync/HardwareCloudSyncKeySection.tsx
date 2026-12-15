@@ -8,10 +8,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { yieldDeviceStageToDialog } from '@onekeyhq/kit/src/provider/Container/DeviceStageContainer/waitForDeviceStageExit';
-import {
-  useDevSettingsPersistAtom,
-  useSettingsPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { usePrimeCloudSyncPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
 import { isHardwareCloudSyncPlatformSupported } from '@onekeyhq/shared/src/consts/hardwareCloudSyncConsts';
 import type {
@@ -34,7 +31,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import { EHardwareTransportType } from '@onekeyhq/shared/types';
 import { EHardwareUiStateAction } from '@onekeyhq/shared/types/hardwareUi';
 
 import { HardwareCloudSyncDevicePicker } from './HardwareCloudSyncDevicePicker';
@@ -179,18 +175,6 @@ function confirmSwitchDevice(intl: IntlShape) {
   });
 }
 
-function confirmSwitchToWebUsb(intl: IntlShape) {
-  return confirmDialog({
-    title: intl.formatMessage({
-      id: ETranslations.cloud_sync_switch_to_webusb__title,
-    }),
-    description: intl.formatMessage({
-      id: ETranslations.cloud_sync_switch_to_webusb__desc,
-    }),
-    onConfirmText: intl.formatMessage({ id: ETranslations.global_switch }),
-  });
-}
-
 function deferCloudSyncFailureToPage(error: unknown) {
   if (
     !isOneKeyHardwareError(error) ||
@@ -297,7 +281,6 @@ async function showCloudSyncFailure(intl: IntlShape, error: unknown) {
 export function useHardwareCloudSyncKey() {
   const intl = useIntl();
   const [config] = usePrimeCloudSyncPersistAtom();
-  const [settings] = useSettingsPersistAtom();
   const [devSettings] = useDevSettingsPersistAtom();
   const [pending, setPending] = useState(false);
   const supported = isHardwareCloudSyncPlatformSupported();
@@ -549,19 +532,6 @@ export function useHardwareCloudSyncKey() {
   const pickDevice = useCallback(
     async (onPick: (connectId: string) => Promise<void>) => {
       if (
-        (platformEnv.isWeb || platformEnv.isExtension) &&
-        settings.hardwareTransportType !== EHardwareTransportType.WEBUSB
-      ) {
-        // Bridge is never used for the Cloud key; offer the direct connection.
-        if (!(await confirmSwitchToWebUsb(intl))) return;
-        await backgroundApiProxy.serviceHardware.switchTransport({
-          transportType: EHardwareTransportType.WEBUSB,
-        });
-        await backgroundApiProxy.serviceSetting.setHardwareTransportType(
-          EHardwareTransportType.WEBUSB,
-        );
-      }
-      if (
         platformEnv.isExtensionUiPopup ||
         platformEnv.isExtensionUiSidePanel ||
         platformEnv.isExtensionUiStandaloneWindow
@@ -609,7 +579,7 @@ export function useHardwareCloudSyncKey() {
         },
       });
     },
-    [intl, settings.hardwareTransportType],
+    [intl],
   );
   const openPicker = useCallback(async () => {
     if (!(await shouldPauseForEndpoint())) await pickDevice(enableWithDevice);

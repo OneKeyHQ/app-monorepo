@@ -114,12 +114,6 @@ export type IBootloaderReleasePayload = {
   release: IFirmwareReleasePayload['release'];
   bootloaderMode: boolean;
 };
-// TODO should export sdk type CheckBridgeReleaseResponse
-export type IHardwareBridgeReleasePayload = {
-  shouldUpdate: boolean;
-  status: 'outdated' | 'valid';
-  releaseVersion: string;
-};
 
 type IFirmwareUpdateInfoBase<T> = {
   connectId: string | undefined;
@@ -175,7 +169,6 @@ export type ICheckAllFirmwareReleaseResult = {
     firmware: IFirmwareUpdateInfo | undefined;
     ble: IBleFirmwareUpdateInfo | undefined;
     bootloader: IBootloaderUpdateInfo | undefined;
-    bridge: IHardwareBridgeReleasePayload | undefined;
   };
   totalPhase: IDeviceFirmwareType[];
   pro2TargetsToUpdate?: IPro2FirmwareUpdateTarget[];
@@ -332,7 +325,6 @@ export const CUSTOM_UI_RESPONSE = {
   // monorepo custom
   CUSTOM_CANCEL: 'ui-custom_cancel',
   CUSTOM_REQUEST_PIN_ON_DEVICE: 'ui-custom_request_pin_on_device',
-  CUSTOM_NEED_ONEKEY_BRIDGE: 'ui-custom_need_onekey_bridge',
   CUSTOM_FORCE_UPGRADE_FIRMWARE: 'ui-custom_force_onekey_bridge',
   CUSTOM_NEED_UPGRADE_FIRMWARE: 'ui-custom_need_upgrade_firmware',
   CUSTOM_NEED_OPEN_PASSPHRASE: 'ui-custom_need_open_passphrase',

@@ -13,7 +13,6 @@ import {
   THIRD_PARTY_HW_SECURE_CHANNEL_ERROR_CODE,
 } from '../errors/thirdPartyHardwareErrors';
 import {
-  ECustomOneKeyHardwareError,
   EOneKeyErrorClassNames,
   ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE,
 } from '../types/errorTypes';
@@ -301,16 +300,9 @@ export function convertDeviceError(
     case HardwareErrorCode.ActionCancelled:
     case HardwareErrorCode.CallQueueActionCancelled:
       return new HardwareErrors.UserCancel({ payload });
-    case HardwareErrorCode.BridgeNotInstalled:
-      return new HardwareErrors.NeedOneKeyBridge({ payload });
-    case ECustomOneKeyHardwareError.NeedOneKeyBridge:
-      return new HardwareErrors.NeedOneKeyBridge({ payload });
     case HardwareErrorCode.BridgeNetworkError:
       return new HardwareErrors.BridgeNetworkError({ payload });
     case HardwareErrorCode.BridgeTimeoutError:
-      if (platformEnv.isDesktop) {
-        void globalThis.desktopApiProxy?.system?.reloadBridgeProcess?.();
-      }
       return new HardwareErrors.BridgeTimeoutError({ payload });
     case HardwareErrorCode.BleConnectedError:
     case HardwareErrorCode.PollingTimeout:
@@ -493,7 +485,6 @@ export function isHardwareInterruptErrorByCode({
     error,
     code: [
       HardwareErrorCode.NewFirmwareForceUpdate,
-      HardwareErrorCode.BridgeNotInstalled,
       HardwareErrorCode.BridgeTimeoutError,
       HardwareErrorCode.NotAllowInBootloaderMode, // 116
       HardwareErrorCode.DeviceUnexpectedMode, // 102

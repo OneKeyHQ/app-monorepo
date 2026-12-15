@@ -144,10 +144,7 @@ async function getForceTransportType(
       // For usbOrBle, constrain based on platform
       if (platformEnv.isNative) return EHardwareTransportType.BLE;
       if (platformEnv.isDesktop) {
-        const dev = await backgroundApiProxy.serviceDevSetting.getDevSetting();
-        return deviceUtils.getDesktopUsbTransportType({
-          usbCommunicationMode: dev?.settings?.usbCommunicationMode,
-        });
+        return EHardwareTransportType.WEBUSB;
       }
       // For web/extension, use system setting transport type
       const currentTransportType =

@@ -13,13 +13,6 @@ describe('resolveHwWalletTransportType', () => {
         isNative: false,
       }),
     ).toBe(EHardwareTransportType.DesktopWebBle);
-    expect(
-      resolveHwWalletTransportType({
-        globalTransportType: EHardwareTransportType.Bridge,
-        deviceConnectionType: 'ble',
-        isNative: false,
-      }),
-    ).toBe(EHardwareTransportType.DesktopWebBle);
   });
 
   it('corrects a BLE device under a USB default to BLE (native)', () => {
@@ -40,13 +33,6 @@ describe('resolveHwWalletTransportType', () => {
         isNative: false,
       }),
     ).toBe(EHardwareTransportType.WEBUSB);
-    expect(
-      resolveHwWalletTransportType({
-        globalTransportType: EHardwareTransportType.Bridge,
-        deviceConnectionType: 'usb',
-        isNative: false,
-      }),
-    ).toBe(EHardwareTransportType.Bridge);
   });
 
   // Symmetric bug: desktop fused scan surfaces a USB device while the global
@@ -127,7 +113,6 @@ describe('resolveHwWalletTransportType', () => {
   it('keeps the global value when neither connectionType nor commType is known', () => {
     for (const global of [
       EHardwareTransportType.WEBUSB,
-      EHardwareTransportType.Bridge,
       EHardwareTransportType.BLE,
       EHardwareTransportType.DesktopWebBle,
     ]) {

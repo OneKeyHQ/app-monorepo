@@ -24,7 +24,6 @@ Supports Bitcoin, Ethereum, Solana, Tron, BNB Smart Chain, and more.
 | Android | [Google Play](https://play.google.com/store/apps/details?id=so.onekey.app.wallet) |
 | Desktop | [macOS / Windows / Linux](https://onekey.so/download?client=desktop) |
 | Browser Extension | [Chrome Web Store](https://onekey.so/download?client=browserExtension) |
-| Bridge | [Download](https://onekey.so/download?client=bridge) |
 
 ## 📋 Table of Contents
 

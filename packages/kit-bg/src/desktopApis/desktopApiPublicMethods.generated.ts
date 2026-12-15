@@ -41,7 +41,6 @@ export const desktopApiPublicMethods: Readonly<
     'openPrivacyPanel',
     'quitApp',
     'reload',
-    'reloadBridgeProcess',
     'restore',
     'shareImageFile',
     'toggleMaximizeWindow',

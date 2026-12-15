@@ -16,10 +16,7 @@ export function getTrezorSearchTransportType(
     return 'ble';
   }
 
-  if (
-    forceTransportType === EHardwareTransportType.WEBUSB ||
-    forceTransportType === EHardwareTransportType.Bridge
-  ) {
+  if (forceTransportType === EHardwareTransportType.WEBUSB) {
     return undefined;
   }
 

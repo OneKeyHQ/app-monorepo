@@ -67,7 +67,6 @@ import {
   usePasswordWebAuthInfoAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import {
   displayAppUpdateVersion,
   displayFullVersion,
@@ -87,7 +86,6 @@ import type { IModalSettingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalSettingRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { EOnboardingV2OneKeyIDLoginMode } from '@onekeyhq/shared/src/routes/onboardingv2';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
-import deviceUtils from '@onekeyhq/shared/src/utils/deviceUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { EHardwareTransportType } from '@onekeyhq/shared/types';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
@@ -438,7 +436,6 @@ export function HardwareTransportTypeListItem({
   ...props
 }: ICustomElementProps) {
   const [{ hardwareTransportType }] = useSettingsPersistAtom();
-  const [devPersist] = useDevSettingsPersistAtom();
 
   const transportOptions = useMemo(() => {
     if (platformEnv.isNative) {
@@ -450,23 +447,12 @@ export function HardwareTransportTypeListItem({
       ];
     }
     if (platformEnv.isDesktop) {
-      const usb = devPersist?.settings?.usbCommunicationMode;
-      const desktopTransportList: ISelectItem[] = [];
-      if (
-        deviceUtils.getDesktopUsbTransportType({
-          usbCommunicationMode: usb,
-        }) === EHardwareTransportType.Bridge
-      ) {
-        desktopTransportList.push({
-          label: 'Bridge',
-          value: EHardwareTransportType.Bridge,
-        });
-      } else {
-        desktopTransportList.push({
+      const desktopTransportList: ISelectItem[] = [
+        {
           label: 'WebUSB',
           value: EHardwareTransportType.WEBUSB,
-        });
-      }
+        },
+      ];
 
       if (platformEnv.isSupportDesktopBle) {
         desktopTransportList.push({
@@ -483,14 +469,10 @@ export function HardwareTransportTypeListItem({
           value: EHardwareTransportType.WEBUSB,
           iconProps: { name: 'UsbOutline' as const },
         },
-        {
-          label: 'Bridge',
-          value: EHardwareTransportType.Bridge,
-        },
       ];
     }
     return [];
-  }, [devPersist?.settings?.usbCommunicationMode]);
+  }, []);
   const onChange = useCallback(
     async (value: string) => {
       logSettingValueChanged({

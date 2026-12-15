@@ -14,13 +14,11 @@ import type {
   FirmwareArtifactReference,
   FirmwareUpdateCapabilities,
   FirmwareUpdatePlan,
-  FirmwareUpdatePlanTarget,
   FirmwareUpdatePreparedPlan,
   FirmwareUpdateV4Target,
 } from '@onekeyfe/hd-core';
 
 const MAX_READ_BYTES = 256 * 1024;
-const MAX_BRIDGE_BINARY_BYTES = 4 * 1024 * 1024;
 const MAX_ARTIFACT_BYTES = 512 * 1024 * 1024;
 const TOTAL_DEADLINE_MS = 30 * 60 * 1000;
 const NATIVE_ARTIFACT_STAGE_TIMEOUT_MS = 15_000;
@@ -119,15 +117,6 @@ export type IPreparedFirmwareArtifacts = {
     >;
   };
   artifactReader: IFirmwareArtifactReader;
-};
-
-type IBridgeBinaryTarget = Exclude<FirmwareUpdatePlanTarget, 'resource'>;
-
-export type IBridgeFirmwareBinaries = {
-  transactionId: string;
-  executor: FirmwareUpdatePlan['executor'];
-  planDigest: string;
-  targetBinaries: Partial<Record<IBridgeBinaryTarget, ArrayBuffer>>;
 };
 
 const assertReceipt = (
@@ -364,69 +353,6 @@ export const resolveFirmwarePlanArtifact = (
   };
 };
 
-const readFirmwareArtifact = async (
-  artifact: IFirmwareArtifactReference,
-): Promise<ArrayBuffer> => {
-  if (
-    !Number.isSafeInteger(artifact.size) ||
-    artifact.size <= 0 ||
-    artifact.size > MAX_BRIDGE_BINARY_BYTES
-  ) {
-    throw new OneKeyLocalError(
-      'Desktop Bridge firmware binary exceeds the in-memory limit',
-    );
-  }
-  const opened = await firmwareArtifactAdapter.open(artifact.artifactRef);
-  try {
-    if (opened.size !== artifact.size) {
-      throw new OneKeyLocalError(
-        'Desktop Bridge firmware binary size is invalid',
-      );
-    }
-    const result = new Uint8Array(artifact.size);
-    let offset = 0;
-    while (offset < artifact.size) {
-      const length = Math.min(MAX_READ_BYTES, artifact.size - offset);
-      const chunk = await firmwareArtifactAdapter.read({
-        readerId: opened.readerId,
-        offset,
-        length,
-      });
-      if (chunk.byteLength !== length) {
-        throw new OneKeyLocalError(
-          'Desktop Bridge firmware binary read is incomplete',
-        );
-      }
-      result.set(new Uint8Array(chunk), offset);
-      offset += length;
-    }
-    return result.buffer;
-  } finally {
-    await firmwareArtifactAdapter.close(opened.readerId);
-  }
-};
-
-const getBridgeBinaryPlanArtifacts = (
-  plan: FirmwareUpdatePlan,
-): FirmwareUpdatePlan['artifacts'] => {
-  if (plan.executor === 'v4') {
-    const components = plan.artifacts.filter(
-      (artifact) => artifact.role === 'component',
-    );
-    return components.length > 0 &&
-      components.every((artifact) => artifact.container === 'raw')
-      ? components
-      : [];
-  }
-  return plan.artifacts.filter(
-    (artifact) =>
-      (artifact.role === 'firmware' ||
-        artifact.role === 'ble' ||
-        artifact.role === 'bootloader') &&
-      artifact.container === 'raw',
-  );
-};
-
 export const isFirmwareArtifactCapabilityReadyValue = (
   capabilities: unknown,
 ): boolean => {
@@ -457,110 +383,6 @@ export async function isFirmwareArtifactCapabilityReady(): Promise<boolean> {
     return false;
   }
 }
-
-export async function prepareBridgeFirmwareBinaries(
-  plan: FirmwareUpdatePlan,
-  requestedTransactionId?: string,
-  downloadContext?: IFirmwareDownloadContext,
-): Promise<IBridgeFirmwareBinaries | undefined> {
-  if (plan.executor === 'v4' && plan.targetsToUpdate.includes('resource')) {
-    throw new OneKeyLocalError(
-      'Desktop Bridge does not support Protocol V2 resource ZIP updates',
-    );
-  }
-  if (!(await isFirmwareArtifactCapabilityReady())) {
-    throw new OneKeyLocalError(
-      'Installed firmware artifact module is incompatible',
-    );
-  }
-  const planArtifacts = getBridgeBinaryPlanArtifacts(plan);
-  if (!planArtifacts.length) return undefined;
-
-  const transactionId =
-    requestedTransactionId ??
-    `bridge:${plan.planDigest.slice(0, 32)}:${Date.now()}`;
-  const { leaseRef } = await firmwareArtifactAdapter.createLease(transactionId);
-  let completed = false;
-  try {
-    const targetBinaries: IBridgeFirmwareBinaries['targetBinaries'] = {};
-    const deadlineAt = Date.now() + TOTAL_DEADLINE_MS;
-    for (const [index, planArtifact] of planArtifacts.entries()) {
-      if (planArtifact.target === 'resource') {
-        throw new OneKeyLocalError(
-          'Desktop Bridge resource binaries are not supported',
-        );
-      }
-      const artifact = resolveFirmwarePlanArtifact(planArtifact);
-      const receipt = await downloadFirmwareArtifact({
-        artifact,
-        artifactId: planArtifact.artifactId,
-        taskId: `fw-${plan.planDigest.slice(0, 24)}-${index}`,
-        transactionId,
-        leaseRef,
-        deadlineAt,
-        downloadContext: downloadContext
-          ? { ...downloadContext, targetVersion: planArtifact.targetVersion }
-          : undefined,
-      });
-      targetBinaries[planArtifact.target] = await readFirmwareArtifact(receipt);
-    }
-    completed = true;
-    return {
-      transactionId,
-      executor: plan.executor,
-      planDigest: plan.planDigest,
-      targetBinaries,
-    };
-  } finally {
-    await firmwareArtifactAdapter.releaseLease({
-      leaseRef,
-      disposition: completed ? 'completed' : 'safeCancelled',
-    });
-  }
-}
-
-export const getBridgeFirmwareV3BinaryParams = (
-  binaries: IBridgeFirmwareBinaries | undefined,
-) => ({
-  ...(binaries?.targetBinaries.firmware
-    ? { firmwareBinary: binaries.targetBinaries.firmware }
-    : {}),
-  ...(binaries?.targetBinaries.ble
-    ? { bleBinary: binaries.targetBinaries.ble }
-    : {}),
-  ...(binaries?.targetBinaries.bootloader
-    ? { bootloaderBinary: binaries.targetBinaries.bootloader }
-    : {}),
-});
-
-export const getBridgeFirmwareV4BinaryParams = (
-  binaries: IBridgeFirmwareBinaries | undefined,
-) => ({
-  ...(binaries?.targetBinaries.boot
-    ? { bootloaderBinary: binaries.targetBinaries.boot }
-    : {}),
-  ...(binaries?.targetBinaries.app_v1
-    ? { applicationP1Binary: binaries.targetBinaries.app_v1 }
-    : {}),
-  ...(binaries?.targetBinaries.app_v2
-    ? { applicationP2Binary: binaries.targetBinaries.app_v2 }
-    : {}),
-  ...(binaries?.targetBinaries.coprocessor
-    ? { coprocessorBinary: binaries.targetBinaries.coprocessor }
-    : {}),
-  ...(binaries?.targetBinaries.se01
-    ? { se01Binary: binaries.targetBinaries.se01 }
-    : {}),
-  ...(binaries?.targetBinaries.se02
-    ? { se02Binary: binaries.targetBinaries.se02 }
-    : {}),
-  ...(binaries?.targetBinaries.se03
-    ? { se03Binary: binaries.targetBinaries.se03 }
-    : {}),
-  ...(binaries?.targetBinaries.se04
-    ? { se04Binary: binaries.targetBinaries.se04 }
-    : {}),
-});
 
 export async function prepareFirmwareArtifacts(
   plan: FirmwareUpdatePlan,

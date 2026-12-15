@@ -18,7 +18,6 @@ import {
   getMacAppId,
   parseContentPList,
 } from '@onekeyhq/desktop/app/libs/utils';
-import { restartBridge } from '@onekeyhq/desktop/app/process';
 import { getAppStaticResourcesPath } from '@onekeyhq/desktop/app/resoucePath';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
@@ -428,11 +427,6 @@ class DesktopApiSystem {
 
   async openLoggerFile(): Promise<void> {
     await shell.openPath(path.dirname(logger.transports.file.getFile().path));
-  }
-
-  async reloadBridgeProcess(): Promise<boolean> {
-    await restartBridge();
-    return true;
   }
 
   async installOneKeyUdevRules(): Promise<IInstallOneKeyUdevRulesResult> {

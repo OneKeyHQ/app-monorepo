@@ -30,12 +30,6 @@ jest.mock('@onekeyhq/kit-bg/src/offscreens/instance/offscreenApiProxy', () => ({
       cancel: jest.fn(async () => undefined),
       dispose: jest.fn(async () => undefined),
     },
-    hardwareSDKBridgeLowLevel: {
-      init: jest.fn(async () => true),
-      call: jest.fn(async () => ({ success: true, payload: [] })),
-      cancel: jest.fn(async () => undefined),
-      dispose: jest.fn(async () => undefined),
-    },
   },
 }));
 
@@ -84,32 +78,3 @@ it('uses the real TopLevel facade to delegate initialization and cancellation to
     initCore.mockRestore();
   }
 });
-
-it.each([EHardwareTransportType.Bridge, undefined])(
-  'delegates Bridge/default transport %s to its separate offscreen client',
-  async (hardwareTransportType) => {
-    const { default: proxy } =
-      await import('@onekeyhq/kit-bg/src/offscreens/instance/offscreenApiProxy');
-    const sdk = await importHardwareSDK({ hardwareTransportType });
-    const lowLevel = await importHardwareSDKLowLevel(hardwareTransportType);
-    expect(lowLevel).toBe(proxy.hardwareSDKBridgeLowLevel);
-    const settings = { connectSrc: 'https://jssdk.onekey.so/synthetic/' };
-    expect(await sdk.init(settings, lowLevel)).toBe(true);
-    expect(proxy.hardwareSDKBridgeLowLevel.init).toHaveBeenCalledWith(settings);
-    expect(await sdk.call({ method: 'searchDevices' })).toEqual({
-      success: true,
-      payload: [],
-    });
-    expect(proxy.hardwareSDKBridgeLowLevel.call).toHaveBeenCalledWith({
-      method: 'searchDevices',
-    });
-    sdk.cancel('synthetic-bridge-device');
-    expect(proxy.hardwareSDKBridgeLowLevel.cancel).toHaveBeenCalledWith(
-      'synthetic-bridge-device',
-    );
-    await sdk.dispose();
-    expect(proxy.hardwareSDKBridgeLowLevel.dispose).toHaveBeenCalledTimes(1);
-    expect(proxy.hardwareSDKLowLevel.init).not.toHaveBeenCalled();
-    expect(proxy.hardwareSDKLowLevel.dispose).not.toHaveBeenCalled();
-  },
-);

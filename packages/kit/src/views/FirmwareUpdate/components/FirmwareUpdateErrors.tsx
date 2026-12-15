@@ -17,7 +17,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   FIRMWARE_MANUAL_ENTERING_BOOTLOADER_MODE_GUIDE,
-  FIRMWARE_UPDATE_BRIDGE_GUIDE,
   FIRMWARE_UPDATE_FULL_RES_GUIDE,
   FIRMWARE_UPDATE_WEB_TOOLS_URL,
 } from '@onekeyhq/shared/src/config/appConfig';
@@ -67,42 +66,6 @@ function CommonError({
       message={message}
       displayTroubleshooting={displayTroubleshooting}
     />
-  );
-}
-
-function ShouldUpdateBridge({
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  result,
-}: {
-  result: ICheckAllFirmwareReleaseResult | undefined;
-}) {
-  const intl = useIntl();
-  // HARDWARE_BRIDGE_DOWNLOAD_URL
-  return (
-    <Stack>
-      <FirmwareUpdateBaseMessageView
-        icon="InfoCircleOutline"
-        title={intl.formatMessage({
-          id: ETranslations.update_outdated_version_detected,
-        })}
-        message={intl.formatMessage({
-          id: ETranslations.update_hardware_update_requires_bridge,
-        })}
-        linkList={{ url: { url: FIRMWARE_UPDATE_BRIDGE_GUIDE } }}
-      />
-      <FirmwareUpdatePageFooter
-        onConfirm={() => {
-          openUrlExternal(FIRMWARE_UPDATE_BRIDGE_GUIDE);
-        }}
-        onConfirmText={intl.formatMessage({
-          id: ETranslations.global_view_tutorial,
-        })}
-        confirmButtonProps={{
-          iconAfter: 'ArrowTopRightOutline',
-          testID: FirmwareUpdateTestIDs.viewTutorialBtn,
-        }}
-      />
-    </Stack>
   );
 }
 
@@ -488,46 +451,6 @@ export function useFirmwareUpdateErrors({
     if (
       isHardwareErrorByCode({
         error,
-        code: [
-          HardwareErrorCode.BridgeNotInstalled,
-          ECustomOneKeyHardwareError.NeedOneKeyBridge,
-        ],
-      })
-    ) {
-      return {
-        content: (
-          <FirmwareUpdateBaseMessageView
-            icon="CrossedLargeOutline"
-            tone="destructive"
-            title={intl.formatMessage({
-              id: ETranslations.update_bridge_not_installed,
-            })}
-            message={intl.formatMessage({
-              id: ETranslations.update_hardware_update_requires_bridge,
-            })}
-            linkList={{ url: { url: FIRMWARE_UPDATE_BRIDGE_GUIDE } }}
-          />
-        ),
-        onRetryHandler: onRetry,
-        retryText: defaultRetryText,
-      };
-    }
-
-    if (
-      isHardwareErrorByCode({
-        error,
-        code: ECustomOneKeyHardwareError.NeedOneKeyBridgeUpgrade,
-      })
-    ) {
-      return {
-        content: <ShouldUpdateBridge result={result} />,
-        retryText: defaultRetryText,
-      };
-    }
-
-    if (
-      isHardwareErrorByCode({
-        error,
         code: ECustomOneKeyHardwareError.NeedFirmwareUpgradeFromWeb,
       })
     ) {
@@ -716,7 +639,6 @@ function InstallingErrors({
 }
 
 export const FirmwareUpdateErrors = {
-  ShouldUpdateBridge,
   CommonError,
   EnterBootModeGuide,
   WorkflowErrors,

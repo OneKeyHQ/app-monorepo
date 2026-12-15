@@ -29,11 +29,9 @@ import {
   usePasswordBiologyAuthInfoAtom,
   usePasswordPersistAtom,
   usePasswordWebAuthInfoAtom,
-  useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   APP_STORE_LINK,
-  BRIDGE_STATUS_URL,
   PLAY_STORE_LINK,
 } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -58,7 +56,6 @@ import {
   openUrlExternal,
   openUrlInDiscovery,
 } from '@onekeyhq/shared/src/utils/openUrlUtils';
-import { EHardwareTransportType } from '@onekeyhq/shared/types';
 
 import {
   useCloudBackup,
@@ -240,7 +237,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
   const privacyPolicyUrl = useHelpLink({ path: 'articles/11461298' });
   const helpCenterUrl = useHelpLink({ path: '' });
   const [devSettings] = useDevSettingsPersistAtom();
-  const [settings] = useSettingsPersistAtom();
   const { isPrimeActive } = useOneKeyAuth();
 
   const { cloudBackupFeatureInfo, startBackup, goToPageBackupList } =
@@ -955,20 +951,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                       renderElement: <HardwareTransportTypeListItem />,
                     }
                   : undefined,
-                (platformEnv.isExtension || platformEnv.isWeb) &&
-                settings.hardwareTransportType !== EHardwareTransportType.WEBUSB
-                  ? {
-                      id: 'hardware-bridge-status',
-                      icon: 'ApiConnectionOutline',
-                      title: intl.formatMessage({
-                        id: ETranslations.settings_hardware_bridge_status,
-                      }),
-                      isExternalLink: true,
-                      onPress: () => {
-                        openUrlExternal(BRIDGE_STATUS_URL);
-                      },
-                    }
-                  : undefined,
               ],
               [
                 {
@@ -1291,7 +1273,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
     webAuthIsSupport,
     biometricAuthInfo.title,
     biometricAuthInfo.icon,
-    settings.hardwareTransportType,
     shouldShowUpdate,
     devSettings.enabled,
     isKeylessWalletExistsLocal,
