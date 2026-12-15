@@ -20,7 +20,6 @@ import {
   YStack,
   passwordManagerIgnoreProps,
 } from '@onekeyhq/components';
-import type { ISegmentControlLabelState } from '@onekeyhq/components';
 import type {
   ITradingViewChartSettingsExtraSection,
   ITradingViewChartSettingsExtraSectionProps,
@@ -34,12 +33,11 @@ import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/j
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { usePerpLiquidationMapSideColors } from '../hooks/usePerpsNativeChartLiquidationMap';
+import { usePerpLiquidationMapColors } from '../hooks/usePerpsNativeChartLiquidationMap';
 import { PerpTestIDs } from '../testIDs';
 import {
-  PERP_LIQUIDATION_MAP_PRESETS,
   PERP_LIQUIDATION_MAP_WIDTH_PERCENTS,
-  getPerpLiquidationMapPreset,
+  getPerpLiquidationMapOverrides,
   getPerpLiquidationMapSettings,
 } from '../utils/perpLiquidationMap';
 import {
@@ -51,13 +49,11 @@ import {
   normalizePerpLiquidationMapKey,
 } from '../utils/perpLiquidationMapClient';
 
-import type { IPerpLiquidationMapPreset } from '../utils/perpLiquidationMap';
 import type { IPerpLiquidationMapClientErrorReason } from '../utils/perpLiquidationMapClient';
 
 type ISettings = Required<IPerpsLiquidationMapSettings>;
-// The map's switch and its presets are one choice: off, a preset, or, once a
-// setting a preset covers is changed, the user's own.
-type IMode = 'off' | IPerpLiquidationMapPreset | 'custom';
+type ILayout = Exclude<ISettings['layout'], 'axis'>;
+type ICumulativeMode = 'off' | ISettings['cumulativeStyle'];
 
 function useSettingsCopy() {
   const intl = useIntl();
@@ -65,23 +61,12 @@ function useSettingsCopy() {
     const text = (id: ETranslations) => intl.formatMessage({ id });
     return {
       title: text(ETranslations.perp_liquidation_map__title),
-      modes: {
-        off: text(ETranslations.defi_emode_off),
-        minimal: text(ETranslations.perp_liquidation_map_preset_minimal__title),
-        standard: text(ETranslations.global_standard),
-        detailed: text(
-          ETranslations.perp_liquidation_map_preset_detailed__title,
-        ),
-        custom: text(ETranslations.content__custom),
-      } satisfies Record<IMode, string>,
       layout: text(ETranslations.perp_liquidation_map_layout__title),
       layouts: {
         dock: text(ETranslations.perp_liquidation_map_layout_dock__title),
         rail: text(ETranslations.perp_liquidation_map_layout_rail__title),
-        axis: text(ETranslations.perp_liquidation_map_layout_axis__title),
         ribbons: text(ETranslations.perp_liquidation_map_layout_ribbons__title),
-      } satisfies Record<ISettings['layout'], string>,
-      layoutHint: text(ETranslations.perp_liquidation_map_layout__desc),
+      } satisfies Record<ILayout, string>,
       side: text(ETranslations.perp_liquidation_map_side__title),
       sides: {
         right: text(ETranslations.market_drawing_right__title),
@@ -90,36 +75,24 @@ function useSettingsCopy() {
       grouping: text(ETranslations.perp_liquidation_map_grouping__title),
       groupingAuto: text(ETranslations.global_auto),
       groupingHint: text(ETranslations.perp_liquidation_map_grouping__desc),
-      display: text(ETranslations.perp_liquidation_map_display__title),
       cumulative: text(
         ETranslations.perp_liquidation_map_cumulative_total__title,
       ),
       cumulativeHint: text(
         ETranslations.perp_liquidation_map_cumulative_total__desc,
       ),
-      cumulativeStyle: text(
-        ETranslations.perp_liquidation_map_cumulative_style__title,
-      ),
       cumulativeStyles: {
+        off: text(ETranslations.defi_emode_off),
         line: text(ETranslations.market_line),
         area: text(ETranslations.market_area),
-      } satisfies Record<ISettings['cumulativeStyle'], string>,
-      legend: text(ETranslations.perp_liquidation_map_legend__desc),
+      } satisfies Record<ICumulativeMode, string>,
       width: text(ETranslations.perp_liquidation_map_width__title),
       tooltip: text(ETranslations.perp_liquidation_map_hover_details__title),
       tooltipHint: text(ETranslations.perp_liquidation_map_hover_details__desc),
-      tools: text(ETranslations.perp_liquidation_map_tools__title),
       whatIf: text(ETranslations.perp_liquidation_map_what_if__title),
       whatIfHint: text(ETranslations.perp_liquidation_map_what_if__desc),
       changes: text(ETranslations.perp_liquidation_map_changes__title),
       changesHint: text(ETranslations.perp_liquidation_map_changes__desc),
-      colors: text(ETranslations.market_drawing_color__title),
-      palettes: {
-        standard: text(ETranslations.global_standard),
-        colorBlind: text(
-          ETranslations.perp_liquidation_map_palette_color_blind__title,
-        ),
-      } satisfies Record<ISettings['palette'], string>,
     };
   }, [intl]);
 }
@@ -217,19 +190,12 @@ const WIDTH_LABELS = Object.fromEntries(
 // Left to right, as on the chart.
 const SIDES = ['left', 'right'] as const satisfies readonly ISettings['side'][];
 const CUMULATIVE_STYLES = [
+  'off',
   'line',
   'area',
-] as const satisfies readonly ISettings['cumulativeStyle'][];
-const PALETTES = [
-  'standard',
-  'colorBlind',
-] as const satisfies readonly ISettings['palette'][];
-const LAYOUTS: ISettings['layout'][] = ['dock', 'rail', 'axis', 'ribbons'];
-const PRESETS: IPerpLiquidationMapPreset[] = [
-  'minimal',
-  'standard',
-  'detailed',
-];
+] as const satisfies readonly ICumulativeMode[];
+const LAYOUTS: ILayout[] = ['dock', 'rail', 'ribbons'];
+const SELECTED_BORDER_WIDTH = 1.5;
 const GLYPH_WIDTH = 60;
 const GLYPH_HEIGHT = 38;
 const GLYPH_BAR_HEIGHT = 4;
@@ -244,26 +210,23 @@ type ISideColors = { longColor: string; shortColor: string };
 // bars go, in the map's colors.
 function LayoutGlyph({
   layout,
+  side,
   frameColor,
   longColor,
   shortColor,
 }: ISideColors & {
-  layout: ISettings['layout'];
+  layout: ILayout;
+  side: ISettings['side'];
   frameColor: '$icon' | '$iconSubdued';
 }) {
+  const atEdge = (inset: number) =>
+    side === 'left' ? { left: inset } : { right: inset };
   const barColor = (index: number) =>
     index < GLYPH_BARS.length / 2 ? shortColor : longColor;
   // Two bars on each side of the price.
   const barTop = (index: number) => 5 + index * 6 + (index >= 2 ? 6 : 0);
-  let barsRight = 4;
-  let barWidthScale = 1;
-  if (layout === 'axis') {
-    barsRight = 0;
-    barWidthScale = 0.55;
-  } else if (layout === 'rail') {
-    barsRight = 0;
-    barWidthScale = 0.45;
-  }
+  const barInset = layout === 'rail' ? 0 : 4;
+  const barWidthScale = layout === 'rail' ? 0.45 : 1;
   return (
     <Stack
       width={GLYPH_WIDTH}
@@ -284,10 +247,10 @@ function LayoutGlyph({
         bg={frameColor}
         opacity={0.35}
       />
-      {layout === 'rail' || layout === 'axis' ? (
+      {layout === 'rail' ? (
         <Stack
           position="absolute"
-          right={layout === 'rail' ? 14 : 11}
+          {...atEdge(14)}
           top={0}
           bottom={0}
           width={1}
@@ -298,7 +261,7 @@ function LayoutGlyph({
       {layout === 'ribbons' ? (
         <YStack
           position="absolute"
-          right={3}
+          {...atEdge(3)}
           top={3}
           bottom={3}
           width={6}
@@ -322,7 +285,7 @@ function LayoutGlyph({
             // eslint-disable-next-line react/no-array-index-key
             key={index}
             position="absolute"
-            right={barsRight}
+            {...atEdge(barInset)}
             top={barTop(index)}
             width={value * barWidthScale}
             height={GLYPH_BAR_HEIGHT}
@@ -333,10 +296,6 @@ function LayoutGlyph({
       )}
     </Stack>
   );
-}
-
-function ColorDot({ color }: { color: string }) {
-  return <Stack width={8} height={8} borderRadius="$full" bg={color} />;
 }
 
 // One setting: its name, and what it does, on the left; its control at the
@@ -403,6 +362,7 @@ function SwitchRow({
     <Row label={label} description={description} isDimmed={disabled}>
       <Switch
         testID={testID}
+        aria-label={label}
         size={ESwitchSize.small}
         value={value}
         disabled={disabled}
@@ -414,41 +374,33 @@ function SwitchRow({
 
 // A choice between a few options, all of them in view.
 function SegmentRow<TValue extends string>({
+  description,
   disabled,
   label,
   onChange,
   optionLabels,
   options,
-  renderOptionLabel,
   testID,
   value,
 }: {
+  description?: string;
   disabled: boolean;
   label: string;
   onChange: (value: TValue) => void;
   optionLabels: Record<TValue, string>;
   options: readonly TValue[];
-  renderOptionLabel?: (
-    option: TValue,
-    state: ISegmentControlLabelState,
-  ) => ReactNode;
   testID: string;
-  /** `undefined` when no option matches. */
-  value: TValue | undefined;
+  value: TValue;
 }) {
   return (
-    <Row label={label} isDimmed={disabled}>
+    <Row label={label} description={description} isDimmed={disabled}>
       <SegmentControl
         // The control aligns itself to the top of a row otherwise.
         alignSelf="center"
         exposePressedState
-        value={value ?? ''}
+        value={value}
         options={options.map((option) => ({
-          label: renderOptionLabel
-            ? (state: ISegmentControlLabelState) => (
-                <>{renderOptionLabel(option, state)}</>
-              )
-            : optionLabels[option],
+          label: optionLabels[option],
           value: option,
           testID: `${testID}-${option}`,
           disabled,
@@ -470,12 +422,7 @@ type IDraft = {
   key: string;
 };
 
-/**
- * The liquidation map's section of the chart settings dialog: off or a preset
- * first, then the settings, modeled on the provider's panel, and on web the
- * provider key that turns sample data into live data. Like the dialog's own
- * sections, edits stay in a draft until the dialog confirms.
- */
+// Keep edits in the dialog draft until confirmation.
 function PerpLiquidationMapSettingsSection({
   ref,
   isSelected,
@@ -492,7 +439,7 @@ function PerpLiquidationMapSettingsSection({
   ] = usePerpsCustomSettingsAtom();
   const [draft, setDraft] = useState<IDraft>(() => ({
     isOn: showLiquidationMap,
-    settings: liquidationMapSettings,
+    settings: getPerpLiquidationMapOverrides(liquidationMapSettings),
     key: liquidationMapPublishableKey ?? '',
   }));
   const [savedDraft, setSavedDraft] = useState(draft);
@@ -500,12 +447,7 @@ function PerpLiquidationMapSettingsSection({
     () => getPerpLiquidationMapSettings(draft.settings),
     [draft.settings],
   );
-  const paletteColors: Record<ISettings['palette'], ISideColors> = {
-    standard: usePerpLiquidationMapSideColors('standard'),
-    colorBlind: usePerpLiquidationMapSideColors('colorBlind'),
-  };
-  // The drawings show the colors the draft would give the map.
-  const { longColor, shortColor } = paletteColors[settings.palette];
+  const { longColor, shortColor } = usePerpLiquidationMapColors();
   const handleSettingsChange = useCallback(
     (change: IPerpsLiquidationMapSettings) => {
       setDraft((current) => ({
@@ -515,23 +457,8 @@ function PerpLiquidationMapSettingsSection({
     },
     [],
   );
-  const handleModeChange = useCallback((mode: IMode) => {
-    setDraft((current) => {
-      if (mode === 'off') {
-        return current.isOn ? { ...current, isOn: false } : current;
-      }
-      if (mode === 'custom') {
-        return current.isOn ? current : { ...current, isOn: true };
-      }
-      return {
-        ...current,
-        isOn: true,
-        settings: {
-          ...current.settings,
-          ...PERP_LIQUIDATION_MAP_PRESETS[mode],
-        },
-      };
-    });
+  const handleEnabledChange = useCallback((isOn: boolean) => {
+    setDraft((current) => ({ ...current, isOn }));
   }, []);
   const handleKeyChange = useCallback((key: string) => {
     setDraft((current) => ({ ...current, key }));
@@ -617,40 +544,21 @@ function PerpLiquidationMapSettingsSection({
   );
 
   if (!isSelected) return null;
-  const preset = getPerpLiquidationMapPreset(settings);
-  let mode: IMode = 'off';
-  if (draft.isOn) mode = preset ?? 'custom';
-  // Settings of the user's own are an option only while there are some, so
-  // the map can come back on with them.
-  const modes: IMode[] = preset
-    ? ['off', ...PRESETS]
-    : ['off', ...PRESETS, 'custom'];
+  const isRibbon = settings.layout === 'ribbons';
   const testID = PerpTestIDs.LiquidationMapSettings;
   // The settings only matter while the map shows.
   const isLocked = disabled || !draft.isOn;
   const keyStatus = getKeyStatus({ checked: checkedKey, draftKey });
   return (
     <YStack testID={`${testID}-section`}>
-      <SettingsGroup title={copy.title}>
-        <XStack px={ROW_INSET}>
-          <SegmentControl
-            fullWidth
-            exposePressedState
-            // Sized by their text first, so five options fit without clipping.
-            segmentControlItemStyleProps={{ flexBasis: 'auto' }}
-            value={mode}
-            options={modes.map((item) => ({
-              label: copy.modes[item],
-              value: item,
-              testID: `${testID}-mode-${item}`,
-              disabled,
-            }))}
-            onChange={(value) => {
-              const next = modes.find((item) => item === value);
-              if (next) handleModeChange(next);
-            }}
-          />
-        </XStack>
+      <SettingsGroup>
+        <SwitchRow
+          testID={`${testID}-enabled`}
+          label={copy.title}
+          value={draft.isOn}
+          disabled={disabled}
+          onChange={handleEnabledChange}
+        />
       </SettingsGroup>
 
       {/* Right under the switch: what the map shows depends on it. */}
@@ -690,10 +598,11 @@ function PerpLiquidationMapSettingsSection({
         </SettingsGroup>
       ) : null}
 
-      <SettingsGroup title={copy.layout} description={copy.layoutHint}>
-        <XStack px={ROW_INSET} pb="$2" gap="$2">
+      <SettingsGroup title={copy.layout} showDivider={false}>
+        <XStack px={ROW_INSET} py="$1.5" gap="$2">
           {LAYOUTS.map((layout) => {
             const isActive = settings.layout === layout;
+            const borderWidth = isActive ? SELECTED_BORDER_WIDTH : 1;
             return (
               <YStack
                 key={layout}
@@ -701,14 +610,16 @@ function PerpLiquidationMapSettingsSection({
                 role="button"
                 aria-pressed={isActive}
                 flex={1}
-                py="$3"
+                // Keep the preview and label stationary as the border thickens.
+                py={13 - borderWidth}
+                px={SELECTED_BORDER_WIDTH - borderWidth}
                 gap="$2"
                 alignItems="center"
                 borderRadius="$3"
                 borderCurve="continuous"
-                borderWidth={1}
+                borderWidth={borderWidth}
                 borderColor={isActive ? '$borderActive' : '$borderSubdued'}
-                bg={isActive ? '$bgActive' : '$transparent'}
+                bg="$transparent"
                 opacity={isLocked ? 0.5 : 1}
                 hoverStyle={
                   isActive || isLocked ? undefined : { bg: '$bgHover' }
@@ -722,6 +633,7 @@ function PerpLiquidationMapSettingsSection({
               >
                 <LayoutGlyph
                   layout={layout}
+                  side={settings.side}
                   frameColor={isActive ? '$icon' : '$iconSubdued'}
                   longColor={longColor}
                   shortColor={shortColor}
@@ -736,34 +648,30 @@ function PerpLiquidationMapSettingsSection({
             );
           })}
         </XStack>
-        {/* The axis is on the right only. */}
-        {settings.layout === 'axis' ? null : (
-          <SegmentRow
-            testID={`${testID}-side`}
-            label={copy.side}
-            value={settings.side}
-            options={SIDES}
-            optionLabels={copy.sides}
-            disabled={isLocked}
-            onChange={(side) => handleSettingsChange({ side })}
-          />
-        )}
-        <Row label={copy.width} isDimmed={isLocked}>
-          <SettingsSelect
-            testID={`${testID}-width`}
-            title={copy.width}
-            value={String(settings.widthPercent)}
-            options={WIDTH_VALUES}
-            optionLabels={WIDTH_LABELS}
-            disabled={isLocked}
-            onChange={(value) =>
-              handleSettingsChange({ widthPercent: Number(value) })
-            }
-          />
-        </Row>
-      </SettingsGroup>
-
-      <SettingsGroup title={copy.display} description={copy.legend}>
+        <SegmentRow
+          testID={`${testID}-side`}
+          label={copy.side}
+          value={settings.side}
+          options={SIDES}
+          optionLabels={copy.sides}
+          disabled={isLocked}
+          onChange={(side) => handleSettingsChange({ side })}
+        />
+        {settings.layout === 'dock' ? (
+          <Row label={copy.width} isDimmed={isLocked}>
+            <SettingsSelect
+              testID={`${testID}-width`}
+              title={copy.width}
+              value={String(settings.widthPercent)}
+              options={WIDTH_VALUES}
+              optionLabels={WIDTH_LABELS}
+              disabled={isLocked}
+              onChange={(value) =>
+                handleSettingsChange({ widthPercent: Number(value) })
+              }
+            />
+          </Row>
+        ) : null}
         <Row
           label={copy.grouping}
           description={copy.groupingHint}
@@ -784,27 +692,6 @@ function PerpLiquidationMapSettingsSection({
           />
         </Row>
         <SwitchRow
-          testID={`${testID}-cumulative`}
-          label={copy.cumulative}
-          description={copy.cumulativeHint}
-          value={settings.cumulative}
-          disabled={isLocked}
-          onChange={(cumulative) => handleSettingsChange({ cumulative })}
-        />
-        {settings.cumulative ? (
-          <SegmentRow
-            testID={`${testID}-cumulative-style`}
-            label={copy.cumulativeStyle}
-            value={settings.cumulativeStyle}
-            options={CUMULATIVE_STYLES}
-            optionLabels={copy.cumulativeStyles}
-            disabled={isLocked}
-            onChange={(cumulativeStyle) =>
-              handleSettingsChange({ cumulativeStyle })
-            }
-          />
-        ) : null}
-        <SwitchRow
           testID={`${testID}-tooltip`}
           label={copy.tooltip}
           description={copy.tooltipHint}
@@ -812,30 +699,35 @@ function PerpLiquidationMapSettingsSection({
           disabled={isLocked}
           onChange={(tooltip) => handleSettingsChange({ tooltip })}
         />
-        <SegmentRow
-          testID={`${testID}-palette`}
-          label={copy.colors}
-          value={settings.palette}
-          options={PALETTES}
-          optionLabels={copy.palettes}
-          // Each palette shows its own two colors.
-          renderOptionLabel={(palette, { color }) => (
-            <XStack gap="$1.5" alignItems="center">
-              <XStack gap="$0.5">
-                <ColorDot color={paletteColors[palette].longColor} />
-                <ColorDot color={paletteColors[palette].shortColor} />
-              </XStack>
-              <SizableText size="$bodyMdMedium" color={color} numberOfLines={1}>
-                {copy.palettes[palette]}
-              </SizableText>
-            </XStack>
-          )}
-          disabled={isLocked}
-          onChange={(palette) => handleSettingsChange({ palette })}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title={copy.tools} showDivider={false}>
+        {/* Ribbons have no cumulative curve or per-bar change markers. */}
+        {isRibbon ? null : (
+          <>
+            <SegmentRow
+              testID={`${testID}-cumulative-style`}
+              label={copy.cumulative}
+              description={copy.cumulativeHint}
+              value={settings.cumulative ? settings.cumulativeStyle : 'off'}
+              options={CUMULATIVE_STYLES}
+              optionLabels={copy.cumulativeStyles}
+              disabled={isLocked}
+              onChange={(style) =>
+                handleSettingsChange(
+                  style === 'off'
+                    ? { cumulative: false }
+                    : { cumulative: true, cumulativeStyle: style },
+                )
+              }
+            />
+            <SwitchRow
+              testID={`${testID}-changes`}
+              label={copy.changes}
+              description={copy.changesHint}
+              value={settings.changes}
+              disabled={isLocked}
+              onChange={(changes) => handleSettingsChange({ changes })}
+            />
+          </>
+        )}
         <SwitchRow
           testID={`${testID}-what-if`}
           label={copy.whatIf}
@@ -843,14 +735,6 @@ function PerpLiquidationMapSettingsSection({
           value={settings.whatIf}
           disabled={isLocked}
           onChange={(whatIf) => handleSettingsChange({ whatIf })}
-        />
-        <SwitchRow
-          testID={`${testID}-changes`}
-          label={copy.changes}
-          description={copy.changesHint}
-          value={settings.changes}
-          disabled={isLocked}
-          onChange={(changes) => handleSettingsChange({ changes })}
         />
       </SettingsGroup>
     </YStack>
