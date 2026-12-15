@@ -7,6 +7,7 @@ import { EModalSignatureConfirmRoutes } from '@onekeyhq/shared/src/routes';
 import {
   INVOICE,
   LNURL,
+  TESTNET_INVOICE,
 } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 
 import ProviderApiWebln from './ProviderApiWebln';
@@ -30,7 +31,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 
-function setup() {
+function setup(networkId = getNetworkIdsMap().lightning) {
   const openModal = jest.fn().mockResolvedValue('hash');
   const provider = new ProviderApiWebln({
     backgroundApi: {
@@ -39,7 +40,7 @@ function setup() {
           {
             accountInfo: {
               accountId: 'account',
-              networkId: getNetworkIdsMap().lightning,
+              networkId,
             },
           },
         ],
@@ -94,6 +95,35 @@ describe('WebLN payment methods', () => {
       code: web3Errors.rpc.invalidInput().code,
     });
     expect(openModal).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['mainnet connection with testnet invoice', 'lightning', TESTNET_INVOICE],
+    ['testnet connection with mainnet invoice', 'tlightning', INVOICE],
+  ] as const)(
+    'rejects %s before opening a payment modal',
+    async (_label, networkKey, input) => {
+      const { call, openModal } = setup(getNetworkIdsMap()[networkKey]);
+      await expect(call('sendPayment', input)).rejects.toMatchObject({
+        code: web3Errors.rpc.invalidInput().code,
+      });
+      expect(openModal).not.toHaveBeenCalled();
+    },
+  );
+
+  it('opens the BOLT11 modal for a testnet invoice on a testnet connection', async () => {
+    const { call, openModal } = setup(getNetworkIdsMap().tlightning);
+    await expect(call('sendPayment', TESTNET_INVOICE)).resolves.toEqual({
+      preimage: 'preimage',
+    });
+    expect(openModal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: expect.objectContaining({
+          paymentRequest: TESTNET_INVOICE,
+          networkId: getNetworkIdsMap().tlightning,
+        }),
+      }),
+    );
   });
 
   it.each([INVOICE, `lightning:${INVOICE.toUpperCase()}`])(

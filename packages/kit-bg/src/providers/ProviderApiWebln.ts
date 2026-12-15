@@ -6,6 +6,7 @@ import {
   backgroundClass,
   providerApiMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -170,7 +171,12 @@ class ProviderApiWebln extends ProviderApiBase {
     const input = (request.data as IJsonRpcRequest)?.params;
     if (typeof input !== 'string') throw web3Errors.rpc.invalidInput();
     const paymentRequest = normalizeLightningInput(input);
-    if (!getLightningInvoiceNetwork(paymentRequest)) {
+    const invoiceNetwork = getLightningInvoiceNetwork(paymentRequest);
+    const { lightning, tlightning } = getNetworkIdsMap();
+    if (
+      !invoiceNetwork ||
+      networkId !== (invoiceNetwork === 'testnet' ? tlightning : lightning)
+    ) {
       throw web3Errors.rpc.invalidInput();
     }
     try {
