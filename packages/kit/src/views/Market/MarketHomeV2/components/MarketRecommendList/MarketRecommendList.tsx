@@ -22,6 +22,16 @@ function getTokenKey(token: { chainId: string; contractAddress: string }) {
   return `${token.chainId}:${token.contractAddress}`;
 }
 
+function getRecommendTokenIdentitySignature(token: IMarketBasicConfigToken) {
+  return JSON.stringify([
+    token.chainId,
+    token.contractAddress,
+    token.assetId?.trim() ?? '',
+    token.stockId?.trim() ?? '',
+    token.isNative ?? null,
+  ]);
+}
+
 interface IMarketRecommendListProps {
   recommendedTokens: IMarketBasicConfigToken[];
   maxSize?: number;
@@ -66,7 +76,7 @@ export function MarketRecommendList({
     [uniqueTokens, maxSize],
   );
   const defaultTokensKey = useMemo(
-    () => defaultTokens.map(getTokenKey).join('\n'),
+    () => defaultTokens.map(getRecommendTokenIdentitySignature).join('\n'),
     [defaultTokens],
   );
   const defaultTokensRef = useRef(defaultTokens);

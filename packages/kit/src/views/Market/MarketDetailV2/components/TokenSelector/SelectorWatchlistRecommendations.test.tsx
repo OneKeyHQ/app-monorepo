@@ -205,7 +205,12 @@ it('preserves user recommendation selection across equivalent config refreshes',
   fireEvent.click(screen.getByRole('button', { name: 'T1' }));
   expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
 
-  mockRecommendedTokens = mockTokens.map((token) => ({ ...token }));
+  mockRecommendedTokens = mockTokens.map((token, index) => ({
+    ...token,
+    name: `Refreshed Token ${index}`,
+    symbol: `R${index}`,
+    logo: `https://example.com/logo-${index}.png`,
+  }));
   rerender(<SelectorWatchlistRecommendations />);
   expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
 
@@ -222,3 +227,31 @@ it('preserves user recommendation selection across equivalent config refreshes',
   rerender(<SelectorWatchlistRecommendations />);
   expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(8);
 });
+
+it.each([
+  {
+    field: 'assetId',
+    patch: { assetId: 'ethereum' },
+  },
+  {
+    field: 'stockId',
+    patch: { stockId: 'AAPL' },
+  },
+  {
+    field: 'isNative',
+    patch: { isNative: true },
+  },
+])(
+  'resets recommendation selection when $field changes for the same chain/address',
+  ({ patch }) => {
+    const { rerender } = render(<SelectorWatchlistRecommendations />);
+    fireEvent.click(screen.getByRole('button', { name: 'T1' }));
+    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+    mockRecommendedTokens = mockTokens.map((token, index) =>
+      index === 1 ? { ...token, ...patch } : { ...token },
+    );
+    rerender(<SelectorWatchlistRecommendations />);
+    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(8);
+  },
+);
