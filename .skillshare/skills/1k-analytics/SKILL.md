@@ -1,6 +1,7 @@
 ---
 name: 1k-analytics
-description: OneKey analytics and server event tracking with LogToServer, logger scopes/scenes, and business metrics. Use for 埋点, analytics, or tracking events.
+description: OneKey analytics and server event tracking (LogToServer, logger scopes/scenes, business metrics) for 埋点/tracking.
+disable-model-invocation: true
 allowed-tools: Read, Grep, Glob
 ---
 
@@ -70,8 +71,3 @@ defaultLogger.myScope.myScene.myEventName({ key: 'foo', value: 'bar' });
 | `@LogToConsole()` | Console only                           | Dev-time debugging                       |
 
 Stack decorators for dual logging: `@LogToServer()` + `@LogToLocal()`.
-
-## Related Skills
-
-- `/1k-architecture` — Import hierarchy rules (logger is in `@onekeyhq/shared`)
-- `/1k-coding-patterns` — TypeScript and React conventions

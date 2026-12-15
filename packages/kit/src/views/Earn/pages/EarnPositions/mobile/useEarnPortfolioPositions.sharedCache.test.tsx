@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 
 import { act, renderHook } from '@testing-library/react-native';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { Provider, atom, createStore, useAtom } from 'jotai';
 
 function deferred<T>() {
