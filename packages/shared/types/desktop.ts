@@ -4,6 +4,15 @@ import type { IFetchStreamRequester } from './fetchStream';
 import type { ILocaleSymbol } from '../src/locale';
 import type { ITrayAction, ITrayData } from '../src/types/desktop/tray';
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
+import type { Contexts } from '@sentry/core';
+import type { Systeminformation } from 'systeminformation';
+
+export type IDesktopSystemInfo = {
+  system: Systeminformation.SystemData;
+  cpu: Systeminformation.CpuData;
+  os: Systeminformation.OsData;
+  sentryContexts: Contexts | undefined;
+};
 
 export type IPrefType =
   | 'default'
