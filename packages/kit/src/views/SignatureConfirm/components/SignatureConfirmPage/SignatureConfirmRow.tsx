@@ -549,6 +549,8 @@ const FIELD_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
 // The library's medium field; in the desktop modal, its small one.
 const FIELD_HEIGHT = { medium: 36, small: 28 } as const;
+// The label's line ($bodyMd), which stands level with the field's text.
+const FIELD_LABEL_LINE = 20;
 
 // A field of the confirm page (the custom fee's, the nonce): what it is at the left, its value at the right in the
 // library's own field, so it reads, takes focus and shows an error as every field in the app does. What stands in its
@@ -603,12 +605,12 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   // An error's red is the library's own; a warning's amber is this row's.
   const edgeColor = !hasError && alert ? '$borderCaution' : undefined;
   const column = useContext(LabelColumnContext);
-  // The label stays level with the field however far the words under the field run.
+  // The label stands level with the field's text, the words under it (the current nonce) hanging below, however far
+  // the words under the field run (OK-69307).
   const labelNode = (
     <YStack
       flexShrink={1}
-      minHeight={FIELD_HEIGHT[fieldSize]}
-      justifyContent="center"
+      pt={(FIELD_HEIGHT[fieldSize] - FIELD_LABEL_LINE) / 2}
       gap="$0.5"
     >
       {labelTooltip ? (
@@ -652,7 +654,14 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
       ) : (
         labelNode
       )}
-      <YStack gap="$1.5" width={width}>
+      {/* The field keeps its width; what is said under it takes the rest of the row, so a warning reads in a line or two
+      rather than a word a line in the field's width (OK-69307). */}
+      <YStack
+        gap="$1.5"
+        flex={1}
+        minWidth={width}
+        alignItems={column ? 'flex-start' : 'flex-end'}
+      >
         <Input
           ref={(element: IInputRef | null) => {
             inputRef.current = element;
