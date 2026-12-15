@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars, import/first */
 import '@onekeyhq/components/src/hocs/Provider/web-fonts.css';
 import '@onekeyhq/shared/src/web/index.css';
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { KitProvider as IKitProvider } from '@onekeyhq/kit';
 
@@ -122,20 +122,15 @@ if (process.env.NODE_ENV !== 'production') {
   });
 }
 
-// cspell:ignore Agentation
-const AgentationDev =
-  process.env.NODE_ENV !== 'production'
-    ? lazy(() => import('agentation').then((m) => ({ default: m.Agentation })))
-    : () => null;
-
-// Runs at module load so splash is gone before React mounts.
-if (
-  typeof globalThis !== 'undefined' &&
+const isTrayPanel =
   typeof globalThis.location !== 'undefined' &&
-  new URLSearchParams(globalThis.location.search).get('render') === 'tray'
-) {
-  const splash = document.querySelector('.onekey-index-html-preload-image');
-  if (splash) splash.remove();
+  new URLSearchParams(globalThis.location.search).get('render') === 'tray';
+
+if (isTrayPanel && typeof globalThis.document !== 'undefined') {
+  // Remove the splash before React mounts.
+  globalThis.document
+    .querySelector('.onekey-index-html-preload-image')
+    ?.remove();
 }
 
 function TrayPanelApp() {
@@ -183,11 +178,6 @@ function TrayPanelApp() {
 }
 
 export default function App(props: ComponentProps<typeof IKitProvider>) {
-  const isTrayPanel =
-    typeof globalThis !== 'undefined' &&
-    typeof globalThis.location !== 'undefined' &&
-    new URLSearchParams(globalThis.location.search).get('render') === 'tray';
-
   if (isTrayPanel) {
     return <TrayPanelApp />;
   }
@@ -200,16 +190,9 @@ export default function App(props: ComponentProps<typeof IKitProvider>) {
     debugLandingLog('App render');
   }
   return (
-    <>
-      <ErrorBoundarySimple>
-        <KitProvider {...props} />
-      </ErrorBoundarySimple>
-      {process.env.NODE_ENV !== 'production' ? (
-        <Suspense>
-          <AgentationDev endpoint="http://localhost:4747" />
-        </Suspense>
-      ) : null}
-    </>
+    <ErrorBoundarySimple>
+      <KitProvider {...props} />
+    </ErrorBoundarySimple>
   );
 }
 // export default KitProvider;

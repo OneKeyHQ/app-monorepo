@@ -188,7 +188,7 @@ describe('keepFailedVaultPositions', () => {
     expect(kept.protocolSummaries).toHaveLength(1);
   });
 
-  it('retains one generation of the failed desktop vault across repeated partial responses', () => {
+  it('retains one generation of a failed vault across repeated partial responses', () => {
     const old = {
       ...previous.positions['evm--1'][0],
       rewards: [
@@ -207,23 +207,14 @@ describe('keepFailedVaultPositions', () => {
     const preserved = keepFailedVaultPositions({
       previous: { ...previous, positions: { 'evm--1': [old] } },
       response: partial,
-      keepVaultSnapshot: true,
     });
     expect(preserved.positions['evm--1']).toEqual([fresh, old]);
     expect(
-      keepFailedVaultPositions({
-        previous: preserved,
-        response: partial,
-        keepVaultSnapshot: true,
-      }),
+      keepFailedVaultPositions({ previous: preserved, response: partial }),
     ).toEqual(preserved);
     const recovered = { ...partial, errors: [] };
     expect(
-      keepFailedVaultPositions({
-        previous: preserved,
-        response: recovered,
-        keepVaultSnapshot: true,
-      }),
+      keepFailedVaultPositions({ previous: preserved, response: recovered }),
     ).toBe(recovered);
   });
 

@@ -41,6 +41,7 @@ const mockPushModal = jest.fn<
 >();
 let mockRoute: { params: Record<string, unknown> };
 let mockFocused = true;
+const mockIsEarnDesktopDesign = false;
 const mockRouteContext = createContext<typeof mockRoute | undefined>(undefined);
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -54,24 +55,37 @@ jest.mock('@onekeyhq/components', () => {
   const { useDeferredPromise } = jest.requireActual<
     typeof import('../../../../../../components/src/hooks/useDeferredPromise')
   >('../../../../../../components/src/hooks/useDeferredPromise');
-  const Box = ({ children }: { children?: import('react').ReactNode }) => (
-    <div>{children}</div>
-  );
+  const Box = ({
+    children,
+    testID,
+  }: {
+    children?: import('react').ReactNode;
+    testID?: string;
+  }) => <div data-testid={testID}>{children}</div>;
   return {
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => () => undefined,
     useDeferredPromise,
     useNetInfo: () => ({ isRawInternetReachable: true }),
     Spinner: () => <div data-testid="task-loading" />,
+    Toast: { error: jest.fn() },
+    Dialog: { show: jest.fn() },
     YStack: Box,
+    XStack: Box,
     SizableText: Box,
     Button: ({
       children,
       onPress,
+      testID,
     }: {
       children?: import('react').ReactNode;
       onPress?: () => void;
-    }) => <button onClick={onPress}>{children}</button>,
+      testID?: string;
+    }) => (
+      <button data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ),
     Page: Object.assign(Box, { Header: () => null, Body: Box }),
     Notice: ({ action }: { action?: { onPrimaryPress?: () => void } }) => (
       <button data-testid="stake-assets-retry" onClick={action?.onPrimaryPress}>
@@ -163,6 +177,14 @@ jest.mock('../../../Earn/EarnProviderMirror', () => ({
   }: {
     children?: import('react').ReactNode;
   }) => children,
+}));
+// The jest components stub has no layout hooks: the page reads the phone
+// design unless a test says otherwise
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout')
+  >('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout'),
+  useIsEarnDesktopDesign: () => mockIsEarnDesktopDesign,
 }));
 jest.mock('../../hooks/useEtherFiStakeApproval', () => ({
   useEtherFiStakeApproval: (params: unknown) => mockStakeApproval(params),

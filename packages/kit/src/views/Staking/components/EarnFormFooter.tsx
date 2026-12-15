@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { createContext, useContext, useRef, useState } from 'react';
 
 import {
+  Button,
   HeightTransition,
   Page,
   Stack,
@@ -9,6 +10,11 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IButtonProps, IXStackProps } from '@onekeyhq/components';
+
+import { EarnWaysRow } from '../../Earn/components/EarnWaysRow';
+import { EarnGuideFooterSlotContext } from '../../Earn/components/phoneGuide/earnGuideFooterSlot';
+import { EarnPhoneGuideCard } from '../../Earn/components/phoneGuide/EarnPhoneGuideCard';
+import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
 
 import { EarnFooterFade } from './EarnFooterFade';
 import { EARN_BUTTON_LOOK_TRANSITION } from './UniversalStake/EarnFormSummary';
@@ -37,12 +43,20 @@ export const EARN_HALF_BUTTON: IButtonProps = {
   flexBasis: 0,
 };
 
+// The guide's pointer at the wide window's button: the card stands 12 px
+// over the footer's edge, the 50 px button's middle 37 px over it
+const GUIDE_ARROW_BOTTOM = 19;
+
 // The steps above the button come and go as its words change (an amount
 // that needs an approval, a token picked in Pay with), as the form's rows do
 const PATH_EASE_MS = 200;
-// In the column of the rows' text above it (the summary's inset), close
-// over the button it explains
+// In the column of the rows' text above it (the summary's inset: the
+// amount box's own 14 px), close over the button it explains
 const PATH_INSET = '$3.5';
+// A row over the button where the footer does not hold the form's own 20 px
+// padding: that padding and the 14 px the form's rows and the amount box's
+// words are inset by, so the row lines up with them
+export const EARN_FOOT_ROW_INSET = 34;
 
 // The steps above the button, easing in and out: they stay drawn while
 // their space closes
@@ -87,19 +101,35 @@ export function EarnFormFooter({
   animateProgress = true,
   confirmText,
   confirmButtonProps,
+  secondaryAction,
   keyboardStage,
   extraContent,
+  keypadZone,
 }: {
   isInModalContext: boolean;
   progress?: ReactNode;
   animateProgress?: boolean;
   confirmText?: string;
   confirmButtonProps: IButtonProps;
+  // A second way beside the button, as wide as it (Receive beside Buy)
+  secondaryAction?: {
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+    loading?: boolean;
+  };
   keyboardStage?: ReactNode;
   extraContent?: ReactNode;
+  // The in-app keypad's zone (Send's), given the button: in the modal's
+  // footer the button then shares one slot with the quick amounts, over
+  // the keys
+  keypadZone?: (action: ReactNode) => ReactNode;
 }) {
   const isInline = useIsEarnActionInline(isInModalContext);
   const placement = useContext(EarnFormActionPlacementContext);
+  const maxContentWidth = useContext(EarnPhoneContentWidthContext);
+  // The Earn guide's step card and ways row at the button (D121 to D124)
+  const guideSlot = useContext(EarnGuideFooterSlotContext);
   const isWide = typeof placement === 'number';
   // Every form's button eases between its looks, the loading form's too:
   // the footer that follows it reuses the same button, which must not take
@@ -107,11 +137,31 @@ export function EarnFormFooter({
   const buttonProps: IButtonProps = {
     ...EARN_BUTTON_LOOK_TRANSITION,
     ...confirmButtonProps,
-    w: '100%',
+    ...(secondaryAction ? { flex: 1 } : { w: '100%' }),
   };
+  const renderSecondary = (extra?: IButtonProps) =>
+    secondaryAction ? (
+      <Button
+        testID="earn-form-secondary-action"
+        flex={1}
+        size="large"
+        {...extra}
+        disabled={secondaryAction.disabled}
+        loading={secondaryAction.loading}
+        onPress={secondaryAction.onPress}
+      >
+        {secondaryAction.label}
+      </Button>
+    ) : undefined;
   if (isInline) {
     return (
       <YStack bg="$bgApp">
+        {guideSlot?.card ? (
+          <YStack pb="$3">
+            <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
+          </YStack>
+        ) : null}
+        {guideSlot?.ways ? <EarnWaysRow ways={guideSlot.ways} pb="$3" /> : null}
         {extraContent}
         <FooterPath progress={progress} animate={animateProgress}>
           {(path) => (
@@ -123,6 +173,7 @@ export function EarnFormFooter({
         <Page.FooterActions
           p={0}
           onConfirmText={confirmText}
+          cancelButton={renderSecondary()}
           buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
             ...buttonProps,
@@ -133,15 +184,20 @@ export function EarnFormFooter({
       </YStack>
     );
   }
-  let footerPaddingBottom: '$2.5' | '$3' | undefined;
-  if (isWide) {
-    footerPaddingBottom = '$2.5';
-  } else if (placement === 'fixed') {
-    footerPaddingBottom = '$3';
-  }
+  // The button 12 px over the window's edge (D200, D400: at 578 of 640)
+  const footerPaddingBottom =
+    isWide || placement === 'fixed' ? '$3' : undefined;
   const actions = (
     <EarnFooterFade>
       <YStack bg="$bgApp">
+        {guideSlot?.card && !isWide ? (
+          <YStack px="$5" pt="$3">
+            <EarnPhoneGuideCard {...guideSlot.card} arrow="down" fill />
+          </YStack>
+        ) : null}
+        {guideSlot?.ways ? (
+          <EarnWaysRow ways={guideSlot.ways} px="$5" pt="$3" />
+        ) : null}
         {extraContent}
         <FooterPath progress={progress} animate={animateProgress}>
           {(path) => (
@@ -150,32 +206,67 @@ export function EarnFormFooter({
             </Stack>
           )}
         </FooterPath>
-        <Page.FooterActions
-          pb={footerPaddingBottom}
-          onConfirmText={confirmText}
-          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-          confirmButtonProps={{
-            ...buttonProps,
-            size: 'large',
-            ...(isWide ? { minHeight: 50 } : undefined),
-          }}
-        />
+        {keypadZone ? (
+          keypadZone(
+            <Page.FooterActions
+              onConfirmText={confirmText}
+              cancelButton={renderSecondary()}
+              buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
+              confirmButtonProps={{ ...buttonProps, size: 'large' }}
+            />,
+          )
+        ) : (
+          <Page.FooterActions
+            pb={footerPaddingBottom}
+            onConfirmText={confirmText}
+            cancelButton={renderSecondary(
+              isWide ? { minHeight: 50 } : undefined,
+            )}
+            buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
+            confirmButtonProps={{
+              ...buttonProps,
+              size: 'large',
+              ...(isWide ? { minHeight: 50 } : undefined),
+            }}
+          />
+        )}
       </YStack>
       {keyboardStage}
     </EarnFooterFade>
   );
+  let footer = actions;
+  if (isWide) {
+    footer = (
+      <XStack>
+        <YStack flex={1} minWidth={0}>
+          {actions}
+        </YStack>
+        <Stack w={placement} flexShrink={0} position="relative">
+          {/* Beside the button, over the offers' column, pointing at it */}
+          {guideSlot?.card ? (
+            <Stack position="absolute" left="$3" bottom="$3" zIndex={1}>
+              <EarnPhoneGuideCard
+                {...guideSlot.card}
+                arrow="left"
+                arrowOffset={GUIDE_ARROW_BOTTOM}
+              />
+            </Stack>
+          ) : null}
+        </Stack>
+      </XStack>
+    );
+  } else if (maxContentWidth) {
+    footer = (
+      <YStack w="100%" maxWidth={maxContentWidth} alignSelf="center">
+        {actions}
+      </YStack>
+    );
+  }
   return (
-    <Page.Footer>
-      {isWide ? (
-        <XStack>
-          <YStack flex={1} minWidth={0}>
-            {actions}
-          </YStack>
-          <Stack w={placement} flexShrink={0} />
-        </XStack>
-      ) : (
-        actions
-      )}
+    // The keypad never raises the system keyboard, yet iOS reports one for
+    // a focused field the page has typed into; it must not lift the footer
+    <Page.Footer disableKeyboardAnimation={Boolean(keypadZone)}>
+      {footer}
     </Page.Footer>
   );
 }

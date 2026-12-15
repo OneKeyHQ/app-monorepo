@@ -196,6 +196,9 @@ export type IDecodedTx = {
 
   isPsbt?: boolean;
   isCustomHexData?: boolean;
+  // It gives another address control of the account or of one of its token accounts (Tron's permission update,
+  // Solana's assign or token-account owner change). The server reads neither.
+  handsOverAccount?: boolean;
 };
 
 export type IDecodedTxActionBase = {

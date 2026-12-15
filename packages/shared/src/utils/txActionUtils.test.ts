@@ -99,6 +99,21 @@ describe('txActionUtils', () => {
     ]);
   });
 
+  it('names the asset each line moves as the decoder read it', () => {
+    const components =
+      convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+        decodedTx: buildDecodedTx([buildTransfer('0xrecipient1')]),
+        unsignedTx: {} as never,
+      });
+
+    expect(
+      components.find(
+        (component): component is IDisplayComponentInternalAssets =>
+          component.type === EParseTxComponentType.InternalAssets,
+      ),
+    ).toMatchObject({ tokenIdOnNetwork: '0x2::sui::SUI', isNative: true });
+  });
+
   it('deduplicates repeated outgoing recipients', () => {
     const components =
       convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({

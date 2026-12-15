@@ -32,6 +32,7 @@ import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { HostDocumentProvider } from '@onekeyhq/shared/src/hostDocument';
 import {
   createLazyModuleComponent,
   preloadLazyComponents,
@@ -404,9 +405,10 @@ function DialogFrame({
     (boundedSheetLayout || isNativeCentered) && platformEnv.isNative;
   const hasFixedHeaderFooter =
     isBoundedDialogLayout &&
-    fixedHeaderFooterHeight !== undefined &&
-    Number.isFinite(fixedHeaderFooterHeight) &&
-    fixedHeaderFooterHeight > 0;
+    (fixedHeaderFooterHeight === 'auto' ||
+      (typeof fixedHeaderFooterHeight === 'number' &&
+        Number.isFinite(fixedHeaderFooterHeight) &&
+        fixedHeaderFooterHeight > 0));
   // Header-only drag (OK-61140): the sheet's own frame drag is switched off,
   // so a scrollable body scrolls natively with no hand-off to the sheet, and
   // the grabber + title row (HeaderDragZone) carry a pan of their own that
@@ -943,6 +945,7 @@ function dialogShow({
   onCloseStart,
   dialogContainer,
   portalContainer,
+  hostDocument,
   ...props
 }: IDialogShowFunctionProps): IDialogInstance {
   assertOverlayProps('Dialog.show', props);
@@ -976,11 +979,17 @@ function dialogShow({
       ? undefined
       : props.overlayPage;
 
+  // The window it shows in can close under it.
+  const hostWindow = hostDocument?.defaultView;
+  const closeWithHostWindow = () => void dialogInstance?.close();
+  hostWindow?.addEventListener('pagehide', closeWithHostWindow, { once: true });
+
   const finalize = (extra?: { flag?: string }) => {
     if (finalized) {
       return;
     }
     finalized = true;
+    hostWindow?.removeEventListener('pagehide', closeWithHostWindow);
     instanceRef = undefined;
     portalRef?.current.destroy();
     portalRef = undefined;
@@ -1083,7 +1092,13 @@ function dialogShow({
     current: renderToContainer(
       portalContainer ??
         EPortalContainerConstantName.FULL_WINDOW_OVERLAY_PORTAL,
-      element,
+      hostDocument ? (
+        <HostDocumentProvider value={hostDocument}>
+          {element}
+        </HostDocumentProvider>
+      ) : (
+        element
+      ),
       overlayPage,
       () => {
         if (

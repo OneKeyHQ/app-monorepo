@@ -145,6 +145,8 @@ export const {
 });
 
 export interface ISpotAssetCtxEntry {
+  // Only from the last full context frame. Trading markPx may fall back to allMids.
+  valuationMarkPx?: string;
   markPx: string;
   prevDayPx?: string;
   dayNtlVlm?: string;

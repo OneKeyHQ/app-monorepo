@@ -12,6 +12,7 @@ import {
   FooterActions,
   FooterCancelButton,
   FooterConfirmButton,
+  usePageNavigation,
 } from './PageFooterActions';
 import { PageHeader } from './PageHeader';
 import { PageLifeCycle } from './PageLifeCycle';
@@ -34,6 +35,7 @@ function PageProvider({
   children,
   scrollEnabled = false,
   scrollProps = DEFAULT_SCROLL_PROPS,
+  scrollFollowsKeyboard,
   safeAreaEnabled = true,
   fullPage,
   testID,
@@ -58,12 +60,19 @@ function PageProvider({
     () => ({
       scrollEnabled,
       scrollProps,
+      scrollFollowsKeyboard,
       safeAreaEnabled,
       footerRef,
       closeExtraRef,
       pagePortalId,
     }),
-    [pagePortalId, safeAreaEnabled, scrollEnabled, scrollProps],
+    [
+      pagePortalId,
+      safeAreaEnabled,
+      scrollEnabled,
+      scrollFollowsKeyboard,
+      scrollProps,
+    ],
   );
 
   const isEnablePageLifeCycle =
@@ -113,5 +122,6 @@ export const Page = withStaticProperties(PageProvider, {
 });
 
 export * from './hooks';
+export { usePageNavigation };
 
 export * from './iPadModalPageContext';

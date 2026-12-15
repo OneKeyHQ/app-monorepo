@@ -119,6 +119,17 @@ import {
   isInactiveHardwareWalletAccount,
   isSupportedCloudSyncDataType,
 } from './cloudSyncCheckUtils';
+import {
+  extractSafeCloudSyncErrorInfo,
+  extractSafeReconciliationContractFields,
+  logCloudSyncApplyTiming,
+  logCloudSyncCheckFailed,
+  logCloudSyncCheckSummary,
+  logCloudSyncReconciliationException,
+  logCloudSyncReconciliationFinished,
+  summarizeCloudSyncCheckResponse,
+  summarizeCloudSyncServerItems,
+} from './cloudSyncDiagnosticLog';
 import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManager/CloudSyncFlowManagerAccount';
 import { CloudSyncFlowManagerAddressBook } from './CloudSyncFlowManager/CloudSyncFlowManagerAddressBook';
 import { CloudSyncFlowManagerBotWallet } from './CloudSyncFlowManager/CloudSyncFlowManagerBotWallet';
@@ -1330,30 +1341,44 @@ class ServicePrimeCloudSync extends ServiceBase {
     const startedWall = Date.now();
     const isKeylessCheck =
       (await this.getActiveSyncMode()) === ECloudSyncMode.Keyless;
-    if (isKeylessCheck) {
-      const checkResult = await this.apiCheckServerStatusKeyless({
-        postData,
-        requestOptions: {
-          signal: requestOptions.signal,
-          timeout: requestOptions.timeout,
-        },
+    try {
+      if (isKeylessCheck) {
+        const checkResult = await this.apiCheckServerStatusKeyless({
+          postData,
+          requestOptions: {
+            signal: requestOptions.signal,
+            timeout: requestOptions.timeout,
+          },
+        });
+        response = checkResult.response;
+        pwdHash = checkResult.pwdHash;
+      } else {
+        const client = await this.backgroundApi.servicePrime.getPrimeClient();
+        ({ masterPasswordUUID } = await primeMasterPasswordPersistAtom.get());
+        // TODO: server needs to filter data based on the submitted localData, not all data
+        response = await client.post<
+          IApiClientResponse<ICloudSyncCheckServerStatusResult>
+        >(
+          '/prime/v1/sync/check',
+          {
+            ...postData,
+            pwdHash: masterPasswordUUID,
+          },
+          { signal: requestOptions.signal, timeout: requestOptions.timeout },
+        );
+      }
+    } catch (error) {
+      logCloudSyncCheckFailed({
+        isFullDBChecking: Boolean(isFullDBChecking),
+        isKeylessCheck,
+        reconciliationRequested: Boolean(requestOptions.reconciliation),
+        durationMs: Math.max(0, Date.now() - startedWall),
+        timeoutMs: requestOptions.timeout,
+        localItemCount: items.length,
+        aborted: Boolean(requestOptions.signal?.aborted),
+        ...extractSafeCloudSyncErrorInfo(error),
       });
-      response = checkResult.response;
-      pwdHash = checkResult.pwdHash;
-    } else {
-      const client = await this.backgroundApi.servicePrime.getPrimeClient();
-      ({ masterPasswordUUID } = await primeMasterPasswordPersistAtom.get());
-      // TODO: server needs to filter data based on the submitted localData, not all data
-      response = await client.post<
-        IApiClientResponse<ICloudSyncCheckServerStatusResult>
-      >(
-        '/prime/v1/sync/check',
-        {
-          ...postData,
-          pwdHash: masterPasswordUUID,
-        },
-        { signal: requestOptions.signal, timeout: requestOptions.timeout },
-      );
+      throw error;
     }
     if (requestOptions.signal?.aborted)
       throw new OneKeyLocalError('Cloud sync request was cancelled');
@@ -1454,10 +1479,23 @@ class ServicePrimeCloudSync extends ServiceBase {
 
     responseData.pwdHash =
       responseData.pwdHash || pwdHash || masterPasswordUUID || '';
+    const checkSummary = summarizeCloudSyncCheckResponse(responseData);
+    logCloudSyncCheckSummary({
+      isFullDBChecking: Boolean(isFullDBChecking),
+      isKeylessCheck,
+      reconciliationRequested: Boolean(requestOptions.reconciliation),
+      hasServerReconciliationContract: Boolean(responseData.reconciliation),
+      ...extractSafeReconciliationContractFields(responseData.reconciliation),
+      durationMs: Math.max(0, Date.now() - startedWall),
+      localItemCount: items.length,
+      onlyCheckLocalDataTypeCount: onlyCheckLocalDataType?.length ?? 0,
+      ...checkSummary,
+    });
     console.log('prime cloud sync apiCheck', {
-      diffCount: responseData.diff?.length,
-      updatedCount: responseData.updated?.length,
-      deletedCount: responseData.deleted?.length,
+      diffCount: checkSummary.diffCount,
+      updatedCount: checkSummary.updatedCount,
+      deletedCount: checkSummary.deletedCount,
+      responseDataBytes: checkSummary.responseDataBytes,
     });
     return responseData;
   }
@@ -2598,7 +2636,7 @@ class ServicePrimeCloudSync extends ServiceBase {
 
     // qr wallet sync runs before wallet & account sync so newly materialized QR
     // wallets exist locally before metadata and public account snapshots replay.
-    let qrWalletsMaterialized = false;
+    const materializedQrWalletIds = new Set<string>();
     let qrWalletsChanged = false;
     if (qrWalletItems.length && this.syncManagers.qrWallet?.syncToScene) {
       await this.syncManagers.qrWallet.syncToScene({
@@ -2607,8 +2645,10 @@ class ServicePrimeCloudSync extends ServiceBase {
         forceSync,
         isCurrent,
         ...(localOnly ? { localOnly } : {}),
-        onQrWalletsMaterialized: () => {
-          qrWalletsMaterialized = true;
+        onQrWalletsMaterialized: (walletIds) => {
+          for (const walletId of walletIds) {
+            materializedQrWalletIds.add(walletId);
+          }
         },
         onQrWalletsChanged: () => {
           qrWalletsChanged = true;
@@ -2645,8 +2685,43 @@ class ServicePrimeCloudSync extends ServiceBase {
       });
     }
 
-    if (qrWalletsMaterialized && syncCredential && activePwdHash) {
+    const acknowledgedIndexedAccountItems: IDBCloudSyncItem[] = [];
+    if (materializedQrWalletIds.size > 0 && syncCredential && activePwdHash) {
       try {
+        const materializedIndex0Keys = new Set<string>();
+        const { records: materializedWallets } =
+          await this.backgroundApi.localDb.getRecordsByIds({
+            name: ELocalDBStoreNames.Wallet,
+            ids: [...materializedQrWalletIds],
+          });
+        assertCurrent();
+        for (const wallet of materializedWallets) {
+          if (!wallet?.xfp || wallet.isMocked) continue;
+          const index0Id = accountUtils.buildIndexedAccountId({
+            walletId: wallet.id,
+            index: 0,
+          });
+          const rawKeySuffix =
+            await this.syncManagers.indexedAccount.buildSyncRawKey({
+              target: {
+                targetId: index0Id,
+                dataType: EPrimeCloudSyncDataType.IndexedAccount,
+                wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
+                indexedAccount: {
+                  id: index0Id,
+                  walletId: wallet.id,
+                  index: 0,
+                  idHash: '',
+                  name: '',
+                },
+              },
+            });
+          materializedIndex0Keys.add(
+            this.syncManagers.indexedAccount.rawKeyToHashKey(
+              `${EPrimeCloudSyncDataType.IndexedAccount} >> ${rawKeySuffix}`,
+            ),
+          );
+        }
         const { items: allStoredItems } = await this.getAllLocalSyncItems();
         assertCurrent();
         const queuedAccountIds = new Set(accountItems.map((i) => i.id));
@@ -2655,10 +2730,28 @@ class ServicePrimeCloudSync extends ServiceBase {
           if (
             stored.pwdHash !== activePwdHash ||
             stored.pendingPublicAccountDeletionAt ||
-            stored.localSceneUpdated ||
             !stored.data ||
             !stored.dataTime
           ) {
+            continue;
+          }
+          // Another same-xfp wallet may have already acknowledged an
+          // IndexedAccount name before this QR wallet materialized with a
+          // default "Account #1" row. Replay only the newly materialized QR
+          // wallets' index-0 keys so they inherit the cloud name without
+          // scanning unrelated wallets.
+          if (
+            stored.localSceneUpdated &&
+            stored.dataType === EPrimeCloudSyncDataType.IndexedAccount &&
+            !stored.isDeleted &&
+            materializedIndex0Keys.has(stored.id) &&
+            !queuedIndexedIds.has(stored.id)
+          ) {
+            queuedIndexedIds.add(stored.id);
+            acknowledgedIndexedAccountItems.push(stored);
+            continue;
+          }
+          if (stored.localSceneUpdated) {
             continue;
           }
           if (
@@ -2701,7 +2794,21 @@ class ServicePrimeCloudSync extends ServiceBase {
       ...hardwareReadScope,
     });
     assertCurrent();
-    if (accountsChanged || indexedAccountItems.length || qrWalletsChanged) {
+    if (acknowledgedIndexedAccountItems.length) {
+      await this.syncManagers.indexedAccount.syncToScene({
+        syncCredential,
+        items: acknowledgedIndexedAccountItems,
+        forceSync: true,
+        ...hardwareReadScope,
+      });
+      assertCurrent();
+    }
+    if (
+      accountsChanged ||
+      indexedAccountItems.length ||
+      acknowledgedIndexedAccountItems.length ||
+      qrWalletsChanged
+    ) {
       emitEventsStack.push(() => {
         appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
       });
@@ -2816,6 +2923,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     tieState,
     tieOrigin,
     expectedPendingItems,
+    onTiming,
   }: {
     serverItems: ICloudSyncServerItem[];
     shouldSyncToScene: boolean;
@@ -2829,6 +2937,10 @@ class ServicePrimeCloudSync extends ServiceBase {
     tieState?: IWalletTieState;
     tieOrigin?: string;
     expectedPendingItems?: ReadonlyMap<string, IDBCloudSyncItem>;
+    onTiming?: (timing: {
+      dbWriteDurationMs?: number;
+      sceneSyncDurationMs?: number;
+    }) => void;
   }) {
     const pushGeneration = this.publicAccountSnapshotImportGeneration;
     const keyGeneration = deferPushBatchLastSyncTime
@@ -2969,6 +3081,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       skipLastSyncTime,
       tieState,
       expectedPendingItems,
+      onTiming,
       allowSettledAccountHandoff:
         !config.isCloudSyncEnabled &&
         !!config.isCloudSyncEnabledKeyless &&
@@ -3321,6 +3434,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     isCurrent,
     skipLastSyncTime = false,
     tieState,
+    onTiming,
   }: {
     deletedItemIds: string[];
     requestItems: IDBCloudSyncItem[];
@@ -3330,6 +3444,10 @@ class ServicePrimeCloudSync extends ServiceBase {
     isCurrent?: () => boolean;
     skipLastSyncTime?: boolean;
     tieState?: IWalletTieState;
+    onTiming?: (timing: {
+      dbWriteDurationMs?: number;
+      sceneSyncDurationMs?: number;
+    }) => void;
   }) {
     // A bare deletion ACK only applies to the version sent in that request.
     // Preserve that version and compare it atomically inside the DB write.
@@ -3353,6 +3471,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       isCurrent,
       skipLastSyncTime,
       tieState,
+      onTiming,
     });
   }
 
@@ -3367,6 +3486,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     skipLastSyncTime = false,
     tieState,
     expectedPendingItems,
+    onTiming,
   }: {
     localItems: IDBCloudSyncItem[];
     syncCredential: ICloudSyncCredential | undefined;
@@ -3378,6 +3498,10 @@ class ServicePrimeCloudSync extends ServiceBase {
     skipLastSyncTime?: boolean;
     tieState?: IWalletTieState;
     expectedPendingItems?: ReadonlyMap<string, IDBCloudSyncItem>;
+    onTiming?: (timing: {
+      dbWriteDurationMs?: number;
+      sceneSyncDurationMs?: number;
+    }) => void;
   }) {
     const localItems = incomingItems.filter((item) =>
       isSupportedCloudSyncDataType(item.dataType),
@@ -3434,6 +3558,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
     }
     console.log('updateLocalItemsByServer', localItems.length);
+    const dbWriteStartedAt = Date.now();
     await this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
       async () => {
         // DB warm-up can await before the transaction starts. Keep the key
@@ -3452,6 +3577,9 @@ class ServicePrimeCloudSync extends ServiceBase {
         });
       },
     );
+    onTiming?.({
+      dbWriteDurationMs: Math.max(0, Date.now() - dbWriteStartedAt),
+    });
     console.log('updateLocalItemsByServer success', localItems.length);
 
     if (shouldSyncToScene && syncCredential) {
@@ -3494,6 +3622,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       };
       // Collisions go through the normal verification and matching scene;
       // their canonical DB rows change only in the Account apply transaction.
+      const sceneSyncStartedAt = Date.now();
       await this.syncToSceneWithLocalSyncItems({
         items: [...items, ...collisionCandidates],
         syncCredential,
@@ -3502,6 +3631,9 @@ class ServicePrimeCloudSync extends ServiceBase {
         onWalletNameHistoryDeferred: pushBatchIsCurrent
           ? observeWalletNameDeferred
           : onWalletNameHistoryDeferred,
+      });
+      onTiming?.({
+        sceneSyncDurationMs: Math.max(0, Date.now() - sceneSyncStartedAt),
       });
       const deletedItems = items.filter(Boolean).filter((item) => {
         if (item && item.isDeleted) {
@@ -4197,6 +4329,8 @@ class ServicePrimeCloudSync extends ServiceBase {
       ...value,
       cloudSyncReconciliation: baseline,
     }));
+    const reconciliationStartedAt = Date.now();
+    let localPoolTotalCount = 0;
     let networkRequests = 0;
     let latestItems: IDBCloudSyncItem[] = [];
     let checkRequestItems: IDBCloudSyncItem[] = [];
@@ -4307,6 +4441,7 @@ class ServicePrimeCloudSync extends ServiceBase {
               spaceId,
               read: async () => {
                 const localPool = await this.getAllLocalSyncItems();
+                localPoolTotalCount = localPool.items.length;
                 foreignDeletions = new Map(
                   localPool.items
                     .filter((item) => isForeignCloudSyncDeletion(item, spaceId))
@@ -4559,6 +4694,16 @@ class ServicePrimeCloudSync extends ServiceBase {
                     deleted: response.deleted.filter((id) => !isWithheld(id)),
                   }
                 : response;
+            const applyStartedAt = Date.now();
+            const incomingWire = [
+              ...applyResponse.diff,
+              ...applyResponse.updated,
+            ];
+            const incomingStats = summarizeCloudSyncServerItems(incomingWire);
+            let dbWriteDurationMs = 0;
+            let sceneSyncDurationMs = 0;
+            let hasDbWriteTiming = false;
+            let hasSceneSyncTiming = false;
             const work = runReconciliationApply({
               response: applyResponse,
               signal,
@@ -4581,6 +4726,16 @@ class ServicePrimeCloudSync extends ServiceBase {
                   })
                 ).records,
               readWallets: () => localDb.getAllWallets(),
+              onTiming: (timing) => {
+                if (timing.dbWriteDurationMs !== undefined) {
+                  hasDbWriteTiming = true;
+                  dbWriteDurationMs += timing.dbWriteDurationMs;
+                }
+                if (timing.sceneSyncDurationMs !== undefined) {
+                  hasSceneSyncTiming = true;
+                  sceneSyncDurationMs += timing.sceneSyncDurationMs;
+                }
+              },
               onReceipt: async (receipt) => {
                 if (
                   !isCurrent() ||
@@ -4596,7 +4751,38 @@ class ServicePrimeCloudSync extends ServiceBase {
                   skippedAccountCount: receipt.skippedAccountIds.length,
                 });
               },
-            });
+            }).then(
+              (receipt) => {
+                logCloudSyncApplyTiming({
+                  incomingCount: incomingWire.length,
+                  deletedCount: applyResponse.deleted.length,
+                  incomingDataBytes: incomingStats.totalBytes,
+                  totalDurationMs: Math.max(0, Date.now() - applyStartedAt),
+                  ...(hasDbWriteTiming ? { dbWriteDurationMs } : {}),
+                  ...(hasSceneSyncTiming ? { sceneSyncDurationMs } : {}),
+                  applied: receipt.applied,
+                  skipped: receipt.skipped,
+                  skippedAccountCount: receipt.skippedAccountIds.length,
+                  aborted: signal.aborted,
+                  failed: false,
+                });
+                return receipt;
+              },
+              (error: unknown) => {
+                logCloudSyncApplyTiming({
+                  incomingCount: incomingWire.length,
+                  deletedCount: applyResponse.deleted.length,
+                  incomingDataBytes: incomingStats.totalBytes,
+                  totalDurationMs: Math.max(0, Date.now() - applyStartedAt),
+                  ...(hasDbWriteTiming ? { dbWriteDurationMs } : {}),
+                  ...(hasSceneSyncTiming ? { sceneSyncDurationMs } : {}),
+                  aborted: signal.aborted,
+                  failed: true,
+                  ...extractSafeCloudSyncErrorInfo(error),
+                });
+                throw error;
+              },
+            );
             activeApply = work;
             return work;
           },
@@ -4655,6 +4841,40 @@ class ServicePrimeCloudSync extends ServiceBase {
           forceSceneReplay,
           networkRequests,
         });
+      const reconciliationFinishedAt = Date.now();
+      logCloudSyncReconciliationFinished({
+        status: state.status,
+        reason: state.reason ?? result.reason,
+        durationMs: Math.max(
+          0,
+          reconciliationFinishedAt - reconciliationStartedAt,
+        ),
+        requests: result.requests,
+        rounds: result.rounds,
+        received: result.received,
+        applied: result.applied,
+        uploaded: result.uploaded,
+        failures: state.failures,
+        progress: result.progress,
+        lastSummaryBytes: result.lastSummaryBytes,
+        localPoolTotalCount,
+        activeSpaceItemCount: latestItems.length,
+        foreignDeletionCount: foreignDeletions.size,
+        foreignLiveProbeCount: liveProbes.length,
+        boundedCheckUnsupported: this.boundedCheckUnsupported,
+        manualSync: Boolean(onManualResult),
+        ...(transportFailure ? { transportFailure } : {}),
+        ...(state.unfinished &&
+        state.nextRetryAt !== undefined &&
+        result.status !== 'cancelled'
+          ? {
+              nextRetryDelayMs: Math.max(
+                0,
+                state.nextRetryAt - reconciliationFinishedAt,
+              ),
+            }
+          : {}),
+      });
       let resultSaved = false;
       await primeCloudSyncPersistAtom.set((value) => {
         if (
@@ -4723,6 +4943,13 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
       return state.status === 'complete';
     } catch (error) {
+      logCloudSyncReconciliationException({
+        durationMs: Math.max(0, Date.now() - reconciliationStartedAt),
+        failures: baseline.failures + 1,
+        manualSync: Boolean(onManualResult),
+        aborted: controller.signal.aborted,
+        ...extractSafeCloudSyncErrorInfo(error),
+      });
       if (isCurrent()) {
         const failures = baseline.failures + 1;
         const nextRetryAt =

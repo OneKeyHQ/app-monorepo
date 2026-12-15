@@ -519,6 +519,8 @@ function convertAssetTransferActionToSignatureConfirmComponent({
       isNFT: send.isNFT,
       NFTType: send.NFTType,
       transferDirection: ETransferDirection.Out,
+      tokenIdOnNetwork: send.tokenIdOnNetwork,
+      isNative: send.isNative,
     };
 
     components.push(assetsComponent);
@@ -545,6 +547,8 @@ function convertAssetTransferActionToSignatureConfirmComponent({
       isNFT: receive.isNFT,
       NFTType: receive.NFTType,
       transferDirection: ETransferDirection.In,
+      tokenIdOnNetwork: receive.tokenIdOnNetwork,
+      isNative: receive.isNative,
     };
 
     components.push(assetsComponent);

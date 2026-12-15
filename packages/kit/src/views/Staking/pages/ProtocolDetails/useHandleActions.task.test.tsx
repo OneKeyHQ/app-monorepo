@@ -27,6 +27,14 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ pushModal: mockPushModal, push: mockPush }),
 }));
+const mockToastError = jest.fn<void, [unknown]>();
+jest.mock('@onekeyhq/components', () => ({
+  Toast: { error: (params: unknown) => mockToastError(params) },
+}));
+jest.mock('react-intl', () => {
+  const intl = { formatMessage: ({ id }: { id: string }) => id };
+  return { useIntl: () => intl };
+});
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -127,6 +135,56 @@ describe('cancel withdrawal confirmation', () => {
     ).rejects.toThrow('Withdrawal account changed');
     params.onSafePreSendFail?.(new Error('Withdrawal account changed'));
     await expect(params.onBeforeSend?.()).resolves.toBeUndefined();
+  });
+
+  // As any send's, a failed attempt leaves the confirmation open for another
+  it('takes a Confirm pressed again after an attempt that failed, with no toast', async () => {
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useHandleWithdraw());
+    await result.current({ ...request, onSuccess });
+    const { params } = mockPushModal.mock.calls[0][1] as {
+      params: IConfirmationParams;
+    };
+    await params.onBeforeSend?.();
+    params.onFail?.(new Error('RPC timeout'));
+    await expect(params.onBeforeSend?.()).resolves.toBeUndefined();
+    expect(mockToastError).not.toHaveBeenCalled();
+    const data: ISendTxOnSuccessData[] = [
+      {
+        signedTx: { txid: 'retry-tx', rawTx: '0x', encodedTx: null },
+        decodedTx: {
+          ...request,
+          txid: 'retry-tx',
+          status: EDecodedTxStatus.Pending,
+          owner: 'owner',
+          signer: 'owner',
+          nonce: 0,
+          actions: [],
+          extraInfo: null,
+        },
+      },
+    ];
+    await params.onSuccess(data);
+    expect(mockAddOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ txId: 'retry-tx' }),
+    );
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a cancellation closed before Confirm with no toast and no order', async () => {
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useHandleWithdraw());
+    await result.current({ ...request, onSuccess });
+    const { params } = mockPushModal.mock.calls[0][1] as {
+      params: IConfirmationParams;
+    };
+    params.onCancel?.();
+    expect(mockToastError).not.toHaveBeenCalled();
+    expect(mockAddOrder).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+    // The same action opens a new confirmation at once
+    await result.current({ ...request, onSuccess });
+    expect(mockPushModal).toHaveBeenCalledTimes(2);
   });
 
   it('accepts cancellation after a retryable confirmation precheck failure', async () => {

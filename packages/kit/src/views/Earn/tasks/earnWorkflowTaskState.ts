@@ -67,14 +67,12 @@ export type IEarnWorkflowStepPlan =
 type ISignAction = 'start' | 'retry' | 'complete' | 'skip' | 'cancel' | 'fail';
 type IExternalAction =
   | 'start'
-  | 'retry'
   | 'invoke'
   | 'accepted'
   | 'acceptedAfterInvalidation'
   | 'rejected'
   | 'cancel'
-  | 'fail'
-  | 'resolvedNotApplied';
+  | 'fail';
 type IWaitAction =
   | 'start'
   | 'retry'
@@ -202,15 +200,6 @@ function nextExternalStep(
       step: { ...step, attemptId, status: { type: 'preparing' } },
       advance: false,
     };
-  if (
-    action === 'retry' &&
-    (step.status.type === 'cancelled' || step.status.type === 'failed') &&
-    step.attemptId !== attemptId
-  )
-    return {
-      step: { ...step, attemptId, status: { type: 'preparing' } },
-      advance: false,
-    };
   if (step.attemptId !== attemptId) return undefined;
   if (action === 'invoke' && step.status.type === 'preparing')
     return { step: { ...step, status: { type: 'executing' } }, advance: false };
@@ -228,9 +217,6 @@ function nextExternalStep(
     action === 'rejected' &&
     (step.status.type === 'executing' || step.status.type === 'unknown')
   )
-    return { step: { ...step, status: { type: 'failed' } }, advance: false };
-  // Only an authoritative provider result may establish that the action was not applied.
-  if (action === 'resolvedNotApplied' && step.status.type === 'unknown')
     return { step: { ...step, status: { type: 'failed' } }, advance: false };
   if (
     (action === 'cancel' || action === 'fail') &&
@@ -392,13 +378,11 @@ export function reduceEarnWorkflowTask<TIdentity extends IEarnTaskScope>(
       if (current.confirmationCallback !== 'pending') return task;
       if (event.payload.allowanceCheckStepId) {
         const next = task.steps[task.currentStepIndex + 1];
+        // A send reported with no hash left the step cancelled
         if (
           event.payload.handoff ||
           current.kind !== 'approve' ||
-          current.status.type !== 'unknown' ||
-          current.status.txid ||
-          current.status.chainConfirmed ||
-          current.status.txidConflict ||
+          current.status.type !== 'cancelled' ||
           next?.kind !== 'wait' ||
           next.id !== event.payload.allowanceCheckStepId
         )
@@ -412,10 +396,7 @@ export function reduceEarnWorkflowTask<TIdentity extends IEarnTaskScope>(
         if (
           event.payload.handoff ||
           current.kind !== 'swap' ||
-          current.status.type !== 'unknown' ||
-          current.status.txid ||
-          current.status.chainConfirmed ||
-          current.status.txidConflict ||
+          current.status.type !== 'cancelled' ||
           next?.kind !== 'wait' ||
           next.id !== event.payload.continueAfterMissingTxid
         )
@@ -450,7 +431,11 @@ export function reduceEarnWorkflowTask<TIdentity extends IEarnTaskScope>(
         { type: 'fail', attemptId: event.attemptId },
         { lateSubmitted: current.lateSubmitted },
       );
-      if (next || current.status.type === 'unknown')
+      if (
+        next ||
+        current.status.type === 'unknown' ||
+        current.status.type === 'cancelled'
+      )
         transition = {
           step: {
             ...current,

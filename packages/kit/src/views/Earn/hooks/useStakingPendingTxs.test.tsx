@@ -1171,7 +1171,7 @@ describe('useStakingPendingTxsByInfo history verification', () => {
     });
   });
 
-  it('does not start overlapping local history reads after a timeout', async () => {
+  it('reads local history again after a read timed out, and recovers once one answers', async () => {
     backgroundMock.getAccountLocalHistoryPendingTxs.mockResolvedValue([]);
     const networkIds = ['evm--1'];
     const view = renderHook(() =>
@@ -1199,19 +1199,21 @@ describe('useStakingPendingTxsByInfo history verification', () => {
         await jest.advanceTimersByTimeAsync(15_000);
         await first;
       });
-      let second: Promise<unknown> | undefined;
+      expect(view.result.current.isPendingHistoryVerified).toBe(false);
+
+      // The hung read never answers; the next one does
+      backgroundMock.getAccountLocalHistoryPendingTxs.mockResolvedValue([]);
+      const callsBefore =
+        backgroundMock.getAccountLocalHistoryPendingTxs.mock.calls.length;
       await act(async () => {
-        second = view.result.current.refreshPending();
-        await Promise.resolve();
-      });
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(15_000);
-        await second;
+        const retry = view.result.current.refreshPending();
+        await jest.advanceTimersByTimeAsync(16_000);
+        await retry;
       });
       expect(
-        backgroundMock.getAccountLocalHistoryPendingTxs,
-      ).toHaveBeenCalledTimes(1);
-      expect(view.result.current.isPendingHistoryVerified).toBe(false);
+        backgroundMock.getAccountLocalHistoryPendingTxs.mock.calls.length,
+      ).toBeGreaterThan(callsBefore);
+      expect(view.result.current.isPendingHistoryVerified).toBe(true);
     } finally {
       view.unmount();
       jest.useRealTimers();
@@ -1462,5 +1464,171 @@ describe('useStakingPendingTxsByInfo history verification', () => {
       view.unmount();
       jest.useRealTimers();
     }
+  });
+
+  describe('networks that settle in the same read', () => {
+    const networkIds = ['evm--1', 'evm--2'];
+    const precomputed = {
+      networkAccountMap: { 'evm--1': 'active-account', 'evm--2': 'account-2' },
+      pollingIntervalsByNetwork: { 'evm--1': 0, 'evm--2': 0 },
+      accountMetaByNetwork: {
+        'evm--1': { accountId: 'active-account', accountAddress: '0x1' },
+        'evm--2': { accountId: 'account-2', accountAddress: '0x2' },
+      },
+    };
+    const pendingOn = (pendingNetworkIds: string[]) => {
+      backgroundMock.getAccountLocalHistoryPendingTxs.mockImplementation(
+        async ({ networkId }: { networkId: string }) =>
+          pendingNetworkIds.includes(networkId)
+            ? [createPendingTx(`pending-${networkId}`)]
+            : [],
+      );
+    };
+    const renderBothPending = async (
+      onRefresh: () => void,
+      onRefreshDelayMs: number,
+    ) => {
+      pendingOn(networkIds);
+      const view = renderHook(() =>
+        useStakingPendingTxsByInfo({
+          networkIds,
+          tagMatcher: pendingTagMatcher,
+          precomputed,
+          onRefresh,
+          onRefreshDelayMs,
+        }),
+      );
+      await waitFor(() => {
+        expect(view.result.current.isPendingHistoryVerified).toBe(true);
+        expect(view.result.current.pendingCount).toBe(2);
+      });
+      return view;
+    };
+
+    it('refreshes once for the whole batch', async () => {
+      const onRefresh = jest.fn();
+      const view = await renderBothPending(onRefresh, 0);
+      try {
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        expect(view.result.current.pendingCount).toBe(0);
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+      } finally {
+        view.unmount();
+      }
+    });
+
+    // QA 103: the button a transaction came from was free again while the
+    // figures on screen were still the ones from before it
+    it('reads as settling until the refresh it sets off has landed', async () => {
+      let finishRefresh = () => {};
+      const onRefresh = jest.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishRefresh = resolve;
+          }),
+      );
+      const view = await renderBothPending(onRefresh, 0);
+      try {
+        expect(view.result.current.isSettling).toBe(false);
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        expect(view.result.current.pendingCount).toBe(0);
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+        expect(view.result.current.isSettling).toBe(true);
+        await act(async () => {
+          finishRefresh();
+        });
+        expect(view.result.current.isSettling).toBe(false);
+      } finally {
+        view.unmount();
+      }
+    });
+
+    it('waits out one shared delay for the whole batch', async () => {
+      const onRefresh = jest.fn();
+      const view = await renderBothPending(onRefresh, 3000);
+      jest.useFakeTimers();
+      try {
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        expect(view.result.current.pendingCount).toBe(0);
+        expect(view.result.current.isLoading).toBe(true);
+        await act(async () => {
+          jest.advanceTimersByTime(3000);
+        });
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+        expect(view.result.current.isLoading).toBe(false);
+      } finally {
+        view.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it('keeps the batch refresh when one of its networks turns pending again', async () => {
+      const onRefresh = jest.fn();
+      const view = await renderBothPending(onRefresh, 3000);
+      jest.useFakeTimers();
+      try {
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(1000);
+        });
+        pendingOn(['evm--1']);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        expect(view.result.current.pendingCount).toBe(1);
+        await act(async () => {
+          jest.advanceTimersByTime(2000);
+        });
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(3000);
+        });
+        expect(onRefresh).toHaveBeenCalledTimes(2);
+      } finally {
+        view.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it('drops the batch refresh once every network in it turns pending again', async () => {
+      const onRefresh = jest.fn();
+      const view = await renderBothPending(onRefresh, 3000);
+      jest.useFakeTimers();
+      try {
+        pendingOn([]);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        pendingOn(networkIds);
+        await act(async () => {
+          await view.result.current.refreshPending();
+        });
+        expect(view.result.current.pendingCount).toBe(2);
+        await act(async () => {
+          jest.advanceTimersByTime(3000);
+        });
+        expect(onRefresh).not.toHaveBeenCalled();
+      } finally {
+        view.unmount();
+        jest.useRealTimers();
+      }
+    });
   });
 });

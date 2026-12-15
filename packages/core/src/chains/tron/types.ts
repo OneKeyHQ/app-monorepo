@@ -7,4 +7,6 @@ export type IDecodedTxExtraTron = {
   energyFee?: number;
   energyUsageTotal?: number;
   netUsage?: number;
+  // A TRX transfer to an address the chain has never seen: its network fee pays to activate the address.
+  isRecipientInactive?: boolean;
 };

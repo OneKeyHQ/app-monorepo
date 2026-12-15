@@ -10,6 +10,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceReferralCode: {
       lookupInviteCode: jest.fn(),
+      fetchLatestPostConfigQuietly: jest.fn(),
       getPostConfig: jest.fn(),
     },
   },
@@ -17,6 +18,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 
 const service = backgroundApiProxy.serviceReferralCode as unknown as {
   lookupInviteCode: jest.Mock;
+  fetchLatestPostConfigQuietly: jest.Mock;
   getPostConfig: jest.Mock;
 };
 
@@ -26,12 +28,12 @@ const postConfig = { inviteeDiscount: { amount: 10, unit: '%' } };
 describe('acceptInvitePrefetch', () => {
   beforeEach(() => {
     service.lookupInviteCode.mockReset();
-    service.getPostConfig.mockReset();
+    service.fetchLatestPostConfigQuietly.mockReset();
   });
 
   it('shares one read between the landing prefetch and the dialog', async () => {
     service.lookupInviteCode.mockResolvedValue({ validity: 'valid', profile });
-    service.getPostConfig.mockResolvedValue(postConfig);
+    service.fetchLatestPostConfigQuietly.mockResolvedValue(postConfig);
 
     void prefetchAcceptInvite('VIP999');
     await expect(takeAcceptInvitePrefetch('VIP999')).resolves.toEqual({
@@ -45,9 +47,21 @@ describe('acceptInvitePrefetch', () => {
     expect(service.lookupInviteCode).toHaveBeenCalledTimes(2);
   });
 
+  // OK-68798: a cached rate may already be paused on the server.
+  it('reads the rate from the server, not the cache', async () => {
+    service.lookupInviteCode.mockResolvedValue({ validity: 'valid', profile });
+    service.fetchLatestPostConfigQuietly.mockResolvedValue(postConfig);
+
+    await takeAcceptInvitePrefetch('FRESH1');
+    expect(service.fetchLatestPostConfigQuietly).toHaveBeenCalledTimes(1);
+    expect(service.getPostConfig).not.toHaveBeenCalled();
+  });
+
   it('falls back to the generic invite when the reads fail', async () => {
     service.lookupInviteCode.mockRejectedValue(new Error('offline'));
-    service.getPostConfig.mockRejectedValue(new Error('offline'));
+    service.fetchLatestPostConfigQuietly.mockRejectedValue(
+      new Error('offline'),
+    );
 
     await expect(takeAcceptInvitePrefetch('ABC123')).resolves.toEqual({
       lookup: { validity: 'unknown', profile: null },
@@ -62,7 +76,9 @@ describe('acceptInvitePrefetch', () => {
         validity: 'valid',
         profile: null,
       });
-      service.getPostConfig.mockReturnValue(new Promise(() => {}));
+      service.fetchLatestPostConfigQuietly.mockReturnValue(
+        new Promise(() => {}),
+      );
 
       const result = takeAcceptInvitePrefetch('SLOW01');
       await jest.advanceTimersByTimeAsync(3000);

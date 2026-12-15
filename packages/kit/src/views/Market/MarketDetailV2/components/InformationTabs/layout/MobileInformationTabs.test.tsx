@@ -432,6 +432,33 @@ describe('MobileInformationTabs chart fullscreen', () => {
   });
 });
 
+it('mounts top coin tabs from the layout identity before the store catches up', () => {
+  mockNetworkId = '';
+  mockTokenAddress = '';
+  const tokenIdentity = {
+    networkId: 'btc--0',
+    tokenAddress: '',
+    isNative: true,
+  };
+  const renderTabs = () => (
+    <MobileInformationTabs
+      detailKind="topCoin"
+      renderHeader={() => <Chart />}
+      pendingHeader={<Chart />}
+      portfolioData={[]}
+      tokenIdentity={tokenIdentity}
+    />
+  );
+  const { rerender } = render(renderTabs());
+  expect(screen.getByTestId('information-scroll-container')).toBeTruthy();
+
+  // The store receives the same identity one commit later.
+  mockNetworkId = 'btc--0';
+  rerender(renderTabs());
+  expect(mockChartMount).toHaveBeenCalledTimes(1);
+  expect(mockChartUnmount).not.toHaveBeenCalled();
+});
+
 it('mounts stock content before the token network resolves and keeps the same chart', () => {
   mockStockId = 'AAPL';
   mockNetworkId = '';

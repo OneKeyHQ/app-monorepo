@@ -168,6 +168,13 @@ describe('Monero Swap execution', () => {
     expect(() =>
       assertXmrSwapSyncReady({
         state: { enabled: true, paused: false },
+        readiness: { blocksLeft: 3_712_284, canSend: false },
+        intl,
+      }),
+    ).toThrow('3,712,284 blocks left');
+    expect(() =>
+      assertXmrSwapSyncReady({
+        state: { enabled: true, paused: false },
         readiness: { blocksLeft: 99, canSend: true },
         intl,
       }),

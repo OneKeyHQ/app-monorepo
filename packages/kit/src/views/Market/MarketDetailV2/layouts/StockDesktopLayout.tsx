@@ -21,6 +21,7 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import type { ITradingViewChartMode } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import { TradingViewDesktopToolbarContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopToolbarContext';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { MarketTokenPrice } from '@onekeyhq/kit/src/views/Market/components/MarketTokenPrice';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
 import {
@@ -139,6 +140,23 @@ function StockPageHeader({
       : undefined;
   const tokenActionIdentity =
     selectedTokenActionIdentity ?? tokenDetailActionIdentity;
+  const ticker =
+    stockDetail?.symbol ||
+    stockPreview?.symbol ||
+    stock?.underlyingAssetTicker ||
+    stock?.title ||
+    tokenDetail?.symbol ||
+    stockId ||
+    '';
+  // Lead with the company name over the ticker, like the Stocks list rows.
+  const titleLines = formatMarketStockListingLines({
+    name:
+      stockDetail?.name ||
+      stockPreview?.name ||
+      stock?.subtitle ||
+      tokenDetail?.name,
+    ticker,
+  });
 
   return (
     <XStack
@@ -185,37 +203,22 @@ function StockPageHeader({
                   tokenDetail?.logoUrl ||
                   stock?.sourceLogoUri
                 }
-                symbol={
-                  stockDetail?.symbol ||
-                  stockPreview?.symbol ||
-                  stock?.underlyingAssetTicker ||
-                  stock?.title ||
-                  tokenDetail?.symbol ||
-                  stockId
-                }
+                symbol={ticker || undefined}
                 fallbackIcon="CryptoCoinOutline"
               />
               <YStack minWidth={0} justifyContent="center">
                 <SizableText size="$headingXl" numberOfLines={1}>
-                  {stockDetail?.symbol ||
-                    stockPreview?.symbol ||
-                    stock?.underlyingAssetTicker ||
-                    stock?.title ||
-                    tokenDetail?.symbol ||
-                    stockId ||
-                    ''}
+                  {titleLines.title}
                 </SizableText>
-                <SizableText
-                  size="$bodyMdMedium"
-                  color="$textSubdued"
-                  numberOfLines={1}
-                >
-                  {stockDetail?.name ||
-                    stockPreview?.name ||
-                    stock?.subtitle ||
-                    tokenDetail?.name ||
-                    ''}
-                </SizableText>
+                {titleLines.subtitle ? (
+                  <SizableText
+                    size="$bodyMdMedium"
+                    color="$textSubdued"
+                    numberOfLines={1}
+                  >
+                    {titleLines.subtitle}
+                  </SizableText>
+                ) : null}
               </YStack>
               {/* Figma 25277:10352: the chevron closes the whole pill and is
                   centered on it, not tucked beside the ticker. */}
@@ -588,7 +591,8 @@ export function StockChart({
   const intl = useIntl();
   const [{ mode }, setChartDisplayMode] =
     useMarketDetailChartDisplayModePersistAtom();
-  const { stockDetail } = useStockDetail();
+  const { stockDetail, stockId, stockQuoteFetchedAt, stockEnteredAt } =
+    useStockDetail();
   const chartAnalytics = useMarketDetailChartAnalytics();
   const {
     range,
@@ -599,10 +603,14 @@ export function StockChart({
     selectSession,
     showsSessions,
     chartRanges,
+    tradingHours,
   } = useStockSimpleChartSelection(
     priceMode,
     stockDetail?.marketStatus?.session,
     hasStockSimpleChartSessions(stockDetail),
+    stockId,
+    stockQuoteFetchedAt,
+    stockEnteredAt,
   );
   const isSimpleMode = mode === 'simple';
   const proToolbar = useMemo(
@@ -664,6 +672,7 @@ export function StockChart({
             height={32}
             capsuleSession={capsuleSession}
             session={session}
+            tradingHours={tradingHours}
             onSessionChange={selectSession}
           />
         ) : null}
@@ -728,6 +737,7 @@ export function StockChart({
             active={active}
             range={range}
             session={session}
+            tradingHours={tradingHours}
             priceMode={priceMode}
             priceScaleFormat="full"
           />

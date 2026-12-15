@@ -2217,6 +2217,8 @@ class ServiceHistory extends ServiceBase {
       indexedAccountId,
       networkId,
       tokenIdOnNetwork,
+      minTimestampMs,
+      maxTimestampMs,
       isManualRefresh,
       filterScam,
       filterLowValue,
@@ -2279,6 +2281,8 @@ class ServiceHistory extends ServiceBase {
             accountId,
             networkId,
             tokenIdOnNetwork,
+            minTimestampMs,
+            maxTimestampMs,
             isManualRefresh,
             filterScam,
             filterLowValue,
@@ -2349,11 +2353,24 @@ class ServiceHistory extends ServiceBase {
         const advanced = isHistoryCursorAdvanced(prevCursor, nextCursor, {
           indexerTimestampCursor: !!response.isIndexer,
         });
+        // With a period, indexer chains only take an upper bound: a derive
+        // type whose on-chain page went past the start has nothing more in
+        // range, while the others keep paging. A first page also carries the
+        // saved transactions of any age, so only later pages can tell.
+        const pastStart =
+          isLoadMore &&
+          minTimestampMs !== undefined &&
+          response.txs.some(
+            (tx) =>
+              (tx.decodedTx.updatedAt ?? tx.decodedTx.createdAt ?? 0) <
+              minTimestampMs,
+          );
         const keepCursor =
           response.hasMoreOnChainHistory &&
           response.txs.length > 0 &&
           nextCursor &&
-          advanced;
+          advanced &&
+          !pastStart;
         nextCursorMap[deriveType] = keepCursor
           ? nextCursor
           : MERGE_DERIVE_EXHAUSTED;
@@ -4025,6 +4042,28 @@ class ServiceHistory extends ServiceBase {
               ? EDecodedTxStatus.Removed
               : EDecodedTxStatus.Pending,
         });
+
+        // A funding record waiting on the replaced transaction follows it
+        // (PR-30); the save never waits on it
+        const replacement = {
+          networkId,
+          prevTxId: prevTx.decodedTx.txid,
+          nextTxId: newHistoryTx.decodedTx.txid,
+          cancel: newHistoryTx.replacedType === EReplaceTxType.Cancel,
+          nonce: prevTx.decodedTx.nonce,
+        };
+        void Promise.resolve()
+          .then(() =>
+            this.backgroundApi.serviceStaking.recordEarnFundingReplacement(
+              replacement,
+            ),
+          )
+          .catch((error: unknown) => {
+            defaultLogger.staking.page.workflowDiagnostic(
+              { flow: 'funding', step: 'recordReplacement', networkId },
+              error,
+            );
+          });
       }
     }
 

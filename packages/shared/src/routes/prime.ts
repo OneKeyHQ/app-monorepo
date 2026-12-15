@@ -52,14 +52,22 @@ export enum EPrimeFeatures {
   ExtendedHistory = 'ExtendedHistory',
   ReceiveRiskMonitoring = 'ReceiveRiskMonitoring',
   AddressRiskCheck = 'AddressRiskCheck',
+  PrioritySupport = 'PrioritySupport',
 }
+
+// Why a free-trial entry opened the dashboard. loginDialog: the Get Prime
+// link of the free use login dialog.
+export type IPrimeDashboardFreeTrialReason =
+  | 'exhausted'
+  | 'notOpen'
+  | 'loginDialog';
 
 export type IPrimeParamList = {
   [EPrimePages.PrimeDashboard]: {
     networkId?: string;
     fromFeature?: EPrimeFeatures;
     // Set when a free-trial entry opened the dashboard (analytics only)
-    freeTrialReason?: 'exhausted' | 'notOpen';
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
     fromDeepLink?: boolean;
     // Preselected plan, e.g. a card checkout handed off from the extension popup
     selectedSubscriptionPeriod?: ISubscriptionPeriod;

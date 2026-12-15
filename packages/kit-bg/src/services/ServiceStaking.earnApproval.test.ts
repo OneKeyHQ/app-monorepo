@@ -1,4 +1,6 @@
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   EthereumWETH,
   PendleRouterContract,
@@ -36,6 +38,16 @@ const approval = {
   tokenAddress: token,
   spenderAddress: vault,
   expectedAccountAddress: account,
+};
+
+const usdAiApproval = {
+  ...approval,
+  networkId: 'evm--42161',
+  provider: 'usdai',
+  symbol: 'USDai',
+  vault: ArbitrumSUSDai,
+  tokenAddress: ArbitrumUSDai,
+  spenderAddress: ArbitrumSUSDai,
 };
 
 function harness(provider = 'Unitas', target = vault) {
@@ -83,6 +95,22 @@ describe('Earn approval boundary', () => {
   });
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('does not create a reward order for an unverified USD.AI proxy', async () => {
+    const { service } = harness();
+    const client = jest.spyOn(service, 'getClient');
+    await expect(
+      service.buildClaimTransaction({
+        ...query,
+        networkId: usdAiApproval.networkId,
+        provider: usdAiApproval.provider,
+        symbol: usdAiApproval.symbol,
+        vault: usdAiApproval.vault,
+        claimType: 'airdrop',
+      }),
+    ).rejects.toThrow('USD.AI reward claim unavailable');
+    expect(client).not.toHaveBeenCalled();
   });
 
   it.each(['getManagePage', 'getProtocolDetails'] as const)(
@@ -272,6 +300,54 @@ describe('Earn approval boundary', () => {
       service.assertEarnApproval({ ...approval, tokenAddress: attacker }),
     ).rejects.toThrow();
   });
+  it('pins standard USD.AI approvals even if the form and re-read agree on a different contract', async () => {
+    const { service, page, protocol } = harness('USDai', attacker);
+    protocol.network.networkId = usdAiApproval.networkId;
+    protocol.provider.vault = ArbitrumSUSDai.toLowerCase();
+    if (page.deposit?.data?.token) {
+      page.deposit.data.token.info.address = ArbitrumUSDai.toLowerCase();
+    }
+    await expect(
+      service.assertEarnApproval({
+        ...usdAiApproval,
+        spenderAddress: attacker,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      service.assertEarnApproval(usdAiApproval),
+    ).resolves.toBeUndefined();
+    if (page.approve) page.approve.approveTarget = ArbitrumSUSDai;
+    if (page.deposit?.data?.token)
+      page.deposit.data.token.info.address = attacker;
+    await expect(
+      service.assertEarnApproval({ ...usdAiApproval, tokenAddress: attacker }),
+    ).rejects.toThrow();
+    await expect(service.assertEarnApproval(usdAiApproval)).rejects.toThrow();
+  });
+
+  it('rejects a matching USD.AI pair outside the registered Arbitrum deposit', async () => {
+    const { service, page, protocol } = harness('USDai', ArbitrumSUSDai);
+    if (page.deposit?.data?.token)
+      page.deposit.data.token.info.address = ArbitrumUSDai;
+    protocol.provider.vault = usdAiApproval.vault;
+    await expect(
+      service.assertEarnApproval({
+        ...usdAiApproval,
+        networkId: protocol.network.networkId,
+      }),
+    ).rejects.toThrow();
+    protocol.network.networkId = usdAiApproval.networkId;
+    protocol.provider.vault = attacker;
+    await expect(
+      service.assertEarnApproval({ ...usdAiApproval, vault: attacker }),
+    ).rejects.toThrow();
+    protocol.provider.vault = usdAiApproval.vault;
+    if (page.withdrawApprove) page.withdrawApprove.tokenAddress = ArbitrumUSDai;
+    await expect(
+      service.assertEarnApproval({ ...usdAiApproval, action: 'unstake' }),
+    ).rejects.toThrow();
+  });
+
   it('keeps XAUt/XGLD separate from the USDu vault', async () => {
     const booster = '0x0a4db0575ce1518ba1d008cf7cc08aeb05f57b0e';
     const xaut = '0x21caef8a43163eea865baee23b9c2e327696a3bf';

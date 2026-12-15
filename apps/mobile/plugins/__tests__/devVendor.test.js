@@ -1,4 +1,4 @@
-/* cspell:words autolinking codegen */
+/* cspell:words autolinking codegen UNLOCALIZED */
 
 const { spawnSync } = require('child_process');
 const crypto = require('crypto');
@@ -207,6 +207,9 @@ function createTemporaryRuntimeFixture() {
   );
   const fixtureFiles = new Set([
     ...devVendorConfig.fingerprintFiles,
+    ...devVendorConfig.metroLockfileWorkspaceManifests,
+    'package.json',
+    'yarn.lock',
     ...['android', 'ios'].flatMap((platform) =>
       getNativeContractInputPaths(platform, repoRoot),
     ),
@@ -220,7 +223,10 @@ function createTemporaryRuntimeFixture() {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.join(repoRoot, relativePath), destination);
   }
-  for (const relativeDirectory of devVendorConfig.fingerprintDirectories) {
+  for (const relativeDirectory of [
+    ...devVendorConfig.fingerprintDirectories,
+    'patches',
+  ]) {
     fs.mkdirSync(path.join(temporaryRepoRoot, relativeDirectory), {
       recursive: true,
     });
@@ -1231,6 +1237,22 @@ describe('devVendor', () => {
   });
 
   it('installs ABI inputs before resolving native shell OCI tags', () => {
+    const dispatcher = fs.readFileSync(
+      path.join(repoRoot, '.github/workflows/dev-artifacts-dispatch.yml'),
+      'utf8',
+    );
+    expect(dispatcher).toContain('schedule:');
+    const dispatchInstallIndex = dispatcher.indexOf(
+      'uses: ./.github/actions/install-dependencies',
+    );
+    expect(dispatchInstallIndex).toBeGreaterThan(-1);
+    expect(
+      dispatcher.indexOf('Resolve exact Android dev shell OCI tag'),
+    ).toBeGreaterThan(dispatchInstallIndex);
+    expect(
+      dispatcher.indexOf('Resolve exact iOS Simulator dev shell OCI tag'),
+    ).toBeGreaterThan(dispatchInstallIndex);
+
     for (const workflowName of [
       'mobile-dev-shell-android.yml',
       'mobile-dev-shell-ios-simulator.yml',
@@ -1240,15 +1262,144 @@ describe('devVendor', () => {
         'utf8',
       );
       const installIndex = workflow.indexOf(
-        'yarn install --immutable --mode=skip-build',
+        'uses: ./.github/actions/install-dependencies',
       );
       const resolveIndex = workflow.indexOf('Resolve exact OCI shell');
       expect(installIndex).toBeGreaterThan(-1);
       expect(resolveIndex).toBeGreaterThan(installIndex);
+      expect(workflow).toContain('workflow_call:');
       expect(workflow).not.toContain("jq -er '.exists'");
       expect(workflow).toContain(
         'if (.exists | type) == "boolean" then .exists',
       );
+    }
+
+    const iosWorkflow = fs.readFileSync(
+      path.join(
+        repoRoot,
+        '.github/workflows/mobile-dev-shell-ios-simulator.yml',
+      ),
+      'utf8',
+    );
+    expect(iosWorkflow).toContain('yarn install --immutable --mode=skip-build');
+    expect(iosWorkflow).toContain('~/.cocoapods/repos');
+    expect(iosWorkflow).toContain('~/Library/Caches/CocoaPods');
+    expect(iosWorkflow).not.toContain('repo update');
+  });
+
+  it('scopes yarn.lock and patch fingerprints to relevant mobile dependencies', () => {
+    const fixture = createTemporaryRuntimeFixture();
+    try {
+      const { computeNativeShellYarnLockDigest } = require('../devVendor');
+      const androidLockBaseline = computeNativeShellYarnLockDigest(
+        'android',
+        fixture.repoRoot,
+      );
+      const iosLockBaseline = computeNativeShellYarnLockDigest(
+        'ios',
+        fixture.repoRoot,
+      );
+      const metroConfigBaseline = computeConfigInputsDigest(fixture.repoRoot);
+
+      // Updating a non-mobile tool or a historical registry-only package (such
+      // as markdown-it) in yarn.lock or root package.json scripts must not
+      // invalidate Android, iOS, or Metro caches.
+      const yarnLockPath = path.join(fixture.repoRoot, 'yarn.lock');
+      const originalYarnLock = fs.readFileSync(yarnLockPath, 'utf8');
+      const historicalMarkdownUpdate = originalYarnLock.replace(
+        /("markdown-it@npm:[^"]+":[\s\S]*?\n  checksum: )[^\n]+/u,
+        `$1${`10/${'e'.repeat(128)}`}`,
+      );
+      expect(historicalMarkdownUpdate).not.toBe(originalYarnLock);
+      const nonMobileUpdate = `${historicalMarkdownUpdate}\n"oxlint@npm:9.9.9":\n  version: 9.9.9\n  resolution: "oxlint@npm:9.9.9"\n  checksum: 10/${'f'.repeat(128)}\n`;
+      fs.writeFileSync(yarnLockPath, nonMobileUpdate);
+
+      const rootPackagePath = path.join(fixture.repoRoot, 'package.json');
+      const originalRootPackage = fs.readFileSync(rootPackagePath, 'utf8');
+      const editedRootPackage = JSON.parse(originalRootPackage);
+      editedRootPackage.scripts = {
+        ...editedRootPackage.scripts,
+        'unrelated:script': 'echo ok',
+      };
+      editedRootPackage.devDependencies = {
+        ...editedRootPackage.devDependencies,
+        oxlint: '9.9.9',
+      };
+      fs.writeFileSync(rootPackagePath, JSON.stringify(editedRootPackage));
+
+      expect(
+        computeNativeShellYarnLockDigest('android', fixture.repoRoot),
+      ).toBe(androidLockBaseline);
+      expect(computeNativeShellYarnLockDigest('ios', fixture.repoRoot)).toBe(
+        iosLockBaseline,
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Mobile dev-runtime dependencies and hoisted polyfills stay inside the
+      // Metro closure even without seeding from historical registry entries.
+      const { getMetroLockfileClosure } = require('../devVendor');
+      const metroClosure = getMetroLockfileClosure(fixture.repoRoot);
+      expect(metroClosure.names.has('markdown-it')).toBe(false);
+      expect(metroClosure.names.has('@lavamoat/react-native-lockdown')).toBe(
+        true,
+      );
+      expect(metroClosure.names.has('@rozenite/network-activity-plugin')).toBe(
+        true,
+      );
+      expect(metroClosure.names.has('array.prototype.flatmap')).toBe(true);
+      expect(metroClosure.names.has('array.prototype.tosorted')).toBe(true);
+
+      // Adding a desktop-only patch must not invalidate the Metro dev vendor cache.
+      const desktopPatchPath = path.join(
+        fixture.repoRoot,
+        'patches/app-builder-lib+99.0.0.patch',
+      );
+      fs.writeFileSync(
+        desktopPatchPath,
+        'diff --git a/node_modules/app-builder-lib/out/snap.js b/node_modules/app-builder-lib/out/snap.js\n',
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Adding a mobile package patch must invalidate the Metro dev vendor cache.
+      const mobilePatchPath = path.join(
+        fixture.repoRoot,
+        'patches/react-native+0.88.0+999.patch',
+      );
+      fs.writeFileSync(
+        mobilePatchPath,
+        'diff --git a/node_modules/react-native/index.js b/node_modules/react-native/index.js\n',
+      );
+      expect(computeConfigInputsDigest(fixture.repoRoot)).not.toBe(
+        metroConfigBaseline,
+      );
+      fs.unlinkSync(mobilePatchPath);
+      expect(computeConfigInputsDigest(fixture.repoRoot)).toBe(
+        metroConfigBaseline,
+      );
+
+      // Changing a native dependency in yarn.lock must invalidate both native
+      // shells and Metro.
+      const nativeUpdate = originalYarnLock.replace(
+        /("react-native@npm:0\.88\.0":[\s\S]*?\n  checksum: )[^\n]+/u,
+        `$1${`10/${'b'.repeat(128)}`}`,
+      );
+      expect(nativeUpdate).not.toBe(originalYarnLock);
+      fs.writeFileSync(yarnLockPath, nativeUpdate);
+      expect(
+        computeNativeShellYarnLockDigest('android', fixture.repoRoot),
+      ).not.toBe(androidLockBaseline);
+      expect(
+        computeNativeShellYarnLockDigest('ios', fixture.repoRoot),
+      ).not.toBe(iosLockBaseline);
+      expect(computeConfigInputsDigest(fixture.repoRoot)).not.toBe(
+        metroConfigBaseline,
+      );
+    } finally {
+      fs.rmSync(fixture.repoRoot, { recursive: true, force: true });
     }
   });
 
@@ -1845,6 +1996,90 @@ describe('devVendor', () => {
     invalidRuntime.runtimeGlobal.__ONEKEY_DEV_VENDOR_FULL_BUNDLE_URL__ =
       firstMainURL.replace('runtimeTarget=main', 'runtimeTarget=worker');
     expect(invalidRuntime.getDevServer().bundleLoadedFromServer).toBe(false);
+  });
+
+  it('replaces both iOS segment trees on repeated union builds', () => {
+    const { script, shellPath } = loadIOSMainBundlePhase();
+    const directory = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'onekey union copy '),
+    );
+    const projectRoot = path.join(directory, 'mobile');
+    const unionOutput = path.join(projectRoot, 'out-dir-bundle/ios/dist');
+    const buildDirectory = path.join(directory, 'build');
+    const app = path.join(buildDirectory, 'OneKey.app');
+    const nodeBinary = path.join(directory, 'Node Fixture');
+    try {
+      fs.mkdirSync(path.join(projectRoot, 'ios'), { recursive: true });
+      fs.mkdirSync(unionOutput, { recursive: true });
+      fs.mkdirSync(app, { recursive: true });
+      fs.writeFileSync(nodeBinary, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+      for (const name of [
+        'common.bundle',
+        'main.jsbundle.hbc',
+        'background.bundle',
+      ])
+        fs.writeFileSync(path.join(unionOutput, name), `fixture:${name}`);
+      fs.writeFileSync(path.join(app, 'unrelated-resource'), 'preserved');
+      const run = () =>
+        spawnSync(shellPath, ['-c', script], {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            BUNDLE_COMMAND: 'export:embed',
+            CLI_PATH: '/unused-fixture-cli',
+            CONFIGURATION: 'Release',
+            CONFIGURATION_BUILD_DIR: buildDirectory,
+            ENTRY_FILE: 'index.js',
+            NODE_BINARY: nodeBinary,
+            PODS_ROOT: path.join(projectRoot, 'ios/Pods'),
+            PROJECT_DIR: path.join(projectRoot, 'ios'),
+            SKIP_BUNDLING: '0',
+            UNION_BUILD: 'true',
+            UNLOCALIZED_RESOURCES_FOLDER_PATH: 'OneKey.app',
+          },
+        });
+      for (const revision of ['first', 'second']) {
+        for (const name of ['segments', 'segments-background']) {
+          const source = path.join(unionOutput, name);
+          fs.rmSync(source, { recursive: true, force: true });
+          fs.mkdirSync(source);
+          fs.writeFileSync(path.join(source, `${revision}.seg.hbc`), revision);
+        }
+        const result = run();
+        expect({ status: result.status, stderr: result.stderr }).toEqual({
+          status: 0,
+          stderr: '',
+        });
+        for (const name of ['segments', 'segments-background']) {
+          expect(fs.readdirSync(path.join(app, name))).toEqual([
+            `${revision}.seg.hbc`,
+          ]);
+          expect(
+            fs.readFileSync(
+              path.join(app, name, `${revision}.seg.hbc`),
+              'utf8',
+            ),
+          ).toBe(revision);
+        }
+      }
+      for (const name of ['segments', 'segments-background'])
+        fs.rmSync(path.join(unionOutput, name), { recursive: true });
+      const result = run();
+      expect({ status: result.status, stderr: result.stderr }).toEqual({
+        status: 0,
+        stderr: '',
+      });
+      for (const name of ['segments', 'segments-background'])
+        expect(fs.existsSync(path.join(app, name))).toBe(false);
+      expect(
+        fs.readFileSync(path.join(app, 'unrelated-resource'), 'utf8'),
+      ).toBe('preserved');
+      expect(fs.readFileSync(path.join(app, 'main.jsbundle'), 'utf8')).toBe(
+        'fixture:main.jsbundle.hbc',
+      );
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('quotes iOS bundle phase tool paths containing spaces', () => {

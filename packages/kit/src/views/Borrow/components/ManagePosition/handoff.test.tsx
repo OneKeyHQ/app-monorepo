@@ -12,6 +12,7 @@ import {
 } from '@testing-library/react';
 
 import { ManagePosition } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from './ManagePositionContext';
 
@@ -20,10 +21,15 @@ const mockConfirm = jest.fn<
   [import('./types').IManagePositionConfirmParams]
 >(async () => true);
 const mockApprovalParams = jest.fn();
+const mockReportRunning = jest.fn<void, [boolean]>();
+const mockApprovalState = { approving: false };
 const mockResult = {
   checkAmountLoading: true,
   checkAmountResult: undefined as boolean | undefined,
   isCheckAmountMessageError: false,
+  transactionConfirmation: undefined as
+    | { apyDetail?: { apy?: string } }
+    | undefined,
   transactionConfirmationLoading: false,
 };
 
@@ -40,6 +46,7 @@ jest.mock('@onekeyhq/components', () => ({
   SizableText: () => null,
   Stack: () => null,
   XStack: () => null,
+  YStack: () => null,
 }));
 jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
   NetworkAvatar: () => null,
@@ -84,6 +91,13 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
+// The footer's phone panel ways are ActionFooter's own tests'
+jest.mock('@onekeyhq/kit/src/views/Earn/earnPhoneRollout', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/earnPhoneRollout')
+  >('@onekeyhq/kit/src/views/Earn/earnPhoneRollout'),
+  useIsEarnPhoneSheet: () => false,
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy',
   () => ({
@@ -107,6 +121,7 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext('footer'),
+  useIsEarnActionInline: () => false,
   EarnFormFooter: ({
     confirmButtonProps,
   }: {
@@ -131,7 +146,6 @@ jest.mock(
     const React = jest.requireActual<typeof import('react')>('react');
     return {
       EarnFormCompactContext: React.createContext(false),
-      EarnFormSwitchingContext: React.createContext(false),
       EarnFormSummaryPart: ({ children }: { children?: ReactNode }) => (
         <div>{children}</div>
       ),
@@ -144,9 +158,18 @@ jest.mock('../UniversalBorrowAction', () => ({
 jest.mock('./hooks/useBorrowApproval', () => ({
   useBorrowApproval: (params: unknown) => {
     mockApprovalParams(params);
-    return { ensureReadyToSubmit: async () => true };
+    return {
+      ensureReadyToSubmit: async () => true,
+      approving: mockApprovalState.approving,
+    };
   },
 }));
+jest.mock(
+  '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning',
+  () => ({
+    useReportEarnFormRunning: (running: boolean) => mockReportRunning(running),
+  }),
+);
 jest.mock('./hooks/useTokenSelector', () => ({
   useTokenSelector: () => ({
     selectorMode: 'disabled',
@@ -155,6 +178,34 @@ jest.mock('./hooks/useTokenSelector', () => ({
 }));
 jest.mock('./modules/InfoDisplaySection', () => ({
   InfoDisplaySection: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils')
+  >('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/earnWays.utils'),
+  EarnFeeShortReason: () => null,
+  EarnWaysFundingValue: () => null,
+  EarnWaysRow: () => null,
+  useEarnFeeShortReason: () => undefined,
+  useEarnFeeShortfall: () => ({ isFeeShort: false, refresh: () => undefined }),
+  useEarnWays: () => ({
+    visible: false,
+    active: false,
+    phase: 'idle',
+    purpose: 'fee',
+    run: () => Promise.resolve(),
+  }),
+}));
+jest.mock(
+  '@onekeyhq/kit/src/views/Staking/components/EstimateNetworkFee/useEarnFeeSponsored',
+  () => ({ useEarnFeeSponsored: () => false }),
+);
+jest.mock('./hooks/useExternalFundsBalance', () => ({
+  useExternalFundsBalance: () => ({
+    balance: undefined,
+    isCurrent: () => true,
+    verifyCurrent: async () => true,
+  }),
 }));
 jest.mock('./modules/AmountInputSection', () => ({
   AmountInputSection: () => {
@@ -203,11 +254,44 @@ const props = {
   onConfirm: mockConfirm,
 };
 
+const initialIsNative = platformEnv.isNative;
+
 beforeEach(() => {
   mockConfirm.mockClear();
   mockApprovalParams.mockClear();
+  mockReportRunning.mockClear();
+  mockApprovalState.approving = false;
   mockResult.checkAmountLoading = true;
   mockResult.checkAmountResult = undefined;
+  mockResult.transactionConfirmation = undefined;
+  mockResult.transactionConfirmationLoading = false;
+});
+
+afterEach(() => {
+  platformEnv.isNative = initialIsNative;
+});
+
+async function supplyWithApy() {
+  mockResult.checkAmountLoading = false;
+  mockResult.checkAmountResult = true;
+  mockResult.transactionConfirmation = { apyDetail: { apy: '5' } };
+  render(<ManagePosition {...props} autoSubmitKey={undefined} decimals={6} />);
+  fireEvent.click(screen.getByText('Supply'));
+  await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+  return mockConfirm.mock.lastCall?.[0];
+}
+
+it("hands the Earn supply's yearly rewards to the done view off native", async () => {
+  const request = await supplyWithApy();
+  expect(request?.receiptOutcome).toEqual(
+    expect.objectContaining({ isEarning: true }),
+  );
+});
+
+it('hands no receipt outcome to the native done view', async () => {
+  platformEnv.isNative = true;
+  const request = await supplyWithApy();
+  expect(request?.receiptOutcome).toBeUndefined();
 });
 
 it('binds approval to the account address supplied by the funding form', () => {
@@ -389,6 +473,42 @@ it('retains the swapped amount after confirmation is handed off', async () => {
   expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe('1');
 });
 
+// A loan's one-action window keeps the amount while the wallet is open:
+// closed without signing, the form is as it was
+it.each([
+  ['withdraw', true, '1'],
+  ['withdraw', false, ''],
+  ['repay', true, '1'],
+  ['repay', false, ''],
+] as const)(
+  'a %s form keeping its submitted amount (%s) shows %j once confirmed',
+  async (action, preserveSubmittedAmount, shown) => {
+    mockResult.checkAmountLoading = false;
+    mockResult.checkAmountResult = true;
+    render(
+      <ManagePosition
+        {...props}
+        action={action}
+        autoSubmitKey={undefined}
+        autoSubmitAmount={undefined}
+        decimals={6}
+        preserveSubmittedAmount={preserveSubmittedAmount}
+      />,
+    );
+    fireEvent.click(screen.getByText('Supply'));
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+    await expect(mockConfirm.mock.results[0]?.value).resolves.toBe(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        shown,
+      ),
+    );
+  },
+);
+
 it('clears an ordinary submitted amount after confirmation is handed off', async () => {
   mockResult.checkAmountLoading = false;
   mockResult.checkAmountResult = true;
@@ -561,3 +681,96 @@ it.each(['Enter', ' '])(
     );
   },
 );
+
+type IApprovalParams = {
+  onApprovedSubmit: (accountAddress?: string) => Promise<void>;
+  onApprovedTaskSubmit: (accountAddress?: string) => Promise<void>;
+};
+const lastApprovalParams = () =>
+  mockApprovalParams.mock.lastCall?.[0] as IApprovalParams;
+
+describe('the approval request across new data (MANAGE-15)', () => {
+  const formProps = { ...props, autoSubmitKey: undefined, decimals: 6 };
+
+  it('keeps one submit while the figures, the price and the handler change', () => {
+    const view = render(<ManagePosition {...formProps} price="1" />);
+    const submit = lastApprovalParams().onApprovedSubmit;
+    mockResult.transactionConfirmationLoading = true;
+    view.rerender(<ManagePosition {...formProps} price="1" />);
+    mockResult.transactionConfirmation = { apyDetail: { apy: '7' } };
+    mockResult.transactionConfirmationLoading = false;
+    view.rerender(
+      <ManagePosition
+        {...formProps}
+        price="2"
+        onConfirm={jest.fn(async () => true)}
+      />,
+    );
+    expect(lastApprovalParams().onApprovedSubmit).toBe(submit);
+    expect(lastApprovalParams().onApprovedTaskSubmit).toBe(submit);
+  });
+
+  it("sends the latest handler the latest receipt once the approval's submit runs", async () => {
+    const view = render(<ManagePosition {...formProps} price="1" />);
+    const submit = lastApprovalParams().onApprovedSubmit;
+    const latestConfirm = jest.fn<
+      Promise<boolean>,
+      [import('./types').IManagePositionConfirmParams]
+    >(async () => true);
+    mockResult.transactionConfirmation = { apyDetail: { apy: '7' } };
+    view.rerender(
+      <ManagePosition {...formProps} price="2" onConfirm={latestConfirm} />,
+    );
+    await act(async () => {
+      await submit('0xowner');
+    });
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(latestConfirm).toHaveBeenCalledTimes(1);
+    const request = latestConfirm.mock.lastCall?.[0];
+    expect(request).toEqual(
+      expect.objectContaining({ amount: '1', accountAddress: '0xowner' }),
+    );
+    expect(request?.receiptOutcome?.values?.[0]).toEqual(
+      expect.objectContaining({ main: expect.stringContaining('0.07') }),
+    );
+  });
+
+  it('starts a new request for a new amount', () => {
+    render(<ManagePosition {...formProps} />);
+    const submit = lastApprovalParams().onApprovedSubmit;
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '2' },
+    });
+    expect(lastApprovalParams().onApprovedSubmit).not.toBe(submit);
+  });
+});
+
+// The Earn window keeps its cards still while a press runs (EARN-09)
+describe('the running press reported to the Earn window', () => {
+  const formProps = { ...props, autoSubmitKey: undefined, decimals: 6 };
+
+  it('reports a press from the click until the action is handed off', async () => {
+    const pending = Promise.withResolvers<boolean>();
+    mockConfirm.mockReturnValueOnce(pending.promise);
+    mockResult.checkAmountLoading = false;
+    mockResult.checkAmountResult = true;
+    render(<ManagePosition {...formProps} />);
+    expect(mockReportRunning).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByText('Supply'));
+    await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+    expect(mockReportRunning).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      pending.resolve(true);
+      await pending.promise;
+    });
+    expect(mockReportRunning).toHaveBeenLastCalledWith(false);
+  });
+
+  it('reports an approval on its way', () => {
+    const view = render(<ManagePosition {...formProps} />);
+    expect(mockReportRunning).toHaveBeenLastCalledWith(false);
+    mockApprovalState.approving = true;
+    view.rerender(<ManagePosition {...formProps} price="2" />);
+    expect(mockReportRunning).toHaveBeenLastCalledWith(true);
+  });
+});

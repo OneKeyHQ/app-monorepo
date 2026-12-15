@@ -1,0 +1,364 @@
+#!/usr/bin/env node
+/* cspell:words lavamoat prebundle codacy trivy codeql */
+
+/**
+ * Static CI Performance & Cost Budget Policy Gate (V1).
+ *
+ * Design intent:
+ * Companion to `.github/scripts/check-release-supply-chain.js`. While supply-chain
+ * checks enforce security boundaries (strict installs on release/cache workflows),
+ * this gate statically enforces CI speed, cache-hygiene, and runner-cost invariants
+ * so a PR cannot silently regress PR latency or post-merge runner consumption
+ * (e.g., removing SquashFS snapshots from core PR gates, adding unconditional
+ * `push: [x]` workflows, re-enabling 100-200 MB per-PR caches, or causing
+ * reusable-workflow concurrency self-cancellation).
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const YAML = require('yaml');
+
+// Core high-concurrency PR workflows that must keep fast SquashFS snapshot mounts.
+const SNAPSHOT_PR_WORKFLOWS = new Set([
+  'lint.yml',
+  'unittest.yml',
+  'startup-graph-budget.yml',
+]);
+
+// Explicit allowlist of workflows allowed to trigger on `push` to `x`.
+// Any new post-merge workflow must be explicitly reviewed and added here.
+const ALLOWED_PUSH_TO_X_WORKFLOWS = new Set([
+  'cache-refresh.yml',
+  'dev-artifacts-dispatch.yml',
+]);
+
+// Explicit allowlist of workflows allowed to trigger on `pull_request` or
+// `pull_request_target` targeting `x`. Adding a new PR workflow requires
+// conscious budget review.
+const ALLOWED_PR_TO_X_WORKFLOWS = new Set([
+  'ci-budget-gate.yml',
+  'codacy.yml',
+  'codeql.yml',
+  'lint.yml',
+  'pr-arch-brief.yml',
+  'pr-review-bloat-gate.yml',
+  'security-checks.yml',
+  'startup-graph-budget.yml',
+  'trivy-pr-gate.yml',
+  'trivy.yml',
+  'unittest.yml',
+  'validate-lavamoat-supply-chain.yml',
+]);
+
+function matchesBranchX(triggerConfig) {
+  if (triggerConfig === null || triggerConfig === undefined) return true;
+  if (typeof triggerConfig !== 'object') return true;
+  if (
+    triggerConfig.tags &&
+    !triggerConfig.branches &&
+    !triggerConfig['branches-ignore']
+  ) {
+    return false;
+  }
+  const branchesIgnore = triggerConfig['branches-ignore'];
+  if (
+    Array.isArray(branchesIgnore) &&
+    branchesIgnore.some((b) => b === 'x' || b === '*' || b === '**')
+  ) {
+    return false;
+  }
+  const branches = triggerConfig.branches;
+  if (!branches) return true;
+  if (!Array.isArray(branches)) return false;
+  let matched = false;
+  for (const b of branches) {
+    if (b === '!x' || b === '!*' || b === '!**') {
+      matched = false;
+    } else if (b === 'x' || b === '*' || b === '**') {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function getTriggers(document) {
+  const on = document?.on;
+  if (!on) return { pushToX: false, prToX: false };
+  if (typeof on === 'string') {
+    return {
+      pushToX: on === 'push',
+      prToX: on === 'pull_request' || on === 'pull_request_target',
+    };
+  }
+  if (Array.isArray(on)) {
+    return {
+      pushToX: on.includes('push'),
+      prToX: on.includes('pull_request') || on.includes('pull_request_target'),
+    };
+  }
+  const hasPush = Object.hasOwn(on, 'push');
+  const hasPr =
+    Object.hasOwn(on, 'pull_request') ||
+    Object.hasOwn(on, 'pull_request_target');
+  return {
+    pushToX: hasPush && matchesBranchX(on.push),
+    prToX:
+      (Object.hasOwn(on, 'pull_request') && matchesBranchX(on.pull_request)) ||
+      (Object.hasOwn(on, 'pull_request_target') &&
+        matchesBranchX(on.pull_request_target)),
+    hasPush,
+    hasPr,
+  };
+}
+
+function usesMacosRunner(document) {
+  for (const job of Object.values(document?.jobs || {})) {
+    const runsOn = JSON.stringify(job?.['runs-on'] || '');
+    const matrix = JSON.stringify(job?.strategy?.matrix || '');
+    if (/macos/iu.test(runsOn) || /macos/iu.test(matrix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isInstallDepsReference(uses) {
+  if (typeof uses !== 'string') return false;
+  const normalized = uses.replace(/\/+$/u, '');
+  return (
+    normalized === './.github/actions/install-dependencies' ||
+    normalized === './.github/actions/install-dependencies/action.yml' ||
+    normalized === './.github/actions/install-dependencies/action.yaml'
+  );
+}
+
+function checkInstallDependenciesAction(root, errors) {
+  const actionPath = path.join(
+    root,
+    '.github/actions/install-dependencies/action.yml',
+  );
+  if (!fs.existsSync(actionPath)) {
+    errors.push(
+      '.github/actions/install-dependencies/action.yml: missing install-dependencies composite action',
+    );
+    return;
+  }
+  const doc = YAML.parse(fs.readFileSync(actionPath, 'utf8'));
+  const modeDefault = doc?.inputs?.mode?.default;
+  const checkCacheDefault = doc?.inputs?.['check-cache']?.default;
+  if (modeDefault !== 'strict') {
+    errors.push(
+      `.github/actions/install-dependencies/action.yml: inputs.mode.default must remain 'strict', got ${String(modeDefault)}`,
+    );
+  }
+  if (String(checkCacheDefault) !== 'false') {
+    errors.push(
+      `.github/actions/install-dependencies/action.yml: inputs.check-cache.default must remain 'false' to avoid forcing --check-cache on every job, got ${String(checkCacheDefault)}`,
+    );
+  }
+}
+
+function checkWorkflowStepsForBudget(file, document, triggers, errors) {
+  const jobs = Object.entries(document?.jobs || {});
+  const isCoreSnapshotPr = SNAPSHOT_PR_WORKFLOWS.has(file);
+  const checkCheckoutHygiene = triggers.prToX || triggers.pushToX;
+  let snapshotInstallCount = 0;
+
+  for (const [jobName, job] of jobs) {
+    for (const step of job?.steps || []) {
+      const uses = typeof step?.uses === 'string' ? step.uses : '';
+      const withInputs = step?.with || {};
+
+      if (isCoreSnapshotPr && isInstallDepsReference(uses)) {
+        snapshotInstallCount += 1;
+        if (withInputs.mode !== 'snapshot') {
+          errors.push(
+            `.github/workflows/${file} (${jobName}): core PR workflow must invoke install-dependencies with mode: snapshot (got ${String(withInputs.mode)})`,
+          );
+        }
+        if (String(withInputs['check-cache']) === 'true') {
+          errors.push(
+            `.github/workflows/${file} (${jobName}): core PR workflow must not enable check-cache: 'true' (run checked installs on x Cache Refresh / release builds instead)`,
+          );
+        }
+      }
+
+      if (checkCheckoutHygiene && uses.startsWith('actions/checkout@')) {
+        if (
+          withInputs['fetch-depth'] === 0 ||
+          withInputs['fetch-depth'] === '0'
+        ) {
+          errors.push(
+            `.github/workflows/${file} (${jobName}): PR/push-to-x checkout must not use fetch-depth: 0 (use shallow checkout with on-demand unshallow fallback)`,
+          );
+        }
+        if (withInputs.lfs === true || withInputs.lfs === 'true') {
+          errors.push(
+            `.github/workflows/${file} (${jobName}): PR/push-to-x checkout must not set lfs: true (repository defines no Git LFS filters)`,
+          );
+        }
+      }
+
+      if (
+        file === 'trivy.yml' &&
+        uses.startsWith('aquasecurity/trivy-action@') &&
+        withInputs.cache !== false &&
+        withInputs.cache !== 'false'
+      ) {
+        errors.push(
+          `.github/workflows/${file} (${jobName}): trivy-action must set cache: false to prevent 104 MB per-branch cache evictions`,
+        );
+      }
+
+      if (
+        file === 'codeql.yml' &&
+        uses.startsWith('github/codeql-action/init@')
+      ) {
+        if (String(withInputs['dependency-caching']) !== 'none') {
+          errors.push(
+            `.github/workflows/${file} (${jobName}): codeql-action/init must set dependency-caching: none to prevent 213 MB java-kotlin cache evictions`,
+          );
+        }
+        if (
+          withInputs['trap-caching'] !== false &&
+          withInputs['trap-caching'] !== 'false'
+        ) {
+          errors.push(
+            `.github/workflows/${file} (${jobName}): codeql-action/init must set trap-caching: false`,
+          );
+        }
+      }
+    }
+  }
+
+  if (isCoreSnapshotPr && snapshotInstallCount === 0) {
+    errors.push(
+      `.github/workflows/${file}: core PR workflow must install dependencies via ./.github/actions/install-dependencies with mode: snapshot`,
+    );
+  }
+}
+
+function checkReusableConcurrencyConflicts(workflowsByName, errors) {
+  for (const [callerFile, callerDoc] of workflowsByName.entries()) {
+    for (const [jobName, job] of Object.entries(callerDoc?.jobs || {})) {
+      if (
+        typeof job?.uses === 'string' &&
+        job.uses.startsWith('./.github/workflows/')
+      ) {
+        const calleeFile = path.posix.basename(job.uses);
+        const calleeDoc = workflowsByName.get(calleeFile);
+        const callerGroup = job?.concurrency?.group;
+        const calleeGroup = calleeDoc?.concurrency?.group;
+        if (
+          callerGroup &&
+          calleeGroup &&
+          callerGroup === calleeGroup &&
+          (job.concurrency['cancel-in-progress'] === true ||
+            calleeDoc.concurrency['cancel-in-progress'] === true)
+        ) {
+          errors.push(
+            `.github/workflows/${callerFile} (${jobName}): caller job duplicates concurrency group "${callerGroup}" from reusable workflow ${calleeFile} with cancel-in-progress enabled (causes self-cancellation)`,
+          );
+        }
+      }
+    }
+  }
+}
+
+function checkCiBudget(root) {
+  const errors = [];
+  checkInstallDependenciesAction(root, errors);
+
+  const workflowsDir = path.join(root, '.github/workflows');
+  const workflowFiles = fs
+    .readdirSync(workflowsDir)
+    .filter((name) => /\.ya?ml$/u.test(name))
+    .toSorted();
+
+  const workflowsByName = new Map();
+  const calledByDispatch = new Set();
+
+  for (const file of workflowFiles) {
+    const content = fs.readFileSync(path.join(workflowsDir, file), 'utf8');
+    const doc = YAML.parse(content);
+    workflowsByName.set(file, doc);
+
+    if (file === 'dev-artifacts-dispatch.yml') {
+      for (const job of Object.values(doc?.jobs || {})) {
+        if (
+          typeof job?.uses === 'string' &&
+          job.uses.startsWith('./.github/workflows/')
+        ) {
+          calledByDispatch.add(path.posix.basename(job.uses));
+        }
+      }
+    }
+  }
+
+  for (const [file, doc] of workflowsByName.entries()) {
+    const triggers = getTriggers(doc);
+
+    if (triggers.pushToX && !ALLOWED_PUSH_TO_X_WORKFLOWS.has(file)) {
+      errors.push(
+        `.github/workflows/${file}: unauthorized push-to-x trigger (allowed: ${Array.from(ALLOWED_PUSH_TO_X_WORKFLOWS).join(', ')}). Use schedule, dev-artifacts-dispatch.yml, or review budget before allowlisting.`,
+      );
+    }
+
+    if (triggers.prToX && !ALLOWED_PR_TO_X_WORKFLOWS.has(file)) {
+      errors.push(
+        `.github/workflows/${file}: unauthorized pull_request-to-x trigger. Register in ALLOWED_PR_TO_X_WORKFLOWS in .github/scripts/check-ci-budget.js after verifying PR runner budget.`,
+      );
+    }
+
+    if (
+      (triggers.pushToX || triggers.prToX || calledByDispatch.has(file)) &&
+      usesMacosRunner(doc)
+    ) {
+      const cancelInProgress = doc?.concurrency?.['cancel-in-progress'];
+      if (
+        !doc?.concurrency?.group ||
+        cancelInProgress === undefined ||
+        cancelInProgress === null ||
+        cancelInProgress === false ||
+        cancelInProgress === 'false'
+      ) {
+        errors.push(
+          `.github/workflows/${file}: macOS workflow triggered on PR/push-to-x must set concurrency.cancel-in-progress: true to avoid serializing 10x-billed macOS runners`,
+        );
+      }
+    }
+
+    checkWorkflowStepsForBudget(file, doc, triggers, errors);
+  }
+
+  checkReusableConcurrencyConflicts(workflowsByName, errors);
+
+  return {
+    errors,
+    workflowCount: workflowFiles.length,
+  };
+}
+
+if (require.main === module) {
+  const { errors, workflowCount } = checkCiBudget(
+    path.resolve(__dirname, '../..'),
+  );
+  if (errors.length) {
+    console.error(
+      `CI budget policy violations:\n${errors.map((e) => `  - ${e}`).join('\n')}`,
+    );
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `CI budget policy: ${workflowCount} workflows checked; snapshot channels, push/PR allowlists, cache hygiene, and macOS concurrency verified`,
+    );
+  }
+}
+
+module.exports = {
+  ALLOWED_PR_TO_X_WORKFLOWS,
+  ALLOWED_PUSH_TO_X_WORKFLOWS,
+  SNAPSHOT_PR_WORKFLOWS,
+  checkCiBudget,
+};

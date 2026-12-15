@@ -16,6 +16,7 @@ import { EExtOneKeyIdAuthFlow } from '@onekeyhq/shared/src/consts/authConsts';
 import type { EPrimeEmailOTPScene } from '@onekeyhq/shared/src/consts/primeConsts';
 import {
   PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
   PrimeLoginHandedOffToExtExpandTabError,
 } from '@onekeyhq/shared/src/errors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
@@ -154,6 +155,9 @@ export function useOneKeyAuth() {
         onReopenAfterOAuthFailure: (options?: {
           showKeylessLogoutAction?: boolean;
         }) => void;
+        // Closes the dialog and settles the login with
+        // PrimeLoginDialogViewPrimeError.
+        onViewPrime: () => Promise<void>;
         initialShowKeylessLogoutAction?: boolean;
       }) => ReactNode;
     }) => {
@@ -249,6 +253,23 @@ export function useOneKeyAuth() {
               onLoginSuccess: onLoginSuccessFn,
               onCancel: onCancelFn,
               onReopenAfterOAuthFailure: showLoginDialog,
+              onViewPrime: async () => {
+                if (isSettled) {
+                  return;
+                }
+                // Marked first so the dialog's own close handler stays quiet;
+                // settled after the close so the dashboard the caller opens
+                // does not race the closing dialog.
+                isSettled = true;
+                isThisDialogClosedByNextStep = true;
+                try {
+                  await loginDialog.close();
+                } catch {
+                  // The login still has to settle.
+                } finally {
+                  reject(new PrimeLoginDialogViewPrimeError());
+                }
+              },
               initialShowKeylessLogoutAction: options.showKeylessLogoutAction,
             }),
           });
@@ -262,13 +283,16 @@ export function useOneKeyAuth() {
 
   const loginOneKeyId = useCallback(
     async ({
+      successToastMessage,
       toOneKeyIdPageOnLoginSuccess,
       keepFreeTrialPendingAction,
       freeTrialFeatureId,
     }: {
+      successToastMessage?: string;
       toOneKeyIdPageOnLoginSuccess?: boolean;
       keepFreeTrialPendingAction?: boolean;
-      // Analytics only: the Prime free trial that asked for this login.
+      // The Prime free trial that asked for this login: the dialog shows its
+      // free use copy and a way to Prime.
       freeTrialFeatureId?: IPrimeFreeTrialFeatureId;
     } = {}) => {
       let localKeylessLoginPrepareResult: IOneKeyIdLoginWithLocalKeylessPrepareResult;
@@ -308,9 +332,11 @@ export function useOneKeyAuth() {
           onLoginSuccess,
           onCancel,
           onReopenAfterOAuthFailure,
+          onViewPrime,
           initialShowKeylessLogoutAction,
         }) => (
           <PrimeLoginOAuthDialog
+            successToastMessage={successToastMessage}
             onComplete={onComplete}
             onLoginSuccess={onLoginSuccess}
             onCancel={onCancel}
@@ -322,6 +348,7 @@ export function useOneKeyAuth() {
             }
             toOneKeyIdPageOnLoginSuccess={toOneKeyIdPageOnLoginSuccess}
             freeTrialFeatureId={freeTrialFeatureId}
+            onViewPrime={onViewPrime}
           />
         ),
       });

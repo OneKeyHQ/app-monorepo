@@ -176,7 +176,7 @@ function SubsidyCenter() {
 
   const renderSubsidyBenefits = ({
     accountName,
-    claimed = false,
+    claimed,
     validUntil,
     exhausted = false,
     claimDetails: rewardClaimDetails,
@@ -309,7 +309,11 @@ function SubsidyCenter() {
   );
 
   return (
-    <Page backgroundColor={pageBackgroundColor} onMounted={handlePageMounted}>
+    <Page
+      backgroundColor={pageBackgroundColor}
+      onMounted={handlePageMounted}
+      safeAreaEnabled={wide}
+    >
       <Page.Header
         headerContainerBackgroundColor={headerBackgroundColor}
         headerStyle={headerStyle}

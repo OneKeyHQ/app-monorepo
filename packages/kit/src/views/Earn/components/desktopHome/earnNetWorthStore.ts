@@ -17,8 +17,6 @@ type IHomeNetWorth = {
   value?: string;
   /** The estimated earnings of a day, as the home states them under it */
   earnings24h?: string;
-  /** What the total grows by in a day: the earnings less the loans' interest */
-  change24h?: number;
 };
 
 let current: IHomeNetWorth | undefined;
@@ -60,8 +58,7 @@ export function publishHomeNetWorth(next: IHomeNetWorth) {
     current?.accountKey === next.accountKey &&
     current.currencyId === next.currencyId &&
     current.value === next.value &&
-    current.earnings24h === next.earnings24h &&
-    current.change24h === next.change24h
+    current.earnings24h === next.earnings24h
   ) {
     return;
   }

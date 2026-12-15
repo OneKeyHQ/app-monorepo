@@ -53,6 +53,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { useBulkSendModeDialog } from '../../../BulkSend/hooks/useBulkSendModeDialog';
 import { useNavigateToBulkSend } from '../../../BulkSend/hooks/useNavigateToBulkSend';
 import { useNavigateToApprovalList } from '../../../Home/hooks/useNavigateToApprovalList';
+import { showIntercom } from '../../../Intercom/client';
 import { PrimePackagesFetchFailed } from '../../components/PrimePurchaseDialog/PrimePackagesFetchFailed';
 import { usePrimeRequirements } from '../../hooks/usePrimeRequirements';
 import { usePrimeSubscriptionPackages } from '../../hooks/usePrimeSubscriptionPackages';
@@ -702,6 +703,11 @@ export function PrimeFeatureIntroContent({
       navigation.pushModal(EModalRoutes.SettingModal, {
         screen: EModalSettingRoutes.SettingProtectModal,
       });
+      return;
+    }
+
+    if (activeFeature.action === 'support') {
+      void showIntercom();
       return;
     }
 

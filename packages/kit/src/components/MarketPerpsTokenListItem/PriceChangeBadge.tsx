@@ -12,7 +12,7 @@ export const PriceChangeBadge: FC<IPriceChangeBadgeProps> = ({ change }) => {
   const changeNum = isPlaceholder ? 0 : Number(change);
 
   const backgroundColor = useMemo(() => {
-    if (changeNum > 0) return '$bgSuccessStrong';
+    if (changeNum > 0) return '$bgAccent';
     if (changeNum < 0) return '$bgCriticalStrong';
     return '$neutral9';
   }, [changeNum]);
@@ -27,7 +27,11 @@ export const PriceChangeBadge: FC<IPriceChangeBadgeProps> = ({ change }) => {
       borderRadius="$2"
     >
       {isPlaceholder ? (
-        <SizableText userSelect="none" size="$bodyMdMedium" color="white">
+        <SizableText
+          userSelect="none"
+          size="$bodyMdMedium"
+          color="$textOnColor"
+        >
           --
         </SizableText>
       ) : (
@@ -36,7 +40,7 @@ export const PriceChangeBadge: FC<IPriceChangeBadgeProps> = ({ change }) => {
           numberOfLines={1}
           size="$bodyMdMedium"
           fontSize={Math.abs(changeNum) >= 10_000 ? 13 : undefined}
-          color="white"
+          color={changeNum > 0 ? '$textInverse' : '$textOnColor'}
           formatter="priceChangeCapped"
           formatterOptions={{
             showPlusMinusSigns: true,

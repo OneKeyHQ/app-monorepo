@@ -69,6 +69,29 @@ export enum EModalSignatureConfirmRoutes {
   WeblnSendPayment = 'WeblnSendPayment',
 }
 
+// The confirmation opens at once while its request is built, and the built request fills the same page in: the wallet's
+// own send on a phone, on what its form knew (S1.3), and a site's request on its skeleton (S1.1).
+export type ISignatureConfirmOpening = {
+  preview?: {
+    tokenInfo: IToken;
+    amount: string;
+    toAddress: string;
+    // The token's price as the form showed it, for the amount's worth.
+    price?: string;
+  };
+  // The built request's params, or undefined when it couldn't be built or no longer applies: the page closes. A site's
+  // request that couldn't be prepared rejects instead, and the page stays until it is closed, which declines the request.
+  request: Promise<
+    | IModalSignatureConfirmParamList[EModalSignatureConfirmRoutes.TxConfirm]
+    | undefined
+  >;
+  // The page was left before the built request took it over.
+  onLeave: () => void;
+  // The page is off the screen, whichever way it went: left, or closed for a request that comes first. On Android its
+  // sheet has slid down by then. Only an opening that goes on to open something else waits for it.
+  onClosed?: () => void;
+};
+
 export type IPreSendActionContext = {
   mayPayForPreSend?: boolean;
 };
@@ -169,6 +192,11 @@ export type IModalSignatureConfirmParamList = {
     // Free-trial usage of a bulk tool confirmed tx by tx (Tron bulk send);
     // ServiceSend marks it consumed at the broadcast point.
     freeTrialUsage?: IPrimeFreeTrialBroadcastUsage;
+    // The wallet's own request floats in the confirm sheet over the page it was made from (a send's form, the
+    // approvals a revoke starts from); once it is sent, the sheet and that page close together.
+    isOverSendForm?: boolean;
+    // Set while the request is still being built (S1.3).
+    opening?: ISignatureConfirmOpening;
   };
   [EModalSignatureConfirmRoutes.BatchTxConfirm]: {
     batchId: string;

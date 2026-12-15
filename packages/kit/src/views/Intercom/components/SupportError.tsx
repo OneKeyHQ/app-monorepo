@@ -7,6 +7,7 @@ export function SupportError({ retry }: { retry: () => void }) {
   const intl = useIntl();
   return (
     <Empty
+      icon="CloudOffOutline"
       title={intl.formatMessage({
         id: ETranslations.global_connet_error_try_again,
       })}

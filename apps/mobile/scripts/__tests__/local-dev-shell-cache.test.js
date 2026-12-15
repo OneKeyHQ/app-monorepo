@@ -44,8 +44,22 @@ describe('local shell artifact cache', () => {
     for (const relativePath of files) {
       const file = path.join(directory, relativePath);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, 'native build input');
+      if (relativePath === 'apps/mobile/package.json') {
+        fs.writeFileSync(
+          file,
+          JSON.stringify({
+            name: '@onekeyhq/mobile',
+            dependencies: { 'react-native': '0.88.0' },
+          }),
+        );
+      } else {
+        fs.writeFileSync(file, 'native build input');
+      }
     }
+    fs.writeFileSync(
+      path.join(directory, 'yarn.lock'),
+      '"react-native@npm:0.88.0":\n  version: 0.88.0\n  resolution: "react-native@npm:0.88.0"\n  checksum: 10/deadbeef\n',
+    );
   }
 
   it('keeps a complete validated package independent of the build output', async () => {

@@ -40,6 +40,7 @@ import {
   usePopoverContext,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { EdgeArrowScrollView } from '@onekeyhq/kit/src/components/EdgeArrowScrollView';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TokenSelectorCategoryPill } from '@onekeyhq/kit/src/components/TokenSelectorCategoryPill';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
@@ -148,7 +149,6 @@ import {
   isPerpTokenSelectorSpotTab,
 } from '../../utils/tokenSelectorTabs';
 import { PerpOverlayScrollbar } from '../PerpOverlayScrollbar';
-import { PerpScrollableTabBar } from '../PerpScrollableTabBar';
 
 import { FavoritesEmptyState } from './FavoritesEmptyState';
 import {
@@ -221,6 +221,7 @@ function SidebarTabItem({
         color={isFocused ? '$text' : '$textSubdued'}
         role={onPress ? undefined : 'heading'}
         aria-level={onPress ? undefined : 2}
+        userSelect={platformEnv.isNative ? undefined : 'none'}
       >
         {name}
       </SizableText>
@@ -265,6 +266,7 @@ const PrimaryTabItem = memo(
         <SizableText
           size="$headingXs"
           color={isFocused ? '$text' : '$textSubdued'}
+          userSelect={platformEnv.isNative ? undefined : 'none'}
         >
           {name}
         </SizableText>
@@ -1750,14 +1752,6 @@ function BasePerpTokenSelectorContent({
         </YStack>
       );
     }
-    if (showFavoritesEmpty) {
-      return (
-        <FavoritesEmptyState
-          assetsByDex={assetsByDex}
-          singleColumn={isSidebar}
-        />
-      );
-    }
     let emptyMessageId: ETranslations = ETranslations.dexmarket_details_nodata;
     if (searchQuery) {
       emptyMessageId = ETranslations.perp_token_selector_empty;
@@ -1780,16 +1774,13 @@ function BasePerpTokenSelectorContent({
   }, [
     displayPrimaryTab,
     spotLoading,
-    showFavoritesEmpty,
-    assetsByDex,
-    isSidebar,
     searchQuery,
     hasPerpTokenDataLoaded,
     isFavoritesLoading,
     intl,
   ]);
 
-  const CategoryTabBar = isSidebar ? PerpScrollableTabBar : ScrollView;
+  const CategoryTabBar = isSidebar ? EdgeArrowScrollView : ScrollView;
   const tokenTable = (
     <YStack flex={1} width="100%" minWidth={0} minHeight={0} overflow="hidden">
       <YStack flexShrink={0}>
@@ -1820,20 +1811,27 @@ function BasePerpTokenSelectorContent({
     </YStack>
   );
   let listBody = tokenTable;
-  if (isSidebar && activeTabData.length === 0 && !showSidebarLoading) {
+  if (showFavoritesEmpty) {
+    listBody = (
+      <FavoritesEmptyState
+        assetsByDex={assetsByDex}
+        sidebarMarkets={isSidebar ? perpSortedList : undefined}
+      />
+    );
+  } else if (isSidebar && activeTabData.length === 0 && !showSidebarLoading) {
     listBody = <ScrollView>{listEmptyComponent}</ScrollView>;
-  } else if (showFavoritesEmpty) {
-    listBody = <FavoritesEmptyState assetsByDex={assetsByDex} />;
   }
   const content = (
     <YStack flex={isSidebar ? 1 : undefined} minHeight={0}>
-      <YStack flex={isSidebar ? 1 : undefined} minHeight={0} gap="$1">
+      <YStack flex={isSidebar ? 1 : undefined} minHeight={0}>
         <XStack
           {...(isSidebar ? TOKEN_SELECTOR_SIDEBAR_PADDING : { px: '$2' })}
           pt="$2"
+          mb="$1"
         >
           <SearchBar
             testID={PerpTestIDs.TokenSelectorSearch}
+            userSelect={platformEnv.isNative ? undefined : 'none'}
             size={isSidebar ? 'small' : 'medium'}
             addOnsItemProps={
               isSidebar
@@ -1903,6 +1901,7 @@ function BasePerpTokenSelectorContent({
         </XStack>
         <YStack
           height={isSidebar ? undefined : DESKTOP_TOKEN_SELECTOR_BODY_HEIGHT}
+          mt={isSidebar && showFavoritesEmpty ? undefined : '$1'}
           flex={isSidebar ? 1 : undefined}
           minHeight={0}
           gap="$1"

@@ -241,6 +241,77 @@ describe('openReferralAcceptInviteWithGuard', () => {
     });
   });
 
+  // OK-68798: the toast can wait an hour; a rate read that long ago may
+  // since have been paused, so the dialog reads it again.
+  it('reads the header again when the toast action comes much later', async () => {
+    let continueBinding:
+      | ((
+          params: IReferralBlockingOverlayContinueParams,
+        ) => void | Promise<void>)
+      | undefined;
+    mockedShowReferralBlockingOverlayToast.mockImplementation(
+      ({ onContinue }) => {
+        continueBinding = onContinue;
+        return true;
+      },
+    );
+    const fresh = {
+      lookup: { validity: 'unknown' as const, profile: null },
+      postConfig: undefined,
+    };
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      await openReferralAcceptInviteWithGuard({
+        code: 'R7EKUT',
+        navigation: asAppNavigation(createNavigation()),
+        shouldContinue: () => true,
+      });
+      mockedTakeAcceptInvitePrefetch.mockResolvedValue(fresh);
+      mockedShowReferralBlockingOverlayToast.mockReturnValue(false);
+      now.mockReturnValue(1000 + 61_000);
+
+      await continueBinding?.({ shouldContinue: () => true });
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(mockedTakeAcceptInvitePrefetch).toHaveBeenCalledTimes(2);
+    expect(mockedShowAcceptInviteDialog).toHaveBeenCalledWith({
+      referralCode: 'R7EKUT',
+      prefetched: fresh,
+    });
+  });
+
+  it('asks again when an overlay opened while the header was read again', async () => {
+    let continueBinding:
+      | ((
+          params: IReferralBlockingOverlayContinueParams,
+        ) => void | Promise<void>)
+      | undefined;
+    mockedShowReferralBlockingOverlayToast.mockImplementation(
+      ({ onContinue }) => {
+        continueBinding = onContinue;
+        return true;
+      },
+    );
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      await openReferralAcceptInviteWithGuard({
+        code: 'R7EKUT',
+        navigation: asAppNavigation(createNavigation()),
+        shouldContinue: () => true,
+      });
+      now.mockReturnValue(1000 + 61_000);
+
+      await continueBinding?.({ shouldContinue: () => true });
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(mockedShowReferralBlockingOverlayToast).toHaveBeenCalledTimes(2);
+    expect(mockedShowAcceptInviteDialog).not.toHaveBeenCalled();
+  });
+
   it('uses root navigation after closing overlays instead of stale local navigation', async () => {
     let continueBinding:
       | ((

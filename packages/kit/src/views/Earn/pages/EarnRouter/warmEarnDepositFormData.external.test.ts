@@ -12,7 +12,7 @@ const mockBorrowConfirmation = jest.fn(async () => ({}));
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -52,17 +52,17 @@ beforeEach(() => {
   mockStakeConfirmation.mockClear();
   mockManagePage.mockClear();
   mockBorrowConfirmation.mockClear();
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
 });
 
-it('does not prewarm lending confirmation under an unverified desktop external account ID', () => {
+it('does not prewarm lending confirmation under an unverified external account ID off native', () => {
   warmEarnDepositFormData(params);
   expect(mockBorrowConfirmation).not.toHaveBeenCalled();
 });
 
-it('keeps prewarming for an internal account and for other platforms', () => {
+it('keeps prewarming for an internal account and on native', () => {
   warmEarnDepositFormData({ ...params, accountId: 'account-1' });
-  platformEnv.isDesktop = false;
+  platformEnv.isNative = true;
   warmEarnDepositFormData(params);
   expect(mockBorrowConfirmation).toHaveBeenCalledTimes(2);
 });

@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useNavigationState } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 import { FlatList, View } from 'react-native';
 
 import {
   Button,
   Empty,
-  HeaderIconButton,
   Icon,
   IconButton,
   LinearGradient,
@@ -38,19 +36,45 @@ import type {
   IIntercomParamList,
   IIntercomSupportRoute,
 } from '@onekeyhq/shared/src/routes/intercom';
+import { listItemPressStyle } from '@onekeyhq/shared/src/style';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import {
   ConversationRow,
   ConversationRowSkeleton,
 } from '../components/ConversationRow';
-import { SupportHomeHeader } from '../components/SupportHomeHeader';
+import {
+  SupportCloseButton,
+  SupportHomeHeader,
+  getSupportCloseInset,
+} from '../components/SupportHomeHeader';
 import { SupportNavigation } from '../components/SupportNavigation';
+import { SupportPrimeNote } from '../components/SupportPrimeNote';
 import { useSupportResource } from '../hooks/useSupportResource';
 
 import { SupportError } from './SupportError';
 
 const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
+// One surface for every home card: a hairline edge that carries dark mode and
+// a soft, wide shadow that lifts the card in light mode. The same box shadow
+// on every platform: Android's elevation draws a hard grey band under the card
+// instead.
+const CARD_STYLE = {
+  bg: '$bgApp',
+  borderWidth: 1,
+  borderColor: '$borderSubdued',
+  borderRadius: '$4',
+  borderCurve: 'continuous',
+  boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.04)',
+} as const;
+// A pressable card highlights as a whole and shows a keyboard focus ring.
+const CARD_PRESS_STYLE = {
+  ...listItemPressStyle,
+  focusVisibleStyle: {
+    ...listItemPressStyle.focusVisibleStyle,
+    outlineOffset: 2,
+  },
+} as const;
 const CONVERSATION_PLACEHOLDER_ROWS = 5;
 // Intercom serves the label of an external link in one language only. A link
 // to one of these help articles is labelled from the app's translations.
@@ -68,13 +92,15 @@ function helpArticleLabel(url: string) {
 export function SupportInbox({
   session,
   active,
-  home,
+  initialTab,
   route,
   sessionError,
 }: {
   session?: IIntercomMessengerSession;
   active: boolean;
-  home: boolean;
+  // Home and the message list are tabs of one screen: switching keeps the
+  // navigation bar and footer in place instead of pushing a page.
+  initialTab: 'home' | 'messages';
   route: IIntercomSupportRoute;
   sessionError?: () => void;
 }) {
@@ -84,8 +110,20 @@ export function SupportInbox({
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
   const unread = useIntercomUnreadCount();
-  // Unread replies can open the message list as the first support screen.
-  const isFirstScreen = useNavigationState((state) => state.index === 0);
+  const [tab, setTab] = useState(initialTab);
+  // Support reopened on this screen with new params (say, for an unread
+  // reply) starts again on the tab its route names.
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab, route]);
+  const home = tab === 'home';
+  const list = useRef<FlatList<IIntercomConversation>>(null);
+  const switchTab = (next: 'home' | 'messages') => {
+    if (next === tab) return;
+    setTab(next);
+    // Each tab opens at its top, like a tab bar's own pages.
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  };
   // Each section starts from the live session's last answer, so a support
   // screen that opens again renders at once and refreshes in place.
   const load = useCallback(async () => {
@@ -219,6 +257,13 @@ export function SupportInbox({
   const awaiting = (resource: { settled: boolean }) =>
     !sessionError && !resource.settled;
   const inboxLoading = awaiting(inbox);
+  // Only this screen's own answer can call the list empty: a remembered empty
+  // list may predate the first conversation.
+  const inboxEmpty =
+    inbox.fresh && !inbox.failed && !inbox.data?.conversations.length;
+  // Rendered only while no row is, so it covers the first load, a retry after
+  // a failure, and a remembered empty list waiting for its check.
+  const showRowPlaceholders = !sessionError && !inbox.failed && !inboxEmpty;
   const openLoading = awaiting(open);
   const labelsLoading = awaiting(homeContent);
   // Home stacks cards from all three responses. Holding every placeholder until
@@ -234,55 +279,78 @@ export function SupportInbox({
       ...route,
       conversationId: undefined,
     });
-  const showMessages = () => {
-    if (home) navigation.push(EIntercomRoutes.Messages, route);
-  };
+  const showMessages = () => switchTab('messages');
   const showHelp = () => navigation.push(EIntercomRoutes.Help, route);
   const linkLabel = (link: IIntercomHome['links'][number]) => {
     const id = helpArticleLabel(link.url);
     return id ? intl.formatMessage({ id }) : link.label;
   };
-  const renderRefresh = useCallback(() => {
-    const label = intl.formatMessage({ id: ETranslations.global_refresh });
-    return (
-      <HeaderIconButton
-        testID="support-refresh"
-        icon="RefreshCcwOutline"
-        // No tooltip `title`: the tooltip mounts on the first focus and swaps
-        // the button for a new node, which drops keyboard focus.
-        // The apps read `accessibilityLabel`; on web only `aria-label` reaches
-        // the element.
-        accessibilityLabel={label}
-        aria-label={label}
-        onPress={() => {
-          void refresh();
-        }}
-      />
-    );
-  }, [intl, refresh]);
+  const refreshLabel = intl.formatMessage({ id: ETranslations.global_refresh });
+  // The native apps refresh the list with a pull instead.
+  const refreshButton = platformEnv.isNative ? (
+    <YStack />
+  ) : (
+    <IconButton
+      testID="support-refresh"
+      icon="RefreshCcwOutline"
+      variant="tertiary"
+      // No tooltip `title`: the tooltip mounts on the first focus and swaps
+      // the button for a new node, which drops keyboard focus.
+      // The apps read `accessibilityLabel`; on web only `aria-label` reaches
+      // the element.
+      accessibilityLabel={refreshLabel}
+      aria-label={refreshLabel}
+      onPress={() => {
+        void refresh();
+      }}
+    />
+  );
   const messagesLabel = homeContent.data?.messagesLabel;
-  // The navigation bar is keyed by its `title`, so a title that arrives late
-  // would remount the bar and take focus away from its buttons. The label is
-  // rendered into a bar whose `title` never changes.
-  const renderTitle = useCallback(
-    () =>
-      labelsLoading ? (
-        <YStack testID="support-messages-title-skeleton">
-          <Skeleton.HeadingLg />
-        </YStack>
-      ) : (
-        <SizableText
-          testID="support-messages-title"
-          role="heading"
-          aria-level={1}
-          // Matches the default navigation title of each platform.
-          size={platformEnv.isNativeAndroid ? '$headingXl' : '$headingLg'}
-          numberOfLines={1}
-        >
-          {messagesLabel}
-        </SizableText>
-      ),
-    [labelsLoading, messagesLabel],
+  const historyLabel = intl.formatMessage({ id: ETranslations.global_history });
+  // Drawn by the screen instead of the navigation bar, so its close button
+  // sits where the home header puts it.
+  const closeInset = getSupportCloseInset();
+  const messagesHeader = (
+    <XStack
+      testID="support-messages-header"
+      // The close button sits where the home header puts it; the row takes
+      // its height, so the title centers on it with or without glass.
+      pt={closeInset.top}
+      px={closeInset.side}
+      pb="$4"
+      alignItems="center"
+      justifyContent="space-between"
+    >
+      <XStack
+        position="absolute"
+        left={0}
+        right={0}
+        top={closeInset.top}
+        bottom="$4"
+        px="$16"
+        alignItems="center"
+        justifyContent="center"
+        pointerEvents="box-none"
+      >
+        {labelsLoading ? (
+          <YStack testID="support-messages-title-skeleton">
+            <Skeleton.HeadingLg />
+          </YStack>
+        ) : (
+          <SizableText
+            testID="support-messages-title"
+            role="heading"
+            aria-level={1}
+            size="$headingLg"
+            numberOfLines={1}
+          >
+            {messagesLabel}
+          </SizableText>
+        )}
+      </XStack>
+      {refreshButton}
+      <SupportCloseButton onPress={navigation.popStack} />
+    </XStack>
   );
   // Cards that already answered stay behind the placeholders until then.
   const homeCards = homeLoading ? undefined : homeContent.data;
@@ -297,18 +365,15 @@ export function SupportInbox({
           onClose={navigation.popStack}
         />
       ) : null}
-      <YStack px="$5" gap="$3" pb="$4">
+      <YStack px="$5" gap="$3" pb={home ? '$4' : '$2'}>
         {home && recentLimit && conversations.length ? (
-          <YStack
-            bg="$bgApp"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            borderRadius={12}
-            overflow="hidden"
-            py="$2"
-          >
+          <YStack {...CARD_STYLE} overflow="hidden" py="$2">
             <XStack
-              px="$4"
+              // Lines up with the text of the rows below.
+              pl="$5"
+              // With the button's own inset its chevron lines up with the
+              // help card's.
+              pr="$5"
               pt="$2"
               pb="$1"
               alignItems="center"
@@ -321,20 +386,18 @@ export function SupportInbox({
                 testID="support-view-history"
                 variant="tertiary"
                 size="small"
-                icon="ChevronRightOutline"
+                // The same chevron as the help card's rows.
+                icon="ChevronRightSmallOutline"
+                iconProps={{ color: '$iconSubdued' }}
                 onPress={showMessages}
-                accessibilityLabel={intl.formatMessage({
-                  id: ETranslations.global_history,
-                })}
+                accessibilityLabel={historyLabel}
+                aria-label={historyLabel}
               />
             </XStack>
-            {conversations.slice(0, recentLimit).map((item, index) => (
+            {conversations.slice(0, recentLimit).map((item) => (
               <ConversationRow
                 key={item.id}
                 conversation={item}
-                divider={
-                  index < Math.min(conversations.length, recentLimit) - 1
-                }
                 onPress={() =>
                   navigation.push(EIntercomRoutes.Conversation, {
                     ...route,
@@ -365,25 +428,12 @@ export function SupportInbox({
               open.data?.canCreateConversation ? startConversation : undefined
             }
             alignItems="center"
-            px="$4"
+            // Same 20 dp inset as the text of the other cards.
+            px="$5"
             py="$4"
             gap="$4"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            borderRadius={12}
-            bg="$bgApp"
-            boxShadow={
-              platformEnv.isNative
-                ? undefined
-                : '0 2px 12px rgba(0, 0, 0, 0.08)'
-            }
-            shadowColor="$shadowColor"
-            shadowOpacity={0.06}
-            shadowRadius={12}
-            shadowOffset={{ width: 0, height: 4 }}
-            elevation={platformEnv.isNativeAndroid ? 2 : undefined}
-            hoverStyle={{ bg: '$bgHover' }}
-            pressStyle={{ bg: '$bgActive' }}
+            {...CARD_STYLE}
+            {...(open.data?.canCreateConversation ? CARD_PRESS_STYLE : null)}
             opacity={homeLoading || open.data?.canCreateConversation ? 1 : 0.5}
           >
             <YStack flex={1} gap="$1">
@@ -394,6 +444,9 @@ export function SupportInbox({
                   {newConversationLabel}
                 </SizableText>
               )}
+              {/* Prime state is local, so it renders with the placeholders
+                  and the card keeps its height when the label loads. */}
+              <SupportPrimeNote testID="support-home-prime-note" />
             </YStack>
             {!homeLoading && open.loading && !open.data ? (
               <Spinner />
@@ -403,41 +456,28 @@ export function SupportInbox({
           </XStack>
         ) : null}
         {home ? (
-          <YStack
-            testID="support-help-card"
-            bg="$bgApp"
-            borderWidth={1}
-            borderColor="$borderSubdued"
-            borderRadius={12}
-            p="$2"
-            boxShadow={
-              platformEnv.isNative
-                ? undefined
-                : '0 2px 12px rgba(0, 0, 0, 0.08)'
-            }
-            shadowColor="$shadowColor"
-            shadowOpacity={0.06}
-            shadowRadius={12}
-            shadowOffset={{ width: 0, height: 4 }}
-            elevation={platformEnv.isNativeAndroid ? 2 : undefined}
-          >
+          <YStack testID="support-help-card" {...CARD_STYLE} p="$2">
             <XStack
               testID="support-help-search"
               role="button"
               onPress={showHelp}
               alignItems="center"
-              px="$3"
-              py="$3"
-              gap="$3"
-              bg="$bgSubdued"
-              borderRadius="$2"
-              hoverStyle={{ bg: '$bgHover' }}
-              pressStyle={{ bg: '$bgActive' }}
+              // The glyph sits inside its 20 dp box; this puts its edge on the
+              // card's text column.
+              px="$2.5"
+              h="$10"
+              gap="$2"
+              // Drawn like the app's SearchBar, which the help page opens with.
+              bg="$bgStrong"
+              borderRadius="$full"
+              {...listItemPressStyle}
+              hoverStyle={{ bg: '$bgStrongHover' }}
+              pressStyle={{ bg: '$bgStrongActive' }}
             >
-              <SizableText size="$bodyLgMedium" flex={1}>
+              <Icon name="SearchOutline" size="$5" color="$iconSubdued" />
+              <SizableText size="$bodyLg" color="$textPlaceholder" flex={1}>
                 {intl.formatMessage({ id: ETranslations.global_search })}
               </SizableText>
-              <Icon name="SearchOutline" size="$5" />
             </XStack>
             <YStack pt="$2">
               {homeLoading
@@ -457,17 +497,17 @@ export function SupportInbox({
                   px="$3"
                   py="$2.5"
                   gap="$3"
-                  borderRadius="$2"
-                  hoverStyle={{ bg: '$bgHover' }}
-                  pressStyle={{ bg: '$bgActive' }}
+                  borderRadius="$3"
+                  borderCurve="continuous"
+                  {...listItemPressStyle}
                 >
-                  <SizableText size="$bodyLg" color="$textSubdued" flex={1}>
+                  <SizableText size="$bodyLg" flex={1}>
                     {article.title}
                   </SizableText>
                   <Icon
-                    name="ChevronRightOutline"
+                    name="ChevronRightSmallOutline"
                     size="$5"
-                    color="$icon"
+                    color="$iconSubdued"
                     flexShrink={0}
                   />
                 </XStack>
@@ -487,30 +527,16 @@ export function SupportInbox({
                 px="$5"
                 py="$4"
                 gap="$3"
-                bg="$bgApp"
-                borderWidth={1}
-                borderColor="$borderSubdued"
-                borderRadius={12}
-                boxShadow={
-                  platformEnv.isNative
-                    ? undefined
-                    : '0 2px 12px rgba(0, 0, 0, 0.08)'
-                }
-                shadowColor="$shadowColor"
-                shadowOpacity={0.06}
-                shadowRadius={12}
-                shadowOffset={{ width: 0, height: 4 }}
-                elevation={platformEnv.isNativeAndroid ? 2 : undefined}
-                hoverStyle={{ bg: '$bgHover' }}
-                pressStyle={{ bg: '$bgActive' }}
+                {...CARD_STYLE}
+                {...CARD_PRESS_STYLE}
               >
-                <SizableText size="$bodyLg" flex={1}>
+                <SizableText size="$bodyLgMedium" flex={1}>
                   {linkLabel(link)}
                 </SizableText>
                 <Icon
                   name="OpenOutline"
                   size="$5"
-                  color="$icon"
+                  color="$iconSubdued"
                   flexShrink={0}
                 />
               </XStack>
@@ -524,18 +550,9 @@ export function SupportInbox({
   return (
     <Page>
       <Page.Body>
-        <YStack
-          flex={1}
-          bg="$bgApp"
-          pt={home && platformEnv.isNativeAndroid ? top : 0}
-        >
-          {/* The message list titles itself in the navigation bar. */}
-          <Page.Header
-            title=""
-            headerTitle={home ? undefined : renderTitle}
-            headerRight={home ? undefined : renderRefresh}
-            headerShown={!home}
-          />
+        <YStack flex={1} bg="$bgApp" pt={platformEnv.isNativeAndroid ? top : 0}>
+          {/* Both tabs draw their own header. */}
+          <Page.Header headerShown={false} />
           {home ? (
             <LinearGradient
               pointerEvents="none"
@@ -544,10 +561,14 @@ export function SupportInbox({
               left={0}
               right={0}
               bottom={0}
-              colors={[theme.bgApp.val, theme.bgSubdued.val]}
+              colors={[theme.bgApp.val, theme.bgApp.val, theme.bgSubdued.val]}
+              // Solid behind the header, so the header meets no seam.
+              locations={[0, 0.35, 1]}
             />
           ) : null}
+          {home ? null : messagesHeader}
           <FlatList
+            ref={list}
             testID="support-conversation-list"
             data={home ? [] : conversations}
             contentContainerStyle={{ paddingBottom: 20, flexGrow: 1 }}
@@ -556,37 +577,46 @@ export function SupportInbox({
             refreshing={refreshing}
             onRefresh={refresh}
             ListEmptyComponent={
-              <View>
-                {!home && inboxLoading ? (
-                  <YStack testID="support-conversation-list-skeleton">
-                    {Array.from(
-                      { length: CONVERSATION_PLACEHOLDER_ROWS },
-                      (_, index) => (
-                        <ConversationRowSkeleton
-                          key={index}
-                          divider={index < CONVERSATION_PLACEHOLDER_ROWS - 1}
-                        />
-                      ),
-                    )}
-                  </YStack>
-                ) : null}
-                {inbox.settled && inbox.loading && !inbox.data ? (
-                  <Spinner />
-                ) : null}
-                {!home && inbox.data && !inbox.failed ? (
-                  <Empty
-                    icon="BubblesOutline"
-                    title={intl.formatMessage({
-                      id: ETranslations.global_no_data,
-                    })}
-                  />
-                ) : null}
-              </View>
+              home ? undefined : (
+                <View style={{ flex: 1 }}>
+                  {showRowPlaceholders ? (
+                    <YStack testID="support-conversation-list-skeleton">
+                      {Array.from(
+                        { length: CONVERSATION_PLACEHOLDER_ROWS },
+                        (_, index) => (
+                          <ConversationRowSkeleton key={index} />
+                        ),
+                      )}
+                    </YStack>
+                  ) : null}
+                  {inboxEmpty ? (
+                    <YStack
+                      testID="support-messages-empty"
+                      flex={1}
+                      justifyContent="center"
+                      // Sits a little above the middle, where the eye expects it.
+                      pb="$16"
+                    >
+                      <Empty
+                        icon="BubbleOutline"
+                        iconProps={{ size: '$10', mb: '$3' }}
+                        titleProps={{ size: '$headingMd', mb: '$1' }}
+                        descriptionProps={{ size: '$bodyMd' }}
+                        title={intl.formatMessage({
+                          id: ETranslations.support_messages_empty__title,
+                        })}
+                        description={intl.formatMessage({
+                          id: ETranslations.support_messages_empty__desc,
+                        })}
+                      />
+                    </YStack>
+                  ) : null}
+                </View>
+              )
             }
-            renderItem={({ item, index }) => (
+            renderItem={({ item }) => (
               <ConversationRow
                 conversation={item}
-                divider={index < conversations.length - 1}
                 onPress={() =>
                   navigation.push(EIntercomRoutes.Conversation, {
                     ...route,
@@ -640,12 +670,7 @@ export function SupportInbox({
               <SupportNavigation
                 home={home}
                 unread={unread}
-                onHome={() => {
-                  if (home) return;
-                  if (isFirstScreen)
-                    navigation.replace(EIntercomRoutes.Home, route);
-                  else navigation.pop();
-                }}
+                onHome={() => switchTab('home')}
                 onMessages={showMessages}
                 homeLabel={homeContent.data?.homeLabel}
                 messagesLabel={homeContent.data?.messagesLabel}

@@ -51,8 +51,6 @@ test('signs and hands off the registered deposit in one workflow without publish
       },
       onObserverError: jest.fn(),
       getTxid: () => undefined,
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
   const submit = jest.fn(
     async (
@@ -154,8 +152,6 @@ test.each([
       navigate: async () => undefined,
       onObserverError: jest.fn(),
       getTxid: () => undefined,
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
   let accepted: boolean | undefined;
   const workflow = createPermitStakeWorkflow({

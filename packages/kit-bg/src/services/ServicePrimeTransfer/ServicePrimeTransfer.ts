@@ -1251,6 +1251,7 @@ class ServicePrimeTransfer extends ServiceBase {
           allowRawPassword: true,
           sharedScene:
             EAppCryptoSharedEncryptScene.primeTransferPairingVerification,
+          ...appCrypto.pbkdf2.getPbkdf2KdfParamsForNonDbTx(),
         }),
       );
 

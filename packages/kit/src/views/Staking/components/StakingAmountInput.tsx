@@ -39,12 +39,6 @@ export const stakingInputAccessoryViewID =
 // No 100%: the Max beside the balance is the whole balance
 export const StakingPercentageInputStage = [25, 50, 75];
 
-// Said in place of a zero balance by the deposit form around the box: the
-// wallet holds nothing on the network to pay with (demo 10-30)
-export const EarnBalanceNoteContext = createContext<string | undefined>(
-  undefined,
-);
-
 // A form that opens complete takes the focus as a modal is still opening,
 // and the opening can drop it a moment later. This long it is taken back
 const AUTO_FOCUS_HOLD_MS = 800;
@@ -94,6 +88,41 @@ function useHoldAutoFocus(
   }, [autoFocus, boxRef]);
 }
 
+// What the box last showed. Kept by the Earn window across a protocol
+// switch, which builds a new form: while that form loads, the box stays as
+// it was (the token and the amount are the window's own) instead of going to
+// grey bars and back (QA 054). Its token and balance wait only when the next
+// form pays with another token
+export type IEarnAmountBoxCarry = {
+  title: string;
+  tokenSymbol?: string;
+  tokenImageUri?: string;
+  networkImageUri?: string;
+  hasTokenPicker?: boolean;
+  fiatValue?: string;
+  currency?: string;
+  balance?: string;
+};
+
+export const EarnAmountBoxCarryContext = createContext<{
+  box: { current?: IEarnAmountBoxCarry };
+  // The next form pays with the token the box shows
+  keepsToken: boolean;
+} | null>(null);
+
+// A loaded form leaves what its box shows for the next one's loading form
+export function useEarnAmountBoxCarry(box: IEarnAmountBoxCarry | undefined) {
+  const carry = useContext(EarnAmountBoxCarryContext);
+  const store = carry?.box;
+  // A new object each render: what the box shows now is what is kept
+  useEffect(() => {
+    if (store && box) {
+      store.current = box;
+    }
+  }, [store, box]);
+  return carry;
+}
+
 export const useOnBlurAmountValue = (
   amountValue: string,
   setAmountValue: (value: string) => void,
@@ -118,6 +147,7 @@ export function StakingAmountInput({
   disabled,
   forceSubduedBackground,
   keepControlsVisible,
+  holdsLook,
   usePercentageKeyboardAccessory,
   onAmountFocusChange,
   onSelectPercentageStage,
@@ -129,11 +159,15 @@ export function StakingAmountInput({
   stagesLabel,
   activeStage,
   hideStages,
+  inAppKeypad,
   ...props
 }: IAmountInputFormItemProps & {
   title: string;
   forceSubduedBackground?: boolean;
   keepControlsVisible?: boolean;
+  // Disabled for the moment another protocol's form takes to load, looking
+  // as it does in use: the chips stay, undimmed, and nothing answers
+  holdsLook?: boolean;
   usePercentageKeyboardAccessory?: boolean;
   onAmountFocusChange?: (inputId: string, focused: boolean) => void;
   onSelectPercentageStage: (percent: number) => void;
@@ -150,6 +184,11 @@ export function StakingAmountInput({
   activeStage?: number;
   // No chips: the amount is set some other way (the Loans router's LTV bar)
   hideStages?: boolean;
+  // The page's in-app keypad types the amount: the field keeps its focus and
+  // caret without raising the system keyboard, and the balance drops its Max
+  // word, which is the keypad's 100%, while a tap on it still fills the
+  // maximum (as on Swap)
+  inAppKeypad?: boolean;
 }) {
   const boxRef = useRef<IElement>(null);
   useHoldAutoFocus(boxRef, Boolean(inputProps?.autoFocus) && !disabled);
@@ -190,10 +229,11 @@ export function StakingAmountInput({
   }, []);
   const handleSelectStage = useCallback(
     (stage: number) => {
+      if (disabled) return;
       onSelectPercentageStage(stage);
       keepTypingFocus();
     },
-    [keepTypingFocus, onSelectPercentageStage],
+    [disabled, keepTypingFocus, onSelectPercentageStage],
   );
   const [isRefreshingBalance, setIsRefreshingBalance] = useState(false);
   const refreshBalance = useCallback(async () => {
@@ -211,15 +251,15 @@ export function StakingAmountInput({
     new BigNumber(balanceValue ?? '').isZero();
   const isBalanceLoadedZero = Boolean(onRefreshBalance) && isLoadedZero;
   const balanceOnPress = props.balanceProps?.onPress;
-  const balanceNote = useContext(EarnBalanceNoteContext);
   const balanceProps = useMemo(() => {
     if (!props.balanceProps) {
       return undefined;
     }
+    // A balance read as none says 0 beside its refresh, as Swap's box does:
+    // no sentence stands in for it (QA 071)
     if (isBalanceLoadedZero) {
       return {
         ...props.balanceProps,
-        valueText: balanceNote,
         ...getSwapBalanceActionProps({
           isLoadedZero: true,
           refreshing: isRefreshingBalance,
@@ -243,7 +283,6 @@ export function StakingAmountInput({
       isKeyboardPressable: true,
     };
   }, [
-    balanceNote,
     balanceOnPress,
     isBalanceLoadedZero,
     isLoadedZero,
@@ -267,7 +306,9 @@ export function StakingAmountInput({
     return () => onAmountFocusChangeRef.current?.(inputId, false);
   }, [disabled, inputId]);
   const usePercentageAccessory =
-    platformEnv.isNativeIOSPhone && usePercentageKeyboardAccessory;
+    platformEnv.isNativeIOSPhone &&
+    usePercentageKeyboardAccessory &&
+    !inAppKeypad;
   const accessoryViewID = usePercentageAccessory
     ? `${stakingInputAccessoryViewID}-${inputId}`
     : stakingInputAccessoryViewID;
@@ -324,7 +365,10 @@ export function StakingAmountInput({
       testID={boxTestID}
       borderRadius="$3"
       backgroundColor={
-        disabled && !forceSubduedBackground && !keepControlsVisible
+        disabled &&
+        !forceSubduedBackground &&
+        !keepControlsVisible &&
+        !holdsLook
           ? '$bgDisabled'
           : '$bgSubdued'
       }
@@ -339,7 +383,7 @@ export function StakingAmountInput({
             are */}
         <AnimatePresence initial={false}>
           {!platformEnv.isNative &&
-          (!disabled || keepControlsVisible) &&
+          (!disabled || keepControlsVisible || holdsLook) &&
           !hideStages ? (
             <XStack
               transition="quick"
@@ -368,7 +412,8 @@ export function StakingAmountInput({
                   key={`swap-percentage-input-stage-${stage}`}
                   stage={stage}
                   isActive={stage === activeStage}
-                  disabled={disabled}
+                  disabled={disabled && !holdsLook}
+                  aria-disabled={disabled ? true : undefined}
                   onSelectStage={handleSelectStage}
                   {...buildKeyboardPressProps(
                     disabled ? undefined : () => handleSelectStage(stage),
@@ -393,6 +438,7 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
+          ...(inAppKeypad ? { showSoftInputOnFocus: false } : null),
           inputAccessoryViewID: accessoryViewID,
           autoCorrect: false,
           spellCheck: false,
@@ -403,6 +449,7 @@ export function StakingAmountInput({
         }}
         value={value}
         {...props}
+        hideMaxLabel={inAppKeypad || props.hideMaxLabel}
         balanceProps={balanceProps}
         onChange={(val: string) => {
           if (disabled) return;

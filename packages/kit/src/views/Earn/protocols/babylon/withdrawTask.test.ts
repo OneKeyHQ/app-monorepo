@@ -404,19 +404,39 @@ it('does not deadlock when navigation waits for a synchronous confirmation callb
   expect(h.onSuccess).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  { identity: '', psbt: 'signed-psbt' },
-  { identity: 'request-1', psbt: '' },
-])(
-  'opens confirmation but never pushes missing input: %p',
-  async ({ identity, psbt }) => {
-    const h = harness({ identity });
-    await expect(h.task.run()).resolves.toBe(true);
-    await invokeSuccess(h.navigation.params, signedData(psbt));
+it.each([undefined, '', '  '])(
+  'rejects a withdrawal without its order before building: %p',
+  async (identity) => {
+    const h = harness();
+    const task = createBabylonWithdrawTask({
+      ...h.params,
+      taskId: 'task-without-order',
+      identity,
+    });
+    await expect(task.run()).rejects.toThrow(
+      'Missing Babylon withdrawal order',
+    );
+    expect(h.getAccountAddress).not.toHaveBeenCalled();
+    expect(h.buildUnstake).not.toHaveBeenCalled();
+    expect(h.buildInternalTx).not.toHaveBeenCalled();
+    expect(h.open).not.toHaveBeenCalled();
     expect(h.unstakePush).not.toHaveBeenCalled();
-    expect(h.onSuccess).not.toHaveBeenCalled();
+    // Nothing was requested, so the build step fails with a certain outcome.
+    expect(task.getTask().steps[0].status.type).toBe('failed');
   },
 );
+
+it('opens confirmation but never pushes a missing signed PSBT', async () => {
+  const h = harness();
+  await expect(h.task.run()).resolves.toBe(true);
+  await invokeSuccess(h.navigation.params, signedData(''));
+  expect(h.unstakePush).not.toHaveBeenCalled();
+  expect(h.onSuccess).not.toHaveBeenCalled();
+  // The page has already shown its submitted toast for this signature.
+  expect(h.onPushError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'expired', autoToast: true }),
+  );
+});
 
 it('does not replay an uncertain push and preserves the original rejection', async () => {
   const h = harness();
@@ -591,6 +611,74 @@ it('never pushes when sign-only confirmation is cancelled', async () => {
   await invokeSuccess(h.navigation.params, signedData());
   expect(h.unstakePush).not.toHaveBeenCalled();
   expect(h.onSuccess).not.toHaveBeenCalled();
+});
+
+it('pushes a signature retried on the same page after a confirmation failure', async () => {
+  const onFail = jest.fn();
+  const h = harness({ onFail });
+  await expect(h.task.run()).resolves.toBe(true);
+  const failure = new OneKeyLocalError('device disconnected');
+  h.navigation.params?.onConfirmationFail?.(failure);
+  expect(onFail).toHaveBeenCalledWith(failure);
+  expect(h.task.getTask().steps[1].status.type).toBe('running');
+  expect(h.unstakePush).not.toHaveBeenCalled();
+  const data = signedData();
+  await invokeSuccess(h.navigation.params, data);
+  expect(h.unstakePush).toHaveBeenCalledTimes(1);
+  expect(h.unstakePush).toHaveBeenCalledWith(
+    expect.objectContaining({
+      txId: 'request-1',
+      unstakeTxHex: 'signed-psbt',
+      expectedAccountAddress: 'btc-address-A',
+    }),
+  );
+  expect(h.onSuccess).toHaveBeenCalledWith(data);
+  expect(h.onPushError).not.toHaveBeenCalled();
+  expect(h.onObserverError).not.toHaveBeenCalled();
+});
+
+it('ends a failed sign-only attempt only when its page closes', async () => {
+  const onFail = jest.fn();
+  const h = harness({ onFail });
+  await expect(h.task.run()).resolves.toBe(true);
+  h.navigation.params?.onConfirmationFail?.(
+    new OneKeyLocalError('device disconnected'),
+  );
+  h.navigation.params?.onCancel?.();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(h.task.getTask().steps[1].status.type).toBe('cancelled');
+  await invokeSuccess(h.navigation.params, signedData());
+  expect(h.unstakePush).not.toHaveBeenCalled();
+  expect(h.onSuccess).not.toHaveBeenCalled();
+});
+
+it('reports a signature that can no longer be pushed instead of dropping it', async () => {
+  const h = harness();
+  await expect(h.task.run()).resolves.toBe(true);
+  const data = signedData();
+  data[0].decodedTx.accountId = 'other';
+  await invokeSuccess(h.navigation.params, data);
+  expect(h.unstakePush).not.toHaveBeenCalled();
+  expect(h.onSuccess).not.toHaveBeenCalled();
+  expect(h.onPushError).toHaveBeenCalledTimes(1);
+  expect(h.onPushError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'expired', autoToast: true }),
+  );
+  await invokeSuccess(h.navigation.params, signedData());
+  expect(h.unstakePush).not.toHaveBeenCalled();
+});
+
+it('logs instead of displaying an unusable signature for an expired result scope', async () => {
+  let current = true;
+  const h = harness({ isResultCurrent: () => current });
+  await expect(h.task.run()).resolves.toBe(true);
+  current = false;
+  await invokeSuccess(h.navigation.params, signedData(''));
+  expect(h.unstakePush).not.toHaveBeenCalled();
+  expect(h.onPushError).not.toHaveBeenCalled();
+  expect(h.onObserverError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'expired' }),
+  );
 });
 
 it.each([false, true])(

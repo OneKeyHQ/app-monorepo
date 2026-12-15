@@ -29,6 +29,9 @@ export type IAccountSelectorRouteParamsExtraConfig = {
   keepAllOtherAccounts?: boolean;
   allowSelectEmptyAccount?: boolean;
   hideAddress?: boolean;
+  // Opened from a window (Earn's), it dims that window as a window over a page
+  // does, instead of shrinking it back behind itself
+  dimWindowUnder?: boolean;
 };
 
 export type IExportAccountSecretKeysRouteParams = {

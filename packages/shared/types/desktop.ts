@@ -175,7 +175,6 @@ export type IInstanceMetaBackup = {
 
 export enum EDesktopStoreKeys {
   WinBounds = 'winBounds',
-  UpdateSettings = 'updateSettings',
   DevTools = 'devTools',
   Theme = 'theme',
   EncryptedData = 'EncryptedData',
@@ -197,10 +196,6 @@ export enum EDesktopStoreKeys {
   NetworkThrottle = 'networkThrottle',
 }
 
-export type IDesktopStoreUpdateSettings = {
-  useTestFeedUrl: boolean;
-};
-
 export type IDesktopStoreUpdateBundleData = {
   appVersion: string;
   bundleVersion: string;
@@ -219,7 +214,6 @@ export type IDesktopStoreNetworkThrottle = {
 
 export type IDesktopStoreMap = {
   [EDesktopStoreKeys.WinBounds]: Electron.Rectangle;
-  [EDesktopStoreKeys.UpdateSettings]: IDesktopStoreUpdateSettings;
   [EDesktopStoreKeys.DevTools]: boolean;
   [EDesktopStoreKeys.Theme]: string;
   [EDesktopStoreKeys.EncryptedData]: Record<string, string>;

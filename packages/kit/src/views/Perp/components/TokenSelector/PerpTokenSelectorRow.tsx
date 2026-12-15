@@ -9,6 +9,7 @@ import {
 } from 'react';
 
 import {
+  Checkbox,
   DebugRenderTracker,
   IconButton,
   NumberSizeableText,
@@ -74,6 +75,7 @@ interface IPerpTokenSelectorRowProps {
     spotUniverse?: ISpotUniverse;
   };
   onPress: (name: string) => void;
+  quickAddChecked?: boolean;
   isOnModal?: boolean;
   skipMarkRequired?: boolean;
   desktopLayout?: IDesktopRowLayout;
@@ -83,6 +85,7 @@ interface IPerpTokenSelectorRowProps {
 }
 
 interface ITokenSelectorRowContextValue {
+  quickAddChecked?: boolean;
   isCurrentMarket?: boolean;
   isKeyboardSelected?: boolean;
   registerKeyboardRow?: (coin: string, node: unknown) => void;
@@ -172,11 +175,13 @@ export const FavoriteButton = memo(
     isMobile,
     iconSize,
     isSpot,
+    isSidebar,
   }: {
     coin: string;
     isMobile?: boolean;
     iconSize?: string;
     isSpot?: boolean;
+    isSidebar?: boolean;
   }) => {
     const [perpFavs, setPerpFavs] = usePerpTokenFavoritesPersistAtom();
     const [spotFavs, setSpotFavs] = useSpotTokenFavoritesPersistAtom();
@@ -252,6 +257,11 @@ export const FavoriteButton = memo(
         icon={isFavorite ? 'StarSolid' : 'StarOutline'}
         variant="tertiary"
         size="small"
+        {...(isSidebar && {
+          cursor: 'pointer',
+          hoverStyle: { bg: '$transparent' },
+          pressStyle: { bg: '$transparent' },
+        })}
         iconProps={{
           color: isFavorite ? '$iconActive' : '$iconSubdued',
           size: iconSize ?? (isMobile ? '$5' : '$3'),
@@ -271,6 +281,7 @@ function TokenCompactVolume() {
     <SkeletonContainer isLoading={isLoading} width={80} height={16}>
       <NumberSizeableText
         size={getSubtitleTextSize(desktopLayout === 'sidebar')}
+        alignSelf={desktopLayout === 'sidebar' ? 'flex-start' : undefined}
         color="$textSubdued"
         formatter="marketCap"
         formatterOptions={{ currency: '$' }}
@@ -790,7 +801,7 @@ TokenOpenInterestCellDesktop.displayName = 'TokenOpenInterestCellDesktop';
 
 // Compact cells shared by the mobile selector and desktop sidebar.
 const TokenCompactImage = memo(() => {
-  const { token, isSpot, pairCoin, desktopLayout } =
+  const { token, isSpot, pairCoin, desktopLayout, quickAddChecked } =
     useTokenSelectorRowContext();
 
   const isSidebar = desktopLayout === 'sidebar';
@@ -802,11 +813,14 @@ const TokenCompactImage = memo(() => {
         offsetY={10}
       >
         <XStack gap="$2" alignItems="center">
-          <FavoriteButton
-            coin={pairCoin ?? token.name}
-            iconSize={isSidebar ? '$4' : '$5'}
-            isSpot={isSpot}
-          />
+          {quickAddChecked === undefined ? (
+            <FavoriteButton
+              coin={pairCoin ?? token.name}
+              iconSize={isSidebar ? '$4' : '$5'}
+              isSpot={isSpot}
+              isSidebar={isSidebar}
+            />
+          ) : null}
           <Token
             size={isSidebar ? 'md' : 'lg'}
             borderRadius="$full"
@@ -823,7 +837,14 @@ const TokenCompactImage = memo(() => {
         </XStack>
       </DebugRenderTracker>
     ),
-    [token.name, token.displayName, isSpot, pairCoin, isSidebar],
+    [
+      token.name,
+      token.displayName,
+      isSpot,
+      pairCoin,
+      isSidebar,
+      quickAddChecked,
+    ],
   );
   return content;
 });
@@ -914,7 +935,8 @@ const TokenCompactSubtitle = memo(() => {
 TokenCompactSubtitle.displayName = 'TokenCompactSubtitle';
 
 function TokenSelectorCompactCells() {
-  const { desktopLayout } = useTokenSelectorRowContext();
+  const { desktopLayout, quickAddChecked, token } =
+    useTokenSelectorRowContext();
   const isSidebar = desktopLayout === 'sidebar';
   return (
     <>
@@ -927,6 +949,21 @@ function TokenSelectorCompactCells() {
         <TokenCompactPrice />
         <TokenCompactChange />
       </YStack>
+      {quickAddChecked !== undefined ? (
+        <Checkbox
+          testID={PerpTestIDs.TokenSelectorQuickAddCheckbox(token.name)}
+          value={quickAddChecked}
+          width="$4"
+          height="$4"
+          containerProps={{
+            p: 0,
+            ml: '$2',
+            flexShrink: 0,
+            alignItems: 'center',
+            pointerEvents: 'none',
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -939,6 +976,7 @@ const TokenSelectorRowDesktop = memo(() => {
     token,
     pairCoin,
     isCurrentMarket,
+    quickAddChecked,
     isKeyboardSelected,
     registerKeyboardRow,
   } = useTokenSelectorRowContext();
@@ -969,10 +1007,27 @@ const TokenSelectorRowDesktop = memo(() => {
               ? { bg: '$bgHover' }
               : undefined
           }
-          accessibilityState={
-            isSidebar ? { selected: isCurrentMarket } : undefined
-          }
           bg={isCurrentMarket || isKeyboardSelected ? '$bgHover' : undefined}
+          {...(quickAddChecked !== undefined
+            ? {
+                render: <button type="button" aria-label={token.displayName} />,
+                borderWidth: 0,
+                bg: '$transparent',
+                textAlign: 'left',
+                role: 'checkbox',
+                'aria-checked': quickAddChecked,
+                focusVisibleStyle: {
+                  outlineColor: '$focusRing',
+                  outlineStyle: 'solid',
+                  outlineWidth: 2,
+                  outlineOffset: -2,
+                },
+              }
+            : {
+                accessibilityState: isSidebar
+                  ? { selected: isCurrentMarket }
+                  : undefined,
+              })}
           {...(isSidebar ? TOKEN_SELECTOR_SIDEBAR_PADDING : { px: '$4' })}
           py={isSidebar ? '$1' : '$3'}
           gap={isSidebar ? '$2' : undefined}
@@ -1024,7 +1079,9 @@ const TokenSelectorRowDesktop = memo(() => {
       isSidebar,
       desktopLayout,
       token.name,
+      token.displayName,
       isCurrentMarket,
+      quickAddChecked,
       isKeyboardSelected,
       setRowRef,
     ],
@@ -1203,6 +1260,7 @@ const PerpTokenSelectorRowPerps = memo(
     onPress,
     isOnModal,
     skipMarkRequired,
+    quickAddChecked,
     desktopLayout,
     isCurrentMarket,
     isKeyboardSelected,
@@ -1232,6 +1290,7 @@ const PerpTokenSelectorRowPerps = memo(
     const contextValue: ITokenSelectorRowContextValue = useMemo(
       () => ({
         desktopLayout,
+        quickAddChecked,
         isCurrentMarket,
         isKeyboardSelected,
         registerKeyboardRow,
@@ -1265,6 +1324,7 @@ const PerpTokenSelectorRowPerps = memo(
         isLoading,
         handlePress,
         desktopLayout,
+        quickAddChecked,
         isCurrentMarket,
         isKeyboardSelected,
         registerKeyboardRow,
@@ -1299,6 +1359,7 @@ const PerpTokenSelectorRow = memo(
     onPress,
     isOnModal,
     skipMarkRequired,
+    quickAddChecked,
     desktopLayout,
     isCurrentMarket,
     isKeyboardSelected,
@@ -1325,6 +1386,7 @@ const PerpTokenSelectorRow = memo(
         mockedToken={mockedToken}
         onPress={onPress}
         isOnModal={isOnModal}
+        quickAddChecked={quickAddChecked}
         skipMarkRequired={skipMarkRequired}
         desktopLayout={desktopLayout}
         isCurrentMarket={isCurrentMarket}

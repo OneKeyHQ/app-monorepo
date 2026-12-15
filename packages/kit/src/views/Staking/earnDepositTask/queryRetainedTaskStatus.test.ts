@@ -136,5 +136,6 @@ it('does not query a different account or a transaction without a hash', async (
     signal: new AbortController().signal,
   });
   expect(mockReceipt).not.toHaveBeenCalled();
-  expect(missingHash.getTask().steps[0].status.type).toBe('unknown');
+  // Reported sent with no hash, there is nothing to ask about
+  expect(missingHash.getTask().steps[0].status.type).toBe('cancelled');
 });

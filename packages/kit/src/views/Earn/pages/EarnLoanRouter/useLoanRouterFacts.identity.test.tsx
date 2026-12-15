@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { useLoanRouterFacts } from './useLoanRouterFacts';
 
 import type { ILoanRoute } from './loanRouter.utils';
@@ -11,6 +13,11 @@ const mockGetAddress = jest.fn<Promise<string>, []>();
 const mockEarnAccount = jest.fn<Promise<unknown>, []>();
 let mockSelectorVersion = 0;
 let mockSelectorAligned = true;
+let mockRouteFocused = true;
+const mockSetStopPolling = jest.fn<boolean, [boolean]>();
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocused: () => mockRouteFocused,
+}));
 jest.mock('../../hooks/useEarnSelectorRevision', () => ({
   useEarnSelectorRevision: () => {
     const version = mockSelectorVersion;
@@ -23,7 +30,7 @@ jest.mock('../../hooks/useEarnSelectorRevision', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: { AccountUpdate: 'AccountUpdate' },
@@ -56,7 +63,12 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
       useEffect(() => {
         if (depsKey) void run();
       }, [depsKey, run]);
-      return { result, run, isLoading: false };
+      return {
+        result,
+        run,
+        isLoading: false,
+        setStopPolling: mockSetStopPolling,
+      };
     },
   };
 });
@@ -136,8 +148,11 @@ const reserves = (amount: string) => ({
 });
 
 beforeEach(() => {
+  platformEnv.isNative = false;
   mockSelectorVersion = 0;
   mockSelectorAligned = true;
+  mockRouteFocused = true;
+  mockSetStopPolling.mockReset().mockReturnValue(false);
   mockListeners.clear();
   mockReserves.mockReset();
   mockGetAddress.mockReset();
@@ -185,18 +200,27 @@ it('does not authorize facts while selected and active accounts are out of sync'
   await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
 });
 
-it('invalidates a captured action synchronously and reloads after an account update', async () => {
-  mockReserves.mockResolvedValue(reserves('1'));
-  const view = renderHook(() => useLoanRouterFacts({ routes: [route] }));
-  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
-  const wasCurrent = view.result.current.isFactsCurrent;
-  act(() => {
-    mockListeners.forEach((listener) => listener(undefined));
-    expect(wasCurrent()).toBe(false);
-  });
-  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
-  expect(mockReserves).toHaveBeenCalledTimes(2);
-});
+// An account update used to reload the facts in Electron alone
+it.each([false, true])(
+  'invalidates a captured action synchronously and reloads after an account update (isNative=%s)',
+  async (isNative) => {
+    platformEnv.isNative = isNative;
+    mockReserves.mockResolvedValue(reserves('1'));
+    const view = renderHook(() => useLoanRouterFacts({ routes: [route] }));
+    await waitFor(() =>
+      expect(view.result.current.isFactsCurrent()).toBe(true),
+    );
+    const wasCurrent = view.result.current.isFactsCurrent;
+    act(() => {
+      mockListeners.forEach((listener) => listener(undefined));
+      expect(wasCurrent()).toBe(false);
+    });
+    await waitFor(() =>
+      expect(view.result.current.isFactsCurrent()).toBe(true),
+    );
+    expect(mockReserves).toHaveBeenCalledTimes(2);
+  },
+);
 
 it('keeps verified facts for an update that does not change account data', async () => {
   mockReserves.mockResolvedValue(reserves('1'));
@@ -296,4 +320,31 @@ it('does not publish a late result from before an A to B to A update', async () 
     await view.result.current.refresh();
   });
   expect(view.result.current.isFactsCurrent()).toBe(true);
+});
+
+it('pauses only the timed read while another page covers the window', async () => {
+  mockReserves.mockResolvedValue(reserves('1'));
+  const other: ILoanRoute = { ...route, key: 'other' };
+  const view = renderHook(
+    ({ routes }: { routes: ILoanRoute[] }) => useLoanRouterFacts({ routes }),
+    { initialProps: { routes: [route] } },
+  );
+  await waitFor(() => expect(view.result.current.isFactsCurrent()).toBe(true));
+  expect(mockSetStopPolling).toHaveBeenLastCalledWith(false);
+
+  mockRouteFocused = false;
+  view.rerender({ routes: [route] });
+  expect(mockSetStopPolling).toHaveBeenLastCalledWith(true);
+  expect(mockReserves).toHaveBeenCalledTimes(1);
+
+  // A read the routes ask for still runs while covered, and the pause is
+  // applied again after it
+  mockSetStopPolling.mockClear();
+  view.rerender({ routes: [route, other] });
+  await waitFor(() => expect(mockReserves).toHaveBeenCalledTimes(2));
+  expect(mockSetStopPolling).toHaveBeenLastCalledWith(true);
+
+  mockRouteFocused = true;
+  view.rerender({ routes: [route, other] });
+  expect(mockSetStopPolling).toHaveBeenLastCalledWith(false);
 });

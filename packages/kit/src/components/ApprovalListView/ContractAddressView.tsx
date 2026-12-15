@@ -1,10 +1,12 @@
 import { memo } from 'react';
 
 import { useIntl } from 'react-intl';
+import { I18nManager } from 'react-native';
 
 import type { ISizableTextProps } from '@onekeyhq/components';
 import {
   IconButton,
+  NATIVE_HIT_SLOP,
   Popover,
   SizableText,
   XStack,
@@ -15,6 +17,16 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import { openExplorerAddressUrl } from '../../utils/explorerUtils';
+
+// Tertiary buttons have negative margins, so only expand away from the pair.
+const copyHitSlop = NATIVE_HIT_SLOP && {
+  ...NATIVE_HIT_SLOP,
+  [I18nManager.isRTL ? 'left' : 'right']: 0,
+};
+const explorerHitSlop = NATIVE_HIT_SLOP && {
+  ...NATIVE_HIT_SLOP,
+  [I18nManager.isRTL ? 'right' : 'left']: 0,
+};
 
 type IProps = {
   address: string;
@@ -62,6 +74,7 @@ function ContractAddressView(props: IProps) {
       {showCopy ? (
         <IconButton
           testID="approval-list-view-intl-icon-btn"
+          hitSlop={showExternalLink ? copyHitSlop : NATIVE_HIT_SLOP}
           title={intl.formatMessage({ id: ETranslations.global_copy })}
           variant="tertiary"
           icon="Copy3Outline"
@@ -75,6 +88,7 @@ function ContractAddressView(props: IProps) {
       {showExternalLink ? (
         <IconButton
           testID="approval-list-view-icon-btn"
+          hitSlop={showCopy ? explorerHitSlop : NATIVE_HIT_SLOP}
           title={intl.formatMessage({
             id: ETranslations.global_view_in_blockchain_explorer,
           })}
@@ -95,7 +109,7 @@ function ContractAddressView(props: IProps) {
   );
 
   return (
-    <XStack alignItems="center" gap="$1">
+    <XStack alignItems="center" gap="$3">
       {fullAddressPopover ? (
         <Popover
           title={intl.formatMessage({ id: ETranslations.global_address })}
@@ -106,7 +120,7 @@ function ContractAddressView(props: IProps) {
                 {address}
               </SizableText>
               {fullAddressPopover === 'addressWithActions' ? (
-                <XStack alignItems="center" gap="$1">
+                <XStack alignItems="center" gap="$3">
                   {actions}
                 </XStack>
               ) : null}

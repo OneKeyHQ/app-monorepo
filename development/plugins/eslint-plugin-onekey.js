@@ -415,9 +415,6 @@ const FROZEN_SIMPLE_DB_ENTITY_NAMES = new Set([
   'deFi',
   'defaultWalletSettings',
   'deviceWarranty',
-  'earnData',
-  'earnExtraData',
-  'earnOrders',
   'feeInfo',
   'firmwareArtifactCache',
   'floatingIconDomainBlockList',
@@ -716,6 +713,59 @@ const noNewPersistedJotaiAtom = {
   },
 };
 
+function getMemberName(node) {
+  return node.computed
+    ? getStaticStringValue(node.property)
+    : node.property.name;
+}
+
+const noDirectAppUpdateAtomWrite = {
+  meta: {
+    type: 'problem',
+    schema: [],
+  },
+  create(context) {
+    const atomName = 'appUpdatePersistAtom';
+    const atomNames = new Set([atomName]);
+    return {
+      Program(node) {
+        for (const statement of node.body) {
+          if (statement.type === 'ImportDeclaration') {
+            for (const specifier of statement.specifiers) {
+              if (
+                specifier.type === 'ImportSpecifier' &&
+                specifier.imported.name === atomName
+              ) {
+                atomNames.add(specifier.local.name);
+              }
+            }
+          }
+        }
+      },
+      CallExpression({ callee }) {
+        if (
+          callee.type !== 'MemberExpression' ||
+          getMemberName(callee) !== 'set'
+        ) {
+          return;
+        }
+        const { object } = callee;
+        if (
+          (object.type === 'Identifier' && atomNames.has(object.name)) ||
+          (object.type === 'MemberExpression' &&
+            getMemberName(object) === atomName)
+        ) {
+          context.report({
+            node: callee,
+            message:
+              'Write appUpdatePersistAtom through ServiceAppUpdate or servicePendingInstallTask.',
+          });
+        }
+      },
+    };
+  },
+};
+
 // What a notice says is not pressed: its action is. Something pressable in its
 // content would be a second action, and in a notice that is pressed as a whole
 // it would sit inside another pressable.
@@ -824,6 +874,7 @@ const plugin = {
     'no-deprecated-buffer-constructor': noDeprecatedBufferConstructor,
     'no-new-simple-db-entity': noNewSimpleDbEntity,
     'no-new-persisted-jotai-atom': noNewPersistedJotaiAtom,
+    'no-direct-app-update-atom-write': noDirectAppUpdateAtomWrite,
   },
 };
 

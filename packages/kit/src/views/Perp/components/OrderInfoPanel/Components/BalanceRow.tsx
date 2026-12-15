@@ -6,7 +6,6 @@ import { useIntl } from 'react-intl';
 import {
   Icon,
   IconButton,
-  NumberSizeableText,
   SizableText,
   Tooltip,
   XStack,
@@ -38,6 +37,12 @@ const valueCurrencyFormatter: INumberFormatProps = {
     currency: '$',
   },
 };
+
+function formatBalanceValue(item: IBalanceDisplayItem): string {
+  return item.hasPriceSource
+    ? numberFormat(item.usdcValue, valueCurrencyFormatter)
+    : '--';
+}
 
 interface IBalanceRowProps {
   item: IBalanceDisplayItem;
@@ -229,15 +234,9 @@ function BalanceRowMobile({ item, onChangeAsset }: IBalanceRowProps) {
           </YStack>
         </XStack>
         <YStack flexShrink={0} alignItems="flex-end" gap="$0.5">
-          <NumberSizeableText
-            size="$bodyMdMedium"
-            formatter="value"
-            formatterOptions={{ currency: '$' }}
-            numberOfLines={1}
-            textAlign="right"
-          >
-            {item.usdcValue}
-          </NumberSizeableText>
+          <SizableText size="$bodyMdMedium" numberOfLines={1} textAlign="right">
+            {formatBalanceValue(item)}
+          </SizableText>
           {pnlText ? (
             <XStack gap="$1" alignItems="center" justifyContent="flex-end">
               <SizableText
@@ -292,7 +291,7 @@ function BalanceRowDesktop({
       coin: label,
       total: `${item.total} ${item.coin}`,
       available: `${item.available} ${item.coin}`,
-      usdcValue: numberFormat(item.usdcValue, valueCurrencyFormatter),
+      usdcValue: formatBalanceValue(item),
       pnl: pnlText,
       contract: '',
     };

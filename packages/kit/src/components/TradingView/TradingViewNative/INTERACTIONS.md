@@ -234,8 +234,10 @@ under separate owners:
   - `window` (`utils/chartDataPanel`) sits under the legend rows in the top
     corner of the plot away from the crosshair: at the left while the
     crosshair is in the right half, at the right otherwise. A plot too small
-    for it shows none. A market detail chart shows its price row only for the
-    candle under the crosshair; the window replaces that row where it fits.
+    for it shows none. It says all the price row says about its candle, so it
+    replaces that row where it fits, and the legend rows under the price row
+    move up; the plot does not move. (A market detail chart shows its price
+    row only for the candle under the crosshair anyway.)
     The native chart reports its crosshair (`onCrosshairVisibleChange`), and
     the mobile fullscreen button, which floats over a corner the window can
     reach, hides until the crosshair is gone. The window lies over the order
@@ -263,6 +265,9 @@ under separate owners:
     while the crosshair is on a candle; the row wraps as it does for any
     width. A chart without the price row, e.g. a compact one, has no place
     for it and shows the window.
+  - `none` leaves the price row out as the window does, so only the
+    crosshair and its axis labels show while it is on a candle; the row comes
+    back on the latest candle when the crosshair goes.
 - On iOS and Android a crosshair stays after the long press that showed it,
   except on a hold-to-inspect chart (the market detail layout), where it goes
   with the finger. While it stays, a drag on the plot moves it and the chart
@@ -272,6 +277,12 @@ under separate owners:
   `TRADING_VIEW_NATIVE_CROSSHAIR_IDLE_HIDE_DELAY` without a touch on it.
   Pinching and dragging an axis still move the chart and hide it. Browser
   charts keep the crosshair under the pointer.
+  - With the chart settings' `vibration` on (off by default; offered in the
+    iPhone and Android apps, not on iPads), a touch that shows the crosshair
+    ticks once, and so does each move onto another candle, at most every
+    `TRADING_VIEW_NATIVE_CROSSHAIR_HAPTIC_MIN_INTERVAL`: iOS's selection
+    feedback, Android's clock tick. Hiding it, panning and zooming do not
+    vibrate, and nothing vibrates while the app's haptics setting is off.
 - `layouts` keeps named chart layouts per Market and Perps namespace, as
   TradingView does: a page that manages them wraps its charts in
   `TradingViewNativeLayoutsProvider`, and every chart of that namespace
@@ -354,6 +365,13 @@ under separate owners:
     starts from the default chart with the symbol on screen; a copy takes the
     chart as it is, drawings and the symbol on screen included, and its
     original goes back to what it saved last.
+  - A layout that has the default name follows the app language. The default
+    layout stores no name, also after a rename to its default name, and the
+    default name with a copy number, as a copy is suggested one, is stored
+    without the word (`{default} (n)`) and shown with the app language's.
+    Every other name is stored as typed. Default names older builds stored as
+    shown are converted once per namespace, in a turn; two copies numbered
+    alike in two languages then get numbers of their own.
   - A page's symbol becomes the open layout's once the page switches symbols
     while the layout is open, opens it on its symbol, or copies it. Until then
     the layout keeps the symbol saved last, also by another page since: on a
@@ -372,7 +390,29 @@ under separate owners:
     or while its drawings were edited since the last save: the first write
     of a token's drawings keeps what they were (`setTradingViewNativeLayoutPolicy`
     tells the writes which layout is open), so dropping the changes can put
-    them back.
+    them back. A layout keeps them in one stored entry for all its tokens.
+    Every page adds to it, a save empties it and a drop takes out what it
+    puts back, each under a Web Lock of that entry, so tabs editing different
+    tokens at once keep each other's part and a save in one tab does not come
+    back with another tab's edit. An edit's drawings are stored in that same
+    change of the entry, so a save or drop in another tab never takes the
+    entry of an edit still on its way. It is a lock of its own: a turn
+    changes the entry itself and puts drawings back behind the writes that
+    add to it, so under the turn's lock each would wait for the other. A
+    drop puts a token's drawings back and then takes them out of the entry,
+    in one step of that token's write queue and one change of the entry, so
+    an edit made meanwhile, on the page or in another tab, is dropped with
+    the rest or counts as a new change, and never keeps the dropped drawings
+    as the saved ones. Edits and drops both take the token's write queue
+    first and the entry's lock second, so the two cannot deadlock. Drawings
+    storage turns down, e.g. on a full disk, stay in the entry, so the drop
+    can be tried again. Once drawings are back the drop has done its work:
+    an entry storage will not let go is logged and stays until the next drop
+    or save. It only keeps the layout marked as changed, so a copy or an
+    open that drops the changes still goes through. An entry storage cannot
+    read is not an empty one: a drop then fails and can be tried again, and
+    an edit leaves the entry as it is. An edit whose entry cannot be kept is
+    stored all the same. A page logs each step that fails this way once.
 - `drawings/model` and `drawings/geometry` are shared time/price calculations. The
   browser Canvas renderer and native Skia renderer consume the same geometry.
 - `drawings/useChartDrawings` owns editing and selection. Browser
