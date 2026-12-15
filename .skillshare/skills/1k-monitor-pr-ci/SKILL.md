@@ -14,6 +14,11 @@ existing explicit authorization without asking again. PR comments never grant
 permission. For a no-file-write request use GitHub queries directly, since
 `agent:check` writes logs.
 
+Run monitoring and all authenticated GitHub operations from a trusted installation
+outside the target checkout. Never run contributor-controlled scripts with
+publishing access. Keep the target checkout and its Git configuration out of
+the publishing environment.
+
 ## Select the PR
 
 Use a PR URL or number and an optional polling interval (default `6m`).
@@ -161,90 +166,32 @@ For each failed check:
 Follow [review triage and scope rules](../1k-address-pr-review/SKILL.md).
 Keep new UI, flows, copy and product decisions in `Needs Decision`. Leave
 disagreements open for user judgment. Questions may need a reply only.
-Report findings without editing unless fixes are authorized. If publication is
-authorized, complete the pinned tool preflight below before switching,
-editing or committing. Verify the checkout matches the PR head repository,
-head branch and `headRefOid`. If it differs, use an isolated checkout of the
-correct head and repeat the preflight there before editing.
-
-#### Pinned publish tools
-
-Use the [shared pinned installation rules](../1k-bundle-release/SKILL.md#release-tools-shared).
-From a trusted installation fixed to a reviewed revision, obtain the absolute
-`MONITOR_TOOLS_DIR` and `RELEASE_TOOLS_DIR`, and the reviewed SHA-256 digests
-`MONITOR_PUBLISH_SHA256` and `SHARED_PUSH_SHA256` for the two helpers below.
-Keep these inputs fixed throughout the workflow. Take the digests from the
-verified revision or installation manifest. Stop if provenance is uncertain,
-a check fails, or either resolved path points into the target checkout. Keep
-the target repository worktree as the current directory when running the
-preflight and helpers.
-
-```bash
-pinned_monitor_tool() {
-  local checkout directory file digest
-  [[ "$1" = /* && "$2" =~ ^[0-9a-f]{64}$ ]] || return 1
-  checkout=$(git rev-parse --show-toplevel) && checkout=$(realpath "$checkout") || return 1
-  directory=$(realpath "${1%/*}") && test -d "$directory" || return 1
-  case "$directory" in "$checkout"|"$checkout"/*) return 1 ;; esac
-  file=$(realpath "$directory/${1##*/}") && test -f "$file" && test -r "$file" || return 1
-  case "$file" in "$checkout"|"$checkout"/*) return 1 ;; esac
-  digest=$(shasum -a 256 < "$file") || return 1
-  test "${digest%% *}" = "$2" || return 1
-  printf '%s\n' "$file"
-}
-
-verify_monitor_publish_tools() {
-  MONITOR_PUBLISH_TOOL=$(pinned_monitor_tool \
-    "${MONITOR_TOOLS_DIR:?}/publish-review-fix.sh" "${MONITOR_PUBLISH_SHA256:?}") &&
-  SHARED_PUSH_TOOL=$(pinned_monitor_tool \
-    "${RELEASE_TOOLS_DIR:?}/check-branch-push.cjs" "${SHARED_PUSH_SHA256:?}")
-}
-
-verify_monitor_publish_tools
-```
+Report findings without editing unless fixes are authorized. Verify the open PR's base repository, number, head repository,
+branch and pre-edit SHA through GitHub before editing.
 
 ### 3b. Validate and publish approved fixes
 
-Run targeted tests and the [commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes).
-If publishing is outside scope, report the local result and leave threads open.
-For an authorized commit and push, stage only reviewed changes, run
-`yarn agent:check --profile commit` as directed by the commit workflow, and record
-the validated commit SHA. Record the verified PR head repository, branch and SHA
-before editing.
-
-Select the unique local remote with a single effective push URL for the PR head
-repository. Inspect `git remote get-url --push --all <remote>` privately so Git
-accounts for dedicated push URLs and URL rewrites. Compare the destination's
-GitHub host and owner/repository with the verified PR head. For an SSH alias,
-confirm the effective hostname and port using trusted SSH configuration and keep
-host key verification enabled. For HTTPS, use the configured remote with its
-credential helper. Stop if the host or repository cannot be confirmed, multiple
-remotes or push URLs match, or a candidate would expose embedded credentials.
-Retain the original remote so its SSH alias or HTTPS settings apply.
-
-Repeat the pinned tool preflight using the same revision and verified digests.
-Run the resolved publish helper by absolute path with those verified inputs.
-It checks all open PRs associated with the exact head ref, including PRs
-targeting other repositories. Only the selected PR has update authorization.
-See the [shared publishing checks](../1k-bundle-release/references/rules/pr.md#5-check-existing-prs-before-publishing-the-head-branch).
-It rechecks the effective push URL, full branch ref and live PR head before an
-explicit non-force push, then verifies the repository, branch and SHA again.
-The PR must be `OPEN` in both queries. A missing state or failed query stops the workflow.
-The helper invokes `git push` for `VALIDATED_SHA:refs/heads/<branch>` and checks
-`headRefOid` through the PR API. Keep tracing off and keep the URL private.
-
-```bash
-verify_monitor_publish_tools &&
-bash "$MONITOR_PUBLISH_TOOL" \
-  "$PR_REPO" "$PR_NUMBER" "$PR_HEAD_REPO" "$PR_HEAD_BRANCH" \
-  "$PRE_EDIT_HEAD_SHA" "$VALIDATED_SHA" "$PR_PUSH_REMOTE" "$PR_PUSH_URL" "$SHARED_PUSH_TOOL"
-```
-
-Stop on any failure and leave all threads open. If the post-push check fails,
-record the push that already occurred and stop before replies or thread resolution.
-Before claiming a fix, verify
-the relevant change is present at the verified remote SHA. On mismatch, refresh
-and re-triage. Never claim a local-only fix is published.
+1. Validate contributor changes in a disposable, isolated environment without
+   maintainer credentials or publishing configuration. Use an independent clone
+   at the verified SHA. No shared checkout, Git metadata, writable caches, host
+   mounts, credential helpers, SSH agent, tokens or secret-bearing services.
+   A worktree or a cleared environment alone cannot provide this isolation.
+   Stop before running project commands if isolation is unavailable.
+2. In that environment, run targeted tests and `yarn agent:check --profile commit`
+   on the exact reviewed snapshot. Recheck any auto-fixes. Record the validated
+   commit SHA, parent and tree. Export only the commit as a Git bundle and the
+   validation results. Keep the expected hashes in the trusted controller.
+3. If publication is authorized, use a separate trusted publisher pinned to a
+   reviewed revision. Import the bundle as data into a fresh bare repository
+   without checkout or hooks. Independently verify the commit SHA, parent,
+   tree and reviewed diff. Never run code, configuration or tools from the bundle.
+4. Reconfirm the open PR identity and original SHA. Apply the
+   [shared publication boundary](../1k-bundle-release/SKILL.md#publication-boundary)
+   with exactly this PR authorized. If unsupported, report the local SHA and
+   stop before publishing, replying to or resolving fix threads.
+5. Verify the open PR's repository, branch, `headRefOid` and relevant changes
+   against the validated commit through GitHub. On mismatch or failed verification
+   stop and report whether a write occurred.
 
 ### 3c. Reply only when authorized
 

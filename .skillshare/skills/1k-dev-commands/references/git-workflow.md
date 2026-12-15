@@ -93,17 +93,17 @@ git commit -m "feat: add user profile page"
 
 Use the [shared release tool preflight](../../1k-bundle-release/SKILL.md#release-tools-shared)
 before committing changes that will be published. Follow the
-[create-PR publication workflow](../../1k-create-pr/SKILL.md#6-push-to-remote)
+[create-PR publication workflow](../../1k-create-pr/SKILL.md#6-verify-the-remote-branch)
 for verified remote identity, divergence, authorization and existing PR checks.
 
-For an isolated commit, run the publish helper from the worktree whose `HEAD`
+For an isolated commit, run the read-only verifier from the worktree whose `HEAD`
 is the verified commit. If that worktree was removed, open a detached worktree
 from the retained ref and verify its full SHA. Pass the original feature branch
 as `HEAD_BRANCH` and the full validated commit as `expected_sha`.
 
 ```bash
-bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
-  "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+bash "$RELEASE_TOOLS_DIR/verify-release-branch.sh" \
+  "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" \
   "$expected_sha" "$PUSH_URL" "${EXISTING_PR_URL:-}"
 ```
 

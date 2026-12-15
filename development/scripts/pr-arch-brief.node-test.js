@@ -221,6 +221,10 @@ test('distinguishes documented import restrictions from source violations', () =
   const diffText = [
     ['CLAUDE.md', 'Never import localDbInstance directly.'],
     ['.oxlintrc.json', '"group": ["**/localDbInstance"]'],
+    [
+      'development/plugins/example.js',
+      String.raw`if (/\/localDbInstance$/.test(name)) warn();`,
+    ],
     [source, "import db from './localDbInstance';"],
   ]
     .flatMap(([file, line]) => [
@@ -408,7 +412,7 @@ function scanLineDiff(file, source, lines) {
 
 test('limits OBS-02 to OneKey runtime code even in a mixed diff', async () => {
   const tools = [
-    '.skillshare/skills/1k-bundle-release/scripts/check-branch-push.cjs',
+    '.skillshare/skills/1k-bundle-release/scripts/resolve-publish-baseline.cjs',
     '.github/scripts/logger.js',
     'development/scripts/logger.js',
     'tools/logger.ts',
@@ -635,32 +639,32 @@ test('checks WebView builder templates across hunks and preserves interpolation 
   );
 });
 
-for (const [name, calls] of [
-  [
-    'expression arrow parameter shadows an outer template',
-    [
+for (const { name, calls } of [
+  {
+    name: 'expression arrow parameter shadows an outer template',
+    calls: [
       'const render = (script: string) => view.injectJavaScript(script);',
       'render("true");',
     ],
-  ],
-  [
-    'unresolved destructured and rest parameters still shadow the outer template',
-    [
+  },
+  {
+    name: 'unresolved destructured and rest parameters still shadow the outer template',
+    calls: [
       'const fromObject = ({ text: script }) => view.injectJavaScript(script);',
       'const fromArray = ([script]) => view.injectJavaScript(script);',
       'const fromRest = (...script) => view.injectJavaScript(script[0]);',
       'fromObject({ text: "true" }); fromArray(["true"]); fromRest("true");',
     ],
-  ],
-  [
-    'a return value does not inherit arguments from unrelated calls',
-    [
+  },
+  {
+    name: 'a return value does not inherit arguments from unrelated calls',
+    calls: [
       'function identity(value: string) { return value; }',
       'const documentation = identity(script);',
       'view.injectJavaScript(identity("true"));',
       'view.injectJavaScript(identity());',
     ],
-  ],
+  },
 ]) {
   test(name, () => {
     const file = 'packages/kit/src/Injected.tsx';

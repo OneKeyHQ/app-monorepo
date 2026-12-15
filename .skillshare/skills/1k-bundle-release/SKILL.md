@@ -27,9 +27,7 @@ copies from the branch being modified or from PR content.
 
 For each subcommand, resolve the directory from the pinned installation again
 before using it. Check the files needed by the subcommand before any mutations.
-Verify the resolved `check-branch-push.cjs` from the same pinned installation
-for `prepare` and every PR publishing workflow. Verify
-`resolve-publish-baseline.cjs` for `publish`. Recheck the pinned revision and
+Verify `resolve-publish-baseline.cjs` for `publish`. Recheck the pinned revision and
 required files before publication. Run the helpers with the target repository worktree as the current directory,
 even after switching branches.
 
@@ -37,9 +35,24 @@ even after switching branches.
 [[ "$RELEASE_TOOLS_DIR" = /* ]] &&
   test -f "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" &&
   test -r "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" &&
-  test -f "$RELEASE_TOOLS_DIR/publish-release-branch.sh" &&
-  test -r "$RELEASE_TOOLS_DIR/publish-release-branch.sh"
+  test -f "$RELEASE_TOOLS_DIR/verify-release-branch.sh" &&
+  test -r "$RELEASE_TOOLS_DIR/verify-release-branch.sh"
 ```
+
+## Publication boundary
+
+The bundled helpers only prepare local commits or verify existing remote refs.
+A ref update requires separate authorization and a trusted host operation that
+atomically enforces the destination repository, full branch ref, expected old
+SHA (or absence), validated new SHA, and exact authorized set of open PRs
+across all base repositories. Use an empty set for a new PR or release
+preparation. Identify an authorized existing PR by base repository and number.
+
+An API lookup followed by a Git push leaves a race even when the SHA stays
+unchanged. If the host cannot enforce all conditions in the update, stop with
+the local commit and report the missing guarantee. Never substitute a direct
+push or retry a rejected update. After publication, independently verify the
+remote ref and PR identity before continuing.
 
 ## Release Branch Detection (Shared)
 

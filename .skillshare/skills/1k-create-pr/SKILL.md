@@ -46,8 +46,7 @@ Work on a feature branch. The PR base and branch starting point can differ.
 If `x` or a release branch already has intended local commits, inspect
 `git log --oneline "$BASE_REF"..HEAD`. Branch from the reviewed HEAD with
 `git switch -c <feature-branch> HEAD` to preserve them. For new work, start
-from the verified remote base. Isolate unrelated commits. The shared publish
-helper checks for open PRs before any push.
+from the verified remote base. Isolate unrelated commits. The shared verifier checks the remote branch before PR creation.
 
 ### 4. Stage the intended changes
 
@@ -72,27 +71,22 @@ its tree and parent match the validated index and base commit. If the commit
 is already present, record its full SHA before reviewing it and use that SHA
 for the reviewed diff.
 
-### 6. Push to remote
+### 6. Verify the remote branch
 
 Verify the head repository (`HEAD_REPO`) and its unique effective push remote
 (`PUSH_REMOTE`) independently of the base fetch remote. Privately verify its
 single effective push URL (`PUSH_URL`), including SSH aliases, and stop on
 ambiguous or unverified destinations. Set `HEAD_BRANCH` to the verified feature
-branch. Check the remote branch for divergence. Use `PUBLISH_MODE=check` if
-the remote branch already matches the validated SHA, or `PUBLISH_MODE=push`
-if publishing the unpublished or ahead branch is authorized.
-
-Use the [shared publish helper](../1k-bundle-release/scripts/publish-release-branch.sh).
-In push mode it checks every open PR with this head repository and exact
-branch, including other base branches and repositories. Creation authorization alone leaves
-`EXISTING_PR_URL` empty. For a separately authorized update, pass the verified
-URL of that exact matching PR. In check mode, the URL of a verified matching PR
-can be passed to reuse it without updating it. Any additional affected PR stops
-the push. Stop on lookup, local state, push or remote SHA verification failures.
+branch. Check the remote branch for divergence. If the branch is absent or ahead of the remote, follow the
+[publication boundary](../1k-bundle-release/SKILL.md#publication-boundary).
+Stop if the host cannot enforce it. After publication or for an already
+matching remote SHA, run the read-only verifier. Leave `EXISTING_PR_URL`
+empty for creation. Only pass a verified URL to reuse an existing PR.
+Stop on any lookup or verification failure.
 
 ```bash
-bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
-  "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+bash "$RELEASE_TOOLS_DIR/verify-release-branch.sh" \
+  "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" \
   "$expected_sha" "$PUSH_URL" "${EXISTING_PR_URL:-}"
 ```
 

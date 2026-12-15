@@ -118,7 +118,7 @@ Never push directly to the release branch. Create a PR instead.
 
 Verify the authorized `HEAD_REPO`, `PUSH_REMOTE` and its single effective
 `PUSH_URL` independently. Use the [shared publishing checks](pr.md#5-check-existing-prs-before-publishing-the-head-branch)
-to select `PUBLISH_MODE`. Set `PR_HEAD` to the release record branch,
+before continuing. Stop on failure. Set `PR_HEAD` to the release record branch,
 qualified as `owner:branch` for a fork.
 
 ```bash
@@ -135,8 +135,8 @@ Review the release record at `expected_sha`. Stop if publication or the remote
 SHA verification fails.
 
 ```bash
-bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
-  "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$release_branch_name" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+bash "$RELEASE_TOOLS_DIR/verify-release-branch.sh" \
+  "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$release_branch_name" "$PUSH_REMOTE" \
   "$expected_sha" "$PUSH_URL" &&
   gh pr create \
   --repo "$PR_REPO" \

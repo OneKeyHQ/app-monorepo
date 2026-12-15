@@ -66,7 +66,16 @@ npm view <pkg> time maintainers repository dist.tarball
 ```
 
 ### 3.3 Source Inspection (node_modules)
-For upgrades, compare both resolved versions and trace changed exports or behavior to callers, including transitive consumers.
+For registry upgrades, inspect the published metadata for both resolved versions.
+
+```bash
+npm view "$package@$old_version" dist.integrity dependencies --json
+npm view "$package@$new_version" dist.integrity dependencies deprecated --json
+```
+
+Verify each artifact against its own registry integrity digest. Compare the two
+dependency declarations and flag unexpected additions or version range changes.
+Trace changed exports and behavior to callers, including transitive consumers.
 
 Inspect `node_modules/<pkg>/package.json` and entrypoints. Grep for:
 

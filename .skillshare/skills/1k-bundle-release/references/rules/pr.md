@@ -55,26 +55,15 @@ to resolve the drift in the PR.
 Independently verify `HEAD_REPO`, its unique effective `PUSH_REMOTE` and its
 single effective `PUSH_URL`, including SSH aliases. Check the full
 `refs/heads/$current_branch` on that repository. Stop on divergence.
-Use `PUBLISH_MODE=check` if the remote branch already matches `expected_sha`. Use
-`PUBLISH_MODE=push` for an unpublished or ahead branch only with authorization.
-
-The [publish helper](../../scripts/publish-release-branch.sh) checks for an open
-PR with the verified head repository and branch. In check mode it only looks
-for an existing PR targeting the requested base repository and branch. In
-push mode it checks every open PR associated with the exact head ref, including
-other target branches and repositories. Updating an existing PR requires
-separate authorization for its base repository and PR number. An additional PR,
-a missing authorized PR, or an incomplete lookup stops the push.
-
-The check uses GitHub's [Ref.associatedPullRequests](https://docs.github.com/en/graphql/reference/objects#ref)
-connection, which lists PRs with the queried ref as their head. The helper
-requires complete pagination and a public head repository. [Public fork networks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/about-permissions-and-visibility-of-forks)
-are publicly visible. A private or internal network can hide affected PRs, so
-publication stops if coverage cannot be established.
+If the remote SHA differs or the branch is absent, follow the
+[publication boundary](../../SKILL.md#publication-boundary) first. Stop if the
+host cannot enforce it. The read-only helper verifies the remote SHA and
+checks for a duplicate PR targeting the requested base. An existing PR may
+only be reused by its verified URL. This check never authorizes a ref update.
 
 ```bash
-bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
-  "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$current_branch" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+bash "$RELEASE_TOOLS_DIR/verify-release-branch.sh" \
+  "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$current_branch" "$PUSH_REMOTE" \
   "$expected_sha" "$PUSH_URL"
 ```
 

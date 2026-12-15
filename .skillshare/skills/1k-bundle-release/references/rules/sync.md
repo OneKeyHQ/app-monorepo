@@ -161,18 +161,18 @@ git rm <accidental-file>
 git commit --amend --no-edit
 ```
 
-## Step 3: Push sync branch and create PR
+## Step 3: Verify the published sync branch and create PR
 
 Capture the full `expected_sha` of the reviewed sync branch and verify that
 its changes match the reviewed diff. Independently verify `HEAD_REPO`,
 `PUSH_REMOTE` and its single effective `PUSH_URL`. Use the
 [shared publishing checks](pr.md#5-check-existing-prs-before-publishing-the-head-branch)
-to select `PUBLISH_MODE`. Set `PR_HEAD` to the verified branch, qualified as
+before continuing. Stop on failure. Set `PR_HEAD` to the verified branch, qualified as
 `owner:branch` for a fork.
 
 ```bash
-bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
-  "$PR_REPO" x "$HEAD_REPO" "$SYNC_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+bash "$RELEASE_TOOLS_DIR/verify-release-branch.sh" \
+  "$PR_REPO" x "$HEAD_REPO" "$SYNC_BRANCH" "$PUSH_REMOTE" \
   "$expected_sha" "$PUSH_URL" &&
   gh pr create \
   --repo "$PR_REPO" \
