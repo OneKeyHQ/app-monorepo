@@ -147,10 +147,9 @@ export default function NotificationsSettings() {
     onChange: (checked: boolean) => setSwitch(key, checked),
   });
 
+  // Same quota source as ManageAccountActivity, which enforces it.
   const accountLimit =
-    shownSettings?.maxAccount ??
-    maxAccountCount ??
-    NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT;
+    maxAccountCount ?? NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT;
   const notificationAccountsDesc =
     !isPrimeActive &&
     accountLimit < NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT
