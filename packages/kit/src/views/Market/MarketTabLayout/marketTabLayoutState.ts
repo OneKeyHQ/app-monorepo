@@ -40,9 +40,13 @@ export const marketDetailFullscreenStore = createInPageFullscreenStore();
 // The detail's chart in its own full screen mode also needs the whole width.
 export const marketChartFullscreenStore = createInPageFullscreenStore();
 // The row of the detail on the right, highlighted in the list on the left.
-export const marketSelectedRowKeyStore = createInPageStore<string | undefined>(
-  undefined,
-);
+// Every tap is a selection of its own, also one on the row already selected.
+const selectedRowStore = createInPageStore<{ key?: string }>({});
+export const marketSelectedRowKeyStore = {
+  useSelection: selectedRowStore.useValue,
+  get: () => selectedRowStore.get().key,
+  set: (key: string | undefined) => selectedRowStore.set({ key }),
+};
 
 // Whether the last of these screens is a detail in the right column. It gets
 // the list page it was opened from beside it, or the market home when that was

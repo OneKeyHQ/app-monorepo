@@ -137,7 +137,8 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   }, [tabParams]);
 
   const topKey = topRoute.key;
-  const selectedRowKey = marketSelectedRowKeyStore.useValue();
+  const selectedRow = marketSelectedRowKeyStore.useSelection();
+  const selectedRowKey = selectedRow.key;
   const sideListContext = useMemo(
     () => ({
       selectedRowKey,
@@ -165,7 +166,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     screensStyle,
   } = useScreensSlide({
     pageKey: isOnListPage ? undefined : topKey,
-    contentKey: selectedRowKey,
+    content: selectedRow,
     isTwoColumn,
     columnWidth: isTwoColumnDetail ? detailWidth : 0,
     windowWidth,
@@ -287,8 +288,11 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
         <Animated.View
           ref={listRef}
           collapsable={false}
+          testID="market-tab-list"
           style={[styles.list, listStyle]}
-          pointerEvents={isClosing || isPageLeaving ? 'none' : 'auto'}
+          pointerEvents={
+            isPageLeaving || (isClosing && !isTwoColumnDetail) ? 'none' : 'auto'
+          }
           accessibilityElementsHidden={
             !isOnListPage &&
             (!isTwoColumnDetail || isFullscreen || isChartFullscreen)

@@ -20,7 +20,7 @@ import type { SharedValue } from 'react-native-reanimated';
 // list.
 export function useScreensSlide({
   pageKey,
-  contentKey,
+  content,
   isTwoColumn,
   columnWidth,
   windowWidth,
@@ -28,8 +28,9 @@ export function useScreensSlide({
 }: {
   // The page over the list, if any.
   pageKey: string | undefined;
-  // What the page shows. The list opens another row in the same page.
-  contentKey?: string;
+  // What the list opened in the page, a new object each time. It opens every row
+  // in the same page, and a row opened while the page slides out brings it back.
+  content?: object;
   isTwoColumn: boolean;
   // The width of the page beside the list. 0 when it covers the list.
   columnWidth: number;
@@ -73,7 +74,7 @@ export function useScreensSlide({
     // Turned while sliding out: the page is still to be closed.
     if (isResized) leave?.();
   }, [
-    contentKey,
+    content,
     hasPage,
     isBesideList,
     isReducedMotion,

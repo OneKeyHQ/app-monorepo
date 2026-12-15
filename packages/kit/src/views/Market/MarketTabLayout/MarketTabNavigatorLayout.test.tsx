@@ -3,10 +3,11 @@
 
 import type { ReactNode } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
+import { marketSelectedRowKeyStore } from './marketTabLayoutState';
 import { MarketTabNavigatorLayout } from './MarketTabNavigatorLayout';
 
 type IRoute = { key?: string; name: string; params?: object };
@@ -14,6 +15,8 @@ type IResetAction = { payload: { routes: IRoute[]; index: number } };
 
 // Runs when the detail has slid out.
 let mockFinishClose: (() => void) | undefined;
+let mockIsClosing = false;
+let mockSlide: { content?: unknown } | undefined;
 const mockClosePage = jest.fn((leave: () => void) => {
   mockFinishClose = leave;
 });
@@ -36,7 +39,21 @@ jest.mock('react-native', () => ({
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
-  default: { View: ({ children }: { children?: ReactNode }) => children },
+  default: {
+    View: ({
+      children,
+      pointerEvents,
+      testID,
+    }: {
+      children?: ReactNode;
+      pointerEvents?: string;
+      testID?: string;
+    }) => (
+      <div data-testid={testID} data-pointer-events={pointerEvents}>
+        {children}
+      </div>
+    ),
+  },
   useSharedValue: (value: unknown) => ({ value }),
 }));
 jest.mock('@onekeyhq/components', () => ({
@@ -48,7 +65,10 @@ jest.mock('../../../components/InPageTwoColumn/useColumnPush', () => ({
   useColumnPush: () => ({ isRightWide: false }),
 }));
 jest.mock('../../../components/InPageTwoColumn/useScreensSlide', () => ({
-  useScreensSlide: () => ({ isClosing: false, closePage: mockClosePage }),
+  useScreensSlide: (props: typeof mockSlide) => {
+    mockSlide = props;
+    return { isClosing: mockIsClosing, closePage: mockClosePage };
+  },
 }));
 jest.mock('../../../components/LazyLoadPage', () => ({
   LazyLoadPage: () => () => null,
@@ -99,6 +119,7 @@ function setup(initial: IRoute[]) {
 beforeEach(() => {
   mockClosePage.mockClear();
   mockFinishClose = undefined;
+  mockIsClosing = false;
 });
 
 describe('MarketTabNavigatorLayout', () => {
@@ -133,6 +154,34 @@ describe('MarketTabNavigatorLayout', () => {
     show(to);
     show(to);
     expect(mockClosePage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'takes taps while the detail beside it slides out',
+      [home, detail],
+      'auto',
+    ],
+    [
+      'waits for a page that covered it to slide out',
+      [home, { key: 'old', name: ETabMarketRoutes.MarketDetail }],
+      'none',
+    ],
+  ])('the list %s', (_, routes, pointerEvents) => {
+    mockIsClosing = true;
+    setup(routes);
+    expect(screen.getByTestId('market-tab-list').dataset.pointerEvents).toBe(
+      pointerEvents,
+    );
+  });
+
+  it('brings the leaving detail back for a tap on its own row', () => {
+    setup([home, detail]);
+    act(() => marketSelectedRowKeyStore.set('btc'));
+    const content = mockSlide?.content;
+    act(() => marketSelectedRowKeyStore.set('btc'));
+    expect(mockSlide?.content).not.toBe(content);
+    expect(marketSelectedRowKeyStore.get()).toBe('btc');
   });
 
   it('replaces the detail beside the list with one opened over it', () => {

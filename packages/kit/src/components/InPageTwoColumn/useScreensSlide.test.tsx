@@ -225,16 +225,17 @@ describe('useScreensSlide', () => {
     expect(getOffset()).toBe(0);
   });
 
-  it('comes back for another row tapped on the way out', () => {
+  it('comes back for a row tapped on the way out', () => {
     const { result, rerender, runFrame, runToEnd, getOffset } = setup({
       ...landscapeDetail,
-      contentKey: 'btc',
+      content: { key: 'btc' },
     });
     const leave = jest.fn();
     act(() => result.current.closePage(leave));
     runFrame();
-    // The list reuses the detail's screen, so the page stays the same.
-    rerender({ ...landscapeDetail, contentKey: 'eth' });
+    // The list reuses the detail's screen, so the page stays the same. So does
+    // the row, when it is the one being closed.
+    rerender({ ...landscapeDetail, content: { key: 'btc' } });
     expect(result.current.isClosing).toBe(false);
     runToEnd();
     expect(leave).not.toHaveBeenCalled();
