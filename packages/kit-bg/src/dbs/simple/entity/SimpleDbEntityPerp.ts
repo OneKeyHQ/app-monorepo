@@ -451,9 +451,12 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
 
   @backgroundMethod()
   async setPerpData(
+    // Return undefined for "no change": the comparison then runs under the
+    // entity lock and the call ends without a split commit, so a failing
+    // migration keeps retrying only on the throttled read path.
     setFn: (
       prevConfig: ISimpleDbPerpData | null | undefined,
-    ) => ISimpleDbPerpData,
+    ) => ISimpleDbPerpData | undefined,
   ) {
     if (isPerpsPerfCensusEnabled()) {
       // Attribute each whole-entity rewrite to the public setter that asked.
@@ -472,7 +475,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
   private async persistPerpData(
     setFn: (
       prevConfig: ISimpleDbPerpData | null | undefined,
-    ) => ISimpleDbPerpData,
+    ) => ISimpleDbPerpData | undefined,
     {
       generation,
       removal,
@@ -507,7 +510,11 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
         raw || hasPerpSplitFields(prevSplit)
           ? { ...settings, ...prevSplit }
           : raw;
-      const { core, split: nextSplit } = partitionPerpData(setFn(prevFull));
+      const nextFull = setFn(prevFull);
+      if (nextFull === undefined) {
+        return undefined;
+      }
+      const { core, split: nextSplit } = partitionPerpData(nextFull);
       if (platformEnv.isNative) {
         limitPerpMarketSnapshots(nextSplit, marketEvictions);
       }
@@ -1056,7 +1063,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
   @backgroundMethod()
   async setUserAbstractionMode(userAddress: string, mode: string) {
     const address = userAddress.toLowerCase();
-    await this.setPerpData((prev): ISimpleDbPerpData => {
+    await this.setPerpData((prev): ISimpleDbPerpData | undefined => {
       // Every account push re-reports the mode; rewriting the whole perp
       // entity for an unchanged value is pure write amplification. Compare
       // inside the builder so the entity lock orders it after earlier writes.
@@ -1066,7 +1073,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
         (mode !== 'dexAbstraction' ||
           prev.dexAbstractionEnabledUsers?.[address] === true)
       ) {
-        return prev;
+        return undefined;
       }
       return {
         ...prev,
@@ -1258,7 +1265,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
     if (!key) {
       return;
     }
-    await this.setPerpData((prev): ISimpleDbPerpData => {
+    await this.setPerpData((prev): ISimpleDbPerpData | undefined => {
       const map = { ...prev?.perpsAccountDisplayCacheByAddress };
       const existing: IPerpsAccountDisplayCacheEntry = map[key] ?? {
         accountAddress: key,
@@ -1272,7 +1279,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
           : { accountAddress: key, updatedAt: 0 };
       const next = updater(safeExisting);
       if (!next) {
-        return prev ?? {};
+        return undefined;
       }
       // Force the stored address to match the key so consumers can rely on it.
       next.accountAddress = key;

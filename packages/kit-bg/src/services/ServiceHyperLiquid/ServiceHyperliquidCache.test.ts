@@ -505,7 +505,7 @@ describe('ServiceHyperliquidCache account display hydration', () => {
       const perp = new SimpleDbEntityPerp();
       jest.spyOn(perp, 'getPerpData').mockImplementation(async () => data);
       jest.spyOn(perp, 'setPerpData').mockImplementation(async (update) => {
-        data = update(data);
+        data = update(data) ?? data;
       });
       jest.spyOn(perp, 'getUserAbstractionMode').mockResolvedValue(mode);
       const service = new ServiceHyperliquidCache({

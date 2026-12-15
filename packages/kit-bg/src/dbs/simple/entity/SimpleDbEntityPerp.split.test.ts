@@ -1098,6 +1098,44 @@ describe('SimpleDbEntityPerp split storage', () => {
     expect(entry?.summary?.data).toMatchObject({ accountValue: '1' });
   });
 
+  it('ends an unchanged account push without a split commit while a migration is pending', async () => {
+    const accountAddress = '0xabc';
+    const storage = createMemoryStorage(
+      JSON.stringify({
+        updatedAt: 1,
+        data: {
+          // A legacy split field keeps the record in migration.
+          tradingUniverses: [[{ name: 'OLD' }]],
+          abstractionModeUsers: { [accountAddress]: 'unifiedAccount' },
+          perpsAccountDisplayCacheByAddress: {
+            [accountAddress]: {
+              accountAddress,
+              updatedAt: Date.now(),
+              summary: {
+                updatedAt: Date.now(),
+                data: { accountAddress, accountValue: '1' },
+              },
+            },
+          },
+        },
+      }),
+    );
+    const entity = createEntity(storage);
+    // IndexedDB never confirms, so any split commit would try to flush.
+    mockFlushPerpSplitStores.mockResolvedValue(false);
+
+    await entity.setUserAbstractionMode(accountAddress, 'unifiedAccount');
+    await entity.setPerpsAccountDisplaySummary({
+      accountAddress,
+      data: { accountAddress, accountValue: '1' } as unknown as Parameters<
+        typeof entity.setPerpsAccountDisplaySummary
+      >[0]['data'],
+    });
+
+    expect(mockFlushPerpSplitStores).not.toHaveBeenCalled();
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
   it('skips the write for an unchanged abstraction mode', async () => {
     const storage = createMemoryStorage(null);
     const entity = createEntity(storage);
