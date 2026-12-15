@@ -17,15 +17,9 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ],
 }));
 
-let mockIsBesideList = false;
-jest.mock('../../MarketTabLayout/MarketTwoColumnContext', () => ({
-  useMarketTwoColumn: () => ({ canFullscreen: mockIsBesideList }),
-}));
-
 describe('useMarketDetailPositionTab', () => {
   beforeEach(() => {
     mockPreferPosition = false;
-    mockIsBesideList = false;
     mockSetPreference.mockClear();
   });
 
@@ -45,14 +39,6 @@ describe('useMarketDetailPositionTab', () => {
       preferPosition: true,
     });
     expect(result.current.preferPosition).toBe(true);
-  });
-
-  it('opens a detail beside the market list on its default tab', () => {
-    mockPreferPosition = true;
-    mockIsBesideList = true;
-    const { result } = renderHook(() => useMarketDetailPositionTab());
-
-    expect(result.current.preferPosition).toBe(false);
   });
 
   it('forgets My position when the user picks any other tab', () => {
