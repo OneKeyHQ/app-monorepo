@@ -13,7 +13,10 @@ import {
 } from './availabilityMetrics';
 import { withCustomUAHeaders } from './customUA';
 import { HEADER_REQUEST_ID_KEY, getRequestHeaders } from './Interceptor';
-import { AVAILABILITY_COUNTED_FETCH_OPTION } from './requestConst';
+import {
+  AVAILABILITY_COUNTED_FETCH_OPTION,
+  FETCH_LOG_LABEL_OPTION,
+} from './requestConst';
 import requestHelper from './requestHelper';
 
 import type { ILocaleSymbol } from '../locale';
@@ -101,7 +104,7 @@ export function createFetchInterceptor(
 ): typeof globalThis.fetch {
   return async function (
     resource: RequestInfo | URL | string,
-    options?: RequestInit,
+    options?: RequestInit & { [FETCH_LOG_LABEL_OPTION]?: string },
     ...others: any[]
   ) {
     if (isNil(options)) {
@@ -159,12 +162,13 @@ export function createFetchInterceptor(
       options.headers = Object.fromEntries(requestHeaders.entries());
     }
 
-    const logUrl = getRequestLogUrl(url);
+    const logLabel = options[FETCH_LOG_LABEL_OPTION];
+    const logPath = logLabel ?? getRequestLogUrl(url);
     if (isEnableLogNetwork(url)) {
       defaultLogger.app.network.start(
         'fetch',
         options.method,
-        logUrl,
+        logPath,
         requestId,
       );
     }
@@ -194,7 +198,7 @@ export function createFetchInterceptor(
             defaultLogger.app.network.end({
               requestType: 'fetch',
               method: options?.method as string,
-              path: logUrl,
+              path: logPath,
               statusCode: res.status,
               requestId,
             });
@@ -225,10 +229,13 @@ export function createFetchInterceptor(
             defaultLogger.app.network.error({
               requestType: 'fetch',
               method: options?.method as string,
-              path: logUrl,
+              path: logPath,
               statusCode:
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
-              errorMessage: getRequestLogErrorMessage(e, url),
+              // Fetch implementations can include the full request URL in the error.
+              ...(logLabel === undefined && {
+                errorMessage: getRequestLogErrorMessage(e, url),
+              }),
               requestId,
             });
           }

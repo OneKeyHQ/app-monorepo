@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { Provider, atom, createStore } from 'jotai';
 
 import type { IPrivacyChainScanState } from '@onekeyhq/kit-bg/src/states/jotai/atoms/privacyChain';

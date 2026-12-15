@@ -63,6 +63,7 @@ import {
   buildBackgroundThreadErrorResponse,
   buildBackgroundThreadRequestKey,
   buildWebEmbedBridgeResponseKey,
+  isNotificationServiceMethod,
   parseBackgroundThreadAppEventBroadcastPayload,
   parseBackgroundThreadBridgeSendPayload,
   parseBackgroundThreadCallId,
@@ -313,10 +314,12 @@ function rehydrateTransportError({
   errorMessage,
   errorInfo,
   callId,
+  isNotificationCall,
 }: {
   errorMessage: string;
   errorInfo: IBackgroundThreadResponseErrorPayload | undefined;
   callId: string;
+  isNotificationCall: boolean;
 }): IBackgroundThreadTransportError {
   let error = new Error(errorMessage) as IBackgroundThreadTransportError;
   try {
@@ -326,7 +329,9 @@ function rehydrateTransportError({
   } catch (metadataError) {
     transportLog(
       `handleResponse: failed to create transport error. callId=${callId}, error=${
-        (metadataError as Error)?.message || String(metadataError)
+        isNotificationCall
+          ? 'notification-rpc-failure'
+          : (metadataError as Error)?.message || String(metadataError)
       }`,
     );
     return error;
@@ -347,7 +352,9 @@ function rehydrateTransportError({
       } catch (metadataError) {
         transportLog(
           `handleResponse: failed to rehydrate error metadata. callId=${callId}, field=${metadataKey}, error=${
-            (metadataError as Error)?.message || String(metadataError)
+            isNotificationCall
+              ? 'notification-rpc-failure'
+              : (metadataError as Error)?.message || String(metadataError)
           }`,
         );
       }
@@ -1204,11 +1211,17 @@ function handleBackgroundThreadResponse(
   }
 
   const response = parseBackgroundThreadResponse(value);
-  transportLog(
-    `handleResponse: callId=${callId}, ok=${response?.ok}, errorName=${
-      response?.error?.name || 'none'
-    }, errorCode=${response?.error?.code ?? 'none'}`,
-  );
+  const isNotificationCall = isNotificationServiceMethod(pendingCall.method);
+  const responseLog = `handleResponse: callId=${callId}, ok=${response?.ok}`;
+  if (isNotificationCall) {
+    transportLog(responseLog);
+  } else {
+    transportLog(
+      `${responseLog}, errorName=${response?.error?.name || 'none'}, errorCode=${
+        response?.error?.code ?? 'none'
+      }`,
+    );
+  }
   if (!response) {
     switchToRemoteBroken(
       `Invalid background response payload. callId=${callId}`,
@@ -1234,6 +1247,7 @@ function handleBackgroundThreadResponse(
     errorMessage,
     errorInfo,
     callId,
+    isNotificationCall,
   });
   pendingCall.reject(error);
 }
