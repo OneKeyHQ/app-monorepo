@@ -62,6 +62,7 @@ import { useEarnPhonePhase } from './earnPhoneRollout';
 import { EarnProviderMirror } from './EarnProviderMirror';
 import { EarnNavigation } from './earnUtils';
 import { useBlockRegion } from './hooks/useBlockRegion';
+import { useEarnHomeSelectionRequest } from './hooks/useEarnHomeSelectionRequest';
 import {
   getEarnAnalyticsLayout,
   isEarnDesktopDesignPlatform,
@@ -718,6 +719,8 @@ function BasicEarnHome({
     BorrowNavigation.pushToBorrowHome(navigation);
   }, [navigation]);
 
+  const earnRequestAt = useEarnHomeSelectionRequest(route);
+
   // The desktop home has no Borrow pane or Positions tab: links that asked
   // for them (notifications, the detail page's way back) open the Loans tab
   // (demo 11-10: the market's own page is retired on web) and My portfolio.
@@ -960,6 +963,7 @@ function BasicEarnHome({
           onBorrowNetworksChange={handleBorrowNetworksChange}
           openRequest={desktopOpenRequest}
           openCategoryRequest={desktopCategoryRequest}
+          earnRequestAt={earnRequestAt}
           loansRequestAt={loansRequestAt}
         />
       </EarnPageContainer>
