@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import {
   Button,
@@ -28,6 +29,10 @@ import type { TextInputSelectionChangeEvent } from 'react-native';
 
 export type ISimpleOrderType = { type: 'market' | 'limit'; price: string };
 
+// Below this an iPad in landscape has no room for the full-height keys: their
+// last row would start out behind the dialog's buttons.
+const PAD_FULL_KEYS_MIN_WINDOW_HEIGHT = 820;
+
 type IProps = {
   value: ISimpleOrderType;
   side: 'long' | 'short';
@@ -44,6 +49,11 @@ function OrderTypeContent({
   onConfirm,
 }: IProps) {
   const intl = useIntl();
+  const { height: windowHeight } = useWindowDimensions();
+  const keySize =
+    platformEnv.isNativeIOSPad && windowHeight < PAD_FULL_KEYS_MIN_WINDOW_HEIGHT
+      ? 'compact'
+      : 'default';
   const { midPrice = '' } = useTradingPrice({ perpCoin: coin });
   const [type, setType] = useState(value.type);
   const [edit, setEdit] = useState(() => {
@@ -227,6 +237,7 @@ function OrderTypeContent({
             <YStack mt="$2">
               <AmountKeypadKeys
                 testID="perps-limit-price-keypad"
+                size={keySize}
                 hasDecimal={(
                   edit.price.slice(0, edit.selection.start) +
                   edit.price.slice(edit.selection.end)

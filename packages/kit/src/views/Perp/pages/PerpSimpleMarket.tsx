@@ -54,11 +54,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import {
-  createHideTabBarOwnerId,
-  releaseHideTabBar,
-  requestHideTabBar,
-} from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
-import {
   formatPerpsCompactUsd,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -827,16 +822,6 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     [route.params.coin],
   );
   const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
-  // Pushed onto the Perps tab (iPad landscape) the page owns the screen like
-  // a market detail: the tab bar would cover its buy and sell buttons.
-  useEffect(() => {
-    if (isModal || !focused) return;
-    const ownerId = createHideTabBarOwnerId('perp-simple-market');
-    requestHideTabBar(ownerId);
-    return () => {
-      releaseHideTabBar(ownerId);
-    };
-  }, [focused, isModal]);
   useEffect(() => {
     if (!focused || isSimpleMode) return;
     if (!simpleAvailable) {

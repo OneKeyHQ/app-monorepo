@@ -11,6 +11,8 @@ const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
 let keysHaveDecimal: boolean | undefined;
+let keysSize: string | undefined;
+let windowHeight = 874;
 let inputProps:
   | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
   | undefined;
@@ -65,6 +67,9 @@ const mocks = {
     }),
   },
   'react-intl': { useIntl: () => intl },
+  'react-native': {
+    useWindowDimensions: () => ({ width: 1133, height: windowHeight }),
+  },
   '@onekeyhq/components': {
     Button: Box,
     Input: ({
@@ -122,16 +127,19 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: true, isNativeAndroid: false },
+    default: { isNative: true, isNativeAndroid: false, isNativeIOSPad: false },
   },
   '@onekeyhq/kit/src/components/AmountKeypad': {
     AmountKeypadKeys: ({
       onKeyPress,
       hasDecimal,
+      size,
     }: {
       onKeyPress: (key: string) => void;
       hasDecimal?: boolean;
+      size?: string;
     }) => {
+      keysSize = size;
       pressKey = onKeyPress;
       keysHaveDecimal = hasDecimal;
       return null;
@@ -282,7 +290,30 @@ it('raises neither the system keyboard nor the iPad shortcut bar', () => {
   expect(inputProps?.disableKeyboardShortcuts).toBe(true);
 });
 
+it.each([
+  ['an iPad mini in landscape', true, 744, 'compact'],
+  ['a taller iPad window', true, 834, 'default'],
+  ['a phone', false, 667, 'default'],
+])('fits the keys of %s', (_, isPad, height, size) => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeIOSPad = isPad;
+  windowHeight = height;
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '87' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  expect(keysSize).toBe(size);
+});
+
 afterEach(() => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeIOSPad = false;
+  windowHeight = 874;
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
 });
 

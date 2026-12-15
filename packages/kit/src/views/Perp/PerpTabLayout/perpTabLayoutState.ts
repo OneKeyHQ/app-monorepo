@@ -14,6 +14,13 @@ const ROUTES_BESIDE_CHART = new Set<string>([
   EModalPerpRoutes.MobilePerpSimpleMarket,
 ]);
 
+// Pushed onto the Perps tab (opened in iPad landscape) these pages own the
+// screen like a market detail: the tab bar would cover their bottom buttons.
+const ROUTES_WITHOUT_TAB_BAR = new Set<string>([
+  EModalPerpRoutes.MobilePerpSimpleMarket,
+  EModalPerpRoutes.MobilePerpSimpleOrder,
+]);
+
 export function getPerpTwoColumnLayout({
   isTwoColumn,
   hasVisitedTab,
@@ -41,6 +48,7 @@ export function getPerpTwoColumnLayout({
     mountChart,
     showChart,
     showLeft: !fullscreen,
-    hideTabBar: fullscreen && isTabFocused,
+    hideTabBar:
+      isTabFocused && (fullscreen || ROUTES_WITHOUT_TAB_BAR.has(topRouteName)),
   };
 }

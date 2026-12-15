@@ -78,7 +78,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   useEffect(() => {
     if (!hideTabBar) return;
-    const ownerId = createHideTabBarOwnerId('perp-chart-fullscreen');
+    const ownerId = createHideTabBarOwnerId('perp-tab-layout');
     requestHideTabBar(ownerId);
     return () => {
       releaseHideTabBar(ownerId);

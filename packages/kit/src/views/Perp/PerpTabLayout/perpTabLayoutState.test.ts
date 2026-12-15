@@ -55,6 +55,20 @@ describe('getPerpTwoColumnLayout', () => {
     });
   });
 
+  it.each([
+    EModalPerpRoutes.MobilePerpSimpleMarket,
+    EModalPerpRoutes.MobilePerpSimpleOrder,
+  ])('clears the tab bar off the buttons of %s, also in portrait', (name) => {
+    const page = { ...base, topRouteName: name };
+    expect(getPerpTwoColumnLayout(page).hideTabBar).toBe(true);
+    expect(
+      getPerpTwoColumnLayout({ ...page, isTwoColumn: false }).hideTabBar,
+    ).toBe(true);
+    expect(
+      getPerpTwoColumnLayout({ ...page, isTabFocused: false }).hideTabBar,
+    ).toBe(false);
+  });
+
   it('keeps the tab bar when fullscreen but another tab is focused', () => {
     expect(
       getPerpTwoColumnLayout({
