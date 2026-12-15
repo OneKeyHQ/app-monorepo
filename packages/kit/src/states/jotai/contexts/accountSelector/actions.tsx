@@ -3451,6 +3451,14 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         }
         return true;
       } catch (error) {
+        // A newer selection owns the outcome now, including when this one
+        // failed because that newer intent voided its write. Its failure is
+        // not the user's failure: resolve false like every other superseded
+        // path instead of making the caller report an error for a pick the
+        // newer request is about to save (OK-69471).
+        const supersededByNewerRequest =
+          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
+          confirmRequestId;
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace('accountSelectResult', {
             accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3458,7 +3466,9 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             fallbackOutcome,
             num,
             operationId: accountSelectOperationId,
-            outcome: EAccountSelectOutcome.Error,
+            outcome: supersededByNewerRequest
+              ? EAccountSelectOutcome.StaleAfterCommit
+              : EAccountSelectOutcome.Error,
             phase,
             reason,
             requestId: confirmRequestId,
@@ -3469,6 +3479,22 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             transitionId,
           });
         }
+        if (supersededByNewerRequest) {
+          return rejectAccountSelect('stale-superseded-request');
+        }
+        // Callers turn this rejection into a generic toast, so this entry is
+        // the only record of what actually failed and in which phase.
+        const failure = error as Error | undefined;
+        defaultLogger.accountSelector.failure.accountSelectFailed({
+          entry,
+          errorMessage: failure?.message,
+          errorName: failure?.name,
+          num,
+          phase,
+          reason,
+          sceneName: requestContextData?.sceneName,
+          walletKind: describeWalletKind(walletId),
+        });
         throw error;
       } finally {
         if (
@@ -5468,6 +5494,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       {
         operationId: number | undefined;
         promise: Promise<EStorageSaveOutcome>;
+        selectionIntentEpoch: number | undefined;
         trigger: string;
       }
     >
@@ -5531,7 +5558,18 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       const existingInflight = this.saveToStorageInflightMap
         .get(payload.selectedAccount)
         ?.get(inflightScopeKey);
-      if (existingInflight) {
+      // Two explicit selections of one account (a double press) share the
+      // selection and the revision but not the intent epoch. Recording the
+      // newer intent has already voided the older write in the background, so
+      // joining it would hand the newer caller the older caller's stale
+      // rejection and nothing would persist the selection (OK-69471). Run a
+      // save of its own instead; mutexSaveToStorage queues it behind the older
+      // one. Automated saves carry no epoch and keep joining either way.
+      const inflightIntentSuperseded =
+        existingInflight?.selectionIntentEpoch !== undefined &&
+        payload.selectionIntentEpoch !== undefined &&
+        existingInflight.selectionIntentEpoch !== payload.selectionIntentEpoch;
+      if (existingInflight && !inflightIntentSuperseded) {
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace(
             'selectionStorageCoalesced',
@@ -6036,6 +6074,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       inflightByScope.set(inflightScopeKey, {
         operationId,
         promise: saveTask,
+        selectionIntentEpoch: payload.selectionIntentEpoch,
         trigger: payload.trigger || 'unspecified',
       });
       try {
