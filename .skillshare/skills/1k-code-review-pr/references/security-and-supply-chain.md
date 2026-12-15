@@ -65,19 +65,26 @@ For each changed package, check:
 npm view <pkg> time maintainers repository dist.tarball
 ```
 
-### 3.3 Source Inspection (node_modules)
+### 3.3 Published artifacts and installed code
 For registry upgrades, inspect the published metadata for both resolved versions.
 
 ```bash
-npm view "$package@$old_version" dist.integrity dependencies --json
-npm view "$package@$new_version" dist.integrity dependencies deprecated --json
+npm view "$package@$old_version" dist.tarball dist.integrity dependencies --json
+npm view "$package@$new_version" dist.tarball dist.integrity dependencies deprecated --json
 ```
 
-Verify each artifact against its own registry integrity digest. Compare the two
-dependency declarations and flag unexpected additions or version range changes.
-Trace changed exports and behavior to callers, including transitive consumers.
+1. Fetch both tarballs without running package scripts. Verify each against its
+   own registry digest. Check for deprecation and compare both versions'
+   dependency declarations for unexpected additions or version range changes.
+2. Compare the complete file inventories and contents of both verified tarballs.
+   Inspect every addition, removal and modification, including files outside the
+   entrypoints, install scripts, bundled code, native binaries and type declarations.
+3. Use that diff to trace changed APIs and behavior to direct and transitive
+   callers. Check arguments, return values and side effects against the version
+   each affected app actually resolves from its lockfile. Report any gaps in
+   verification.
 
-Inspect `node_modules/<pkg>/package.json` and entrypoints. Grep for:
+Inspect the affected package manifests, entrypoints and changed files for:
 
 | Category | Patterns |
 |----------|----------|
