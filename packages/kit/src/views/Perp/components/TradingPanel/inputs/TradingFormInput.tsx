@@ -20,6 +20,13 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 
+import {
+  type ITradingKeypadShortcut,
+  useTradingKeypadField,
+} from './tradingKeypad';
+
+import type { TextInputFocusEvent } from 'react-native';
+
 export const InputAccessoryDoneButton = ({
   leftContent,
 }: {
@@ -67,12 +74,6 @@ interface IInputHelper {
   align?: 'left' | 'right';
 }
 
-interface IInputAccessoryAction {
-  label: string;
-  onPress: () => void;
-  testID?: string;
-}
-
 interface ITradingFormInputProps {
   testID?: string;
   value: string;
@@ -94,7 +95,9 @@ interface ITradingFormInputProps {
   ifOnDialog?: boolean;
   isMobile?: boolean;
   showAddOnsWhenDisabled?: boolean;
-  inputAccessoryAction?: IInputAccessoryAction;
+  inputAccessoryAction?: ITradingKeypadShortcut;
+  keypadShortcuts?: ITradingKeypadShortcut[];
+  replaceOnKeyPress?: boolean;
   inputRef?: Ref<IInputRef>;
 }
 
@@ -120,22 +123,13 @@ export const TradingFormInput = memo(
     isMobile = false,
     showAddOnsWhenDisabled = false,
     inputAccessoryAction,
+    keypadShortcuts,
+    replaceOnKeyPress,
     inputRef,
   }: ITradingFormInputProps) => {
     const [isFocused, setIsFocused] = useState(false);
-    const handleFocus = useCallback(() => {
-      if (ifOnDialog) setIsFocused(true);
-      onFocus?.();
-    }, [ifOnDialog, onFocus]);
-    const handleBlur = useCallback(() => setIsFocused(false), []);
     const accessoryId = useMemo(() => `trading-input-${generateUUID()}`, []);
 
-    const shouldShowAccessory = useMemo(
-      () =>
-        platformEnv.isNativeIOS &&
-        (keyboardType === 'decimal-pad' || keyboardType === 'numeric'),
-      [keyboardType],
-    );
     const handleInputChange = useCallback(
       (text: string) => {
         if (validator && !validator(text)) return;
@@ -143,6 +137,30 @@ export const TradingFormInput = memo(
       },
       [validator, onChange],
     );
+    const numeric =
+      keyboardType === 'decimal-pad' || keyboardType === 'numeric';
+    const keypad = useTradingKeypadField({
+      id: accessoryId,
+      enabled: numeric && !disabled,
+      value,
+      onChange,
+      validator,
+      showDecimal: keyboardType === 'decimal-pad',
+      shortcuts:
+        keypadShortcuts ??
+        (inputAccessoryAction ? [inputAccessoryAction] : undefined),
+      replaceOnKeyPress,
+    });
+    const shouldShowAccessory = !keypad && platformEnv.isNativeIOS && numeric;
+    const handleFocus = (event: TextInputFocusEvent) => {
+      if (ifOnDialog) setIsFocused(true);
+      keypad?.onFocus(event);
+      onFocus?.();
+    };
+    const handleBlur = () => {
+      keypad?.onBlur();
+      setIsFocused(false);
+    };
     const inputAccessoryLeftContent = inputAccessoryAction ? (
       <SizableText
         size="$bodyMdMedium"
@@ -251,6 +269,7 @@ export const TradingFormInput = memo(
             size="small"
             value={value}
             onChangeText={handleInputChange}
+            {...keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}
             placeholder={placeholder}
@@ -357,6 +376,7 @@ export const TradingFormInput = memo(
             }}
             value={value}
             onChangeText={handleInputChange}
+            {...keypad}
             onFocus={handleFocus}
             onBlur={handleBlur}
             disabled={disabled}

@@ -59,6 +59,12 @@ import {
   tracePerpsMobileLayout,
 } from '../../../utils/mobileLayoutTrace';
 import { BatchedPerpRows } from '../../BatchedPerpRows';
+import { TradingFormKeypad } from '../../TradingPanel/inputs/TradingFormKeypad';
+import { TradingIntegerInput } from '../../TradingPanel/inputs/TradingIntegerInput';
+import {
+  TradingKeypadContext,
+  createTradingKeypad,
+} from '../../TradingPanel/inputs/tradingKeypad';
 import { PerpDesktopEmptyState } from '../Components/PerpDesktopEmptyState';
 import { calcCellAlign, getColumnStyle } from '../utils';
 import {
@@ -219,6 +225,8 @@ const PaginationDoneOnKeyboard = ({
   ) : null;
 };
 
+const PageInput = platformEnv.isNative ? TradingIntegerInput : Input;
+
 type IInputWithAccessoryDoneViewProps = IInputProps & {
   xStackProps?: IXStackProps;
   totalPages?: number;
@@ -288,6 +296,7 @@ const PaginationFooter = ({
 }) => {
   const intl = useIntl();
   const { md } = useMedia();
+  const usePageDialog = isMobile || platformEnv.isNative;
   const shouldFocusAfterSheetOpen = platformEnv.isNative && md;
   const [inputValue, setInputValue] = useState(currentPage.toString());
 
@@ -313,6 +322,9 @@ const PaginationFooter = ({
   };
 
   const handleMobilePagePress = () => {
+    const keypad = platformEnv.isNative
+      ? createTradingKeypad({ current: null })
+      : undefined;
     let pageInput: IInputRef | null = null;
     let isSheetOpen = false;
     let isClosing = false;
@@ -344,59 +356,70 @@ const PaginationFooter = ({
           }
         : undefined,
       renderContent: (
-        <Dialog.Form
-          formProps={{ defaultValues: { page: String(currentPage) } }}
-        >
-          <Dialog.FormField
-            name="page"
-            rules={{
-              validate: (value: string) => {
-                const page = Number(value);
-                return (
-                  (Number.isInteger(page) && page >= 1 && page <= totalPages) ||
-                  intl.formatMessage({
-                    id: ETranslations.global_bulk_accounts_page_number_error,
-                  })
-                );
-              },
-            }}
+        <TradingKeypadContext.Provider value={keypad}>
+          <Dialog.Form
+            formProps={{ defaultValues: { page: String(currentPage) } }}
           >
-            <Input
-              ref={(instance) => {
-                pageInput = instance;
-                focusPageInputWhenReady();
+            <Dialog.FormField
+              name="page"
+              rules={{
+                validate: (value: string) => {
+                  const page = Number(value);
+                  return (
+                    (Number.isInteger(page) &&
+                      page >= 1 &&
+                      page <= totalPages) ||
+                    intl.formatMessage({
+                      id: ETranslations.global_bulk_accounts_page_number_error,
+                    })
+                  );
+                },
               }}
-              testID="perp-pagination-page-input"
-              autoFocus={!shouldFocusAfterSheetOpen}
-              autoScrollToTop={false}
-              onFocus={() => {
-                if (!platformEnv.isNativeAndroid || hasPositionedPageInput) {
-                  return;
-                }
-                hasPositionedPageInput = true;
-                // Wait for the initial value to reach the native input.
-                requestAnimationFrame(() => {
-                  if (!isClosing) {
-                    const end = String(currentPage).length;
-                    pageInput?.setSelection?.(end, end);
+            >
+              <PageInput
+                ref={(instance) => {
+                  pageInput = instance;
+                  focusPageInputWhenReady();
+                }}
+                testID="perp-pagination-page-input"
+                autoFocus={!shouldFocusAfterSheetOpen}
+                autoScrollToTop={false}
+                onFocus={() => {
+                  if (!platformEnv.isNativeAndroid || hasPositionedPageInput) {
+                    return;
                   }
-                });
-              }}
-              keyboardType="number-pad"
-              size="large"
-              maxLength={totalPages.toString().length}
-              placeholder={`1–${totalPages}`}
-            />
-          </Dialog.FormField>
-        </Dialog.Form>
+                  hasPositionedPageInput = true;
+                  // Wait for the initial value to reach the native input.
+                  requestAnimationFrame(() => {
+                    if (!isClosing) {
+                      const end = String(currentPage).length;
+                      pageInput?.setSelection?.(end, end);
+                    }
+                  });
+                }}
+                keyboardType="number-pad"
+                size="large"
+                maxLength={totalPages.toString().length}
+                placeholder={`1–${totalPages}`}
+              />
+            </Dialog.FormField>
+          </Dialog.Form>
+          <Dialog.Footer
+            onConfirm={async ({ getForm, close }) => {
+              const values = getForm()?.getValues() as
+                | { page: string }
+                | undefined;
+              if (values) {
+                onPageChange(Number(values.page));
+                await close();
+              }
+            }}
+            extraContent={
+              keypad ? <TradingFormKeypad keypad={keypad} inline /> : null
+            }
+          />
+        </TradingKeypadContext.Provider>
       ),
-      onConfirm: async ({ getForm, close }) => {
-        const values = getForm()?.getValues() as { page: string } | undefined;
-        if (values) {
-          onPageChange(Number(values.page));
-          await close();
-        }
-      },
     });
   };
 
@@ -415,7 +438,7 @@ const PaginationFooter = ({
       borderTopWidth="$px"
       borderTopColor={borderColor}
     >
-      {totalPages > 1 && isMobile ? (
+      {totalPages > 1 && usePageDialog ? (
         <Stack borderRadius="$2" overflow="hidden">
           <ButtonGroup>
             <ButtonGroup.Item
@@ -458,7 +481,7 @@ const PaginationFooter = ({
           </ButtonGroup>
         </Stack>
       ) : null}
-      {totalPages > 1 && !isMobile ? (
+      {totalPages > 1 && !usePageDialog ? (
         <>
           <IconButton
             testID="perp-handle-input-blur-icon-btn"

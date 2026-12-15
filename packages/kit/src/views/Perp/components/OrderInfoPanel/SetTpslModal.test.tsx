@@ -44,12 +44,19 @@ function mockContainer({ children }: PropsWithChildren) {
   return children;
 }
 
+jest.mock('react-native', () => ({
+  useWindowDimensions: () => ({ height: 800, width: 390 }),
+}));
+
 jest.mock('@onekeyhq/components', () => ({
   Page: Object.assign(mockContainer, {
     Header: () => null,
     Body: mockContainer,
     Footer: mockContainer,
   }),
+  ScrollView: mockContainer,
+  useDialogSheetLayout: () => ({ isSheet: false, bodyHeight: 0 }),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
   XStack: mockContainer,
   YStack: mockContainer,
   SizableText: ({ children }: PropsWithChildren) => <span>{children}</span>,
