@@ -92,6 +92,10 @@ it('uses the system locale after a rejected or stalled storage read', async () =
   const pending = resolveDesktopRecoveryIntl();
   await jest.advanceTimersByTimeAsync(500);
   await expect(pending).resolves.toMatchObject({ locale: 'zh-CN' });
+  const signal = jest
+    .mocked(getDesktopStartupLocalePreference)
+    .mock.calls.at(-1)?.[0];
+  expect(signal?.aborted).toBe(true);
   read.resolve('ja-JP');
   expect(getLocaleMessages).not.toHaveBeenCalledWith('ja-JP');
 });

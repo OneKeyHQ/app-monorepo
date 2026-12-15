@@ -1,3 +1,6 @@
+import { IDBFactory } from 'fake-indexeddb';
+import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 import { createMMKV } from 'react-native-mmkv';
 
 import { ELockDuration } from '@onekeyhq/shared/src/consts/appAutoLockConsts';
@@ -47,12 +50,15 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     isWebDappMode: false,
   },
 }));
+const mockClearWalletSession = jest.fn(async () => undefined);
+const mockLockMainSession = jest.fn(async (_unlocked: boolean) => undefined);
 const mockWalletContext = jest.fn<Promise<{ verifyString: unknown }>, []>();
 const mockGlobalStateEntries = jest.fn<Promise<Map<string, unknown>>, []>();
 jest.mock('../../dbs/local/localDb', () => ({
   __esModule: true,
   default: {
     getContext: mockWalletContext,
+    clearHyperLiquidAgentSecretSession: mockClearWalletSession,
     getAllWallets: jest.fn(async () => []),
     getAllDevices: jest.fn(async () => []),
     getAllIndexedAccounts: jest.fn(async () => []),
@@ -65,8 +71,10 @@ jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
     $webStorageGlobalStates: undefined,
     appStorage: {
       getAllEntries: mockGlobalStateEntries,
+      getRawItems: jest.fn(async () => []),
       getItem: jest.fn(),
       removeItem: jest.fn(),
+      patchObjectItem: jest.fn(),
       setItem: jest.fn(),
     },
     _mockStorage: {},
@@ -348,6 +356,16 @@ describe('Desktop standard Jotai startup', () => {
         .mockResolvedValue(
           RuntimeEnvironment.create(getTravelModeRuntimeProfile(false)),
         );
+      const proxy = Object.getOwnPropertyDescriptor(
+        globalThis,
+        'desktopApiProxy',
+      );
+      mockClearWalletSession.mockClear();
+      mockLockMainSession.mockClear();
+      Object.defineProperty(globalThis, 'desktopApiProxy', {
+        configurable: true,
+        value: { security: { setAppSessionUnlocked: mockLockMainSession } },
+      });
       mockWalletContext.mockResolvedValue({ verifyString });
       mockGlobalStateEntries.mockResolvedValue(
         new Map([[prefs, '{"locale":"ja-JP"}'], ...entries]),
@@ -358,6 +376,8 @@ describe('Desktop standard Jotai startup', () => {
           storage: await import('./jotaiStorage'),
         });
       } finally {
+        if (proxy) Object.defineProperty(globalThis, 'desktopApiProxy', proxy);
+        else Reflect.deleteProperty(globalThis, 'desktopApiProxy');
         jest.restoreAllMocks();
       }
     });
@@ -369,7 +389,7 @@ describe('Desktop standard Jotai startup', () => {
       desktopStartup({
         entries: [
           [password, value],
-          [manualLock, '{"manualLocking":true}'],
+          [manualLock, '{"manualLocking":false}'],
           ['g_states_v5:currencyPersistAtom', '{fixture-invalid'],
         ],
         test: async ({ init, storage }) => {
@@ -380,7 +400,14 @@ describe('Desktop standard Jotai startup', () => {
           });
           await expect(
             atoms.passwordPersistManualLockStateAtom.get(),
-          ).resolves.toMatchObject({ manualLocking: true });
+          ).resolves.toMatchObject({ manualLocking: false });
+          expect(mockLockMainSession).toHaveBeenCalledWith(false);
+          expect(mockClearWalletSession).toHaveBeenCalledTimes(1);
+          await expect(
+            init.getDesktopStartupPasswordState(),
+          ).resolves.toMatchObject({
+            allowSessionUnlock: false,
+          });
           await expect(atoms.passwordAtom.get()).resolves.toMatchObject({
             unLock: false,
           });
@@ -399,15 +426,107 @@ describe('Desktop standard Jotai startup', () => {
         test: async ({ storage }) => {
           const { storageHub } =
             await import('@onekeyhq/shared/src/storage/appStorage');
-          // WebStorage's string API also reads older structured-clone records.
           jest
-            .mocked(storageHub.appStorage.getItem)
-            .mockResolvedValueOnce(persisted as string);
+            .mocked(storageHub.appStorage.getRawItems!)
+            .mockResolvedValueOnce([persisted, { manualLocking: false }]);
           await storage.syncDesktopRestoredPasswordState(true);
-          expect(storageHub.appStorage.setItem).toHaveBeenLastCalledWith(
+          expect(
+            storageHub.appStorage.patchObjectItem,
+          ).toHaveBeenLastCalledWith(
             password,
-            '{"isPasswordSet":true,"passwordErrorAttempts":2}',
+            { isPasswordSet: true },
+            expect.objectContaining({ durability: 'strict' }),
           );
+          expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(false);
+        },
+      }),
+  );
+
+  it.each([
+    ['password', null, undefined],
+    ['missing password flag', { passwordErrorAttempts: 2 }, undefined],
+    ['manual lock', undefined, '{malformed'],
+  ] as const)(
+    'rejects a malformed %s record before restore writes',
+    async (_name, rawPassword, rawLock) =>
+      desktopStartup({
+        test: async ({ storage }) => {
+          const { storageHub } =
+            await import('@onekeyhq/shared/src/storage/appStorage');
+          const { getRawItems, patchObjectItem } = storageHub.appStorage;
+          if (!getRawItems || !patchObjectItem)
+            throw new OneKeyLocalError('Missing fixture storage');
+          jest.mocked(patchObjectItem).mockClear();
+          jest
+            .mocked(getRawItems)
+            .mockResolvedValueOnce([rawPassword, rawLock]);
+          await expect(
+            storage.preflightDesktopBackupPasswordState(),
+          ).rejects.toMatchObject({
+            name: 'InvalidPersistedPasswordState',
+          });
+          expect(storageHub.appStorage.patchObjectItem).not.toHaveBeenCalled();
+        },
+      }),
+  );
+
+  it('skips legacy preferences while a reset is pending and reads them without migrating afterward', async () =>
+    desktopStartup({
+      test: async ({ storage }) => {
+        const factory = new IDBFactory();
+        const descriptor = Object.getOwnPropertyDescriptor(
+          globalThis,
+          'indexedDB',
+        );
+        Object.defineProperty(globalThis, 'indexedDB', {
+          configurable: true,
+          value: factory,
+        });
+        const { writeAppResetMarker } =
+          await import('../../services/appResetState');
+        try {
+          const legacy = await openDB('OneKeyStorage', 1, {
+            upgrade(db) {
+              db.createObjectStore('keyvaluepairs');
+            },
+          });
+          await legacy.put('keyvaluepairs', '{"locale":"fr-FR"}', prefs);
+          legacy.close();
+          await writeAppResetMarker({
+            operationId: 'fixture-locale-reset',
+            preserveBackupRecovery: false,
+          });
+          await expect(
+            storage.getDesktopStartupLocalePreference(),
+          ).resolves.toBeUndefined();
+          await writeAppResetMarker();
+          await expect(
+            storage.getDesktopStartupLocalePreference(),
+          ).resolves.toBe('fr-FR');
+          expect(
+            (await factory.databases()).map(({ name }) => name),
+          ).not.toContain('OneKeyGlobalStates');
+        } finally {
+          if (descriptor)
+            Object.defineProperty(globalThis, 'indexedDB', descriptor);
+          else Reflect.deleteProperty(globalThis, 'indexedDB');
+        }
+      },
+    }));
+
+  it.each([mockLockMainSession, mockClearWalletSession])(
+    'does not publish password state when either session invalidation fails (%#)',
+    async (failure) =>
+      desktopStartup({
+        test: async ({ init, storage }) => {
+          failure.mockRejectedValueOnce(
+            new DOMException('fixture session failure', 'InvalidStateError'),
+          );
+          await expect(init.jotaiInit()).rejects.toMatchObject({
+            name: 'InvalidStateError',
+          });
+          expect(mockLockMainSession).toHaveBeenCalledWith(false);
+          expect(mockClearWalletSession).toHaveBeenCalledTimes(1);
           expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(false);
         },
       }),

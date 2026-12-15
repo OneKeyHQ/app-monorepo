@@ -15,6 +15,10 @@ import {
   LEGACY_INDEXED_DB_NAME,
   desktopPrimaryWalletStores,
 } from '../../dbs/local/consts';
+import {
+  resumeDesktopBackupRestore,
+  withoutDesktopBackupRestoreReceipt,
+} from '../../dbs/local/indexed/desktopBackupRestore';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import {
@@ -94,7 +98,13 @@ function isInitialRecord(
   if (!initial) return false;
   if (store === ELocalDBStoreNames.Context && 'backupUUID' in record) {
     return isEqual(
-      { ...record, backupUUID: '' },
+      {
+        localSecretEnvelopeCredentialMigrated: false,
+        localSecretEnvelopeCredentialMigratedTargetVersion: 0,
+        localSecretEnvelopeCredentialMigrationLastScannedCredentialId: '',
+        ...record,
+        backupUUID: '',
+      },
       {
         ...initial.context,
         backupUUID: '',
@@ -121,8 +131,29 @@ async function getMarker(bucket: IBucket) {
     DESKTOP_LEGACY_MIGRATION_STORE,
     LEGACY_INDEXED_DB_NAME,
   );
-  if (marker && marker.state !== 'kept' && marker.state !== 'copied') {
-    throw new OneKeyLocalError('Invalid wallet bucket marker');
+  return validateMarker(bucket, marker);
+}
+
+function validateMarker(
+  bucket: IBucket,
+  marker: IDesktopLegacyMigrationMarker | undefined,
+) {
+  if (
+    marker !== undefined &&
+    (marker?.id !== LEGACY_INDEXED_DB_NAME ||
+      (marker.state !== 'kept' && marker.state !== 'copied'))
+  ) {
+    const error = new DOMException(
+      'Invalid wallet bucket marker',
+      'LegacyMigrationMarkerInvalid',
+    );
+    reportDesktopIndexedDbStartupFault(
+      bucket.name,
+      'migration-marker',
+      error,
+      DESKTOP_LEGACY_MIGRATION_STORE,
+    );
+    throw error;
   }
   return marker;
 }
@@ -142,7 +173,10 @@ async function commitStage(
   const progress = tx.objectStore(DESKTOP_LEGACY_MIGRATION_STORE);
 
   try {
-    const existing = await progress.get(LEGACY_INDEXED_DB_NAME);
+    const existing = validateMarker(
+      bucket,
+      await progress.get(LEGACY_INDEXED_DB_NAME),
+    );
     if (existing) {
       await tx.done;
       return existing.state;
@@ -181,7 +215,7 @@ async function hasRecords(
 async function copyEmptyBucket(bucket: IBucket, stores: ELocalDBStoreNames[]) {
   if (await getMarker(bucket)) return;
   const source = await readRecords(stores, (store) =>
-    legacyIndexedDb.getAll(store),
+    legacyIndexedDb.getAll(store, true),
   );
   await commitStage(bucket, stores, async (tx) => {
     const counts = await Promise.all(
@@ -357,11 +391,16 @@ async function initializeAccountBucket(
     const [source, hasSourceAddress, hasSourceArchive] = await Promise.all([
       readRecords(
         desktopPrimaryWalletStores,
-        (store) => legacyIndexedDb.getAll(store),
+        async (store) => {
+          const rows = await legacyIndexedDb.getAll(store, true);
+          return store === ELocalDBStoreNames.Context
+            ? (rows as IDBContext[]).map(withoutDesktopBackupRestoreReceipt)
+            : rows;
+        },
         true,
       ),
-      hasRecords(addressStores, (store) => legacyIndexedDb.count(store)),
-      hasRecords(archiveStores, (store) => legacyIndexedDb.count(store)),
+      hasRecords(addressStores, (store) => legacyIndexedDb.count(store, true)),
+      hasRecords(archiveStores, (store) => legacyIndexedDb.count(store, true)),
     ]);
     if (
       hasUserRecords(source, desktopInitialRecords) ||
@@ -443,9 +482,16 @@ async function migrateDesktopWalletLayout(
       if (!addressMarker) await copyEmptyBucket(addressBucket, addressStores);
       if (!archiveMarker) await copyEmptyBucket(archiveBucket, archiveStores);
     } else {
-      throw new OneKeyLocalError(
+      const error = new DOMException(
         'The legacy wallet database is unavailable during migration.',
+        'LegacyMigrationSourceMissing',
       );
+      reportDesktopIndexedDbStartupFault(
+        LEGACY_INDEXED_DB_NAME,
+        'migration-copy',
+        error,
+      );
+      throw error;
     }
   } else {
     if (!addressMarker)
@@ -475,6 +521,7 @@ export async function initializeDesktopWalletStorage({
     if (await readAppResetMarker()) {
       throw new OneKeyLocalError('Wallet storage reset is pending');
     }
+    await resumeDesktopBackupRestore(buckets[EIndexedDBBucketNames.account]);
     if (await isWalletMigrationBlockedByReset()) return;
     const result = {
       ...(await indexedToBucketsMigration.checkCurrentDBIsMigrated({
@@ -554,7 +601,12 @@ async function checkDesktopWalletBackup({
         const credentials = await backupAccountBucket.getAll(store);
         return credentials.filter(excludeAgentCredential).length;
       },
-      (store) => backupAccountBucket.getAll(store),
+      async (store) => {
+        const rows = await backupAccountBucket.getAll(store);
+        return store === ELocalDBStoreNames.Context
+          ? (rows as IDBContext[]).map(withoutDesktopBackupRestoreReceipt)
+          : rows;
+      },
       desktopInitialRecords,
     )
   ) {

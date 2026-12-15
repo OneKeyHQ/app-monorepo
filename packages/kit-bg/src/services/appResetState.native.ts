@@ -18,6 +18,18 @@ function getStore() {
   return store;
 }
 
+export async function readDesktopBackupRestoreId(): Promise<undefined> {
+  return undefined;
+}
+
+export async function authorizeDesktopBackupRestore(
+  _id: string,
+): Promise<void> {}
+
+export async function hasExistingAppResetMarker(): Promise<boolean> {
+  return Boolean(await readAppResetMarker());
+}
+
 export async function readAppResetMarker(): Promise<
   IAppResetMarker | undefined
 > {
@@ -60,6 +72,7 @@ export async function prepareDesktopWalletBucketErasure(
   _operationId: string,
   _bucket: EIndexedDBBucketNames,
   _storageBuckets: IStorageBucketManager | undefined,
+  _allowUnreadableMarker?: boolean,
 ): Promise<boolean> {
   return false;
 }

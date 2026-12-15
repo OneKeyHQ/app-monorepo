@@ -11,6 +11,7 @@ import {
   clearDesktopIndexedDbBlockedFault,
   observeDesktopIndexedDbRequests,
   reportDesktopIndexedDbFault,
+  reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -30,8 +31,11 @@ class LegacyIndexedDb {
     | Promise<IDBPDatabase<ILegacyIndexedDBSchemaMap>>
     | undefined;
 
-  async open(): Promise<IDBPDatabase<ILegacyIndexedDBSchemaMap>> {
+  async open(
+    requireExisting = false,
+  ): Promise<IDBPDatabase<ILegacyIndexedDBSchemaMap>> {
     if (!this.legacyDb) {
+      let sourceMissing = false;
       const opening = openDB<ILegacyIndexedDBSchemaMap>(
         LEGACY_INDEXED_DB_NAME,
         INDEXED_DB_VERSION,
@@ -43,6 +47,12 @@ class LegacyIndexedDb {
               undefined,
             ),
           upgrade: (db, oldVersion, newVersion, transaction) => {
+            if (requireExisting && oldVersion === 0) {
+              sourceMissing = true;
+              transaction.abort();
+              db.close();
+              return;
+            }
             this._handleDbUpgrade({ db, oldVersion, newVersion, transaction });
           },
         },
@@ -62,6 +72,18 @@ class LegacyIndexedDb {
         })
         .catch((error) => {
           this.legacyDb = undefined;
+          if (sourceMissing) {
+            const missing = new DOMException(
+              'The legacy wallet database is unavailable during migration.',
+              'LegacyMigrationSourceMissing',
+            );
+            reportDesktopIndexedDbStartupFault(
+              LEGACY_INDEXED_DB_NAME,
+              'migration-copy',
+              missing,
+            );
+            throw missing;
+          }
           reportDesktopIndexedDbFault(LEGACY_INDEXED_DB_NAME, 'open', error);
           throw error;
         });
@@ -69,9 +91,9 @@ class LegacyIndexedDb {
     return this.legacyDb;
   }
 
-  async count(name: ELocalDBStoreNames) {
+  async count(name: ELocalDBStoreNames, requireExisting = false) {
     try {
-      const legacyDb = await this.open();
+      const legacyDb = await this.open(requireExisting);
       return await legacyDb.count(name);
     } catch (error) {
       if (platformEnv.isDesktop) throw error;
@@ -80,9 +102,9 @@ class LegacyIndexedDb {
     }
   }
 
-  async getAll<T extends ELocalDBStoreNames>(name: T) {
+  async getAll<T extends ELocalDBStoreNames>(name: T, requireExisting = false) {
     try {
-      const legacyDb = await this.open();
+      const legacyDb = await this.open(requireExisting);
       return await legacyDb.getAll(name);
     } catch (error) {
       if (platformEnv.isDesktop) throw error;

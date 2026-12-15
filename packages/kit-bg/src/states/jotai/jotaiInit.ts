@@ -22,7 +22,9 @@ import {
   getTravelModePasswordControlState,
   getTravelModeSettingsControlState,
   globalJotaiStorageReadyHandler,
+  invalidateDesktopUnlockSession,
   onekeyJotaiStorage,
+  validateDesktopPasswordRecords,
 } from './jotaiStorage';
 import {
   getCloudSyncStorageEnvironment,
@@ -78,42 +80,53 @@ async function initLocalDbForJotaiIfNeeded() {
   }
 }
 
-function reconcileDesktopPasswordState(
-  storage: Map<string, unknown>,
-  walletHasPassword: boolean,
-) {
+let desktopStartupState:
+  | ReturnType<typeof prepareDesktopStartupState>
+  | undefined;
+
+async function prepareDesktopStartupState() {
+  const walletHasPassword = await initLocalDbForJotaiIfNeeded();
+  const storage = await preloadAtomStorageValues(false);
   const passwordKey = buildJotaiStorageKey(EAtomNames.passwordPersistAtom);
   const lockKey = buildJotaiStorageKey(
     EAtomNames.passwordPersistManualLockStateAtom,
   );
-  const passwordState = storage.get(passwordKey);
-  const lockState = storage.get(lockKey);
-  const passwordIsValid =
-    passwordState === undefined ||
-    (isPlainObject(passwordState) &&
-      typeof (passwordState as { isPasswordSet?: unknown }).isPasswordSet ===
-        'boolean');
-  const lockIsValid =
-    lockState === undefined ||
-    (isPlainObject(lockState) &&
-      typeof (lockState as { manualLocking?: unknown }).manualLocking ===
-        'boolean');
-  if (!passwordIsValid || !lockIsValid) {
-    throw new DOMException(
-      'Invalid persisted password lock state',
-      'InvalidPersistedPasswordState',
-    );
-  }
-  const savedPassword = passwordState as { isPasswordSet: boolean } | undefined;
-  if (!walletHasPassword && savedPassword?.isPasswordSet) {
+  const { password, lock } = validateDesktopPasswordRecords(
+    storage.get(passwordKey),
+    storage.get(lockKey),
+  );
+  if (!walletHasPassword && password?.isPasswordSet) {
     throw new DOMException(
       'Wallet and persisted password state do not agree',
       'WalletPasswordStateMismatch',
     );
   }
-  if (walletHasPassword && !savedPassword?.isPasswordSet) {
-    storage.set(passwordKey, { ...savedPassword, isPasswordSet: true });
+  const reconciled = Boolean(walletHasPassword && !password?.isPasswordSet);
+  if (reconciled) {
+    const { default: localDb } = await import('../../dbs/local/localDb');
+    await invalidateDesktopUnlockSession(() =>
+      localDb.clearHyperLiquidAgentSecretSession(),
+    );
+    storage.set(passwordKey, { ...password, isPasswordSet: true });
   }
+  return {
+    storage,
+    allowSessionUnlock: !reconciled && !lock?.manualLocking,
+    appLockDuration: password?.appLockDuration,
+  };
+}
+
+// Bootstrap and Jotai share this storage snapshot without waiting on each
+// other's remaining initialization.
+export function getDesktopStartupPasswordState() {
+  desktopStartupState ??= prepareDesktopStartupState().catch(
+    (error: unknown) => {
+      desktopStartupState = undefined;
+      reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', error);
+      throw error;
+    },
+  );
+  return desktopStartupState;
 }
 
 function checkAtomNameMatched(key: string, value: string) {
@@ -235,30 +248,18 @@ async function jotaiInitImpl() {
   const runtimeProfile = await travelModeManager.getRuntimeProfile();
   const isTravelModeActive = runtimeProfile.persistence === 'masked';
 
-  const walletPassword = !isTravelModeActive
-    ? initLocalDbForJotaiIfNeeded()
-    : Promise.resolve(undefined);
-  if (!platformEnv.isDesktop) await walletPassword;
-
-  // Native: proactively migrate AsyncStorage → MMKV per-key before reading.
-  // Must complete before preloadAtomStorageValues() so MMKV has all data.
   if (!isTravelModeActive) {
+    if (!platformEnv.isDesktop) await initLocalDbForJotaiIfNeeded();
+    // Complete native storage migration before preloading any state.
     await migrateToMMKVIfNeeded();
   }
 
-  // Desktop wallet recovery can update the persisted password flag before startup.
-  // Snapshot global state only after that recovery has settled.
-  const preloadStorage = platformEnv.isDesktop
-    ? walletPassword.then(() => preloadAtomStorageValues(isTravelModeActive))
-    : preloadAtomStorageValues(isTravelModeActive);
-  const [allAtoms, preloadedStorage, walletHasPassword] = await Promise.all([
+  const [allAtoms, preloadedStorage] = await Promise.all([
     import('./atoms'),
-    preloadStorage,
-    walletPassword,
+    platformEnv.isDesktop && !isTravelModeActive
+      ? getDesktopStartupPasswordState().then(({ storage }) => storage)
+      : preloadAtomStorageValues(isTravelModeActive),
   ]);
-  if (walletHasPassword !== undefined) {
-    reconcileDesktopPasswordState(preloadedStorage, walletHasPassword);
-  }
   let dustSweepThreshold: IDustSweepThreshold | undefined;
   if (!isTravelModeActive) {
     try {

@@ -1,8 +1,11 @@
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
-import { openDB } from 'idb';
+import { deleteDB, openDB } from 'idb';
 
-import { DB_MAIN_CONTEXT_ID } from '@onekeyhq/shared/src/consts/dbConsts';
+import {
+  DB_MAIN_CONTEXT_ID,
+  DEFAULT_VERIFY_STRING,
+} from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import {
@@ -19,6 +22,7 @@ import WebStorage, {
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import legacyIndexedDb from '../../../migrations/indexedToBucketsMigration/legacyIndexedDb';
 import {
+  authorizeDesktopBackupRestore,
   clearWalletMigrationBlock,
   finishAppResetMarker,
   prepareDesktopWalletBucketErasure,
@@ -34,10 +38,12 @@ import {
   DESKTOP_LEGACY_MIGRATION_STORE,
   INDEXED_DB_NAME,
   LEGACY_INDEXED_DB_NAME,
+  desktopPrimaryWalletStores,
 } from '../consts';
 import { ELocalDBStoreNames } from '../localDBStoreNames';
 import { EIndexedDBBucketNames } from '../types';
 
+import { writeDesktopBackupRestoreReceipt } from './desktopBackupRestore';
 import { LocalDbIndexed } from './LocalDbIndexed';
 
 import type { IndexedDBAgent } from './IndexedDBAgent';
@@ -122,7 +128,12 @@ beforeEach(() => {
   setAppSessionUnlocked.mockClear();
   Object.defineProperty(globalThis, 'desktopApiProxy', {
     configurable: true,
-    value: { security: { setAppSessionUnlocked } },
+    value: {
+      security: {
+        setAppSessionUnlocked,
+        clearHyperLiquidAgentSession: jest.fn(async () => undefined),
+      },
+    },
   });
 });
 
@@ -233,6 +244,95 @@ it('copies legacy data in stages and resumes after an interrupted address read',
   source.close();
 });
 
+it.each([mainBucket, address, archive])(
+  'reports a malformed migration marker for the %s bucket',
+  async (bucket) => {
+    await writeWalletMigrationBlock('fixture-reset');
+    closeBuckets(await boot());
+    await clearWalletMigrationBlock();
+    const db = await openBucket(bucket);
+    try {
+      await db.put(migrationStore, {
+        id: LEGACY_INDEXED_DB_NAME,
+        state: 'fixture-private-marker',
+      });
+    } finally {
+      db.close();
+    }
+
+    const report = jest.fn();
+    setDesktopIndexedDbFaultReporter(report);
+    report.mockClear();
+
+    await expect(boot()).rejects.toMatchObject({
+      name: 'LegacyMigrationMarkerInvalid',
+      message: 'Invalid wallet bucket marker',
+    });
+    await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(false);
+    expect(report.mock.calls).toStrictEqual([
+      [
+        {
+          database: INDEXED_DB_NAME(bucket),
+          phase: 'migration-marker',
+          category: 'legacy-migration-marker-invalid',
+          store: migrationStore,
+          channel: 'other',
+        },
+      ],
+    ]);
+  },
+);
+
+it('reports and deduplicates a missing legacy source after the account copy', async () => {
+  const source = await makeLegacy();
+  const databases = globalThis.indexedDB.databases.bind(globalThis.indexedDB);
+  jest
+    .spyOn(globalThis.indexedDB, 'databases')
+    .mockImplementationOnce(databases)
+    .mockImplementationOnce(async () => {
+      source.close();
+      await deleteDB(LEGACY_INDEXED_DB_NAME);
+      return databases();
+    });
+  const report = jest.fn();
+  setDesktopIndexedDbFaultReporter(report);
+  report.mockClear();
+
+  const missingSourceError = {
+    name: 'LegacyMigrationSourceMissing',
+    message: 'The legacy wallet database is unavailable during migration.',
+  };
+  try {
+    await expect(boot()).rejects.toMatchObject(missingSourceError);
+    await expect(boot()).rejects.toMatchObject(missingSourceError);
+    await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(false);
+    const account = await openBucket(mainBucket);
+    try {
+      await expect(account.get(Account, legacyAccount.id)).resolves.toEqual(
+        legacyAccount,
+      );
+      await expect(
+        account.get(migrationStore, LEGACY_INDEXED_DB_NAME),
+      ).resolves.toMatchObject({ state: 'copied' });
+    } finally {
+      account.close();
+    }
+    expect(report.mock.calls).toStrictEqual([
+      [
+        {
+          database: LEGACY_INDEXED_DB_NAME,
+          phase: 'migration-copy',
+          category: 'legacy-migration-source-missing',
+          store: 'other',
+          channel: 'other',
+        },
+      ],
+    ]);
+  } finally {
+    source.close();
+  }
+});
+
 it('blocks startup migration for both pending and completed reset fences', async () => {
   const source = await makeLegacy();
   await writeAppResetMarker(
@@ -294,6 +394,59 @@ it.each([
     ).toBe(fixture.archived ? 1 : 0);
     closeBuckets(upgraded);
     source.close();
+  },
+);
+
+it.each([
+  'all absent',
+  'one absent',
+  'real progress',
+  'changed counter',
+  'unknown field',
+  'real wallet',
+] as const)(
+  'recognizes only compatible v21 placeholders (%s)',
+  async (shape) => {
+    setCapability(false);
+    const prior = await boot();
+    const primary = prior.getIndexedByBucketName(mainBucket);
+    const context = await primary.get(Context, DB_MAIN_CONTEXT_ID);
+    if (!context) throw new OneKeyLocalError('Missing fixture context');
+    delete context.localSecretEnvelopeCredentialMigrationLastScannedCredentialId;
+    if (shape !== 'one absent') {
+      delete context.localSecretEnvelopeCredentialMigrated;
+      delete context.localSecretEnvelopeCredentialMigratedTargetVersion;
+    }
+    if (shape === 'real progress')
+      context.localSecretEnvelopeCredentialMigratedTargetVersion = 1;
+    if (shape === 'changed counter') context.nextSignatureMessageId += 1;
+    if (shape === 'unknown field')
+      Object.assign(context, { futureField: 'fixture-value' });
+    await primary.put(Context, context);
+    if (shape === 'real wallet')
+      await primary.put(Wallet, { id: 'fixture-wallet' } as never);
+    closeBuckets(prior);
+
+    const legacy = await makeLegacy();
+    const placeholder = shape === 'all absent' || shape === 'one absent';
+    if (placeholder) {
+      await expect(boot()).rejects.toMatchObject({ name: 'VersionError' });
+    }
+    setCapability(true);
+    const upgraded = await boot();
+    const account = upgraded.getIndexedByBucketName(mainBucket);
+    await expect(account.count(Account)).resolves.toBe(placeholder ? 1 : 0);
+    await expect(
+      account.get(migrationStore, LEGACY_INDEXED_DB_NAME),
+    ).resolves.toMatchObject({
+      state: placeholder ? 'copied' : 'kept',
+    });
+    if (!placeholder)
+      await expect(account.get(Context, DB_MAIN_CONTEXT_ID)).resolves.toEqual(
+        context,
+      );
+    closeBuckets(upgraded);
+    legacy.close();
   },
 );
 
@@ -582,6 +735,125 @@ it.each(erasureCases)(
 );
 
 it.each([false, true])(
+  'requires explicit continuation before clearing a persistently unreadable marker (named: %s)',
+  async (named) => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      'storageBuckets',
+    );
+    const factories = new Map<string, IDBFactory>();
+    const storageBuckets = {
+      keys: async () => [...factories.keys()],
+      open: async (name: string) => {
+        const indexedDB = factories.get(name) ?? new IDBFactory();
+        factories.set(name, indexedDB);
+        return { indexedDB };
+      },
+      delete: async (name: string) => {
+        factories.delete(name);
+      },
+    };
+    if (named) {
+      Object.defineProperty(navigator, 'storageBuckets', {
+        configurable: true,
+        value: storageBuckets,
+      });
+      jest
+        .spyOn(IndexedDBPromised, 'getBucketIndexedDBFactory')
+        .mockImplementation(
+          async (name) => (await storageBuckets.open(name)).indexedDB,
+        );
+    }
+    const source = await makeLegacy();
+    try {
+      closeBuckets(await boot());
+      const operationId = 'fixture-explicit-retry';
+      await writeAppResetMarker(
+        { operationId, preserveBackupRecovery: false },
+        true,
+      );
+      const dbName = INDEXED_DB_NAME(address);
+      const read = jest.spyOn(IDBObjectStore.prototype, 'get');
+      const get = read.getMockImplementation();
+      if (!get) throw new OneKeyLocalError('Missing fixture store reader');
+      read.mockImplementation(function (this: IDBObjectStore, key) {
+        if (
+          this.name === migrationStore &&
+          this.transaction.db.name === dbName
+        ) {
+          throw new DOMException(
+            'fixture unreadable marker',
+            'NotReadableError',
+          );
+        }
+        return get.call(this, key);
+      });
+      const reset = (allowUnreadableDesktopWalletMarker: boolean) =>
+        runWithAppResetLock(() =>
+          new LocalDbIndexed().reset({
+            canClear: () => true,
+            reportAfterMs: 1000,
+            onBucketStage: jest.fn(),
+            desktopWalletErasureOperationId: operationId,
+            allowUnreadableDesktopWalletMarker,
+          }),
+        );
+      await expect(reset(false)).rejects.toThrow(address);
+      expect(
+        (await readAppResetMarker())?.desktopWalletErasure
+          ?.unreadableMarkerBuckets,
+      ).toBeUndefined();
+      const factory = named ? factories.get(address) : globalThis.indexedDB;
+      if (!factory) throw new OneKeyLocalError('Missing fixture bucket');
+      const preserved = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = factory.open(dbName);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      expect(preserved.objectStoreNames.contains(Address)).toBe(true);
+      preserved.close();
+      const name = named ? address : dbName;
+      let completionFailed = false;
+      const journal = jest.spyOn(IDBObjectStore.prototype, 'put');
+      const put = journal.getMockImplementation();
+      if (!put) throw new OneKeyLocalError('Missing fixture store writer');
+      journal.mockImplementation(function (this: IDBObjectStore, value, key) {
+        if (
+          this.name === 'control' &&
+          (
+            value as IAppResetMarker
+          )?.desktopWalletErasure?.clearedBuckets.includes(name)
+        ) {
+          completionFailed = true;
+          throw new DOMException(
+            'fixture completion failure',
+            'QuotaExceededError',
+          );
+        }
+        return put.call(this, value, key);
+      });
+      await expect(reset(true)).rejects.toThrow(address);
+      expect(completionFailed).toBe(true);
+      journal.mockRestore();
+      expect(
+        (await readAppResetMarker())?.desktopWalletErasure
+          ?.unreadableMarkerBuckets,
+      ).toEqual([name]);
+      await finishAppResetMarker(operationId, 'cancelled');
+      expect(
+        (await readCancelledDesktopWalletErasure())?.clearedBuckets,
+      ).toContain(name);
+      read.mockRestore();
+    } finally {
+      source.close();
+      if (descriptor)
+        Object.defineProperty(navigator, 'storageBuckets', descriptor);
+      else Reflect.deleteProperty(navigator, 'storageBuckets');
+    }
+  },
+);
+
+it.each([false, true])(
   'does not attest an uncommitted erase (marker missing: %s)',
   async (markerMissing) => {
     const source = await makeLegacy();
@@ -746,6 +1018,153 @@ async function bootJotai({
     }
   });
 }
+
+it.each([
+  { v22: false, protectedWallet: true, failure: 'sync' },
+  { v22: true, protectedWallet: false, failure: 'receipt clear' },
+  { v22: true, protectedWallet: true, failure: 'altered wallet' },
+  { v22: false, protectedWallet: true, failure: 'foreign receipt' },
+] as const)(
+  'cold boot verifies the primary restore receipt before using password storage ($v22, $protectedWallet, $failure)',
+  async ({ v22, protectedWallet, failure }) => {
+    setCapability(v22);
+    await writeWalletMigrationBlock('fixture-reset-fence');
+    const prepared = await boot();
+    const bucket = prepared.getIndexedByBucketName(mainBucket);
+    const localDb = new LocalDbIndexed();
+    const id = 'fixture-local-restore';
+    await authorizeDesktopBackupRestore(
+      failure === 'foreign receipt' ? 'fixture-different-restore' : id,
+    );
+    const tx = await bucket.transactionAsync(
+      desktopPrimaryWalletStores,
+      'readwrite',
+    );
+    await tx.objectStore(Account).add(backupRecord as never);
+    await tx.objectStore(Context).put({
+      ...localDb.buildInitialContext(),
+      verifyString: protectedWallet
+        ? 'fixture-protected-wallet'
+        : DEFAULT_VERIFY_STRING,
+    });
+    await writeDesktopBackupRestoreReceipt(tx, id, () =>
+      localDb.buildInitialContext(),
+    );
+    await tx.done;
+    if (failure === 'altered wallet') {
+      await bucket.put(Account, {
+        ...backupRecord,
+        data: 'updated elsewhere',
+      } as never);
+    }
+    closeBuckets(prepared);
+    const prefs = createStandaloneGlobalStates();
+    const stale = JSON.stringify({
+      isPasswordSet: !protectedWallet,
+      enableSystemIdleLock: false,
+    });
+    await prefs.setItem(passwordKey, stale, undefined);
+    await prefs.setItem(manualLockKey, '{"manualLocking":true}', undefined);
+    (await prefs.indexed).close();
+
+    if (failure === 'altered wallet' || failure === 'foreign receipt') {
+      await expect(boot()).rejects.toMatchObject({ name: 'InvalidStateError' });
+      const stored = createStandaloneGlobalStates();
+      await expect(stored.getItem(passwordKey, undefined)).resolves.toBe(stale);
+      (await stored.indexed).close();
+      expect(setAppSessionUnlocked).not.toHaveBeenCalled();
+      return;
+    }
+
+    await jest.isolateModulesAsync(async () => {
+      const { default: env } = await import('@onekeyhq/shared/src/platformEnv');
+      env.isDesktop = true;
+      const { storageHub } =
+        await import('@onekeyhq/shared/src/storage/appStorage');
+      const { buildAppStorageFactory } =
+        await import('@onekeyhq/shared/src/storage/appStorageBuildFactory');
+      const storage = createStandaloneGlobalStates();
+      storageHub.$webStorageGlobalStates = buildAppStorageFactory(storage);
+      const { LocalDbIndexed: FreshLocalDb } = await import('./LocalDbIndexed');
+      const patch = jest.spyOn(storage, 'patchObjectItem');
+      const quota = new DOMException(
+        'fixture restore settlement failure',
+        'QuotaExceededError',
+      );
+      let failureSpy: { mockRestore: () => void };
+      if (failure === 'sync') {
+        patch.mockRejectedValueOnce(quota).mockRejectedValueOnce(quota);
+        failureSpy = patch;
+      } else {
+        const write = jest.spyOn(IDBObjectStore.prototype, 'put');
+        const put = write.getMockImplementation();
+        if (!put) throw new OneKeyLocalError('Missing fixture store writer');
+        failureSpy = write.mockImplementation(function (
+          this: IDBObjectStore,
+          value: unknown,
+          key,
+        ) {
+          if (
+            this.name === Context &&
+            (value as { id?: string }).id === DB_MAIN_CONTEXT_ID &&
+            !Object.hasOwn(value as object, 'desktopBackupRestoreReceipt')
+          ) {
+            throw quota;
+          }
+          return put.call(this, value, key);
+        });
+      }
+      try {
+        await expect(new FreshLocalDb().readyDb).rejects.toBe(quota);
+        const interrupted = await openBucket(mainBucket);
+        try {
+          await expect(
+            interrupted.get(Context, DB_MAIN_CONTEXT_ID),
+          ).resolves.toMatchObject({
+            desktopBackupRestoreReceipt: { id },
+          });
+          await expect(interrupted.count(Account)).resolves.toBe(1);
+        } finally {
+          interrupted.close();
+        }
+      } finally {
+        failureSpy.mockRestore();
+      }
+      const recovered = (await new FreshLocalDb().readyDb) as IndexedDBAgent;
+      const primary = recovered.getIndexedByBucketName(mainBucket);
+      try {
+        await expect(primary.get(Account, backupRecord.id)).resolves.toEqual(
+          backupRecord,
+        );
+        await expect(primary.count(Account)).resolves.toBe(1);
+        expect(
+          await primary.get(Context, DB_MAIN_CONTEXT_ID),
+        ).not.toHaveProperty('desktopBackupRestoreReceipt');
+        const passwordState: unknown = await storage.getItem(
+          passwordKey,
+          undefined,
+        );
+        expect(
+          typeof passwordState === 'string'
+            ? JSON.parse(passwordState)
+            : passwordState,
+        ).toEqual({
+          isPasswordSet: protectedWallet,
+          enableSystemIdleLock: false,
+        });
+        await expect(storage.getItem(manualLockKey, undefined)).resolves.toBe(
+          '{"manualLocking":true}',
+        );
+        expect(setAppSessionUnlocked).toHaveBeenCalledWith(false);
+        if (failure === 'receipt clear') expect(patch).toHaveBeenCalledTimes(1);
+      } finally {
+        patch.mockRestore();
+        closeBuckets(recovered);
+        (await storage.indexed).close();
+      }
+    });
+  },
+);
 
 it.each(['none', 'password write', 'session lock', 'new wallet'] as const)(
   'starts Jotai twice after cancelling a standalone wallet erase (%s)',

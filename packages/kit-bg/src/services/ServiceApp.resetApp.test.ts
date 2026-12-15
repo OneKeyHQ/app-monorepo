@@ -3204,6 +3204,95 @@ describe('ServiceApp privacy database reset ordering', () => {
     expect(resetUtils.getIsResetting()).toBe(false);
   });
 
+  it.each([false, true])(
+    'keeps the reset lock until both sweeps settle after journal initialization fails (automatic: %s)',
+    async (automatic) => {
+      jest.replaceProperty(platformEnv, 'isDesktop', true);
+      jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
+      const operationId = 'fixture-sweep-quota';
+      await writeAppResetMarker({
+        operationId,
+        preserveBackupRecovery: false,
+        desktopIndexedDBCleanup: true,
+      });
+      const put = IDBObjectStore.prototype.put;
+      const journalFailed = Promise.withResolvers<void>();
+      jest.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+        this: IDBObjectStore,
+        value: unknown,
+        key,
+      ) {
+        if (
+          this.name === 'control' &&
+          key === 'pending' &&
+          value &&
+          Object.hasOwn(value as object, 'desktopWalletErasure')
+        ) {
+          journalFailed.resolve();
+          throw new DOMException(
+            'fixture reset control full',
+            'QuotaExceededError',
+          );
+        }
+        return put.call(this, value, key);
+      });
+
+      const simple = Promise.withResolvers<void>();
+      const browser = Promise.withResolvers<void>();
+      const original = IndexedDBPromised.clearDatabaseForReset;
+      jest
+        .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+        .mockImplementation(async (factory, name, ...args) => {
+          if (name === 'OneKeySimpleDB') await simple.promise;
+          if (name === INDEXED_DB_CRYPTO_KEY_DB_NAME) await browser.promise;
+          await original.call(IndexedDBPromised, factory, name, ...args);
+        });
+      const service = new ServiceApp({ backgroundApi: {} });
+      const reset = jest.mocked(localDb.reset);
+      reset.mockClear();
+      const restart = jest
+        .spyOn(service, 'restartApp')
+        .mockResolvedValue(undefined);
+      const startup = automatic ? service.waitForAppResetDecision() : undefined;
+      const continuation = automatic
+        ? undefined
+        : service
+            .resumeInterruptedAppReset(operationId)
+            .catch((error: unknown) => error);
+      await journalFailed.promise;
+      try {
+        await expect(
+          service.cancelInterruptedAppReset(operationId),
+        ).rejects.toThrow(/reset is .*running/i);
+        simple.resolve();
+        await expect(
+          service.cancelInterruptedAppReset(operationId),
+        ).rejects.toThrow(/reset is .*running/i);
+        expect(reset).not.toHaveBeenCalled();
+        expect(restart).not.toHaveBeenCalled();
+      } finally {
+        simple.resolve();
+        browser.resolve();
+      }
+      if (automatic)
+        await expect(service.getInterruptedAppResetId()).resolves.toBe(
+          operationId,
+        );
+      else
+        await expect(continuation).resolves.toHaveProperty(
+          'message',
+          expect.stringContaining('QuotaExceededError'),
+        );
+      await expect(readAppResetMarker()).resolves.toMatchObject({
+        operationId,
+      });
+      await expect(
+        service.cancelInterruptedAppReset(operationId),
+      ).resolves.toBe(true);
+      if (startup) await expect(startup).resolves.toBe(true);
+    },
+  );
+
   it('auto-runs the planned Desktop sweep once on cold start without prompting', async () => {
     jest.replaceProperty(platformEnv, 'isDesktop', true);
     jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);

@@ -56,3 +56,41 @@ it('opens wallet data for confirmed erasure without joining startup queued on th
     else Reflect.deleteProperty(navigator, 'locks');
   }
 });
+
+it('retries a failed reset-only open and shares each concurrent attempt', async () => {
+  jest.replaceProperty(platformEnv, 'isDesktop', true);
+  const db = new LocalDbIndexed();
+  const first = Promise.withResolvers<IndexedDBAgent>();
+  const second = Promise.withResolvers<IndexedDBAgent>();
+  const open = jest.spyOn(
+    db as unknown as {
+      _openDb(options?: { forDesktopReset: boolean }): Promise<IndexedDBAgent>;
+    },
+    '_openDb',
+  );
+  open.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const error = new DOMException('fixture failed open', 'UnknownError');
+  const opened = {} as IndexedDBAgent;
+
+  try {
+    await runWithAppResetLock(async () => {
+      resetUtils.startResetting();
+      const failed = Promise.allSettled([db.readyDb, db.readyDb]);
+      first.reject(error);
+      await expect(failed).resolves.toEqual([
+        { status: 'rejected', reason: error },
+        { status: 'rejected', reason: error },
+      ]);
+      expect(open).toHaveBeenCalledTimes(1);
+
+      const retried = Promise.all([db.readyDb, db.readyDb]);
+      second.resolve(opened);
+      await expect(retried).resolves.toEqual([opened, opened]);
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(open).toHaveBeenLastCalledWith({ forDesktopReset: true });
+    });
+  } finally {
+    resetUtils.endResetting();
+    jest.restoreAllMocks();
+  }
+});

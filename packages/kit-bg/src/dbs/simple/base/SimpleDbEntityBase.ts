@@ -445,7 +445,7 @@ abstract class SimpleDbEntityBase<T> {
               : JSON.stringify(value);
           let restoreCompleted = false;
           let restoreStarted = false;
-          let writeAttempted = false;
+          let shouldRestore = false;
           const restorePreviousData = async () => {
             this.transactionReadSnapshot = { data: previousData };
             if (this.enableCache) {
@@ -501,11 +501,12 @@ abstract class SimpleDbEntityBase<T> {
           this.readGeneration += 1;
           this.pendingWrites += 1;
           try {
-            writeAttempted = true;
+            shouldRestore = !platformEnv.isDesktop;
             await this.appStorage.setItem(
               this.entityKey,
               serializeSavedData(savedData),
             );
+            shouldRestore = true;
 
             // A background RPC that arrived while setItem was pending runs on a
             // task, not a promise microtask. Yield one task before the final guard
@@ -547,7 +548,7 @@ abstract class SimpleDbEntityBase<T> {
             // If its first storage write fails, retry it here instead of treating
             // the attempted rollback as complete and leaving rejected data on disk.
             try {
-              if (writeAttempted && !restoreCompleted && !restoreStarted) {
+              if (shouldRestore && !restoreCompleted && !restoreStarted) {
                 await restorePreviousDataWithRetry(error);
               }
             } finally {

@@ -61,10 +61,13 @@ export type AsyncStorageStatic = {
 };
 
 export interface IAppStorage extends AsyncStorageStatic {
+  getRawItems?: (keys: readonly string[]) => Promise<unknown[]>;
   patchObjectItem?: (
     key: string,
     patch: Record<string, unknown>,
-    options?: IDBTransactionOptions,
+    options?: IDBTransactionOptions & {
+      validateCurrent?: (value: unknown) => void;
+    },
   ) => Promise<void>;
   syncStorage: ISyncStorage;
   secureStorage: ISecureStorage;

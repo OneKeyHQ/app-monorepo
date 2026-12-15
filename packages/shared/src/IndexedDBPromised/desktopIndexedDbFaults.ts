@@ -96,6 +96,10 @@ export function classifyStorageError(error: unknown) {
   if (name === 'WalletBackupConfirmationRequired') return 'backup-confirmation';
   if (name === 'LegacyMigrationStateUnknown')
     return 'legacy-migration-ambiguous';
+  if (name === 'LegacyMigrationMarkerInvalid')
+    return 'legacy-migration-marker-invalid';
+  if (name === 'LegacyMigrationSourceMissing')
+    return 'legacy-migration-source-missing';
   if (name === 'AbortError' || name === 'InvalidStateError')
     return 'aborted-or-invalid-state';
   return 'unknown';
@@ -110,6 +114,8 @@ type IIndexedDbPhase =
   | 'commit'
   | 'repair'
   | 'legacy-enumeration'
+  | 'migration-marker'
+  | 'migration-copy'
   | 'boot-success-marker'
   | 'reload';
 export type IDesktopIndexedDbFault = {
@@ -139,6 +145,7 @@ let reporter: ((fault: IDesktopIndexedDbFault) => void) | undefined;
 let recoveryFault: IDesktopIndexedDbFault | undefined;
 let startupFault: IDesktopIndexedDbFault | undefined;
 let startupFaultIsProvisional = false;
+const migrationStartupFaults = new WeakMap<object, IDesktopIndexedDbFault>();
 const dismissedRuntimeFaults = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -152,7 +159,7 @@ export function getDesktopIndexedDbStartupFault() {
 
 export function reportDesktopIndexedDbStartupFault(
   database: string,
-  phase: 'open' | 'read',
+  phase: 'open' | 'read' | 'migration-marker' | 'migration-copy',
   error: unknown,
   store?: string,
   {
@@ -163,7 +170,17 @@ export function reportDesktopIndexedDbStartupFault(
   if (!platformEnv.isDesktop || (!terminal && resetUtils.getIsResetting())) {
     return;
   }
+  const errorObject =
+    typeof error === 'object' && error !== null ? error : undefined;
+  const migrationFault = errorObject && migrationStartupFaults.get(errorObject);
+  if (migrationFault) return migrationFault;
   const fault = normalizeFault(database, phase, error, store);
+  if (
+    errorObject &&
+    (phase === 'migration-marker' || phase === 'migration-copy')
+  ) {
+    migrationStartupFaults.set(errorObject, fault);
+  }
   recordFault(fault);
   if (startupFault && (!startupFaultIsProvisional || provisional)) return;
   startupFaultIsProvisional = provisional;

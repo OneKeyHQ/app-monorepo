@@ -20,6 +20,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 
 jest.mock('../../states/jotai/jotaiStorage', () => ({
   syncDesktopRestoredPasswordState: jest.fn(),
+  preflightDesktopBackupPasswordState: jest.fn(),
+  invalidateDesktopUnlockSession: jest.fn(async () =>
+    globalThis.desktopApiProxy.security.setAppSessionUnlocked(false),
+  ),
 }));
 
 jest.mock('../ServiceBase', () => ({
@@ -52,7 +56,12 @@ jest.mock('@onekeyhq/shared/src/travelMode', () => ({
   },
 }));
 
+let mockRestoreAuthorization: string | undefined;
 jest.mock('../appResetState', () => ({
+  authorizeDesktopBackupRestore: jest.fn(async (id: string) => {
+    mockRestoreAuthorization = id;
+  }),
+  readDesktopBackupRestoreId: jest.fn(async () => mockRestoreAuthorization),
   clearWalletMigrationBlock: jest.fn(async () => undefined),
   readAppResetMarker: jest.fn(async () => undefined),
   runWithAppResetLock: jest.fn(async <T>(task: () => Promise<T>) => task()),
@@ -89,7 +98,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
-import { syncDesktopRestoredPasswordState } from '../../states/jotai/jotaiStorage';
+import {
+  preflightDesktopBackupPasswordState,
+  syncDesktopRestoredPasswordState,
+} from '../../states/jotai/jotaiStorage';
 
 import ServiceDBBackup from './ServiceDBBackup';
 
@@ -262,13 +274,20 @@ function createService({
   };
   const effectivePrimaryTxCounts = primaryTxCounts ?? primaryCounts;
   const effectivePrimaryTxContext = primaryTxContext ?? primaryContext;
+  let restoredContext: { id: string; verifyString?: string } | undefined;
   const primaryBucketTx = {
     objectStore: jest.fn((name: ELocalDBStoreNames) => ({
       count: jest.fn(async () => effectivePrimaryTxCounts[name] ?? 0),
-      get: jest.fn(async () => effectivePrimaryTxContext),
+      get: jest.fn(async () => restoredContext ?? effectivePrimaryTxContext),
+      add: jest.fn(async (row: NonNullable<typeof restoredContext>) => {
+        restoredContext = row;
+      }),
+      put: jest.fn(async (row: NonNullable<typeof restoredContext>) => {
+        restoredContext = row;
+      }),
       getAll: jest.fn(async () =>
-        effectivePrimaryTxContext && name === ELocalDBStoreNames.Context
-          ? [effectivePrimaryTxContext]
+        name === ELocalDBStoreNames.Context
+          ? [restoredContext ?? effectivePrimaryTxContext].filter(Boolean)
           : [],
       ),
     })),
@@ -284,7 +303,7 @@ function createService({
       async (name: ELocalDBStoreNames): Promise<number> =>
         primaryCounts[name] ?? 0,
     ),
-    get: jest.fn(async () => primaryContext),
+    get: jest.fn(async () => restoredContext ?? primaryContext),
     transactionAsync: jest.fn(async () => primaryBucketTx),
   };
   const buckets = {
@@ -335,6 +354,10 @@ function createService({
           return readyDb();
         },
         needsDesktopBackupConfirmation: startupRecovery,
+        buildInitialContext: () => ({
+          id: DB_MAIN_CONTEXT_ID,
+          verifyString: backupContext?.verifyString ?? DEFAULT_VERIFY_STRING,
+        }),
         openDesktopBackupRestoreBuckets,
         hasDesktopWalletData: async (
           count: (store: ELocalDBStoreNames) => Promise<number>,
@@ -762,6 +785,52 @@ describe('ServiceDBBackup', () => {
       expect(mockedAtoms.passwordAtom.set).not.toHaveBeenCalled();
       expect(servicePassword.checkPasswordSet).not.toHaveBeenCalled();
       expect(serviceOnboarding.isOnboardingDone).not.toHaveBeenCalled();
+    });
+
+    it.each(['password', 'manual lock'])(
+      'does not write the primary database when preflight rejects the %s record',
+      async () => {
+        const { service, serviceApp, primaryBucketDb } = createService({
+          startupRecovery: true,
+          backupCounts: { [ELocalDBStoreNames.Wallet]: 1 },
+        });
+        jest
+          .mocked(preflightDesktopBackupPasswordState)
+          .mockRejectedValueOnce(
+            new DOMException(
+              'Invalid lock controls',
+              'InvalidPersistedPasswordState',
+            ),
+          );
+        await expect(
+          service.forceRestoreFromLocalBackup(),
+        ).rejects.toMatchObject({
+          name: 'InvalidPersistedPasswordState',
+        });
+        expect(primaryBucketDb.transactionAsync).not.toHaveBeenCalled();
+        expect(mockedMigrateAccountBucketRecords).not.toHaveBeenCalled();
+        expect(serviceApp.restartApp).not.toHaveBeenCalled();
+      },
+    );
+
+    it('resumes the same restore after both password writes fail', async () => {
+      const { service, serviceApp, backupBucketDb } = createService({
+        startupRecovery: true,
+        backupContext: { verifyString: 'fixture-verifier' },
+      });
+      const sync = jest.mocked(syncDesktopRestoredPasswordState);
+      sync
+        .mockRejectedValueOnce(new Error('first failure'))
+        .mockRejectedValueOnce(new Error('second failure'));
+      await expect(service.forceRestoreFromLocalBackup()).rejects.toThrow(
+        'second failure',
+      );
+      expect(serviceApp.restartApp).not.toHaveBeenCalled();
+      await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(true);
+      expect(sync).toHaveBeenCalledTimes(3);
+      expect(backupBucketDb.transactionAsync).toHaveBeenCalledTimes(1);
+      expect(mockedMigrateAccountBucketRecords).toHaveBeenCalledTimes(1);
+      expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
     });
 
     it('restores a user wallet from a sparse backup even without the default records', async () => {

@@ -73,6 +73,11 @@ export type IDBBaseObject = {
 export type IDBBaseObjectWithName = IDBBaseObject & {
   name: string;
 };
+export type IDesktopBackupRestoreReceipt = {
+  id: string;
+  fingerprint: string;
+};
+
 export type IDBContext = {
   id: string; // DB_MAIN_CONTEXT_ID
   nextHD: number; // HD wallet counter: used to generate HD wallet ID (hd-{nextHD}) and default wallet name (Wallet {nextHD})
@@ -84,6 +89,7 @@ export type IDBContext = {
   localSecretEnvelopeCredentialMigrated?: boolean;
   localSecretEnvelopeCredentialMigratedTargetVersion?: number;
   localSecretEnvelopeCredentialMigrationLastScannedCredentialId?: string;
+  desktopBackupRestoreReceipt?: IDesktopBackupRestoreReceipt;
   networkOrderChanged?: boolean;
   backupUUID: string; // deprecated
   nextSignatureMessageId: number;
@@ -590,6 +596,7 @@ export type ILocalDBResetOptions = {
   canClear?: () => boolean;
   reportAfterMs: number;
   desktopWalletErasureOperationId?: string;
+  allowUnreadableDesktopWalletMarker?: boolean;
   onBucketStage: (
     name: string,
     event: 'start' | 'blocked' | 'cleared' | 'failed' | 'timeout',

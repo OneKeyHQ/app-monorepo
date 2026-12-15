@@ -104,7 +104,17 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     if (resetUtils.getIsResetting() && ownsDesktopAppResetLock()) {
       // The erasure path may need to read wallet IDs while holding the lock.
       // Do not join a regular open that could already be waiting for it.
-      this.desktopResetDbPromise ??= this._openDb({ forDesktopReset: true });
+      if (!this.desktopResetDbPromise) {
+        const opening = this._openDb({ forDesktopReset: true }).catch(
+          (error: unknown) => {
+            if (this.desktopResetDbPromise === opening) {
+              this.desktopResetDbPromise = undefined;
+            }
+            throw error;
+          },
+        );
+        this.desktopResetDbPromise = opening;
+      }
       return this.desktopResetDbPromise;
     }
     this.realDbPromise ??= this._openDb();
@@ -429,7 +439,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     );
   }
 
-  private buildInitialContext(): IDBContext {
+  buildInitialContext(): IDBContext {
     return {
       id: DB_MAIN_CONTEXT_ID,
       nextHD: 1,
@@ -625,6 +635,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
                     operationId,
                     bucketName,
                     storageBuckets,
+                    options?.allowUnreadableDesktopWalletMarker,
                   ).catch((error: unknown) => {
                     defaultLogger.app.storage.storageOperationFailed({
                       operation: 'prepareWalletResetErasure',

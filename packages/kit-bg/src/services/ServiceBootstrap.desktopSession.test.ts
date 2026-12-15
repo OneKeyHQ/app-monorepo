@@ -9,6 +9,7 @@ import {
   passwordAtomInitialValue,
   passwordPersistAtom,
 } from '../states/jotai/atoms/passwordLock';
+import { getDesktopStartupPasswordState } from '../states/jotai/jotaiInit';
 import { jotaiDefaultStore } from '../states/jotai/utils/jotaiDefaultStore';
 
 import ServiceBootstrap from './ServiceBootstrap';
@@ -33,6 +34,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
       },
     },
   },
+}));
+
+jest.mock('../states/jotai/jotaiInit', () => ({
+  getDesktopStartupPasswordState: jest.fn(),
 }));
 
 jest.mock('../dbs/local/localDb', () => ({
@@ -86,6 +91,13 @@ describe('ServiceBootstrap Desktop app session restore', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest
+      .mocked(getDesktopStartupPasswordState)
+      .mockImplementation(async () => ({
+        storage: new Map(),
+        allowSessionUnlock: true,
+        appLockDuration: (await passwordPersistAtom.get()).appLockDuration,
+      }));
     jotaiDefaultStore.set(passwordAtom.atom(), {
       passwordVerifyStatus: { value: EPasswordVerifyStatus.DEFAULT },
       unLock: false,
@@ -143,6 +155,45 @@ describe('ServiceBootstrap Desktop app session restore', () => {
       decision.resolve(restarting);
       await initialization;
       expect(storageReady).toHaveBeenCalledTimes(restarting ? 0 : 1);
+    },
+  );
+
+  it.each([false, true])(
+    'holds both session reads until desktop password calibration completes (already ready=%s)',
+    async (ready) => {
+      const getAppSessionUnlocked = jest.fn(async () => true);
+      const restoreSession = jest.spyOn(
+        localDb,
+        'restoreHyperLiquidAgentSecretSession',
+      );
+      Object.defineProperty(globalThis, 'desktopApiProxy', {
+        configurable: true,
+        value: { security: { getAppSessionUnlocked } },
+      });
+      const calibration =
+        Promise.withResolvers<
+          Awaited<ReturnType<typeof getDesktopStartupPasswordState>>
+        >();
+      const waiting = Promise.withResolvers<void>();
+      jest.mocked(getDesktopStartupPasswordState).mockImplementationOnce(() => {
+        waiting.resolve();
+        return calibration.promise;
+      });
+      const state = {
+        storage: new Map(),
+        allowSessionUnlock: false,
+        appLockDuration: Number(ELockDuration.Never),
+      };
+      if (ready) calibration.resolve(state);
+      const boot = buildService().initCritical();
+      await waiting.promise;
+      expect(getAppSessionUnlocked).not.toHaveBeenCalled();
+      expect(restoreSession).not.toHaveBeenCalled();
+      calibration.resolve(state);
+      await boot;
+      expect(getAppSessionUnlocked).not.toHaveBeenCalled();
+      expect(restoreSession).not.toHaveBeenCalled();
+      expect(jotaiDefaultStore.get(passwordAtom.atom()).unLock).toBe(false);
     },
   );
 

@@ -24,15 +24,19 @@ function getAppIntl() {
 }
 
 export async function resolveDesktopRecoveryIntl() {
+  const controller = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const preference = await Promise.race([
     import('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage')
       .then(({ getDesktopStartupLocalePreference }) =>
-        getDesktopStartupLocalePreference(),
+        getDesktopStartupLocalePreference(controller.signal),
       )
       .catch(() => undefined),
     new Promise<undefined>((resolve) => {
-      timeout = setTimeout(resolve, PREFERENCE_TIMEOUT_MS);
+      timeout = setTimeout(() => {
+        controller.abort();
+        resolve(undefined);
+      }, PREFERENCE_TIMEOUT_MS);
     }),
   ]).finally(() => clearTimeout(timeout));
   const locale =

@@ -1150,6 +1150,56 @@ describe('desktop SimpleDB cache isolation', () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 
+  test.each([false, true])(
+    'leaves a concurrent unreadable record untouched after a refused write (previous=%s)',
+    async (hasPrevious) => {
+      const entity = new TestEntity({ enableCache: true });
+      const error = new DOMException(
+        'fixture unreadable record',
+        'NotReadableError',
+      );
+      const getItem = jest
+        .fn()
+        .mockResolvedValueOnce(
+          hasPrevious ? JSON.stringify({ data: { v: 1 }, updatedAt: 1 }) : null,
+        )
+        .mockRejectedValueOnce(error);
+      const setItem = jest.fn().mockRejectedValueOnce(error);
+      const removeItem = jest.fn();
+      entity.appStorage = { getItem, setItem, removeItem };
+
+      await expect(
+        entity.runTransaction({
+          build: async () => ({ data: { v: 2 } }),
+          shouldCommit: () => true,
+        }),
+      ).rejects.toBe(error);
+      expect(setItem).toHaveBeenCalledTimes(1);
+      expect(removeItem).not.toHaveBeenCalled();
+      await expect(entity.getRawData()).rejects.toBe(error);
+      expect(getItem).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test('retains compensation on platforms whose storage can reject after writing', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', false);
+    const entity = new TestEntity();
+    const error = new Error('fixture write acknowledgement failure');
+    const removeItem = jest.fn();
+    entity.appStorage = {
+      getItem: jest.fn().mockResolvedValue(null),
+      setItem: jest.fn().mockRejectedValueOnce(error),
+      removeItem,
+    };
+    await expect(
+      entity.runTransaction({
+        build: async () => ({ data: { v: 2 } }),
+        shouldCommit: () => true,
+      }),
+    ).rejects.toBe(error);
+    expect(removeItem).toHaveBeenCalledTimes(1);
+  });
+
   test('rolls back a transactional nested mutation to the original snapshot', async () => {
     const { entity, setItem } = cachedEntity();
     const original = await entity.getRawData();

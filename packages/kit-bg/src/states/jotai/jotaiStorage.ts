@@ -11,6 +11,7 @@ import { storageHub } from '@onekeyhq/shared/src/storage/appStorage';
 import appStorageUtils from '@onekeyhq/shared/src/storage/appStorageUtils';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { createPromiseTarget } from '@onekeyhq/shared/src/utils/promiseUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import { EAtomNames, atomsConfig } from './atomNames';
 import {
@@ -162,86 +163,182 @@ class JotaiStorage implements AsyncStorage<any> {
   subscribe = undefined;
 }
 
-async function readDesktopStartupState(key: EAtomNames): Promise<unknown> {
-  const raw: unknown = await appStorage.getItem(buildJotaiStorageKey(key));
-  return isString(raw) ? (JSON.parse(raw) as unknown) : raw;
-}
-
-export async function getDesktopStartupLocalePreference(): Promise<unknown> {
+export async function getDesktopStartupLocalePreference(
+  signal?: AbortSignal,
+): Promise<unknown> {
   if (!platformEnv.isDesktop) return undefined;
   const environment = await travelModeManager.getRuntimeEnvironment();
+  const { APP_RESET_CONTROL_NAME, hasExistingAppResetMarker } =
+    await import('../../services/appResetState');
+  const isUnavailable = () => signal?.aborted || resetUtils.getIsResetting();
+  const readLocale = async () => {
+    if (isUnavailable() || (await hasExistingAppResetMarker()))
+      return undefined;
+    const { readExistingGlobalStatesItem } =
+      await import('@onekeyhq/shared/src/storage/instance/webStorageInstance');
+    const raw = await readExistingGlobalStatesItem(
+      SETTINGS_CONTROL_STORAGE_KEY,
+      signal,
+    );
+    if (isUnavailable() || environment.persistence.kind === 'masked')
+      return undefined;
+    const state = isString(raw) ? (JSON.parse(raw) as unknown) : raw;
+    return (state as { locale?: unknown } | null)?.locale;
+  };
   return environment.persistence.run({
     operation: async () => {
-      const state = await readDesktopStartupState(
-        EAtomNames.settingsPersistAtom,
+      if (isUnavailable() || (await hasExistingAppResetMarker()))
+        return undefined;
+      if (isUnavailable()) return undefined;
+      const locks = globalThis.navigator?.locks;
+      if (!locks) return readLocale();
+      return locks.request(
+        APP_RESET_CONTROL_NAME,
+        { mode: 'shared', ifAvailable: true },
+        async (lock) => {
+          if (!lock || isUnavailable()) return undefined;
+          if (!signal) return readLocale();
+          // Release the shared lock at the locale deadline. A read already
+          // issued to IndexedDB may settle later, without writing any values.
+          const aborted = Promise.withResolvers<undefined>();
+          const onAbort = () => aborted.resolve(undefined);
+          signal.addEventListener('abort', onAbort, { once: true });
+          try {
+            return await Promise.race([readLocale(), aborted.promise]);
+          } finally {
+            signal.removeEventListener('abort', onAbort);
+          }
+        },
       );
-      return (state as { locale?: unknown } | null)?.locale;
     },
     onBlocked: () => undefined,
   });
 }
 
-async function syncDesktopWalletPasswordState(
-  isPasswordSet: boolean,
-  afterErasure = false,
+function invalidDesktopPasswordState() {
+  return new DOMException(
+    'Invalid persisted password lock state',
+    'InvalidPersistedPasswordState',
+  );
+}
+
+export function validateDesktopPasswordRecords(
+  password: unknown,
+  lock: unknown,
 ) {
-  const environment = await travelModeManager.getRuntimeEnvironment();
+  if (
+    (password !== undefined &&
+      (!isPlainObject(password) ||
+        typeof (password as { isPasswordSet?: unknown }).isPasswordSet !==
+          'boolean')) ||
+    (lock !== undefined &&
+      (!isPlainObject(lock) ||
+        typeof (lock as { manualLocking?: unknown }).manualLocking !==
+          'boolean'))
+  ) {
+    throw invalidDesktopPasswordState();
+  }
+  return {
+    password: password as
+      | { isPasswordSet: boolean; appLockDuration?: number }
+      | undefined,
+    lock: lock as { manualLocking: boolean } | undefined,
+  };
+}
+
+async function withDesktopPasswordStorage<T>(operation: () => Promise<T>) {
   const unavailable = () =>
     new OneKeyLocalError('Desktop password storage is unavailable');
-  const invalidPasswordState = () =>
-    new DOMException(
-      'Invalid persisted password lock state',
-      'InvalidPersistedPasswordState',
-    );
-  if (!platformEnv.isDesktop || environment.profile.kind === 'travel-mode') {
-    throw unavailable();
-  }
-  await environment.persistence.run({
-    operation: async () => {
-      const current = await readDesktopStartupState(
-        EAtomNames.passwordPersistAtom,
-      ).catch(() => {
-        throw invalidPasswordState();
-      });
-      if (
-        current !== null &&
-        current !== undefined &&
-        !isPlainObject(current)
-      ) {
-        throw invalidPasswordState();
-      }
-      const key = buildJotaiStorageKey(EAtomNames.passwordPersistAtom);
-      if (afterErasure) {
-        if (current === undefined || current === null) return;
-        const savedFlag = (current as { isPasswordSet?: unknown })
-          .isPasswordSet;
-        if (typeof savedFlag !== 'boolean') throw invalidPasswordState();
-        if (!savedFlag) return;
-        if (!appStorage.patchObjectItem) throw unavailable();
-        // The erase receipt lives in another database and is consumed after this commit.
-        await appStorage.patchObjectItem(
-          key,
-          { isPasswordSet },
-          { durability: 'strict' },
-        );
-        return;
-      }
-      // Only the persistent flag is copied. Unlock state always starts locked.
-      const state = { ...(current as object | null), isPasswordSet };
-      await appStorage.setItem(key, JSON.stringify(state));
-    },
+  if (!platformEnv.isDesktop) throw unavailable();
+  const environment = await travelModeManager.getRuntimeEnvironment();
+  return environment.persistence.run({
+    operation,
     onBlocked: () => {
       throw unavailable();
     },
   });
 }
 
+function parseDesktopPasswordRecord(raw: unknown): unknown {
+  try {
+    return isString(raw) ? (JSON.parse(raw) as unknown) : raw;
+  } catch {
+    throw invalidDesktopPasswordState();
+  }
+}
+
+async function readDesktopPasswordRecords() {
+  if (!appStorage.getRawItems) {
+    throw new OneKeyLocalError('Desktop password storage is unavailable');
+  }
+  const [password, lock] = await appStorage.getRawItems([
+    PASSWORD_CONTROL_STORAGE_KEY,
+    MANUAL_LOCK_CONTROL_STORAGE_KEY,
+  ]);
+  return validateDesktopPasswordRecords(
+    parseDesktopPasswordRecord(password),
+    parseDesktopPasswordRecord(lock),
+  );
+}
+
+export async function preflightDesktopBackupPasswordState() {
+  await withDesktopPasswordStorage(readDesktopPasswordRecords);
+}
+
+async function persistDesktopPasswordFlag(isPasswordSet: boolean) {
+  if (!appStorage.patchObjectItem) {
+    throw new OneKeyLocalError('Desktop password storage is unavailable');
+  }
+  await appStorage.patchObjectItem(
+    PASSWORD_CONTROL_STORAGE_KEY,
+    { isPasswordSet },
+    {
+      durability: 'strict',
+      validateCurrent: (current) =>
+        validateDesktopPasswordRecords(current, undefined),
+    },
+  );
+}
+
 export function syncDesktopRestoredPasswordState(isPasswordSet: boolean) {
-  return syncDesktopWalletPasswordState(isPasswordSet);
+  return withDesktopPasswordStorage(async () => {
+    const { password } = await readDesktopPasswordRecords();
+    if (password?.isPasswordSet !== isPasswordSet) {
+      await persistDesktopPasswordFlag(isPasswordSet);
+    }
+  });
 }
 
 export function syncDesktopErasedWalletPasswordState() {
-  return syncDesktopWalletPasswordState(false, true);
+  return withDesktopPasswordStorage(async () => {
+    const current = await appStorage
+      .getItem(PASSWORD_CONTROL_STORAGE_KEY)
+      .catch(() => {
+        throw invalidDesktopPasswordState();
+      });
+    if (current === null || current === undefined) return;
+    const { password } = validateDesktopPasswordRecords(
+      parseDesktopPasswordRecord(current),
+      undefined,
+    );
+    if (password?.isPasswordSet) await persistDesktopPasswordFlag(false);
+  });
+}
+
+export async function invalidateDesktopUnlockSession(
+  clearWalletSession: () => Promise<void>,
+) {
+  const security = globalThis.desktopApiProxy?.security;
+  if (!security) {
+    throw new OneKeyLocalError('Unable to invalidate desktop unlock session');
+  }
+  // Attempt both invalidations even if one fails, and settle before proceeding.
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => security.setAppSessionUnlocked(false)),
+    Promise.resolve().then(clearWalletSession),
+  ]);
+  const failure = results.find((entry) => entry.status === 'rejected');
+  if (failure) throw failure.reason;
 }
 
 function createJotaiStorage() {

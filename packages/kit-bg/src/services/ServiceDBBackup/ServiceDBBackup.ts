@@ -15,6 +15,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { type IInstanceMetaBackup } from '@onekeyhq/shared/types/desktop';
 
@@ -22,13 +23,21 @@ import {
   INDEXED_DB_BUCKET_PRESET_STORE_NAMES,
   desktopPrimaryWalletStores,
 } from '../../dbs/local/consts';
+import {
+  getDesktopWalletHasPassword,
+  lockDesktopBackupRestoreSession,
+  resumeDesktopBackupRestore,
+  withoutDesktopBackupRestoreReceipt,
+  writeDesktopBackupRestoreReceipt,
+} from '../../dbs/local/indexed/desktopBackupRestore';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import legacyIndexedDb from '../../migrations/indexedToBucketsMigration/legacyIndexedDb';
 import { migrateAccountBucketRecords } from '../../migrations/indexedToBucketsMigration/migrateRecordsFn';
 import { passwordAtom, settingsPersistAtom } from '../../states/jotai/atoms';
-import { syncDesktopRestoredPasswordState } from '../../states/jotai/jotaiStorage';
+import { preflightDesktopBackupPasswordState } from '../../states/jotai/jotaiStorage';
 import {
+  authorizeDesktopBackupRestore,
   clearWalletMigrationBlock,
   readAppResetMarker,
   runWithAppResetLock,
@@ -219,7 +228,7 @@ async function readBackupAccountSnapshot(
 
   return {
     cloudSyncItem,
-    context,
+    context: context.map(withoutDesktopBackupRestoreReceipt),
     credential,
     device,
     indexedAccount,
@@ -731,6 +740,19 @@ class ServiceDBBackup extends ServiceBase {
         );
       };
 
+      const closeTemporaryBuckets = () => {
+        if (temporaryBuckets) {
+          Object.values(temporaryBuckets).forEach((bucket) => bucket.close());
+          temporaryBuckets = undefined;
+        }
+      };
+      const restartAfterRestore = async () => {
+        closeTemporaryBuckets();
+        return this.backgroundApi.serviceApp.restartApp({
+          mode: EAppRestartMode.All,
+          reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
+        });
+      };
       try {
         const environment = await travelModeManager.getRuntimeEnvironment();
         if (
@@ -768,6 +790,13 @@ class ServiceDBBackup extends ServiceBase {
         if (temporaryBuckets && !hasDesktopData) {
           throw new OneKeyLocalError('Desktop backup recovery is unavailable');
         }
+        if (
+          temporaryBuckets &&
+          (await resumeDesktopBackupRestore(accountBucket))
+        ) {
+          await restartAfterRestore();
+          return true;
+        }
         const hasPrimaryData = hasDesktopData
           ? await hasDesktopData(
               (store) => accountBucket.count(store),
@@ -800,17 +829,11 @@ class ServiceDBBackup extends ServiceBase {
         const backupMainContext = backupSnapshot.context.find(
           (item) => item.id === DB_MAIN_CONTEXT_ID,
         );
-        if (
-          temporaryBuckets &&
-          (backupMainContext
-            ? typeof backupMainContext.verifyString !== 'string' ||
-              !backupMainContext.verifyString
-            : backupSnapshot.credential.length > 0)
-        ) {
-          throw new DOMException(
-            'Invalid wallet password verification state',
-            'InvalidWalletPasswordVerification',
-          );
+        if (temporaryBuckets) {
+          if (backupMainContext || backupSnapshot.credential.length > 0) {
+            getDesktopWalletHasPassword(backupMainContext?.verifyString);
+          }
+          await preflightDesktopBackupPasswordState();
         }
         const backupHasPassword = Boolean(
           backupMainContext?.verifyString &&
@@ -821,7 +844,9 @@ class ServiceDBBackup extends ServiceBase {
         // restored backup so a renderer reload or post-commit cleanup failure
         // cannot bypass the password lock.
         stage = 'lock_session';
-        if (platformEnv.isDesktop) {
+        if (temporaryBuckets) {
+          await lockDesktopBackupRestoreSession();
+        } else if (platformEnv.isDesktop) {
           const desktopSecurity = globalThis.desktopApiProxy?.security;
           if (!desktopSecurity) {
             throw new OneKeyLocalError(
@@ -841,6 +866,10 @@ class ServiceDBBackup extends ServiceBase {
         // confirmation. Re-verify inside the same readwrite transaction to
         // guard against another tab creating or importing a wallet concurrently.
         stage = 'commit_primary';
+        const restoreId = temporaryBuckets
+          ? stringUtils.generateUUID()
+          : undefined;
+        if (restoreId) await authorizeDesktopBackupRestore(restoreId);
         const tx = await accountBucket.transactionAsync(
           temporaryBuckets
             ? desktopPrimaryWalletStores
@@ -850,6 +879,7 @@ class ServiceDBBackup extends ServiceBase {
           'readwrite',
           platformEnv.isDesktop ? { durability: 'strict' } : undefined,
         );
+        void tx.done.catch(() => undefined);
         try {
           const primaryChanged = hasDesktopData
             ? await hasDesktopData(
@@ -875,6 +905,20 @@ class ServiceDBBackup extends ServiceBase {
             records: backupSnapshot,
             strict: true,
           });
+          if (restoreId) {
+            const buildInitialContext =
+              localDb.buildInitialContext?.bind(localDb);
+            if (!buildInitialContext) {
+              throw new OneKeyLocalError(
+                'Desktop backup recovery is unavailable',
+              );
+            }
+            await writeDesktopBackupRestoreReceipt(
+              tx,
+              restoreId,
+              buildInitialContext,
+            );
+          }
         } catch (writeError) {
           try {
             tx.abort();
@@ -889,8 +933,14 @@ class ServiceDBBackup extends ServiceBase {
 
         stage = 'post_commit_cleanup';
         if (temporaryBuckets) {
-          Object.values(temporaryBuckets).forEach((bucket) => bucket.close());
-          temporaryBuckets = undefined;
+          if (!(await resumeDesktopBackupRestore(accountBucket, true))) {
+            throw new DOMException(
+              'Desktop backup restore receipt is missing',
+              'InvalidStateError',
+            );
+          }
+          await restartAfterRestore();
+          return true;
         }
         let cleanupError: unknown;
         try {
@@ -904,13 +954,8 @@ class ServiceDBBackup extends ServiceBase {
           }
         }
 
-        const syncPassword = async () => {
-          if (startupRecovery) {
-            await syncDesktopRestoredPasswordState(backupHasPassword);
-          } else {
-            await this.backgroundApi.servicePassword.checkPasswordSet();
-          }
-        };
+        const syncPassword = () =>
+          this.backgroundApi.servicePassword.checkPasswordSet();
         try {
           await syncPassword();
         } catch {
@@ -918,7 +963,7 @@ class ServiceDBBackup extends ServiceBase {
             await syncPassword();
           } catch (error) {
             logFailure('syncPassword', error);
-            if (backupHasPassword || startupRecovery) throw error;
+            if (backupHasPassword) throw error;
             cleanupError ??= error;
           }
         }
@@ -936,10 +981,7 @@ class ServiceDBBackup extends ServiceBase {
             logFailure('updateOnboardingStatus', error);
           }
         }
-        await this.backgroundApi.serviceApp.restartApp({
-          mode: EAppRestartMode.All,
-          reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
-        });
+        await restartAfterRestore();
 
         if (cleanupError) {
           throw cleanupError;
@@ -949,9 +991,7 @@ class ServiceDBBackup extends ServiceBase {
         logFailure('failed', error);
         throw error;
       } finally {
-        if (temporaryBuckets) {
-          Object.values(temporaryBuckets).forEach((bucket) => bucket.close());
-        }
+        closeTemporaryBuckets();
       }
     });
   }

@@ -63,22 +63,30 @@ function RecoveryDialog({
   const [restoreFailed, setRestoreFailed] = useState(false);
   const restoringBackup = useRef(false);
   const [restoring, setRestoring] = useState(false);
+  const [restoreTimedOut, setRestoreTimedOut] = useState(false);
   const canRestoreBackup = !dismiss && fault.category === 'backup-confirmation';
   const [retryFailed, setRetryFailed] = useState(false);
   const [reloading, setReloading] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const mounted = useRef(false);
+  const restoreTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const restartTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const reloadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const titleId = useId();
   const descriptionId = useId();
 
   useEffect(() => {
+    mounted.current = true;
     const dialog = dialogRef.current;
     // The top layer remains interactive when the wallet lock inerts the
     // renderer root. The dialog itself must stay inside that root.
     dialog?.showModal();
     return () => {
+      mounted.current = false;
       dialog?.close();
-      clearTimeout(timerRef.current);
+      clearTimeout(restoreTimer.current);
+      clearTimeout(restartTimer.current);
+      clearTimeout(reloadTimer.current);
     };
   }, []);
 
@@ -94,7 +102,9 @@ function RecoveryDialog({
   }
 
   const retry = () => {
+    if (reloadTimer.current !== undefined) return;
     const fail = (error: unknown) => {
+      reloadTimer.current = undefined;
       reportDesktopIndexedDbFault('desktop-profile', 'reload', error);
       setReloading(false);
       setRetryFailed(true);
@@ -105,7 +115,7 @@ function RecoveryDialog({
       // This reloads the current webContents and storage partition directly.
       // A missing main-process bridge cannot turn Retry into a silent no-op.
       reloadDesktopProfile();
-      timerRef.current = setTimeout(
+      reloadTimer.current = setTimeout(
         () =>
           fail(
             new DOMException('Desktop profile did not reload', 'TimeoutError'),
@@ -122,30 +132,39 @@ function RecoveryDialog({
     restoringBackup.current = true;
     setRestoring(true);
     setRestoreFailed(false);
+    setRestoreTimedOut(false);
+    restoreTimer.current = setTimeout(
+      () => setRestoreTimedOut(true),
+      RELOAD_TIMEOUT_MS,
+    );
+    let restored = false;
     try {
-      const restored =
+      restored =
         await backgroundApiProxy.serviceDBBackup.forceRestoreFromLocalBackup();
-      if (restored) {
-        timerRef.current = setTimeout(() => {
-          reportDesktopIndexedDbFault(
-            'desktop-profile',
-            'reload',
-            new DOMException('Desktop profile did not reload', 'TimeoutError'),
-          );
-          setRestoreFailed(true);
-          setRestoring(false);
-          setConfirmingBackup(false);
-        }, RELOAD_TIMEOUT_MS);
-        return;
-      }
     } catch {
       // Keep the wallet behind the startup gate after a failed restore.
     } finally {
+      clearTimeout(restoreTimer.current);
       restoringBackup.current = false;
     }
-    setRestoreFailed(true);
-    setRestoring(false);
-    setConfirmingBackup(false);
+    if (!mounted.current) return;
+    const failRestore = () => {
+      setRestoreFailed(true);
+      setRestoring(false);
+      setConfirmingBackup(false);
+    };
+    if (restored) {
+      restartTimer.current = setTimeout(() => {
+        reportDesktopIndexedDbFault(
+          'desktop-profile',
+          'reload',
+          new DOMException('Desktop profile did not reload', 'TimeoutError'),
+        );
+        failRestore();
+      }, RELOAD_TIMEOUT_MS);
+    } else {
+      failRestore();
+    }
   };
   let recoveryDescription = backupCopy.description;
   if (!confirmingBackup) {
@@ -241,14 +260,16 @@ function RecoveryDialog({
                 {backupCopy.button}
               </button>
             ) : null}
-            <button type="button" onClick={retry} disabled={reloading}>
-              {intl.formatMessage({
-                id: ETranslations.global_retry,
-                defaultMessage: 'Retry',
-              })}
-            </button>
           </>
         )}
+        {!confirmingBackup || restoreTimedOut ? (
+          <button type="button" onClick={retry} disabled={reloading}>
+            {intl.formatMessage({
+              id: ETranslations.global_retry,
+              defaultMessage: 'Retry',
+            })}
+          </button>
+        ) : null}
       </div>
     </dialog>
   );

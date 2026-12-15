@@ -303,3 +303,72 @@ it('allows explicit restore after a provisional timeout and keeps later wrapper 
   expect(view.getByText('Failed to restore from local backup')).toBeTruthy();
   expect(view.getByRole('button', { name: 'Retry' })).toBeTruthy();
 });
+
+it.each(['success', 'failure', 'unmounted'] as const)(
+  'offers a profile reload while one backup confirmation is still pending (%s)',
+  async (outcome) => {
+    jest.useFakeTimers();
+    const request = Promise.withResolvers<boolean>();
+    const restore = jest
+      .spyOn(backgroundApiProxy.serviceDBBackup, 'forceRestoreFromLocalBackup')
+      .mockReturnValueOnce(request.promise);
+    jest.mocked(reloadDesktopProfile).mockImplementationOnce(() => {
+      throw new DOMException(
+        'fixture reload bridge failure',
+        'InvalidStateError',
+      );
+    });
+    act(() => {
+      reportDesktopIndexedDbStartupFault(
+        'OneKeyV5-backup-account',
+        'read',
+        new DOMException(
+          'fixture recovery',
+          'WalletBackupConfirmationRequired',
+        ),
+      );
+    });
+    const view = render(<DesktopIndexedDbRecovery />);
+    fireEvent.click(
+      view.getByRole('button', { name: 'Restore wallet from local backup' }),
+    );
+    const confirm = view.getByRole('button', {
+      name: /^Restore$/,
+    }) as HTMLButtonElement;
+    fireEvent.click(confirm);
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+    await act(async () => jest.advanceTimersByTimeAsync(5000));
+    expect(confirm.disabled).toBe(true);
+    fireEvent(
+      view.getByRole('dialog'),
+      new Event('cancel', { cancelable: true }),
+    );
+    fireEvent.click(confirm);
+    expect(restore).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }));
+    expect(reloadDesktopProfile).toHaveBeenCalledTimes(1);
+    expect(view.getByRole('dialog')).toBeTruthy();
+    if (outcome === 'unmounted') {
+      view.unmount();
+      const schedule = jest.spyOn(globalThis, 'setTimeout');
+      try {
+        await act(async () => request.resolve(true));
+        expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 5000);
+      } finally {
+        jest.restoreAllMocks();
+      }
+      return;
+    }
+    await act(async () => {
+      if (outcome === 'failure')
+        request.reject(new Error('fixture late response'));
+      else request.resolve(true);
+    });
+    if (outcome === 'success') {
+      expect(confirm.disabled).toBe(true);
+      await act(async () => jest.advanceTimersByTimeAsync(5000));
+    }
+    expect(view.getByText('Failed to restore from local backup')).toBeTruthy();
+    expect(view.getByRole('dialog')).toBeTruthy();
+  },
+);

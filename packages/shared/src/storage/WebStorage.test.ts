@@ -1,4 +1,6 @@
+import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
+import { deleteDB, openDB } from 'idb';
 
 import { OneKeyLocalError, SystemDiskFullError } from '../errors';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
@@ -301,4 +303,133 @@ it('verifies a desktop record within the write transaction without requiring a p
   } finally {
     platformEnv.isDesktop = originalDesktop;
   }
+});
+
+describe('WebStorage startup preference reads', () => {
+  const key = 'g_states_v5:settingsPersistAtom';
+  const dbName = 'OneKeyGlobalStates';
+  const bucketName = 'global-states_onekey-bucket';
+  const tableName = 'keyvaluepairs';
+
+  beforeEach(() => {
+    jest.replaceProperty(globalThis, 'indexedDB', new IDBFactory());
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  async function seed(name: string) {
+    return openDB(name, 1, {
+      upgrade: (db) => db.createObjectStore(tableName),
+    });
+  }
+
+  function storage() {
+    return new WebStorage({
+      dbName,
+      bucketName,
+      tableName,
+      legacyKeyPrefix: EWebStorageKeyPrefix.GlobalStates,
+    });
+  }
+
+  it.each(['missing', 'empty', 'populated'] as const)(
+    'reads only the preference without copying other records (%s target)',
+    async (state) => {
+      const legacy = await seed('OneKeyStorage');
+      const target = state === 'missing' ? undefined : await seed(dbName);
+      try {
+        await legacy.put(tableName, '{"locale":"fr-FR"}', key);
+        await legacy.put(tableName, 'fixture-unrelated', 'g_states_v5:other');
+        if (state === 'populated') {
+          await target?.put(tableName, 'fixture-current', 'g_states_v5:other');
+        }
+        await expect(storage().readExistingItem(key)).resolves.toBe(
+          state === 'populated' ? undefined : '{"locale":"fr-FR"}',
+        );
+        expect(await target?.get(tableName, key)).toBeUndefined();
+        expect(await target?.count(tableName)).toBe(
+          state === 'missing' ? undefined : Number(state === 'populated'),
+        );
+        const databases = await globalThis.indexedDB.databases();
+        expect(databases.map(({ name }) => name)).toEqual(
+          state === 'missing' ? ['OneKeyStorage'] : ['OneKeyStorage', dbName],
+        );
+      } finally {
+        legacy.close();
+        target?.close();
+      }
+    },
+  );
+
+  it('does not open a named bucket listed after the preference deadline', async () => {
+    const keys = Promise.withResolvers<string[]>();
+    const open = jest.fn();
+    const descriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      'storageBuckets',
+    );
+    Object.defineProperty(navigator, 'storageBuckets', {
+      configurable: true,
+      value: { keys: () => keys.promise, open },
+    });
+    try {
+      const deadline = new AbortController();
+      const pending = storage().readExistingItem(key, deadline.signal);
+      deadline.abort();
+      keys.resolve([bucketName]);
+      await expect(pending).resolves.toBeUndefined();
+      expect(open).not.toHaveBeenCalled();
+      expect(await globalThis.indexedDB.databases()).toEqual([]);
+    } finally {
+      if (descriptor)
+        Object.defineProperty(navigator, 'storageBuckets', descriptor);
+      else Reflect.deleteProperty(navigator, 'storageBuckets');
+    }
+  });
+
+  it('does not reopen erased databases when preference enumeration outlives its deadline', async () => {
+    const legacy = await seed('OneKeyStorage');
+    const target = await seed(dbName);
+    await legacy.put(tableName, '{"locale":"fr-FR"}', key);
+    legacy.close();
+    target.close();
+
+    const listing = Promise.withResolvers<IDBDatabaseInfo[]>();
+    jest.spyOn(indexedDB, 'databases').mockReturnValueOnce(listing.promise);
+    const open = jest.spyOn(indexedDB, 'open');
+    const deadline = new AbortController();
+    const pending = storage().readExistingItem(key, deadline.signal);
+    deadline.abort();
+    await Promise.all([deleteDB('OneKeyStorage'), deleteDB(dbName)]);
+    listing.resolve([{ name: dbName, version: 1 }]);
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(open).not.toHaveBeenCalled();
+    expect(await indexedDB.databases()).toEqual([]);
+  });
+
+  it('reads a legacy preference without opening an absent named bucket', async () => {
+    const open = jest.fn();
+    const descriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      'storageBuckets',
+    );
+    Object.defineProperty(navigator, 'storageBuckets', {
+      configurable: true,
+      value: { keys: jest.fn().mockResolvedValue([]), open },
+    });
+    const legacy = await seed('OneKeyStorage');
+    try {
+      await legacy.put(tableName, { locale: 'ja-JP' }, key);
+      await expect(storage().readExistingItem(key)).resolves.toEqual({
+        locale: 'ja-JP',
+      });
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      legacy.close();
+      if (descriptor)
+        Object.defineProperty(navigator, 'storageBuckets', descriptor);
+      else Reflect.deleteProperty(navigator, 'storageBuckets');
+    }
+  });
 });
