@@ -85,6 +85,10 @@ import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHea
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
+import {
+  useMarketDetailFooterSkeletonInset,
+  useMarketDetailTabBarSpace,
+} from '../hooks/useMarketDetailFooterInset';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 import { useMarketKlineLivePrice } from '../hooks/useMarketKlineLivePrice';
 import { useMarketNativeChartLayout } from '../hooks/useMarketNativeChartLayout';
@@ -169,7 +173,7 @@ function ChartControlsSkeleton() {
 // height while the token detail (and the panel module) load.
 function SwapPanelFooterSkeleton() {
   const intl = useIntl();
-  const { bottom } = useSafeAreaInsets();
+  const bottomInset = useMarketDetailFooterSkeletonInset();
   return (
     <YStack testID="market-detail-swap-panel-skeleton">
       <Divider />
@@ -181,7 +185,7 @@ function SwapPanelFooterSkeleton() {
         </SizableText>
         <Skeleton.BodyMd w={40} />
       </XStack>
-      <XStack px="$5" pb={bottom || '$4'} pt="$2.5" gap="$2.5">
+      <XStack px="$5" pb={bottomInset || '$4'} pt="$2.5" gap="$2.5">
         <Stack flex={1}>
           <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
         </Stack>
@@ -1260,7 +1264,8 @@ export function MobileLayout({
 
   // Resolve the complete button group before revealing it. Chart rendering
   // remains independent, and unknown support never creates a phantom entry.
-  let swapPanelFooter: ReactNode = null;
+  const tabBarSpace = useMarketDetailTabBarSpace();
+  let swapPanelFooter: ReactNode = <Stack h={tabBarSpace} />;
   if (!disableTrade) {
     swapPanelFooter =
       footerMode && !pendingMarketAsset ? (

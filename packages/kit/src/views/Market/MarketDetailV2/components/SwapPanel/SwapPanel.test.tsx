@@ -80,6 +80,8 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Container,
     usePageFooterSafeAreaBottom: () => 0,
     usePageFooterTabBarHeight: () => 0,
+    useSafeAreaInsets: () => ({ bottom: 0 }),
+    useScrollContentTabBarOffset: () => undefined,
   };
 });
 jest.mock('react-intl', () => ({

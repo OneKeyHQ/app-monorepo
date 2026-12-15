@@ -144,16 +144,6 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     topNavigation,
   );
 
-  const twoColumnContext = useMemo(
-    () => ({
-      canFullscreen: isTwoColumnDetail,
-      isFullscreen,
-      toggleFullscreen: marketDetailFullscreenStore.toggleFullscreen,
-      setChartFullscreen: marketChartFullscreenStore.setFullscreen,
-    }),
-    [isFullscreen, isTwoColumnDetail],
-  );
-
   const listWidth = getMarketSideListWidth(windowWidth);
   const { isDetailWide, pushStyle, handleDetailLayout } = useListPush({
     isTwoColumnDetail,
@@ -162,6 +152,17 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     listWidth,
     windowWidth,
   });
+  const twoColumnContext = useMemo(
+    () => ({
+      canFullscreen: isTwoColumnDetail,
+      isListShown: isTwoColumnDetail && !isDetailWide,
+      isFullscreen,
+      toggleFullscreen: marketDetailFullscreenStore.toggleFullscreen,
+      setChartFullscreen: marketChartFullscreenStore.setFullscreen,
+    }),
+    [isDetailWide, isFullscreen, isTwoColumnDetail],
+  );
+
   let detailWidth: number | '100%' = '100%';
   if (isTwoColumnDetail) {
     detailWidth = isDetailWide ? windowWidth : windowWidth - listWidth;

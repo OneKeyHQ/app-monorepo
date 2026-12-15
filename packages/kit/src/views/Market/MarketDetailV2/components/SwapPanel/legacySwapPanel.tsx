@@ -12,8 +12,6 @@ import {
   View,
   XStack,
   YStack,
-  usePageFooterSafeAreaBottom,
-  usePageFooterTabBarHeight,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
@@ -38,6 +36,8 @@ import type { IMarketAccountPortfolioDisplayItem } from '@onekeyhq/shared/types/
 import { swapDefaultSetTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+
+import { useMarketDetailFooterInset } from '../../hooks/useMarketDetailFooterInset';
 
 import { ESwapDirection } from './hooks/useTradeType';
 import SwapPanelFooterButtons from './legacySwapPanelFooterButtons';
@@ -117,12 +117,7 @@ export function SwapPanel({
   executionReady?: boolean;
 }) {
   const intl = useIntl();
-  // This footer is a plain flex sibling, not a Page.Footer, so it must claim the
-  // same bottom inset itself. A visible tab bar draws over the buttons, which is
-  // the safety net for any missed HideTabBar request.
-  const footerSafeAreaBottom = usePageFooterSafeAreaBottom();
-  const tabBarHeight = usePageFooterTabBarHeight();
-  const bottomInset = footerSafeAreaBottom + tabBarHeight;
+  const bottomInset = useMarketDetailFooterInset();
   const navigation = useAppNavigation();
   const myPositionInfo = useMemo(() => {
     const positionInfo = portfolioData?.find(

@@ -76,6 +76,7 @@ jest.mock('@onekeyhq/components', () => {
     useInPageDialog: () => ({}),
     EInPageDialogType: {},
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+    useScrollContentTabBarOffset: () => undefined,
     usePageWidth: () => 402,
   };
 });

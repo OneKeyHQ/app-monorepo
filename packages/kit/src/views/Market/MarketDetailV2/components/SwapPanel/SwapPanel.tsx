@@ -14,8 +14,6 @@ import {
   View,
   XStack,
   YStack,
-  usePageFooterSafeAreaBottom,
-  usePageFooterTabBarHeight,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
@@ -41,6 +39,7 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 import { MarketTestIDs } from '../../../testIDs';
+import { useMarketDetailFooterInset } from '../../hooks/useMarketDetailFooterInset';
 import {
   type IMarketDetailFooterMode,
   type IMarketMobileDetailKind,
@@ -167,12 +166,7 @@ export function SwapPanel({
   mobileLayout?: boolean;
 }) {
   const intl = useIntl();
-  // This footer is a plain flex sibling, not a Page.Footer, so it must claim the
-  // same bottom inset itself. A visible tab bar draws over the buttons, which is
-  // the safety net for any missed HideTabBar request.
-  const footerSafeAreaBottom = usePageFooterSafeAreaBottom();
-  const tabBarHeight = usePageFooterTabBarHeight();
-  const bottomInset = footerSafeAreaBottom + tabBarHeight;
+  const bottomInset = useMarketDetailFooterInset();
   const navigation = useAppNavigation();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const myPositionInfo = useMemo(() => {

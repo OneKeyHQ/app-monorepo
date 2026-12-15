@@ -1,10 +1,14 @@
 /** @jest-environment jsdom */
+import type { ReactNode } from 'react';
+
 import { renderHook } from '@testing-library/react';
 
 import {
   clearHideTabBarRequests,
   isTabBarHiddenByRequest,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
+
+import { MarketTwoColumnContext } from '../../MarketTabLayout/MarketTwoColumnContext';
 
 import { useMarketDetailTabBarVisibility } from './useMarketDetailTabBarVisibility';
 
@@ -79,5 +83,35 @@ it('releases the request when a modal navigates away and when unmounting under i
   mockListeners.get('blur')?.();
   expect(isTabBarHiddenByRequest()).toBe(true);
   unmount();
+  expect(isTabBarHiddenByRequest()).toBe(false);
+});
+
+it('keeps the bar while the market list is beside the detail', () => {
+  let isListShown = true;
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <MarketTwoColumnContext.Provider
+      // oxlint-disable-next-line react/jsx-no-constructed-context-values
+      value={{
+        canFullscreen: true,
+        isListShown,
+        isFullscreen: !isListShown,
+        toggleFullscreen: () => {},
+        setChartFullscreen: () => {},
+      }}
+    >
+      {children}
+    </MarketTwoColumnContext.Provider>
+  );
+  const { rerender } = renderHook(() => useMarketDetailTabBarVisibility(true), {
+    wrapper,
+  });
+  expect(isTabBarHiddenByRequest()).toBe(false);
+
+  // The detail goes full screen, then back beside the list.
+  isListShown = false;
+  rerender();
+  expect(isTabBarHiddenByRequest()).toBe(true);
+  isListShown = true;
+  rerender();
   expect(isTabBarHiddenByRequest()).toBe(false);
 });
