@@ -74,7 +74,6 @@ import {
 } from '@onekeyhq/shared/types/notification';
 
 import {
-  devSettingsPersistAtom,
   notificationsAtom,
   notificationsDevSettingsPersistAtom,
   notificationsReadedAtom,
@@ -89,10 +88,6 @@ import {
   resolveNotificationPermissionRecoveryLastPermission,
 } from './notificationPermissionRecovery';
 import NotificationProvider from './NotificationProvider/NotificationProvider';
-import {
-  applyMockNotificationSettingsUpdate,
-  buildMockNotificationSettings,
-} from './notificationSettingsMock';
 
 import type NotificationProviderBase from './NotificationProvider/NotificationProviderBase';
 import type {
@@ -106,7 +101,6 @@ import type {
   IAccountActivityNotificationSettings,
   ISimpleDbNotificationSettings,
 } from '../../dbs/simple/entity/SimpleDbEntityNotificationSettings';
-import type { INotificationsMockServerConfig } from '../../states/jotai/atoms/devSettings';
 import type { Socket } from 'socket.io-client';
 
 export default class ServiceNotification extends ServiceBase {
@@ -648,9 +642,8 @@ export default class ServiceNotification extends ServiceBase {
       try {
         const permissionPromise = this.getPermissionWithoutLog();
         if (pushEnabledSnapshot === undefined) {
-          // The real server, not the dev mock of the settings page.
-          const [{ serverSettings }, permission] = await Promise.all([
-            this.getServerSettingsWithCache(),
+          const [serverSettings, permission] = await Promise.all([
+            this.fetchServerNotificationSettingsWithCache(),
             permissionPromise,
           ]);
           permissionDetail = permission;
@@ -1699,9 +1692,8 @@ export default class ServiceNotification extends ServiceBase {
   // TODO clear cache if prime expired, onekeyID logout
   getServerSettingsWithCache = memoizee(
     async () => {
-      // Registration reads the account quota from here, so the dev mock of
-      // the settings page stays out of it.
-      const serverSettings = await this.fetchRealServerNotificationSettings();
+      const serverSettings =
+        await this.fetchServerNotificationSettingsWithoutToast();
 
       let supportNetworks:
         | {
@@ -1799,70 +1791,17 @@ export default class ServiceNotification extends ServiceBase {
     },
   );
 
-  private mockServerSettings:
-    | {
-        mode: INotificationsMockServerConfig;
-        settings: INotificationPushSettings;
-      }
-    | undefined;
-
-  private async getMockServerConfigMode(): Promise<
-    INotificationsMockServerConfig | undefined
-  > {
-    const [{ mockServerConfig }, devSettings] = await Promise.all([
-      notificationsDevSettingsPersistAtom.get(),
-      devSettingsPersistAtom.get(),
-    ]);
-    return devSettings.enabled ? mockServerConfig : undefined;
-  }
-
-  private getMockSettings(mode: INotificationsMockServerConfig) {
-    if (this.mockServerSettings?.mode !== mode) {
-      this.mockServerSettings = {
-        mode,
-        settings: buildMockNotificationSettings(mode),
-      };
-    }
-    return this.mockServerSettings.settings;
-  }
-
-  private async afterMockSettingsChanged() {
-    await this.clearServerSettingsCache();
-    await notificationsAtom.set((v) => ({
-      ...v,
-      lastSettingsUpdateTime: Date.now(),
-    }));
-  }
-
-  @backgroundMethod()
-  async setMockServerConfig(mode: INotificationsMockServerConfig | undefined) {
-    this.mockServerSettings = undefined;
-    await notificationsDevSettingsPersistAtom.set((v) => ({
-      ...v,
-      mockServerConfig: mode,
-    }));
-    await this.afterMockSettingsChanged();
-  }
+  // switchesVersion of the server's last config read or write.
+  private serverSwitchesVersion: number | undefined;
 
   private async fetchServerNotificationSettingsWithoutToast() {
-    const mockMode = await this.getMockServerConfigMode();
-    if (mockMode) {
-      return { ...this.getMockSettings(mockMode) };
-    }
-    return this.fetchRealServerNotificationSettings();
-  }
-
-  // switchesVersion of the real server's last config read or write.
-  private realSwitchesVersion: number | undefined;
-
-  private async fetchRealServerNotificationSettings() {
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
     >('/notification/v1/config/query');
     const settings = result?.data?.data;
     if (settings) {
-      this.realSwitchesVersion = settings.switchesVersion ?? 0;
+      this.serverSwitchesVersion = settings.switchesVersion ?? 0;
     }
     return settings;
   }
@@ -1875,11 +1814,6 @@ export default class ServiceNotification extends ServiceBase {
 
   @backgroundMethod()
   async fetchServerNotificationSettingsWithCache(): Promise<INotificationPushSettings> {
-    // Feature prompts read and write the same source as the settings page.
-    const mockMode = await this.getMockServerConfigMode();
-    if (mockMode) {
-      return { ...this.getMockSettings(mockMode) };
-    }
     const { serverSettings } = await this.getServerSettingsWithCache();
     return serverSettings;
   }
@@ -1900,14 +1834,14 @@ export default class ServiceNotification extends ServiceBase {
   @toastIfError()
   async patchServerNotificationSettings(patch: INotificationPushSettingsPatch) {
     if (
-      !(await this.getMockServerConfigMode()) &&
-      (this.realSwitchesVersion ?? 0) < NOTIFICATION_SWITCHES_VERSION_CATEGORIES
+      (this.serverSwitchesVersion ?? 0) <
+      NOTIFICATION_SWITCHES_VERSION_CATEGORIES
     ) {
-      // The caller saw a switchesVersion 2 config the real server has not
-      // confirmed (a stale page, the dev mock just turned off, or a server
-      // rolled back). An older server would replace the whole config with
-      // this partial one, so merge it into a fresh read instead.
-      const current = await this.fetchRealServerNotificationSettings();
+      // The caller saw a switchesVersion 2 config the server has not
+      // confirmed (a stale page, or a server rolled back). An older server
+      // would replace the whole config with this partial one, so merge it
+      // into a fresh read instead.
+      const current = await this.fetchServerNotificationSettingsWithoutToast();
       if (!isNotificationCategorySettings(current)) {
         const legacyPatch = omit(patch, [
           'referralEnabled',
@@ -1932,17 +1866,6 @@ export default class ServiceNotification extends ServiceBase {
   private async postServerNotificationSettings(
     body: INotificationPushSettingsUpdateBody,
   ): Promise<INotificationPushSettings | undefined> {
-    const mockMode = await this.getMockServerConfigMode();
-    if (mockMode) {
-      const settings = applyMockNotificationSettingsUpdate({
-        mode: mockMode,
-        current: this.getMockSettings(mockMode),
-        body,
-      });
-      this.mockServerSettings = { mode: mockMode, settings };
-      await this.afterMockSettingsChanged();
-      return { ...settings };
-    }
     // A newer whole-config write supersedes an older one. A partial write
     // carries only its own change, so it must not be cancelled.
     let signal: AbortSignal | undefined;
@@ -1957,7 +1880,7 @@ export default class ServiceNotification extends ServiceBase {
     >('/notification/v1/config/update', body, { signal });
     const updated = result?.data?.data;
     if (updated) {
-      this.realSwitchesVersion = updated.switchesVersion ?? 0;
+      this.serverSwitchesVersion = updated.switchesVersion ?? 0;
     }
     if (updated?.pushEnabled) {
       void this.registerClientWithOverrideAllAccounts();
@@ -1969,7 +1892,7 @@ export default class ServiceNotification extends ServiceBase {
         lastSettingsUpdateTime: Date.now(),
       }),
     );
-    return result?.data?.data;
+    return updated;
   }
 
   @backgroundMethod()

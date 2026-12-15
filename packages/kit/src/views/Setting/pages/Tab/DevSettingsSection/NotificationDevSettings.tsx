@@ -71,34 +71,6 @@ const permissionRecoveryScenarioOptions = [
   },
 ];
 
-const mockServerConfigOptions = [
-  { label: 'Real server', value: 'off' },
-  { label: 'Mock: current server', value: 'legacy' },
-  { label: 'Mock: switchesVersion 2 server', value: 'v2' },
-];
-
-function NotificationMockServerConfigSelect() {
-  const [devSetting] = useNotificationsDevSettingsPersistAtom();
-  return (
-    <ListItem
-      title="通知设置服务端 mock"
-      titleProps={{ color: '$textCritical' }}
-    >
-      <Select
-        testID="notification-mock-server-config"
-        title="Notification settings server"
-        items={mockServerConfigOptions}
-        value={devSetting.mockServerConfig ?? 'off'}
-        onChange={(value) => {
-          void backgroundApiProxy.serviceNotification.setMockServerConfig(
-            value === 'legacy' || value === 'v2' ? value : undefined,
-          );
-        }}
-      />
-    </ListItem>
-  );
-}
-
 function NotificationSectionFieldItem({
   name,
   title,
@@ -207,8 +179,6 @@ export function NotificationDevSettings() {
 
   return (
     <Stack>
-      <NotificationMockServerConfigSelect />
-
       <NotificationSectionFieldItem
         name="showMessagePushSource"
         title="显示消息推送来源"

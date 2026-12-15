@@ -22304,7 +22304,6 @@
     "packages/kit-bg/src/services/ServiceNotification/ServiceNotification.ts": 20831,
     "packages/kit-bg/src/services/ServiceNotification/index.ts": 8882,
     "packages/kit-bg/src/services/ServiceNotification/notificationPermissionRecovery.ts": 9266,
-    "packages/kit-bg/src/services/ServiceNotification/notificationSettingsMock.ts": 466,
     "packages/kit-bg/src/services/ServiceOnboarding.ts": 15700,
     "packages/kit-bg/src/services/ServiceOneKeyID/ServiceOneKeyID.ts": 22827,
     "packages/kit-bg/src/services/ServiceOneKeyID/index.ts": 2348,

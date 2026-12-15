@@ -14,12 +14,6 @@ jest.mock('../../states/jotai/atoms', () => ({
   primePersistAtom: {
     get: jest.fn(async () => ({ primeSubscription: { isActive: false } })),
   },
-  notificationsDevSettingsPersistAtom: {
-    get: jest.fn(async () => ({})),
-  },
-  devSettingsPersistAtom: {
-    get: jest.fn(async () => ({ enabled: false })),
-  },
 }));
 
 type IPost = jest.Mock<
