@@ -333,7 +333,9 @@ jest.mock('../../components/EarnWaysRow', () => ({
     <div data-testid="earn-ways-row">{ways.picked?.key}</div>
   ),
   EarnFeeShortReason: Box,
-  EarnWaysFundingValue: () => null,
+  EarnWaysFundingValue: ({ pb }: { pb?: string }) => (
+    <span data-testid="funding-value" data-bottom-inset={pb} />
+  ),
   // As the row's own does: the second button runs its way by key
   getEarnWaysSecondaryAction: (state?: ReturnType<IUseEarnWays>) => {
     const secondary = state?.secondary;
@@ -2248,11 +2250,16 @@ describe('ways to bring a short amount or fee in (WAYS-01, WAYS-02)', () => {
     expect(screen.getByTestId('earn-transfer-wait').textContent).toBe(
       'swap_page.bridge',
     );
+    // The fold clips the part of the network badge below the token.
+    expect(
+      screen.getByTestId('funding-value').getAttribute('data-bottom-inset'),
+    ).toBe('$1');
     expect(screen.queryByText('global.est_network_fee')).toBeNull();
     // Landed and taken up: the deposit's fee has the line again
     mockWaysPhase = 'idle';
     view.rerender(draw());
     expect(screen.queryByTestId('earn-transfer-wait')).toBeNull();
+    expect(screen.queryByTestId('funding-value')).toBeNull();
     expect(screen.getByText('global.est_network_fee')).toBeTruthy();
   });
 

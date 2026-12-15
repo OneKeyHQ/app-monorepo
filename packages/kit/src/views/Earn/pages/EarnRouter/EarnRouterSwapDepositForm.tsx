@@ -2968,7 +2968,8 @@ export function EarnRouterSwapDepositForm({
                   ? ETranslations.swap_page_bridge
                   : ETranslations.global_swap,
               })}
-              value={<EarnWaysFundingValue ways={ways} />}
+              // Include the network badge's bottom offset in the fold's height.
+              value={<EarnWaysFundingValue ways={ways} pb="$1" />}
             />
           ) : (
             <EarnFormRow
