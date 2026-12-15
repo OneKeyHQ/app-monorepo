@@ -28,6 +28,7 @@ import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
 import {
   calcCellAlign,
   getColumnStyle,
+  getOpenOrderTypeLabel,
   getOrderAssetDisplayName,
 } from '../utils';
 import {
@@ -97,36 +98,7 @@ const OpenOrdersRow = memo(
         spotDisplayMap,
         spotPairDisplayNameMap,
       );
-      const orderType = (() => {
-        switch (originalOrderType) {
-          case 'Market':
-            return intl.formatMessage({
-              id: ETranslations.perp_position_market,
-            });
-          case 'Limit':
-            return intl.formatMessage({
-              id: ETranslations.perp_position_limit,
-            });
-          case 'Stop Market':
-            return intl.formatMessage({
-              id: ETranslations.perp_order_stop_market,
-            });
-          case 'Stop Limit':
-            return intl.formatMessage({
-              id: ETranslations.perp_order_stop_limit,
-            });
-          case 'Take Profit Market':
-            return intl.formatMessage({
-              id: ETranslations.perp_order_tp_market,
-            });
-          case 'Take Profit Limit':
-            return intl.formatMessage({
-              id: ETranslations.perp_order_tp_limit,
-            });
-          default:
-            return originalOrderType;
-        }
-      })();
+      const orderType = getOpenOrderTypeLabel(originalOrderType, intl);
       const type = (() => {
         if (isSpot) {
           return side === 'B'

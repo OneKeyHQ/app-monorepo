@@ -125,6 +125,10 @@ import {
   prepareTradingViewNativeCompareScene,
   registerTradingViewNativeComparePaints,
 } from './compareScene';
+import {
+  getTradingViewNativeLiquidationMapAxisInset,
+  getTradingViewNativeLiquidationMapScene,
+} from './liquidationMapScene';
 import { mergeTradingViewNativePriceRanges } from './priceScale';
 import {
   appendTradingViewNativePrimarySeriesCommands,
@@ -157,6 +161,7 @@ import type {
   ITradingViewNativeCandleTimeMode,
   ITradingViewNativeChartLeafComponent,
   ITradingViewNativeChartType,
+  ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceScaleMode,
 } from '../types';
 
@@ -165,6 +170,7 @@ export type ITradingViewNativeChartSceneFont =
   | 'dataPanel'
   | 'legend'
   | 'legendBadge'
+  | 'liquidationMapLabel'
   | 'priceAxis'
   | 'referenceLineLabel'
   | 'tradingLineLabel'
@@ -352,6 +358,18 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   height: number;
   indicatorSeries?: ITradingViewNativeIndicatorSeries[];
   isMobileLayout?: boolean;
+  /**
+   * The price of the last trade, where the last point does not close at it,
+   * as with averaged candles. Liquidation maps measure from it, and from the
+   * last close without it.
+   */
+  lastTradedPrice?: number;
+  /**
+   * The pointer over the canvas, the price axis included, or null once it
+   * left. Liquidation maps follow it rather than the crosshair, which stays
+   * in the plot. Without it they follow the crosshair.
+   */
+  liquidationMapPointer?: { x: number; y: number } | null;
   /** The main series' name on its price label while symbols are compared. */
   mainSeriesLabel?: string;
   measureTextWidth: (
@@ -445,6 +463,11 @@ export interface ITradingViewNativeChartScene {
    * those that take no press.
    */
   referenceLineRects?: ITradingViewNativeChartSceneRect[];
+  /**
+   * The liquidation map range under this chart's pointer, with its anchor in
+   * chart coordinates.
+   */
+  liquidationMapHover?: ITradingViewNativeLiquidationMapHover;
   viewport: ITradingViewNativeChartRuntimeViewport;
   visiblePointRange: ITradingViewNativeVisiblePointRange;
 }
@@ -893,6 +916,8 @@ export function buildTradingViewNativeChartScene({
   height,
   indicatorSeries = [],
   isMobileLayout = false,
+  lastTradedPrice,
+  liquidationMapPointer,
   mainSeriesLabel,
   measureTextWidth,
   candleLabels,
@@ -956,28 +981,30 @@ export function buildTradingViewNativeChartScene({
       subIndicatorAxisLabel.length > volumeAxisLabel.length
         ? subIndicatorAxisLabel
         : volumeAxisLabel;
-    resolvedPriceAxisWidth = getTradingViewNativePriceAxisWidth({
-      currentPriceLabelWidth: measureTextWidth(
-        chartSettings?.options.latestPrice === false
-          ? ''
-          : getTradingViewNativeCurrentPriceAxisLabel(
-              resolvedCurrentPriceLabel,
-              axisLabelDecimalPlaces,
-            ),
-        'priceAxis',
-      ),
-      widestPriceLabelWidth: Math.max(
-        measureTextWidth(
-          getTradingViewNativePriceAxisLabel(points, axisLabelDecimalPlaces),
+    resolvedPriceAxisWidth =
+      getTradingViewNativeLiquidationMapAxisInset(componentNodes) +
+      getTradingViewNativePriceAxisWidth({
+        currentPriceLabelWidth: measureTextWidth(
+          chartSettings?.options.latestPrice === false
+            ? ''
+            : getTradingViewNativeCurrentPriceAxisLabel(
+                resolvedCurrentPriceLabel,
+                axisLabelDecimalPlaces,
+              ),
           'priceAxis',
         ),
-        measureTextWidth(chartComponentPriceAxisLabel, 'priceAxis'),
-      ),
-      widestVolumeLabelWidth: measureTextWidth(
-        widestSecondaryAxisLabel,
-        'priceAxis',
-      ),
-    });
+        widestPriceLabelWidth: Math.max(
+          measureTextWidth(
+            getTradingViewNativePriceAxisLabel(points, axisLabelDecimalPlaces),
+            'priceAxis',
+          ),
+          measureTextWidth(chartComponentPriceAxisLabel, 'priceAxis'),
+        ),
+        widestVolumeLabelWidth: measureTextWidth(
+          widestSecondaryAxisLabel,
+          'priceAxis',
+        ),
+      });
   }
   const chartWidth = getTradingViewNativeChartWidth(
     width,
@@ -1073,18 +1100,21 @@ export function buildTradingViewNativeChartScene({
             paint: 'background',
           },
         ];
-  const watermarkRect = getTradingViewNativeWatermarkLayout({
-    canvasWidth: chartWidth,
-    isMobileLayout,
-    mainChartBottom: height - timeAxisHeight - subIndicatorPaneStackHeight,
-  });
-  if (watermarkRect) {
-    commands.push({
-      kind: 'watermark',
-      opacity: watermarkOpacity,
-      rect: watermarkRect,
+  const appendWatermark = (layout: ITradingViewNativeChartLayout | null) => {
+    'worklet';
+    const rect = getTradingViewNativeWatermarkLayout({
+      canvasWidth: chartWidth,
+      isMobileLayout,
+      mainChartBottom:
+        layout?.priceChartHeight ??
+        height - timeAxisHeight - subIndicatorPaneStackHeight,
     });
-  }
+    if (rect) {
+      rect.x += axisOverlayWidth / 2;
+      rect.y += layout?.priceChartTop ?? 0;
+      commands.push({ kind: 'watermark', opacity: watermarkOpacity, rect });
+    }
+  };
 
   const normalizedViewport = {
     ...(viewport.initialRightOffset
@@ -1109,6 +1139,7 @@ export function buildTradingViewNativeChartScene({
     visiblePointRange,
   };
   if (!points.length || chartWidth <= 0) {
+    appendWatermark(null);
     return emptyScene;
   }
 
@@ -1192,6 +1223,7 @@ export function buildTradingViewNativeChartScene({
     visiblePointRange,
     width,
   });
+  appendWatermark(layout);
   if (!layout) {
     return emptyScene;
   }
@@ -1245,6 +1277,30 @@ export function buildTradingViewNativeChartScene({
     y: 0,
   };
 
+  // The map's own pointer when the chart tracks one, the crosshair otherwise.
+  let liquidationMapScenePointer: { x: number; y: number } | undefined;
+  if (liquidationMapPointer !== undefined) {
+    liquidationMapScenePointer = liquidationMapPointer ?? undefined;
+  } else if (crosshair.visible) {
+    liquidationMapScenePointer = crosshair;
+  }
+  const liquidationMap = getTradingViewNativeLiquidationMapScene({
+    canvasWidth: width,
+    components: componentNodes,
+    customPaintStyles,
+    maxPrice,
+    measureTextWidth,
+    minPrice,
+    plotLeft: CHART_HORIZONTAL_PADDING,
+    plotWidth: chartWidth,
+    pointer: liquidationMapScenePointer,
+    priceAxisX,
+    priceChartHeight,
+    priceScaleMode: resolvedPriceScaleMode,
+    referencePrice: lastTradedPrice ?? points[points.length - 1]?.c,
+  });
+  const showHorizontalGridLines =
+    showHorizontalGrid && !liquidationMap.hidesHorizontalGrid;
   const dividerRightEdgeX =
     timeAxisAboveIndicators || extendTimeAxisBorderToCanvasEdge
       ? width
@@ -1275,6 +1331,8 @@ export function buildTradingViewNativeChartScene({
       y2: timeAxisY,
     });
   }
+  // Under the price axis labels.
+  commands.push(...liquidationMap.axisCommands);
   const detailPriceTicks: { text: string; y: number }[] = [];
   const mainAxisTicks =
     percentBase === null
@@ -1311,7 +1369,7 @@ export function buildTradingViewNativeChartScene({
         })
       : getTradingViewNativePercentAxisTicks({ layout, mainBase: percentBase });
   for (const { text, y } of mainAxisTicks) {
-    if (showHorizontalGrid) {
+    if (showHorizontalGridLines) {
       commands.push({
         ...(chartSettings ? { customPaintId: GRID_HORIZONTAL_PAINT_ID } : {}),
         kind: 'line',
@@ -1336,7 +1394,7 @@ export function buildTradingViewNativeChartScene({
   }
   for (const { volume, y } of volumeTicks) {
     const text = formatTradingViewNativeVolume(volume);
-    if (showHorizontalGrid) {
+    if (showHorizontalGridLines) {
       commands.push({
         ...(chartSettings ? { customPaintId: GRID_HORIZONTAL_PAINT_ID } : {}),
         kind: 'line',
@@ -1431,6 +1489,8 @@ export function buildTradingViewNativeChartScene({
       y: 0,
     },
   });
+  // Drawn first inside the plot clip, so candles and indicators stay on top.
+  commands.push(...liquidationMap.plotCommands);
   if (percentBase !== null) {
     const baseY = getTradingViewNativePriceY(percentBase, layout);
     commands.push({
@@ -2364,6 +2424,10 @@ export function buildTradingViewNativeChartScene({
   }
 
   commands.push(...tradeMarkTooltipCommands);
+  // A rail is a strip of its own: nothing draws over it, and what it covers
+  // takes no press.
+  commands.push(...liquidationMap.overlayCommands);
+  overlayRects.push(...liquidationMap.coveredRects);
 
   return {
     autoPriceRange: layout.autoPriceRange,
@@ -2387,6 +2451,7 @@ export function buildTradingViewNativeChartScene({
       ? [latestPriceLineHitRegion, ...chartComponentCommandLayers.hitRegions]
       : chartComponentCommandLayers.hitRegions,
     referenceLineRects: chartComponentCommandLayers.lineRects,
+    liquidationMapHover: liquidationMap.hover,
     viewport: normalizedViewport,
     visiblePointRange,
   };

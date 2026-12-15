@@ -70,7 +70,10 @@ import {
 } from './chartConstants';
 import { normalizeTradingViewNativeChartSettings } from './chartSettingsAdapter';
 import { getTradingViewNativeSourceLabel } from './compare/compareSourceLabel';
-import { useTradingViewNativeCompareIntervalHandoff } from './compare/useTradingViewNativeCompareIntervalHandoff';
+import {
+  isTradingViewNativeCompareLoading,
+  useTradingViewNativeCompareIntervalHandoff,
+} from './compare/useTradingViewNativeCompareIntervalHandoff';
 import { useTradingViewNativeCompareRenderData } from './compare/useTradingViewNativeCompareRenderData';
 import { useTradingViewNativeCompareSeries } from './compare/useTradingViewNativeCompareSeries';
 import {
@@ -356,6 +359,7 @@ const TradingViewNativeContent = memo(
     forcedChartType,
     chartComponents,
     onReferenceLineAction,
+    onLiquidationMapHover,
     accountMarksContext,
     previousClose,
     enablePreviousClose = false,
@@ -383,6 +387,7 @@ const TradingViewNativeContent = memo(
     nativeControlsFlushHorizontalInset,
     nativeControlsLeading,
     nativeControlsTrailing,
+    nativeChartSettingsExtraSections,
     showNativeChartCloseControl,
     showNativeIndicatorQuickBar = false,
     nativeChartGrowsWithSubIndicators = false,
@@ -648,6 +653,17 @@ const TradingViewNativeContent = memo(
       symbols: chartCompareSymbols,
       view: { ...loadedChartView, compareSeriesData: loadedCompareSeriesData },
     });
+    // Compared symbols load after the chart's own candles. An opened layout
+    // waits for them too, or their lines would fill in on screen and move the
+    // panes or the percent scale.
+    const isCompareLoading =
+      isCompareEnabled &&
+      points.length > 0 &&
+      (!compareState.isReady ||
+        isTradingViewNativeCompareLoading({
+          seriesData: compareSeriesData,
+          symbols: chartCompareSymbols,
+        }));
     const chartType = useMemo(
       () =>
         resolveTradingViewNativeChartType({
@@ -1661,6 +1677,7 @@ const TradingViewNativeContent = memo(
           }
           compareSymbols={isCompareEnabled ? chartCompareSymbols : undefined}
           onReferenceLineAction={onReferenceLineAction}
+          onLiquidationMapHover={onLiquidationMapHover}
           chartSettings={chartSettings}
           chartType={forcedChartType ?? chartType}
           chartPictureVersion={chartPictureVersion}
@@ -1691,6 +1708,7 @@ const TradingViewNativeContent = memo(
             !isNativeChartFullscreen,
           )}
           isSwitchingInterval={isSwitchingInterval}
+          isLoading={showChartLoadingMask || isCompareLoading}
           locale={intl.locale}
           priceAxisTickCount={
             isCompactDisplayMode
@@ -1702,7 +1720,12 @@ const TradingViewNativeContent = memo(
           // the full chart's indicator rows.
           marketDetailLayout={isMarketDetail}
           holdToInspect={holdToInspect}
-          compactPriceLabels={compactPriceLabels}
+          compactPriceLabels={
+            compactPriceLabels ??
+            (isCompactDisplayMode ||
+              isMarketDetail ||
+              (mobileAxes && Boolean(isNativeChartFullscreen)))
+          }
           showLegend={showMainIndicators}
           showPriceLegend={!isCompactDisplayMode}
           timeAxisFontSize={timeAxisFontSize}
@@ -1718,6 +1741,7 @@ const TradingViewNativeContent = memo(
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
           candleLabels={candleLabels}
           points={primarySeriesPoints}
+          lastTradedPrice={latestPrice}
           subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}
@@ -1911,6 +1935,7 @@ const TradingViewNativeContent = memo(
         leadingControl={nativeControlsLeading}
         trailingControl={nativeControlsTrailing}
         layoutsControl={layoutsControl}
+        chartSettingsExtraSections={nativeChartSettingsExtraSections}
         showChartCloseControl={showNativeChartCloseControl}
         isFullscreen={isNativeChartFullscreen}
         fullscreenHeader={nativeChartFullscreenHeader}

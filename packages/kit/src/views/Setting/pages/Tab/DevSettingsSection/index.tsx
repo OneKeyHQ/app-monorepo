@@ -1426,6 +1426,20 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="GasOutline"
+                        name="disableSwapGasAccountApproveSequence"
+                        title="关闭 Swap approve + swap 的 Gas Account 批量赞助"
+                        subtitle={
+                          devSettings.settings
+                            ?.disableSwapGasAccountApproveSequence
+                            ? '已关闭：需要先授权的兑换按普通批量估费，自付网络费'
+                            : '默认开启：需要先授权的兑换会向批量估费请求 Gas Account 赞助（OK-68612）'
+                        }
+                        searchKeywords="gas account sponsor approve swap batch estimate-fee-batch 赞助 批量估费 授权"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
                       {EARN_PHONE_PHASES.map((phase) => {
                         const override =
                           devSettings.settings?.earnPhonePhases?.[phase];
@@ -3388,9 +3402,9 @@ const BaseDevSettingsSection = () => {
                       </SectionFieldItem>
                       <SectionFieldItem
                         icon="LayoutTopOutline"
-                        name="newConfirmLayout"
-                        title="新版交易确认页"
-                        subtitle="按新设计显示金额、各行和 Show more（单笔交易与签名）"
+                        name="legacyConfirmLayout"
+                        title="旧版交易确认页"
+                        subtitle="切回改版前的交易与签名确认页，用于对比"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>

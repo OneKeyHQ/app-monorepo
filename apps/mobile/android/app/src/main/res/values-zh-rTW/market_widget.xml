@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">休市</string>
     <string name="market_widget_stock_chart">圖表</string>
     <string name="market_widget_asset">資產</string>
+    <string name="market_widget_refresh">重新整理</string>
 </resources>

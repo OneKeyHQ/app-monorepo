@@ -8,8 +8,12 @@ import { createStore } from 'jotai';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
+import { getTokenIdentityKey } from '@onekeyhq/kit/src/views/Swap/hooks/swapStockChannelUtils';
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
-import { resolveVerifiedSwapBalance } from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceOwnerUtils';
+import {
+  buildSwapBalanceOwner,
+  resolveVerifiedSwapBalance,
+} from '@onekeyhq/kit/src/views/Swap/utils/swapBalanceOwnerUtils';
 import { buildSwapPositionPrefetchScopes } from '@onekeyhq/kit/src/views/Swap/utils/swapPositionPrefetchUtils';
 import {
   SWAP_PRO_POSITIONS_CACHE_MAX_TOKENS_PER_OWNER,
@@ -47,11 +51,13 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { buildSwapAllNetworkTokenListCacheKey } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import {
+  swapQuoteEventTimeout,
   swapQuoteIntervalMaxCount,
   swapRefreshInterval,
   swapStockTokenListMaxCount,
@@ -80,6 +86,7 @@ import { jotaiContextStore } from '../../utils/jotaiContextStore';
 
 import { useSwapActions, useSwapRecentTokenPairAttribution } from './actions';
 import {
+  EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
   ProviderJotaiContextSwap,
   rateDifferenceAtom,
   swapActiveSelectedFromTokenBalanceAtom,
@@ -151,6 +158,7 @@ import {
   useSwapStockSelectedTokenAtom,
   useSwapTokenMapAtom,
 } from './atoms';
+import { buildSwapQuoteProviderKey } from './quoteProgress';
 import {
   SWAP_TOKEN_SELECTOR_LEGACY_STORES,
   SWAP_TOKEN_SELECTOR_SCOPE,
@@ -613,7 +621,7 @@ describe('useSwapActions', () => {
     platformEnv.isNative = false;
   });
 
-  describe('quote resume after app lock', () => {
+  describe('quote resume after focus loss or app lock', () => {
     const slippageItem = { key: ESwapSlippageSegmentKey.AUTO, value: 0.5 };
     const resumeParams = {
       slippageItem,
@@ -651,6 +659,203 @@ describe('useSwapActions', () => {
       });
       return { ...entry, ...hook };
     };
+
+    it.each([
+      ['preparing', false, 0],
+      ['awaitingEvent', false, 0],
+      ['awaitingProvider', true, 0],
+      ['partial', true, 1],
+    ] as const)(
+      'logs only the active stream timeout locally (%s)',
+      (phase, hasTotal, received) => {
+        const { store, result } = setupResume(0);
+        const emit = jest
+          .spyOn(defaultLogger.swap.swapQuote, '_emitLog')
+          .mockImplementation(() => undefined);
+        try {
+          const elapsedMs = swapQuoteEventTimeout + 120;
+          const streamStartedAt =
+            phase === 'preparing' ? undefined : Date.now();
+          const expire = (id: string) =>
+            act(() =>
+              result.current.requireManualQuoteRefresh(id, {
+                elapsedMs,
+                streamStartedAt,
+              }),
+            );
+          store.set(swapQuoteActionLockAtom(), (lock) => ({
+            ...lock,
+            quoteRequestId: 'active',
+            streamStartedAt,
+            actionLock: true,
+          }));
+          store.set(swapQuoteEventTotalCountAtom(), {
+            count: hasTotal ? 2 : 0,
+            totalQuoteCountReceived: hasTotal,
+          });
+          store.set(swapQuoteCurrentEventReceivedCountAtom(), received);
+          store.set(swapQuoteEventCompletedAtom(), true);
+          expire('active');
+          store.set(swapQuoteEventCompletedAtom(), false);
+          expire('old');
+          if (streamStartedAt !== undefined) {
+            // A delayed preparation timer for the same request is stale too.
+            act(() =>
+              result.current.requireManualQuoteRefresh('active', { elapsedMs }),
+            );
+          }
+          expect(emit).not.toHaveBeenCalled();
+          expire('active');
+          expire('active');
+          expect(store.get(swapShouldRefreshQuoteAtom())).toBe(true);
+          expect(emit.mock.calls).toEqual([
+            [
+              'swapQuoteTimeout',
+              [
+                {
+                  reason:
+                    phase === 'preparing' ? 'startupTimeout' : 'streamTimeout',
+                  elapsedMs,
+                  phase,
+                },
+              ],
+              [{ type: 'local', level: 'warn' }],
+            ],
+          ]);
+        } finally {
+          emit.mockRestore();
+        }
+      },
+    );
+
+    it.each(['refocus timeout', 'unlock timeout', 'silent stream'])(
+      'allows another quote after a paused partial quote resumes without provider results (%s)',
+      async (scenario) => {
+        const unlock = scenario === 'unlock timeout';
+        const silent = scenario === 'silent stream';
+        const manualRefresh = unlock || silent;
+        const { store, result } = setupResume(swapQuoteIntervalMaxCount - 1);
+        const partial = {
+          ...buildRecipientUnsupportedQuote({
+            fromToken: ethToken,
+            toToken: bnbToken,
+          }),
+          eventId: 'paused-event',
+        };
+        store.set(swapQuoteListAtom(), [partial]);
+        store.set(swapQuoteEventTotalCountAtom(), {
+          eventId: partial.eventId,
+          count: 3,
+        });
+        store.set(swapQuoteCurrentEventProviderKeysAtom(), [
+          buildSwapQuoteProviderKey(partial),
+        ]);
+        store.set(swapQuoteCurrentEventReceivedCountAtom(), 1);
+        store.set(swapQuoteEventCompletedAtom(), true);
+        expect(store.get(swapQuoteCurrentSelectAtom())).toMatchObject(partial);
+
+        const requestQuote = (reQuote = false) =>
+          result.current.quoteAction(
+            slippageItem,
+            resumeParams.address,
+            resumeParams.accountId,
+            undefined,
+            undefined,
+            resumeParams.kind,
+            reQuote,
+          );
+        await act(async () => {
+          if (unlock) {
+            await result.current.resumeQuoteAction(resumeParams);
+          } else {
+            await requestQuote();
+          }
+        });
+        const resumed = store.get(swapQuoteActionLockAtom());
+        expect(resumed.actionLock).toBe(true);
+        expect(resumed.streamStartedAt).toEqual(expect.any(Number));
+        expect(resumed.quoteRequestId).toEqual(expect.any(String));
+        expect(resumed.quoteRequestId).not.toBe(
+          resumeParams.pausedQuoteRequestId,
+        );
+        expect(mockFetchQuotesEvents).toHaveBeenCalledTimes(1);
+        expect(store.get(swapQuoteEventCompletedAtom())).toBe(false);
+        expect(store.get(swapQuoteFetchingAtom())).toBe(true);
+        expect(store.get(swapQuoteEventTotalCountAtom())).toEqual({ count: 0 });
+        expect(store.get(swapQuoteCurrentEventProviderKeysAtom())).toEqual([]);
+        expect(store.get(swapQuoteCurrentEventReceivedCountAtom())).toBe(0);
+
+        if (silent) {
+          act(() => {
+            result.current.requireManualQuoteRefresh(
+              resumeParams.pausedQuoteRequestId,
+            );
+          });
+          expect(store.get(swapQuoteActionLockAtom()).actionLock).toBe(true);
+          expect(store.get(swapQuoteFetchingAtom())).toBe(true);
+          expect(store.get(swapShouldRefreshQuoteAtom())).toBe(false);
+          expect(mockCancelFetchQuoteEvents).not.toHaveBeenCalledWith(
+            resumed.quoteRequestId,
+          );
+        }
+        act(() => {
+          if (silent) {
+            result.current.requireManualQuoteRefresh(resumed.quoteRequestId);
+            return;
+          }
+          result.current.quoteEventHandler({
+            type: 'error',
+            event: { type: 'timeout' },
+            quoteRequestId: resumed.quoteRequestId ?? '',
+            accountId: resumeParams.accountId,
+            tokenPairs: { fromToken: ethToken, toToken: bnbToken },
+            params: {
+              source: resumed.source,
+              protocol: EProtocolOfExchange.SWAP,
+              fromNetworkId: ethToken.networkId,
+              fromTokenAddress: ethToken.contractAddress,
+              toNetworkId: bnbToken.networkId,
+              toTokenAddress: bnbToken.contractAddress,
+              fromTokenAmount: '1',
+              slippagePercentage: slippageItem.value,
+              userAddress: resumeParams.address,
+            },
+          });
+        });
+        expect(mockCancelFetchQuoteEvents).toHaveBeenCalledWith(
+          resumed.quoteRequestId,
+        );
+        expect(store.get(swapQuoteActionLockAtom()).actionLock).toBe(false);
+        expect(store.get(swapQuoteFetchingAtom())).toBe(false);
+        expect(store.get(swapQuoteEventCompletedAtom())).toBe(true);
+        expect(store.get(swapQuoteCurrentSelectAtom())).toBeUndefined();
+        // Unlock consumes the last automatic refresh. Refocus resets the budget.
+        expect(store.get(swapShouldRefreshQuoteAtom())).toBe(manualRefresh);
+        if (!manualRefresh) {
+          expect(store.get(swapQuoteAutoRefreshTimerAtom())).toBeDefined();
+        }
+        await act(async () => {
+          if (!manualRefresh) {
+            store.set(swapFromTokenAmountAtom(), { value: '2', isInput: true });
+          }
+          await requestQuote(manualRefresh);
+        });
+        const retry = store.get(swapQuoteActionLockAtom());
+        expect(retry.actionLock).toBe(true);
+        expect(retry.quoteRequestId).not.toBe(resumed.quoteRequestId);
+        expect(mockFetchQuotesEvents).toHaveBeenCalledTimes(2);
+        expect(mockFetchQuotesEvents).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            quoteRequestId: retry.quoteRequestId,
+            fromTokenAmount: manualRefresh ? '1' : '2',
+          }),
+        );
+        expect(store.get(swapQuoteAutoRefreshTimerAtom())).toBeUndefined();
+        expect(store.get(swapShouldRefreshQuoteAtom())).toBe(false);
+        expect(store.get(swapQuoteFetchingAtom())).toBe(true);
+        expect(store.get(swapQuoteEventCompletedAtom())).toBe(false);
+      },
+    );
 
     it.each([0, 4])(
       'consumes one remaining automatic refresh and ignores duplicate resume (count=%s)',
@@ -6219,6 +6424,224 @@ describe('useSwapActions', () => {
     },
   );
 
+  it.each([
+    { tab: ESwapTabSwitchType.TWAP, viaStock: false },
+    { tab: ESwapTabSwitchType.LIMIT, viaStock: false },
+    { tab: ESwapTabSwitchType.TWAP, viaStock: true },
+  ])(
+    'reloads restored ETH without reusing its pre-$tab balance (via Stock: $viaStock)',
+    async ({ tab, viaStock }) => {
+      const { store, Wrapper } = createWrapperWithStore((s) => {
+        s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+        s.set(swapSelectToTokenAtom(), uniToken);
+        s.set(swapNetworks(), (networks) =>
+          networks.map((network) => ({ ...network, supportStock: true })),
+        );
+      });
+      const { result } = renderHook(() => useSwapActions().current, {
+        wrapper: Wrapper,
+      });
+      const load = () =>
+        result.current.loadSwapSelectTokenDetail(
+          ESwapDirectionType.FROM,
+          fromAddressInfo,
+        );
+      mockFetchSwapTokenDetails.mockResolvedValueOnce([
+        {
+          balanceParsed: '1',
+          price: '3000',
+          fiatValue: '3000',
+          reservationValue: '0.001',
+        },
+      ]);
+      await act(load);
+      expect(store.get(swapSelectFromTokenAtom())?.balanceParsed).toBe('1');
+      await act(async () => {
+        await result.current.swapTypeSwitchAction(tab, ethToken.networkId);
+        expect(store.get(swapSelectFromTokenAtom())?.symbol).toBe('WETH');
+        if (viaStock) {
+          await result.current.swapTypeSwitchAction(ESwapTabSwitchType.STOCK);
+        }
+        await result.current.swapTypeSwitchAction(ESwapTabSwitchType.SWAP);
+      });
+      expect(store.get(swapSelectFromTokenAtom())).toMatchObject({
+        ...ethToken,
+        price: '3000',
+      });
+      const restored = store.get(swapSelectFromTokenAtom());
+      expect(restored?.balanceParsed).toBeUndefined();
+      expect(restored?.accountAddress).toBeUndefined();
+      expect(restored?.fiatValue).toBeUndefined();
+      expect(restored?.reservationValue).toBeUndefined();
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+      mockFetchSwapTokenDetails.mockResolvedValueOnce([
+        { balanceParsed: '0.998' },
+      ]);
+      await act(load);
+      expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(2);
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('0.998');
+    },
+  );
+
+  it('keeps the newer details of a token unchanged across TWAP and Swap', async () => {
+    const { store, Wrapper } = createWrapperWithStore((s) => {
+      s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      s.set(swapSelectToTokenAtom(), uniToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    const updated = {
+      ...uniToken,
+      price: '7',
+      balanceParsed: '2',
+      accountAddress: fromAddressInfo.address,
+    };
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        ethToken.networkId,
+      );
+      store.set(swapSelectToTokenAtom(), updated);
+      await result.current.swapTypeSwitchAction(ESwapTabSwitchType.SWAP);
+    });
+    expect(store.get(swapSelectToTokenAtom())).toEqual(updated);
+  });
+
+  it('ignores a late ETH response from before a round trip through TWAP', async () => {
+    const oldDetail = createDeferred<{ balanceParsed: string }[]>();
+    mockFetchSwapTokenDetails.mockReturnValueOnce(oldDetail.promise);
+    const { store, Wrapper } = createWrapperWithStore((s) => {
+      s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      s.set(swapSelectToTokenAtom(), uniToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = result.current.loadSwapSelectTokenDetail(
+        ESwapDirectionType.FROM,
+        fromAddressInfo,
+        true,
+      );
+    });
+    expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        ethToken.networkId,
+      );
+      await result.current.swapTypeSwitchAction(ESwapTabSwitchType.SWAP);
+      oldDetail.resolve([{ balanceParsed: '7' }]);
+      await pending;
+    });
+    expect(store.get(swapSelectTokenDetailFetchingAtom()).from).toBe(false);
+    expect(store.get(swapSelectFromTokenAtom())?.balanceParsed).toBeUndefined();
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+    mockFetchSwapTokenDetails.mockResolvedValueOnce([{ balanceParsed: '5' }]);
+    await act(async () => {
+      await result.current.loadSwapSelectTokenDetail(
+        ESwapDirectionType.FROM,
+        fromAddressInfo,
+      );
+    });
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('5');
+  });
+
+  it('keeps a pending refresh ahead of cached details for an unchanged token', async () => {
+    const pending = createDeferred<{ balanceParsed: string }[]>();
+    mockFetchSwapTokenDetails
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue([{ balanceParsed: '5' }]);
+    const { store, Wrapper } = createWrapperWithStore((s) => {
+      s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      s.set(swapSelectFromTokenAtom(), {
+        ...uniToken,
+        accountAddress: fromAddressInfo.address,
+        balanceParsed: '10',
+      });
+      s.set(swapSelectToTokenAtom(), ethToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    const load = (force: boolean) =>
+      result.current.loadSwapSelectTokenDetail(
+        ESwapDirectionType.FROM,
+        fromAddressInfo,
+        force,
+      );
+    let refresh: Promise<void> | undefined;
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        ethToken.networkId,
+      );
+      refresh = load(true);
+    });
+    expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(ESwapTabSwitchType.SWAP);
+      await load(false);
+      pending.resolve([{ balanceParsed: '7' }]);
+      await refresh;
+    });
+    expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(2);
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('5');
+  });
+
+  it('drops both unowned balances after reversing TWAP and returning via Stock', async () => {
+    const { store, Wrapper } = createWrapperWithStore((s) => {
+      s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      s.set(swapSelectToTokenAtom(), uniToken);
+      s.set(swapNetworks(), (networks) =>
+        networks.map((network) => ({ ...network, supportStock: true })),
+      );
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.TWAP,
+        ethToken.networkId,
+      );
+      // Cold start can populate balances before the first detail request.
+      store.set(swapSelectedFromTokenBalanceAtom(), '0');
+      store.set(swapSelectedToTokenBalanceAtom(), '2');
+      result.current.alternationToken();
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('2');
+      expect(
+        store.get(swapSelectedTokenBalanceMetaAtom()).from.tokenKey,
+      ).toBeUndefined();
+      await result.current.swapTypeSwitchAction(ESwapTabSwitchType.STOCK);
+      await result.current.selectStockExecutionTokens({
+        fromToken: usdcToken,
+        toToken: appleStockToken,
+        syncId: 1,
+      });
+      await result.current.swapTypeSwitchAction(ESwapTabSwitchType.SWAP);
+    });
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(ethToken);
+    expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+    expect(store.get(swapSelectedToTokenBalanceAtom())).toBe('');
+    const reload = () =>
+      result.current.loadSwapSelectTokenDetail(
+        ESwapDirectionType.FROM,
+        fromAddressInfo,
+        true,
+      );
+    mockFetchSwapTokenDetails
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ balanceParsed: '8' }]);
+    await act(reload);
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+    await act(reload);
+    expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('8');
+  });
+
   it('does not let the ordinary Swap balance loader run for Stock tokens', async () => {
     const { store, Wrapper } = createWrapperWithStore((storeInstance) => {
       storeInstance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
@@ -7173,6 +7596,8 @@ describe('useSwapActions', () => {
         instance.set(swapTypeSwitchAtom(), ESwapTabSwitchType.STOCK);
         instance.set(swapSelectFromTokenAtom(), usdcToken);
         instance.set(swapSelectToTokenAtom(), appleStockToken);
+        instance.set(swapSelectedFromTokenBalanceAtom(), '2');
+        instance.set(swapSelectedToTokenBalanceAtom(), '0');
         instance.set(swapSelectedTokensColdStartContextAtom(), {
           accountKey: 'test-account',
           networkId: 'evm--56',
@@ -7196,6 +7621,8 @@ describe('useSwapActions', () => {
       );
 
       expect(store.get(swapTypeSwitchAtom())).toBe(ESwapTabSwitchType.SWAP);
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+      expect(store.get(swapSelectedToTokenBalanceAtom())).toBe('');
       if (initializeSwapDefaultsFromHome) {
         expect(store.get(swapSelectFromTokenAtom())).toBeUndefined();
         expect(store.get(swapSelectToTokenAtom())).toBeUndefined();
@@ -7356,6 +7783,10 @@ describe('useSwapActions', () => {
     });
 
     expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('0.1724');
+    expect(store.get(swapSelectedTokenBalanceMetaAtom()).from).toEqual({
+      tokenKey: getTokenIdentityKey(bnbToken),
+      unverified: true,
+    });
     expect(store.get(swapStockSelectedFromTokenBalanceAtom())).toBe('');
     expect(store.get(swapActiveSelectedFromTokenBalanceAtom())).toBe('');
 
@@ -9017,6 +9448,9 @@ describe('useSwapActions', () => {
       );
     });
     await waitFor(() => expect(mockCloseApproving).toHaveBeenCalledTimes(1));
+    expect(
+      store.get(swapQuoteActionLockAtom()).streamStartedAt,
+    ).toBeUndefined();
     const firstQuoteRequestId = store.get(
       swapQuoteActionLockAtom(),
     ).quoteRequestId;
@@ -9035,6 +9469,10 @@ describe('useSwapActions', () => {
     const currentQuoteRequestId = store.get(
       swapQuoteActionLockAtom(),
     ).quoteRequestId;
+    const streamStartedAt = store.get(
+      swapQuoteActionLockAtom(),
+    ).streamStartedAt;
+    expect(streamStartedAt).toEqual(expect.any(Number));
 
     await act(async () => {
       resolveFirstCloseApproving?.();
@@ -9042,6 +9480,9 @@ describe('useSwapActions', () => {
     });
 
     expect(currentQuoteRequestId).not.toBe(firstQuoteRequestId);
+    expect(store.get(swapQuoteActionLockAtom()).streamStartedAt).toBe(
+      streamStartedAt,
+    );
     expect(mockFetchQuotesEvents).toHaveBeenCalledTimes(1);
     expect(mockFetchQuotesEvents).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -12580,8 +13021,88 @@ describe('Recent trades attribution', () => {
       platformEnv.isNative = false;
     }
   });
+});
 
-  it('switches into TWAP on a supported network and isolates TWAP from SSE quoteAction', async () => {
+describe('TWAP tab transitions', () => {
+  it.each([
+    { balance: '0', viaStock: false },
+    { balance: '0.02468', viaStock: false },
+    { balance: '0.02468', viaStock: true },
+  ])(
+    'discards WETH balance $balance before ETH Max can read it (via Stock: $viaStock)',
+    async ({ balance, viaStock }) => {
+      const accountAddress = '0x1111111111111111111111111111111111111111';
+      const toMeta = {
+        ...buildSwapBalanceOwner({ token: uniToken, accountAddress }),
+        unverified: false,
+      };
+      const { store, Wrapper } = createWrapperWithStore((s) => {
+        // Keep ETH supported on Stock so its network filter cannot clear
+        // the WETH balance before we exercise the return to Swap.
+        s.set(swapNetworks(), (networks) =>
+          networks.map((network) =>
+            network.networkId === ethToken.networkId
+              ? { ...network, supportStock: true }
+              : network,
+          ),
+        );
+        s.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+        s.set(swapSelectToTokenAtom(), uniToken);
+        s.set(swapSelectedFromTokenBalanceAtom(), '0.05447');
+        s.set(swapSelectedToTokenBalanceAtom(), '12');
+        s.set(swapSelectedTokenBalanceMetaAtom(), {
+          from: {
+            ...buildSwapBalanceOwner({ token: ethToken, accountAddress }),
+            unverified: false,
+          },
+          to: toMeta,
+        });
+      });
+      const { result } = renderHook(() => useSwapActions().current, {
+        wrapper: Wrapper,
+      });
+      await act(async () => {
+        await result.current.swapTypeSwitchAction(
+          ESwapTabSwitchType.TWAP,
+          ethToken.networkId,
+        );
+      });
+      const token = store.get(swapSelectFromTokenAtom());
+      expect(token?.symbol).toBe('WETH');
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+      expect(store.get(swapSelectedTokenBalanceMetaAtom()).from).toEqual(
+        EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
+      );
+      expect(store.get(swapSelectedToTokenBalanceAtom())).toBe('12');
+      await act(async () => {
+        store.set(swapSelectedFromTokenBalanceAtom(), balance);
+        store.set(swapSelectedTokenBalanceMetaAtom(), {
+          from: {
+            ...buildSwapBalanceOwner({ token, accountAddress }),
+            unverified: false,
+          },
+          to: toMeta,
+        });
+        if (viaStock) {
+          await result.current.swapTypeSwitchAction(ESwapTabSwitchType.STOCK);
+          expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe(balance);
+        }
+        await result.current.swapTypeSwitchAction(
+          ESwapTabSwitchType.SWAP,
+          ethToken.networkId,
+        );
+      });
+      expect(store.get(swapSelectFromTokenAtom())).toEqual(ethToken);
+      expect(store.get(swapSelectedFromTokenBalanceAtom())).toBe('');
+      expect(store.get(swapSelectedToTokenBalanceAtom())).toBe('12');
+      expect(store.get(swapSelectedTokenBalanceMetaAtom())).toEqual({
+        from: EMPTY_SWAP_SELECTED_TOKEN_BALANCE_META,
+        to: toMeta,
+      });
+    },
+  );
+
+  it('isolates TWAP from SSE quotes and restores the original network and amount on return', async () => {
     const { store, Wrapper } = createWrapperWithStore((currentStore) => {
       currentStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
       currentStore.set(swapSelectFromTokenAtom(), bnbToken);
@@ -12610,6 +13131,7 @@ describe('Recent trades attribution', () => {
     });
 
     await act(async () => {
+      store.set(swapFromTokenAmountAtom(), { value: '1', isInput: true });
       await result.current.quoteAction(
         { key: ESwapSlippageSegmentKey.AUTO, value: 0.5 },
         '0x1111111111111111111111111111111111111111',
@@ -12620,6 +13142,21 @@ describe('Recent trades attribution', () => {
       );
     });
     expect(mockFetchQuotesEvents).not.toHaveBeenCalled();
+
+    await act(async () => {
+      store.set(swapSelectedToTokenBalanceAtom(), '42');
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.SWAP,
+        'evm--1',
+      );
+    });
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(bnbToken);
+    expect(store.get(swapSelectToTokenAtom())).toEqual(usdtToken);
+    expect(store.get(swapSelectedToTokenBalanceAtom())).toBe('');
+    expect(store.get(swapFromTokenAmountAtom())).toEqual({
+      value: '25',
+      isInput: true,
+    });
   });
 
   it('populates default WETH/USDC pair when switching into TWAP with empty tokens or native ETH fromToken', async () => {
@@ -12673,6 +13210,42 @@ describe('Recent trades attribution', () => {
         isNative: false,
       }),
     );
+    expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.SWAP,
+        ethToken.networkId,
+      );
+    });
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(ethToken);
+    expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
+  });
+
+  it.each([
+    { first: ESwapTabSwitchType.TWAP, next: ESwapTabSwitchType.STOCK },
+    { first: ESwapTabSwitchType.TWAP, next: ESwapTabSwitchType.LIMIT },
+    { first: ESwapTabSwitchType.LIMIT, next: ESwapTabSwitchType.TWAP },
+    { first: ESwapTabSwitchType.STOCK, next: ESwapTabSwitchType.TWAP },
+  ])('keeps the market pair across $first → $next', async ({ first, next }) => {
+    const { store, Wrapper } = createWrapperWithStore((currentStore) => {
+      currentStore.set(swapTypeSwitchAtom(), ESwapTabSwitchType.SWAP);
+      currentStore.set(swapSelectFromTokenAtom(), ethToken);
+      currentStore.set(swapSelectToTokenAtom(), uniToken);
+    });
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+
+    await act(async () => {
+      await result.current.swapTypeSwitchAction(first, ethToken.networkId);
+      await result.current.swapTypeSwitchAction(next, ethToken.networkId);
+      await result.current.swapTypeSwitchAction(
+        ESwapTabSwitchType.SWAP,
+        ethToken.networkId,
+      );
+    });
+    expect(store.get(swapSelectFromTokenAtom())).toEqual(ethToken);
     expect(store.get(swapSelectToTokenAtom())).toEqual(uniToken);
   });
 });

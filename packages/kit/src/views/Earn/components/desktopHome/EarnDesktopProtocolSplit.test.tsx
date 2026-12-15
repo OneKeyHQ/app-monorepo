@@ -159,3 +159,21 @@ it('leaves an Escape that ends an IME composition to the input, and folds the ca
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(card()).toBeNull();
 });
+
+// QA 106: the bar had a card of its own over it, which covered the row above
+// and jumped sides as the pointer crossed from the bar to the legend
+it('shows a share one card, under its legend entry, from the bar too', () => {
+  render(<ProtocolSplit shares={shares} />);
+  const entry = screen.getByTestId('earn-split-entry-morpho');
+  const segment = screen.getByTestId('earn-split-segment-morpho');
+
+  fireEvent.mouseEnter(segment);
+  expect(screen.getAllByTestId('split-card')).toHaveLength(1);
+  expect(card()?.previousElementSibling).toBe(entry);
+
+  // Crossing from the bar to the entry keeps that card where it is
+  fireEvent.mouseLeave(segment);
+  fireEvent.mouseEnter(entry);
+  expect(screen.getAllByTestId('split-card')).toHaveLength(1);
+  expect(card()?.previousElementSibling).toBe(entry);
+});

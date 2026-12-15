@@ -28,6 +28,7 @@ import { resolveDottedSliderColor } from './dottedSliderUtils';
 
 export interface IDottedSliderProps extends ISegmentSliderProps {
   activeColor?: string;
+  dimWhenDisabled?: boolean;
   fillColors: [string, string, string];
   fillBackgroundColor?: string;
   onSlideCancel?: () => void;
@@ -106,6 +107,7 @@ function DottedSliderComponent({
   min = 0,
   max = 100,
   disabled = false,
+  dimWhenDisabled = true,
   showBubble = true,
   alignSegmentMarksToIntegerValues = false,
   centerOrigin = false,
@@ -500,14 +502,14 @@ function DottedSliderComponent({
       cursor: disabled ? 'not-allowed' : 'pointer',
       userSelect: 'none',
       touchAction: 'none',
-      opacity: disabled ? 0.5 : 1,
+      opacity: disabled && dimWhenDisabled ? 0.5 : 1,
       outline: focusVisible ? `2px solid ${borderActive}` : 'none',
       outlineOffset: 2,
       borderRadius: 4,
       transform: `scale(${1 + Number(active) * (DOTTED_ACTIVE_SCALE - 1)})`,
       transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
     }),
-    [disabled, focusVisible, borderActive, active],
+    [disabled, dimWhenDisabled, focusVisible, borderActive, active],
   );
 
   const trackStyle = useMemo<CSSProperties>(

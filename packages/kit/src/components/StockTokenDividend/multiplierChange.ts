@@ -159,3 +159,24 @@ export function isNonDividendMultiplierChange(
     reason === 'reverse_split'
   );
 }
+
+const SHARE_RATIO_DECIMALS = 6;
+const SHARE_RATIO_STEP = new BigNumber(1)
+  .shiftedBy(-SHARE_RATIO_DECIMALS)
+  .toFixed();
+
+/**
+ * A shares-per-token ratio or multiplier, which arrive with up to 18
+ * decimals, at most six decimals. A positive one too small for them reads as
+ * below the smallest step rather than as zero.
+ */
+export function formatStockShareRatio(value: BigNumber.Value) {
+  const ratio = new BigNumber(value);
+  if (!ratio.isFinite()) {
+    return undefined;
+  }
+  const rounded = ratio.decimalPlaces(SHARE_RATIO_DECIMALS);
+  return ratio.gt(0) && rounded.isZero()
+    ? `<${SHARE_RATIO_STEP}`
+    : rounded.toFixed();
+}

@@ -6,23 +6,16 @@ Pre-release validation: displays the changeset since the last release so the tea
 
 ### 1. Detect release branch
 
-Use the **Release Branch Detection** logic from SKILL.md:
-
-1. If already on a `release/v*` branch → use it directly
-2. Otherwise → find the latest `release/v*` from remote (excluding `mock` branches)
-3. Confirm with the user before proceeding
-
-If not on the release branch, offer to switch:
-
-> "You're on `$current_branch`, but the release branch is `$RELEASE_BRANCH`. Switch now? (y/n)"
-
-If yes, run `git checkout $RELEASE_BRANCH`.
+Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared)
+and retain `PR_REPO`, `BASE_REMOTE`, `BASE_REF` and `X_REF`.
 
 ### 2. Fetch latest
 
 ```bash
-git fetch origin "$RELEASE_BRANCH" x
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF" "refs/heads/x:$X_REF"
 ```
+
+Stop if the fetch fails.
 
 ## Check 1: Changeset Since Last Release
 
@@ -32,18 +25,12 @@ Shows what changed since the last published release for smoke testing scope and 
 
 Two baselines are needed to show both full and incremental views:
 
-1. **App Shell tag** — the starting point of this release branch:
-
-```bash
-# Extract version from RELEASE_BRANCH (e.g., "release/v6.1.0" → "6.1.0")
-VERSION="${RELEASE_BRANCH#release/v}"
-tag_sha=$(git rev-parse "v${VERSION}")
-```
+1. **App Shell tag** — use the fetched `tag_sha` from the shared workflow.
 
 2. **Last bundle release** — read `RELEASES.json` from the release branch:
 
 ```bash
-git show "$RELEASE_BRANCH:RELEASES.json" 2>/dev/null
+git show "$BASE_REF:RELEASES.json" 2>/dev/null
 ```
 
 Parse the JSON and get the `commit` field from the entry with the highest `seq`. If the file doesn't exist or is empty (first bundle release), `last_release_sha` is the same as `tag_sha`.
@@ -54,19 +41,19 @@ Display both views — full (since tag) and incremental (since last bundle relea
 
 ```bash
 # === Full changeset (tag → HEAD) ===
-git log $tag_sha..$RELEASE_BRANCH --oneline
-git diff --stat $tag_sha..$RELEASE_BRANCH
+git log "$tag_sha..$BASE_REF" --oneline
+git diff --stat "$tag_sha..$BASE_REF"
 
 # === Incremental changeset (last release → HEAD) ===
 # Only show if last_release_sha != tag_sha (i.e., not the first release)
-git log $last_release_sha..$RELEASE_BRANCH --oneline
-git diff --stat $last_release_sha..$RELEASE_BRANCH
+git log "$last_release_sha..$BASE_REF" --oneline
+git diff --stat "$last_release_sha..$BASE_REF"
 ```
 
 ### Generate GitHub compare links
 
 ```bash
-repo_url=$(git remote get-url origin | sed 's/git@github.com:/https:\/\/github.com\//' | sed 's/\.git$//')
+repo_url="https://github.com/$PR_REPO"
 
 # Full: tag → release branch
 echo "${repo_url}/compare/${tag_sha}...${RELEASE_BRANCH}"
@@ -90,11 +77,11 @@ Extract from both ranges:
 
 ```bash
 # Full (all PRs since tag)
-git log $tag_sha..$RELEASE_BRANCH --format="%s" | grep -oE '#[0-9]+' | sort -u
+git log "$tag_sha..$BASE_REF" --format="%s" | grep -oE '#[0-9]+' | sort -u
 
 # Incremental (new PRs since last release, only if applicable)
 if [ "$last_release_sha" != "$tag_sha" ]; then
-  git log $last_release_sha..$RELEASE_BRANCH --format="%s" | grep -oE '#[0-9]+' | sort -u
+  git log "$last_release_sha..$BASE_REF" --format="%s" | grep -oE '#[0-9]+' | sort -u
 fi
 ```
 
@@ -106,7 +93,7 @@ Show commits on the release branch that have not yet been synced to `x`. This is
 # Commits on release not reachable from x
 # Note: after rebase sync, patch-ids match but SHAs differ,
 # so use git cherry for patch-level comparison
-git cherry x "$RELEASE_BRANCH" | grep '^+' | wc -l
+git cherry "$X_REF" "$BASE_REF" | grep '^+' | wc -l
 ```
 
 If count > 0:

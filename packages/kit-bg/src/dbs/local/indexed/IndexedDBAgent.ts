@@ -15,6 +15,7 @@ import type {
   IndexedDBPromised,
   IndexedDBTransactionPromised,
 } from '@onekeyhq/shared/src/IndexedDBPromised';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import dbPerfMonitor from '@onekeyhq/shared/src/utils/debug/dbPerfMonitor';
 import { noopObject } from '@onekeyhq/shared/src/utils/miscUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
@@ -65,6 +66,9 @@ import type {
   ILocalDBWithTransactionOptions,
   ILocalDBWithTransactionTask,
 } from '../types';
+
+const TX_INACTIVE_LOG_COOLDOWN_MS = 10_000;
+const txInactiveLastLoggedAt = new Map<string, number>();
 
 export class IndexedDBAgent extends LocalDbAgentBase implements ILocalDBAgent {
   constructor(buckets: IIndexedBucketsMap) {
@@ -474,6 +478,64 @@ export class IndexedDBAgent extends LocalDbAgentBase implements ILocalDBAgent {
         abortError = error2;
         observe?.('transaction_abort_failed', error2);
       } finally {
+        const isTransactionInactiveError = (err: unknown): boolean => {
+          if (!err || typeof err !== 'object') {
+            return false;
+          }
+          const { name, message } = err as {
+            name?: unknown;
+            message?: unknown;
+          };
+          if (name === 'TransactionInactiveError') {
+            return true;
+          }
+          return (
+            typeof message === 'string' &&
+            (message.includes('TransactionInactiveError') ||
+              message.includes('transaction has finished') ||
+              message.includes('transaction is not active'))
+          );
+        };
+        if (
+          isTransactionInactiveError(error) ||
+          isTransactionInactiveError(abortError)
+        ) {
+          const errObj = error as
+            | { name?: string; message?: string; stack?: string }
+            | undefined;
+          const abortObj = abortError as
+            | { name?: string; message?: string }
+            | undefined;
+          const dedupeKey = `${String(bucketName)}:${errObj?.name ?? 'Unknown'}`;
+          const now = Date.now();
+          const lastLoggedAt = txInactiveLastLoggedAt.get(dedupeKey);
+          if (
+            lastLoggedAt === undefined ||
+            now - lastLoggedAt >= TX_INACTIVE_LOG_COOLDOWN_MS
+          ) {
+            if (txInactiveLastLoggedAt.size >= 32) {
+              txInactiveLastLoggedAt.clear();
+            }
+            txInactiveLastLoggedAt.set(dedupeKey, now);
+            const logPayload = [
+              `[IndexedDB] TransactionInactiveError in withTransaction`,
+              `bucket=${String(bucketName)}`,
+              `readOnly=${Boolean(options?.readOnly)}`,
+              `error=${errObj?.name ?? 'Unknown'}: ${errObj?.message ?? String(error)}`,
+              abortObj
+                ? `abortError=${abortObj.name ?? 'Unknown'}: ${abortObj.message ?? String(abortError)}`
+                : '',
+              errObj?.stack ? `stack=${errObj.stack.slice(0, 1200)}` : '',
+            ]
+              .filter(Boolean)
+              .join(' | ');
+            try {
+              defaultLogger.app.error.log(logPayload);
+            } catch {
+              // Ignore logger errors during transaction rollback.
+            }
+          }
+        }
         if (!observe && process.env.NODE_ENV !== 'production') {
           const isRecordNotFoundError =
             error instanceof LocalDBRecordNotFoundError ||

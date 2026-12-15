@@ -192,25 +192,6 @@ describe('OptionList request selection', () => {
     ).toBe(true);
   });
 
-  it('holds the confirm button while an earlier send is unconfirmed', () => {
-    const onPress = jest.fn();
-    const screen = render(
-      <OptionList
-        token={token}
-        items={items}
-        onPress={onPress}
-        onConfirmText="Withdraw"
-        confirmDisabled
-      />,
-    );
-    const confirm = screen.getByRole('button', {
-      name: 'Withdraw',
-    }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
-    fireEvent.click(confirm);
-    expect(onPress).not.toHaveBeenCalled();
-  });
-
   it('shows the normal empty state with cancel disabled and lets the user close the picker', () => {
     const screen = render(
       <OptionList

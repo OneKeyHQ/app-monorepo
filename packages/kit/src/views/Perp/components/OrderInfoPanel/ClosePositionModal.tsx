@@ -22,6 +22,7 @@ import {
   usePerpsAllMidsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { getPerpsActiveAccountChangedMessage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/config';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -347,6 +348,16 @@ const ClosePositionForm = memo(
           return;
         }
 
+        const expectedSigner = hyperliquidActions.current.getOrderSigner();
+        if (!expectedSigner) {
+          Toast.error({ title: getPerpsActiveAccountChangedMessage() });
+          return;
+        }
+        const context = {
+          tradingUiMode,
+          expectedAccountAddress,
+          expectedSigner,
+        };
         if (formData.type === 'market') {
           const latestMidPrice =
             await backgroundApiProxy.serviceHyperliquid.getMarketOrderReferencePrice(
@@ -371,7 +382,7 @@ const ClosePositionForm = memo(
                 midPx: latestMidPrice,
               },
             ],
-            { tradingUiMode, expectedAccountAddress },
+            context,
           );
         } else {
           const limitPriceBN = new BigNumber(formData.limitPrice || '0');
@@ -393,7 +404,7 @@ const ClosePositionForm = memo(
                 limitPx: formData.limitPrice,
               },
             ],
-            { tradingUiMode, expectedAccountAddress },
+            context,
           );
         }
 

@@ -1,8 +1,8 @@
 ---
 name: 1k-address-pr-review
-description: Triage and fix PR review findings without patch-spinning or UI/flow scope creep (plan-first, refactor gate, yarn check:bloat).
+description: Triage and fix PR review findings without patch-spinning or scope creep (plan-first, refactor gate, check:bloat).
 disable-model-invocation: true
-allowed-tools: Bash(git:*), Bash(gh:*), Bash(yarn check:bloat*), Read, Grep, Glob, Edit, Write, Agent
+allowed-tools: Read, Grep, Glob
 ---
 
 # Address PR Review Findings
@@ -156,7 +156,7 @@ After the user confirms:
    - If it exits `2` (`REFACTOR_REQUIRED`) — STOP immediately, report the exact metrics to the user, and propose a boundary/state-machine refactor. Never game the gate by mechanically splitting functions or self-applying the `bloat-reviewed` label.
    - If it emits `[SCOPE_CREEP_WARN]` — verify whether UI overlays or new i18n keys were explicitly approved; if not, revert them and move the item to `Needs Decision`.
 4. **Validate** — run targeted tests and `yarn agent:check --profile commit` (when modifying code).
-5. **GitHub Writeback (Opt-in Only)** — never post replies or resolve threads automatically. Only when the user explicitly asks to reply/resolve on GitHub, show the planned replies first and execute after confirmation.
+5. **GitHub Writeback (Opt-in Only)** — never post replies or resolve threads automatically. Treat reply and resolution as separate permissions. Show proposed replies for confirmation unless the user has already approved them. For code fixes, verify the pushed PR head contains the validated commit before reporting a fix or resolving. Leave the thread open on push or reply failure.
 
 ## Verification Checklist
 

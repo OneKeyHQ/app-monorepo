@@ -140,6 +140,7 @@ export function useOneKeyAuth() {
       toOneKeyIdPageOnLoginSuccess,
       keepFreeTrialPendingAction,
       freeTrialFeatureId,
+      resolveOnPresentation,
       renderContent,
     }: {
       toOneKeyIdPageOnLoginSuccess?: boolean;
@@ -148,6 +149,8 @@ export function useOneKeyAuth() {
       keepFreeTrialPendingAction?: boolean;
       // Analytics only, carried to the expand tab on the popup hand-off.
       freeTrialFeatureId?: IPrimeFreeTrialFeatureId;
+      // A queued notification is delivered when the login prompt opens.
+      resolveOnPresentation?: boolean;
       renderContent: (params: {
         onComplete: () => Promise<void>;
         onLoginSuccess: () => Promise<void>;
@@ -276,6 +279,9 @@ export function useOneKeyAuth() {
         };
 
         showLoginDialog();
+        if (resolveOnPresentation) {
+          resolve();
+        }
       });
     },
     [toOneKeyIdPage],
@@ -287,6 +293,7 @@ export function useOneKeyAuth() {
       toOneKeyIdPageOnLoginSuccess,
       keepFreeTrialPendingAction,
       freeTrialFeatureId,
+      resolveOnPresentation,
     }: {
       successToastMessage?: string;
       toOneKeyIdPageOnLoginSuccess?: boolean;
@@ -294,6 +301,7 @@ export function useOneKeyAuth() {
       // The Prime free trial that asked for this login: the dialog shows its
       // free use copy and a way to Prime.
       freeTrialFeatureId?: IPrimeFreeTrialFeatureId;
+      resolveOnPresentation?: boolean;
     } = {}) => {
       let localKeylessLoginPrepareResult: IOneKeyIdLoginWithLocalKeylessPrepareResult;
       let localKeylessLoginPrepareErrorMessage: string | undefined;
@@ -327,6 +335,7 @@ export function useOneKeyAuth() {
         toOneKeyIdPageOnLoginSuccess,
         keepFreeTrialPendingAction,
         freeTrialFeatureId,
+        resolveOnPresentation,
         renderContent: ({
           onComplete,
           onLoginSuccess,

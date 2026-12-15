@@ -714,6 +714,7 @@ function useMultiLineAddressValidation(
                     await backgroundApiProxy.serviceAddressBook.findItem({
                       networkId: isEvmNetwork ? undefined : selectedNetworkId,
                       address: trimmedAddress,
+                      strictAddressMatch: true,
                     });
                   return {
                     index,

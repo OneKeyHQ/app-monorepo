@@ -472,11 +472,13 @@ actor MarketWidgetService {
     let end = floor(now.timeIntervalSince1970)
     let start = end - Double(simpleDayWindow(for: asset))
     let firstAllowed = asset.kind == .asset ? start : start - MarketWidgetQuote.simpleDayBucketSeconds
+    // Exclude still-open 5m buckets so stale/incomplete tail candles never enter the chart cache.
+    let lastClosed = end - MarketWidgetQuote.simpleDayBucketSeconds
     var timestamps = Set<Double>()
     let points = values.compactMap { point -> MarketWidgetChartPoint? in
       guard let close = point.c.value, let number = Double(close), number.isFinite, number > 0,
             point.t.isFinite, point.t >= firstAllowed,
-            point.t <= end, timestamps.insert(point.t).inserted else { return nil }
+            point.t <= lastClosed, timestamps.insert(point.t).inserted else { return nil }
       return .init(timestamp: point.t, value: number)
     }.sorted { $0.timestamp < $1.timestamp }
     guard points.count >= 2 else { throw MarketWidgetError.invalidResponse }

@@ -18,6 +18,7 @@ import type {
   ITradingViewNativeChartType,
   ITradingViewNativeDrawingToolsCollapse,
   ITradingViewNativeInitialRightOffset,
+  ITradingViewNativeLiquidationMapHover,
   ITradingViewNativePriceSelection,
   ITradingViewNativeReferenceLineAction,
 } from './types';
@@ -71,6 +72,10 @@ export interface ITradingViewNativeChartProps {
   onReferenceLineAction?: (
     action: ITradingViewNativeReferenceLineAction,
   ) => Promise<void>;
+  /** Web only: the liquidation map range under the pointer, or null. */
+  onLiquidationMapHover?: (
+    hover: ITradingViewNativeLiquidationMapHover | null,
+  ) => void;
   chartSettings: ITradingViewNativeChartSettings;
   chartType: ITradingViewNativeChartType;
   chartPictureVersion: number;
@@ -103,6 +108,11 @@ export interface ITradingViewNativeChartProps {
   initialZoomScale?: number;
   defaultPriceRangeScale?: number;
   isSwitchingInterval: boolean;
+  /**
+   * What the chart shows is still on its way: its candles, under the page's
+   * loading state, or those of a symbol compared on it.
+   */
+  isLoading?: boolean;
   isMobileLayout?: boolean;
   resizesWithSubIndicatorPanes?: boolean;
   locale: string;
@@ -135,6 +145,11 @@ export interface ITradingViewNativeChartProps {
   ) => void;
   candleLabels: ITradingViewNativeCandleLabels;
   points: IMarketTokenKLineDataPoint[];
+  /**
+   * The price of the last trade. Averaged candles close away from it, and a
+   * liquidation map measures from the traded price.
+   */
+  lastTradedPrice?: number;
   /**
    * The feed sends zero for a bar it has no volume for, as stock feeds do
    * after hours. The candle summary then reads a zero as not reported.

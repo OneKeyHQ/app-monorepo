@@ -30,3 +30,10 @@ export function isHTMLElement(value: unknown): value is HTMLElement {
   const view = getNodeWindow(value);
   return view ? value instanceof view.HTMLElement : false;
 }
+
+export function isHTMLCanvasElement(
+  value: unknown,
+): value is HTMLCanvasElement {
+  const view = getNodeWindow(value);
+  return view ? value instanceof view.HTMLCanvasElement : false;
+}
