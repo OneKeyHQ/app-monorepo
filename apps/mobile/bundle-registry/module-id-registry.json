@@ -25081,6 +25081,7 @@
     "packages/kit/src/views/Discovery/config/TabList.constants.ts": 19399,
     "packages/kit/src/views/Discovery/config/webviewAliveLimit.native.ts": 17952,
     "packages/kit/src/views/Discovery/hooks/useBannerData.ts": 1864,
+    "packages/kit/src/views/Discovery/hooks/useBannerFrame.ts": 10995,
     "packages/kit/src/views/Discovery/hooks/useBrowserOptionsAction.tsx": 22147,
     "packages/kit/src/views/Discovery/hooks/useDAppNotifyChanges.ts": 22056,
     "packages/kit/src/views/Discovery/hooks/useDiscoveryMessageHandler.ts": 9180,
