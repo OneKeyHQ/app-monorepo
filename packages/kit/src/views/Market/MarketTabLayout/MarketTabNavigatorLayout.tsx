@@ -7,8 +7,9 @@ import {
   useRoute,
 } from '@react-navigation/native';
 import { StyleSheet, useWindowDimensions } from 'react-native';
+import Animated from 'react-native-reanimated';
 
-import { XStack, YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
+import { YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -28,6 +29,7 @@ import {
   MarketSideListContext,
   MarketTwoColumnContext,
 } from './MarketTwoColumnContext';
+import { useListPush } from './useListPush';
 
 import type { IMarketShownScreen } from './marketTabLayoutState';
 import type { NavigationProp } from '@react-navigation/core';
@@ -45,6 +47,10 @@ const MarketSideList = LazyLoadPage(
   true,
   null,
 );
+
+const styles = StyleSheet.create({
+  columns: { flex: 1, flexDirection: 'row' },
+});
 
 // The native stack reports every screen it shows. The timeout only guards
 // against a report that never comes, so the screen cannot stay hidden.
@@ -148,33 +154,55 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     [isFullscreen, isTwoColumnDetail],
   );
 
+  const listWidth = getMarketSideListWidth(windowWidth);
+  const { isDetailWide, pushStyle, handleDetailLayout } = useListPush({
+    isTwoColumnDetail,
+    isFullscreen,
+    isChartFullscreen,
+    listWidth,
+    windowWidth,
+  });
+  let detailWidth: number | '100%' = '100%';
+  if (isTwoColumnDetail) {
+    detailWidth = isDetailWide ? windowWidth : windowWidth - listWidth;
+  }
+
   return (
-    <XStack flex={1}>
-      {/* Mounted while the detail is full screen so collapsing it is
-          instant. */}
-      {isTwoColumnDetail && topDescriptor ? (
+    <YStack flex={1} overflow="hidden">
+      <Animated.View style={[styles.columns, pushStyle]}>
+        {/* Kept beside the full screen detail, off the window, so it can
+            slide back in. */}
+        {isTwoColumnDetail && topDescriptor ? (
+          <YStack
+            width={listWidth}
+            flexShrink={0}
+            overflow="hidden"
+            borderRightWidth={StyleSheet.hairlineWidth}
+            borderRightColor="$borderSubdued"
+            accessibilityElementsHidden={!showList}
+          >
+            {/* The list navigates as the detail beside it, so opening a token
+                there replaces that detail. */}
+            <NavigationContext.Provider value={topDescriptor.navigation}>
+              <NavigationRouteContext.Provider value={topDescriptor.route}>
+                <MarketSideListContext.Provider value>
+                  <MarketSideList />
+                </MarketSideListContext.Provider>
+              </NavigationRouteContext.Provider>
+            </NavigationContext.Provider>
+          </YStack>
+        ) : null}
         <YStack
-          width={showList ? getMarketSideListWidth(windowWidth) : 0}
-          overflow="hidden"
-          borderRightWidth={showList ? StyleSheet.hairlineWidth : 0}
-          borderRightColor="$borderSubdued"
+          width={detailWidth}
+          flexShrink={0}
+          opacity={isSwitchingColumns ? 0 : 1}
+          onLayout={handleDetailLayout}
         >
-          {/* The list navigates as the detail beside it, so opening a token
-              there replaces that detail. */}
-          <NavigationContext.Provider value={topDescriptor.navigation}>
-            <NavigationRouteContext.Provider value={topDescriptor.route}>
-              <MarketSideListContext.Provider value>
-                <MarketSideList />
-              </MarketSideListContext.Provider>
-            </NavigationRouteContext.Provider>
-          </NavigationContext.Provider>
+          <MarketTwoColumnContext.Provider value={twoColumnContext}>
+            {children}
+          </MarketTwoColumnContext.Provider>
         </YStack>
-      ) : null}
-      <YStack flex={1} opacity={isSwitchingColumns ? 0 : 1}>
-        <MarketTwoColumnContext.Provider value={twoColumnContext}>
-          {children}
-        </MarketTwoColumnContext.Provider>
-      </YStack>
-    </XStack>
+      </Animated.View>
+    </YStack>
   );
 };
