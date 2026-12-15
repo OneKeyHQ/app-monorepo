@@ -4,7 +4,7 @@ import BigNumber from 'bignumber.js';
 import { cloneDeep } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import type { IKeyOfIcons, IToastAction } from '@onekeyhq/components';
+import type { IToastAction } from '@onekeyhq/components';
 import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
 import {
@@ -12,6 +12,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
@@ -23,9 +24,9 @@ import notificationsUtils from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import {
+import type {
   ENotificationPushTopicTypes,
-  type INotificationPushMessageInfo,
+  INotificationPushMessageInfo,
 } from '@onekeyhq/shared/types/notification';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import {
@@ -50,13 +51,7 @@ import {
 import { isSwapApprovalFlowActive } from '../../../views/Swap/hooks/swapNavigationUtils';
 import { handleSwapNavigation } from '../../../views/Swap/hooks/useSwapNavigation';
 
-const NOTIFICATION_TOPIC_ICONS: Partial<
-  Record<ENotificationPushTopicTypes, IKeyOfIcons>
-> = {
-  [ENotificationPushTopicTypes.accountActivity]: 'SwitchHorOutline',
-  [ENotificationPushTopicTypes.coinPriceAlert]: 'ChartTrendingUpOutline',
-  [ENotificationPushTopicTypes.system]: 'SpeakerPromoteOutline',
-};
+import { getNotificationBadgeIcon } from './notificationBadgeIcon';
 
 const InAppNotification = () => {
   const [
@@ -556,12 +551,18 @@ const InAppNotification = () => {
         }
       }
 
+      // The event's icon is the thumbnail URL. The badge uses an app icon name.
+      const { icon, source, fallbackReason } = getNotificationBadgeIcon(
+        remotePushMessageInfo?.extras,
+      );
+      defaultLogger.notification.common.pushBadgeIconSelected({
+        source,
+        fallbackReason,
+      });
       const toast = Toast.notification({
         title,
         message: description,
-        // The push image shows once, as the thumbnail; the badge keeps the
-        // topic icon. `icon` of the event is that image URL, not an icon name.
-        icon: topicType ? NOTIFICATION_TOPIC_ICONS[topicType] : undefined,
+        icon,
         duration: 10 * 1000,
         imageUri: remotePushMessageInfo?.extras?.image,
         actions: earnAction,
