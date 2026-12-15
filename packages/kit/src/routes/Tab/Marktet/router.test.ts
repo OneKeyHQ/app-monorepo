@@ -109,3 +109,36 @@ describe('marketRouters push animation', () => {
     },
   );
 });
+
+it.each([
+  { isTwoColumn: true, expected: { animation: 'none', contentReady: false } },
+  { isTwoColumn: false, expected: {} },
+])(
+  'opens a banner page over a detail with $expected when isTwoColumn=$isTwoColumn',
+  ({ isTwoColumn, expected }) => {
+    let resolved: unknown;
+    jest.isolateModules(() => {
+      jest.doMock('@onekeyhq/components', () => ({
+        getIsInPageTwoColumn: () => isTwoColumn,
+      }));
+      const { marketRouters } =
+        require('./router') as typeof import('./router');
+      const options = marketRouters.find(
+        (route) => route.name === ETabMarketRoutes.MarketBannerDetail,
+      )?.options;
+      const routes = [
+        { key: 'home', name: ETabMarketRoutes.TabMarket },
+        { key: 'detail', name: ETabMarketRoutes.MarketDetailV2 },
+        { key: 'banner', name: ETabMarketRoutes.MarketBannerDetail },
+      ];
+      resolved =
+        typeof options === 'function'
+          ? options({
+              route: routes[2] as never,
+              navigation: { getState: () => ({ routes }) },
+            })
+          : options;
+    });
+    expect(resolved).toEqual(expected);
+  },
+);

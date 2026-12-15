@@ -27,13 +27,16 @@ let mockIsNative = false;
 let mockIsOverlayPage = false;
 let mockIsModalPage = false;
 let mockIsNativeIOS26Plus = false;
+let mockIsNativeIOSPad = false;
 let mockHeaderHeight = 74;
 let mockEstimatedHeaderHeight = 64;
 let mockSafeAreaTop = 0;
 let mockIsFocused = true;
 let mockTickerIsLoading: boolean | undefined;
 const mockFocusListeners = new Map<string, () => void>();
+const mockSetOptions = jest.fn();
 const mockNavigation = {
+  setOptions: mockSetOptions,
   isFocused: () => mockIsFocused,
   addListener: (event: string, callback: () => void) => {
     mockFocusListeners.set(event, callback);
@@ -189,6 +192,9 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     get isNativeIOS26Plus() {
       return mockIsNativeIOS26Plus;
     },
+    get isNativeIOSPad() {
+      return mockIsNativeIOSPad;
+    },
   },
 }));
 jest.mock('../../../components/TabPageHeader', () => ({
@@ -332,6 +338,8 @@ beforeEach(() => {
   mockIsOverlayPage = false;
   mockIsModalPage = false;
   mockIsNativeIOS26Plus = false;
+  mockIsNativeIOSPad = false;
+  mockSetOptions.mockClear();
   mockHeaderHeight = 74;
   mockEstimatedHeaderHeight = 64;
   mockSafeAreaTop = 0;
@@ -696,5 +704,32 @@ it.each([
     expect(
       screen.getByTestId('tokens').getAttribute('data-column-variant'),
     ).toBe('trending');
+  }
+});
+
+it('tells the iPad screen to show the page once its body is visible', () => {
+  jest.useFakeTimers();
+  try {
+    resetDeviceSettledHeaderHeightForTest();
+    mockIsNative = true;
+    mockIsWeb = false;
+    mockIsNativeIOS26Plus = true;
+    mockIsNativeIOSPad = true;
+    mockEstimatedHeaderHeight = 64;
+    mockHeaderHeight = 74;
+
+    render(<MarketBannerDetail />);
+    expect(mockSetOptions).not.toHaveBeenCalled();
+    act(() => {
+      jest.advanceTimersByTime(HEADER_HEIGHT_SETTLE_MS);
+    });
+    expect(
+      screen
+        .getByTestId('market-banner-detail-page-body')
+        .getAttribute('data-opacity'),
+    ).toBe('1');
+    expect(mockSetOptions).toHaveBeenCalledWith({ contentReady: true });
+  } finally {
+    jest.useRealTimers();
   }
 });

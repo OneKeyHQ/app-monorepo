@@ -34,8 +34,17 @@ export const MarketTwoColumnContext = createContext<IMarketTwoColumnContext>({
 
 export const useMarketTwoColumn = () => useContext(MarketTwoColumnContext);
 
-// True inside the compact market list beside a detail: opening a token there
-// replaces the detail instead of stacking another one.
-export const MarketSideListContext = createContext(false);
+export type IMarketSideListContext = {
+  // Call before opening a page over the detail beside the list.
+  coverDetail: () => void;
+};
 
-export const useIsInMarketSideList = () => useContext(MarketSideListContext);
+// Set inside the compact market list beside a detail: opening a token there
+// replaces the detail instead of stacking another one.
+export const MarketSideListContext = createContext<
+  IMarketSideListContext | undefined
+>(undefined);
+
+export const useMarketSideList = () => useContext(MarketSideListContext);
+
+export const useIsInMarketSideList = () => Boolean(useMarketSideList());

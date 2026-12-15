@@ -1,5 +1,8 @@
 /** @jest-environment jsdom */
 
+import { createElement } from 'react';
+import type { PropsWithChildren } from 'react';
+
 import { act, renderHook } from '@testing-library/react';
 
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -8,6 +11,7 @@ import {
   type IMarketBannerItem,
 } from '@onekeyhq/shared/types/marketV2';
 
+import { MarketSideListContext } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import { EModalMarketRoutes } from '../../../router/types';
 
 import { useToMarketBannerDetail } from './useToMarketBannerDetail';
@@ -82,6 +86,26 @@ describe('useToMarketBannerDetail', () => {
       }),
     );
     expect(mockNavigationPushModal).not.toHaveBeenCalled();
+  });
+
+  it('marks the detail beside the list before covering it', () => {
+    const calls: string[] = [];
+    const sideList = { coverDetail: () => calls.push('cover') };
+    mockNavigationPush.mockImplementationOnce(() => calls.push('push'));
+    const { result } = renderHook(() => useToMarketBannerDetail(), {
+      wrapper: ({ children }: PropsWithChildren) =>
+        createElement(
+          MarketSideListContext.Provider,
+          { value: sideList },
+          children,
+        ),
+    });
+
+    act(() => {
+      result.current(makeBanner());
+    });
+
+    expect(calls).toEqual(['cover', 'push']);
   });
 
   it('uses the registered Market modal stack from the split main pane', () => {

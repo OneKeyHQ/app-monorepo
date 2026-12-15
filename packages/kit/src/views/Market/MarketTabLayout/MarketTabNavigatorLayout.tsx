@@ -30,6 +30,7 @@ import {
   MarketSideListContext,
   MarketTwoColumnContext,
 } from './MarketTwoColumnContext';
+import { useCoveredMarketDetail } from './useCoveredMarketDetail';
 
 import type { IMarketShownScreen } from './marketTabLayoutState';
 import type { NavigationProp } from '@react-navigation/core';
@@ -96,13 +97,15 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const isFullscreen = marketDetailFullscreenStore.useIsFullscreen();
   const isChartFullscreen = marketChartFullscreenStore.useIsFullscreen();
-  const { isTwoColumnDetail, showList } = getMarketTwoColumnLayout({
-    isTwoColumn,
-    routeNames: state.routes.map((route) => route.name),
-    index: state.index,
-    isFullscreen,
-    isChartFullscreen,
-  });
+  const { detailIndex, isTwoColumnDetail, showList } = getMarketTwoColumnLayout(
+    {
+      isTwoColumn,
+      routeNames: state.routes.map((route) => route.name),
+      index: state.index,
+      isFullscreen,
+      isChartFullscreen,
+    },
+  );
 
   useEffect(() => {
     if (!isTwoColumnDetail) marketDetailFullscreenStore.setFullscreen(false);
@@ -136,6 +139,17 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   }, [tabParams]);
 
   const { key: topKey, name: topName } = topRoute;
+  // A banner page over the detail takes the window. The list stays mounted off
+  // its left edge, or going back would show the detail alone until it is there.
+  const hasColumns = detailIndex !== -1;
+  const detailRoute = hasColumns ? state.routes[detailIndex] : undefined;
+  const detailDescriptor = detailRoute && descriptors[detailRoute.key];
+  const { isCovered, coverDetail } = useCoveredMarketDetail({
+    detailKey: detailRoute?.key,
+    topKey,
+    navigation: topNavigation,
+  });
+  const sideListContext = useMemo(() => ({ coverDetail }), [coverDetail]);
   const isSwitchingColumns = useIsSwitchingMarketColumns(
     useMemo(
       () => ({ key: topKey, name: topName, isTwoColumnDetail }),
@@ -151,9 +165,9 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     rightProgress,
     handleRightLayout,
   } = useColumnPush({
-    isTwoColumn: isTwoColumnDetail,
+    isTwoColumn: hasColumns,
     isFullscreen,
-    isChartFullscreen,
+    isChartFullscreen: isChartFullscreen || isCovered,
     leftWidth: listWidth,
     windowWidth,
   });
@@ -183,7 +197,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   );
 
   let detailWidth: number | '100%' = '100%';
-  if (isTwoColumnDetail) {
+  if (hasColumns) {
     detailWidth = isDetailWide ? windowWidth : windowWidth - listWidth;
   }
 
@@ -192,7 +206,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
       <Animated.View style={[styles.columns, pushStyle]}>
         {/* Kept beside the full screen detail, off the window, so it can
             slide back in. */}
-        {isTwoColumnDetail && topDescriptor ? (
+        {detailDescriptor ? (
           <YStack
             width={listWidth}
             flexShrink={0}
@@ -203,9 +217,9 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
           >
             {/* The list navigates as the detail beside it, so opening a token
                 there replaces that detail. */}
-            <NavigationContext.Provider value={topDescriptor.navigation}>
-              <NavigationRouteContext.Provider value={topDescriptor.route}>
-                <MarketSideListContext.Provider value>
+            <NavigationContext.Provider value={detailDescriptor.navigation}>
+              <NavigationRouteContext.Provider value={detailDescriptor.route}>
+                <MarketSideListContext.Provider value={sideListContext}>
                   <MarketSideList />
                 </MarketSideListContext.Provider>
               </NavigationRouteContext.Provider>

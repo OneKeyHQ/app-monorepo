@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useHeaderHeight } from '@react-navigation/elements';
+import { useNavigation } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import {
@@ -85,6 +86,8 @@ import type {
   IModalMarketParamList,
 } from '../router/types';
 import type { RouteProp } from '@react-navigation/core';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { ParamListBase } from '@react-navigation/routers';
 
 type IMarketBannerDetailRouteParams = RouteProp<
   ITabMarketParamList & IModalMarketParamList,
@@ -160,6 +163,14 @@ function MarketBannerDetailContent({ title }: { title: string }) {
       estimatedHeaderHeight,
       cacheKey: headerHeightCacheKey,
     });
+  // Opened over an iPad's two-column detail, the screen keeps the columns in
+  // view until then (see getMarketCoveringScreenOptions).
+  const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
+  useEffect(() => {
+    if (platformEnv.isNativeIOSPad && isHeaderHeightSettled) {
+      navigation.setOptions({ contentReady: true });
+    }
+  }, [isHeaderHeightSettled, navigation]);
 
   const isWebDesktop = (platformEnv.isWeb || platformEnv.isDesktop) && gtMd;
   // Non-native wide layouts (web, Electron, extension expanded tab) mirror

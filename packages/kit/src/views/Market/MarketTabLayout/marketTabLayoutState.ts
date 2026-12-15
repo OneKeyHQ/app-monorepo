@@ -24,8 +24,10 @@ export const marketChartFullscreenStore = createInPageFullscreenStore();
 // A detail gets the list beside it while only details sit between it and the
 // market home: one opened from the home, from another tab (over a detail, or
 // as the only screen when the home was never shown; its back button then
-// leads to the home), or over another detail. Once a banner page is in the
-// stack it keeps one column, so going back lands on that page as it was.
+// leads to the home), or over another detail. A banner page and the details
+// opened from it keep one column, so going back lands on that page as it was.
+// `detailIndex` is the detail that has the two columns, on top or kept ready
+// below such a page, and -1 without one.
 export function getMarketTwoColumnLayout({
   isTwoColumn,
   routeNames,
@@ -38,18 +40,19 @@ export function getMarketTwoColumnLayout({
   index: number;
   isFullscreen: boolean;
   isChartFullscreen: boolean;
-}): { isTwoColumnDetail: boolean; showList: boolean } {
-  const isDetailStack =
-    DETAIL_ROUTES.has(routeNames[index]) &&
-    routeNames
-      .slice(0, index + 1)
-      .every(
-        (name, position) =>
-          DETAIL_ROUTES.has(name) ||
-          (position === 0 && name === ETabMarketRoutes.TabMarket),
-      );
-  const isTwoColumnDetail = isTwoColumn && isDetailStack;
+}): { detailIndex: number; isTwoColumnDetail: boolean; showList: boolean } {
+  const shown = routeNames.slice(0, index + 1);
+  const firstOther = shown.findIndex(
+    (name, position) =>
+      !DETAIL_ROUTES.has(name) &&
+      !(position === 0 && name === ETabMarketRoutes.TabMarket),
+  );
+  const lastIndex = firstOther === -1 ? index : firstOther - 1;
+  const detailIndex =
+    isTwoColumn && DETAIL_ROUTES.has(shown[lastIndex]) ? lastIndex : -1;
+  const isTwoColumnDetail = detailIndex === index;
   return {
+    detailIndex,
     isTwoColumnDetail,
     showList: isTwoColumnDetail && !isFullscreen && !isChartFullscreen,
   };
@@ -67,15 +70,56 @@ export function keepTopDetailOnly<T extends { name: string }>(
   return kept.length === routes.length ? undefined : kept;
 }
 
+// The two-column detail a banner page was opened over. Set before that page
+// opens, and until the two columns are laid out again after it has closed.
+let coveredDetailKey: string | undefined;
+export const marketCoveredDetailStore = {
+  get: () => coveredDetailKey,
+  set: (key?: string) => {
+    coveredDetailKey = key;
+  },
+};
+
 // In the two-column window the market home and a detail replace each other at
 // once. A slide would run over the whole width first, as if the detail opened
 // full screen before taking the right column.
+//
+// `contentReady: false` has the native screen keep the last frame on top from
+// when it appears until the option is lifted. The system back button and the
+// edge swipe close a banner page before JS can lay out the columns below it.
 export function getMarketScreenOptions({
   isTwoColumn,
+  routeKey,
 }: {
   isTwoColumn: boolean;
+  routeKey?: string;
 }): IStackNavigationOptions {
-  return isTwoColumn ? { animation: 'none' } : {};
+  if (!isTwoColumn) return {};
+  return routeKey && routeKey === coveredDetailKey
+    ? { animation: 'none', contentReady: false }
+    : { animation: 'none' };
+}
+
+// A banner page covers the whole window, so opening it over a two-column
+// detail takes the columns apart first. The last frame with both stays on
+// screen until the page can be shown.
+export function getMarketCoveringScreenOptions({
+  isTwoColumn,
+  routes,
+  routeKey,
+}: {
+  isTwoColumn: boolean;
+  routes: { key: string; name: string }[];
+  routeKey: string;
+}): IStackNavigationOptions {
+  const { detailIndex } = getMarketTwoColumnLayout({
+    isTwoColumn,
+    routeNames: routes.map((route) => route.name),
+    index: routes.findIndex((route) => route.key === routeKey),
+    isFullscreen: false,
+    isChartFullscreen: false,
+  });
+  return detailIndex === -1 ? {} : { animation: 'none', contentReady: false };
 }
 
 export type IMarketShownScreen = {

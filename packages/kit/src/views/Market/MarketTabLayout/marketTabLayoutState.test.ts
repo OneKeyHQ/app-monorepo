@@ -3,12 +3,14 @@ import { act, renderHook } from '@testing-library/react-native';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
+  getMarketCoveringScreenOptions,
   getMarketScreenOptions,
   getMarketSideListWidth,
   getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
   isSwitchingMarketColumns,
   keepTopDetailOnly,
+  marketCoveredDetailStore,
   marketSelectedRowKeyStore,
 } from './marketTabLayoutState';
 
@@ -23,6 +25,7 @@ const base = {
 describe('getMarketTwoColumnLayout', () => {
   it('shows the list beside a token detail opened from the market home', () => {
     expect(getMarketTwoColumnLayout(base)).toEqual({
+      detailIndex: 1,
       isTwoColumnDetail: true,
       showList: true,
     });
@@ -41,7 +44,7 @@ describe('getMarketTwoColumnLayout', () => {
           routeNames: [detailRoute],
           index: 0,
         }),
-      ).toEqual({ isTwoColumnDetail: true, showList: true });
+      ).toEqual({ detailIndex: 0, isTwoColumnDetail: true, showList: true });
     },
   );
 
@@ -65,7 +68,7 @@ describe('getMarketTwoColumnLayout', () => {
         routeNames: [ETabMarketRoutes.TabMarket],
         index: 0,
       }),
-    ).toEqual({ isTwoColumnDetail: false, showList: false });
+    ).toEqual({ detailIndex: -1, isTwoColumnDetail: false, showList: false });
   });
 
   it('keeps a detail opened from a banner page full width', () => {
@@ -93,7 +96,7 @@ describe('getMarketTwoColumnLayout', () => {
         ],
         index: 2,
       }),
-    ).toEqual({ isTwoColumnDetail: true, showList: true });
+    ).toEqual({ detailIndex: 2, isTwoColumnDetail: true, showList: true });
   });
 
   it('keeps a detail full width once a banner page sits below it', () => {
@@ -111,7 +114,10 @@ describe('getMarketTwoColumnLayout', () => {
     ).toBe(false);
   });
 
-  it('keeps a banner page opened from a detail full width', () => {
+  it.each([
+    { above: 'a banner page', index: 2 },
+    { above: 'a detail opened from that page', index: 3 },
+  ])('keeps the columns ready below $above', ({ index }) => {
     expect(
       getMarketTwoColumnLayout({
         ...base,
@@ -119,10 +125,23 @@ describe('getMarketTwoColumnLayout', () => {
           ETabMarketRoutes.TabMarket,
           ETabMarketRoutes.MarketDetailV2,
           ETabMarketRoutes.MarketBannerDetail,
+          ETabMarketRoutes.MarketDetailV2,
         ],
-        index: 2,
-      }).isTwoColumnDetail,
-    ).toBe(false);
+        index,
+      }),
+    ).toEqual({ detailIndex: 1, isTwoColumnDetail: false, showList: false });
+  });
+
+  it('has no columns below a banner page opened from the market home', () => {
+    expect(
+      getMarketTwoColumnLayout({
+        ...base,
+        routeNames: [
+          ETabMarketRoutes.TabMarket,
+          ETabMarketRoutes.MarketBannerDetail,
+        ],
+      }).detailIndex,
+    ).toBe(-1);
   });
 
   it.each([
@@ -134,11 +153,12 @@ describe('getMarketTwoColumnLayout', () => {
         ...base,
         routeNames: [ETabMarketRoutes.TabMarket, detailRoute],
       }),
-    ).toEqual({ isTwoColumnDetail: true, showList: true });
+    ).toEqual({ detailIndex: 1, isTwoColumnDetail: true, showList: true });
   });
 
   it('hides the list while the detail is full screen', () => {
     expect(getMarketTwoColumnLayout({ ...base, isFullscreen: true })).toEqual({
+      detailIndex: 1,
       isTwoColumnDetail: true,
       showList: false,
     });
@@ -152,6 +172,7 @@ describe('getMarketTwoColumnLayout', () => {
 
   it('uses one column outside the two-column window', () => {
     expect(getMarketTwoColumnLayout({ ...base, isTwoColumn: false })).toEqual({
+      detailIndex: -1,
       isTwoColumnDetail: false,
       showList: false,
     });
@@ -167,6 +188,53 @@ describe('getMarketScreenOptions', () => {
 
   it('keeps the push animation outside the two-column window', () => {
     expect(getMarketScreenOptions({ isTwoColumn: false })).toEqual({});
+  });
+
+  it('keeps the page above on screen until the detail below it is laid out', () => {
+    marketCoveredDetailStore.set('detail');
+    const getOptions = (routeKey: string, isTwoColumn = true) =>
+      getMarketScreenOptions({ isTwoColumn, routeKey });
+    expect(getOptions('detail')).toEqual({
+      animation: 'none',
+      contentReady: false,
+    });
+    expect(getOptions('other')).toEqual({ animation: 'none' });
+    expect(getOptions('detail', false)).toEqual({});
+    marketCoveredDetailStore.set(undefined);
+    expect(getOptions('detail')).toEqual({ animation: 'none' });
+  });
+});
+
+describe('getMarketCoveringScreenOptions', () => {
+  const home = { key: 'home', name: ETabMarketRoutes.TabMarket };
+  const detail = { key: 'detail', name: ETabMarketRoutes.MarketDetailV2 };
+  const banner = { key: 'banner', name: ETabMarketRoutes.MarketBannerDetail };
+
+  it('holds the two columns on screen until the page above them shows', () => {
+    expect(
+      getMarketCoveringScreenOptions({
+        isTwoColumn: true,
+        routes: [home, detail, banner],
+        routeKey: banner.key,
+      }),
+    ).toEqual({ animation: 'none', contentReady: false });
+  });
+
+  it.each([
+    { from: 'the market home', isTwoColumn: true, routes: [home, banner] },
+    {
+      from: 'a one-column detail',
+      isTwoColumn: false,
+      routes: [home, detail, banner],
+    },
+  ])('keeps the push slide from $from', ({ isTwoColumn, routes }) => {
+    expect(
+      getMarketCoveringScreenOptions({
+        isTwoColumn,
+        routes,
+        routeKey: banner.key,
+      }),
+    ).toEqual({});
   });
 });
 

@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import type { IMarketBannerItem } from '@onekeyhq/shared/types/marketV2';
 
+import { useMarketSideList } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import { EModalMarketRoutes } from '../../../router/types';
 import { isMarketIndexQuoteBanner } from '../../../utils/marketBannerUtils';
 
@@ -20,6 +21,7 @@ export function useToMarketBannerDetail() {
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const isTabletMainView = useSplitMainView();
+  const sideList = useMarketSideList();
 
   const toMarketBannerDetail = useCallback(
     (item: IMarketBannerItem) => {
@@ -42,10 +44,11 @@ export function useToMarketBannerDetail() {
           params,
         });
       } else {
+        sideList?.coverDetail();
         navigation.push(ETabMarketRoutes.MarketBannerDetail, params);
       }
     },
-    [isTabletMainView, navigation],
+    [isTabletMainView, navigation, sideList],
   );
 
   return toMarketBannerDetail;
