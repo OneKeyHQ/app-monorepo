@@ -1,12 +1,4 @@
-import {
-  cloneDeep,
-  debounce,
-  isNumber,
-  merge,
-  omit,
-  uniq,
-  uniqBy,
-} from 'lodash';
+import { cloneDeep, debounce, isNumber, merge, uniq, uniqBy } from 'lodash';
 
 import {
   backgroundMethod,
@@ -25,11 +17,6 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
-import {
-  NOTIFICATION_SWITCHES_VERSION_CATEGORIES,
-  buildNextNotificationSettings,
-  isNotificationCategorySettings,
-} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import notificationsUtils, {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
   getSupportConversationFromNotification,
@@ -56,7 +43,6 @@ import type {
   INotificationPushRegisterParams,
   INotificationPushSettings,
   INotificationPushSettingsPatch,
-  INotificationPushSettingsUpdateBody,
   INotificationPushSyncAccount,
   INotificationRemoveParams,
   INotificationSetBadgeParams,
@@ -1791,19 +1777,12 @@ export default class ServiceNotification extends ServiceBase {
     },
   );
 
-  // switchesVersion of the server's last config read or write.
-  private serverSwitchesVersion: number | undefined;
-
   private async fetchServerNotificationSettingsWithoutToast() {
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
     >('/notification/v1/config/query');
-    const settings = result?.data?.data;
-    if (settings) {
-      this.serverSwitchesVersion = settings.switchesVersion ?? 0;
-    }
-    return settings;
+    return result?.data?.data;
   }
 
   @backgroundMethod()
@@ -1818,71 +1797,19 @@ export default class ServiceNotification extends ServiceBase {
     return serverSettings;
   }
 
-  updateNotificationSettingsAbortController: AbortController | undefined;
-
-  // The whole config, for a server without `switchesVersion` 2: it replaces
-  // the stored config with the posted object.
+  // Only the switches that changed. Without `partialUpdate` the server treats
+  // the call as an older client and ignores the split category switches. Each
+  // write carries only its own change, so an earlier one is never cancelled.
   @backgroundMethod()
   @toastIfError()
-  async updateServerNotificationSettings(params: INotificationPushSettings) {
-    return this.postServerNotificationSettings(params);
-  }
-
-  // Only the changed switches, for a `switchesVersion` 2+ server. Without
-  // `partialUpdate` it would ignore the split switches as for older clients.
-  @backgroundMethod()
-  @toastIfError()
-  async patchServerNotificationSettings(patch: INotificationPushSettingsPatch) {
-    if (
-      (this.serverSwitchesVersion ?? 0) <
-      NOTIFICATION_SWITCHES_VERSION_CATEGORIES
-    ) {
-      // The caller saw a switchesVersion 2 config the server has not
-      // confirmed (a stale page, or a server rolled back). An older server
-      // would replace the whole config with this partial one, so merge it
-      // into a fresh read instead.
-      const current = await this.fetchServerNotificationSettingsWithoutToast();
-      if (!isNotificationCategorySettings(current)) {
-        const legacyPatch = omit(patch, [
-          'referralEnabled',
-          'serviceNotificationEnabled',
-          'marketUpdatesEnabled',
-          'campaignsEnabled',
-        ]);
-        if (Object.keys(legacyPatch).length === 0) {
-          return current;
-        }
-        return this.postServerNotificationSettings(
-          buildNextNotificationSettings(current, legacyPatch),
-        );
-      }
-    }
-    return this.postServerNotificationSettings({
-      ...patch,
-      partialUpdate: true,
-    });
-  }
-
-  private async postServerNotificationSettings(
-    body: INotificationPushSettingsUpdateBody,
-  ): Promise<INotificationPushSettings | undefined> {
-    // A newer whole-config write supersedes an older one. A partial write
-    // carries only its own change, so it must not be cancelled.
-    let signal: AbortSignal | undefined;
-    if (!body.partialUpdate) {
-      this.updateNotificationSettingsAbortController?.abort();
-      this.updateNotificationSettingsAbortController = new AbortController();
-      signal = this.updateNotificationSettingsAbortController.signal;
-    }
+  async updateServerNotificationSettings(
+    patch: INotificationPushSettingsPatch,
+  ) {
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
-    >('/notification/v1/config/update', body, { signal });
-    const updated = result?.data?.data;
-    if (updated) {
-      this.serverSwitchesVersion = updated.switchesVersion ?? 0;
-    }
-    if (updated?.pushEnabled) {
+    >('/notification/v1/config/update', { ...patch, partialUpdate: true });
+    if (result?.data?.data?.pushEnabled) {
       void this.registerClientWithOverrideAllAccounts();
     }
     await this.clearServerSettingsCache();
@@ -1892,7 +1819,7 @@ export default class ServiceNotification extends ServiceBase {
         lastSettingsUpdateTime: Date.now(),
       }),
     );
-    return updated;
+    return result?.data?.data;
   }
 
   @backgroundMethod()

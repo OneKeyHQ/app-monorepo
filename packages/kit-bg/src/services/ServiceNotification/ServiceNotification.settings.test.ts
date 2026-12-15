@@ -11,9 +11,6 @@ jest.mock('../../states/jotai/atoms', () => ({
     get: jest.fn(async () => ({ maxAccountCount: 20 })),
     set: jest.fn(),
   },
-  primePersistAtom: {
-    get: jest.fn(async () => ({ primeSubscription: { isActive: false } })),
-  },
 }));
 
 type IPost = jest.Mock<
@@ -21,10 +18,8 @@ type IPost = jest.Mock<
   [string, Record<string, unknown>?, unknown?]
 >;
 
-describe('ServiceNotification.patchServerNotificationSettings', () => {
+describe('ServiceNotification.updateServerNotificationSettings', () => {
   const previousIsInBackground = globalThis.$onekeyIsInBackground;
-  let service: ServiceNotification;
-  let post: IPost;
 
   beforeAll(() => {
     globalThis.$onekeyIsInBackground = true;
@@ -34,88 +29,30 @@ describe('ServiceNotification.patchServerNotificationSettings', () => {
     globalThis.$onekeyIsInBackground = previousIsInBackground;
   });
 
-  beforeEach(() => {
-    service = new ServiceNotification({ backgroundApi: {} });
-    post = jest.fn();
+  it('sends only the changed switches as a partial update', async () => {
+    const service = new ServiceNotification({ backgroundApi: {} });
+    const post: IPost = jest.fn(async (_url, body) => ({
+      data: { data: { ...body, pushEnabled: false } },
+    }));
     jest
       .spyOn(service, 'getClient')
       .mockResolvedValue({ post } as unknown as Awaited<
         ReturnType<ServiceNotification['getClient']>
       >);
-  });
 
-  function mockServer(config: Record<string, unknown>) {
-    post.mockImplementation(async (url, body) => ({
-      data: {
-        data:
-          url === '/notification/v1/config/query'
-            ? { ...config, supportedNetworks: [] }
-            : { ...body, pushEnabled: false },
-      },
-    }));
-  }
+    await service.updateServerNotificationSettings({ campaignsEnabled: false });
+    await service.updateServerNotificationSettings({ referralEnabled: false });
 
-  function calls(url: string) {
-    return post.mock.calls.filter(([u]) => u === url);
-  }
-
-  it('sends partial writes once the server confirmed switchesVersion 2', async () => {
-    mockServer({ switchesVersion: 2, pushEnabled: true });
-    post.mockImplementation(async (url, body) => ({
-      data: {
-        data:
-          url === '/notification/v1/config/query'
-            ? { switchesVersion: 2, pushEnabled: true, supportedNetworks: [] }
-            : { ...body, switchesVersion: 2, pushEnabled: false },
-      },
-    }));
-    await service.patchServerNotificationSettings({ campaignsEnabled: false });
-    await service.patchServerNotificationSettings({ referralEnabled: false });
-
-    expect(calls('/notification/v1/config/query')).toHaveLength(1);
-    expect(calls('/notification/v1/config/update')).toEqual([
+    // Both writes reach the server; neither cancels the other.
+    expect(post.mock.calls).toEqual([
       [
         '/notification/v1/config/update',
         { campaignsEnabled: false, partialUpdate: true },
-        { signal: undefined },
       ],
       [
         '/notification/v1/config/update',
         { referralEnabled: false, partialUpdate: true },
-        { signal: undefined },
       ],
     ]);
-  });
-
-  it('merges into the whole config when the server has no split switches', async () => {
-    mockServer({
-      pushEnabled: true,
-      accountActivityPushEnabled: false,
-      priceAlertsEnabled: true,
-      perpsEnabled: true,
-      announcementEnabled: true,
-      dailyUpdateEnabled: true,
-    });
-    await service.patchServerNotificationSettings({
-      perpsEnabled: false,
-      campaignsEnabled: false,
-    });
-    const updates = calls('/notification/v1/config/update');
-    expect(updates).toHaveLength(1);
-    const body = updates[0][1];
-    expect(body).toMatchObject({
-      pushEnabled: true,
-      accountActivityPushEnabled: false,
-      perpsEnabled: false,
-      dailyUpdateEnabled: true,
-    });
-    expect(body).not.toHaveProperty('partialUpdate');
-    expect(body).not.toHaveProperty('campaignsEnabled');
-  });
-
-  it('skips the write when only split switches change on an older server', async () => {
-    mockServer({ pushEnabled: true, dailyUpdateEnabled: true });
-    await service.patchServerNotificationSettings({ campaignsEnabled: false });
-    expect(calls('/notification/v1/config/update')).toHaveLength(0);
   });
 });

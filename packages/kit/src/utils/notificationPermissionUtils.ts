@@ -1,11 +1,6 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
-import { EModalSettingRoutes } from '@onekeyhq/shared/src/routes/setting';
-import {
-  hasNotificationToggleSettings,
-  isNotificationCategorySettings,
-} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   ENotificationPermission,
@@ -139,8 +134,7 @@ export async function canSendOsNotificationTest(): Promise<boolean> {
   return recovered?.permission === ENotificationPermission.granted;
 }
 
-// The category switch a feature's pushes depend on, on a switchesVersion 2+
-// server (an older one has no per-feature switch to check).
+// The category switch a feature's pushes depend on.
 export type INotificationFeatureCategory = Exclude<
   keyof INotificationPushSettingsPatch,
   'pushEnabled'
@@ -163,11 +157,7 @@ export async function isNotificationFullyEnabled({
   if (!serverSettings?.pushEnabled) {
     return false;
   }
-  if (
-    category &&
-    isNotificationCategorySettings(serverSettings) &&
-    serverSettings[category] === false
-  ) {
+  if (category && serverSettings[category] === false) {
     return false;
   }
   // The desktop provider cannot resolve the real OS permission (neither the
@@ -211,55 +201,20 @@ export async function enableNotificationsBestEffort({
     if (!shouldContinue()) {
       return;
     }
-    if (isNotificationCategorySettings(serverSettings)) {
-      // A switchesVersion 2+ server takes a partial write and starts an
-      // empty config with every category on, so only the switches that are
-      // off are sent, even before the client is registered.
-      const patch: INotificationPushSettingsPatch = {};
-      if (!serverSettings.pushEnabled) {
-        patch.pushEnabled = true;
-      }
-      if (category && serverSettings[category] === false) {
-        patch[category] = true;
-      }
-      if (Object.keys(patch).length > 0) {
-        await backgroundApiProxy.serviceNotification.patchServerNotificationSettings(
-          patch,
-        );
-      }
-    } else {
-      // An older server replaces the entire config object on
-      // `/notification/v1/config/update`, so we may only merge-submit when
-      // we already hold a complete server settings object. When it is
-      // missing or empty (new user / empty server config), spreading it
-      // would POST a bare `{ pushEnabled: true }` and silently wipe other
-      // notification defaults (account activity, price alerts, etc.). In
-      // that case mirror NotificationEnableAlert and route to the
-      // notification SETTINGS page: it owns the master-switch semantics for
-      // an empty config and chains into the OS-permission guide on its own,
-      // whereas the guide page alone only requests the OS permission and
-      // never enables the server-side pushEnabled switch.
-      // An unregistered client still gets `maxAccount`, so look for switches.
-      if (!hasNotificationToggleSettings(serverSettings)) {
-        if (stayOnCurrentPage) {
-          // A gift remains claimed even when notification setup must be
-          // deferred.
-          return;
-        }
-        await timerUtils.wait(300);
-        navigation.pushModal(EModalRoutes.SettingModal, {
-          screen: EModalSettingRoutes.SettingNotifications,
-        });
-        return;
-      }
-      if (!serverSettings.pushEnabled) {
-        await backgroundApiProxy.serviceNotification.updateServerNotificationSettings(
-          {
-            ...serverSettings,
-            pushEnabled: true,
-          },
-        );
-      }
+    // The server takes a partial write and starts an empty config with
+    // every category on, so only the switches that are off are sent, even
+    // before the client is registered.
+    const patch: INotificationPushSettingsPatch = {};
+    if (!serverSettings?.pushEnabled) {
+      patch.pushEnabled = true;
+    }
+    if (category && serverSettings?.[category] === false) {
+      patch[category] = true;
+    }
+    if (Object.keys(patch).length > 0) {
+      await backgroundApiProxy.serviceNotification.updateServerNotificationSettings(
+        patch,
+      );
     }
     if (!shouldContinue()) {
       return;

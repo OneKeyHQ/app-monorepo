@@ -191,15 +191,12 @@ export type INotificationPushRegisterParams = {
 // /notification/v1/config/update
 // /notification/v1/config/query
 export type INotificationPushSettings = {
-  // 2+: the server has the split category switches below and accepts
-  // `partialUpdate` writes.
-  switchesVersion?: number;
   pushEnabled?: boolean;
   accountActivityPushEnabled?: boolean;
   priceAlertsEnabled?: boolean;
   perpsEnabled?: boolean;
   announcementEnabled?: boolean;
-  // Derived by a switchesVersion 2 server as marketUpdates || campaigns.
+  // Derived by the server as marketUpdates || campaigns.
   dailyUpdateEnabled?: boolean;
   referralEnabled?: boolean;
   serviceNotificationEnabled?: boolean;
@@ -223,14 +220,11 @@ export type INotificationPushToggleKey =
   | 'serviceNotificationEnabled'
   | 'marketUpdatesEnabled'
   | 'campaignsEnabled';
-// /notification/v1/config/update with `partialUpdate: true` (switchesVersion
-// 2+): only the switches that changed.
+// /notification/v1/config/update with `partialUpdate: true`: only the
+// switches that changed.
 export type INotificationPushSettingsPatch = Partial<
   Record<Exclude<INotificationPushToggleKey, 'dailyUpdateEnabled'>, boolean>
 >;
-export type INotificationPushSettingsUpdateBody = INotificationPushSettings & {
-  partialUpdate?: boolean;
-};
 export type INotificationPushTopic =
   | {
       once?: boolean;

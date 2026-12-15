@@ -1,22 +1,14 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
-import { debounce, omit } from 'lodash';
+import { debounce } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePrimePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import {
-  buildNextNotificationSettings,
-  isNotificationCategorySettings,
-} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
+import { buildNextNotificationSettings } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import type {
   INotificationPushSettings,
   INotificationPushSettingsPatch,
-  INotificationPushToggleKey,
 } from '@onekeyhq/shared/types/notification';
-
-export type INotificationSettingsChange = Partial<
-  Record<INotificationPushToggleKey, boolean>
->;
 
 type INotificationSettingsState = {
   identityKey: string | undefined;
@@ -32,10 +24,8 @@ let state: INotificationSettingsState = {
 const listeners = new Set<() => void>();
 // Last settings confirmed by the server, used to roll back a failed save.
 let confirmedSettings: INotificationPushSettings | undefined;
-// A server with the split switches takes only what changed; an older one
-// replaces its config with the posted object.
+// Changed switches not saved yet; the server takes only what changed.
 let pendingPatch: INotificationPushSettingsPatch | undefined;
-let pendingWhole: INotificationPushSettings | undefined;
 let isSaving = false;
 let mutationVersion = 0;
 // Bumped on every identity change, so a save or reload started for an earlier
@@ -50,7 +40,7 @@ function setState(next: INotificationSettingsState) {
 }
 
 function hasPendingSave() {
-  return Boolean(pendingPatch || pendingWhole);
+  return Boolean(pendingPatch);
 }
 
 function applyServerSettings(
@@ -72,9 +62,6 @@ function applyServerSettings(
 // What the page shows while edits are still queued: the confirmed settings
 // plus those edits.
 function withPendingEdits(settings: INotificationPushSettings) {
-  if (pendingWhole) {
-    return pendingWhole;
-  }
   return pendingPatch
     ? buildNextNotificationSettings(settings, pendingPatch)
     : settings;
@@ -82,28 +69,18 @@ function withPendingEdits(settings: INotificationPushSettings) {
 
 async function saveSettings() {
   const { identityKey } = state;
-  if (!identityKey || isSaving || !hasPendingSave()) {
+  const patchToSave = pendingPatch;
+  if (!identityKey || isSaving || !patchToSave) {
     return;
   }
   const epoch = identityEpoch;
   isSaving = true;
-  const patchToSave = pendingPatch;
-  const wholeToSave = pendingWhole;
   pendingPatch = undefined;
-  pendingWhole = undefined;
   try {
-    let updated: INotificationPushSettings | undefined;
-    if (patchToSave) {
-      updated =
-        await backgroundApiProxy.serviceNotification.patchServerNotificationSettings(
-          patchToSave,
-        );
-    } else if (wholeToSave) {
-      updated =
-        await backgroundApiProxy.serviceNotification.updateServerNotificationSettings(
-          wholeToSave,
-        );
-    }
+    const updated =
+      await backgroundApiProxy.serviceNotification.updateServerNotificationSettings(
+        patchToSave,
+      );
     isSaving = false;
     if (epoch !== identityEpoch) {
       // Edits made under the new identity waited for this save to finish.
@@ -170,7 +147,6 @@ function activateIdentity(identityKey: string | undefined) {
     // Unsaved edits belong to the previous identity; drop them.
     scheduleSave.cancel();
     pendingPatch = undefined;
-    pendingWhole = undefined;
     confirmedSettings = undefined;
     mutationVersion += 1;
     identityEpoch += 1;
@@ -183,20 +159,17 @@ function activateIdentity(identityKey: string | undefined) {
   }
 }
 
-function updateSettings(change: INotificationSettingsChange) {
+function updateSettings(patch: INotificationPushSettingsPatch) {
   const { identityKey, settings } = state;
   if (!identityKey || !settings) {
     return;
   }
   mutationVersion += 1;
-  const next = buildNextNotificationSettings(settings, change);
-  if (isNotificationCategorySettings(settings)) {
-    // The server derives dailyUpdateEnabled from the split switches.
-    pendingPatch = { ...pendingPatch, ...omit(change, 'dailyUpdateEnabled') };
-  } else {
-    pendingWhole = next;
-  }
-  setState({ identityKey, settings: next });
+  pendingPatch = { ...pendingPatch, ...patch };
+  setState({
+    identityKey,
+    settings: buildNextNotificationSettings(settings, patch),
+  });
   scheduleSave();
 }
 

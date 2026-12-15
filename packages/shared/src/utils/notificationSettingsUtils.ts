@@ -5,8 +5,6 @@ import type {
 
 // /notification/v1/config/*
 
-export const NOTIFICATION_SWITCHES_VERSION_CATEGORIES = 2;
-
 // `maxAccount`, `supportedNetworks` and `switchesVersion` are returned for an
 // unregistered client too, so they do not mean the server holds a config yet.
 const TOGGLE_KEYS = [
@@ -22,30 +20,19 @@ const TOGGLE_KEYS = [
   'campaignsEnabled',
 ] as const satisfies readonly INotificationPushToggleKey[];
 
-const LEGACY_DEFAULTS = {
+// What the server starts a new client with: everything on but the master.
+const DEFAULTS = {
   pushEnabled: false,
   accountActivityPushEnabled: true,
   priceAlertsEnabled: true,
   perpsEnabled: true,
   announcementEnabled: true,
   dailyUpdateEnabled: true,
-} satisfies INotificationPushSettings;
-
-const CATEGORY_DEFAULTS = {
-  ...LEGACY_DEFAULTS,
   referralEnabled: true,
   serviceNotificationEnabled: true,
   marketUpdatesEnabled: true,
   campaignsEnabled: true,
 } satisfies INotificationPushSettings;
-
-export function isNotificationCategorySettings(
-  settings: INotificationPushSettings | undefined | null,
-): boolean {
-  return (
-    (settings?.switchesVersion ?? 0) >= NOTIFICATION_SWITCHES_VERSION_CATEGORIES
-  );
-}
 
 export function hasNotificationToggleSettings(
   settings: INotificationPushSettings | undefined | null,
@@ -56,16 +43,13 @@ export function hasNotificationToggleSettings(
 }
 
 // An unregistered client gets a config without switches; fill in the
-// defaults the server starts a new client with.
+// defaults the server starts it with.
 export function buildNextNotificationSettings(
   settings: INotificationPushSettings | undefined,
   partSettings: INotificationPushSettings,
 ): INotificationPushSettings {
-  const defaults = isNotificationCategorySettings(settings)
-    ? CATEGORY_DEFAULTS
-    : LEGACY_DEFAULTS;
   const base = hasNotificationToggleSettings(settings)
     ? settings
-    : { ...settings, ...defaults };
+    : { ...settings, ...DEFAULTS };
   return { ...base, ...partSettings };
 }

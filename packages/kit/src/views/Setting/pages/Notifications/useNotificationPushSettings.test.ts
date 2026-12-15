@@ -10,13 +10,9 @@ import type {
 } from '@onekeyhq/shared/types/notification';
 
 const mockFetch = jest.fn<Promise<INotificationPushSettings>, []>();
-const mockPatch = jest.fn<
-  Promise<INotificationPushSettings>,
-  [INotificationPushSettingsPatch]
->();
 const mockUpdate = jest.fn<
   Promise<INotificationPushSettings>,
-  [INotificationPushSettings]
+  [INotificationPushSettingsPatch]
 >();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -24,11 +20,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceNotification: {
       fetchServerNotificationSettings: () => mockFetch(),
-      patchServerNotificationSettings: (
+      updateServerNotificationSettings: (
         patch: INotificationPushSettingsPatch,
-      ) => mockPatch(patch),
-      updateServerNotificationSettings: (params: INotificationPushSettings) =>
-        mockUpdate(params),
+      ) => mockUpdate(patch),
     },
   },
 }));
@@ -38,7 +32,6 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 }));
 
 const categoryServer: INotificationPushSettings = {
-  switchesVersion: 2,
   maxAccount: 20,
   pushEnabled: true,
   accountActivityPushEnabled: true,
@@ -102,9 +95,12 @@ describe('useNotificationPushSettings', () => {
     jest.useRealTimers();
   });
 
-  it('sends only the changed switches to a switchesVersion 2 server', async () => {
+  it('sends only the changed switches', async () => {
     mockFetch.mockResolvedValue(categoryServer);
-    mockPatch.mockResolvedValue({ ...categoryServer, campaignsEnabled: false });
+    mockUpdate.mockResolvedValue({
+      ...categoryServer,
+      campaignsEnabled: false,
+    });
     const { result } = loadHook();
     await flush();
 
@@ -117,44 +113,17 @@ describe('useNotificationPushSettings', () => {
     });
     await flush();
 
-    expect(mockPatch).toHaveBeenCalledTimes(1);
-    expect(mockPatch).toHaveBeenCalledWith({
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUpdate).toHaveBeenCalledWith({
       campaignsEnabled: false,
       referralEnabled: false,
-    });
-    expect(mockUpdate).not.toHaveBeenCalled();
-  });
-
-  it('posts the whole config with defaults to an older server', async () => {
-    mockFetch.mockResolvedValue({ maxAccount: 20 });
-    mockUpdate.mockImplementation(async (params) => params);
-    const { result } = loadHook();
-    await flush();
-
-    act(() => {
-      result.current.updateSettings({ pushEnabled: true });
-    });
-    await act(async () => {
-      jest.advanceTimersByTime(2000);
-    });
-    await flush();
-
-    expect(mockPatch).not.toHaveBeenCalled();
-    expect(mockUpdate).toHaveBeenCalledWith({
-      maxAccount: 20,
-      pushEnabled: true,
-      accountActivityPushEnabled: true,
-      priceAlertsEnabled: true,
-      perpsEnabled: true,
-      announcementEnabled: true,
-      dailyUpdateEnabled: true,
     });
   });
 
   it('keeps a saved edit when a later save fails', async () => {
     mockFetch.mockResolvedValue(categoryServer);
     const firstSave = deferred<INotificationPushSettings>();
-    mockPatch
+    mockUpdate
       .mockReturnValueOnce(firstSave.promise)
       .mockRejectedValueOnce(new Error('network'));
     const { result } = loadHook();
@@ -175,7 +144,7 @@ describe('useNotificationPushSettings', () => {
     });
     await flush();
 
-    expect(mockPatch).toHaveBeenNthCalledWith(2, { referralEnabled: false });
+    expect(mockUpdate).toHaveBeenNthCalledWith(2, { referralEnabled: false });
     expect(result.current.settings?.campaignsEnabled).toBe(false);
     expect(result.current.settings?.referralEnabled).toBe(true);
   });

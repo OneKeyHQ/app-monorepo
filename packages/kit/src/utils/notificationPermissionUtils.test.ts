@@ -23,10 +23,6 @@ const mockUpdateServerNotificationSettings: jest.Mock<
   Promise<unknown>,
   unknown[]
 > = jest.fn();
-const mockPatchServerNotificationSettings: jest.Mock<
-  Promise<unknown>,
-  unknown[]
-> = jest.fn();
 const mockGetPermission: jest.Mock<Promise<unknown>, unknown[]> = jest.fn();
 const mockGetPermissionWithoutLog: jest.Mock<
   Promise<unknown>,
@@ -108,8 +104,6 @@ jest.mock('../background/instance/backgroundApiProxy', () => ({
         mockFetchServerNotificationSettingsWithCache(...args),
       updateServerNotificationSettings: (...args: unknown[]) =>
         mockUpdateServerNotificationSettings(...args),
-      patchServerNotificationSettings: (...args: unknown[]) =>
-        mockPatchServerNotificationSettings(...args),
       getPermission: (...args: unknown[]) => mockGetPermission(...args),
       getPermissionWithoutLog: (...args: unknown[]) =>
         mockGetPermissionWithoutLog(...args),
@@ -500,10 +494,9 @@ describe('isNotificationFullyEnabled', () => {
     await expect(isNotificationFullyEnabled()).resolves.toBe(true);
   });
 
-  it('returns false when the feature category is off on a switchesVersion 2 server', async () => {
+  it('returns false when the feature category is off', async () => {
     mockPlatformEnv.isDesktop = true;
     mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
-      switchesVersion: 2,
       pushEnabled: true,
       serviceNotificationEnabled: false,
     });
@@ -558,7 +551,6 @@ describe('notification setup on the Prime gift success page', () => {
     });
     expect(mockUpdateServerNotificationSettings).toHaveBeenCalledWith({
       pushEnabled: true,
-      accountActivityPushEnabled: true,
     });
     expect(mockRequestPermission).toHaveBeenCalledTimes(1);
     expect(mockOpenPermissionSettings).not.toHaveBeenCalled();
@@ -576,50 +568,34 @@ describe('notification setup on the Prime gift success page', () => {
     expect(pushModal).not.toHaveBeenCalled();
   });
 
-  it('defers missing server settings without overwriting defaults or leaving success', async () => {
-    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({});
-    await enableNotificationsBestEffort({
-      navigation,
-      stayOnCurrentPage: true,
-    });
-    expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
-    expect(mockRequestPermission).not.toHaveBeenCalled();
-    expect(pushModal).not.toHaveBeenCalled();
-  });
-
-  it('sends only the master switch to a switchesVersion 2 server, even before registration', async () => {
+  it('sends only the master switch, even before the client is registered', async () => {
     mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
-      switchesVersion: 2,
       maxAccount: 20,
     });
     await enableNotificationsBestEffort({
       navigation,
       stayOnCurrentPage: true,
     });
-    expect(mockPatchServerNotificationSettings).toHaveBeenCalledWith({
+    expect(mockUpdateServerNotificationSettings).toHaveBeenCalledWith({
       pushEnabled: true,
     });
-    expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
     expect(mockRequestPermission).toHaveBeenCalledTimes(1);
     expect(pushModal).not.toHaveBeenCalled();
   });
 
-  it('leaves a switchesVersion 2 server alone when push is already on', async () => {
+  it('leaves the server alone when push is already on', async () => {
     mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
-      switchesVersion: 2,
       pushEnabled: true,
     });
     await enableNotificationsBestEffort({
       navigation,
       stayOnCurrentPage: true,
     });
-    expect(mockPatchServerNotificationSettings).not.toHaveBeenCalled();
     expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
   });
 
-  it('also turns on the feature category on a switchesVersion 2 server', async () => {
+  it('also turns on the feature category', async () => {
     mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
-      switchesVersion: 2,
       pushEnabled: true,
       serviceNotificationEnabled: false,
     });
@@ -628,7 +604,7 @@ describe('notification setup on the Prime gift success page', () => {
       category: 'serviceNotificationEnabled',
       stayOnCurrentPage: true,
     });
-    expect(mockPatchServerNotificationSettings).toHaveBeenCalledWith({
+    expect(mockUpdateServerNotificationSettings).toHaveBeenCalledWith({
       serviceNotificationEnabled: true,
     });
   });
