@@ -27,6 +27,48 @@ function nilError(message: string): number {
   throw new OneKeyLocalError(message);
 }
 
+// Wire fields of the retired MegaFuel sponsorship. They are no longer part of
+// `IEstimateGasResp`, so they are read from the raw response shape here.
+type IRetiredMegafuelEstimateFields = {
+  payer?: unknown;
+  megafuelEligible?: { sponsorable?: unknown } | null;
+  gas?: ({ originalGasPrice?: unknown } | null | undefined)[] | null;
+};
+
+// A MegaFuel-sponsored estimate zeroes `gasPrice` and keeps the real price in
+// `originalGasPrice`. The client no longer restores that price, so using such
+// an estimate would show and sign a zero-fee transaction as self-paid. The
+// response may omit `payer`, so every legacy marker is checked.
+export function isRetiredMegafuelEstimate(estimate: unknown): boolean {
+  if (typeof estimate !== 'object' || estimate === null) {
+    return false;
+  }
+  const { payer, megafuelEligible, gas } =
+    estimate as IRetiredMegafuelEstimateFields;
+  if (payer === 'megafuel' || megafuelEligible?.sponsorable) {
+    return true;
+  }
+  if (!Array.isArray(gas)) {
+    return false;
+  }
+  return gas.some((item) => {
+    const originalGasPrice = item?.originalGasPrice;
+    if (
+      typeof originalGasPrice !== 'string' &&
+      typeof originalGasPrice !== 'number'
+    ) {
+      return false;
+    }
+    return new BigNumber(originalGasPrice).gt(0);
+  });
+}
+
+export function assertNotRetiredMegafuelEstimate(estimate: unknown): void {
+  if (isRetiredMegafuelEstimate(estimate)) {
+    throw new OneKeyLocalError('Unsupported sponsored fee estimate');
+  }
+}
+
 function nanToZeroString(value: string | number | unknown) {
   if (value === 'NaN' || Number.isNaN(value)) {
     return '0';

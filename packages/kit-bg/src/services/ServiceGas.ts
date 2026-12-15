@@ -12,6 +12,7 @@ import {
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { assertNotRetiredMegafuelEstimate } from '@onekeyhq/shared/src/utils/feeUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import type {
@@ -296,6 +297,7 @@ class ServiceGas extends ServiceBase {
     this._estimateFeeController = null;
 
     const feeInfo = resp.data.data;
+    feeInfo.result.forEach((txFee) => assertNotRetiredMegafuelEstimate(txFee));
 
     const batchFeeResult = {
       common: {
@@ -338,6 +340,10 @@ class ServiceGas extends ServiceBase {
     this._estimateFeeController = null;
 
     const feeInfo = resp.data.data;
+    // Fail closed at the response boundary: nothing downstream (review pages,
+    // Swap / Market direct send, the signer) may see a retired sponsored
+    // estimate whose gas price was zeroed by the server.
+    assertNotRetiredMegafuelEstimate(feeInfo);
     let nativeTokenPrice = feeInfo.nativeTokenPrice?.price;
     if (
       nativeTokenPrice === undefined &&
