@@ -87,6 +87,7 @@ import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
 import {
   useMarketDetailFooterSkeletonInset,
+  useMarketDetailFooterWidthProps,
   useMarketDetailTabBarSpace,
 } from '../hooks/useMarketDetailFooterInset';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
@@ -174,25 +175,30 @@ function ChartControlsSkeleton() {
 function SwapPanelFooterSkeleton() {
   const intl = useIntl();
   const bottomInset = useMarketDetailFooterSkeletonInset();
+  const footerWidthProps = useMarketDetailFooterWidthProps();
   return (
     <YStack testID="market-detail-swap-panel-skeleton">
       <Divider />
-      <XStack px="$5" pt="$3.5" pb="$1" gap="$1" alignItems="center">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({
-            id: ETranslations.dexmarket_details_myposition,
-          })}
-        </SizableText>
-        <Skeleton.BodyMd w={40} />
-      </XStack>
-      <XStack px="$5" pb={bottomInset || '$4'} pt="$2.5" gap="$2.5">
-        <Stack flex={1}>
-          <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
-        </Stack>
-        <Stack flex={1}>
-          <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
-        </Stack>
-      </XStack>
+      <YStack px="$5">
+        <YStack {...footerWidthProps}>
+          <XStack pt="$3.5" pb="$1" gap="$1" alignItems="center">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {intl.formatMessage({
+                id: ETranslations.dexmarket_details_myposition,
+              })}
+            </SizableText>
+            <Skeleton.BodyMd w={40} />
+          </XStack>
+          <XStack pb={bottomInset || '$4'} pt="$2.5" gap="$2.5">
+            <Stack flex={1}>
+              <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
+            </Stack>
+            <Stack flex={1}>
+              <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
+            </Stack>
+          </XStack>
+        </YStack>
+      </YStack>
     </YStack>
   );
 }

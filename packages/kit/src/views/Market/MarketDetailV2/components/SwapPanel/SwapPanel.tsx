@@ -39,7 +39,10 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 import { MarketTestIDs } from '../../../testIDs';
-import { useMarketDetailFooterInset } from '../../hooks/useMarketDetailFooterInset';
+import {
+  useMarketDetailFooterInset,
+  useMarketDetailFooterWidthProps,
+} from '../../hooks/useMarketDetailFooterInset';
 import {
   type IMarketDetailFooterMode,
   type IMarketMobileDetailKind,
@@ -167,6 +170,7 @@ export function SwapPanel({
 }) {
   const intl = useIntl();
   const bottomInset = useMarketDetailFooterInset();
+  const footerWidthProps = useMarketDetailFooterWidthProps();
   const navigation = useAppNavigation();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const myPositionInfo = useMemo(() => {
@@ -373,65 +377,68 @@ export function SwapPanel({
     return (
       <YStack>
         <Divider />
-        <XStack
-          px="$5"
-          // 10pt footer padding plus the row's own 4pt.
-          pt="$3.5"
-          pb="$1"
-          justifyContent="space-between"
-          alignItems="center"
-        >
-          <XStack gap="$1" alignItems="center">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage({
-                id: ETranslations.dexmarket_details_myposition,
-              })}
-            </SizableText>
-            {positionValue}
-          </XStack>
-          {hasPnl ? (
-            <XStack gap="$1" alignItems="center">
-              <XStack alignItems="center">
-                {pnlPrefix ? (
-                  <SizableText size="$bodyMdMedium" color={pnlColor}>
-                    {pnlPrefix}
-                  </SizableText>
-                ) : null}
-                <Currency
-                  size="$bodyMdMedium"
-                  color={pnlColor}
-                  formatter="value"
-                  sourceCurrency={USD_CURRENCY_ID}
-                >
-                  {unrealizedBN.abs().toFixed()}
-                </Currency>
-              </XStack>
-              {pnl?.unrealizedPnlPercent !== undefined ? (
-                <SizableText size="$bodyMd" color={pnlColor}>
-                  {`(${pnl.unrealizedPnlPercent}%)`}
+        <YStack px="$5">
+          <YStack {...footerWidthProps}>
+            <XStack
+              // 10pt footer padding plus the row's own 4pt.
+              pt="$3.5"
+              pb="$1"
+              justifyContent="space-between"
+              alignItems="center"
+            >
+              <XStack gap="$1" alignItems="center">
+                <SizableText size="$bodyMd" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.dexmarket_details_myposition,
+                  })}
                 </SizableText>
+                {positionValue}
+              </XStack>
+              {hasPnl ? (
+                <XStack gap="$1" alignItems="center">
+                  <XStack alignItems="center">
+                    {pnlPrefix ? (
+                      <SizableText size="$bodyMdMedium" color={pnlColor}>
+                        {pnlPrefix}
+                      </SizableText>
+                    ) : null}
+                    <Currency
+                      size="$bodyMdMedium"
+                      color={pnlColor}
+                      formatter="value"
+                      sourceCurrency={USD_CURRENCY_ID}
+                    >
+                      {unrealizedBN.abs().toFixed()}
+                    </Currency>
+                  </XStack>
+                  {pnl?.unrealizedPnlPercent !== undefined ? (
+                    <SizableText size="$bodyMd" color={pnlColor}>
+                      {`(${pnl.unrealizedPnlPercent}%)`}
+                    </SizableText>
+                  ) : null}
+                </XStack>
               ) : null}
             </XStack>
-          ) : null}
-        </XStack>
-        <Stack px="$5" pb={bottomInset || '$4'} pt="$2.5">
-          {platformEnv.isWeb ? (
-            <AccountSelectorProviderMirror
-              config={{
-                sceneName: EAccountSelectorSceneName.home,
-                sceneUrl: '',
-              }}
-              enabledNum={[0]}
-            >
-              <MobileWebTradeActions
-                {...footerButtonProps}
-                executionReady={executionReady}
-              />
-            </AccountSelectorProviderMirror>
-          ) : (
-            <SwapPanelFooterButtons {...footerButtonProps} />
-          )}
-        </Stack>
+            <Stack pb={bottomInset || '$4'} pt="$2.5">
+              {platformEnv.isWeb ? (
+                <AccountSelectorProviderMirror
+                  config={{
+                    sceneName: EAccountSelectorSceneName.home,
+                    sceneUrl: '',
+                  }}
+                  enabledNum={[0]}
+                >
+                  <MobileWebTradeActions
+                    {...footerButtonProps}
+                    executionReady={executionReady}
+                  />
+                </AccountSelectorProviderMirror>
+              ) : (
+                <SwapPanelFooterButtons {...footerButtonProps} />
+              )}
+            </Stack>
+          </YStack>
+        </YStack>
       </YStack>
     );
   }

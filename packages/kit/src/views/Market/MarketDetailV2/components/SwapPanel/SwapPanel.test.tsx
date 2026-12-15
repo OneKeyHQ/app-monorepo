@@ -19,6 +19,8 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { MarketTestIDs } from '../../../testIDs';
+
 import { SwapPanel } from './SwapPanel';
 
 import type SwapPanelFooterButtons from './SwapPanelFooterButtons';
@@ -77,7 +79,12 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Container,
     View: Container,
     XStack: Container,
-    YStack: Container,
+    YStack: ({
+      children,
+      maxWidth,
+    }: PropsWithChildren<{ maxWidth?: number }>) => (
+      <div data-max-width={maxWidth}>{children}</div>
+    ),
     usePageFooterSafeAreaBottom: () => 0,
     usePageFooterTabBarHeight: () => 0,
     useSafeAreaInsets: () => ({ bottom: 0 }),
@@ -121,7 +128,7 @@ jest.mock(
 );
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isWeb: false },
+  default: { isNative: true, isWeb: false, isNativeIOSPad: false },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ...jest.requireActual<
@@ -363,6 +370,20 @@ describe('Market mobile Buy / Sell modal entry', () => {
     },
   );
 
+  it('keeps the position line and the buttons at one readable width on iPad', () => {
+    jest.replaceProperty(platformEnv, 'isNativeIOSPad', true);
+    const { container } = render(<SwapPanel swapToken={token} mobileLayout />);
+    const content = container.querySelector('[data-max-width="640"]');
+    expect(
+      content?.contains(
+        screen.getByText(ETranslations.dexmarket_details_myposition),
+      ),
+    ).toBe(true);
+    expect(
+      content?.contains(screen.getByTestId(MarketTestIDs.detailBuyButton)),
+    ).toBe(true);
+  });
+
   it('shows loading instead of a zero position until the first result arrives', () => {
     const { container, rerender } = render(
       <SwapPanel swapToken={token} mobileLayout isPortfolioPending />,
@@ -377,6 +398,7 @@ describe('Market mobile Buy / Sell modal entry', () => {
     jest.clearAllMocks();
     jest.replaceProperty(platformEnv, 'isNative', true);
     jest.replaceProperty(platformEnv, 'isWeb', false);
+    jest.replaceProperty(platformEnv, 'isNativeIOSPad', false);
     mockActiveAccount = {};
     mockSpeedConfigReady = true;
   });

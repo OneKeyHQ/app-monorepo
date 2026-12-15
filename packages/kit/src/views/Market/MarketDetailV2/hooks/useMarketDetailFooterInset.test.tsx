@@ -9,6 +9,7 @@ import { MarketTwoColumnContext } from '../../MarketTabLayout/MarketTwoColumnCon
 import {
   useMarketDetailFooterInset,
   useMarketDetailFooterSkeletonInset,
+  useMarketDetailFooterWidthProps,
   useMarketDetailTabBarSpace,
 } from './useMarketDetailFooterInset';
 
@@ -26,6 +27,14 @@ jest.mock('@onekeyhq/components', () => ({
     mockIsTabBarVisible ? 0 : SAFE_AREA_BOTTOM,
   usePageFooterTabBarHeight: () =>
     mockIsTabBarVisible ? mockMeasuredHeight || SAFE_AREA_BOTTOM : 0,
+}));
+
+const mockPlatformEnv = { isNativeIOSPad: true };
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  get default() {
+    return mockPlatformEnv;
+  },
 }));
 
 const noop = () => {};
@@ -60,6 +69,7 @@ function renderInsets() {
 }
 
 beforeEach(() => {
+  mockPlatformEnv.isNativeIOSPad = true;
   mockIsTabBarVisible = true;
   mockMeasuredHeight = TAB_BAR_HEIGHT;
   mockTwoColumn = { canFullscreen: true, isListShown: true };
@@ -110,4 +120,34 @@ it('keeps a one-column detail clear of a tab bar it has not hidden yet', () => {
   mockMeasuredHeight = 0;
   rerender();
   expect(result.current.footer).toBe(SAFE_AREA_BOTTOM);
+});
+
+it.each([
+  { detail: 'full screen', canFullscreen: true },
+  { detail: 'in one column', canFullscreen: false },
+])(
+  'keeps the trade buttons at a readable width on an iPad detail $detail',
+  ({ canFullscreen }) => {
+    mockTwoColumn = { canFullscreen, isListShown: false };
+    const { result } = renderHook(() => useMarketDetailFooterWidthProps(), {
+      wrapper: Wrapper,
+    });
+    expect(result.current).toEqual({
+      w: '100%',
+      maxWidth: 640,
+      alignSelf: 'center',
+    });
+  },
+);
+
+it('lets the trade buttons fill the half beside the list, and a phone', () => {
+  const { result, rerender } = renderHook(
+    () => useMarketDetailFooterWidthProps(),
+    { wrapper: Wrapper },
+  );
+  expect(result.current).toBeUndefined();
+  mockTwoColumn = { canFullscreen: false, isListShown: false };
+  mockPlatformEnv.isNativeIOSPad = false;
+  rerender();
+  expect(result.current).toBeUndefined();
 });

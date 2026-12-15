@@ -24305,6 +24305,7 @@
     "packages/kit/src/utils/findMarketStockTokenVariant.ts": 10828,
     "packages/kit/src/utils/getNFTDetailsComponents.ts": 2526,
     "packages/kit/src/utils/getTxActionMeta.ts": 5116,
+    "packages/kit/src/utils/iPadActionBarWidth.ts": 12160,
     "packages/kit/src/utils/kytRiskFactorUtils.ts": 16283,
     "packages/kit/src/utils/kytRiskLevelColorUtils.ts": 21134,
     "packages/kit/src/utils/loggerConfigUtils.ts": 11722,

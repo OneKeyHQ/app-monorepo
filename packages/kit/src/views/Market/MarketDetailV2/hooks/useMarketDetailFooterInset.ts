@@ -4,6 +4,7 @@ import {
   useSafeAreaInsets,
 } from '@onekeyhq/components';
 import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
+import { getIPadActionBarWidthProps } from '@onekeyhq/kit/src/utils/iPadActionBarWidth';
 
 import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
 
@@ -34,4 +35,11 @@ export function useMarketDetailFooterInset() {
   const safeAreaBottom = usePageFooterSafeAreaBottom();
   const tabBarHeight = usePageFooterTabBarHeight();
   return canFullscreen ? twoColumnInset : safeAreaBottom + tabBarHeight;
+}
+
+// Beside the market list the footer fills its half of the window. A detail as
+// wide as the iPad keeps the position line and the buttons together instead.
+export function useMarketDetailFooterWidthProps() {
+  const { isListShown } = useMarketTwoColumn();
+  return isListShown ? undefined : getIPadActionBarWidthProps();
 }

@@ -10,6 +10,7 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { getIPadActionBarWidthProps } from '../../../utils/iPadActionBarWidth';
 import { BorrowTestIDs } from '../testIDs';
 
 const ACTION_BAR_HEIGHT = 72;
@@ -44,7 +45,7 @@ export function BorrowMobileActionBar({
   }
 
   const buttons = (
-    <>
+    <XStack flex={1} gap="$3" {...getIPadActionBarWidthProps()}>
       <Button
         testID={BorrowTestIDs.mobileSupplyBtn}
         flex={1}
@@ -65,13 +66,13 @@ export function BorrowMobileActionBar({
       >
         {intl.formatMessage({ id: ETranslations.global_borrow })}
       </Button>
-    </>
+    </XStack>
   );
 
   const barProps = {
     px: '$5',
     py: '$3',
-    gap: '$3',
+    justifyContent: 'center',
     bg: '$bgApp',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '$borderSubdued',

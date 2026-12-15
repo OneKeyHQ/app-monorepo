@@ -22,6 +22,8 @@ function getTokenKey(token: { chainId: string; contractAddress: string }) {
   return `${token.chainId}:${token.contractAddress}`;
 }
 
+const CONTENT_MAX_WIDTH = { maxWidth: 480 } as const;
+
 interface IMarketRecommendListProps {
   recommendedTokens: IMarketBasicConfigToken[];
   maxSize?: number;
@@ -178,7 +180,10 @@ export function MarketRecommendList({
       <YStack
         gap={compact ? '$2' : '$2.5'}
         width="100%"
-        $gtMd={{ maxWidth: 480 }}
+        // iPad media queries never reach `$gtMd`, so it needs the width directly.
+        {...(platformEnv.isNativeIOSPad
+          ? CONTENT_MAX_WIDTH
+          : { $gtMd: CONTENT_MAX_WIDTH })}
         $sm={{
           gap: '$2',
         }}
