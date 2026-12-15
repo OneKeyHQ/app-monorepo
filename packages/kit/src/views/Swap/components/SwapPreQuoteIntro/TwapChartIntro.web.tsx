@@ -1013,7 +1013,6 @@ export function TwapChartIntro({
   );
   const count = Math.max(1, Math.min(numberOfParts, MAX_DEMO_PARTS));
 
-  // How each part's price sits against the average of all of them.
   const partPrices = useMemo(
     () =>
       Array.from({ length: count }, (_, i) =>
@@ -1021,8 +1020,6 @@ export function TwapChartIntro({
       ),
     [count],
   );
-  const averagePrice =
-    partPrices.reduce((sum, value) => sum + value, 0) / partPrices.length;
 
   const paceTitle = intl.formatMessage(
     { id: ETranslations.swap_twap_intro_pace__title },
@@ -1038,7 +1035,13 @@ export function TwapChartIntro({
     ),
   };
   if (hoveredPart !== undefined && hoveredPart < count) {
-    const diff = partPrices[hoveredPart] - averagePrice;
+    // A hovered part takes the chart back to just after it filled, where the
+    // average line is that of the parts filled so far. The caption reads the
+    // part against that same line.
+    const filled = partPrices.slice(0, hoveredPart + 1);
+    const averageSoFar =
+      filled.reduce((sum, value) => sum + value, 0) / filled.length;
+    const diff = partPrices[hoveredPart] - averageSoFar;
     let descId = ETranslations.swap_twap_intro_part_near_avg__desc;
     if (diff > 0.12) {
       descId = ETranslations.swap_twap_intro_part_above_avg__desc;
