@@ -375,6 +375,14 @@ export function CollateralSwitch({
       }),
     });
   }, [intl]);
+  // Sent, with its outcome not known: no success to speak of
+  const showSettlementUnknown = useCallback(() => {
+    Toast.warning({
+      title: intl.formatMessage({
+        id: ETranslations.global_an_error_occurred,
+      }),
+    });
+  }, [intl]);
 
   useEffect(() => {
     if (
@@ -665,14 +673,14 @@ export function CollateralSwitch({
                 void refreshAllBorrowData().catch(() => undefined);
                 return;
               }
-              showSettlementWarning();
+              showSettlementUnknown();
               void refreshAllBorrowData().catch(() => undefined);
               releaseLocalSubmission();
             })().catch(() => {
               if (!isCurrentSubmission()) {
                 return;
               }
-              showSettlementWarning();
+              showSettlementUnknown();
               void refreshAllBorrowData().catch(() => undefined);
               releaseLocalSubmission();
             });
@@ -713,7 +721,7 @@ export function CollateralSwitch({
     renderedOperationScope,
     requiresEModeId,
     setCollateral,
-    showSettlementWarning,
+    showSettlementUnknown,
   ]);
 
   if (!render || !market || !accountId) return null;

@@ -50,6 +50,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       ),
     },
     serviceStaking: {
+      getEarnFunding: async () => null,
       getStakingConfigs: jest.fn(async () => ({})),
       buildUnstakeTransaction: (params: IWithdrawBaseParams) =>
         mockBuildUnstake(params),

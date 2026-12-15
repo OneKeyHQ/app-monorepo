@@ -16,7 +16,10 @@ import {
 import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapAlertLevel,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 import type {
   ESwapDirectionType,
   IFetchLimitOrderRes,
@@ -70,6 +73,7 @@ interface ISwapOldSwapBridgeLimitContainerProps {
   hasXmrQuoteAddresses: boolean;
   swapTypeSwitch: ESwapTabSwitchType;
   routeSwapType?: ESwapTabSwitchType;
+  unsupportedHomeNetworkName?: string;
   alerts: {
     states: ISwapAlertState[];
     quoteId: string;
@@ -114,6 +118,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   hasXmrQuoteAddresses,
   swapTypeSwitch,
   routeSwapType,
+  unsupportedHomeNetworkName,
   alerts,
   isWrapped,
   hideOrderTypeSelect,
@@ -157,28 +162,32 @@ const SwapOldSwapBridgeLimitContainer = ({
     <SwapThirdPartyNotice />
   ) : null;
 
-  const mainContent = (
-    <YStack
-      pt="$2.5"
-      px="$5"
-      gap="$5"
-      flex={1}
-      $gtMd={{
-        flex: 'unset',
-      }}
-      {...(pageType !== EPageType.modal && {
-        $gtLg: {
-          maxWidth: 480,
-          alignSelf: 'center',
-          width: '100%',
-        },
-      })}
-      pb="$5"
-    >
-      {swapTypeSwitch !== ESwapTabSwitchType.STOCK && !hideOrderTypeSelect ? (
-        <SwapOrderTypeSelect pageType={pageType} />
-      ) : null}
-      <LimitOrderOpenItem storeName={storeName} />
+  // An empty Home form has no quote. Its network warning must not wait for
+  // the previous quote to finish or inherit its alerts.
+  let visibleAlerts: ISwapAlertState[] = [];
+  if (unsupportedHomeNetworkName) {
+    visibleAlerts = [
+      {
+        alertLevel: ESwapAlertLevel.WARNING,
+        message: intl.formatMessage(
+          { id: ETranslations.swap_network_not_supported__msg },
+          { network: unsupportedHomeNetworkName },
+        ),
+      },
+    ];
+  } else if (
+    !quoteLoading &&
+    !quoteEventFetching &&
+    alerts.quoteId === (quoteResult?.quoteId ?? '')
+  ) {
+    visibleAlerts = alerts.states;
+  }
+  const alertContent = visibleAlerts.length ? (
+    <SwapAlertContainer alerts={visibleAlerts} />
+  ) : null;
+
+  const swapForm = (
+    <>
       <SwapQuoteInput
         autoFocusFromInput={autoFocusFromInput}
         onSelectToken={onSelectToken}
@@ -203,12 +212,7 @@ const SwapOldSwapBridgeLimitContainer = ({
         quoteResult={quoteResult}
       />
       <SwapQuoteStockMarketStatusAlert onMarketReopen={refreshAction} />
-      {alerts.states.length > 0 &&
-      !quoteLoading &&
-      !quoteEventFetching &&
-      alerts?.quoteId === (quoteResult?.quoteId ?? '') ? (
-        <SwapAlertContainer alerts={alerts.states} />
-      ) : null}
+      {alertContent}
       {hideRecentTokenPairs ? null : (
         <SwapRecentTokenPairsGroup
           onSelectTokenPairs={onSelectRecentTokenPairs}
@@ -220,8 +224,7 @@ const SwapOldSwapBridgeLimitContainer = ({
         pageType={pageType}
         storeName={storeName}
       />
-      {thirdPartyNotice}
-    </YStack>
+    </>
   );
 
   useSwapHistoryScrollToTop(
@@ -229,7 +232,6 @@ const SwapOldSwapBridgeLimitContainer = ({
   );
 
   if (showDesktopTwoColumn) {
-    // Clone mainContent with card styling for desktop
     const mainContentWithCard = (
       <YStack
         p="$6"
@@ -252,45 +254,7 @@ const SwapOldSwapBridgeLimitContainer = ({
           />
         </XStack>
         {isLimitMode ? null : <LimitOrderOpenItem storeName={storeName} />}
-        <SwapQuoteInput
-          autoFocusFromInput={autoFocusFromInput}
-          onSelectToken={onSelectToken}
-          selectLoading={fetchLoading}
-          onSelectPercentageStage={onSelectPercentageStage}
-          onBalanceMaxPress={onBalanceMaxPress}
-        />
-        {isLimitMode && !isWrapped ? <LimitInfoContainer /> : null}
-        <SwapActionsState
-          onPreSwap={onPreSwap}
-          privacyRegion={privacyRegion}
-          xmrPaymentStatus={xmrPaymentStatus}
-          onOpenRecipientAddress={onToAnotherAddressModal}
-          onSelectPercentageStage={onSelectPercentageStage}
-        />
-        <SwapQuoteResult
-          hasXmrQuoteAddresses={hasXmrQuoteAddresses}
-          refreshAction={refreshAction}
-          onOpenProviderList={undefined}
-          quoteResult={quoteResult}
-        />
-        <SwapQuoteStockMarketStatusAlert onMarketReopen={refreshAction} />
-        {alerts.states.length > 0 &&
-        !quoteLoading &&
-        !quoteEventFetching &&
-        alerts?.quoteId === (quoteResult?.quoteId ?? '') ? (
-          <SwapAlertContainer alerts={alerts.states} />
-        ) : null}
-        {hideRecentTokenPairs ? null : (
-          <SwapRecentTokenPairsGroup
-            onSelectTokenPairs={onSelectRecentTokenPairs}
-            tokenPairs={swapRecentTokenPairs}
-            fromTokenAmount={fromTokenAmountValue}
-          />
-        )}
-        <SwapPendingHistoryListComponent
-          pageType={pageType}
-          storeName={storeName}
-        />
+        {swapForm}
       </YStack>
     );
     return (
@@ -331,6 +295,33 @@ const SwapOldSwapBridgeLimitContainer = ({
       </ScrollView>
     );
   }
+
+  const mainContent = (
+    <YStack
+      pt="$2.5"
+      px="$5"
+      gap="$5"
+      flex={1}
+      $gtMd={{
+        flex: 'unset',
+      }}
+      {...(pageType !== EPageType.modal && {
+        $gtLg: {
+          maxWidth: 480,
+          alignSelf: 'center',
+          width: '100%',
+        },
+      })}
+      pb="$5"
+    >
+      {swapTypeSwitch !== ESwapTabSwitchType.STOCK && !hideOrderTypeSelect ? (
+        <SwapOrderTypeSelect pageType={pageType} />
+      ) : null}
+      <LimitOrderOpenItem storeName={storeName} />
+      {swapForm}
+      {thirdPartyNotice}
+    </YStack>
+  );
 
   return (
     <Keyboard.AwareScrollView

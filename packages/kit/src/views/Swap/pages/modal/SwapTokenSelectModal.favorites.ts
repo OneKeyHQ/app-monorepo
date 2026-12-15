@@ -6,8 +6,10 @@ import {
   getMarketWatchlistKey,
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
+import { createTimeoutPromise } from '@onekeyhq/shared/src/utils/promiseUtils';
 import type {
   IMarketAssetDetailData,
+  IMarketAssetVariant,
   IMarketWatchListItemV2,
 } from '@onekeyhq/shared/types/market';
 import type {
@@ -72,19 +74,43 @@ export type ISwapFavoriteListing = {
 
 export function buildSwapFavoriteAssetListing({
   asset,
+  selectedVariant,
   variants,
-}: Pick<IMarketAssetDetailData, 'asset' | 'variants'>): ISwapFavoriteListing {
+}: Pick<IMarketAssetDetailData, 'asset' | 'variants'> &
+  Partial<
+    Pick<IMarketAssetDetailData, 'selectedVariant'>
+  >): ISwapFavoriteListing {
+  const tokens = variants.map((variant) => toAssetListingToken(variant));
+  // Market matches a coin against the selected variant as well, which the
+  // variants may leave out: Swap saves such a coin by asset too.
+  if (selectedVariant) {
+    const selected = toAssetListingToken(selectedVariant);
+    const selectedKey = getMarketWatchlistKey(selected.favorite);
+    if (
+      !tokens.some(
+        ({ favorite }) => getMarketWatchlistKey(favorite) === selectedKey,
+      )
+    ) {
+      tokens.unshift(selected);
+    }
+  }
   return {
     symbol: asset.symbol,
     name: asset.name,
     logoURI: asset.logoUrl || undefined,
-    tokens: variants.map((variant) => ({
-      favorite: {
-        chainId: variant.networkId,
-        contractAddress: variant.tokenAddress,
-        isNative: variant.isNative,
-      },
-    })),
+    tokens,
+  };
+}
+
+function toAssetListingToken(
+  variant: IMarketAssetVariant,
+): ISwapFavoriteListingToken {
+  return {
+    favorite: {
+      chainId: variant.networkId,
+      contractAddress: variant.tokenAddress,
+      isNative: variant.isNative,
+    },
   };
 }
 
@@ -168,6 +194,52 @@ export function getSwapFavoriteSuggestions<T extends ISwapFavoriteSuggestion>({
   return [...suggestions.values()].slice(0, limit);
 }
 
+/** A listing of the one token an asset favorite was saved from. */
+export function buildSwapFavoriteTokenListing(
+  token: ISwapTokenIdentity & Pick<ISwapToken, 'symbol' | 'name' | 'logoURI'>,
+): ISwapFavoriteListing {
+  return {
+    symbol: token.symbol,
+    name: token.name ?? token.symbol,
+    logoURI: token.logoURI,
+    tokens: [{ favorite: buildSwapFavoriteWatchlistItem(token) }],
+  };
+}
+
+/**
+ * Market's listings, with the listing of the token each asset favorite was
+ * saved from in this session (`savedFromTokens`, by watchlist key). Rows use
+ * it only where Market's listing could not be loaded, so a row never stands
+ * in for a listing still on its way; matching a token to its favorites also
+ * uses it while Market's listing is unknown.
+ */
+export function withSwapSavedFromListings({
+  listings,
+  savedFromTokens,
+}: {
+  listings: ReadonlyMap<string, ISwapFavoriteListing | null>;
+  savedFromTokens: ReadonlyMap<string, ISwapFavoriteListing>;
+}): {
+  rowListings: ReadonlyMap<string, ISwapFavoriteListing | null>;
+  knownListings: ReadonlyMap<string, ISwapFavoriteListing | null>;
+} {
+  if (!savedFromTokens.size) {
+    return { rowListings: listings, knownListings: listings };
+  }
+  return {
+    rowListings: new Map(
+      [...listings].map(([key, listing]) => [
+        key,
+        listing ?? savedFromTokens.get(key) ?? null,
+      ]),
+    ),
+    knownListings: new Map([
+      ...savedFromTokens,
+      ...[...listings].filter(([, listing]) => listing),
+    ]),
+  };
+}
+
 /** The item Market's own star writes for this token. */
 export function buildSwapFavoriteWatchlistItem(token: ISwapTokenIdentity) {
   return {
@@ -175,6 +247,37 @@ export function buildSwapFavoriteWatchlistItem(token: ISwapTokenIdentity) {
     contractAddress: token.contractAddress,
     isNative: Boolean(token.isNative),
   };
+}
+
+/**
+ * The favorite a token is saved as. Market saves a native coin of a Top Coins
+ * asset as that asset, so Swap does too, or Market would list the coin twice.
+ */
+const SWAP_FAVORITE_ASSET_LOOKUP_TIMEOUT_MS = 2000;
+
+export async function resolveSwapFavoriteWatchlistItem(
+  token: ISwapTokenIdentity & Pick<ISwapToken, 'symbol'>,
+  resolveNativeAssetId: (native: {
+    networkId: string;
+    symbol: string;
+  }) => Promise<string | undefined>,
+): Promise<IMarketWatchListItemV2> {
+  // Market's lookup throws on a failure and can stall: the favorite then
+  // falls back to the token rather than wait.
+  const assetId = token.isNative
+    ? await createTimeoutPromise<string | undefined>({
+        timeout: SWAP_FAVORITE_ASSET_LOOKUP_TIMEOUT_MS,
+        timeoutResult: undefined,
+        asyncFunc: () =>
+          resolveNativeAssetId({
+            networkId: token.networkId,
+            symbol: token.symbol,
+          }).catch(() => undefined),
+      })
+    : undefined;
+  return assetId
+    ? { chainId: '', contractAddress: '', assetId }
+    : buildSwapFavoriteWatchlistItem(token);
 }
 
 /** The saved favorite for a token, matched the way Market matches it. */
@@ -456,7 +559,8 @@ export function findSwapFavoriteRowFavorite(
 /**
  * The asset and stock favorites a token stands for on its own: it is the one
  * row they give in Favorites, or the only token they are traded as. A
- * favorite traded as several tokens is a group, which no one token stands for.
+ * favorite traded as several tokens is a group, which no one token stands
+ * for, except that a native coin stands for its Top Coins asset.
  */
 export function findSwapTokenListingFavorites({
   token,
@@ -488,10 +592,18 @@ export function findSwapTokenListingFavorites({
     if (rowFavoriteKeys.has(key)) {
       return true;
     }
-    const tokens = listings.get(key)?.tokens;
+    const tokens = listings.get(key)?.tokens ?? [];
+    // Swap saves a native coin of a Top Coins asset as the asset, from any
+    // of its networks.
+    const anyNetwork = Boolean(token.isNative && favorite.assetId);
     return (
-      tokens?.length === 1 &&
-      Boolean(findSwapTokenFavorite([tokens[0].favorite], token))
+      (anyNetwork || tokens.length === 1) &&
+      Boolean(
+        findSwapTokenFavorite(
+          tokens.map(({ favorite: listed }) => listed),
+          token,
+        ),
+      )
     );
   });
 }
@@ -566,4 +678,23 @@ export function buildSwapFavoriteListItems({
       })),
     };
   });
+}
+
+/**
+ * The icons the first `rowCount` Favorites rows show while their groups are
+ * closed: a token's logo and network badge, a group's logo.
+ */
+export function getSwapFavoriteRowImageUris(
+  entries: ISwapFavoriteEntry[],
+  rowCount: number,
+): string[] {
+  const uris = entries
+    .slice(0, rowCount)
+    .flatMap((entry) =>
+      entry.kind === 'token'
+        ? [entry.token.logoURI, entry.token.networkLogoURI]
+        : [entry.logoURI],
+    )
+    .filter((uri): uri is string => Boolean(uri));
+  return [...new Set(uris)];
 }

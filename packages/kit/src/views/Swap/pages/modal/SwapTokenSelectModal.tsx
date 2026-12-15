@@ -43,6 +43,7 @@ import { TokenListItem } from '@onekeyhq/kit/src/components/TokenListItem';
 import { TokenSelectorLpTokenSwitch } from '@onekeyhq/kit/src/components/TokenSelectorFilter';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useWaitForValue } from '@onekeyhq/kit/src/hooks/useWaitForValue';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import {
   useSwapActions,
@@ -1647,6 +1648,20 @@ const SwapTokenSelectPage = ({
       swapAllSupportNetworks,
     ],
   );
+  const selectorNetworkValues = useMemo(
+    () =>
+      selectorAssetNetworks &&
+      Object.fromEntries(
+        selectorAssetNetworks.map(({ network, fiatValue }) => [
+          network.networkId,
+          fiatValue,
+        ]),
+      ),
+    [selectorAssetNetworks],
+  );
+  // Right after launch the snapshot is still loading when the "more networks"
+  // page opens, so that page waits for it.
+  const waitForNetworkValues = useWaitForValue(selectorNetworkValues);
 
   const openChainSelector = useConfigurableChainSelector();
   const { bottom } = useSafeAreaInsets();
@@ -1869,17 +1884,14 @@ const SwapTokenSelectPage = ({
                 openChainSelector({
                   networkIds: moreNetworkIds,
                   // The holdings the desktop column sums up. Until that
-                  // snapshot is ready the page lists no asset section. The
-                  // page counts a network as holding assets above 1 unit of
-                  // the display currency, the desktop column above zero.
-                  networkValues:
-                    selectorAssetNetworks &&
-                    Object.fromEntries(
-                      selectorAssetNetworks.map(({ network, fiatValue }) => [
-                        network.networkId,
-                        fiatValue,
-                      ]),
-                    ),
+                  // snapshot is ready the page lists no asset section, and it
+                  // adds one when the snapshot arrives. The page counts a
+                  // network as holding assets above 1 unit of the display
+                  // currency, the desktop column above zero.
+                  networkValues: selectorNetworkValues,
+                  networkValuesRequest: selectorNetworkValues
+                    ? undefined
+                    : waitForNetworkValues(),
                   networkValueCurrency: settingsPersistAtom.currencyInfo.id,
                   hideLowValueNetworkValue: true,
                   groupByNetworkValue: true,

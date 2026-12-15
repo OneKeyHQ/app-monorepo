@@ -93,6 +93,7 @@ export default function MarketChart() {
           <TradingViewNative
             testID={MarketTestIDs.detailChart}
             source={source}
+            compactPriceLabels
             nativeControlsLayoutMode="mobile"
           />
         </Stack>

@@ -434,6 +434,18 @@ export function useEarnHomeModel({
   // A read that failed leaves the hero in its frame, a dash for a figure it
   // could not read, with the error and Retry under it
   const hasHeroReadError = accountMarkets.hasError || hasPrincipalError;
+  // Every source has answered and one could not be read: what the hero shows
+  // is not whole (a Net Worth of the part that read, a dash for the day's
+  // earnings, no split). It says so, with Retry, beside a value too: left to
+  // the refresh icon alone, the part-read hero passed for the account's own
+  // (QA 105)
+  const isHeroReadFailed =
+    hasHeroReadError &&
+    hasCurrentDesktopOwner &&
+    isPortfolioSettled &&
+    portfolioData.principalRead !== 'pending' &&
+    (accountMarkets.hasPositionSnapshot || accountMarkets.hasError) &&
+    earnings24h === undefined;
 
   return {
     // The Earn lists
@@ -481,6 +493,7 @@ export function useEarnHomeModel({
     isBalanceLoading,
     canShowPortfolioValue,
     hasHeroReadError,
+    isHeroReadFailed,
     // The holdings
     hideUnavailableHoldings,
     showsHoldings,
