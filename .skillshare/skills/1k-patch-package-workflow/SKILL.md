@@ -13,7 +13,7 @@ Patches live in `patches/<pkg>+<version>.patch` and auto-apply on install. Never
 
 Do not commit patches to `@onekeyfe/*` on `x` or branches targeting it. This includes JS, types and npm aliases such as `react-native-pager-view` → `@onekeyfe/react-native-pager-view`. Move the change to [app-modules](https://github.com/OneKeyHQ/app-modules), publish it and upgrade the dependency here.
 
-Only hot updates targeting `release/*` may patch these packages, limited to `.js`, `.jsx`, `.ts` and `.tsx`. Remove the patches before merging back to `x`. Run `yarn lint:onekeyfe-patches` for the root and desktop app. CI uses the PR base. Locally the current branch applies by default. For a local hot-update topic branch use `GITHUB_BASE_REF=release/<version> yarn lint:onekeyfe-patches` with its actual target.
+Only hot updates targeting `release/*` may patch these packages, limited to `.js`, `.jsx`, `.ts` and `.tsx`. Remove the patches before merging back to `x`. Run `yarn lint:onekeyfe-patches` for the root and desktop app. CI uses `GITHUB_BASE_REF` and denies all OneKey patches if it is missing. Locally, the check uses `gh pr view` to find the open PR base. If the lookup fails, file type checks still run. To test a target explicitly, run `GITHUB_BASE_REF=x yarn lint:onekeyfe-patches`.
 
 For native code (Objective-C, Swift, Java, Kotlin, C/C++) and native build files:
 

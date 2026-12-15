@@ -230,27 +230,64 @@ rename to ${root}/src/TabView.ts
   );
 });
 
-test('only the PR base grants the release exception, never a source branch or tag', () => {
+test('CI uses only the PR base and never queries gh, even with no base', () => {
+  const ci = {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_HEAD_REF: 'release/v6',
+    GITHUB_REF: 'refs/heads/release/v6',
+  };
+  const noGh = () => assert.fail('Unexpected gh call');
+  assert.equal(getTargetBranch({ ...ci, GITHUB_BASE_REF: 'x' }, noGh), 'x');
   assert.equal(
-    getTargetBranch({
-      GITHUB_BASE_REF: 'x',
-      GITHUB_REF: 'refs/heads/release/v6',
-    }),
-    'x',
-  );
-  assert.equal(
-    getTargetBranch({
-      GITHUB_BASE_REF: 'release/v6',
-      GITHUB_REF: 'refs/pull/123/merge',
-    }),
+    getTargetBranch({ ...ci, GITHUB_BASE_REF: 'release/v6' }, noGh),
     'release/v6',
   );
+  assert.equal(getTargetBranch(ci, noGh), '');
+  assert.equal(getTargetBranch({ CI: 'true', GITHUB_BASE_REF: '' }, noGh), '');
+});
+
+test('local checks use the open PR base returned by gh', () => {
+  for (const base of ['x', 'release/v6']) {
+    const branch = getTargetBranch({}, (command, args, options) => {
+      assert.equal(command, 'gh');
+      assert.deepEqual(args.slice(0, 2), ['pr', 'view']);
+      assert.ok(options.timeout > 0);
+      return { status: 0, stdout: `${base}\n` };
+    });
+    assert.equal(branch, base);
+  }
+});
+
+test('gh failures and missing PRs skip only the local branch restriction', () => {
+  for (const result of [
+    { status: 1, stdout: 'x' },
+    { status: null, error: new Error('ENOENT') },
+    { status: null, error: new Error('ETIMEDOUT') },
+    { status: 0, stdout: '\n' },
+  ]) {
+    assert.equal(
+      getTargetBranch({}, () => result),
+      null,
+    );
+  }
+  const local = getTargetBranch({}, () => ({ status: 1 }));
+  const patch = 'react-native-pager-view+3.0.140.patch';
+  const js = {
+    [patch]: createPatch('node_modules/react-native-pager-view/index.js'),
+  };
+  const native = {
+    [patch]: createPatch('node_modules/react-native-pager-view/ios/View.mm'),
+  };
+  assert.deepEqual(findViolations(js, local), []);
+  assert.equal(findViolations(native, local).length, 1);
   assert.equal(
-    getTargetBranch({ GITHUB_REF: 'refs/heads/release/v6' }),
-    'release/v6',
+    findViolations(js, getTargetBranch({ GITHUB_BASE_REF: 'x' })).length,
+    1,
   );
-  assert.equal(getTargetBranch({ GITHUB_REF: 'refs/tags/release/v6' }), '');
-  assert.equal(getTargetBranch({ GITHUB_ACTIONS: 'true' }), '');
+  assert.equal(
+    findViolations(js, getTargetBranch({ GITHUB_ACTIONS: 'true' })).length,
+    1,
+  );
 });
 
 test('forbids direct and aliased JS patches by default, including merges back to x', () => {

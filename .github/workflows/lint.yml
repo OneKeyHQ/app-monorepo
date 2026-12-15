@@ -56,10 +56,6 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
           scope: '@onekeyhq'
 
-      # Reject forbidden patches before postinstall applies them.
-      - name: Check OneKey package patches
-        run: node development/lint/onekeyfe-patches.js
-
       - name: Write lint AI prompt
         run: |
           mkdir -p ci-ai

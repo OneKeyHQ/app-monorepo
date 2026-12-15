@@ -11,21 +11,31 @@ const APP_MODULES_REPO_URL = 'https://github.com/OneKeyHQ/app-modules';
 const PATCHABLE_FILE_RE = /\.[jt]sx?$/u;
 const RELEASE_BRANCH_RE = /^release\/.+/u;
 
-// PR checkouts use a synthetic merge ref. Only the target can grant the
-// hot-update exception, including when a release is merged back into x.
-function getTargetBranch(env, rootDir) {
+// Only an explicit PR base can grant the release exception in CI.
+// Locally, null keeps file checks active when no open PR can be found.
+function getTargetBranch(env, run = spawnSync) {
   if (env.GITHUB_BASE_REF) return env.GITHUB_BASE_REF;
-  if (env.GITHUB_REF || env.GITHUB_ACTIONS) {
-    return env.GITHUB_REF?.startsWith('refs/heads/')
-      ? env.GITHUB_REF.slice('refs/heads/'.length)
-      : '';
-  }
-  return (
-    spawnSync('git', ['branch', '--show-current'], {
-      cwd: rootDir,
+  if (env.GITHUB_ACTIONS || env.CI === 'true') return '';
+
+  const result = run(
+    'gh',
+    [
+      'pr',
+      'view',
+      '--json',
+      'state,baseRefName',
+      '--jq',
+      'select(.state == "OPEN") | .baseRefName',
+    ],
+    {
+      cwd: path.resolve(__dirname, '../..'),
       encoding: 'utf8',
-    }).stdout?.trim() ?? ''
+      env: { ...env, GH_PROMPT_DISABLED: '1' },
+      timeout: 5000,
+    },
   );
+  if (result.error || result.status !== 0) return null;
+  return result.stdout.trim() || null;
 }
 
 const DIFF_HEADER_RE = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/gmu;
@@ -142,7 +152,7 @@ function getPatchedFilePaths(patchSource) {
 }
 
 function findOneKeyPatchViolations({ lockfileSource, patches, targetBranch }) {
-  const isRelease = RELEASE_BRANCH_RE.test(targetBranch);
+  const allowJs = targetBranch === null || RELEASE_BRANCH_RE.test(targetBranch);
   const lockfileIndex = indexLockfilePackages(lockfileSource);
 
   return patches.flatMap(({ fileName, source }) => {
@@ -150,7 +160,7 @@ function findOneKeyPatchViolations({ lockfileSource, patches, targetBranch }) {
 
     const target = getPatchTarget(fileName);
     const paths = getPatchedFilePaths(source);
-    const filePaths = isRelease
+    const filePaths = allowJs
       ? paths.filter((filePath) => !PATCHABLE_FILE_RE.test(filePath))
       : paths;
 
@@ -174,7 +184,7 @@ function findOneKeyPatchViolations({ lockfileSource, patches, targetBranch }) {
 
     // Check both the declared package and the actual paths. An unreadable
     // target cannot qualify for a JS-only release exception.
-    if (!isRelease || paths.length === 0 || filePaths.length > 0) {
+    if (!allowJs || paths.length === 0 || filePaths.length > 0) {
       checkPackage(target.name);
     }
     for (const filePath of filePaths) {
@@ -233,8 +243,11 @@ function checkProject(rootDir, project, targetBranch) {
 
 function main() {
   const rootDir = path.resolve(__dirname, '../..');
-  const targetBranch = getTargetBranch(process.env, rootDir);
-  const label = targetBranch || 'unknown branch';
+  const targetBranch = getTargetBranch(process.env);
+  const label =
+    targetBranch === null
+      ? 'file types only, no PR base'
+      : targetBranch || 'unknown CI target';
   const violations = PATCH_PROJECTS.flatMap((project) =>
     checkProject(rootDir, project, targetBranch),
   );
