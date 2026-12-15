@@ -10,15 +10,19 @@ import {
 } from '@onekeyhq/kit/src/components/StockTokenDividend';
 import type { IMarketStockLatestMultiplierChange } from '@onekeyhq/shared/types/marketV2';
 
-const mockShowDialog = jest.fn<void, [{ renderContent: ReactNode }]>();
-const mockCloseDialog = jest.fn();
-const mockClosePopover = jest.fn();
+const mockShowDialog = jest.fn<
+  void,
+  [
+    {
+      renderContent: ReactNode;
+      onConfirmText?: string;
+      showCancelButton?: boolean;
+    },
+  ]
+>();
 const mockOpenUrlExternal = jest.fn();
 
 jest.mock('@onekeyhq/components', () => {
-  const { runAfterActionListClose } = jest.requireActual<
-    typeof import('../../../../components/src/actions/ActionList/runAfterClose')
-  >('../../../../components/src/actions/ActionList/runAfterClose');
   function Stack({
     children,
     testID,
@@ -46,14 +50,11 @@ jest.mock('@onekeyhq/components', () => {
     Icon: () => null,
     IconButton: Stack,
     Popover: ({ renderContent }: { renderContent: ReactNode }) => (
-      <div>{renderContent}</div>
+      <div data-testid="popover">{renderContent}</div>
     ),
     SizableText: Stack,
     XStack: Stack,
     YStack: Stack,
-    runAfterActionListClose,
-    useDialogInstance: () => ({ close: mockCloseDialog }),
-    usePopoverContext: () => ({ closePopover: mockClosePopover }),
   };
 });
 jest.mock('react-intl', () => ({
@@ -85,8 +86,9 @@ const balanceDividend: IMarketStockLatestMultiplierChange = {
   kind: 'change',
   timePrecision: 'exact',
   effectiveAt: '2026-11-12T14:30:00Z',
-  before: '1.0019',
-  after: '1.0027',
+  // AAPLx's dividend as /tokens returns it, with 16 decimals.
+  before: '1.0032690125398187',
+  after: '1.0038023030588032',
   display: {
     type: 'dividend',
     adjustment: 'balance',
@@ -152,8 +154,6 @@ function openDialogFromRow(
 
 beforeEach(() => {
   mockShowDialog.mockClear();
-  mockCloseDialog.mockClear();
-  mockClosePopover.mockClear();
   mockOpenUrlExternal.mockClear();
 });
 
@@ -178,10 +178,10 @@ it('shows balance-reflected dividend details and opens source link', () => {
     'market_chart_indicator_multiplier__title',
   );
   expect(screen.getByTestId('stock-action-multiplier').textContent).toContain(
-    '1.0019 → 1.0027',
+    '1.003269 → 1.003802',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Reflected in balance. No cash paid.',
+    'stock_dividend_in_balance_no_cash__desc',
   );
 
   fireEvent.click(screen.getByTestId('stock-action-source'));
@@ -205,11 +205,44 @@ it('switches multiplier label and note for price-adjusted dividends', () => {
     'trade_stocks.token_to_share_ratio',
   );
   expect(screen.getByTestId('stock-action-multiplier').textContent).toContain(
-    '1.0000 → 1.0025',
+    '1 → 1.0025',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Reflected in token price. No cash paid.',
+    'stock_dividend_in_token_price_no_cash__desc',
   );
+});
+
+it('shows a positive multiplier below six decimals as less than the smallest step', () => {
+  openDialogFromRow({
+    stockId: 'AAPL',
+    symbol: 'AAPLx',
+    issuer: 'xstock',
+    latestMultiplierChange: {
+      ...balanceDividend,
+      before: '0.0000008',
+      after: '0.0000004',
+    },
+  });
+
+  expect(screen.getByTestId('stock-action-multiplier').textContent).toContain(
+    '0.000001 → <0.000001',
+  );
+});
+
+it('hides the multiplier row when both values round to the same six decimals', () => {
+  openDialogFromRow({
+    stockId: 'AAPL',
+    symbol: 'AAPLx',
+    issuer: 'xstock',
+    latestMultiplierChange: {
+      ...balanceDividend,
+      before: '1.0000001',
+      after: '1.0000004',
+    },
+  });
+
+  expect(screen.getByTestId('stock-action-card')).toBeTruthy();
+  expect(screen.queryByTestId('stock-action-multiplier')).toBeNull();
 });
 
 it('renders split and reverse split dialogs with ratio and impact notes', () => {
@@ -221,10 +254,10 @@ it('renders split and reverse split dialogs with ratio and impact notes', () => 
   });
 
   expect(screen.getByTestId('stock-action-card-title').textContent).toBe(
-    'Split · 10-for-1',
+    'stock_split_ratio__title(numerator=10,denominator=1)',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Amount ×10, price ÷10. Value unchanged.',
+    'stock_split_amount_change__desc(factor=10)',
   );
 
   cleanup();
@@ -236,10 +269,10 @@ it('renders split and reverse split dialogs with ratio and impact notes', () => 
   });
 
   expect(screen.getByTestId('stock-action-card-title').textContent).toBe(
-    'Reverse split · 1-for-5',
+    'stock_reverse_split_ratio__title(numerator=1,denominator=5)',
   );
   expect(screen.getByTestId('stock-action-note').textContent).toBe(
-    'Amount ÷5, price ×5. Value unchanged.',
+    'stock_reverse_split_amount_change__desc(factor=5)',
   );
 });
 
@@ -250,10 +283,19 @@ it('shows empty dialog state when latestMultiplierChange is missing', () => {
     issuer: 'bstock',
   });
 
+  expect(screen.getByTestId('stocks-corporate-actions-row').textContent).toBe(
+    'stock_dividends_splits__titlestock_dividend_no_verified_info__desc',
+  );
   expect(screen.getByTestId('stock-action-empty').textContent).toBe(
-    'No verified info yet',
+    'stock_dividend_no_verified_info__desc',
   );
   expect(screen.queryByTestId('stock-action-source')).toBeNull();
+  // Opened outside a popover, there is nothing to go back to.
+  expect(screen.queryByTestId('stock-action-back')).toBeNull();
+  expect(mockShowDialog.mock.lastCall?.[0]).toMatchObject({
+    onConfirmText: 'global.got_it',
+    showCancelButton: false,
+  });
 });
 
 it('shows verified dividend summary and empty state in Wallet popover', () => {
@@ -273,7 +315,7 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   );
   expect(
     screen.getByTestId('wallet-stock-dividend-treatment').textContent,
-  ).toBe('Reflected in balance');
+  ).toBe('stock_corporate_action_in_balance__desc');
   expect(screen.getByTestId('wallet-stock-dividend-details')).toBeTruthy();
 
   rerender(
@@ -287,7 +329,7 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   );
   expect(
     screen.getByTestId('wallet-stock-dividend-empty').textContent,
-  ).toContain('No verified info yet');
+  ).toContain('stock_dividend_no_verified_info__desc');
 
   rerender(
     <WalletStockDividendPopover
@@ -301,4 +343,45 @@ it('shows verified dividend summary and empty state in Wallet popover', () => {
   );
   expect(screen.queryByTestId('wallet-stock-dividend-summary')).toBeNull();
   expect(screen.queryByTestId('wallet-stock-dividend-empty')).toBeNull();
+});
+
+it('opens the details through the surface that shows the row', () => {
+  const onOpen = jest.fn();
+  render(
+    <StockTokenCorporateActionRow
+      token={{ stockId: 'AAPL', symbol: 'AAPLB', issuer: 'bstock' }}
+      inPopover
+      onOpen={onOpen}
+    />,
+  );
+  fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(mockShowDialog).not.toHaveBeenCalled();
+});
+
+it('shows the details inside the Wallet dividend popover and goes back', () => {
+  render(
+    <WalletStockDividendPopover
+      token={{
+        stockId: 'AAPL',
+        symbol: 'AAPLx',
+        issuer: 'xstock',
+        latestMultiplierChange: balanceDividend,
+      }}
+    />,
+  );
+
+  fireEvent.click(screen.getByTestId('wallet-stock-dividend-details'));
+  expect(mockShowDialog).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('wallet-stock-dividend-summary')).toBeNull();
+  expect(screen.getByTestId('stock-action-subtitle').textContent).toBe(
+    'AAPLx · xStocks',
+  );
+  expect(
+    screen.getByTestId('stock-action-effective-date').textContent,
+  ).toContain('2026-11-12');
+
+  fireEvent.click(screen.getByTestId('stock-action-back'));
+  expect(screen.queryByTestId('stock-corporate-action-content')).toBeNull();
+  expect(screen.getByTestId('wallet-stock-dividend-summary')).toBeTruthy();
 });

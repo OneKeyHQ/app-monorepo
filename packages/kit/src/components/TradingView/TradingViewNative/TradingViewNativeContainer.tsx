@@ -359,6 +359,7 @@ const TradingViewNativeContent = memo(
     forcedChartType,
     chartComponents,
     onReferenceLineAction,
+    onLiquidationMapHover,
     accountMarksContext,
     previousClose,
     enablePreviousClose = false,
@@ -386,6 +387,7 @@ const TradingViewNativeContent = memo(
     nativeControlsFlushHorizontalInset,
     nativeControlsLeading,
     nativeControlsTrailing,
+    nativeChartSettingsExtraSections,
     showNativeChartCloseControl,
     showNativeIndicatorQuickBar = false,
     nativeChartGrowsWithSubIndicators = false,
@@ -1675,6 +1677,7 @@ const TradingViewNativeContent = memo(
           }
           compareSymbols={isCompareEnabled ? chartCompareSymbols : undefined}
           onReferenceLineAction={onReferenceLineAction}
+          onLiquidationMapHover={onLiquidationMapHover}
           chartSettings={chartSettings}
           chartType={forcedChartType ?? chartType}
           chartPictureVersion={chartPictureVersion}
@@ -1738,6 +1741,7 @@ const TradingViewNativeContent = memo(
           onVisiblePointRangeChange={handleVisiblePointRangeChange}
           candleLabels={candleLabels}
           points={primarySeriesPoints}
+          lastTradedPrice={latestPrice}
           subIndicatorPanes={chartSubIndicatorPanes}
           testID={testID}
           viewportRequest={viewportRequest}
@@ -1931,6 +1935,7 @@ const TradingViewNativeContent = memo(
         leadingControl={nativeControlsLeading}
         trailingControl={nativeControlsTrailing}
         layoutsControl={layoutsControl}
+        chartSettingsExtraSections={nativeChartSettingsExtraSections}
         showChartCloseControl={showNativeChartCloseControl}
         isFullscreen={isNativeChartFullscreen}
         fullscreenHeader={nativeChartFullscreenHeader}

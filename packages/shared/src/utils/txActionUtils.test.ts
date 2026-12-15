@@ -1,5 +1,6 @@
 import {
   EParseTxComponentType,
+  ETransferDirection,
   type IDisplayComponentAddress,
   type IDisplayComponentInternalAssets,
 } from '../../types/signatureConfirm';
@@ -71,6 +72,26 @@ describe('txActionUtils', () => {
 
   afterEach(() => {
     appLocale.setLocale(defaultLocal, defaultMessages);
+  });
+
+  it('uses the verified self-transfer amount in the existing outgoing transfer layout', () => {
+    const decodedTx = buildDecodedTx([
+      {
+        ...buildTransfer('0xsender'),
+        amount: '0',
+        selfTransferDisplayAmount: '0.0001',
+      },
+    ]);
+    const components =
+      convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+        decodedTx,
+        unsignedTx: { encodedTx: '' },
+      });
+    expect(components).toMatchObject([
+      { amountParsed: '0.0001', transferDirection: ETransferDirection.Out },
+      { label: 'To', address: '0xsender' },
+    ]);
+    expect(decodedTx.actions[0].assetTransfer?.sends[0].amount).toBe('0');
   });
 
   it('renders each outgoing recipient as an address component', () => {

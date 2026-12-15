@@ -5,10 +5,12 @@ import {
   useMemo,
   useState,
 } from 'react';
+import type { ReactNode } from 'react';
 
 import { createPortal } from 'react-dom';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import { TradingViewChartModeSelectContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
 import type {
   ITradingViewNativeDrawingToolsCollapse,
@@ -32,9 +34,16 @@ import { PerpTestIDs } from '../../testIDs';
 import { PerpChartTradeSettingsPopover } from '../PerpChartTradeSettingsPopover';
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
+import {
+  PerpsFloatingDepthChart,
+  PerpsFloatingTradingViewChart,
+  usePerpsFloatingChartMode,
+} from './PerpsFloatingChartModes';
 import { PerpsFloatingSplitChart } from './PerpsFloatingSplitChart';
 import { usePerpsFloatingChartFirstPanel } from './usePerpsFloatingChartFirstPanel';
 import { usePerpsFloatingChartTokenSync } from './usePerpsFloatingChartTokenSync';
+
+import type { IPerpsFloatingChartFirstPanel } from './usePerpsFloatingChartFirstPanel';
 
 // The account's lines and fills show read-only, so no quick order to offer.
 const CHART_TRADE_TOOLS = (
@@ -77,22 +86,20 @@ function useDrawingToolsCollapse(): ITradingViewNativeDrawingToolsCollapse {
 }
 
 /**
- * Names the window's first chart: the page's trade token as the window was
- * opened on it, or another token picked there as its panel's header names it.
+ * Names the chart on screen: the page's trade token as the window was opened
+ * on it, or another token picked there as its panel's header names it.
  */
 function useFloatingChartTitle({
   coin,
-  firstPanelCoin,
+  shownCoin,
   host,
 }: {
   coin: string;
-  firstPanelCoin: string;
+  shownCoin: string;
   host: IFloatingChartHost;
 }) {
-  const isPicked = firstPanelCoin !== coin;
-  const { display } = usePerpsChartPanelInstrument(
-    isPicked ? firstPanelCoin : '',
-  );
+  const isPicked = shownCoin !== coin;
+  const { display } = usePerpsChartPanelInstrument(isPicked ? shownCoin : '');
   const title = isPicked ? display.label : host.title;
   // The title bar of the desktop app's window shows the page title.
   useEffect(() => {
@@ -102,11 +109,59 @@ function useFloatingChartTitle({
 }
 
 /**
- * A token's chart as the Perps page shows it, controls and drawing tools
+ * The Original chart as the Perps page shows it, controls and drawing tools
  * included, which the user can split into several charts there. It keeps an
  * interval, compared symbols and a split view of its own, shares the page's
  * indicators, settings and drawings, and shows the account's lines and fills
  * read-only: orders stay on the page.
+ */
+function PerpsFloatingNativeChart({
+  firstPanel,
+  onChartSwitch,
+}: {
+  firstPanel: IPerpsFloatingChartFirstPanel;
+  onChartSwitch?: () => void;
+}) {
+  const compareSymbolProvider = usePerpsChartCompareSymbolProvider(true);
+  const drawingToolsCollapse = useDrawingToolsCollapse();
+  const chartProps = useMemo<Omit<ITradingViewNativeProps, 'source'>>(
+    () => ({
+      testID: PerpTestIDs.FloatingChartWindowChart,
+      storageNamespace: 'perps',
+      compareSymbolProvider,
+      enableDrawings: true,
+      enableNativeChartSettings: true,
+      nativeControlsLayoutMode: 'desktop',
+      onChartSwitch,
+    }),
+    [compareSymbolProvider, onChartSwitch],
+  );
+  const [indicatorSettings, setIndicatorSettings] =
+    useTradingViewNativeIndicatorSettings('perps');
+  const panelScope = useMemo<ITradingViewNativeMultiChartPanelScope>(
+    () => ({
+      panelId: PERPS_FLOATING_CHART_PANEL_ID,
+      indicatorSettingsState: [indicatorSettings, setIndicatorSettings],
+    }),
+    [indicatorSettings, setIndicatorSettings],
+  );
+  return (
+    // The first panel's chart: its interval and panes are the window's own,
+    // apart from the page's charts.
+    <TradingViewNativeMultiChartPanelContext.Provider value={panelScope}>
+      <PerpsFloatingSplitChart
+        chartProps={chartProps}
+        drawingToolsCollapse={drawingToolsCollapse}
+        firstPanel={firstPanel}
+      />
+    </TradingViewNativeMultiChartPanelContext.Provider>
+  );
+}
+
+/**
+ * The window's chart, on an engine of the window's own: the Original chart,
+ * TradingView or the depth chart. The last two show the token the page trades;
+ * a token picked in the Original chart waits there until the page moves on.
  */
 function PerpsFloatingChart({
   coin,
@@ -118,33 +173,35 @@ function PerpsFloatingChart({
   // The window moves with the token the page trades.
   usePerpsFloatingChartTokenSync();
   const firstPanel = usePerpsFloatingChartFirstPanel(coin);
-  const title = useFloatingChartTitle({
-    coin,
-    firstPanelCoin: firstPanel.coin,
-    host,
-  });
-  const compareSymbolProvider = usePerpsChartCompareSymbolProvider(true);
-  const drawingToolsCollapse = useDrawingToolsCollapse();
-  const chartProps = useMemo<Omit<ITradingViewNativeProps, 'source'>>(
-    () => ({
-      testID: PerpTestIDs.FloatingChartWindowChart,
-      storageNamespace: 'perps',
-      compareSymbolProvider,
-      enableDrawings: true,
-      enableNativeChartSettings: true,
-      nativeControlsLayoutMode: 'desktop',
-    }),
-    [compareSymbolProvider],
-  );
-  const [indicatorSettings, setIndicatorSettings] =
-    useTradingViewNativeIndicatorSettings('perps');
-  const panelScope = useMemo<ITradingViewNativeMultiChartPanelScope>(
-    () => ({
-      panelId: PERPS_FLOATING_CHART_PANEL_ID,
-      indicatorSettingsState: [indicatorSettings, setIndicatorSettings],
-    }),
-    [indicatorSettings, setIndicatorSettings],
-  );
+  const { engine, showsDepthChart, select, onChartSwitch } =
+    usePerpsFloatingChartMode(coin);
+  let shownCoin = coin;
+  let chart: ReactNode;
+  if (showsDepthChart) {
+    chart = (
+      <PerpsFloatingDepthChart
+        coin={coin}
+        engine={engine}
+        onChartSwitch={onChartSwitch}
+      />
+    );
+  } else if (engine === 'tradingView') {
+    chart = (
+      <PerpsFloatingTradingViewChart
+        coin={coin}
+        onChartSwitch={onChartSwitch}
+      />
+    );
+  } else {
+    shownCoin = firstPanel.coin;
+    chart = (
+      <PerpsFloatingNativeChart
+        firstPanel={firstPanel}
+        onChartSwitch={onChartSwitch}
+      />
+    );
+  }
+  const title = useFloatingChartTitle({ coin, shownCoin, host });
   return (
     <YStack
       flex={1}
@@ -170,15 +227,9 @@ function PerpsFloatingChart({
         </XStack>
       )}
       <TradingViewDesktopChartToolsContext.Provider value={CHART_TRADE_TOOLS}>
-        {/* The first panel's chart: its interval and panes are the window's
-            own, apart from the page's charts. */}
-        <TradingViewNativeMultiChartPanelContext.Provider value={panelScope}>
-          <PerpsFloatingSplitChart
-            chartProps={chartProps}
-            drawingToolsCollapse={drawingToolsCollapse}
-            firstPanel={firstPanel}
-          />
-        </TradingViewNativeMultiChartPanelContext.Provider>
+        <TradingViewChartModeSelectContext.Provider value={select}>
+          {chart}
+        </TradingViewChartModeSelectContext.Provider>
       </TradingViewDesktopChartToolsContext.Provider>
     </YStack>
   );

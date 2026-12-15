@@ -24,6 +24,7 @@ import {
   buildPerpsFloatingChartInstrument,
   startPerpsFloatingChartOnInterval,
 } from './perpsFloatingChartInstrument';
+import { startPerpsFloatingChartOnEngine } from './perpsFloatingChartMode';
 import { usePerpsFloatingChartAppearance } from './usePerpsFloatingChartAppearance';
 import { openPerpsFloatingChart } from './usePerpsFloatingChartTokenSync';
 
@@ -65,6 +66,7 @@ function SupportedPerpFloatingChartButton() {
       // The web's and the desktop app's window shows the app's own chart.
       if (!platformEnv.isNative) {
         startPerpsFloatingChartOnInterval({ chartMode, coin, panelId });
+        startPerpsFloatingChartOnEngine(chartMode);
       }
       await openPerpsFloatingChart(
         buildPerpsFloatingChartInstrument({

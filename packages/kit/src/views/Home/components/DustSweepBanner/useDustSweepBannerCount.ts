@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
+// oxlint-disable-next-line no-restricted-imports -- Local derived read-only atom over token list cell projection.
 import { atom, useAtomValue } from 'jotai';
 
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';

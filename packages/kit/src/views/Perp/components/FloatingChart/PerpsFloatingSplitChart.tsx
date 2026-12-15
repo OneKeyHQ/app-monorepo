@@ -15,10 +15,6 @@ import {
   writeChartLocalStorage,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartLocalStorage';
 import {
-  getChartVisibilityState,
-  onChartVisibilityStateChange,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/chartVisibility';
-import {
   TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID,
   getTradingViewNativeMultiChartPanelIds,
   getTradingViewNativeMultiChartSync,
@@ -27,7 +23,6 @@ import {
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsTradingViewIndicatorSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
-import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
@@ -42,6 +37,7 @@ import {
 } from '../PerpNativeCandles';
 
 import { PERPS_FLOATING_CHART_PANEL_ID } from './perpsFloatingChartInstrument';
+import { useHostDocumentVisible } from './useHostDocumentVisible';
 
 import type { IPerpsFloatingChartFirstPanel } from './usePerpsFloatingChartFirstPanel';
 
@@ -129,19 +125,6 @@ function useFloatingChartLayout() {
     return write;
   }, []);
   return [layout, onLayoutChange] as const;
-}
-
-/** Whether the window is on screen, whatever the page shows. */
-function useHostDocumentVisible() {
-  const hostDocument = useHostDocument();
-  const [isVisible, setIsVisible] = useState(() =>
-    getChartVisibilityState(hostDocument),
-  );
-  useEffect(() => {
-    setIsVisible(getChartVisibilityState(hostDocument));
-    return onChartVisibilityStateChange(hostDocument, setIsVisible);
-  }, [hostDocument]);
-  return isVisible;
 }
 
 /**
