@@ -16,7 +16,10 @@ export function useNotificationDappNavigation(navigation: IAppNavigation) {
   return useCallback(
     (url: string, isForegroundDelivery?: boolean) => {
       if (platformEnv.isNative || platformEnv.isDesktop) {
-        return browserAction.handleOpenWebSite({
+        const openWebSite = isForegroundDelivery
+          ? browserAction.handleOpenWebSiteAndWait
+          : browserAction.handleOpenWebSite;
+        return openWebSite({
           webSite: {
             url,
             title: '',
@@ -26,7 +29,6 @@ export function useNotificationDappNavigation(navigation: IAppNavigation) {
           navigation,
           useCurrentWindow: false,
           tabId: '',
-          awaitOpen: isForegroundDelivery,
         });
       }
       openUrlExternal(url);

@@ -45,6 +45,12 @@ export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
 
 export async function unblockWalletMigrationAfterReset(_operationId: string) {}
 
+export async function clearWalletMigrationBlock(): Promise<void> {}
+
+export async function writeWalletMigrationBlock(
+  _value: string,
+): Promise<void> {}
+
 export async function readAppResetPrivacyCleanup(): Promise<
   IAppResetPrivacyCleanup | undefined
 > {

@@ -6,6 +6,7 @@ import {
   TRADING_VIEW_NATIVE_SUB_INDICATOR_LEGEND_HIT_MIN_WIDTH,
 } from '../../chartConstants';
 import {
+  formatTradingViewNativeLegendPrice,
   getCompareLegendBadges,
   getTradingViewNativeChartLegendRowLayout,
 } from '../chartLegend';
@@ -85,9 +86,12 @@ function getTradingViewNativeSubIndicatorLegendLayout({
     return null;
   }
 
-  const visibleSeriesEntries = paneLayout.pane.series.flatMap((series) => {
+  // A hidden compared symbol keeps reading its value, as its row on the main
+  // chart does.
+  const isCompare = paneLayout.pane.indicator === 'COMPARE';
+  const seriesEntries = paneLayout.pane.series.flatMap((series) => {
     const value = series.values[pointIndex];
-    return series.style.visible &&
+    return (series.style.visible || isCompare) &&
       value !== null &&
       value !== undefined &&
       Number.isFinite(value)
@@ -102,12 +106,18 @@ function getTradingViewNativeSubIndicatorLegendLayout({
         value: '',
       },
       ...badges,
-      ...visibleSeriesEntries.map(({ series, value }) => ({
+      ...seriesEntries.map(({ series, value }) => ({
         label: series.title,
-        value: formatTradingViewNativeSubIndicatorReadoutValue(
-          value,
-          paneLayout.pane.format,
-        ),
+        // A compared symbol's price, as the price row of its own chart.
+        value: isCompare
+          ? formatTradingViewNativeLegendPrice(
+              value,
+              paneLayout.pane.format.precision,
+            )
+          : formatTradingViewNativeSubIndicatorReadoutValue(
+              value,
+              paneLayout.pane.format,
+            ),
       })),
     ],
     maxX: priceAxisX,
@@ -129,7 +139,7 @@ function getTradingViewNativeSubIndicatorLegendLayout({
     if (segment) {
       const textBaselineY = segment.textBaselineY ?? rowLayout.textBaselineY;
       if (textBaselineY <= paneLayout.bottom) {
-        const series = visibleSeriesEntries[index - 1 - badges.length]?.series;
+        const series = seriesEntries[index - 1 - badges.length]?.series;
         textEntries.push({ segment, ...(series ? { series } : {}) });
         contentRight = Math.max(
           contentRight,
@@ -235,6 +245,7 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
   panes,
   pointIndex,
   priceAxisX,
+  timeAxisAboveIndicators,
   timeAxisHeight,
 }: {
   height: number;
@@ -242,6 +253,7 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
   panes: readonly ITradingViewNativeSubIndicatorRenderPane[];
   pointIndex: number;
   priceAxisX: number;
+  timeAxisAboveIndicators?: boolean;
   timeAxisHeight?: number;
 }): ITradingViewNativeSubIndicatorLegendHitRegion[] {
   'worklet';
@@ -254,6 +266,7 @@ export function getTradingViewNativeSubIndicatorLegendHitRegions({
     height,
     paneCount: visiblePaneCount,
     panes,
+    timeAxisAboveIndicators,
     timeAxisHeight,
   });
   if (stackLayout.height <= 0) {

@@ -38,9 +38,9 @@ const usageSteps = [
 
 export function GuestUsageGuide({ compact = false }: { compact?: boolean }) {
   const intl = useIntl();
-  const stepSpacing = compact ? '$3' : '$5';
+  const stepSpacing = compact ? '$2.5' : '$5';
   return (
-    <YStack gap={compact ? '$5' : '$4'}>
+    <YStack gap={compact ? '$3' : '$4'}>
       <SizableText size="$headingMd">
         {intl.formatMessage({ id: ETranslations.subsidy_guide__title })}
       </SizableText>
@@ -53,14 +53,11 @@ export function GuestUsageGuide({ compact = false }: { compact?: boolean }) {
                   width={18}
                   height={18}
                   borderRadius="$full"
-                  bg={compact ? '$bgStrong' : '$bgAccent'}
+                  bg="$bgAccent"
                   alignItems="center"
                   justifyContent="center"
                 >
-                  <SizableText
-                    size="$bodyXsMedium"
-                    color={compact ? '$text' : '$textInverse'}
-                  >
+                  <SizableText size="$bodyXsMedium" color="$textInverse">
                     {index + 1}
                   </SizableText>
                 </Stack>
@@ -210,10 +207,10 @@ export function DesktopGuestLayout({
           </SizableText>
           <SignInButton width="100%" maxWidth={216} onSignIn={onSignIn} />
         </YStack>
-        <YStack flex={1} minWidth={0} gap="$6">
-          <YStack gap="$3">
+        <YStack flex={1} minWidth={0} gap="$4">
+          <YStack gap="$2">
             <SizableText size="$headingMd">{benefitsTitle}</SizableText>
-            <YStack gap="$3">{benefitCards}</YStack>
+            <YStack gap="$2">{benefitCards}</YStack>
           </YStack>
           <GuestUsageGuide compact />
         </YStack>

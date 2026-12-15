@@ -18,6 +18,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EValidateUrlEnum } from '@onekeyhq/shared/types/dappConnection';
@@ -1288,7 +1289,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      await result.current.actions.handleOpenWebSite({
+      result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1363,7 +1364,7 @@ describe('useBrowserTabActions', () => {
     );
 
     await act(async () => {
-      await result.current.actions.handleOpenWebSite({
+      result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1440,7 +1441,7 @@ describe('useBrowserTabActions', () => {
     );
 
     await act(async () => {
-      await result.current.actions.handleOpenWebSite({
+      result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1769,7 +1770,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      await result.current.actions.handleOpenWebSite({
+      result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1820,8 +1821,7 @@ describe('useBrowserTabActions', () => {
       { wrapper: createWrapper() },
     );
     const open = () =>
-      result.current.actions.handleOpenWebSite({
-        awaitOpen: true,
+      result.current.actions.handleOpenWebSiteAndWait({
         webSite: {
           url: 'https://example.com',
           title: 'Example',
@@ -1840,6 +1840,41 @@ describe('useBrowserTabActions', () => {
       await expect(open()).resolves.toBe(true);
     });
     expect(opened()).toHaveLength(1);
+  });
+
+  it('logs legacy website navigation failures while keeping the caller synchronous', async () => {
+    mockSwitchTabAsync.mockRejectedValueOnce(new Error('Synthetic failure'));
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    const logError = jest.spyOn(defaultLogger.app.error, 'log');
+
+    try {
+      await act(async () => {
+        expect(
+          result.current.handleOpenWebSite({
+            webSite: {
+              url: 'https://example.com',
+              title: 'Example',
+              logo: undefined,
+              sortIndex: undefined,
+            },
+          }),
+        ).toBeUndefined();
+      });
+      expect(logError).toHaveBeenCalledWith('Failed to open website');
+    } finally {
+      logError.mockRestore();
+    }
   });
 
   it('opens a native search result when stored browser tabs fail to hydrate', async () => {
@@ -1882,7 +1917,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      await result.current.actions.handleOpenWebSite({
+      result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',
@@ -1956,7 +1991,7 @@ describe('useBrowserTabActions', () => {
     const emitSpy = jest.spyOn(appEventBus, 'emit');
 
     await act(async () => {
-      await result.current.actions.handleOpenWebSite({
+      result.current.actions.handleOpenWebSite({
         webSite: {
           title: 'Example',
           url: 'https://example.com/',

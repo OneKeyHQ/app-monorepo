@@ -135,6 +135,7 @@ describe('travelModeCommandPolicy', () => {
     ['serviceHyperliquid', 'clearActiveAssetCtxForActiveAssetChange'],
     ['serviceHyperliquid', 'getActiveTradeInstrumentTarget'],
     ['serviceHyperliquid', 'getL2BookSnapshotCache'],
+    ['serviceHyperliquid', 'getRecentSpotAssetCtxsMap'],
     ['serviceHyperliquid', 'getTradingUniverse'],
     ['serviceHyperliquid', 'prepareInitialSymbolSelect'],
     ['serviceHyperliquid', 'refreshActiveAssetCtxSnapshot'],

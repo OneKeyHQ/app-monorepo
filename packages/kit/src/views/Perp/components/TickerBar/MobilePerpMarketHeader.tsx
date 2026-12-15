@@ -354,6 +354,7 @@ function MobilePerpMarketHeader() {
         bg="$bgApp"
         px="$5"
         pt="$3"
+        pb="$2"
         gap="$2"
         onLayout={(event) => handleLayout('skeleton', event)}
       >
@@ -379,6 +380,7 @@ function MobilePerpMarketHeader() {
       bg="$bgApp"
       px="$5"
       pt="$3"
+      pb="$2"
       gap="$2"
       onLayout={(event) => handleLayout('ready', event)}
     >

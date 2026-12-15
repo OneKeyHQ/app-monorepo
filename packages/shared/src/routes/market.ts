@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type {
   EMarketBannerType,
   IMarketHighlight,
@@ -26,9 +28,7 @@ export type IMarketHighlightsPreview = {
 // Keep keys as string literals so this module stays 100% type-only and adds
 // zero runtime imports or Metro module-id-registry entries.
 export type IModalMarketParamList = {
-  MarketWidgetList:
-    | { kind?: IMarketWidgetKind; needsBinding?: boolean }
-    | undefined;
+  MarketWidgetList: { kind?: IMarketWidgetKind } | undefined;
   MarketWidgetEditor: {
     profileId?: string;
     kind?: IMarketWidgetKind;
@@ -76,6 +76,8 @@ export type IModalMarketParamList = {
         chartMode?: ITradingViewChartMode;
         isChartSwitchDisabled?: boolean;
         onChartSwitch?: () => void;
+        // Settings groups of the page that hosts the chart.
+        hostGroups?: ReactNode;
       }
     | undefined;
   MarketIndicatorSettings: {

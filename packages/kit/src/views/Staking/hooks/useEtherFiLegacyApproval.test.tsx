@@ -49,6 +49,7 @@ const confirm = jest.fn<
       ) => void;
       onCancel: () => void;
       onFail: (error: Error) => void;
+      onSafePreSendFail?: (error: Error) => void;
       isNavigationCurrent?: () => boolean;
       onBeforeSend?: () => void | Promise<void>;
     },
@@ -1783,7 +1784,7 @@ describe('EtherFi legacy allowance', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps an uncertain earlier send blocked when a retry is rejected on the device', async () => {
+  it('offers Retry after a send that may have gone out, also once a later attempt is turned down', async () => {
     const { result } = renderHook(() => useEtherFiLegacyApproval(params));
     await waitFor(() => expect(result.current.status).toBe('required'));
     await act(async () => result.current.revoke());
@@ -1791,14 +1792,32 @@ describe('EtherFi legacy allowance', () => {
       await confirm.mock.calls[0][0].onBeforeSend?.();
       confirm.mock.calls[0][0].onFail(new Error('RPC response lost'));
     });
-    expect(result.current.status).toBe('pending');
+    expect(result.current.status).toBe('unknown');
     await act(async () => {
       await confirm.mock.calls[0][0].onBeforeSend?.();
       confirm.mock.calls[0][0].onFail(new UserCancel());
       confirm.mock.calls[0][0].onCancel();
     });
-    expect(result.current.status).toBe('pending');
+    expect(result.current.status).toBe('unknown');
     expect(result.current.blocked).toBe(true);
+  });
+
+  it.each([
+    ['a cancelled password', new UserCancel()],
+    ['an account that cannot sign', new Error('Watch-only account')],
+  ])('leaves the revoke ready to press again after %s', async (_, error) => {
+    const { result } = renderHook(() => useEtherFiLegacyApproval(params));
+    await waitFor(() => expect(result.current.status).toBe('required'));
+    await act(async () => result.current.revoke());
+    await act(async () => {
+      await confirm.mock.calls[0][0].onBeforeSend?.();
+      // The confirmation found nothing sent
+      confirm.mock.calls[0][0].onSafePreSendFail?.(error);
+      confirm.mock.calls[0][0].onCancel();
+    });
+    expect(result.current.status).toBe('required');
+    await act(async () => result.current.revoke());
+    expect(confirm).toHaveBeenCalledTimes(2);
   });
 
   it('recovers after repeated device rejections when no attempt reached broadcasting', async () => {
@@ -2278,39 +2297,45 @@ describe('EtherFi legacy allowance', () => {
     expect(getXpub).not.toHaveBeenCalled();
   });
 
-  it('keeps an unknown broadcast pending when no transaction id was returned', async () => {
+  it('shows a send with no transaction id as pending, then reads it afresh', async () => {
     const { result } = renderHook(() => useEtherFiLegacyApproval(params));
     await waitFor(() => expect(result.current.status).toBe('required'));
     await act(async () => result.current.revoke());
     act(() => confirm.mock.calls[0][0].onSuccess([]));
     expect(result.current.status).toBe('pending');
+    // Nothing to follow: the allowance says what is left to do
     await act(async () => result.current.refresh());
-    expect(result.current.status).toBe('pending');
-    expect(localHistoryTx).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('required');
   });
 
-  it.each(['missing', 'known'] as const)(
-    'keeps a %s revoke transaction pending when the observed allowance becomes zero before confirmation',
-    async (txid) => {
-      finalStatus.mockReturnValue(new Promise(() => {}));
-      txDetails.mockResolvedValue({
-        data: { status: EOnChainHistoryTxStatus.Pending },
-      });
-      const { result } = renderHook(() => useEtherFiLegacyApproval(params));
-      await waitFor(() => expect(result.current.status).toBe('required'));
-      await act(async () => result.current.revoke());
-      act(() =>
-        confirm.mock.calls[0][0].onSuccess(
-          txid === 'known' ? [{ signedTx: { txid: '0xrevoke' } }] : [],
-        ),
-      );
-      expect(result.current.status).toBe('pending');
-      allowance.mockResolvedValue({ allowanceParsed: '0' });
-      await act(async () => result.current.refresh());
-      expect(result.current.status).toBe('pending');
-      expect(result.current.blocked).toBe(true);
-    },
-  );
+  it('keeps a known revoke transaction pending when the observed allowance becomes zero before confirmation', async () => {
+    finalStatus.mockReturnValue(new Promise(() => {}));
+    txDetails.mockResolvedValue({
+      data: { status: EOnChainHistoryTxStatus.Pending },
+    });
+    const { result } = renderHook(() => useEtherFiLegacyApproval(params));
+    await waitFor(() => expect(result.current.status).toBe('required'));
+    await act(async () => result.current.revoke());
+    act(() =>
+      confirm.mock.calls[0][0].onSuccess([{ signedTx: { txid: '0xrevoke' } }]),
+    );
+    expect(result.current.status).toBe('pending');
+    allowance.mockResolvedValue({ allowanceParsed: '0' });
+    await act(async () => result.current.refresh());
+    expect(result.current.status).toBe('pending');
+    expect(result.current.blocked).toBe(true);
+  });
+
+  it('clears a revoke with no transaction id once the allowance reads zero', async () => {
+    const { result } = renderHook(() => useEtherFiLegacyApproval(params));
+    await waitFor(() => expect(result.current.status).toBe('required'));
+    await act(async () => result.current.revoke());
+    act(() => confirm.mock.calls[0][0].onSuccess([]));
+    expect(result.current.status).toBe('pending');
+    allowance.mockResolvedValue({ allowanceParsed: '0' });
+    await act(async () => result.current.refresh());
+    expect(result.current.status).toBe('clear');
+  });
 
   it('uses the decoded transaction id when the signed id is blank', async () => {
     finalStatus.mockResolvedValue(undefined);

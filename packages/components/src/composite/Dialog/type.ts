@@ -184,6 +184,11 @@ export interface IDialogShowProps extends Omit<
   'name' | 'onClose'
 > {
   portalContainer?: EPortalContainerConstantName;
+  /**
+   * Another document the dialog is opened from, e.g. a floating window of the
+   * page (see `useHostDocument`), where it then shows. Web only.
+   */
+  hostDocument?: Document;
   /** Runs synchronously when closing starts, before the exit animation. */
   onCloseStart?: () => void;
   /* Run it after dialog is closed */

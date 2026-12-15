@@ -21,7 +21,10 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ERootRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  ERootRoutes,
+  type IInviteRewardRouteParams,
+} from '@onekeyhq/shared/src/routes';
 import {
   type INavigateToNotificationDetailParams,
   registerNotificationPageNavigationProcessor,
@@ -61,7 +64,12 @@ const mockIsAppLocked = jest.fn<Promise<boolean>, []>();
 const mockIsVersionCompatible = jest.fn<boolean, unknown[]>();
 const mockIsMaskingDataSync = jest.fn<boolean, []>();
 const mockShowDialog = jest.fn<void, Parameters<typeof Dialog.show>>();
+const mockShowFallbackUpdateDialog = jest.fn<void, [string | null]>();
 const mockOpenDapp = jest.fn();
+const mockToInviteRewardPage = jest.fn<
+  Promise<boolean | void>,
+  [IInviteRewardRouteParams?, boolean?]
+>();
 const mockOpenHardwareSalesOrderDetail = jest.fn<
   Promise<void>,
   [string, boolean?]
@@ -116,7 +124,7 @@ jest.mock('../../../hooks/useAppNavigation', () => ({
 }));
 jest.mock('../../../hooks/useReferFriends', () => ({
   useReferFriends: () => ({
-    toInviteRewardPage: jest.fn(),
+    toInviteRewardPage: mockToInviteRewardPage,
     openHardwareSalesOrderDetail: mockOpenHardwareSalesOrderDetail,
   }),
 }));
@@ -143,7 +151,7 @@ jest.mock('./hooks', () =>
 jest.mock('../../../hooks/useVersionCompatible', () => ({
   useVersionCompatible: () => ({
     isVersionCompatible: mockIsVersionCompatible,
-    showFallbackUpdateDialog: jest.fn(),
+    showFallbackUpdateDialog: mockShowFallbackUpdateDialog,
   }),
 }));
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
@@ -740,6 +748,92 @@ it('discards an invalid URL payload without retrying and releases an exhausted r
   } finally {
     unregister();
   }
+});
+
+it('discards cancelled reward navigation and continues to the next click without retrying or prompting for an update', async () => {
+  useRealNotificationRouter();
+  const payload = JSON.stringify({
+    action: ENotificationCommand.openRewardDistributionHistoryModal,
+  });
+  const cancelled = clickWithMode(
+    'cancelled-reward',
+    ENotificationPushMessageMode.command,
+    payload,
+  );
+  const next = clickWithMode(
+    'next-reward',
+    ENotificationPushMessageMode.command,
+    payload,
+  );
+  queueClicks(cancelled, next);
+  const pending = Promise.withResolvers<boolean>();
+  mockToInviteRewardPage
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(undefined);
+
+  render(createElement(NotificationHandlerContainer));
+  await advance(350);
+  expect(mockToInviteRewardPage).toHaveBeenCalledTimes(1);
+  expect(mockToInviteRewardPage).toHaveBeenCalledWith(
+    { tab: 'invite', showRewardDistributionHistory: true },
+    true,
+  );
+  expect(mockConfirm).not.toHaveBeenCalled();
+
+  await act(async () => pending.resolve(false));
+  await advance(4250);
+  expect(mockConfirm.mock.calls).toEqual([
+    [{ deliveryId: cancelled.deliveryId, handled: false }],
+    [{ deliveryId: next.deliveryId, handled: true }],
+  ]);
+  expect(mockToInviteRewardPage).toHaveBeenCalledTimes(2);
+  expect(mockShowFallbackUpdateDialog).not.toHaveBeenCalled();
+});
+
+it('silently ignores cancelled reward navigation from the legacy event', async () => {
+  mockToInviteRewardPage.mockResolvedValueOnce(false);
+  render(createElement(NotificationHandlerContainer));
+
+  await act(async () => {
+    appEventBus.emit(EAppEventBusNames.ExecuteNotificationCommand, {
+      action: ENotificationCommand.openRewardDistributionHistoryModal,
+    });
+  });
+  expect(mockToInviteRewardPage).toHaveBeenCalledTimes(1);
+  expect(mockToInviteRewardPage).toHaveBeenCalledWith(
+    { tab: 'invite', showRewardDistributionHistory: true },
+    undefined,
+  );
+  expect(mockShowFallbackUpdateDialog).not.toHaveBeenCalled();
+});
+
+it.each([
+  { action: 'unknown-command' },
+  {
+    action: ENotificationCommand.openHardwareSalesOrder,
+    data: { orderId: ' ' },
+  },
+])('prompts for an update on both paths for $action', async (command) => {
+  useRealNotificationRouter();
+  const click = clickWithMode(
+    command.action,
+    ENotificationPushMessageMode.command,
+    JSON.stringify(command),
+  );
+  queueClicks(click);
+  render(createElement(NotificationHandlerContainer));
+
+  await advance(350);
+  expect(mockConfirm.mock.calls).toEqual([
+    [{ deliveryId: click.deliveryId, handled: false }],
+  ]);
+  expect(mockShowFallbackUpdateDialog.mock.calls).toEqual([[null]]);
+
+  await act(async () => {
+    appEventBus.emit(EAppEventBusNames.ExecuteNotificationCommand, command);
+  });
+  expect(mockShowFallbackUpdateDialog.mock.calls).toEqual([[null], [null]]);
+  expect(mockOpenHardwareSalesOrderDetail).not.toHaveBeenCalled();
 });
 
 it.each([

@@ -13,13 +13,8 @@ export type IEarnTransactionStepStatus =
   | { type: 'cancelled' }
   | { type: 'failed'; stage: 'beforeSend' }
   | { type: 'failed'; stage: 'onChain'; txid: string }
-  | {
-      type: 'unknown';
-      txid?: string;
-      chainConfirmed: boolean;
-      txidConflict?: readonly string[];
-      preActionsResolutionToken?: string;
-    };
+  // Sent, and its result not learnt yet: always with the hash to ask about
+  | { type: 'unknown'; txid: string; chainConfirmed: boolean };
 
 export type IEarnTransactionStepAction =
   | { type: 'start' }
@@ -29,7 +24,6 @@ export type IEarnTransactionStepAction =
   | { type: 'sendBlocked' }
   | { type: 'submitted'; txid: string }
   | { type: 'lateBroadcastAccepted'; txid: string }
-  | { type: 'txidConflict'; txid: string }
   | { type: 'confirmed' }
   | { type: 'handoff' }
   | { type: 'verified' }
@@ -37,9 +31,6 @@ export type IEarnTransactionStepAction =
   | { type: 'chainFailed' }
   | { type: 'fail' }
   | { type: 'cancel' }
-  | { type: 'outcomeUnknown' }
-  | { type: 'preActionsOutcomeUnknown'; resolutionToken: string }
-  | { type: 'preActionsResolvedSafe'; resolutionToken: string }
   | { type: 'retryStatus' }
   | { type: 'skip' };
 
@@ -51,7 +42,8 @@ export type IEarnTransactionStepState = {
 export function reduceEarnTransactionStep(
   step: IEarnTransactionStepState,
   event: IEarnTransactionStepAction & { attemptId: string },
-  { lateSubmitted }: { lateSubmitted: 'unknown' | 'confirming' },
+  // No longer read: a late hash is always asked about first
+  _options: { lateSubmitted: 'unknown' | 'confirming' },
 ): (IEarnTransactionStepState & { advance: boolean }) | undefined {
   if (
     event.type !== 'start' &&
@@ -84,67 +76,32 @@ export function reduceEarnTransactionStep(
       status = { type: 'awaitingUser' };
       break;
     case 'sendStarted':
-      if (
-        step.status.type === 'unknown' &&
-        step.status.preActionsResolutionToken
-      ) {
-        const { preActionsResolutionToken: _token, ...unknown } = step.status;
-        status = unknown;
-        break;
-      }
       if (step.status.type !== 'awaitingUser') return undefined;
       status = { type: 'sending' };
       break;
+    // The send did not go through and its confirmation is still open: the
+    // user sends again there, or closes it
     case 'sendBlocked':
-      if (
-        step.status.type !== 'sending' &&
-        !(
-          step.status.type === 'unknown' &&
-          !step.status.txid &&
-          !step.status.chainConfirmed &&
-          !step.status.txidConflict &&
-          !step.status.preActionsResolutionToken
-        )
-      )
-        return undefined;
-      status = { type: 'failed', stage: 'beforeSend' };
+      if (step.status.type !== 'sending') return undefined;
+      status = { type: 'awaitingUser' };
       break;
     case 'submitted':
-      if (
-        step.status.type !== 'sending' &&
-        step.status.type !== 'awaitingUser' &&
-        !(
-          step.status.type === 'unknown' &&
-          !step.status.txid &&
-          !step.status.chainConfirmed &&
-          !step.status.txidConflict
-        )
-      )
+      if (step.status.type !== 'sending' && step.status.type !== 'awaitingUser')
         return undefined;
-      if (!event.txid.trim()) {
-        status = { type: 'unknown', chainConfirmed: false };
-      } else if (
-        step.status.type === 'unknown' &&
-        lateSubmitted === 'unknown'
-      ) {
-        status = {
-          type: 'unknown',
-          txid: event.txid.trim(),
-          chainConfirmed: false,
-        };
-      } else {
-        status = { type: 'confirming', txid: event.txid.trim() };
-      }
+      // Reported sent with no hash: nothing to follow, so the step is over
+      status = event.txid.trim()
+        ? { type: 'confirming', txid: event.txid.trim() }
+        : { type: 'cancelled' };
       break;
+    // A hash that arrives once the confirmation is over is asked about
+    // before anything is sent again
     case 'lateBroadcastAccepted':
       if (
         !event.txid.trim() ||
-        !['awaitingUser', 'sending', 'cancelled', 'failed', 'unknown'].includes(
+        !['awaitingUser', 'sending', 'cancelled', 'failed'].includes(
           step.status.type,
         ) ||
-        (step.status.type === 'failed' && step.status.stage !== 'beforeSend') ||
-        (step.status.type === 'unknown' &&
-          (step.status.txid || step.status.txidConflict))
+        (step.status.type === 'failed' && step.status.stage !== 'beforeSend')
       )
         return undefined;
       status = {
@@ -153,21 +110,6 @@ export function reduceEarnTransactionStep(
         chainConfirmed: false,
       };
       break;
-    case 'txidConflict': {
-      const first =
-        step.status.type === 'confirming' ||
-        step.status.type === 'verifying' ||
-        step.status.type === 'unknown'
-          ? step.status.txid
-          : undefined;
-      if (!first || !event.txid || first === event.txid) return undefined;
-      status = {
-        type: 'unknown',
-        chainConfirmed: false,
-        txidConflict: [first, event.txid],
-      };
-      break;
-    }
     case 'confirmed':
       if (step.status.type !== 'confirming') return undefined;
       status = { type: 'verifying', txid: step.status.txid };
@@ -191,57 +133,18 @@ export function reduceEarnTransactionStep(
       if (step.status.type !== 'confirming') return undefined;
       status = { type: 'failed', stage: 'onChain', txid: step.status.txid };
       break;
-    case 'outcomeUnknown':
-      if (
-        step.status.type === 'unknown' &&
-        step.status.preActionsResolutionToken
-      ) {
-        const { preActionsResolutionToken: _token, ...unknown } = step.status;
-        status = unknown;
-        break;
-      }
-      if (step.status.type !== 'awaitingUser' && step.status.type !== 'sending')
-        return undefined;
-      status = { type: 'unknown', chainConfirmed: false };
-      break;
-    case 'preActionsOutcomeUnknown':
-      if (
-        !event.resolutionToken ||
-        (step.status.type !== 'awaitingUser' && step.status.type !== 'sending')
-      )
-        return undefined;
-      status = {
-        type: 'unknown',
-        chainConfirmed: false,
-        ...(step.status.type === 'awaitingUser'
-          ? { preActionsResolutionToken: event.resolutionToken }
-          : {}),
-      };
-      break;
-    case 'preActionsResolvedSafe':
-      if (
-        step.status.type !== 'unknown' ||
-        !event.resolutionToken ||
-        step.status.preActionsResolutionToken !== event.resolutionToken ||
-        step.status.txid ||
-        step.status.txidConflict ||
-        step.status.chainConfirmed
-      )
-        return undefined;
-      status = { type: 'cancelled' };
-      break;
+    // No hash, nothing to follow: the step is over and can be tried again.
+    // A send that did go out reports its hash (lateBroadcastAccepted)
     case 'fail':
     case 'cancel':
       switch (step.status.type) {
         case 'preparing':
         case 'awaitingUser':
+        case 'sending':
           status =
             event.type === 'cancel'
               ? { type: 'cancelled' }
               : { type: 'failed', stage: 'beforeSend' };
-          break;
-        case 'sending':
-          status = { type: 'unknown', chainConfirmed: false };
           break;
         case 'confirming':
         case 'verifying':
@@ -256,7 +159,7 @@ export function reduceEarnTransactionStep(
       }
       break;
     case 'retryStatus':
-      if (step.status.type !== 'unknown' || !step.status.txid) return undefined;
+      if (step.status.type !== 'unknown') return undefined;
       status = {
         type: step.status.chainConfirmed ? 'verifying' : 'confirming',
         txid: step.status.txid,

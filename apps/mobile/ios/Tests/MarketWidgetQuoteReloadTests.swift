@@ -23,9 +23,13 @@ struct MarketWidgetQuoteReloadTests {
       contractAddress: "0xbtc", isNative: false, symbol: "BTC", name: "Other BTC")
     try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
 
-    func homeList(_ assets: [MarketWidgetAsset]) async throws -> InstalledWidget {
+    func homeList(_ assets: [MarketWidgetAsset]) throws -> InstalledWidget {
+      let options = MarketWidgetInstanceOptions.items(
+        installedKinds: [MarketWidgetKind.list.timelineKind, MarketWidgetKind.list.timelineKind])
+      precondition(options.count == 2 && options.first?.value == MarketWidgetInstanceOptions.defaultID,
+        "Multiple same-kind widgets offer default and new configuration options")
       let intent = MarketWidgetInstanceIntent()
-      intent.configurationID = try await MarketWidgetInstanceOptions().results().items.first
+      intent.configurationID = options.last?.value
       guard let id = intent.instanceID else { preconditionFailure("A new configuration must resolve to a UUID") }
       let binding = MarketWidgetInstanceBinding(id: id, kind: .list)
       try store.bindInstance(binding)
@@ -39,8 +43,8 @@ struct MarketWidgetQuoteReloadTests {
       return InstalledWidget(kind: kind, intent: intent)
     }
 
-    let first = try await homeList([eth, sol, eth])
-    let second = try await homeList([btc, btc, btc])
+    let first = try homeList([eth, sol, eth])
+    let second = try homeList([btc, btc, btc])
     let lockList = MarketLockScreenListIntent()
     lockList.first = nil
     lockList.second = MarketLockScreenAssetEntity(asset: eth)
@@ -64,6 +68,22 @@ struct MarketWidgetQuoteReloadTests {
     precondition(kinds([otherBTC], widgets) == [compact], "Same symbol with a different asset identity")
     let legacy = InstalledWidget(kind: MarketWidgetKind.single.timelineKind, intent: nil)
     precondition(kinds([btc], [legacy]) == [legacy.kind] && kinds([sol], [legacy]).isEmpty, "Legacy default single selection")
+    let singleOpts = MarketWidgetInstanceOptions.items(
+      installedKinds: [MarketWidgetKind.single.timelineKind, MarketWidgetKind.list.timelineKind])
+    let multiOpts = MarketWidgetInstanceOptions.items(
+      installedKinds: [MarketWidgetKind.single.timelineKind, MarketWidgetKind.single.timelineKind])
+    precondition(singleOpts.map(\.value) == [MarketWidgetInstanceOptions.defaultID]
+      && multiOpts.count == 2 && UUID(uuidString: multiOpts[1].value) != nil,
+      "Only multiple same-kind widgets offer a new configuration option")
+    let defaultIntent = MarketWidgetInstanceIntent()
+    defaultIntent.configurationID = MarketWidgetInstanceOptions.defaultID
+    let unboundSingle = InstalledWidget(kind: MarketWidgetKind.single.timelineKind, intent: defaultIntent)
+    let unboundList = InstalledWidget(kind: MarketWidgetKind.list.timelineKind, intent: MarketWidgetInstanceIntent())
+    precondition(
+      MarketWidgetQuoteReloader.unboundHomeWidgetCounts(configurations: [unboundSingle, first, second, spot(chart, btc)]) == ["single": 1]
+        && MarketWidgetQuoteReloader.unboundHomeWidgetCounts(configurations: [unboundSingle, legacy, unboundList, first, second]) == ["single": 2, "list": 1],
+      "Count unbound, default, and legacy widgets per kind while ignoring bound and lock screen widgets"
+    )
     // The removed widget is the sole owner of this token's cached quote.
     let removed = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
     try store.bindInstance(removed)
@@ -88,8 +108,26 @@ struct MarketWidgetQuoteReloadTests {
     precondition(Set(remaining.map(\.id)) == installed && store.quote(for: otherBTC) == nil,
       "Prune only removed configurations and exclusively owned cached quotes")
     try store.rememberLockScreenAssets([otherBTC])
+    try store.saveQuote(MarketWidgetQuote(asset: btc, price: "65000", change24h: "1.2", fetchedAt: now))
+    let nowMs = Int(now.timeIntervalSince1970 * 1000)
+    _ = try store.syncQuote(json: #"{"currency":"usd","quote":{"asset":{"kind":"asset","assetId":"btc","symbol":"BTC","name":"Bitcoin"},"price":"64000","change24h":"0.5","fetchedAt":\#(nowMs),"chartMode":"simple"}}"#)
+    _ = try store.syncQuote(json: #"{"currency":"usd","quote":{"asset":{"kind":"asset","assetId":"eth","symbol":"ETH","name":"Ethereum"},"price":"3200","change24h":"1.0","fetchedAt":\#(nowMs),"chartMode":"simple"}}"#)
+    precondition(MarketWidgetRefreshIntent.performRefresh(kindRawValue: "single", instanceID: nil, store: store, at: now)
+      && store.quoteSnapshot(for: btc, fallback: nil, mode: .simple, at: now).appQuote != nil
+      && !store.consumeManualRefresh(kind: .list, instanceID: nil, at: now)
+      && store.consumeManualRefresh(kind: .single, instanceID: nil, at: now),
+      "Manual refresh scopes the marker to the tapped widget without deleting quotes before a live fetch succeeds")
+    store.clearAppQuotes(for: btc, olderThan: now)
+    let refreshedSnapshot = store.quoteSnapshot(for: btc, fallback: nil, mode: .simple, at: now)
+    precondition(refreshedSnapshot.appQuote == nil && refreshedSnapshot.detail?.price == "65000"
+      && store.quoteSnapshot(for: eth, fallback: nil, mode: .simple, at: now).appQuote?.price == "3200",
+      "Clearing a refreshed asset removes its stale App override while preserving its detail cache and unrelated widgets")
     try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
     precondition(kinds([btc, eth, sol, otherBTC], widgets).isEmpty, "A masked widget displays no quote")
+    let maskedOptions = await MarketWidgetInstanceOptions.items(store: store)
+    precondition(maskedOptions.map(\.value) == [MarketWidgetInstanceOptions.defaultID]
+      && !MarketWidgetRefreshIntent.performRefresh(kindRawValue: "single", store: store),
+      "Travel Mode suppresses new configuration options and manual refresh")
     let masked = MarketWidgetQuoteReloader.assetsForForegroundRefresh(configurations: widgets, store: store)
     precondition(masked.isEmpty && !store.permitsRequests(for: otherBTC),
       "Foreground preparation cannot restore Lock Screen permissions while privacy is masked")

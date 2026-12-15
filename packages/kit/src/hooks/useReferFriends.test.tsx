@@ -573,6 +573,40 @@ describe('referral entry feedback and cancellation', () => {
     expect(mockError).not.toHaveBeenCalled();
   });
 
+  it.each(['route change', 'identity change', 'unmount'])(
+    'returns false for foreground reward navigation cancelled by %s',
+    async (reason) => {
+      const check = deferred<boolean>();
+      mockIsLoggedIn.mockReturnValue(check.promise);
+      const { result, unmount } = renderHook(loadHook());
+      const openRewards = result.current.toInviteRewardPage;
+      await act(async () => {
+        const navigation = openRewards(
+          { tab: 'invite', showRewardDistributionHistory: true },
+          true,
+        );
+        switch (reason) {
+          case 'route change':
+            mockRouteKey = 'different-page';
+            mockRouteListeners.forEach((listener) => listener());
+            break;
+          case 'identity change':
+            mockIdentity = { ...mockIdentity, onekeyUserId: 'other-user' };
+            mockIdentityListeners.forEach((listener) => listener());
+            break;
+          default:
+            unmount();
+            break;
+        }
+        await expect(navigation).resolves.toBe(false);
+      });
+      await act(async () => check.resolve(true));
+      expect(mockPushModal).not.toHaveBeenCalled();
+      expect(mockLogin).not.toHaveBeenCalled();
+      expect(mockError).not.toHaveBeenCalled();
+    },
+  );
+
   it('invalidates a pending check across logout and login to the same account', async () => {
     const oldCheck = deferred<boolean>();
     const newCheck = deferred<boolean>();

@@ -256,13 +256,13 @@ function BaseNotificationHandlerContainer() {
       { action, data }: { action: string; data?: Record<string, unknown> },
       isForegroundDelivery?: boolean,
     ) => {
-      const success = await executeNotificationCommand(
+      const result = await executeNotificationCommand(
         action,
         { toInviteRewardPage, openHardwareSalesOrderDetail },
         data,
         isForegroundDelivery,
       );
-      if (!success) {
+      if (result === 'unsupported') {
         try {
           showFallbackUpdateDialog(null);
         } catch (error) {
@@ -274,7 +274,7 @@ function BaseNotificationHandlerContainer() {
           );
         }
       }
-      return success;
+      return result === 'handled';
     };
     const handleExecuteCommand = async (
       command: Parameters<typeof processCommand>[0],

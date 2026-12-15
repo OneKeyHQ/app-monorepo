@@ -251,6 +251,42 @@ describe('logFn', () => {
     }
   });
 
+  it('writes only the push badge diagnostics to the local log in production', () => {
+    const prevEnv = process.env.NODE_ENV;
+    const dev = jest.replaceProperty(platformEnv, 'isDev', false);
+    const persist = jest
+      .spyOn(loggerUtils, 'consoleFunc')
+      .mockImplementation(() => {});
+    try {
+      process.env.NODE_ENV = 'production';
+      const scene = new CommonScene();
+      scene.scopeName = 'notification';
+      scene.sceneName = 'common';
+      const fields = {
+        source: 'topic' as const,
+        fallbackReason: 'unknownIcon' as const,
+        icon: 'SyntheticIconName',
+      };
+      scene.pushBadgeIconSelected(fields);
+      jest.runOnlyPendingTimers();
+
+      expect(persist).toHaveBeenCalledTimes(1);
+      const [message] = persist.mock.calls[0];
+      expect(message).toContain(
+        'INFO : notification => common => pushBadgeIconSelected',
+      );
+      expect(message).toContain('"fallbackReason":"unknownIcon"');
+      expect(message).toContain('"source":"topic"');
+      expect(message).not.toContain('SyntheticIconName');
+      expect(trackEvent).not.toHaveBeenCalled();
+      expect(trackEventAsync).not.toHaveBeenCalled();
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      dev.restore();
+      persist.mockRestore();
+    }
+  });
+
   it('reports utm params through a dedicated event only', () => {
     const captured = captureLoggerUtmParamsFromUrl(
       'https://app.onekey.so/perps?utm_source=dedicated',

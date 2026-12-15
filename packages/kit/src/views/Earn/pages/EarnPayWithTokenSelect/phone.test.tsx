@@ -14,6 +14,10 @@ import {
 } from '@testing-library/react';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  ArbitrumUSDC,
+  ArbitrumUSDai,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -44,10 +48,21 @@ type IMockMenuItem = {
 };
 
 let mockIsDesktop = false;
+let mockLpOnly = false;
 let mockDevSettings: IMockDevSettings = { enabled: false };
 let mockClipboardText = '';
 let mockRouteParams: IPickerParams;
 const mockOnSelect = jest.fn();
+const mockPopular = jest.fn<
+  void,
+  [
+    {
+      tokens: ISwapToken[];
+      onSelectToken: (token: ISwapToken) => Promise<void>;
+    },
+  ]
+>();
+const mockRiskCheck = jest.fn<Promise<boolean>, [ISwapToken]>();
 const mockCopyText = jest.fn();
 const mockOpenTokenDetailsUrl = jest.fn<Promise<void>, [unknown]>();
 const mockCloseMenu = jest.fn();
@@ -379,7 +394,13 @@ jest.mock('@onekeyhq/kit/src/components/TokenSelectorFilter', () => ({
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/components/SwapPopularTokenGroup',
-  () => ({ __esModule: true, default: () => null }),
+  () => ({
+    __esModule: true,
+    default: (props: Parameters<typeof mockPopular>[0]) => {
+      mockPopular(props);
+      return null;
+    },
+  }),
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop',
@@ -442,7 +463,7 @@ jest.mock('@onekeyhq/shared/src/modules3rdParty/fuse', () => ({
   useFuse: () => ({ search: () => [] }),
 }));
 jest.mock('@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenRiskCheck', () => ({
-  useSwapTokenRiskCheck: () => async () => false,
+  useSwapTokenRiskCheck: () => mockRiskCheck,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: { swap: 'swap' },
@@ -450,7 +471,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { id: 'usd', symbol: '$' } }],
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   useTokenSelectorFilterPersistAtom: () => [
-    { swapShowLpTokensOnly: false },
+    { swapShowLpTokensOnly: mockLpOnly },
     jest.fn(),
   ],
 }));
@@ -475,7 +496,7 @@ jest.mock('../EarnRouter/earnPayWithPickerData', () => {
     buildPayWithPickerHeldDeFiKey: () => 'defi',
     getPayWithPickerAccountAddress: () => '0xaaa',
     getPayWithPickerNetwork: networkOf,
-    isPayWithPickerLpFilterShown: () => false,
+    isPayWithPickerLpFilterShown: () => mockLpOnly,
     payWithPickerHeldDeFiLists: new Map(),
     payWithPickerTokenLists: new Map(),
     readPayWithPickerAccountAddress: async () => '0xaaa',
@@ -489,9 +510,13 @@ jest.mock('../EarnRouter/earnPayWithPickerData', () => {
 
 beforeEach(() => {
   mockIsDesktop = false;
+  mockLpOnly = false;
   mockDevSettings = { enabled: false };
   mockClipboardText = '';
   mockRouteParams = pickerParams(false);
+  mockOnSelect.mockReset();
+  mockPopular.mockReset();
+  mockRiskCheck.mockReset().mockResolvedValue(false);
   platformEnv.isNative = false;
   mockCopyText.mockReset();
   mockOpenTokenDetailsUrl.mockReset().mockResolvedValue(undefined);
@@ -515,6 +540,13 @@ const search = (text: string) => {
 };
 
 describe('phone design (P451-P454)', () => {
+  beforeEach(() => {
+    mockDevSettings = {
+      enabled: true,
+      settings: { earnPhonePhases: { earnSheet: true } },
+    };
+  });
+
   it('opens the token menu from a 44 pt dots button on a token with one contract (P451)', async () => {
     render(<EarnPayWithTokenSelectPage />);
     const row = await screen.findByTestId('token-row-USDC');
@@ -648,10 +680,6 @@ describe('phone design (P451-P454)', () => {
 
 describe('outside the phone design', () => {
   it("keeps the phone's old picker while the Earn sheet's phase is off", async () => {
-    mockDevSettings = {
-      enabled: true,
-      settings: { earnPhonePhases: { earnSheet: false } },
-    };
     render(<EarnPayWithTokenSelectPage />);
     const eth = await screen.findByTestId('token-row-ETH');
     // Every row keeps the menu, a token with no contract's disabled
@@ -690,5 +718,100 @@ describe('outside the phone design', () => {
     expect((await screen.findByTestId('legacy-empty')).textContent).toBe(
       ETranslations.global_no_results,
     );
+  });
+});
+
+describe('a network the wallet has no account on', () => {
+  it("still lists Swap's tokens there, without balances", async () => {
+    mockRouteParams = { ...pickerParams(false), accountId: '' };
+    render(<EarnPayWithTokenSelectPage />);
+    expect(await screen.findByTestId('token-row-ETH')).toBeTruthy();
+    expect(mockReadTokens).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: '', accountAddress: '' }),
+    );
+  });
+});
+
+describe('USD.AI payments', () => {
+  const networkId = getNetworkIdsMap().arbitrum;
+  const usdc = { ...mockUsdc, networkId, contractAddress: ArbitrumUSDC };
+  const usdAi = {
+    ...usdc,
+    contractAddress: ArbitrumUSDai.toLowerCase(),
+    symbol: 'USDai',
+    name: 'USDai',
+    decimals: 18,
+  };
+  const unsupported = [
+    { ...mockUsdt, networkId },
+    { ...usdc, contractAddress: UNKNOWN_ADDRESS },
+    { ...usdc, networkId: 'evm--1' },
+    { ...usdAi, isNative: true },
+  ];
+  beforeEach(() => {
+    mockRouteParams = { ...pickerParams(false), networkId, usdAiOnly: true };
+    mockReadTokens.mockImplementation(async ({ keyword }) =>
+      keyword ? [...unsupported, usdAi] : [usdc, ...unsupported, usdAi],
+    );
+  });
+
+  it.each([true, false])(
+    'limits wallet rows and search results to the two contracts (desktop %s)',
+    async (desktop) => {
+      mockIsDesktop = desktop;
+      render(<EarnPayWithTokenSelectPage />);
+      await screen.findByTestId('token-row-USDai');
+      expect(screen.getAllByTestId('token-row-USDC')).toHaveLength(1);
+      expect(screen.getAllByTestId('token-row-USDai')).toHaveLength(1);
+      expect(screen.queryByTestId('token-row-USDT')).toBeNull();
+      search('usdai');
+      await waitFor(() =>
+        expect(screen.queryByTestId('token-row-USDC')).toBeNull(),
+      );
+      expect(await screen.findByTestId('token-row-USDai')).toBeTruthy();
+      expect(screen.getAllByTestId('token-row-USDai')).toHaveLength(1);
+      expect(screen.queryByTestId('token-row-USDT')).toBeNull();
+    },
+  );
+
+  it('keeps the deposit network and both tokens available despite a saved LP-only preference', async () => {
+    mockLpOnly = true;
+    mockRouteParams.acrossNetworks = true;
+    render(<EarnPayWithTokenSelectPage />);
+    await screen.findByTestId('token-row-USDai');
+    expect(screen.getByTestId('token-row-USDC')).toBeTruthy();
+    expect(mockReadTokens).toHaveBeenCalledWith(
+      expect.objectContaining({ networkId, lpToken: false }),
+    );
+    expect(screen.queryByTestId('network-evm--8453')).toBeNull();
+  });
+
+  it('revalidates the contract after an asynchronous risk check', async () => {
+    const risk = Promise.withResolvers<boolean>();
+    mockRiskCheck.mockReturnValueOnce(risk.promise);
+    render(<EarnPayWithTokenSelectPage />);
+    await screen.findByTestId('token-row-USDai');
+    const offered = { ...usdAi };
+    const selection = mockPopular.mock.lastCall?.[0].onSelectToken(offered);
+    expect(mockRiskCheck).toHaveBeenCalledWith(offered);
+    offered.contractAddress = UNKNOWN_ADDRESS;
+    risk.resolve(false);
+    await selection;
+    expect(mockOnSelect).not.toHaveBeenCalled();
+  });
+
+  it('filters popular tokens and rejects unsupported callback values before risk checks', async () => {
+    render(<EarnPayWithTokenSelectPage />);
+    await screen.findByTestId('token-row-USDai');
+    const popular = mockPopular.mock.lastCall?.[0];
+    expect(popular?.tokens.map((token) => token.contractAddress)).toEqual([
+      ArbitrumUSDC,
+    ]);
+    for (const token of unsupported) await popular?.onSelectToken(token);
+    expect(mockRiskCheck).not.toHaveBeenCalled();
+    expect(mockOnSelect).not.toHaveBeenCalled();
+    await popular?.onSelectToken(usdc);
+    expect(mockRiskCheck).toHaveBeenCalledWith(usdc);
+    expect(mockOnSelect).toHaveBeenCalledWith(usdc);
   });
 });

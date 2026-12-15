@@ -1,5 +1,6 @@
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
 import type {
+  INotificationBadgeIconDiagnostics,
   INotificationPermissionDetail,
   INotificationPermissionRecoveryActionResult,
   INotificationPermissionRecoveryResult,
@@ -114,6 +115,14 @@ export class CommonScene extends BaseScene {
     stage: 'checkEligibility' | 'readDisabledCount' | 'recover',
   ) {
     return { stage };
+  }
+
+  @LogToLocal()
+  pushBadgeIconSelected({
+    source,
+    fallbackReason,
+  }: INotificationBadgeIconDiagnostics) {
+    return { source, fallbackReason };
   }
 
   @LogToLocal()

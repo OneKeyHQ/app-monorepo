@@ -12,6 +12,7 @@ import {
   getSwapRecipientEditorAccountInfo,
   getSwapRecipientValidationAccountId,
   hasSwapFromAddressForVerdict,
+  isSwapTargetNetworkAccountAdded,
   resolveSettledSwapRecipientRequired,
   resolveSwapBalanceAccount,
   resolveSwapTargetNetworkAccount,
@@ -924,5 +925,81 @@ describe('resolveSwapBalanceAccount', () => {
         resolveNetworkAccount: jest.fn().mockResolvedValue(undefined),
       }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('isSwapTargetNetworkAccountAdded', () => {
+  const scope = {
+    walletId: 'hd-1',
+    indexedAccountId: 'hd-1--0',
+    networkId: 'btc--0',
+  };
+  const created = { impl: 'btc', indexedAccountId: 'hd-1--0' };
+
+  it('matches the selected account gaining an address on the traded network', () => {
+    expect(
+      isSwapTargetNetworkAccountAdded({
+        ...scope,
+        event: { walletId: 'hd-1', accounts: [created] },
+      }),
+    ).toBe(true);
+  });
+
+  it('matches any network of the chain family the address is shared across', () => {
+    expect(
+      isSwapTargetNetworkAccountAdded({
+        ...scope,
+        networkId: 'evm--42161',
+        event: {
+          walletId: 'hd-1',
+          accounts: [{ impl: 'evm', indexedAccountId: 'hd-1--0' }],
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it('ignores another wallet, another account and another chain family', () => {
+    expect(
+      isSwapTargetNetworkAccountAdded({
+        ...scope,
+        event: { walletId: 'hd-2', accounts: [created] },
+      }),
+    ).toBe(false);
+    expect(
+      isSwapTargetNetworkAccountAdded({
+        ...scope,
+        event: {
+          walletId: 'hd-1',
+          accounts: [{ ...created, indexedAccountId: 'hd-1--1' }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isSwapTargetNetworkAccountAdded({
+        ...scope,
+        event: { walletId: 'hd-1', accounts: [{ ...created, impl: 'sol' }] },
+      }),
+    ).toBe(false);
+  });
+
+  it('matches nothing before the wallet, account and network are known', () => {
+    const event = { walletId: 'hd-1', accounts: [created] };
+    expect(
+      isSwapTargetNetworkAccountAdded({ ...scope, walletId: undefined, event }),
+    ).toBe(false);
+    expect(
+      isSwapTargetNetworkAccountAdded({
+        ...scope,
+        indexedAccountId: undefined,
+        event,
+      }),
+    ).toBe(false);
+    expect(
+      isSwapTargetNetworkAccountAdded({
+        ...scope,
+        networkId: undefined,
+        event,
+      }),
+    ).toBe(false);
   });
 });

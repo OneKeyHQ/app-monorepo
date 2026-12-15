@@ -20,11 +20,13 @@ type ICommandContext = {
   ) => Promise<void>;
 };
 
+type INotificationCommandResult = 'handled' | 'skipped' | 'unsupported';
+
 type ICommandHandler = (params: {
   context: ICommandContext;
   data?: Record<string, unknown>;
   isForegroundDelivery?: boolean;
-}) => boolean | void | Promise<boolean | void>;
+}) => Promise<INotificationCommandResult>;
 
 const notificationCommandRegistry: Record<string, ICommandHandler> = {
   // The validated conversation id waits in bg until a foreground claims it.
@@ -38,16 +40,16 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
           ? targetNodeId !== appEventBus.nodeId
           : !platformEnv.isExtensionUiExpandTab
       ) {
-        return;
+        return 'handled';
       }
     }
     if (travelModeManager.isMaskingDataSync()) {
-      return;
+      return 'handled';
     }
     // Claim only after unlock so a foreground closed while locked keeps it.
     await whenAppUnlocked();
     if (travelModeManager.isMaskingDataSync()) {
-      return;
+      return 'handled';
     }
     const pending =
       await backgroundApiProxy.serviceNotification.takePendingSupportConversation();
@@ -56,11 +58,12 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
       hasPending: !!pending,
     });
     if (!pending) {
-      return;
+      return 'handled';
     }
     await showIntercom({ conversationId: pending.conversationId });
+    return 'handled';
   },
-  [ENotificationCommand.openRewardDistributionHistoryModal]: ({
+  [ENotificationCommand.openRewardDistributionHistoryModal]: async ({
     context,
     isForegroundDelivery,
   }) => {
@@ -70,18 +73,23 @@ const notificationCommandRegistry: Record<string, ICommandHandler> = {
       tab: 'invite',
       showRewardDistributionHistory: true,
     };
-    return context.toInviteRewardPage(params, isForegroundDelivery);
+    const result = await context.toInviteRewardPage(
+      params,
+      isForegroundDelivery,
+    );
+    return result === false ? 'skipped' : 'handled';
   },
-  [ENotificationCommand.openHardwareSalesOrder]: ({
+  [ENotificationCommand.openHardwareSalesOrder]: async ({
     context,
     data,
     isForegroundDelivery,
   }) => {
     const orderId = data?.orderId;
     if (typeof orderId !== 'string' || !orderId.trim()) {
-      return false;
+      return 'unsupported';
     }
-    return context.openHardwareSalesOrderDetail(orderId, isForegroundDelivery);
+    await context.openHardwareSalesOrderDetail(orderId, isForegroundDelivery);
+    return 'handled';
   },
 };
 
@@ -90,15 +98,13 @@ export async function executeNotificationCommand(
   context: ICommandContext,
   data?: Record<string, unknown>,
   isForegroundDelivery?: boolean,
-): Promise<boolean> {
+): Promise<INotificationCommandResult> {
   if (!Object.hasOwn(notificationCommandRegistry, action)) {
-    return false;
+    return 'unsupported';
   }
-  return (
-    (await notificationCommandRegistry[action]({
-      context,
-      data,
-      isForegroundDelivery,
-    })) !== false
-  );
+  return notificationCommandRegistry[action]({
+    context,
+    data,
+    isForegroundDelivery,
+  });
 }

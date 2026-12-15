@@ -309,7 +309,10 @@ function RestCard({
  * Where a total sits: the biggest shares by name, the rest as "N more". A
  * share and its legend entry are one: pointing at either (or focusing the
  * entry) brings that share forward, steps the others back and shows its card,
- * what it is worth and what it holds; "N more" names the rest. Given
+ * what it is worth and what it holds; "N more" names the rest. The card has
+ * one place, under the entry: over the bar it covered the row above and
+ * jumped sides as the pointer crossed from the bar to the legend (QA 106).
+ * Given
  * onOpenProtocols (My portfolio), pressing opens the share's positions, "N
  * more" those of all it counts. Without it (the home's hero, where the split
  * only answers hover) a press shows the card, for a touch screen
@@ -420,13 +423,9 @@ export function ProtocolSplit({
       onOpenProtocols(keys);
     }
   };
-  const renderCard = (item: ISplitItem, source: 'bar' | 'legend') =>
+  const renderCard = (item: ISplitItem) =>
     item.share ? (
-      <ShareCard
-        share={item.share}
-        minWidth={source === 'legend' ? 194 : 200}
-        portfolio={portfolio}
-      />
+      <ShareCard share={item.share} minWidth={194} portfolio={portfolio} />
     ) : (
       <RestCard items={rest?.items ?? []} portfolio={portfolio} />
     );
@@ -445,46 +444,38 @@ export function ProtocolSplit({
           const isLast = index === items.length - 1;
           const isActive = active?.key === item.key;
           return (
-            <Tooltip
+            <YStack
               key={item.key}
-              placement="top"
-              triggerAsChild
-              open={isActive && active?.source === 'bar'}
-              renderContent={renderCard(item, 'bar')}
-              renderTrigger={
-                <YStack
-                  testID={`earn-split-segment-${item.key}`}
-                  flex={item.value}
-                  minWidth={MIN_SEGMENT_WIDTH}
-                  h="100%"
-                  jc="center"
-                  pr={0}
-                  cursor={
-                    !platformEnv.isNativeAndroid && onOpenProtocols
-                      ? 'pointer'
-                      : undefined
-                  }
-                  // A share's width eases when the figures move
-                  transition={reduceMotion ? undefined : 'smooth'}
-                  animateOnly={ANIMATE_ONLY_FLEX_GROW}
-                  onHoverIn={() => activate(item.key, 'bar')}
-                  onHoverOut={() => deactivate(item.key, 'bar')}
-                  onPress={() => press(item, 'bar')}
-                >
-                  <YStack
-                    h={BAR_HEIGHT}
-                    bg={isActive ? ACTIVE_SHARE_COLOR : item.color}
-                    opacity={active && !isActive ? RESTING_SHARE_OPACITY : 1}
-                    borderTopLeftRadius={isFirst ? '$full' : 0}
-                    borderBottomLeftRadius={isFirst ? '$full' : 0}
-                    borderTopRightRadius={isLast ? '$full' : 0}
-                    borderBottomRightRadius={isLast ? '$full' : 0}
-                    transition={toneTransition}
-                    animateOnly={ANIMATE_ONLY_TONE}
-                  />
-                </YStack>
+              testID={`earn-split-segment-${item.key}`}
+              flex={item.value}
+              minWidth={MIN_SEGMENT_WIDTH}
+              h="100%"
+              jc="center"
+              pr={0}
+              cursor={
+                !platformEnv.isNativeAndroid && onOpenProtocols
+                  ? 'pointer'
+                  : undefined
               }
-            />
+              // A share's width eases when the figures move
+              transition={reduceMotion ? undefined : 'smooth'}
+              animateOnly={ANIMATE_ONLY_FLEX_GROW}
+              onHoverIn={() => activate(item.key, 'bar')}
+              onHoverOut={() => deactivate(item.key, 'bar')}
+              onPress={() => press(item, 'bar')}
+            >
+              <YStack
+                h={BAR_HEIGHT}
+                bg={isActive ? ACTIVE_SHARE_COLOR : item.color}
+                opacity={active && !isActive ? RESTING_SHARE_OPACITY : 1}
+                borderTopLeftRadius={isFirst ? '$full' : 0}
+                borderBottomLeftRadius={isFirst ? '$full' : 0}
+                borderTopRightRadius={isLast ? '$full' : 0}
+                borderBottomRightRadius={isLast ? '$full' : 0}
+                transition={toneTransition}
+                animateOnly={ANIMATE_ONLY_TONE}
+              />
+            </YStack>
           );
         })}
       </XStack>
@@ -505,13 +496,14 @@ export function ProtocolSplit({
               key={item.key}
               placement="bottom"
               triggerAsChild
-              open={isActive && active?.source === 'legend'}
+              // The share's one card, whichever of the two is pointed at
+              open={isActive}
               contentProps={
                 item.share
                   ? { py: '$3', px: '$4', borderRadius: '$3' }
                   : undefined
               }
-              renderContent={renderCard(item, 'legend')}
+              renderContent={renderCard(item)}
               renderTrigger={
                 <YStack
                   testID={`earn-split-entry-${item.key}`}

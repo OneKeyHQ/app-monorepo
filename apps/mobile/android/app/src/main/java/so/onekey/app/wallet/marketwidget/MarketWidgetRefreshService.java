@@ -8,6 +8,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PersistableBundle;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -18,6 +19,11 @@ import java.util.concurrent.Future;
 /** One bounded native fetch job; Android owns scheduling and battery restrictions. */
 public final class MarketWidgetRefreshService extends JobService {
     private static final int JOB_ID = 0x4f4b5701;
+    private static final String EXTRA_MANUAL = "manual";
+    private static final long AUTO_QUOTE_COOLDOWN_MS = 30_000L;
+    private static final long MANUAL_QUOTE_COOLDOWN_MS = 5_000L;
+    private static final long AUTO_CHART_COOLDOWN_MS = 15 * 60_000L;
+    private static final long MANUAL_CHART_COOLDOWN_MS = 60_000L;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private Future<?> running;
 
@@ -41,21 +47,43 @@ public final class MarketWidgetRefreshService extends JobService {
     }
 
     static void schedule(Context context) {
+        schedule(context, false);
+    }
+
+    static void scheduleManual(Context context) {
+        if (!MarketWidgetStore.canDisplay(context)) {
+            MarketWidgetLog.event("refresh.schedule_skipped", "reason", "privacy_or_configuration");
+            return;
+        }
+        schedule(context, true);
+    }
+
+    private static void schedule(Context context, boolean manual) {
         if (MarketWidgetProvider.allIds(context).length == 0) {
             MarketWidgetLog.event("refresh.schedule_skipped", "reason", "no_widgets");
             return;
         }
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
-        if (scheduler == null || scheduler.getPendingJob(JOB_ID) != null) {
-            MarketWidgetLog.event("refresh.schedule_skipped", "reason", scheduler == null ? "scheduler_unavailable" : "already_pending");
+        if (scheduler == null) {
+            MarketWidgetLog.event("refresh.schedule_skipped", "reason", "scheduler_unavailable");
             return;
         }
+        if (scheduler.getPendingJob(JOB_ID) != null) {
+            if (!manual) {
+                MarketWidgetLog.event("refresh.schedule_skipped", "reason", "already_pending");
+                return;
+            }
+            scheduler.cancel(JOB_ID);
+        }
+        PersistableBundle extras = new PersistableBundle();
+        extras.putBoolean(EXTRA_MANUAL, manual);
         JobInfo request = new JobInfo.Builder(JOB_ID, new ComponentName(context, MarketWidgetRefreshService.class))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+            .setExtras(extras)
             .build();
         int result = scheduler.schedule(request);
-        MarketWidgetLog.event("refresh.scheduled", "accepted", result == JobScheduler.RESULT_SUCCESS);
+        MarketWidgetLog.event("refresh.scheduled", "accepted", result == JobScheduler.RESULT_SUCCESS, "manual", manual);
     }
 
     static void cancelIfUnused(Context context) {
@@ -107,9 +135,10 @@ public final class MarketWidgetRefreshService extends JobService {
                 }
                 MarketWidgetProvider.renderAll(this);
                 MarketWidgetLog.event("refresh.assets_selected", "assetCount", assets.size());
+                boolean manual = parameters != null && parameters.getExtras().getBoolean(EXTRA_MANUAL, false);
                 for (AssetRequest request : assets.values()) {
                     if (Thread.currentThread().isInterrupted() || !MarketWidgetStore.canDisplay(this)) return;
-                    refreshAsset(this, request.asset, locale, request.needsChart);
+                    refreshAsset(this, request.asset, locale, request.needsChart, manual);
                     MarketWidgetProvider.renderAll(this);
                 }
             } finally {
@@ -123,9 +152,14 @@ public final class MarketWidgetRefreshService extends JobService {
     }
 
     static void refreshAsset(Context context, MarketWidgetData.Asset asset, String locale, boolean chart) {
+        refreshAsset(context, asset, locale, chart, false);
+    }
+
+    static void refreshAsset(Context context, MarketWidgetData.Asset asset, String locale, boolean chart, boolean manual) {
         if (!MarketWidgetStore.contains(context, asset)) return;
         MarketWidgetData.Quote quote = MarketWidgetStore.quote(context, asset);
-        if (quote == null || System.currentTimeMillis() - quote.fetchedAt >= 30_000
+        long quoteCooldown = manual ? MANUAL_QUOTE_COOLDOWN_MS : AUTO_QUOTE_COOLDOWN_MS;
+        if (quote == null || System.currentTimeMillis() - quote.fetchedAt >= quoteCooldown
             || MarketWidgetStore.failed(context, asset)) {
             try {
                 quote = MarketWidgetClient.fetch(asset, locale);
@@ -148,8 +182,9 @@ public final class MarketWidgetRefreshService extends JobService {
         }
         if (Thread.currentThread().isInterrupted() || !MarketWidgetStore.contains(context, asset)) return;
         MarketWidgetData.History history = MarketWidgetStore.history(context, asset);
+        long chartCooldown = manual ? MANUAL_CHART_COOLDOWN_MS : AUTO_CHART_COOLDOWN_MS;
         if (chart && !"stock".equals(asset.kind)
-            && (history == null || System.currentTimeMillis() - history.fetchedAt >= 15 * 60_000)) {
+            && (history == null || System.currentTimeMillis() - history.fetchedAt >= chartCooldown)) {
             try {
                 MarketWidgetStore.saveHistory(context, asset, MarketWidgetClient.fetchHistory(asset, locale));
                 MarketWidgetLog.event("refresh.chart_saved");

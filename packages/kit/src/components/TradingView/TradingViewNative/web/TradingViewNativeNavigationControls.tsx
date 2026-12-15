@@ -69,7 +69,7 @@ export function TradingViewNativeNavigationControls({
     if (
       keyboardFocusedAction === RESET_FOCUS_FALLBACK_ACTION &&
       fallbackButton &&
-      document.activeElement !== fallbackButton
+      fallbackButton.ownerDocument.activeElement !== fallbackButton
     ) {
       fallbackButton.focus();
     }

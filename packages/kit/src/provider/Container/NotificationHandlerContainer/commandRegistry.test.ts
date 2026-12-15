@@ -67,7 +67,7 @@ it('waits for order navigation and propagates the login lookup failure', async (
   ]);
   expect(navigate).not.toHaveBeenCalled();
 
-  await expect(openOrder()).resolves.toBe(true);
+  await expect(openOrder()).resolves.toBe('handled');
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(openHardwareSalesOrderDetail.mock.calls.map(([id]) => id)).toEqual([
     'fixture-order',
@@ -75,7 +75,7 @@ it('waits for order navigation and propagates the login lookup failure', async (
   ]);
 });
 
-it.each([undefined, '', {}, 42])(
+it.each([undefined, '', ' ', {}, 42])(
   'declines unusable order ID %p',
   async (orderId) => {
     await expect(
@@ -85,8 +85,39 @@ it.each([undefined, '', {}, 42])(
         { orderId },
         true,
       ),
-    ).resolves.toBe(false);
+    ).resolves.toBe('unsupported');
     expect(context.openHardwareSalesOrderDetail).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['unknown-command', 'toString'])(
+  'reports unregistered command %s as unsupported',
+  async (action) => {
+    await expect(executeNotificationCommand(action, context)).resolves.toBe(
+      'unsupported',
+    );
+  },
+);
+
+it.each([
+  [false, 'skipped'],
+  [undefined, 'handled'],
+] as const)(
+  'maps reward navigation result %s to %s',
+  async (result, expected) => {
+    const toInviteRewardPage = jest.fn().mockResolvedValue(result);
+    await expect(
+      executeNotificationCommand(
+        ENotificationCommand.openRewardDistributionHistoryModal,
+        { ...context, toInviteRewardPage },
+        undefined,
+        true,
+      ),
+    ).resolves.toBe(expected);
+    expect(toInviteRewardPage).toHaveBeenCalledWith(
+      { tab: 'invite', showRewardDistributionHistory: true },
+      true,
+    );
   },
 );
 
@@ -125,7 +156,7 @@ describe('support conversation notification command', () => {
     expect(showIntercom).not.toHaveBeenCalled();
 
     unlock?.();
-    await expect(result).resolves.toBe(true);
+    await expect(result).resolves.toBe('handled');
     expect(showIntercom).toHaveBeenCalledWith({
       conversationId: 'conversation-123',
     });
@@ -133,14 +164,14 @@ describe('support conversation notification command', () => {
 
   it('opens the default support entry when the claim has no id', async () => {
     mockTakePending.mockResolvedValueOnce({});
-    await expect(openSupport()).resolves.toBe(true);
+    await expect(openSupport()).resolves.toBe('handled');
     expect(whenAppUnlocked).toHaveBeenCalledTimes(1);
     expect(showIntercom).toHaveBeenCalledWith({ conversationId: undefined });
   });
 
   it('does nothing when no support request is pending', async () => {
     mockTakePending.mockResolvedValueOnce(undefined);
-    await expect(openSupport()).resolves.toBe(true);
+    await expect(openSupport()).resolves.toBe('handled');
     expect(showIntercom).not.toHaveBeenCalled();
   });
 
@@ -165,7 +196,7 @@ describe('support conversation notification command', () => {
 
   it('leaves extension popups to the expand tab', async () => {
     mockPlatformEnv.isExtension = true;
-    await expect(openSupport()).resolves.toBe(true);
+    await expect(openSupport()).resolves.toBe('handled');
     expect(mockTakePending).not.toHaveBeenCalled();
 
     mockPlatformEnv.isExtensionUiExpandTab = true;

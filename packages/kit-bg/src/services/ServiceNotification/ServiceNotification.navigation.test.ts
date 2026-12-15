@@ -417,6 +417,8 @@ describe('iOS notification click delivery', () => {
       deliveryId: next.deliveryId,
       handled: false,
     });
+    expect(ack).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
     await expect(service.getPendingNotificationClick()).resolves.toMatchObject({
       notificationId: first.notificationId,
       deliveryId: expect.not.stringMatching(first.deliveryId),

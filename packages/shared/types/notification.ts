@@ -280,6 +280,10 @@ export type INotificationPushMessageAckParams = {
   msgId: string | undefined;
   action: ENotificationPushMessageAckAction;
 };
+export type INotificationBadgeIconDiagnostics = {
+  source: 'server' | 'topic' | 'default';
+  fallbackReason: 'none' | 'missing' | 'invalidFormat' | 'unknownIcon';
+};
 export type INotificationPushMessageExtras = {
   badge?: string;
   msgId: string; // TODO obsoleted, use params.msgId instead
@@ -288,6 +292,9 @@ export type INotificationPushMessageExtras = {
   payload?: string;
   topic: ENotificationPushTopicTypes.accountActivity;
   image?: string;
+  // Badge icon of the in-app notification, by app icon name (the same names
+  // as the list API `icon`). Unknown names fall back to the topic icon.
+  icon?: string;
   // params is a json string on Android
   params: {
     msgId: string; // msgId
