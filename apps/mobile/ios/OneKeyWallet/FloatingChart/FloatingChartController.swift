@@ -30,25 +30,30 @@ final class FloatingChartController: NSObject {
   var onRestore: ((String) -> Void)?
 
   private static let startTimeout: TimeInterval = 5
+  private static let startRetryInterval: TimeInterval = 0.05
   private static let stopTimeout: TimeInterval = 2
   private var session: Session?
 
   private final class Session {
     let hostView: UIView
     let stream: FloatingChartStream
-    let picture: AVPictureInPictureController
+    /// Made once the stream's first frame is in the layer.
+    var picture: AVPictureInPictureController?
     var config: FloatingChartConfig
+    /// The system took a start up and has yet to say how it went.
+    var isStarting = false
+    var startRequests = 0
+    /// Why the system last refused to start the picture.
+    var startError: Error?
     var isActive = false
     var isPaused = false
-    var possibleObservation: NSKeyValueObservation?
     var completions: [(Error?) -> Void]
     var closeCompletions: [() -> Void] = []
 
-    init(hostView: UIView, stream: FloatingChartStream, picture: AVPictureInPictureController,
-         config: FloatingChartConfig, completion: @escaping (Error?) -> Void) {
+    init(hostView: UIView, stream: FloatingChartStream, config: FloatingChartConfig,
+         completion: @escaping (Error?) -> Void) {
       self.hostView = hostView
       self.stream = stream
-      self.picture = picture
       self.config = config
       completions = [completion]
     }
@@ -73,33 +78,57 @@ final class FloatingChartController: NSObject {
       return
     }
     guard Self.isSupported, let window = (UIApplication.shared.delegate as? AppDelegate)?.window else {
+      FloatingChartLog.warn("open: picture in picture is unavailable")
       completion(FloatingChartError.unsupported)
       return
     }
+    FloatingChartLog.info("open \(config.instrument.coin)")
     FloatingChartAudio.begin()
     let layer = AVSampleBufferDisplayLayer()
     layer.videoGravity = .resizeAspect
     let hostView = Self.makeHostView(layer, in: window)
     let stream = FloatingChartStream(layer: layer, config: config)
-    let picture = AVPictureInPictureController(
-      contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
-    picture.delegate = self
-    // A live chart has nothing to skip to.
-    picture.requiresLinearPlayback = true
-    let session = Session(hostView: hostView, stream: stream, picture: picture, config: config, completion: completion)
+    let session = Session(hostView: hostView, stream: stream, config: config, completion: completion)
     self.session = session
-    // Possible only once the layer has a frame.
-    session.possibleObservation = picture.observe(\.isPictureInPicturePossible, options: [.initial, .new]) {
-      [weak self, weak session] _, _ in
-      DispatchQueue.main.async {
-        guard let self, let session, self.session === session, session.picture.isPictureInPicturePossible else { return }
-        session.possibleObservation = nil
-        session.picture.startPictureInPicture()
-      }
+    // With a frame in the layer, the picture knows its size when it is made,
+    // before the system calls it possible. A session closed or replaced in the
+    // meantime gets no picture.
+    stream.start { [weak self, weak session] in
+      guard let self, let session, self.session === session else { return }
+      let picture = AVPictureInPictureController(
+        contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
+      picture.delegate = self
+      // A live chart has nothing to skip to.
+      picture.requiresLinearPlayback = true
+      session.picture = picture
+      self.requestStart(session)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout) { [weak self, weak session] in
       guard let self, let session, self.session === session, !session.isActive else { return }
-      self.end(session, error: FloatingChartError.failed)
+      // `starting` tells a start the system never finished from one it never
+      // took up.
+      let possible = session.picture.map { "\($0.isPictureInPicturePossible)" } ?? "no first frame yet"
+      FloatingChartLog.warn(
+        "start timed out after \(session.startRequests) requests, "
+          + "possible: \(possible), starting: \(session.isStarting), "
+          + "last error: \(session.startError.map(FloatingChartLog.describe) ?? "none")")
+      self.end(session, error: session.startError ?? FloatingChartError.failed)
+    }
+  }
+
+  /// Asks the system for the picture until it has started. AVKit calls a new
+  /// picture possible before the system has agreed to it, a start asked for by
+  /// then fails without a call to the delegate, and nothing tells when the
+  /// system does agree. The start timeout ends the asking.
+  private func requestStart(_ session: Session, after delay: TimeInterval = 0) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak session] in
+      guard let self, let session, self.session === session, !session.isActive, let picture = session.picture
+      else { return }
+      if !session.isStarting, picture.isPictureInPicturePossible {
+        session.startRequests += 1
+        picture.startPictureInPicture()
+      }
+      self.requestStart(session, after: Self.startRetryInterval)
     }
   }
 
@@ -117,10 +146,12 @@ final class FloatingChartController: NSObject {
       return
     }
     session.closeCompletions.append(completion)
+    FloatingChartLog.info("close")
     if session.isActive {
-      session.picture.stopPictureInPicture()
+      session.picture?.stopPictureInPicture()
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.stopTimeout) { [weak self, weak session] in
         guard let self, let session, self.session === session else { return }
+        FloatingChartLog.warn("stop timed out")
         self.end(session, error: FloatingChartError.cancelled)
       }
     } else {
@@ -132,15 +163,14 @@ final class FloatingChartController: NSObject {
   /// is being replaced.
   func closeImmediately() {
     guard let session else { return }
-    session.picture.stopPictureInPicture()
+    session.picture?.stopPictureInPicture()
     end(session, error: FloatingChartError.cancelled)
   }
 
   private func end(_ session: Session, error: Error? = nil) {
     guard self.session === session else { return }
     self.session = nil
-    session.possibleObservation = nil
-    session.picture.delegate = nil
+    session.picture?.delegate = nil
     session.stream.stop()
     session.hostView.removeFromSuperview()
     FloatingChartAudio.end()
@@ -170,9 +200,18 @@ final class FloatingChartController: NSObject {
 }
 
 extension FloatingChartController: AVPictureInPictureControllerDelegate {
+  func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+    guard let session, session.picture === controller else { return }
+    // Comes before `startPictureInPicture()` returns, so a start under way is
+    // not asked for again.
+    session.isStarting = true
+  }
+
   func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
     guard let session, session.picture === controller else { return }
+    session.isStarting = false
     session.isActive = true
+    FloatingChartLog.info("started after \(session.startRequests) start requests")
     session.finish(nil)
     onStateChange?(State(coin: session.config.instrument.coin))
   }
@@ -180,19 +219,26 @@ extension FloatingChartController: AVPictureInPictureControllerDelegate {
   func pictureInPictureController(_ controller: AVPictureInPictureController,
                                   failedToStartPictureInPictureWithError error: Error) {
     guard let session, session.picture === controller else { return }
-    end(session, error: error)
+    // Asked for again until the start timeout, which then reports the error.
+    session.isStarting = false
+    session.startError = error
+    FloatingChartLog.warn("start failed: \(FloatingChartLog.describe(error))")
   }
 
   func pictureInPictureController(
     _ controller: AVPictureInPictureController,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
   ) {
-    if let session, session.picture === controller { onRestore?(session.config.instrument.coin) }
+    if let session, session.picture === controller {
+      FloatingChartLog.info("restore")
+      onRestore?(session.config.instrument.coin)
+    }
     completionHandler(true)
   }
 
   func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
     guard let session, session.picture === controller else { return }
+    FloatingChartLog.info("stopped")
     end(session)
   }
 }
@@ -248,5 +294,25 @@ private enum FloatingChartAudio {
     guard session.category == .playback, session.categoryOptions == [.mixWithOthers] else { return }
     try? session.setActive(false, options: [.notifyOthersOnDeactivation])
     try? session.setCategory(previous.category, mode: previous.mode, options: previous.options)
+  }
+}
+
+/// The app's log, which the user can export. The logger is looked up by name:
+/// importing its module breaks the build, as noted in AppDelegate.
+enum FloatingChartLog {
+  static func info(_ message: String) { write("info::", message) }
+  static func warn(_ message: String) { write("warn::", message) }
+
+  /// Without the error's own text, which is in the device's language.
+  static func describe(_ error: Error) -> String {
+    let error = error as NSError
+    return "\(error.domain) \(error.code)"
+  }
+
+  private static func write(_ level: String, _ message: String) {
+    let selector = NSSelectorFromString(level)
+    guard let logger = NSClassFromString("ReactNativeNativeLogger.OneKeyLog") as? NSObject.Type,
+          logger.responds(to: selector) else { return }
+    logger.perform(selector, with: "FloatingChart", with: message)
   }
 }

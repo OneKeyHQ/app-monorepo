@@ -150,7 +150,8 @@ jobs:
             .github/scripts/check-ci-budget.node-test.js \
             .github/scripts/ci-budget-gate.node-test.js \
             .github/scripts/mobile-release.node-test.js \
-            .github/scripts/detect-dev-artifacts.node-test.js
+            .github/scripts/detect-dev-artifacts.node-test.js \
+            .github/scripts/resolve-mobile-dev-shell.node-test.js
           node_modules/.bin/sentry-cli --version
           yarn workspace @onekeyhq/desktop exec electron-builder --version
 

@@ -5,6 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+const YAML = require('yaml');
+
 const { checkCiBudget } = require('./check-ci-budget');
 
 function createFixture(t, files) {
@@ -52,6 +54,74 @@ test('passes on the real repository workflows', () => {
   const { errors } = checkCiBudget(repoRoot);
   assert.deepEqual(errors, []);
 });
+
+for (const platform of ['ios-simulator', 'android']) {
+  test(`protects ${platform} dev shell queues and requires a successful exact-tag miss before building`, (t) => {
+    const relPath = `.github/workflows/mobile-dev-shell-${platform}.yml`;
+    const source = fs.readFileSync(
+      path.join(__dirname, '../..', relPath),
+      'utf8',
+    );
+    const root = createFixture(t, {
+      '.github/workflows/dev-artifacts-dispatch.yml': `
+name: Dispatch
+on:
+  push:
+    branches: [x]
+jobs:
+  shell:
+    uses: ./${relPath}
+`,
+      [relPath]: source,
+    });
+    assert.deepEqual(checkCiBudget(root).errors, []);
+    const mutations = {
+      'workflow groups only by ref': ({ concurrency }) => {
+        concurrency.group = `shell-\${{ github.ref }}`;
+      },
+      'workflow cancels running builds': ({ concurrency }) => {
+        concurrency['cancel-in-progress'] = true;
+      },
+      'Linux lookup loses the supplied tag': ({ jobs }) => {
+        delete jobs.resolve.steps.find(({ id }) => id === 'shell').env
+          .EXPECTED_SHELL_TAG;
+      },
+      'Linux lookup no longer gates the build job': (_doc, build) => {
+        build.if = 'always()';
+      },
+      'build queue can replace distinct tags sharing a compatible shell': (
+        _doc,
+        build,
+      ) => {
+        delete build.concurrency.queue;
+      },
+      'build recheck swallows lookup failures': (_doc, build) => {
+        build.steps.find(({ id }) => id === 'shell')['continue-on-error'] =
+          true;
+      },
+      'native install proceeds after a lookup failure': (_doc, build) => {
+        build.steps.find(({ name }) =>
+          ['Install Dep', 'Install dependencies'].includes(name),
+        ).if = 'always()';
+      },
+      'publishing no longer requires x': (_doc, build) => {
+        build.steps.find(({ name }) => name.startsWith('Publish ')).if =
+          "steps.shell.outputs.exists == 'false'";
+      },
+    };
+    for (const [description, mutate] of Object.entries(mutations)) {
+      const parsed = YAML.parse(source);
+      mutate(parsed, parsed.jobs[`build-${platform}-dev-shell`]);
+      fs.writeFileSync(path.join(root, relPath), YAML.stringify(parsed));
+      assert.ok(
+        checkCiBudget(root).errors.some((error) =>
+          error.includes('DevShell queue'),
+        ),
+        description,
+      );
+    }
+  });
+}
 
 test('rejects removing snapshot mode or enabling check-cache on core PR workflows', (t) => {
   const root = createFixture(t, {
