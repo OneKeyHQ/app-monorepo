@@ -1,4 +1,5 @@
 import { addHexPrefix, isHexString, isValidAddress } from '@ethereumjs/util';
+import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 import BigNumber from 'bignumber.js';
 import { TYPED_MESSAGE_SCHEMA, typedSignatureHash } from 'eth-sig-util';
 import { validate } from 'jsonschema';
@@ -339,8 +340,8 @@ export async function validateTypedSignMessageDataV3V4(
     }
 
     if (!activeChainIdBN.isEqualTo(chainIdBN)) {
-      throw new OneKeyError(
-        `OneKey Sign Message ERROR: Provided chainId "${chainIdBN.toFixed()}" must match the active chainId "${activeChainIdBN.toFixed()}"`,
+      throw web3Errors.provider.chainDisconnected(
+        'The chain ID in the signing request does not match the active network.',
       );
     }
   }
