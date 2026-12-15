@@ -2,7 +2,6 @@ import {
   createContext,
   useContext,
   useEffect,
-  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -20,8 +19,7 @@ import Animated, {
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { YStack } from '@onekeyhq/components';
-import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
-import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
+import { ImperativeOverlayMountBody } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import { AmountKeypad } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -37,7 +35,7 @@ import {
 } from './bulkSendAmountKeypadStore';
 
 import type {
-  IBulkSendAmountKeypadField,
+  IBulkSendAmountKeypadActiveField,
   IBulkSendAmountKeypadScopeProps,
   IBulkSendAmountKeypadStore,
 } from './bulkSendAmountKeypadStore';
@@ -69,12 +67,14 @@ type IKeypadTokenProps = Omit<IBulkSendAmountKeypadScopeProps, 'children'>;
 function BulkSendAmountKeypadPanel({
   motion,
   field,
+  onChange,
   visible,
   maxDecimals,
   tokenSymbol,
 }: IKeypadTokenProps & {
   motion: IKeypadMotion;
-  field: IBulkSendAmountKeypadField | undefined;
+  field: IBulkSendAmountKeypadActiveField | undefined;
+  onChange: ((value: string) => void) | undefined;
   visible: boolean;
 }) {
   // Slides on transform, so nothing under it moves; off screen until measured
@@ -119,7 +119,7 @@ function BulkSendAmountKeypadPanel({
             <AmountKeypad
               testID={BulkSendTestIDs.amountKeypad}
               value={value}
-              onChange={field?.onChange}
+              onChange={onChange}
               maxDecimals={field?.maxDecimals ?? maxDecimals}
               accessibilityAnnouncement={
                 tokenSymbol ? `${value || '0'} ${tokenSymbol}` : value || '0'
@@ -148,18 +148,6 @@ function BulkSendAmountKeypadHost({
   const field = store.getActiveField();
   const visible = Boolean(field) && isRouteFocused;
   const reduceMotion = useReducedMotion();
-  const handleRef = useRef<IImperativeOverlayMountHandle | undefined>(
-    undefined,
-  );
-
-  useEffect(() => {
-    const handle = mountImperativeOverlay({ target: 'global', node: null });
-    handleRef.current = handle;
-    return () => {
-      handle.destroy();
-      handleRef.current = undefined;
-    };
-  }, []);
 
   // Keys and footer move on one curve, up while an amount holds the focus. Nothing is measured first, so the keys
   // always come up.
@@ -191,19 +179,20 @@ function BulkSendAmountKeypadHost({
     return () => subscription.remove();
   }, [store, visible]);
 
-  useEffect(() => {
-    handleRef.current?.update(
+  return (
+    <ImperativeOverlayMountBody target="global">
       <BulkSendAmountKeypadPanel
         motion={motion}
         field={field}
+        onChange={
+          field ? (value: string) => store.edit(field.id, value) : undefined
+        }
         visible={visible}
         maxDecimals={maxDecimals}
         tokenSymbol={tokenSymbol}
-      />,
-    );
-  }, [field, maxDecimals, motion, tokenSymbol, visible]);
-
-  return null;
+      />
+    </ImperativeOverlayMountBody>
+  );
 }
 
 // The amounts page on the in-app keys: the store its amounts register with, the keys, and the touch anywhere on the
@@ -241,8 +230,7 @@ export function BulkSendAmountKeypadScope(
   return <BulkSendAmountKeypadPhoneScope {...props} />;
 }
 
-// The page's footer (the total, the balance and Max, the button) rides on the keys, as it rides on the system keyboard;
-// a touch on it keeps them up
+// The page's footer (the total, the balance and Max, the button) rides on the keys, as it rides on the system keyboard
 export function BulkSendAmountKeypadFooterLift({
   children,
 }: {
@@ -261,11 +249,7 @@ export function BulkSendAmountKeypadFooterLift({
   }));
   if (!store || !motion) return children;
   return (
-    <Animated.View
-      collapsable={false}
-      onTouchStart={store.keepTouch}
-      style={style}
-    >
+    <Animated.View collapsable={false} style={style}>
       {children}
     </Animated.View>
   );

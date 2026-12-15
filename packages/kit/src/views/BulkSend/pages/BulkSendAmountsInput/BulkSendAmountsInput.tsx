@@ -896,6 +896,8 @@ function BaseBulkSendAmountsInput({
                 onPress: handleSubmit,
                 disabled: isSubmitDisabled,
                 loading: isBuilding,
+                // On the in-app keys, a press keeps them up until it lands (the footer rides on them)
+                onTouchStart: amountKeypad?.keepTouch,
               }}
             >
               {media.gtMd ? (

@@ -15,6 +15,10 @@ export type IBulkSendAmountKeypadField = {
   maxDecimals?: number;
 };
 
+export type IBulkSendAmountKeypadActiveField = IBulkSendAmountKeypadField & {
+  id: string;
+};
+
 type IMeasurableNode = {
   measureInWindow?: (
     callback: (x: number, y: number, width: number, height: number) => void,
@@ -35,7 +39,7 @@ const REVEAL_GAP = 16;
 // Bulk Send's amounts on the in-app keypad, as Swap's pay amount (OK-69357): an amount's focus raises the keys and
 // they type into it; a touch anywhere else on the page, or a drag, puts them away. One per page.
 export function createBulkSendAmountKeypadStore() {
-  const fields = new Map<string, IBulkSendAmountKeypadField>();
+  const fields = new Map<string, IBulkSendAmountKeypadActiveField>();
   const listeners = new Set<() => void>();
   let activeId: string | undefined;
   // The focused input itself: putting the keys away blurs it directly, as React Native's own focus record can miss a
@@ -68,7 +72,7 @@ export function createBulkSendAmountKeypadStore() {
     getActiveField: () => (activeId ? fields.get(activeId) : undefined),
     isActive: (id: string) => activeId === id,
     register: (id: string, field: IBulkSendAmountKeypadField) => {
-      fields.set(id, field);
+      fields.set(id, { ...field, id });
       if (id === activeId) emit();
     },
     unregister: (id: string) => {
@@ -92,9 +96,16 @@ export function createBulkSendAmountKeypadStore() {
       activeNode = undefined;
       emit();
     },
+    // A key goes to the amount the keys were drawn for, and only while it still holds them: the keys reach a newly focused
+    // amount a render after the focus moves, and a key pressed in between must not change the amount before.
+    edit: (id: string, value: string) => {
+      if (activeId !== id) return;
+      fields.get(id)?.onChange(value);
+    },
     dismiss,
-    // Touches that keep the keys up: on an amount, and on the footer riding on them (its button, Max), which must not
-    // drop from under the finger mid-press. A touch bubbles from where it lands up to the page, so these mark it first.
+    // Touches that keep the keys up: on an amount, and on the footer's controls riding on them (its button, Max), which
+    // must not drop from under the finger mid-press. A touch bubbles from where it lands up to the page, so these mark it
+    // first; anywhere else on the footer puts the keys away like the rest of the page.
     keepTouch: (event: GestureResponderEvent) => {
       keptTouchStamp = event.nativeEvent.timestamp;
     },

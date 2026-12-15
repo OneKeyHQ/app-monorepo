@@ -63,6 +63,31 @@ it('stays with the amount that took the focus when the previous one’s blur com
   expect(store.getActiveField()).toBeUndefined();
 });
 
+it('applies a key only while the amount the keys were drawn for still holds them', () => {
+  const store = createBulkSendAmountKeypadStore();
+  const first = field('0.1');
+  const second = field('0.2');
+  store.register('recipient-1', first);
+  store.register('recipient-2', second);
+  store.focus('recipient-1', input());
+  const drawnFor = store.getActiveField();
+  expect(drawnFor?.id).toBe('recipient-1');
+
+  // The focus moves on before the keys are drawn again: a key pressed in between changes neither amount
+  store.focus('recipient-2', input());
+  store.edit('recipient-1', '0.15');
+  expect(first.onChange).not.toHaveBeenCalled();
+  expect(second.onChange).not.toHaveBeenCalled();
+
+  store.edit('recipient-2', '0.25');
+  expect(second.onChange.mock.calls).toEqual([['0.25']]);
+
+  // Nothing holds them once they're put away
+  store.dismiss();
+  store.edit('recipient-2', '0.3');
+  expect(second.onChange).toHaveBeenCalledTimes(1);
+});
+
 it('lets go of an amount that leaves the page, and reads one as it is now', () => {
   const store = createBulkSendAmountKeypadStore();
   const listener = jest.fn();
