@@ -1,8 +1,11 @@
 import { Interface, defaultAbiCoder } from '@ethersproject/abi';
+import { getCreate2Address } from '@ethersproject/address';
 import { BigNumber as EthersBigNumber } from '@ethersproject/bignumber';
+import { HashZero } from '@ethersproject/constants';
 import { keccak256 } from '@ethersproject/keccak256';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
@@ -33,7 +36,60 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
   'evm--8453',
 ]);
 
-const composableCowInterface = new Interface([
+// ComposableCoW uses a different deployment from the default CoW Shed.
+// CoW Shed 2.1.0, proxyOf and deployment constants from the official SDK.
+// https://github.com/cowprotocol/cow-sdk/blob/c72639620732aefc79327bce10528f60f2e6e26e/packages/cow-shed/src/const.ts#L19-L41
+/*
+MIT License
+
+Copyright (c) 2021 Gnosis Ltd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const SHED_PROXY_INIT_CODE =
+  '0x60a03461009557601f61033d38819003918201601f19168301916001600160401b0383118484101761009957808492604094855283398101031261009557610052602061004b836100ad565b92016100ad565b6080527f360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc5560405161027b90816100c28239608051818181608b01526101750152f35b5f80fd5b634e487b7160e01b5f52604160045260245ffd5b51906001600160a01b03821682036100955756fe60806040526004361015610018575b3661019757610197565b5f3560e01c8063025b22bc146100375763f851a4400361000e57610116565b346101125760207ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3601126101125760043573ffffffffffffffffffffffffffffffffffffffff81169081810361011257337f000000000000000000000000000000000000000000000000000000000000000073ffffffffffffffffffffffffffffffffffffffff160361010d577f360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc557fbc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b5f80a2005b61023d565b5f80fd5b34610112575f7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc36011261011257602061014e61016c565b73ffffffffffffffffffffffffffffffffffffffff60405191168152f35b33300361010d577f000000000000000000000000000000000000000000000000000000000000000090565b60ff7f68df44b1011761f481358c0f49a711192727fb02c377d697bcb0ea8ff8393ac0541615806101f0575b1561023d577ff92ee8a9000000000000000000000000000000000000000000000000000000005f5260045ffd5b507fc4d66de8000000000000000000000000000000000000000000000000000000007fffffffff000000000000000000000000000000000000000000000000000000005f351614156101c3565b5f807f360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc54368280378136915af43d5f803e15610277573d5ff35b3d5ffd';
+const SHED_IMPLEMENTATION = '0xf0d400089d5b9faca64e3422ad6614546587cffb';
+
+export function getTwapShed(funder: string) {
+  const args = defaultAbiCoder.encode(
+    ['address', 'address'],
+    [SHED_IMPLEMENTATION, funder],
+  );
+  return getCreate2Address(
+    COW_SHED_FACTORY_ADDRESS,
+    defaultAbiCoder.encode(['address'], [funder]),
+    keccak256(SHED_PROXY_INIT_CODE + args.slice(2)),
+  );
+}
+
+// ComposableCowPoller._scheduleId deliberately excludes authEpoch and staticInput.
+export function getTwapScheduleId(funder: string, salt: string) {
+  return keccak256(
+    defaultAbiCoder.encode(
+      ['address', 'address', 'address', 'bytes32'],
+      [funder, COW_TWAP_HANDLER_ADDRESS, getTwapShed(funder), salt],
+    ),
+  );
+}
+
+export const composableCowInterface = new Interface([
+  'event ConditionalOrderCreated(address indexed owner, (address handler, bytes32 salt, bytes staticInput) params)',
   'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
   'function remove(bytes32 singleOrderHash)',
 ]);
@@ -47,11 +103,9 @@ const erc20ApproveInterface = new Interface([
   'function approve(address spender, uint256 amount) returns (bool)',
 ]);
 
-const registerFromShedInterface = new Interface([
+const pollerInterface = new Interface([
+  'function pollFunds(bytes32 scheduleId)',
   'function registerFromShed((address handler, uint96 authEpoch, address funder, address owner, bytes32 salt, bytes staticInput) schedule) returns (bytes32)',
-]);
-
-const revokeFromShedInterface = new Interface([
   'function revokeFromShed(address handler, address funder, address owner, bytes32 salt, uint96 authEpoch) returns (bytes32)',
 ]);
 
@@ -257,22 +311,32 @@ function decodeRemoveCall(callData: string): string | undefined {
 function readBundledCreateParams(
   tx: ISwapTwapEvmTx,
   sellToken: string,
+  funder: string,
   fail: (reason: string) => never,
 ): ICreateParams {
+  const shed = getTwapShed(funder);
+  const factory = isSameAddress(tx.to, COW_SHED_FACTORY_ADDRESS);
+  if (!factory && !isSameAddress(tx.to, shed)) fail('unexpected contract');
   let calls: IShedCall[];
   try {
-    const decoded = isSameAddress(tx.to, COW_SHED_FACTORY_ADDRESS)
+    const decoded = factory
       ? shedHooksInterface.decodeFunctionData('executeOwnHooks', tx.data)
       : shedHooksInterface.decodeFunctionData('trustedExecuteHooks', tx.data);
     calls = readShedCalls(decoded as { calls?: IShedCall[] });
   } catch {
-    fail(
-      isSameAddress(tx.to, COW_SHED_FACTORY_ADDRESS)
-        ? 'unexpected method'
-        : 'unexpected contract',
-    );
+    fail('unexpected method');
   }
   let createParams: ICreateParams | undefined;
+  let schedule:
+    | {
+        handler: string;
+        authEpoch: EthersBigNumber;
+        funder: string;
+        owner: string;
+        salt: string;
+        staticInput: string;
+      }
+    | undefined;
   for (const call of calls) {
     const value = call.value?.toString?.() ?? String(call.value);
     if (!isZeroValue(value) || call.allowFailure || call.isDelegateCall) {
@@ -288,11 +352,13 @@ function readBundledCreateParams(
       }
       createParams = decoded;
     } else if (isSameAddress(call.target, COMPOSABLE_COW_POLLER_ADDRESS)) {
+      if (schedule) fail('unexpected call');
       try {
-        registerFromShedInterface.decodeFunctionData(
+        const decoded = pollerInterface.decodeFunctionData(
           'registerFromShed',
           call.callData,
         );
+        schedule = decoded.schedule;
       } catch {
         fail('unexpected call');
       }
@@ -321,22 +387,11 @@ function readBundledCreateParams(
   if (!createParams) {
     fail('unexpected method');
   }
-  const registerCall = calls.find((call) =>
-    isSameAddress(call.target, COMPOSABLE_COW_POLLER_ADDRESS),
-  );
-  if (!registerCall) {
-    fail('unexpected call');
-  }
-  const decodedRegister = registerFromShedInterface.decodeFunctionData(
-    'registerFromShed',
-    registerCall.callData,
-  );
-  const schedule = (decodedRegister.schedule ?? decodedRegister[0]) as {
-    handler: string;
-    salt: string;
-    staticInput: string;
-  };
   if (
+    !schedule ||
+    !schedule.authEpoch.isZero() ||
+    !isSameAddress(schedule.funder, funder) ||
+    !isSameAddress(schedule.owner, shed) ||
     !isSameAddress(schedule.handler, COW_TWAP_HANDLER_ADDRESS) ||
     schedule.salt.toLowerCase() !== createParams.salt.toLowerCase() ||
     schedule.staticInput.toLowerCase() !==
@@ -346,9 +401,48 @@ function readBundledCreateParams(
   }
   return createParams;
 }
-// total sell amount, and schedule on the verified ComposableCoW TWAP handler.
-// Build-tx replaces the quote's placeholder pollFunds hook, so appData is only
-// required to be a bytes32. The other schedule fields still have to match.
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function pollFundsHook(scheduleId: string) {
+  return {
+    target: COMPOSABLE_COW_POLLER_ADDRESS,
+    callData: pollerInterface.encodeFunctionData('pollFunds', [scheduleId]),
+    gasLimit: '350000',
+    dappId: 'cow-swap://libs/hook-dapp-lib/twap/eoa-poll-funds',
+  };
+}
+
+// Only the pollFunds placeholder changes when the build assigns a fresh salt.
+// Keep the quote's fee, referrer and all other metadata in the commitment.
+function getShedAppDataHash(
+  { fullAppData, appDataHash }: ISwapCowTwapQuoteCtx,
+  scheduleId: string,
+  fail: (reason: string) => never,
+) {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(fullAppData);
+  } catch {
+    fail('invalid quoted app data');
+  }
+  if (
+    !isRecord(doc) ||
+    !isRecord(doc.metadata) ||
+    !isRecord(doc.metadata.hooks) ||
+    stringUtils.stableStringify(doc) !== fullAppData ||
+    keccak256(Buffer.from(fullAppData, 'utf8')) !== appDataHash.toLowerCase() ||
+    stringUtils.stableStringify(doc.metadata.hooks.pre) !==
+      stringUtils.stableStringify([pollFundsHook(HashZero)])
+  ) {
+    fail('invalid quoted app data');
+  }
+  doc.metadata.hooks.pre = [pollFundsHook(scheduleId)];
+  return keccak256(Buffer.from(stringUtils.stableStringify(doc), 'utf8'));
+}
+
 // Fail closed unless the create tx registers the exact locally reviewed tokens,
 // total sell amount, and schedule on the verified ComposableCoW TWAP handler.
 export function assertTwapCreateTxMatchesQuote({
@@ -359,6 +453,8 @@ export function assertTwapCreateTxMatchesQuote({
   sellToken,
   buyToken,
   receiver,
+  funder,
+  expectedSpender,
   networkId,
   expectedTotalSellBaseUnits,
   expectedNumberOfParts,
@@ -371,6 +467,8 @@ export function assertTwapCreateTxMatchesQuote({
   sellToken: string;
   buyToken: string;
   receiver: string;
+  funder: string;
+  expectedSpender: string;
   networkId?: string;
   expectedTotalSellBaseUnits?: string;
   expectedNumberOfParts?: number;
@@ -385,9 +483,10 @@ export function assertTwapCreateTxMatchesQuote({
   if (!isZeroValue(tx.value)) {
     fail('unexpected value');
   }
-  const params = isSameAddress(tx.to, COMPOSABLE_COW_ADDRESS)
+  const isDirect = isSameAddress(tx.to, COMPOSABLE_COW_ADDRESS);
+  const params = isDirect
     ? decodeCreateCall(tx.data)
-    : readBundledCreateParams(tx, sellToken, fail);
+    : readBundledCreateParams(tx, sellToken, funder, fail);
   if (!params || !params.dispatch) {
     fail(params ? 'unexpected params' : 'unexpected method');
   }
@@ -399,6 +498,14 @@ export function assertTwapCreateTxMatchesQuote({
     params?.staticInput.toLowerCase() !== twapStaticInput.toLowerCase()
   ) {
     fail('order identity mismatch');
+  }
+  if (
+    !isSameAddress(
+      expectedSpender,
+      isDirect ? COW_VAULT_RELAYER_ADDRESS : COMPOSABLE_COW_POLLER_ADDRESS,
+    )
+  ) {
+    fail('approval spender does not match funding route');
   }
   const plan = decodeTwapStaticInput(twapStaticInput);
   const expectedBuyToken = buyToken || EVM_NATIVE_TOKEN_ADDRESS;
@@ -418,10 +525,15 @@ export function assertTwapCreateTxMatchesQuote({
     cowTwap.numberOfParts !== expectedN ||
     plan.t !== expectedT ||
     cowTwap.timeBetweenParts !== expectedT ||
-    plan.span !== 0 ||
-    !/^0x[0-9a-fA-F]{64}$/.test(plan.appData)
+    plan.span !== 0
   ) {
     fail('schedule mismatch');
+  }
+  const expectedAppData = isDirect
+    ? cowTwap.appDataHash
+    : getShedAppDataHash(cowTwap, getTwapScheduleId(funder, twapSalt), fail);
+  if (plan.appData.toLowerCase() !== expectedAppData.toLowerCase()) {
+    fail('app data mismatch');
   }
   if (expectedTotalSellBaseUnits !== undefined) {
     const expectedPartSell = EthersBigNumber.from(
@@ -434,11 +546,23 @@ export function assertTwapCreateTxMatchesQuote({
   return plan;
 }
 
+type IExpectedPollerRevoke = {
+  funder: string;
+  salt?: string;
+  owner?: string;
+  authEpoch?: string;
+};
+
 function decodeBundledRemoveHash(
   tx: ISwapTwapEvmTx,
   fail: (reason: string) => never,
-  expectedPollerRevoke?: { funder: string; salt: string },
+  expectedPollerRevoke?: IExpectedPollerRevoke,
 ): string {
+  if (
+    !expectedPollerRevoke ||
+    !isSameAddress(tx.to, getTwapShed(expectedPollerRevoke.funder))
+  )
+    fail('unexpected contract');
   let calls: IShedCall[];
   try {
     const decoded = shedHooksInterface.decodeFunctionData(
@@ -473,20 +597,12 @@ function decodeBundledRemoveHash(
         fail('unexpected call');
       }
       sawRevoke = true;
-      let decodedRevoke: {
-        handler?: string;
-        funder?: string;
-        salt?: string;
-      };
+      let decodedRevoke;
       try {
-        decodedRevoke = revokeFromShedInterface.decodeFunctionData(
+        decodedRevoke = pollerInterface.decodeFunctionData(
           'revokeFromShed',
           call.callData,
-        ) as {
-          handler?: string;
-          funder?: string;
-          salt?: string;
-        };
+        );
       } catch {
         fail('unexpected call');
       }
@@ -495,9 +611,11 @@ function decodeBundledRemoveHash(
       const salt = String(decodedRevoke.salt ?? '');
       if (
         !isSameAddress(handler, COW_TWAP_HANDLER_ADDRESS) ||
-        (expectedPollerRevoke &&
-          (!isSameAddress(funder, expectedPollerRevoke.funder) ||
-            salt.toLowerCase() !== expectedPollerRevoke.salt.toLowerCase()))
+        !isSameAddress(decodedRevoke.owner, tx.to) ||
+        !isSameAddress(funder, expectedPollerRevoke.funder) ||
+        String(decodedRevoke.authEpoch) !== expectedPollerRevoke.authEpoch ||
+        !expectedPollerRevoke.salt ||
+        salt.toLowerCase() !== expectedPollerRevoke.salt.toLowerCase()
       ) {
         fail('unexpected call');
       }
@@ -505,6 +623,8 @@ function decodeBundledRemoveHash(
       fail('unexpected call');
     }
   }
+  if (expectedPollerRevoke.authEpoch !== undefined && !sawRevoke)
+    fail('missing revoke');
   if (!removeHash) {
     fail('unexpected method');
   }
@@ -517,7 +637,7 @@ function decodeBundledRemoveHash(
 export function assertTwapRemoveTx(
   tx: ISwapTwapEvmTx,
   expectedSingleOrderHash: string,
-  expectedPollerRevoke?: { funder: string; salt: string },
+  expectedPollerRevoke?: IExpectedPollerRevoke,
 ) {
   const fail = (reason: string) => {
     throw new OneKeyLocalError(`TWAP remove transaction rejected: ${reason}`);
@@ -525,7 +645,17 @@ export function assertTwapRemoveTx(
   if (!isZeroValue(tx.value)) {
     fail('unexpected value');
   }
-  const decodedHash = isSameAddress(tx.to, COMPOSABLE_COW_ADDRESS)
+  const isDirect = isSameAddress(tx.to, COMPOSABLE_COW_ADDRESS);
+  if (
+    expectedPollerRevoke?.owner !== undefined &&
+    !isSameAddress(
+      expectedPollerRevoke.owner,
+      isDirect ? expectedPollerRevoke.funder : tx.to,
+    )
+  ) {
+    fail('order owner mismatch');
+  }
+  const decodedHash = isDirect
     ? decodeRemoveCall(tx.data)
     : decodeBundledRemoveHash(tx, fail, expectedPollerRevoke);
   if (

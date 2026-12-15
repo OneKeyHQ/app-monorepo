@@ -184,7 +184,8 @@ export interface ISwapTwapLocalOrder {
   fromTokenAmount: string;
   numberOfParts: number;
   timeBetweenParts: number;
-  priceProtectionPercent: number;
+  // Only known for orders created locally.
+  priceProtectionPercent?: number;
   allowanceTarget?: string;
   providerLogo?: string;
   createTxStatus?: ESwapTxHistoryStatus;

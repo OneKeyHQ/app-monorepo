@@ -1,9 +1,17 @@
-import { Interface } from '@ethersproject/abi';
+import { Interface, defaultAbiCoder } from '@ethersproject/abi';
+import { AddressZero, HashZero } from '@ethersproject/constants';
 import axios from 'axios';
 
 import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  getSwapTwapOrderRetainedAllowance,
+  getSwapTwapTradeAgainPrefill,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
+  COMPOSABLE_COW_POLLER_ADDRESS,
+  COW_VAULT_RELAYER_ADDRESS,
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   SWAP_TWAP_PROVIDER,
@@ -12,14 +20,24 @@ import type {
   ISwapTwapLocalOrder,
   ISwapTwapOrderState,
 } from '@onekeyhq/shared/types/swap/twapTypes';
+import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import ServiceSwap from './ServiceSwap';
 import {
   COMPOSABLE_COW_ADDRESS,
+  COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
   buildSwapTwapOrderId,
   computeComposableCowOrderHash,
+  getTwapShed,
 } from './swapTwap/swapTwapContract';
+import {
+  assertUnusedTwapSchedule,
+  getTwapScheduleRead,
+  readTwapCreateReceipt,
+  readTwapRevokeEpoch,
+  verifyTwapOrder,
+} from './swapTwap/swapTwapProof';
 
 const composableCowIface = new Interface([
   'function remove(bytes32 singleOrderHash)',
@@ -35,7 +53,11 @@ function buildOrder(
   overrides: Partial<ISwapTwapLocalOrder> = {},
 ): ISwapTwapLocalOrder {
   return {
-    id: TWAP_SALT,
+    id: buildSwapTwapOrderId({
+      networkId: 'evm--1',
+      userAddress: USER_ADDRESS,
+      singleOrderHash: overrides.cowTwapHash ?? SINGLE_ORDER_HASH,
+    }),
     networkId: 'evm--1',
     userAddress: USER_ADDRESS,
     accountId: 'hd-1--m/44/60/0/0/0',
@@ -133,12 +155,105 @@ function buildRemoteOrder(
   };
 }
 
+function flatOrder(hash = SINGLE_ORDER_HASH) {
+  const order = buildOrder();
+  return {
+    cowTwapHash: hash,
+    networkId: order.networkId,
+    userAddress: order.userAddress,
+    fromToken: order.fromToken,
+    toToken: order.toToken,
+    fromAmount: '12000000',
+    createdAt: order.createdAt,
+    txId: order.createTxId,
+    status: ESwapTwapOrderStatus.OPEN,
+    active: true,
+    numberOfParts: 2,
+    timeBetweenParts: 3600,
+    partSellAmount: '6000000',
+    minPartLimit: '1000000000000000',
+    t0: 1000,
+    endTime: 8200,
+    executedSellAmount: '0',
+    executedBuyAmount: '0',
+    filledParts: 0,
+    receiver: USER_ADDRESS,
+  };
+}
+
+function verifiedOrder() {
+  const state = buildServerState({
+    active: true,
+    status: ESwapTwapOrderStatus.OPEN,
+    t0: 1000,
+    endTime: 8200,
+  });
+  const twapStaticInput = defaultAbiCoder.encode(
+    [
+      'tuple(address,address,address,uint256,uint256,uint256,uint256,uint256,uint256,bytes32)',
+    ],
+    [
+      [
+        state.sellToken,
+        state.buyToken,
+        state.receiver,
+        state.partSellAmount,
+        state.minPartLimit,
+        state.t0,
+        state.numberOfParts,
+        state.timeBetweenParts,
+        0,
+        SINGLE_ORDER_HASH,
+      ],
+    ],
+  );
+  const cowTwapHash = computeComposableCowOrderHash({
+    twapSalt: TWAP_SALT,
+    twapStaticInput,
+  });
+  return buildOrder({
+    twapStaticInput,
+    cowTwapHash,
+    allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+    lastState: { ...state, singleOrderHash: cowTwapHash },
+  });
+}
+
+function createReceipt(order: ISwapTwapLocalOrder, owner = USER_ADDRESS) {
+  const events = new Interface([
+    'event ConditionalOrderCreated(address indexed owner, (address handler, bytes32 salt, bytes staticInput) params)',
+  ]);
+  const log = events.encodeEventLog(
+    events.getEvent('ConditionalOrderCreated'),
+    [owner, [COW_TWAP_HANDLER_ADDRESS, order.twapSalt, order.twapStaticInput]],
+  );
+  return {
+    from: USER_ADDRESS,
+    to: COMPOSABLE_COW_ADDRESS,
+    status: '0x1',
+    transactionHash: CREATE_TX_ID,
+    logs: [{ address: COMPOSABLE_COW_ADDRESS, ...log }],
+  };
+}
+
 function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   const ordersById = new Map(initialOrders.map((item) => [item.id, item]));
   const client = axios.create();
   const post = jest.spyOn(client, 'post');
   const getDelegationCode = jest.fn().mockResolvedValue('0x');
-  const getOrders = jest.fn(async () => Array.from(ordersById.values()));
+  const getOrders = jest.fn(
+    async ({
+      networkId,
+      userAddress,
+      includeDrafts,
+    }: Parameters<ServiceSwap['getTwapOrders']>[0]) =>
+      Array.from(ordersById.values()).filter(
+        (item) =>
+          (!networkId || item.networkId === networkId) &&
+          item.userAddress.toLowerCase() === userAddress.toLowerCase() &&
+          (includeDrafts || item.isBroadcasted !== false),
+      ),
+  );
   const patchOrder = jest.fn(
     async (
       id: string,
@@ -157,9 +272,12 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
       return updated;
     },
   );
+  const proxyRPCCall = jest.fn().mockResolvedValue([null]);
   const service = new ServiceSwap({
     backgroundApi: {
+      serviceDApp: { proxyRPCCall },
       serviceAccount: {
+        getAccountAddressForApi: jest.fn().mockResolvedValue(USER_ADDRESS),
         getAccountDeviceSafe: jest.fn().mockResolvedValue(undefined),
       },
       serviceApproval: { getDelegationCode },
@@ -184,10 +302,18 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     },
   });
   jest.spyOn(service, 'getClient').mockResolvedValue(client);
-  return { service, post, patchOrder, ordersById, getDelegationCode };
+  return {
+    service,
+    post,
+    proxyRPCCall,
+    patchOrder,
+    ordersById,
+    getDelegationCode,
+  };
 }
 
 describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
+  const scope = { userAddress: USER_ADDRESS };
   const previousBackgroundScope = globalThis.$onekeyIsInBackground;
 
   beforeAll(() => {
@@ -202,18 +328,157 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     jest.restoreAllMocks();
   });
 
-  it('sends the list hash to /swap/v1/cancel-twap-orders and supports silent fee estimation', async () => {
-    const expectedHash = computeComposableCowOrderHash({
-      twapSalt: TWAP_SALT,
-      twapStaticInput: '0xdeadbeef',
+  it('accepts only an unused Poller slot for a fresh schedule', () => {
+    const result = (epoch: number, funder = AddressZero) =>
+      defaultAbiCoder.encode(
+        ['address', 'uint96', 'address', 'address', 'bytes32', 'bytes'],
+        [AddressZero, epoch, funder, AddressZero, HashZero, '0x'],
+      );
+    expect(getTwapScheduleRead(USER_ADDRESS, TWAP_SALT).to).toBe(
+      COMPOSABLE_COW_POLLER_ADDRESS,
+    );
+    expect(() => assertUnusedTwapSchedule(result(0))).not.toThrow();
+    expect(() => assertUnusedTwapSchedule(result(1))).toThrow();
+    expect(() => assertUnusedTwapSchedule(result(0, USER_ADDRESS))).toThrow();
+    expect(() => assertUnusedTwapSchedule('0x')).toThrow();
+  });
+
+  it('binds a recovered Shed cancellation to the verified event and actual schedule', () => {
+    const order = verifiedOrder();
+    const owner = getTwapShed(order.userAddress);
+    const receipt = {
+      ...createReceipt(order, owner),
+      to: COW_SHED_FACTORY_ADDRESS,
+    };
+    const slot = (salt: string) =>
+      defaultAbiCoder.encode(
+        ['address', 'uint96', 'address', 'address', 'bytes32', 'bytes'],
+        [
+          COW_TWAP_HANDLER_ADDRESS,
+          3,
+          USER_ADDRESS,
+          owner,
+          salt,
+          order.twapStaticInput,
+        ],
+      );
+    const proof = readTwapCreateReceipt(order, receipt);
+    const identity = verifyTwapOrder(order, proof);
+    expect(readTwapRevokeEpoch(slot(TWAP_SALT), identity)).toBe('3');
+    expect(() =>
+      readTwapRevokeEpoch(slot(SINGLE_ORDER_HASH), identity),
+    ).toThrow();
+    expect(() => readTwapRevokeEpoch(null, identity)).toThrow();
+    expect(identity).toEqual({
+      hash: order.cowTwapHash,
+      owner,
+      salt: TWAP_SALT,
+      funder: USER_ADDRESS,
     });
-    const order = buildOrder({
-      lastState: buildServerState({
-        singleOrderHash: expectedHash,
-        active: true,
-        status: ESwapTwapOrderStatus.OPEN,
+    expect(() =>
+      readTwapCreateReceipt(order, { ...receipt, status: '0x0' }),
+    ).toThrow();
+    expect(() =>
+      readTwapCreateReceipt(order, { ...receipt, from: owner }),
+    ).toThrow();
+    expect(() =>
+      readTwapCreateReceipt(order, {
+        ...receipt,
+        logs: [{ ...receipt.logs[0], address: owner }],
       }),
+    ).toThrow();
+    expect(() =>
+      verifyTwapOrder(
+        {
+          ...order,
+          lastState: {
+            ...buildServerState(),
+            singleOrderHash: order.cowTwapHash ?? '',
+            receiver: owner,
+            t0: 1000,
+          },
+        },
+        proof,
+      ),
+    ).toThrow();
+  });
+
+  it('rejects a substituted list hash even if the cancel response agrees with it', async () => {
+    const order = verifiedOrder();
+    const { service, post } = createService([order]);
+    const data = composableCowIface.encodeFunctionData('remove', [
+      SINGLE_ORDER_HASH,
+    ]);
+    post.mockResolvedValue({
+      data: { data: { tx: { to: COMPOSABLE_COW_ADDRESS, data } } },
     });
+    await expect(
+      service.buildTwapRemoveTx({ ...order, cowTwapHash: SINGLE_ORDER_HASH }),
+    ).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('only builds a recovered order after independently verifying owner, schedule and create receipt', async () => {
+    const local = verifiedOrder();
+    const order = {
+      ...local,
+      accountId: undefined,
+      twapSalt: '',
+      twapStaticInput: '',
+    };
+    const { service, post, proxyRPCCall } = createService([order]);
+    const data = composableCowIface.encodeFunctionData('remove', [
+      order.cowTwapHash,
+    ]);
+    post.mockResolvedValue({
+      data: { data: { tx: { to: COMPOSABLE_COW_ADDRESS, data } } },
+    });
+    await expect(service.buildTwapRemoveTx(order)).rejects.toThrow();
+    proxyRPCCall.mockResolvedValueOnce([
+      createReceipt(local, COMPOSABLE_COW_ADDRESS),
+    ]);
+    await expect(service.buildTwapRemoveTx(order)).rejects.toThrow();
+    proxyRPCCall.mockResolvedValue([createReceipt(local)]);
+    await expect(
+      service.buildTwapRemoveTx({ ...order, fromTokenAmount: '12' }),
+    ).rejects.toThrow();
+    await expect(
+      service.buildTwapRemoveTx({ ...order, timeBetweenParts: 300 }),
+    ).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+    await expect(
+      service.buildTwapRemoveTx(order, { autoHandleError: false }),
+    ).resolves.toMatchObject({ data });
+    expect(proxyRPCCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: order.networkId,
+        request: expect.objectContaining({
+          method: 'eth_getTransactionReceipt',
+          params: [CREATE_TX_ID],
+        }),
+      }),
+    );
+  });
+
+  it('recovers a draft after failed broadcast persistence only with a matching successful receipt', async () => {
+    const local = verifiedOrder();
+    const draft = { ...local, createTxId: '', isBroadcasted: false };
+    const { service, post, proxyRPCCall } = createService([draft]);
+    post.mockResolvedValue({
+      data: {
+        data: [buildRemoteOrder(local, local.lastState ?? buildServerState())],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+    proxyRPCCall.mockResolvedValue([createReceipt(local)]);
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { isBroadcasted: true, createTxId: CREATE_TX_ID },
+    ]);
+  });
+
+  it('sends the locally derived hash to /swap/v1/cancel-twap-orders and supports silent fee estimation', async () => {
+    const order = verifiedOrder();
+    const expectedHash = order.cowTwapHash;
     const { service, post } = createService([order]);
     const validRemoveTx = {
       to: COMPOSABLE_COW_ADDRESS,
@@ -319,7 +584,6 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       cowTwapHash: firstState.singleOrderHash,
     });
     const secondOrder = buildOrder({
-      id: `0x${'99'.repeat(32)}`,
       twapSalt: `0x${'99'.repeat(32)}`,
       cowTwapHash: secondState.singleOrderHash,
     });
@@ -352,8 +616,227 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).toBe(CANCEL_TX_ID);
   });
 
-  it('rejects remove calldata whose decoded hash does not match the selected order tuple hash', async () => {
+  it('keeps a broadcast order during indexing and merges local identity once indexed', async () => {
+    const pending = buildOrder({
+      isBroadcasted: true,
+      createTxStatus: ESwapTxHistoryStatus.PENDING,
+    });
+    const { service, post, ordersById } = createService([pending]);
+    const receipt = jest
+      .spyOn(service, 'fetchTxState')
+      .mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
+    post
+      .mockResolvedValueOnce({ data: { data: [] } })
+      .mockResolvedValueOnce({ data: { data: [flatOrder()] } });
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { id: pending.id, createTxStatus: ESwapTxHistoryStatus.SUCCESS },
+    ]);
+    expect(ordersById.has(pending.id)).toBe(true);
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      {
+        id: pending.id,
+        twapSalt: TWAP_SALT,
+        twapStaticInput: pending.twapStaticInput,
+        priceProtectionPercent: 5,
+        everActiveOnChain: true,
+        fromTokenAmount: '12',
+      },
+    ]);
+    expect(receipt).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not present a failed create as an open order', async () => {
+    const order = buildOrder({
+      isBroadcasted: true,
+      createTxStatus: ESwapTxHistoryStatus.PENDING,
+    });
+    const { service, post, ordersById } = createService([order]);
+    jest
+      .spyOn(service, 'fetchTxState')
+      .mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
+    post.mockResolvedValueOnce({ data: { data: [] } });
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+    expect(ordersById.get(order.id)?.createTxStatus).toBe(
+      ESwapTxHistoryStatus.FAILED,
+    );
+  });
+
+  it('keeps the cache on a malformed list and only logs the failed stage', async () => {
     const order = buildOrder();
+    const { service, post, ordersById } = createService([order]);
+    const log = jest
+      .spyOn(defaultLogger.app.error, 'log')
+      .mockImplementation((errorMessage) => ({ errorMessage, stacktrace: '' }));
+    post.mockResolvedValueOnce({ data: { data: {} } });
+    await expect(service.refreshTwapOrders(scope)).rejects.toThrow();
+    expect(ordersById.get(order.id)).toEqual(order);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('stage=twap-orders'),
+    );
+  });
+
+  it('logs invalid static input without logging payloads or the owner', async () => {
+    const { service, post } = createService();
+    const log = jest
+      .spyOn(defaultLogger.app.error, 'log')
+      .mockImplementation((errorMessage) => ({ errorMessage, stacktrace: '' }));
+    const row = { ...flatOrder(), cowTwapStaticInput: '0xdeadbeef' };
+    post.mockResolvedValueOnce({ data: { data: [row, row] } });
+    await service.refreshTwapOrders(scope);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('stage=decode-static-input'),
+    );
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/deadbeef|99f2c780/i);
+  });
+
+  it.each([
+    [6, '12000000', '12'],
+    [18, '1234567891234567891', '1.234567891234567891'],
+    [0, '20', '20'],
+  ] as const)(
+    'converts a flat filled order with %i decimals only once',
+    async (decimals, fromAmount, expected) => {
+      const { service, post } = createService();
+      const row = flatOrder();
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...row,
+              fromToken: { ...row.fromToken, decimals },
+              fromAmount,
+              active: false,
+              status: ESwapTwapOrderStatus.FILLED,
+              executedSellAmount: fromAmount,
+              filledParts: 2,
+            },
+          ],
+        },
+      });
+      const [filled] = await service.refreshTwapOrders(scope);
+      expect(filled.lastState?.totalSellAmount).toBe(fromAmount);
+      expect(filled.fromTokenAmount).toBe(expected);
+      expect(filled.priceProtectionPercent).toBeUndefined();
+      expect(getSwapTwapTradeAgainPrefill(filled)).toMatchObject({
+        fromTokenAmount: expected,
+        priceProtectionPercent: 5,
+      });
+    },
+  );
+
+  it('does not interpret a missing token precision as zero or import another owner', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          { ...row, fromToken: { ...row.fromToken, decimals: undefined } },
+          { ...row, userAddress: '0x123' },
+        ],
+      },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+  });
+
+  it.each([false, true])(
+    'clears only the failed cancel hash when replaced=%s',
+    async (replaced) => {
+      const order = buildOrder({ cancelTxId: CANCEL_TX_ID });
+      const { service, post, ordersById } = createService([order]);
+      post.mockResolvedValueOnce({ data: { data: [flatOrder()] } });
+      const nextId = `0x${'55'.repeat(32)}`;
+      const receipt = jest
+        .spyOn(service, 'fetchTxState')
+        .mockImplementation(async () => {
+          if (replaced)
+            await service.markTwapOrderCancelSent({
+              orderId: order.id,
+              cancelTxId: nextId,
+            });
+          return { state: ESwapTxHistoryStatus.FAILED };
+        });
+      const [updated] = await service.refreshTwapOrders(scope);
+      expect(receipt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          txId: CANCEL_TX_ID,
+          networkId: order.networkId,
+        }),
+      );
+      expect(updated.cancelTxId).toBe(replaced ? nextId : undefined);
+      expect(ordersById.get(order.id)?.cancelTxId).toBe(updated.cancelTxId);
+    },
+  );
+
+  it('keeps cancellation pending when the receipt request fails', async () => {
+    const order = buildOrder({ cancelTxId: CANCEL_TX_ID });
+    const { service, post } = createService([order]);
+    post.mockResolvedValueOnce({ data: { data: [flatOrder()] } });
+    jest.spyOn(service, 'fetchTxState').mockRejectedValue(new Error('offline'));
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { cancelTxId: CANCEL_TX_ID },
+    ]);
+  });
+
+  it('uses the same wallet snapshot for detail preview and revocation', async () => {
+    const order = buildOrder();
+    const { service, post } = createService([order]);
+    post.mockResolvedValueOnce({
+      data: { data: [flatOrder(), flatOrder(`0x${'88'.repeat(32)}`)] },
+    });
+    const orders = await service.refreshTwapOrders(scope);
+    const retainedAmount = getSwapTwapOrderRetainedAllowance(order, orders);
+    expect(retainedAmount).toBe('12');
+    jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
+      isApproved: true,
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+      approveAmounted: '24',
+      shouldApproveAmount: '0',
+    });
+    expect(
+      await service.prepareTwapOrderApproval({
+        orderId: order.id,
+        accountId: 'account',
+        expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+        action: { type: 'revoke', retainedAmount },
+      }),
+    ).toMatchObject({
+      amount: retainedAmount,
+      spender: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+  });
+
+  it('returns the complete wallet scope and separates legacy and Poller allowances', async () => {
+    const order = buildOrder({ allowanceTarget: COW_VAULT_RELAYER_ADDRESS });
+    const { service, post } = createService([order]);
+    post.mockResolvedValueOnce({
+      data: { data: [flatOrder(), flatOrder(`0x${'77'.repeat(32)}`)] },
+    });
+    const rows = await service.refreshTwapOrders(scope);
+    expect(rows).toHaveLength(2);
+    const params = {
+      ...scope,
+      networkId: order.networkId,
+      tokenAddress: order.fromToken.contractAddress,
+      additionalSellAmount: '0',
+    };
+    expect(await service.computeTwapRequiredAllowance(params)).toMatchObject({
+      spender: COMPOSABLE_COW_POLLER_ADDRESS,
+      retainedAmount: '12',
+    });
+    expect(
+      await service.computeTwapRequiredAllowance({
+        ...params,
+        candidateSpender: order.allowanceTarget,
+      }),
+    ).toMatchObject({
+      spender: COW_VAULT_RELAYER_ADDRESS,
+      retainedAmount: '12',
+    });
+  });
+
+  it('rejects remove calldata whose decoded hash does not match the selected order tuple hash', async () => {
+    const order = verifiedOrder();
     const { service, post } = createService([order]);
     post.mockResolvedValueOnce({
       data: {
@@ -453,6 +936,32 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).rejects.toThrow();
   });
 
+  it('merges a concurrent cancel on the second order while writing the first list item', async () => {
+    const first = buildOrder();
+    const hash = `0x${'ac'.repeat(32)}`;
+    const second = buildOrder({ cowTwapHash: hash });
+    const { service, patchOrder, post, ordersById } = createService([
+      first,
+      second,
+    ]);
+    post.mockResolvedValueOnce({
+      data: { data: [flatOrder(), flatOrder(hash)] },
+    });
+    const patch = patchOrder.getMockImplementation();
+    patchOrder.mockImplementationOnce(async (id, update) => {
+      await service.markTwapOrderCancelSent({
+        orderId: second.id,
+        cancelTxId: CANCEL_TX_ID,
+      });
+      return patch?.(id, update);
+    });
+    const rows = await service.refreshTwapOrders(scope);
+    expect(rows.find((item) => item.id === second.id)?.cancelTxId).toBe(
+      CANCEL_TX_ID,
+    );
+    expect(ordersById.get(second.id)?.cancelTxId).toBe(CANCEL_TX_ID);
+  });
+
   it('does not overwrite a newly written cancelTxId when an earlier refresh finishes', async () => {
     const state = buildServerState({
       active: true,
@@ -520,6 +1029,91 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     });
   });
 
+  it('keeps the approved spender and skips increases, stale previews and mismatched owners', async () => {
+    const order = buildOrder({ allowanceTarget: COW_VAULT_RELAYER_ADDRESS });
+    const other = buildOrder({
+      id: 'other',
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+      fromTokenAmount: '12',
+    });
+    const { service } = createService([
+      order,
+      other,
+      buildOrder({ id: 'poller' }),
+    ]);
+    const read = jest.spyOn(service, 'fetchApproveAllowanceForDisplay');
+    const response = {
+      isApproved: true,
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+      approveAmounted: '15',
+      shouldApproveAmount: '0',
+    };
+    read.mockResolvedValue(response);
+    const params = {
+      orderId: order.id,
+      accountId: 'account',
+      expectedSpender: COW_VAULT_RELAYER_ADDRESS,
+      action: { type: 'revoke', retainedAmount: '12' } as const,
+    };
+    await expect(
+      service.prepareTwapOrderApproval({
+        ...params,
+        expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+      }),
+    ).rejects.toThrow(/spender/);
+    expect(read).not.toHaveBeenCalled();
+    expect(await service.prepareTwapOrderApproval(params)).toMatchObject({
+      spender: COW_VAULT_RELAYER_ADDRESS,
+      amount: '12',
+      isMax: false,
+    });
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        spenderAddress: COW_VAULT_RELAYER_ADDRESS,
+        walletAddress: USER_ADDRESS,
+      }),
+    );
+    read.mockResolvedValue({ ...response, approveAmounted: '8' });
+    expect(await service.prepareTwapOrderApproval(params)).toBeUndefined();
+    expect(
+      await service.prepareTwapOrderApproval({
+        ...params,
+        action: { type: 'approve', additionalSellAmount: '3' },
+      }),
+    ).toMatchObject({ spender: COW_VAULT_RELAYER_ADDRESS, amount: '15' });
+    read.mockResolvedValue(response);
+    await expect(
+      service.prepareTwapOrderApproval({
+        ...params,
+        action: { type: 'revoke', retainedAmount: '0' },
+      }),
+    ).rejects.toThrow();
+    read.mockResolvedValue({
+      ...response,
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+    await expect(service.prepareTwapOrderApproval(params)).rejects.toThrow();
+    read.mockResolvedValue({ ...response, approveAmounted: '' });
+    await expect(service.prepareTwapOrderApproval(params)).rejects.toThrow();
+    read.mockResolvedValue(response);
+    jest
+      .spyOn(service.backgroundApi.serviceAccount, 'getAccountAddressForApi')
+      .mockResolvedValue('0xother');
+    await expect(service.prepareTwapOrderApproval(params)).rejects.toThrow();
+  });
+
+  it('shares a concurrent list request and excludes drafts', async () => {
+    const draft = buildOrder({ isBroadcasted: false });
+    const { service, post } = createService([draft]);
+    post.mockResolvedValue({ data: { data: [flatOrder()] } });
+    const results = await Promise.all([
+      service.refreshTwapOrders(scope),
+      service.refreshTwapOrders(scope),
+    ]);
+    expect(results).toEqual([[], []]);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   function buildRegistrationParams() {
     const orderTemplate = buildOrder();
     const cowTwap = {
@@ -535,6 +1129,10 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       sessionId: 'session-1',
       quote: {
         provider: SWAP_TWAP_PROVIDER,
+        approvedInfo: {
+          isApproved: true,
+          allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+        },
         fromTokenInfo: orderTemplate.fromToken,
         toTokenInfo: orderTemplate.toToken,
         fromAmount: '3',
@@ -577,7 +1175,6 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   });
 
   it('accepts a verified server build without a delegation lookup and reuses it on persistence retry', async () => {
-    const { defaultAbiCoder } = await import('@ethersproject/abi');
     const fullIface = new Interface([
       'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
     ]);

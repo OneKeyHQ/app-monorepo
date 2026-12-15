@@ -20,17 +20,14 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import {
-  getSwapTwapOrderProgress,
-  getSwapTwapRetainedAllowance,
-} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -62,39 +59,39 @@ import {
 } from '../utils/twapDisplayUtils';
 
 type ITwapCancelStepKind = 'cancel' | 'revoke';
+type ITwapCancelAllowance = {
+  afterCancel: string;
+  needsRevoke: boolean;
+};
 
 async function waitForCancelSettled(networkId: string, txId: string) {
   for (let attempt = 0; attempt < 15; attempt += 1) {
-    try {
-      const state = await backgroundApiProxy.serviceSwap.fetchTxState({
+    const state = await backgroundApiProxy.serviceSwap
+      .fetchTxState({
         txId,
         networkId,
-      });
-      if (state.state === ESwapTxHistoryStatus.SUCCESS) return;
-      if (state.state === ESwapTxHistoryStatus.FAILED) {
-        throw new OneKeyLocalError('Cancel transaction failed on-chain');
-      }
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        err.message === 'Cancel transaction failed on-chain'
-      ) {
-        throw err;
-      }
+        requireValidStatus: true,
+      })
+      .catch(() => undefined);
+    if (state?.state === ESwapTxHistoryStatus.SUCCESS) return true;
+    if (state?.state === ESwapTxHistoryStatus.FAILED) {
+      throw new OneKeyLocalError('Cancel transaction failed on-chain');
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
+  defaultLogger.app.error.log(
+    '[twap-cancel] stage=cancel-receipt outcome=timeout',
+  );
+  return false;
 }
 
 function TwapCancelDialogContent({
   order,
-  allOrders,
   accountId,
   onCompleted,
   onOrderUpdated,
 }: {
   order: ISwapTwapLocalOrder;
-  allOrders: ISwapTwapLocalOrder[];
   accountId: string;
   onCompleted: () => void;
   onOrderUpdated?: () => void;
@@ -113,28 +110,13 @@ function TwapCancelDialogContent({
     [effectiveState],
   );
 
-  const retainedAllowance = useMemo(
-    () =>
-      order.fromToken.isNative
-        ? '0'
-        : getSwapTwapRetainedAllowance({
-            orders: allOrders,
-            excludeOrderId: order.id,
-            networkId: order.networkId,
-            tokenAddress: order.fromToken.contractAddress,
-          }),
-    [
-      allOrders,
-      order.fromToken.contractAddress,
-      order.fromToken.isNative,
-      order.id,
-      order.networkId,
-    ],
-  );
+  const [allowancePreview, setAllowancePreview] =
+    useState<ITwapCancelAllowance>();
+  const needsRevoke = allowancePreview?.needsRevoke;
+  const afterCancel = allowancePreview?.afterCancel;
 
   const [preparing, setPreparing] = useState(true);
   const [executing, setExecuting] = useState(false);
-  const [needsRevoke, setNeedsRevoke] = useState(!order.fromToken.isNative);
   const [preBuiltRemoveTx, setPreBuiltRemoveTx] = useState<
     ISwapTwapEvmTx | undefined
   >(undefined);
@@ -160,29 +142,51 @@ function TwapCancelDialogContent({
     let cancelled = false;
     void (async () => {
       setPreparing(true);
-      let shouldRevoke = false;
+      setAllowancePreview(undefined);
+      let preview: ITwapCancelAllowance | undefined;
       if (!order.fromToken.isNative && order.fromToken.contractAddress) {
         try {
-          const allowanceRes =
-            await backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay(
-              {
-                networkId: order.networkId,
-                tokenAddress: order.fromToken.contractAddress,
-                spenderAddress,
-                walletAddress: order.userAddress,
-                accountId,
-                amount: '0',
-              },
-            );
-          const currentAllowance = new BigNumber(
-            allowanceRes?.approveAmounted ?? '0',
-          );
-          shouldRevoke = currentAllowance.gt(retainedAllowance);
+          const [allowanceRes, required] = await Promise.all([
+            backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay({
+              networkId: order.networkId,
+              tokenAddress: order.fromToken.contractAddress,
+              spenderAddress,
+              walletAddress: order.userAddress,
+              accountId,
+              amount: '0',
+            }),
+            backgroundApiProxy.serviceSwap.computeTwapRequiredAllowance({
+              networkId: order.networkId,
+              userAddress: order.userAddress,
+              tokenAddress: order.fromToken.contractAddress,
+              additionalSellAmount: '0',
+              excludeOrderId: order.id,
+              candidateSpender: spenderAddress,
+            }),
+          ]);
+          const value = new BigNumber(allowanceRes?.approveAmounted ?? '');
+          const retained = new BigNumber(required.retainedAmount);
+          if (
+            value.isFinite() &&
+            value.gte(0) &&
+            retained.isFinite() &&
+            retained.gte(0) &&
+            required.spender.toLowerCase() === spenderAddress.toLowerCase() &&
+            allowanceRes?.allowanceTarget?.toLowerCase() ===
+              spenderAddress.toLowerCase()
+          ) {
+            preview = {
+              afterCancel: BigNumber.min(value, retained).toFixed(),
+              needsRevoke: value.gt(retained),
+            };
+          }
         } catch {
-          shouldRevoke = true;
+          defaultLogger.app.error.log(
+            '[twap-cancel] stage=allowance outcome=unavailable',
+          );
         }
       }
-
+      if (cancelled) return;
       let removeTx: ISwapTwapEvmTx | undefined;
       try {
         removeTx = await backgroundApiProxy.serviceSwap.buildTwapRemoveTx(
@@ -244,14 +248,14 @@ function TwapCancelDialogContent({
               },
             })
           : Promise.resolve(undefined),
-        shouldRevoke
+        preview?.needsRevoke
           ? estimateFiat({
               networkId: order.networkId,
               accountId,
               approveInfo: {
                 owner: order.userAddress,
                 spender: spenderAddress,
-                amount: retainedAllowance,
+                amount: preview.afterCancel,
                 isMax: false,
                 tokenInfo: {
                   ...order.fromToken,
@@ -270,7 +274,7 @@ function TwapCancelDialogContent({
       ].filter((part): part is string => Boolean(part));
 
       if (cancelled || !mountedRef.current) return;
-      setNeedsRevoke(shouldRevoke);
+      setAllowancePreview(preview);
       setPreBuiltRemoveTx(removeTx);
       setFeeSummaryText(feeParts.length ? feeParts.join(' + ') : undefined);
       setPreparing(false);
@@ -278,13 +282,7 @@ function TwapCancelDialogContent({
     return () => {
       cancelled = true;
     };
-  }, [
-    accountId,
-    order,
-    retainedAllowance,
-    settings.currencyInfo.symbol,
-    spenderAddress,
-  ]);
+  }, [accountId, order, settings.currencyInfo.symbol, spenderAddress]);
 
   const stepKinds = useMemo<ITwapCancelStepKind[]>(
     () => (needsRevoke ? ['cancel', 'revoke'] : ['cancel']),
@@ -365,35 +363,32 @@ function TwapCancelDialogContent({
             cancelTxId,
           });
           onOrderUpdated?.();
-          if (cancelTxId !== 'cancelled' && stepNumber < stepKinds.length) {
-            await waitForCancelSettled(order.networkId, cancelTxId);
+          if (
+            stepNumber < stepKinds.length &&
+            (cancelTxId === 'cancelled' ||
+              !(await waitForCancelSettled(order.networkId, cancelTxId)))
+          ) {
+            // Keep the pending cancel. Do not revoke or offer to broadcast it twice.
+            if (mountedRef.current) onCompleted();
+            return;
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
             ...prev,
             cancel: ESwapStepStatus.SUCCESS,
           }));
-        } else if (kind === 'revoke') {
-          const { spender, retainedAmount } =
-            await backgroundApiProxy.serviceSwap.computeTwapRequiredAllowance({
-              networkId: order.networkId,
-              userAddress: order.userAddress,
-              tokenAddress: order.fromToken.contractAddress,
-              additionalSellAmount: '0',
-              excludeOrderId: order.id,
+        } else if (kind === 'revoke' && allowancePreview?.needsRevoke) {
+          const approveInfo =
+            await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
+              orderId: order.id,
+              accountId,
+              expectedSpender: spenderAddress,
+              action: {
+                type: 'revoke',
+                retainedAmount: allowancePreview.afterCancel,
+              },
             });
-          const approveInfo: IApproveInfo = {
-            owner: order.userAddress,
-            spender,
-            amount: retainedAmount,
-            isMax: false,
-            tokenInfo: {
-              ...order.fromToken,
-              isNative: false,
-              address: order.fromToken.contractAddress,
-              name: order.fromToken.name ?? order.fromToken.symbol,
-            },
-          };
+          if (!approveInfo) break;
           await sendTwapDirectTransaction({
             networkId: order.networkId,
             accountId,
@@ -445,6 +440,7 @@ function TwapCancelDialogContent({
     }
   }, [
     accountId,
+    allowancePreview,
     executing,
     intl,
     onCompleted,
@@ -452,6 +448,7 @@ function TwapCancelDialogContent({
     order,
     preBuiltRemoveTx,
     preparing,
+    spenderAddress,
     stepKinds,
     stepStatuses,
   ]);
@@ -602,9 +599,9 @@ function TwapCancelDialogContent({
               { token: order.fromToken.symbol },
             )}
             value={
-              retainedAllowance === '0'
-                ? '0'
-                : `${formatTwapNumber(retainedAllowance, 6)} ${order.fromToken.symbol}`
+              afterCancel && afterCancel !== '0'
+                ? `${formatTwapNumber(afterCancel, 6)} ${order.fromToken.symbol}`
+                : (afterCancel ?? '–')
             }
           />
         ) : null}
@@ -640,14 +637,12 @@ export function showTwapCancelDialog({
   storeName,
   accountId,
   order,
-  allOrders,
   onOrderUpdated,
 }: {
   title: string;
   storeName: EJotaiContextStoreNames;
   accountId: string;
   order: ISwapTwapLocalOrder;
-  allOrders: ISwapTwapLocalOrder[];
   onOrderUpdated?: () => void;
 }) {
   const dialog = Dialog.show({
@@ -667,7 +662,6 @@ export function showTwapCancelDialog({
         <SwapProviderMirror storeName={storeName}>
           <TwapCancelDialogContent
             order={order}
-            allOrders={allOrders}
             accountId={accountId}
             onOrderUpdated={onOrderUpdated}
             onCompleted={() => {
