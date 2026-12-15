@@ -4,6 +4,7 @@
 const { spawnSync } = require('child_process');
 const { createHash } = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { isDeepStrictEqual } = require('util');
 
@@ -202,14 +203,34 @@ function readTrunkSpecState(specPath) {
 async function retryCorruptTrunkSpec(iosDirectory, output, runPod, install) {
   const specPath = findCorruptTrunkSpec(iosDirectory, output, runPod);
   if (!specPath) return undefined;
-  const initialState = readTrunkSpecState(specPath);
-  if (initialState !== 'corrupt' && initialState !== 'missing')
-    return undefined;
+  // Another installer may have repaired the spec while we looked up its repo.
+  if (readTrunkSpecState(specPath) === 'ineligible') return undefined;
 
+  const versionDirectory = path.dirname(specPath);
+  const lockKey = createHash('sha256').update(specPath).digest('hex');
+  // withCacheLock makes its parent private. Keep that directory in OneKey's
+  // per-user cache, since CocoaPods' version directory may be group-shared.
+  const lockDirectory = path.join(
+    os.homedir(),
+    'Library/Caches/OneKey/cocoapods-repair-locks',
+    `${lockKey}.lock`,
+  );
   const { withCacheLock } = require('./metro-dev-prebundle');
-  return withCacheLock(`${specPath}.onekey-repair.lock`, () => {
-    if (fs.realpathSync(path.dirname(specPath)) !== path.dirname(specPath)) {
+  return withCacheLock(lockDirectory, () => {
+    const directoryStat = lstatIfPresent(versionDirectory);
+    if (
+      !directoryStat?.isDirectory() ||
+      fs.realpathSync(versionDirectory) !== versionDirectory
+    ) {
       return undefined;
+    }
+    if (
+      typeof process.getuid === 'function' &&
+      directoryStat.uid !== process.getuid()
+    ) {
+      throw new Error(
+        `[buildMobileDevShell] CocoaPods spec directory is owned by another user: ${versionDirectory}.`,
+      );
     }
     const state = readTrunkSpecState(specPath);
     const etagPath = `${specPath}.etag`;
@@ -217,7 +238,7 @@ async function retryCorruptTrunkSpec(iosDirectory, output, runPod, install) {
     if (state === 'ineligible' || (etag && !etag.isFile())) return undefined;
     if (state === 'corrupt') {
       const quarantine = fs.mkdtempSync(
-        path.join(path.dirname(specPath), '.corrupt-'),
+        path.join(versionDirectory, '.corrupt-'),
       );
       try {
         // Clear the validator before removing the spec. A concurrent download
@@ -229,7 +250,7 @@ async function retryCorruptTrunkSpec(iosDirectory, output, runPod, install) {
       }
     }
     console.log(
-      '[buildMobileDevShell] Retrying deployment install with a refreshed trunk spec.',
+      '[buildMobileDevShell] Retrying deployment install after a trunk spec parse failure.',
     );
     // CocoaPods fetches a missing spec unconditionally. Keep this retry under
     // the lock so another repair can reuse the refreshed cache.

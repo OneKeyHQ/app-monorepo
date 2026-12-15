@@ -769,11 +769,18 @@ SPEC CHECKSUMS:
     const checksumChange =
       '[!] There were changes to the lockfile in deployment mode:\nSPEC CHECKSUMS:\n  AppAuth:\n    New Lockfile: new\n    Old Lockfile: old\n';
     let directory;
+    let repairLocks;
     let privacyFile;
     let projectFile;
 
     beforeEach(() => {
       directory = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-pods-test-'));
+      const home = path.join(directory, 'home');
+      jest.spyOn(os, 'homedir').mockReturnValue(home);
+      repairLocks = path.join(
+        home,
+        'Library/Caches/OneKey/cocoapods-repair-locks',
+      );
       projectFile = path.join(
         directory,
         'OneKeyWallet.xcodeproj/project.pbxproj',
@@ -812,8 +819,11 @@ SPEC CHECKSUMS:
 
     const podArgs = () => spawnSync.mock.calls.map(([, args]) => args);
 
-    function writeTrunkSpec(contents = '{"name":') {
-      const trunk = path.join(directory, 'custom repo directory/trunk');
+    function writeTrunkSpec(
+      contents = '{"name":',
+      repo = 'custom repo directory',
+    ) {
+      const trunk = path.join(directory, repo, 'trunk');
       const spec = path.join(
         trunk,
         'Specs/b/b/9/AppAuth/2.0.0/AppAuth.podspec.json',
@@ -837,10 +847,15 @@ SPEC CHECKSUMS:
       stdout: `\ntrunk\n- Type: CDN\n- URL:  https://cdn.cocoapods.org/\n- Path: ${trunk}\n\n1 repo\n`,
     });
 
-    it.each([false, true])(
-      'redownloads only the corrupted trunk spec, with no stale ETag (retry fails: %s)',
-      async (retryFails) => {
+    it.each([
+      { retryFails: false, mode: 0o750 },
+      { retryFails: true, mode: 0o770 },
+    ])(
+      'redownloads only the corrupted trunk spec and preserves directory permissions (retry fails: $retryFails)',
+      async ({ retryFails, mode }) => {
         const { spec, trunk } = writeTrunkSpec();
+        const versionDirectory = path.dirname(spec);
+        fs.chmodSync(versionDirectory, mode);
         const lockPath = path.join(directory, 'Podfile.lock');
         const lock = fs.readFileSync(lockPath);
         const unrelated = path.join(
@@ -852,6 +867,7 @@ SPEC CHECKSUMS:
           .mockReturnValueOnce(parseFailure(spec))
           .mockReturnValueOnce(repoList(trunk))
           .mockImplementationOnce(() => {
+            expect(fs.statSync(versionDirectory).mode & 0o777).toBe(mode);
             expect(fs.existsSync(spec)).toBe(false);
             expect(fs.existsSync(`${spec}.etag`)).toBe(false);
             fs.writeFileSync(
@@ -880,24 +896,48 @@ SPEC CHECKSUMS:
         expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe(
           'current validator',
         );
-        expect(fs.readdirSync(path.dirname(spec)).toSorted()).toEqual([
+        expect(fs.statSync(versionDirectory).mode & 0o777).toBe(mode);
+        expect(fs.readdirSync(versionDirectory).toSorted()).toEqual([
           'AppAuth.podspec.json',
           'AppAuth.podspec.json.etag',
           'unrelated.podspec.json',
         ]);
+        expect(fs.statSync(repairLocks).mode & 0o777).toBe(0o700);
+        expect(fs.readdirSync(repairLocks)).toEqual([]);
       },
     );
 
-    it('shares the recovered cache across overlapping deployment installers', async () => {
+    it('shares one lock across overlapping worktrees using aliases for the same trunk', async () => {
       const { spec, trunk } = writeTrunkSpec();
+      const versionDirectory = path.dirname(spec);
+      fs.chmodSync(versionDirectory, 0o770);
+      const otherWorktree = path.join(directory, 'other-worktree');
+      fs.mkdirSync(otherWorktree);
+      fs.copyFileSync(
+        path.join(directory, 'Podfile.lock'),
+        path.join(otherWorktree, 'Podfile.lock'),
+      );
+      const alias = path.join(directory, 'repo-alias');
+      fs.symlinkSync(path.dirname(trunk), alias);
+      const aliasTrunk = path.join(alias, 'trunk');
+      const retryLocks = [];
       let installs = 0;
       let downloads = 0;
-      spawnSync.mockImplementation((command, args) => {
+      spawnSync.mockImplementation((command, args, { cwd }) => {
         expect(command).toBe('pod');
-        if (args[0] === 'repo') return repoList(trunk);
+        const activeTrunk = cwd === otherWorktree ? aliasTrunk : trunk;
+        if (args[0] === 'repo') return repoList(activeTrunk);
         expect(args).toEqual(['install', '--deployment']);
         installs += 1;
-        if (installs <= 2) return parseFailure(spec);
+        if (installs <= 2) {
+          return parseFailure(
+            path.join(activeTrunk, path.relative(trunk, spec)),
+          );
+        }
+        expect(fs.statSync(versionDirectory).mode & 0o777).toBe(0o770);
+        const locks = fs.readdirSync(repairLocks);
+        expect(locks).toHaveLength(1);
+        retryLocks.push(locks[0]);
         if (!fs.existsSync(spec)) {
           downloads += 1;
           fs.writeFileSync(spec, '{"name":"AppAuth"}');
@@ -907,9 +947,112 @@ SPEC CHECKSUMS:
         expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe('new validator');
         return { status: 0 };
       });
-      await Promise.all([installIosPods(directory), installIosPods(directory)]);
+      await Promise.all([
+        installIosPods(directory),
+        installIosPods(otherWorktree),
+      ]);
       expect(installs).toBe(4);
       expect(downloads).toBe(1);
+      expect(retryLocks[0]).toBe(retryLocks[1]);
+      expect(fs.statSync(versionDirectory).mode & 0o777).toBe(0o770);
+      expect(fs.readdirSync(repairLocks)).toEqual([]);
+    });
+
+    it('uses separate repair locks for specs at different paths', async () => {
+      const readRepairLock = async (repo) => {
+        const { spec, trunk } = writeTrunkSpec(undefined, repo);
+        let activeLock;
+        spawnSync
+          .mockReturnValueOnce(parseFailure(spec))
+          .mockReturnValueOnce(repoList(trunk))
+          .mockImplementationOnce(() => {
+            const locks = fs.readdirSync(repairLocks);
+            expect(locks).toHaveLength(1);
+            [activeLock] = locks;
+            return { status: 0 };
+          });
+        await installIosPods(directory);
+        expect(fs.readdirSync(repairLocks)).toEqual([]);
+        return activeLock;
+      };
+      const firstLock = await readRepairLock('first repo');
+      expect(await readRepairLock('second repo')).not.toBe(firstLock);
+    });
+
+    it.each([
+      { refreshedDuringLookup: true, retryFails: false },
+      { refreshedDuringLookup: false, retryFails: false },
+      { refreshedDuringLookup: false, retryFails: true },
+    ])(
+      'reuses valid trunk cache (refreshed during repo lookup: $refreshedDuringLookup, retry fails: $retryFails)',
+      async ({ refreshedDuringLookup, retryFails }) => {
+        const validSpec = '{"name":"AppAuth"}';
+        const { spec, trunk } = writeTrunkSpec(
+          refreshedDuringLookup ? undefined : validSpec,
+        );
+        const validator = refreshedDuringLookup
+          ? 'new validator'
+          : 'old validator';
+        const lockPath = path.join(directory, 'Podfile.lock');
+        const lock = fs.readFileSync(lockPath);
+        spawnSync
+          .mockReturnValueOnce(parseFailure(spec))
+          .mockImplementationOnce(() => {
+            if (refreshedDuringLookup) {
+              fs.writeFileSync(spec, validSpec);
+              fs.writeFileSync(`${spec}.etag`, validator);
+            }
+            return repoList(trunk);
+          })
+          .mockImplementationOnce(() => {
+            expect(fs.readFileSync(spec, 'utf8')).toBe(validSpec);
+            expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe(validator);
+            return retryFails
+              ? { status: 1, stderr: checksumChange }
+              : { status: 0 };
+          });
+
+        const installation = installIosPods(directory, '1.17.0');
+        if (retryFails) {
+          await expect(installation).rejects.toThrow(
+            'Command failed: pod install',
+          );
+        } else {
+          await installation;
+        }
+        expect(podArgs()).toEqual([
+          ['_1.17.0_', 'install', '--deployment'],
+          ['_1.17.0_', 'repo', 'list', '--no-ansi'],
+          ['_1.17.0_', 'install', '--deployment'],
+        ]);
+        expect(fs.readFileSync(spec, 'utf8')).toBe(validSpec);
+        expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe(validator);
+        expect(fs.readFileSync(lockPath)).toEqual(lock);
+      },
+    );
+
+    it('preserves a trunk spec and ETag in a version directory owned by another user', async () => {
+      const { spec, trunk } = writeTrunkSpec();
+      const versionDirectory = fs.realpathSync(path.dirname(spec));
+      const lstatSync = fs.lstatSync;
+      jest.spyOn(fs, 'lstatSync').mockImplementation((file) => {
+        const stat = lstatSync(file);
+        if (file === versionDirectory) stat.uid += 1;
+        return stat;
+      });
+      spawnSync
+        .mockReturnValueOnce(parseFailure(spec))
+        .mockReturnValueOnce(repoList(trunk));
+      await expect(installIosPods(directory)).rejects.toThrow(
+        'owned by another user',
+      );
+      expect(podArgs()).toEqual([
+        ['install', '--deployment'],
+        ['repo', 'list', '--no-ansi'],
+      ]);
+      expect(fs.readFileSync(spec, 'utf8')).toBe('{"name":');
+      expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe('old validator');
+      expect(fs.readdirSync(repairLocks)).toEqual([]);
     });
 
     it.each([
@@ -918,15 +1061,13 @@ SPEC CHECKSUMS:
       'spec symlink',
       'etag symlink',
       'ancestor symlink',
-      'valid JSON',
       'non-trunk repo',
       'local spec',
       'non-deployment',
     ])(
       'preserves cache files when the parse failure involves %s',
       async (scenario) => {
-        const content =
-          scenario === 'valid JSON' ? '{"name":"AppAuth"}' : '{"name":';
+        const content = '{"name":';
         const { spec, trunk } = writeTrunkSpec(content);
         const lockPath = path.join(directory, 'Podfile.lock');
         const outside = path.join(directory, 'AppAuth.podspec.json');
@@ -979,7 +1120,6 @@ SPEC CHECKSUMS:
             'spec symlink',
             'etag symlink',
             'ancestor symlink',
-            'valid JSON',
           ].includes(scenario)
         ) {
           expectedArgs.push(['repo', 'list', '--no-ansi']);
