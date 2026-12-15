@@ -4,12 +4,18 @@ import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/p
 
 import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManager/CloudSyncFlowManagerAccount';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
-import { publicAccountSnapshotToAccount } from './publicAccountSnapshot';
+import { withPublicAccountCreationContext } from './publicAccountCreationContext';
+import {
+  getPublicAccountSnapshotId,
+  publicAccountSnapshotToAccount,
+} from './publicAccountSnapshot';
 import {
   buildWalletAccountsV4AccountKeyFromAccount,
   buildWalletAccountsV4Record,
+  coalesceWalletAccountsV4Items,
   getWalletAccountsV4KeyInfoForWallet,
   isWalletAccountsV4Tombstone,
+  parseAccountSnapshotOrV4Record,
   parseWalletAccountsV4Record,
   snapshotToWalletAccountsV4Entry,
 } from './walletAccountsV4';
@@ -208,5 +214,235 @@ describe('wallet-accounts-v4 integration', () => {
     // Ciphertext must remain hex-encoded v1 AES-GCM so legacy clients decrypt without password errors
     expect(/^[0-9a-f]+$/i.test(encryptedItem.data || '')).toBe(true);
     expect((encryptedItem.data || '').length).toBeLessThan(64 * 1024);
+  });
+
+  it('preserves bundle.ia across normal account edits (T10) and coalesces same-wallet batch mutations (T7)', async () => {
+    const wallet = makeWallet('hd-1');
+    const { account: acc0 } = makeEvmAccount(wallet.id, 0, 'EVM #1');
+    const { account: acc1 } = makeEvmAccount(wallet.id, 1, 'EVM #2');
+    const pool = new Map<string, IDBCloudSyncItem>();
+    let clock = 1_750_000_000_000;
+
+    const manager = new CloudSyncFlowManagerAccount({
+      backgroundApi: {
+        localDb: {
+          getWalletSafe: jest.fn(async ({ walletId }: { walletId: string }) =>
+            walletId === wallet.id ? wallet : undefined,
+          ),
+          getAllAccounts: jest.fn(async () => ({ accounts: [acc0, acc1] })),
+          getAllIndexedAccounts: jest.fn(async () => ({
+            indexedAccounts: [
+              {
+                id: acc0.indexedAccountId,
+                walletId: wallet.id,
+                index: 0,
+                name: 'Custom Index 0',
+              },
+              {
+                id: acc1.indexedAccountId,
+                walletId: wallet.id,
+                index: 1,
+                name: 'Custom Index 1',
+              },
+            ],
+          })),
+          getSyncItemSafe: jest.fn(async ({ id }: { id: string }) =>
+            pool.get(id),
+          ),
+        },
+        servicePrimeCloudSync: {
+          getCloudSyncDataTime: jest.fn(async () => {
+            clock += 1000;
+            return clock;
+          }),
+        },
+      } as any,
+    });
+
+    // Write indexed name mutation first
+    const iaItem =
+      await manager.buildWalletAccountsV4ItemForIndexedAccountMutation({
+        indexedAccount: {
+          id: acc0.indexedAccountId!,
+          walletId: wallet.id,
+          index: 0,
+          name: 'Treasury Index',
+        },
+        wallet,
+        isDeleted: false,
+        syncCredential: TEST_CREDENTIAL,
+        dataTime: undefined,
+      });
+    expect(iaItem).toBeDefined();
+    pool.set(iaItem!.id, iaItem!);
+
+    // Mutate acc0 and acc1 concurrently against the same uncommitted pool snapshot
+    const itemDel0 = await manager.buildSyncItem({
+      target: {
+        targetId: acc0.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: acc0,
+        wallet,
+      },
+      dataTime: undefined,
+      syncCredential: TEST_CREDENTIAL,
+      isDeleted: true,
+    });
+    const itemDel1 = await manager.buildSyncItem({
+      target: {
+        targetId: acc1.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: acc1,
+        wallet,
+      },
+      dataTime: undefined,
+      syncCredential: TEST_CREDENTIAL,
+      isDeleted: true,
+    });
+    const iaDel0 =
+      await manager.buildWalletAccountsV4ItemForIndexedAccountMutation({
+        indexedAccount: {
+          id: acc0.indexedAccountId!,
+          walletId: wallet.id,
+          index: 0,
+          name: 'Treasury Index',
+        },
+        wallet,
+        isDeleted: true,
+        syncCredential: TEST_CREDENTIAL,
+        dataTime: undefined,
+      });
+
+    // T10: single account mutation must keep existing ia map intact
+    const dec0 = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...itemDel0! },
+      syncCredential: TEST_CREDENTIAL,
+    });
+    const parsed0 = parseWalletAccountsV4Record(dec0.rawDataJson);
+    expect(parsed0.bundle.ia?.['0']).toMatchObject({ n: 'Treasury Index' });
+
+    // T7: coalescing batch items targeting the same wallet v4 key retains all tombstones
+    const coalesced = await coalesceWalletAccountsV4Items({
+      items: [itemDel0!, itemDel1!, iaDel0!],
+      syncCredential: TEST_CREDENTIAL,
+      decryptSyncItem: (p) => cloudSyncItemBuilder.decryptSyncItem(p),
+      buildSyncItemFromRawDataJson: (p) =>
+        cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
+    });
+    expect(coalesced).toHaveLength(1);
+    const decMerged = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...coalesced[0] },
+      syncCredential: TEST_CREDENTIAL,
+    });
+    const mergedBundle = parseWalletAccountsV4Record(
+      decMerged.rawDataJson,
+    ).bundle;
+    const key0 = buildWalletAccountsV4AccountKeyFromAccount(acc0)!;
+    const key1 = buildWalletAccountsV4AccountKeyFromAccount(acc1)!;
+    expect(isWalletAccountsV4Tombstone(mergedBundle.a[key0])).toBe(true);
+    expect(isWalletAccountsV4Tombstone(mergedBundle.a[key1])).toBe(true);
+    const mergedIa0 = mergedBundle.ia?.['0'];
+    expect(mergedIa0).toBeDefined();
+    expect(isWalletAccountsV4Tombstone(mergedIa0!)).toBe(true);
+  });
+
+  it('revives a tombstoned account inside wallet-accounts-v4 via buildSyncItemForExplicitAccountCreation (T17)', async () => {
+    const wallet = makeWallet('hd-1');
+    const { account: acc0, snapshot: snap0 } = makeEvmAccount(
+      wallet.id,
+      0,
+      'EVM #1',
+    );
+    const key0 = buildWalletAccountsV4AccountKeyFromAccount(acc0)!;
+    const { keyInfo, rawDataJson } = buildWalletAccountsV4Record({
+      v: 4,
+      w: snap0.wallet,
+      a: { [key0]: { t: 5000, d: 1 } },
+      ia: { '0': { t: 5000, n: 'Restored Index Name' } },
+    });
+    const existingV4 = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+      key: keyInfo.key,
+      rawDataJson,
+      syncCredential: TEST_CREDENTIAL,
+      dataTime: 5000,
+    });
+
+    const manager = new CloudSyncFlowManagerAccount({
+      backgroundApi: {
+        localDb: {
+          getWalletSafe: jest.fn(async () => wallet),
+          getAllAccounts: jest.fn(async () => ({ accounts: [] })),
+          getAllIndexedAccounts: jest.fn(async () => ({ indexedAccounts: [] })),
+          getSyncItemSafe: jest.fn(async ({ id }: { id: string }) =>
+            id === keyInfo.key ? existingV4 : undefined,
+          ),
+        },
+        servicePrimeCloudSync: {
+          getCloudSyncDataTime: jest.fn(async () => 6000),
+        },
+      } as any,
+    });
+
+    const revived = await withPublicAccountCreationContext((creationContext) =>
+      manager.buildSyncItemForExplicitAccountCreation({
+        target: {
+          targetId: acc0.id,
+          dataType: EPrimeCloudSyncDataType.Account,
+          account: acc0,
+          wallet,
+        },
+        syncCredential: TEST_CREDENTIAL,
+        creationContext,
+        requestedAt: 6000,
+      }),
+    );
+    expect(revived).toBeDefined();
+    expect(revived?.item.id).toBe(keyInfo.key);
+    expect(revived?.item.rawKey).toBe(keyInfo.rawKey);
+    expect(revived?.name).toBe('Restored Index Name');
+
+    const dec = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...revived!.item },
+      syncCredential: TEST_CREDENTIAL,
+    });
+    const parsed = parseWalletAccountsV4Record(dec.rawDataJson);
+    const entry = parsed.bundle.a[key0];
+    expect(isWalletAccountsV4Tombstone(entry)).toBe(false);
+    expect(entry.t).toBeGreaterThan(5000);
+  });
+
+  it('parses both wallet-accounts-v4 and legacy snapshots via unified parseAccountSnapshotOrV4Record (T9, T19)', () => {
+    const wallet = makeWallet('hd-1');
+    const { snapshot: snap0 } = makeEvmAccount(wallet.id, 0, 'EVM #1');
+    const { accountKey: key0, entry: entry0 } = snapshotToWalletAccountsV4Entry(
+      snap0,
+      2000,
+    );
+    const { keyInfo, rawDataJson: v4Raw } = buildWalletAccountsV4Record({
+      v: 4,
+      w: snap0.wallet,
+      a: { [key0]: entry0 },
+    });
+
+    const parsedV4 = parseAccountSnapshotOrV4Record(v4Raw);
+    expect(parsedV4.kind).toBe('v4');
+    if (parsedV4.kind === 'v4') {
+      expect(parsedV4.key).toBe(keyInfo.key);
+      expect(parsedV4.rawKey).toBe(keyInfo.rawKey);
+      expect(parsedV4.accountId).toBe(keyInfo.accountId);
+    }
+
+    const legacySnapshotId = getPublicAccountSnapshotId(snap0);
+    const legacyRaw = {
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawKey: `${EPrimeCloudSyncDataType.Account} >> ${legacySnapshotId}`,
+      payload: {
+        accountId: legacySnapshotId,
+        name: snap0.account.name,
+        publicAccountSnapshot: snap0,
+      },
+    };
+    const parsedLegacy = parseAccountSnapshotOrV4Record(legacyRaw);
+    expect(parsedLegacy.kind).toBe('snapshot');
   });
 });

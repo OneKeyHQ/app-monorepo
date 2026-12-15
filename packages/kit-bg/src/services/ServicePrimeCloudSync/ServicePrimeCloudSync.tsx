@@ -165,8 +165,9 @@ import {
 import {
   WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
   buildWalletAccountsV4Record,
-  mergeWalletAccountsV4Bundles,
-  parseWalletAccountsV4Record,
+  isWalletAccountsV4SyncItem,
+  mergeTwoWalletAccountsV4Items,
+  parseAccountSnapshotOrV4Record,
 } from './walletAccountsV4';
 
 import type {
@@ -2053,6 +2054,23 @@ class ServicePrimeCloudSync extends ServiceBase {
             });
           }
           if (!outgoing.length) return;
+          if (outgoing.some((item) => isWalletAccountsV4SyncItem(item))) {
+            const directSyncCredential = await this.getSyncCredentialSafe();
+            const directPwdHash = directSyncCredential
+              ? cloudSyncItemBuilder.getPwdHash(directSyncCredential)
+              : '';
+            if (
+              directSyncCredential &&
+              (!pwdHash || directPwdHash === pwdHash)
+            ) {
+              outgoing = await this.mergeWalletAccountsV4BeforeUpload({
+                items: outgoing,
+                syncCredential: directSyncCredential,
+                signal: controller?.signal,
+                isCurrent: canUploadHardware,
+              });
+            }
+          }
           await this._callApiUploadItems({
             localItems: outgoing,
             ...(outgoing.length < localItems.length
@@ -3636,7 +3654,8 @@ class ServicePrimeCloudSync extends ServiceBase {
           item.serverUploaded &&
           !item.isDeleted &&
           !!item.data &&
-          item.data.length <= 64 * 1024,
+          item.data.length <=
+            (isWalletAccountsV4SyncItem(item) ? 2 * 1024 * 1024 : 64 * 1024),
       );
       if (candidates.length) {
         let finished = false;
@@ -3663,6 +3682,14 @@ class ServicePrimeCloudSync extends ServiceBase {
         }
       }
     }
+    const itemsToPersist = await this.mergeIncomingV4WithPendingLocalItems({
+      localItems: localItems.filter(
+        (item) => !foreignAccountsByWireId.has(item.id),
+      ),
+      syncCredential,
+      activePwdHash,
+      isCurrent,
+    });
     console.log('updateLocalItemsByServer', localItems.length);
     const dbWriteStartedAt = Date.now();
     await this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
@@ -3671,9 +3698,7 @@ class ServicePrimeCloudSync extends ServiceBase {
         // selected by this check until the write has actually committed.
         await this.assertSyncCredentialUnchanged(syncCredential);
         await this.writeCloudSyncPoolInBatches({
-          items: localItems.filter(
-            (item) => !foreignAccountsByWireId.has(item.id),
-          ),
+          items: itemsToPersist,
           // Server data does not need to be uploaded again.
           skipUploadToServer: true,
           ...(activePwdHash.startsWith(HARDWARE_CLOUD_SYNC_DEK_PWDHASH_PREFIX)
@@ -4274,6 +4299,81 @@ class ServicePrimeCloudSync extends ServiceBase {
   }
 
   /**
+   * When a newer remote wallet-accounts-v4 bundle arrives while a local
+   * pending v4 edit (`serverUploaded: false`) sits in the local sync pool,
+   * CRDT-merge both bundles before persisting so local edits are never wiped.
+   */
+  private async mergeIncomingV4WithPendingLocalItems({
+    localItems,
+    syncCredential,
+    activePwdHash,
+    isCurrent,
+  }: {
+    localItems: IDBCloudSyncItem[];
+    syncCredential: ICloudSyncCredential | undefined;
+    activePwdHash: string;
+    isCurrent?: () => boolean;
+  }): Promise<IDBCloudSyncItem[]> {
+    if (!localItems.length || !syncCredential) return localItems;
+    const candidateAccountItems = localItems.filter(
+      (item) =>
+        item.dataType === EPrimeCloudSyncDataType.Account &&
+        !item.isDeleted &&
+        Boolean(item.data) &&
+        (!activePwdHash || item.pwdHash === activePwdHash),
+    );
+    if (!candidateAccountItems.length) return localItems;
+
+    const db = this.backgroundApi?.localDb ?? localDb;
+    if (typeof db.getRecordsByIds !== 'function') return localItems;
+    const { records } = await db
+      .getRecordsByIds({
+        name: ELocalDBStoreNames.CloudSyncItem,
+        ids: candidateAccountItems.map((item) => item.id),
+      })
+      .catch(() => ({ records: [] as (IDBCloudSyncItem | undefined)[] }));
+    if (isCurrent && !isCurrent()) return localItems;
+
+    const existingPendingV4ById = new Map<string, IDBCloudSyncItem>();
+    for (const row of records) {
+      if (
+        row &&
+        !row.serverUploaded &&
+        isWalletAccountsV4SyncItem(row) &&
+        (!row.pwdHash || !activePwdHash || row.pwdHash === activePwdHash)
+      ) {
+        existingPendingV4ById.set(row.id, row);
+      }
+    }
+    if (!existingPendingV4ById.size) return localItems;
+
+    const mergedById = new Map<string, IDBCloudSyncItem>();
+    for (const remoteItem of candidateAccountItems) {
+      if (isCurrent && !isCurrent()) break;
+      const pendingLocal = existingPendingV4ById.get(remoteItem.id);
+      if (!pendingLocal) continue;
+      const rebuilt = await mergeTwoWalletAccountsV4Items({
+        localItem: pendingLocal,
+        remoteItem,
+        syncCredential,
+        decryptSyncItem: (p) => cloudSyncItemBuilder.decryptSyncItem(p),
+        buildSyncItemFromRawDataJson: (p) =>
+          cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
+        requireChange: 'fromRemote',
+        mergedDataTime: Math.max(
+          remoteItem.dataTime ?? 0,
+          pendingLocal.dataTime ?? 0,
+          Date.now(),
+        ),
+      }).catch(() => undefined);
+      if (rebuilt) mergedById.set(remoteItem.id, rebuilt);
+    }
+
+    if (!mergedById.size) return localItems;
+    return localItems.map((item) => mergedById.get(item.id) ?? item);
+  }
+
+  /**
    * Before uploading any wallet-accounts-v4 aggregate item, fetch the latest
    * remote bundle for those keys and merge per-account by `updatedAt` (CRDT
    * LWW-Element-Set) to prevent concurrent multi-device overwrites.
@@ -4290,11 +4390,8 @@ class ServicePrimeCloudSync extends ServiceBase {
     isCurrent?: () => boolean;
   }): Promise<IDBCloudSyncItem[]> {
     if (!items.length || !syncCredential) return items;
-    const v4Candidates = items.filter(
-      (item) =>
-        item.dataType === EPrimeCloudSyncDataType.Account &&
-        !item.isDeleted &&
-        item.rawKey?.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX),
+    const v4Candidates = items.filter((item) =>
+      isWalletAccountsV4SyncItem(item),
     );
     if (!v4Candidates.length) return items;
     if (isCurrent && !isCurrent()) return items;
@@ -4313,7 +4410,6 @@ class ServicePrimeCloudSync extends ServiceBase {
         { signal, timeout: 30_000, supplemental: true },
       );
     } catch {
-      // Best-effort pre-upload merge; proceed with local upload if check fails.
       return items;
     }
     if (!remoteStatus || (isCurrent && !isCurrent())) return items;
@@ -4337,62 +4433,30 @@ class ServicePrimeCloudSync extends ServiceBase {
       if (isCurrent && !isCurrent()) break;
       const remoteWire = remoteByKey.get(localItem.id);
       if (!remoteWire) continue;
-      try {
-        const localDecrypted = await cloudSyncItemBuilder.decryptSyncItem({
-          item: { ...localItem },
-          syncCredential,
-        });
-        const localParsed = parseWalletAccountsV4Record(
-          localDecrypted.rawDataJson,
-        );
-
-        const remoteLocalItem = await this.convertServerItemToLocalItem({
-          serverItem: remoteWire,
-          shouldDecrypt: false,
-          syncCredential,
-          serverPwdHash: remoteStatus.pwdHash || spaceId,
-        });
-        if (!remoteLocalItem) continue;
-        const remoteDecrypted = await cloudSyncItemBuilder.decryptSyncItem({
-          item: { ...remoteLocalItem },
-          syncCredential,
-        });
-        const remoteParsed = parseWalletAccountsV4Record(
-          remoteDecrypted.rawDataJson,
-        );
-
-        if (localParsed.keyInfo.key !== remoteParsed.keyInfo.key) continue;
-
-        const { merged, changedFromLocal } = mergeWalletAccountsV4Bundles(
-          localParsed.bundle,
-          remoteParsed.bundle,
-        );
-        if (!changedFromLocal) continue;
-
-        const mergedDataTime = Math.max(
+      const remoteLocalItem = await this.convertServerItemToLocalItem({
+        serverItem: remoteWire,
+        shouldDecrypt: false,
+        syncCredential,
+        serverPwdHash: remoteStatus.pwdHash || spaceId,
+      }).catch(() => undefined);
+      if (!remoteLocalItem) continue;
+      const rebuilt = await mergeTwoWalletAccountsV4Items({
+        localItem,
+        remoteItem: remoteLocalItem,
+        syncCredential,
+        decryptSyncItem: (p) => cloudSyncItemBuilder.decryptSyncItem(p),
+        buildSyncItemFromRawDataJson: (p) =>
+          cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
+        requireChange: 'fromLocal',
+        mergedDataTime: Math.max(
           localItem.dataTime ?? 0,
           (remoteWire.dataTimestamp ?? 0) + 1,
           Date.now(),
-        );
-        const { keyInfo, rawDataJson } = buildWalletAccountsV4Record(merged);
-        const rebuilt = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson(
-          {
-            key: keyInfo.key,
-            rawDataJson,
-            syncCredential,
-            dataTime: mergedDataTime,
-          },
-        );
-        rebuilt.localSceneUpdated = false;
-        rebuilt.serverUploaded = false;
-        rebuilt.isDeleted = false;
-        if (rebuilt.data) {
-          rebuilt.rawData = '';
-        }
+        ),
+      }).catch(() => undefined);
+      if (rebuilt) {
         replacedById.set(localItem.id, rebuilt);
         itemsToReplay.push(rebuilt);
-      } catch {
-        // Keep original local item if remote bundle cannot be decoded.
       }
     }
 
@@ -7126,11 +7190,34 @@ class ServicePrimeCloudSync extends ServiceBase {
                 item.remoteHardwareAccountTombstoneProof !== undefined
               )
                 continue;
-              const {
-                snapshot,
-                payload: parsedPayload,
-                rawKey,
-              } = normalizePublicAccountSnapshotRecord(rawDataJson);
+              const parsedRecord = parseAccountSnapshotOrV4Record(rawDataJson);
+              if (parsedRecord.kind === 'v4') {
+                if (
+                  payload.accountId !== parsedRecord.accountId ||
+                  rawDataJson.rawKey !== parsedRecord.rawKey ||
+                  item.id !== parsedRecord.key
+                )
+                  throw new OneKeyLocalError(
+                    'Invalid wallet-accounts-v4 sync identity',
+                  );
+                const { rawDataJson: canonicalRawDataJson } =
+                  buildWalletAccountsV4Record(parsedRecord.bundle);
+                const rebuilt =
+                  await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+                    key: parsedRecord.key,
+                    rawDataJson: canonicalRawDataJson,
+                    syncCredential,
+                    dataTime: item.dataTime,
+                  });
+                rebuilt.isDeleted = false;
+                rebuilt.localSceneUpdated = item.localSceneUpdated;
+                rebuilt.serverUploaded = false;
+                if (rebuilt.data) rebuilt.rawData = '';
+                itemsToUpdate.push(rebuilt);
+                issueUpdates.push({ id: item.id });
+                continue;
+              }
+              const { snapshot, payload: parsedPayload, rawKey } = parsedRecord;
               const { accountId } = parsedPayload;
               if (
                 payload.accountId !== accountId ||

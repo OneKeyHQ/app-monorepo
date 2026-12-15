@@ -21,6 +21,7 @@ import type {
 } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
 import { ELocalDBStoreNames } from '../../../dbs/local/localDBStoreNames';
+import { EIndexedDBBucketNames } from '../../../dbs/local/types';
 import { logHardwareCloudSyncDiagnostic } from '../../ServiceKeylessCloudSync/hardwareCloudSyncLog';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { isPublicAccountCreationContext } from '../publicAccountCreationContext';
@@ -378,6 +379,93 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     return item;
   }
 
+  private async applyWalletAccountsV4Mutation({
+    walletDesc,
+    keyInfo,
+    wallet,
+    syncCredential,
+    dataTime,
+    allowHistoricalTime,
+    existingDataTime,
+    preserveUndefinedDataTime,
+    dataTimeScope,
+    mutate,
+  }: {
+    walletDesc: IWalletAccountsV4Bundle['w'];
+    keyInfo: IWalletAccountsV4KeyInfo;
+    wallet: IDBWallet | undefined;
+    syncCredential: ICloudSyncCredential | undefined;
+    dataTime: number | undefined;
+    allowHistoricalTime?: boolean;
+    existingDataTime?: number;
+    preserveUndefinedDataTime?: boolean;
+    dataTimeScope?: string;
+    mutate: (
+      bundle: IWalletAccountsV4Bundle,
+      mutationTime: number,
+    ) => IWalletAccountsV4Bundle;
+  }): Promise<IDBCloudSyncItem | undefined> {
+    const { existing, bundle: existingBundle } =
+      await this.readLocalWalletV4State({
+        key: keyInfo.key,
+        syncCredential,
+      });
+
+    const finalDataTime =
+      preserveUndefinedDataTime && dataTime === undefined
+        ? undefined
+        : await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime({
+            syncItemKey: dataTimeScope
+              ? `${dataTimeScope}:${keyInfo.key}`
+              : keyInfo.key,
+            existingDataTime: Math.max(
+              existing?.dataTime ?? 0,
+              existingDataTime ?? 0,
+            ),
+            explicitHistoricalTime: dataTime,
+            allowHistoricalTime,
+          });
+    const mutationTime =
+      typeof finalDataTime === 'number' && finalDataTime > 0
+        ? finalDataTime
+        : Date.now();
+
+    let bundle = existingBundle;
+    if (!bundle) {
+      if (wallet) {
+        bundle = await this.buildLocalWalletAccountsV4Baseline({
+          wallet,
+          entryTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
+        });
+      }
+      if (!bundle) {
+        bundle = {
+          v: 4,
+          w: walletDesc,
+          a: {},
+        };
+      }
+    }
+
+    const nextBundle = mutate(bundle, mutationTime);
+    const { rawDataJson } = buildWalletAccountsV4Record(nextBundle);
+    const built = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+      key: keyInfo.key,
+      rawDataJson,
+      syncCredential,
+      dataTime: finalDataTime,
+    });
+    built.localSceneUpdated = true;
+    built.serverUploaded = false;
+    // The wallet aggregate record itself remains live; individual deletions are
+    // represented as minimal tombstones inside the bundle map.
+    built.isDeleted = false;
+    if (built.data) {
+      built.rawData = '';
+    }
+    return built;
+  }
+
   async buildWalletAccountsV4ItemForIndexedAccountMutation({
     indexedAccount,
     wallet,
@@ -415,73 +503,34 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       return undefined;
     }
 
-    const { existing, bundle: existingBundle } =
-      await this.readLocalWalletV4State({
-        key: keyInfo.key,
-        syncCredential,
-      });
-
-    const finalDataTime =
-      preserveUndefinedDataTime && dataTime === undefined
-        ? undefined
-        : await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime({
-            syncItemKey: dataTimeScope
-              ? `${dataTimeScope}:${keyInfo.key}`
-              : keyInfo.key,
-            existingDataTime: Math.max(
-              existing?.dataTime ?? 0,
-              existingDataTime ?? 0,
-            ),
-            explicitHistoricalTime: dataTime,
-            allowHistoricalTime,
-          });
-    const mutationTime =
-      typeof finalDataTime === 'number' && finalDataTime > 0
-        ? finalDataTime
-        : Date.now();
-
-    let bundle = existingBundle;
-    if (!bundle) {
-      bundle = (await this.buildLocalWalletAccountsV4Baseline({
-        wallet,
-        entryTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
-      })) ?? {
-        v: 4,
-        w: walletDesc,
-        a: {},
-      };
-    }
-
     const idxKey = String(indexedAccount.index);
-    const prevIa = bundle.ia?.[idxKey];
-    const nextEntryTime = Math.max(mutationTime, (prevIa?.t ?? 0) + 1);
-    const nextIa = {
-      ...bundle.ia,
-      [idxKey]: isDeleted
-        ? ({ t: nextEntryTime, d: 1 } as const)
-        : { t: nextEntryTime, n: indexedAccount.name },
-    };
-    const nextBundle: IWalletAccountsV4Bundle = {
-      v: 4,
-      w: bundle.w,
-      a: bundle.a,
-      ia: nextIa,
-    };
-
-    const { rawDataJson } = buildWalletAccountsV4Record(nextBundle);
-    const built = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
-      key: keyInfo.key,
-      rawDataJson,
+    return this.applyWalletAccountsV4Mutation({
+      walletDesc,
+      keyInfo,
+      wallet,
       syncCredential,
-      dataTime: finalDataTime,
+      dataTime,
+      allowHistoricalTime,
+      existingDataTime,
+      preserveUndefinedDataTime,
+      dataTimeScope,
+      mutate: (bundle, mutationTime) => {
+        const prevIa = bundle.ia?.[idxKey];
+        const nextEntryTime = Math.max(mutationTime, (prevIa?.t ?? 0) + 1);
+        return {
+          ...bundle,
+          v: 4,
+          w: bundle.w,
+          a: bundle.a,
+          ia: {
+            ...bundle.ia,
+            [idxKey]: isDeleted
+              ? ({ t: nextEntryTime, d: 1 } as const)
+              : { t: nextEntryTime, n: indexedAccount.name },
+          },
+        };
+      },
     });
-    built.localSceneUpdated = true;
-    built.serverUploaded = false;
-    built.isDeleted = false;
-    if (built.data) {
-      built.rawData = '';
-    }
-    return built;
   }
 
   private async buildWalletAccountsV4ItemForTargetMutation({
@@ -494,6 +543,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     existingDataTime,
     preserveUndefinedDataTime,
     dataTimeScope,
+    minEntryTime,
   }: {
     snapshot: ICloudPublicAccountSnapshot;
     wallet: IDBWallet | undefined;
@@ -504,84 +554,46 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     existingDataTime?: number;
     preserveUndefinedDataTime?: boolean;
     dataTimeScope?: string;
+    minEntryTime?: number;
   }): Promise<IDBCloudSyncItem | undefined> {
     const walletMatchKey = getPublicAccountWalletMatchKey(snapshot.wallet);
     const keyInfo = buildWalletAccountsV4KeyInfo(walletMatchKey);
-    const { existing, bundle: existingBundle } =
-      await this.readLocalWalletV4State({
-        key: keyInfo.key,
-        syncCredential,
-      });
 
-    const finalDataTime =
-      preserveUndefinedDataTime && dataTime === undefined
-        ? undefined
-        : await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime({
-            syncItemKey: dataTimeScope
-              ? `${dataTimeScope}:${keyInfo.key}`
-              : keyInfo.key,
-            existingDataTime: Math.max(
-              existing?.dataTime ?? 0,
-              existingDataTime ?? 0,
-            ),
-            explicitHistoricalTime: dataTime,
-            allowHistoricalTime,
-          });
-    const mutationTime =
-      typeof finalDataTime === 'number' && finalDataTime > 0
-        ? finalDataTime
-        : Date.now();
-
-    let bundle = existingBundle;
-    if (!bundle) {
-      if (wallet) {
-        bundle = await this.buildLocalWalletAccountsV4Baseline({
-          wallet,
-          entryTime: PRIME_CLOUD_SYNC_CREATE_GENESIS_TIME,
-        });
-      }
-      if (!bundle) {
-        bundle = {
-          v: 4,
-          w: snapshot.wallet,
-          a: {},
-        };
-      }
-    }
-
-    const { accountKey, entry } = snapshotToWalletAccountsV4Entry(
-      snapshot,
-      mutationTime,
-    );
-    const prevEntry = bundle.a[accountKey];
-    const nextEntryTime = Math.max(mutationTime, (prevEntry?.t ?? 0) + 1);
-    const nextBundle: IWalletAccountsV4Bundle = {
-      v: 4,
-      w: bundle.w,
-      a: {
-        ...bundle.a,
-        [accountKey]: isDeleted
-          ? { t: nextEntryTime, d: 1 }
-          : { ...entry, t: nextEntryTime },
-      },
-    };
-
-    const { rawDataJson } = buildWalletAccountsV4Record(nextBundle);
-    const built = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
-      key: keyInfo.key,
-      rawDataJson,
+    return this.applyWalletAccountsV4Mutation({
+      walletDesc: snapshot.wallet,
+      keyInfo,
+      wallet,
       syncCredential,
-      dataTime: finalDataTime,
+      dataTime,
+      allowHistoricalTime,
+      existingDataTime,
+      preserveUndefinedDataTime,
+      dataTimeScope,
+      mutate: (bundle, mutationTime) => {
+        const { accountKey, entry } = snapshotToWalletAccountsV4Entry(
+          snapshot,
+          mutationTime,
+        );
+        const prevEntry = bundle.a[accountKey];
+        const nextEntryTime = Math.max(
+          mutationTime,
+          (prevEntry?.t ?? 0) + 1,
+          minEntryTime ?? 0,
+        );
+        return {
+          ...bundle,
+          v: 4,
+          w: bundle.w,
+          a: {
+            ...bundle.a,
+            [accountKey]: isDeleted
+              ? { t: nextEntryTime, d: 1 }
+              : { ...entry, t: nextEntryTime },
+          },
+          ...(bundle.ia ? { ia: bundle.ia } : {}),
+        };
+      },
     });
-    built.localSceneUpdated = true;
-    built.serverUploaded = false;
-    // The wallet aggregate record itself remains live; individual deletions are
-    // represented as minimal tombstones inside the bundle map.
-    built.isDeleted = false;
-    if (built.data) {
-      built.rawData = '';
-    }
-    return built;
   }
 
   override async buildSyncItem(
@@ -637,6 +649,68 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     if (!isPublicAccountCreationContext(creationContext)) return undefined;
     const snapshot = await this.snapshotForTarget(target);
     if (!snapshot) return undefined;
+    const walletId = accountUtils.getWalletIdFromAccountId({
+      accountId: target.account.id,
+    });
+    const wallet =
+      target.wallet ??
+      (walletId
+        ? await this.backgroundApi.localDb.getWalletSafe({ walletId })
+        : undefined);
+    const walletMatchKey = getPublicAccountWalletMatchKey(snapshot.wallet);
+    const v4KeyInfo = buildWalletAccountsV4KeyInfo(walletMatchKey);
+    const { existing: v4Existing, bundle: v4Bundle } =
+      await this.readLocalWalletV4State({
+        key: v4KeyInfo.key,
+        syncCredential,
+      });
+    const { accountKey } = snapshotToWalletAccountsV4Entry(
+      snapshot,
+      requestedAt ?? Date.now(),
+    );
+    const v4PrevEntry = v4Bundle?.a[accountKey];
+    const hasV4Tombstone = Boolean(
+      v4PrevEntry && isWalletAccountsV4Tombstone(v4PrevEntry),
+    );
+    if (hasV4Tombstone && v4PrevEntry) {
+      const existingDataTime = Math.max(
+        v4Existing?.dataTime ?? 0,
+        v4PrevEntry.t,
+      );
+      const minEntryTime = Math.max(v4PrevEntry.t + 1, existingDataTime + 1);
+      let name = snapshot.account.name;
+      const v4IaEntry = v4Bundle?.ia?.[String(snapshot.account.pathIndex)];
+      if (v4IaEntry && !isWalletAccountsV4Tombstone(v4IaEntry) && v4IaEntry.n) {
+        name = v4IaEntry.n;
+      }
+      const revivedSnapshot: ICloudPublicAccountSnapshot = {
+        ...snapshot,
+        account: {
+          ...snapshot.account,
+          name,
+        },
+      };
+      const item = await this.buildWalletAccountsV4ItemForTargetMutation({
+        snapshot: revivedSnapshot,
+        wallet,
+        isDeleted: false,
+        syncCredential,
+        dataTime: requestedAt,
+        allowHistoricalTime: requestedAt !== undefined,
+        existingDataTime,
+        minEntryTime,
+      });
+      if (!item) {
+        onDeferred?.(v4KeyInfo.key);
+        return undefined;
+      }
+      const observed = observedVersions?.get(v4KeyInfo.key);
+      if (observed) {
+        advanceLocalAccountEditTime(item, observed, v4Existing);
+      }
+      return { item, name };
+    }
+
     const key = this.rawKeyToHashKey(
       `${this.dataType} >> ${getPublicAccountSnapshotId(snapshot)}`,
     );
@@ -712,16 +786,11 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     try {
       parsed = normalizePublicAccountSnapshotRecord(decryptedRecord);
     } catch (error) {
-      // Unknown formats can use this SyncID's fresh local snapshot. A known
-      // but invalid record is not a trustworthy deletion base.
       if (error instanceof PublicAccountSnapshotUnsupportedError)
         return buildLocalCreation('unsupported_snapshot');
       reportDeferred('unsupported_snapshot');
       return undefined;
     }
-    const walletId = accountUtils.getWalletIdFromAccountId({
-      accountId: target.account.id,
-    });
     if (
       this.rawKeyToHashKey(parsed.rawKey) !== key ||
       !publicAccountIdentityEqual(
@@ -735,49 +804,44 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     let name = parsed.snapshot.account.name;
     const indexedManager =
       this.backgroundApi.servicePrimeCloudSync.syncManagers?.indexedAccount;
-    if (indexedManager) {
+    if (indexedManager && wallet) {
       try {
-        const wallet = await this.backgroundApi.localDb.getWalletSafe({
-          walletId,
-        });
-        if (wallet) {
-          const indexedAccount = {
-            id: accountUtils.buildIndexedAccountId({
-              walletId,
-              index: parsed.snapshot.account.pathIndex,
-            }),
+        const indexedAccount = {
+          id: accountUtils.buildIndexedAccountId({
             walletId,
             index: parsed.snapshot.account.pathIndex,
-            name,
-            idHash: '',
-          };
-          const indexedItem = await indexedManager.getSyncItem({
-            syncCredential,
-            target: {
-              dataType: EPrimeCloudSyncDataType.IndexedAccount,
-              targetId: indexedAccount.id,
-              wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
-              indexedAccount,
-            },
-          });
-          if (indexedItem && !indexedItem.isDeleted) {
-            const raw = (
-              await cloudSyncItemBuilder.decryptSyncItem({
-                item: { ...indexedItem },
-                syncCredential,
-              })
-            ).rawDataJson;
-            if (
-              raw?.dataType === EPrimeCloudSyncDataType.IndexedAccount &&
-              raw.payload.index === indexedAccount.index &&
-              normalizePublicAccountWalletXfp(raw.payload.walletXfp) ===
-                parsed.snapshot.wallet.xfp
-            ) {
-              name = normalizePublicAccountSnapshot({
-                ...parsed.snapshot,
-                account: { ...parsed.snapshot.account, name: raw.payload.name },
-              }).account.name;
-            }
+          }),
+          walletId,
+          index: parsed.snapshot.account.pathIndex,
+          name,
+          idHash: '',
+        };
+        const indexedItem = await indexedManager.getSyncItem({
+          syncCredential,
+          target: {
+            dataType: EPrimeCloudSyncDataType.IndexedAccount,
+            targetId: indexedAccount.id,
+            wallet: { ...wallet, avatarInfo: wallet.avatarInfo },
+            indexedAccount,
+          },
+        });
+        if (indexedItem && !indexedItem.isDeleted) {
+          const raw = (
+            await cloudSyncItemBuilder.decryptSyncItem({
+              item: { ...indexedItem },
+              syncCredential,
+            })
+          ).rawDataJson;
+          if (
+            raw?.dataType === EPrimeCloudSyncDataType.IndexedAccount &&
+            raw.payload.index === indexedAccount.index &&
+            normalizePublicAccountWalletXfp(raw.payload.walletXfp) ===
+              parsed.snapshot.wallet.xfp
+          ) {
+            name = normalizePublicAccountSnapshot({
+              ...parsed.snapshot,
+              account: { ...parsed.snapshot.account, name: raw.payload.name },
+            }).account.name;
           }
         }
       } catch (_error) {
@@ -1284,10 +1348,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
             syncCredential,
             snapshots: snaps,
             sourceItemsBySnapshotId: new Map(
-              snaps.map((s) => [
-                getPublicAccountSnapshotId(s),
-                { ...v4Item, isDeleted: action === 'delete' },
-              ]),
+              snaps.map((s) => [getPublicAccountSnapshotId(s), v4Item]),
             ),
             action,
             isCurrent,
@@ -1368,22 +1429,21 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
 
             // Replay IndexedAccount names/tombstones bundled inside wallet-accounts-v4.
             if (bundle.ia && isCurrent()) {
+              const iaTombstoneIndexes: number[] = [];
               for (const [idxStr, iaEntry] of Object.entries(bundle.ia)) {
                 if (!isCurrent()) break;
                 const index = Number(idxStr);
-                if (
-                  Number.isSafeInteger(index) &&
-                  index >= 0 &&
-                  !isWalletAccountsV4Tombstone(iaEntry)
-                ) {
-                  if (
+                if (Number.isSafeInteger(index) && index >= 0) {
+                  if (isWalletAccountsV4Tombstone(iaEntry)) {
+                    iaTombstoneIndexes.push(index);
+                  } else if (
                     typeof this.backgroundApi.serviceAccount
                       ?.setUniversalIndexedAccountName === 'function'
                   ) {
                     await this.backgroundApi.serviceAccount
                       .setUniversalIndexedAccountName({
                         indexedAccountId: undefined,
-                        cloudSyncSource: undefined,
+                        cloudSyncSource: v4Item,
                         index,
                         walletXfp: bundle.w.xfp,
                         name: iaEntry.n,
@@ -1395,20 +1455,77 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                   }
                 }
               }
+              if (iaTombstoneIndexes.length && isCurrent()) {
+                const latestAccounts =
+                  (await this.backgroundApi.localDb.getAllAccounts?.())
+                    ?.accounts ?? [];
+                const activeIndexedIds = new Set(
+                  latestAccounts
+                    .map((acc) => acc.indexedAccountId)
+                    .filter((id): id is string => Boolean(id)),
+                );
+                const emptyIndexedIdsToRemove: string[] = [];
+                for (const w of matchedWallets) {
+                  for (const index of iaTombstoneIndexes) {
+                    const indexedAccountId = accountUtils.buildIndexedAccountId(
+                      {
+                        walletId: w.id,
+                        index,
+                      },
+                    );
+                    if (!activeIndexedIds.has(indexedAccountId)) {
+                      const existingIa =
+                        await this.backgroundApi.localDb.getIndexedAccountSafe?.(
+                          { id: indexedAccountId },
+                        );
+                      if (existingIa) {
+                        emptyIndexedIdsToRemove.push(indexedAccountId);
+                      }
+                    }
+                  }
+                }
+                if (
+                  emptyIndexedIdsToRemove.length &&
+                  isCurrent() &&
+                  typeof this.backgroundApi.localDb.withTransaction ===
+                    'function'
+                ) {
+                  await this.backgroundApi.localDb
+                    .withTransaction(
+                      EIndexedDBBucketNames.account,
+                      async (tx) => {
+                        await this.backgroundApi.localDb.txRemoveRecords({
+                          tx,
+                          name: ELocalDBStoreNames.IndexedAccount,
+                          ids: emptyIndexedIdsToRemove,
+                        });
+                      },
+                    )
+                    .catch(() => undefined);
+                  indexedAccountsChanged = true;
+                }
+              }
             }
 
-            // Auto-migrate local-only active accounts (e.g. upgraded device whose
-            // local wallet already had accounts not yet present in cloud v4 bundle).
+            // Auto-migrate local-only active accounts & indexed account names
+            // (e.g. upgraded device whose local wallet already had accounts or
+            // custom indexed names not yet present in cloud v4 bundle).
             let migratedLocalAccounts = false;
             if (!localOnly && !foreignAccountsByWireId?.has(v4Item.id)) {
               const extraLocalEntries: Record<
                 string,
                 ReturnType<typeof snapshotToWalletAccountsV4Entry>['entry']
               > = {};
+              const extraLocalIaEntries: NonNullable<
+                IWalletAccountsV4Bundle['ia']
+              > = {};
               const migrationTime = Math.max(
                 Date.now(),
                 (v4Item.dataTime ?? 0) + 1,
               );
+              const allLocalIndexedAccounts =
+                (await this.backgroundApi.localDb.getAllIndexedAccounts?.())
+                  ?.indexedAccounts ?? [];
               for (const w of matchedWallets) {
                 const wAccounts = accountsByWalletId.get(w.id) ?? [];
                 for (const acc of wAccounts) {
@@ -1436,8 +1553,37 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                     }
                   }
                 }
+                for (const ia of allLocalIndexedAccounts) {
+                  if (
+                    ia.walletId === w.id &&
+                    Number.isSafeInteger(ia.index) &&
+                    ia.index >= 0
+                  ) {
+                    const idxKey = String(ia.index);
+                    if (
+                      !bundle.ia ||
+                      !Object.prototype.hasOwnProperty.call(bundle.ia, idxKey)
+                    ) {
+                      extraLocalIaEntries[idxKey] = {
+                        t: migrationTime,
+                        n: ia.name,
+                      };
+                    }
+                  }
+                }
               }
-              if (Object.keys(extraLocalEntries).length > 0 && isCurrent()) {
+              if (
+                (Object.keys(extraLocalEntries).length > 0 ||
+                  Object.keys(extraLocalIaEntries).length > 0) &&
+                isCurrent()
+              ) {
+                const mergedIa =
+                  bundle.ia || Object.keys(extraLocalIaEntries).length > 0
+                    ? {
+                        ...bundle.ia,
+                        ...extraLocalIaEntries,
+                      }
+                    : undefined;
                 const mergedBundle: IWalletAccountsV4Bundle = {
                   v: 4,
                   w: bundle.w,
@@ -1445,7 +1591,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                     ...bundle.a,
                     ...extraLocalEntries,
                   },
-                  ...(bundle.ia ? { ia: bundle.ia } : {}),
+                  ...(mergedIa ? { ia: mergedIa } : {}),
                 };
                 const { rawDataJson } =
                   buildWalletAccountsV4Record(mergedBundle);

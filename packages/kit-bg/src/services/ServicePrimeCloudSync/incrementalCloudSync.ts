@@ -28,15 +28,15 @@ import {
   isRetainedHardwareCloudCopy,
 } from './cloudSyncCheckUtils';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
-import {
-  PUBLIC_ACCOUNT_SNAPSHOT_PREFIX,
-  normalizePublicAccountSnapshotRecord,
-} from './publicAccountSnapshot';
+import { PUBLIC_ACCOUNT_SNAPSHOT_PREFIX } from './publicAccountSnapshot';
 import {
   type IWalletTieState,
   recordWalletTieProof,
 } from './publicAccountSnapshotWriteGuard';
-import { WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX } from './walletAccountsV4';
+import {
+  WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  parseAccountSnapshotOrV4Record,
+} from './walletAccountsV4';
 
 import type { IWalletNameDeferredObserver } from './CloudSyncFlowManager/CloudSyncFlowManagerBase';
 import type { CloudSyncFlowManagerWallet } from './CloudSyncFlowManager/CloudSyncFlowManagerWallet';
@@ -1071,7 +1071,7 @@ export async function probeAccountHandoffs(
           item: { ...item, rawData: '', rawDataJson: undefined },
           syncCredential,
         });
-        const { rawKey } = normalizePublicAccountSnapshotRecord(rawDataJson);
+        const { rawKey } = parseAccountSnapshotOrV4Record(rawDataJson);
         if (canContinue() && rawKey === previous.rawKey) {
           foreignAccountsByWireId.set(previous.id, { ...previous });
           collisionCandidates.push({ ...item, rawKey });

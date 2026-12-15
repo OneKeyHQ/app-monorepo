@@ -6,7 +6,11 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
-import type { ICloudSyncPayloadAccount } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
+import type {
+  ICloudSyncCredential,
+  ICloudSyncPayloadAccount,
+  ICloudSyncRawDataJson,
+} from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type {
   ICloudPublicAccountImpl,
   ICloudPublicAccountSnapshot,
@@ -19,13 +23,18 @@ import {
   getLocalPublicAccountWalletMatchKey,
   getPublicAccountWalletMatchKey,
   normalizePublicAccountSnapshot,
+  normalizePublicAccountSnapshotRecord,
 } from './publicAccountSnapshot';
 import {
   PUBLIC_ACCOUNT_CHAIN_POLICIES,
   isPublicAccountSnapshotImpl,
 } from './publicAccountSnapshotV2';
 
-import type { IDBAccount, IDBWallet } from '../../dbs/local/types';
+import type {
+  IDBAccount,
+  IDBCloudSyncItem,
+  IDBWallet,
+} from '../../dbs/local/types';
 
 export const WALLET_ACCOUNTS_V4_CAPABILITY = 'wallet-accounts-v4' as const;
 export const WALLET_ACCOUNTS_V4_RAW_KEY_PREFIX = 'wallet-accounts-v4 >> ';
@@ -708,4 +717,267 @@ export function mergeWalletAccountsV4Bundles(
     changedFromLocal,
     changedFromRemote,
   };
+}
+
+export type IParsedAccountSnapshotOrV4Record =
+  | {
+      kind: 'v4';
+      rawKey: string;
+      key: string;
+      accountId: string;
+      bundle: IWalletAccountsV4Bundle;
+      keyInfo: IWalletAccountsV4KeyInfo;
+    }
+  | {
+      kind: 'snapshot';
+      rawKey: string;
+      payload: ReturnType<
+        typeof normalizePublicAccountSnapshotRecord
+      >['payload'];
+      snapshot: ICloudPublicAccountSnapshot;
+    };
+
+/**
+ * Unified Account snapshot / wallet-accounts-v4 parser shared across scene
+ * replay, offline rawData encryption fill, mode-switch re-encryption, and
+ * hardware space key-rotation handoff verification.
+ */
+export function parseAccountSnapshotOrV4Record(
+  rawDataJson: unknown,
+): IParsedAccountSnapshotOrV4Record {
+  const rec = rawDataJson as { payload?: unknown } | undefined;
+  if (isWalletAccountsV4Payload(rec?.payload)) {
+    const { bundle, keyInfo } = parseWalletAccountsV4Record(rawDataJson);
+    return {
+      kind: 'v4',
+      rawKey: keyInfo.rawKey,
+      key: keyInfo.key,
+      accountId: keyInfo.accountId,
+      bundle,
+      keyInfo,
+    };
+  }
+  const parsed = normalizePublicAccountSnapshotRecord(rawDataJson);
+  return {
+    kind: 'snapshot',
+    rawKey: parsed.rawKey,
+    payload: parsed.payload,
+    snapshot: parsed.snapshot,
+  };
+}
+
+export function isWalletAccountsV4SyncItem(
+  item: Pick<IDBCloudSyncItem, 'dataType' | 'isDeleted' | 'rawKey'> | undefined,
+): boolean {
+  return Boolean(
+    item &&
+    item.dataType === EPrimeCloudSyncDataType.Account &&
+    !item.isDeleted &&
+    item.rawKey?.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX),
+  );
+}
+
+export async function readWalletAccountsV4BundleFromItem({
+  item,
+  syncCredential,
+  decryptSyncItem,
+}: {
+  item: IDBCloudSyncItem;
+  syncCredential: ICloudSyncCredential | undefined;
+  decryptSyncItem: (params: {
+    item: IDBCloudSyncItem;
+    syncCredential: ICloudSyncCredential;
+  }) => Promise<{ rawDataJson?: ICloudSyncRawDataJson }>;
+}): Promise<{
+  bundle: IWalletAccountsV4Bundle;
+  keyInfo: IWalletAccountsV4KeyInfo;
+} | null> {
+  try {
+    let raw: unknown;
+    if (item.rawData && !item.data) {
+      raw = JSON.parse(item.rawData);
+    } else if (item.data && syncCredential) {
+      raw = (
+        await decryptSyncItem({
+          item: { ...item, rawData: '', rawDataJson: undefined },
+          syncCredential,
+        })
+      ).rawDataJson;
+    }
+    if (!raw) return null;
+    return parseWalletAccountsV4Record(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function mergeTwoWalletAccountsV4Items({
+  localItem,
+  remoteItem,
+  syncCredential,
+  decryptSyncItem,
+  buildSyncItemFromRawDataJson,
+  requireChange,
+  mergedDataTime,
+}: {
+  localItem: IDBCloudSyncItem;
+  remoteItem: IDBCloudSyncItem;
+  syncCredential: ICloudSyncCredential;
+  decryptSyncItem: (params: {
+    item: IDBCloudSyncItem;
+    syncCredential: ICloudSyncCredential;
+  }) => Promise<{ rawDataJson?: ICloudSyncRawDataJson }>;
+  buildSyncItemFromRawDataJson: (params: {
+    key: string;
+    rawDataJson: ICloudSyncRawDataJson;
+    syncCredential: ICloudSyncCredential | undefined;
+    dataTime: number | undefined;
+  }) => Promise<IDBCloudSyncItem>;
+  requireChange: 'fromLocal' | 'fromRemote';
+  mergedDataTime: number;
+}): Promise<IDBCloudSyncItem | undefined> {
+  const localParsed = await readWalletAccountsV4BundleFromItem({
+    item: localItem,
+    syncCredential,
+    decryptSyncItem,
+  });
+  const remoteParsed = await readWalletAccountsV4BundleFromItem({
+    item: remoteItem,
+    syncCredential,
+    decryptSyncItem,
+  });
+  if (
+    !localParsed ||
+    !remoteParsed ||
+    localParsed.keyInfo.key !== remoteParsed.keyInfo.key
+  ) {
+    return undefined;
+  }
+  const { merged, changedFromLocal, changedFromRemote } =
+    mergeWalletAccountsV4Bundles(localParsed.bundle, remoteParsed.bundle);
+  if (requireChange === 'fromLocal' && !changedFromLocal) return undefined;
+  if (requireChange === 'fromRemote' && !changedFromRemote) return undefined;
+  const { keyInfo, rawDataJson } = buildWalletAccountsV4Record(merged);
+  const rebuilt = await buildSyncItemFromRawDataJson({
+    key: keyInfo.key,
+    rawDataJson,
+    syncCredential,
+    dataTime: mergedDataTime,
+  });
+  rebuilt.localSceneUpdated = false;
+  rebuilt.serverUploaded = false;
+  rebuilt.isDeleted = false;
+  if (rebuilt.data) rebuilt.rawData = '';
+  return rebuilt;
+}
+
+/**
+ * Coalesce multiple wallet-accounts-v4 sync items targeting the same wallet key
+ * within a single batch/transaction using CRDT bundle merging so multi-account
+ * creates/deletes and indexed-account updates never overwrite each other.
+ */
+export async function coalesceWalletAccountsV4Items({
+  items,
+  syncCredential,
+  decryptSyncItem,
+  buildSyncItemFromRawDataJson,
+}: {
+  items: IDBCloudSyncItem[];
+  syncCredential: ICloudSyncCredential | undefined;
+  decryptSyncItem: (params: {
+    item: IDBCloudSyncItem;
+    syncCredential: ICloudSyncCredential;
+  }) => Promise<{ rawDataJson?: ICloudSyncRawDataJson }>;
+  buildSyncItemFromRawDataJson: (params: {
+    key: string;
+    rawDataJson: ICloudSyncRawDataJson;
+    syncCredential: ICloudSyncCredential | undefined;
+    dataTime: number | undefined;
+  }) => Promise<IDBCloudSyncItem>;
+}): Promise<IDBCloudSyncItem[]> {
+  if (items.length <= 1) return items;
+
+  const v4IndicesById = new Map<string, number[]>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (isWalletAccountsV4SyncItem(item)) {
+      const list = v4IndicesById.get(item.id);
+      if (list) list.push(i);
+      else v4IndicesById.set(item.id, [i]);
+    }
+  }
+
+  let hasDuplicates = false;
+  for (const list of v4IndicesById.values()) {
+    if (list.length > 1) {
+      hasDuplicates = true;
+      break;
+    }
+  }
+  if (!hasDuplicates) return items;
+
+  const mergedByFirstIndex = new Map<number, IDBCloudSyncItem>();
+  const skipIndices = new Set<number>();
+
+  for (const indices of v4IndicesById.values()) {
+    if (indices.length > 1) {
+      let mergedBundle: IWalletAccountsV4Bundle | undefined;
+      let maxDataTime: number | undefined;
+      let allLocalSceneUpdated = true;
+      let allServerUploaded = true;
+      let matchedKeyInfo: IWalletAccountsV4KeyInfo | undefined;
+
+      for (const idx of indices) {
+        const candidate = items[idx];
+        if (typeof candidate.dataTime === 'number') {
+          maxDataTime =
+            maxDataTime === undefined
+              ? candidate.dataTime
+              : Math.max(maxDataTime, candidate.dataTime);
+        }
+        if (!candidate.localSceneUpdated) allLocalSceneUpdated = false;
+        if (!candidate.serverUploaded) allServerUploaded = false;
+
+        const parsed = await readWalletAccountsV4BundleFromItem({
+          item: candidate,
+          syncCredential,
+          decryptSyncItem,
+        });
+        if (parsed) {
+          matchedKeyInfo = parsed.keyInfo;
+          mergedBundle = mergedBundle
+            ? mergeWalletAccountsV4Bundles(mergedBundle, parsed.bundle).merged
+            : parsed.bundle;
+        }
+      }
+
+      if (mergedBundle && matchedKeyInfo) {
+        const { rawDataJson } = buildWalletAccountsV4Record(mergedBundle);
+        const rebuilt = await buildSyncItemFromRawDataJson({
+          key: matchedKeyInfo.key,
+          rawDataJson,
+          syncCredential,
+          dataTime: maxDataTime,
+        });
+        rebuilt.localSceneUpdated = allLocalSceneUpdated;
+        rebuilt.serverUploaded = allServerUploaded;
+        rebuilt.isDeleted = false;
+        if (rebuilt.data) {
+          rebuilt.rawData = '';
+        }
+        mergedByFirstIndex.set(indices[0], rebuilt);
+        for (let j = 1; j < indices.length; j += 1) {
+          skipIndices.add(indices[j]);
+        }
+      }
+    }
+  }
+
+  const result: IDBCloudSyncItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    if (!skipIndices.has(i)) {
+      result.push(mergedByFirstIndex.get(i) ?? items[i]);
+    }
+  }
+  return result;
 }

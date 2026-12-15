@@ -221,6 +221,10 @@ import {
   serializeQrWalletAirGapAccounts,
 } from '../../services/ServicePrimeCloudSync/qrWalletSyncUtils';
 import {
+  coalesceWalletAccountsV4Items,
+  isWalletAccountsV4SyncItem,
+} from '../../services/ServicePrimeCloudSync/walletAccountsV4';
+import {
   clearWalletLocalSecretEnvelopeIssue,
   getWalletLocalSecretEnvelopeIssue,
   hasWalletLocalSecretEnvelopeIssue,
@@ -12376,6 +12380,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                     source,
                     currentSource ?? undefined,
                   );
+              const isV4AggregateDeleteSource =
+                action === 'delete' &&
+                !source?.isDeleted &&
+                isWalletAccountsV4SyncItem(source);
               if (
                 !source ||
                 source.dataType !== EPrimeCloudSyncDataType.Account ||
@@ -12383,7 +12391,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
                 typeof source.dataTime !== 'number' ||
                 !Number.isFinite(source.dataTime) ||
                 source.dataTime <= 0 ||
-                source.isDeleted !== (action === 'delete') ||
+                (source.isDeleted !== (action === 'delete') &&
+                  !isV4AggregateDeleteSource) ||
                 !sourceStillMatches
               ) {
                 result.pending += 1;
@@ -13057,10 +13066,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         // Leave inaccessible tombstones intact and out of this upload.
         const replacedSyncKeys = new Set([
           ...deferredRestoreKeys,
-          ...Array.from(
-            explicitRestores.values(),
-            (restored) => restored.item.id,
-          ),
+          ...Array.from(explicitRestores.values())
+            .filter((restored) => !isWalletAccountsV4SyncItem(restored.item))
+            .map((restored) => restored.item.id),
         ]);
         const info = existingSyncItemsInfoResult000025394378263443374653;
         info.existingSyncItems = info.existingSyncItems.filter(
@@ -13128,6 +13136,24 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           });
           info.newSyncItems.push(...indexedInfo.newSyncItems);
           info.existingSyncItems.push(...indexedInfo.existingSyncItems);
+        }
+      }
+      if (!options.omitSync) {
+        const info = existingSyncItemsInfoResult000025394378263443374653;
+        const syncCredentialForCoalesce = options.offline
+          ? undefined
+          : await syncManager.getSyncCredential();
+        if (info.newSyncItems.length > 1) {
+          info.newSyncItems = await this.coalesceV4SyncItems(
+            info.newSyncItems,
+            syncCredentialForCoalesce,
+          );
+        }
+        if (info.existingSyncItems.length > 1) {
+          info.existingSyncItems = await this.coalesceV4SyncItems(
+            info.existingSyncItems,
+            syncCredentialForCoalesce,
+          );
         }
       }
     });
@@ -14408,7 +14434,59 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         }
       }
     }
-    return uniqBy(items, (item) => item.id);
+    const coalesced = await this.coalesceV4SyncItems(items, syncCredential);
+    return uniqBy(coalesced, (item) => item.id);
+  }
+
+  private async coalesceV4SyncItems(
+    items: IDBCloudSyncItem[],
+    syncCredential: ICloudSyncCredential | undefined,
+  ): Promise<IDBCloudSyncItem[]> {
+    return coalesceWalletAccountsV4Items({
+      items,
+      syncCredential,
+      decryptSyncItem: (params) => cloudSyncItemBuilder.decryptSyncItem(params),
+      buildSyncItemFromRawDataJson: (params) =>
+        cloudSyncItemBuilder.buildSyncItemFromRawDataJson(params),
+    });
+  }
+
+  private async buildIndexedAccountDeletionSyncItems(
+    indexedAccounts: IDBIndexedAccount[],
+    prepareCloud: boolean,
+  ): Promise<{
+    items: IDBCloudSyncItem[];
+    syncCredential: ICloudSyncCredential | undefined;
+  }> {
+    if (!prepareCloud || !indexedAccounts.length) {
+      return { items: [], syncCredential: undefined };
+    }
+    const syncService = this.backgroundApi?.servicePrimeCloudSync;
+    const indexedManager = syncService?.syncManagers?.indexedAccount;
+    if (!syncService || !indexedManager) {
+      return { items: [], syncCredential: undefined };
+    }
+    const syncCredential = await indexedManager
+      .getSyncCredential()
+      .catch(() => undefined);
+    const requestedAt = this.getLocalCloudMutationTime();
+    const items: IDBCloudSyncItem[] = [];
+    for (const indexedAccount of indexedAccounts) {
+      try {
+        const item = await indexedManager.buildSyncItemByDBQuery({
+          dbRecord: indexedAccount,
+          isDeleted: true,
+          dataTime: requestedAt,
+          syncCredential,
+        });
+        if (item) {
+          items.push(item);
+        }
+      } catch {
+        // Best-effort tombstone preparation.
+      }
+    }
+    return { items, syncCredential };
   }
 
   private startPublicAccountDeletionSyncDebounced = debounce(
@@ -14774,8 +14852,22 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         }),
         prepareCloud,
       );
+    const {
+      items: indexedDeletionItems,
+      syncCredential: indexedDeletionCredential,
+    } = await this.buildIndexedAccountDeletionSyncItems(
+      indexedAccounts,
+      prepareCloud,
+    );
+    const mergedDeletionItems = uniqBy(
+      await this.coalesceV4SyncItems(
+        [...publicAccountDeletionItems, ...indexedDeletionItems],
+        indexedDeletionCredential,
+      ),
+      (item) => item.id,
+    );
     const wroteCloud = await this.withPublicAccountDeletionTransaction(
-      publicAccountDeletionItems,
+      mergedDeletionItems,
       async (tx) => {
         await this.txRemoveRecords({
           tx,
@@ -14839,9 +14931,23 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         }),
         prepareCloud,
       );
+    const {
+      items: indexedDeletionItems,
+      syncCredential: indexedDeletionCredential,
+    } = await this.buildIndexedAccountDeletionSyncItems(
+      indexedAccount ? [indexedAccount] : [],
+      prepareCloud,
+    );
+    const mergedDeletionItems = uniqBy(
+      await this.coalesceV4SyncItems(
+        [...publicAccountDeletionItems, ...indexedDeletionItems],
+        indexedDeletionCredential,
+      ),
+      (item) => item.id,
+    );
 
     const wroteCloud = await this.withPublicAccountDeletionTransaction(
-      publicAccountDeletionItems,
+      mergedDeletionItems,
       async (tx) => {
         await this.txRemoveRecords({
           tx,
