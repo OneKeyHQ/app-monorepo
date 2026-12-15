@@ -35,6 +35,7 @@ import { InviteTabContent } from '@onekeyhq/kit/src/views/ReferFriends/pages/Inv
 import { useInviteValueSummary } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/InviteValueLine';
 import { LogoutButton } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/LogoutButton';
 import { ReferralJobTabs } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ReferralJobTabs';
+import { ReferralTabCrossLinkFooter } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ReferralTabCrossLink';
 import { RulesButton } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/RulesButton';
 import { ScrollEdgeFade } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ScrollEdgeFade';
 import type { IScrollEdgeFadeControl } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/components/ScrollEdgeFade';
@@ -48,6 +49,7 @@ import {
   type IReferralPageTab,
   IS_BENEFITS_TAB_ENABLED,
 } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/referralPageTab';
+import { useReferralTabCopy } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/referralTabCopy';
 import { useReferralPageTab } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/useReferralPageTab';
 import { useReferralTabSwitch } from '@onekeyhq/kit/src/views/ReferFriends/pages/InviteReward/useReferralTabSwitch';
 import {
@@ -387,6 +389,7 @@ function InviteRewardPage() {
   const isInviteTab = activeTab === EReferralPageTab.invite;
   const { setActiveTab, openPerks, openInvite } =
     useReferralTabSwitch(activeTab);
+  const tabCopy = useReferralTabCopy();
 
   useFocusEffect(
     useCallback(() => {
@@ -508,6 +511,9 @@ function InviteRewardPage() {
 
   const showInviteFooter =
     platformEnv.isNative && isInviteTab && Boolean(summaryInfo?.inviteUrl);
+  // Compact headers fold the tabs into the title, so Perks pins its link to
+  // the invite tab instead of ending its content with it.
+  const showPerksFooter = !isInviteTab && isCompactHeader;
 
   let body: ReactNode;
   if (isInviteTab && isFetching) {
@@ -559,7 +565,7 @@ function InviteRewardPage() {
           {isInviteTab ? null : (
             <MyRewardsContent
               entry={route.params?.perksEntry ?? 'route'}
-              onOpenInvite={openInvite}
+              onOpenInvite={showPerksFooter ? undefined : openInvite}
             />
           )}
         </Page.Container>
@@ -630,6 +636,16 @@ function InviteRewardPage() {
           levelDetail={levelDetail}
           backgroundColor={pageCanvas.backgroundColor}
         />
+      ) : null}
+      {showPerksFooter ? (
+        <Page.Footer>
+          <ReferralTabCrossLinkFooter
+            testID="refer-friends-to-invite-link"
+            prompt={tabCopy.toInvitePrompt}
+            action={tabCopy.toInviteAction}
+            onPress={openInvite}
+          />
+        </Page.Footer>
       ) : null}
     </Page>
   );

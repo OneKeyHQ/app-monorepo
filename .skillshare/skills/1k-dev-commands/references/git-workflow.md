@@ -3,7 +3,7 @@
 ## Branch Management
 - **Main branch**: `x` - This is the primary development branch
 - **Workflow**: `x` → create feature branch → develop → PR back to `x`
-- Do not use `onekey`, `master`, or `main` as the base branch - always use `x`
+- For bundle PRs, target the verified `release/v*` branch using [release branch detection](../../1k-bundle-release/SKILL.md#release-branch-detection-shared).
 - **NEVER** work directly on the `x` branch → ALWAYS create feature branches
 
 ## Branch Naming
@@ -40,41 +40,75 @@ Follow the same format as commit messages:
 
 ### Creating a Feature Branch
 ```bash
-git checkout x
-git pull origin x
-git checkout -b feat/my-new-feature
+git fetch origin x
+git checkout -b feat/my-new-feature origin/x
 ```
 
 ### Committing Changes
 
-**Option 1: Use /commit command (Recommended)**
+Inspect `git status --short`, `git diff` and `git diff --cached` before staging.
+Identify every intended file and hunk, including in files that already contain
+unrelated staged hunks. If the original index contains unrelated staged
+changes, use a fresh detached worktree at the reviewed `HEAD` to assemble,
+validate and commit the intended changes. Leave the original worktree and its
+index intact.
+
+For a mixed index, transfer only the intended file changes and hunks. To select
+mixed hunks interactively, apply the candidate changes to the isolated worktree
+without staging them and use `git add -p` there. Review its staged diff and
+capture that selection as a binary patch. If the isolated worktree now has
+unselected content, carry only the staged patch into a fresh detached worktree
+for validation and commit. Preserve the reviewed base commit across both steps.
+
+Use isolation also when unstaged or untracked content could affect validation
+or be changed by auto-fixes, including when its effect is uncertain. This
+includes related unstaged hunks and dependencies in other files. If the original
+index contains only reviewed changes, it can supply the staged patch directly.
+
+Capture the reviewed index using
+`git diff --cached --binary --full-index --no-ext-diff --no-textconv --no-renames HEAD --`.
+Apply it with `git apply --index` in the fresh validation worktree and verify
+its staged diff matches the captured patch. Use dependencies for its lockfile
+and isolate mutable caches.
+
+Run `yarn agent:check --profile commit` in that snapshot, or in the original
+worktree when its validation inputs already match an index containing only
+intended changes. If checks apply auto-fixes, review and stage only approved
+fixes in the selected index. Recreate the snapshot and rerun validation whenever
+the index changes or auto-fixes cause the checked worktree to differ from the
+index. Stop if the exact snapshot fails.
+
+Immediately before committing, confirm that `HEAD` and the staged binary diff
+still match the validated snapshot. Commit in the worktree with that index and
+record the full commit SHA. Verify its tree and parent against the validated
+snapshot. For an isolated commit, record the
+original intended feature branch before detaching and retain a local ref for the
+verified result before removing the worktree.
+
 ```bash
-/commit
-```
-The `/commit` command should run `yarn agent:check --profile commit` and create a well-formatted commit message.
-
-**Option 2: Manual commit with pre-checks**
-```bash
-# Stage your changes
-git add .
-
-# Run pre-commit checks (MANDATORY)
-yarn agent:check --profile commit
-
-# If checks pass, commit
 git commit -m "feat: add user profile page"
 ```
 
-**IMPORTANT**:
-- NEVER commit code that fails linting or TypeScript compilation
-- Pre-commit checks are mandatory as specified in CLAUDE.md
-- The `/commit` command handles this automatically
-
 ### Pushing and Creating PR
+
+Use the [shared release tool preflight](../../1k-bundle-release/SKILL.md#release-tools-shared)
+before committing changes that will be published. Follow the
+[create-PR publication workflow](../../1k-create-pr/SKILL.md#6-verify-the-remote-branch)
+for verified remote identity, divergence, authorization and existing PR checks.
+
+For an isolated commit, run the read-only verifier from the worktree whose `HEAD`
+is the verified commit. If that worktree was removed, open a detached worktree
+from the retained ref and verify its full SHA. Pass the original feature branch
+as `HEAD_BRANCH` and the full validated commit as `expected_sha`.
+
 ```bash
-git push -u origin feat/my-new-feature
-# Then create PR via GitHub UI or gh CLI
+bash "$RELEASE_TOOLS_DIR/verify-release-branch.sh" \
+  "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" \
+  "$expected_sha" "$PUSH_URL" "${EXISTING_PR_URL:-}"
 ```
+
+Create the PR from the verified remote branch only after its remote SHA
+matches `expected_sha`. Keep the original branch tip, index and worktree intact.
 
 ### Rebasing on Latest x
 ```bash

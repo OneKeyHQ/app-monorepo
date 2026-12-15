@@ -184,6 +184,7 @@ export type IDecodedTx = {
   originalTxId?: string; // for ton
 
   // for signature confirm page display
+  showRawTxOnConfirm?: boolean;
   txDisplay?: ISignatureConfirmDisplay;
   txParseType?: EParseTxType;
   txABI?: ITransactionData;
@@ -231,6 +232,8 @@ export type IDecodedTxTransferInfo = {
   shieldedFrom?: IDecodedTxShieldedEndpoint;
   shieldedTo?: IDecodedTxShieldedEndpoint;
   amount: string;
+  // Gross amount of a verified self-transfer, used only on the confirmation screen.
+  selfTransferDisplayAmount?: string;
   // Original indexer quantity, before applying a display multiplier.
   rawAmount?: string;
   icon: string;

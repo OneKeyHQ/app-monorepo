@@ -150,7 +150,8 @@ jobs:
             .github/scripts/check-ci-budget.node-test.js \
             .github/scripts/ci-budget-gate.node-test.js \
             .github/scripts/mobile-release.node-test.js \
-            .github/scripts/detect-dev-artifacts.node-test.js
+            .github/scripts/detect-dev-artifacts.node-test.js \
+            .github/scripts/resolve-mobile-dev-shell.node-test.js
           node_modules/.bin/sentry-cli --version
           yarn workspace @onekeyhq/desktop exec electron-builder --version
 
@@ -182,7 +183,23 @@ jobs:
         if: steps.lint-scope.outputs.run_app_update_formal == 'true'
         run: bash packages/shared/src/appUpdate/formal/verify-tla.sh
 
-      # Runs, in order: tsc (tsgo) -> standard oxlint pass + oxfmt -> type-aware
+      # A depth-2 checkout has only the two parents of the synthetic merge.
+      # Pin both SHAs and paginate the comparison, including merge commits.
+      - name: Read PR commit signatures
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$HEAD_SHA?per_page=100" |
+            jq -c '{
+              total: .total_commits,
+              commits: [.commits[] | {sha, verified: .commit.verification.verified, reason: .commit.verification.reason}]
+            }' > "$RUNNER_TEMP/commit-signatures.jsonl"
+
+      # Runs, in order: commit signatures -> tsc (tsgo) -> standard oxlint pass + oxfmt -> type-aware
       # oxlint pass -> lightweight concurrent checks. No ONEKEY_OXLINT_PASS or
       # ONEKEY_LINT_SKIP_TSC override, so this is the full local `yarn lint`.
       - name: Run lint
@@ -215,11 +232,13 @@ jobs:
         if: steps.lint-scope.outputs.run_dev_script_tests == 'true'
         run: >-
           node --test
+          .github/scripts/commit-signatures-workflow.node-test.js
           development/scripts/command-batches.node-test.js
           development/scripts/fonts-sync.node-test.js
           development/scripts/review-score-gate.node-test.js
           development/scripts/run-ios-account-switch-heating-repro.node-test.js
           development/scripts/tamagui-animation-initial-style.node-test.js
+          development/lint/commit-signatures.node-test.js
           development/lint/eslint.node-test.js
           development/lint/background-api-contract.node-test.js
           development/lint/test-integrity.node-test.js

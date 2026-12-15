@@ -71,6 +71,7 @@ export default function WebViewModal() {
     hashRouteQueryParams,
     redirectExternalNavigation,
     hideHeaderRight,
+    pullToRefreshEnabled,
     enableDappBridge,
     disableBridge,
   } = route.params;
@@ -451,6 +452,7 @@ export default function WebViewModal() {
         ) : (
           <WebViewComponent
             disableBridge={disableBridge}
+            pullToRefreshEnabled={pullToRefreshEnabled}
             onWebViewRef={(ref) => ref && setWebViewRef(ref)}
             src={url}
             mediaPermissionWhitelist={fiatPaySiteWhitelist}

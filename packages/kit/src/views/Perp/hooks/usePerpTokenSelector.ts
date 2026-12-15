@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { debounce } from 'lodash';
+import { debounce, isEqual } from 'lodash';
 
 import {
   usePerpsTokenSearchAliasesAtom,
@@ -48,6 +48,12 @@ export interface IPerpTokenSelectorReturn {
 
 let lastRefreshTradingMetaTime = 0;
 
+// The bg returns a fresh copy on every read. Keeping the old reference when the
+// content is unchanged stops each selector open from re-sorting the whole list.
+export function keepPerpTokenSelectorValueIfEqual<T>(prev: T, next: T): T {
+  return isEqual(prev, next) ? prev : next;
+}
+
 function normalizeSearchQuery(query: string) {
   return query.trim().slice(0, 64);
 }
@@ -81,8 +87,15 @@ export function usePerpTokenSelector() {
       backgroundApiProxy.serviceHyperliquid.getTradingUniverse(),
       backgroundApiProxy.serviceHyperliquid.getTokenSearchAliases(),
     ]);
-    setUniverse(universesByDex ?? []);
-    if (tokenSearchAliases !== undefined) setAliases(tokenSearchAliases);
+    const nextUniverse = universesByDex ?? [];
+    setUniverse((prev) =>
+      keepPerpTokenSelectorValueIfEqual(prev, nextUniverse),
+    );
+    if (tokenSearchAliases !== undefined) {
+      setAliases((prev) =>
+        keepPerpTokenSelectorValueIfEqual(prev, tokenSearchAliases),
+      );
+    }
   }, [setAliases, setUniverse]);
 
   useEffect(() => {

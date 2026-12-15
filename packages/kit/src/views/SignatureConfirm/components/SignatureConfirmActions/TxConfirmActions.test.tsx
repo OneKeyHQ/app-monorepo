@@ -267,7 +267,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm', () => ({
   ],
   useIsGasAccountSubmitResultUnknown: (txUuid?: string) =>
     mockLatchedTxUuids.has(txUuid ?? ''),
-  useMegafuelEligibleAtom: () => [{}],
   useUnsignedTxsAtom: () => [mockUnsignedTxs],
   useNativeTokenInfoAtom: () => [{ isLoading: false }],
   usePayWithTokenInfoAtom: () => [{ enabled: false }],

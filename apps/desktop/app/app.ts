@@ -57,7 +57,10 @@ import {
 } from '@onekeyhq/shared/src/consts/appMenuConsts';
 import { DESKTOP_WEBVIEW_OVERLAY_PARTITION } from '@onekeyhq/shared/src/consts/desktopWebviewPartitions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { makeIpcSafeError } from '@onekeyhq/shared/src/errors/utils/electronIpcError';
+import {
+  DESKTOP_API_UNTRUSTED_SENDER_MESSAGE,
+  makeIpcSafeError,
+} from '@onekeyhq/shared/src/errors/utils/electronIpcError';
 import { sanitizeTrezorThpModuleLogData } from '@onekeyhq/shared/src/hardware/trezorThpLogRedact';
 import { resolveDesktopCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
@@ -790,6 +793,15 @@ const { softRestartRenderer, isSoftRestarting } = createSoftRestartRenderer({
   getProcessMas: () => process.mas,
 });
 
+function setRecoveryAsMainWindow(recoveryWindow: BrowserWindow) {
+  setMainWindow(recoveryWindow);
+  recoveryWindow.once('closed', () => {
+    if (getMainWindow() === recoveryWindow) {
+      setMainWindow(null);
+    }
+  });
+}
+
 async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   await trezorBleWindowCleanup;
   if (bleQuitStarted) return null;
@@ -825,17 +837,13 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     logger,
     appVersion: currentAppVersion,
     bootFailCount,
-    createRecoveryWindow,
+    createRecoveryWindow: () =>
+      createRecoveryWindow({ reason: 'boot-threshold' }),
   });
   bootFailCount = bootFailRecovery.bootFailCount;
   const recoveryWin = bootFailRecovery.recoveryWindow;
   if (recoveryWin) {
-    setMainWindow(recoveryWin);
-    recoveryWin.on('closed', () => {
-      if (getMainWindow() === recoveryWin) {
-        setMainWindow(null);
-      }
-    });
+    setRecoveryAsMainWindow(recoveryWin);
     return recoveryWin;
   }
 
@@ -1109,6 +1117,19 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       isSoftRestarting,
       setAppReady: (ready) => {
         isAppReady = ready;
+      },
+      onReloadLimitReached: (crashedWindow) => {
+        if (getMainWindow() !== crashedWindow) return;
+        const recoveryWindow = createRecoveryWindow({
+          reason: 'renderer-crash',
+          selectedOta:
+            !isLocalUnpacked && !isDev && !isPerfCiMode && bundleIndexHtmlPath
+              ? bundleData
+              : undefined,
+        });
+        setRecoveryAsMainWindow(recoveryWindow);
+        crashedWindow.destroy();
+        showMainWindow();
       },
     }),
   );
@@ -1425,9 +1446,7 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
           '[DESKTOP_API_CALL] Rejected call from non-main renderer',
           senderId,
         );
-        throw new OneKeyLocalError(
-          'DESKTOP_API_CALL is only allowed from the main window',
-        );
+        throw new OneKeyLocalError(DESKTOP_API_UNTRUSTED_SENDER_MESSAGE);
       }
       const { module, method, params } = payload;
       if (!allowedModules.has(module)) {
@@ -2703,6 +2722,7 @@ function reportWatchdogToSentry(params: {
   cpuTrend?: number[];
   episodeEscalated?: boolean;
 }) {
+  if (params.reason === 'sustained-high-cpu-mild') return;
   try {
     const { captureMessage, setContext } = require('@sentry/electron/main') as {
       captureMessage: (msg: string, level?: string) => void;

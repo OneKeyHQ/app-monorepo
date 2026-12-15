@@ -56,6 +56,10 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   priceDecimalPlaces?: number;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
   isMobileLayout: boolean;
+  /** The price of the last trade, which liquidation maps measure from. */
+  lastTradedPrice?: number;
+  /** The pointer over the canvas, which liquidation maps follow. */
+  liquidationMapPointer?: { x: number; y: number } | null;
   mainSeriesLabel?: string;
   points: IMarketTokenKLineDataPoint[];
   pinnedPriceRange: ITradingViewNativePriceRange | null;
@@ -101,6 +105,8 @@ export function drawTradingViewNativeCanvasChart({
   priceDecimalPlaces,
   indicatorSeries,
   isMobileLayout,
+  lastTradedPrice,
+  liquidationMapPointer,
   mainSeriesLabel,
   points,
   pinnedPriceRange,
@@ -162,6 +168,8 @@ export function drawTradingViewNativeCanvasChart({
     height,
     indicatorSeries,
     isMobileLayout,
+    lastTradedPrice,
+    liquidationMapPointer,
     mainSeriesLabel,
     measureTextWidth: (text, font) => {
       context.font = getTradingViewNativeCanvasFont(

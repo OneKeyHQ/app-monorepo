@@ -127,7 +127,7 @@ versionName "9906.17.2"
 
 ### Step 4: Commit and Push
 
-Run the validation checklist below and stage only the test-build configuration files. Commit and push the test branch only as authorized.
+Run the validation checklist below and stage only the test-build configuration files. Follow the [commit workflow](../../../1k-dev-commands/references/git-workflow.md#committing-changes), including `yarn agent:check --profile commit` and review of auto-fixes. Commit and push the test branch only as authorized.
 
 ```bash
 git commit -m "chore: prepare upgrade test 9906.17.2 build ${BUILD_NUMBER}"

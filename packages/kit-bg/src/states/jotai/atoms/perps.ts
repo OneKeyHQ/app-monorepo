@@ -813,6 +813,9 @@ export interface IPerpsAccountDisplayReadyAtom {
   summaryReady: boolean;
   statusReady: boolean;
 }
+// The read runs on every summary / account value push; hand back the previous
+// object while the flags are unchanged so subscribers do not re-render.
+let lastPerpsAccountDisplayReady: IPerpsAccountDisplayReadyAtom | undefined;
 export const {
   target: perpsAccountDisplayReadyAtom,
   use: usePerpsAccountDisplayReadyAtom,
@@ -848,11 +851,20 @@ export const {
       statusInfo?.accountAddress?.toLowerCase() === activeAddress,
     );
 
-    return {
+    const prev = lastPerpsAccountDisplayReady;
+    if (
+      prev?.accountResolved === accountResolved &&
+      prev.summaryReady === summaryReady &&
+      prev.statusReady === statusReady
+    ) {
+      return prev;
+    }
+    lastPerpsAccountDisplayReady = {
       accountResolved,
       summaryReady,
       statusReady,
     };
+    return lastPerpsAccountDisplayReady;
   },
 });
 
@@ -968,6 +980,33 @@ export const {
 } = globalAtom<IPerpsActiveAssetDataAtom>({
   name: EAtomNames.perpsActiveAssetDataAtom,
   initialValue: undefined,
+});
+
+// activeAssetData is pushed with every mark price change (markPx,
+// maxTradeSzs); this keeps the previous tuple while availableToTrade itself
+// is unchanged, for subscribers that only show the available amount.
+let lastPerpsActiveAssetAvailableToTrade: IPerpsActiveAssetAvailableToTrade;
+export type IPerpsActiveAssetAvailableToTrade =
+  | IPerpsActiveAssetData['availableToTrade']
+  | undefined;
+export const {
+  target: perpsActiveAssetAvailableToTradeAtom,
+  use: usePerpsActiveAssetAvailableToTradeAtom,
+} = globalAtomComputedR<IPerpsActiveAssetAvailableToTrade>({
+  read: (get) => {
+    const next = get(perpsActiveAssetDataAtom.atom())?.availableToTrade;
+    const prev = lastPerpsActiveAssetAvailableToTrade;
+    if (
+      next &&
+      prev &&
+      next.length === prev.length &&
+      next.every((value, index) => value === prev[index])
+    ) {
+      return prev;
+    }
+    lastPerpsActiveAssetAvailableToTrade = next;
+    return next;
+  },
 });
 
 const twapMarkPriceAtom = globalAtomComputedR<string | undefined>({
@@ -1271,6 +1310,24 @@ export type IPerpsLastAdvancedOrderType = ETriggerOrderType | 'scale' | 'twap';
 
 export type IPerpsChartPosition = 'top' | 'bottom' | 'hidden';
 
+/**
+ * How the chart's liquidation map draws, as its settings panel leaves it.
+ * Fields left out take their defaults.
+ */
+export interface IPerpsLiquidationMapSettings {
+  layout?: 'dock' | 'rail' | 'axis' | 'ribbons';
+  side?: 'left' | 'right';
+  /** Grid steps per bar, or `auto` to fit the zoom. */
+  grouping?: 'auto' | number;
+  cumulative?: boolean;
+  cumulativeStyle?: 'line' | 'area';
+  /** How far dock bars reach into the chart, in percent of its width. */
+  widthPercent?: number;
+  tooltip?: boolean;
+  whatIf?: boolean;
+  changes?: boolean;
+}
+
 export interface IPerpsCustomSettings {
   // Numbers are dismissal timestamps; booleans are legacy records.
   dismissedRecallBanners?: Record<string, boolean | number>;
@@ -1287,6 +1344,15 @@ export interface IPerpsCustomSettings {
   showLiquidationLine?: boolean;
   // Unset means enabled.
   enableChartQuickOrder?: boolean;
+  // Liquidation map on the chart. Off unless switched on, and only offered
+  // in dev mode while it draws mock data.
+  showLiquidationMap?: boolean;
+  liquidationMapSettings?: IPerpsLiquidationMapSettings;
+  // The provider's publishable key (`pk_…`) the user entered for the map. It
+  // is public by design and bound to the page origins registered for it; a
+  // secret key (`sk_…`) is never stored. With it the web app draws the live
+  // map instead of sample data.
+  liquidationMapPublishableKey?: string;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   simpleMarketChartMode?: 'line' | 'candles';
