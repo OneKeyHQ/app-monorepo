@@ -9,6 +9,7 @@
 // must format its zero total through the same currency-aware path as the
 // ready state.
 
+import { createContext, useContext } from 'react';
 import type { KeyboardEventHandler, ReactNode } from 'react';
 
 type IBoxProps = {
@@ -21,6 +22,9 @@ type IBoxProps = {
 let mockPortfolioView: IPerpsHomeView | undefined;
 const mockValueSettings = { hideValue: false };
 const mockMedia = { gtMd: false };
+const mockHideValue = createContext(false);
+const mockWide = createContext(false);
+const mockSplit = createContext(false);
 const mockActiveAccount: { account?: { id: string } } = {};
 const mockGetDeriveType = jest.fn();
 const mockNavigate = jest.fn<void, unknown[]>();
@@ -93,8 +97,8 @@ jest.mock('@onekeyhq/components', () => {
         navigate: (...args: unknown[]) => mockNavigate(...args),
       },
     },
-    useIsSplitMainActive: () => mockSplitMain,
-    useMedia: () => mockMedia,
+    useIsSplitMainActive: () => useContext(mockSplit),
+    useMedia: () => ({ gtMd: useContext(mockWide) }),
     useScrollContentTabBarOffset: () => 0,
   };
 });
@@ -183,14 +187,22 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useCurrencyPersistAtom: () => [{ currencyMap: {} }],
   usePerpsCustomSettingsAtom: () => [{ hideSmallSpotHoldings: false }],
   useSettingsPersistAtom: () => [mockSettings],
-  useSettingsValuePersistAtom: () => [mockValueSettings],
+  useSettingsValuePersistAtom: () => [{ hideValue: useContext(mockHideValue) }],
 }));
 jest.mock('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource', () => ({
   EPerpPageEnterSource: {},
   setPerpPageEnterSource: jest.fn(),
 }));
 jest.mock('../components/HomeScrollView', () => ({
-  HomeScrollView: ({ children }: IBoxProps) => <>{children}</>,
+  HomeScrollView: ({ children }: IBoxProps) => (
+    <mockHideValue.Provider value={mockValueSettings.hideValue}>
+      <mockWide.Provider value={mockMedia.gtMd}>
+        <mockSplit.Provider value={mockSplitMain}>
+          {children}
+        </mockSplit.Provider>
+      </mockWide.Provider>
+    </mockHideValue.Provider>
+  ),
 }));
 jest.mock('../components/PullToRefresh', () => ({
   PullToRefresh: () => null,
