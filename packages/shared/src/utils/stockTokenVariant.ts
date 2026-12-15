@@ -37,11 +37,7 @@ function pickTradableStockTokenVariant(
   );
 }
 
-/**
- * Order: the issuer the user last picked by hand, then bStocks, then the
- * backend default or list order. Variants that cannot trade are skipped.
- */
-export function getDefaultStockTokenVariant(
+function pickStockTokenVariantByIssuerOrder(
   items: IMarketStockTokenVariant[],
   defaultTokenId?: string,
   preferredIssuer?: string,
@@ -57,6 +53,46 @@ export function getDefaultStockTokenVariant(
     if (picked) return picked;
   }
   return pickTradableStockTokenVariant(items, defaultTokenId);
+}
+
+/**
+ * Order: the issuer the user last picked by hand, then bStocks, then the
+ * backend default or list order. Variants that cannot trade are skipped.
+ *
+ * `fundedNetworkIds` names the networks where the account already holds
+ * enough of a pay token to buy a stock. When any tradable variant
+ * lives on one, the same order is applied to those variants alone, so the
+ * default lands where the user can buy without bridging first. Leave it out
+ * for identities that must not depend on the account, such as a watchlist
+ * entry.
+ */
+export function getDefaultStockTokenVariant(
+  items: IMarketStockTokenVariant[],
+  defaultTokenId?: string,
+  preferredIssuer?: string,
+  fundedNetworkIds?: ReadonlySet<string>,
+) {
+  if (fundedNetworkIds?.size) {
+    const picked = pickStockTokenVariantByIssuerOrder(
+      items.filter((item) => fundedNetworkIds.has(item.networkId)),
+      defaultTokenId,
+      preferredIssuer,
+    );
+    if (picked) return picked;
+  }
+  return pickStockTokenVariantByIssuerOrder(
+    items,
+    defaultTokenId,
+    preferredIssuer,
+  );
+}
+
+// The stable coins a stock is bought with. A network counts as funded only
+// through these, since they are the only tokens the Pay row offers.
+const STOCK_PAY_TOKEN_SYMBOLS = new Set(['USDC', 'USDT']);
+
+export function isStockPayTokenSymbol(symbol: string | undefined) {
+  return STOCK_PAY_TOKEN_SYMBOLS.has(symbol?.toUpperCase() ?? '');
 }
 
 export function isPreferredStockTokenVariant(

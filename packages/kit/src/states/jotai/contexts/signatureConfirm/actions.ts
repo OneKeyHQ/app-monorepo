@@ -183,6 +183,7 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isLoading: boolean;
         info: IToken | undefined;
         price?: number;
+        priceCurrency?: string;
       },
     ) => {
       set(nativeTokenInfoAtom(), payload);
@@ -198,6 +199,7 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isInsufficientTokenBalance?: boolean;
         fillUpTokenBalance?: string;
         isSubmitting?: boolean;
+        isSubsidyLoginPending?: boolean;
         isSendNativeTokenOnly?: boolean;
         fillUpNativeBalance?: string;
         maxFeeNative?: string;

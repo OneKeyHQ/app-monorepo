@@ -18,6 +18,7 @@ import {
   buildAprText,
   formatRewardText,
 } from '@onekeyhq/kit/src/views/Earn/components/AprText.utils';
+import { useCanOpenEarnOffersPanel } from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { IMarketTokenDetail as IMarketTokenDetailV2 } from '@onekeyhq/shared/types/marketV2';
@@ -411,6 +412,7 @@ export function TopCoinsOverviewContent({
   const symbol = assetDetail?.asset.symbol ?? tokenDetail?.symbol ?? '';
   const about = assetDetail?.about?.trim();
   const earnProtocol = earnAsset?.protocols[0];
+  const useOffersPanel = useCanOpenEarnOffersPanel();
   // Earn opens once the protocols are read: presses meanwhile would stack
   // more windows
   const isOpeningEarnRef = useRef(false);
@@ -420,10 +422,14 @@ export function TopCoinsOverviewContent({
       return;
     }
     isOpeningEarnRef.current = true;
-    void openTopCoinsEarn({ navigation, earnAsset }).finally(() => {
+    void openTopCoinsEarn({
+      navigation,
+      earnAsset,
+      useOffersPanel,
+    }).finally(() => {
       isOpeningEarnRef.current = false;
     });
-  }, [earnAsset, navigation]);
+  }, [earnAsset, navigation, useOffersPanel]);
 
   if (isAssetDetailLoading && !assetDetail && !tokenDetail) {
     return (

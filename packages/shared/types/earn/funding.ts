@@ -55,8 +55,9 @@ export type IEarnSwapRecoverySide = {
 
 export type IEarnFundingReceipt = { scope: string; txId: string };
 
-// A hash that replaced a submitted transaction from History (a speed-up, or
-// a cancel that only moves the nonce on). The chain runs one of them (PR-30)
+// Another hash of a submitted send: one that replaced it from History (a
+// speed-up, or a cancel that only moves the nonce on), or a second one the
+// wallet reported for it. The chain runs one of them (PR-30)
 export type IEarnFundingReplacement = { txId: string; cancel?: true };
 
 export const EARN_FUNDING_MAX_REPLACEMENTS = 8;
@@ -70,11 +71,13 @@ export type IEarnFundingReplaceTx = {
 };
 
 export type IEarnFundingState = (
-  | { status: 'unknown'; txIdConflict?: true }
+// An unconfirmed send still owns its scope until accepted or safely cancelled.
+| { status: 'unknown' }
   | {
       status: 'submitted';
       txId: string;
       sourceTxFailed?: true;
+      // The other hashes this send may run under
       replacements?: IEarnFundingReplacement[];
       // The sender's nonce the transaction and its replacements share
       nonce?: number;
@@ -86,10 +89,10 @@ export type IEarnFundingState = (
 export type IEarnFundingChange =
   | ({
       type: 'claim';
-      attemptId: string;
       group?: string;
-      source?: IEarnFundingReceipt;
       startsGroup?: true;
+      attemptId: string;
+      source?: IEarnFundingReceipt;
     } & IEarnFundingIntent)
   | { type: 'submitted'; attemptId: string; txId: string; nonce?: number }
   // txId: the original transaction or a speed-up of it that ran

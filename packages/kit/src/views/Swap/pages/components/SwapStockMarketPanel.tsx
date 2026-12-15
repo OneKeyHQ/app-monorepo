@@ -559,6 +559,7 @@ export function SwapStockMarketPanel({
     stockId,
     stockQuoteFetchedAt,
     stockEnteredAt,
+    stockChartSelectionRef,
     isStockDetailReady,
     isStockDetailStatusError,
     selectedTokenVariant,
@@ -582,6 +583,7 @@ export function SwapStockMarketPanel({
     stockId,
     stockQuoteFetchedAt,
     stockEnteredAt,
+    stockChartSelectionRef,
   );
   const { displayStockTokenDetail: tokenDetail, currentStockToken } =
     useSwapStockTradeContext();
@@ -1026,6 +1028,11 @@ export function SwapStockMarketPanel({
             tokenDetail={tokenDetail}
             networkId={currentStockToken?.networkId}
             loading={Boolean(selection?.stockSelectionPending) || !tokenDetail}
+            corporateActionToken={
+              stockId && selectedTokenVariant?.contractAddress
+                ? { ...selectedTokenVariant, stockId }
+                : undefined
+            }
           />
           <XStack justifyContent="center">
             <Button

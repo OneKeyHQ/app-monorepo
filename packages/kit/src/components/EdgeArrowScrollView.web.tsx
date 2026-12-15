@@ -6,6 +6,11 @@ import type { IScrollViewProps, IScrollViewRef } from '@onekeyhq/components';
 import { IconButton, ScrollView, Stack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import {
+  getOwnerWindow,
+  isHTMLElement,
+} from './TradingView/TradingViewNative/web/ownerWindow';
+
 const SCROLL_EDGE_TOLERANCE = 1;
 const SCROLL_STEP = 220;
 
@@ -40,8 +45,11 @@ export function EdgeArrowScrollView({
     const showRight =
       viewportWidth > 0 && clampedOffset < maxOffset - SCROLL_EDGE_TOLERANCE;
     // A focused arrow that hides at its edge would drop keyboard focus to the
-    // page, so the other arrow takes it.
-    const focused = document.activeElement;
+    // page, so the other arrow takes it. Focus is read from the arrows' own
+    // document, which is not the page's in another window, e.g. a floating
+    // chart's.
+    const focused = (arrowWrappers.current.left ?? arrowWrappers.current.right)
+      ?.ownerDocument.activeElement;
     if (focused) {
       if (
         !showRight &&
@@ -81,13 +89,26 @@ export function EdgeArrowScrollView({
       typeof ref?.getScrollableNode === 'function'
         ? ref.getScrollableNode()
         : ref;
-    if (!(node instanceof HTMLElement)) return;
-    metrics.current = {
-      offset: node.scrollLeft,
-      viewportWidth: node.clientWidth,
-      contentWidth: node.scrollWidth,
+    // A node of another window is no instance of this window's classes.
+    if (!isHTMLElement(node)) return;
+    const measure = () => {
+      metrics.current = {
+        offset: node.scrollLeft,
+        viewportWidth: node.clientWidth,
+        contentWidth: node.scrollWidth,
+      };
+      updateScrollState();
     };
-    updateScrollState();
+    measure();
+    // In another window of the page the layout events still come from the
+    // page window's observer, which reports nothing while the page is in the
+    // background. That window's own observer keeps following the row.
+    const ownerWindow = getOwnerWindow(node);
+    if (ownerWindow === globalThis || !ownerWindow.ResizeObserver) return;
+    const observer = new ownerWindow.ResizeObserver(measure);
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
   }, [updateScrollState]);
 
   const scroll = useCallback((direction: -1 | 1) => {
@@ -128,8 +149,9 @@ export function EdgeArrowScrollView({
           <Stack
             key={direction}
             ref={(node: unknown) => {
-              arrowWrappers.current[direction] =
-                node instanceof HTMLElement ? node : null;
+              arrowWrappers.current[direction] = isHTMLElement(node)
+                ? node
+                : null;
             }}
             position="absolute"
             top={0}

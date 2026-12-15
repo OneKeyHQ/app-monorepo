@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { useOverlayPageScope } from '@onekeyfe/react-native-native-overlay';
+import { useHeaderHeight } from '@react-navigation/elements';
 import {
   useIsFocused,
   useNavigation,
@@ -26,9 +27,11 @@ import Animated, {
 
 import {
   Button,
+  ButtonPressHapticProvider,
   Dialog,
   Haptics,
   Icon,
+  ImpactFeedbackStyle,
   Page,
   ScrollView,
   SizableText,
@@ -37,10 +40,12 @@ import {
   Toast,
   XStack,
   YStack,
+  useIsModalPage,
   useTheme,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import type { StackNavigationProp } from '@onekeyhq/components/src/layouts/Navigation/StackNavigator';
+import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
@@ -83,8 +88,8 @@ import {
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { PerpActionButton } from '../components/PerpActionButton';
-import { PerpsNativeAmountKeypad } from '../components/PerpsNativeAmountKeypad';
 import { DottedSlider } from '../components/Simple/DottedSlider/DottedSlider';
+import { resolveDottedSliderColor } from '../components/Simple/DottedSlider/dottedSliderUtils';
 import { useSimpleScope } from '../components/Simple/PerpsMobileMode';
 import { showSimpleLeverageDialog } from '../components/Simple/SimpleLeverageDialog';
 import { SimpleMarketHeader } from '../components/Simple/SimpleMarketHeader';
@@ -133,6 +138,11 @@ type IDirectOrderRequest = {
 };
 
 const ORDER_ACTION_HEIGHT = 48;
+// Standard form (292), slider (60), keypad (4 x 64 + 8) and Android inset (12).
+const ANDROID_FULL_ORDER_HEIGHT = 292 + 60 + 4 * 64 + 8 + 12;
+const ANDROID_COMPACT_ORDER_HEIGHT = 232 + 52 + 4 * 48 + 4 + 12;
+// Two 152dp columns, a 16dp gap and 20dp padding on each side.
+const ANDROID_TWO_COLUMN_WIDTH = 360;
 
 const ORDER_VALIDATION: Record<ISimpleOrderError, ETranslations> = {
   invalidAmount: ETranslations.defi_action_invalid_amount__msg,
@@ -269,6 +279,10 @@ function SimpleOrderHeader({
 
 function SimpleOrderContent() {
   const sourcePage = useOverlayPageScope();
+  const isModal = useIsModalPage();
+  const headerHeight = useHeaderHeight();
+  const headerInset =
+    platformEnv.isNativeIOS26Plus && !isModal ? headerHeight : 0;
   const themeVariant = useThemeVariant();
   const simplePageBackground =
     themeVariant === 'light' ? '$bgSubdued' : '$bgApp';
@@ -280,6 +294,28 @@ function SimpleOrderContent() {
   const theme = useTheme();
   const headerBackgroundColor =
     themeVariant === 'light' ? theme.bgSubdued.val : theme.bgApp.val;
+  const sliderFillColors = useMemo<[string, string, string]>(
+    () =>
+      themeVariant === 'light'
+        ? [theme.neutral2.val, theme.neutral3.val, theme.neutral4.val]
+        : [theme.neutral1.val, theme.neutral2.val, theme.neutral3.val],
+    [
+      themeVariant,
+      theme.neutral1.val,
+      theme.neutral2.val,
+      theme.neutral3.val,
+      theme.neutral4.val,
+    ],
+  );
+  const sliderFillBackground = useMemo(
+    () =>
+      resolveDottedSliderColor(
+        '#00000000',
+        theme.neutral3.val,
+        headerBackgroundColor,
+      ),
+    [theme.neutral3.val, headerBackgroundColor],
+  );
   const headerStyle = useMemo(
     () => ({ backgroundColor: headerBackgroundColor }),
     [headerBackgroundColor],
@@ -287,17 +323,43 @@ function SimpleOrderContent() {
   const side = route.params.side;
   const intl = useIntl();
   const { width, height } = useWindowDimensions();
-  const compactLayout = height < 740;
-  const [keypadBesideForm, setKeypadBesideForm] = useState(false);
+  const compactWindow = height - headerInset < 740;
+  const [body, setBody] = useState<{ width: number; height: number }>();
+  const [summaryExtra, setSummaryExtra] = useState(0);
+  const androidHeight =
+    platformEnv.isNativeAndroid && body ? body.height : Infinity;
+  const compactLayout =
+    compactWindow || androidHeight < ANDROID_FULL_ORDER_HEIGHT + summaryExtra;
+  const compactOverflow =
+    androidHeight < ANDROID_COMPACT_ORDER_HEIGHT + summaryExtra;
+  const keypadBesideForm =
+    platformEnv.isNativeAndroid &&
+    (body?.width ?? 0) >= ANDROID_TWO_COLUMN_WIDTH
+      ? compactOverflow
+      : (body?.height ?? Infinity) < (compactWindow ? 320 : 400);
+  // A narrow sheet cannot fit two usable columns. Reclaim up to 32dp of spacing.
+  const tight = compactOverflow && !keypadBesideForm;
+  const compactGap = tight ? '$0' : '$2';
+  const compactPadding = tight ? 4 : 8;
+  const summaryPadding = compactLayout ? compactPadding : 12;
+  const handleSummaryLayout = useCallback(
+    ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+      // A narrower card wraps more text. Only measure the stacked form.
+      if (keypadBesideForm) return;
+      const base = 3 * 32 + 2 * summaryPadding;
+      setSummaryExtra(Math.max(0, Math.ceil(layout.height) - base));
+    },
+    [keypadBesideForm, summaryPadding],
+  );
   const handleBodyLayout = useCallback(
     ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
       // In two columns the action uses the form column and frees its footer height.
-      const stackedHeight =
-        layout.height - (keypadBesideForm ? ORDER_ACTION_HEIGHT : 0);
-      // Leave a usable form viewport above the slider and all four keypad rows.
-      setKeypadBesideForm(stackedHeight < (compactLayout ? 320 : 400));
+      setBody({
+        width: layout.width,
+        height: layout.height - (keypadBesideForm ? ORDER_ACTION_HEIGHT : 0),
+      });
     },
-    [compactLayout, keypadBesideForm],
+    [keypadBesideForm],
   );
   const nativeAmountMaxFontSize = compactLayout ? 48 : 64;
   const confirmDialogRef = useRef<
@@ -352,11 +414,12 @@ function SimpleOrderContent() {
     focused &&
     getPerpsTradingUiMode(perpsSettings.mobileTradingMode) === 'simple';
   const marketFocus = useSimpleMarketFocus(route.params.coin, pageActive);
+  const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
   useEffect(() => {
     if (!focused || pageActive || submitting) return;
     if (!simpleAvailable) {
       closePageDialogs();
-      navigation.popStack();
+      exitSimpleMode();
       return;
     }
     let current = true;
@@ -368,7 +431,7 @@ function SimpleOrderContent() {
         nativeNavigation.isFocused()
       ) {
         closePageDialogs();
-        navigation.popStack();
+        exitSimpleMode();
       }
     });
     return () => {
@@ -376,9 +439,9 @@ function SimpleOrderContent() {
     };
   }, [
     closePageDialogs,
+    exitSimpleMode,
     focused,
     nativeNavigation,
-    navigation,
     pageActive,
     simpleAvailable,
     submitting,
@@ -622,7 +685,12 @@ function SimpleOrderContent() {
     [inputUnit, scope, setDraft, side, submitting, validateAmount],
   );
   const handleAmountKey = useCallback(
-    (key: string) => setAmount(applySimpleAmountKey(amountRef.current, key)),
+    (key: string) => {
+      const next = applySimpleAmountKey(amountRef.current, key);
+      // A key that changes nothing (another leading zero) still ticks
+      if (next === amountRef.current) return true;
+      return setAmount(next);
+    },
     [setAmount],
   );
   const clearAmount = useCallback(() => {
@@ -763,11 +831,11 @@ function SimpleOrderContent() {
         { amount: minimumAmount?.label },
       )
     : undefined;
+  const scopeChanged = Boolean(openedScope && scope !== openedScope);
   const readinessLabel = intl.formatMessage({
-    id:
-      openedScope && scope !== openedScope
-        ? ETranslations.perp_simple_reopen_order__action
-        : ETranslations.tray_loading_title,
+    id: scopeChanged
+      ? ETranslations.perp_simple_reopen_order__action
+      : ETranslations.tray_loading_title,
   });
   const marginModeLabel = intl.formatMessage({
     id:
@@ -785,6 +853,8 @@ function SimpleOrderContent() {
           : ETranslations.perp_button_disable_perp,
       })
     : undefined;
+  const loadingOrderData =
+    pageActive && !ready && !scopeChanged && !tradingDisabled && !submitting;
   const canSubmit = ready && !preview.error && !submitting && !tradingDisabled;
   const showDeposit =
     !tradingDisabled &&
@@ -855,6 +925,44 @@ function SimpleOrderContent() {
     ),
     [headerWidth, route.params.coin, orderTitle, openTokenSelector],
   );
+  const [returnScope, setReturnScope] = useState<string>();
+  const returnToMarket = useCallback(
+    (submittedScope: string) => {
+      if (
+        !mountedRef.current ||
+        pageRef.current.scope !== submittedScope ||
+        !nativeNavigation.isFocused()
+      )
+        return;
+      const state = nativeNavigation.getState();
+      const previousRoute = state?.routes[(state?.index ?? 0) - 1];
+      const previousMarketParams = previousRoute?.params as
+        | IModalPerpParamList[EModalPerpRoutes.MobilePerpSimpleMarket]
+        | undefined;
+      if (
+        previousRoute?.name === EModalPerpRoutes.MobilePerpSimpleMarket &&
+        previousMarketParams?.coin === route.params.coin
+      ) {
+        navigation.pop();
+      } else {
+        navigation.replace(EModalPerpRoutes.MobilePerpSimpleMarket, {
+          coin: route.params.coin,
+        });
+      }
+    },
+    [nativeNavigation, navigation, route.params.coin],
+  );
+  useEffect(() => {
+    if (!returnScope) return;
+    if (!pageActive || scope !== returnScope) {
+      setReturnScope(undefined);
+      return;
+    }
+    if (submitting) return;
+    setReturnScope(undefined);
+    returnToMarket(returnScope);
+  }, [pageActive, returnScope, returnToMarket, scope, submitting]);
+
   const reviewOrder = async () => {
     if (!canSubmit || confirmDialogRef.current || directSubmitLock.current) {
       return;
@@ -871,27 +979,11 @@ function SimpleOrderContent() {
     const onOrderSuccess = () => {
       orderSubmittedRef.current = true;
       setDraft((current) => (current?.scope === scope ? undefined : current));
-      if (
-        !mountedRef.current ||
-        pageRef.current.scope !== scope ||
-        !nativeNavigation.isFocused()
-      ) {
-        return;
-      }
-      const state = nativeNavigation.getState();
-      const previousRoute = state?.routes[(state?.index ?? 0) - 1];
-      const previousMarketParams = previousRoute?.params as
-        | IModalPerpParamList[EModalPerpRoutes.MobilePerpSimpleMarket]
-        | undefined;
-      if (
-        previousRoute?.name === EModalPerpRoutes.MobilePerpSimpleMarket &&
-        previousMarketParams?.coin === route.params.coin
-      ) {
-        navigation.pop();
+      if (platformEnv.isNativeAndroid) {
+        // Commit the amount reset and submit cleanup before removing the screen.
+        if (mountedRef.current) setReturnScope(scope);
       } else {
-        navigation.replace(EModalPerpRoutes.MobilePerpSimpleMarket, {
-          coin: route.params.coin,
-        });
+        returnToMarket(scope);
       }
     };
     const aggressiveLimitPriceWarning = getAggressiveLimitPriceWarning({
@@ -934,6 +1026,9 @@ function SimpleOrderContent() {
       }
       return;
     }
+    // The confirmation is a global overlay. Let it close before resetting
+    // the Android ticket, including when dismissal starts during submission.
+    let returnAfterDismiss = false;
     confirmDialogRef.current = showOrderConfirmDialog({
       sourcePage: { hostKey: sourcePage.hostKey, ownerKey: route.key },
       intl,
@@ -944,9 +1039,16 @@ function SimpleOrderContent() {
       price: orderPrice,
       aggressiveLimitPriceWarning,
       addPositionAccountAddress: route.params.addPositionAccountAddress,
-      onConfirmSuccess: onOrderSuccess,
+      onConfirmSuccess: () => {
+        if (platformEnv.isNativeAndroid && confirmDialogRef.current) {
+          returnAfterDismiss = true;
+        } else {
+          onOrderSuccess();
+        }
+      },
       onDismiss: () => {
         confirmDialogRef.current = undefined;
+        if (returnAfterDismiss) onOrderSuccess();
       },
     });
   };
@@ -954,7 +1056,7 @@ function SimpleOrderContent() {
     <Button
       testID="perps-simple-leverage"
       variant="secondary"
-      bg="$neutral2"
+      bg="$neutral3"
       borderRadius="$full"
       size="small"
       minHeight={28}
@@ -964,6 +1066,7 @@ function SimpleOrderContent() {
       mx="$0"
       my="$0"
       disabled={!scopeReady || submitting || tradingDisabled}
+      {...(loadingOrderData && { opacity: 1 })}
       onPress={() => {
         if (
           !canEditDialog(scope) ||
@@ -1025,11 +1128,12 @@ function SimpleOrderContent() {
     return (
       <Page backgroundColor={simplePageBackground}>
         <Page.Header
+          gestureEnabled={false}
           headerStyle={headerStyle}
           headerContainerBackgroundColor={headerBackgroundColor}
           title={orderTitle}
         />
-        <Page.Body alignItems="center" justifyContent="center">
+        <Page.Body mt={headerInset} alignItems="center" justifyContent="center">
           {marketFocus.failed ? (
             <Button
               testID="perps-simple-order-market-retry"
@@ -1050,44 +1154,51 @@ function SimpleOrderContent() {
       minHeight={ORDER_ACTION_HEIGHT}
       flexShrink={0}
     >
-      <TradingGuardWrapper
-        disabled={!selectionResolved}
-        buttonSize="large"
-        bypassEnableTradingGuard={tradingDisabled}
-      >
-        <PerpActionButton
-          testID={
-            validationMessage
-              ? 'perps-simple-validation'
-              : 'perps-simple-submit'
-          }
-          size="medium"
-          height={ORDER_ACTION_HEIGHT}
-          minHeight={ORDER_ACTION_HEIGHT}
-          variant={showDeposit ? 'primary' : tradeButtonVariant}
-          borderRadius="$full"
-          disabled={showDeposit ? submitting || isDepositDisabled : !canSubmit}
-          loading={submitting}
-          accessibilityLabel={
-            tradingDisabledLabel || depositLabel || validationMessage
-          }
-          onPress={
-            showDeposit
-              ? () => showDepositWithdrawModal('deposit')
-              : reviewOrder
-          }
+      {/* The order button answers a press with a light tap, as the buttons
+          of the other keypad pages do */}
+      <ButtonPressHapticProvider value={ImpactFeedbackStyle.Light}>
+        <TradingGuardWrapper
+          disabled={!selectionResolved}
+          buttonSize="large"
+          bypassEnableTradingGuard={tradingDisabled}
         >
-          {tradingDisabledLabel ||
-            depositLabel ||
-            validationMessage ||
-            (ready ? orderTitle : readinessLabel)}
-        </PerpActionButton>
-      </TradingGuardWrapper>
+          <PerpActionButton
+            testID={
+              validationMessage
+                ? 'perps-simple-validation'
+                : 'perps-simple-submit'
+            }
+            size="medium"
+            height={ORDER_ACTION_HEIGHT}
+            minHeight={ORDER_ACTION_HEIGHT}
+            variant={showDeposit ? 'primary' : tradeButtonVariant}
+            borderRadius="$full"
+            disabled={
+              showDeposit ? submitting || isDepositDisabled : !canSubmit
+            }
+            loading={loadingOrderData || submitting}
+            accessibilityLabel={
+              tradingDisabledLabel || depositLabel || validationMessage
+            }
+            onPress={
+              showDeposit
+                ? () => showDepositWithdrawModal('deposit')
+                : reviewOrder
+            }
+          >
+            {tradingDisabledLabel ||
+              depositLabel ||
+              validationMessage ||
+              (ready ? orderTitle : readinessLabel)}
+          </PerpActionButton>
+        </TradingGuardWrapper>
+      </ButtonPressHapticProvider>
     </YStack>
   );
   return (
     <Page backgroundColor={simplePageBackground}>
       <Page.Header
+        gestureEnabled={false}
         headerStyle={headerStyle}
         headerContainerBackgroundColor={headerBackgroundColor}
         title={orderTitle}
@@ -1095,6 +1206,7 @@ function SimpleOrderContent() {
         headerRight={renderHeaderRight}
       />
       <Page.Body
+        mt={headerInset}
         minHeight={0}
         px="$5"
         flexDirection={keypadBesideForm ? 'row' : 'column'}
@@ -1107,11 +1219,13 @@ function SimpleOrderContent() {
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               flexGrow: 1,
-              gap: compactLayout ? '$2' : '$4',
-              pt: compactLayout ? '$2' : '$3',
+              gap: compactLayout ? compactGap : '$4',
+              pt: compactLayout ? compactGap : '$3',
             }}
           >
+            {/* Keep the animated amount attached to one native parent during Android teardown. */}
             <YStack
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               flexGrow={1}
               minHeight={compactLayout ? 104 : 144}
               justifyContent="center"
@@ -1151,9 +1265,12 @@ function SimpleOrderContent() {
             </YStack>
             <YStack
               {...simplePerpsCardStyle}
+              onLayout={
+                platformEnv.isNativeAndroid ? handleSummaryLayout : undefined
+              }
               borderRadius="$4"
               px="$4"
-              py={compactLayout ? '$2' : '$3'}
+              py={summaryPadding}
               gap="$0"
             >
               <SimpleValue
@@ -1203,7 +1320,7 @@ function SimpleOrderContent() {
               />
               <SimpleValue
                 compact
-                singleLine
+                singleLine={!(platformEnv.isNativeAndroid && keypadBesideForm)}
                 label={intl.formatMessage({
                   id: ETranslations.perp_size_input_usd_order_size,
                 })}
@@ -1226,9 +1343,11 @@ function SimpleOrderContent() {
               />
             </YStack>
           </ScrollView>
-          <YStack mt={compactLayout ? '$2' : '$4'}>
+          <YStack mt={compactLayout ? compactGap : '$4'}>
             <DottedSlider
-              activeColor={theme.neutral2.val}
+              activeColor={theme.neutral3.val}
+              fillColors={sliderFillColors}
+              fillBackgroundColor={sliderFillBackground}
               aria-label={intl.formatMessage({
                 id: ETranslations.content__amount,
               })}
@@ -1246,6 +1365,7 @@ function SimpleOrderContent() {
               snapTapToSegment
               showBubble
               disabled={!ready || submitting}
+              dimWhenDisabled={!loadingOrderData}
             />
           </YStack>
           {keypadBesideForm ? <YStack pt="$1">{orderAction}</YStack> : null}
@@ -1257,16 +1377,14 @@ function SimpleOrderContent() {
             pt={compactLayout ? '$1' : '$2'}
             justifyContent={keypadBesideForm ? 'center' : undefined}
           >
-            <PerpsNativeAmountKeypad
-              compact={compactLayout || keypadBesideForm}
-              hideCta
+            <AmountKeypadKeys
+              testID="perps-simple-amount-keypad"
+              size={compactLayout || keypadBesideForm ? 'compact' : 'default'}
               disabled={submitting}
+              hasDecimal={amount.includes('.')}
+              isEmpty={!amount}
               onKeyPress={handleAmountKey}
-              onBackspaceLongPress={clearAmount}
-              ctaLabel={intl.formatMessage({
-                id: ETranslations.global_review,
-              })}
-              onCtaPress={reviewOrder}
+              onClear={clearAmount}
             />
           </YStack>
         ) : null}
@@ -1274,8 +1392,8 @@ function SimpleOrderContent() {
       <Page.Footer>
         <YStack
           px="$5"
-          pt={compactLayout ? '$1' : '$2'}
-          pb={compactLayout ? '$2' : '$3'}
+          pt={compactWindow ? '$1' : '$2'}
+          pb={compactWindow ? '$2' : '$3'}
         >
           {keypadBesideForm ? null : orderAction}
         </YStack>

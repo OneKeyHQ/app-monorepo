@@ -71,6 +71,7 @@ function run(id, options = {}) {
     created_at: timestamp(id),
     updated_at: timestamp(id + 10),
     head_repository: pullRequest.head.repo,
+    head_sha: head,
     pull_requests: [{ number: pullRequest.number }],
     status: 'completed',
     conclusion: 'success',
@@ -167,6 +168,10 @@ function fixture({
   headRepo = pullRequest.head.repo,
   runNumber = 999,
   now = 10,
+  compare = (range) => ({
+    status: range === `${head}...${nextHead}` ? 'ahead' : 'behind',
+    merge_base_commit: { sha: head },
+  }),
 } = {}) {
   const eventPr = {
     ...pullRequest,
@@ -184,6 +189,10 @@ function fixture({
     writes.push(body);
   };
   const github = {
+    request: (route, params) => {
+      assert.equal(route, 'GET /repos/{owner}/{repo}/compare/{basehead}');
+      return { data: compare(params['basehead']) };
+    },
     paginate: (method) => method(),
     rest: {
       pulls: {
@@ -333,6 +342,7 @@ test('excludes unassociated runs from a different fork before reading their atte
           head_repository: { full_name: 'other-fork/app' },
         }),
         run(3, {
+          head_sha: nextHead,
           pull_requests: [],
           head_repository: { full_name: 'FORK/App' },
         }),
@@ -364,16 +374,10 @@ test('keeps unassociated history when the current head repository is unavailable
   assert.equal(result.jobRequests[0].run_id, 2);
 });
 
-test('a scoped PASS from a run associated with the PR clears older failures and a stale failed comment', async () => {
+test('an exclusive PASS on the same head clears a stale failure comment', async () => {
   const result = fixture({
     comments: [scopedFailureComment(8, head, 3)],
-    runs: () =>
-      page('workflow_runs', [
-        run(3),
-        run(2, {
-          pull_requests: [{ number: 43 }, { number: pullRequest.number }],
-        }),
-      ]),
+    runs: () => page('workflow_runs', [run(3), run(2)]),
     jobs: {
       '3/1': [comparison(31, 6, 'REFACTOR_REQUIRED')],
       '2/1': [comparison(21, 10, 'PASS')],
@@ -389,6 +393,26 @@ test('a scoped PASS from a run associated with the PR clears older failures and 
 
 for (const legacy of [true, false]) {
   const version = legacy ? 'v1' : 'v2';
+  test(`a shared ${version} PASS cannot clear this PR's failure`, async () => {
+    const result = fixture({
+      comments: [scopedFailureComment(8, head, 2)],
+      runs: () =>
+        page('workflow_runs', [
+          run(3, {
+            head_sha: head,
+            pull_requests: [{ number: 43 }, { number: pullRequest.number }],
+          }),
+          run(2),
+        ]),
+      jobs: {
+        '3/1': [comparison(31, 10, 'PASS', { legacy })],
+        '2/1': [comparison(21, 6, 'REFACTOR_REQUIRED')],
+      },
+    });
+    await result.enforce();
+    assertRetainedFailure(result);
+  });
+
   for (const [relationship, sha] of [
     ['same-head', head],
     ['cross-head', nextHead],
@@ -444,7 +468,11 @@ for (const legacy of [true, false]) {
 test('an unassociated PASS cannot raise the run order of an associated PASS on the same head', async () => {
   const result = fixture({
     runs: () =>
-      page('workflow_runs', [run(4, { pull_requests: [] }), run(3), run(2)]),
+      page('workflow_runs', [
+        run(4, { pull_requests: [] }),
+        run(3, { head_sha: nextHead }),
+        run(2),
+      ]),
     jobs: {
       '4/1': [comparison(41, 7, 'PASS')],
       '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
@@ -464,7 +492,7 @@ for (const [scanOrder, pages] of [
   test(`retains the cross-head failure when scanning runs ${scanOrder}`, async () => {
     const runs = {
       2: run(2),
-      3: run(3),
+      3: run(3, { head_sha: nextHead }),
       4: run(4, { pull_requests: [] }),
     };
     const result = fixture({
@@ -501,7 +529,7 @@ test('a sticky failure preserves its identity without raising an associated PASS
 
   const later = fixture({
     comments: [failureComment(10, original.writes[0])],
-    runs: () => page('workflow_runs', [run(3), run(2)]),
+    runs: () => page('workflow_runs', [run(3, { head_sha: nextHead }), run(2)]),
     jobs: {
       '2/1': [comparison(21, 9, 'PASS')],
       '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
@@ -542,7 +570,11 @@ for (const [timing, failureMinute] of [
 
 test('an associated PASS on a newer head clears an unassociated failure from an older run', async () => {
   const result = fixture({
-    runs: () => page('workflow_runs', [run(3), run(2, { pull_requests: [] })]),
+    runs: () =>
+      page('workflow_runs', [
+        run(3, { head_sha: nextHead }),
+        run(2, { pull_requests: [] }),
+      ]),
     jobs: {
       '2/1': [comparison(21, 9, 'REFACTOR_REQUIRED')],
       '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
@@ -558,7 +590,11 @@ test('an associated PASS on a newer head clears an unassociated failure from an 
 
 test('a late PASS from an older head cannot clear a newer head failure', async () => {
   const result = fixture({
-    runs: () => page('workflow_runs', [run(3), run(2, { run_attempt: 2 })]),
+    runs: () =>
+      page('workflow_runs', [
+        run(3, { head_sha: nextHead }),
+        run(2, { run_attempt: 2 }),
+      ]),
     jobs: {
       '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
       '2/2': [comparison(22, 9, 'PASS')],
@@ -573,7 +609,11 @@ test('a late PASS from an older head cannot clear a newer head failure', async (
 test('a late failure from an older head cannot restore a failure cleared by a newer PASS', async () => {
   const result = fixture({
     comments: [scopedFailureComment(9, head, 2)],
-    runs: () => page('workflow_runs', [run(3), run(2, { run_attempt: 2 })]),
+    runs: () =>
+      page('workflow_runs', [
+        run(3, { head_sha: nextHead }),
+        run(2, { run_attempt: 2 }),
+      ]),
     jobs: {
       '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
       '2/2': [comparison(22, 9, 'REFACTOR_REQUIRED')],
@@ -587,11 +627,16 @@ test('a late failure from an older head cannot restore a failure cleared by a ne
   assert.match(result.writes[0], /Gate: Incomplete\n/);
 });
 
-test('groups repeated heads before comparing original run numbers on out-of-order pages', async () => {
+test('a PASS cannot borrow a later failure’s run number across pages', async () => {
   const result = fixture({
     runs: (currentPage) =>
       currentPage === 1
-        ? page('workflow_runs', [run(2), run(3)], 3, true)
+        ? page(
+            'workflow_runs',
+            [run(2), run(3, { head_sha: nextHead })],
+            3,
+            true,
+          )
         : page('workflow_runs', [run(4)], 3),
     jobs: {
       '2/1': [comparison(21, 10, 'PASS')],
@@ -600,11 +645,51 @@ test('groups repeated heads before comparing original run numbers on out-of-orde
     },
   });
   await result.enforce();
-  assert.equal(result.history().latestMatchedRunId, 2);
-  assert.equal(result.history().latestMatchedVerdict, 'PASS');
-  assert.equal(result.outputs.history_unverified, undefined);
-  assert.deepEqual(result.failures, []);
+  assertRetainedFailure(result);
+  assert.equal(result.history().latestMatchedRunId, 3);
 });
+
+for (const source of ['unassociated', 'sticky']) {
+  test(`an intervening PASS cannot clear a later ${source} failure after returning to the same head`, async () => {
+    const sticky = source === 'sticky';
+    const result = fixture({
+      comments: sticky ? [scopedFailureComment(9, head, 2)] : [],
+      runs: () =>
+        page('workflow_runs', [
+          run(4),
+          run(3, { head_sha: nextHead }),
+          ...(sticky ? [] : [run(2, { pull_requests: [] })]),
+        ]),
+      jobs: {
+        '2/1': [comparison(21, 9, 'REFACTOR_REQUIRED')],
+        '3/1': [comparison(31, 7, 'PASS', { sha: nextHead })],
+        '4/1': [comparison(41, 8, 'PASS')],
+      },
+    });
+    await result.enforce();
+    assertRetainedFailure(result);
+    assert.ok(result.writes[0].includes(`failed-comparison:${head} 2`));
+  });
+}
+
+for (const status of ['behind', 'diverged', 'unavailable']) {
+  test(`a higher run number cannot clear a failure when the passing revision is ${status}`, async () => {
+    const result = fixture({
+      runs: () =>
+        page('workflow_runs', [run(4), run(3, { head_sha: nextHead })]),
+      jobs: {
+        '3/1': [comparison(31, 8, 'REFACTOR_REQUIRED', { sha: nextHead })],
+        '4/1': [comparison(41, 9, 'PASS')],
+      },
+      compare: () => {
+        if (status === 'unavailable') throw new Error('comparison unavailable');
+        return { status, merge_base_commit: { sha: head } };
+      },
+    });
+    await result.enforce();
+    assertRetainedFailure(result);
+  });
+}
 
 test('keeps a same-head failure when a PASS has the same comparison time', async () => {
   const result = fixture({
@@ -690,7 +775,7 @@ test('orders earlier attempts of the current rerun against other heads', async (
   const result = fixture({
     attempt: '2',
     runNumber: 2,
-    runs: () => page('workflow_runs', [run(3)]),
+    runs: () => page('workflow_runs', [run(3, { head_sha: nextHead })]),
     jobs: {
       '999/1': [comparison(91, 9, 'REFACTOR_REQUIRED', { runNumber: 2 })],
       '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
@@ -790,7 +875,7 @@ test('distinguishes recognizable legacy failures from ambiguous legacy successes
   assertUnverified(oldSuccess);
 });
 
-test('only clears legacy run evidence when both run order and comparison time agree', async () => {
+test('uses the GitHub run SHA to order legacy evidence and keeps unknown revisions blocked', async () => {
   const runs = () => page('workflow_runs', [run(3), run(2)]);
   const legacyRun = comparison(21, 8, 'REFACTOR_REQUIRED', { legacy: true });
   const cleared = fixture({
@@ -808,6 +893,13 @@ test('only clears legacy run evidence when both run order and comparison time ag
   await ambiguous.enforce();
   assertRetainedFailure(ambiguous);
 
+  const unknownRevision = fixture({
+    runs: () => page('workflow_runs', [run(3), run(2, { head_sha: null })]),
+    jobs: { '2/1': [legacyRun], '3/1': [comparison(31, 9, 'PASS')] },
+  });
+  await unknownRevision.enforce();
+  assertRetainedFailure(unknownRevision);
+
   const unscopedComment = fixture({
     comments: [failureComment(6)],
     runs: () => page('workflow_runs', [run(3)]),
@@ -819,7 +911,12 @@ test('only clears legacy run evidence when both run order and comparison time ag
 
 test('an ambiguous legacy PASS cannot restore a failed head already covered by a proven PASS', async () => {
   const result = fixture({
-    runs: () => page('workflow_runs', [run(4), run(3), run(2)]),
+    runs: () =>
+      page('workflow_runs', [
+        run(4, { head_sha: null }),
+        run(3, { head_sha: nextHead }),
+        run(2),
+      ]),
     jobs: {
       '4/1': [comparison(41, 7, 'PASS', { legacy: true })],
       '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })],
@@ -841,7 +938,7 @@ test('does not attribute a legacy failure to comparison markers embedded in rend
         `${marker}\n${failedMarker}\n\nRendered report\n${comment.body}`,
       ),
     ],
-    runs: () => page('workflow_runs', [run(3)]),
+    runs: () => page('workflow_runs', [run(3, { head_sha: nextHead })]),
     jobs: { '3/1': [comparison(31, 9, 'PASS', { sha: nextHead })] },
   });
   await result.enforce();
@@ -1009,13 +1106,97 @@ test('inherits failure identity through bypass and skips, then clears it from a 
   const result = fixture({
     comments: [failureComment(12, noChanges.writes[0])],
     eventHead: latestHead,
-    runs: () => page('workflow_runs', [run(3)]),
+    runs: () => page('workflow_runs', [run(3, { head_sha: nextHead })]),
     jobs: { '3/1': [comparison(31, 8, 'PASS', { sha: nextHead })] },
   });
   await result.enforce();
   assert.deepEqual(result.failures, []);
   assert.equal(result.outputs.history_unverified, undefined);
   assert.match(result.writes[0], /Gate: Incomplete\n/);
+});
+
+test('preserves clean comparisons when the report job is skipped', async () => {
+  const script = analyzeSteps
+    .find((step) => step.id === 'bloat')
+    .run.split("<<'NODE'\n")[1]
+    .split('\nNODE')[0];
+  const analyze = (report, hasExisting = false) => {
+    const outputs = {};
+    runInNewContext(script, {
+      Date: { now: () => Date.parse(timestamp(10)) },
+      process: {
+        env: {
+          PR_HEAD: head,
+          GITHUB_RUN_NUMBER: '3',
+          HAS_EXISTING_COMMENT: String(hasExisting),
+        },
+      },
+      require: () => ({ readFileSync: () => JSON.stringify(report) }),
+      console: {
+        log: (line) => {
+          const [key, value] = line.split('=');
+          outputs[key] = value;
+        },
+      },
+    });
+    return outputs;
+  };
+  assert.deepEqual(analyze(skipped), { needs_report: 'false' });
+  for (const report of [failure, incomplete]) {
+    assert.deepEqual(analyze(report), { needs_report: 'true' });
+  }
+  assert.deepEqual(analyze(pass, true), { needs_report: 'true' });
+  assert.throws(
+    () => analyze({ ...pass, targetRef: nextHead }),
+    /Invalid bloat comparison/,
+  );
+  const clean = analyze(pass);
+  assert.equal(clean.needs_report, 'false');
+  const record = analyzeSteps.find((step) =>
+    step.name?.startsWith('Bloat comparison v2'),
+  );
+  const name = record.name
+    .replace(
+      /\$\{\{ github\.event\.pull_request\.number \}\}/,
+      String(pullRequest.number),
+    )
+    .replace(
+      /\$\{\{ steps\.bloat\.outputs\.comparison_record \}\}/,
+      clean.comparison_record,
+    );
+  const result = fixture({
+    runs: () => page('workflow_runs', [run(3), run(2)]),
+    jobs: {
+      '3/1': [
+        {
+          ...job(31, 10, {
+            steps: [{ name, status: 'completed', conclusion: 'success' }],
+          }),
+          name: 'analyze',
+        },
+        job(32, 10, { conclusion: 'skipped' }),
+      ],
+      '2/1': [comparison(21, 8, 'REFACTOR_REQUIRED')],
+    },
+  });
+  await result.enforce();
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.history().latestMatchedVerdict, 'PASS');
+  assert.equal(result.outputs.history_unverified, undefined);
+});
+
+test('a PASS must match the revision GitHub recorded for its run', async () => {
+  for (const sha of [null, nextHead]) {
+    const result = fixture({
+      runs: () => page('workflow_runs', [run(3, { head_sha: sha }), run(2)]),
+      jobs: {
+        '3/1': [comparison(31, 9, 'PASS')],
+        '2/1': [comparison(21, 8, 'REFACTOR_REQUIRED')],
+      },
+    });
+    await result.enforce();
+    assertRetainedFailure(result);
+  }
 });
 
 test('rejects PASS artifacts with a missing or different checked head', async () => {

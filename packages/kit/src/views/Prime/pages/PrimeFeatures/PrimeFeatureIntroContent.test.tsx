@@ -16,6 +16,13 @@ import type { IPackage } from '../../hooks/usePrimePaymentTypes';
 
 const mockSubscribe = jest.fn<Promise<void>, [unknown]>();
 const mockReloadPackages = jest.fn<Promise<void>, []>();
+const mockShowIntercom = jest.fn<Promise<void>, []>();
+const defaultMockFeature = {
+  id: 'test-feature',
+  title: 'prime_app_only__title',
+  description: 'prime_plans_network_error__desc',
+};
+let mockFeatures: Record<string, unknown>[] = [defaultMockFeature];
 let mockCryptoPaymentSupported = false;
 let mockCtaKind = 'subscribe';
 let mockGtMd = false;
@@ -124,6 +131,9 @@ jest.mock('../../../BulkSend/hooks/useNavigateToBulkSend', () => ({
 jest.mock('../../../Home/hooks/useNavigateToApprovalList', () => ({
   useNavigateToApprovalList: () => jest.fn(),
 }));
+jest.mock('../../../Intercom/client', () => ({
+  showIntercom: () => mockShowIntercom(),
+}));
 jest.mock('../../hooks/usePrimeRequirements', () => ({
   usePrimeRequirements: () => ({
     ensurePrimeSubscriptionActive: mockSubscribe,
@@ -159,6 +169,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
       subscription: {
         primeUpsellShow: jest.fn(),
         primeUpsellActionClick: jest.fn(),
+        primeFeatureCtaClick: jest.fn(),
         primeSubscribeButtonClick: jest.fn(),
         primePackagesFailStateShow: jest.fn(),
         primePackagesFailStateAction: jest.fn(),
@@ -167,20 +178,19 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 jest.mock('./primeFeatureIntroUtils', () => ({
-  PRIME_FEATURE_INTROS: [
-    {
-      id: 'test-feature',
-      title: 'prime_app_only__title',
-      description: 'prime_plans_network_error__desc',
-    },
-  ],
+  get PRIME_FEATURE_INTROS() {
+    return mockFeatures;
+  },
   getPrimeFeatureIntroCtaKind: () => mockCtaKind,
 }));
 
-function renderIntro(mode: 'content' | 'page' | 'dialog' = 'content') {
+function renderIntro(
+  mode: 'content' | 'page' | 'dialog' = 'content',
+  onClose?: () => Promise<void>,
+) {
   return render(
     <IntlProvider locale="en" messages={messages}>
-      <PrimeFeatureIntroContent mode={mode} />
+      <PrimeFeatureIntroContent mode={mode} onClose={onClose} />
     </IntlProvider>,
   );
 }
@@ -192,6 +202,7 @@ describe('Prime feature introduction plan failures', () => {
     mockCryptoPaymentSupported = false;
     mockCtaKind = 'subscribe';
     mockGtMd = false;
+    mockFeatures = [defaultMockFeature];
     mockPackages = [];
     mockFailure = { kind: 'network' };
     mockReloadPackages.mockResolvedValue(undefined);
@@ -270,5 +281,50 @@ describe('Prime feature introduction plan failures', () => {
       (screen.getByTestId('prime-feature-intro-cta') as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+  });
+});
+
+describe('Prime priority support introduction', () => {
+  beforeEach(async () => {
+    messages = await loadLocaleMessages('en');
+    jest.clearAllMocks();
+    mockCtaKind = 'featureAction';
+    mockGtMd = false;
+    mockPackages = [];
+    mockFailure = undefined;
+    mockFeatures = [
+      {
+        id: 'PrioritySupport',
+        title: ETranslations.prime_feature_priority_support__title,
+        description: ETranslations.prime_feature_priority_support__desc,
+        action: 'support',
+        actionLabel: ETranslations.prime_feature_priority_support_cta__action,
+      },
+    ];
+    mockShowIntercom.mockResolvedValue(undefined);
+  });
+
+  it('renders the priority support copy and CTA', () => {
+    renderIntro('dialog');
+    expect(screen.getByText('Priority support')).toBeTruthy();
+    expect(
+      screen.getByText('Get priority handling when you contact support.'),
+    ).toBeTruthy();
+    expect(screen.getByText('Contact Support')).toBeTruthy();
+  });
+
+  it('closes the dialog before opening support', async () => {
+    const calls: string[] = [];
+    const onClose = jest.fn(async () => {
+      calls.push('close');
+    });
+    mockShowIntercom.mockImplementation(async () => {
+      calls.push('support');
+    });
+    renderIntro('dialog', onClose);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('prime-feature-intro-cta'));
+    });
+    expect(calls).toEqual(['close', 'support']);
   });
 });

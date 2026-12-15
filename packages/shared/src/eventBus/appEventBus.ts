@@ -704,6 +704,7 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ShowHardwareErrorDialog]: IHardwareErrorDialogPayload;
   [EAppEventBusNames.SwapPanelDismissKeyboard]: undefined;
+  [EAppEventBusNames.SwapNetworksCatalogUpdated]: undefined;
   [EAppEventBusNames.HyperliquidDataUpdate]: {
     receivedAt?: number;
     positionSession?: IPerpsPositionSession;
@@ -773,6 +774,7 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.ShowNotificationViewDialog]: {
     payload: INotificationViewDialogPayload;
   };
+  [EAppEventBusNames.PendingNotificationClick]: undefined;
   [EAppEventBusNames.ShowNotificationPageNavigation]: {
     payload: {
       screen: string;

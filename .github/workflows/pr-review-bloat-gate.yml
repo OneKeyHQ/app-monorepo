@@ -29,7 +29,12 @@ jobs:
     outputs:
       bypassed: ${{ steps.label_check.outputs.bypassed }}
       self_bypass_rejected: ${{ steps.label_check.outputs.self_bypass_rejected }}
+      needs_report: ${{ steps.bloat.outputs.needs_report || steps.label_check.outputs.needs_report || 'true' }}
     steps:
+      # Design intent (CI performance):
+      # Maintain read-only vs write-permission job isolation, but skip spawning
+      # the second `report-and-gate` VM (and second runner queue wait) when no
+      # comment needs to be created/updated and the gate passed cleanly.
       - name: Check bloat-reviewed label bypass
         id: label_check
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
@@ -78,13 +83,39 @@ jobs:
               'self_bypass_rejected',
               selfBypassRejected ? 'true' : 'false',
             );
+            const marker = '<!-- onekey-pr-review-bloat-gate -->';
+            let hasExisting = false;
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                per_page: 100,
+              });
+              hasExisting = comments.some(
+                (c) =>
+                  c.user?.login === 'github-actions[bot]' &&
+                  (c.body || '').trimStart().startsWith(marker),
+              );
+            } catch (err) {
+              core.warning(`Unable to check existing bloat gate comments: ${err.message}`);
+              hasExisting = true;
+            }
+            core.setOutput('has_existing', hasExisting ? 'true' : 'false');
+            if (bypassed) {
+              core.setOutput('needs_report', hasExisting ? 'true' : 'false');
+            }
 
+      # Design intent (CI performance):
+      # Full-history `fetch-depth: 0` takes ~50s on this monorepo. Fetch the last
+      # 50 commits first and unshallow only when merge-base resolution needs deeper history.
       - name: Checkout PR head commit
         if: steps.label_check.outputs.bypassed != 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
+          fetch-depth: 50
+          lfs: false
 
       - name: Setup Node.js
         if: steps.label_check.outputs.bypassed != 'true'
@@ -93,6 +124,7 @@ jobs:
           node-version: '22'
 
       - name: Run review-fix bloat analysis (read-only)
+        id: bloat
         if: steps.label_check.outputs.bypassed != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,8 +132,15 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
+          HAS_EXISTING_COMMENT: ${{ steps.label_check.outputs.has_existing }}
         run: |
-          git fetch origin "$PR_BASE" --no-tags
+          git fetch origin "$PR_BASE" --depth=50 --no-tags
+          if ! git merge-base "origin/$PR_BASE" "$PR_HEAD" >/dev/null 2>&1; then
+            git fetch origin "$PR_BASE" --unshallow --no-tags || {
+              git fetch --unshallow --no-tags || true
+              git fetch origin "$PR_BASE" --no-tags
+            }
+          fi
           CHECKER_DIR=$(mktemp -d "$RUNNER_TEMP/bloat-checker.XXXXXX")
           git show "origin/$PR_BASE:development/scripts/check-bloat.mjs" > "$CHECKER_DIR/check-bloat.mjs"
           PARSER_VERSION=$(git show "origin/$PR_BASE:package.json" | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).devDependencies["oxc-parser"] || ""')
@@ -116,17 +155,54 @@ jobs:
                 --no-save --no-package-lock "oxc-parser@$PARSER_VERSION"
             )
           fi
-          node "$CHECKER_DIR/check-bloat.mjs" \
-            --pr "$PR_NUMBER" \
-            --repo "$REPO" \
-            --base "origin/$PR_BASE" \
-            --head "$PR_HEAD" \
-            --json \
-            --warn-only > /tmp/bloat-report.json
+          run_bloat_check() {
+            node "$CHECKER_DIR/check-bloat.mjs" \
+              --pr "$PR_NUMBER" \
+              --repo "$REPO" \
+              --base "origin/$PR_BASE" \
+              --head "$PR_HEAD" \
+              --json \
+              --warn-only > /tmp/bloat-report.json
+          }
+          # If a long-lived or rebased PR's pre-review baseline commit falls outside
+          # the 50-commit shallow window, unshallow once and retry so merge-base succeeds.
+          if ! run_bloat_check; then
+            if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+              echo "::notice::Shallow history lacked pre-review baseline ancestry; unshallowing and retrying."
+              git fetch origin "$PR_BASE" --unshallow --no-tags || {
+                git fetch --unshallow --no-tags || true
+                git fetch origin "$PR_BASE" --no-tags
+              }
+              run_bloat_check
+            else
+              exit 1
+            fi
+          fi
           cat /tmp/bloat-report.json
+          node >> "$GITHUB_OUTPUT" <<'NODE'
+            const r = JSON.parse(require("node:fs").readFileSync("/tmp/bloat-report.json", "utf8"));
+            const hasExisting = process.env.HAS_EXISTING_COMMENT === "true";
+            const incomplete = r.outcome === "INCOMPLETE";
+            const failed = r.verdict === "REFACTOR_REQUIRED";
+            const hasWarnings = (r.scopeCreepWarnings || []).length > 0;
+            const hasNotice = Boolean(r.complexity && (r.complexity.score < 0 || r.complexity.hotspots.length > 0));
+            const needsReport = incomplete || (!r.skipped && (failed || hasWarnings || hasNotice)) || hasExisting;
+            console.log(`needs_report=${needsReport}`);
+            if (!needsReport && !r.skipped) {
+              if (r.skipped !== false || r.outcome !== "PASS" || r.verdict !== "PASS" || r.targetRef !== process.env.PR_HEAD) {
+                throw new Error("Invalid bloat comparison");
+              }
+              console.log(`comparison_record=PASS ${r.targetRef} ${process.env.GITHUB_RUN_NUMBER} ${Date.now()}`);
+            }
+          NODE
+
+      # Preserve clean comparisons even when no reporting runner is needed.
+      - name: 'Bloat comparison v2 for PR #${{ github.event.pull_request.number }}: ${{ steps.bloat.outputs.comparison_record }}'
+        if: steps.bloat.outputs.comparison_record != ''
+        run: 'true'
 
       - name: Upload bloat report artifact
-        if: steps.label_check.outputs.bypassed != 'true'
+        if: steps.label_check.outputs.bypassed != 'true' && steps.bloat.outputs.needs_report == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: bloat-report
@@ -135,9 +211,11 @@ jobs:
 
   report-and-gate:
     needs: analyze
+    if: needs.analyze.outputs.needs_report == 'true'
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      contents: read
       pull-requests: write
     steps:
       - name: Download bloat report artifact
@@ -264,8 +342,8 @@ jobs:
             const report = JSON.parse(fs.readFileSync('/tmp/bloat-report.json', 'utf8'));
 
             if (report.outcome === 'INCOMPLETE') {
-              const associatedHeadVerdicts = new Map();
-              const ungroupedVerdicts = [];
+              const heads = new Map();
+              const failures = [];
               const unknownHistory = [];
               let pagesScanned = 0;
               let historyComplete = !commentsReadFailed;
@@ -273,20 +351,21 @@ jobs:
               const laterResult = (left, right) =>
                 left.at > right.at || (left.at === right.at && left.verdict === 'REFACTOR_REQUIRED' && right.verdict !== left.verdict);
               const recordVerdict = (evidence) => {
-                const { associatedWithPr, at, head, runNumber, verdict } = evidence;
-                if (verdict === 'PASS' && (!associatedWithPr || !Number.isFinite(at))) {
+                const { exclusive, at, head, runNumber, verdict } = evidence;
+                if (verdict === 'PASS' && (!exclusive || !head || !runNumber || !Number.isFinite(at))) {
                   unknownHistory.push(evidence);
                   return;
                 }
-                // Sticky comments can also carry failures from runs without a PR association.
-                if (!associatedWithPr || !head || !runNumber) {
-                  ungroupedVerdicts.push({ ...evidence, order: runNumber ?? 0 });
+                if (!head || !runNumber) {
+                  failures.push({ ...evidence, order: runNumber ?? 0 });
                   return;
                 }
-                // Collapse same-head results first so a late attempt cannot change a head's original run order.
-                const previous = associatedHeadVerdicts.get(head);
-                const latest = !previous || laterResult(evidence, previous) ? evidence : previous;
-                associatedHeadVerdicts.set(head, { ...latest, order: Math.max(previous?.order ?? 0, runNumber) });
+                // All failures compete by result time, including sticky and unlinked ones.
+                // Only failures use the head's order floor. A PASS keeps its own run number.
+                const state = heads.get(head) ?? { latest: evidence, order: 0 };
+                if (laterResult(evidence, state.latest)) state.latest = evidence;
+                state.order = Math.max(state.order, runNumber);
+                heads.set(head, state);
               };
               if (stickyFailure) recordVerdict(stickyFailure);
 
@@ -318,7 +397,7 @@ jobs:
                 core.warning(`Unable to inspect prior bloat workflow runs: ${err.message}`);
               };
 
-              const inspectJob = (job, origin, exclusivelyAssociated) => {
+              const inspectJob = (job, origin) => {
                 if (job.conclusion === 'skipped') return;
                 if (job.status !== 'completed') {
                   unknownHistory.push({ ...origin, at: Infinity });
@@ -331,13 +410,15 @@ jobs:
                 if (candidate) {
                   const [, version, number, verdict, details] = candidate;
                   if (Number(number) !== prNumber) {
-                    if (exclusivelyAssociated) unknownHistory.push({ ...origin, at });
+                    if (origin.exclusive) unknownHistory.push({ ...origin, at });
                     return;
                   }
                   if (record.status === 'completed' && record.conclusion === 'success') {
                     if (verdict === 'NONE' && details === undefined) return;
                     if (verdict === 'REFACTOR_REQUIRED' || (verdict === 'PASS' && job.conclusion === 'success')) {
                       if (version === '1' && details === undefined) {
+                        // A known successful legacy job without a revision cannot supersede anything.
+                        if (verdict === 'PASS' && origin.exclusive && !origin.head) return;
                         recordVerdict({ ...origin, verdict, at: evidenceTime(record.completed_at) });
                         return;
                       }
@@ -345,9 +426,10 @@ jobs:
                       const head = commitSha(identity?.[1]);
                       const runNumber = positiveInteger(identity?.[2]);
                       const resultAt = positiveInteger(identity?.[3]);
-                      if (version === '2' && head && runNumber && resultAt &&
-                          (!origin.head || head === origin.head) &&
-                          (!origin.runNumber || runNumber === origin.runNumber)) {
+                      const matchesRun = head === origin.head && runNumber === origin.runNumber;
+                      const scopedFailure = verdict === 'REFACTOR_REQUIRED' &&
+                        (!origin.head || head === origin.head) && (!origin.runNumber || runNumber === origin.runNumber);
+                      if (version === '2' && head && runNumber && resultAt && (matchesRun || scopedFailure)) {
                         recordVerdict({ ...origin, verdict, head, runNumber, at: resultAt });
                         return;
                       }
@@ -357,7 +439,7 @@ jobs:
                   const enforce = steps.find((step) => step.name === 'Update PR comment and enforce gate');
                   const download = steps.find((step) => step.name === 'Download bloat report artifact');
                   // The legacy enforcement failure is the only job result that carried failure evidence.
-                  if (exclusivelyAssociated && job.conclusion === 'failure' &&
+                  if (origin.exclusive && job.conclusion === 'failure' &&
                       enforce?.conclusion === 'failure' && download?.conclusion === 'success') {
                     recordVerdict({ ...origin, verdict: 'REFACTOR_REQUIRED', at: evidenceTime(enforce.completed_at || job.completed_at) });
                     return;
@@ -367,12 +449,12 @@ jobs:
                 unknownHistory.push({ ...origin, at });
               };
 
-              const inspectRun = async (run, lastAttempt, prAssociation) => {
+              const inspectRun = async (run, lastAttempt, exclusive) => {
                 const origin = {
                   runId: run.id,
                   runNumber: positiveInteger(run.run_number),
-                  head: run.id === context.runId ? eventHead : null,
-                  associatedWithPr: prAssociation === 'exclusive' || prAssociation === 'shared',
+                  head: run.id === context.runId ? eventHead : commitSha(run.head_sha),
+                  exclusive,
                   source: 'workflow-runs',
                 };
                 for (let attempt = lastAttempt; attempt > 0; attempt -= 1) {
@@ -384,9 +466,11 @@ jobs:
                       attempt_number: attempt,
                     }, 'jobs')) {
                       for (const job of jobs) {
-                        if (job.name !== 'report-and-gate') continue;
+                        const cleanPass = job.name === 'analyze' && job.steps?.some((step) =>
+                          step.name.startsWith('Bloat comparison v2 for PR #') && step.conclusion === 'success');
+                        if (job.name !== 'report-and-gate' && !cleanPass) continue;
                         foundGate = true;
-                        inspectJob(job, { ...origin, attempt }, prAssociation === 'exclusive');
+                        inspectJob(job, { ...origin, attempt });
                       }
                     }
                     if (!foundGate) unknownHistory.push({ ...origin, at: evidenceTime(run.updated_at) });
@@ -399,7 +483,7 @@ jobs:
               const currentAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
               if (Number.isInteger(currentAttempt) && currentAttempt >= 1) {
                 // Earlier attempts of this run share the current pull request event.
-                await inspectRun(currentRun, currentAttempt - 1, 'exclusive');
+                await inspectRun(currentRun, currentAttempt - 1, true);
               } else {
                 historyError(new Error('Missing current workflow attempt number'));
               }
@@ -425,37 +509,59 @@ jobs:
                       continue;
                     }
                     const lastAttempt = run.status === 'completed' ? run.run_attempt : run.run_attempt - 1;
-                    const prAssociation = associated.length === 0
-                      ? 'none'
-                      : associated.length === 1 ? 'exclusive' : 'shared';
-                    await inspectRun(run, lastAttempt, prAssociation);
+                    await inspectRun(run, lastAttempt, associated.length === 1);
                   }
                 }
               } catch (err) {
                 historyError(err);
               }
 
-              const verdicts = [...associatedHeadVerdicts.values(), ...ungroupedVerdicts];
-              const latestByRun = (latest, entry) =>
-                !latest || entry.order > latest.order || (entry.order === latest.order && laterResult(entry, latest))
-                  ? entry : latest;
-              const supersedes = (pass, evidence) => {
-                const order = evidence.order ?? evidence.runNumber ?? 0;
-                if (pass.head && pass.runNumber && evidence.head && evidence.runNumber) {
-                  return pass.head === evidence.head ? pass.at > evidence.at : pass.order > order;
+              const passes = [];
+              for (const { latest, order } of heads.values()) {
+                if (latest.verdict === 'PASS') passes.push(latest);
+                else failures.push({ ...latest, order });
+              }
+              passes.sort((a, b) => b.runNumber - a.runNumber);
+              failures.sort((a, b) => b.order - a.order || b.at - a.at);
+              // Run numbers order events, not revisions. Verify ancestry before clearing
+              // a different SHA, even when an older commit got a brand new run.
+              const ancestry = new Map();
+              const clearedByPass = async (entry) => {
+                const order = entry.order ?? entry.runNumber;
+                if (!entry.head || !order) return false;
+                for (const pass of passes) {
+                  if (pass.head === entry.head) {
+                    if (pass.at > entry.at) return true;
+                    continue;
+                  }
+                  if (pass.runNumber <= order) continue;
+                  const basehead = `${entry.head}...${pass.head}`;
+                  if (!ancestry.has(basehead)) {
+                    try {
+                      const { data } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+                        owner, repo, basehead, per_page: 1,
+                      });
+                      ancestry.set(basehead, data.status === 'ahead' && data.merge_base_commit?.sha === entry.head);
+                    } catch (err) {
+                      core.warning(`Unable to verify bloat comparison ancestry: ${err.message}`);
+                      ancestry.set(basehead, false);
+                    }
+                  }
+                  if (ancestry.get(basehead)) return true;
                 }
-                // With no checked SHA, either chronological order could apply to the evidence.
-                return order > 0 && pass.order >= order && pass.at > evidence.at;
+                return false;
               };
-              const passes = verdicts.filter((entry) => entry.verdict === 'PASS');
-              const clearedByPass = (entry) => passes.some((pass) => supersedes(pass, entry));
-              const unresolvedFailure = verdicts
-                .filter((entry) => entry.verdict === 'REFACTOR_REQUIRED' && !clearedByPass(entry))
-                .reduce(latestByRun, null);
-              const latestVerdict = unresolvedFailure || passes.reduce(latestByRun, null);
+              const firstUnresolved = async (entries) => {
+                for (const entry of entries) {
+                  if (!(await clearedByPass(entry))) return entry;
+                }
+                return null;
+              };
+              const unresolvedFailure = await firstUnresolved(failures);
+              const latestVerdict = unresolvedFailure || passes[0];
               const previouslyFailed = Boolean(unresolvedFailure);
-              const priorHistoryUnverified = !previouslyFailed && (!historyComplete ||
-                unknownHistory.some((entry) => !clearedByPass(entry)));
+              const priorHistoryUnverified = !previouslyFailed &&
+                (!historyComplete || Boolean(await firstUnresolved(unknownHistory)));
               core.info(
                 JSON.stringify({
                   event: 'bloat-gate-incomplete-history',

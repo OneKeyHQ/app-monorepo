@@ -141,18 +141,7 @@ afterEach(() => {
 });
 
 describe('EarnNavigation.openEarnForToken', () => {
-  // Phase 1: no platform or width keeps the protocol list or the vault page
-  // in front of a token's offers
-  it.each<ISurface>([
-    'iOS',
-    'Android',
-    'narrow web',
-    'wide web',
-    'desktop',
-    'expand tab',
-    'wide side panel',
-    'narrow side panel',
-  ])(
+  it.each<ISurface>(['wide web', 'desktop', 'expand tab', 'wide side panel'])(
     'opens the Earn panel on the first deposit offer on %s',
     async (surface) => {
       setSurface(surface);
@@ -168,6 +157,41 @@ describe('EarnNavigation.openEarnForToken', () => {
       expect(pushToEarnProtocols).not.toHaveBeenCalled();
       expect(pushToEarnProtocolDetails).not.toHaveBeenCalled();
       expect(mockOpenExtensionExpandTab).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each<ISurface>(['iOS', 'Android', 'narrow web', 'narrow side panel'])(
+    'falls back to legacy protocol routes on %s while the phone sheet phase is off',
+    async (surface) => {
+      setSurface(surface);
+      await openEarnForToken({
+        protocolList: [babylon, morpho, lido],
+        filterNetworkId: 'evm--1',
+        allNetworks: true,
+      });
+
+      expect(pushToEarnProtocols).toHaveBeenCalledWith(navigation, {
+        symbol: 'USDC',
+        filterNetworkId: 'evm--1',
+        logoURI: encodeURIComponent(logoURI),
+      });
+      expect(navigation.pushModal).not.toHaveBeenCalled();
+      expect(navigation.navigate).not.toHaveBeenCalled();
+
+      pushToEarnProtocols.mockClear();
+      await openEarnForToken({
+        protocolList: [morpho],
+        allNetworks: false,
+      });
+
+      expect(pushToEarnProtocolDetails).toHaveBeenCalledWith(navigation, {
+        networkId: 'evm--8453',
+        symbol: 'USDC',
+        provider: 'morpho',
+        vault: 'morpho-vault',
+        logoURI,
+      });
+      expect(navigation.pushModal).not.toHaveBeenCalled();
     },
   );
 
@@ -193,7 +217,7 @@ describe('EarnNavigation.openEarnForToken', () => {
   });
 
   it.each<ISurface>(['iOS', 'Android', 'narrow web', 'narrow side panel'])(
-    "pushes the panel in the caller's sheet on %s when asked (P501)",
+    "pushes the panel in the caller's sheet on %s when useOffersPanel is enabled (P501)",
     async (surface) => {
       setSurface(surface);
       await openEarnForToken({
@@ -201,6 +225,7 @@ describe('EarnNavigation.openEarnForToken', () => {
         networkId: 'evm--1',
         allNetworks: false,
         inSheet: true,
+        useOffersPanel: true,
       });
 
       expect(navigation.navigate).toHaveBeenCalledWith(

@@ -265,6 +265,9 @@ export type IFetchMergeDeriveAccountHistoryParams = {
   indexedAccountId: string;
   networkId: string;
   tokenIdOnNetwork?: string;
+  // Passed to every derive type's request, as for a single account.
+  minTimestampMs?: number;
+  maxTimestampMs?: number;
   isManualRefresh?: boolean;
   filterScam?: boolean;
   filterLowValue?: boolean;

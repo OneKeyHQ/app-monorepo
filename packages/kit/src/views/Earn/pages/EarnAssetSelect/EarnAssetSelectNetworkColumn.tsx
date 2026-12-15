@@ -89,10 +89,20 @@ function NetworkRow({
           hideValue
           size="$bodySm"
           color="$textSubdued"
-          formatter="value"
-          formatterOptions={{ currency: currencySymbol }}
+          // Swap's own: a large value shortens ("$3.06B") and the network's
+          // name keeps its room (QA 073)
+          autoFormatter="price-marketCap"
+          autoFormatterThreshold={1000}
+          formatterOptions={{
+            currency: currencySymbol,
+            minLeadingZeros: 3,
+          }}
           numberOfLines={1}
-          flexShrink={0}
+          ellipsizeMode="tail"
+          maxWidth="8ch"
+          minWidth={0}
+          flexShrink={1}
+          textAlign="right"
         >
           {fiatValue}
         </NumberSizeableTextWrapper>

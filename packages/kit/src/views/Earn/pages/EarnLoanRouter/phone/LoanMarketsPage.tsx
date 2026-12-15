@@ -73,7 +73,6 @@ function LoanMarketsPage() {
                 isSettled={sheet.isSettled}
                 currency={sheet.currency}
                 emptyText={sheet.emptyText}
-                netApyLabel={sheet.netApyLabel}
                 failedMarkets={sheet.failedMarkets}
                 onRetryFailed={sheet.onRetryFailed}
                 onSelect={handleSelect}

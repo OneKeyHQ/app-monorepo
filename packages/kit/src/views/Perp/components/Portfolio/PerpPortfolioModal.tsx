@@ -1,7 +1,7 @@
 import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
-import { Page, ScrollView } from '@onekeyhq/components';
+import { Page, ScrollView, useSafeAreaInsets } from '@onekeyhq/components';
 import type { useInTabDialog } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -62,16 +62,20 @@ export function showPerpPortfolioDialog(
 
 function PerpPortfolioPageContent() {
   const intl = useIntl();
+  const { bottom } = useSafeAreaInsets();
   const { goToTrade } = usePerpGoToTrade();
   const route =
     useRoute<
       RouteProp<IModalPerpParamList, EModalPerpRoutes.MobilePortfolioPage>
     >();
   return (
-    <Page>
+    <Page safeAreaEnabled={false}>
       <Page.Header title={getPortfolioTitle(intl)} />
       <Page.Body>
-        <ScrollView>
+        <ScrollView
+          flex={1}
+          contentContainerStyle={{ paddingBottom: Math.max(bottom, 20) }}
+        >
           <PerpPortfolioContent
             isMobile
             {...route.params}

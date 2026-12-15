@@ -25,7 +25,6 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { useFuse } from '@onekeyhq/shared/src/modules3rdParty/fuse';
 import type { IFuseResult } from '@onekeyhq/shared/src/modules3rdParty/fuse';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -77,6 +76,7 @@ import {
   getSwapTokenSelectorCacheEpoch,
   isSwapTokenSelectorAccountRemoved,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../utils/swapTokenSelectorCacheUtils';
 import { createSwapTokenSelectorSession } from '../utils/swapTokenSelectorSession';
 
@@ -407,11 +407,7 @@ export function useSwapTokenList(
     networkId: tokenFetchParams.networkId,
   });
   const refreshFullChainLists =
-    Boolean(
-      platformEnv.isDesktop ||
-      platformEnv.isWeb ||
-      (platformEnv.isExtension && gtMd),
-    ) && from !== ESwapTabSwitchType.STOCK;
+    supportsSwapFullChainLists(gtMd) && from !== ESwapTabSwitchType.STOCK;
   const queryCoveredByWalletRefresh =
     refreshFullChainLists &&
     swapSupportAllAccounts.some(
@@ -846,7 +842,6 @@ export function useSwapTokenList(
       const resultCount = currentTokensRef.current.length;
 
       defaultLogger.swap.tokenSelectorSearch.swapTokenSelectorSearch({
-        query: keywords,
         resultCount,
         networkId,
         networkName: currentSelectNetwork?.isAllNetworks
@@ -1033,6 +1028,9 @@ export function useSwapSelectedTokenInfo({
   const loadSwapSelectTokenDetailDeb = useMemo(
     () =>
       debounce((fetchBalance: boolean) => {
+        if (!fetchBalance && !isFocusRef.current) {
+          return;
+        }
         const addressInfo = swapAddressInfoRef.current;
         let shouldFetchBalance = fetchBalance;
         // Only the forced balance refresh waits: browsing selector networks
@@ -1142,10 +1140,16 @@ export function useSwapSelectedTokenInfo({
             },
           }))
       ) {
-        loadSwapSelectTokenDetailDeb(true);
+        refreshRequestedRef.current = true;
+        setBalanceRefreshRequested((previous) =>
+          previous[type] ? previous : { ...previous, [type]: true },
+        );
+        if (isFocusRef.current) {
+          loadSwapSelectTokenDetailDeb(false);
+        }
       }
     },
-    [type, loadSwapSelectTokenDetailDeb],
+    [loadSwapSelectTokenDetailDeb, setBalanceRefreshRequested, type],
   );
   // One listener per hook, always calling the latest reload, and removed on
   // unmount; a reload whose identity changed would otherwise stay subscribed.
@@ -1181,9 +1185,11 @@ export function useSwapSelectedTokenInfo({
   }, [isFocused, isModalPage, onSwapTxHistoryStatusUpdate]);
 
   useEffect(() => {
-    if (isFocused) {
-      loadSwapSelectTokenDetailDeb(false);
+    if (!isFocused) {
+      loadSwapSelectTokenDetailDeb.cancel();
+      return;
     }
+    loadSwapSelectTokenDetailDeb(false);
   }, [
     isFocused,
     type,

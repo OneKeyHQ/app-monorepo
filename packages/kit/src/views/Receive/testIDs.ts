@@ -43,6 +43,7 @@ export const ReceiveTestIDs = {
   ReceiveSelectorPage: 'receive-selector-page',
   BuyCryptoOption: 'receive-buy-crypto-option',
   ReceiveFromWalletOption: 'receive-from-wallet-option',
+  StockTopUpSwapOption: 'receive-stock-top-up-swap-option',
   ExchangeList: 'receive-exchange-list',
   ExchangeItem: 'receive-exchange-item',
 

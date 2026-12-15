@@ -199,6 +199,66 @@ describe('shouldReservePerpsMobileEnableTradingLayout', () => {
 });
 
 describe('getPerpsOrderPanelEnableTradingSteps', () => {
+  it('counts the requested agent steps while the live status still reports main signing', () => {
+    const steps = getPerpsOrderPanelEnableTradingSteps(
+      {
+        accountAddress: '0xabc',
+        accountNotSupport: false,
+        canCreateAddress: false,
+        canTrade: true,
+        details: {
+          signingMode: 'main',
+          activatedOk: true,
+          agentOk: false,
+          builderFeeOk: true,
+          referralCodeOk: false,
+          internalRebateBoundOk: true,
+          abstractionOk: true,
+        },
+      },
+      {
+        signingMode: 'agent',
+        passwordStatus: {
+          isPasswordSet: true,
+          requiresPasswordSetupOrVerify: true,
+        },
+      },
+    );
+    expect(steps.map(({ key }) => key)).toEqual(['password', 'agent']);
+    expect(getPerpsOrderPanelEnableTradingSignatureCount(steps)).toBe(1);
+  });
+
+  it('keeps common confirmations and skips agent-only unlock and approvals in main mode', () => {
+    const steps = getPerpsOrderPanelEnableTradingSteps(
+      {
+        accountAddress: '0xabc',
+        accountNotSupport: false,
+        canCreateAddress: false,
+        canTrade: false,
+        details: {
+          signingMode: 'main',
+          activatedOk: true,
+          agentOk: false,
+          builderFeeOk: false,
+          referralCodeOk: false,
+          internalRebateBoundOk: false,
+          abstractionOk: false,
+          requiresAgentRemovalSignature: true,
+        },
+      },
+      {
+        passwordStatus: {
+          isPasswordSet: false,
+          requiresPasswordSetupOrVerify: true,
+        },
+      },
+    );
+    expect(steps.map((step) => step.key)).toEqual([
+      'builderFee',
+      'abstraction',
+    ]);
+  });
+
   it('adds password setup before the existing wallet confirmation steps', () => {
     const steps = getPerpsOrderPanelEnableTradingSteps(
       {

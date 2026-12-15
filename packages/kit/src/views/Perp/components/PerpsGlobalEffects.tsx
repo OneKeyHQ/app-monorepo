@@ -1,4 +1,11 @@
-import { memo, startTransition, useCallback, useEffect, useRef } from 'react';
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 
 import { isEqual, noop } from 'lodash';
 import { AppState } from 'react-native';
@@ -31,6 +38,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import floatingChart from '@onekeyhq/shared/src/modules/FloatingChart';
 import {
   markPerpsColdStartPerf,
   markPerpsColdStartPerfOnce,
@@ -863,6 +871,15 @@ function useHyperliquidAccountSelect() {
   }, [isFocused, checkPerpsAccountStatus]);
 }
 
+// The floating window of the web and the desktop app shows the account's
+// positions, orders and fills wherever the user is in the app, so the data
+// keeps flowing while it is open, as on the Perp route.
+function useHasFloatingChart() {
+  return Boolean(
+    useSyncExternalStore(floatingChart.subscribe, floatingChart.getState).host,
+  );
+}
+
 function WebSocketSubscriptionUpdate() {
   const [loadingInfo] = usePerpsAccountLoadingInfoAtom();
   const [activePerpsAccount] = usePerpsActiveAccountAtom();
@@ -908,9 +925,11 @@ function WebSocketSubscriptionUpdate() {
   const syncSequenceRef = useRef(0);
 
   const [balanceNeedsMarks] = usePerpsBalanceNeedsMarksAtom();
+  const hasFloatingChart = useHasFloatingChart();
   const subscriptionPlan = planTradeSubscriptions({
     activeInstrument: activeTradeInstrumentRef.current,
     hasAccount: !!accountAddress,
+    hasFloatingChart,
     balanceNeedsMarks,
     orderBookOptions: activeOrderBookOptionsRef.current,
     viewState: tradeRouteViewStateRef.current,
@@ -1409,13 +1428,18 @@ function AutoPauseSubscriptions() {
   // BG confirmed a liveness recovery while the focus derivation still read
   // blurred; unlock/app-resume then treat Perp as focused until a real edge.
   const recoveredWhileBlurredRef = useRef(false);
+  const hasFloatingChart = useHasFloatingChart();
+  const hasFloatingChartRef = useRef(hasFloatingChart);
+  hasFloatingChartRef.current = hasFloatingChart;
   useListenTabFocusState(ETabRoutes.Perp, (isFocus: boolean) => {
     const nextFocused = resolvePerpRouteFocused(isFocus);
     const isFocusPrev = isFocusedRef.current;
     isFocusedRef.current = nextFocused;
     if (isFocusPrev !== nextFocused) {
       recoveredWhileBlurredRef.current = false;
-      void onFocusHandler({ isFocus: isFocusedRef.current });
+      void onFocusHandler({
+        isFocus: isFocusedRef.current || hasFloatingChartRef.current,
+      });
     }
   });
 
@@ -1452,10 +1476,24 @@ function AutoPauseSubscriptions() {
       void onFocusHandler({ isFocus: false });
     } else {
       void onFocusHandler({
-        isFocus: isFocusedRef.current || recoveredWhileBlurredRef.current,
+        isFocus:
+          isFocusedRef.current ||
+          recoveredWhileBlurredRef.current ||
+          hasFloatingChartRef.current,
       });
     }
   }, [isLocked, onFocusHandler]);
+
+  // The lock closes the floating window, and the lock's own pause stands.
+  useEffect(() => {
+    if (isLockedRef.current) return;
+    void onFocusHandler({
+      isFocus:
+        isFocusedRef.current ||
+        recoveredWhileBlurredRef.current ||
+        hasFloatingChart,
+    });
+  }, [hasFloatingChart, onFocusHandler]);
 
   useEffect(() => {
     // Drop the pending pause timer so it cannot tear the recovery down, and

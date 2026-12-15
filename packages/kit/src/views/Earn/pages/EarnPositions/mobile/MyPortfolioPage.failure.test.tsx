@@ -490,6 +490,10 @@ jest.mock('./useRewardsPortfolio', () => ({
           groups: [],
         }
       : undefined,
+    // The wallet's totals: the page reads them here, whatever the stage
+    totals: mockRewardsLoaded
+      ? { claimable: '0', pending: '0', rewards: mockLedgerValue }
+      : undefined,
     isLoading: false,
     isWaitingForFirstRead: false,
     hasError: mockRewardsError,
@@ -677,6 +681,20 @@ it('shows a retry instead of a false empty portfolio and retries only the failed
   expect(screen.queryByText('global.failed')).toBeNull();
 });
 
+// QA 041: one source failing while the others still loaded, or the flag the
+// last visit left, read "Failed, Retry" over the spinner, and the page
+// righted itself seconds later with nothing retried
+it('says nothing has failed while the first load is still on its way, and says it once the load has settled', () => {
+  mockPositionsLoading = true;
+  const { rerender } = render(<MyPortfolioPage tableLayout />);
+  expect(screen.queryByText('global.failed')).toBeNull();
+  expect(screen.queryByText('net worth unavailable')).toBeNull();
+  mockPositionsLoading = false;
+  rerender(<MyPortfolioPage tableLayout />);
+  expect(screen.getByText('global.failed')).toBeTruthy();
+  expect(screen.getByText('net worth unavailable')).toBeTruthy();
+});
+
 it('retries a failed market list instead of reporting an empty portfolio', () => {
   mockPositionsError = false;
   mockMarketListError = true;
@@ -837,6 +855,7 @@ it.each([true, false])(
   (tableLayout) => {
     mockPositionsError = false;
     mockHasPosition = true;
+    mockPortfolioPhaseOn = !tableLayout;
     const view = render(<MyPortfolioPage tableLayout={tableLayout} />);
     expect(screen.queryByText(/^total earned/)).toBeNull();
     expect(mockEarningsArgs).toHaveBeenLastCalledWith({
@@ -846,6 +865,7 @@ it.each([true, false])(
       networkIds: [],
       // The figures are cached per account, never shared with another
       accountScope: expect.any(String),
+      enabled: true,
     });
     if (tableLayout) {
       fireEvent.click(screen.getByText('network filter'));
@@ -855,13 +875,7 @@ it.each([true, false])(
     }
     mockTotalEarned = { value: '12.5' };
     view.rerender(<MyPortfolioPage tableLayout={tableLayout} />);
-    expect(
-      screen.getByText(
-        tableLayout
-          ? 'total earned 12.5 paused=false'
-          : 'total earned line 12.5 paused=false',
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText('total earned 12.5 paused=false')).toBeTruthy();
   },
 );
 
@@ -1009,4 +1023,41 @@ it('opens the cards a focus request names on narrow web whatever the phase', () 
     cardKeys: ['aave'],
     at: 4,
   });
+});
+
+it('enables Total earned only on wide non-native tableLayout or when the portfolio phone phase is on', () => {
+  mockPositionsError = false;
+  mockEarningsArgs.mockClear();
+
+  // Narrow web (< 768 px) with portfolio phase off
+  platformEnv.isNative = false;
+  const narrowWeb = render(<MyPortfolioPage tableLayout={false} />);
+  expect(mockEarningsArgs).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false }),
+  );
+  narrowWeb.unmount();
+
+  // Native iPad (tableLayout=true, isNative=true) with portfolio phase off
+  platformEnv.isNative = true;
+  const iPadOff = render(<MyPortfolioPage tableLayout />);
+  expect(mockEarningsArgs).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false }),
+  );
+  iPadOff.unmount();
+
+  // Wide desktop/web (tableLayout=true, isNative=false)
+  platformEnv.isNative = false;
+  const wideDesktop = render(<MyPortfolioPage tableLayout />);
+  expect(mockEarningsArgs).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: true }),
+  );
+  wideDesktop.unmount();
+
+  // Native phone with portfolio phase on
+  platformEnv.isNative = true;
+  mockPortfolioPhaseOn = true;
+  render(<MyPortfolioPage tableLayout={false} />);
+  expect(mockEarningsArgs).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: true }),
+  );
 });

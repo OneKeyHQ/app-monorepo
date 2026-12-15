@@ -3,7 +3,10 @@ import type {
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
 
-import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
+import {
+  isEarnDesktopDesignPlatform,
+  isEarnWideDesktopDesign,
+} from '../../hooks/useEarnLayout';
 
 // The wider deposit modal fits the form and the offers column side by side.
 export const EARN_OFFERS_MODAL_WIDTH = 920;
@@ -12,7 +15,9 @@ export const EARN_DESKTOP_OFFERS_MODAL_WIDTH = 1040;
 export const EARN_OFFER_ROUTES_COLUMN_WIDTH = 420;
 export const EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH = 400;
 // Content scrolls inside this fixed-height modal as the selection changes.
-export const EARN_ROUTER_MODAL_HEIGHT = 640;
+// 700, as Pay with's picker and Swap's window are: the modal caps it at 90%
+// of a shorter screen
+export const EARN_ROUTER_MODAL_HEIGHT = 700;
 
 // Pay with's picker, and the risk reminder pushed in its modal
 export const EARN_PAY_WITH_PICKER_SIZE = { width: 640, height: 700 };
@@ -38,12 +43,12 @@ type IEarnManagePositionWindowParams = Pick<
 >;
 
 // The Earn window's fixed frame (its offers, or a withdrawal) wherever the
-// desktop design runs
+// wide desktop design (>= 768 px) runs
 export function isEarnFixedManageWindow(
   params: IEarnManagePositionWindowParams | undefined,
 ): boolean {
   return (
-    isEarnDesktopDesignPlatform() &&
+    isEarnWideDesktopDesign() &&
     Boolean(params?.earnOffers || params?.tab === 'withdraw')
   );
 }

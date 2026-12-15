@@ -9,9 +9,20 @@ import {
 } from 'react';
 import type { PropsWithChildren } from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import {
+  useSwapStockFundedNetworks,
+  useSwapStockFundingAccount,
+} from '@onekeyhq/kit/src/views/Swap/hooks/useSwapStockFundedNetworks';
+import {
+  getSwapStockFundingOwnerKey,
+  getTradableStockVariantNetworkIds,
+  peekStockFundedNetworkIds,
+} from '@onekeyhq/kit/src/views/Swap/utils/swapStockFundedNetworks';
 import { useSwapStockIssuerPreferencePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import {
@@ -29,13 +40,75 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 
 import {
+  findStockRouteTokenVariant,
   isStockTokenVariantTradable,
   resolveStockTokenVariantSelection,
 } from '../utils/stockTokenVariant';
 
 import { useStockPriceSourceState } from './stockPriceSourceState';
 
+import type { IStockSimpleChartSelection } from '../components/StockSimpleChart/stockSimpleChartData';
+
 export { isStockTokenVariantTradable } from '../utils/stockTokenVariant';
+
+export type IStockChartSelectionRef = {
+  current?: IStockSimpleChartSelection;
+};
+
+type ITabNavigationState = {
+  type?: string;
+  index?: number;
+  key?: string;
+  routes?: Array<{
+    key?: string;
+    state?: { key?: string };
+  }>;
+};
+
+type ITabAwareNavigation = {
+  getParent?: () => ITabAwareNavigation | undefined;
+  getState?: () => ITabNavigationState | undefined;
+  addListener?: (event: 'state', listener: () => void) => () => void;
+};
+
+function findTabNavigator(
+  navigation: ITabAwareNavigation | undefined,
+): { tabNavigation: ITabAwareNavigation; childStateKey?: string } | undefined {
+  let child: ITabAwareNavigation | undefined = navigation;
+  let parent = navigation?.getParent?.();
+  while (parent) {
+    if (parent.getState?.()?.type === 'tab') {
+      return {
+        tabNavigation: parent,
+        childStateKey: child?.getState?.()?.key,
+      };
+    }
+    child = parent;
+    parent = parent.getParent?.();
+  }
+  return undefined;
+}
+
+function getActiveTabKey(state: ITabNavigationState | undefined) {
+  if (typeof state?.index !== 'number') {
+    return undefined;
+  }
+  return state.routes?.[state.index]?.key;
+}
+
+type IStockDetailEntry = {
+  stockId?: string;
+  enteredAt: number;
+  chartSelectionRef: IStockChartSelectionRef;
+};
+
+function createStockDetailEntry(stockId?: string): IStockDetailEntry {
+  return {
+    stockId,
+    enteredAt: Date.now(),
+    chartSelectionRef: {},
+  };
+}
 
 type IStockDetailContextValue = {
   stockId?: string;
@@ -44,6 +117,7 @@ type IStockDetailContextValue = {
   stockPreview?: IMarketStockDetailPreview;
   stockDetail?: IMarketStockPublicDetail | null;
   stockEnteredAt?: number;
+  stockChartSelectionRef?: IStockChartSelectionRef;
   stockQuoteFetchedAt?: number;
   isStockDetailReady: boolean;
   isStockDetailLoading: boolean;
@@ -151,14 +225,58 @@ export function StockDetailProvider({
   preserveInitialToken?: boolean;
 }>) {
   const normalizedStockId = stockId?.trim().toUpperCase() || undefined;
+  const navigation = useContext(NavigationContext) as
+    | ITabAwareNavigation
+    | undefined;
   // Quote loading can start before the price source is ready to mount the chart.
-  const [stockEntry, setStockEntry] = useState(() => ({
-    stockId: normalizedStockId,
-    enteredAt: Date.now(),
-  }));
-  if (stockEntry.stockId !== normalizedStockId) {
-    setStockEntry({ stockId: normalizedStockId, enteredAt: Date.now() });
+  const [storedStockEntry, setStockEntry] = useState<IStockDetailEntry>(() =>
+    createStockDetailEntry(normalizedStockId),
+  );
+  const stockEntry =
+    storedStockEntry.stockId === normalizedStockId
+      ? storedStockEntry
+      : createStockDetailEntry(normalizedStockId);
+  if (stockEntry !== storedStockEntry) {
+    setStockEntry(stockEntry);
   }
+  // Tab switches retain the Market stack without unmounting this provider, so
+  // returning from another tab starts a fresh chart entry while modals and
+  // in-page Simple <-> Pro switches keep the current one.
+  useEffect(() => {
+    if (!normalizedStockId) {
+      return;
+    }
+    const tabMatch = findTabNavigator(navigation);
+    const tabNavigation = tabMatch?.tabNavigation;
+    if (!tabNavigation?.addListener || !tabNavigation.getState) {
+      return;
+    }
+    const initialState = tabNavigation.getState();
+    const ownerTabKey =
+      (tabMatch?.childStateKey
+        ? initialState?.routes?.find(
+            (route) => route.state?.key === tabMatch.childStateKey,
+          )?.key
+        : undefined) ?? getActiveTabKey(initialState);
+    if (!ownerTabKey) {
+      return;
+    }
+    let leftOwnerTab = getActiveTabKey(initialState) !== ownerTabKey;
+    return tabNavigation.addListener('state', () => {
+      const activeTabKey = getActiveTabKey(tabNavigation.getState?.());
+      if (!activeTabKey) {
+        return;
+      }
+      if (activeTabKey !== ownerTabKey) {
+        leftOwnerTab = true;
+        return;
+      }
+      if (leftOwnerTab) {
+        leftOwnerTab = false;
+        setStockEntry(createStockDetailEntry(normalizedStockId));
+      }
+    });
+  }, [navigation, normalizedStockId]);
   const stockPreview =
     initialStockPreview?.stockId.trim().toUpperCase() === normalizedStockId
       ? initialStockPreview
@@ -167,6 +285,7 @@ export function StockDetailProvider({
   const locale = useLocaleVariant().toLowerCase();
   const [{ issuer: preferredIssuer }] =
     useSwapStockIssuerPreferencePersistAtom();
+  const fundingAccount = useSwapStockFundingAccount();
   const stockDetailSwrKey = normalizedStockId
     ? swrKeys.marketStockDetail({ stockId: normalizedStockId, locale })
     : undefined;
@@ -192,12 +311,33 @@ export function StockDetailProvider({
     if (!cached || cached.failed || cached.stockId !== normalizedStockId) {
       return undefined;
     }
+    // A trading page shows the token it was given, and a route's own token
+    // needs no balances. Any other first pick waits for them (the effect
+    // below) rather than render a variant the balance rule may replace.
+    const fundedNetworkIds = preserveInitialToken
+      ? undefined
+      : peekStockFundedNetworkIds({
+          account: fundingAccount,
+          networkIds: getTradableStockVariantNetworkIds(cached.items),
+        });
+    if (
+      !preserveInitialToken &&
+      !fundedNetworkIds &&
+      !findStockRouteTokenVariant({
+        variants: cached.items,
+        routeNetworkId: initialNetworkId,
+        routeTokenAddress: initialTokenAddress,
+      })
+    ) {
+      return undefined;
+    }
     return resolveStockTokenVariantSelection({
       variants: cached.items,
       defaultTokenId: cached.defaultTokenId,
       routeNetworkId: initialNetworkId,
       routeTokenAddress: initialTokenAddress,
       preferredIssuer,
+      fundedNetworkIds,
     })?.tokenId;
   });
   const [selectedTokenId, setSelectedTokenId] = useState<string | undefined>(
@@ -419,6 +559,25 @@ export function StockDetailProvider({
     () => (hasCurrentTokenVariants ? (tokenVariantResult?.items ?? []) : []),
     [hasCurrentTokenVariants, tokenVariantResult?.items],
   );
+  // Where the account can already pay shapes the default variant only. A
+  // trading page never picks a default here, so it does not ask.
+  const { fundedNetworkIds, isSettled: isFundedNetworksSettled } =
+    useSwapStockFundedNetworks({
+      networkIds: getTradableStockVariantNetworkIds(tokenVariants),
+      enabled: !preserveInitialToken && Boolean(normalizedStockId),
+    });
+  // The balances the default for a route was first decided with. Later
+  // re-resolutions against a fetched list reuse them, so balances that arrive
+  // late never move a variant the page already showed.
+  const fundedDecisionRef = useRef<
+    { routeKey: string; fundedNetworkIds?: ReadonlySet<string> } | undefined
+  >(undefined);
+  // The account a default was last picked for. Another account pays from
+  // other networks, so its default is picked again; a token the route names
+  // is no default and stays. Not the account key: its derive type follows the
+  // selected network, and a network change is not another account.
+  const fundingAccountKey = getSwapStockFundingOwnerKey(fundingAccount);
+  const decidedAccountKeyRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (preserveInitialToken) return;
@@ -427,14 +586,43 @@ export function StockDetailProvider({
       setSelectedTokenId(undefined);
       return;
     }
-    if (!hasCurrentTokenVariants || tokenVariantResult?.failed) return;
-
-    // Apply explicit navigation once; polling must preserve manual selection.
-    const routeChanged = appliedTokenRouteRef.current !== tokenRouteKey;
+    if (!hasCurrentTokenVariants) return;
     const hasCurrentToken = tokenVariants.some(
       (item) => item.tokenId === selectedTokenId,
     );
-    if (!routeChanged && hasCurrentToken) return;
+    // A failed refresh still carries the last good list. That list may fill
+    // in a first pick that was waiting for balances, and moves nothing shown.
+    if (
+      tokenVariantResult?.failed &&
+      (hasCurrentToken || !tokenVariants.length)
+    ) {
+      return;
+    }
+
+    // Apply explicit navigation once; polling must preserve manual selection.
+    const routeChanged = appliedTokenRouteRef.current !== tokenRouteKey;
+    const routeToken = findStockRouteTokenVariant({
+      variants: tokenVariants,
+      routeNetworkId: initialNetworkId,
+      routeTokenAddress: initialTokenAddress,
+    });
+    const accountChanged =
+      !routeToken &&
+      decidedAccountKeyRef.current !== undefined &&
+      decidedAccountKeyRef.current !== fundingAccountKey;
+    if (!routeChanged && !accountChanged && hasCurrentToken) return;
+
+    // A default needs to know where the account can pay. Until that answer or
+    // the end of its wait, keep what is shown (the pending state, when nothing
+    // is) instead of picking a variant that is about to change.
+    if (!routeToken && !isFundedNetworksSettled) return;
+    if (
+      accountChanged ||
+      fundedDecisionRef.current?.routeKey !== tokenRouteKey
+    ) {
+      fundedDecisionRef.current = { routeKey: tokenRouteKey, fundedNetworkIds };
+    }
+    decidedAccountKeyRef.current = fundingAccountKey;
 
     // Resolving against a cached list only picks something to render. Until a
     // fetched list has been resolved against, the route stays outstanding so a
@@ -449,12 +637,16 @@ export function StockDetailProvider({
         routeNetworkId: initialNetworkId,
         routeTokenAddress: initialTokenAddress,
         preferredIssuer,
+        fundedNetworkIds: fundedDecisionRef.current.fundedNetworkIds,
       })?.tokenId,
     );
   }, [
+    fundedNetworkIds,
+    fundingAccountKey,
     hasCurrentTokenVariants,
     initialNetworkId,
     initialTokenAddress,
+    isFundedNetworksSettled,
     preferredIssuer,
     preserveInitialToken,
     normalizedStockId,
@@ -499,10 +691,14 @@ export function StockDetailProvider({
     (tokenId: string) => {
       const token = tokenVariants.find((item) => item.tokenId === tokenId);
       if (token && isStockTokenVariantTradable(token)) {
+        // A hand pick is final for this route and account: neither a later
+        // variant list nor balances that arrive afterwards may replace it.
+        appliedTokenRouteRef.current = tokenRouteKey;
+        decidedAccountKeyRef.current = fundingAccountKey;
         setSelectedTokenId(tokenId);
       }
     },
-    [tokenVariants],
+    [fundingAccountKey, tokenRouteKey, tokenVariants],
   );
 
   const isStockDetailError = Boolean(
@@ -528,6 +724,9 @@ export function StockDetailProvider({
       stockPreview,
       stockDetail: currentStockDetail,
       stockEnteredAt: stockEntry.enteredAt,
+      stockChartSelectionRef: normalizedStockId
+        ? stockEntry.chartSelectionRef
+        : undefined,
       stockQuoteFetchedAt,
       isStockDetailReady,
       isStockDetailLoading: Boolean(normalizedStockId && isStockDetailLoading),
@@ -584,6 +783,7 @@ export function StockDetailProvider({
       retryTokenVariants,
       selectedTokenId,
       selectedTokenVariant,
+      stockEntry.chartSelectionRef,
       stockEntry.enteredAt,
       stockPreview,
       stockQuoteFetchedAt,

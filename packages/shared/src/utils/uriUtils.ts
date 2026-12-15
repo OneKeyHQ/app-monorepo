@@ -865,6 +865,49 @@ function sanitizeUrlForTelemetry(rawUrl: string): string {
   return `${host}${normalizedPath}`;
 }
 
+// What a request log line holds in place of a URL it cannot name.
+const REQUEST_LOG_URL_PLACEHOLDER = '<redacted-url>';
+
+// Local resources: the line holds the scheme alone, never what follows it.
+const REQUEST_LOG_LOCAL_SCHEMES = new Set([
+  'data:',
+  'blob:',
+  'file:',
+  'chrome-extension:',
+  'moz-extension:',
+]);
+
+// Empty, or a path with one leading slash. `//host` and `/\host` name a host,
+// also with tabs or line breaks in between, which the URL parser removes.
+const REQUEST_LOG_RELATIVE_PATH_REGEXP = /^(?:$|[?#]|\/(?![\t\n\r]*[/\\]))/;
+
+/**
+ * The URL of a request as the local request log holds it. Users export that
+ * log: the login (`user:password@`) of a URL, its query and its fragment stay
+ * out of it.
+ * - An absolute http(s) URL: origin and path, as the URL parser reads them.
+ * - A relative path: up to the first `?` or `#`.
+ * - Anything else (no parse, `//host`, a login without a scheme, another
+ *   scheme): the scheme alone for a local resource, else a fixed placeholder.
+ */
+function sanitizeUrlForRequestLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.origin}${parsed.pathname}`;
+    }
+    // `user:password@host` parses with the user name as its scheme, so only a
+    // known scheme is logged.
+    return REQUEST_LOG_LOCAL_SCHEMES.has(parsed.protocol)
+      ? parsed.protocol
+      : REQUEST_LOG_URL_PLACEHOLDER;
+  } catch {
+    return REQUEST_LOG_RELATIVE_PATH_REGEXP.test(rawUrl)
+      ? (rawUrl.split(/[?#]/, 1)[0] ?? '')
+      : REQUEST_LOG_URL_PLACEHOLDER;
+  }
+}
+
 /**
  * Sanitizes a free-text telemetry field (such as `dappName` / page title) when
  * it matches the original URL or contains a URL (including scheme-less hosts
@@ -886,6 +929,52 @@ function sanitizeTextForTelemetry(rawText: string, rawUrl?: string): string {
     return sanitizeUrlForTelemetry(trimmed);
   }
   return rawText;
+}
+
+// A Google results page, as opened for non-URL input or reopened from
+// history and bookmarks, where Google can put other parameters before `q`.
+function isGoogleSearchResultsUrl(url: string): boolean {
+  const parsed = safeParseURL(url);
+  return Boolean(
+    parsed &&
+    (parsed.hostname === 'www.google.com' ||
+      parsed.hostname === 'google.com') &&
+    parsed.pathname === '/search' &&
+    parsed.searchParams.has('q'),
+  );
+}
+
+/**
+ * A web search results URL without its query string and fragment: the typed
+ * text is in `q`, and other parameters can repeat it. Any other URL is
+ * returned unchanged.
+ */
+function stripWebSearchQuery(url: string): string {
+  const parsed = isGoogleSearchResultsUrl(url) ? safeParseURL(url) : null;
+  return parsed ? `${parsed.protocol}//${parsed.host}${parsed.pathname}` : url;
+}
+
+/**
+ * The telemetry domain and name for opening a website or dApp, taken from the
+ * page the browser opens rather than the text it was given. Input that is not
+ * a URL opens a web search; its query, and a title that repeats it, never
+ * reach telemetry (the text can be a recovery phrase or a private key).
+ */
+function sanitizeWebsiteEntryForTelemetry({
+  url,
+  title,
+}: {
+  url: string;
+  title: string;
+}): { dappDomain: string; dappName: string } {
+  // The browser opens what `validateUrl` returns. A localhost URL is opened
+  // (or blocked) as itself, never searched, so it is allowed here.
+  const destination = validateUrl(url, { allowLocalhostUrl: true }) || url;
+  const dappDomain = sanitizeUrlForTelemetry(destination);
+  if (isGoogleSearchResultsUrl(destination)) {
+    return { dappDomain, dappName: dappDomain };
+  }
+  return { dappDomain, dappName: sanitizeTextForTelemetry(title, url) };
 }
 
 export default {
@@ -912,5 +1001,8 @@ export default {
   ensureHttpPrefix,
   buildGoogleSearchUrl,
   sanitizeUrlForTelemetry,
+  sanitizeUrlForRequestLog,
   sanitizeTextForTelemetry,
+  sanitizeWebsiteEntryForTelemetry,
+  stripWebSearchQuery,
 };

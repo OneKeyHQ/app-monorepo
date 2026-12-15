@@ -118,11 +118,14 @@ export const { atom: nativeTokenInfoAtom, use: useNativeTokenInfoAtom } =
     info: IToken | undefined;
     // What the coin is worth, for the new page's line of an EVM call's own value.
     price?: number;
+    priceCurrency?: string;
   }>({
     isLoading: false,
     balance: '0',
     logoURI: '',
     info: undefined,
+    price: undefined,
+    priceCurrency: undefined,
   });
 
 export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
@@ -130,6 +133,7 @@ export const { atom: sendTxStatusAtom, use: useSendTxStatusAtom } =
     isInsufficientNativeBalance?: boolean;
     isInsufficientTokenBalance?: boolean;
     isSubmitting?: boolean;
+    isSubsidyLoginPending?: boolean;
     isSendNativeTokenOnly?: boolean;
     fillUpNativeBalance?: string;
     fillUpTokenBalance?: string;

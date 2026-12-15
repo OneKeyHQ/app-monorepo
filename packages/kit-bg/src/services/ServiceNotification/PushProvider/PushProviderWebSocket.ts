@@ -345,10 +345,9 @@ export class PushProviderWebSocket extends PushProviderBase {
         return !!r;
       }
       return false;
-    } catch (error) {
+    } catch {
       defaultLogger.notification.websocket.consoleLog(
-        'WebSocket ackMessage error',
-        error,
+        'WebSocket ackMessage failed',
       );
       return false;
     }
@@ -435,8 +434,7 @@ export class PushProviderWebSocket extends PushProviderBase {
       EAppSocketEventNames.notification,
       (message: INotificationPushMessageInfo) => {
         defaultLogger.notification.websocket.consoleLog(
-          'WebSocket 收到 notification 消息:',
-          message,
+          'WebSocket notification arrived',
         );
         const data: INotificationPushMessageInfo = cloneDeep(message);
         data.pushSource = 'websocket';

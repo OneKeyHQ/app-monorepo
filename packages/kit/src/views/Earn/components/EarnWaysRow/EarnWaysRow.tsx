@@ -179,6 +179,32 @@ export type IEarnWaysRowProps = {
 } & Omit<IXStackProps, 'children'>;
 
 /**
+ * The form's second button where Buy and Receive both stand as buttons: it
+ * runs Receive, the main button Buy
+ */
+export function getEarnWaysSecondaryAction(
+  state: IEarnWaysState | undefined,
+  options?: { disabled?: boolean },
+): IEarnFormSecondaryAction | undefined {
+  const secondary = state?.secondary;
+  const runWay = state?.runWay;
+  if (!secondary || !runWay) return undefined;
+  return {
+    label: secondary.label,
+    disabled: options?.disabled,
+    onPress: () => {
+      void runWay(secondary.key);
+    },
+  };
+}
+
+export type IEarnFormSecondaryAction = {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+};
+
+/**
  * One SegmentControl over the form's button. The picked way spells out its
  * name (and, for a balance the wallet holds, what is there); the others are
  * marks that name themselves on hover on desktop. Two ways spell both. A
@@ -207,12 +233,12 @@ export function EarnWaysRow({
     () =>
       ways.map((way) => {
         let name: string;
-        // Interim until earn_ways_card_or_apple_pay__title and
-        // earn_ways_another_wallet__title land
+        // Interim until earn_ways_card_or_apple_pay__title lands. Receive is
+        // named as the wallet names it (12-10)
         if (way.kind === 'card') {
           name = intl.formatMessage({ id: ETranslations.global_buy_crypto });
         } else if (way.kind === 'receive') {
-          name = intl.formatMessage({ id: ETranslations.global_other_wallet });
+          name = intl.formatMessage({ id: ETranslations.global_receive });
         } else {
           name =
             networkNames[way.source?.networkId ?? ''] ||
@@ -306,6 +332,14 @@ export function EarnWaysRow({
   );
 
   if (!state.visible || !pickedKey) return null;
+  // Buy and Receive stand as the form's buttons: nothing to pick between
+  if (state.secondary || state.buttonsOnly) {
+    return compact && reason ? (
+      <XStack ai="center" minHeight={32} testID={testID} {...rest}>
+        <EarnFeeShortReason flexShrink={1}>{reason}</EarnFeeShortReason>
+      </XStack>
+    ) : null;
+  }
   const control = (
     <SegmentControl
       value={pickedKey}
