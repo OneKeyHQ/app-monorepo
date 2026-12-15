@@ -121,17 +121,20 @@ function ApprovalList() {
       ignoreEmptySingletonWalletAccounts: true,
       ignoreNonBackedUpWallets: true,
     });
-    return wallets.filter(
-      (w) =>
-        !accountUtils.isQrWallet({ walletId: w.id }) &&
-        !accountUtils.isOthersWallet({ walletId: w.id }) &&
-        !w.deprecated,
-    );
+    // Unlike the Prime bulk tools, this list is opened for the active account,
+    // so QR and singleton wallets count too: with only one of those the modal
+    // showed the "No wallet" guide and never requested approvals (OK-68150).
+    return wallets.filter((w) => !w.deprecated);
   }, []);
 
   const canQuerySingletonWallet =
     accountUtils.isWatchingWallet({ walletId }) ||
     accountUtils.isImportedWallet({ walletId });
+  // Eligibility belongs to the wallet this list was opened for: another wallet
+  // on the device must not let a non-backed-up HD wallet through.
+  const isCurrentWalletAvailable =
+    !!availableWallets?.some((w) => w.id === walletId) ||
+    canQuerySingletonWallet;
   const queryNetworkId = networkUtils.isAllNetwork({ networkId })
     ? networkId
     : searchNetworkId;
@@ -141,10 +144,7 @@ function ApprovalList() {
   const { run } = usePromiseResult(async () => {
     request.current += 1;
     const sequence = request.current;
-    if (
-      !queryNetworkId ||
-      (!availableWallets?.length && !canQuerySingletonWallet)
-    ) {
+    if (!queryNetworkId || !isCurrentWalletAvailable) {
       return;
     }
 
@@ -208,8 +208,7 @@ function ApprovalList() {
         });
     }
   }, [
-    availableWallets,
-    canQuerySingletonWallet,
+    isCurrentWalletAvailable,
     request,
     updateApprovalListState,
     accountId,
@@ -506,11 +505,7 @@ function ApprovalList() {
     );
   };
 
-  if (
-    availableWallets &&
-    availableWallets.length === 0 &&
-    !canQuerySingletonWallet
-  ) {
+  if (availableWallets && !isCurrentWalletAvailable) {
     return (
       <Page>
         <Page.Header

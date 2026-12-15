@@ -7,6 +7,7 @@ import { useDebouncedCallback } from 'use-debounce';
 
 import {
   Button,
+  Empty,
   Notice,
   SectionList,
   SizableText,
@@ -840,6 +841,26 @@ function WalletDetailsView({
     isEditableRouteParams,
     isOthersUniversal,
   ]);
+
+  const [section] = sectionData;
+  if (
+    compact &&
+    section?.emptyText &&
+    section.walletId === selectedAccount.focusedWallet &&
+    accountUtils.isExternalWallet({ walletId: section.walletId }) &&
+    section.data.length === 0
+  ) {
+    return (
+      <Empty
+        testID={AccountManagerTestIDs.accountList}
+        flex={1}
+        illustration="WalletOpen"
+        illustrationProps={{ size: 96 }}
+        description={section.emptyText}
+        descriptionProps={{ size: '$bodyMd' }}
+      />
+    );
+  }
 
   return (
     <Stack

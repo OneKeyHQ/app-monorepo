@@ -34,6 +34,7 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   formatChartUsdPrice,
   formatPerpsCompactUsd,
@@ -50,8 +51,8 @@ import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import { usePerpUserFundingHistory } from '../../hooks/usePerpOrderInfoPanel';
 import { usePerpsActivePositionsByAddress } from '../../hooks/usePerpsActivePositionsByAddress';
 import { useShowDepositWithdrawModal } from '../../hooks/useShowDepositWithdrawModal';
+import { PerpActionButton } from '../PerpActionButton';
 import { usePerpDialogButtonSize } from '../PerpDialogLayout';
-import { PerpsPartialAccountValueWarning } from '../TradingPanel/components/PerpsAccountNumberValue';
 
 import { PerpFundingBreakdown } from './PerpFundingBreakdown';
 import {
@@ -605,12 +606,12 @@ function PerpPortfolioContentComponent({
   }, [fillsStats.mostTraded, spotPairDisplayMap]);
 
   // Account Health computed values
+  const healthEquity = parseFloat(computedValue?.accountHealthEquityUsd ?? '0');
   const leverageRaw = useMemo(() => {
     const ntlPos = parseFloat(accountSummary?.totalNtlPos ?? '0');
-    const acctVal = parseFloat(computedValue?.accountValue ?? '0');
-    if (acctVal <= 0) return acctVal < 0 ? MAX_LEVERAGE_GAUGE : 0;
-    return Math.abs(ntlPos) / acctVal;
-  }, [accountSummary?.totalNtlPos, computedValue?.accountValue]);
+    if (healthEquity <= 0) return healthEquity < 0 ? MAX_LEVERAGE_GAUGE : 0;
+    return Math.abs(ntlPos) / healthEquity;
+  }, [accountSummary?.totalNtlPos, healthEquity]);
   const leverageText = leverageRaw > 0 ? `${leverageRaw.toFixed(2)}x` : '--';
   const leverageGaugePct = Math.min(
     (leverageRaw / MAX_LEVERAGE_GAUGE) * 100,
@@ -619,10 +620,8 @@ function PerpPortfolioContentComponent({
 
   const marginUsedRaw = parseFloat(accountSummary?.totalMarginUsed ?? '0');
   const marginUsedText = formatPerpsCompactUsd(marginUsedRaw);
-  const acctValRaw = parseFloat(computedValue?.accountValue ?? '0');
-  // Gauge: margin used as % of account value
   const marginUsedGaugePct =
-    acctValRaw > 0 ? (marginUsedRaw / acctValRaw) * 100 : 0;
+    healthEquity > 0 ? (marginUsedRaw / healthEquity) * 100 : 0;
 
   const marginPercentRaw = parseFloat(mmrData?.mmrPercent ?? '0');
   const marginPercentText = mmrData?.mmrPercent
@@ -1105,7 +1104,12 @@ function PerpPortfolioContentComponent({
             referenceLine={isFunding ? fundingZeroReferenceLine : undefined}
             showLastValue={isPnl}
             showLastPointMarker={isPnl ? undefined : false}
-            pulseLastPoint={!isPnl && !isFunding}
+            pulseLastPoint={chartType === 'accountValue'}
+            timeScaleRightOffsetPixels={
+              platformEnv.isNative && chartType === 'accountValue'
+                ? 16
+                : undefined
+            }
             priceScaleMinimumWidth={isFunding && !isMobile ? 64 : undefined}
             hideCrosshairPriceLabel={isFunding}
             timeZone={timeZone}
@@ -1246,29 +1250,35 @@ function PerpPortfolioContentComponent({
   const winRateProgress = fillsStats.winRate ?? 0;
 
   // ─── Portfolio Value buttons (shared) ───────────────────────────────────────
+  const DepositButton = isMobile ? PerpActionButton : Button;
+  const actionSize = isMobile ? 'medium' : dialogButtonSize;
+  const actionMinHeight = isMobile ? 48 : undefined;
   const portfolioButtons = (
-    <XStack gap="$2">
-      <Button
+    <XStack gap={isMobile ? '$3' : '$2'}>
+      <DepositButton
         testID="perp-portfolio-buttons-btn"
         flex={1}
         borderRadius="$full"
-        size={dialogButtonSize}
+        size={actionSize}
+        minHeight={actionMinHeight}
         variant="accent"
-        icon="DownloadOutline"
         disabled={isDepositDisabled}
         onPress={() => showDepositWithdrawModal('deposit')}
       >
         {intl.formatMessage({
           id: ETranslations.perp_trade_deposit,
         })}
-      </Button>
+      </DepositButton>
       <Button
         testID="perp-portfolio-buttons-btn"
         flex={1}
         borderRadius="$full"
-        size={dialogButtonSize}
+        size={actionSize}
+        minHeight={actionMinHeight}
         variant="secondary"
-        icon="AlignTopOutline"
+        disabled={accountUtils.isWatchingAccount({
+          accountId: activeAccount.accountId ?? '',
+        })}
         onPress={() => showDepositWithdrawModal('withdraw')}
       >
         {intl.formatMessage({
@@ -1289,9 +1299,6 @@ function PerpPortfolioContentComponent({
           <SizableText size="$heading4xl" color="$text">
             {accountValue}
           </SizableText>
-          {computedValue?.isAccountValuePartial ? (
-            <PerpsPartialAccountValueWarning />
-          ) : null}
         </XStack>
         <XStack gap="$1.5" alignItems="center">
           <SizableText size="$bodySm" color="$textSubdued">
@@ -1318,9 +1325,6 @@ function PerpPortfolioContentComponent({
             <SizableText size="$heading2xl" color="$text">
               {accountValue}
             </SizableText>
-            {computedValue?.isAccountValuePartial ? (
-              <PerpsPartialAccountValueWarning />
-            ) : null}
           </XStack>
         </YStack>
         <YStack gap="$0.5" alignItems="flex-end">
@@ -1618,7 +1622,7 @@ function PerpPortfolioContentComponent({
   // ─── Mobile ─────────────────────────────────────────────────────────────────
   if (isMobile) {
     return (
-      <YStack gap="$3" px="$5" pb="$5">
+      <YStack gap="$3" px="$5">
         {mobilePortfolioValueBlock}
         {chartPanel}
         {contextualStatsPanel}

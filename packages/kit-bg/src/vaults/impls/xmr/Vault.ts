@@ -327,7 +327,7 @@ export default class Vault extends VaultBase {
   }
 
   // Must be synced before building: an unscanned block may already have spent the outputs this send would pick.
-  private async xmrAssertSyncedForSend(): Promise<void> {
+  private async xmrAssertSyncedForSend(): Promise<number | undefined> {
     await ensureLocalWalletPrivacyAvailable(this);
     const capability = this.getLocalWalletCapability();
     const { sendMaxBlocksLeft } = capability.syncPolicy;
@@ -369,6 +369,7 @@ export default class Vault extends VaultBase {
         },
       );
     }
+    return liveTip;
   }
 
   private async buildXmrEncodedTxFromTransfer(params: {
@@ -429,6 +430,69 @@ export default class Vault extends VaultBase {
     };
   }
 
+  private async getSwapPreviewAddress(fromAddress: string): Promise<string> {
+    await ensureLocalWalletPrivacyAvailable(this);
+    const address = await this.getAccountAddress();
+    if (address !== fromAddress) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_review_expired__msg),
+      );
+    }
+    if (await this.xmrHasPendingSend(this.accountId)) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_pending_send__msg),
+      );
+    }
+    return address;
+  }
+
+  private async previewSwapPayment(
+    fromAddress: string,
+    amountAtomic: string,
+    isMaxSend: boolean,
+  ) {
+    const address = await this.getSwapPreviewAddress(fromAddress);
+    // A self recipient sizes the fee before there is a provider order.
+    // Skip key image sync so a preview never prompts for keys or a device.
+    const preview = await this.xmrPrepareTransaction(
+      parseXmrSendRequest({
+        from: address,
+        to: address,
+        amount: new BigNumber(amountAtomic).shiftedBy(-XMR_DECIMALS).toFixed(),
+        amountAtomic,
+        priority: XMR_DEFAULT_FEE_PRIORITY,
+        isMaxSend,
+      }),
+      { syncKeyImages: false },
+    );
+    if (
+      (isMaxSend && preview.changeAtomic !== '0') ||
+      !new BigNumber(preview.amount).gt(0) ||
+      !new BigNumber(preview.feeAtomic ?? NaN).gt(0)
+    ) {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.privacy_error_build_failed__msg),
+      );
+    }
+    return preview.amount;
+  }
+
+  async previewSwapMaxAmount(fromAddress: string): Promise<string> {
+    return this.previewSwapPayment(fromAddress, '0', true);
+  }
+
+  async checkSwapPaymentWithFee(
+    fromAddress: string,
+    amountAtomic: string,
+  ): Promise<void> {
+    if (amountAtomic === '0') {
+      throw new OneKeyLocalError(
+        localWalletText(ETranslations.send_amount_too_small),
+      );
+    }
+    await this.previewSwapPayment(fromAddress, amountAtomic, false);
+  }
+
   // A saved request cannot send until the runtime has applied its scan target.
   private async xmrPreparedEpoch(): Promise<string> {
     await ensureLocalWalletPrivacyAvailable(this);
@@ -452,9 +516,10 @@ export default class Vault extends VaultBase {
   /** Built at review time, not signing, so the confirmed fee/amount cannot drift from what is signed. */
   private async xmrPrepareTransaction(
     encodedTx: IEncodedTxXmr,
+    { syncKeyImages = true }: { syncKeyImages?: boolean } = {},
   ): Promise<IEncodedTxXmr> {
     // Here, where outputs are picked, so a rebuild from a saved request is checked too.
-    await this.xmrAssertSyncedForSend();
+    const verifiedTip = await this.xmrAssertSyncedForSend();
     const privacyEpoch = await this.xmrPreparedEpoch();
     const api = await this.getXmrRuntimeApi();
     const identityId = await getXmrIdentityId({
@@ -462,8 +527,13 @@ export default class Vault extends VaultBase {
       vault: this,
       accountId: this.accountId,
     });
-    await this.xmrEnsureKeyImages({ api, identityId });
-    const chainTip = await getXmrChainTip(api);
+    if (syncKeyImages) {
+      await this.xmrEnsureKeyImages({ api, identityId });
+    }
+    const chainTip =
+      !syncKeyImages && verifiedTip !== undefined
+        ? verifiedTip
+        : await getXmrChainTip(api);
 
     // A hardware account gets a plan instead: the device builds the outputs.
     const isDevice = this.keyring instanceof KeyringHardware;

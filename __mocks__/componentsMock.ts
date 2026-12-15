@@ -16,3 +16,5 @@ export const BRAND_FONT_SOURCE = 'fallback';
 export const setToastsSuppressed = () => {};
 export const areToastsSuppressed = () => false;
 export const subscribeToastsSuppressed = () => () => {};
+// A phone, not a tablet, unless a suite says otherwise.
+export const isNativeTablet = () => false;

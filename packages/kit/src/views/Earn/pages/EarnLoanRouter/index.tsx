@@ -2,6 +2,7 @@ import {
   isValidElement,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -30,7 +31,11 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
-import type { ColorTokens, IBadgeType } from '@onekeyhq/components';
+import type {
+  ColorTokens,
+  IBadgeType,
+  IKeyOfIcons,
+} from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
@@ -42,6 +47,10 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useAccountSelectorStorageInitDoneAtom } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
+import {
+  fillLeadingZero,
+  validateAmountInputForStaking,
+} from '@onekeyhq/kit/src/utils/validateAmountInput';
 import {
   isTaskAccountAddress,
   isTaskAccountCurrent,
@@ -67,11 +76,11 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
+import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { BorrowNavigation } from '../../../Borrow/borrowUtils';
 import { resolveHealthFactorValueColor } from '../../../Borrow/components/healthFactorValueColor';
-import { EarnAddFunds } from '../../../Borrow/components/ManagePosition/modules/EarnAddFunds';
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import {
   EARN_FULL_WIDTH_BUTTONS,
@@ -88,10 +97,7 @@ import {
   EarnFormRow,
 } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
-import {
-  EARN_DESKTOP_LOAN_LTV,
-  isSameLoanAsset,
-} from '../../components/desktopHome/earnDesktopHome.utils';
+import { isSameLoanAsset } from '../../components/desktopHome/earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import {
@@ -103,31 +109,55 @@ import {
   useEarnDesktopMarkets,
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
+import {
+  EarnWaysRow,
+  buildEarnBalanceNeed,
+  buildEarnTransferNeed,
+  getEarnWaysSecondaryAction,
+  isEarnTransferSent,
+  isEarnWayShort,
+  shouldEstimateEarnFee,
+  useEarnFeeShortReason,
+  useEarnFeeShortfall,
+  useEarnWays,
+} from '../../components/EarnWaysRow';
+import { useEarnWaysNeed } from '../../components/EarnWaysRow/useEarnWaysNeed';
+import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
 import { EarnNavigation } from '../../earnUtils';
 import { leaveEarnWindowFor, useEarnWindowScope } from '../../earnWindowReturn';
+import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+  useIsEarnWindowColumns,
+} from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import {
+  isSameAssetPickAsset,
   listAssetPickNetworks,
   listAssetSelectNetworks,
   scopeAssetSelectTokens,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
 import { useDeferredAssetSelect } from '../EarnAssetSelect/useDeferredAssetSelect';
-import {
-  EarnDoneHeader,
-  formatDoneAmount,
-} from '../EarnRouter/EarnDepositDone';
+import { formatDoneAmount } from '../EarnRouter/EarnDepositDone';
 import { getEarnFunding } from '../EarnRouter/earnFundingRegistry';
 import {
+  getEarnBridgeStepAmount,
   getEarnContractBalance,
   listEarnNetworkIds,
   listPayTokens,
 } from '../EarnRouter/earnRouter.utils';
-import { EARN_OFFER_ROUTES_COLUMN_WIDTH } from '../EarnRouter/earnRouterModalSize';
+import {
+  EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH,
+  isEarnDoneWindowFrame,
+} from '../EarnRouter/earnRouterModalSize';
+import { EarnPhoneContentWidthContext } from '../EarnRouter/phone/earnSheetPageContext';
+import { EARN_PHONE_MAX_CONTENT_WIDTH } from '../EarnRouter/phone/EarnSheetPhoneLayout';
 
-import { LoanDoneReceipt } from './LoanDoneReceipt';
+import { LoanDoneView } from './LoanDoneReceipt';
 import {
   LoanHealthLegend,
   LoanLegendLabel,
@@ -139,20 +169,22 @@ import {
   buildLoanRoutesForPicks,
   buildLoanSelectTokens,
   changeLoanPickNetwork,
+  cutLoanAmount,
+  fitsLoanDecimals,
   getLoanCardMetrics,
-  getLoanDoneLine,
   getLoanForPositionLtv,
   getLoanHealthTone,
   getLoanLtvBar,
   getLoanRouteMetrics,
   getLoanSteps,
+  isLoanLtvOverCap,
   isLoanPlanStopped,
   listLoanSelectNetworks,
+  pickLoanBarPrices,
   pickLoanBorrowPick,
   rankLoanRoutes,
   scopeLoanPick,
 } from './loanRouter.utils';
-import { EARN_LOAN_MODAL_SIZE } from './loanRouterModal';
 import {
   LoanMarketLinks,
   LoanPairTitle,
@@ -163,14 +195,22 @@ import {
   formatLoanLtv,
   formatLoanPercent,
   isLendingClosed,
-  isLoanLoss,
+  isLoanGain,
+  pickUsableLoanItem,
 } from './LoanRouterParts';
 import { useLoanToneColors } from './loanToneColors';
 import {
   getLoanPayPathForToken,
   getLoanWrappedFundingToken,
 } from './loanWrappedFunding';
-import { useLoanModalHeight } from './useLoanModalHeight';
+import {
+  clearLoanMarketsSheet,
+  publishLoanMarketsSheet,
+} from './phone/loanMarketsSheetStore';
+import {
+  LoanPhoneMarketCard,
+  LoansSheetPhoneLayout,
+} from './phone/LoansSheetPhoneLayout';
 import { useLoanPayWith } from './useLoanPayWith';
 import { useLoanRouterAccount, useLoanRouterFacts } from './useLoanRouterFacts';
 import { useLoanRouterRun } from './useLoanRouterRun';
@@ -181,6 +221,7 @@ import type {
   ILoanPositionAsset,
   ILoanRoute,
   ILoanRouteBlock,
+  ILoanRouteFacts,
   ILoanStep,
 } from './loanRouter.utils';
 import type { ILoanReserveSide, ILoanRouteItem } from './LoanRouterParts';
@@ -312,14 +353,14 @@ const healthColorOf = (value: number): ColorTokens =>
   LOAN_HEALTH_TEXT_COLOR[getLoanHealthTone(value)];
 
 // A health factor's band as the Borrow page's status badge reads it, and
-// the app's word for a band the server hasn't named for this position
-const HEALTH_TONE_BADGE: Record<ILoanLtvTone, IBadgeType> = {
-  success: 'success',
+// the app's word for a band the server hasn't named for this position. A
+// healthy one carries no badge, its color says enough (D400)
+type ILoanWarnTone = Exclude<ILoanLtvTone, 'success'>;
+const HEALTH_TONE_BADGE: Record<ILoanWarnTone, IBadgeType> = {
   caution: 'warning',
   critical: 'critical',
 };
-const HEALTH_TONE_WORD: Record<ILoanLtvTone, ETranslations> = {
-  success: ETranslations.perp_portfolio_health_status_healthy,
+const HEALTH_TONE_WORD: Record<ILoanWarnTone, ETranslations> = {
   caution: ETranslations.perp_portfolio_health_status_moderate,
   critical: ETranslations.perp_portfolio_health_status_high_risk,
 };
@@ -359,7 +400,7 @@ function HealthFactorValue({
   }
   if (before === undefined && current) {
     return (
-      <XStack ai="center" gap="$1.5">
+      <XStack ai="center" gap="$2">
         <SizableText
           size={mainSize}
           color={resolveHealthFactorValueColor(current)}
@@ -367,15 +408,15 @@ function HealthFactorValue({
         >
           {current.value}
         </SizableText>
-        {current.status?.tag ? (
+        {current.status?.tag && current.status.badge !== 'success' ? (
           <Badge badgeType={current.status.badge}>{current.status.tag}</Badge>
         ) : null}
       </XStack>
     );
   }
-  const afterBadge = HEALTH_TONE_BADGE[getLoanHealthTone(after)];
+  const afterTone = getLoanHealthTone(after);
   return (
-    <XStack ai="center" gap="$1.5">
+    <XStack ai="center" gap="$2">
       {before !== undefined ? (
         <>
           <SizableText
@@ -400,13 +441,14 @@ function HealthFactorValue({
       </SizableText>
       {/* The band it lands in, in the market page's word: the server's own
           where the position stays in its band (demo 10-29) */}
-      <Badge badgeType={afterBadge}>
-        {current?.status?.tag && current.status.badge === afterBadge
-          ? current.status.tag
-          : intl.formatMessage({
-              id: HEALTH_TONE_WORD[getLoanHealthTone(after)],
-            })}
-      </Badge>
+      {afterTone === 'success' ? null : (
+        <Badge badgeType={HEALTH_TONE_BADGE[afterTone]}>
+          {current?.status?.tag &&
+          current.status.badge === HEALTH_TONE_BADGE[afterTone]
+            ? current.status.tag
+            : intl.formatMessage({ id: HEALTH_TONE_WORD[afterTone] })}
+        </Badge>
+      )}
     </XStack>
   );
 }
@@ -434,7 +476,7 @@ function LtvValue({
     return <RowValue>–</RowValue>;
   }
   return (
-    <XStack ai="center" gap="$1.5">
+    <XStack ai="center" gap="$2">
       {isChanging && before !== undefined ? (
         <>
           <SizableText size="$bodySm" color="$textSubdued">
@@ -491,7 +533,7 @@ function PositionManageLink({ onPress }: { onPress: () => void }) {
       testID="earn-loan-position-manage"
       role="button"
       ai="center"
-      gap="$0.5"
+      gap="$1"
       ml="auto"
       flexShrink={0}
       cursor="pointer"
@@ -544,7 +586,6 @@ function LoanResultCell({
   return (
     <YStack
       testID={testID}
-      gap="$0.5"
       ai={isTrailing ? 'flex-end' : 'flex-start'}
       minWidth={0}
     >
@@ -561,7 +602,7 @@ function LoanResultCell({
           </SizableText>
         )}
       </XStack>
-      <XStack h={RESULT_FIGURE_HEIGHT} ai="center" gap="$1.5">
+      <XStack h={RESULT_FIGURE_HEIGHT} ai="center" gap="$2">
         {children}
       </XStack>
     </YStack>
@@ -569,6 +610,13 @@ function LoanResultCell({
 }
 
 const FADE_IN = { opacity: 0 } as const;
+
+const FORM_SCROLL_PROPS = { keyboardShouldPersistTaps: 'handled' } as const;
+// The done view fills the fixed window and stands centred in it (D206)
+const DONE_FRAME_SCROLL_PROPS = {
+  keyboardShouldPersistTaps: 'handled',
+  contentContainerStyle: { flexGrow: 1 },
+} as const;
 
 function EarnLoanRouterPage() {
   const earnCopy = useEarnDesktopHomeCopy();
@@ -588,6 +636,7 @@ function EarnLoanRouterPage() {
     borrowClass: routeBorrowClass,
     networkId: routeNetworkId,
     routeKey,
+    marketKey: startMarketKeyParam,
     wide,
     collateralAmount: startCollateralAmount,
     borrowAmount: startBorrowAmount,
@@ -595,8 +644,18 @@ function EarnLoanRouterPage() {
     payKey: startPayKey,
     draftOwner,
   } = route.params as IRouteParams;
-  const { gtLg, gtMd } = useMedia();
-  const figurePadding = platformEnv.isDesktop && gtLg ? '$4' : '$3.5';
+  const { gtMd } = useMedia();
+  const isWindowColumns = useIsEarnWindowColumns();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  // The phone design's panel (P430): native, and web under 768 px, once the
+  // Loans phase is on (PHONE-BUILD-PLAN Phase 5)
+  const isLoansPhase = useEarnPhonePhase('loans');
+  const isPhoneSheet = !isEarnDesktopDesign && isLoansPhase;
+  // The ways row: every non-native layout, and the phone design's panel
+  const usesWays = isEarnDesktopDesignPlatform() || isPhoneSheet;
+  // In line with the words in the amount boxes (their 14 px inset), in the
+  // window as in the narrow form: the window had 16, two off them (12-11)
+  const figurePadding = '$3.5';
   const reduceMotion = useReducedMotion();
   const loanAccount = useLoanRouterAccount();
   const isFocused = useIsFocused();
@@ -609,6 +668,7 @@ function EarnLoanRouterPage() {
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
+    dimWindowUnder: true,
   });
   const currencyInfo = useCurrency();
   const currency = currencyInfo.symbol;
@@ -621,11 +681,7 @@ function EarnLoanRouterPage() {
   const ownerAccountId =
     loanAccount.accountId ||
     (!loanAccount.indexedAccountId ? draftOwner?.accountId : undefined);
-  const isExternalLoan = Boolean(
-    platformEnv.isDesktop &&
-    ownerAccountId &&
-    accountUtils.isExternalAccount({ accountId: ownerAccountId }),
-  );
+  const isExternalLoan = isEarnOwnerGuardedAccount(ownerAccountId);
   const owner = useVerifiedExternalWalletOwner(ownerAccountId);
   const isOwnerCurrent = owner.isCurrent;
   const selectorRevision = useEarnSelectorRevision();
@@ -669,19 +725,8 @@ function EarnLoanRouterPage() {
     draftLegacyScope && draftOwner?.ownerToken
       ? JSON.stringify([draftLegacyScope, draftOwner.ownerToken])
       : draftLegacyScope;
-  const isExternalDraft = Boolean(
-    platformEnv.isDesktop &&
-    draftOwner?.accountId &&
-    accountUtils.isExternalAccount({ accountId: draftOwner.accountId }),
-  );
-  const untrustedExternalDraft = Boolean(
-    isExternalDraft &&
-    (!isExternalLoan ||
-      (ownerReady &&
-        (!draftOwner?.ownerToken ||
-          draftOwner.ownerToken !== owner.ownerToken ||
-          draftOwner.accountId !== loanAccount.accountId))),
-  );
+  // A draft is kept under its owner's scope: another owner (or a draft with
+  // no owner token) finds nothing there and starts on a fresh form
   const initialDraftScope = draftOwnerScope ?? walletScope;
   const initialScopeRef = useRef(initialDraftScope);
   const freshExternalDraftInitialized = useRef(
@@ -817,6 +862,9 @@ function EarnLoanRouterPage() {
   const [pickedRouteKeys, setPickedRouteKeys] = useState(
     () => new Map<string, string | undefined>([[initialDraftScope, routeKey]]),
   );
+  // A reserve page's Borrow names its market but no pair (P293): until the
+  // first check lands, it goes to that market's best route
+  const [startMarketKey, setStartMarketKey] = useState(startMarketKeyParam);
   useEffect(() => {
     if (freshExternalDraftInitialized.current || !isSelectorStorageReady)
       return;
@@ -985,13 +1033,13 @@ function EarnLoanRouterPage() {
   // While the bar is dragged the markets keep their order
   const [isSliding, setIsSliding] = useState(false);
   const slideOrderRef = useRef<string[]>([]);
+  // The market whose bar is held: its prices set the loan the drag makes,
+  // whatever the list does meanwhile (LOANS-26)
+  const [slideRouteKey, setSlideRouteKey] = useState<string>();
   const [completedDone, setDone] = useState<ILoanRunDone>();
-  // After a press whose supply went in and whose loan didn't
-  const [suppliedNote, setSuppliedNote] = useState<{
-    amount: string;
-    symbol: string;
-    marketLabel: string;
-  }>();
+  // From the press until the run or the swap says it runs: the checks, the
+  // risk dialog, the account's (LOANS-23)
+  const [isPressPending, setIsPressPending] = useState(false);
   // A swap or a bridge brought the collateral: the box holds what came in,
   // as the collateral itself, and the press goes on by itself once. The
   // balance it left there counts until the market's own figures catch up
@@ -1233,6 +1281,7 @@ function EarnLoanRouterPage() {
     loanAccount,
     typedAmount: activeHandoff ? '' : rawCollateralAmount,
     isLocked: false,
+    canQuoteBridge: usesWays,
     startKey: startPayKey,
     startWalletKey: draftOwnerScope ?? trustedFreshPayScope,
     markets,
@@ -1320,6 +1369,19 @@ function EarnLoanRouterPage() {
     routes.find((item) => item.key === pickedKey)?.borrow.decimals ??
     routes[0]?.borrow.decimals ??
     6;
+  // The prices the bar's loan goes by (LOANS-26)
+  const barPriceRoute = useMemo(
+    () =>
+      pickLoanBarPrices({
+        routes,
+        byRoute,
+        heldKey: slideRouteKey,
+        pickedKey,
+        fallback: priceRoute,
+      }),
+    [byRoute, pickedKey, priceRoute, routes, slideRouteKey],
+  );
+  const barBorrowDecimals = barPriceRoute?.route.borrow.decimals ?? 6;
   // The token the box is in: what pays, or the collateral itself
   const boxSymbol =
     isSwapping || Boolean(wrappedFundingToken)
@@ -1384,6 +1446,10 @@ function EarnLoanRouterPage() {
     ],
   );
   const newCollateralValue = typedValue;
+  // What the typed supply adds to what backs a loan in a market: nothing
+  // while that market's collateral switch is off
+  const backingOf = (facts?: { collateralOff?: boolean }) =>
+    facts?.collateralOff ? 0 : newCollateralValue;
   // The loan as typed, or as the bar was moved to; none otherwise, a supply
   // alone
   const borrowAmount =
@@ -1391,11 +1457,11 @@ function EarnLoanRouterPage() {
     (draggedLtv !== undefined
       ? getLoanForPositionLtv({
           ltv: draggedLtv,
-          collateralValue: priceRoute?.facts.collateralValue ?? 0,
-          debtValue: priceRoute?.facts.debtValue ?? 0,
-          newCollateralValue,
-          borrowPrice: priceRoute?.facts.borrowPrice,
-          decimals: borrowDecimals,
+          collateralValue: barPriceRoute?.facts.collateralValue ?? 0,
+          debtValue: barPriceRoute?.facts.debtValue ?? 0,
+          newCollateralValue: backingOf(barPriceRoute?.facts),
+          borrowPrice: barPriceRoute?.facts.borrowPrice,
+          decimals: barBorrowDecimals,
         })
       : '');
   const hasCollateral = toBigNumber(collateralAmount).gt(0);
@@ -1404,23 +1470,6 @@ function EarnLoanRouterPage() {
   // Until a loan is typed or the bar moved, the markets compare the pair at
   // the Loans list's reference loan, not at none
   const isReferencePlan = !hasLoan && draggedLtv === undefined;
-  // The loan a let-go of the bar writes in the box: the amount it showed
-  // while held
-  const positionCollateralValue = priceRoute?.facts.collateralValue ?? 0;
-  const positionDebtValue = priceRoute?.facts.debtValue ?? 0;
-  const priceBorrow = priceRoute?.facts.borrowPrice;
-  loanAtLtvRef.current =
-    priceBorrow && positionCollateralValue + newCollateralValue > 0
-      ? (ltv: number) =>
-          getLoanForPositionLtv({
-            ltv,
-            collateralValue: positionCollateralValue,
-            debtValue: positionDebtValue,
-            newCollateralValue,
-            borrowPrice: priceBorrow,
-            decimals: borrowDecimals,
-          })
-      : undefined;
   // Before amounts are typed the plan sits at the bar's LTV: none until it
   // is moved
   const previewLtv = draggedLtv ?? 0;
@@ -1469,7 +1518,7 @@ function EarnLoanRouterPage() {
   const { payTokenFor } = payWith;
   const payPathOf = useCallback(
     (item: ILoanRoute): ILoanPayPath => {
-      const token = payTokenFor(item.collateral.symbol);
+      const token = payTokenFor(item.collateral.symbol, item.market.networkId);
       const wrapped = getLoanWrappedFundingToken({
         route: item,
         payToken: token,
@@ -1486,19 +1535,24 @@ function EarnLoanRouterPage() {
   );
   // The wallet pays with the collateral there: no swap or bridge first
   const paysDirectly = (item: ILoanRouteItem) =>
-    Boolean(payTokenFor(item.route.collateral.symbol)) &&
-    payPathOf(item.route) === 'direct';
+    Boolean(
+      payTokenFor(item.route.collateral.symbol, item.route.market.networkId),
+    ) && payPathOf(item.route) === 'direct';
   // Unpicked, the check goes to the best market Pay with pays directly
   // (the wallet's largest holding of the collateral is there), else to the
   // best one: one that lends the pair first, then one that takes a supply
   // alone
-  const usableItem =
-    items.find((item) => !item.metrics.block && paysDirectly(item)) ??
-    items.find((item) => !item.metrics.block) ??
-    items.find(
-      (item) => !stopsPlan(item.metrics.block) && paysDirectly(item),
-    ) ??
-    items.find((item) => !stopsPlan(item.metrics.block));
+  const usableItem = pickUsableLoanItem(items, { paysDirectly, stopsPlan });
+  const isPickListed =
+    pickedKey !== undefined && routes.some((item) => item.key === pickedKey);
+  const startMarketItem =
+    startMarketKey && !isPickListed
+      ? pickUsableLoanItem(items, {
+          paysDirectly,
+          stopsPlan,
+          marketKey: startMarketKey,
+        })
+      : undefined;
   // The market of the row the modal opened from (or one picked while the
   // figures loaded) that doesn't lend the token to the account at all gives
   // way to the best one that can take the plan. A supply alone stays
@@ -1509,14 +1563,13 @@ function EarnLoanRouterPage() {
   const selected =
     (isPickClosed ? usableItem : undefined) ??
     pickedItem ??
+    startMarketItem ??
     usableItem ??
     items[0];
   // With no market picked, the best one is checked once every market's
   // figures are in, and the wallet's tokens (which market Pay with pays
   // directly), and stays checked: typing never moves the check to another
   // market or network. One it can't take any more shows why
-  const isPickListed =
-    pickedKey !== undefined && routes.some((item) => item.key === pickedKey);
   const autoPickKey =
     (!isPickListed || isPickClosed) && isFactsLoaded && payWith.isLoaded
       ? selected?.route.key
@@ -1527,6 +1580,7 @@ function EarnLoanRouterPage() {
         if (current.get(walletScope) !== pickedKey) return current;
         return new Map(current).set(walletScope, autoPickKey);
       });
+      setStartMarketKey(undefined);
     }
   }, [autoPickKey, pickedKey, walletScope]);
   const selectedRoute = selected?.route;
@@ -1535,8 +1589,8 @@ function EarnLoanRouterPage() {
       Boolean(
         isMarketsLoaded &&
         (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)) &&
-        (!platformEnv.isDesktop ||
-          (selectedRoute && isPublicMarketCurrent(selectedRoute.market))),
+        selectedRoute &&
+        isPublicMarketCurrent(selectedRoute.market),
       ),
     [
       isListGenerationCurrent,
@@ -1547,6 +1601,33 @@ function EarnLoanRouterPage() {
     ],
   );
   const selectedFacts = selected?.facts;
+  // What a let-go of the bar (or a key on it) writes in the box: the loan at
+  // the prices of the market whose bar it is, the one held while dragged;
+  // another market's only while none is checked (LOANS-26)
+  let ltvRoute: { route: ILoanRoute; facts?: ILoanRouteFacts } | undefined =
+    priceRoute;
+  if (slideRouteKey) {
+    ltvRoute = barPriceRoute;
+  } else if (selectedRoute) {
+    ltvRoute = { route: selectedRoute, facts: selectedFacts };
+  }
+  const ltvFacts = ltvRoute?.facts;
+  const ltvBorrowPrice = ltvFacts?.borrowPrice;
+  const ltvDecimals = ltvRoute?.route.borrow.decimals ?? 6;
+  loanAtLtvRef.current =
+    ltvFacts &&
+    ltvBorrowPrice &&
+    ltvFacts.collateralValue + backingOf(ltvFacts) > 0
+      ? (ltv: number) =>
+          getLoanForPositionLtv({
+            ltv,
+            collateralValue: ltvFacts.collateralValue,
+            debtValue: ltvFacts.debtValue,
+            newCollateralValue: backingOf(ltvFacts),
+            borrowPrice: ltvBorrowPrice,
+            decimals: ltvDecimals,
+          })
+      : undefined;
   const trackedSelectedFacts =
     (selectedFacts?.networkAccountId && selectedFacts.accountAddress
       ? selectedFacts
@@ -1610,7 +1691,6 @@ function EarnLoanRouterPage() {
   const isClosed = isLendClosed && stopsPlan(planBlock);
 
   const handleDone = useCallback((info: ILoanRunDone) => {
-    setSuppliedNote(undefined);
     setDone(info);
   }, []);
   const isLoanOwnerVerified = useCallback(
@@ -1639,17 +1719,31 @@ function EarnLoanRouterPage() {
   if (isBorrowOnlyContinuation && collateralAmount !== '') {
     setCollateralAmount('');
   }
+  // What a swap brought, until the press goes on with it by itself
+  const isHandoffPending = Boolean(
+    activeHandoff?.autoStart &&
+    activeHandoff.isSendCurrent() &&
+    isHandoffVerified &&
+    run.phase === 'idle',
+  );
+  const isPressRunning =
+    run.isRunning ||
+    payWith.isSwapRunning ||
+    isPressPending ||
+    isHandoffPending;
   // Nothing changes while a press runs: the swap, then the steps after it
-  const isLocked =
-    run.isRunning || payWith.isSwapRunning || isSupplyRefreshPending;
+  const isLocked = isPressRunning || isSupplyRefreshPending;
   const headerLocked = useRef(isLocked);
+  const isHistoryLocked = isLocked;
+  const historyLocked = useRef(isHistoryLocked);
   useLayoutEffect(() => {
     headerLocked.current = isLocked;
+    historyLocked.current = isHistoryLocked;
     if (isLocked) {
       assetOpenRevision.current += 1;
       assetOpenPending.current = false;
     }
-  }, [isLocked]);
+  }, [isHistoryLocked, isLocked]);
 
   // A supply that went in without its loan: the collateral now counts in
   // the market, so the form goes on with the loan alone
@@ -1664,11 +1758,6 @@ function EarnLoanRouterPage() {
       return;
     }
     handledPendingRef.current = pendingPlan;
-    setSuppliedNote({
-      amount: pendingPlan.collateralAmount,
-      symbol: pendingPlan.route.collateral.symbol,
-      marketLabel: pendingPlan.route.marketLabel,
-    });
     setCollateralAmount('');
     setTypedBorrow(pendingPlan.borrowAmount);
     setDraggedLtv(undefined);
@@ -1741,6 +1830,20 @@ function EarnLoanRouterPage() {
     isSwapping || wrappedFundingToken
       ? (payToken?.token.decimals ?? 8)
       : (collateralToken?.decimals ?? 8);
+  const loanDecimals = borrowToken?.decimals ?? borrowDecimals;
+  // A token with fewer decimals takes the amounts cut to them, as typing
+  // them would (LOANS-24). An amount that fits is left as it is, so one that
+  // came in while the box was locked, or from a draft, is cut too
+  useEffect(() => {
+    if (isLocked) return;
+    const cut = cutLoanAmount(collateralAmount, boxDecimals);
+    if (cut !== collateralAmount) setCollateralAmount(cut);
+  }, [boxDecimals, collateralAmount, isLocked, setCollateralAmount]);
+  useEffect(() => {
+    if (isLocked || typedBorrow === undefined) return;
+    const cut = cutLoanAmount(typedBorrow, loanDecimals);
+    if (cut !== typedBorrow) setTypedBorrow(cut);
+  }, [isLocked, loanDecimals, setTypedBorrow, typedBorrow]);
 
   // The box's value: at what pays's price, or the collateral's
   const boxUnitPrice = isSwapping
@@ -1758,13 +1861,23 @@ function EarnLoanRouterPage() {
   // ---------- The two boxes ----------
 
   const handleCollateralChange = useCallback(
-    (value: string) => {
-      if (isBorrowOnlyContinuation) return;
+    (text: string) => {
+      // As many decimals as the box's token takes (LOANS-24)
+      const value = fillLeadingZero(text);
+      if (
+        isBorrowOnlyContinuation ||
+        !validateAmountInputForStaking(value, boxDecimals)
+      )
+        return;
       cancelHandoffAutoStart();
-      setSuppliedNote(undefined);
       setCollateralAmount(value);
     },
-    [cancelHandoffAutoStart, isBorrowOnlyContinuation, setCollateralAmount],
+    [
+      boxDecimals,
+      cancelHandoffAutoStart,
+      isBorrowOnlyContinuation,
+      setCollateralAmount,
+    ],
   );
   const handleCollateralStage = useCallback(
     (percent: number) => {
@@ -1772,7 +1885,6 @@ function EarnLoanRouterPage() {
         return;
       }
       cancelHandoffAutoStart();
-      setSuppliedNote(undefined);
       setCollateralAmount(shareOf(boxBalance, percent, boxDecimals));
     },
     [
@@ -1797,7 +1909,6 @@ function EarnLoanRouterPage() {
       return;
     }
     cancelHandoffAutoStart();
-    setSuppliedNote(undefined);
     setCollateralAmount(
       isSwapping && payMax !== undefined
         ? payMax
@@ -1820,12 +1931,14 @@ function EarnLoanRouterPage() {
   }, [setDraggedLtv, setTypedBorrow]);
   // A typed loan is the plan, an emptied box none: the bar follows either
   const handleBorrowChange = useCallback(
-    (value: string) => {
+    (text: string) => {
+      const value = fillLeadingZero(text);
+      if (!validateAmountInputForStaking(value, loanDecimals)) return;
       cancelHandoffAutoStart();
       setTypedBorrow(value);
       setDraggedLtv(undefined);
     },
-    [cancelHandoffAutoStart, setDraggedLtv, setTypedBorrow],
+    [cancelHandoffAutoStart, loanDecimals, setDraggedLtv, setTypedBorrow],
   );
   // Where the bar starts (what is borrowed in the market already), read at
   // the press
@@ -1853,6 +1966,7 @@ function EarnLoanRouterPage() {
       if (isFinal && loanAt) {
         setTypedBorrow(value > 0 ? loanAt(value) : '');
         setDraggedLtv(undefined);
+        setSlideRouteKey(undefined);
         return;
       }
       setTypedBorrow(undefined);
@@ -1862,10 +1976,12 @@ function EarnLoanRouterPage() {
   );
   const handleSlideStart = useCallback(() => {
     slideOrderRef.current = items.map((item) => item.route.key);
+    setSlideRouteKey(selectedRoute?.key);
     setIsSliding(true);
-  }, [items]);
+  }, [items, selectedRoute?.key]);
   const handleSlideEnd = useCallback(() => {
     setIsSliding(false);
+    setSlideRouteKey(undefined);
   }, []);
   // Another market keeps the amounts, so the markets compare the same loan:
   // one the bar set stays as it is, and the bar shows it in that market
@@ -1901,25 +2017,44 @@ function EarnLoanRouterPage() {
     : payRoute?.market.networkId;
   const boxTokenKey = `${boxNetworkId ?? ''}|${boxSymbol}`;
   const boxPrice = isSwapping ? payPrice : payRouteFacts?.collateralPrice;
+  const boxCurrencyId = currencyInfo.id;
+  // Set as the box takes what a payment across landed: the collateral
+  // itself, kept as it came
+  const landedHandOverRef = useRef(false);
+  // The box as last seen, its price kept current while the token stays
   const lastBoxRef = useRef({
+    walletScope,
     key: boxTokenKey,
     symbol: boxSymbol,
     price: boxPrice,
+    currencyId: boxCurrencyId,
   });
   useEffect(() => {
     const last = lastBoxRef.current;
     lastBoxRef.current = {
+      walletScope,
       key: boxTokenKey,
       symbol: boxSymbol,
       price: boxPrice,
+      currencyId: boxCurrencyId,
     };
+    // Another wallet's box holds that wallet's own draft, in its own token
+    if (last.walletScope !== walletScope || last.key === boxTokenKey) {
+      return;
+    }
+    // What a payment across brought is the collateral, not a value to work
+    // out again in it (12-10)
+    if (landedHandOverRef.current) {
+      landedHandOverRef.current = false;
+      return;
+    }
     // A box whose token wasn't known yet (the markets still loading, as when
     // the window reopens with its amount) keeps that amount. So does what a
     // swap or a bridge brought: it came in as the collateral, not as a value
-    // to work out again in it
+    // to work out again in it. A run holds its amount
     if (
+      isLocked ||
       activeHandoff ||
-      last.key === boxTokenKey ||
       !last.symbol ||
       !toBigNumber(collateralAmount).gt(0)
     ) {
@@ -1928,20 +2063,33 @@ function EarnLoanRouterPage() {
     if (isSameLoanAsset(last.symbol, boxSymbol)) {
       return;
     }
-    if (last.price && boxPrice) {
+    // Both prices in the same currency, or the plan can't be carried over
+    if (last.price && boxPrice && last.currencyId === boxCurrencyId) {
       setCollateralAmount(
-        toBigNumber(collateralAmount)
-          .times(last.price)
-          .div(boxPrice)
-          .precision(6, BigNumber.ROUND_DOWN)
-          .toFixed(),
+        cutLoanAmount(
+          toBigNumber(collateralAmount)
+            .times(last.price)
+            .div(boxPrice)
+            .precision(6, BigNumber.ROUND_DOWN)
+            .toFixed(),
+          boxDecimals,
+        ),
       );
       return;
     }
     setCollateralAmount('');
-    // Only when the box's token changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boxTokenKey]);
+  }, [
+    activeHandoff,
+    boxCurrencyId,
+    boxDecimals,
+    boxPrice,
+    boxSymbol,
+    boxTokenKey,
+    collateralAmount,
+    isLocked,
+    setCollateralAmount,
+    walletScope,
+  ]);
 
   // The picks, in the shared selector over the window. Either side's network
   // (or All Networks) becomes both sides'
@@ -1951,7 +2099,6 @@ function EarnLoanRouterPage() {
       setScopeNetworkId(pick.networkId);
       setCollateralPick(scopeLoanPick(pick));
       setCollateralAmount('');
-      setSuppliedNote(undefined);
       clearActiveHandoff();
       setPickedKey(undefined);
       payWith.setPickedKey(undefined);
@@ -2015,12 +2162,49 @@ function EarnLoanRouterPage() {
       }).networks,
     [collateralPick, supplyTokens],
   );
+  // A network filter is the same window with fewer cards: the amounts and
+  // Pay with stay, the loan unless its token changes, and the picked market
+  // unless the filter hides it (LOANS-21)
   const handleNetworkPick = useCallback(
     (networkId?: string) => {
       if (headerLocked.current) return;
-      handleCollateralPick(changeLoanPickNetwork(collateralPick, networkId));
+      setScopeNetworkId(networkId);
+      const nextCollateral = scopeLoanPick(
+        changeLoanPickNetwork(collateralPick, networkId),
+      );
+      setCollateralPick(nextCollateral);
+      const current = changeLoanPickNetwork(borrowPick, networkId);
+      const nextBorrow = scopeLoanPick(
+        pickLoanBorrowPick({
+          markets,
+          collateral: nextCollateral,
+          current,
+          stableSymbols,
+          networkId,
+        }) ?? current,
+      );
+      setBorrowPick(nextBorrow);
+      if (!isSameAssetPickAsset(borrowPick, nextBorrow)) resetLoan();
+      const picked = routes.find((item) => item.key === pickedKey);
+      if (networkId && picked && picked.market.networkId !== networkId) {
+        clearActiveHandoff();
+        setPickedKey(undefined);
+      }
     },
-    [collateralPick, handleCollateralPick],
+    [
+      borrowPick,
+      clearActiveHandoff,
+      collateralPick,
+      markets,
+      pickedKey,
+      resetLoan,
+      routes,
+      setBorrowPick,
+      setCollateralPick,
+      setPickedKey,
+      setScopeNetworkId,
+      stableSymbols,
+    ],
   );
   const failedReserveMarkets = useMemo(
     () => markets.filter((entry) => entry.reservesUnavailable),
@@ -2177,8 +2361,12 @@ function EarnLoanRouterPage() {
     verifiedWrappedBalance,
   ]);
 
+  // While a whole payment across is out, what it pays with is on its way,
+  // not short (12-10)
+  const [isTransferHeld, setTransferHeld] = useState(false);
   const isInsufficient =
     hasCollateral &&
+    !isTransferHeld &&
     boxBalance !== undefined &&
     toBigNumber(collateralAmount).gt(boxBalance);
 
@@ -2226,20 +2414,104 @@ function EarnLoanRouterPage() {
   if (isBorrowOnlyContinuation) shownCollateralAmount = '';
   else if (isHandoffAwaitingVerification && run.isRunning)
     shownCollateralAmount = rawCollateralAmount;
+  // From another network no combined order runs (#312): the bridge is a step
+  // of its own, which the ways run for the whole amount (12-10); the form
+  // then supplies what landed (PHONE-BUILD-PLAN Phase 5, the two-step table)
+  const isBridgeStep =
+    conversion === 'bridge' &&
+    hasCollateral &&
+    !payWith.hasFundedSwap &&
+    !run.fundedSupplyAmount;
+  const marketNetworkId = selectedRoute?.market.networkId;
+  // Without the ways row the bridge can't run here (LOANS-01): with nothing
+  // held on the market's network, the line under Pay with says so; Pay with
+  // stays open to pick what is there
+  const noFundsNetworkName =
+    isBridgeStep &&
+    !usesWays &&
+    !isBorrowOnlyContinuation &&
+    payWith.isLoaded &&
+    !payWith.payTokens.some(
+      (item) =>
+        item.networkId === marketNetworkId && toBigNumber(item.amount).gt(0),
+    )
+      ? selectedRoute?.market.network.name
+      : undefined;
+  // A supply an earlier press put in whose loan didn't follow: the one line
+  // that says so, with Done, under the Pay with box while a loan can still be
+  // borrowed against it (LOANS-10, LOANS-11)
+  const recoveredRoute =
+    isBorrowOnlyContinuation && !run.isRunning ? selectedRoute : undefined;
+  const recoveredSupply =
+    recoveredRoute && run.fundedSupplyAmount ? (
+      <XStack testID="loan-recovered-supply" ai="center" gap="$2" pt="$2">
+        <SizableText size="$bodyMd" color="$textSubdued" flex={1}>
+          {earnCopy.loanSupplied(
+            formatDoneAmount(
+              run.fundedSupplyAmount,
+              recoveredRoute.collateral.symbol,
+            ),
+            recoveredRoute.marketLabel,
+          )}
+        </SizableText>
+        <Button
+          testID="loan-acknowledge-supply"
+          size="small"
+          variant="secondary"
+          disabled={!run.canAcknowledgeSupply}
+          loading={run.isClosingSupply}
+          onPress={() => {
+            const previousHandoff = activeHandoff;
+            const completedRouteKey = recoveredRoute.key;
+            const completedHandoffScope = currentHandoffScope;
+            void run.acknowledgeFundedSupply().then((closed) => {
+              if (!closed || handoffReadScope.current !== completedHandoffScope)
+                return;
+              handoffReadRevision.current += 1;
+              setSupplyRefresh({
+                routeKey: completedRouteKey,
+                revision: nextFactsRevision(),
+                accountId: loanAccount.accountId,
+                indexedAccountId: loanAccount.indexedAccountId,
+                networkAccountId: selectedFacts?.networkAccountId,
+                sourcePending: previousHandoff,
+              });
+              if (previousHandoff)
+                void refreshSupplyHandoff(
+                  previousHandoff,
+                  completedHandoffScope,
+                );
+              if (wrappedFundingToken) {
+                payWith.keepWrappedPick();
+                void payWith.refresh().catch(() => {
+                  // The form uses the account-scoped reserve balances.
+                });
+              }
+              void refresh().catch(() => {
+                // Keep the retry control available until a fresh read succeeds.
+              });
+            });
+          }}
+        >
+          {intl.formatMessage({ id: ETranslations.global_done })}
+        </Button>
+      </XStack>
+    ) : null;
   const collateralBox = (
     <YStack>
       <StakingAmountInput
         boxTestID="earn-loan-collateral"
-        // Paid with the collateral itself the box is the supply, in the
-        // picks' and the steps' word; paid with another token it is what
-        // leaves the wallet
-        title={
-          isSwapping && !isBorrowOnlyContinuation
-            ? earnCopy.payWith
-            : intl.formatMessage({ id: ETranslations.defi_supply })
-        }
+        // What the box takes, as the deposit window says it: the collateral
+        // itself is supplied, another token paid. Keyed on the pick, so a
+        // run's states keep it (LOANS-13)
+        title={intl.formatMessage({
+          id: payWith.isSwapping
+            ? ETranslations.global_pay
+            : ETranslations.defi_supply,
+        })}
         disabled={
           isLocked ||
+          isTransferHeld ||
           isBorrowOnlyContinuation ||
           isWrappedBalancePending ||
           isHandoffAwaitingVerification
@@ -2265,13 +2537,13 @@ function EarnLoanRouterPage() {
             (isSwapping || wrappedFundingToken) && !isBorrowOnlyContinuation
               ? payToken?.token.symbol
               : (collateralToken?.symbol ?? pickLabel(collateralPick)),
-          disabled: isLocked || isBorrowOnlyContinuation,
+          disabled: isLocked || isTransferHeld || isBorrowOnlyContinuation,
           onPress:
             payRoute && !isBorrowOnlyContinuation
               ? handleOpenPayWith
               : undefined,
           ...buildKeyboardPressProps(
-            isLocked || isBorrowOnlyContinuation || !payRoute
+            isLocked || isTransferHeld || isBorrowOnlyContinuation || !payRoute
               ? undefined
               : handleOpenPayWith,
           ),
@@ -2291,6 +2563,7 @@ function EarnLoanRouterPage() {
             : Boolean(selectedRoute) && !selectedFacts,
           onPress:
             isLocked ||
+            isTransferHeld ||
             isBorrowOnlyContinuation ||
             isWrappedBalancePending ||
             isHandoffAwaitingVerification
@@ -2320,6 +2593,17 @@ function EarnLoanRouterPage() {
           />
         </YStack>
       </HeightTransition>
+      {noFundsNetworkName ? (
+        <SizableText
+          testID="earn-loan-no-funds"
+          pt="$2"
+          size="$bodyMd"
+          color="$textSubdued"
+        >
+          {earnCopy.noFundsOnNetwork(noFundsNetworkName)}
+        </SizableText>
+      ) : null}
+      {recoveredSupply}
     </YStack>
   );
   // The loan's own token: the picked market's. What to borrow is picked in
@@ -2365,6 +2649,8 @@ function EarnLoanRouterPage() {
         .times(selectedFacts.collateralPrice)
         .toNumber()
     : 0;
+  // A supply into a market whose collateral switch is off adds no collateral
+  const addsCollateral = hasCollateral && !selectedFacts?.collateralOff;
   const selectedLoanValue = selectedFacts?.borrowPrice
     ? toBigNumber(borrowAmount).times(selectedFacts.borrowPrice).toNumber()
     : 0;
@@ -2427,8 +2713,8 @@ function EarnLoanRouterPage() {
   }
   // A fresh pair before any amount: the bar is the plan's LTV, and what the
   // plan leaves follows from it alone, the health factor and the price that
-  // would sell the collateral. The rows under the bar show them, as its
-  // color already does
+  // would sell the collateral. The health factor under the bar and the price
+  // over the button show them, as its color already does
   const planPreview =
     !isClosed &&
     !hasPosition &&
@@ -2500,7 +2786,12 @@ function EarnLoanRouterPage() {
           after={isClosed ? undefined : ltvBar?.value}
           isChanging={isLtvChanging}
           isLoading={isFiguresLoading}
-          color={toneColors.text[barTone]}
+          // Past Max LTV the number is red with the bar (LOANS-20)
+          color={
+            isLoanLtvOverCap(ltvBar?.value, ltvBar?.cap)
+              ? toneColors.text.critical
+              : toneColors.text[barTone]
+          }
         />
       </XStack>
       <LoanLtvBar
@@ -2626,9 +2917,9 @@ function EarnLoanRouterPage() {
   } else {
     outcome = {
       label: netApyLabel,
-      // A gain keeps the text's color, as on the Loans list and the loan
-      // card: green read as borrowing to earn more. A loss in the cards' red
-      isCost: isLoanLoss(netApyAfter),
+      // A gain in green, as on the Loans list and the loan cards; a loss in
+      // the text color, red being for risk (12-08)
+      isEarning: isLoanGain(netApyAfter),
       values:
         netApyAfter === undefined
           ? []
@@ -2703,8 +2994,8 @@ function EarnLoanRouterPage() {
                 // eslint-disable-next-line no-nested-ternary
                 !netApyValue
                   ? '$textPlaceholder'
-                  : outcome.isCost
-                    ? '$textCritical'
+                  : outcome.isEarning
+                    ? '$textSuccess'
                     : '$text'
               }
               fontVariant={['tabular-nums']}
@@ -2841,9 +3132,9 @@ function EarnLoanRouterPage() {
   // The picked market's transactions, where the Earn window has its History
   // (demo 11-10): the market's own page had it
   const historyAccountId = selectedFacts?.networkAccountId;
-  const hasHistory = Boolean(
-    positionMarket && historyAccountId && selectedFacts?.hasHistory,
-  );
+  // Open once the account and the market are known, whatever the market
+  // says of its history: an empty one opens its empty state (LOANS-16)
+  const canOpenHistory = Boolean(positionMarket && historyAccountId);
   const historyLabel = intl.formatMessage({ id: ETranslations.global_history });
   const handleOpenHistory = useCallback(() => {
     if (!positionMarket || !historyAccountId) {
@@ -2858,9 +3149,8 @@ function EarnLoanRouterPage() {
       isModal: true,
     });
   }, [historyAccountId, historyLabel, navigation, positionMarket]);
-  // The picked market's page for one of its tokens, its form on that side
-  // with the amount typed here. Paid with another token, the supply isn't
-  // the collateral yet: that form opens empty
+  // The picked market's page for one of its tokens, on that side's tab. The
+  // page holds no form (12-04), so nothing typed here is carried to it
   const indexedAccountId = loanAccount.indexedAccountId;
   const handleOpenReserve = useCallback(
     (loanRoute: ILoanRoute, side: ILoanReserveSide) => {
@@ -2869,7 +3159,10 @@ function EarnLoanRouterPage() {
         isSupply && !activeHandoff
           ? getLoanWrappedFundingToken({
               route: loanRoute,
-              payToken: payTokenFor(loanRoute.collateral.symbol),
+              payToken: payTokenFor(
+                loanRoute.collateral.symbol,
+                loanRoute.market.networkId,
+              ),
               accountId: byRoute.get(loanRoute.key)?.networkAccountId,
               markets,
             })
@@ -2877,22 +3170,16 @@ function EarnLoanRouterPage() {
       const token = isSupply
         ? (wrapped ?? loanRoute.collateral)
         : loanRoute.borrow;
-      let amount: string | undefined;
-      if (isSupply) {
-        amount =
-          hasCollateral &&
-          !isSwapping &&
-          (activeHandoff?.routeKey === loanRoute.key ||
-            payPathOf(loanRoute) === 'direct')
-            ? supplyAmountOf(loanRoute) || undefined
-            : undefined;
-      } else if (hasLoan && loanRoute.key === selectedRoute?.key) {
-        amount = borrowAmount;
-      }
       const { market } = loanRoute;
-      if (!leaveWindowFor(ETabEarnRoutes.BorrowReserveDetails, loanRoute.key))
+      // The phone design keeps the panel: the page is pushed in it, read
+      // only, and Back returns to the form as it was left (P290 to P292)
+      if (
+        !isPhoneSheet &&
+        !leaveWindowFor(ETabEarnRoutes.BorrowReserveDetails, loanRoute.key)
+      )
         return;
       BorrowNavigation.pushToBorrowReserveDetails(navigation, {
+        isModal: isPhoneSheet,
         networkId: market.networkId,
         provider: market.provider,
         marketAddress: market.marketAddress,
@@ -2903,24 +3190,17 @@ function EarnLoanRouterPage() {
         accountId: byRoute.get(loanRoute.key)?.networkAccountId,
         indexedAccountId,
         tab: side,
-        amount,
       });
     },
     [
       activeHandoff,
-      borrowAmount,
       byRoute,
-      hasCollateral,
-      hasLoan,
       indexedAccountId,
-      isSwapping,
+      isPhoneSheet,
       markets,
-      payPathOf,
       payTokenFor,
       leaveWindowFor,
       navigation,
-      selectedRoute?.key,
-      supplyAmountOf,
     ],
   );
 
@@ -2936,10 +3216,9 @@ function EarnLoanRouterPage() {
         gap="$3"
         {...fadeInProps}
       >
-        {/* What the loan does to the position's safety is the result over
-            the button; what backs it and what it owes open under "Your
-            position" */}
-        {liquidationRow}
+        {/* What the loan does to the position's safety is the result, and
+            where a single pair is liquidated stands over the button; what
+            backs it and what it owes open under "Your position" (LOANS-18) */}
         <YStack>
           <XStack ai="center" gap="$2">
             <XStack
@@ -2947,7 +3226,7 @@ function EarnLoanRouterPage() {
               role="button"
               aria-expanded={isPositionOpen}
               ai="center"
-              gap="$0.5"
+              gap="$1"
               cursor="pointer"
               userSelect="none"
               pressStyle={{ opacity: 0.5 }}
@@ -2986,13 +3265,14 @@ function EarnLoanRouterPage() {
                   <PositionValue
                     assets={withAsset(
                       selectedFacts.collateralAssets,
-                      hasCollateral ? selectedRoute.collateral : undefined,
+                      addsCollateral ? selectedRoute.collateral : undefined,
                     )}
                     before={selectedFacts.collateralValue}
                     after={
-                      selectedFacts.collateralValue + selectedNewCollateralValue
+                      selectedFacts.collateralValue +
+                      (addsCollateral ? selectedNewCollateralValue : 0)
                     }
-                    isChanging={hasCollateral}
+                    isChanging={addsCollateral}
                     currency={currency}
                   />
                 }
@@ -3021,21 +3301,9 @@ function EarnLoanRouterPage() {
       </YStack>
     ) : null;
 
-  // Under the Net APY: the position's place while the figures load, then
-  // the position, or where the account has none there, its risk. One part
-  // in one place, so the form changes height once as the figures land
-  let details: ReactElement | null = null;
-  if (isFiguresLoading) {
-    details = null;
-  } else if (positionBlock) {
-    details = positionBlock;
-  } else if (selectedRoute) {
-    details = liquidationRow ? (
-      <YStack px={figurePadding} gap="$3" {...fadeInProps}>
-        {liquidationRow}
-      </YStack>
-    ) : null;
-  }
+  // Under the Net APY, once the figures are in: the account's position in
+  // the market. Its risk, the liquidation price, stands over the button
+  const details = isFiguresLoading ? null : positionBlock;
 
   // ---------- The press ----------
 
@@ -3050,11 +3318,13 @@ function EarnLoanRouterPage() {
     hasApproval: false,
   });
   const supplyWord = intl.formatMessage({ id: ETranslations.defi_supply });
+  // The button names every step, the bridge's too: from another network the
+  // whole amount goes across first, then the supply and the loan (12-10)
   let actionLabel = earnCopy.supplyAndBorrow;
   if (conversion === 'swap') {
     actionLabel = earnCopy.swapSupplyAndBorrow;
-  } else if (conversion === 'bridge') {
-    actionLabel = earnCopy.loanBridgeSupplyAndBorrow;
+  } else if (isBridgeStep) {
+    actionLabel = earnCopy.bridgeSupplyAndBorrow;
   }
   if (!pressSteps.includes('supply')) {
     actionLabel = intl.formatMessage({ id: ETranslations.global_borrow });
@@ -3062,17 +3332,23 @@ function EarnLoanRouterPage() {
     actionLabel = supplyWord;
     if (conversion === 'swap') {
       actionLabel = earnCopy.swapAnd(supplyWord);
-    } else if (conversion === 'bridge') {
+    } else if (isBridgeStep) {
       actionLabel = earnCopy.bridgeAnd(supplyWord);
     }
   }
-  const isBridgeFundingUnavailable =
-    conversion === 'bridge' &&
+  // A same-network swap whose delivered amount its receipt can't prove:
+  // not offered, as in the deposit window (EARN-02)
+  const isSwapFundingUnavailable =
+    payWith.isSwapFundingUnavailable &&
     hasCollateral &&
     !payWith.hasFundedSwap &&
     !run.fundedSupplyAmount;
+  // Without the ways row (native until the Loans phase is on) nothing runs
+  // the bridge step here
+  const isFundingUnavailable =
+    isSwapFundingUnavailable || (isBridgeStep && !usesWays);
   let buttonText = actionLabel;
-  if (isBridgeFundingUnavailable) {
+  if (isFundingUnavailable) {
     buttonText = intl.formatMessage({ id: ETranslations.global_not_available });
   } else if (
     conversion === 'bridge' &&
@@ -3096,22 +3372,29 @@ function EarnLoanRouterPage() {
       !payWith.isQuoting &&
       !payWith.hasNoRoute);
   // Render from this result. Event handlers recheck the committed market after each await.
-  const selectedMarketAvailable =
-    !platformEnv.isDesktop ||
-    Boolean(
-      selectedRoute &&
-      markets.some(
-        ({ market, reserves, reservesUnavailable }) =>
-          reserves &&
-          !reservesUnavailable &&
-          buildBorrowMarketKey(market) ===
-            buildBorrowMarketKey(selectedRoute.market),
-      ),
-    );
-  const canStart =
+  const selectedMarketAvailable = Boolean(
+    selectedRoute &&
+    markets.some(
+      ({ market, reserves, reservesUnavailable }) =>
+        reserves &&
+        !reservesUnavailable &&
+        buildBorrowMarketKey(market) ===
+          buildBorrowMarketKey(selectedRoute.market),
+    ),
+  );
+  // Each amount within its token's decimals: the run turns down any other
+  // (LOANS-24)
+  const amountsFit =
+    (!hasCollateral || fitsLoanDecimals(collateralAmount, boxDecimals)) &&
+    (!hasLoan || fitsLoanDecimals(borrowAmount, loanDecimals));
+  // All the press needs. From another network the payment across goes
+  // first, from the ways, once all of it is in; the press starts once it
+  // has landed
+  const isPlanReady =
     isMarketsLoaded &&
     !payWith.isPayerSelectionPending &&
-    !isBridgeFundingUnavailable &&
+    !isFundingUnavailable &&
+    amountsFit &&
     (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)) &&
     selectedMarketAvailable &&
     isFactsCurrent() &&
@@ -3132,7 +3415,7 @@ function EarnLoanRouterPage() {
       payWith.hasFundedSwap ||
       Boolean(run.fundedSupplyAmount)) &&
     isSwapReady;
-  const isPressRunning = run.isRunning || payWith.isSwapRunning;
+  const canStart = isPlanReady && !isBridgeStep;
   const ensureRiskAccepted = useEarnRiskWarningGate();
   const { isPayerSelectionPending, isPaymentSelectionCurrent, swap } = payWith;
   const isSendCurrent = useCallback(
@@ -3256,7 +3539,7 @@ function EarnLoanRouterPage() {
   const handlePress = useCallback(() => {
     if (
       !isCurrentMarketList() ||
-      isBridgeFundingUnavailable ||
+      isFundingUnavailable ||
       !isSendCurrent() ||
       !isFactsCurrent() ||
       !selectedRoute ||
@@ -3266,7 +3549,6 @@ function EarnLoanRouterPage() {
     ) {
       return;
     }
-    setSuppliedNote(undefined);
     // The market stays the one pressed on, however the list re-ranks while
     // the steps run or after them
     setPickedKey(selectedRoute.key);
@@ -3276,7 +3558,9 @@ function EarnLoanRouterPage() {
       return;
     }
     if (isSwapping && hasCollateral) {
-      void startSwapPlan();
+      // Locked and spinning through the checks before the swap (LOANS-23)
+      setIsPressPending(true);
+      void startSwapPlan().finally(() => setIsPressPending(false));
       return;
     }
     startPlan(hasCollateral ? supplyAmountOf(selectedRoute) : '0');
@@ -3286,7 +3570,7 @@ function EarnLoanRouterPage() {
     activeHandoff,
     isHandoffVerified,
     isBorrowOnlyContinuation,
-    isBridgeFundingUnavailable,
+    isFundingUnavailable,
     isCurrentMarketList,
     isFactsCurrent,
     isSendCurrent,
@@ -3304,13 +3588,9 @@ function EarnLoanRouterPage() {
   // After the swap or the bridge: the press goes on once by itself with
   // what came in, unless the market can't take the loan with it (it came in
   // under the quote): then the form shows why, ready to press
-  const handoffStartKey =
-    activeHandoff?.autoStart &&
-    activeHandoff.isSendCurrent() &&
-    isHandoffVerified &&
-    run.phase === 'idle'
-      ? activeHandoff.routeKey
-      : undefined;
+  const handoffStartKey = isHandoffPending
+    ? activeHandoff?.routeKey
+    : undefined;
   useEffect(() => {
     if (
       !handoffStartKey ||
@@ -3349,7 +3629,9 @@ function EarnLoanRouterPage() {
     walletScope,
   ]);
 
-  // The step a running press is at
+  // The step a running press is at. From the press until the run names one
+  // (its checks, the risk dialog, what a swap brought), the first it runs;
+  // a send found pending on opening, the step it stands at (K1)
   let runStep: ILoanStep | undefined;
   if (run.phase === 'approving') {
     runStep = 'approve';
@@ -3357,149 +3639,33 @@ function EarnLoanRouterPage() {
     runStep = 'supply';
   } else if (run.phase === 'borrowing') {
     runStep = 'borrow';
+  } else if (
+    run.phase === 'preparing' ||
+    isHandoffPending ||
+    (isPressPending && !isSwapping)
+  ) {
+    runStep = hasCollateral ? 'supply' : 'borrow';
+  } else if (run.isRunning && run.phase === 'idle') {
+    runStep = run.pendingStep;
   }
 
-  // What the press leads to, over the button: the steps show in the footer
+  // Over the button, besides the steps or the ways: a collateral switch to
+  // turn on. History is the title bar's clock (G5.19)
   const notes = (() => {
     const lines = [
-      hasFailedRoutes ||
-      planBlock?.kind === 'dataUnavailable' ||
-      isSupplyRefreshPending ||
-      isWrappedBalancePending ? (
+      planBlock?.kind === 'collateralOff' && positionMarket ? (
         <Button
-          testID="loan-refresh-positions"
-          key="refresh-positions"
+          testID="loan-enable-collateral"
+          key="enable-collateral"
           size="small"
           variant="secondary"
-          onPress={() => {
-            if (isSupplyRefreshPending && supplyRefresh?.sourcePending)
-              void refreshSupplyHandoff(
-                supplyRefresh.sourcePending,
-                currentHandoffScope,
-              );
-            void refresh().catch(() => {
-              // Keep the retry control available until a fresh read succeeds.
-            });
-          }}
+          disabled={isLocked}
+          onPress={handleManagePosition}
         >
-          {hasFailedRoutes
-            ? `${intl.formatMessage({ id: ETranslations.global_failed })} · `
-            : null}
-          {intl.formatMessage({ id: ETranslations.global_refresh })}
+          {intl.formatMessage({
+            id: ETranslations.defi_enable_as_collateral__title,
+          })}
         </Button>
-      ) : null,
-      run.fundedSupplyAmount && selectedRoute ? (
-        <XStack key="recovered-supply" ai="center" gap="$2">
-          <SizableText size="$bodyMd" color="$textSubdued" flex={1}>
-            {earnCopy.loanSupplied(
-              formatDoneAmount(
-                run.fundedSupplyAmount,
-                selectedRoute.collateral.symbol,
-              ),
-              selectedRoute.marketLabel,
-            )}
-          </SizableText>
-          <Button
-            testID="loan-acknowledge-supply"
-            size="small"
-            variant="secondary"
-            disabled={run.isRunning || !run.canAcknowledgeSupply}
-            loading={run.isClosingSupply}
-            onPress={() => {
-              const previousHandoff = activeHandoff;
-              const completedRouteKey = selectedRoute.key;
-              const completedHandoffScope = currentHandoffScope;
-              void run.acknowledgeFundedSupply().then((closed) => {
-                if (
-                  !closed ||
-                  handoffReadScope.current !== completedHandoffScope
-                )
-                  return;
-                handoffReadRevision.current += 1;
-                setSupplyRefresh({
-                  routeKey: completedRouteKey,
-                  revision: nextFactsRevision(),
-                  accountId: loanAccount.accountId,
-                  indexedAccountId: loanAccount.indexedAccountId,
-                  networkAccountId: selectedFacts?.networkAccountId,
-                  sourcePending: previousHandoff,
-                });
-                if (previousHandoff)
-                  void refreshSupplyHandoff(
-                    previousHandoff,
-                    completedHandoffScope,
-                  );
-                if (wrappedFundingToken) {
-                  payWith.keepWrappedPick();
-                  void payWith.refresh().catch(() => {
-                    // The form uses the account-scoped reserve balances.
-                  });
-                }
-                void refresh().catch(() => {
-                  // Keep the retry control available until a fresh read succeeds.
-                });
-              });
-            }}
-          >
-            {intl.formatMessage({ id: ETranslations.global_done })}
-          </Button>
-        </XStack>
-      ) : null,
-      run.isRunning &&
-      !run.canReconcile &&
-      positionMarket &&
-      historyAccountId ? (
-        <Button
-          testID="loan-pending-history"
-          key="pending-history"
-          size="small"
-          variant="secondary"
-          onPress={handleOpenHistory}
-        >
-          {intl.formatMessage({ id: ETranslations.global_history })}
-        </Button>
-      ) : null,
-      run.canReconcile ? (
-        <Button
-          testID="loan-refresh-transaction"
-          key="refresh-loan"
-          size="small"
-          variant="secondary"
-          loading={run.isRechecking}
-          onPress={() => void run.reconcile().then(() => refresh())}
-        >
-          {intl.formatMessage({ id: ETranslations.global_refresh })}
-        </Button>
-      ) : null,
-      payWith.canReconcileFunding ? (
-        <Button
-          key="refresh-funding"
-          testID="loan-refresh-funding"
-          size="small"
-          variant="secondary"
-          loading={payWith.isRecheckingFunding}
-          onPress={() => void payWith.reconcileFunding()}
-        >
-          {intl.formatMessage({ id: ETranslations.global_refresh })}
-        </Button>
-      ) : null,
-      run.phase === 'landing' || (run.isRunning && run.phase === 'idle') ? (
-        <SizableText key="landing" size="$bodyMd" color="$textSubdued">
-          {hasLoan ? earnCopy.loanLanding : earnCopy.loanSupplyLanding}
-        </SizableText>
-      ) : null,
-      suppliedNote && !isLocked ? (
-        <SizableText
-          key="supplied"
-          testID="earn-loan-supplied-note"
-          size="$bodyMd"
-          color="$textSubdued"
-        >
-          {earnCopy.loanSupplied(
-            formatDoneAmount(suppliedNote.amount, suppliedNote.symbol),
-            suppliedNote.marketLabel,
-          )}
-        </SizableText>
       ) : null,
     ].filter(isElement);
     return lines.length ? <YStack gap="$3">{lines}</YStack> : null;
@@ -3525,11 +3691,11 @@ function EarnLoanRouterPage() {
       />
     );
   };
-  // While the swap or the bridge runs: its step, then those after it. Once
-  // it is in, the supply's own steps take over (an approval among them where
-  // needed). Before the press, the steps it will run
-  let progress: ReactElement | null;
-  if (payWith.isSwapRunning) {
+  // While the swap or the bridge runs (and from the press on): its step,
+  // then those after it. Once it is in, the supply's own steps take over (an
+  // approval among them where needed)
+  let progress: ReactElement | null = null;
+  if (payWith.isSwapRunning || (isPressPending && isSwapping)) {
     progress = renderSteps(
       getLoanSteps({
         hasCollateral: true,
@@ -3552,10 +3718,69 @@ function EarnLoanRouterPage() {
       Math.max(1, runSteps.indexOf(runStep) + 1),
       true,
     );
-  } else {
-    // Before the press the button names the steps; the tracker comes with
-    // the press
-    progress = null;
+  } else if (run.phase === 'borrowReady') {
+    // The supply is in and its loan waits for the press: Supply done, Borrow
+    // next (GLOBAL-13)
+    progress = renderSteps(
+      getLoanSteps({ hasCollateral: true, hasLoan: true, hasApproval: false }),
+      2,
+      false,
+    );
+  }
+  // A read of the markets' figures that failed: the markets column keeps
+  // what it has and offers one Retry, nothing over the button (G5.19,
+  // GLOBAL-08)
+  const hasFactsError =
+    hasFailedRoutes || planBlock?.kind === 'dataUnavailable';
+  // Before the press the button names the steps; the tracker comes with the
+  // press. Waiting on what a send changed (the send itself, a receipt a Done
+  // let go of, the wrapped balance a supply spent) offers one Refresh over
+  // the button, with the steps where they show (G5.19)
+  const isRunWaiting = run.canReconcile;
+  const isFundingWaiting = payWith.canReconcileFunding;
+  const waitingHandoff = isSupplyRefreshPending
+    ? supplyRefresh?.sourcePending
+    : undefined;
+  const isBalanceWaiting =
+    isWrappedBalancePending &&
+    !isSupplyRefreshPending &&
+    Boolean(selectedFacts) &&
+    selectedRoute?.key === payRoute?.key;
+  if (
+    !hasFactsError &&
+    (isRunWaiting || isFundingWaiting || waitingHandoff || isBalanceWaiting)
+  ) {
+    progress = (
+      <YStack gap="$2">
+        {progress}
+        <XStack jc="center">
+          <Button
+            testID="loan-refresh-transaction"
+            size="small"
+            variant="tertiary"
+            loading={run.isRechecking || payWith.isRecheckingFunding}
+            onPress={() => {
+              if (isRunWaiting)
+                void run
+                  .reconcile()
+                  .then(() => refresh())
+                  .catch(() => {
+                    // The Refresh stays until a fresh read succeeds.
+                  });
+              if (isFundingWaiting) void payWith.reconcileFunding();
+              if (waitingHandoff)
+                void refreshSupplyHandoff(waitingHandoff, currentHandoffScope);
+              if (waitingHandoff || isBalanceWaiting)
+                void refresh().catch(() => {
+                  // The Refresh stays until a fresh read succeeds.
+                });
+            }}
+          >
+            {intl.formatMessage({ id: ETranslations.global_refresh })}
+          </Button>
+        </XStack>
+      </YStack>
+    );
   }
 
   // ---------- Done ----------
@@ -3563,19 +3788,22 @@ function EarnLoanRouterPage() {
   const { acknowledgeDone } = run;
   const isClosingDone = useRef(false);
   const closeDone = useCallback(
-    async (openPortfolio: boolean) => {
+    (openPortfolio: boolean) => {
       if (isClosingDone.current) return;
       isClosingDone.current = true;
-      if (!(await acknowledgeDone())) {
-        isClosingDone.current = false;
+      // Closing always closes: what the Done kept is let go of on the way
+      void acknowledgeDone();
+      if (!openPortfolio) {
+        // Done goes back to where the window was opened (12-06 Q2 rule 2)
+        navigation.pop();
         return;
       }
-      navigation.popStack();
-      if (!openPortfolio) return;
       if (platformEnv.isNative) {
+        navigation.popStack();
         EarnNavigation.pushToEarnPositions(navigation);
         return;
       }
+      navigation.pop();
       void EarnNavigation.popToEarnHome(navigation, { tab: 'portfolio' });
     },
     [acknowledgeDone, navigation],
@@ -3596,28 +3824,7 @@ function EarnLoanRouterPage() {
     )
       ? completedDone
       : undefined;
-  const doneView = done ? (
-    <YStack
-      testID="earn-loan-done"
-      py="$6"
-      gap={platformEnv.isDesktop ? '$3' : undefined}
-    >
-      <EarnDoneHeader
-        titleLineHeight={platformEnv.isDesktop ? 28 : undefined}
-        line={
-          platformEnv.isDesktop
-            ? undefined
-            : getLoanDoneLine({
-                plan: done.plan,
-                supplied: done.supplied,
-                formatAmount: formatDoneAmount,
-                earnCopy,
-              })
-        }
-      />
-      {platformEnv.isDesktop ? <LoanDoneReceipt done={done} /> : null}
-    </YStack>
-  ) : null;
+  const doneView = done ? <LoanDoneView done={done} /> : null;
   // A press with no loan supplied alone
   const isDoneSupplyAlone =
     done !== undefined && !toBigNumber(done.plan.borrowAmount).gt(0);
@@ -3627,35 +3834,38 @@ function EarnLoanRouterPage() {
   // The markets beside the form where the window holds them; under the
   // form's figures otherwise, as on a phone, in a modal of the usual width.
   // The done view is one column at the usual width too
-  const isBeside = gtLg && !done;
+  const isBeside = isWindowColumns && !done;
   useEffect(() => {
     if ((wide !== false) !== isBeside) {
       navigation.setParams({ wide: isBeside });
     }
   }, [isBeside, navigation, wide]);
-  // The form keeps the routers' fixed size, what it holds scrolling inside;
-  // the done view is as tall as it is
-  const fitModalRef = useLoanModalHeight(
-    EARN_LOAN_MODAL_SIZE.height,
-    Boolean(done),
-  );
-  // The Earn window's History button, in the same place
+  // D206 in the window (768 px and wider): the done view fills the fixed
+  // 640x640 frame, centred, with no title bar; on native and in narrower
+  // windows it keeps the title bar and starts at the top (12-06 Q2)
+  const isDoneFrame = isEarnDoneWindowFrame({
+    isDone: Boolean(done),
+    isEarnDesktopDesign,
+  });
+  // The Earn window's History button, in the same place: its clock, its
+  // word on hover, at every width off native (LOANS-15). Off while a press
+  // runs (G5.21) and until the account and the market are known
+  const isHistoryOff = isHistoryLocked || !canOpenHistory;
   const renderHistory = useCallback(
     () =>
-      // Beside the markets the header holds the picks: History by its icon,
-      // its word on hover, as the Swap page's header keeps its controls
-      isBeside ? (
+      // The phone design's clock alone, its title the picks (P430)
+      isEarnDesktopDesignPlatform() || isPhoneSheet ? (
         <IconButton
           testID="earn-loan-history"
           icon="ClockTimeHistoryOutline"
           variant="tertiary"
           size="small"
           title={historyLabel}
-          hotKey={platformEnv.isDesktop}
-          aria-label={platformEnv.isDesktop ? historyLabel : undefined}
-          disabled={isLocked}
+          hotKey
+          aria-label={historyLabel}
+          disabled={isHistoryOff}
           onPress={() => {
-            if (!headerLocked.current) handleOpenHistory();
+            if (!historyLocked.current) handleOpenHistory();
           }}
         />
       ) : (
@@ -3666,15 +3876,15 @@ function EarnLoanRouterPage() {
           variant="tertiary"
           icon="ClockTimeHistoryOutline"
           size="small"
-          disabled={isLocked}
+          disabled={isHistoryOff}
           onPress={() => {
-            if (!headerLocked.current) handleOpenHistory();
+            if (!historyLocked.current) handleOpenHistory();
           }}
         >
           {historyLabel}
         </Button>
       ),
-    [handleOpenHistory, historyLabel, isBeside, isLocked],
+    [handleOpenHistory, historyLabel, isHistoryOff, isPhoneSheet],
   );
   // The done view names what went in (a supply alone, its token only); the
   // form is the Loans window, its picks heading the form
@@ -3702,9 +3912,10 @@ function EarnLoanRouterPage() {
   // the network both picks are on
   const pickRow = (
     <LoanPickBar
-      inHeader={isBeside}
+      // The phone design's title too (P430)
+      inHeader={isBeside || isPhoneSheet}
       supply={{
-        disabled: isLocked,
+        locked: isLocked,
         loading: pendingPick === 'supply' && !catalogError && !wallet.hasError,
         testID: 'earn-loan-collateral-pick',
         caption: supplyWord,
@@ -3715,7 +3926,7 @@ function EarnLoanRouterPage() {
         onPress: openCollateralSelect,
       }}
       borrow={{
-        disabled: isLocked,
+        locked: isLocked,
         loading: pendingPick === 'borrow' && !catalogError,
         testID: 'earn-loan-borrow-pick',
         caption: intl.formatMessage({ id: ETranslations.global_borrow }),
@@ -3736,15 +3947,16 @@ function EarnLoanRouterPage() {
   // right under it. The network they share stands over the markets' column,
   // History at its right
   const renderPickTitle = () => pickRow;
-  const showsHistory = hasHistory && !done;
+  // In every state but the done view (LOANS-16)
+  const showsHistory = !done;
   let renderHeaderRight: ComponentProps<typeof Page.Header>['headerRight'];
   if (isBeside && !done) {
     renderHeaderRight = () => (
       <EarnHeaderOffersSide
-        width={EARN_OFFER_ROUTES_COLUMN_WIDTH - 20}
+        width={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH - 20}
         network={
           <LoanPickNetwork
-            disabled={isLocked}
+            locked={isLocked}
             network={scopeNetwork}
             networks={collateralNetworks}
             onSelect={handleNetworkPick}
@@ -3809,21 +4021,37 @@ function EarnLoanRouterPage() {
     payPathOf,
   ]);
 
-  const routeList = (
+  const retryFacts = async () => {
+    if (isSupplyRefreshPending && supplyRefresh?.sourcePending)
+      void refreshSupplyHandoff(
+        supplyRefresh.sourcePending,
+        currentHandoffScope,
+      );
+    await refresh().catch(() => {
+      // Keep the Retry available until a fresh read succeeds.
+    });
+  };
+  // A read that failed says what it couldn't load, its Retry in the markets'
+  // own column (GLOBAL-08)
+  const routeNotices = (
     <>
-      {hasListError ? <EarnAccountMarketsError onRetry={retryList} /> : null}
-      {!hasListError && failedReserveMarkets.length ? (
+      {hasListError ? (
         <EarnAccountMarketsError
-          onRetry={retryFailedReserves}
-          details={failedReserveMarkets
-            .map(({ market }) => market.name || market.provider)
-            .join(', ')}
-          testID="earn-loan-router-reserves-retry"
+          title={earnCopy.loadFailed}
+          onRetry={retryList}
+        />
+      ) : null}
+      {!hasListError && hasFactsError ? (
+        <EarnAccountMarketsError
+          testID="loan-refresh-positions"
+          title={earnCopy.loadFailed}
+          onRetry={retryFacts}
         />
       ) : null}
       {wallet.hasError || payWith.hasError ? (
         <EarnAccountMarketsError
           testID="earn-loan-wallet-retry"
+          title={earnCopy.loadFailed}
           onRetry={async () => {
             await Promise.all([
               ...(wallet.hasError ? [wallet.refresh()] : []),
@@ -3832,23 +4060,34 @@ function EarnLoanRouterPage() {
           }}
         />
       ) : null}
-      {!(hasListError || failedReserveMarkets.length) || listItems.length ? (
+    </>
+  );
+  // A market that failed keeps a card that names it (GLOBAL-08)
+  const routeFailedMarkets = hasListError
+    ? undefined
+    : failedReserveMarkets
+        .filter(
+          ({ market }) =>
+            !scopeNetworkId || market.networkId === scopeNetworkId,
+        )
+        .map(({ market }) => market);
+  const routeEmptyText = earnCopy.loanNoMarket(
+    pickLabel(collateralPick),
+    pickLabel(borrowPick),
+  );
+  const routeList = (
+    <>
+      {routeNotices}
+      {!hasListError || listItems.length ? (
         <LoanRouteList
           items={listItems}
+          failedMarkets={routeFailedMarkets}
+          onRetryFailed={retryFailedReserves}
           selectedKey={isPickListed ? pickedKey : undefined}
           isLoading={!isMarketsLoaded}
           isSettled={isFactsLoaded}
           currency={currency}
-          emptyText={earnCopy.loanNoMarket(
-            pickLabel(collateralPick),
-            pickLabel(borrowPick),
-          )}
-          // Named for the loan it is worked out at, as the Loans list's column
-          netApyLabel={
-            isReferencePlan
-              ? earnCopy.loanNetApyHeader(`${EARN_DESKTOP_LOAN_LTV * 100}%`)
-              : netApyLabel
-          }
+          emptyText={routeEmptyText}
           onSelect={isLocked ? noop : handlePickRoute}
           // Beside the form the picked market's pages stand under the button
           onOpenReserve={
@@ -3859,53 +4098,520 @@ function EarnLoanRouterPage() {
       ) : null}
     </>
   );
-  // The button, as Swap's: under the form in a wide window, else the modal's
-  // footer. With no wallet the window still shows every market's rates, and
-  // the button connects one, as the deposit window's does (demo 10-29)
-  const principalToken =
-    isSwapping || wrappedFundingToken
-      ? payToken?.token
-      : collateralToken && {
-          ...collateralToken,
-          isNative: !collateralToken.address,
-        };
-  const principalAccountId = isSwapping
-    ? payToken?.accountId
-    : selectedFacts?.networkAccountId;
-  const sourceBalance = new BigNumber(boxBalance ?? '');
-  const requestedPrincipal = new BigNumber(collateralAmount);
-  const canFundPrincipal = Boolean(
-    platformEnv.isDesktop &&
+  // ---------- The phone design's panel (P430) ----------
+
+  // The Markets page (P432) lists what the cards would: the form publishes
+  // them while it is up, and a pick there comes back here, the amounts kept
+  const sheetId = useId();
+  const handleOpenMarkets = useCallback(() => {
+    if (isLocked) return;
+    navigation.push(EModalStakingRoutes.EarnLoanMarkets, { sheetId });
+  }, [isLocked, navigation, sheetId]);
+  // The network both picks are on stands over the Markets page's cards (P450)
+  const phoneNetworkField = isPhoneSheet ? (
+    <LoanPickNetwork
+      locked={isLocked}
+      network={scopeNetwork}
+      networks={collateralNetworks}
+      onSelect={handleNetworkPick}
+    />
+  ) : undefined;
+  // Every render: the page follows the figures and the pick as they change
+  useLayoutEffect(() => {
+    if (!isPhoneSheet) {
+      // A web window widened past 768 px: the Markets page over it closes
+      clearLoanMarketsSheet(sheetId);
+      return;
+    }
+    publishLoanMarketsSheet(sheetId, {
+      items: listItems,
+      selectedKey: isPickListed ? pickedKey : undefined,
+      isLoading: !isMarketsLoaded,
+      isSettled: isFactsLoaded,
+      currency,
+      emptyText: routeEmptyText,
+      failedMarkets: routeFailedMarkets,
+      onRetryFailed: retryFailedReserves,
+      notices: routeNotices,
+      networkField: phoneNetworkField,
+      disabled: isLocked,
+      onSelect: handlePickRoute,
+    });
+  });
+  useEffect(() => () => clearLoanMarketsSheet(sheetId), [sheetId]);
+  const selectedListItem = selectedRoute
+    ? listItems.find((item) => item.route.key === selectedRoute.key)
+    : undefined;
+  // The market the form is on, as one card a press opens the Markets page
+  // from; where no market offers the pair, what the list says
+  const phoneMarket =
+    isMarketsLoaded && !listItems.length ? (
+      routeList
+    ) : (
+      <YStack gap="$2">
+        {routeNotices}
+        <LoanPhoneMarketCard
+          item={selectedListItem}
+          isLoading={!isMarketsLoaded}
+          currency={currency}
+          disabled={isLocked}
+          onPress={handleOpenMarkets}
+        />
+      </YStack>
+    );
+
+  // ---------- The ways (WAYS-01, WAYS-02) ----------
+
+  // Short of what the box takes, or of the network fee of the press's first
+  // step on the market's network: the ways to bring the rest in, over the
+  // button that runs them (D441, D443; the phone design's P443, P444). From
+  // another network, the bridge that brings the collateral there
+  const canUseWays = Boolean(
+    usesWays &&
+    !hasNoWallet &&
     phase === 'idle' &&
     !isLocked &&
     !activeHandoff &&
-    !isBridgeFundingUnavailable &&
+    !isFundingUnavailable &&
     !run.fundedSupplyAmount &&
     !payWith.hasFundedSwap &&
     !isBorrowOnlyContinuation &&
     isMarketsLoaded &&
     (!isListGenerationCurrent || isListGenerationCurrent(listGeneration)) &&
     selectedMarketAvailable &&
-    selectedRoute?.key === payRoute?.key &&
+    (!hasCollateral || selectedRoute?.key === payRoute?.key) &&
     isLoanOwnerVerified() &&
     ownerReady &&
+    amountsFit &&
+    !stopsPlan(planBlock),
+  );
+  // What the box pays with: the pay token, or the collateral itself
+  const principalToken = useMemo<IToken | undefined>(() => {
+    if (isSwapping || wrappedFundingToken) return payToken?.token;
+    return collateralToken
+      ? { ...collateralToken, isNative: !collateralToken.address }
+      : undefined;
+  }, [collateralToken, isSwapping, payToken?.token, wrappedFundingToken]);
+  const principalAccountId = isSwapping
+    ? payToken?.accountId
+    : selectedFacts?.networkAccountId;
+  // Pay with's price where it is the box's token
+  const principalPriceUsd =
+    payToken &&
+    principalToken &&
+    payToken.networkId === boxNetworkId &&
+    isSameSymbol(payToken.token.symbol, principalToken.symbol)
+      ? payToken.priceUsd
+      : undefined;
+  const canFundPrincipal =
+    canUseWays &&
+    hasCollateral &&
     (!isSwapping ||
       (payWith.isLoaded &&
         !payWith.hasError &&
         isPayBalanceCurrent() &&
-        !payToken?.isHoldingFallback)) &&
-    sourceBalance.isFinite() &&
-    !sourceBalance.isNegative() &&
-    requestedPrincipal.isFinite() &&
-    requestedPrincipal.gt(sourceBalance) &&
-    (requestedPrincipal.decimalPlaces() ?? 0) <= boxDecimals &&
-    !stopsPlan(planBlock),
+        !payToken?.isHoldingFallback));
+  const indexedOwnerId = loanAccount.indexedAccountId;
+  // The payment across lands on the market's network: the collateral there,
+  // all of the typed amount in its units (the same coin one for one, another
+  // at the two prices, both in the markets' currency)
+  const landingToken = useMemo<IToken | undefined>(
+    () =>
+      isBridgeStep && collateralToken
+        ? {
+            address: collateralToken.address,
+            decimals: collateralToken.decimals,
+            isNative: !collateralToken.address,
+            symbol: collateralToken.symbol,
+            name: collateralToken.name,
+            logoURI: collateralToken.logoURI,
+          }
+        : undefined,
+    [collateralToken, isBridgeStep],
   );
+  // What the wallet holds of it there already, the bridged amount once it
+  // lands
+  const landedPayToken = landingToken
+    ? payWith.payTokens.find(
+        (item) =>
+          item.networkId === marketNetworkId &&
+          isSameSymbol(item.token.symbol, landingToken.symbol),
+      )
+    : undefined;
+  const landedBalance = landedPayToken?.amount ?? '0';
+  const landingCollateralPrice = selectedFacts?.collateralPrice;
+  const bridgeStepAmount =
+    landingToken && payToken
+      ? getEarnBridgeStepAmount({
+          amount: collateralAmount,
+          paySymbol: payToken.token.symbol,
+          payPriceUsd: payPrice === undefined ? undefined : String(payPrice),
+          depositSymbol: landingToken.symbol,
+          depositPriceUsd:
+            landingCollateralPrice === undefined
+              ? undefined
+              : String(landingCollateralPrice),
+        })
+      : undefined;
+  // One unit of the collateral in USD, for the ways to weigh another coin
+  // against it: Pay with's own where it is the same coin
+  let landingPriceUsd: string | undefined;
+  if (landingToken && payToken?.priceUsd) {
+    if (isSameSymbol(payToken.token.symbol, landingToken.symbol)) {
+      landingPriceUsd = payToken.priceUsd;
+    } else if (payPrice && landingCollateralPrice) {
+      landingPriceUsd = new BigNumber(payToken.priceUsd)
+        .times(landingCollateralPrice)
+        .div(payPrice)
+        .toFixed();
+    }
+  }
+  const landingAccountId = selectedFacts?.networkAccountId;
+  // Pay with on another network pays the whole amount (12-10): all of it
+  // goes across to the collateral there, whatever that network holds
+  // already, and the press then supplies what landed. The need is all of
+  // it, against what is there, so the ways see it land. Short by this very
+  // payment, sent before the window closed, it stays on it
+  const isTransfer =
+    isBridgeStep &&
+    (!isInsufficient ||
+      Boolean(
+        hasCollateral &&
+        payToken &&
+        landingToken &&
+        marketNetworkId &&
+        landingAccountId &&
+        isEarnTransferSent({
+          need: {
+            networkId: marketNetworkId,
+            accountId: landingAccountId,
+            token: landingToken,
+          },
+          source: payToken,
+          fromAmount: collateralAmount,
+        }),
+      ));
+  const canFundTransfer =
+    canUseWays &&
+    isTransfer &&
+    payWith.isLoaded &&
+    !payWith.hasError &&
+    isPayBalanceCurrent();
+  const landingNeed = useMemo(
+    () =>
+      canFundTransfer &&
+      landingToken &&
+      bridgeStepAmount &&
+      marketNetworkId &&
+      landingAccountId
+        ? buildEarnTransferNeed({
+            token: landingToken,
+            networkId: marketNetworkId,
+            accountId: landingAccountId,
+            walletId: accountUtils.getWalletIdFromAccountId({
+              accountId: landingAccountId,
+            }),
+            indexedAccountId: indexedOwnerId,
+            priceUsd: landingPriceUsd,
+            amount: bridgeStepAmount,
+            balance: landedBalance,
+          })
+        : undefined,
+    [
+      bridgeStepAmount,
+      canFundTransfer,
+      indexedOwnerId,
+      landedBalance,
+      landingAccountId,
+      landingPriceUsd,
+      landingToken,
+      marketNetworkId,
+    ],
+  );
+  const principalNeed = useMemo(
+    () =>
+      canFundPrincipal && principalToken && principalAccountId && boxNetworkId
+        ? buildEarnBalanceNeed({
+            token: principalToken,
+            networkId: boxNetworkId,
+            accountId: principalAccountId,
+            walletId: accountUtils.getWalletIdFromAccountId({
+              accountId: principalAccountId,
+            }),
+            indexedAccountId: indexedOwnerId,
+            priceUsd: principalPriceUsd,
+            amount: collateralAmount,
+            balance: boxBalance,
+          })
+        : undefined,
+    [
+      boxBalance,
+      boxNetworkId,
+      canFundPrincipal,
+      collateralAmount,
+      indexedOwnerId,
+      principalAccountId,
+      principalPriceUsd,
+      principalToken,
+    ],
+  );
+  // Where Pay with itself is short, the ways bring that in first, on its own
+  // network (P443)
+  const balanceNeed = isTransfer ? landingNeed : principalNeed;
+  const isBalanceShort = isEarnWayShort(balanceNeed?.amount);
+  // The press's first step on the market's network: the supply, or the
+  // loan alone. A swap before it is the swap's own confirm to price
+  const feeAction: 'supply' | 'borrow' = hasCollateral ? 'supply' : 'borrow';
+  const feeAmount = hasCollateral
+    ? supplyAmountOf(selectedRoute)
+    : borrowAmount;
+  const feeReserve = hasCollateral
+    ? (wrappedFundingToken ?? collateralToken)?.reserveAddress
+    : borrowToken?.reserveAddress;
+  const canEstimateFee =
+    canUseWays &&
+    // The bridge's own fee is the Swap modal's, which runs it
+    !isBridgeStep &&
+    !isBalanceShort &&
+    shouldEstimateEarnFee({
+      amount: feeAmount,
+      isInsufficientBalance: isInsufficient,
+    });
+  const feeNetworkId = selectedRoute?.market.networkId;
+  const feeProvider = selectedRoute?.market.provider;
+  const feeMarketAddress = selectedRoute?.market.marketAddress;
+  const feeAccountId = selectedFacts?.networkAccountId;
+  const feeRequest = useMemo(
+    () =>
+      canEstimateFee &&
+      feeNetworkId &&
+      feeProvider &&
+      feeMarketAddress &&
+      feeReserve &&
+      feeAccountId
+        ? {
+            networkId: feeNetworkId,
+            provider: feeProvider,
+            marketAddress: feeMarketAddress,
+            reserveAddress: feeReserve,
+            accountId: feeAccountId,
+            action: feeAction,
+            amount: feeAmount,
+          }
+        : undefined,
+    [
+      canEstimateFee,
+      feeAccountId,
+      feeAction,
+      feeAmount,
+      feeMarketAddress,
+      feeNetworkId,
+      feeProvider,
+      feeReserve,
+    ],
+  );
+  const { result: feeAnswer } = usePromiseResult(
+    async () => {
+      if (!feeRequest) return undefined;
+      const answer = await backgroundApiProxy.serviceStaking
+        .getBorrowEstimateFee(feeRequest)
+        .catch(() => undefined);
+      return answer ? { request: feeRequest, answer } : undefined;
+    },
+    [feeRequest],
+    { debounced: 350 },
+  );
+  // Only the answer for the amounts on screen
+  const estimatedFee =
+    feeAnswer?.request === feeRequest ? feeAnswer?.answer : undefined;
+  // The network's coin the press spends itself, on top of the fee
+  let reservedNativeAmount: string | undefined;
+  if (hasCollateral && !wrappedFundingToken) {
+    if (!isSwapping && collateralToken && !collateralToken.address) {
+      reservedNativeAmount = feeAmount;
+    } else if (
+      isSwapping &&
+      payToken?.token.isNative &&
+      payToken.networkId === feeNetworkId
+    ) {
+      reservedNativeAmount = collateralAmount;
+    }
+  }
+  const feeShortfall = useEarnFeeShortfall({
+    accountId: feeAccountId,
+    networkId: feeNetworkId,
+    feePayerAddress: selectedFacts?.accountAddress,
+    feeFiatValue: estimatedFee?.feeFiatValue,
+    reservedNativeAmount,
+    isSponsored: estimatedFee?.sponsor?.sponsored,
+    enabled: canEstimateFee,
+  });
+  // Paid from another network, the coin the fee wants is named with its own
+  const feeShortReason = useEarnFeeShortReason(feeShortfall.feeShortfall, {
+    withNetwork: Boolean(boxNetworkId && boxNetworkId !== feeNetworkId),
+  });
+  const refreshPayWith = payWith.refresh;
+  const refreshBoxBalance = useCallback(
+    () => (isSwapping ? refreshPayWith() : refresh()),
+    [isSwapping, refresh, refreshPayWith],
+  );
+  // The payment across goes from what Pay with picked, exactly as typed
+  const waySources = useMemo(() => {
+    if (!isTransfer) return payWith.payTokens;
+    return payToken ? [payToken] : [];
+  }, [isTransfer, payToken, payWith.payTokens]);
+  const transfer = useMemo(
+    () =>
+      isTransfer && payToken
+        ? { source: payToken, fromAmount: collateralAmount }
+        : undefined,
+    [collateralAmount, isTransfer, payToken],
+  );
+  const wayPick = useEarnWaysNeed({
+    balanceNeed,
+    feeNeed: feeShortfall.need,
+    isFeeShort: feeShortfall.isFeeShort,
+  });
+  const ways = useEarnWays({
+    need: wayPick.need,
+    purpose: wayPick.purpose,
+    sources: waySources,
+    transfer: wayPick.purpose === 'balance' ? transfer : undefined,
+    // Sent from this window, with no Swap page between (12-11)
+    sendTransfer: payWith.sendTransfer,
+    pairOutsideWays: true,
+    refresh:
+      wayPick.purpose === 'balance' ? refreshBoxBalance : feeShortfall.refresh,
+    isCurrent: isSendCurrent,
+    verifyCurrent: isExternalLoan ? owner.verifyCurrent : undefined,
+    enabled: canUseWays,
+  });
+  // While the ways have the button it runs the way picked, and says so
+  const waysButton = canUseWays && ways.active ? ways.button : undefined;
+  // The fee can't be paid: the fee's ways, or nothing
+  const isFeeShort = canUseWays && !isBalanceShort && feeShortfall.isFeeShort;
+  // The payment on its way, or landed: what it pays with and the amount hold
+  // still
+  const isTransferRunning =
+    isTransfer && (ways.phase === 'funding' || ways.phase === 'added');
+  useEffect(() => {
+    setTransferHeld(isTransferRunning);
+  }, [isTransferRunning]);
+  const landedPayKey = landedPayToken?.key;
+  const { setPickedKey: setPayPickedKey } = payWith;
+  // What the payment brought, from its landing until Pay with takes it
+  const [landedAmount, setLandedAmount] = useState<string>();
+  useEffect(() => {
+    if (isTransfer && ways.phase === 'added' && ways.landed)
+      setLandedAmount(ways.landed);
+  }, [isTransfer, ways.landed, ways.phase]);
+  // Once it has shown as added, Pay with takes the collateral on the
+  // market's network with what came: no more than was sent, in the
+  // collateral's decimals (the two-step table)
+  const landingDecimals = landingToken?.decimals;
+  useEffect(() => {
+    if (!landedAmount || ways.phase === 'added') return;
+    setLandedAmount(undefined);
+    if (!landedPayKey || landingDecimals === undefined || !isSendCurrent())
+      return;
+    const sent = new BigNumber(bridgeStepAmount ?? '');
+    let next = new BigNumber(landedAmount);
+    if (sent.isFinite() && sent.gt(0) && next.gt(sent)) next = sent;
+    next = next.decimalPlaces(landingDecimals, BigNumber.ROUND_DOWN);
+    if (!next.gt(0)) return;
+    landedHandOverRef.current = true;
+    setCollateralAmount(next.toFixed());
+    setPayPickedKey(landedPayKey);
+  }, [
+    bridgeStepAmount,
+    isSendCurrent,
+    landedAmount,
+    landedPayKey,
+    landingDecimals,
+    setCollateralAmount,
+    setPayPickedKey,
+    ways.phase,
+  ]);
+  // Landed, until Pay with takes it: the button stays as added
+  const isHandingOver = Boolean(landedAmount) && ways.phase !== 'added';
+  let waysRow: ReactNode = null;
+  // The payment across runs from the button, the steps saying where it is
+  if (canUseWays && isBalanceShort && !isTransfer) {
+    waysRow = <EarnWaysRow ways={ways} pb="$3" />;
+  } else if (isFeeShort) {
+    waysRow = (
+      <EarnWaysRow ways={ways} compact reason={feeShortReason} pb="$3" />
+    );
+  }
+  // The price that would liquidate the loan is the one figure to read before
+  // the press (12-10): one row right over the button, before the ways and
+  // the steps, in the figures' column whether the button ends the form or
+  // stands in the modal's footer
+  let liquidationOverButton: ReactNode = null;
+  if (liquidationRow && selectedRoute && !isFiguresLoading) {
+    liquidationOverButton = isBeside ? (
+      <YStack px={figurePadding} pb="$3" {...fadeInProps}>
+        {liquidationRow}
+      </YStack>
+    ) : (
+      <YStack px="$5" pt="$5" {...fadeInProps}>
+        <YStack px={figurePadding}>{liquidationRow}</YStack>
+      </YStack>
+    );
+  }
+  // A hidden ways row renders nothing, so the gap stands only over one
+  // that shows
+  const footerExtra = liquidationOverButton ? (
+    <YStack gap={isBeside ? undefined : '$3'}>
+      {liquidationOverButton}
+      {waysRow}
+    </YStack>
+  ) : (
+    waysRow
+  );
+
+  // The button, as Swap's: under the form in a wide window, else the modal's
+  // footer. With no wallet the window still shows every market's rates, and
+  // the button connects one, as the deposit window's does (demo 10-29)
+  // The whole payment goes from the ways once all the press needs is in, its
+  // quote among it, under the plan's words; while it is out or landing the
+  // ways say where it is, and the button stays as added until Pay with takes
+  // what landed (12-10)
+  const isTransferIdle =
+    isTransfer && ways.phase === 'idle' && Boolean(waysButton);
+  let submitText = buttonText;
+  if (waysButton && !isTransferIdle) submitText = waysButton.label;
+  if (isHandingOver) {
+    submitText = intl.formatMessage({ id: ETranslations.added });
+  }
+  let submitIcon: IKeyOfIcons | undefined = waysButton?.icon;
+  if (isHandingOver) submitIcon = 'CheckLargeOutline';
+  const runWay = () => {
+    // What pays stays the pick while the payment it starts is out
+    if (isTransferIdle) payWith.holdPayer();
+    void ways.run();
+  };
+  // The payment across is the first of the press's steps: spinning while it
+  // is out, the supply next once it landed
+  const transferProgress =
+    isTransferRunning || isHandingOver
+      ? renderSteps(
+          getLoanSteps({
+            hasCollateral: true,
+            hasLoan,
+            conversion: 'bridge',
+            hasApproval: false,
+          }),
+          ways.phase === 'funding' ? 1 : 2,
+          ways.phase === 'funding',
+        )
+      : null;
   let action: ReactNode;
   if (hasNoWallet) {
     action = (
       <EarnFormFooter
         isInModalContext
+        extraContent={footerExtra}
         confirmText={intl.formatMessage({
           id: ETranslations.global_connect_wallet,
         })}
@@ -3915,90 +4621,134 @@ function EarnLoanRouterPage() {
         }}
       />
     );
-  } else if (
-    canFundPrincipal &&
-    principalAccountId &&
-    boxNetworkId &&
-    principalToken
-  ) {
-    action = (
-      <EarnAddFunds
-        accountId={principalAccountId}
-        networkId={boxNetworkId}
-        token={principalToken}
-        shortfall={requestedPrincipal.minus(sourceBalance).toFixed()}
-        ownerCapability={isExternalLoan ? owner : undefined}
-      />
-    );
   } else {
     action = (
       <EarnFormFooter
         isInModalContext
-        progress={isBridgeFundingUnavailable ? undefined : progress}
-        confirmText={buttonText}
-        confirmButtonProps={{
-          testID: 'earn-loan-submit',
-          onPress: handlePress,
-          loading: isPressRunning,
-          disabled: !canStart && !isPressRunning,
-        }}
+        extraContent={footerExtra}
+        secondaryAction={
+          waysButton ? getEarnWaysSecondaryAction(ways) : undefined
+        }
+        progress={
+          transferProgress ??
+          (isFundingUnavailable || isBridgeStep || waysButton
+            ? undefined
+            : progress)
+        }
+        confirmText={submitText}
+        confirmButtonProps={
+          waysButton || isHandingOver
+            ? {
+                testID: 'earn-loan-submit',
+                onPress: runWay,
+                loading: Boolean(waysButton?.loading) && !isHandingOver,
+                disabled:
+                  isHandingOver ||
+                  Boolean(waysButton?.disabled) ||
+                  (isTransferIdle && !isPlanReady),
+                ...(submitIcon ? { icon: submitIcon } : null),
+              }
+            : {
+                testID: 'earn-loan-submit',
+                onPress: handlePress,
+                loading: isPressRunning,
+                disabled: (!canStart || isFeeShort) && !isPressRunning,
+                // A press keeps the button's look, a spinner added (LOANS-17)
+                ...(isPressRunning ? { opacity: 1 } : null),
+              }
+        }
       />
     );
   }
-  const form = doneView ?? (
+  // 768 to 1023 px off native (the D design in one column): the markets
+  // come right under the boxes, as the Earn window's list comes under its
+  // amount (LOANS-15). Narrower, and on native, after the figures
+  const isMarketsUnderBoxes = isEarnDesktopDesign && !isBeside;
+  // The loan comes out of the collateral above it
+  const boxesArrow = (
+    <XStack jc="center" my="$-4" zIndex={1}>
+      <Stack
+        w="$8"
+        h="$8"
+        ai="center"
+        jc="center"
+        borderRadius="$full"
+        bg="$bgApp"
+      >
+        <Stack
+          w="$7"
+          h="$7"
+          ai="center"
+          jc="center"
+          borderRadius="$full"
+          bg="$bgSubdued"
+        >
+          <Icon name="ArrowBottomOutline" size="$4" color="$iconSubdued" />
+        </Stack>
+      </Stack>
+    </XStack>
+  );
+  // The phone design (P430): the picks are the title; the market as one
+  // card under the boxes, then the bar, the figures, and the position over
+  // the picked market's pages
+  const phoneForm = (
     <YStack gap="$5">
-      {/* The picks top the boxes' stack; beside the markets they stand in
-          the window's header instead */}
       <YStack gap="$2">
-        {isBeside ? null : pickRow}
         {collateralBox}
-        {/* The loan comes out of the collateral above it */}
-        <XStack jc="center" my="$-4" zIndex={1}>
-          <Stack
-            w="$8"
-            h="$8"
-            ai="center"
-            jc="center"
-            borderRadius="$full"
-            bg="$bgApp"
-          >
-            <Stack
-              w="$7"
-              h="$7"
-              ai="center"
-              jc="center"
-              borderRadius="$full"
-              bg="$bgSubdued"
-            >
-              <Icon name="ArrowBottomOutline" size="$4" color="$iconSubdued" />
-            </Stack>
-          </Stack>
-        </XStack>
+        {boxesArrow}
         {borrowBox}
-        {ltvBlock}
       </YStack>
-      {/* In one column the markets come after what the amounts make, so
-          typing or dragging shows its result without a scroll. Beside them
-          the button comes after the result and the account's position, so
-          the Health Factor it leaves is read before the press (demo 10-29) */}
+      {phoneMarket}
+      {ltvBlock}
       {summary}
-      {isBeside ? null : details}
-      {isBeside ? notes : null}
-      {isBeside ? action : null}
-      {/* Beside the markets, what is read after the press is decided
-          stands under the button, which keeps its place: the position's
-          own rows, then the picked market's pages */}
-      {isBeside ? details : null}
-      {isBeside && selectedRoute && !isLocked ? (
+      {notes}
+      {details}
+      {selectedRoute && !isLocked ? (
         <LoanMarketLinks
           route={selectedRoute}
           onOpenReserve={handleOpenReserve}
         />
       ) : null}
-      {isBeside ? null : routeList}
-      {isBeside ? null : notes}
     </YStack>
   );
+  const form =
+    doneView ??
+    (isPhoneSheet ? (
+      phoneForm
+    ) : (
+      <YStack gap="$5">
+        {/* The picks top the boxes' stack; beside the markets they stand in
+          the window's header instead */}
+        <YStack gap="$2">
+          {isBeside ? null : pickRow}
+          {collateralBox}
+          {boxesArrow}
+          {borrowBox}
+          {ltvBlock}
+        </YStack>
+        {isMarketsUnderBoxes ? routeList : null}
+        {/* In one column the markets come after what the amounts make, so
+          typing or dragging shows its result without a scroll. Beside them
+          the button comes after the result and the account's position, so
+          the Health Factor it leaves is read before the press (demo 10-29) */}
+        {summary}
+        {isBeside ? null : details}
+        {isBeside ? notes : null}
+        {isBeside ? action : null}
+        {/* Beside the markets, what is read after the press is decided
+          stands under the button, which keeps its place: the position's
+          own rows, then the picked market's pages */}
+        {isBeside ? details : null}
+        {isBeside && selectedRoute && !isLocked ? (
+          <LoanMarketLinks
+            route={selectedRoute}
+            onOpenReserve={handleOpenReserve}
+          />
+        ) : null}
+        {isBeside || isMarketsUnderBoxes ? null : routeList}
+        {isBeside ? null : notes}
+      </YStack>
+    ));
 
   const footer = done ? (
     <Page.Footer>
@@ -4006,9 +4756,9 @@ function EarnLoanRouterPage() {
         onCancelText={intl.formatMessage({
           id: ETranslations.earn_my_portfolio__title,
         })}
-        onCancel={() => void closeDone(true)}
+        onCancel={() => closeDone(true)}
         onConfirmText={intl.formatMessage({ id: ETranslations.global_done })}
-        onConfirm={() => void closeDone(false)}
+        onConfirm={() => closeDone(false)}
         buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
         cancelButtonProps={{
           ...EARN_HALF_BUTTON,
@@ -4024,32 +4774,7 @@ function EarnLoanRouterPage() {
     action
   );
 
-  if (untrustedExternalDraft) {
-    return (
-      <Page>
-        <Page.Header
-          title={intl.formatMessage({ id: ETranslations.earn_loans__action })}
-        />
-        <Page.Body>
-          <YStack p="$5" gap="$3">
-            <SizableText color="$textSubdued">
-              {intl.formatMessage({ id: ETranslations.global_failed })}
-            </SizableText>
-            <Button
-              testID="earn-loan-draft-back"
-              onPress={() => navigation.popStack()}
-            >
-              {intl.formatMessage({ id: ETranslations.global_back })}
-            </Button>
-          </YStack>
-        </Page.Body>
-      </Page>
-    );
-  }
-  if (
-    (platformEnv.isDesktop && !isSelectorStorageReady) ||
-    (isExternalLoan && !ownerReady)
-  ) {
+  if (!isSelectorStorageReady || (isExternalLoan && !ownerReady)) {
     return (
       <Page>
         <Page.Header
@@ -4072,25 +4797,41 @@ function EarnLoanRouterPage() {
       </Page>
     );
   }
+  const formBody = isPhoneSheet ? (
+    <LoansSheetPhoneLayout form={form} />
+  ) : (
+    <YStack
+      testID="earn-loan-router"
+      flex={isDoneFrame ? 1 : undefined}
+      px="$5"
+      pt="$2"
+      pb="$5"
+    >
+      {form}
+    </YStack>
+  );
   return (
     // Beside the form, each column scrolls by itself and nothing else does
     <Page
       scrollEnabled={!isBeside}
-      scrollProps={{ keyboardShouldPersistTaps: 'handled' }}
+      scrollProps={isDoneFrame ? DONE_FRAME_SCROLL_PROPS : FORM_SCROLL_PROPS}
     >
       <Page.Header
+        headerShown={isDoneFrame ? false : undefined}
         title={done ? undefined : windowTitle}
         headerTitle={
           // eslint-disable-next-line no-nested-ternary
-          done ? renderDoneTitle : isBeside ? renderPickTitle : undefined
+          done
+            ? renderDoneTitle
+            : isBeside || isPhoneSheet
+              ? renderPickTitle
+              : undefined
         }
         headerRight={renderHeaderRight}
         headerStyle={isBeside && !done ? EARN_HEADER_PICK_STYLE : undefined}
       />
       <Page.Body>
-        {/* What the done view's modal fits its height to; the columns fill
-            the form's fixed one */}
-        <YStack ref={fitModalRef} flex={isBeside ? 1 : undefined}>
+        <YStack flex={isBeside || isDoneFrame ? 1 : undefined}>
           {isBeside && !done ? (
             // The picks stand in the header, so both columns start right
             // under it, the markets level with the Supply box. Each column
@@ -4112,7 +4853,7 @@ function EarnLoanRouterPage() {
                 </ScrollView>
                 <ScrollView
                   testID="earn-loan-routes-column"
-                  w={EARN_OFFER_ROUTES_COLUMN_WIDTH}
+                  w={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH}
                   // Its own width whatever the form's content asks for, as
                   // the Earn window's column: a scroll view grows otherwise
                   flexGrow={0}
@@ -4125,13 +4866,19 @@ function EarnLoanRouterPage() {
               </XStack>
             </YStack>
           ) : (
-            <YStack testID="earn-loan-router" px="$5" pt="$2.5" pb="$5">
-              {form}
-            </YStack>
+            formBody
           )}
         </YStack>
       </Page.Body>
-      {isBeside && !done ? null : footer}
+      {isBeside && !done ? null : (
+        // Drawn along the page's bottom edge, it keeps to the phone design's
+        // column on a wide native screen
+        <EarnPhoneContentWidthContext.Provider
+          value={isPhoneSheet ? EARN_PHONE_MAX_CONTENT_WIDTH : undefined}
+        >
+          {footer}
+        </EarnPhoneContentWidthContext.Provider>
+      )}
     </Page>
   );
 }

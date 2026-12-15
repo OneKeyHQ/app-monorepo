@@ -19,6 +19,7 @@ import {
   useScrollableFilterBar,
 } from '@onekeyhq/kit/src/components/ScrollableFilterBar';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useWindowControlsLeadingMargin } from '@onekeyhq/kit/src/hooks/useWindowControlsLeadingMargin';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import {
   useSwapActions,
@@ -46,7 +47,11 @@ import {
   getSwapAnalyticsCategoryFromSwapType,
   getSwapAnalyticsEnterFrom,
 } from '../../utils/swapStockAnalytics';
-import { getVisibleSwapTabSwitchType } from '../../utils/swapTypeUtils';
+import {
+  getSwapTopTabType,
+  getVisibleSwapTabSwitchType,
+  isSwapProModeActive,
+} from '../../utils/swapTypeUtils';
 
 import SwapHeaderRightActionContainer from './SwapHeaderRightActionContainer';
 
@@ -64,6 +69,9 @@ function getRouteTabParamFromSwapType(type: ESwapTabSwitchType) {
   const visibleType = getVisibleSwapTabSwitchType(type) ?? type;
   if (visibleType === ESwapTabSwitchType.STOCK) {
     return 'stock';
+  }
+  if (visibleType === ESwapTabSwitchType.TWAP) {
+    return 'twap';
   }
   if (visibleType === ESwapTabSwitchType.LIMIT) {
     return 'limit';
@@ -132,6 +140,8 @@ interface ISwapHeaderContainerProps {
   /** Hide right action buttons (settings/history) - used when they're shown elsewhere in desktop layout */
   hideRightActions?: boolean;
   hideStockAndProTabs?: boolean;
+  /** A swap with one job: the Swap & Bridge title alone, no Limit tab either. */
+  swapBridgeOnly?: boolean;
   singleSwapBridgeTab?: boolean;
   singleSwapBridgeTitle?: string;
   marketPresetSettings?: IMarketPresetSettingsState;
@@ -149,6 +159,7 @@ const SwapHeaderContainer = ({
   showSwapPro,
   hideRightActions,
   hideStockAndProTabs,
+  swapBridgeOnly,
   singleSwapBridgeTab,
   singleSwapBridgeTitle,
   marketPresetSettings,
@@ -156,6 +167,17 @@ const SwapHeaderContainer = ({
 }: ISwapHeaderContainerProps) => {
   const intl = useIntl();
   const { gtLg } = useMedia();
+  // The tab row of the Trade tab page sits beside the iPadOS window controls;
+  // it already keeps 20pt ($5) from its own edge. A modal never starts in the
+  // window corner.
+  const {
+    ref: headerRowRef,
+    onLayout: handleHeaderRowLayout,
+    margin: windowControlsMargin,
+  } = useWindowControlsLeadingMargin({
+    contentPadding: 20,
+    enabled: pageType !== 'modal',
+  });
   const navigation = useAppNavigation<IPageNavigationProp<ITabSwapParamList>>();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [swapProEntryIntent] = useSwapProJumpTokenAtom();
@@ -165,7 +187,10 @@ const SwapHeaderContainer = ({
   const { updateSelectedAccountNetwork } = useAccountSelectorActions().current;
   const [fromToken] = useSwapSelectFromTokenAtom();
   const swapProTokenCarryOptions = useSwapProTokenCarryOptions({
-    enabled: Boolean(platformEnv.isNative && showSwapPro),
+    enabled: Boolean(
+      isSwapProModeActive(ESwapTabSwitchType.LIMIT, platformEnv.isNative) &&
+      showSwapPro,
+    ),
   });
   const networkIdRef = useRef(networkId);
   if (networkIdRef.current !== networkId) {
@@ -175,9 +200,14 @@ const SwapHeaderContainer = ({
     networkIdRef.current = fromToken?.networkId;
   }
   const hasPendingSwapProEntry = Boolean(
-    platformEnv.isNative && pageType !== 'modal' && swapProEntryIntent.token,
+    isSwapProModeActive(ESwapTabSwitchType.LIMIT, platformEnv.isNative) &&
+    pageType !== 'modal' &&
+    swapProEntryIntent.token,
   );
-  const isSwapProCategory = Boolean(platformEnv.isNative && showSwapPro);
+  const isSwapProCategory = Boolean(
+    isSwapProModeActive(ESwapTabSwitchType.LIMIT, platformEnv.isNative) &&
+    showSwapPro,
+  );
   const isSwapProActive = Boolean(
     isSwapProCategory && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
   );
@@ -366,6 +396,8 @@ const SwapHeaderContainer = ({
     id: ETranslations.perps_token_selector_stocks,
   });
 
+  const activeTopTab = getSwapTopTabType(swapTypeSwitch);
+
   const segmentOptions = [
     {
       label: swapBridgeLabel,
@@ -379,12 +411,10 @@ const SwapHeaderContainer = ({
     },
     {
       label: intl.formatMessage({
-        id: showSwapPro
-          ? ETranslations.dexmarket_pro
-          : ETranslations.swap_page_limit,
+        id: ETranslations.swap_twap__title,
       }),
-      value: ESwapTabSwitchType.LIMIT,
-      testID: SwapTestIDs.typeTab(ESwapTabSwitchType.LIMIT),
+      value: ESwapTabSwitchType.TWAP,
+      testID: SwapTestIDs.typeTab(ESwapTabSwitchType.TWAP),
     },
   ];
 
@@ -394,7 +424,7 @@ const SwapHeaderContainer = ({
         <SegmentControl
           width={DESKTOP_TRADE_TAB_GROUP_WIDTH}
           fullWidth
-          value={swapTypeSwitch}
+          value={activeTopTab}
           options={segmentOptions.map((opt) => ({
             ...opt,
             label: (
@@ -402,7 +432,7 @@ const SwapHeaderContainer = ({
                 size="$headingSm"
                 textAlign="center"
                 numberOfLines={1}
-                color={swapTypeSwitch === opt.value ? '$text' : '$textSubdued'}
+                color={activeTopTab === opt.value ? '$text' : '$textSubdued'}
               >
                 {opt.label}
               </SizableText>
@@ -444,7 +474,10 @@ const SwapHeaderContainer = ({
   );
   const tabs = segmentOptions
     .filter(
-      ({ value }) => !hideStockAndProTabs || value !== ESwapTabSwitchType.STOCK,
+      ({ value }) =>
+        !hideStockAndProTabs ||
+        (value !== ESwapTabSwitchType.STOCK &&
+          value !== ESwapTabSwitchType.TWAP),
     )
     .map(({ value, label }) => (
       <CustomTabItem
@@ -452,7 +485,7 @@ const SwapHeaderContainer = ({
         itemId={value}
         compact={isCompactLayout}
         plain={hideStockAndProTabs && value === ESwapTabSwitchType.SWAP}
-        isSelected={swapTypeSwitch === value}
+        isSelected={activeTopTab === value}
         onPress={() => {
           void handleSwapTypeChange(value);
         }}
@@ -516,16 +549,23 @@ const SwapHeaderContainer = ({
       // zIndex lifts the header (and its glass capsule's shadow) above the
       // sibling content below it (e.g. the Pro panel), which otherwise paints
       // over and clips the glass shadow.
-      {...(platformEnv.isNativeIOS && { height: 56, zIndex: 1 })}
+      {...(platformEnv.isNativeIOS && {
+        height: 56,
+        zIndex: 1,
+        // Measured for the window controls margin applied to the tabs below.
+        ref: headerRowRef,
+        collapsable: false,
+        onLayout: handleHeaderRowLayout,
+      })}
     >
-      <Stack flex={1} minWidth={0}>
-        {hideStockAndProTabs && showSwapPro ? (
+      <Stack flex={1} minWidth={0} ml={windowControlsMargin}>
+        {swapBridgeOnly || (hideStockAndProTabs && showSwapPro) ? (
           <SizableText size="$headingMd" color="$text" py="$1">
             {swapBridgeLabel}
           </SizableText>
         ) : (
           <ScrollableFilterBar
-            selectedItemId={swapTypeSwitch}
+            selectedItemId={activeTopTab}
             itemGap="$1.5"
             itemPr="$5"
           >

@@ -3,6 +3,7 @@
 import { renderHook } from '@testing-library/react';
 
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import { useManagePage } from './useManagePage';
@@ -35,7 +36,7 @@ jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: (load: () => Promise<unknown>) => {
@@ -97,6 +98,7 @@ const useExternalManagePage = () => {
 };
 
 beforeEach(() => {
+  platformEnv.isNative = false;
   mockToken = 'owner-a';
   mockRevision = '1';
   mockReady = true;
@@ -147,6 +149,52 @@ it('does not show data for an address that no longer matches the account', async
   view.rerender();
   expect(view.result.current.ownerError).toBe(false);
   expect(view.result.current.tokenInfo?.balanceVerified).toBe(true);
+});
+
+it.each([
+  ['Solana', 'sol--101', 'SOL', 'everstake'],
+  ['Bitcoin', 'btc--0', 'BTC', 'babylon'],
+] as const)(
+  'reads a %s vault an EVM external wallet has no address on as no address, not a wallet error',
+  async (_name, networkId, symbol, provider) => {
+    mockEarnAccount.mockResolvedValueOnce({
+      accountId: params.accountId,
+      accountAddress: '',
+    });
+    const view = renderHook(() => {
+      const externalOwner = useVerifiedExternalWalletOwner(params.accountId);
+      return useManagePage({
+        ...params,
+        networkId,
+        symbol,
+        provider,
+        type: EManagePositionType.Staking,
+        marketAddress: undefined,
+        reserveAddress: undefined,
+        externalOwner,
+      });
+    });
+    mockResult = await mockLoader?.();
+    view.rerender();
+    // The page then shows its no-address warning, as for any wallet
+    expect(view.result.current.earnAccount).toBeUndefined();
+    expect(view.result.current.ownerError).toBe(false);
+    expect(view.result.current.loadFailed).toBe(false);
+    expect(view.result.current.isLoading).toBe(false);
+    expect(mockAccountAddress).not.toHaveBeenCalled();
+    expect(mockBorrowPage).not.toHaveBeenCalled();
+  },
+);
+
+it('checks a supplied external owner on native too', async () => {
+  platformEnv.isNative = true;
+  mockAccountAddress.mockResolvedValue('0xbbb');
+  const view = renderHook(useExternalManagePage);
+  mockResult = await mockLoader?.();
+  view.rerender();
+  expect(view.result.current.earnAccount).toBeUndefined();
+  expect(mockBorrowPage).not.toHaveBeenCalled();
+  expect(view.result.current.ownerError).toBe(true);
 });
 
 it('does not request account data while owner verification is unavailable', async () => {

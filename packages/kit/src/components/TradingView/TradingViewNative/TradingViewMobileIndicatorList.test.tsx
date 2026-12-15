@@ -5,8 +5,12 @@ import type { ReactNode } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { createTradingViewNativeIndicatorSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
-import { createTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsAdapter';
+import {
+  createTradingViewNativeIndicatorSettingsValue,
+  getTradingViewNativeIndicatorSettingsValue,
+} from './indicatorSettingsAdapter';
 import { localizeTradingViewNativeIndicatorSettingsValue } from './indicatorSettingsLocalization';
 import { TradingViewMobileIndicatorList } from './TradingViewMobileIndicatorList';
 
@@ -94,5 +98,39 @@ describe('TradingViewMobileIndicatorList', () => {
     );
 
     expect(onSelect).toHaveBeenCalledWith('MACD');
+  });
+
+  it('lists an indicator once however many instances it has', () => {
+    const { indicators } = localizeTradingViewNativeIndicatorSettingsValue(
+      getTradingViewNativeIndicatorSettingsValue({
+        ...createTradingViewNativeIndicatorSettings(),
+        subIndicators: [
+          {
+            active: true,
+            id: 'MACD',
+            instanceId: 'MACD#2',
+            lines: {},
+            parameters: {},
+            transparency: 0,
+          },
+        ],
+      }),
+      { formatMessage: ({ id }) => id },
+    );
+    expect(indicators.some(({ id }) => id === 'MACD#2')).toBe(true);
+
+    render(
+      <TradingViewMobileIndicatorList
+        indicators={indicators}
+        onSelect={jest.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByTestId('trading-view-mobile-indicator-settings-MACD'),
+    ).toBeTruthy();
+    expect(
+      screen.queryByTestId('trading-view-mobile-indicator-settings-MACD#2'),
+    ).toBeNull();
   });
 });

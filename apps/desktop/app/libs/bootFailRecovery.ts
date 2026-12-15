@@ -24,6 +24,39 @@ export interface IBootFailRecoveryResult<TWindow> {
   recoveryWindow?: TWindow;
 }
 
+export type IRecoveryBootSource =
+  | { reason: 'boot-threshold' }
+  | {
+      reason: 'renderer-crash';
+      selectedOta?: Pick<
+        IDesktopStoreUpdateBundleData,
+        'appVersion' | 'bundleVersion'
+      >;
+    };
+
+export function prepareRecoveryRetry(
+  store: Pick<
+    IBootFailStore,
+    | 'getUpdateBundleData'
+    | 'getConsecutiveBootFailCount'
+    | 'resetConsecutiveBootFailCount'
+  >,
+  source: IRecoveryBootSource,
+): void {
+  if (source.reason === 'renderer-crash' && source.selectedOta) {
+    const activeOta = store.getUpdateBundleData();
+    // A positive count means this launch has yet to report a healthy boot.
+    if (
+      activeOta?.appVersion === source.selectedOta.appVersion &&
+      activeOta.bundleVersion === source.selectedOta.bundleVersion &&
+      store.getConsecutiveBootFailCount() > 0
+    ) {
+      return;
+    }
+  }
+  store.resetConsecutiveBootFailCount();
+}
+
 // Roll an OTA bundle back once it has failed to boot three times in a row, then
 // open the standalone recovery window if it still fails without a bundle.
 export function applyBootFailThresholds<TWindow>(params: {

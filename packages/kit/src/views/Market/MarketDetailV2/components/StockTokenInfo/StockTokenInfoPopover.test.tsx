@@ -10,6 +10,8 @@ import { StockTokenInfoPopover } from './StockTokenInfoPopover';
 
 const mockClosePopover = jest.fn();
 const mockOpenUrlExternal = jest.fn();
+const mockOverlayWidthClass = jest.fn(() => 'compact');
+const MOCK_INFO_PAGE_HEIGHT = 320;
 const useStockDetailMock = jest.fn<
   { selectedTokenVariant: IMarketStockTokenVariant; stockId: string },
   []
@@ -19,22 +21,36 @@ jest.mock('@onekeyhq/components', () => {
   const { runAfterActionListClose } = jest.requireActual<
     typeof import('../../../../../../../components/src/actions/ActionList/runAfterClose')
   >('../../../../../../../components/src/actions/ActionList/runAfterClose');
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
   const Stack = ({
     children,
     testID,
     onPress,
+    onLayout,
+    height,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
-  }) =>
-    onPress ? (
+    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+    height?: number;
+  }) => {
+    // jsdom has no layout, so a view reports a fixed height once mounted.
+    useEffect(() => {
+      onLayout?.({
+        nativeEvent: { layout: { height: MOCK_INFO_PAGE_HEIGHT } },
+      });
+    }, [onLayout]);
+    return onPress ? (
       <button type="button" data-testid={testID} onClick={onPress}>
         {children}
       </button>
     ) : (
-      <div data-testid={testID}>{children}</div>
+      <div data-testid={testID} data-height={height}>
+        {children}
+      </div>
     );
+  };
   return {
     Icon: Stack,
     IconButton: Stack,
@@ -43,25 +59,76 @@ jest.mock('@onekeyhq/components', () => {
     Stack,
     XStack: Stack,
     YStack: Stack,
+    ScrollView: Stack,
     Popover: ({
+      title,
       renderContent,
     }: {
+      title: ReactNode;
       renderContent: ReactElement | ComponentType;
     }) => {
+      let content: ReactNode = renderContent as ReactElement;
       if (typeof renderContent === 'function') {
         const Content = renderContent;
-        return <Content />;
+        content = <Content />;
       }
-      return renderContent;
+      return (
+        <>
+          <div data-testid="popover-title">{title}</div>
+          {content}
+        </>
+      );
     },
     usePopoverContext: () => ({ closePopover: mockClosePopover }),
     useClipboard: () => ({ copyText: jest.fn() }),
+    // Jest maps every @onekeyhq/components path to this mock, so the
+    // src/hooks/useOverlayWidthClass import resolves here too.
+    useOverlayWidthClass: () => mockOverlayWidthClass(),
     runAfterActionListClose,
   };
 });
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/kit/src/components/StockTokenDividend', () => ({
+  StockTokenCorporateActionRow: ({
+    token,
+    onOpen,
+  }: {
+    token: IMarketStockTokenVariant;
+    onOpen?: () => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="stocks-corporate-actions-row"
+      onClick={onOpen}
+    >
+      {token.symbol}
+    </button>
+  ),
+  StockCorporateActionContent: ({
+    showHeading,
+    onBack,
+  }: {
+    showHeading?: boolean;
+    onBack?: () => void;
+  }) => (
+    <div data-testid="corporate-action-content">
+      {showHeading ? (
+        <button type="button" data-testid="content-back" onClick={onBack}>
+          heading
+        </button>
+      ) : null}
+    </div>
+  ),
+  getStockCorporateActionSubtitle: ({
+    symbol,
+    issuer,
+  }: {
+    symbol?: string;
+    issuer: string;
+  }) => `${symbol ?? ''} · ${issuer}`,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
@@ -111,6 +178,79 @@ const variant: IMarketStockTokenVariant = {
 beforeEach(() => {
   mockClosePopover.mockReset();
   mockOpenUrlExternal.mockReset();
+  mockOverlayWidthClass.mockReturnValue('compact');
+});
+
+it('shows the selected token corporate actions row', () => {
+  useStockDetailMock.mockReturnValue({
+    selectedTokenVariant: variant,
+    stockId: 'AAPL',
+  });
+  render(<StockTokenInfoPopover label="$319.97" />);
+  expect(screen.getByTestId('stocks-corporate-actions-row').textContent).toBe(
+    'AAPLon',
+  );
+});
+
+describe('StockTokenInfoPopover dividends page', () => {
+  it('pushes the dividends page into the sheet and goes back', () => {
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variant,
+      stockId: 'AAPL',
+    });
+    render(<StockTokenInfoPopover label="$319.97" />);
+    expect(screen.getByTestId('popover-title').textContent).toBe(
+      'trade_stocks.token_details',
+    );
+
+    fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
+    expect(screen.queryByTestId('stock-token-info-content')).toBeNull();
+    expect(screen.getByTestId('corporate-action-content')).toBeTruthy();
+    // The sheet header keeps one line, the title and its back button, so the
+    // sheet does not change height; the token line opens the page instead.
+    expect(screen.getByTestId('popover-title').textContent).toBe(
+      'stock_dividends_splits__title',
+    );
+    expect(
+      screen.getByTestId('stock-token-info-corporate-actions-subtitle')
+        .textContent,
+    ).toBe('AAPLon · ondo');
+    // A longer dividends page scrolls inside the details page height rather
+    // than resizing the sheet.
+    expect(
+      screen
+        .getByTestId('stock-token-info-corporate-actions')
+        .getAttribute('data-height'),
+    ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
+    expect(screen.queryByTestId('content-back')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('stock-token-info-back'));
+    expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+    expect(screen.getByTestId('popover-title').textContent).toBe(
+      'trade_stocks.token_details',
+    );
+  });
+
+  it('gives the dividends page its own heading in the anchored panel', () => {
+    mockOverlayWidthClass.mockReturnValue('expanded');
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variant,
+      stockId: 'AAPL',
+    });
+    render(<StockTokenInfoPopover label="$319.97" />);
+
+    fireEvent.click(screen.getByTestId('stocks-corporate-actions-row'));
+    expect(
+      screen.queryByTestId('stock-token-info-corporate-actions-subtitle'),
+    ).toBeNull();
+    expect(
+      screen
+        .getByTestId('stock-token-info-corporate-actions')
+        .getAttribute('data-height'),
+    ).toBeNull();
+    fireEvent.click(screen.getByTestId('content-back'));
+    expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+  });
 });
 
 describe('StockTokenInfoPopover shares', () => {
@@ -153,17 +293,26 @@ describe('StockTokenInfoPopover shares', () => {
     },
   );
 
-  it.each(['1', '0.9985', ' 0.12345678901234567890123456789 '])(
-    'displays valid conversion ratio %p without losing precision',
-    (ratio) => {
+  it.each([
+    ['1', '1'],
+    ['0.9985', '0.9985'],
+    ['1.001135424170860199', '1.001135'],
+    [' 0.12345678901234567890123456789 ', '0.123457'],
+    ['2.5000004', '2.5'],
+    ['0.0000005', '0.000001'],
+    // A positive ratio below six decimals is not shown as zero.
+    ['0.0000004', '<0.000001'],
+  ])(
+    'displays conversion ratio %p rounded to at most 6 decimals as %p',
+    (ratio, shown) => {
       useStockDetailMock.mockReturnValue({
         selectedTokenVariant: { ...variant, tokenToAssetRatio: ratio },
         stockId: 'AAPL',
       });
       render(<StockTokenInfoPopover label="$319.97" />);
-      expect(
-        screen.getByTestId('stock-token-info-shares').textContent,
-      ).toContain(`${ratio.trim()} AAPL`);
+      expect(screen.getByTestId('stock-token-info-shares').textContent).toBe(
+        `market.shares_per_token${shown} AAPL`,
+      );
     },
   );
 });

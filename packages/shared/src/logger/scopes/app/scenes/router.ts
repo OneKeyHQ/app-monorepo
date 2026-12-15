@@ -42,6 +42,32 @@ export class RouterScene extends BaseScene {
     return params;
   }
 
+  @LogToLocal({ level: 'warn' })
+  public extensionExpandTabFallback(
+    params:
+      | {
+          step: 'lookup';
+          reason:
+            | 'context-query-failed'
+            | 'renderer-message-failed'
+            | 'renderer-tab-query-failed'
+            | 'renderer-tab-id-invalid'
+            | 'wallet-tab-query-failed';
+        }
+      | {
+          step: 'wallet-reservation';
+          reason: 'session-read-failed' | 'session-write-failed';
+        }
+      | { step: 'activate'; reason: 'tab-closed' | 'update-failed' }
+      | {
+          step: 'focus';
+          reason: 'window-query-failed' | 'window-update-failed';
+        }
+      | { step: 'create'; reason: 'tab-create-failed' },
+  ) {
+    return params;
+  }
+
   @LogToLocal()
   public pageMounted(pageName: string) {
     return { pageName };

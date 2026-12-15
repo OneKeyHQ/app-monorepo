@@ -7,12 +7,6 @@ type ILoggerLike = {
   warn: (...args: unknown[]) => void;
 };
 
-type IDeepLinkWindowLike = {
-  webContents: {
-    send: (channel: string, payload?: unknown) => void;
-  };
-};
-
 type ISecondInstanceWindowLike = {
   isMinimized: () => boolean;
   restore: () => void;
@@ -29,72 +23,93 @@ export type IDeepLinkEventLike = {
   preventDefault: () => void;
 };
 
-export interface IDeepLinkHandlerDeps {
+export type IDesktopDeepLinkDelivery = IDesktopOpenUrlEventData & {
+  deliveryId: number;
+};
+
+export function createDeepLinkHandler(deps: {
   logger: ILoggerLike;
-  getSafelyMainWindow: () => IDeepLinkWindowLike | undefined;
+  getReadyWindow: () =>
+    | {
+        webContents: {
+          id: number;
+          send: (channel: string, data: IDesktopDeepLinkDelivery) => void;
+        };
+      }
+    | undefined;
   showMainWindow: () => void;
-  getIsAppReady: () => boolean;
-  setAppReady: (ready: boolean) => void;
-  hasMainWindow: () => boolean;
-  emitter: {
-    once: (event: 'ready', listener: () => void) => void;
-  };
-}
+}) {
+  const pending: {
+    data: IDesktopDeepLinkDelivery;
+    windowId?: number;
+  }[] = [];
+  let nextId = 0;
 
-export function createDeepLinkHandler(deps: IDeepLinkHandlerDeps) {
-  return function handleDeepLinkUrl(
-    event: IDeepLinkEventLike | null,
-    url: string,
-    argv?: string[],
-    isColdStartup?: boolean,
-  ) {
-    // Validate deep link scheme and syntax before forwarding to renderer.
-    // Never log raw deep link URLs as they may contain pairing keys or tokens.
-    if (!url || !isAllowedDeepLinkUrl(url)) {
-      deps.logger.warn('[DeepLink] Rejected URL with unknown or unsafe scheme');
-      return;
-    }
-
-    // Only forward the validated deep link URL; never pass raw process.argv
-    // (which contains executable paths, Electron switches, or untrusted args).
-    const eventData: IDesktopOpenUrlEventData = {
-      url,
-      argv: argv ? [url] : undefined,
-      isColdStartup,
-      platform: process.platform,
-    };
-
-    const sendEventData = () => {
-      const safelyMainWindow = deps.getSafelyMainWindow();
-      if (safelyMainWindow) {
-        deps.showMainWindow();
-
-        // Cold startup: cache the deep link for later processing
-        if (!deps.getIsAppReady()) {
-          safelyMainWindow.webContents.send(
-            ipcMessageKeys.OPEN_DEEP_LINK_URL,
-            eventData,
-          );
-        }
-
-        // Hot startup: send directly to registered listener
-        safelyMainWindow.webContents.send(
-          ipcMessageKeys.EVENT_OPEN_URL,
-          eventData,
+  const deliver = () => {
+    const window = deps.getReadyWindow();
+    if (!window) return;
+    const queued = pending.filter(({ windowId }) => windowId === undefined);
+    if (!queued.length) return;
+    deps.showMainWindow();
+    for (const entry of queued) {
+      entry.windowId = window.webContents.id;
+      try {
+        window.webContents.send(ipcMessageKeys.EVENT_OPEN_URL, entry.data);
+      } catch {
+        entry.windowId = undefined;
+        deps.logger.warn(
+          '[DeepLink] Wallet window could not receive queued links',
         );
+        break;
+      }
+    }
+  };
+
+  return {
+    handleDeepLinkUrl: (
+      event: IDeepLinkEventLike | null,
+      url: string,
+      argv?: string[],
+      isColdStartup?: boolean,
+    ) => {
+      if (!url || !isAllowedDeepLinkUrl(url)) {
+        deps.logger.warn(
+          '[DeepLink] Rejected URL with unknown or unsafe scheme',
+        );
+        return;
       }
 
-      deps.setAppReady(true);
-    };
-    if (deps.getIsAppReady() && deps.hasMainWindow()) {
-      sendEventData();
-    } else {
-      deps.emitter.once('ready', () => sendEventData());
-    }
-
-    if (event) {
-      event.preventDefault();
-    }
+      // Original argv and deep-link contents must stay out of the logs.
+      nextId += 1;
+      pending.push({
+        data: {
+          deliveryId: nextId,
+          url,
+          argv: argv ? [url] : undefined,
+          isColdStartup,
+          platform: process.platform,
+        },
+      });
+      if (pending.length > 5) pending.shift();
+      event?.preventDefault();
+      deliver();
+    },
+    deliver,
+    acknowledge(windowId: number, deliveryId: unknown) {
+      const index = pending.findIndex(
+        (entry) =>
+          entry.windowId === windowId && entry.data.deliveryId === deliveryId,
+      );
+      if (index !== -1) pending.splice(index, 1);
+    },
+    retireWindow(windowId: number, retry: boolean) {
+      for (let i = pending.length - 1; i >= 0; i -= 1) {
+        if (pending[i].windowId === windowId) {
+          if (retry) pending[i].windowId = undefined;
+          else pending.splice(i, 1);
+        }
+      }
+    },
   };
 }
 
@@ -125,15 +140,11 @@ export function createSecondInstanceHandler(deps: {
       if (safelyMainWindow.isMinimized()) {
         safelyMainWindow.restore();
       }
-
-      // Handle deep link arguments for all platforms
-      if (deeplinkingUrl) {
-        // handleDeepLinkUrl internally calls showMainWindow(), so we don't need to call it separately
-        deps.handleDeepLinkUrl(null, deeplinkingUrl, argv, false); // isColdStartup=false for second instance
-      } else {
-        // No deep link, just show and focus the window
-        deps.showMainWindow();
-      }
+    }
+    if (deeplinkingUrl) {
+      deps.handleDeepLinkUrl(null, deeplinkingUrl, argv, false);
+    } else if (safelyMainWindow) {
+      deps.showMainWindow();
     }
   };
 }

@@ -10,13 +10,14 @@ import {
   SECURE_STORAGE_PERMANENT_READ_ERROR_NAME,
   buildSecureStoragePermanentReadErrorMessage,
 } from '@onekeyhq/shared/src/storage/secureStorage/types';
+import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 import { EDesktopStoreKeys } from '@onekeyhq/shared/types/desktop';
 import type {
+  IDesktopFailedOtaBundles,
   IDesktopStoreFallbackUpdateBundleData,
   IDesktopStoreMap,
   IDesktopStoreNetworkThrottle,
   IDesktopStoreUpdateBundleData,
-  IDesktopStoreUpdateSettings,
 } from '@onekeyhq/shared/types/desktop';
 
 import { assertSafeBundleVersion, parseOtaBundleData } from './bundlePaths';
@@ -47,7 +48,6 @@ const runtimeStateStore = new Store<IDesktopStoreMap>({
 
 const storeByKey = {
   [EDesktopStoreKeys.WinBounds]: store,
-  [EDesktopStoreKeys.UpdateSettings]: store,
   [EDesktopStoreKeys.DevTools]: store,
   [EDesktopStoreKeys.Theme]: store,
   [EDesktopStoreKeys.EncryptedData]: store,
@@ -70,24 +70,7 @@ const storeByKey = {
 
 export const getStoreForKey = (key: keyof IDesktopStoreMap) => storeByKey[key];
 
-export type ILocalStore = {
-  getUpdateSettings(): IDesktopStoreUpdateSettings;
-  setUpdateSettings(updateSettings: IDesktopStoreUpdateSettings): void;
-  clear(): void;
-};
-
 export const instance = store;
-
-export const getUpdateSettings = () =>
-  store.get(EDesktopStoreKeys.UpdateSettings, {
-    useTestFeedUrl: false,
-  });
-
-export const setUpdateSettings = (
-  updateSettings: IDesktopStoreUpdateSettings,
-): void => {
-  store.set(EDesktopStoreKeys.UpdateSettings, updateSettings);
-};
 
 export const getDevTools = () => store.get(EDesktopStoreKeys.DevTools, false);
 
@@ -140,10 +123,6 @@ export const getWinBounds = (): Electron.Rectangle => {
 
 export const setWinBounds = (bounds: Electron.Rectangle) => {
   store.set(EDesktopStoreKeys.WinBounds, bounds);
-};
-
-export const clearUpdateSettings = () => {
-  store.delete(EDesktopStoreKeys.UpdateSettings);
 };
 
 // Failures must THROW, never collapse into the absent-value `undefined`:
@@ -377,9 +356,10 @@ export const setBootFailAppVersion = (version: string) =>
   runtimeStateStore.set(EDesktopStoreKeys.BootFailAppVersion, version);
 
 // ==================== MMKV Persistent Store ====================
+const OTA_FILE_RETRY_DELAY_MS = 30_000;
 const PENDING_INSTALL_TASK_KEY = 'onekey_pending_install_task';
-const FAILED_OTA_BUNDLE_KEY = 'onekey_failed_ota_bundle';
-const FAILED_OTA_BUNDLES_KEY = 'onekey_failed_ota_bundles';
+const FAILED_OTA_BUNDLE_KEY = EAppSyncStorageKeys.onekey_failed_ota_bundle;
+const FAILED_OTA_BUNDLES_KEY = EAppSyncStorageKeys.onekey_failed_ota_bundles;
 
 const mmkvAppSettingStore = new Store({ name: 'mmkv-onekey-app-setting' });
 const mmkvDevSettingStore = new Store({ name: 'mmkv-onekey-app-dev-setting' });
@@ -471,21 +451,44 @@ export const revokePendingSwitchForFailedBundle = (
   }
 };
 
-type IFailedOtaBundles = {
-  appVersion: string;
-  buildNumber: string;
-  bundleVersions: string[];
-};
+export function deferPendingSwitchForUnavailableBundle(
+  bundle: IDesktopStoreUpdateBundleData,
+): void {
+  try {
+    const pending = readPendingOtaSwitch(
+      mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY),
+    );
+    if (
+      pending?.bundle.appVersion === bundle.appVersion &&
+      pending.bundle.bundleVersion === bundle.bundleVersion &&
+      pending.bundle.signature === bundle.signature
+    ) {
+      const { task } = pending;
+      task.status = 'pending';
+      task.nextRetryAt = Math.max(
+        typeof task.nextRetryAt === 'number' &&
+          Number.isFinite(task.nextRetryAt)
+          ? task.nextRetryAt
+          : 0,
+        Date.now() + OTA_FILE_RETRY_DELAY_MS,
+      );
+      delete task.runningStartedAt;
+      mmkvAppSettingStore.set(PENDING_INSTALL_TASK_KEY, JSON.stringify(task));
+    }
+  } catch (error) {
+    logger.warn('[OTA startup] could not defer pending switch:', error);
+  }
+}
 
 const getOtaShell = () => ({
   appVersion: app.getVersion(),
   buildNumber: process.env.BUILD_NUMBER ?? '',
 });
 
-let failedBundlesInProcess: IFailedOtaBundles | undefined;
+let failedBundlesInProcess: IDesktopFailedOtaBundles | undefined;
 
 function readFailedBundleVersions(value: unknown): string[] {
-  const failed = value as Partial<IFailedOtaBundles> | null | undefined;
+  const failed = value as Partial<IDesktopFailedOtaBundles> | null | undefined;
   const shell = getOtaShell();
   if (
     failed?.appVersion !== shell.appVersion ||
@@ -607,7 +610,16 @@ export const activateOtaBundle = (
  */
 export const processPreLaunchPendingTask = async (
   verify: (bundle: IDesktopStoreUpdateBundleData) => Promise<void>,
-  { repairOnly = false }: { repairOnly?: boolean } = {},
+  {
+    repairOnly = false,
+    onVerificationFailure,
+  }: {
+    repairOnly?: boolean;
+    onVerificationFailure?: (
+      bundle: IDesktopStoreUpdateBundleData,
+      error: unknown,
+    ) => void;
+  } = {},
 ): Promise<boolean> => {
   try {
     const taskJson = mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY);
@@ -652,7 +664,14 @@ export const processPreLaunchPendingTask = async (
       }
     }
 
-    await verify(bundle);
+    try {
+      await verify(bundle);
+    } catch (error) {
+      if (mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY) === taskJson) {
+        onVerificationFailure?.(bundle, error);
+      }
+      throw error;
+    }
     // Renderer writes can happen while signature verification is in flight.
     const current = readOtaStartupState();
     if (

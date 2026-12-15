@@ -11,10 +11,9 @@ import {
   XStack,
   getFontSize,
 } from '@onekeyhq/components';
-import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import { getNumberColor } from '../../utils/getNumberColor';
+import { formatEarnEarnings } from '../../utils/earnEarningsFormat';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import { ASTERISK_DROP } from './EarnTickingTotal';
@@ -34,12 +33,17 @@ export function EarnEarnings24hLine({
   currency,
   isHidden,
   useDesktopHomeHint = false,
+  large = false,
 }: {
   earnings24h?: string;
   currency: string;
   isHidden: boolean;
   useDesktopHomeHint?: boolean;
+  /** At Total earned's size, in its place on the phone design's My portfolio (P150) */
+  large?: boolean;
 }) {
+  const valueSize = large ? '$bodyLgMedium' : '$bodyMdMedium';
+  const labelSize = large ? '$bodyLg' : '$bodyMd';
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
   const [hintOpen, setHintOpen] = useState(false);
@@ -47,31 +51,28 @@ export function EarnEarnings24hLine({
   const explanation = intl.formatMessage({
     id: ETranslations.earn_24h_earnings_tooltip,
   });
+  // Signed, zero too; below a cent two significant digits, never "< $0.01";
+  // green for a gain alone
+  const earnings = formatEarnEarnings(earnings24h, { currency });
   return (
-    <XStack ai="center" gap={useDesktopHomeHint ? '$2' : '$1.5'}>
-      {earnings24h === undefined ? (
-        <SizableText size="$bodyMdMedium" color="$textSubdued">
-          {isHidden ? '****' : '—'}
-        </SizableText>
-      ) : (
-        <NumberSizeableTextWrapper
-          hideValue
-          size="$bodyMdMedium"
-          formatter="value"
-          formatterOptions={{
-            currency,
-            showPlusMinusSigns:
-              !useDesktopHomeHint && Number(earnings24h) !== 0,
-          }}
-          color={isHidden ? '$textSubdued' : getNumberColor(earnings24h)}
+    <XStack ai="center" gap="$2">
+      {earnings ? (
+        <SizableText
+          testID="earn-24h-earnings-value"
+          size={valueSize}
+          color={isHidden ? '$textSubdued' : earnings.color}
           y={
             isHidden
-              ? Math.round(getFontSize('$bodyMdMedium') * ASTERISK_DROP)
+              ? Math.round(getFontSize(valueSize) * ASTERISK_DROP)
               : undefined
           }
         >
-          {earnings24h}
-        </NumberSizeableTextWrapper>
+          {isHidden ? '****' : earnings.text}
+        </SizableText>
+      ) : (
+        <SizableText size={valueSize} color="$textSubdued">
+          {isHidden ? '****' : '—'}
+        </SizableText>
       )}
       {useDesktopHomeHint ? (
         <Tooltip
@@ -107,7 +108,7 @@ export function EarnEarnings24hLine({
               }}
             >
               <SizableText
-                size="$bodyMd"
+                size={labelSize}
                 color="$textSubdued"
                 textDecorationLine="underline"
                 textDecorationStyle="dotted"
@@ -120,7 +121,7 @@ export function EarnEarnings24hLine({
       ) : (
         <>
           <SizableText
-            size="$bodyMd"
+            size={labelSize}
             color="$textSubdued"
             mr={TEXT_BEFORE_ICON_SPACE}
           >

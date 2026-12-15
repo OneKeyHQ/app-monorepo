@@ -20,6 +20,19 @@ export interface IRestartAppForBundleUpdateDeps {
   getSoftRestartRenderer: () => (() => Promise<void>) | undefined;
 }
 
+export function relaunchDesktopApp(
+  app: IRestartAppForBundleUpdateDeps['app'],
+  platform: NodeJS.Platform,
+): void {
+  app.relaunch();
+  if (platform === 'darwin') {
+    // before-quit releases BLE native managers before Node environment teardown.
+    app.quit();
+  } else {
+    app.exit(0);
+  }
+}
+
 // Single choke point for "restart the app to load the just-written bundle".
 // The active bundle pointer (store.activateOtaBundle) must already be
 // written before calling this.
@@ -58,11 +71,5 @@ export async function restartAppForBundleUpdate(
   // Destroy window first to ensure renderer process is fully terminated
   // before relaunch, preventing webview custom element double registration
   deps.getMainWindow()?.destroy();
-  deps.app.relaunch();
-  if (process.platform === 'darwin') {
-    // before-quit releases BLE native managers before Node environment teardown.
-    deps.app.quit();
-  } else {
-    deps.app.exit(0);
-  }
+  relaunchDesktopApp(deps.app, process.platform);
 }

@@ -7,6 +7,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 
+import { getDefaultDrawingLevels } from '../../drawings/fibonacci';
+import { getDrawingGeometry } from '../../drawings/geometry';
+import { getDrawingLabelLayout } from '../../drawings/labelLayout';
 import { getTradingViewNativeChartLayout } from '../../utils/chartLayout';
 import { createTradingViewNativeChartRuntimeState } from '../../utils/chartRuntime';
 import { buildTradingViewNativeChartScene } from '../../utils/chartScene';
@@ -14,7 +17,11 @@ import { buildTradingViewNativeChartScene } from '../../utils/chartScene';
 import { DEFAULT_DRAWING_STYLE, drawingPointToScreen } from './model';
 import { useChartDrawings } from './useChartDrawings';
 
-import type { IDrawing, IDrawingProjection } from './model';
+import type {
+  IDrawing,
+  IDrawingColorRestorer,
+  IDrawingProjection,
+} from './model';
 
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
@@ -24,7 +31,12 @@ const getItem = jest.mocked(appStorage.getItem);
 const setItem = jest.mocked(appStorage.setItem);
 const stored = new Map<string, string>();
 
-function setup(storageKey = 'ASTER', enabled = true) {
+function setup(
+  storageKey = 'ASTER',
+  enabled = true,
+  restoreColor?: IDrawingColorRestorer,
+  ownerDocument: Document = document,
+) {
   const points = Array.from({ length: 50 }, (_, index) => ({
     t: 1_700_000_000 + index * 60,
     o: 100,
@@ -52,8 +64,8 @@ function setup(storageKey = 'ASTER', enabled = true) {
     interval: 60,
     viewport: createTradingViewNativeChartRuntimeState({}).viewport,
   };
-  const canvas = document.createElement('canvas');
-  const root = document.createElement('div');
+  const canvas = ownerDocument.createElement('canvas');
+  const root = ownerDocument.createElement('div');
   root.append(canvas);
   Object.defineProperties(canvas, {
     setPointerCapture: { value: jest.fn() },
@@ -68,6 +80,10 @@ function setup(storageKey = 'ASTER', enabled = true) {
     rootRef: { current: root },
     toolsRef: undefined as { current: HTMLDivElement } | undefined,
     takesKeys: undefined as boolean | undefined,
+    restoreColor,
+    measureText: undefined as
+      | ((text: string, size: number) => number)
+      | undefined,
   };
   const hook = renderHook((props) => useChartDrawings(props), {
     initialProps: options,
@@ -375,6 +391,52 @@ it.each([false, true])(
     expect(hook.result.current.state.history.present).toEqual([first, second]);
   },
 );
+
+it('keeps the zero line of a retracement when a level of the circles selected with it is edited', async () => {
+  const points = [
+    { time: 1_700_000_600, price: 110 },
+    { time: 1_700_001_200, price: 100 },
+  ];
+  const fib: IDrawing = {
+    ...DEFAULT_DRAWING_STYLE,
+    id: 'retracement',
+    tool: 'fib',
+    points,
+    locked: false,
+  };
+  const circles: IDrawing = {
+    ...fib,
+    id: 'circles',
+    tool: 'fibCircles',
+  };
+  stored.set(
+    'trading-view-web-drawings:v1:mixed-levels',
+    JSON.stringify([fib, circles]),
+  );
+  const hook = setup('mixed-levels');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  act(() => hook.result.current.selectDrawing(fib.id));
+  act(() => hook.result.current.selectDrawing(circles.id, true));
+
+  // The settings of the drawing selected last save its whole level list, to
+  // every selected drawing: here with the second level hidden.
+  act(() =>
+    hook.result.current.changeStyle({
+      levels: getDefaultDrawingLevels('fibCircles').map((level, index) =>
+        index === 1 ? { ...level, visible: false } : level,
+      ),
+    }),
+  );
+  await waitFor(() => expect(setItem).toHaveBeenCalled());
+  hook.unmount();
+
+  const reopened = setup('mixed-levels');
+  await waitFor(() => expect(reopened.result.current.state.ready).toBe(true));
+  const [saved] = reopened.result.current.state.history.present;
+  expect(saved.id).toBe(fib.id);
+  expect(saved.levels?.[0]).toMatchObject({ value: 0, visible: true });
+  expect(saved.levels?.[1]).toMatchObject({ value: 0.236, visible: false });
+});
 
 it('keeps edited text out of defaults, new drawings and selected non-text tools', async () => {
   const hook = setup('text-style');
@@ -734,6 +796,117 @@ it('gives a key press to the chart under the pointer, otherwise the focused one'
 
   focusedRoot.remove();
   hoveredRoot.remove();
+});
+
+it('takes the keys of the window that shows the chart, but not what is typed there', async () => {
+  // Another window of the page, e.g. the floating chart's, with DOM classes of
+  // its own, as an iframe has them.
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const frameWindow = frame.contentWindow as
+    | (Window & typeof globalThis)
+    | null;
+  if (!frameWindow) throw new OneKeyLocalError('Missing frame window');
+  const frameDocument = frameWindow.document;
+  const chart = setup('floating', true, undefined, frameDocument);
+  await waitFor(() => expect(chart.result.current.state.ready).toBe(true));
+  const root = chart.options.rootRef.current;
+  frameDocument.body.append(root);
+  jest.spyOn(root, 'matches').mockReturnValue(true);
+  act(() => {
+    chart.result.current.onPointerMove(chart.event('pointermove', 200, 180));
+  });
+  const press = (target: EventTarget, EventClass: typeof KeyboardEvent) =>
+    act(() => {
+      target.dispatchEvent(
+        new EventClass('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  // A key pressed in the app's own page is for the charts there.
+  press(document, KeyboardEvent);
+  expect(chart.result.current.state.history.present).toHaveLength(0);
+  press(frameDocument, frameWindow.KeyboardEvent);
+  expect(chart.result.current.state.history.present).toHaveLength(1);
+
+  // A field of that window, e.g. a drawing's name, keeps the keys typed into
+  // it, though it is no instance of the page's own classes.
+  const field = frameDocument.createElement('input');
+  root.append(field);
+  expect(field instanceof HTMLElement).toBe(false);
+  press(field, frameWindow.KeyboardEvent);
+  expect(chart.result.current.state.history.present).toHaveLength(1);
+
+  chart.unmount();
+  frame.remove();
+});
+
+it('leaves a key to the focused chart when the pointer is over a chart of another window', async () => {
+  // The page's chart and one in another window of the page, e.g. the floating
+  // chart's: a key reaches only the window that has the keyboard.
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const frameWindow = frame.contentWindow as
+    | (Window & typeof globalThis)
+    | null;
+  if (!frameWindow) throw new OneKeyLocalError('Missing frame window');
+  const frameDocument = frameWindow.document;
+  const page = setup('page');
+  const floating = setup('floating', true, undefined, frameDocument);
+  await waitFor(() => expect(page.result.current.state.ready).toBe(true));
+  await waitFor(() => expect(floating.result.current.state.ready).toBe(true));
+  const pageRoot = page.options.rootRef.current;
+  const floatingRoot = floating.options.rootRef.current;
+  document.body.append(pageRoot);
+  frameDocument.body.append(floatingRoot);
+  const focus = (root: HTMLElement) => {
+    const canvas = root.querySelector('canvas');
+    if (!canvas) throw new OneKeyLocalError('Missing chart canvas');
+    canvas.tabIndex = 0;
+    canvas.focus();
+  };
+  for (const chart of [page, floating]) {
+    act(() => {
+      chart.result.current.onPointerMove(chart.event('pointermove', 200, 180));
+    });
+  }
+  const press = (target: Document, EventClass: typeof KeyboardEvent) =>
+    act(() => {
+      target.dispatchEvent(
+        new EventClass('keydown', {
+          key: 'j',
+          code: 'KeyJ',
+          altKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+  // The floating window has the keyboard, the pointer is over the page.
+  focus(floatingRoot);
+  const isPageHovered = jest.spyOn(pageRoot, 'matches').mockReturnValue(true);
+  press(frameDocument, frameWindow.KeyboardEvent);
+  expect(floating.result.current.state.history.present).toHaveLength(1);
+  expect(page.result.current.state.history.present).toHaveLength(0);
+
+  // And the other way round.
+  isPageHovered.mockReturnValue(false);
+  focus(pageRoot);
+  jest.spyOn(floatingRoot, 'matches').mockReturnValue(true);
+  press(document, KeyboardEvent);
+  expect(page.result.current.state.history.present).toHaveLength(1);
+  expect(floating.result.current.state.history.present).toHaveLength(1);
+
+  page.unmount();
+  floating.unmount();
+  pageRoot.remove();
+  frame.remove();
 });
 
 it('counts drawing tools placed outside the chart as part of it for key presses', async () => {
@@ -1096,4 +1269,184 @@ it('edits anchored text in viewport percentages without changing its price coord
   expect(hook.result.current.state.history.present[0]).toEqual(first);
   void act(() => hook.result.current.editAnchor({ x: 2 }));
   expect(hook.result.current.state.history.present[0]).toEqual(first);
+});
+
+it('shows a drawing whose color was saved as a theme token and saves it as a hex color', async () => {
+  const saved: IDrawing = {
+    ...DEFAULT_DRAWING_STYLE,
+    id: 'token',
+    tool: 'rectangle',
+    points: [
+      { time: 1_700_000_600, price: 110 },
+      { time: 1_700_001_200, price: 100 },
+    ],
+    locked: false,
+    fillColor: '$red9',
+  };
+  const key = 'trading-view-web-drawings:v1:token-color';
+  stored.set(key, JSON.stringify([saved]));
+
+  const unrestored = setup('token-color');
+  await waitFor(() => expect(unrestored.result.current.state.ready).toBe(true));
+  expect(unrestored.result.current.state.history.present).toEqual([]);
+  unrestored.unmount();
+
+  const hook = setup('token-color', true, (color) =>
+    color === '$red9' ? '#E5484D' : undefined,
+  );
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  const restored = { ...saved, fillColor: '#E5484D' };
+  expect(hook.result.current.state.history.present).toEqual([restored]);
+  // Loading saves nothing: the token stays until the drawings are edited.
+  expect(setItem).not.toHaveBeenCalled();
+
+  // Another theme's restorer does not read the saved drawings again.
+  const reads = getItem.mock.calls.length;
+  hook.rerender({ ...hook.options, restoreColor: () => '#000000' });
+  expect(getItem).toHaveBeenCalledTimes(reads);
+  expect(hook.result.current.state.history.present).toEqual([restored]);
+
+  hook.line();
+  await waitFor(() => expect(setItem).toHaveBeenCalled());
+  const [first, second] = JSON.parse(stored.get(key) ?? '[]') as IDrawing[];
+  expect(first).toEqual(restored);
+  expect(second.tool).toBe('trend');
+});
+
+it('tells where a drawing in view is, for the layers it is drawn over', async () => {
+  const hook = setup('drawing-at');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const hasDrawingAt = (x: number, y: number) =>
+    hook.result.current.hasDrawingAt({ x, y });
+
+  expect(hook.result.current.state.history.present).toHaveLength(1);
+  expect(hasDrawingAt(300, 160)).toBe(true);
+  expect(hasDrawingAt(300, 175)).toBe(false);
+  // Past the price axis, where no drawing takes a press.
+  expect(hasDrawingAt(hook.projection.layout.priceAxisX + 1, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(false);
+  act(() => hook.result.current.toggle('hidden'));
+  expect(hasDrawingAt(300, 160)).toBe(true);
+});
+
+it('finds a drawing where its label and each selected handle are painted', async () => {
+  const hook = setup('drawing-painted');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  hook.line();
+  act(() => hook.result.current.selectTool('note'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 300, 300));
+    hook.result.current.onPointerUp(hook.event('pointerup', 300, 300));
+  });
+  const [line, placed] = hook.result.current.state.history.present;
+  expect(placed?.tool).toBe('note');
+  act(() => hook.result.current.selectDrawing(placed.id));
+  act(() => hook.result.current.changeStyle({ text: 'TAKE PROFIT' }));
+  const note = hook.result.current.state.history.present[1];
+  const hasDrawingAt = (point: { x: number; y: number }) =>
+    hook.result.current.hasDrawingAt(point);
+  const pressAt = ({ x, y }: { x: number; y: number }) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+
+  // Upper-case text is wider on the canvas than the estimate.
+  const measure = (text: string, size: number) => text.length * size * 0.8;
+  const [label] = getDrawingGeometry(note, hook.projection).labels;
+  const estimated = getDrawingLabelLayout(label, hook.projection);
+  const painted = getDrawingLabelLayout(label, hook.projection, measure);
+  expect(painted.width).toBeGreaterThan(estimated.width + 20);
+  const edge = {
+    x: estimated.x + estimated.width + 10,
+    y: painted.y + painted.height / 2,
+  };
+  pressAt({ x: 600, y: 60 });
+  expect(hasDrawingAt(edge)).toBe(false);
+  hook.rerender({ ...hook.options, measureText: measure });
+  expect(hasDrawingAt(edge)).toBe(true);
+  // A press there selects the note too.
+  pressAt(edge);
+  expect(hook.result.current.state.selectedIds).toEqual([note.id]);
+
+  // The note's handle is apart from its label.
+  const [handle] = getDrawingGeometry(note, hook.projection).handles;
+  act(() => hook.result.current.selectDrawing(line.id));
+  expect(hasDrawingAt(handle)).toBe(false);
+  // Selected with the line, which is the one the handles drag for.
+  act(() => hook.result.current.selectDrawing(note.id));
+  act(() => hook.result.current.selectDrawing(line.id, true));
+  expect(hook.result.current.state.selectedIds).toEqual([note.id, line.id]);
+  expect(hasDrawingAt(handle)).toBe(true);
+});
+
+it('takes no press on a line drawn at 0%, also for its selection', async () => {
+  const hook = setup('drawing-hidden-line');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  // A trend line from (200, 200) to (400, 120).
+  hook.line();
+  const [line] = hook.result.current.state.history.present;
+  const pressAt = (x: number, y: number) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 0 }));
+  pressAt(600, 60);
+
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(false);
+  pressAt(300, 160);
+  expect(hook.result.current.state.selectedIds).toEqual([]);
+  act(() => hook.result.current.selectDrawing(line.id));
+  act(() => hook.result.current.changeStyle({ opacity: 1 }));
+  pressAt(600, 60);
+  expect(hook.result.current.hasDrawingAt({ x: 300, y: 160 })).toBe(true);
+});
+
+it('takes a press on the fill of a drawing where it is painted, also for its selection', async () => {
+  const hook = setup('drawing-fill');
+  await waitFor(() => expect(hook.result.current.state.ready).toBe(true));
+  act(() => hook.result.current.selectTool('rectangle'));
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 200, 150));
+    hook.result.current.onPointerUp(hook.event('pointerup', 200, 150));
+  });
+  act(() => {
+    hook.result.current.onPointerMove(hook.event('pointermove', 400, 300));
+  });
+  act(() => {
+    hook.result.current.onPointerDown(hook.event('pointerdown', 400, 300));
+  });
+  const [rectangle] = hook.result.current.state.history.present;
+  expect(rectangle?.tool).toBe('rectangle');
+  const press = (x: number, y: number) =>
+    act(() => {
+      hook.result.current.onPointerDown(hook.event('pointerdown', x, y));
+      hook.result.current.onPointerUp(hook.event('pointerup', x, y));
+    });
+  // Nothing selected, so no handle is drawn.
+  const deselect = () => press(600, 60);
+  const inside = { x: 300, y: 225 };
+
+  for (const fillOpacity of [undefined, 1, 0]) {
+    if (fillOpacity !== undefined) {
+      act(() => hook.result.current.selectDrawing(rectangle.id));
+      act(() => hook.result.current.changeStyle({ fillOpacity }));
+    }
+    deselect();
+    expect(hook.result.current.state.selectedIds).toEqual([]);
+    // The default 20%, a full and an unpainted background.
+    const painted = fillOpacity !== 0;
+    expect(hook.result.current.hasDrawingAt(inside)).toBe(painted);
+    press(inside.x, inside.y);
+    expect(hook.result.current.state.selectedIds).toEqual(
+      painted ? [rectangle.id] : [],
+    );
+    deselect();
+    expect(hook.result.current.hasDrawingAt({ x: 300, y: 150 })).toBe(true);
+  }
 });

@@ -105,6 +105,7 @@ export interface ITradingViewNativeChartLayout {
   priceScaleMode: ITradingViewNativePriceScaleMode;
   priceTicks: ITradingViewNativePriceTick[];
   timeAxisY: number;
+  timeAxisHeight: number;
   timeTicks: ITradingViewNativeTimeTick[];
   volumeBottom: number;
   volumeHeight: number;
@@ -855,6 +856,39 @@ export function formatTradingViewNativeCrosshairTime(
   return `${dateLabel} ${hour}:${minute}`;
 }
 
+/**
+ * The candle's time in the crosshair data panel: the full date of a candle of
+ * a day or longer, the day without its year and the time of a shorter one.
+ */
+export function formatTradingViewNativeDataPanelTime(
+  timestamp: number,
+  candleIntervalSeconds: number,
+  dateFormatTemplate?: string,
+) {
+  'worklet';
+
+  if (candleIntervalSeconds >= SECONDS_PER_DAY) {
+    return formatTradingViewNativeCrosshairTime(
+      timestamp,
+      candleIntervalSeconds,
+      dateFormatTemplate,
+    );
+  }
+
+  const date = new Date(timestamp * 1000);
+  const month = padTimeAxisValue(date.getMonth() + 1);
+  const day = padTimeAxisValue(date.getDate());
+  const monthDay = dateFormatTemplate
+    ? formatDateTimeParts(
+        getDateTimeParts(date),
+        omitDateFormatFields(dateFormatTemplate, { hideYear: true }),
+      )
+    : `${month}-${day}`;
+  const hour = padTimeAxisValue(date.getHours());
+  const minute = padTimeAxisValue(date.getMinutes());
+  return `${monthDay} ${hour}:${minute}`;
+}
+
 function formatTradingViewNativeTimeTick(
   timestamp: number,
   unit: ITradingViewNativeTimeAxisUnit,
@@ -1109,6 +1143,7 @@ export function getTradingViewNativeChartLayout({
   autoScalePointRange,
   candleIntervalSeconds,
   chartType = 'candlestick',
+  timeAxisAboveIndicators,
   contentBottomInset = 0,
   priceChartBottomPadding,
   priceChartTop,
@@ -1133,6 +1168,7 @@ export function getTradingViewNativeChartLayout({
   autoScalePointRange?: ITradingViewNativeVisiblePointRange;
   candleIntervalSeconds: number;
   chartType?: ITradingViewNativeChartType;
+  timeAxisAboveIndicators?: boolean;
   contentBottomInset?: number;
   priceChartBottomPadding?: number;
   priceChartTop?: number;
@@ -1161,13 +1197,12 @@ export function getTradingViewNativeChartLayout({
     timeAxisHeight ?? TRADING_VIEW_NATIVE_TIME_AXIS_HEIGHT;
   const chartWidth = getTradingViewNativeChartWidth(width, priceAxisWidth);
   const priceAxisX = TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING + chartWidth;
-  const timeAxisY = height - resolvedTimeAxisHeight;
   const normalizedContentBottomInset = Number.isFinite(contentBottomInset)
     ? Math.max(contentBottomInset, 0)
     : 0;
   const chartTop = priceChartTop ?? TRADING_VIEW_NATIVE_CHART_TOP_PADDING;
   const mainChartBottom = Math.max(
-    timeAxisY - normalizedContentBottomInset,
+    height - resolvedTimeAxisHeight - normalizedContentBottomInset,
     chartTop,
   );
   const contentHeight =
@@ -1300,7 +1335,10 @@ export function getTradingViewNativeChartLayout({
     priceRange,
     priceScaleMode: resolvedPriceScaleMode,
     priceTicks,
-    timeAxisY,
+    timeAxisY: timeAxisAboveIndicators
+      ? mainChartBottom
+      : height - resolvedTimeAxisHeight,
+    timeAxisHeight: resolvedTimeAxisHeight,
     timeTicks,
     volumeBottom,
     volumeHeight,

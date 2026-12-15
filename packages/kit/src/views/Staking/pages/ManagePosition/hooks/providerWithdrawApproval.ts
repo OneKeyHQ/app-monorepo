@@ -13,6 +13,46 @@ import type {
 
 import { resolveManagePageWithdrawApprove } from './useManagePage.utils';
 
+// How long the form waits for a logo before it lands without one
+const INPUT_TOKEN_LOGO_WAIT_MS = 2000;
+
+/**
+ * The token a withdrawal takes in (a vault's share), as the Earn server names
+ * it, can come without its logo: the share of Unitas's gold vault came with an
+ * empty one, and the redeem box drew the placeholder coin (QA 095). The token
+ * service has it, as for every other token the form draws
+ */
+async function withInputTokenLogo(
+  withdrawApprove: IProtocolInfo['withdrawApprove'],
+  networkId: string,
+): Promise<IProtocolInfo['withdrawApprove']> {
+  const inputToken = withdrawApprove?.inputToken;
+  if (!withdrawApprove?.tokenAddress || !inputToken || inputToken.logoURI) {
+    return withdrawApprove;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const token = await Promise.race([
+    backgroundApiProxy.serviceToken
+      .getToken({
+        accountId: '',
+        networkId,
+        tokenIdOnNetwork: withdrawApprove.tokenAddress,
+        tokenInfoOnly: true,
+      })
+      .catch(() => undefined),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), INPUT_TOKEN_LOGO_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  return token?.logoURI
+    ? {
+        ...withdrawApprove,
+        inputToken: { ...inputToken, logoURI: token.logoURI },
+      }
+    : withdrawApprove;
+}
+
 export async function resolveProviderWithdrawApproval({
   provider,
   networkId,
@@ -37,7 +77,10 @@ export async function resolveProviderWithdrawApproval({
 }> {
   if (getEarnProtocol(provider).getWithdrawApprovalSource() !== 'detail') {
     return {
-      withdrawApprove: managePageData.withdrawApprove,
+      withdrawApprove: await withInputTokenLogo(
+        managePageData.withdrawApprove,
+        networkId,
+      ),
       withdrawApprovalUnavailable: false,
     };
   }
@@ -71,7 +114,10 @@ export async function resolveProviderWithdrawApproval({
         return detail;
       },
     });
-    return { withdrawApprove, withdrawApprovalUnavailable: false };
+    return {
+      withdrawApprove: await withInputTokenLogo(withdrawApprove, networkId),
+      withdrawApprovalUnavailable: false,
+    };
   } catch {
     return { withdrawApprove: undefined, withdrawApprovalUnavailable: true };
   }

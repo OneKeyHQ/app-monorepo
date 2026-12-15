@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import type {
@@ -6,25 +7,23 @@ import type {
   IEarnTransactionTaskPreparation,
 } from './transactionTaskController';
 
-type ICertainty = 'beforeSend' | 'unknown';
 type IConfirmationCallbacks<TSuccess, TError> = {
   onSuccess: (data: TSuccess) => void | Promise<void>;
+  // The confirmation could not be opened
   onFail: (error: TError) => void;
+  // The confirmation was closed with nothing sent
   onCancel: () => void;
+  // A send is starting. Throws, closing the confirmation, when its step ended
+  // meanwhile
   onSendObserved: () => void;
+  // That send did not go through; the confirmation stays open for another
+  onSendBlocked: () => void;
+  // The same, reporting the failure as onFail does
+  onSendFailed: (error: TError) => void;
+  // The form this confirmation belongs to has moved on: closes it
+  close: () => BeforeSendAbortError;
   onLateBroadcastAccepted: (txid: string) => boolean;
 };
-
-export function createEarnConfirmationLifecycle() {
-  let closed = false;
-  return {
-    isClosed: () => closed,
-    close: () => {
-      closed = true;
-    },
-    beforeSend: (check: () => Promise<void>) => check(),
-  };
-}
 
 /** One adapter instance represents one navigation attempt. */
 export function createEarnConfirmationTaskAdapter<
@@ -42,8 +41,6 @@ export function createEarnConfirmationTaskAdapter<
   onCancel,
   onObserverError,
   getTxid,
-  failureCertainty,
-  cancellationCertainty,
 }: {
   prepare: (
     context: Parameters<
@@ -60,8 +57,6 @@ export function createEarnConfirmationTaskAdapter<
   onCancel?: (prepared: TPrepared) => void;
   onObserverError: (error: unknown) => void;
   getTxid: (data: TSuccess) => string | undefined;
-  failureCertainty: (error: TError) => ICertainty;
-  cancellationCertainty: () => ICertainty;
 }) {
   type IPreparation = IEarnTransactionTaskPreparation<TPrepared, never>;
   let resolveNavigation: (result: 'finished' | 'notStarted') => void = () =>
@@ -119,6 +114,7 @@ export function createEarnConfirmationTaskAdapter<
       prepared,
       onSubmitted,
       onSendObserved,
+      onSendBlocked,
       onConfirmationFailed,
       onConfirmationCancelled,
       onConfirmationSettled,
@@ -126,6 +122,23 @@ export function createEarnConfirmationTaskAdapter<
     }) => {
       navigationStarted = true;
       let observedSuccess = false;
+      // Reported once, whichever way the page closes
+      let closed = false;
+      const cancelled = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          onCancel?.(prepared);
+        } finally {
+          observe(onConfirmationCancelled);
+        }
+      };
+      // The page closes itself on this error and reports no cancel after it
+      const close = () =>
+        new BeforeSendAbortError('Earn confirmation closed', () => {
+          cancelled();
+          return true;
+        });
       try {
         await navigate(prepared, {
           onSuccess: (data) => {
@@ -180,21 +193,26 @@ export function createEarnConfirmationTaskAdapter<
             try {
               onFail?.(error, prepared);
             } finally {
-              observe(() => {
-                onConfirmationFailed(failureCertainty(error));
-              });
+              observe(onConfirmationFailed);
             }
           },
-          onCancel: () => {
+          onCancel: cancelled,
+          onSendObserved: () => {
+            let open = false;
+            observe(() => {
+              open = onSendObserved();
+            });
+            if (!open) throw close();
+          },
+          onSendBlocked: () => observe(onSendBlocked),
+          onSendFailed: (error) => {
             try {
-              onCancel?.(prepared);
+              onFail?.(error, prepared);
             } finally {
-              observe(() => {
-                onConfirmationCancelled(cancellationCertainty());
-              });
+              observe(onSendBlocked);
             }
           },
-          onSendObserved: () => observe(onSendObserved),
+          close,
           onLateBroadcastAccepted: (txid) => {
             let accepted = false;
             observe(() => {

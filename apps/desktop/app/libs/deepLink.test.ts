@@ -12,6 +12,8 @@ jest.mock('electron', () => ({
   },
 }));
 
+import { ipcMessageKeys } from '../config';
+
 import {
   DESKTOP_DEEP_LINK_PROTOCOLS,
   ETHEREUM_DEEP_LINK_NAME,
@@ -26,7 +28,10 @@ import {
   createDeepLinkHandler,
   createSecondInstanceHandler,
 } from './deepLinkHandler';
+import { createDeepLinkInbox } from './deepLinkInbox';
 import { registerDesktopProtocolClients } from './registerDesktopProtocolClients';
+
+import type { IDesktopDeepLinkDelivery } from './deepLinkHandler';
 
 describe('desktop deep link arguments', () => {
   test('builds protocol client registration args with "--" separator before "%1"', () => {
@@ -246,16 +251,10 @@ describe('desktop deep link arguments', () => {
       showMainWindow: showMainWindowSpy,
       handleDeepLinkUrl: handleDeepLinkSpy,
     });
-    const handleDeepLinkUrl = createDeepLinkHandler({
+    const { handleDeepLinkUrl } = createDeepLinkHandler({
       logger: { info: loggerInfo, warn: loggerWarn },
-      getSafelyMainWindow: () => ({
-        webContents: { send: jest.fn() },
-      }),
+      getReadyWindow: () => undefined,
       showMainWindow: showMainWindowSpy,
-      getIsAppReady: () => false,
-      setAppReady: jest.fn(),
-      hasMainWindow: () => false,
-      emitter: { once: jest.fn() },
     });
 
     // eslint-disable-next-line @cspell/spellchecker
@@ -288,6 +287,111 @@ describe('desktop deep link arguments', () => {
     expect(JSON.stringify(loggerWarn.mock.calls)).not.toContain(
       'secretSymKey123',
     );
+  });
+
+  test('replays only unread links after successive OTA windows retire', () => {
+    let ready:
+      | {
+          webContents: {
+            id: number;
+            send: (event: string, data: IDesktopDeepLinkDelivery) => void;
+          };
+        }
+      | undefined;
+    const links = createDeepLinkHandler({
+      logger: { info: jest.fn(), warn: jest.fn() },
+      getReadyWindow: () => ready,
+      showMainWindow: jest.fn(),
+    });
+    const connect = (id: number) => {
+      const inbox = createDeepLinkInbox((deliveryId) =>
+        links.acknowledge(id, deliveryId),
+      );
+      ready = {
+        webContents: {
+          id,
+          send: (event, data) => {
+            expect(event).toBe(ipcMessageKeys.EVENT_OPEN_URL);
+            inbox.receive(data);
+          },
+        },
+      };
+      links.deliver();
+      return inbox;
+    };
+
+    links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=first');
+    links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=second');
+    const first = connect(10);
+    expect(first.peek()).toHaveLength(2);
+    first.acknowledge(first.peek()[0].deliveryId);
+    const unread = first.peek()[0];
+    links.retireWindow(10, true);
+
+    const second = connect(20);
+    expect(second.peek()).toEqual([unread]);
+    first.acknowledge(unread.deliveryId);
+    links.retireWindow(20, true);
+
+    const third = connect(30);
+    expect(third.peek()).toEqual([unread]);
+    third.acknowledge(unread.deliveryId);
+    links.retireWindow(30, true);
+    const fourth = connect(40);
+    expect(fourth.peek()).toEqual([]);
+
+    links.handleDeepLinkUrl(
+      null,
+      'onekey-wallet://search/list?q=ordinary-restart',
+    );
+    expect(fourth.peek()).toHaveLength(1);
+    links.retireWindow(40, false);
+    expect(connect(50).peek()).toEqual([]);
+  });
+
+  test('queues the last five links in order and strips unsafe argv fields', () => {
+    const send = jest.fn<void, [string, IDesktopDeepLinkDelivery]>();
+    let ready = false;
+    const logger = { info: jest.fn(), warn: jest.fn() };
+    const links = createDeepLinkHandler({
+      logger,
+      getReadyWindow: () =>
+        ready ? { webContents: { id: 1, send } } : undefined,
+      showMainWindow: jest.fn(),
+    });
+    const urls = Array.from(
+      { length: 7 },
+      (_value, n) => `onekey-wallet://search/list?q=${n}`,
+    );
+    for (const url of urls)
+      links.handleDeepLinkUrl(null, url, ['electron', '--switch', url], true);
+    links.handleDeepLinkUrl(null, 'https://invalid.example');
+    ready = true;
+    links.deliver();
+    links.deliver();
+    expect(send.mock.calls.map(([, data]) => data.argv)).toEqual(
+      urls.slice(-5).map((url) => [url]),
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  test('acknowledges live delivery after the subscribed callback returns', () => {
+    const ack = jest.fn();
+    const inbox = createDeepLinkInbox(ack);
+    const handle = jest.fn(() => expect(ack).not.toHaveBeenCalled());
+    const unsubscribe = inbox.subscribe(handle);
+    const message = {
+      deliveryId: 1,
+      url: 'onekey-wallet://search/list?q=live',
+    };
+    inbox.receive(message);
+    expect(handle).toHaveBeenCalledWith(message);
+    expect(ack).toHaveBeenCalledWith(1);
+    expect(inbox.peek()).toEqual([]);
+    unsubscribe();
+    inbox.receive({ ...message, deliveryId: 2 });
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(inbox.peek()).toHaveLength(1);
   });
 
   test('registers and cleans up protocol handlers with "--" "%1" in Windows NSIS installer scripts', () => {

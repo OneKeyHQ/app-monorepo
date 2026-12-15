@@ -25,6 +25,21 @@ export function usePerpsAccountScopedCacheAddress() {
     }
 
     if (
+      selectedWalletAccount.account?.id &&
+      accountUtils.isExternalAccount({
+        accountId: selectedWalletAccount.account.id,
+      })
+    ) {
+      // A connected wallet can change addresses without changing its account id.
+      return isPerpsAccountAddressMatched({
+        activeAccountAddress: activeAccount.accountAddress,
+        dataAccountAddress: selectedWalletAccount.account.address,
+      })
+        ? activeAccount.accountAddress
+        : null;
+    }
+
+    if (
       activeAccount.accountAddress &&
       isPerpsAccountSelectionResolved({
         selectedWalletReady: selectedWalletAccount.ready,
@@ -52,6 +67,7 @@ export function usePerpsAccountScopedCacheAddress() {
     activeAccount.indexedAccountId,
     displaySnapshot,
     selectedWalletAccount.account?.id,
+    selectedWalletAccount.account?.address,
     selectedWalletAccount.deriveType,
     selectedWalletAccount.indexedAccount?.id,
     selectedWalletAccount.ready,

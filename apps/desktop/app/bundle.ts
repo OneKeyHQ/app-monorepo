@@ -254,6 +254,35 @@ export const getBundleExtractDir = ({
   );
 };
 
+export class BundleVerificationError extends OneKeyLocalError {
+  constructor(
+    message: string,
+    public readonly kind: 'io' | 'hash-mismatch',
+  ) {
+    super(message);
+  }
+}
+
+function bundleReadError(error: unknown) {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  // Missing files, invalid paths, and symlinks are structural failures.
+  if (
+    code &&
+    !['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP', 'ENAMETOOLONG'].includes(code)
+  ) {
+    return new BundleVerificationError(`Could not read bundle: ${code}`, 'io');
+  }
+  return undefined;
+}
+
+function readBundleFilesystem<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw bundleReadError(error) ?? error;
+  }
+}
+
 const readRegularFileBuffer = (filePath: string): Buffer => {
   const linkStat = fs.lstatSync(filePath);
   if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
@@ -280,14 +309,28 @@ const readRegularFileBuffer = (filePath: string): Buffer => {
   }
 };
 
+function readFileMatchingSha512(
+  filePath: string,
+  sha512: string,
+  label = filePath,
+) {
+  const buffer = readBundleFilesystem(() => readRegularFileBuffer(filePath));
+  const hash = crypto.createHash('sha512').update(buffer).digest('hex');
+  if (hash !== sha512) {
+    throw new BundleVerificationError(
+      `File ${label} sha512 mismatch`,
+      'hash-mismatch',
+    );
+  }
+  return buffer;
+}
+
 export const readVerifiedFileSha512 = (
   filePath: string,
   sha512: string,
 ): Buffer | undefined => {
   try {
-    const file = readRegularFileBuffer(filePath);
-    const hash = crypto.createHash('sha512').update(file).digest('hex');
-    return hash === sha512 ? file : undefined;
+    return readFileMatchingSha512(filePath, sha512);
   } catch {
     return undefined;
   }
@@ -381,7 +424,7 @@ const readAndVerifyMetadataBuffer = async ({
       throw error;
     }
     stampSHA256Failure(classifySHA256Error(error));
-    throw new OneKeyLocalError('Invalid asc file');
+    throw bundleReadError(error) ?? new OneKeyLocalError('Invalid asc file');
   }
   const fileSha256 = crypto
     .createHash('sha256')
@@ -390,7 +433,7 @@ const readAndVerifyMetadataBuffer = async ({
   logger.info('bundle-download-verifySha256', metadataFilesSha256, fileSha256);
   if (fileSha256 !== metadataFilesSha256) {
     stampSHA256Failure('MISMATCH');
-    throw new OneKeyLocalError('Invalid asc file');
+    throw new BundleVerificationError('Invalid asc file', 'hash-mismatch');
   }
   stampSHA256Failure(undefined);
   return fileBuffer;
@@ -472,7 +515,9 @@ export const getMetadata = async ({
       metadataPath,
     });
   }
-  return parseMetadataBuffer(fs.readFileSync(metadataPath));
+  return parseMetadataBuffer(
+    readBundleFilesystem(() => readRegularFileBuffer(metadataPath)),
+  );
 };
 
 export const TEST_SIGNATURE = `
@@ -536,13 +581,17 @@ export const verifyBundleDirectoryStructure = (
   metadata: Record<string, string>,
 ): void => {
   const resolvedExtractDir = path.resolve(extractDir);
-  const rootStat = fs.lstatSync(resolvedExtractDir, { throwIfNoEntry: false });
+  const rootStat = readBundleFilesystem(() =>
+    fs.lstatSync(resolvedExtractDir, { throwIfNoEntry: false }),
+  );
   if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
     throw new OneKeyLocalError('Bundle directory is invalid or a symlink');
   }
   const buildDir = path.join(resolvedExtractDir, 'build');
   const walk = (dirPath: string) => {
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    const entries = readBundleFilesystem(() =>
+      fs.readdirSync(dirPath, { withFileTypes: true }),
+    );
     for (const entry of entries) {
       const fullPath = path.join(dirPath, entry.name);
       if (entry.isSymbolicLink()) {
@@ -638,14 +687,7 @@ export const readVerifiedBundleFile = ({
   if (cachedBuffer) {
     return { filePath, buffer: cachedBuffer };
   }
-  const buffer = readVerifiedFileSha512(filePath, sha512);
-  if (!buffer) {
-    logger.info(
-      'checkFileHash error:',
-      `${key}:  ${url} not matched ${filePath}: ${sha512}`,
-    );
-    throw new OneKeyLocalError(`File ${url} sha512 mismatch`);
-  }
+  const buffer = readFileMatchingSha512(filePath, sha512, url);
   verifiedCache?.set(filePath, sha512, buffer);
   return { filePath, buffer };
 };

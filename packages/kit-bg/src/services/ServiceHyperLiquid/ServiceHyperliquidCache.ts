@@ -6,6 +6,7 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS,
+  PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS,
   PERPS_ACCOUNT_DISPLAY_CACHE_WRITE_INTERVAL_MS,
   PERPS_ACCOUNT_DISPLAY_SNAPSHOT_MAX_ENTRIES,
   PERPS_ALL_DEXS_ASSET_CTXS_CACHE_WRITE_INTERVAL_MS,
@@ -19,7 +20,9 @@ import {
   markPerpsColdStartPerfOnce,
 } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
+import { hasSpotOutcomeBalances } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import perpsUtils from '@onekeyhq/shared/src/utils/perpsUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getPerpsL2BookSnapshotCacheKeys,
   swrCacheUtils,
@@ -54,6 +57,7 @@ import type {
   IPerpsL2BookSnapshotCacheEntry,
 } from '../../dbs/simple/entity/SimpleDbEntityPerp';
 import type {
+  IPerpsAccountDisplaySnapshotEntry,
   IPerpsActiveAccountSummaryAtom,
   IPerpsActiveAssetCtxAtom,
   ISpotBalanceItem,
@@ -266,6 +270,27 @@ function getPerpsActiveAssetAvailableToTradeDisplay(
   };
 }
 
+// Equal when only the updatedAt timestamps differ. Serialized comparison, as
+// a hydrated entry has been through JSON and lost its undefined fields.
+export function isSamePerpsAccountDisplaySnapshotEntry(
+  a: IPerpsAccountDisplaySnapshotEntry,
+  b: IPerpsAccountDisplaySnapshotEntry,
+) {
+  const strip = (entry: IPerpsAccountDisplaySnapshotEntry) => ({
+    ...entry,
+    updatedAt: 0,
+    activeAsset: entry.activeAsset && { ...entry.activeAsset, updatedAt: 0 },
+    availableToTrade: entry.availableToTrade && {
+      ...entry.availableToTrade,
+      updatedAt: 0,
+    },
+  });
+  return (
+    stringUtils.stableStringify(strip(a)) ===
+    stringUtils.stableStringify(strip(b))
+  );
+}
+
 function buildAccountDisplaySummaryCache(
   summary: IPerpsActiveAccountSummaryAtom,
 ): IPerpsAccountDisplayCacheSummary | undefined {
@@ -306,7 +331,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     Partial<
       Record<
         IPerpsAccountDisplayCacheWriteType,
-        { updatedAt: number; isPartial?: boolean }
+        { updatedAt: number; isPartial?: boolean; hasOutcomeBalances?: boolean }
       >
     >
   > = {};
@@ -588,20 +613,23 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     accountAddress,
     type,
     isPartial,
+    hasOutcomeBalances,
   }: {
     accountAddress: string;
     type: IPerpsAccountDisplayCacheWriteType;
     isPartial?: boolean;
+    hasOutcomeBalances?: boolean;
   }) {
     const normalized = accountAddress.toLowerCase();
     const now = Date.now();
     const writeState = this._lastAccountDisplayCacheWrites[normalized] ?? {};
     const lastWrite = writeState[type];
-    // Completeness changes must reach the cache before an account is revisited.
+    // Persist changes that affect the account entry even inside the write interval.
     const completenessChanged =
       isPartial !== undefined && lastWrite?.isPartial !== isPartial;
     if (
       !completenessChanged &&
+      lastWrite?.hasOutcomeBalances === hasOutcomeBalances &&
       !shouldWritePerpsAccountDisplayCache({
         lastWriteAt: lastWrite?.updatedAt,
         now,
@@ -609,7 +637,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     ) {
       return false;
     }
-    writeState[type] = { updatedAt: now, isPartial };
+    writeState[type] = { updatedAt: now, isPartial, hasOutcomeBalances };
     this._lastAccountDisplayCacheWrites[normalized] = writeState;
     return true;
   }
@@ -630,6 +658,8 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     }
 
     const computedValue = await perpsComputedAccountValueAtom.get();
+    // The equity read can resolve after a different account has been selected.
+    if ((await perpsActiveAccountAtom.get()) !== activeAccount) return;
     const activeAssetData = await perpsActiveAssetDataAtom.get();
     const availableToTrade =
       activeAssetData?.accountAddress?.toLowerCase() === targetAddress
@@ -650,14 +680,18 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     const displaySnapshot = await perpsAccountDisplaySnapshotAtom.get();
     const prevEntries = displaySnapshot?.entries ?? {};
     const prevEntry = prevEntries[targetAddress];
+    const cachedAccountValue =
+      typeof prevEntry?.hasOutcomeBalances === 'boolean'
+        ? prevEntry.accountValue
+        : undefined;
     const nextEntry = {
       account: activeAccount,
       accountValue: shouldUseComputedValue
         ? computedValue.accountValue
-        : prevEntry?.accountValue,
-      isAccountValuePartial: shouldUseComputedValue
-        ? computedValue.isAccountValuePartial
-        : prevEntry?.isAccountValuePartial,
+        : cachedAccountValue,
+      hasOutcomeBalances: shouldUseComputedValue
+        ? (computedValue.hasOutcomeBalances ?? false)
+        : prevEntry?.hasOutcomeBalances,
       withdrawable: shouldUseComputedValue
         ? computedValue.withdrawable
         : prevEntry?.withdrawable,
@@ -676,9 +710,26 @@ export default class ServiceHyperliquidCache extends ServiceBase {
       !this._shouldWriteAccountDisplayCache({
         accountAddress: targetAddress,
         type: 'snapshot',
-        isPartial: Boolean(nextEntry.isAccountValuePartial),
+        isPartial: nextEntry.accountValue === undefined,
+        hasOutcomeBalances: nextEntry.hasOutcomeBalances,
       })
     ) {
+      return;
+    }
+    if (
+      prevEntry &&
+      now - prevEntry.updatedAt <
+        PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS &&
+      // Cold start falls back to the newest entry of an account before its
+      // address is known, and an external wallet swaps addresses under one
+      // account id: an entry that lost that spot must be rewritten.
+      Object.values(prevEntries).every(
+        (entry) => entry.updatedAt <= prevEntry.updatedAt,
+      ) &&
+      isSamePerpsAccountDisplaySnapshotEntry(prevEntry, nextEntry)
+    ) {
+      // Every bg write is broadcast to main, which re-renders every snapshot
+      // subscriber; only refresh an unchanged entry's timestamps now and then.
       return;
     }
 
@@ -763,7 +814,7 @@ export default class ServiceHyperliquidCache extends ServiceBase {
 
       const spot = cache.spotBalances;
       if (
-        spot?.data &&
+        spot?.data?.usesSpotMarks &&
         spot.data.accountAddress.toLowerCase() === normalized &&
         spot.data.spotTotalUsd !== undefined &&
         now - spot.updatedAt <= PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS
@@ -778,7 +829,11 @@ export default class ServiceHyperliquidCache extends ServiceBase {
             accountAddress: targetAddress,
             balances: spot.data.balances,
             spotTotalUsd: spot.data.spotTotalUsd,
-            hasUnsupportedBalances: spot.data.hasUnsupportedBalances,
+            spotTokenTotalUsd:
+              spot.data.spotTokenTotalUsd ??
+              (hasSpotOutcomeBalances(spot.data.balances)
+                ? undefined
+                : spot.data.spotTotalUsd),
           };
         });
       }
@@ -826,24 +881,25 @@ export default class ServiceHyperliquidCache extends ServiceBase {
     accountAddress,
     balances,
     spotTotalUsd,
-    hasUnsupportedBalances,
+    spotTokenTotalUsd,
   }: {
     accountAddress: string;
     balances: ISpotBalanceItem[];
     spotTotalUsd: string;
-    hasUnsupportedBalances?: boolean;
+    spotTokenTotalUsd: string;
   }) {
     const data: IPerpsAccountDisplayCacheSpotBalances = {
       accountAddress,
       balances,
       spotTotalUsd,
-      hasUnsupportedBalances,
+      spotTokenTotalUsd,
+      usesSpotMarks: true,
     };
     if (
       !this._shouldWriteAccountDisplayCache({
         accountAddress,
         type: 'spotBalances',
-        isPartial: Boolean(hasUnsupportedBalances),
+        hasOutcomeBalances: hasSpotOutcomeBalances(balances),
       })
     ) {
       return;

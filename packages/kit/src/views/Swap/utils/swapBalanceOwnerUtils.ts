@@ -4,6 +4,18 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { getTokenIdentityKey } from '../hooks/swapStockChannelUtils';
 
+/** Token metadata without the fields that belong to one account. */
+export function stripSwapTokenAccountFields(token: ISwapToken): ISwapToken {
+  const {
+    balanceParsed: _balanceParsed,
+    fiatValue: _fiatValue,
+    accountAddress: _accountAddress,
+    reservationValue: _reservationValue,
+    ...metadata
+  } = token;
+  return metadata;
+}
+
 export interface ISwapBalanceOwner {
   tokenKey: string;
   // Only ever compared with itself.
@@ -85,6 +97,8 @@ export interface IResolveVerifiedSwapBalanceParams {
   // mismatch drops the figure even while the address lookup is pending.
   accountIdentity?: string;
   isAddressInfoReady: boolean;
+  // An explicit source can change addresses within the same indexed account.
+  isSourceAccountUnresolved?: boolean;
 }
 
 // The stored balance as the current selection may read it, or undefined when
@@ -104,8 +118,9 @@ export function resolveVerifiedSwapBalance({
   accountAddress,
   accountIdentity,
   isAddressInfoReady,
+  isSourceAccountUnresolved,
 }: IResolveVerifiedSwapBalanceParams): string | undefined {
-  if (balanceMeta.unverified) return undefined;
+  if (isSourceAccountUnresolved || balanceMeta.unverified) return undefined;
   const tokenKey = getTokenIdentityKey(token);
   if (!tokenKey || balanceMeta.tokenKey !== tokenKey) return undefined;
   if (accountIdentity && balanceMeta.accountIdentity !== accountIdentity) {

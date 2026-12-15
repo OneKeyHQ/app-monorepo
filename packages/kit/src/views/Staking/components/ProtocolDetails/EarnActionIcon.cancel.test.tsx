@@ -10,9 +10,12 @@ import {
   EClaimType,
   EStakingActionType,
   type IEarnCancelWithdrawalActionIcon,
+  type IEarnPortfolioActionIcon,
+  type IEarnTokenInfo,
   type IProtocolInfo,
 } from '@onekeyhq/shared/types/staking';
 
+import { EarnSheetPageContext } from '../../../Earn/pages/EarnRouter/phone/earnSheetPageContext';
 import { useHandleClaim } from '../../pages/ProtocolDetails/useHandleClaim';
 
 import { EarnActionIcon } from './EarnActionIcon';
@@ -28,6 +31,7 @@ const mockUseUniversalWithdraw = jest.fn<
   Parameters<typeof useUniversalWithdraw>
 >();
 const mockPushModal = jest.fn();
+const mockPush = jest.fn();
 
 jest.mock('../../hooks/useUniversalHooks', () => ({
   useUniversalWithdraw: (params: Parameters<typeof useUniversalWithdraw>[0]) =>
@@ -57,7 +61,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({ pushModal: mockPushModal }),
+  default: () => ({ pushModal: mockPushModal, push: mockPush }),
 }));
 jest.mock('./showKYCDialog', () => ({ showClaimWithKycDialog: jest.fn() }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
@@ -252,6 +256,92 @@ describe('EarnActionIcon cancel withdrawal', () => {
 
     expect(mockWithdraw).not.toHaveBeenCalled();
     expect(onActionSuccess).not.toHaveBeenCalled();
+  });
+
+  // P490: on the vault page the Earn panel pushes, the picker goes on the
+  // panel's own stack rather than in a second modal over the panel
+  it("pushes the request picker on the panel's stack inside the Earn panel's sheet", () => {
+    const onActionSuccess = jest.fn();
+    const screen = render(
+      <EarnSheetPageContext.Provider value>
+        <EarnActionIcon
+          actionIcon={cancelAction}
+          protocolInfo={protocolInfo}
+          onActionSuccess={onActionSuccess}
+        />
+      </EarnSheetPageContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalStakingRoutes.WithdrawOptions,
+      expect.objectContaining({
+        accountId: 'account-1',
+        provider: 'etherfi',
+        withdrawType: 'cancel',
+        onSuccess: onActionSuccess,
+      }),
+    );
+  });
+});
+
+// Babylon's stakes: the vault page on the Earn tab is outside the staking
+// modal, where a push would land nowhere
+describe('EarnActionIcon portfolio details', () => {
+  const portfolioAction: IEarnPortfolioActionIcon = {
+    type: 'portfolio',
+    disabled: false,
+    text: { text: 'Portfolio' },
+  };
+  const expectedParams = {
+    accountId: 'account-1',
+    networkId,
+    symbol: 'eETH',
+    provider: 'etherfi',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('opens the staking modal from a page outside it', () => {
+    const screen = render(
+      <EarnActionIcon
+        actionIcon={portfolioAction}
+        protocolInfo={protocolInfo}
+        tokenInfo={{ networkId } as IEarnTokenInfo}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Portfolio' }));
+
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockPushModal).toHaveBeenCalledWith(EModalRoutes.StakingModal, {
+      screen: EModalStakingRoutes.PortfolioDetails,
+      params: expectedParams,
+    });
+  });
+
+  it("pushes on the panel's stack inside the Earn panel's sheet", () => {
+    const screen = render(
+      <EarnSheetPageContext.Provider value>
+        <EarnActionIcon
+          actionIcon={portfolioAction}
+          protocolInfo={protocolInfo}
+          tokenInfo={{ networkId } as IEarnTokenInfo}
+        />
+      </EarnSheetPageContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Portfolio' }));
+
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalStakingRoutes.PortfolioDetails,
+      expectedParams,
+    );
   });
 });
 

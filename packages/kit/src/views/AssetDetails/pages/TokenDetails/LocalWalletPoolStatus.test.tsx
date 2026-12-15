@@ -55,18 +55,24 @@ const slotsFullError = Object.assign(new Error('full'), {
   autoToast: false,
 });
 
-jest.mock('./LocalWalletPasswordAlert', () => ({
-  LocalWalletPasswordAlert: () => null,
-}));
-jest.mock('./LocalWalletRepairControls', () => ({
-  BirthdayDialogForm: () => null,
-  PrivacyEnableDisclosure: () => null,
-  createEnableBirthdayForm: () => ({ current: {} }),
-  getBirthdayInputError: () => 'global.bulk_accounts_page_number_error',
-  // `var` below: jest hoists this factory above it.
-  // eslint-disable-next-line @typescript-eslint/no-use-before-define
-  readEnableBirthday: () => mockBirthday,
-}));
+jest.mock(
+  '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletPasswordAlert',
+  () => ({
+    LocalWalletPasswordAlert: () => null,
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/components/LocalWalletPoolStatus/LocalWalletRepairControls',
+  () => ({
+    BirthdayDialogForm: () => null,
+    PrivacyEnableDisclosure: () => null,
+    createEnableBirthdayForm: () => ({ current: {} }),
+    getBirthdayInputError: () => 'global.bulk_accounts_page_number_error',
+    // `var` below: jest hoists this factory above it.
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define
+    readEnableBirthday: () => mockBirthday,
+  }),
+);
 // eslint-disable-next-line no-var, vars-on-top
 var mockBirthday:
   | { birthdayTimestamp?: number; birthdayHeight?: number }

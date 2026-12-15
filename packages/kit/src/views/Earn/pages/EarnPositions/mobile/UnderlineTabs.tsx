@@ -72,6 +72,8 @@ export function UnderlineTabs<T extends string>({
             role="tab"
             aria-selected={focused}
             pt="$3"
+            // With the 2 pt underline under it, the canvas's 48 pt tab with
+            // its line centered (.dpp-tabs .t)
             pb="$2.5"
             borderBottomWidth={2}
             borderBottomColor={focused && !line ? '$text' : 'transparent'}
@@ -91,7 +93,7 @@ export function UnderlineTabs<T extends string>({
             testID={testID ? `${testID}-${tab.key}` : undefined}
             {...buildKeyboardPressProps(select, 2)}
           >
-            <XStack ai="center" gap="$1.5">
+            <XStack ai="center" gap="$2">
               <SizableText
                 size="$bodyLgMedium"
                 color={

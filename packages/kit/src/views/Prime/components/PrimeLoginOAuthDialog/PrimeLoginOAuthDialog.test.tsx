@@ -15,6 +15,8 @@ import {
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
+import type { IPrimeFreeTrialPublicConfig } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 
 import PrimeLoginOAuthDialog from './PrimeLoginOAuthDialog';
 
@@ -25,6 +27,7 @@ const mockFirstEmailChange: {
 const mockEmailDialogMount = jest.fn();
 const mockEmailDialogUnmount = jest.fn();
 let mockDevSettingsEnabled = true;
+let mockFreeTrialConfig: IPrimeFreeTrialPublicConfig | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -254,6 +257,7 @@ jest.mock('@onekeyhq/components', () => {
       Icon: () => null,
       Title: Container,
     },
+    Divider: () => null,
     HeightTransition,
     Icon: () => null,
     // Keeps the latest onOpenChange: the popover's own closes reach the
@@ -314,6 +318,10 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => {
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDevSettingsPersistAtom: () => [{ enabled: mockDevSettingsEnabled }],
+}));
+
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/prime', () => ({
+  usePrimeFreeTrialAtom: () => [{ config: { data: mockFreeTrialConfig } }],
 }));
 
 jest.mock('../oneKeyIdLoginToastUtils', () => ({
@@ -407,6 +415,91 @@ function getBackgroundApiMocks() {
 }
 
 describe('PrimeLoginOAuthDialog', () => {
+  describe('free use login', () => {
+    beforeEach(() => {
+      mockFreeTrialConfig = {
+        enabled: true,
+        features: [
+          {
+            featureId: EPrimeFeatures.AddressRiskCheck,
+            unit: 'count',
+            monthlyQuota: 5,
+          },
+          {
+            featureId: EPrimeFeatures.DAppTranslate,
+            unit: 'token',
+            monthlyQuota: 10_000,
+          },
+        ],
+      };
+    });
+
+    afterEach(() => {
+      mockFreeTrialConfig = undefined;
+    });
+
+    test('names the feature and its monthly free uses, and offers Prime', () => {
+      const onViewPrime = jest.fn();
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          freeTrialFeatureId={EPrimeFeatures.AddressRiskCheck}
+          onViewPrime={onViewPrime}
+        />,
+      );
+
+      expect(screen.getByTestId('prime-login-title').textContent).toBe(
+        'prime_free_use_try_address_risk_check__title',
+      );
+      expect(
+        screen.getByTestId('prime-login-free-use-get-prime').textContent,
+      ).toBe('prime_free_use_login_monthly_uses__desc:link');
+      expect(screen.queryByTestId('prime-login-usage-link')).toBeNull();
+
+      fireEvent.click(screen.getByTestId('prime-login-free-use-get-prime'));
+      expect(onViewPrime).toHaveBeenCalledTimes(1);
+    });
+
+    test('drops the count for a feature metered in tokens', () => {
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          freeTrialFeatureId={EPrimeFeatures.DAppTranslate}
+          onViewPrime={jest.fn()}
+        />,
+      );
+
+      expect(
+        screen.getByTestId('prime-login-free-use-get-prime').textContent,
+      ).toBe('prime_free_use_login__desc:link');
+    });
+
+    test('hides the Prime row on the email code step', () => {
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          freeTrialFeatureId={EPrimeFeatures.AddressRiskCheck}
+          onViewPrime={jest.fn()}
+        />,
+      );
+      act(() => mockFirstEmailChange.current?.('a@example.com'));
+
+      expect(screen.queryByTestId('prime-login-free-use-get-prime')).toBeNull();
+    });
+
+    test('keeps the OneKey ID purpose without a free-trial feature', () => {
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          onViewPrime={jest.fn()}
+        />,
+      );
+
+      expect(screen.getByTestId('prime-login-usage-link')).toBeTruthy();
+      expect(screen.queryByTestId('prime-login-free-use-get-prime')).toBeNull();
+    });
+  });
+
   test('logs one usage panel open per tap, and its close when the email code step takes over', () => {
     const popoverOpen = jest
       .spyOn(defaultLogger.ui.popover, 'popoverOpen')

@@ -1,16 +1,13 @@
-import type { ReactElement, ReactNode } from 'react';
-import { useCallback, useMemo, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 
 import { isEmpty } from 'lodash';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import {
-  Button,
   Page,
   SizableText,
   Skeleton,
-  Spinner,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -24,12 +21,13 @@ import { BorrowNavigation } from '@onekeyhq/kit/src/views/Borrow/borrowUtils';
 import { BorrowInfoSectionSkeleton } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition/modules/InfoDisplaySection/BorrowInfoSectionSkeleton';
 import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
+import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
+import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
+import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
-import type { IEarnDepositSubmitted } from '@onekeyhq/kit/src/views/Earn/utils/guideDepositSubmitted';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnUtmParams,
@@ -43,6 +41,10 @@ import {
 import { EarnAlert } from '../../../components/ProtocolDetails/EarnAlert';
 import { NetworkUnsupportedWarning } from '../../../components/ProtocolDetails/NetworkUnsupportedWarning';
 import { NoAddressWarning } from '../../../components/ProtocolDetails/NoAddressWarning';
+import {
+  EarnAmountBoxCarryContext,
+  StakingAmountInput,
+} from '../../../components/StakingAmountInput';
 import { StakingAmountResultLine } from '../../../components/StakingAmountResultLine';
 import {
   EarnFormRow,
@@ -52,14 +54,14 @@ import { EManagePositionType, useManagePage } from '../hooks/useManagePage';
 import { shouldBlockManagePageAction } from '../hooks/useManagePage.utils';
 
 import { AdaManageContent } from './AdaManageContent';
-import { ExternalOwnerRetainedView } from './ExternalOwnerRetainedView';
+import { LOADING_HEADER_CONTROLS } from './HeaderRight';
 import { ManagePageV2Content } from './ManagePageV2Content';
 import { NormalManageContent } from './NormalManageContent';
 import { USDEManageContent } from './USDEManageContent';
 
 import type { IHeaderRightViewProps } from './HeaderRight';
 import type { IWithdrawSuccessInfo } from './WithdrawSection';
-import type { IEarnConfirmWordId } from '../../../components/UniversalStake/earnConfirmWord';
+import type { IWithdrawnInfo } from '../useWithdrawContinuation';
 
 export type IManagePositionSelectedProtocol = {
   networkId: string;
@@ -81,7 +83,6 @@ export type IManagePositionPayWith = {
   selectedKey?: string;
   preferSymbol?: string;
   onSelectedKeyChange?: (key: string) => void;
-  pickerHeight?: number;
   onTokenChange?: (token?: {
     symbol: string;
     networkId?: string;
@@ -117,7 +118,6 @@ export interface IManagePositionContentProps {
   reserveAddress?: string;
   marketAddress?: string;
   // Optional configurations
-  detailsUnavailable?: boolean;
   defaultTab?: 'deposit' | 'withdraw';
   onTabChange?: (tab: 'deposit' | 'withdraw') => void;
   showApyDetail?: boolean;
@@ -135,15 +135,11 @@ export interface IManagePositionContentProps {
   onAmountChange?: (amount: string) => void;
   onHeaderRightChange?: (view: IHeaderRightViewProps | null) => void;
   hidesTabLine?: boolean;
-  onWithdrawn?: (info: {
-    amount: string;
-    tokenImageUri?: string;
-    symbol?: string;
-    isQueued?: boolean;
-    isShareAmount?: boolean;
-  }) => void;
+  onWithdrawn?: (info: IWithdrawnInfo) => void;
   onDeposited?: (amount?: string, info?: IWithdrawSuccessInfo) => void;
-  onGuideDepositSubmitted?: (event: IEarnDepositSubmitted) => void;
+  // A loan's Repay or Withdraw collateral ends on its done view instead of
+  // closing the modal
+  onBorrowDone?: (info: IBorrowDoneInfo) => void;
   footerActionOverride?: IManagePositionFooterAction;
 
   // Optional callbacks
@@ -154,6 +150,10 @@ export interface IManagePositionContentProps {
   utm?: IEarnUtmParams;
 }
 
+const SHELL_AMOUNT_INPUT_PROPS = { placeholder: '0' };
+const SHELL_TOKEN_LOADING = { loading: true };
+const ignorePress = () => undefined;
+
 // Loading shell for the manage panel. Instead of masking the whole panel with
 // gray blocks, render the fixed chrome — the type switcher when applicable and
 // the amount input frame — immediately, and reserve skeletons
@@ -162,7 +162,6 @@ export interface IManagePositionContentProps {
 // smoother.
 export const ManageSectionShell = ({
   type,
-  symbol,
   defaultTab,
   fallbackTokenImageUri,
   isPendleProvider,
@@ -173,23 +172,26 @@ export const ManageSectionShell = ({
   hasPayWith,
   offerSwitch,
   liftsHeaderControls,
+  onHeaderRightChange,
   hidesTabLine,
   rewardTokens,
-  confirmWordId,
+  initialAmount,
 }: {
   type: EManagePositionType;
-  symbol: string;
+  // The amount the form will open with: the Earn window's own, typed in
+  // the last protocol's form
+  initialAmount?: string;
   // The tokens the offer's rewards come in, as last read: the result holds a
   // line for each, as the form will
   rewardTokens?: string[];
-  // The deposit button's word as the offer's form last showed it
-  confirmWordId?: IEarnConfirmWordId;
   defaultTab?: 'deposit' | 'withdraw';
-  // As the loaded form: Pay with leaves out the "Not enough X?" row
+  // The deposit form with Pay with: its box's title and the result's rows
   hasPayWith?: boolean;
   offerSwitch?: ReactNode;
   // A one-side modal has its controls in its header and no tab line
   liftsHeaderControls?: boolean;
+  // Where the lifted controls go: while loading, the clock in its place
+  onHeaderRightChange?: (view: IHeaderRightViewProps | null) => void;
   // The caller draws the tab line, as the loaded form leaves it to it
   hidesTabLine?: boolean;
   depositOnly?: boolean;
@@ -206,6 +208,12 @@ export const ManageSectionShell = ({
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  // The loaded form's controls replace these: its unmount runs first
+  useEffect(() => {
+    if (!liftsHeaderControls || !onHeaderRightChange) return undefined;
+    onHeaderRightChange(LOADING_HEADER_CONTROLS);
+    return () => onHeaderRightChange(null);
+  }, [liftsHeaderControls, onHeaderRightChange]);
   const { primaryLabel, secondaryLabel } = useMemo(() => {
     if (
       [EManagePositionType.Borrow, EManagePositionType.Repay].includes(type)
@@ -250,22 +258,27 @@ export const ManageSectionShell = ({
   // you get at maturity, its rows and "Details", and its button
   const isPendleDepositForm =
     hasPayWith && activeIndex === 0 && isPendleProvider;
+  // The deposit's own word, as the form says it on the deposit's token: the
+  // token it lands on (12-10)
   const boxTitle =
-    isEarnDepositForm || isPendleDepositForm ? copy.payWith : activeLabel;
-  // A deposit says "Deposit" or "Continue" by whether it approves first,
-  // which only its form knows: the word it showed last time, or none (the
-  // word drawn transparent) until the form has it
-  const isStakeDeposit =
-    type === EManagePositionType.Staking &&
-    activeIndex === 0 &&
-    !isPendleProvider;
-  const holdsConfirmWord = isStakeDeposit && !confirmWordId;
+    isEarnDepositForm || isPendleDepositForm
+      ? intl.formatMessage({ id: ETranslations.earn_deposit })
+      : activeLabel;
+  // A deposit's form says "Deposit" before an amount, approving first or not
   let confirmLabel = activeLabel;
   if (isPendleDepositForm) {
     confirmLabel = intl.formatMessage({ id: ETranslations.global_buy });
-  } else if (isStakeDeposit && confirmWordId) {
-    confirmLabel = intl.formatMessage({ id: confirmWordId });
+  } else if (isEarnDepositForm) {
+    // The Earn window's own word, a lending offer's too: "Supply" stood in
+    // on the button for the moment its form loaded (QA 054)
+    confirmLabel = boxTitle;
   }
+  // The box as the last protocol's form left it (the Earn window): it stays
+  // while this one loads. Its token and balance wait only when this form
+  // pays with another token (QA 054)
+  const boxCarry = useContext(EarnAmountBoxCarryContext);
+  const carriedBox = isEarnDepositForm ? boxCarry?.box.current : undefined;
+  const keepsToken = Boolean(carriedBox && boxCarry?.keepsToken);
   const borrowAction = useMemo(() => {
     if (
       [EManagePositionType.Supply, EManagePositionType.Withdraw].includes(type)
@@ -280,21 +293,13 @@ export const ManageSectionShell = ({
     return undefined;
   }, [activeIndex, type]);
 
-  // The loaded layout has gap $1.5 between the type switcher and the content:
-  // in the details panel that comes from
-  // ManagePositionPart's <YStack gap="$1.5"> wrapping the (fragment)
-  // NormalManageContent; in the modal there is no such wrapper. Reproduce that
-  // gap deterministically here (a single wrapping YStack means the parent gap
-  // can't apply to us), so the tab→input spacing matches the loaded state
-  // exactly and doesn't jump on load.
+  // The loaded layout has gap $1.5 between the type switcher and the content;
+  // reproduce it here so the tab-to-input spacing does not jump on load.
   const reserveKeyboardAccessorySpace = type === EManagePositionType.Staking;
 
   const showsTabLine =
     !hidesTabLine &&
     !(isInModalContext && liftsHeaderControls && tabLabels.length === 1);
-  // The loaded deposit form shows "Not enough X?" only without Pay with, and
-  // the withdraw form never; its Details row waits for an amount
-  const showsTradeOrBuy = !hasPayWith && activeIndex === 0;
   const shellAction = (
     <EarnFormFooter
       isInModalContext={Boolean(isInModalContext)}
@@ -302,7 +307,6 @@ export const ManageSectionShell = ({
       confirmButtonProps={{
         testID: 'earn-manage-shell-confirm',
         disabled: true,
-        color: holdsConfirmWord ? '$transparent' : undefined,
       }}
       keyboardStage={
         platformEnv.isNativeIOSPhone ? null : (
@@ -363,47 +367,78 @@ export const ManageSectionShell = ({
         {/* Amount input frame — fixed chrome, only the value pends. Dimensions
             mirror StakingAmountInput/AmountInput so nothing shifts on load. */}
         <YStack>
-          <YStack
-            borderRadius="$3"
-            bg="$bgSubdued"
-            px="$3.5"
-            py="$2.5"
-            gap="$2"
-          >
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {boxTitle}
-            </SizableText>
-            <XStack h="$11" ai="center" jc="space-between">
-              <Skeleton h="$6" w="$24" borderRadius="$2" />
-              <XStack ai="center" m="$1.5" mb="$0" p="$2" gap="$2">
-                {/* Pendle resolves the actual pair after this shell renders, so
+          {carriedBox ? (
+            <StakingAmountInput
+              title={keepsToken ? carriedBox.title : boxTitle}
+              disabled
+              holdsLook
+              value={initialAmount ?? ''}
+              onSelectPercentageStage={ignorePress}
+              inputProps={SHELL_AMOUNT_INPUT_PROPS}
+              tokenSelectorTriggerProps={
+                keepsToken
+                  ? {
+                      selectedTokenImageUri: carriedBox.tokenImageUri,
+                      selectedTokenSymbol: carriedBox.tokenSymbol,
+                      selectedNetworkImageUri: carriedBox.networkImageUri,
+                      disabled: true,
+                      showDisabledChevron: carriedBox.hasTokenPicker,
+                      onPress: carriedBox.hasTokenPicker
+                        ? ignorePress
+                        : undefined,
+                    }
+                  : SHELL_TOKEN_LOADING
+              }
+              balanceProps={{
+                value: keepsToken ? carriedBox.balance : undefined,
+                loading: !keepsToken || carriedBox.balance === undefined,
+              }}
+              valueProps={{
+                value: keepsToken ? carriedBox.fiatValue : undefined,
+                currency: carriedBox.currency,
+                loading: !keepsToken,
+              }}
+              enableMaxAmount
+            />
+          ) : (
+            <YStack borderRadius="$3" bg="$bgSubdued" px="$3.5" py="$2.5">
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {boxTitle}
+              </SizableText>
+              {/* The rows where the loaded box has them: the amount 6 under
+                the title, the line under it 10 lower */}
+              <XStack mt="$1.5" h="$11" ai="center" jc="space-between">
+                <Skeleton h="$6" w="$24" borderRadius="$2" />
+                <XStack ai="center" m="$1.5" mb="$0" p="$2" gap="$2">
+                  {/* Pendle resolves the actual pair after this shell renders, so
                   its route image is not authoritative during loading. Keep the
                   icon as a skeleton until token metadata arrives; this also
                   matches AmountInput's $7 token trigger size (OK-63661). */}
-                {fallbackTokenImageUri && !isPendleProvider ? (
-                  <Token
-                    size="sm"
-                    w="$7"
-                    h="$7"
-                    tokenImageUri={fallbackTokenImageUri}
-                  />
-                ) : (
-                  <Skeleton w="$7" h="$7" radius="round" />
-                )}
-                {/* The symbol is the one real string this frame used to draw, and
+                  {fallbackTokenImageUri && !isPendleProvider ? (
+                    <Token
+                      size="sm"
+                      w="$7"
+                      h="$7"
+                      tokenImageUri={fallbackTokenImageUri}
+                    />
+                  ) : (
+                    <Skeleton w="$7" h="$7" radius="round" />
+                  )}
+                  {/* The symbol is the one real string this frame used to draw, and
                   a vault symbol can be as long as "Morpho-cbBTC-USDC-wrapper" —
                   a full-width name sitting among skeleton bars reads worse than
                   no name at all, and the page title already carries it. Skeleton
                   it like everything else and let the real symbol land with the
                   rest of the data. */}
-                <Skeleton h="$6" w="$20" borderRadius="$2" />
+                  <Skeleton h="$6" w="$20" borderRadius="$2" />
+                </XStack>
               </XStack>
-            </XStack>
-            <XStack jc="space-between" ai="center">
-              <Skeleton h="$3" w="$16" borderRadius="$2" />
-              <Skeleton h="$3" w="$20" borderRadius="$2" />
-            </XStack>
-          </YStack>
+              <XStack mt="$2.5" jc="space-between" ai="center">
+                <Skeleton h="$3" w="$16" borderRadius="$2" />
+                <Skeleton h="$3" w="$20" borderRadius="$2" />
+              </XStack>
+            </YStack>
+          )}
           {isPendleDepositForm ? (
             <YStack pt="$2">
               <StakingAmountResultLine
@@ -445,35 +480,6 @@ export const ManageSectionShell = ({
               <Skeleton w="$5" h="$5" borderRadius="$1" />
             </XStack>
           </XStack>
-        ) : null}
-
-        {(hasProtocolSwitch || !borrowAction) && showsTradeOrBuy ? (
-          // Only what the loaded card shows with an empty amount: the
-          // trade-or-buy row. The Details row and quote-only content wait for
-          // an amount, so they must not take a height that disappears on load
-          <YStack
-            p="$3.5"
-            borderRadius="$3"
-            borderWidth={StyleSheet.hairlineWidth}
-            borderColor="$borderSubdued"
-          >
-            <XStack jc="space-between" ai="center">
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage(
-                  { id: ETranslations.earn_not_enough_token },
-                  { token: symbol },
-                )}
-              </SizableText>
-              <XStack gap="$2">
-                <Button testID="earn-manage-shell-trade" size="small" disabled>
-                  {intl.formatMessage({ id: ETranslations.global_trade })}
-                </Button>
-                <Button testID="earn-manage-shell-buy" size="small" disabled>
-                  {intl.formatMessage({ id: ETranslations.global_buy })}
-                </Button>
-              </XStack>
-            </XStack>
-          </YStack>
         ) : null}
 
         {isEarnDepositForm ? (
@@ -626,7 +632,6 @@ export function ManagePositionContent({
   onTabChange,
   showApyDetail = false,
   fallbackTokenImageUri,
-  detailsUnavailable,
   providerDisplayName,
   providerLogoUri,
   stakeProtocolSwitchConfig,
@@ -644,7 +649,7 @@ export function ManagePositionContent({
   onStakeWithdrawSuccess,
   onWithdrawn,
   onDeposited,
-  onGuideDepositSubmitted,
+  onBorrowDone,
   footerActionOverride,
   utm,
   isInModalContext = false,
@@ -654,11 +659,11 @@ export function ManagePositionContent({
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
+    // Over the Earn window it opens from, as over a page
+    dimWindowUnder: true,
   });
 
-  const isExternalOwner = Boolean(
-    platformEnv.isDesktop && accountUtils.isExternalAccount({ accountId }),
-  );
+  const isExternalOwner = isEarnOwnerGuardedAccount(accountId);
   const externalOwner = useVerifiedExternalWalletOwner(
     isExternalOwner ? accountId : undefined,
   );
@@ -669,6 +674,7 @@ export function ManagePositionContent({
     protocolInfo,
     managePageData,
     depositDisabled,
+    depositNeedsHolding,
     withdrawDisabled,
     withdrawApprovalUnavailable,
     alerts,
@@ -680,6 +686,7 @@ export function ManagePositionContent({
     isLoading,
     isStaleData,
     ownerError,
+    loadFailed,
     retryOwner,
   } = useManagePage({
     accountId,
@@ -694,6 +701,10 @@ export function ManagePositionContent({
     revalidateOnFocus: !isInModalContext,
     externalOwner: isExternalOwner ? externalOwner : undefined,
   });
+  // Pay with pays with another token and says itself what is short: none of
+  // the deposit token held closes nothing there
+  const isDepositDisabled =
+    depositDisabled && !(Boolean(payWith) && depositNeedsHolding);
 
   const resolvedProtocolInfo = useMemo(() => {
     if (!protocolInfo) {
@@ -834,20 +845,19 @@ export function ManagePositionContent({
     IManagePositionFooterAction | undefined
   >(
     () =>
-      detailsUnavailable || isSwitchingProtocol
+      isSwitchingProtocol
         ? {
             text: switchLoadingActionLabel,
             onPress: () => {},
-            loading: !detailsUnavailable,
+            loading: true,
             disabled: true,
           }
         : undefined,
-    [detailsUnavailable, isSwitchingProtocol, switchLoadingActionLabel],
+    [isSwitchingProtocol, switchLoadingActionLabel],
   );
 
   // No-wallet CTA takes priority; otherwise the switch-loading state (if any).
   const footerAction =
-    (detailsUnavailable ? switchingFooterAction : undefined) ??
     noConnectedWalletFooterAction ??
     switchingFooterAction ??
     footerActionOverride;
@@ -980,7 +990,9 @@ export function ManagePositionContent({
       };
     }
 
-    if (!isBorrowType && historyAction) {
+    // History opens whether or not the server names it: the pending clock
+    // leads there too (EARN-22)
+    if (!isBorrowType) {
       return () => {
         BorrowNavigation.pushToStakingHistory(appNavigation, {
           accountId: earnAccount.accountId,
@@ -1018,17 +1030,23 @@ export function ManagePositionContent({
       // Immediately refresh pending transactions after operation
       void refreshPendingRef.current?.();
       onStakeWithdrawSuccess?.();
-      if (
-        withdrawOnly &&
-        onWithdrawn &&
-        info?.amount &&
-        (platformEnv.isDesktop || !info.isQueued)
-      ) {
+      const borrowDone = onBorrowDone ? getBorrowDoneInfo(info) : undefined;
+      if (borrowDone) {
+        onBorrowDone?.(borrowDone);
+        return;
+      }
+      // Every withdrawal, queued ones too, ends on the done view on every
+      // platform (12-06 Q2 rule 2)
+      if (withdrawOnly && onWithdrawn && info?.amount) {
         onWithdrawn({
           amount: info.amount,
+          receivedAmount: info.receivedAmount,
           tokenImageUri: info.logoURI || resolvedTokenImageUri,
+          providerLogoURI:
+            resolvedProtocolInfo?.providerDetail?.logoURI || undefined,
           symbol: info.symbol,
           isQueued: info.isQueued,
+          claimableAt: info.claimableAt,
           isShareAmount: info.isShareAmount,
         });
         return;
@@ -1044,11 +1062,13 @@ export function ManagePositionContent({
     [
       refreshManageData,
       onStakeWithdrawSuccess,
+      onBorrowDone,
       withdrawOnly,
       onWithdrawn,
       depositOnly,
       onDeposited,
       resolvedTokenImageUri,
+      resolvedProtocolInfo?.providerDetail?.logoURI,
       isInModalContext,
       appNavigation,
     ],
@@ -1093,61 +1113,47 @@ export function ManagePositionContent({
     return null;
   }, [alertsHolding, alerts, shouldShowWarning, warningElement]);
 
-  const renderScopedPage = (content: ReactElement) => {
-    if (!isExternalOwner) return content;
-    return (
-      <ExternalOwnerRetainedView
-        scopeKey={JSON.stringify([
-          accountId,
-          indexedAccountId,
-          networkId,
-          symbol,
-          provider,
-          vault,
-          type,
-          marketAddress,
-          reserveAddress,
-        ])}
-        ownerToken={externalOwner.ownerToken}
-        pending={
-          !externalOwner.isReady ||
-          isStaleData ||
-          ownerError ||
-          (isLoading && !managePageData)
-        }
-        pendingContent={ownerError ? content : <Spinner />}
-      >
-        {content}
-      </ExternalOwnerRetainedView>
-    );
-  };
-
   if (ownerError) {
-    return renderScopedPage(
-      <EarnAccountMarketsError
-        testID="earn-manage-owner-retry"
-        onRetry={async () => {
-          await retryOwner();
-        }}
-      />,
+    return (
+      <YStack px="$5">
+        <EarnAccountMarketsError
+          testID="earn-manage-owner-retry"
+          onRetry={async () => {
+            await retryOwner();
+          }}
+        />
+      </YStack>
+    );
+  }
+
+  // A read that failed offers Retry, rather than the no-address warning
+  if (loadFailed && !managePageData && !isLoading) {
+    return (
+      <YStack px="$5">
+        <EarnAccountMarketsError
+          testID="earn-manage-load-retry"
+          onRetry={async () => {
+            await refreshManageData();
+          }}
+        />
+      </YStack>
     );
   }
 
   if (isLoading && !managePageData) {
     if (isSpecialManage) {
-      return renderScopedPage(
+      return (
         <SpecialManageSectionShell
           fallbackTokenImageUri={fallbackTokenImageUri}
           symbol={symbol}
           isInModalContext={isInModalContext}
-        />,
+        />
       );
     }
 
-    return renderScopedPage(
+    return (
       <ManageSectionShell
         type={type}
-        symbol={symbol}
         defaultTab={defaultTab}
         isPendleProvider={
           getEarnProtocol(provider).getStakePresentation().transactionLayout ===
@@ -1161,10 +1167,12 @@ export function ManagePositionContent({
         liftsHeaderControls={
           Boolean(onHeaderRightChange) && Boolean(depositOnly || withdrawOnly)
         }
+        onHeaderRightChange={onHeaderRightChange}
         hidesTabLine={hidesTabLine}
         hasProtocolSwitch={Boolean(stakeProtocolSwitchConfig)}
         isInModalContext={isInModalContext}
-      />,
+        initialAmount={initialAmount}
+      />
     );
   }
 
@@ -1173,10 +1181,10 @@ export function ManagePositionContent({
     'market'
   ) {
     if (shouldShowWarning && warningElement) {
-      return renderScopedPage(<YStack px="$5">{warningElement}</YStack>);
+      return <YStack px="$5">{warningElement}</YStack>;
     }
 
-    return renderScopedPage(
+    return (
       <ManagePageV2Content
         networkId={networkId}
         symbol={symbol}
@@ -1189,8 +1197,8 @@ export function ManagePositionContent({
         fallbackTokenImageUri={resolvedTokenImageUri}
         protocolInfo={resolvedProtocolInfo}
         earnAccount={earnAccount ?? undefined}
-        depositDisabled={detailsUnavailable || depositDisabled}
-        withdrawDisabled={detailsUnavailable || withdrawDisabled}
+        depositDisabled={isDepositDisabled}
+        withdrawDisabled={withdrawDisabled}
         stakeBeforeFooter={stakeBeforeFooter}
         withdrawBeforeFooter={withdrawBeforeFooter}
         footerActionOverride={footerAction}
@@ -1208,7 +1216,13 @@ export function ManagePositionContent({
         showApyDetail={showApyDetail}
         ongoingValidator={ongoingValidator}
         managePageData={managePageData}
-      />,
+        // One side alone where the window is for one (12-11): the Deposit
+        // window buys, and Sell early opens from the position it sells
+        depositOnly={depositOnly}
+        withdrawOnly={withdrawOnly}
+        onHeaderRightChange={onHeaderRightChange}
+        hidesTabLine={hidesTabLine}
+      />
     );
   }
 
@@ -1218,13 +1232,13 @@ export function ManagePositionContent({
     // Show warnings that still require explicit remediation, such as BTC-only
     // firmware on unsupported networks or connected wallets missing an address.
     if (shouldShowWarning && warningElement) {
-      return renderScopedPage(<YStack px="$5">{warningElement}</YStack>);
+      return <YStack px="$5">{warningElement}</YStack>;
     }
     if (!managePageData?.holdings && !noConnectedWalletFooterAction) {
-      return renderScopedPage(<></>);
+      return <></>;
     }
 
-    return renderScopedPage(
+    return (
       <USDEManageContent
         managePageData={managePageData}
         networkId={networkId}
@@ -1243,13 +1257,13 @@ export function ManagePositionContent({
         beforeFooter={specialBeforeFooter}
         footerActionOverride={footerAction}
         fallbackTokenImageUri={fallbackTokenImageUri}
-      />,
+      />
     );
   }
 
   // ADA special rendering (Stakefish provider)
   if (isADAManage) {
-    return renderScopedPage(
+    return (
       <AdaManageContent
         managePageData={managePageData}
         networkId={networkId}
@@ -1269,15 +1283,14 @@ export function ManagePositionContent({
         stakeTag={resolvedProtocolInfo?.stakeTag}
         onIndicatorRefresh={refreshManageData}
         onRefreshPendingRef={refreshPendingRef}
-      />,
+      />
     );
   }
 
   // Normal deposit/withdraw rendering
-  return renderScopedPage(
+  return (
     <NormalManageContent
-      onGuideDepositSubmitted={onGuideDepositSubmitted}
-      actionsBlocked={detailsUnavailable || isSwitchingProtocol}
+      actionsBlocked={isSwitchingProtocol}
       withdrawApprovalUnavailable={withdrawApprovalUnavailable}
       networkId={networkId}
       symbol={symbol}
@@ -1290,8 +1303,8 @@ export function ManagePositionContent({
       fallbackTokenImageUri={resolvedTokenImageUri}
       protocolInfo={resolvedProtocolInfo}
       earnAccount={earnAccount ?? undefined}
-      depositDisabled={detailsUnavailable || depositDisabled}
-      withdrawDisabled={detailsUnavailable || withdrawDisabled}
+      depositDisabled={isDepositDisabled}
+      withdrawDisabled={withdrawDisabled}
       stakeBeforeFooter={stakeBeforeFooter}
       withdrawBeforeFooter={withdrawBeforeFooter}
       footerActionOverride={footerAction}
@@ -1321,6 +1334,6 @@ export function ManagePositionContent({
       utm={utm}
       ongoingValidator={ongoingValidator}
       managePageData={managePageData}
-    />,
+    />
   );
 }

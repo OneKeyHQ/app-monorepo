@@ -22,6 +22,12 @@ const diagnosticErrorCodes = new Set([
 const localAttemptId =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
+// The design the screen showed, on the Earn funnel events: D in the window
+// (non-native, 768 px and wider), P on native and in narrower windows. A
+// non-native platform can show either, so the platform alone can't tell
+// them apart (12-06, PHONE-BUILD-PLAN §5 Q7)
+export type IEarnAnalyticsLayout = 'D' | 'P';
+
 export class PageScene extends BaseScene {
   // OK-59196: first-trade risk disclaimer tracking
   @LogToServer()
@@ -57,14 +63,17 @@ export class PageScene extends BaseScene {
   public staking({
     token,
     stakingProtocol,
+    layout,
   }: {
     token?: IToken;
     stakingProtocol: string;
+    layout?: IEarnAnalyticsLayout;
   }) {
     return {
       tokenSymbol: token?.symbol,
       tokenAddress: token?.address,
       stakingProtocol,
+      layout,
     };
   }
 
@@ -73,21 +82,24 @@ export class PageScene extends BaseScene {
   public unstaking({
     token,
     stakingProtocol,
+    layout,
   }: {
     token?: IToken;
     stakingProtocol: string;
+    layout?: IEarnAnalyticsLayout;
   }) {
     return {
       tokenSymbol: token?.symbol,
       tokenAddress: token?.address,
       stakingProtocol,
+      layout,
     };
   }
 
   @LogToServer()
   @LogToLocal()
-  public enterEarn() {
-    return {};
+  public enterEarn(params?: { layout?: IEarnAnalyticsLayout }) {
+    return { ...params };
   }
 
   @LogToServer()
@@ -95,15 +107,23 @@ export class PageScene extends BaseScene {
   public earnModeSwitch(params: {
     mode: 'earn' | 'borrow';
     switchType: 'default' | 'tap' | 'swipe';
+    layout?: IEarnAnalyticsLayout;
   }) {
     return params;
   }
 
   @LogToServer()
   @LogToLocal()
-  public selectAsset({ tokenSymbol }: { tokenSymbol: string }) {
+  public selectAsset({
+    tokenSymbol,
+    layout,
+  }: {
+    tokenSymbol: string;
+    layout?: IEarnAnalyticsLayout;
+  }) {
     return {
       tokenSymbol,
+      layout,
     };
   }
 
@@ -112,13 +132,16 @@ export class PageScene extends BaseScene {
   public selectProvider({
     network,
     stakeProvider,
+    layout,
   }: {
     network: string;
     stakeProvider: string;
+    layout?: IEarnAnalyticsLayout;
   }) {
     return {
       network,
       stakeProvider,
+      layout,
     };
   }
 

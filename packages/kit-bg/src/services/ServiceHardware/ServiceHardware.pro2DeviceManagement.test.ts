@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Jest mock functions do not use this binding. */
+// oxlint-disable-next-line no-restricted-imports -- The test needs SDK event constants for its mock.
 import { DEVICE, LOG_EVENT, UI_EVENT, UI_REQUEST } from '@onekeyfe/hd-core';
 import { EDeviceType, EFirmwareType } from '@onekeyfe/hd-shared';
 import { DeviceSessionPinType } from '@onekeyfe/hd-transport';
@@ -1729,7 +1730,7 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
         device: {
           connectId: 'PRO2_USB',
           deviceType: EDeviceType.Pro2,
-          features: { mode: 'normal' },
+          features: { mode: 'normal', deviceId: 'PRO2_DEVICE_ID' },
         },
       },
     });
@@ -1747,8 +1748,14 @@ describe('ServiceHardware SDK DeviceState synchronization', () => {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+    expect(getDeviceByQueryMock).toHaveBeenCalledTimes(1);
+    expect(getDeviceByQueryMock).toHaveBeenCalledWith({
+      connectId: 'PRO2_USB',
+      featuresDeviceId: 'PRO2_DEVICE_ID',
+    });
     expect(setHardwareUiStateMock).not.toHaveBeenCalled();
 
+    expect(resolvePinDevice).toBeDefined();
     resolvePinDevice?.({
       connectId: 'PRO2_USB',
       deviceType: EDeviceType.Pro2,

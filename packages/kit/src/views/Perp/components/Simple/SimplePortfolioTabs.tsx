@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import { SizableText, Skeleton, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IPerpSimplePortfolioTab } from '@onekeyhq/shared/src/routes/perp';
 
@@ -11,81 +11,86 @@ export function SimplePortfolioTabs({
   positionCount,
   orderCount,
   testIDPrefix,
+  entry,
   initialTab,
   children,
-  renderHeaderAction,
 }: {
-  positionCount: number;
+  // Undefined preserves a previously visible tab until its snapshot arrives.
+  positionCount: number | undefined;
   orderCount: number;
   testIDPrefix: string;
+  // Split view replaces params even when reopening the same coin and tab.
+  entry?: object;
   initialTab?: IPerpSimplePortfolioTab;
   children: (tab: IPerpSimplePortfolioTab) => ReactNode;
-  renderHeaderAction?: (tab: IPerpSimplePortfolioTab) => ReactNode;
 }) {
   const intl = useIntl();
-  const [selectedTab, setSelectedTab] = useState<
-    IPerpSimplePortfolioTab | undefined
-  >(initialTab);
+  const [selection, setSelection] = useState<{
+    entry: typeof entry;
+    tab: IPerpSimplePortfolioTab;
+  }>();
+  const selectedTab =
+    selection && selection.entry === entry ? selection.tab : initialTab;
+  // Both callers key the tabs by account. Remember only whether a position
+  // was visible, never its stale values or actions.
+  const hadPositions = useRef(false);
+  useLayoutEffect(() => {
+    if (positionCount !== undefined) hadPositions.current = positionCount > 0;
+  }, [positionCount]);
   const counts = { positions: positionCount, orders: orderCount };
-  const tabs = (['positions', 'orders'] as const).filter(
-    (tab) => counts[tab] > 0,
+  const tabs = (['positions', 'orders'] as const).filter((tab) =>
+    counts[tab] === undefined ? hadPositions.current : counts[tab] > 0,
   );
   const activeTab =
     selectedTab && tabs.includes(selectedTab) ? selectedTab : tabs[0];
   if (!activeTab) return null;
   return (
     <YStack gap="$3">
-      <XStack alignItems="center" gap="$2">
-        <XStack
-          flex={1}
-          gap="$5"
-          alignItems="center"
-          accessibilityRole="tablist"
-          flexWrap="wrap"
-        >
-          {tabs.map((tab) => (
-            <XStack
-              key={tab}
-              testID={`${testIDPrefix}-${tab}-tab`}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === tab }}
-              alignItems="center"
-              gap="$2"
-              minHeight={44}
-              cursor="pointer"
-              onPress={() => setSelectedTab(tab)}
+      <XStack
+        gap="$5"
+        alignItems="center"
+        accessibilityRole="tablist"
+        flexWrap="wrap"
+      >
+        {tabs.map((tab) => (
+          <XStack
+            key={tab}
+            testID={`${testIDPrefix}-${tab}-tab`}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === tab }}
+            alignItems="center"
+            gap="$2"
+            minHeight={44}
+            cursor="pointer"
+            onPress={() => setSelection({ entry, tab })}
+          >
+            <SizableText
+              size="$headingLg"
+              color={activeTab === tab ? '$text' : '$textSubdued'}
             >
-              <SizableText
-                size="$headingLg"
-                color={activeTab === tab ? '$text' : '$textSubdued'}
-              >
-                {intl.formatMessage({
-                  id:
-                    tab === 'positions'
-                      ? ETranslations.perp_position_title
-                      : ETranslations.perp_open_orders_title,
-                })}
-              </SizableText>
-              <SizableText
-                size="$bodyMd"
-                color={activeTab === tab ? '$text' : '$textSubdued'}
-              >
-                {counts[tab]}
-              </SizableText>
-            </XStack>
-          ))}
-        </XStack>
-        {renderHeaderAction?.(activeTab)}
+              {intl.formatMessage({
+                id:
+                  tab === 'positions'
+                    ? ETranslations.perp_position_title
+                    : ETranslations.perp_open_orders_title,
+              })}
+            </SizableText>
+            <SizableText
+              size="$bodyMd"
+              color={activeTab === tab ? '$text' : '$textSubdued'}
+            >
+              {counts[tab] ?? '--'}
+            </SizableText>
+          </XStack>
+        ))}
       </XStack>
-      {tabs.map((tab) => (
-        <YStack
-          key={tab}
-          gap="$3"
-          display={activeTab === tab ? 'flex' : 'none'}
-        >
-          {children(tab)}
-        </YStack>
-      ))}
+      <YStack key={activeTab} gap="$3">
+        {activeTab === 'positions' && positionCount === undefined ? (
+          <Skeleton height={72} borderRadius="$6" />
+        ) : (
+          children(activeTab)
+        )}
+      </YStack>
     </YStack>
   );
 }

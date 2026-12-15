@@ -32,6 +32,7 @@ import {
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { s } from '@onekeyhq/components/src/utils/scale';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { EarnTestIDs } from '@onekeyhq/kit/src/views/Earn/testIDs';
 import { EarnIcon } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnIcon';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
@@ -48,7 +49,6 @@ import type {
   IEarnProtocolIntroLooseIcon,
   IEarnProtocolIntroMetric,
   IEarnProtocolIntroSocialLink,
-  IEarnProtocolIntroTag,
   IEarnProtocolIntroTeam,
   IEarnProtocolIntroTeamMember,
   IEarnProtocolIntroText,
@@ -157,13 +157,6 @@ function getProtocolLogoURI(
     .find((key) => (key ? protocolLogoFallbackMap[key] : undefined));
 
   return fallbackKey ? protocolLogoFallbackMap[fallbackKey] : undefined;
-}
-
-function getTagText(tag?: IEarnProtocolIntroTag) {
-  if (!tag || typeof tag === 'string' || 'text' in tag) {
-    return tag as IEarnProtocolIntroText | undefined;
-  }
-  return tag.tag || tag.title;
 }
 
 function getMetricValue(metric?: IEarnProtocolIntroMetric) {
@@ -348,8 +341,6 @@ function hasProtocolIntroItemContent(item: IEarnProtocolIntroItem) {
     hasText(getItemTitle(item)) ||
     hasText(item.name) ||
     hasText(item.description) ||
-    (!platformEnv.isDesktop &&
-      item.tags?.some((tag) => hasText(getTagText(tag)))) ||
     item.metrics?.some((metric) => hasText(getMetricValue(metric))) ||
     item.stats?.some((metric) => hasText(getMetricValue(metric))) ||
     hasText(item.tvl) ||
@@ -473,6 +464,9 @@ export function ExpandableDescription({
   const containerRef = useRef<IElement>(null);
   const description = getText(text) || '';
   const color = toEarnText(text)?.color || '$textSubdued';
+  // Focus handling, roles and the toggle's own line are web parts; the rest
+  // (Expand and Collapse, the measured preview) is the same on every platform
+  const isWeb = !platformEnv.isNative;
   const [measurement, setMeasurement] = useState({
     description,
     expanded: false,
@@ -499,7 +493,7 @@ export function ExpandableDescription({
       const { height, width } = event.nativeEvent.layout;
       const container = containerRef.current;
       if (
-        platformEnv.isDesktop &&
+        isWeb &&
         height <= DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES + 1 &&
         typeof HTMLElement !== 'undefined' &&
         container instanceof HTMLElement &&
@@ -515,7 +509,7 @@ export function ExpandableDescription({
           : prev,
       );
     },
-    [description, testID],
+    [description, isWeb, testID],
   );
 
   const handleToggle = useCallback(
@@ -530,18 +524,15 @@ export function ExpandableDescription({
 
   const maxVisibleHeight = DESCRIPTION_LINE_HEIGHT * DESCRIPTION_MAX_LINES + 1;
   const hasOverflow = fullHeight > maxVisibleHeight;
-  let toggleLabel = ETranslations.global_more;
-  if (platformEnv.isDesktop) {
-    toggleLabel = expanded
-      ? ETranslations.global_collapse
-      : ETranslations.global_expand;
-  }
+  const toggleLabel = expanded
+    ? ETranslations.global_collapse
+    : ETranslations.global_expand;
   const expandText = intl.formatMessage({ id: ETranslations.global_expand });
   const fitKey = JSON.stringify([
     description,
     fullHeight,
     measurement.width,
-    platformEnv.isDesktop ? expandText : '',
+    expandText,
   ]);
   const [fit, setFit] = useState({
     key: fitKey,
@@ -598,8 +589,12 @@ export function ExpandableDescription({
   if (!description) {
     return null;
   }
-  const showToggle = hasOverflow && (!expanded || platformEnv.isDesktop);
-  const toggleControl = showToggle ? (
+  // Web holds the preview unclamped, the toggle on a line of its own, until
+  // the shortened text is known to fit with it inline; native keeps its three
+  // lines meanwhile, as its clamp cannot drop a nested toggle onto a new line
+  const holdsToggleApart =
+    isWeb && hasOverflow && (!currentFit.ready || currentFit.separate);
+  const toggleControl = hasOverflow ? (
     <SizableText
       testID={testID}
       size="$bodyMd"
@@ -607,17 +602,11 @@ export function ExpandableDescription({
       color={color}
       textDecorationLine="underline"
       cursor="pointer"
-      display={
-        platformEnv.isDesktop && (!currentFit.ready || currentFit.separate)
-          ? 'block'
-          : undefined
-      }
-      role={platformEnv.isDesktop ? 'button' : undefined}
-      aria-expanded={platformEnv.isDesktop ? expanded : undefined}
+      display={holdsToggleApart ? 'block' : undefined}
+      role={isWeb ? 'button' : undefined}
+      aria-expanded={isWeb ? expanded : undefined}
       onPress={handleToggle}
-      {...buildKeyboardPressProps(
-        platformEnv.isDesktop ? handleToggle : undefined,
-      )}
+      {...buildKeyboardPressProps(handleToggle)}
     >
       {intl.formatMessage({ id: toggleLabel })}
     </SizableText>
@@ -626,9 +615,9 @@ export function ExpandableDescription({
   return (
     <YStack
       ref={containerRef}
-      tabIndex={platformEnv.isDesktop ? -1 : undefined}
+      tabIndex={isWeb ? -1 : undefined}
       focusVisibleStyle={
-        platformEnv.isDesktop
+        isWeb
           ? {
               outlineColor: '$focusRing',
               outlineWidth: 2,
@@ -648,20 +637,15 @@ export function ExpandableDescription({
         lineHeight={DESCRIPTION_LINE_HEIGHT}
         color={color}
         numberOfLines={
-          expanded ||
-          (platformEnv.isDesktop &&
-            hasOverflow &&
-            (!currentFit.ready || currentFit.separate))
-            ? undefined
-            : DESCRIPTION_MAX_LINES
+          expanded || holdsToggleApart ? undefined : DESCRIPTION_MAX_LINES
         }
       >
         {expanded || !hasOverflow
-          ? `${description}${expanded && hasOverflow && platformEnv.isDesktop ? ' ' : ''}`
+          ? `${description}${expanded && hasOverflow ? ' ' : ''}`
           : `${truncatedText}… `}
         {toggleControl}
       </SizableText>
-      {platformEnv.isDesktop && hasOverflow && !currentFit.ready ? (
+      {hasOverflow && !currentFit.ready ? (
         <YStack
           key={`${fitKey}:${currentFit.extraTrim}`}
           testID={EarnTestIDs.protocolIntroDescriptionFitMeasure}
@@ -865,56 +849,24 @@ function ProtocolTabs({
   );
 }
 
+// The keyword tags the server sends are not drawn on any layout (11-27)
 function DescriptionBlock({ item }: { item: IEarnProtocolIntroItem }) {
-  const tags = useMemo(
-    () => (item.tags ?? []).map(getTagText).filter(hasText),
-    [item.tags],
-  );
-
-  const showTags = !platformEnv.isDesktop && tags.length > 0;
-  if (!hasText(item.description) && !showTags) {
+  if (!hasText(item.description)) {
     return null;
   }
-
   return (
-    <YStack gap="$3">
-      {hasText(item.description) ? (
-        <ExpandableDescription
-          text={item.description as IEarnProtocolIntroText}
-        />
-      ) : null}
-      {showTags ? (
-        <XStack gap="$2" flexWrap="wrap">
-          {tags.map((tag, index) => (
-            <XStack
-              key={`${getText(tag) || 'tag'}-${index}`}
-              minWidth="$9"
-              px="$2"
-              py="$0.5"
-              borderRadius="$1"
-              bg="$bgStrong"
-              jc="center"
-            >
-              <EarnText
-                text={toEarnText(tag)}
-                size="$bodySmMedium"
-                color="$textSubdued"
-              />
-            </XStack>
-          ))}
-        </XStack>
-      ) : null}
-    </YStack>
+    <ExpandableDescription text={item.description as IEarnProtocolIntroText} />
   );
 }
 
 function MetricCell({ metric }: { metric: IEarnProtocolIntroMetric }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   return (
     <YStack
       flexBasis="50%"
       $gtMd={{ flexBasis: '33.33%' }}
       pr="$2"
-      gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+      gap={isDesktopDesign ? '$2' : '$1.5'}
     >
       <EarnText
         text={toEarnText(metric.title)}
@@ -1360,6 +1312,7 @@ function PreviewCell({
   imageUrl,
   fallbackIcon,
   fallbackAuditIcon,
+  fullRow = false,
   onPress,
 }: {
   title?: IEarnProtocolIntroText;
@@ -1368,18 +1321,21 @@ function PreviewCell({
   imageUrl?: string | null;
   fallbackIcon?: IKeyOfIcons;
   fallbackAuditIcon?: boolean;
+  // A row of its own, for a value too long for half of one
+  fullRow?: boolean;
   onPress: () => void;
 }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   if (!hasText(title) || !hasText(value)) {
     return null;
   }
 
   return (
     <YStack
-      flexBasis="50%"
-      $gtMd={{ flexBasis: '33.33%' }}
+      flexBasis={fullRow ? '100%' : '50%'}
+      $gtMd={fullRow ? undefined : { flexBasis: '33.33%' }}
       pr="$2"
-      gap={platformEnv.isDesktop ? '$2' : '$1.5'}
+      gap={isDesktopDesign ? '$2' : '$1.5'}
     >
       <EarnText text={toEarnText(title)} size="$bodyMd" color="$textSubdued" />
       <XStack
@@ -1388,15 +1344,13 @@ function PreviewCell({
         minWidth={0}
         cursor="pointer"
         onPress={onPress}
-        role={platformEnv.isDesktop ? 'button' : undefined}
+        role={isDesktopDesign ? 'button' : undefined}
         aria-label={
-          platformEnv.isDesktop
+          isDesktopDesign
             ? `${getText(title)}: ${getText(value)}${count > 1 ? `, +${count - 1}` : ''}`
             : undefined
         }
-        {...buildKeyboardPressProps(
-          platformEnv.isDesktop ? onPress : undefined,
-        )}
+        {...buildKeyboardPressProps(onPress)}
       >
         <PreviewCellIcon
           imageUrl={imageUrl}
@@ -1435,6 +1389,7 @@ function ProtocolFactsGrid({
   onShowAudits: () => void;
 }) {
   const visibleMetrics = useVisibleMetrics(item);
+  const isDesktopDesign = useIsEarnDesktopDesign();
 
   const teamMembers = getTeamMembers(team).filter((member) =>
     hasText(getMemberName(member)),
@@ -1467,6 +1422,38 @@ function ProtocolFactsGrid({
     return null;
   }
 
+  const teamCell = (
+    <PreviewCell
+      key="team"
+      title={team?.title || team?.button?.data?.title}
+      value={getMemberName(firstTeamMember)}
+      imageUrl={getMemberAvatar(firstTeamMember)}
+      fallbackIcon="UserAvatarFallbackColored"
+      count={teamMembers.length || (team?.items?.length ?? 0)}
+      fullRow={!isDesktopDesign}
+      onPress={onShowTeam}
+    />
+  );
+  const investorsCell = (
+    <PreviewCell
+      key="investors"
+      title={investors?.title || investors?.button?.data?.title}
+      value={getInvestorTitle(firstInvestorRound)}
+      count={investorsRounds.length || (investors?.items?.length ?? 0)}
+      onPress={onShowInvestors}
+    />
+  );
+  const auditsCell = (
+    <PreviewCell
+      key="audits"
+      title={audits?.title || audits?.button?.data?.title}
+      value={getAuditTitle(firstAudit)}
+      imageUrl={firstAudit?.auditorLogoUrl || firstAudit?.logoURI}
+      fallbackAuditIcon
+      count={auditItems.length || (audits?.items?.length ?? 0)}
+      onPress={onShowAudits}
+    />
+  );
   return (
     <XStack flexWrap="wrap" py="$3" rowGap="$6">
       {visibleMetrics.map((metric, index) => (
@@ -1475,28 +1462,11 @@ function ProtocolFactsGrid({
           metric={metric}
         />
       ))}
-      <PreviewCell
-        title={team?.title || team?.button?.data?.title}
-        value={getMemberName(firstTeamMember)}
-        imageUrl={getMemberAvatar(firstTeamMember)}
-        fallbackIcon="UserAvatarFallbackColored"
-        count={teamMembers.length || (team?.items?.length ?? 0)}
-        onPress={onShowTeam}
-      />
-      <PreviewCell
-        title={investors?.title || investors?.button?.data?.title}
-        value={getInvestorTitle(firstInvestorRound)}
-        count={investorsRounds.length || (investors?.items?.length ?? 0)}
-        onPress={onShowInvestors}
-      />
-      <PreviewCell
-        title={audits?.title || audits?.button?.data?.title}
-        value={getAuditTitle(firstAudit)}
-        imageUrl={firstAudit?.auditorLogoUrl || firstAudit?.logoURI}
-        fallbackAuditIcon
-        count={auditItems.length || (audits?.items?.length ?? 0)}
-        onPress={onShowAudits}
-      />
+      {/* The phone puts Audits first and gives the team lead's name a row of
+          its own (P sparkProtocol, 12-01); the desktop keeps three columns */}
+      {isDesktopDesign
+        ? [teamCell, investorsCell, auditsCell]
+        : [auditsCell, investorsCell, teamCell]}
     </XStack>
   );
 }

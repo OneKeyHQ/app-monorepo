@@ -15,6 +15,7 @@
  */
 import { OneKeyLocalError } from '../../errors';
 import { IndexedDBPromised } from '../../IndexedDBPromised';
+import resetUtils from '../../utils/resetUtils';
 
 import type { IDisplaySnapshotStorageSyncBackend } from './types';
 
@@ -86,6 +87,13 @@ function getDatabase() {
   return databasePromise;
 }
 
+// No record may enter the map or the write queue while the store is being
+// cleared or an app reset is in progress (as on native): a late response
+// would otherwise write a wiped wallet's data back after the reset cleared it.
+function isWriteBlocked() {
+  return isClearing || resetUtils.isSnapshotWriteSuspended();
+}
+
 function armFlushTimer(delayMs: number) {
   if (flushTimer) {
     return;
@@ -97,7 +105,7 @@ function armFlushTimer(delayMs: number) {
 }
 
 function scheduleFlush(key: string) {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   dirtyKeys.add(key);
@@ -311,7 +319,7 @@ export function flushUiSnapshotStoreNow(): Promise<boolean> {
 /** Load what the last session wrote. Later writes win: priming must not
  *  clobber a value this session has already produced. */
 export function primeWebUiSnapshotStore(entries: Iterable<[string, string]>) {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   const map = getMap();
@@ -389,7 +397,7 @@ export function readUiSnapshotMeta(key: string): string | undefined {
 }
 
 export function writeUiSnapshotMeta(key: string, value: string): void {
-  if (isClearing) {
+  if (isWriteBlocked()) {
     return;
   }
   const recordKey = buildUiSnapshotRecordKey(UI_SNAPSHOT_META_NAMESPACE, key);
@@ -455,14 +463,14 @@ export function createWebUiSnapshotSyncBackend(
 ): IDisplaySnapshotStorageSyncBackend {
   const recordKey = (key: string) => buildUiSnapshotRecordKey(namespace, key);
   const write = (key: string, value: string) => {
-    if (isClearing) {
+    if (isWriteBlocked()) {
       return;
     }
     getMap().set(key, value);
     scheduleFlush(key);
   };
   const drop = (key: string) => {
-    if (isClearing) {
+    if (isWriteBlocked()) {
       return;
     }
     getMap().delete(key);

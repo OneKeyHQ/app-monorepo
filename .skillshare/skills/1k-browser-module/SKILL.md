@@ -1,6 +1,6 @@
 ---
 name: 1k-browser-module
-description: OneKey Browser/Discovery development for WebView tabs, bookmarks, history, search, URL risk checks, DApp connections, and JSBridge behavior.
+description: "Discovery/MultiTabBrowser: WebView tabs, bookmarks, history, search, URL risk, DApp JSBridge."
 allowed-tools: Read, Grep, Glob
 ---
 
@@ -35,12 +35,3 @@ Use this for desktop/mobile Discovery Browser and MultiTabBrowser work: WebView 
 - Do not clear shared Electron webview session cache from per-tab cleanup; webviews share `partition="persist:onekey"`.
 - Do not pass secrets, raw clipboard text, or unbounded payloads through modal params or `defaultLogger`.
 - For analytics changes, also use `/1k-analytics`.
-
-## Related Skills
-
-- `/1k-cross-platform` - Platform suffixes.
-- `/1k-state-management` - Jotai atoms.
-- `/1k-feature-guides` - Routes/modals.
-- `/1k-i18n` - Translations.
-- `/1k-analytics` - Discovery logging.
-- `/1k-performance` - WebView/tab/list performance.

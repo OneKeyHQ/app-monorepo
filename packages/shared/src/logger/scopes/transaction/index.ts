@@ -3,6 +3,7 @@ import { EScopeName } from '../../types';
 
 import { CoinSelectScene } from './scenes/coinselect';
 import { FindAddressScene } from './scenes/findAddress';
+import { HistoryScene } from './scenes/history';
 import { ReceiveScene } from './scenes/receive';
 import { SendScene } from './scenes/send';
 
@@ -16,4 +17,6 @@ export class TransactionScope extends BaseScope {
   coinSelect = this.createScene('coinSelect', CoinSelectScene);
 
   findAddress = this.createScene('findAddress', FindAddressScene);
+
+  history = this.createScene('history', HistoryScene);
 }

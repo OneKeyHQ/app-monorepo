@@ -90,6 +90,11 @@ import {
 } from '../../../states/jotai/contexts/accountSelector';
 import { deferHeavyWorkUntilUIIdle } from '../../../utils/deferHeavyWork';
 import { NetworkUnsupportedWarning } from '../../Staking/components/ProtocolDetails/NetworkUnsupportedWarning';
+import {
+  HistoryFilterAppliedRow,
+  HistoryFilterBar,
+  HistoryFilterProvider,
+} from '../components/HistoryFilter';
 import { HomeHeaderGesture } from '../components/HomeHeaderGesture';
 import { HomeStickyHeaderContext } from '../components/HomeStickyHeaderContext';
 import { HomeSupportedWallet } from '../components/HomeSupportedWallet';
@@ -206,7 +211,13 @@ function HistoryTabNotificationAlertSlot() {
   if (focusedTab !== historyTabName) {
     return null;
   }
-  return <NotificationEnableAlert scene="txHistory" />;
+  return (
+    <>
+      <NotificationEnableAlert scene="txHistory" />
+      <HistoryFilterBar />
+      <HistoryFilterAppliedRow />
+    </>
+  );
 }
 
 function NoWalletContent({ tabBarHeight = 0 }: { tabBarHeight?: number }) {
@@ -1774,10 +1785,13 @@ function BaseHomePageView({
   }, [handleSwitchWalletHomeTab, refreshWalletList]);
 
   const homePageContent = useMemo(() => {
+    // The native tab bar overlays the scene on iOS and the floating Android
+    // bar, so these empty states center in what stays visible above it, as
+    // NoWalletContent does. Elsewhere the offset is undefined.
     if (accountNetworkNotSupported) {
       return (
         <YStack height="100%">
-          <Stack flex={1} justifyContent="center">
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             <NetworkUnsupportedWarning
               networkId={network?.id ?? ''}
               emptyStyle
@@ -1821,7 +1835,7 @@ function BaseHomePageView({
             accountId={activeAccount.dbAccount?.id}
             credentialId={localSecretEnvelopeCredentialId}
           />
-          <Stack flex={1} justifyContent="center">
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             {emptyAccountView}
           </Stack>
         </YStack>
@@ -1857,6 +1871,7 @@ function BaseHomePageView({
     network?.id,
     network?.isAllNetworks,
     tabs,
+    tabBarHeight,
   ]);
 
   const hasNoUsableWallet = accountUtils.hasNoUsableWallet({
@@ -2043,13 +2058,15 @@ function BaseHomePageView({
     return (
       <HomeTradeColumnDockedContext.Provider value={showTradeColumn}>
         <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
-          <Page fullPage testID={HomeTestIDs.page}>
-            {homePage}
-          </Page>
+          <HistoryFilterProvider sceneName={sceneName}>
+            <Page fullPage testID={HomeTestIDs.page}>
+              {homePage}
+            </Page>
+          </HistoryFilterProvider>
         </HomeStickyHeaderContext.Provider>
       </HomeTradeColumnDockedContext.Provider>
     );
-  }, [homePage, stickyHeaderCtx, showTradeColumn]);
+  }, [homePage, stickyHeaderCtx, showTradeColumn, sceneName]);
 }
 
 // The layout decision and the rendered header read the same token-list context.

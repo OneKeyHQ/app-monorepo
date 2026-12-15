@@ -16,6 +16,7 @@ import {
 
 export function SimpleMarketHeader({
   coin,
+  title,
   width,
   price,
   changeLabel,
@@ -26,6 +27,7 @@ export function SimpleMarketHeader({
   priceVisibility,
 }: {
   coin: string;
+  title?: string;
   width: number;
   price: string;
   changeLabel: string;
@@ -71,7 +73,7 @@ export function SimpleMarketHeader({
           y={titleOffset}
         >
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
-            {displayName}
+            {title ?? displayName}
           </SizableText>
           <PerpDexBadge
             dexLabel={dexLabel}

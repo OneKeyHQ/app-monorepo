@@ -371,7 +371,7 @@ test('checkFileHash rejects a missing file without mutating the OTA pointer', ()
       driveLetter: '',
       url: 'index.html',
     }),
-  ).toThrow('File index.html sha512 mismatch');
+  ).toThrow(/ENOENT/);
   expect(clearUpdateBundleData).not.toHaveBeenCalled();
 });
 
@@ -579,6 +579,40 @@ test('getMetadata reads metadata.json once and parses the verified buffer withou
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test.each(['EACCES', 'EPERM', 'EBUSY', 'EMFILE'])(
+  'exposes %s from a signed resource read while preserving the boolean check',
+  (code) => {
+    const filePath = createTempFile('signed resource');
+    const sha512 = crypto
+      .createHash('sha512')
+      .update('signed resource')
+      .digest('hex');
+    const fileName = path.basename(filePath);
+    const open = fs.openSync;
+    const spy = jest
+      .spyOn(fs, 'openSync')
+      .mockImplementation((file, ...args) => {
+        if (file === filePath)
+          throw Object.assign(new Error('fixture read failed'), { code });
+        return open(file, ...args);
+      });
+    try {
+      expect(() =>
+        readVerifiedBundleFile({
+          bundleDirPath: path.dirname(filePath),
+          metadata: { [fileName]: sha512 },
+          driveLetter: '',
+          url: fileName,
+        }),
+      ).toThrow(`Could not read bundle: ${code}`);
+      expect(checkFileSha512(filePath, sha512)).toBe(false);
+    } finally {
+      spy.mockRestore();
+      fs.unlinkSync(filePath);
+    }
+  },
+);
 
 test('readVerifiedBundleFile reads file once and returns the verified buffer', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-read-once-'));

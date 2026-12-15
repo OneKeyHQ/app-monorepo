@@ -1,6 +1,5 @@
 /* eslint-disable dot-notation */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
-import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -57,14 +56,17 @@ import {
 } from '@onekeyhq/shared/src/consts/appMenuConsts';
 import { DESKTOP_WEBVIEW_OVERLAY_PARTITION } from '@onekeyhq/shared/src/consts/desktopWebviewPartitions';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { makeIpcSafeError } from '@onekeyhq/shared/src/errors/utils/electronIpcError';
+import {
+  DESKTOP_API_UNTRUSTED_SENDER_MESSAGE,
+  makeIpcSafeError,
+} from '@onekeyhq/shared/src/errors/utils/electronIpcError';
 import { sanitizeTrezorThpModuleLogData } from '@onekeyhq/shared/src/hardware/trezorThpLogRedact';
 import { resolveDesktopCustomUAHeaders } from '@onekeyhq/shared/src/request/customUA';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import { isAllowedWebViewUrl } from '@onekeyhq/shared/src/utils/webViewUrlSafety';
 
 import { getDriveLetter, readVerifiedBundleFile } from './bundle';
-import { ipcMessageKeys } from './config';
+import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { ElectronTranslations, i18nText, initLocale } from './i18n';
 import { createBeforeQuitHandler } from './libs/appQuitHandlers';
 import {
@@ -127,6 +129,8 @@ import {
 import { openExternalUrl } from './libs/openExternalUrl';
 import {
   builtInDesktopShellUrl,
+  createOtaRecoveryState,
+  handleOtaVerificationFailure,
   rejectOtaBundle,
   selectDesktopOta,
 } from './libs/otaStartup';
@@ -180,7 +184,7 @@ import { destroyTrayManager, initTrayManager } from './tray/TrayManager';
 import { destroyTrayWindow, getTrayWindow } from './tray/trayWindow';
 
 import type { ICpuWatchdogReason } from './libs/cpuWatchdog';
-import type { IVerifiedDesktopOta } from './libs/otaStartup';
+import type { IOtaRecoveryState, IVerifiedDesktopOta } from './libs/otaStartup';
 import type { IpcMainLike } from '@onekeyfe/hwk-desktop-noble-ble';
 
 export type { IDesktopOpenUrlEventData } from './libs/deepLinkHandler';
@@ -341,6 +345,93 @@ const toggleFocusedWebViewDevTools = () => {
   target.toggleDevTools();
 };
 
+function getWalletShellWindow(): BrowserWindow | undefined {
+  const window =
+    globalThis.$desktopMainAppFunctions?.getSafelyBrowserWindow?.();
+  return window === getMainWindow() ? window : undefined;
+}
+
+function getFocusedWalletShellContents(window: BrowserWindow) {
+  if (window === getWalletShellWindow() && window.isFocused()) {
+    const contents = window.webContents;
+    if (!contents.isDevToolsFocused()) return contents;
+  }
+}
+
+function sendShellSelectAll(window: BrowserWindow, fromContextMenu: boolean) {
+  const contents = getFocusedWalletShellContents(window);
+  if (!contents) return;
+
+  const frame = contents.mainFrame;
+  if (
+    globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+      contents.id,
+      frame,
+      frame,
+    )
+  ) {
+    frame.send(ipcMessageKeys.EDIT_SELECT_ALL, fromContextMenu);
+  }
+}
+
+function selectAllInFocusedChildFrame(
+  window: BrowserWindow,
+  contextMenuFrame?: Electron.WebFrameMain,
+) {
+  const contents = getFocusedWalletShellContents(window);
+  if (!contents) return;
+
+  const frame = contents.focusedFrame;
+  if (
+    frame &&
+    !frame.detached &&
+    frame.parent &&
+    frame.top === contents.mainFrame &&
+    (!contextMenuFrame || frame === contextMenuFrame)
+  ) {
+    contents.selectAll();
+  }
+}
+
+function selectAllFromApplicationMenu(
+  _item: Electron.MenuItem,
+  invokedFromWindow: Electron.BaseWindow | undefined,
+) {
+  const walletWindow = getWalletShellWindow();
+  const window = BrowserWindow.getFocusedWindow();
+  if (
+    walletWindow === invokedFromWindow &&
+    walletWindow &&
+    window !== walletWindow
+  ) {
+    return;
+  }
+
+  if (window) {
+    const contents = window.webContents;
+    if (contents.isDevToolsFocused()) {
+      contents.devToolsWebContents?.selectAll();
+    } else if (window === walletWindow) {
+      sendShellSelectAll(window, false);
+    } else if (isMac) {
+      Menu.sendActionToFirstResponder('selectAll:');
+    } else {
+      contents.selectAll();
+    }
+  } else {
+    // Detached DevTools belonging to a webview have no focused BrowserWindow.
+    const inspected = electronWebContents
+      .getAllWebContents()
+      .find((contents) => contents.isDevToolsFocused());
+    const devTools = inspected?.devToolsWebContents;
+    if (devTools) {
+      devTools.selectAll();
+    } else if (isMac) {
+      Menu.sendActionToFirstResponder('selectAll:');
+    }
+  }
+}
+
 const initMenu = () => {
   const template = [
     {
@@ -431,8 +522,10 @@ const initMenu = () => {
           label: i18nText(ElectronTranslations.global_delete),
         },
         {
-          role: 'selectAll',
           label: i18nText(ElectronTranslations.menu_select_all),
+          accelerator: 'CmdOrCtrl+A',
+          registerAccelerator: false,
+          click: selectAllFromApplicationMenu,
         },
       ],
     },
@@ -548,7 +641,29 @@ const initMenu = () => {
     showSaveImageAs: true,
     showSearchWithGoogle: false,
     showLookUpSelection: false,
-    showSelectAll: true,
+    showSelectAll: false,
+    prepend: (actions, { frame, isEditable, editFlags }, window) => {
+      const walletWindow = getWalletShellWindow();
+      if (!walletWindow || walletWindow !== window)
+        return [actions.selectAll()];
+
+      if (frame?.parent) {
+        return [
+          {
+            ...actions.selectAll(),
+            click: () => selectAllInFocusedChildFrame(walletWindow, frame),
+          },
+        ];
+      }
+      return isEditable && editFlags.canSelectAll
+        ? [
+            {
+              ...actions.selectAll(),
+              click: () => sendShellSelectAll(walletWindow, true),
+            },
+          ]
+        : [];
+    },
     labels: {
       cut: i18nText(ElectronTranslations.menu_cut),
       copy: i18nText(ElectronTranslations.global_copy),
@@ -582,18 +697,24 @@ function quitOrMinimizeApp() {
   }
 }
 
-const emitter = new EventEmitter();
-const handleDeepLinkUrl = createDeepLinkHandler({
+const deepLinks = createDeepLinkHandler({
   logger,
-  getSafelyMainWindow,
-  showMainWindow,
-  getIsAppReady: () => isAppReady,
-  setAppReady: (ready) => {
-    isAppReady = ready;
+  getReadyWindow: () => {
+    const window = isAppReady ? getWalletShellWindow() : undefined;
+    if (!window) return undefined;
+    const contents = window.webContents;
+    const frame = contents.mainFrame;
+    return globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+      contents.id,
+      frame,
+      frame,
+    )
+      ? window
+      : undefined;
   },
-  hasMainWindow: () => Boolean(getMainWindow()),
-  emitter,
+  showMainWindow,
 });
+const { handleDeepLinkUrl } = deepLinks;
 
 function systemIdleHandler(setIdleTime: number, event: Electron.IpcMainEvent) {
   if (systemIdleInterval) {
@@ -656,14 +777,25 @@ const { softRestartRenderer, isSoftRestarting } = createSoftRestartRenderer({
   getProcessMas: () => process.mas,
 });
 
+function setRecoveryAsMainWindow(recoveryWindow: BrowserWindow) {
+  setMainWindow(recoveryWindow);
+  recoveryWindow.once('closed', () => {
+    if (getMainWindow() === recoveryWindow) {
+      setMainWindow(null);
+    }
+  });
+}
+
 async function createMainWindowImpl(opts?: {
   isSoftRestart?: boolean;
   otaRecoveryCount?: number;
+  otaRecovery?: IOtaRecoveryState;
 }) {
   await trezorBleWindowCleanup;
   if (bleQuitStarted) return null;
   const isSoftRestart = opts?.isSoftRestart ?? false;
   const otaRecoveryCount = opts?.otaRecoveryCount ?? 0;
+  const otaRecovery = opts?.otaRecovery ?? createOtaRecoveryState();
   // === Boot Recovery Check (must be first) ===
   // Runs for BOTH cold boots AND MAS soft restarts: a soft restart is a real
   // attempt to bring up the (newly installed) bundle, so it MUST count toward
@@ -713,17 +845,13 @@ async function createMainWindowImpl(opts?: {
     logger,
     appVersion: currentAppVersion,
     bootFailCount,
-    createRecoveryWindow,
+    createRecoveryWindow: () =>
+      createRecoveryWindow({ reason: 'boot-threshold' }),
   });
   bootFailCount = bootFailRecovery.bootFailCount;
   const recoveryWin = bootFailRecovery.recoveryWindow;
   if (recoveryWin) {
-    setMainWindow(recoveryWin);
-    recoveryWin.on('closed', () => {
-      if (getMainWindow() === recoveryWin) {
-        setMainWindow(null);
-      }
-    });
+    setRecoveryAsMainWindow(recoveryWin);
     return recoveryWin;
   }
 
@@ -733,6 +861,7 @@ async function createMainWindowImpl(opts?: {
       ? await selectDesktopOta({
           skipPending: otaRecoveryCount > 0,
           repairPendingOnly,
+          recovery: otaRecovery,
           forceBuiltin: otaRecoveryCount > store.MAX_OTA_HISTORY,
         })
       : undefined;
@@ -781,6 +910,7 @@ async function createMainWindowImpl(opts?: {
     minHeight: isDevServer ? undefined : minHeight / ratio,
     backgroundColor: getBackgroundColor(theme),
     webPreferences: {
+      additionalArguments: [WALLET_SHELL_PRELOAD_ARGUMENT],
       spellcheck: false,
       webviewTag: true,
       // Disabling origin checks breaks Turnstile child-frame commits in
@@ -923,7 +1053,10 @@ async function createMainWindowImpl(opts?: {
     clearTimeout(otaBootTimer);
     otaBootTimer = undefined;
   };
-  const recoverOta = (reason: string): boolean => {
+  const recoverOta = (
+    reason: string,
+    assetFailure?: { error: unknown },
+  ): boolean => {
     if (
       !ota ||
       getMainWindow() !== browserWindow ||
@@ -935,12 +1068,17 @@ async function createMainWindowImpl(opts?: {
     }
     if (otaWindowRetiring) return true;
     otaWindowRetiring = true;
+    isAppReady = false;
     stopOtaBootTimer();
     logger.warn('[OTA startup] retiring failed bundle', {
       bundleVersion: ota.bundle.bundleVersion,
       reason,
     });
-    rejectOtaBundle(ota.bundle);
+    if (assetFailure) {
+      handleOtaVerificationFailure(ota.bundle, assetFailure.error, otaRecovery);
+    } else {
+      rejectOtaBundle(ota.bundle);
+    }
     setImmediate(() => {
       if (
         getMainWindow() !== browserWindow ||
@@ -958,6 +1096,7 @@ async function createMainWindowImpl(opts?: {
       void createMainWindow({
         isSoftRestart: true,
         otaRecoveryCount: otaRecoveryCount + 1,
+        otaRecovery,
       })
         .catch((error) => {
           logger.error('[OTA startup] failed to recreate main window:', error);
@@ -977,7 +1116,11 @@ async function createMainWindowImpl(opts?: {
       if (!otaBootSucceeded) recoverOta('main document boot timed out');
     }, OTA_BOOT_TIMEOUT_MS);
   };
-  browserWindow.once('closed', stopOtaBootTimer);
+  const walletContentsId = browserWindow.webContents.id;
+  browserWindow.once('closed', () => {
+    stopOtaBootTimer();
+    deepLinks.retireWindow(walletContentsId, otaWindowRetiring);
+  });
 
   if (isMac) {
     browserWindow.once('ready-to-show', () => {
@@ -1066,13 +1209,24 @@ async function createMainWindowImpl(opts?: {
 
   const handleRenderProcessGone = createRenderProcessGoneHandler({
     state: mainRendererRecoveryState,
-    getSafelyBrowserWindow,
+    getSafelyBrowserWindow: () =>
+      getMainWindow() === browserWindow ? getSafelyBrowserWindow() : undefined,
     getAppShellUrl: () => src,
     isAppQuitStarted: () => appQuitStarted,
     isBleQuitStarted: () => bleQuitStarted,
     isSoftRestarting,
     setAppReady: (ready) => {
       isAppReady = ready;
+    },
+    onReloadLimitReached: (crashedWindow) => {
+      if (getMainWindow() !== crashedWindow) return;
+      const recoveryWindow = createRecoveryWindow({
+        reason: 'renderer-crash',
+        selectedOta: ota?.bundle,
+      });
+      setRecoveryAsMainWindow(recoveryWindow);
+      crashedWindow.destroy();
+      showMainWindow();
     },
   });
   browserWindow.webContents.on('render-process-gone', (event, details) => {
@@ -1138,17 +1292,17 @@ async function createMainWindowImpl(opts?: {
   browserWindow.webContents.on('dom-ready', () => {
     if (otaWindowRetiring || getMainWindow() !== browserWindow) return;
     logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
-    // Emit ready event first, so pending deep link handlers can execute
-    // before isAppReady is set to true (which affects the cache logic)
-    emitter.emit('ready');
     isAppReady = true;
+    deepLinks.deliver();
   });
 
   browserWindow.webContents.setWindowOpenHandler((details) => {
     if (isFloatingChartWindowRequest(details)) {
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: getFloatingChartWindowOptions(),
+        overrideBrowserWindowOptions: getFloatingChartWindowOptions(
+          details.features,
+        ),
       };
     }
     void openExternalUrl(details.url);
@@ -1179,6 +1333,30 @@ async function createMainWindowImpl(opts?: {
     }
   };
 
+  browserWindow.webContents.ipc.on(
+    ipcMessageKeys.EDIT_SELECT_ALL_IN_CHILD_FRAME,
+    (event) => {
+      if (
+        event.sender === browserWindow.webContents &&
+        isTrustedMainSender(event)
+      ) {
+        selectAllInFocusedChildFrame(browserWindow);
+      }
+    },
+  );
+
+  browserWindow.webContents.ipc.on(
+    ipcMessageKeys.ACK_DEEP_LINK_URL,
+    (event, deliveryId: unknown) => {
+      if (
+        event.sender === browserWindow.webContents &&
+        isTrustedMainSender(event)
+      ) {
+        deepLinks.acknowledge(walletContentsId, deliveryId);
+      }
+    },
+  );
+
   ipcMain.removeAllListeners(ipcMessageKeys.APP_READY);
   ipcMain.on(ipcMessageKeys.APP_READY, (event) => {
     if (!isTrustedMainSender(event)) {
@@ -1187,7 +1365,7 @@ async function createMainWindowImpl(opts?: {
     }
     isAppReady = true;
     logger.info('set isAppReady on ipcMain app/ready', isAppReady);
-    emitter.emit('ready');
+    deepLinks.deliver();
   });
 
   registerInfoHandlers(isDevServer, () => {
@@ -1390,9 +1568,7 @@ async function createMainWindowImpl(opts?: {
           '[DESKTOP_API_CALL] Rejected call from non-main renderer',
           senderId,
         );
-        throw new OneKeyLocalError(
-          'DESKTOP_API_CALL is only allowed from the main window',
-        );
+        throw new OneKeyLocalError(DESKTOP_API_UNTRUSTED_SENDER_MESSAGE);
       }
       const { module, method, params } = payload;
       if (!allowedModules.has(module)) {
@@ -1806,7 +1982,7 @@ async function createMainWindowImpl(opts?: {
               '[OTA startup] could not verify requested asset:',
               error,
             );
-            recoverOta('asset integrity check failed');
+            recoverOta('asset verification failed', { error });
             return Response.error();
           }
           return createBufferResponse(
@@ -2655,6 +2831,7 @@ function reportWatchdogToSentry(params: {
   cpuTrend?: number[];
   episodeEscalated?: boolean;
 }) {
+  if (params.reason === 'sustained-high-cpu-mild') return;
   try {
     const { captureMessage, setContext } = require('@sentry/electron/main') as {
       captureMessage: (msg: string, level?: string) => void;

@@ -7,12 +7,10 @@ import {
   useState,
 } from 'react';
 
-import {
-  OverlayView,
-  useNestedOverlayLevel,
-} from '@onekeyfe/react-native-native-overlay';
+import { useNestedOverlayLevel } from '@onekeyfe/react-native-native-overlay';
 
 import { Stack, YStack } from '../../primitives';
+import { HostedOverlayView as OverlayView } from '../../shared/HostedOverlayView';
 import {
   useAnchoredPosition,
   useOutsidePress,

@@ -305,10 +305,7 @@ it('does not reauthorize after the existing external reducer marks a push unknow
     },
     steps: [{ id: binding.externalStepId, kind: 'external' }],
   });
-  const external = (
-    attemptId: string,
-    action: 'start' | 'invoke' | 'fail' | 'retry',
-  ) => {
+  const external = (attemptId: string, action: 'start' | 'invoke' | 'fail') => {
     task = reduceEarnWorkflowTask(task, {
       taskId: binding.taskId,
       stepId: binding.externalStepId,
@@ -321,7 +318,7 @@ it('does not reauthorize after the existing external reducer marks a push unknow
   external('push-attempt', 'fail');
   expect(task.steps[0].status.type).toBe('unknown');
   const beforeRetry = task;
-  external('new-attempt', 'retry');
+  external('new-attempt', 'start');
   expect(task).toBe(beforeRetry);
   expect(h.apply(h.event({ type: 'signed', hasPayload: true }))).toBe(false);
 });

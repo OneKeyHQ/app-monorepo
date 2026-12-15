@@ -10,6 +10,7 @@ import {
   Icon,
   ScrollView,
   SizableText,
+  Spinner,
   XStack,
   getSharedButtonStyles,
   useTheme,
@@ -47,13 +48,13 @@ function CategoryTab({
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
   let inactiveBackground = theme.bgStrong.val;
-  let activeBackground = theme.bgAccent.val;
+  let activeBackground = theme.bgPrimary.val;
   if (pressed) {
     inactiveBackground = theme.bgStrongActive.val;
-    activeBackground = theme.bgAccentActive.val;
+    activeBackground = theme.bgPrimaryActive.val;
   } else if (hovered) {
     inactiveBackground = theme.bgStrongHover.val;
-    activeBackground = theme.bgAccentHover.val;
+    activeBackground = theme.bgPrimaryHover.val;
   }
   const inactiveText = theme.text.val;
   const activeText = theme.textInverse.val;
@@ -136,12 +137,14 @@ function CategoryTab({
 export function SimpleMarketCategories({
   tabs,
   selectedId,
+  isLoading = false,
   onSelect,
   indexDecimal,
 }: {
   indexDecimal: SharedValue<number>;
   tabs: { tabId: string; name: string }[];
   selectedId: string;
+  isLoading?: boolean;
   onSelect: (tabId: string) => void;
 }) {
   const [tabHeight, setTabHeight] = useState(32);
@@ -220,6 +223,9 @@ export function SimpleMarketCategories({
             }}
           />
         ))}
+        {isLoading ? (
+          <Spinner testID="perps-simple-categories-loading" />
+        ) : null}
       </XStack>
     </ScrollView>
   );

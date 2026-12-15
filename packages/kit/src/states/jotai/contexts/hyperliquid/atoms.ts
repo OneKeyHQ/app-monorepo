@@ -1,12 +1,15 @@
-import { useCallback } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { selectAtom } from 'jotai/utils';
+import { groupBy } from 'lodash';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms/spot';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getReduceOnlyPositionMaxSize,
   getScaleOrderReferencePrice,
@@ -30,9 +33,12 @@ import {
   type IConnectionState,
   type IPerpOrderBookTickOptionPersist,
   type IPerpsFormattedAssetCtx,
+  type IPerpsPositionSession,
   type IScaleOrderSizeDistribution,
   type IScaleOrderTif,
 } from '@onekeyhq/shared/types/hyperliquid/types';
+
+import { isPerpOpenOrder } from './utils/coldStartMergeUtils';
 
 import type {
   IPerpsBboWithLocalReceivedAt,
@@ -88,6 +94,63 @@ export const { atom: perpsAllAssetCtxsAtom, use: usePerpsAllAssetCtxsAtom } =
   contextAtom<IPerpsAllAssetCtxsAtomValue>({
     assetCtxsByDex: [],
   });
+
+// Retained pager pages can read a fresh snapshot for a swipe without
+// subscribing every category to every quote update.
+export function useSimpleMarketAssetCtxs(active: boolean) {
+  const { store } = useHyperliquidContextData();
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      active && store ? store.sub(perpsAllAssetCtxsAtom(), notify) : () => {},
+    [active, store],
+  );
+  const getSnapshot = useCallback(
+    () => store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+    [store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+const EMPTY_PERPS_ASSET_CTXS_BY_DEX: HL.IPerpsAssetCtx[][] = [];
+
+function hasAnyPerpsAssetCtxs(assetCtxsByDex?: HL.IPerpsAssetCtx[][]) {
+  return Boolean(assetCtxsByDex?.some((ctxs) => ctxs?.length > 0));
+}
+
+// Re-renders on quote pushes only while `live` (or until the first data
+// arrives). Renders caused by anything else still read the latest snapshot,
+// so callers that only need prices at a user action skip the push renders.
+export function usePerpsAllAssetCtxsByDex(live: boolean) {
+  const { store } = useHyperliquidContextData();
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!store) {
+        return () => {};
+      }
+      let hasData = hasAnyPerpsAssetCtxs(
+        store.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+      );
+      return store.sub(perpsAllAssetCtxsAtom(), () => {
+        if (live || !hasData) {
+          notify();
+        }
+        hasData =
+          hasData ||
+          hasAnyPerpsAssetCtxs(
+            store.get(perpsAllAssetCtxsAtom()).assetCtxsByDex,
+          );
+      });
+    },
+    [live, store],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      store?.get(perpsAllAssetCtxsAtom()).assetCtxsByDex ??
+      EMPTY_PERPS_ASSET_CTXS_BY_DEX,
+    [store],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 export const { use: usePerpSelectorRankingAtom } = contextAtom<
   HL.IPerpsAssetCtx[][]
@@ -309,6 +372,8 @@ export interface ITradeRouteViewState {
   favoritesBarSpotActive: boolean;
   /** A split-view chart that is not trading shows a spot token's quote. */
   chartPanelsSpotActive: boolean;
+  /** A split-view chart of the floating window shows a spot token's quote. */
+  floatingChartPanelsSpotActive: boolean;
 }
 
 export const {
@@ -322,6 +387,7 @@ export const {
   infoPanelTab: 'Positions',
   favoritesBarSpotActive: false,
   chartPanelsSpotActive: false,
+  floatingChartPanelsSpotActive: false,
 });
 
 // Token pickers open right now. `tokenSelectorOpen` follows it, so closing one
@@ -605,7 +671,51 @@ export function useTradingFormEmptySizeParams(): ITradingFormEmptySizeParams {
 export const { atom: tradingLoadingAtom, use: useTradingLoadingAtom } =
   contextAtom<boolean>(false);
 
+// Allocate before native provider hydration, including the first render after
+// main restarts while background and its old subscriptions are still alive.
+let nativePositionSession: IPerpsPositionSession | undefined;
+
+export function getPerpsPositionSession() {
+  if (!platformEnv.isNative) return undefined;
+  nativePositionSession ??= { runtimeId: appEventBus.nodeId, revision: 1 };
+  return nativePositionSession;
+}
+
+export function beginPerpsPositionSession() {
+  const previous = getPerpsPositionSession();
+  if (previous)
+    nativePositionSession = { ...previous, revision: previous.revision + 1 };
+}
+
+export function isCurrentPerpsPositionSession(
+  candidate?: IPerpsPositionSession,
+) {
+  const current = getPerpsPositionSession();
+  return (
+    current?.runtimeId === candidate?.runtimeId &&
+    current?.revision === candidate?.revision
+  );
+}
+
+// Sessions cross the bg -> main bridge as fresh objects on every frame, so
+// compare them by value.
+export function isSamePerpsPositionSession(
+  a?: IPerpsPositionSession,
+  b?: IPerpsPositionSession,
+) {
+  return a?.runtimeId === b?.runtimeId && a?.revision === b?.revision;
+}
+
+export function usePerpsPositionSessionGuard() {
+  const openedInSession = useRef(getPerpsPositionSession());
+  return useCallback(
+    () => openedInSession.current === getPerpsPositionSession(),
+    [],
+  );
+}
+
 export type IPerpsActivePositionAtom = {
+  positionSession?: IPerpsPositionSession;
   accountAddress: string | undefined;
   activePositions: HL.IPerpsAssetPosition[];
 };
@@ -619,6 +729,10 @@ export const {
 } = contextAtom<IPerpsActivePositionAtom>(emptyPerpsPositions, {
   coldStartCache: true,
   coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActivePositionAtom,
+  coldStartCacheTransform: (snapshot) =>
+    isCurrentPerpsPositionSession(snapshot.positionSession)
+      ? snapshot
+      : emptyPerpsPositions,
 });
 export const {
   atom: perpsActivePositionLengthAtom,
@@ -654,6 +768,16 @@ export const {
     coldStartCache: true,
     coldStartCacheKey:
       CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActiveOpenOrdersAtom,
+    coldStartCacheTransform: (snapshot) => {
+      const { openOrders = [] } = snapshot;
+      if (openOrders.every(isPerpOpenOrder)) return snapshot;
+      const perpOrders = openOrders.filter(isPerpOpenOrder);
+      return {
+        ...snapshot,
+        openOrders: perpOrders,
+        openOrdersByCoin: groupBy(perpOrders, (order) => order.coin),
+      };
+    },
   },
 );
 

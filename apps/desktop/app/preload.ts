@@ -10,8 +10,13 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { OAUTH_CALLBACK_DESKTOP_CHANNEL } from '@onekeyhq/shared/src/consts/authConsts';
 import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
-import { ipcMessageKeys } from './config';
+import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
+import { createDeepLinkInbox } from './libs/deepLinkInbox';
 import { createNativeQrScannerBridge } from './libs/nativeQrScannerPreload';
+import {
+  installShellSelectAll,
+  selectAllInFocusedWebview,
+} from './libs/shellSelectAll';
 
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
 import type { NobleBleAPI } from '@onekeyfe/hd-transport-electron';
@@ -112,7 +117,9 @@ export type IDesktopEventUnSubscribe = () => void;
 // --- Internal state (preload world, not accessible from renderer) ---
 
 let desktopGlobals: { sdkConnectSrc: string } | undefined;
-const deepLinks: any[] = [];
+const deepLinks = createDeepLinkInbox((id) => {
+  ipcRenderer.send(ipcMessageKeys.ACK_DEEP_LINK_URL, id);
+});
 
 ipcRenderer.on(
   ipcMessageKeys.SET_ONEKEY_DESKTOP_GLOBALS,
@@ -121,18 +128,9 @@ ipcRenderer.on(
   },
 );
 
-ipcRenderer.on(ipcMessageKeys.OPEN_DEEP_LINK_URL, (_event, data) => {
-  deepLinks.push(data);
-  // Keep only last 5
-  if (deepLinks.length > 5) {
-    deepLinks.splice(0, deepLinks.length - 5);
-  }
-});
-
 // --- Channel whitelist for event subscriptions ---
 
 const validChannels = new Set([
-  ipcMessageKeys.UPDATE_DOWNLOAD_FILE_INFO,
   ipcMessageKeys.UPDATE_ERROR,
   ipcMessageKeys.UPDATE_DOWNLOADING,
   ipcMessageKeys.UPDATE_DOWNLOADED,
@@ -182,10 +180,43 @@ const isTrayWindow =
   // eslint-disable-next-line no-restricted-globals
   new URLSearchParams(location.search).get('render') === 'tray';
 
+// Renderer-created about:blank windows can inherit the wallet's arguments.
+const isWalletShell =
+  process.isMainFrame &&
+  !isTrayWindow &&
+  globalThis.window.opener === null &&
+  process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT);
+
+if (isWalletShell) {
+  ipcRenderer.on(ipcMessageKeys.EVENT_OPEN_URL, (_event, data) => {
+    deepLinks.receive(data);
+  });
+  const selectAll = installShellSelectAll(document, {
+    isMac: platformInfo.platform === 'darwin',
+    selectInWebview: () => {
+      contextBridge.executeInMainWorld({ func: selectAllInFocusedWebview });
+    },
+    selectInChildFrame: () => {
+      ipcRenderer.send(ipcMessageKeys.EDIT_SELECT_ALL_IN_CHILD_FRAME);
+    },
+  });
+  ipcRenderer.on(
+    ipcMessageKeys.EDIT_SELECT_ALL,
+    (_event, fromContextMenu: boolean) => {
+      selectAll(fromContextMenu);
+    },
+  );
+}
+
 // --- desktopApi: legacy API surface (plain object, contextBridge-compatible) ---
 
 const desktopApi = {
-  qrScanner: isTrayWindow ? undefined : createNativeQrScannerBridge(),
+  qrScanner: isTrayWindow
+    ? undefined
+    : createNativeQrScannerBridge({
+        platform: platformInfo?.platform,
+        isMainFrame: Boolean(platformInfo),
+      }),
   on: (channel: string, func: (...args: any[]) => any) => {
     if (validChannels.has(channel)) {
       const callback = (_: any, ...args: any[]) => func(...args);
@@ -219,10 +250,12 @@ const desktopApi = {
   channel: platformInfo.channel,
   ready: () => ipcRenderer.send(ipcMessageKeys.APP_READY),
   addIpcEventListener: (event: string, listener: (...args: any[]) => void) => {
+    if (event === ipcMessageKeys.EVENT_OPEN_URL && isWalletShell) {
+      return deepLinks.subscribe(listener);
+    }
     // TRAY_* channels are scoped per window so neither renderer can sniff
     // or impersonate the other's half of the tray pipeline.
     const validIpcEventChannels = new Set([
-      ipcMessageKeys.EVENT_OPEN_URL,
       ipcMessageKeys.WEBVIEW_NEW_WINDOW,
       ipcMessageKeys.APP_STATE,
       ipcMessageKeys.APP_SHORTCUT,
@@ -581,8 +614,8 @@ if (!isTrayWindow) {
 
 // Expose getters for globals managed by IPC events
 exposeToMainWorld('ONEKEY_DESKTOP_GLOBALS_GETTER', () => desktopGlobals);
-exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_GETTER', () => [...deepLinks]);
-// Drain the deep link queue after the renderer has consumed them
-exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_CLEAR', () => {
-  deepLinks.length = 0;
-});
+if (isWalletShell) {
+  exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_GETTER', deepLinks.peek);
+  exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_CLEAR', deepLinks.clear);
+  exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_ACK', deepLinks.acknowledge);
+}

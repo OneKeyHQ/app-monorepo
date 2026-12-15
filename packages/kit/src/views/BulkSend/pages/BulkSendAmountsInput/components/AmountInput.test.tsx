@@ -35,6 +35,10 @@ jest.mock('@onekeyhq/components', () => {
     XStack: box,
     YStack: box,
     getSharedInputStyles: () => ({}),
+    useScrollView: () => ({
+      scrollViewRef: { current: null },
+      pageOffsetRef: { current: { x: 0, y: 0 } },
+    }),
     useUpdateEffect,
   };
 });

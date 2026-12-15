@@ -15,6 +15,7 @@ export enum EAppSyncStorageKeys {
   // pick the first route without waiting for bg (OK-46368).
   onekey_wallet_presence_hint = 'onekey_wallet_presence_hint',
   onekey_failed_ota_bundle = 'onekey_failed_ota_bundle',
+  onekey_failed_ota_bundles = 'onekey_failed_ota_bundles',
   last_onekey_id_login_email = 'last_onekey_id_login_email',
   last_scan_qr_code_text = 'last_scan_qr_code_text',
   last_scan_camera_id = 'last_scan_camera_id',
@@ -28,6 +29,8 @@ export enum EAppSyncStorageKeys {
   onekey_swap_trading_view_native_active_intervals_v1 = 'onekey_swap_trading_view_native_active_intervals_v1',
   onekey_perps_trading_view_native_active_intervals_v1 = 'onekey_perps_trading_view_native_active_intervals_v1',
   onekey_trading_view_native_drawing_toolbar_collapsed = 'onekey_trading_view_native_drawing_toolbar_collapsed',
+  // The web's and the desktop app's floating chart keep their own.
+  onekey_floating_chart_drawing_toolbar_collapsed = 'onekey_floating_chart_drawing_toolbar_collapsed',
   onekey_travel_mode_control_v1 = 'onekey_travel_mode_control_v1',
   onekey_referral_last_page_tab = 'onekey_referral_last_page_tab',
   onekey_intercom_native_support_opened = 'onekey_intercom_native_support_opened',

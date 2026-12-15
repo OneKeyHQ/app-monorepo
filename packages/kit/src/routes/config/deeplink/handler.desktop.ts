@@ -1,5 +1,8 @@
-import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/app';
 import { ipcMessageKeys } from '@onekeyhq/desktop/app/config';
+import type {
+  IDesktopDeepLinkDelivery,
+  IDesktopOpenUrlEventData,
+} from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 
 import type { IRegisterHandler } from './handler.type';
 
@@ -21,18 +24,18 @@ export const registerHandler: IRegisterHandler = (
   );
 
   // Process any cached deep links from cold startup
-  const cachedDeepLinks =
+  const cachedDeepLinks: (IDesktopOpenUrlEventData &
+    Partial<IDesktopDeepLinkDelivery>)[] =
     globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER?.() ??
-    globalThis.ONEKEY_DESKTOP_DEEP_LINKS;
-  if (cachedDeepLinks?.length > 0) {
-    const links = [...cachedDeepLinks];
-    // Drain the preload-side queue so re-registration doesn't re-consume
-    globalThis.ONEKEY_DESKTOP_DEEP_LINKS_CLEAR?.();
-    if (globalThis.ONEKEY_DESKTOP_DEEP_LINKS) {
-      globalThis.ONEKEY_DESKTOP_DEEP_LINKS = [];
-    }
-    links.forEach((data) => {
-      handleDeepLinkUrl(data);
-    });
+    globalThis.ONEKEY_DESKTOP_DEEP_LINKS ??
+    [];
+  const acknowledge = globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK;
+  if (!acknowledge) globalThis.ONEKEY_DESKTOP_DEEP_LINKS_CLEAR?.();
+  if (globalThis.ONEKEY_DESKTOP_DEEP_LINKS) {
+    globalThis.ONEKEY_DESKTOP_DEEP_LINKS = [];
+  }
+  for (const data of cachedDeepLinks) {
+    handleDeepLinkUrl(data);
+    if (typeof data.deliveryId === 'number') acknowledge?.(data.deliveryId);
   }
 };

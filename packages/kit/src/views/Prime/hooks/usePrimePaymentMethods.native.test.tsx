@@ -561,32 +561,25 @@ describe('usePrimePaymentMethods native purchase', () => {
     const { result } = renderHook(() => usePrimePaymentMethods());
     await waitFor(() => expect(result.current.isReady).toBe(true));
 
-    await expect(
-      act(async () => {
-        await result.current.purchasePackageNative?.({
+    await act(async () => {
+      await expect(
+        result.current.purchasePackageNative?.({
           subscriptionPeriod: 'P1Y',
-        });
-      }),
-    ).rejects.toThrow('Purchase was cancelled.');
+        }),
+      ).resolves.toBeUndefined();
+    });
 
     expect(mockDialogConfirm).not.toHaveBeenCalled();
     expect(mockPurchaseSuccessListener).not.toHaveBeenCalled();
-    // The rejection surfaces before the catch/finally async tail settles, so
-    // poll instead of asserting synchronously.
-    await waitFor(() =>
-      expect(mockPrimeSubscribeFailed).toHaveBeenCalledWith(
-        expect.objectContaining({
-          paymentMethod: 'iap',
-          subscriptionPeriod: 'P1Y',
-          reason: 'userCancelled',
-        }),
-      ),
+    expect(mockPrimeSubscribeFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentMethod: 'iap',
+        subscriptionPeriod: 'P1Y',
+        reason: 'userCancelled',
+      }),
     );
     expect(errorToastUtils.toastIfError).not.toHaveBeenCalled();
-    // A cancelled purchase refreshes the server projection exactly once.
-    await waitFor(() =>
-      expect(mockFetchPrimeUserInfo).toHaveBeenCalledTimes(1),
-    );
+    expect(mockFetchPrimeUserInfo).toHaveBeenCalledTimes(1);
   });
 
   it('does not toast when native purchase is cancelled via userCancelled flag only', async () => {
@@ -599,21 +592,19 @@ describe('usePrimePaymentMethods native purchase', () => {
     const { result } = renderHook(() => usePrimePaymentMethods());
     await waitFor(() => expect(result.current.isReady).toBe(true));
 
-    await expect(
-      act(async () => {
-        await result.current.purchasePackageNative?.({
+    await act(async () => {
+      await expect(
+        result.current.purchasePackageNative?.({
           subscriptionPeriod: 'P1Y',
-        });
-      }),
-    ).rejects.toThrow('Purchase cancelled by user');
-
-    await waitFor(() =>
-      expect(mockPrimeSubscribeFailed).toHaveBeenCalledWith(
-        expect.objectContaining({
-          paymentMethod: 'iap',
-          reason: 'userCancelled',
         }),
-      ),
+      ).resolves.toBeUndefined();
+    });
+
+    expect(mockPrimeSubscribeFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentMethod: 'iap',
+        reason: 'userCancelled',
+      }),
     );
     expect(errorToastUtils.toastIfError).not.toHaveBeenCalled();
   });

@@ -1,5 +1,6 @@
 /* eslint-disable no-var,vars-on-top */
 
+import type { IDesktopDeepLinkDelivery } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 import type { ICheckCurrentDBIsMigratedToBucketResult } from '@onekeyhq/kit-bg/src/migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import type {
   ETranslations,
@@ -109,8 +110,9 @@ declare global {
       value?: unknown;
     }) => any;
     ONEKEY_DESKTOP_GLOBALS_GETTER: () => IDesktopGlobals | undefined;
-    ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => any[];
+    ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => IDesktopDeepLinkDelivery[];
     ONEKEY_DESKTOP_DEEP_LINKS_CLEAR: () => void;
+    ONEKEY_DESKTOP_DEEP_LINKS_ACK?: (id: number) => void;
 
     ONEKEY_DESKTOP_DEEP_LINKS: any[];
   }
@@ -135,8 +137,9 @@ declare global {
     value?: unknown;
   }) => any;
   var ONEKEY_DESKTOP_GLOBALS_GETTER: () => IDesktopGlobals | undefined;
-  var ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => any[];
+  var ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => IDesktopDeepLinkDelivery[];
   var ONEKEY_DESKTOP_DEEP_LINKS_CLEAR: () => void;
+  var ONEKEY_DESKTOP_DEEP_LINKS_ACK: ((id: number) => void) | undefined;
 
   // Ext internal (ui,background,contentScript)
   var extJsBridgeUiToBg: JsBridgeBase;

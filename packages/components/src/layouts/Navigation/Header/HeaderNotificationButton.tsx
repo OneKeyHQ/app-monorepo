@@ -29,7 +29,7 @@ function HeaderNotificationButton({
   accessibilityLabel,
   showBadge = false,
   badgeCount,
-  badgeBg = '$bgCriticalStrong',
+  badgeBg = '$bgCriticalEmphasis',
   onPress,
   disabled = false,
   testID = 'headerNotificationButton',

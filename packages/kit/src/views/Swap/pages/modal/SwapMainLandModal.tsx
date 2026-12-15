@@ -34,7 +34,10 @@ const SwapMainLandModalPage = () => {
     >();
   const {
     stockFunding,
+    stockFundingTopUp,
+    swapBridgeOnly,
     importAccountKey,
+    importFromAccount,
     importFromToken,
     importNetworkId,
     importToToken,
@@ -95,9 +98,12 @@ const SwapMainLandModalPage = () => {
         clearInputAmounts={clearInputAmounts}
         marketStockTrade={marketStockTrade}
         marketNonStockTrade={marketNonStockTrade}
+        swapBridgeOnly={swapBridgeOnly}
         swapInitParams={{
           stockFunding,
+          stockFundingTopUp,
           importAccountKey,
+          importFromAccount,
           importFromToken,
           importNetworkId,
           importToToken,

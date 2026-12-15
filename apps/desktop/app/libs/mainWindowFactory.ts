@@ -1,8 +1,10 @@
+import type { IOtaRecoveryState } from './otaStartup';
 import type { BrowserWindow } from 'electron';
 
 export type ICreateMainWindow = (opts?: {
   isSoftRestart?: boolean;
   otaRecoveryCount?: number;
+  otaRecovery?: IOtaRecoveryState;
 }) => Promise<BrowserWindow | null>;
 
 // Coalesce concurrent window creations into one in-flight promise: the

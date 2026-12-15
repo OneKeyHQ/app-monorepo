@@ -7,6 +7,32 @@ const tester = new RuleTester({
   parserOptions: { ecmaVersion: 2022, sourceType: 'module' },
 });
 
+describe('onekey/no-direct-runtime-require', () => {
+  const rule = 'no-direct-runtime-require';
+  tester.run(rule, plugin.rules[rule], {
+    valid: [
+      "require('@onekeyfe/hd-core/package.json').version;",
+      "require('@onekeyfe/hd-core-utils');",
+      "require('./localDb');",
+      "require('./localDbInstanceMock');",
+      'require(dynamicPath);',
+    ],
+    invalid: [
+      "require('@onekeyfe/hd-core');",
+      "require('@onekeyfe/hd-core/dist/index');",
+      'require(`@onekeyfe/hd-core`);',
+    ]
+      .map((code) => ({ code, errors: [{ messageId: 'sdk' }] }))
+      .concat(
+        [
+          "require('./localDbInstance');",
+          "require('../localDbInstance.native');",
+          "require('@onekeyhq/kit-bg/src/dbs/local/localDbInstance.ts');",
+        ].map((code) => ({ code, errors: [{ messageId: 'db' }] })),
+      ),
+  });
+});
+
 describe('onekey/no-raw-error', () => {
   tester.run('no-raw-error', plugin.rules['no-raw-error'], {
     valid: [
@@ -25,6 +51,22 @@ describe('onekey/no-raw-error', () => {
         errors: [{ message: /OneKeyLocalError or OneKeyError/ }],
       },
     ],
+  });
+});
+
+describe('onekey/no-direct-app-update-atom-write', () => {
+  const rule = 'no-direct-app-update-atom-write';
+  tester.run(rule, plugin.rules[rule], {
+    valid: ['appUpdatePersistAtom.get();', 'anotherAtom.set(update);'],
+    invalid: [
+      'appUpdatePersistAtom.set(update);',
+      'appUpdatePersistAtom?.["set"](update);',
+      'atoms.appUpdatePersistAtom.set(update);',
+      'updateAtom.set(update); import { appUpdatePersistAtom as updateAtom } from "./atoms";',
+    ].map((code) => ({
+      code,
+      errors: [{ message: /Write appUpdatePersistAtom/ }],
+    })),
   });
 });
 

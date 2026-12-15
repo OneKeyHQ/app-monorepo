@@ -8,6 +8,7 @@ import type { DialogContainer } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { TradingViewIndicatorSettingsDialog } from './TradingViewIndicatorContent';
+import { addTradingViewIndicatorInstance } from './TradingViewIndicatorInstances';
 import { createTradingViewIndicatorSettingsValue } from './TradingViewSettingsMockState';
 
 type IMockLayoutProps = {
@@ -142,14 +143,19 @@ function renderDialog(
     mobileLayout = false,
     onReset = jest.fn(),
     onResetIndicator = jest.fn(),
+    value = createTradingViewIndicatorSettingsValue(),
+    selectedIndicatorId = value.indicators[0].id,
   }: {
     mobileLayout?: boolean;
     onReset?: () => void;
     onResetIndicator?: () => void;
+    value?: ReturnType<typeof createTradingViewIndicatorSettingsValue>;
+    selectedIndicatorId?: string;
   } = {},
 ) {
-  const value = createTradingViewIndicatorSettingsValue();
-  const selectedIndicator = value.indicators[0];
+  const selectedIndicator =
+    value.indicators.find(({ id }) => id === selectedIndicatorId) ??
+    value.indicators[0];
 
   return render(
     <TradingViewIndicatorSettingsDialog
@@ -273,6 +279,31 @@ describe('TradingView indicator settings layout', () => {
     item?.onPress?.(jest.fn());
     expect(onResetIndicator).toHaveBeenCalledTimes(1);
     expect(onReset).not.toHaveBeenCalled();
+  });
+
+  it('names the selected instance in its reset the way its row does', () => {
+    const defaultState = createTradingViewIndicatorSettingsValue();
+    const source = defaultState.indicators.find(({ scope }) => scope === 'sub');
+    const added =
+      source &&
+      addTradingViewIndicatorInstance({
+        defaultState,
+        indicatorId: source.id,
+        state: defaultState,
+      });
+    expect(added).toBeTruthy();
+    if (!source || !added) {
+      return;
+    }
+
+    renderDialog('full', {
+      value: added.state,
+      selectedIndicatorId: added.instanceId,
+    });
+
+    expect(mockActionList.mock.calls[0][0].items?.[0]?.label).toBe(
+      `${ETranslations.market_chart_indicator_reset_only__action}:${source.label} 2`,
+    );
   });
 
   it('keeps a plain reset where it already targets one indicator', () => {

@@ -1,13 +1,15 @@
 import path from 'path';
 import { format as formatUrl } from 'url';
 
-import { app } from 'electron';
+import { app, dialog } from 'electron';
 import logger from 'electron-log/main';
+import { parse } from 'parse5';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IDesktopStoreUpdateBundleData } from '@onekeyhq/shared/types/desktop';
 
 import {
+  BundleVerificationError,
   getBundleExtractDir,
   getMetadata,
   getOwnMetadataHash,
@@ -17,6 +19,8 @@ import {
 
 import { PROTOCOL } from './protocol';
 import * as store from './store';
+
+import type { DefaultTreeAdapterMap } from 'parse5';
 
 export interface IVerifiedDesktopOta {
   bundle: IDesktopStoreUpdateBundleData;
@@ -57,30 +61,42 @@ async function verifyOtaBundle(
   });
   // The generated entry document references its required bootstrap scripts
   // directly. Verify them before handing the document to Chromium.
-  const scriptTags = buffer
-    .toString('utf8')
-    .matchAll(/<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi);
-  for (const [, attributes] of scriptTags) {
-    const src = /\ssrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(
-      attributes,
-    );
-    const scriptUrl = src?.[1] ?? src?.[2] ?? src?.[3];
-    if (scriptUrl && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(scriptUrl)) {
-      const scriptFile = decodeURIComponent(
-        scriptUrl.split(/[?#]/, 1)[0],
-      ).replace(/^(?:\.\/|\/)+/, '');
-      if (!getOwnMetadataHash(metadata, scriptFile)) {
-        throw new OneKeyLocalError(
-          `Bootstrap script is unsigned: ${scriptFile}`,
-        );
+  const document = parse(buffer.toString('utf8'));
+  const nodes: DefaultTreeAdapterMap['node'][] = [document];
+  while (nodes.length) {
+    const node = nodes.pop();
+    if (!node) break;
+    if ('childNodes' in node) {
+      for (let i = node.childNodes.length - 1; i >= 0; i -= 1) {
+        nodes.push(node.childNodes[i]);
       }
-      readVerifiedBundleFile({
-        bundleDirPath,
-        metadata,
-        driveLetter: '',
-        url: scriptFile,
-        allowIndexFallback: false,
-      });
+    }
+    if (
+      'tagName' in node &&
+      node.tagName === 'script' &&
+      node.namespaceURI === 'http://www.w3.org/1999/xhtml'
+    ) {
+      const scriptUrl = node.attrs
+        .find(({ name }) => name === 'src')
+        ?.value.trim()
+        .replace(/[\t\n\r]/g, '');
+      if (scriptUrl && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(scriptUrl)) {
+        const scriptFile = decodeURIComponent(
+          scriptUrl.split(/[?#]/, 1)[0],
+        ).replace(/^(?:\.\/|\/)+/, '');
+        if (!getOwnMetadataHash(metadata, scriptFile)) {
+          throw new OneKeyLocalError(
+            `Bootstrap script is unsigned: ${scriptFile}`,
+          );
+        }
+        readVerifiedBundleFile({
+          bundleDirPath,
+          metadata,
+          driveLetter: '',
+          url: scriptFile,
+          allowIndexFallback: false,
+        });
+      }
     }
   }
   return { bundle, indexHtmlPath, bundleDirPath, metadata };
@@ -94,14 +110,69 @@ export function rejectOtaBundle(bundle: IDesktopStoreUpdateBundleData) {
   );
 }
 
+export function createOtaRecoveryState() {
+  return { temporarilySkipped: new Set<string>(), tamperNoticeShown: false };
+}
+
+export type IOtaRecoveryState = ReturnType<typeof createOtaRecoveryState>;
+
+export function handleOtaVerificationFailure(
+  bundle: IDesktopStoreUpdateBundleData,
+  error: unknown,
+  recovery: IOtaRecoveryState,
+  {
+    legacyBuild,
+    verifyOtherSignature = false,
+  }: { legacyBuild?: string; verifyOtherSignature?: boolean } = {},
+) {
+  if (error instanceof BundleVerificationError) {
+    if (error.kind === 'io') {
+      recovery.temporarilySkipped.add(bundle.bundleVersion);
+      store.deferPendingSwitchForUnavailableBundle(bundle);
+      return;
+    }
+    if (!recovery.tamperNoticeShown) {
+      recovery.tamperNoticeShown = true;
+      setImmediate(() => {
+        void Promise.resolve()
+          .then(() =>
+            dialog.showMessageBox({
+              type: 'error',
+              message:
+                'File tampering detected, please contact customer service to update the client',
+            }),
+          )
+          .catch((dialogError) => {
+            logger.warn(
+              '[OTA startup] could not show integrity warning:',
+              dialogError,
+            );
+          });
+      });
+    }
+  }
+  if (verifyOtherSignature) {
+    // Reject the pending switch while separately verifying the installed entry.
+    store.revokePendingSwitchForFailedBundle(
+      bundle.appVersion,
+      bundle.bundleVersion,
+    );
+  } else if (!legacyBuild) {
+    // An unproven legacy entry may belong to another native build.
+    rejectOtaBundle(bundle);
+  }
+}
+
 export async function selectDesktopOta({
   skipPending = false,
   repairPendingOnly = false,
   forceBuiltin = false,
+  recovery = createOtaRecoveryState(),
 }: {
   skipPending?: boolean;
   repairPendingOnly?: boolean;
   forceBuiltin?: boolean;
+  recovery?: IOtaRecoveryState;
 } = {}): Promise<IVerifiedDesktopOta | undefined> {
   try {
     let state = store.readOtaStartupState();
@@ -124,9 +195,31 @@ export async function selectDesktopOta({
     if (!skipPending && !state.legacyBuild) {
       await store.processPreLaunchPendingTask(
         async (bundle) => {
+          if (recovery.temporarilySkipped.has(bundle.bundleVersion)) {
+            throw new BundleVerificationError(
+              'Pending OTA verification deferred',
+              'io',
+            );
+          }
           pendingOta = await verifyOtaBundle(bundle);
         },
-        { repairOnly: repairPendingOnly },
+        {
+          repairOnly: repairPendingOnly,
+          onVerificationFailure: (bundle, error) => {
+            const current = store.readOtaStartupState();
+            const verifyOtherSignature =
+              Boolean(current.compatible) &&
+              [current.active, ...current.history].some(
+                (entry) =>
+                  entry?.appVersion === bundle.appVersion &&
+                  entry.bundleVersion === bundle.bundleVersion &&
+                  entry.signature !== bundle.signature,
+              );
+            handleOtaVerificationFailure(bundle, error, recovery, {
+              verifyOtherSignature,
+            });
+          },
+        },
       );
       state = store.readOtaStartupState();
     }
@@ -143,6 +236,7 @@ export async function selectDesktopOta({
       if (
         candidate.appVersion === app.getVersion() &&
         !attempted.has(candidate.bundleVersion) &&
+        !recovery.temporarilySkipped.has(candidate.bundleVersion) &&
         !store.isFailedOtaBundle(candidate)
       ) {
         attempted.add(candidate.bundleVersion);
@@ -161,8 +255,9 @@ export async function selectDesktopOta({
             bundleVersion: candidate.bundleVersion,
             error,
           });
-          // An unproven legacy entry may belong to another native build.
-          if (!legacyBuild) rejectOtaBundle(candidate);
+          handleOtaVerificationFailure(candidate, error, recovery, {
+            legacyBuild,
+          });
         }
         if (verified) {
           if (candidate !== active || legacyBuild) {
