@@ -608,22 +608,38 @@ export function IntroCard({ children }: { children: ReactNode }) {
   );
 }
 
+// A ring for keyboard focus only. The button firms up with it, as under the
+// pointer, so the ring is not faded along with the button.
+const REPLAY_FOCUS_RING = {
+  opacity: 1,
+  outlineColor: '$focusRing',
+  outlineStyle: 'solid',
+  outlineWidth: 2,
+} as const;
+
 // Plays the demo again from its start. Kept faint so it does not compete
-// with the demo; it firms up under the pointer.
+// with the demo; it firms up under the pointer. A real button, so Tab
+// reaches it and Enter or Space presses it.
 export function ReplayButton({ onPress }: { onPress: () => void }) {
   const intl = useIntl();
+  const label = intl.formatMessage({ id: ETranslations.global_refresh });
   return (
     <Stack
+      render={<button type="button" aria-label={label} />}
+      role="button"
+      aria-label={label}
+      bg="$transparent"
+      borderWidth={0}
       p="$1"
       borderRadius="$full"
       cursor="pointer"
       opacity={0.45}
       hoverStyle={{ opacity: 1, bg: '$bgHover' }}
       pressStyle={{ opacity: 1, bg: '$bgActive' }}
+      focusVisibleStyle={REPLAY_FOCUS_RING}
       transition="quick"
       animateOnly={ANIMATE_BG_OPACITY}
       onPress={onPress}
-      aria-label={intl.formatMessage({ id: ETranslations.global_refresh })}
       testID="swap-intro-replay"
     >
       <Icon name="RefreshCcwOutline" size="$4" color="$iconSubdued" />
