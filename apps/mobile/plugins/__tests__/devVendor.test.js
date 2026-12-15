@@ -1253,9 +1253,9 @@ describe('devVendor', () => {
       dispatcher.indexOf('Resolve exact iOS Simulator dev shell OCI tag'),
     ).toBeGreaterThan(dispatchInstallIndex);
 
-    for (const workflowName of [
-      'mobile-dev-shell-android.yml',
-      'mobile-dev-shell-ios-simulator.yml',
+    for (const [workflowName, platform] of [
+      ['mobile-dev-shell-android.yml', 'android'],
+      ['mobile-dev-shell-ios-simulator.yml', 'ios'],
     ]) {
       const workflow = fs.readFileSync(
         path.join(repoRoot, '.github/workflows', workflowName),
@@ -1264,14 +1264,14 @@ describe('devVendor', () => {
       const installIndex = workflow.indexOf(
         'uses: ./.github/actions/install-dependencies',
       );
-      const resolveIndex = workflow.indexOf('Resolve exact OCI shell');
+      const resolveIndex = workflow.indexOf(
+        `run: node .github/scripts/resolve-mobile-dev-shell.js ${platform}`,
+      );
       expect(installIndex).toBeGreaterThan(-1);
       expect(resolveIndex).toBeGreaterThan(installIndex);
       expect(workflow).toContain('workflow_call:');
-      expect(workflow).not.toContain("jq -er '.exists'");
-      expect(workflow).toContain(
-        'if (.exists | type) == "boolean" then .exists',
-      );
+      expect(workflow).toContain("if: inputs.resolved_compatibility == ''");
+      expect(workflow).toContain("if: needs.resolve.outputs.exists == 'false'");
     }
 
     const iosWorkflow = fs.readFileSync(
