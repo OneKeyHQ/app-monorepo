@@ -88,10 +88,10 @@ describe('useToMarketBannerDetail', () => {
     expect(mockNavigationPushModal).not.toHaveBeenCalled();
   });
 
-  it('marks the detail beside the list before covering it', () => {
-    const calls: string[] = [];
-    const sideList = { coverDetail: () => calls.push('cover') };
-    mockNavigationPush.mockImplementationOnce(() => calls.push('push'));
+  it('opens the banner page in the list column beside a detail', () => {
+    const openListPage = jest.fn();
+    const sideList = { openListPage };
+    const banner = makeBanner();
     const { result } = renderHook(() => useToMarketBannerDetail(), {
       wrapper: ({ children }: PropsWithChildren) =>
         createElement(
@@ -102,10 +102,14 @@ describe('useToMarketBannerDetail', () => {
     });
 
     act(() => {
-      result.current(makeBanner());
+      result.current(banner);
     });
 
-    expect(calls).toEqual(['cover', 'push']);
+    expect(openListPage).toHaveBeenCalledWith({
+      name: 'MarketBannerDetail',
+      params: expect.objectContaining({ tokenListId: banner.tokenListId }),
+    });
+    expect(mockNavigationPush).not.toHaveBeenCalled();
   });
 
   it('uses the registered Market modal stack from the split main pane', () => {

@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 
+import type { IMarketListPage } from './marketTabLayoutState';
 import type { SharedValue } from 'react-native-reanimated';
 
 export type IMarketDetailMotion = {
@@ -20,8 +21,8 @@ export type IMarketTwoColumnContext = {
   setChartFullscreen: (value: boolean) => void;
   // Set while the detail can go full screen: lets its footer move with it.
   detailMotion?: IMarketDetailMotion;
-  // Set while going back leads to the market home: slides the page out, then
-  // has `leave` close it.
+  // Set while going back leads to a list page: slides the detail out, then has
+  // `leave` close it.
   closePage?: (leave: () => void) => void;
 };
 
@@ -38,12 +39,12 @@ export const MarketTwoColumnContext = createContext<IMarketTwoColumnContext>({
 export const useMarketTwoColumn = () => useContext(MarketTwoColumnContext);
 
 export type IMarketSideListContext = {
-  // Call before opening a page over the detail beside the list.
-  coverDetail: () => void;
+  // Opens a page over the list, with the detail staying beside it.
+  openListPage: (page: IMarketListPage) => void;
 };
 
-// Set inside the compact market list beside a detail: opening a token there
-// replaces the detail instead of stacking another one.
+// Set inside the list page beside a detail: opening a token there replaces the
+// detail instead of stacking another one.
 export const MarketSideListContext = createContext<
   IMarketSideListContext | undefined
 >(undefined);

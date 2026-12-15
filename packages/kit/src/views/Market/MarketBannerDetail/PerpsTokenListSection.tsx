@@ -35,6 +35,7 @@ import {
   BannerDetailListColumnHeader,
   resolveBannerDetailColumnMode,
 } from './BannerDetailListColumnHeader';
+import { BannerDetailPerpsNativeList } from './BannerDetailNativeList';
 import { useBannerDetailTableSort } from './useBannerDetailTableSort';
 
 import type { IBannerDetailSortType } from './BannerDetailListColumnHeader';
@@ -46,12 +47,14 @@ export function PerpsTokenListSection({
   changeSortType,
   change24hColumnTitle,
   onChangeSortPress,
+  isInTabLayout,
 }: {
   tokenListId: string;
   isActive?: boolean;
   changeSortType?: IBannerDetailSortType;
   change24hColumnTitle: string;
   onChangeSortPress: () => void;
+  isInTabLayout?: boolean;
 }) {
   const { navigateToPerps } = usePerpsNavigation(
     EPerpPageEnterSource.MarketBanner,
@@ -144,6 +147,24 @@ export function PerpsTokenListSection({
       }),
     [changeSortType, tokens],
   );
+
+  const handleItemPress = useCallback(
+    (item: IMarketPerpsToken) => navigateToPerps(item.name),
+    [navigateToPerps],
+  );
+
+  if (isInTabLayout) {
+    return (
+      <BannerDetailPerpsNativeList
+        items={mobileSortedTokens}
+        isLoading={isListLoading}
+        changeSortType={changeSortType}
+        change24hColumnTitle={change24hColumnTitle}
+        onChangeSortPress={onChangeSortPress}
+        onItemPress={handleItemPress}
+      />
+    );
+  }
 
   if (isMobileList) {
     return (

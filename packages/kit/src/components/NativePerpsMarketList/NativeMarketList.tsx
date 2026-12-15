@@ -153,6 +153,8 @@ type INativeMarketListProps = {
   listEmpty?: ReactElement;
   backgroundColor?: string;
   changeColumnTitle?: string;
+  // Off when the page has its own header above the list.
+  showColumnHeader?: boolean;
   onColumnModeChange?: (mode: IMarketColumnMode) => void;
 };
 
@@ -177,6 +179,7 @@ export function NativeMarketList({
   listEmpty,
   backgroundColor,
   changeColumnTitle,
+  showColumnHeader = true,
   onColumnModeChange,
 }: INativeMarketListProps) {
   const intl = useIntl();
@@ -337,7 +340,7 @@ export function NativeMarketList({
     planPatches,
   });
   const listHeader =
-    columnMode !== 'compact' ? (
+    showColumnHeader && columnMode !== 'compact' ? (
       <XStack px={20} py="$2">
         <Stack width={hasLeadingAction ? 87 : 46} />
         <XStack flex={1} gap="$2">

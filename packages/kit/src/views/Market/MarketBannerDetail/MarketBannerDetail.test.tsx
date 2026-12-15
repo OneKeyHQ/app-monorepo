@@ -9,12 +9,16 @@ import {
   HEADER_HEIGHT_SETTLE_MS,
   resetDeviceSettledHeaderHeightForTest,
 } from '../../Earn/hooks/useSettledHeaderHeight';
+import { marketSelectedRowKeyStore } from '../MarketTabLayout/marketTabLayoutState';
 
 import {
   BannerDetailListColumnHeader,
   resolveBannerDetailColumnMode,
 } from './BannerDetailListColumnHeader';
-import { MarketBannerDetail } from './MarketBannerDetail';
+import {
+  MarketBannerDetail,
+  MarketBannerDetailInTabLayout,
+} from './MarketBannerDetail';
 import { useMarketBannerDetail } from './useMarketBannerDetail';
 
 let mockType = EMarketBannerType.Mixed;
@@ -27,21 +31,13 @@ let mockIsNative = false;
 let mockIsOverlayPage = false;
 let mockIsModalPage = false;
 let mockIsNativeIOS26Plus = false;
-let mockIsNativeIOSPad = false;
-let mockClosePage: (() => void) | undefined;
-let mockHeaderProps: {
-  unstable_headerLeftItems?: () => { onPress?: () => void }[];
-} = {};
-const mockHandleBackPress = jest.fn();
 let mockHeaderHeight = 74;
 let mockEstimatedHeaderHeight = 64;
 let mockSafeAreaTop = 0;
 let mockIsFocused = true;
 let mockTickerIsLoading: boolean | undefined;
 const mockFocusListeners = new Map<string, () => void>();
-const mockSetOptions = jest.fn();
 const mockNavigation = {
-  setOptions: mockSetOptions,
   isFocused: () => mockIsFocused,
   addListener: (event: string, callback: () => void) => {
     mockFocusListeners.set(event, callback);
@@ -141,10 +137,7 @@ jest.mock('@onekeyhq/components', () => {
         name,
       ),
     Page: Object.assign(Container, {
-      Header: (props: typeof mockHeaderProps) => {
-        mockHeaderProps = props;
-        return null;
-      },
+      Header: () => null,
       Body: ({
         children,
         opacity,
@@ -163,7 +156,10 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Frame,
     SizableText: Container,
     Icon: () => null,
-    NavBackButton: () => null,
+    NavBackButton: ({ onPress }: { onPress: () => void }) =>
+      React.createElement('button', { onClick: onPress }, 'back'),
+    GlassButtonCapsule: Container,
+    LIQUID_GLASS_HEADER_BAR_HEIGHT: 54,
     HeaderButtonGroup: () => null,
     rootNavigationRef: { current: undefined },
     useIsModalPage: () => mockIsModalPage,
@@ -200,21 +196,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     get isNativeIOS26Plus() {
       return mockIsNativeIOS26Plus;
     },
-    get isNativeIOSPad() {
-      return mockIsNativeIOSPad;
-    },
   },
 }));
 jest.mock('../../../components/TabPageHeader', () => ({
   TabPageHeader: () => null,
 }));
 jest.mock('../MarketDetailV2/hooks/useMarketDetailBackNavigation', () => ({
-  useMarketDetailBackNavigation: () => ({
-    handleBackPress: mockHandleBackPress,
-  }),
-}));
-jest.mock('../MarketTabLayout/MarketTwoColumnContext', () => ({
-  useMarketTwoColumn: () => ({ closePage: mockClosePage }),
+  useMarketDetailBackNavigation: () => ({ handleBackPress: jest.fn() }),
 }));
 jest.mock(
   '../MarketHomeV2/components/MarketTokenList/hooks/useToMarketDetailPage',
@@ -272,6 +260,23 @@ jest.mock(
   '../MarketHomeV2/components/MarketTokenList/components/TokenListSkeleton',
   () => ({ TokenListSkeleton: () => <div data-testid="banner-skeleton" /> }),
 );
+jest.mock('./BannerDetailNativeList', () => ({
+  BannerDetailTokenNativeList: () => <div data-testid="native-token-list" />,
+  BannerDetailStockNativeList: ({
+    items,
+    onItemPress,
+  }: {
+    items: { stockId: string }[];
+    onItemPress: (item: { stockId: string }) => void;
+  }) => (
+    <button
+      data-testid="native-stock-list"
+      onClick={() => onItemPress(items[0])}
+    >
+      {items.map((item) => item.stockId).join(',')}
+    </button>
+  ),
+}));
 jest.mock('./BannerDetailStockFlatList', () => {
   const { BannerDetailStockFlatList } = jest.requireActual<
     typeof import('./BannerDetailStockFlatList')
@@ -351,11 +356,6 @@ beforeEach(() => {
   mockIsOverlayPage = false;
   mockIsModalPage = false;
   mockIsNativeIOS26Plus = false;
-  mockIsNativeIOSPad = false;
-  mockClosePage = undefined;
-  mockHeaderProps = {};
-  mockHandleBackPress.mockClear();
-  mockSetOptions.mockClear();
   mockHeaderHeight = 74;
   mockEstimatedHeaderHeight = 64;
   mockSafeAreaTop = 0;
@@ -459,19 +459,6 @@ it.each([
     }
   },
 );
-
-it('takes the iOS 26 back button over only where the page slides out itself', () => {
-  mockIsNative = true;
-  mockIsWeb = false;
-  mockIsNativeIOS26Plus = true;
-  const { rerender } = render(<MarketBannerDetail />);
-  expect(mockHeaderProps.unstable_headerLeftItems).toBeUndefined();
-
-  mockClosePage = jest.fn();
-  rerender(<MarketBannerDetail />);
-  mockHeaderProps.unstable_headerLeftItems?.()[0].onPress?.();
-  expect(mockHandleBackPress).toHaveBeenCalledTimes(1);
-});
 
 it('keeps the safe-area top inset and immediate visibility on non-iOS 26 native', () => {
   mockIsNative = true;
@@ -736,29 +723,60 @@ it.each([
   }
 });
 
-it('tells the iPad screen to show the page once its body is visible', () => {
-  jest.useFakeTimers();
-  try {
-    resetDeviceSettledHeaderHeightForTest();
+describe('MarketBannerDetailInTabLayout', () => {
+  const params = {
+    title: 'Robinhood',
+    type: EMarketBannerType.Stock,
+    tokenListId: 'robinhood',
+  };
+
+  beforeEach(() => {
     mockIsNative = true;
     mockIsWeb = false;
     mockIsNativeIOS26Plus = true;
-    mockIsNativeIOSPad = true;
-    mockEstimatedHeaderHeight = 64;
-    mockHeaderHeight = 74;
+    mockStockTokens = true;
+  });
 
-    render(<MarketBannerDetail />);
-    expect(mockSetOptions).not.toHaveBeenCalled();
-    act(() => {
-      jest.advanceTimersByTime(HEADER_HEIGHT_SETTLE_MS);
-    });
-    expect(
-      screen
-        .getByTestId('market-banner-detail-page-body')
-        .getAttribute('data-opacity'),
-    ).toBe('1');
-    expect(mockSetOptions).toHaveBeenCalledWith({ contentReady: true });
-  } finally {
-    jest.useRealTimers();
-  }
+  it('shows the banner it is given under its own title and back button', () => {
+    const onBack = jest.fn();
+    render(
+      <MarketBannerDetailInTabLayout
+        params={params}
+        hidesTabBar={false}
+        onBack={onBack}
+      />,
+    );
+    expect(screen.getByText('Robinhood')).toBeTruthy();
+    expect(useMarketBannerDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tokenListId: 'robinhood', isStock: true }),
+    );
+    expect(screen.getByTestId('native-stock-list').textContent).toBe(
+      'AAPL,TSLA',
+    );
+    fireEvent.click(screen.getByText('back'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('highlights the row it opens', () => {
+    render(
+      <MarketBannerDetailInTabLayout
+        params={params}
+        hidesTabBar={false}
+        onBack={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('native-stock-list'));
+    expect(marketSelectedRowKeyStore.get()).toBe('AAPL');
+  });
+
+  it.each([true, false])('hides the tab bar only when told (%s)', (hides) => {
+    render(
+      <MarketBannerDetailInTabLayout
+        params={params}
+        hidesTabBar={hides}
+        onBack={jest.fn()}
+      />,
+    );
+    expect(isTabBarHiddenByRequest()).toBe(hides);
+  });
 });

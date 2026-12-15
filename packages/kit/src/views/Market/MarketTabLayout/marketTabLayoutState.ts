@@ -4,7 +4,10 @@ import type {
   IInPageTwoColumnOptions,
   IStackNavigationOptions,
 } from '@onekeyhq/components';
-import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  ETabMarketRoutes,
+  type ITabMarketParamList,
+} from '@onekeyhq/shared/src/routes';
 
 import { createInPageFullscreenStore } from '../../../components/InPageTwoColumn/createInPageFullscreenStore';
 
@@ -19,24 +22,28 @@ export function getMarketSideListWidth(windowWidth: number): number {
   return Math.floor(windowWidth / 2);
 }
 
+// The left column's pages: the market home, or a banner page opened from it.
+const LIST_ROUTES = new Set<string>([
+  ETabMarketRoutes.TabMarket,
+  ETabMarketRoutes.MarketBannerDetail,
+]);
 const DETAIL_ROUTES = new Set<string>([
   ETabMarketRoutes.MarketDetailV2,
   ETabMarketRoutes.MarketStockDetail,
   ETabMarketRoutes.MarketNativeDetail,
 ]);
+const isColumnRoute = (name: string) =>
+  LIST_ROUTES.has(name) || DETAIL_ROUTES.has(name);
+
+export const isMarketListRoute = (name: string) => LIST_ROUTES.has(name);
 
 // Whether the detail in the right column covers the list beside it.
 export const marketDetailFullscreenStore = createInPageFullscreenStore();
 // The detail's chart in its own full screen mode also needs the whole width.
 export const marketChartFullscreenStore = createInPageFullscreenStore();
 
-// A detail gets the list beside it while only details sit between it and the
-// market home: one opened from the home, from another tab (over a detail, or
-// as the only screen when the home was never shown; its back button then
-// leads to the home), or over another detail. A banner page and the details
-// opened from it keep one column, so going back lands on that page as it was.
-// `detailIndex` is the detail that has the two columns, on top or kept ready
-// below such a page, and -1 without one.
+// A detail on top gets the list page it was opened from beside it, or the
+// market home when that was never shown.
 export function getMarketTwoColumnLayout({
   isTwoColumn,
   routeNames,
@@ -49,116 +56,98 @@ export function getMarketTwoColumnLayout({
   index: number;
   isFullscreen: boolean;
   isChartFullscreen: boolean;
-}): { detailIndex: number; isTwoColumnDetail: boolean; showList: boolean } {
+}): { isTwoColumnDetail: boolean; showList: boolean } {
   const shown = routeNames.slice(0, index + 1);
-  const firstOther = shown.findIndex(
-    (name, position) =>
-      !DETAIL_ROUTES.has(name) &&
-      !(position === 0 && name === ETabMarketRoutes.TabMarket),
-  );
-  const lastIndex = firstOther === -1 ? index : firstOther - 1;
-  const detailIndex =
-    isTwoColumn && DETAIL_ROUTES.has(shown[lastIndex]) ? lastIndex : -1;
-  const isTwoColumnDetail = detailIndex === index;
+  const isTwoColumnDetail =
+    isTwoColumn &&
+    DETAIL_ROUTES.has(routeNames[index]) &&
+    shown.every(isColumnRoute);
   return {
-    detailIndex,
     isTwoColumnDetail,
     showList: isTwoColumnDetail && !isFullscreen && !isChartFullscreen,
   };
 }
 
-// The right column holds one detail. Returns the stack with only the detail on
-// top, or undefined when nothing has to go.
-export function keepTopDetailOnly<T extends { name: string }>(
+// The right column holds one detail, kept on top of the stack. The pages of the
+// left column lie below it. Returns the stack in that order, or undefined when
+// it is already.
+export function arrangeMarketColumns<T extends { name: string }>(
   routes: T[],
-  index: number,
 ): T[] | undefined {
-  const kept = routes.filter(
-    (route, position) => position === index || !DETAIL_ROUTES.has(route.name),
-  );
-  return kept.length === routes.length ? undefined : kept;
+  const detail = routes.filter(({ name }) => DETAIL_ROUTES.has(name)).pop();
+  if (!detail || !routes.every(({ name }) => isColumnRoute(name))) {
+    return undefined;
+  }
+  const arranged = [
+    ...routes.filter(({ name }) => LIST_ROUTES.has(name)),
+    detail,
+  ];
+  return arranged.length === routes.length &&
+    routes[routes.length - 1] === detail
+    ? undefined
+    : arranged;
 }
 
-// The two-column detail a banner page was opened over. Set before that page
-// opens, and until the two columns are laid out again after it has closed.
-let coveredDetailKey: string | undefined;
-export const marketCoveredDetailStore = {
-  get: () => coveredDetailKey,
-  set: (key?: string) => {
-    coveredDetailKey = key;
-  },
+export type IMarketListPage = {
+  name: ETabMarketRoutes.MarketBannerDetail;
+  params: ITabMarketParamList[ETabMarketRoutes.MarketBannerDetail];
 };
+export type IMarketStackRoute = { name: string; key?: string; params?: object };
 
-type IMarketScreenOptionsParams = {
-  isTwoColumn: boolean;
-  routes: { key: string; name: string }[];
-  routeKey: string;
-};
+// Opens a page in the left column, with the detail staying beside it. Returns
+// undefined when the page is there already.
+export function openMarketListPage(
+  routes: IMarketStackRoute[],
+  page: IMarketListPage,
+): IMarketStackRoute[] | undefined {
+  const current = routes[routes.length - 2];
+  const isOpen =
+    current?.name === page.name &&
+    (current.params as IMarketListPage['params'] | undefined)?.tokenListId ===
+      page.params.tokenListId;
+  return isOpen
+    ? undefined
+    : [...routes.slice(0, -1), page, ...routes.slice(-1)];
+}
 
-function getTwoColumnDetailIndex({
-  isTwoColumn,
-  routes,
-  index,
-}: {
-  isTwoColumn: boolean;
-  routes: { name: string }[];
-  index: number;
-}) {
-  return getMarketTwoColumnLayout({
-    isTwoColumn,
-    routeNames: routes.map((route) => route.name),
-    index,
-    isFullscreen: false,
-    isChartFullscreen: false,
-  }).detailIndex;
+export function closeMarketListPage(
+  routes: IMarketStackRoute[],
+  key: string,
+): IMarketStackRoute[] {
+  const kept = routes.filter((route) => route.key !== key);
+  return kept.length ? kept : [{ name: ETabMarketRoutes.TabMarket }];
 }
 
 // A detail beside the list comes in and goes out with its column (see
 // useScreensSlide), and one that replaces it there shows at once.
-//
-// `contentReady: false` has the native screen keep the last frame on top from
-// when it appears until the option is lifted. The system back button and the
-// edge swipe close a banner page before JS can lay out the columns below it.
 export function getMarketDetailScreenOptions({
   isTwoColumn,
   routes,
   routeKey,
-}: IMarketScreenOptionsParams): IStackNavigationOptions {
-  const index = routes.findIndex((route) => route.key === routeKey);
-  if (
-    index === -1 ||
-    getTwoColumnDetailIndex({ isTwoColumn, routes, index }) !== index
-  ) {
-    return {};
-  }
-  return routeKey === coveredDetailKey
-    ? { animation: 'none', contentReady: false }
-    : { animation: 'none' };
+}: {
+  isTwoColumn: boolean;
+  routes: { key: string; name: string }[];
+  routeKey: string;
+}): IStackNavigationOptions {
+  const { isTwoColumnDetail } = getMarketTwoColumnLayout({
+    isTwoColumn,
+    routeNames: routes.map((route) => route.name),
+    index: routes.findIndex((route) => route.key === routeKey),
+    isFullscreen: false,
+    isChartFullscreen: false,
+  });
+  return isTwoColumnDetail ? { animation: 'none' } : {};
 }
 
-// A banner page covers the whole window, so opening it over a two-column
-// detail takes the columns apart first. The last frame with both stays on
-// screen until the page can be shown.
-export function getMarketCoveringScreenOptions({
-  isTwoColumn,
-  routes,
-  routeKey,
-}: IMarketScreenOptionsParams): IStackNavigationOptions {
-  const index = routes.findIndex((route) => route.key === routeKey);
-  return getTwoColumnDetailIndex({ isTwoColumn, routes, index }) === -1
-    ? {}
-    : { animation: 'none', contentReady: false };
-}
-
-// Whether closing the page on top shows the market home: the home is the
-// screen below it, or takes its place when it was never shown.
-export function isOpenOverMarketHome(
+// Whether closing the page on top shows a list page: one is the screen below
+// it, or the market home takes its place when it was never shown.
+export function isOpenOverMarketList(
   routeNames: string[],
   index: number,
 ): boolean {
   return (
-    routeNames[index] !== ETabMarketRoutes.TabMarket &&
-    (index === 0 || routeNames[index - 1] === ETabMarketRoutes.TabMarket)
+    !LIST_ROUTES.has(routeNames[index]) &&
+    (index === 0 || LIST_ROUTES.has(routeNames[index - 1]))
   );
 }
 
@@ -174,7 +163,7 @@ export function isLeavingMarketColumns(
   shown: IMarketShownScreen,
   next: IMarketShownScreen,
 ): boolean {
-  return shown.isTwoColumnDetail && next.name === ETabMarketRoutes.TabMarket;
+  return shown.isTwoColumnDetail && LIST_ROUTES.has(next.name);
 }
 
 // The row of the detail on the right, highlighted in the list on the left.

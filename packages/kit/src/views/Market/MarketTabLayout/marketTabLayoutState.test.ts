@@ -3,17 +3,19 @@ import { act, renderHook } from '@testing-library/react-native';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
-  getMarketCoveringScreenOptions,
+  arrangeMarketColumns,
+  closeMarketListPage,
   getMarketDetailScreenOptions,
   getMarketSideListWidth,
   getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
   isLeavingMarketColumns,
-  isOpenOverMarketHome,
-  keepTopDetailOnly,
-  marketCoveredDetailStore,
+  isOpenOverMarketList,
   marketSelectedRowKeyStore,
+  openMarketListPage,
 } from './marketTabLayoutState';
+
+import type { IMarketListPage } from './marketTabLayoutState';
 
 const base = {
   isTwoColumn: true,
@@ -24,142 +26,56 @@ const base = {
 };
 
 describe('getMarketTwoColumnLayout', () => {
-  it('shows the list beside a token detail opened from the market home', () => {
-    expect(getMarketTwoColumnLayout(base)).toEqual({
-      detailIndex: 1,
-      isTwoColumnDetail: true,
-      showList: true,
-    });
-  });
-
   it.each([
     ETabMarketRoutes.MarketDetailV2,
     ETabMarketRoutes.MarketStockDetail,
     ETabMarketRoutes.MarketNativeDetail,
-  ])(
-    'shows the list beside %s opened from another tab before the market home',
-    (detailRoute) => {
+  ])('shows the list beside %s', (detailRoute) => {
+    const shown = { isTwoColumnDetail: true, showList: true };
+    const { TabMarket, MarketBannerDetail } = ETabMarketRoutes;
+    [
+      [TabMarket, detailRoute],
+      [TabMarket, MarketBannerDetail, detailRoute],
+      [TabMarket, ETabMarketRoutes.MarketDetailV2, detailRoute],
+      // Opened from another tab before the market home.
+      [detailRoute],
+      [ETabMarketRoutes.MarketDetailV2, detailRoute],
+    ].forEach((routeNames) => {
       expect(
         getMarketTwoColumnLayout({
           ...base,
-          routeNames: [detailRoute],
-          index: 0,
+          routeNames,
+          index: routeNames.length - 1,
         }),
-      ).toEqual({ detailIndex: 0, isTwoColumnDetail: true, showList: true });
+      ).toEqual(shown);
+    });
+  });
+
+  it.each([
+    { page: 'the market home', routeNames: [ETabMarketRoutes.TabMarket] },
+    {
+      page: 'a topic page',
+      routeNames: [
+        ETabMarketRoutes.TabMarket,
+        ETabMarketRoutes.MarketBannerDetail,
+      ],
     },
-  );
-
-  it('shows the list beside a detail opened over that first detail', () => {
+    {
+      page: 'a page that is neither a list nor a detail',
+      routeNames: [ETabMarketRoutes.TabMarket, ETabMarketRoutes.MarketDetail],
+    },
+  ])('keeps $page on its own', ({ routeNames }) => {
     expect(
       getMarketTwoColumnLayout({
         ...base,
-        routeNames: [
-          ETabMarketRoutes.MarketDetailV2,
-          ETabMarketRoutes.MarketDetailV2,
-        ],
-        index: 1,
-      }).isTwoColumnDetail,
-    ).toBe(true);
-  });
-
-  it('keeps the market home on its own', () => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames: [ETabMarketRoutes.TabMarket],
-        index: 0,
+        routeNames,
+        index: routeNames.length - 1,
       }),
-    ).toEqual({ detailIndex: -1, isTwoColumnDetail: false, showList: false });
-  });
-
-  it('keeps a detail opened from a banner page full width', () => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames: [
-          ETabMarketRoutes.TabMarket,
-          ETabMarketRoutes.MarketBannerDetail,
-          ETabMarketRoutes.MarketDetailV2,
-        ],
-        index: 2,
-      }).isTwoColumnDetail,
-    ).toBe(false);
-  });
-
-  it('shows the list beside a detail opened over another detail', () => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames: [
-          ETabMarketRoutes.TabMarket,
-          ETabMarketRoutes.MarketDetailV2,
-          ETabMarketRoutes.MarketStockDetail,
-        ],
-        index: 2,
-      }),
-    ).toEqual({ detailIndex: 2, isTwoColumnDetail: true, showList: true });
-  });
-
-  it('keeps a detail full width once a banner page sits below it', () => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames: [
-          ETabMarketRoutes.TabMarket,
-          ETabMarketRoutes.MarketDetailV2,
-          ETabMarketRoutes.MarketBannerDetail,
-          ETabMarketRoutes.MarketDetailV2,
-        ],
-        index: 3,
-      }).isTwoColumnDetail,
-    ).toBe(false);
-  });
-
-  it.each([
-    { above: 'a banner page', index: 2 },
-    { above: 'a detail opened from that page', index: 3 },
-  ])('keeps the columns ready below $above', ({ index }) => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames: [
-          ETabMarketRoutes.TabMarket,
-          ETabMarketRoutes.MarketDetailV2,
-          ETabMarketRoutes.MarketBannerDetail,
-          ETabMarketRoutes.MarketDetailV2,
-        ],
-        index,
-      }),
-    ).toEqual({ detailIndex: 1, isTwoColumnDetail: false, showList: false });
-  });
-
-  it('has no columns below a banner page opened from the market home', () => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames: [
-          ETabMarketRoutes.TabMarket,
-          ETabMarketRoutes.MarketBannerDetail,
-        ],
-      }).detailIndex,
-    ).toBe(-1);
-  });
-
-  it.each([
-    ETabMarketRoutes.MarketStockDetail,
-    ETabMarketRoutes.MarketNativeDetail,
-  ])('shows the list beside %s', (detailRoute) => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames: [ETabMarketRoutes.TabMarket, detailRoute],
-      }),
-    ).toEqual({ detailIndex: 1, isTwoColumnDetail: true, showList: true });
+    ).toEqual({ isTwoColumnDetail: false, showList: false });
   });
 
   it('hides the list while the detail is full screen', () => {
     expect(getMarketTwoColumnLayout({ ...base, isFullscreen: true })).toEqual({
-      detailIndex: 1,
       isTwoColumnDetail: true,
       showList: false,
     });
@@ -173,7 +89,6 @@ describe('getMarketTwoColumnLayout', () => {
 
   it('uses one column outside the two-column window', () => {
     expect(getMarketTwoColumnLayout({ ...base, isTwoColumn: false })).toEqual({
-      detailIndex: -1,
       isTwoColumnDetail: false,
       showList: false,
     });
@@ -188,6 +103,7 @@ const banner = { key: 'banner', name: ETabMarketRoutes.MarketBannerDetail };
 describe('getMarketDetailScreenOptions', () => {
   it.each([
     { from: 'the market home', routes: [home, detail] },
+    { from: 'a topic page', routes: [home, banner, detail] },
     { from: 'another tab', routes: [detail] },
     { from: 'another detail', routes: [home, other, detail] },
   ])('leaves the motion to the columns from $from', ({ routes }) => {
@@ -200,97 +116,44 @@ describe('getMarketDetailScreenOptions', () => {
     ).toEqual({ animation: 'none' });
   });
 
-  it.each([
-    { from: 'the home in one column', isTwoColumn: false, routes: [home] },
-    { from: 'a banner page', isTwoColumn: true, routes: [home, banner] },
-    {
-      from: 'a banner page above the two columns',
-      isTwoColumn: true,
-      routes: [home, other, banner],
-    },
-  ])('keeps the push slide from $from', ({ isTwoColumn, routes }) => {
+  it('keeps the push slide in one column', () => {
     expect(
       getMarketDetailScreenOptions({
-        isTwoColumn,
-        routes: [...routes, detail],
+        isTwoColumn: false,
+        routes: [home, detail],
         routeKey: detail.key,
       }),
     ).toEqual({});
   });
-
-  it('keeps the page above on screen until the detail below it is laid out', () => {
-    marketCoveredDetailStore.set(detail.key);
-    const getOptions = (routeKey: string, isTwoColumn = true) =>
-      getMarketDetailScreenOptions({
-        isTwoColumn,
-        routes: [home, { ...detail, key: routeKey }],
-        routeKey,
-      });
-    expect(getOptions(detail.key)).toEqual({
-      animation: 'none',
-      contentReady: false,
-    });
-    expect(getOptions(other.key)).toEqual({ animation: 'none' });
-    expect(getOptions(detail.key, false)).toEqual({});
-    marketCoveredDetailStore.set(undefined);
-    expect(getOptions(detail.key)).toEqual({ animation: 'none' });
-  });
 });
 
-describe('getMarketCoveringScreenOptions', () => {
-  it('holds the two columns on screen until the page above them shows', () => {
-    expect(
-      getMarketCoveringScreenOptions({
-        isTwoColumn: true,
-        routes: [home, detail, banner],
-        routeKey: banner.key,
-      }),
-    ).toEqual({ animation: 'none', contentReady: false });
-  });
-
+describe('isOpenOverMarketList', () => {
   it.each([
-    { from: 'the market home', isTwoColumn: true, routes: [home, banner] },
+    { page: 'a detail', routes: [home, detail], expected: true },
     {
-      from: 'a one-column detail',
-      isTwoColumn: false,
-      routes: [home, detail, banner],
+      page: 'a detail over a topic page',
+      routes: [home, banner, detail],
+      expected: true,
     },
-  ])('keeps the push slide from $from', ({ isTwoColumn, routes }) => {
+    {
+      page: 'a detail opened from another tab',
+      routes: [detail],
+      expected: true,
+    },
+    {
+      page: 'a detail over another detail',
+      routes: [home, other, detail],
+      expected: false,
+    },
+    { page: 'the home itself', routes: [home], expected: false },
+    { page: 'a topic page', routes: [home, banner], expected: false },
+  ])('is $expected for $page', ({ routes, expected }) => {
     expect(
-      getMarketCoveringScreenOptions({
-        isTwoColumn,
-        routes,
-        routeKey: banner.key,
-      }),
-    ).toEqual({});
-  });
-});
-
-describe('isOpenOverMarketHome', () => {
-  it.each([
-    { page: 'a detail', routes: [home, detail] },
-    { page: 'a topic page', routes: [home, banner] },
-    { page: 'a detail opened from another tab', routes: [detail] },
-  ])('goes back to the home from $page', ({ routes }) => {
-    expect(
-      isOpenOverMarketHome(
+      isOpenOverMarketList(
         routes.map(({ name }) => name),
         routes.length - 1,
       ),
-    ).toBe(true);
-  });
-
-  it.each([
-    { page: 'the home itself', routes: [home] },
-    { page: 'a detail over a topic page', routes: [home, banner, detail] },
-    { page: 'a topic page over a detail', routes: [home, detail, banner] },
-  ])('does not go back to the home from $page', ({ routes }) => {
-    expect(
-      isOpenOverMarketHome(
-        routes.map(({ name }) => name),
-        routes.length - 1,
-      ),
-    ).toBe(false);
+    ).toBe(expected);
   });
 });
 
@@ -298,8 +161,11 @@ describe('isLeavingMarketColumns', () => {
   const shownHome = { ...home, isTwoColumnDetail: false };
   const shownDetail = { ...detail, isTwoColumnDetail: true };
 
-  it('hides the closed detail until the home has taken its place', () => {
-    expect(isLeavingMarketColumns(shownDetail, shownHome)).toBe(true);
+  it.each([
+    { list: 'the home', next: shownHome },
+    { list: 'a topic page', next: { ...banner, isTwoColumnDetail: false } },
+  ])('hides the closed detail until $list has taken its place', ({ next }) => {
+    expect(isLeavingMarketColumns(shownDetail, next)).toBe(true);
   });
 
   it('shows a detail that slides in beside the list', () => {
@@ -314,33 +180,71 @@ describe('isLeavingMarketColumns', () => {
       ),
     ).toBe(false);
   });
-
-  it('keeps the detail below a banner page on screen', () => {
-    expect(
-      isLeavingMarketColumns(shownDetail, {
-        ...banner,
-        isTwoColumnDetail: false,
-      }),
-    ).toBe(false);
-  });
 });
 
-describe('keepTopDetailOnly', () => {
+describe('arrangeMarketColumns', () => {
   const apple = { key: 'apple', name: ETabMarketRoutes.MarketStockDetail };
   const btc = { key: 'btc', name: ETabMarketRoutes.MarketDetailV2 };
 
   it('drops the detail a newer one was opened over', () => {
-    expect(keepTopDetailOnly([home, apple, btc], 2)).toEqual([home, btc]);
+    expect(arrangeMarketColumns([home, apple, btc])).toEqual([home, btc]);
+    expect(arrangeMarketColumns([apple, btc])).toEqual([btc]);
   });
 
-  it('drops every older detail when the market home was never shown', () => {
-    const eth = { key: 'eth', name: ETabMarketRoutes.MarketNativeDetail };
-    expect(keepTopDetailOnly([eth, apple, btc], 2)).toEqual([btc]);
+  it('keeps the detail on the right when a link opens a topic page', () => {
+    expect(arrangeMarketColumns([home, btc, banner])).toEqual([
+      home,
+      banner,
+      btc,
+    ]);
   });
 
-  it('leaves a single detail alone', () => {
-    expect(keepTopDetailOnly([home, apple], 1)).toBeUndefined();
-    expect(keepTopDetailOnly([apple], 0)).toBeUndefined();
+  it.each([
+    { stack: 'one detail', routes: [home, apple] },
+    { stack: 'only a detail', routes: [apple] },
+    { stack: 'a detail over a topic page', routes: [home, banner, apple] },
+    { stack: 'no detail', routes: [home, banner] },
+  ])('leaves a stack with $stack alone', ({ routes }) => {
+    expect(arrangeMarketColumns(routes)).toBeUndefined();
+  });
+
+  it('stays out of a stack with another kind of page', () => {
+    const legacy = { key: 'legacy', name: ETabMarketRoutes.MarketDetail };
+    expect(arrangeMarketColumns([home, apple, btc, legacy])).toBeUndefined();
+  });
+});
+
+describe('topic pages in the left column', () => {
+  const topic: IMarketListPage = {
+    name: ETabMarketRoutes.MarketBannerDetail,
+    params: { tokenListId: 'robinhood', title: 'Robinhood' },
+  };
+
+  it('opens below the detail, which stays on top', () => {
+    expect(openMarketListPage([home, detail], topic)).toEqual([
+      home,
+      topic,
+      detail,
+    ]);
+  });
+
+  it('opens once for a second tap on the same card', () => {
+    const opened = openMarketListPage([home, detail], topic);
+    expect(openMarketListPage(opened ?? [], topic)).toBeUndefined();
+  });
+
+  it('closes without the detail beside it', () => {
+    expect(closeMarketListPage([home, banner, detail], banner.key)).toEqual([
+      home,
+      detail,
+    ]);
+    expect(closeMarketListPage([home, banner], banner.key)).toEqual([home]);
+  });
+
+  it('leads to the market home when that was never shown', () => {
+    expect(closeMarketListPage([banner], banner.key)).toEqual([
+      { name: ETabMarketRoutes.TabMarket },
+    ]);
   });
 });
 

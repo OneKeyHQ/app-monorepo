@@ -43,8 +43,12 @@ export function useToMarketBannerDetail() {
           screen: EModalMarketRoutes.MarketBannerDetail,
           params,
         });
+      } else if (sideList) {
+        sideList.openListPage({
+          name: ETabMarketRoutes.MarketBannerDetail,
+          params,
+        });
       } else {
-        sideList?.coverDetail();
         navigation.push(ETabMarketRoutes.MarketBannerDetail, params);
       }
     },

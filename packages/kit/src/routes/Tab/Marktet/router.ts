@@ -16,17 +16,22 @@ import { createMarketDetailV2Route } from '../../../views/Market/MarketDetailV2/
 import { MarketHomeLoadingFallback } from '../../../views/Market/MarketHomeV2/components/MarketHomeLoadingFallback';
 import {
   MARKET_TWO_COLUMN_OPTIONS,
-  getMarketCoveringScreenOptions,
   getMarketDetailScreenOptions,
 } from '../../../views/Market/MarketTabLayout/marketTabLayoutState';
 import { RootTabLoadingFallback } from '../RootTabLoadingFallback';
 
 import { MarketDetailV2LoadingFallback } from './MarketDetailV2LoadingFallback';
 
-// On iPad the tab's layout shows the market home below these screens (see
-// MarketTabNavigatorLayout), so the home's own screen stays empty.
+// On iPad the tab's layout shows the market home and the banner pages below
+// these screens (see MarketTabNavigatorLayout), so their own screens stay empty.
+const EmptyScreen = () => null;
+const listScreenOptions: IStackNavigationOptions | undefined =
+  platformEnv.isNativeIOSPad
+    ? { animation: 'none', contentStyle: { backgroundColor: 'transparent' } }
+    : undefined;
+
 const MarketHome = platformEnv.isNativeIOSPad
-  ? () => null
+  ? EmptyScreen
   : LazyLoadRootTabPage(
       () => import('../../../views/Market/MarketHome'),
       createElement(RootTabLoadingFallback, {
@@ -61,32 +66,17 @@ const marketDetailScreenOptions = ({
     routes: navigation.getState().routes,
     routeKey: route.key,
   });
-const marketCoveringScreenOptions = ({
-  route,
-  navigation,
-}: IMarketScreenOptionsProps): IStackNavigationOptions =>
-  getMarketCoveringScreenOptions({
-    isTwoColumn: getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
-    routes: navigation.getState().routes,
-    routeKey: route.key,
-  });
 
-const MarketBannerDetail = LazyLoadPage(
-  () => import('../../../views/Market/MarketBannerDetail'),
-);
-
-// Empty on iPad, with the market home behind it.
-const marketHomeScreenOptions: IStackNavigationOptions | undefined =
-  platformEnv.isNativeIOSPad
-    ? { animation: 'none', contentStyle: { backgroundColor: 'transparent' } }
-    : undefined;
+const MarketBannerDetail = platformEnv.isNativeIOSPad
+  ? EmptyScreen
+  : LazyLoadPage(() => import('../../../views/Market/MarketBannerDetail'));
 
 export const marketRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     rewrite: '/',
     name: ETabMarketRoutes.TabMarket,
     headerShown: !platformEnv.isNative,
-    options: marketHomeScreenOptions,
+    options: listScreenOptions,
     component: MarketHome,
   },
   {
@@ -121,8 +111,9 @@ export const marketRouters: ITabSubNavigatorConfig<any, any>[] = [
     // Keep the native UINavigationBar visible from the first frame on iOS 26+
     // so useHeaderHeight() does not start at 0 before Page.Header mounts.
     headerShown:
-      !platformEnv.isNative || Boolean(platformEnv.isNativeIOS26Plus),
-    options: marketCoveringScreenOptions,
+      !platformEnv.isNative ||
+      Boolean(platformEnv.isNativeIOS26Plus && !platformEnv.isNativeIOSPad),
+    options: listScreenOptions,
     rewrite: '/banner/:tokenListId',
   },
 ];

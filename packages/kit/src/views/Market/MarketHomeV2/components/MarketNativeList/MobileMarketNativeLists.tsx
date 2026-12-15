@@ -10,14 +10,12 @@ import {
   ImpactFeedbackStyle,
   Stack,
   Toast,
-  useTheme,
 } from '@onekeyhq/components';
 import type { IPortalManager } from '@onekeyhq/components/src/hocs/Portal';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
 import {
-  type IResponsiveMarketRow,
   WATCHLIST_MOVE_TO_TOP_ACTION,
   WATCHLIST_REMOVE_ACTION,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
@@ -65,7 +63,7 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
 import { marketSelectedRowKeyStore } from '../../../MarketTabLayout/marketTabLayoutState';
-import { useIsInMarketSideList } from '../../../MarketTabLayout/MarketTwoColumnContext';
+import { useMarketSideListRows } from '../../../MarketTabLayout/useMarketSideListRows';
 import { MarketTestIDs } from '../../../testIDs';
 import { useMarketPerpsTokenList } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { MarketRecommendList } from '../MarketRecommendList';
@@ -108,36 +106,6 @@ export {
   resolveMarketColumnMode,
   type IMarketColumnMode,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
-
-// In the iPad list beside a detail, the row of that detail stays highlighted.
-function useMarketSideListRows(
-  rows: IResponsiveMarketRow[],
-): IResponsiveMarketRow[] {
-  const isInSideList = useIsInMarketSideList();
-  const selectedKey = marketSelectedRowKeyStore.useKey();
-  const activeBackground = useTheme().bgActive.val;
-  const hasSelectedRow =
-    isInSideList &&
-    Boolean(selectedKey) &&
-    rows.some((row) => row.key === selectedKey);
-  return useMemo(() => {
-    if (!hasSelectedRow) return rows;
-    return rows.map((row) =>
-      row.key === selectedKey
-        ? {
-            ...row,
-            style: {
-              ...row.style,
-              container: {
-                ...row.style?.container,
-                backgroundColor: activeBackground,
-              },
-            },
-          }
-        : row,
-    );
-  }, [activeBackground, hasSelectedRow, rows, selectedKey]);
-}
 
 function prewarmTokenDetail(item: IMarketToken) {
   void preloadMarketDetailV2Page({
