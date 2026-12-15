@@ -102,6 +102,17 @@ const REST_AFTER_MS = 800;
 
 // A made-up market price, 0 where it starts; up is pricier.
 const MARKET = [0, 0.32, -0.12, 0.5, 1, 0.42, -0.38, -0.62, -0.12, 0.22];
+// Two parts read MARKET where the second part is the cheaper one, so price
+// protection would skip the part filled now. They read the same market from
+// its other end, where the second part is the dearer one.
+const MARKET_TWO_PARTS = MARKET.toReversed();
+
+// The made-up market for this many parts. From two parts up, the part price
+// protection skips comes after the first, and the protection line sits above
+// the first part's price.
+function demoMarket(count: number) {
+  return count === 2 ? MARKET_TWO_PARTS : MARKET;
+}
 
 // A smooth curve through evenly spaced values, read at u in [0, 1].
 function smoothAt(knots: number[], u: number) {
@@ -157,12 +168,13 @@ function useSvgId() {
   return useId().replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-function layoutChart(width: number, count: number) {
+export function layoutChart(width: number, count: number) {
   const x0 = PAD_X;
   const x1 = width - PAD_X;
   const step = (x1 - x0) / count;
+  const market = demoMarket(count);
   const priceY = (x: number) =>
-    MID_Y - smoothAt(MARKET, (x - x0) / (x1 - x0)) * AMP;
+    MID_Y - smoothAt(market, (x - x0) / (x1 - x0)) * AMP;
   const parts = Array.from({ length: count }, (_, i) => {
     const x = x0 + step * (i + 0.5);
     return { x, y: priceY(x) };
@@ -1018,7 +1030,7 @@ export function TwapChartIntro({
   const partPrices = useMemo(
     () =>
       Array.from({ length: count }, (_, i) =>
-        smoothAt(MARKET, (i + 0.5) / count),
+        smoothAt(demoMarket(count), (i + 0.5) / count),
       ),
     [count],
   );
