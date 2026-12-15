@@ -36,8 +36,6 @@ import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
   getLightningInvoiceNetwork,
-  hasLightningUriScheme,
-  isLnurlCode,
   normalizeLightningInput,
 } from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -76,7 +74,6 @@ import { KeyringHd } from './KeyringHd';
 import { KeyringImported } from './KeyringImported';
 import { KeyringWatching } from './KeyringWatching';
 import ClientLightning from './sdkLightning/ClientLightning';
-import { findLnurl, isLightningAddress } from './sdkLightning/lnurl';
 
 import type { IDBWalletType } from '../../../dbs/local/types';
 import type { KeyringBase } from '../../base/KeyringBase';
@@ -420,30 +417,12 @@ export default class Vault extends VaultBase {
       }
     }
 
-    // maybe it's a lnurl
+    const invoiceNetwork = getLightningInvoiceNetwork(address);
+    if (!invoiceNetwork) throw new InvalidLightningPaymentRequest();
     try {
-      const recipient =
-        isLightningAddress(address) || isLnurlCode(address)
-          ? address
-          : !hasLightningUriScheme(input) && findLnurl(address);
-      if (recipient) {
-        return {
-          isValid: true,
-          normalizedAddress: recipient,
-          displayAddress: recipient,
-        };
-      }
-    } catch (e) {
-      // ignore parsed lnurl error
-    }
-
-    try {
-      const invoiceNetwork = getLightningInvoiceNetwork(address);
-      if (invoiceNetwork) {
-        const { isTestnet } = await this.getNetwork();
-        if ((invoiceNetwork === 'testnet') !== Boolean(isTestnet)) {
-          throw new InvalidLightningPaymentRequest();
-        }
+      const { isTestnet } = await this.getNetwork();
+      if ((invoiceNetwork === 'testnet') !== Boolean(isTestnet)) {
+        throw new InvalidLightningPaymentRequest();
       }
       await this._decodedInvoiceCache(address);
       return {

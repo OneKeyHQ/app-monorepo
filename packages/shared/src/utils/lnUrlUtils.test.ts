@@ -1,13 +1,8 @@
 import {
-  isReusableLightningRecipient,
+  getLightningInvoiceNetwork,
   normalizeLightningInput,
 } from './lnUrlUtils';
-
-// The first BOLT 11 example invoice and the LUD-01 example LNURL.
-const INVOICE =
-  'lnbc1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdpl2pkx2ctnv5sxxmmwwd5kgetjypeh2ursdae8g6twvus8g6rfwvs8qun0dfjkxaq9qrsgq357wnc5r2ueh7ck6q93dj32dlqnls087fxdwk8qakdyafkq3yap9us6v52vjjsrvywa6rt52cm9r9zqt8r2t7mlcwspyetp5h2tztugp9lfyql';
-const LNURL =
-  'lnurl1dp68gurn8ghj7um9wfmxjcm99e3k7mf0v9cxj0m385ekvcenxc6r2c35xvukxefcv5mkvv34x5ekzd3ev56nyd3hxqurzepexejxxepnxscrvwfnv9nxzcn9xq6xyefhvgcxxcmyxymnserxfq5fns';
+import { INVOICE, LNURL, TESTNET_INVOICE } from './lnUrlUtils.testFixtures';
 
 describe('normalizeLightningInput', () => {
   it.each([
@@ -34,12 +29,13 @@ describe('normalizeLightningInput', () => {
     const text = `pay lightning:${INVOICE}`;
     expect(normalizeLightningInput(text)).toBe(text);
   });
+});
 
-  it('lets a lightning address behind the scheme count as reusable', () => {
-    const input = 'lightning:satoshi@example.com';
-    expect(isReusableLightningRecipient(input)).toBe(false);
-    expect(isReusableLightningRecipient(normalizeLightningInput(input))).toBe(
-      true,
-    );
+describe('getLightningInvoiceNetwork', () => {
+  it('recognizes BOLT11 networks without accepting reusable recipients', () => {
+    expect(getLightningInvoiceNetwork(INVOICE)).toBe('mainnet');
+    expect(getLightningInvoiceNetwork(TESTNET_INVOICE)).toBe('testnet');
+    expect(getLightningInvoiceNetwork(LNURL)).toBeUndefined();
+    expect(getLightningInvoiceNetwork('satoshi@example.com')).toBeUndefined();
   });
 });

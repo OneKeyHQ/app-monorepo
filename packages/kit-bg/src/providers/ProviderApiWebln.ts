@@ -13,7 +13,10 @@ import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
 } from '@onekeyhq/shared/src/routes';
-import type { ILNURLDetails } from '@onekeyhq/shared/types/lightning';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import type {
   IRequestInvoiceArgs,
   IRequestInvoiceResponse,
@@ -21,8 +24,6 @@ import type {
   IVerifyMessageArgs,
 } from '@onekeyhq/shared/types/lightning/webln';
 import { EMessageTypesCommon } from '@onekeyhq/shared/types/message';
-
-import { findLnurl } from '../vaults/impls/lightning/sdkLightning/lnurl';
 
 import ProviderApiBase from './ProviderApiBase';
 
@@ -101,7 +102,6 @@ class ProviderApiWebln extends ProviderApiBase {
         'sendPayment',
         'signMessage',
         'verifyMessage',
-        'lnurl',
         'on',
         'off',
         'getBalance',
@@ -146,9 +146,13 @@ class ProviderApiWebln extends ProviderApiBase {
     const { accountInfo: { accountId, networkId } = {} } = (
       await this._getAccountsInfo(request)
     )[0];
+    const input = (request.data as IJsonRpcRequest)?.params;
+    if (typeof input !== 'string') throw web3Errors.rpc.invalidInput();
+    const paymentRequest = normalizeLightningInput(input);
+    if (!getLightningInvoiceNetwork(paymentRequest)) {
+      throw web3Errors.rpc.invalidInput();
+    }
     try {
-      const paymentRequest = (request.data as IJsonRpcRequest)
-        ?.params as string;
       const txid = (await this.backgroundApi.serviceDApp.openModal({
         request,
         screens: [
@@ -239,88 +243,9 @@ class ProviderApiWebln extends ProviderApiBase {
 
   @providerApiMethod()
   public async lnurl(request: IJsBridgeMessagePayload) {
-    defaultLogger.discovery.dapp.dappRequest({ request });
-    const { accountInfo: { accountId, networkId } = {} } = (
-      await this._getAccountsInfo(request)
-    )[0];
-
-    const originLnurl = (request.data as IJsonRpcRequest)?.params as string;
-    if (typeof originLnurl !== 'string') {
-      throw web3Errors.rpc.invalidInput();
-    }
-    const lnurlEncoded = findLnurl(originLnurl);
-    if (!lnurlEncoded) {
-      return { error: 'Invalid LNURL' };
-    }
-    let lnurlDetails: ILNURLDetails | null;
-    try {
-      lnurlDetails =
-        await this.backgroundApi.serviceLightning.findAndValidateLnurl({
-          networkId: networkId ?? '',
-          toVal: originLnurl,
-        });
-      if (!lnurlDetails) {
-        return { error: 'Invalid LNURL' };
-      }
-      console.log('webln.lnurl: ', lnurlDetails);
-    } catch (e) {
-      console.error(`webln.lnurl error: `, e);
-      return { error: 'Failed to parse LNURL' };
-    }
-
-    switch (lnurlDetails.tag) {
-      case 'login': {
-        return this.backgroundApi.serviceDApp.openModal({
-          request,
-          screens: [
-            EModalRoutes.SignatureConfirmModal,
-            EModalSignatureConfirmRoutes.LnurlAuth,
-          ],
-          params: {
-            networkId,
-            accountId,
-            lnurlDetails,
-          },
-        });
-      }
-      case 'payRequest': {
-        return this.backgroundApi.serviceDApp.openModal({
-          request,
-          screens: [
-            EModalRoutes.SignatureConfirmModal,
-            EModalSignatureConfirmRoutes.LnurlPayRequest,
-          ],
-          params: {
-            networkId,
-            accountId,
-            lnurlDetails,
-            transfersInfo: [
-              {
-                accountId,
-                networkId,
-                to: lnurlEncoded,
-              },
-            ],
-          },
-        });
-      }
-      case 'withdrawRequest': {
-        return this.backgroundApi.serviceDApp.openModal({
-          request,
-          screens: [
-            EModalRoutes.SignatureConfirmModal,
-            EModalSignatureConfirmRoutes.LnurlWithdraw,
-          ],
-          params: {
-            networkId,
-            accountId,
-            lnurlDetails,
-          },
-        });
-      }
-      default:
-        return { error: 'not implemented' };
-    }
+    // Older injected providers can still call this method directly.
+    await this._getAccountsInfo(request);
+    throw web3Errors.provider.unsupportedMethod();
   }
 
   @providerApiMethod()

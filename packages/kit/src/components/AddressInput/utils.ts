@@ -1,5 +1,6 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type {
   IAddressValidateStatus,
   IQueryCheckAddressArgs,
@@ -9,6 +10,7 @@ import type { IAddressQueryResult } from '.';
 
 export function getAddressValidateTranslationId(
   status?: Exclude<IAddressValidateStatus, 'valid'>,
+  networkId?: string,
 ) {
   if (!status) {
     return undefined;
@@ -20,7 +22,9 @@ export function getAddressValidateTranslationId(
   > = {
     unknown: ETranslations.send_check_request_error,
     'prohibit-send-to-self': ETranslations.send_cannot_send_to_self,
-    invalid: ETranslations.send_address_invalid,
+    invalid: networkUtils.isLightningNetworkByNetworkId(networkId)
+      ? ETranslations.send_invalid_lightning_payment_request
+      : ETranslations.send_address_invalid,
     'address-not-allowlist': ETranslations.send_address_not_allowlist_error,
   };
 

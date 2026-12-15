@@ -109,8 +109,3 @@ export function isLnurlCode(address: string): boolean {
   const decoded = bech32.decodeUnsafe(address, 2000);
   return decoded?.prefix === 'lnurl' && decoded.words.length > 0;
 }
-
-export const isReusableLightningRecipient = (input?: string): boolean => {
-  if (!input) return false;
-  return isLightningAddress(input) || !!findLnurl(input);
-};
