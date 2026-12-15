@@ -111,6 +111,8 @@ export abstract class CloudSyncFlowManagerBase<
 
   abstract syncToSceneEachItem(params: {
     isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetMap[T]; // local db target
@@ -119,6 +121,8 @@ export abstract class CloudSyncFlowManagerBase<
 
   async syncToSceneEachItemByMutex(params: {
     isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     onWalletNameHistoryDeferred?: IWalletNameDeferredObserver;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetMap[T]; // local db target
@@ -164,35 +168,101 @@ export abstract class CloudSyncFlowManagerBase<
     });
   }
 
+  private inFlightSanitizedRewrites = new Set<string>();
+
+  private activeSyncSceneContext:
+    | {
+        localOnly?: boolean;
+        syncCredential?: ICloudSyncCredential;
+      }
+    | undefined;
+
   protected scheduleSanitizedRewrite({
     target,
     sourceItem,
+    localOnly,
+    syncCredential: expectedCredential,
+    isCurrent,
   }: {
     target: ICloudSyncTargetMap[T];
     sourceItem: IDBCloudSyncItem;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
+    isCurrent?: () => boolean;
   }) {
-    if (sourceItem.isDeleted) return;
+    const effectiveLocalOnly =
+      localOnly ?? this.activeSyncSceneContext?.localOnly;
+    const effectiveExpectedCredential =
+      expectedCredential ?? this.activeSyncSceneContext?.syncCredential;
+    if (
+      effectiveLocalOnly ||
+      sourceItem.isDeleted ||
+      !sourceItem.serverUploaded ||
+      !sourceItem.pwdHash
+    ) {
+      return;
+    }
+    if (isCurrent && !isCurrent()) return;
+    if (this.inFlightSanitizedRewrites.has(sourceItem.id)) return;
     const service = this.backgroundApi?.servicePrimeCloudSync;
     const localDb = this.backgroundApi?.localDb;
     if (!service || !localDb) return;
+    this.inFlightSanitizedRewrites.add(sourceItem.id);
     void (async () => {
       try {
-        const syncCredential = await this.getSyncCredential();
-        if (!syncCredential) return;
+        if (isCurrent && !isCurrent()) return;
+        const activeCredential = await this.getSyncCredential();
+        const credential = effectiveExpectedCredential ?? activeCredential;
+        if (!credential || !activeCredential) return;
+        const activePwdHash = cloudSyncItemBuilder.getPwdHash(activeCredential);
+        const expectedPwdHash = cloudSyncItemBuilder.getPwdHash(credential);
+        if (
+          !activePwdHash ||
+          activePwdHash !== sourceItem.pwdHash ||
+          expectedPwdHash !== sourceItem.pwdHash
+        ) {
+          return;
+        }
+        if ('getSyncItemSafe' in localDb) {
+          const stored = await localDb.getSyncItemSafe({ id: sourceItem.id });
+          if (
+            !stored ||
+            !stored.serverUploaded ||
+            !matchesCloudSyncSceneSource(stored, sourceItem)
+          ) {
+            return;
+          }
+        }
+        if (isCurrent && !isCurrent()) return;
         const cleanedItem = await this.buildSyncItem({
           target,
           dataTime: undefined,
           existingDataTime: sourceItem.dataTime,
-          syncCredential,
+          syncCredential: credential,
           isDeleted: false,
         });
-        if (!cleanedItem?.data) return;
+        if (!cleanedItem?.data || cleanedItem.pwdHash !== sourceItem.pwdHash) {
+          return;
+        }
+        if (isCurrent && !isCurrent()) return;
+        if ('getSyncItemSafe' in localDb) {
+          const latest = await localDb.getSyncItemSafe({ id: sourceItem.id });
+          if (
+            !latest ||
+            !latest.serverUploaded ||
+            !matchesCloudSyncSceneSource(latest, sourceItem)
+          ) {
+            return;
+          }
+        }
         await localDb.addAndUpdateSyncItems({
           items: [cleanedItem],
           skipUploadToServer: false,
         });
       } catch (error) {
         errorUtils.autoPrintErrorIgnore(error);
+      } finally {
+        this.inFlightSanitizedRewrites.delete(sourceItem.id);
       }
     })();
   }
@@ -965,13 +1035,23 @@ export abstract class CloudSyncFlowManagerBase<
                 if (isCurrent && !isCurrent()) return;
                 // recheck the key
                 if (keyInfo.key === item.id) {
-                  const isSuccess = await this.syncToSceneEachItemByMutex({
-                    item: source,
-                    isCurrent,
-                    onWalletNameHistoryDeferred,
-                    target,
-                    payload: payload as any,
-                  });
+                  const previousSceneContext = this.activeSyncSceneContext;
+                  this.activeSyncSceneContext = {
+                    localOnly,
+                    syncCredential,
+                  };
+                  let isSuccess = false;
+                  try {
+                    isSuccess = await this.syncToSceneEachItemByMutex({
+                      item: source,
+                      isCurrent,
+                      onWalletNameHistoryDeferred,
+                      target,
+                      payload: payload as any,
+                    });
+                  } finally {
+                    this.activeSyncSceneContext = previousSceneContext;
+                  }
                   if (isCurrent && !isCurrent()) return;
                   const nextRawData =
                     source.isDeleted && source.data

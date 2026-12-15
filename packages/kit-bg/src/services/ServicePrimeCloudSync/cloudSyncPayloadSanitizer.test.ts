@@ -188,4 +188,35 @@ describe('cloudSyncPayloadSanitizer', () => {
     expect(netTombstone.customNetwork.logoURI).toBe('');
     expect(netTombstone.customRpc.rpc).toBe('');
   });
+
+  it('preserves isCustomNetwork, explorerURL, shortcode, and backendIndex on custom networks', () => {
+    const cleaned = sanitizeCustomNetworkForCloudSync({
+      id: 'evm--4242',
+      impl: 'evm',
+      name: 'My Private EVM',
+      symbol: 'PEVM',
+      code: 'My Private EVM',
+      shortcode: 'My Private EVM',
+      shortname: 'My Private EVM',
+      decimals: 18,
+      backendIndex: false,
+      explorerURL: 'https://explorer.private.local',
+      isCustomNetwork: true,
+      rpcURLs: [{ url: 'https://bloated-preset.example' }],
+      logoURI: 'https://cdn.example.com/icon.png',
+    } as any);
+    expect(cleaned.isCustomNetwork).toBe(true);
+    expect(cleaned.explorerURL).toBe('https://explorer.private.local');
+    expect(cleaned.shortcode).toBe('My Private EVM');
+    expect(cleaned.backendIndex).toBe(false);
+    expect((cleaned as any).rpcURLs).toBeUndefined();
+
+    // Legacy payloads missing isCustomNetwork still get marked custom on restore.
+    const legacyRestored = sanitizeCustomNetworkForCloudSync({
+      id: 'evm--4243',
+      impl: 'evm',
+      name: 'Legacy Custom Net',
+    } as any);
+    expect(legacyRestored.isCustomNetwork).toBe(true);
+  });
 });

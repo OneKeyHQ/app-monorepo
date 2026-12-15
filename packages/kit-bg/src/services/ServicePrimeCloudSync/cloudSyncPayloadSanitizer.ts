@@ -148,12 +148,16 @@ const CUSTOM_NETWORK_ALLOWED_FIELDS = [
   'enabled',
   'isTestnet',
   'isCustom',
+  'isCustomNetwork',
   'chainId',
   'code',
+  'shortcode',
   'shortname',
   'decimals',
   'feeMeta',
   'defaultEnabled',
+  'backendIndex',
+  'explorerURL',
   'priceConfigs',
   'explorers',
   'status',
@@ -170,6 +174,9 @@ export function sanitizeCustomNetworkForCloudSync(
       result[field] = source[field];
     }
   }
+  // Ensure restored custom networks keep their custom-network routing marker
+  // even when legacy cloud payloads omitted the field.
+  result.isCustomNetwork = true;
   const sanitizedLogoURI = sanitizeCloudSyncLogoUrl(customNetwork.logoURI);
   result.logoURI = sanitizedLogoURI ?? '';
   const rawExplorers = source.explorers;

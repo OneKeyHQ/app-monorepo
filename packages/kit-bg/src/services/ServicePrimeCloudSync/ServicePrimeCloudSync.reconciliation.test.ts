@@ -1875,11 +1875,6 @@ describe('root Cloud reconciliation integration with the actual runner', () => {
     const buildV4 = jest.fn(async () => recovered);
     h.service.syncManagers.account.buildWalletAccountsV4SyncItemForWallet =
       buildV4;
-    await h.service.startServerSyncFlowSilently({
-      callerName: 'AccountManagerStacks onMounted',
-    });
-    expect(getAccounts).not.toHaveBeenCalled();
-    expect(buildV4).not.toHaveBeenCalled();
     h.check.mockImplementationOnce(async ({ localItems = [] }) =>
       reply({
         obsoleted: localItems.map((item) => item.id),
@@ -1889,10 +1884,9 @@ describe('root Cloud reconciliation integration with the actual runner', () => {
     const upload = jest
       .spyOn(h.service, '_callApiUploadItems')
       .mockResolvedValue({ nonce: 0, created: 1, updated: 0 });
-    await expect(
-      h.service.startServerSyncFlowSilently({ forceSync: true }),
-    ).resolves.toBe(true);
-
+    await h.service.startServerSyncFlowSilently({
+      callerName: 'AccountManagerStacks onMounted',
+    });
     expect(buildV4).toHaveBeenCalledWith(
       expect.objectContaining({
         wallet: hardwareWallet,
@@ -1903,6 +1897,17 @@ describe('root Cloud reconciliation integration with the actual runner', () => {
     expect(h.writePool).toHaveBeenCalledWith(
       expect.objectContaining({ skipUpdate: true }),
     );
+    buildV4.mockClear();
+    getAccounts.mockClear();
+    h.check.mockImplementationOnce(async ({ localItems = [] }) =>
+      reply({
+        obsoleted: localItems.map((item) => item.id),
+        reconciliation: undefined,
+      }),
+    );
+    await expect(
+      h.service.startServerSyncFlowSilently({ forceSync: true }),
+    ).resolves.toBe(true);
     expect(upload).toHaveBeenCalledWith(
       expect.objectContaining({ localItems: [recovered] }),
     );

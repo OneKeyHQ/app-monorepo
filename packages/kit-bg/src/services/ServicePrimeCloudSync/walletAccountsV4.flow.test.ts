@@ -6,6 +6,7 @@ import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManager/CloudSyncFlo
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
 import { withPublicAccountCreationContext } from './publicAccountCreationContext';
 import {
+  buildPublicAccountSnapshot,
   getPublicAccountSnapshotId,
   publicAccountSnapshotToAccount,
 } from './publicAccountSnapshot';
@@ -444,5 +445,159 @@ describe('wallet-accounts-v4 integration', () => {
     };
     const parsedLegacy = parseAccountSnapshotOrV4Record(legacyRaw);
     expect(parsedLegacy.kind).toBe('snapshot');
+  });
+
+  it('inherits legacy scattered tombstones during initial v4 baseline packing (OPEN #5)', async () => {
+    const wallet = makeWallet('hd-1');
+    const { account: acc0, snapshot: snap0 } = makeEvmAccount(
+      wallet.id,
+      0,
+      'Deleted Before Upgrade',
+    );
+    const { account: acc1 } = makeEvmAccount(wallet.id, 1, 'Still Alive');
+    const manager = new CloudSyncFlowManagerAccount({
+      backgroundApi: {
+        localDb: {
+          getAllAccounts: jest.fn(async () => ({ accounts: [acc0, acc1] })),
+          getAllIndexedAccounts: jest.fn(async () => ({ indexedAccounts: [] })),
+          getSyncItemSafe: jest.fn(async () => undefined),
+        },
+      } as any,
+    });
+    const legacyDeletedKey = manager.rawKeyToHashKey(
+      `${EPrimeCloudSyncDataType.Account} >> ${getPublicAccountSnapshotId(snap0)}`,
+    );
+    const built = await manager.buildWalletAccountsV4SyncItemForWallet({
+      wallet,
+      accounts: [acc0, acc1],
+      indexedAccountIds: new Set([
+        acc0.indexedAccountId!,
+        acc1.indexedAccountId!,
+      ]),
+      syncCredential: TEST_CREDENTIAL,
+      initDataTime: 1,
+      legacyDeletedSnapshotTimes: new Map([[legacyDeletedKey, 9000]]),
+    });
+    expect(built).toBeDefined();
+    const dec = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...built! },
+      syncCredential: TEST_CREDENTIAL,
+    });
+    const parsed = parseWalletAccountsV4Record(dec.rawDataJson);
+    const key0 = snapshotToWalletAccountsV4Entry(snap0, 1).accountKey;
+    expect(isWalletAccountsV4Tombstone(parsed.bundle.a[key0])).toBe(true);
+    expect(parsed.bundle.a[key0].t).toBe(9000);
+    expect(Object.keys(parsed.bundle.a)).toHaveLength(2);
+  });
+
+  it('keeps shared QR wallet account live until the last sibling QR wallet is removed (OPEN #14)', async () => {
+    const qrWallet1: IDBWallet = {
+      id: 'qr-1',
+      name: 'QR Wallet 1',
+      type: 'qr',
+      xfp: TEST_XFP,
+      associatedDevice: 'dev-qr-1',
+    } as any;
+    const qrWallet2: IDBWallet = {
+      id: 'qr-2',
+      name: 'QR Wallet 2',
+      type: 'qr',
+      xfp: TEST_XFP,
+      associatedDevice: 'dev-qr-2',
+    } as any;
+    const qrDevices = [
+      {
+        id: 'dev-qr-1',
+        featuresInfo: { deviceType: 'pro' },
+        airGapAccountsInfo: { verified: true },
+      },
+      {
+        id: 'dev-qr-2',
+        featuresInfo: { deviceType: 'pro' },
+        airGapAccountsInfo: { verified: true },
+      },
+    ];
+    const snap1 = buildPublicAccountSnapshot({
+      wallet: qrWallet1,
+      account: makeEvmAccount(qrWallet1.id, 0, 'Shared QR #1').account,
+    })!;
+    const { accountKey, entry } = snapshotToWalletAccountsV4Entry(snap1, 2000);
+    const { keyInfo, rawDataJson } = buildWalletAccountsV4Record({
+      v: 4,
+      w: snap1.wallet,
+      a: { [accountKey]: entry },
+    });
+    let storedV4 = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+      key: keyInfo.key,
+      rawDataJson,
+      syncCredential: TEST_CREDENTIAL,
+      dataTime: 2000,
+    });
+
+    const manager = new CloudSyncFlowManagerAccount({
+      backgroundApi: {
+        localDb: {
+          getWalletSafe: jest.fn(async ({ walletId }: { walletId: string }) =>
+            walletId === qrWallet1.id ? qrWallet1 : qrWallet2,
+          ),
+          getAllDevices: jest.fn(async () => ({ devices: qrDevices })),
+          getDeviceSafe: jest.fn(async (id: string) =>
+            qrDevices.find((d) => d.id === id),
+          ),
+          getAllAccounts: jest.fn(async () => ({ accounts: [] })),
+          getAllIndexedAccounts: jest.fn(async () => ({ indexedAccounts: [] })),
+          getSyncItemSafe: jest.fn(async ({ id }: { id: string }) =>
+            id === keyInfo.key ? storedV4 : undefined,
+          ),
+        },
+        servicePrimeCloudSync: {
+          getCloudSyncDataTime: jest.fn(async () => 4000),
+        },
+      } as any,
+    });
+
+    // Removing the first sibling while qr-2 still shares the same wallet match key
+    // skips deletion tombstone preparation (mirrors LocalDbBase.ts:10477).
+    const survivingSiblingsAfterFirstRemove = [qrWallet2].filter(
+      (w) => w.xfp === qrWallet1.xfp,
+    );
+    expect(survivingSiblingsAfterFirstRemove).toHaveLength(1);
+    const decAfterFirst = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...storedV4 },
+      syncCredential: TEST_CREDENTIAL,
+    });
+    expect(
+      isWalletAccountsV4Tombstone(
+        parseWalletAccountsV4Record(decAfterFirst.rawDataJson).bundle.a[
+          accountKey
+        ],
+      ),
+    ).toBe(false);
+
+    // Removing the last sibling publishes a v4 tombstone for the shared account.
+    const tombstoneItem = await manager.buildSyncItem({
+      target: {
+        targetId: makeEvmAccount(qrWallet2.id, 0, 'Shared QR #1').account.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: makeEvmAccount(qrWallet2.id, 0, 'Shared QR #1').account,
+        wallet: qrWallet2,
+      },
+      isDeleted: true,
+      syncCredential: TEST_CREDENTIAL,
+      dataTime: 4000,
+    });
+    expect(tombstoneItem).toBeDefined();
+    storedV4 = tombstoneItem!;
+    const decAfterLast = await cloudSyncItemBuilder.decryptSyncItem({
+      item: { ...storedV4 },
+      syncCredential: TEST_CREDENTIAL,
+    });
+    expect(
+      isWalletAccountsV4Tombstone(
+        parseWalletAccountsV4Record(decAfterLast.rawDataJson).bundle.a[
+          accountKey
+        ],
+      ),
+    ).toBe(true);
   });
 });

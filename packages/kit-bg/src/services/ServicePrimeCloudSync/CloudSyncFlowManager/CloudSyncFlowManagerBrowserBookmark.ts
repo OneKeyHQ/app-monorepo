@@ -3,6 +3,7 @@ import { cloneDeep } from 'lodash';
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import type { IBrowserBookmark } from '@onekeyhq/shared/types/discovery';
 import type {
+  ICloudSyncCredential,
   ICloudSyncPayloadBrowserBookmark,
   ICloudSyncTargetBrowserBookmark,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
@@ -57,6 +58,9 @@ export class CloudSyncFlowManagerBrowserBookmark extends CloudSyncFlowManagerBas
   }
 
   override async syncToSceneEachItem(params: {
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetBrowserBookmark;
     payload: ICloudSyncPayloadBrowserBookmark;
@@ -85,6 +89,9 @@ export class CloudSyncFlowManagerBrowserBookmark extends CloudSyncFlowManagerBas
           bookmark: sanitized,
         },
         sourceItem: item,
+        localOnly: params.localOnly,
+        syncCredential: params.syncCredential,
+        isCurrent: params.isCurrent,
       });
     }
     return true;

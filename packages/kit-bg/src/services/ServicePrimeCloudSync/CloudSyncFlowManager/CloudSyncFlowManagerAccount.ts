@@ -57,6 +57,7 @@ import {
   getWalletAccountsV4KeyInfoForWallet,
   isWalletAccountsV4Payload,
   isWalletAccountsV4Tombstone,
+  nextWalletAccountsV4EntryTime,
   parseWalletAccountsV4AccountKey,
   parseWalletAccountsV4Record,
   snapshotToWalletAccountsV4Entry,
@@ -173,7 +174,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     };
   }
 
-  private async isEligibleWalletForV4Sync(
+  async isEligibleWalletForV4Sync(
     wallet: IDBWallet,
     byDevice?: ReadonlyMap<string, IDBDevice>,
   ): Promise<boolean> {
@@ -254,11 +255,13 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     accounts,
     indexedAccountIds,
     entryTime,
+    legacyDeletedSnapshotTimes,
   }: {
     wallet: IDBWallet;
     accounts?: IDBAccount[];
     indexedAccountIds?: ReadonlySet<string>;
     entryTime: number;
+    legacyDeletedSnapshotTimes?: ReadonlyMap<string, number>;
   }): Promise<IWalletAccountsV4Bundle | undefined> {
     const walletDesc = buildWalletAccountsV4WalletDescriptor(wallet);
     if (!walletDesc) return undefined;
@@ -303,7 +306,22 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
               snapshot,
               entryTime,
             );
-            bundle.a[accountKey] = entry;
+            const legacyKey = legacyDeletedSnapshotTimes?.size
+              ? this.rawKeyToHashKey(
+                  `${EPrimeCloudSyncDataType.Account} >> ${getPublicAccountSnapshotId(snapshot)}`,
+                )
+              : undefined;
+            const deletedTime = legacyKey
+              ? legacyDeletedSnapshotTimes?.get(legacyKey)
+              : undefined;
+            if (deletedTime !== undefined) {
+              bundle.a[accountKey] = {
+                t: Math.max(entryTime, deletedTime),
+                d: 1,
+              };
+            } else {
+              bundle.a[accountKey] = entry;
+            }
           }
         } catch {
           // Skip unsupported accounts in this wallet.
@@ -321,6 +339,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     syncCredential,
     initDataTime,
     skipIfExistsForPwdHash = true,
+    legacyDeletedSnapshotTimes,
   }: {
     wallet: IDBWallet;
     allDevices?: IDBDevice[];
@@ -329,6 +348,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     syncCredential: ICloudSyncCredential | undefined;
     initDataTime: number | undefined;
     skipIfExistsForPwdHash?: boolean;
+    legacyDeletedSnapshotTimes?: ReadonlyMap<string, number>;
   }): Promise<IDBCloudSyncItem | undefined> {
     const byDevice = allDevices
       ? new Map(allDevices.map((d) => [d.id, d]))
@@ -360,6 +380,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       accounts,
       indexedAccountIds,
       entryTime,
+      legacyDeletedSnapshotTimes,
     });
     if (!bundle) return undefined;
 
@@ -516,7 +537,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       dataTimeScope,
       mutate: (bundle, mutationTime) => {
         const prevIa = bundle.ia?.[idxKey];
-        const nextEntryTime = Math.max(mutationTime, (prevIa?.t ?? 0) + 1);
+        const nextEntryTime = nextWalletAccountsV4EntryTime(
+          mutationTime,
+          prevIa?.t,
+        );
         return {
           ...bundle,
           v: 4,
@@ -576,8 +600,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         );
         const prevEntry = bundle.a[accountKey];
         const nextEntryTime = Math.max(
-          mutationTime,
-          (prevEntry?.t ?? 0) + 1,
+          nextWalletAccountsV4EntryTime(mutationTime, prevEntry?.t),
           minEntryTime ?? 0,
         );
         return {
@@ -1341,8 +1364,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           v4Item: IDBCloudSyncItem,
           snaps: ICloudPublicAccountSnapshot[],
           action: 'copy' | 'delete',
-        ) => {
-          if (!snaps.length || !isCurrent()) return;
+        ): Promise<{ pending: number; cancelled: boolean }> => {
+          if (!snaps.length || !isCurrent()) {
+            return { pending: 0, cancelled: !isCurrent() };
+          }
           const appliedV4 = await importPublicAccountSnapshots({
             backgroundApi: this.backgroundApi,
             syncCredential,
@@ -1370,6 +1395,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           deleted += appliedV4.deleted;
           indexedAccountsChanged ||= appliedV4.indexedAccountsChanged;
           skippedAccountCount += appliedV4.skippedSnapshotIds.length;
+          return {
+            pending: appliedV4.pending,
+            cancelled: appliedV4.cancelled,
+          };
         };
 
         for (let v4Index = 0; v4Index < v4Bundles.length; v4Index += 1) {
@@ -1420,12 +1449,27 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
               }
             }
 
+            let v4PendingCount = 0;
+            let v4Cancelled = false;
             if (copySnapshots.length) {
-              await runV4Import(v4Item, copySnapshots, 'copy');
+              const copyOutcome = await runV4Import(
+                v4Item,
+                copySnapshots,
+                'copy',
+              );
+              v4PendingCount += copyOutcome.pending;
+              v4Cancelled ||= copyOutcome.cancelled;
             }
             if (deleteSnapshots.length) {
-              await runV4Import(v4Item, deleteSnapshots, 'delete');
+              const deleteOutcome = await runV4Import(
+                v4Item,
+                deleteSnapshots,
+                'delete',
+              );
+              v4PendingCount += deleteOutcome.pending;
+              v4Cancelled ||= deleteOutcome.cancelled;
             }
+            const v4Incomplete = v4PendingCount > 0 || v4Cancelled;
 
             // Replay IndexedAccount names/tombstones bundled inside wallet-accounts-v4.
             if (bundle.ia && isCurrent()) {
@@ -1494,10 +1538,26 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                     .withTransaction(
                       EIndexedDBBucketNames.account,
                       async (tx) => {
+                        // Re-check inside the transaction so concurrently
+                        // created accounts referencing an index are never orphaned.
+                        const { records: txAccounts } =
+                          await this.backgroundApi.localDb.txGetAllRecords({
+                            tx,
+                            name: ELocalDBStoreNames.Account,
+                          });
+                        const txActiveIndexedIds = new Set(
+                          txAccounts
+                            .map((acc) => acc?.indexedAccountId)
+                            .filter((id): id is string => Boolean(id)),
+                        );
+                        const safeToRemove = emptyIndexedIdsToRemove.filter(
+                          (id) => !txActiveIndexedIds.has(id),
+                        );
+                        if (!safeToRemove.length) return;
                         await this.backgroundApi.localDb.txRemoveRecords({
                           tx,
                           name: ELocalDBStoreNames.IndexedAccount,
-                          ids: emptyIndexedIdsToRemove,
+                          ids: safeToRemove,
                         });
                       },
                     )
@@ -1602,7 +1662,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                     syncCredential,
                     dataTime: migrationTime,
                   });
-                mergedItem.localSceneUpdated = true;
+                mergedItem.localSceneUpdated = !v4Incomplete;
                 mergedItem.serverUploaded = false;
                 mergedItem.isDeleted = false;
                 if (mergedItem.data) {
@@ -1612,18 +1672,22 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                   items: [mergedItem],
                   skipUploadToServer: false,
                 });
-                issues.set(v4Item.id, undefined);
+                issues.set(v4Item.id, v4Incomplete ? 'pending' : undefined);
                 migratedLocalAccounts = true;
               }
             }
 
             if (!migratedLocalAccounts) {
-              issues.set(v4Item.id, undefined);
-              if (!foreignAccountsByWireId?.has(v4Item.id)) {
-                acknowledgedV4Items.push({
-                  item: v4Item,
-                  rawKey: keyInfo.rawKey,
-                });
+              if (v4Incomplete) {
+                issues.set(v4Item.id, 'pending');
+              } else {
+                issues.set(v4Item.id, undefined);
+                if (!foreignAccountsByWireId?.has(v4Item.id)) {
+                  acknowledgedV4Items.push({
+                    item: v4Item,
+                    rawKey: keyInfo.rawKey,
+                  });
+                }
               }
             }
           }

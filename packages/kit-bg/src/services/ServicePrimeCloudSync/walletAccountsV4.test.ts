@@ -1,3 +1,5 @@
+import { deflateSync } from 'fflate';
+
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
@@ -15,9 +17,11 @@ import {
   decodeWalletAccountsV4Bundle,
   encodeWalletAccountsV4Bundle,
   getWalletAccountsV4KeyInfoForWallet,
+  isWalletAccountsV4EntryTimeFuturePoisoned,
   isWalletAccountsV4Payload,
   isWalletAccountsV4Tombstone,
   mergeWalletAccountsV4Bundles,
+  nextWalletAccountsV4EntryTime,
   parseWalletAccountsV4AccountKey,
   parseWalletAccountsV4Record,
   snapshotToWalletAccountsV4Entry,
@@ -298,5 +302,64 @@ describe('walletAccountsV4', () => {
 
     const encoded = encodeWalletAccountsV4Bundle(merged);
     expect(decodeWalletAccountsV4Bundle(encoded)).toEqual(merged);
+  });
+
+  it('rejects oversized inflated payloads during streaming decompression and enforces writer entry limits', () => {
+    // Highly compressible >2 MiB zeros payload should be rejected without OOM.
+    const bomb = Buffer.from(
+      deflateSync(new Uint8Array(2 * 1024 * 1024 + 4096)),
+    ).toString('base64');
+    expect(() => decodeWalletAccountsV4Bundle(bomb)).toThrow(/exceeds limit/i);
+
+    const oversizedAccounts: Record<string, { t: number; d: 1 }> = {};
+    for (let i = 0; i < 2001; i += 1) {
+      oversizedAccounts[`evm:0:m/44'/60'/0'/0/${i}:`] = { t: 1000 + i, d: 1 };
+    }
+    expect(() =>
+      encodeWalletAccountsV4Bundle({
+        v: 4,
+        w: { kind: 'hd', xfp: TEST_XFP, hidden: false },
+        a: oversizedAccounts,
+      }),
+    ).toThrow(/entry count exceeds limit/i);
+  });
+
+  it('recovers from future-poisoned per-entry timestamps and guards MAX_SAFE_INTEGER', () => {
+    const now = Date.now();
+    const farFuture = now + 365 * 24 * 60 * 60 * 1000;
+    expect(isWalletAccountsV4EntryTimeFuturePoisoned(farFuture, now)).toBe(
+      true,
+    );
+    expect(nextWalletAccountsV4EntryTime(now, farFuture, now)).toBe(now);
+    expect(
+      nextWalletAccountsV4EntryTime(now, Number.MAX_SAFE_INTEGER, now),
+    ).toBe(now);
+
+    const key = "evm:0:m/44'/60'/0'/0/0:";
+    const poisoned: IWalletAccountsV4Bundle = {
+      v: 4,
+      w: { kind: 'hd', xfp: TEST_XFP, hidden: false },
+      a: { [key]: { t: farFuture, d: 1 } },
+      ia: { '0': { t: farFuture, n: 'Poisoned' } },
+    };
+    const valid: IWalletAccountsV4Bundle = {
+      v: 4,
+      w: { kind: 'hd', xfp: TEST_XFP, hidden: false },
+      a: {
+        [key]: {
+          t: now - 1000,
+          i: 'evm',
+          n: 'Recovered',
+          nid: 'evm--1',
+          tpl: "m/44'/60'/0'/0/$$INDEX$$",
+          pi: 0,
+          addr: '0x1111111111111111111111111111111111111111',
+        },
+      },
+      ia: { '0': { t: now - 1000, n: 'Recovered Index' } },
+    };
+    const { merged } = mergeWalletAccountsV4Bundles(poisoned, valid);
+    expect(isWalletAccountsV4Tombstone(merged.a[key])).toBe(false);
+    expect(merged.ia?.['0']).toEqual({ t: now - 1000, n: 'Recovered Index' });
   });
 });

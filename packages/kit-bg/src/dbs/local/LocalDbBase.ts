@@ -12506,7 +12506,8 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             if (duplicate) {
               if (
                 existing &&
-                source?.serverUploaded &&
+                (source?.serverUploaded ||
+                  (source && isWalletAccountsV4SyncItem(source))) &&
                 !source.localSceneUpdated &&
                 !replaceableLiveCaches.has(account.id) &&
                 ((account.name.trim() && account.name !== existing.name) ||
@@ -14468,7 +14469,10 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }
     const syncCredential = await indexedManager
       .getSyncCredential()
-      .catch(() => undefined);
+      .catch((error) => {
+        errorUtils.autoPrintErrorIgnore(error);
+        return undefined;
+      });
     const requestedAt = this.getLocalCloudMutationTime();
     const items: IDBCloudSyncItem[] = [];
     for (const indexedAccount of indexedAccounts) {
@@ -14482,8 +14486,9 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         if (item) {
           items.push(item);
         }
-      } catch {
+      } catch (error) {
         // Best-effort tombstone preparation.
+        errorUtils.autoPrintErrorIgnore(error);
       }
     }
     return { items, syncCredential };

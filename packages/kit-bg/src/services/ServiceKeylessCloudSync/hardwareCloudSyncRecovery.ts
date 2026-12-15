@@ -43,11 +43,14 @@ import keylessCloudSyncUtils from '../ServicePrimeCloudSync/keylessCloudSyncUtil
 import {
   getLocalPublicAccountWalletMatchKey,
   publicAccountIdentityEqual,
+  publicAccountSnapshotToAccount,
 } from '../ServicePrimeCloudSync/publicAccountSnapshot';
 import {
   type IParsedAccountSnapshotOrV4Record,
   WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  isWalletAccountsV4Tombstone,
   parseAccountSnapshotOrV4Record,
+  walletAccountsV4EntryToSnapshot,
 } from '../ServicePrimeCloudSync/walletAccountsV4';
 
 import {
@@ -914,9 +917,57 @@ async function commitVerifiedAccountRotations(
               matchingWallets.length !== 1)
           )
             return;
+          const liveEntries = Object.values(parsed.bundle.a).filter(
+            (entry) => !isWalletAccountsV4Tombstone(entry),
+          );
           for (const wallet of matchingWallets) {
             if (!(await verifyWalletOwnership(wallet, parsed.bundle.w.kind)))
               return;
+            for (const entry of liveEntries) {
+              current();
+              let expected: ReturnType<typeof publicAccountSnapshotToAccount>;
+              try {
+                const snap = walletAccountsV4EntryToSnapshot(
+                  parsed.bundle.w,
+                  entry,
+                );
+                expected = publicAccountSnapshotToAccount(snap, wallet.id);
+              } catch {
+                return;
+              }
+              const indexedId = expected.indexedAccountId;
+              if (!indexedId) return;
+              const {
+                records: [account],
+              } = await localDb.txGetRecordsByIds({
+                tx,
+                name: ELocalDBStoreNames.Account,
+                ids: [expected.id],
+              });
+              const {
+                records: [indexed],
+              } = await localDb.txGetRecordsByIds({
+                tx,
+                name: ELocalDBStoreNames.IndexedAccount,
+                ids: [indexedId],
+              });
+              if (
+                !account ||
+                account.indexedAccountId !== indexedId ||
+                indexed?.walletId !== wallet.id ||
+                indexed.index !== expected.pathIndex ||
+                account.name !== expected.name ||
+                !publicAccountIdentityEqual(
+                  {
+                    ...account,
+                    createAtNetwork: account.createAtNetwork ?? undefined,
+                    relPath: account.relPath ?? undefined,
+                  },
+                  expected,
+                )
+              )
+                return;
+            }
           }
         } else {
           const { snapshot } = parsed;

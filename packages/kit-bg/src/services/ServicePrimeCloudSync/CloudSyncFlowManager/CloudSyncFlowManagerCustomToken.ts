@@ -3,6 +3,7 @@ import { cloneDeep } from 'lodash';
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import { NATIVE_TOKEN_MOCK_ADDRESS } from '@onekeyhq/shared/src/consts/tokenConsts';
 import type {
+  ICloudSyncCredential,
   ICloudSyncPayloadCustomToken,
   ICloudSyncTargetCustomToken,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
@@ -77,6 +78,9 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
   }
 
   override async syncToSceneEachItem(params: {
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetCustomToken;
     payload: ICloudSyncPayloadCustomToken;
@@ -116,6 +120,9 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
             customToken,
           },
           sourceItem: item,
+          localOnly: params.localOnly,
+          syncCredential: params.syncCredential,
+          isCurrent: params.isCurrent,
         });
       }
     }

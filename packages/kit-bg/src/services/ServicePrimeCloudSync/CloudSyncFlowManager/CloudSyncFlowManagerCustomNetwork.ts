@@ -4,6 +4,7 @@ import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { IDBCustomRpc } from '@onekeyhq/shared/types/customRpc';
 import type {
+  ICloudSyncCredential,
   ICloudSyncPayloadCustomNetwork,
   ICloudSyncTargetCustomNetwork,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
@@ -62,6 +63,9 @@ export class CloudSyncFlowManagerCustomNetwork extends CloudSyncFlowManagerBase<
   }
 
   override async syncToSceneEachItem(params: {
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetCustomNetwork;
     payload: ICloudSyncPayloadCustomNetwork;
@@ -110,6 +114,9 @@ export class CloudSyncFlowManagerCustomNetwork extends CloudSyncFlowManagerBase<
             customRpc: rpcInfo,
           },
           sourceItem: item,
+          localOnly: params.localOnly,
+          syncCredential: params.syncCredential,
+          isCurrent: params.isCurrent,
         });
       }
     }

@@ -1,10 +1,11 @@
-import { deflateSync, inflateSync } from 'fflate';
+import { Inflate, deflateSync } from 'fflate';
 
 import { sha512ProSync } from '@onekeyhq/core/src/secret/hash';
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
 import type {
   ICloudSyncCredential,
@@ -18,6 +19,7 @@ import type {
   ICloudPublicAccountWalletKind,
 } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
+import { CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS } from './cloudSyncCheckUtils';
 import {
   PUBLIC_ACCOUNT_SNAPSHOT_PREFIX,
   getLocalPublicAccountWalletMatchKey,
@@ -372,12 +374,149 @@ export function isWalletAccountsV4Payload(
   );
 }
 
+export function isWalletAccountsV4EntryTimeFuturePoisoned(
+  entryTime: number,
+  now?: number,
+): boolean {
+  if (typeof now === 'number') {
+    return entryTime > now + CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS;
+  }
+  return (
+    systemTimeUtils.isCloudSyncDataTimeFuturePoisoned({
+      dataTime: entryTime,
+      tolerance: CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS,
+    }) || entryTime > Date.now() + CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS
+  );
+}
+
+export function nextWalletAccountsV4EntryTime(
+  mutationTime: number,
+  prevTime?: number,
+  now = Date.now(),
+): number {
+  const safeMutationTime =
+    typeof mutationTime === 'number' &&
+    Number.isSafeInteger(mutationTime) &&
+    mutationTime >= 0 &&
+    !isWalletAccountsV4EntryTimeFuturePoisoned(mutationTime, now)
+      ? mutationTime
+      : Math.max(1, Math.floor(now));
+  if (
+    typeof prevTime !== 'number' ||
+    !Number.isSafeInteger(prevTime) ||
+    prevTime < 0 ||
+    prevTime >= Number.MAX_SAFE_INTEGER ||
+    isWalletAccountsV4EntryTimeFuturePoisoned(prevTime, now)
+  ) {
+    return safeMutationTime;
+  }
+  return Math.max(safeMutationTime, prevTime + 1);
+}
+
+function compareWalletAccountsV4EntryTimes(
+  localTime: number,
+  remoteTime: number,
+  now: number,
+): number {
+  const localPoisoned = isWalletAccountsV4EntryTimeFuturePoisoned(
+    localTime,
+    now,
+  );
+  const remotePoisoned = isWalletAccountsV4EntryTimeFuturePoisoned(
+    remoteTime,
+    now,
+  );
+  if (localPoisoned && !remotePoisoned) return -1;
+  if (!localPoisoned && remotePoisoned) return 1;
+  if (localTime > remoteTime) return 1;
+  if (remoteTime > localTime) return -1;
+  return 0;
+}
+
+const INFLATE_CHUNK_BYTES = 16 * 1024;
+
+function inflateWithByteLimit(
+  compressed: Uint8Array,
+  maxBytes: number,
+): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let overflowed = false;
+  let streamError: unknown;
+  const inflater = new Inflate((chunk) => {
+    if (overflowed) return;
+    totalBytes += chunk.byteLength;
+    if (totalBytes > maxBytes) {
+      overflowed = true;
+      return;
+    }
+    chunks.push(chunk);
+  });
+  try {
+    for (
+      let offset = 0;
+      offset < compressed.byteLength;
+      offset += INFLATE_CHUNK_BYTES
+    ) {
+      if (overflowed) break;
+      const end = Math.min(offset + INFLATE_CHUNK_BYTES, compressed.byteLength);
+      inflater.push(
+        compressed.subarray(offset, end),
+        end >= compressed.byteLength,
+      );
+    }
+    if (compressed.byteLength === 0) {
+      inflater.push(compressed, true);
+    }
+  } catch (error) {
+    streamError = error;
+  }
+  if (overflowed) {
+    throw new OneKeyLocalError(
+      'wallet-accounts-v4 inflated payload exceeds limit',
+    );
+  }
+  if (streamError) {
+    throw streamError;
+  }
+  const output = new Uint8Array(totalBytes);
+  let cursor = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, cursor);
+    cursor += chunk.byteLength;
+  }
+  return output;
+}
+
 export function encodeWalletAccountsV4Bundle(
   bundle: IWalletAccountsV4Bundle,
 ): string {
+  if (Object.keys(bundle.a).length > WALLET_ACCOUNTS_V4_MAX_ENTRIES) {
+    throw new OneKeyLocalError('wallet-accounts-v4 entry count exceeds limit');
+  }
+  if (
+    bundle.ia &&
+    Object.keys(bundle.ia).length > WALLET_ACCOUNTS_V4_MAX_ENTRIES
+  ) {
+    throw new OneKeyLocalError(
+      'wallet-accounts-v4 indexed entry count exceeds limit',
+    );
+  }
   const json = stringUtils.stableStringify(bundle);
-  const compressed = deflateSync(Buffer.from(json, 'utf8'), { level: 6 });
-  return Buffer.from(compressed).toString('base64');
+  const rawBytes = Buffer.from(json, 'utf8');
+  if (rawBytes.byteLength > WALLET_ACCOUNTS_V4_MAX_INFLATED_BYTES) {
+    throw new OneKeyLocalError(
+      'wallet-accounts-v4 inflated payload exceeds limit',
+    );
+  }
+  const compressed = deflateSync(rawBytes, { level: 6 });
+  const encoded = Buffer.from(compressed).toString('base64');
+  if (encoded.length > WALLET_ACCOUNTS_V4_MAX_COMPRESSED_B64_CHARS) {
+    throw new OneKeyLocalError(
+      'wallet-accounts-v4 compressed payload exceeds limit',
+    );
+  }
+  return encoded;
 }
 
 export function decodeWalletAccountsV4Bundle(
@@ -391,12 +530,10 @@ export function decodeWalletAccountsV4Bundle(
     throw new OneKeyLocalError('Invalid wallet-accounts-v4 compressed payload');
   }
   const compressed = Buffer.from(compressedB64, 'base64');
-  const inflated = inflateSync(compressed);
-  if (inflated.byteLength > WALLET_ACCOUNTS_V4_MAX_INFLATED_BYTES) {
-    throw new OneKeyLocalError(
-      'wallet-accounts-v4 inflated payload exceeds limit',
-    );
-  }
+  const inflated = inflateWithByteLimit(
+    compressed,
+    WALLET_ACCOUNTS_V4_MAX_INFLATED_BYTES,
+  );
   const parsed = JSON.parse(Buffer.from(inflated).toString('utf8')) as Record<
     string,
     unknown
@@ -606,6 +743,7 @@ export function mergeWalletAccountsV4Bundles(
       'Cannot merge wallet-accounts-v4 bundles for different wallets',
     );
   }
+  const now = Date.now();
   const allKeys = new Set([...Object.keys(local.a), ...Object.keys(remote.a)]);
   const mergedAccounts: Record<string, IWalletAccountsV4Entry> = {};
   let changedFromLocal = false;
@@ -621,10 +759,11 @@ export function mergeWalletAccountsV4Bundles(
       mergedAccounts[key] = r;
       changedFromLocal = true;
     } else if (l && r) {
-      if (l.t > r.t) {
+      const timeOrder = compareWalletAccountsV4EntryTimes(l.t, r.t, now);
+      if (timeOrder > 0) {
         mergedAccounts[key] = l;
         changedFromRemote = true;
-      } else if (r.t > l.t) {
+      } else if (timeOrder < 0) {
         mergedAccounts[key] = r;
         changedFromLocal = true;
       } else {
@@ -673,10 +812,11 @@ export function mergeWalletAccountsV4Bundles(
       mergedIa[key] = r;
       changedFromLocal = true;
     } else if (l && r) {
-      if (l.t > r.t) {
+      const timeOrder = compareWalletAccountsV4EntryTimes(l.t, r.t, now);
+      if (timeOrder > 0) {
         mergedIa[key] = l;
         changedFromRemote = true;
-      } else if (r.t > l.t) {
+      } else if (timeOrder < 0) {
         mergedIa[key] = r;
         changedFromLocal = true;
       } else {

@@ -1311,19 +1311,25 @@ export async function readReconciliationFullSummary({
   spaceId,
   read,
   onItems,
+  knownAccountSyncKeys,
+  getKnownAccountSyncKeys,
 }: {
   signal: AbortSignal;
   isCurrent: () => boolean;
   spaceId: string;
   read: () => Promise<{ items: IDBCloudSyncItem[] }>;
   onItems: (items: IDBCloudSyncItem[]) => void;
+  knownAccountSyncKeys?: ReadonlySet<string>;
+  getKnownAccountSyncKeys?: () => ReadonlySet<string> | undefined;
 }) {
   if (!isCurrent() || signal.aborted)
     throw new OneKeyLocalError('Cloud sync was cancelled');
   const all = await read();
+  const resolvedKnownKeys = getKnownAccountSyncKeys?.() ?? knownAccountSyncKeys;
   // Exclude retired QrWallet records and legacy scattered v1/v2/v3 public
-  // account snapshots from full check summaries; only wallet-accounts-v4 and
-  // watching/imported Account items participate.
+  // account snapshots (including unowned rows downloaded with empty rawKey)
+  // from full check summaries; only wallet-accounts-v4 and watching/imported
+  // Account items participate.
   const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
   const items = all.items.filter((item) => {
     if (
@@ -1339,6 +1345,15 @@ export async function readReconciliationFullSummary({
       if (
         item.rawKey?.startsWith(legacyScatteredPrefix) &&
         !item.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
+      ) {
+        return false;
+      }
+      if (
+        !item.rawKey &&
+        item.serverUploaded &&
+        !item.localSceneUpdated &&
+        resolvedKnownKeys &&
+        !resolvedKnownKeys.has(item.id)
       ) {
         return false;
       }
