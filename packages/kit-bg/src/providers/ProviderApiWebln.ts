@@ -110,9 +110,27 @@ class ProviderApiWebln extends ProviderApiBase {
     });
   }
 
+  private _sanitizePaymentRequest(
+    request: IJsBridgeMessagePayload,
+  ): IJsBridgeMessagePayload {
+    const data = request.data as { method?: unknown; id?: unknown } | undefined;
+    const sanitizedData =
+      data && typeof data === 'object'
+        ? {
+            method: data.method,
+            ...(data.id !== undefined ? { id: data.id } : {}),
+          }
+        : undefined;
+    return {
+      ...request,
+      data: sanitizedData,
+    };
+  }
+
   @providerApiMethod()
   public async makeInvoice(request: IJsBridgeMessagePayload) {
-    defaultLogger.discovery.dapp.dappRequest({ request });
+    const sanitizedRequest = this._sanitizePaymentRequest(request);
+    defaultLogger.discovery.dapp.dappRequest({ request: sanitizedRequest });
     const { accountInfo: { accountId, networkId } = {} } = (
       await this._getAccountsInfo(request)
     )[0];
@@ -121,7 +139,7 @@ class ProviderApiWebln extends ProviderApiBase {
         ?.params as IRequestInvoiceArgs;
       const { paymentRequest, paymentHash } =
         (await this.backgroundApi.serviceDApp.openModal({
-          request,
+          request: sanitizedRequest,
           screens: [
             EModalRoutes.DAppConnectionModal,
             EDAppConnectionModal.MakeInvoice,
@@ -132,17 +150,20 @@ class ProviderApiWebln extends ProviderApiBase {
             networkId,
           },
         })) as IRequestInvoiceResponse;
-      console.log('webln.makeInvoice: ', paymentRequest);
       return { paymentRequest, paymentHash, rHash: paymentHash };
     } catch (e) {
-      console.log(`webln.makeInvoice error: `, e);
+      console.error(
+        'webln.makeInvoice error:',
+        e instanceof Error ? e.name : 'unknown',
+      );
       throw e;
     }
   }
 
   @providerApiMethod()
   public async sendPayment(request: IJsBridgeMessagePayload) {
-    defaultLogger.discovery.dapp.dappRequest({ request });
+    const sanitizedRequest = this._sanitizePaymentRequest(request);
+    defaultLogger.discovery.dapp.dappRequest({ request: sanitizedRequest });
     const { accountInfo: { accountId, networkId } = {} } = (
       await this._getAccountsInfo(request)
     )[0];
@@ -154,7 +175,7 @@ class ProviderApiWebln extends ProviderApiBase {
     }
     try {
       const txid = (await this.backgroundApi.serviceDApp.openModal({
-        request,
+        request: sanitizedRequest,
         screens: [
           EModalRoutes.SignatureConfirmModal,
           EModalSignatureConfirmRoutes.WeblnSendPayment,
@@ -171,10 +192,12 @@ class ProviderApiWebln extends ProviderApiBase {
           networkId: networkId ?? '',
           accountId: accountId ?? '',
         });
-      console.log('webln.sendPayment: ', txid, invoice);
       return { preimage: invoice.payment_preimage };
     } catch (e) {
-      console.error(`webln.sendPayment error: `, e);
+      console.error(
+        'webln.sendPayment error:',
+        e instanceof Error ? e.name : 'unknown',
+      );
       throw e;
     }
   }

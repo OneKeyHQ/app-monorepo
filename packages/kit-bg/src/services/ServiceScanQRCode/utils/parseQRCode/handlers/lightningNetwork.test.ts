@@ -64,11 +64,12 @@ describe('lightningNetwork QR handler', () => {
     expect(getNetwork).not.toHaveBeenCalled();
   });
 
-  it('leaves truncated and unsupported invoices out of the Lightning route', async () => {
+  it('leaves truncated, malformed and unsupported invoices out of the Lightning route', async () => {
     const { options } = setup();
     const { words } = bech32.decode(TESTNET_INVOICE, TESTNET_INVOICE.length);
     for (const invoice of [
       INVOICE.slice(0, -1),
+      bech32.encode('lnbc', Array<number>(120).fill(0), 2000),
       bech32.encode('lntbs', words, 2000),
       bech32.encode('lnbcrt', words, 2000),
     ]) {
