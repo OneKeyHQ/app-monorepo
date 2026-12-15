@@ -176,6 +176,8 @@ function RewardCenterDetails({
   // The pool running dry holds for every address, so it does not wait for
   // the selected account's own inventory either.
   const exhausted = pool?.remaining === 0 || pool?.total === 0;
+  const claimStatusPending = !isClaimed && !inventory && isInventoryPending;
+  const awaitingExhaustedPoolClaimStatus = exhausted && claimStatusPending;
 
   let claimLimitNotice: ETranslations | undefined;
   if (inventory?.monthIPRemain === 0) {
@@ -217,7 +219,7 @@ function RewardCenterDetails({
         testID={RewardCenterTestIDs.claimBtn}
         {...tronRewardActionSize}
         variant="primary"
-        loading={isClaiming}
+        loading={isClaiming || awaitingExhaustedPoolClaimStatus}
         // An inactive account cannot claim energy. The Top up action takes
         // this button's place, unless today's claim is settled already: then
         // the button stays, with its label, and is disabled.
@@ -232,12 +234,14 @@ function RewardCenterDetails({
         }
         onPress={handleClaim}
       >
-        {intl.formatMessage({
-          id:
-            claimLimitNotice && !isClaimed && !exhausted
-              ? claimLimitNotice
-              : getTronClaimLabel(isClaimed, exhausted),
-        })}
+        {awaitingExhaustedPoolClaimStatus
+          ? null
+          : intl.formatMessage({
+              id:
+                claimLimitNotice && !isClaimed && !exhausted
+                  ? claimLimitNotice
+                  : getTronClaimLabel(isClaimed, exhausted),
+            })}
       </Button>
     );
   }
@@ -256,7 +260,11 @@ function RewardCenterDetails({
       : ETranslations.global_redeem;
   const redeemButton = (
     <Button
-      testID={RewardCenterTestIDs.redeemBtn}
+      testID={
+        isClaimResourceAvailable === false
+          ? RewardCenterTestIDs.unsupportedAccountBtn
+          : RewardCenterTestIDs.redeemBtn
+      }
       {...tronRewardActionSize}
       variant="primary"
       mx="$0"
@@ -324,24 +332,29 @@ function RewardCenterDetails({
 
   // What stands in for both actions when the account itself is the obstacle.
   let accountAction: ReactElement | null = null;
+  let accountNotice: string | undefined;
   if (isClaimResourceAvailable === false) {
-    accountAction = (
+    accountNotice = intl.formatMessage({
+      id: isWatchingAccountNotClaimable
+        ? ETranslations.wallet_bulk_send_error_watching_account
+        : ETranslations.wallet_no_tron_account,
+    });
+    claimButton = (
       <Button
         testID={RewardCenterTestIDs.unsupportedAccountBtn}
         variant="primary"
         {...tronRewardActionSize}
         disabled
       >
-        {intl.formatMessage({
-          id: isWatchingAccountNotClaimable
-            ? ETranslations.wallet_bulk_send_error_watching_account
-            : ETranslations.wallet_no_tron_account,
-        })}
+        {intl.formatMessage({ id: ETranslations.subsidy_claim__action })}
       </Button>
     );
   } else if (hasNoTronAccount) {
     accountAction = claimButton;
   } else if (isAccountNotActivated) {
+    accountNotice = intl.formatMessage({
+      id: ETranslations.tron_energy_account_inactive_deposit_notice,
+    });
     accountAction = (
       <Button
         testID={RewardCenterTestIDs.topUpBtn}
@@ -376,17 +389,14 @@ function RewardCenterDetails({
       </Button>
     );
   }
-  // The top-up action takes the place of the claim and the redemption for an
-  // inactive account; this says why.
-  const accountNotice =
-    isClaimResourceAvailable !== false && isAccountNotActivated
-      ? intl.formatMessage({
-          id: ETranslations.tron_energy_account_inactive_deposit_notice,
-        })
-      : undefined;
   return renderInline({
-    accountName: account?.name || account?.address,
-    claimed: isClaimed,
+    accountName:
+      account?.name ||
+      account?.address ||
+      (showAccountSelector && claimStatusPending
+        ? activeAccount.accountName
+        : undefined),
+    claimed: claimStatusPending ? undefined : isClaimed,
     validUntil: isClaimed ? validUntil : undefined,
     exhausted,
     claimDetails: {
@@ -398,7 +408,7 @@ function RewardCenterDetails({
       inventoryFallback: isInventoryPending ? (
         <Skeleton.BodyLg />
       ) : (
-        <SizableText size="$heading3xl">—</SizableText>
+        <SizableText size="$heading3xl">--</SizableText>
       ),
       accountSelector,
       accountNotice,

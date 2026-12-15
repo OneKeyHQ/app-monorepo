@@ -412,6 +412,7 @@ function DesktopBannerStrip({
             }
             opacity={closing ? 0 : 1}
             scale={cardScale}
+            // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- WalletBanner only mounts the desktop strip outside native.
             pointerEvents={closing ? 'none' : 'auto'}
             aria-hidden={closing ? true : undefined}
             // A click anywhere on the card opens the banner; for keyboards
@@ -1297,6 +1298,7 @@ function BannerStackCard({
         cardMotion,
       ]}
       {...responder?.panHandlers}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
     >
       <XStack
         testID={isTop ? 'home-wallet-banner-stack-top' : undefined}
@@ -1342,6 +1344,7 @@ function BannerStackCard({
         userSelect="none"
       >
         <Animated.View
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           pointerEvents={isTop && !leaving ? 'auto' : 'none'}
           style={{
             flex: 1,

@@ -7,6 +7,7 @@ import {
 import appCrypto from '@onekeyhq/shared/src/appCrypto';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import { normalizeFullWalletXfp } from '@onekeyhq/shared/src/utils/walletXfpUtils';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
@@ -572,6 +573,9 @@ export function buildPublicAccountSnapshot({
   account: IDBAccount;
 }): ICloudPublicAccountSnapshot | undefined {
   if (wallet.isMocked || wallet.isTemp) return undefined;
+  // Lightning accounts require per-device LNDHub auth/registration and cannot be
+  // used from synced public metadata alone, so cloud sync skips them explicitly.
+  if (networkUtils.isLightningNetworkByImpl(account.impl)) return undefined;
   let kind: ICloudPublicAccountSnapshot['wallet']['kind'] | undefined;
   if (accountUtils.isHwWallet({ walletId: wallet.id })) kind = 'hardware';
   else if (accountUtils.isQrWallet({ walletId: wallet.id })) kind = 'qr';

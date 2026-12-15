@@ -10,7 +10,9 @@ const mockClose = jest.fn();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceStaking: { getEarnFunding: (scope: string) => mockRead(scope) },
+    serviceStaking: {
+      getEarnFunding: (scope: string) => mockRead(scope),
+    },
   },
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({

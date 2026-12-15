@@ -5,6 +5,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes, ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
+import type { IPrimeDashboardFreeTrialReason } from '@onekeyhq/shared/src/routes/prime';
 import type { IPrimeFreeTrialFeatureId } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 
 // Opening the Prime dashboard from the free-trial feedback. Needs no auth
@@ -21,7 +22,7 @@ export function usePrimeFreeTrialUpgrade() {
     }: {
       featureId: IPrimeFreeTrialFeatureId;
       networkId?: string;
-      freeTrialReason?: 'exhausted' | 'notOpen';
+      freeTrialReason?: IPrimeDashboardFreeTrialReason;
       // The calling page was just closed: its navigation object may no
       // longer resolve the root stack, so navigate from the root ref.
       afterPageExit?: boolean;

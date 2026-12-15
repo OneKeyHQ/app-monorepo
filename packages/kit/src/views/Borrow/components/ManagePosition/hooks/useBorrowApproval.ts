@@ -46,6 +46,7 @@ import type {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import {
+  isBorrowAllowanceEnough,
   isBorrowDelegationApprovalEnabled,
   isBorrowTokenApprovalEnabled,
   isBorrowTokenApprovalRequired,
@@ -274,6 +275,9 @@ export function useBorrowApproval({
       }
     | undefined
   >(undefined);
+  // The approval itself: what is approved, from which account, to whom and
+  // for how much. What the page shows beside it (labels, quotes) refreshes
+  // without touching an approval in flight
   const approvalScopeKey = JSON.stringify([
     action,
     amountValue,
@@ -293,27 +297,11 @@ export function useBorrowApproval({
     approveTarget?.spenderAddress,
     approveTarget?.token?.networkId,
     approveTarget?.token?.address,
-    approveTarget?.token?.decimals,
-    approveTarget?.token?.isNative,
     borrowDelegationApproveTarget?.accountId,
     borrowDelegationApproveTarget?.networkId,
     borrowDelegationApproveTarget?.provider,
     borrowDelegationApproveTarget?.marketAddress,
     borrowDelegationApproveTarget?.reserveAddress,
-    stakingInfo?.protocol,
-    stakingInfo?.label,
-    stakingInfo?.tags,
-    stakingInfo?.orderId,
-    stakingInfo?.send?.amount,
-    stakingInfo?.send?.token.networkId,
-    stakingInfo?.send?.token.address,
-    stakingInfo?.send?.token.decimals,
-    stakingInfo?.send?.token.isNative,
-    stakingInfo?.receive?.amount,
-    stakingInfo?.receive?.token.networkId,
-    stakingInfo?.receive?.token.address,
-    stakingInfo?.receive?.token.decimals,
-    stakingInfo?.receive?.token.isNative,
     allowApprovalContinuationAfterUnmount,
   ]);
   const latestApprovalRequestRef = useRef<IBorrowApprovalRequest>({
@@ -642,10 +630,13 @@ export function useBorrowApproval({
     });
   }, [intl]);
 
+  // Neutral on purpose: the approval may still land, or may never have been
+  // sent, and the user's action has not gone through either way.
   const showApprovalPending = useCallback(() => {
-    Toast.success({
-      title: intl.formatMessage({
-        id: ETranslations.feedback_transaction_submitted,
+    Toast.message({
+      title: intl.formatMessage({ id: ETranslations.global_pending }),
+      message: intl.formatMessage({
+        id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
       }),
     });
   }, [intl]);
@@ -706,122 +697,64 @@ export function useBorrowApproval({
     return managePageData.borrowAllowance ?? '0';
   }, [borrowDelegationApproveTarget]);
 
-  const recoverPendingApproval = useCallback(
-    async (request: IBorrowApprovalRequest, scope: IBorrowApprovalScope) => {
-      const entry = borrowApprovalTaskRegistry.find(scope);
-      if (!entry) return false;
-      if (entry.type === 'conflict') {
-        if (
-          isCurrentApprovalRequest(request) &&
-          isApprovalOwnerCurrent(request)
-        )
-          showApprovalPending();
-        return true;
-      }
-      const lease = borrowApprovalTaskRegistry.acquireRecovery(
-        scope,
-        entry.token,
-      );
-      if (!lease) {
-        if (
-          isCurrentApprovalRequest(request) &&
-          isApprovalOwnerCurrent(request)
-        )
-          showApprovalPending();
-        return true;
-      }
+  const isApprovalCoveredByAllowance = useCallback(
+    async (kind: IBorrowApprovalScope['kind']) => {
       try {
-        const task = entry.controller.getTask();
-        const step = task.steps[task.currentStepIndex];
-        if (
-          step?.status.type === 'unknown' &&
-          'txid' in step.status &&
-          step.status.txid &&
-          step.attemptId
-        ) {
-          const { txid } = step.status;
-          const ownerCurrent = await isTaskAccountCurrent({
-            accountId: scope.accountId,
-            networkId: scope.networkId,
-            accountAddress: scope.accountAddress,
-          });
-          if (
-            !ownerCurrent ||
-            !isCurrentApprovalRequest(request) ||
-            !isApprovalOwnerCurrent(request)
-          )
-            return true;
-          const status = await waitForTxFinalStatus({
-            accountId: scope.accountId,
-            networkId: scope.networkId,
-            expectedAccountAddress: scope.accountAddress,
-            txid,
-          });
-          if (
-            !isCurrentApprovalRequest(request) ||
-            !isApprovalOwnerCurrent(request) ||
-            !(await isTaskAccountCurrent({
-              accountId: scope.accountId,
-              networkId: scope.networkId,
-              accountAddress: scope.accountAddress,
-            })) ||
-            !isCurrentApprovalRequest(request) ||
-            !isApprovalOwnerCurrent(request)
-          )
-            return true;
-          if (
-            status === EOnChainHistoryTxStatus.Success ||
-            status === EOnChainHistoryTxStatus.Failed
-          ) {
-            if (status === EOnChainHistoryTxStatus.Success) {
-              if (scope.kind === 'delegation')
-                await fetchBorrowDelegationAllowance();
-              else await fetchTokenAllowanceParsed();
-              if (
-                !isCurrentApprovalRequest(request) ||
-                !isApprovalOwnerCurrent(request)
-              )
-                return true;
-            }
-            const recorded = entry.controller.recordRecovery({
-              stepId: step.id,
-              attemptId: step.attemptId,
-              txid,
-              status:
-                status === EOnChainHistoryTxStatus.Success
-                  ? 'confirmed'
-                  : 'failed',
-            });
-            if (
-              recorded &&
-              borrowApprovalTaskRegistry.release(scope, entry.token)
-            ) {
-              if (status === EOnChainHistoryTxStatus.Failed)
-                showApprovalFailed();
-              else
-                Toast.success({
-                  title: intl.formatMessage({ id: ETranslations.global_done }),
-                });
-              return true;
-            }
-          }
-        }
-        if (
-          isCurrentApprovalRequest(request) &&
-          isApprovalOwnerCurrent(request)
-        )
-          showApprovalPending();
-        return true;
-      } finally {
-        borrowApprovalTaskRegistry.releaseRecovery(scope, entry.token, lease);
+        const latestAllowance =
+          kind === 'delegation'
+            ? await fetchBorrowDelegationAllowance()
+            : await fetchTokenAllowanceParsed();
+        return isBorrowAllowanceEnough({
+          amount: amountValue,
+          allowance: latestAllowance || '0',
+          requiresMaxApproval,
+        });
+      } catch (error) {
+        // An unreadable allowance proves nothing, so the reservation holds.
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'borrow',
+            step: 'verifyApprovalAllowance',
+            reason:
+              kind === 'delegation'
+                ? 'readDelegationAllowanceFailed'
+                : 'readTokenAllowanceFailed',
+          },
+          error,
+        );
+        return false;
       }
     },
     [
+      amountValue,
       fetchBorrowDelegationAllowance,
       fetchTokenAllowanceParsed,
-      intl,
+      requiresMaxApproval,
+    ],
+  );
+
+  // Another approval of this token, open or being confirmed, holds the
+  // request back. A request the latest allowance already covers needs no
+  // approval, unless that open one is a reset to zero that would undo it
+  const recoverPendingApproval = useCallback(
+    async (request: IBorrowApprovalRequest, scope: IBorrowApprovalScope) => {
+      if (!borrowApprovalTaskRegistry.find(scope)) return false;
+      if (await isApprovalCoveredByAllowance(scope.kind)) {
+        if (
+          !isCurrentApprovalRequest(request) ||
+          !isApprovalOwnerCurrent(request)
+        )
+          return true;
+        if (!borrowApprovalTaskRegistry.isResetPending(scope)) return false;
+      }
+      if (!borrowApprovalTaskRegistry.find(scope)) return false;
+      if (isCurrentApprovalRequest(request) && isApprovalOwnerCurrent(request))
+        showApprovalPending();
+      return true;
+    },
+    [
+      isApprovalCoveredByAllowance,
       isCurrentApprovalRequest,
-      showApprovalFailed,
       showApprovalPending,
     ],
   );
@@ -1126,6 +1059,9 @@ export function useBorrowApproval({
           finishApprovalRequest(request);
           unsubscribe();
         } else if (status?.type === 'unknown') {
+          // Sent, with its outcome lost: it holds nothing, and the user can
+          // approve again at once
+          borrowApprovalTaskRegistry.release(scope, reservation);
           if (
             isActiveApprovalRequest(request) &&
             isApprovalOwnerCurrent(request)
@@ -1192,9 +1128,8 @@ export function useBorrowApproval({
         }
         if (onApprovedTaskSubmit) {
           const token = approveTarget.token;
-          const createConfirmation = (resetStep: boolean) => {
-            let sendObserved = false;
-            return createEarnConfirmationTaskAdapter<
+          const createConfirmation = (resetStep: boolean) =>
+            createEarnConfirmationTaskAdapter<
               IEarnTaskScope & { action: string },
               IBorrowWorkflowTransactionStep,
               IApproveInfo[],
@@ -1223,16 +1158,18 @@ export function useBorrowApproval({
                   approvesInfo,
                   stakingInfo,
                   onBeforeSend: async () => {
+                    // The form this approval belongs to has moved on
+                    if (!isActiveApprovalRequest(request))
+                      throw callbacks.close();
                     await verifyApprovalAccount(request);
                     assertApprovalOwnerCurrent(request);
                     callbacks.onSendObserved();
-                    sendObserved = true;
                   },
                   onSuccess: callbacks.onSuccess,
-                  onSafePreSendFail: (error) => {
-                    sendObserved = false;
-                    callbacks.onFail(error);
-                  },
+                  // As any send's, a failed attempt leaves the page open for
+                  // another; closing the page ends the step
+                  onSafePreSendFail: callbacks.onSendBlocked,
+                  onConfirmationFail: callbacks.onSendBlocked,
                   onFail: callbacks.onFail,
                   onCancel: callbacks.onCancel,
                   onLateBroadcastAccepted: (fact) => {
@@ -1258,11 +1195,7 @@ export function useBorrowApproval({
                   step: 'updateApproval',
                 }),
               getTxid: getBorrowApprovalTxid,
-              failureCertainty: () => (sendObserved ? 'unknown' : 'beforeSend'),
-              cancellationCertainty: () =>
-                sendObserved ? 'unknown' : 'beforeSend',
             });
-          };
           const confirmation = createConfirmation(false);
           const resetConfirmation = resetFirst
             ? createConfirmation(true)
@@ -1622,7 +1555,6 @@ export function useBorrowApproval({
           return;
         }
         if (onApprovedTaskSubmit) {
-          let sendObserved = false;
           const confirmation = createEarnConfirmationTaskAdapter<
             IEarnTaskScope & { action: string },
             IBorrowWorkflowTransactionStep,
@@ -1636,16 +1568,18 @@ export function useBorrowApproval({
                 encodedTx,
                 stakingInfo,
                 onBeforeSend: async () => {
+                  // The form this approval belongs to has moved on
+                  if (!isActiveApprovalRequest(request))
+                    throw callbacks.close();
                   await verifyApprovalAccount(request);
                   assertApprovalOwnerCurrent(request);
                   callbacks.onSendObserved();
-                  sendObserved = true;
                 },
                 onSuccess: callbacks.onSuccess,
-                onSafePreSendFail: (error) => {
-                  sendObserved = false;
-                  callbacks.onFail(error);
-                },
+                // As any send's, a failed attempt leaves the page open for
+                // another; closing the page ends the step
+                onSafePreSendFail: callbacks.onSendBlocked,
+                onConfirmationFail: callbacks.onSendBlocked,
                 onFail: callbacks.onFail,
                 onCancel: callbacks.onCancel,
                 onLateBroadcastAccepted: (fact) => {
@@ -1672,9 +1606,6 @@ export function useBorrowApproval({
                 step: 'updateApproval',
               }),
             getTxid: getBorrowApprovalTxid,
-            failureCertainty: () => (sendObserved ? 'unknown' : 'beforeSend'),
-            cancellationCertainty: () =>
-              sendObserved ? 'unknown' : 'beforeSend',
           });
           await startApprovalTask({
             request,

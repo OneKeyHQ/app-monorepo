@@ -355,7 +355,7 @@ export function SwapStockTickerSelector({
         mx: '$-2',
         my: '$-1',
         borderRadius: '$full',
-        cursor: 'pointer',
+        cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
         hoverStyle: { bg: '$bgHover' },
       })}
     >

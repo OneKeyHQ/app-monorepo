@@ -796,6 +796,7 @@ function MobileBrowser() {
             ) : null}
             <Freeze freeze={!displayBottomBar}>
               <Animated.View
+                // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- webPageRootToolbar has a permanent zIndex and absolute positioning.
                 pointerEvents={shouldShowRootWebPageLayer ? 'box-none' : 'none'}
                 style={[
                   styles.webPageRootToolbar,

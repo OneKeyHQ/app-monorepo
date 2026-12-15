@@ -1,6 +1,7 @@
 import { flatten, uniqBy } from 'lodash';
 
 import { decryptVerifyString } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
   backgroundClass,
@@ -495,6 +496,7 @@ class ServiceV4Migration extends ServiceBase {
         const result = await decryptVerifyString({
           password: v5password,
           verifyString: v4DbContext?.verifyString,
+          ...getPbkdf2KdfParamsForNonDbTx(),
         });
         return result === DEFAULT_VERIFY_STRING;
       }

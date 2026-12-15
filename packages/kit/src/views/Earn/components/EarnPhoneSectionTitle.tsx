@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { Icon, SizableText, Stack, XStack } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 /**
  * A titled section's head on the phone home, the row Trending tokens and
@@ -28,7 +29,7 @@ export function EarnPhoneSectionTitle({
       py="$1"
       ai="center"
       gap="$1"
-      cursor={onPress ? 'pointer' : undefined}
+      cursor={!platformEnv.isNativeAndroid && onPress ? 'pointer' : undefined}
       userSelect="none"
       pressStyle={onPress ? { opacity: 0.5 } : undefined}
       onPress={onPress}

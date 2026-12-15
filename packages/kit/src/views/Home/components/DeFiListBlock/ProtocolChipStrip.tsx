@@ -655,6 +655,7 @@ function ProtocolChipStripBase({
 
   return (
     <Animated.View
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       style={animatedWrapperStyle}
       pointerEvents={interactive ? 'auto' : 'none'}
     >

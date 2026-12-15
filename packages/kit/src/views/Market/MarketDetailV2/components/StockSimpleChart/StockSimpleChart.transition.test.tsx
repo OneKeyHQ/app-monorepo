@@ -3,6 +3,7 @@ import type { PropsWithChildren } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 
+import { US_MARKET_23X5_CONFIG } from '@onekeyhq/shared/src/utils/tradingHoursUtils.testFixtures';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicDetail,
@@ -199,6 +200,61 @@ it.each(['1D', '1W', '1M'] as const)(
     }
   },
 );
+
+it("extends All sessions to today's scheduled close after the overnight window advances", () => {
+  const props = {
+    ...base,
+    isNative: false,
+    networkId: '',
+    tokenAddress: '',
+    priceMode: 'share' as const,
+    stockId: 'AAPL',
+    session: 'fullHours' as const,
+    stockDetail: {
+      marketStatus: { isOpen: true, session: 'REGULAR' },
+      tags: ['US'],
+    } as IMarketStockPublicDetail,
+    tradingHours: {
+      ...US_MARKET_23X5_CONFIG,
+      sessions: US_MARKET_23X5_CONFIG.sessions.map((session) =>
+        session.key === 'overnight'
+          ? {
+              ...session,
+              start: session.start + 86_400,
+              end: session.end + 86_400,
+            }
+          : session,
+      ),
+    },
+  };
+  const history: IMarketTokenChart = [
+    [Date.parse('2026-12-07T02:05:00Z') / 1000, 155],
+    [Date.parse('2026-12-07T15:59:00Z') / 1000, 160],
+  ];
+  mockPromiseResult.mockReturnValue({
+    result: {
+      data: history,
+      range: '1D',
+      scopeKey: buildStockSimpleChartScopeKey(props),
+      assetKey: buildStockSimpleChartAssetKey(props),
+      status: 'success',
+    },
+    isLoading: false,
+    run: jest.fn(),
+  });
+  const clock = jest
+    .spyOn(Date, 'now')
+    .mockReturnValue(Date.parse('2026-12-07T16:00:00Z'));
+  try {
+    render(<StockSimpleChartContent {...props} />);
+    expect(mockChart.mock.calls.at(-1)?.[0]).toMatchObject({
+      data: history,
+      timeSpanEnd: Date.parse('2026-12-08T01:00:00Z') / 1000,
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 it('renders the Swap asset independently of the Market detail identity', () => {
   mockTokenDetail.mockReturnValue({

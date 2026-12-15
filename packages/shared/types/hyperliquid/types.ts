@@ -1,6 +1,10 @@
 import type { IUsdcWithdrawDestinationId } from './perp.constants';
-import type { IFill, IHex, ITIF } from './sdk';
-import type { EHyperLiquidAgentName } from '../../src/consts/perp';
+import type { IActiveAssetData, IFill, IHex, ITIF } from './sdk';
+
+export type IPerpsPositionSession = {
+  runtimeId: string;
+  revision: number;
+};
 
 export enum EPerpsSubscriptionCategory {
   MARKET = 'market',
@@ -95,6 +99,11 @@ export interface IPerpsTradeAnalyticsContext {
 }
 
 export interface IOrderOpenParams {
+  reviewedMarket?: {
+    coin: string;
+    leverage: Pick<IActiveAssetData['leverage'], 'type' | 'value'>;
+    addToPosition: boolean;
+  };
   tradingUiMode?: IPerpsTradingUiMode;
   expectedAccountAddress?: string;
   assetId: number;
@@ -200,7 +209,7 @@ export interface IBuilderFeeRequest {
 
 export interface IAgentApprovalRequest {
   agent: IHex;
-  agentName: EHyperLiquidAgentName | undefined;
+  agentName: string | undefined;
   authorize: boolean;
 }
 

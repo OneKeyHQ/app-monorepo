@@ -1,10 +1,12 @@
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 import Svg, { Path } from 'react-native-svg';
 
 import {
   Button,
+  IconButton,
+  LinearGradient,
   SizableText,
   Stack,
   XStack,
@@ -18,10 +20,13 @@ import { OverviewSkeleton } from '@onekeyhq/kit/src/views/Staking/components/Sta
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+// The ghost page fades out downward. Native has no CSS mask, so there a
+// gradient in the page's color covers it instead
 const ghostMask = {
   WebkitMaskImage: 'linear-gradient(180deg, #000 15%, transparent 100%)',
   maskImage: 'linear-gradient(180deg, #000 15%, transparent 100%)',
 };
+const GHOST_FADE_LOCATIONS = [0.15, 1] as const;
 
 function GhostBar({
   width,
@@ -43,61 +48,101 @@ function DesktopOverviewSkeleton() {
   );
 }
 
-function DesktopErrorIdentity({
-  symbol,
+function ErrorIdentity({
+  name,
   logoURI,
   networkId,
+  phoneLayout,
+  onShare,
 }: {
-  symbol: string;
+  name: string;
   logoURI?: string;
   networkId?: string;
+  phoneLayout: boolean;
+  onShare?: () => void;
 }) {
+  const intl = useIntl();
   const networkLogoUri = useNetworkLogoUri({
     networkId,
     resumeOnEffectReconnect: true,
   });
   return (
     <XStack ai="center" gap="$3" minHeight="$10">
-      <Token
-        size="lg"
-        tokenImageUri={logoURI}
-        networkImageUri={networkLogoUri}
-      />
-      <SizableText size="$headingLg" numberOfLines={1} flexShrink={1}>
-        {symbol}
-      </SizableText>
+      <XStack ai="center" gap="$3" flex={1} minWidth={0}>
+        <Token
+          size="lg"
+          tokenImageUri={logoURI}
+          networkImageUri={networkLogoUri}
+        />
+        {/* The name row as the loaded page draws it, so a retry that
+            succeeds does not move it */}
+        <SizableText
+          size={phoneLayout ? '$headingLg' : '$headingXl'}
+          numberOfLines={1}
+          flexShrink={1}
+        >
+          {name}
+        </SizableText>
+      </XStack>
+      {onShare ? (
+        <XStack w={30} h={30} ai="center" jc="center" flexShrink={0}>
+          <IconButton
+            testID="earn-desktop-detail-error-share"
+            aria-label={intl.formatMessage({ id: ETranslations.explore_share })}
+            icon="ShareOutline"
+            size="small"
+            variant="tertiary"
+            iconColor="$iconSubdued"
+            onPress={onShare}
+          />
+        </XStack>
+      ) : null}
     </XStack>
   );
 }
 
+/**
+ * The vault page's frame: its loading skeleton, and when the details fail,
+ * the vault's own name row over a faded outline of the page with "Couldn't
+ * load this vault" and Retry (D311, P230), on every layout and platform. The
+ * share link needs only the route, so Share stays in the name row.
+ */
 export function DesktopProtocolDetailFrame({
   children,
   loading,
   error,
   onRefresh,
-  isVault = false,
   symbol,
   logoURI,
   networkId,
+  onShare,
+  LoadingSkeleton = DesktopOverviewSkeleton,
+  phoneLayout = false,
 }: {
   children: ReactNode;
   loading: boolean;
   error: boolean;
   onRefresh: () => void;
-  isVault?: boolean;
+  // The name the page goes by: the vault's, else the token's
   symbol: string;
   logoURI?: string;
   networkId?: string;
+  onShare?: () => void;
+  LoadingSkeleton?: ComponentType;
+  phoneLayout?: boolean;
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  if (platformEnv.isDesktop && error && !loading) {
+  if (error && !loading) {
+    const bgApp = String(theme.bgApp.val);
     return (
       <YStack testID="earn-desktop-detail-error">
-        <DesktopErrorIdentity
-          symbol={symbol}
+        <ErrorIdentity
+          name={symbol}
           logoURI={logoURI}
           networkId={networkId}
+          phoneLayout={phoneLayout}
+          onShare={onShare}
         />
         <YStack
           mt="$5"
@@ -106,7 +151,7 @@ export function DesktopProtocolDetailFrame({
           aria-hidden
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={ghostMask}
+          style={platformEnv.isNative ? undefined : ghostMask}
         >
           <XStack gap="$2" minWidth={0} overflow="hidden">
             <Stack w={76} h={28} borderRadius="$full" bg="$bgSubdued" />
@@ -135,13 +180,23 @@ export function DesktopProtocolDetailFrame({
               strokeWidth={2}
             />
           </Svg>
+          {platformEnv.isNative ? (
+            <LinearGradient
+              testID="earn-desktop-detail-error-fade"
+              position="absolute"
+              top={0}
+              right={0}
+              bottom={0}
+              left={0}
+              colors={[`${bgApp}00`, bgApp]}
+              locations={GHOST_FADE_LOCATIONS}
+            />
+          ) : null}
         </YStack>
         <YStack ai="center" mt="$1" gap="$3">
           <SizableText size="$headingSm" textAlign="center">
             {intl.formatMessage({
-              id: isVault
-                ? ETranslations.earn_vault_load_failed__msg
-                : ETranslations.global_an_error_occurred,
+              id: ETranslations.earn_vault_load_failed__msg,
             })}
           </SizableText>
           <Button
@@ -159,7 +214,7 @@ export function DesktopProtocolDetailFrame({
 
   return (
     <PageFrame
-      LoadingSkeleton={DesktopOverviewSkeleton}
+      LoadingSkeleton={LoadingSkeleton}
       loading={loading}
       error={error}
       onRefresh={onRefresh}

@@ -62,7 +62,9 @@ function NetworkRow({
       userSelect="none"
       alignItems="center"
       height={44}
-      px={9}
+      // With the 1 px border, the logo starts under the search icon above
+      // (the Input's 9 px inset), as D450 lines them up
+      px="$2"
       gap="$2"
       borderWidth={1}
       borderColor={isSelected ? '$border' : '$transparent'}
@@ -87,10 +89,20 @@ function NetworkRow({
           hideValue
           size="$bodySm"
           color="$textSubdued"
-          formatter="value"
-          formatterOptions={{ currency: currencySymbol }}
+          // Swap's own: a large value shortens ("$3.06B") and the network's
+          // name keeps its room (QA 073)
+          autoFormatter="price-marketCap"
+          autoFormatterThreshold={1000}
+          formatterOptions={{
+            currency: currencySymbol,
+            minLeadingZeros: 3,
+          }}
           numberOfLines={1}
-          flexShrink={0}
+          ellipsizeMode="tail"
+          maxWidth="8ch"
+          minWidth={0}
+          flexShrink={1}
+          textAlign="right"
         >
           {fiatValue}
         </NumberSizeableTextWrapper>
@@ -144,6 +156,8 @@ export function EarnAssetSelectNetworkColumn({
             testID="earn-asset-select-network-search"
             size="medium"
             height={38}
+            // The words start after the search icon: its 9 px inset, 20 px
+            // and a 5 px gap (D450)
             pl={34}
             containerProps={{
               height: 38,

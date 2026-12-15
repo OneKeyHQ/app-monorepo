@@ -7,9 +7,9 @@ import {
   useMedia,
   useTheme,
 } from '@onekeyhq/components';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { EarnTooltip } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnTooltip';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnText, IEarnTooltip } from '@onekeyhq/shared/types/staking';
 
 import { CircleProgress } from './CircleProgress';
@@ -35,7 +35,7 @@ export function CapUsageChart({
   const progressColor =
     rawPercentageValue >= 100 ? theme.textCritical.val : undefined;
   const media = useMedia();
-  const isWideDesktop = platformEnv.isDesktop && media.gtMd;
+  const isWideDesktop = useIsEarnDesktopDesign();
 
   const labelRender = useMemo(() => {
     if (media.gtSm) {

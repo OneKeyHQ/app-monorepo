@@ -5,6 +5,12 @@ on:
     branches:
       - hotfix/*
       - release/*
+  # Design intent (SARIF coverage + CI performance):
+  # Keep trivy-security-scan active on every PR so GitHub Code Scanning continues
+  # to surface SARIF findings for PR reviewers (~50s, with cache: false so PRs do
+  # not write 104 MB per-branch cache-trivy entries). Scope the auxiliary
+  # trivy-policy-installation and trivy-gate-tests jobs to PRs touching Trivy
+  # workflows/scripts so unrelated PRs save 2 runner slots and ~2 min per push.
   pull_request:
     branches:
       - x
@@ -31,11 +37,36 @@ jobs:
       actions: read
       contents: read
       security-events: write
+    outputs:
+      trivy_changed: ${{ steps.trivy-scope.outputs.changed }}
     steps:
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
+
+      - name: Detect Trivy workflow or script changes
+        id: trivy-scope
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          DIFF_FILE="${RUNNER_TEMP}/trivy-changed-files.z"
+          if ! git -c core.quotePath=false diff -z --no-renames --name-only HEAD^1 HEAD > "$DIFF_FILE" 2>/dev/null; then
+            echo "::warning::Failed to compute PR diff; running Trivy policy and gate tests."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=false
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              .github/workflows/trivy.yml|.github/workflows/trivy-pr-gate.yml|.github/scripts/*trivy*)
+                CHANGED=true
+                break
+                ;;
+            esac
+          done < "$DIFF_FILE"
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
 
       - name: Install checksum-pinned Trivy from GitHub Release
         run: |
@@ -47,6 +78,9 @@ jobs:
         env:
           TRIVY_SECRET_CONFIG: ${{ github.workspace }}/.github/scripts/trivy-secret.yaml
         with:
+          # Disable trivy-action's per-branch Actions cache (104 MB/entry) to prevent
+          # evicting Yarn caches under GitHub's 10 GB repository cache cap.
+          cache: false
           version: v0.71.0
           skip-setup-trivy: true
           scan-type: fs
@@ -68,7 +102,8 @@ jobs:
 
   trivy-policy-installation:
     name: Trivy policy installation
-    if: github.event_name == 'pull_request'
+    needs: trivy-security-scan
+    if: always() && !cancelled() && github.event_name == 'pull_request' && needs.trivy-security-scan.outputs.trivy_changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -113,13 +148,15 @@ jobs:
 
   trivy-gate-tests:
     name: Trivy gate unit tests
-    if: github.event_name == 'pull_request'
+    needs: trivy-security-scan
+    if: always() && !cancelled() && github.event_name == 'pull_request' && needs.trivy-security-scan.outputs.trivy_changed == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 2
           persist-credentials: false
       # Candidate tests are untrusted and run in their own job, with no secrets
       # or write permissions. They cannot supply data to the trusted gate.
@@ -131,6 +168,31 @@ jobs:
         run: python3 -I .github/scripts/install_trivy.py --bin-dir "$RUNNER_TEMP/trivy-bin"
       - name: Run real-scanner coverage regressions
         run: python3 -I .github/scripts/trivy_gate_integration_test.py
+      # Changes to the gate need a real repository scan before the trusted
+      # workflow can run the revised policy. This job has read-only access.
+      - name: Scan the exact PR merge with the candidate gate
+        id: candidate-gate
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          MERGE_SHA="$(git rev-parse HEAD)"
+          BASE_SHA="$(git rev-parse HEAD^1)"
+          if git diff --quiet "$BASE_SHA" "$MERGE_SHA" -- .github/scripts/trivy_gate.py; then
+            exit 0
+          fi
+          echo "scanned=true" >> "$GITHUB_OUTPUT"
+          python3 -I .github/scripts/trivy_gate.py \
+            --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --merge "$MERGE_SHA" \
+            --policy-repo . --policy "$BASE_SHA" \
+            --output "$RUNNER_TEMP/trivy-candidate-evidence"
+      - name: Retain sanitized candidate gate evidence
+        if: always() && steps.candidate-gate.outputs.scanned == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-candidate-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trivy-candidate-evidence/
+          retention-days: 14
+          if-no-files-found: error
 
   notify-failure:
     needs: trivy-security-scan

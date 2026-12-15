@@ -309,6 +309,9 @@ export function useMarketWidgetEditorState(
               ...current.state,
               watchlist: state.watchlist,
               hot: state.hot,
+              ...(state.unboundCounts !== undefined
+                ? { unboundCounts: state.unboundCounts }
+                : {}),
               settings: current.state.settings?.map((setting) => {
                 const displayAsset = (asset: IMarketWidgetAsset) =>
                   getMarketWidgetDisplayAsset({

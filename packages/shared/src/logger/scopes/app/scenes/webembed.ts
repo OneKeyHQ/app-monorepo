@@ -178,12 +178,14 @@ export class WebembedScene extends BaseScene {
     remoteUrl,
     nativeUri,
     webEmbedPath,
+    restrictBundledNavigation,
   }: {
     remoteUrl?: string;
     nativeUri?: string;
     webEmbedPath?: string;
+    restrictBundledNavigation?: boolean;
   }) {
-    return { remoteUrl, nativeUri, webEmbedPath };
+    return { remoteUrl, nativeUri, webEmbedPath, restrictBundledNavigation };
   }
 
   @LogToLocal()

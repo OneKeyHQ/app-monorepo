@@ -10,12 +10,13 @@ import {
   ETabEarnRoutes,
 } from '@onekeyhq/shared/src/routes';
 import type {
-  IBorrowReserveFormTab,
+  IBorrowReserveSide,
   IModalStakingParamList,
 } from '@onekeyhq/shared/src/routes';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { safePushToEarnRoute } from '../Earn/earnUtils';
+import { isEarnDesktopDesignPlatform } from '../Earn/hooks/useEarnLayout';
 
 import type { IAppNavigation } from '../../hooks/useAppNavigation';
 import type { EManagePositionType } from '../Staking/pages/ManagePosition/hooks/useManagePage';
@@ -40,10 +41,6 @@ export const BorrowNavigation = {
           }
         : undefined,
     );
-  },
-
-  popToBorrowHome(navigation: IAppNavigation) {
-    void safePushToEarnRoute(navigation, ETabEarnRoutes.BorrowHome);
   },
 
   // Navigate from deep link (when user clicks a borrow share link)
@@ -80,7 +77,12 @@ export const BorrowNavigation = {
       isModal?: boolean;
       accountId?: string;
       indexedAccountId?: string;
-      tab?: IBorrowReserveFormTab;
+      // The side the page opens on (12-04)
+      tab?: IBorrowReserveSide;
+      /**
+       * @deprecated Ignored: the reserve page holds no form (12-04), so no
+       * amount is carried to it (G4.5)
+       */
       amount?: string;
     },
   ) {
@@ -94,7 +96,6 @@ export const BorrowNavigation = {
       accountId: params.accountId,
       indexedAccountId: params.indexedAccountId,
       tab: params.tab,
-      amount: params.amount,
     };
 
     if (params.isModal) {
@@ -129,7 +130,10 @@ export const BorrowNavigation = {
       type: params.type,
     };
 
-    if (params.isModal) {
+    // A window's History opens over it, as its pickers and the confirmation
+    // do: pushed in the window's own stack it took the window's place and
+    // resized it (QA 072). A phone's sheet takes it as its next page
+    if (params.isModal && !isEarnDesktopDesignPlatform()) {
       navigation.push(EModalStakingRoutes.BorrowHistoryList, historyParams);
     } else {
       navigation.pushModal(EModalRoutes.StakingModal, {
@@ -160,7 +164,8 @@ export const BorrowNavigation = {
       protocolVault: params.protocolVault,
     };
 
-    if (params.isModal) {
+    // Over the window, as above (QA 072)
+    if (params.isModal && !isEarnDesktopDesignPlatform()) {
       navigation.navigate(EModalStakingRoutes.HistoryList, historyParams);
     } else {
       navigation.pushModal(EModalRoutes.StakingModal, {
@@ -185,6 +190,7 @@ export const BorrowNavigation = {
       providerLogoURI?: string;
       type: EManagePositionType;
       withdrawOnly?: boolean;
+      depositOnly?: boolean;
     },
   ) {
     navigation.pushModal(EModalRoutes.StakingModal, {
@@ -202,6 +208,7 @@ export const BorrowNavigation = {
         providerLogoURI: params.providerLogoURI,
         type: params.type,
         withdrawOnly: params.withdrawOnly,
+        depositOnly: params.depositOnly,
       },
     });
   },

@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { IToastAction } from '@onekeyhq/components';
 import {
   PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
   PrimeLoginHandedOffToExtExpandTabError,
 } from '@onekeyhq/shared/src/errors';
 import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
@@ -19,6 +20,7 @@ import { usePrimeFeatureAccess } from './usePrimeFeatureAccess';
 
 const mockTrialAttempt = jest.fn();
 const mockTrialResult = jest.fn();
+const mockLoginResult = jest.fn();
 const mockIsLoggedIn = jest.fn();
 const mockIsPrimeSubscriptionActive = jest.fn();
 const mockGetPublicConfig = jest.fn();
@@ -113,6 +115,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => {
     get: (_target, key) => {
       if (key === 'primeFreeTrialAttempt') return mockTrialAttempt;
       if (key === 'primeFreeTrialResult') return mockTrialResult;
+      if (key === 'primeFreeTrialLoginResult') return mockLoginResult;
       return noopLogger;
     },
   });
@@ -387,6 +390,40 @@ describe('usePrimeFeatureAccess.ensureFeatureAccess', () => {
     });
     expect(onDenied).toHaveBeenCalledWith('loginCancelled');
     expect(mockPushFullModal).not.toHaveBeenCalled();
+  });
+
+  it('opens the feature dashboard when the login is left for Prime', async () => {
+    mockIsLoggedIn.mockResolvedValue(false);
+    mockLoginOneKeyId.mockRejectedValue(new PrimeLoginDialogViewPrimeError());
+    const result = renderAccessHook();
+
+    await act(async () => {
+      await expect(
+        result.current.ensureFeatureAccess({
+          featureId: EPrimeFeatures.AddressRiskCheck,
+          networkId: 'evm--1',
+        }),
+      ).resolves.toEqual({ granted: false });
+    });
+    expect(mockLoginResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        featureId: EPrimeFeatures.AddressRiskCheck,
+        result: 'viewPrime',
+      }),
+    );
+    expect(mockLoginResult).not.toHaveBeenCalledWith(
+      expect.objectContaining({ result: 'cancelled' }),
+    );
+    expect(mockPushFullModal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({
+          fromFeature: EPrimeFeatures.AddressRiskCheck,
+          networkId: 'evm--1',
+          freeTrialReason: 'loginDialog',
+        }),
+      }),
+    );
   });
 
   it('drops the continuation when the context changed during login', async () => {

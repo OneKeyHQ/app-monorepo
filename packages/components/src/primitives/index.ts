@@ -7,6 +7,7 @@ import {
 export * from './Anchor';
 export * from './Button';
 export * from './Button/GlassHeaderContext';
+export * from './Button/PressHapticContext';
 export * from './ButtonGroup';
 export * from './Group';
 export * from './Haptics';

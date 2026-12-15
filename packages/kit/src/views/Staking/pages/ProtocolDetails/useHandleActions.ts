@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { usePushSignatureConfirmModal } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import {
   getTaskAccountAddress,
@@ -12,7 +13,6 @@ import {
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
-  EModalRoutes,
   EModalSignatureConfirmRoutes,
   EModalStakingRoutes,
 } from '@onekeyhq/shared/src/routes';
@@ -32,10 +32,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
-import {
-  createEarnConfirmationLifecycle,
-  createEarnConfirmationTaskAdapter,
-} from '../../../Earn/tasks/confirmationTaskAdapter';
+import { createEarnConfirmationTaskAdapter } from '../../../Earn/tasks/confirmationTaskAdapter';
 import { createLateEarnOrderObserver } from '../../../Earn/tasks/lateEarnOrderRecorder';
 import { createEarnSingleTransactionTaskState } from '../../../Earn/tasks/singleTransactionTaskState';
 import { createEarnTransactionTaskController } from '../../../Earn/tasks/transactionTaskController';
@@ -45,6 +42,7 @@ import type { IEarnSingleTransactionStep } from '../../../Earn/tasks/singleTrans
 
 export const useHandleWithdraw = (scopeKey = '') => {
   const appNavigation = useAppNavigation();
+  const pushSignatureConfirmModal = usePushSignatureConfirmModal();
   const scope = useCommittedEarnScopeGuard(scopeKey);
   const resultAttemptRef = useRef(0);
   return useCallback(
@@ -165,7 +163,8 @@ export const useHandleWithdraw = (scopeKey = '') => {
             );
           },
         });
-        const confirmationLifetime = createEarnConfirmationLifecycle();
+        // The confirmation was closed
+        let confirmationClosed = false;
         const confirmation = createEarnConfirmationTaskAdapter<
           typeof taskIdentity,
           ICancelStep,
@@ -237,7 +236,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
             return { unsignedTx, stakingInfo };
           },
           navigate: async ({ unsignedTx, stakingInfo }, callbacks) => {
-            appNavigation.pushModal(EModalRoutes.SignatureConfirmModal, {
+            pushSignatureConfirmModal({
               screen: EModalSignatureConfirmRoutes.TxConfirm,
               params: {
                 accountId,
@@ -245,32 +244,25 @@ export const useHandleWithdraw = (scopeKey = '') => {
                 unsignedTxs: [unsignedTx],
                 gasAccountScenario: 'earn',
                 onSuccess: callbacks.onSuccess,
-                onBeforeSend: () =>
-                  confirmationLifetime.beforeSend(async () => {
-                    if (confirmationLifetime.isClosed() || !isCurrent())
-                      throw new OneKeyLocalError('Withdrawal action expired');
-                    if (
-                      resolvedAccountAddress &&
-                      !(await isTaskAccountCurrent({
-                        accountId,
-                        networkId,
-                        accountAddress: resolvedAccountAddress,
-                      }))
-                    )
-                      throw new OneKeyLocalError('Withdrawal account changed');
-                    if (confirmationLifetime.isClosed() || !isCurrent())
-                      throw new OneKeyLocalError('Withdrawal action expired');
-                    callbacks.onSendObserved();
-                  }),
-                onSafePreSendFail: () => undefined,
-                onCancel: () => {
-                  confirmationLifetime.close();
-                  callbacks.onCancel();
+                onBeforeSend: async () => {
+                  if (!isCurrent()) throw callbacks.close();
+                  if (
+                    resolvedAccountAddress &&
+                    !(await isTaskAccountCurrent({
+                      accountId,
+                      networkId,
+                      accountAddress: resolvedAccountAddress,
+                    }))
+                  )
+                    throw new OneKeyLocalError('Withdrawal account changed');
+                  if (!isCurrent()) throw callbacks.close();
+                  callbacks.onSendObserved();
                 },
-                onFail: (error) => {
-                  confirmationLifetime.close();
-                  callbacks.onFail(error);
-                },
+                // As any send's, a failed attempt leaves the page open for
+                // another; closing the page ends the step
+                onSafePreSendFail: callbacks.onSendBlocked,
+                onFail: callbacks.onSendBlocked,
+                onCancel: callbacks.onCancel,
                 onLateBroadcastAccepted: (fact) =>
                   observeLateOrder({
                     fact,
@@ -294,7 +286,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
                 stakingProtocol: stakingInfo.protocol,
                 stakingTags: stakingInfo.tags,
               };
-              if (!confirmationLifetime.isClosed() && isResultCurrent()) {
+              if (!confirmationClosed && isResultCurrent()) {
                 await backgroundApiProxy.serviceStaking.addEarnOrder(order);
               } else {
                 await backgroundApiProxy.serviceStaking.addEarnOrder(order, {
@@ -303,7 +295,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
                 });
               }
             }
-            if (confirmationLifetime.isClosed() || !isResultCurrent()) return;
+            if (confirmationClosed || !isResultCurrent()) return;
             if (resolvedAccountAddress) {
               try {
                 if (
@@ -318,8 +310,10 @@ export const useHandleWithdraw = (scopeKey = '') => {
                 return;
               }
             }
-            if (!confirmationLifetime.isClosed() && isResultCurrent())
-              onSuccess?.();
+            if (!confirmationClosed && isResultCurrent()) onSuccess?.();
+          },
+          onCancel: () => {
+            confirmationClosed = true;
           },
           onObserverError: (error) => {
             defaultLogger.staking.page.workflowDiagnostic(
@@ -328,8 +322,6 @@ export const useHandleWithdraw = (scopeKey = '') => {
             );
           },
           getTxid: (data) => data[data.length - 1]?.signedTx?.txid,
-          failureCertainty: () => 'unknown',
-          cancellationCertainty: () => 'unknown',
         });
         const controller = createEarnTransactionTaskController({
           state,
@@ -366,7 +358,7 @@ export const useHandleWithdraw = (scopeKey = '') => {
         onSuccess,
       });
     },
-    [appNavigation, scope],
+    [appNavigation, pushSignatureConfirmModal, scope],
   );
 };
 

@@ -1,10 +1,17 @@
 /** @jest-environment jsdom */
 
 import { renderHook, waitFor } from '@testing-library/react';
+import BigNumber from 'bignumber.js';
 
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import {
+  EthereumStETH,
+  EthereumStETHWithdrawalQueue,
+} from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import {
@@ -47,12 +54,17 @@ const mockNavigate = jest.fn<
       onFail?: (error: Error) => void;
       onConfirmationFail?: (error: Error) => void;
       onSafePreSendFail?: (error: Error) => void;
-      onBeforeSend?: () => void | Promise<void>;
+      onBeforeSend?: (params?: {
+        unsignedTxs: { uuid: string; encodedTx: IEncodedTx }[];
+      }) => void | Promise<void>;
       isNavigationCurrent?: () => boolean;
       onCancel?: () => void;
     },
   ]
 >();
+const mockGetFunding = jest.fn<Promise<unknown>, [string]>();
+const mockRecoverWithdrawal = jest.fn<Promise<unknown>, [string]>();
+const mockChangeFunding = jest.fn<Promise<unknown>, [string, unknown]>();
 const mockGetConfig = jest.fn<
   Promise<{ unstakeWithSignMessage?: boolean; withdrawSignOnly?: boolean }>,
   [unknown]
@@ -73,7 +85,7 @@ const mockBuildPermit = jest.fn<
 >();
 const mockSignMessage = jest.fn<Promise<string>, [unknown]>();
 const mockStakefishSign = jest.fn<
-  Promise<{ signature: string; message: string }>,
+  Promise<{ signature: string; message: string; expiredAt?: string }>,
   [{ isCurrent?: () => boolean }]
 >();
 const mockUnstakePush = jest.fn<Promise<void>, [unknown]>();
@@ -156,6 +168,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       openSignMessageModal: (params: unknown) => mockSignMessage(params),
     },
     serviceStaking: {
+      getEarnFunding: (scope: string) => mockGetFunding(scope),
+      recoverEarnFundingDestination: (scope: string) =>
+        mockRecoverWithdrawal(scope),
+      changeEarnFunding: (scope: string, change: unknown) =>
+        mockChangeFunding(scope, change),
       getStakingConfigs: (params: unknown) => mockGetConfig(params),
       buildLidoEthPermitMessageData: (params: unknown) =>
         mockBuildPermit(params),
@@ -213,13 +230,57 @@ const params = {
   symbol: 'ETH',
   provider: 'lido',
   protocolVault: 'vault',
-  inputTokenAddress: 'input',
+  inputTokenAddress: EthereumStETH,
   outputTokenAddress: 'output',
   withdrawAll: false,
   slippage: 0.5,
   effectiveApy: '2',
   stakingInfo: { label: EEarnLabels.Withdraw, protocol: 'Lido', tags: ['tag'] },
 };
+
+const lidoPermitDeadline = 4_102_444_800;
+// The stETH permit the Earn service returns for the requested owner and amount.
+function lidoPermitTypedData({
+  permitOwner,
+  amount,
+  spender = EthereumStETHWithdrawalQueue,
+}: {
+  permitOwner: string;
+  amount: string;
+  spender?: string;
+}) {
+  return JSON.stringify({
+    types: {
+      EIP712Domain: [
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' },
+        { name: 'verifyingContract', type: 'address' },
+      ],
+      Permit: [
+        { name: 'owner', type: 'address' },
+        { name: 'spender', type: 'address' },
+        { name: 'value', type: 'uint256' },
+        { name: 'nonce', type: 'uint256' },
+        { name: 'deadline', type: 'uint256' },
+      ],
+    },
+    domain: {
+      name: 'Liquid staked Ether 2.0',
+      version: '2',
+      chainId: 1,
+      verifyingContract: EthereumStETH,
+    },
+    primaryType: 'Permit',
+    message: {
+      owner: permitOwner,
+      spender,
+      value: new BigNumber(amount).shiftedBy(18).toFixed(),
+      nonce: 0,
+      deadline: lidoPermitDeadline,
+    },
+  });
+}
 
 function submittedData(
   finalizedPsbtHex?: string,
@@ -263,9 +324,18 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     mockRiskAccepted.mockResolvedValue(true);
     mockGetConfig.mockResolvedValue({});
     mockGetAccount.mockResolvedValue({ address: owner });
-    mockBuildPermit.mockResolvedValue({
-      message: 'typed-message',
-      deadline: 123,
+    mockBuildPermit.mockImplementation(async (request) => {
+      const { amount, expectedAccountAddress } = request as {
+        amount: string;
+        expectedAccountAddress: string;
+      };
+      return {
+        message: lidoPermitTypedData({
+          permitOwner: expectedAccountAddress,
+          amount,
+        }),
+        deadline: lidoPermitDeadline,
+      };
     });
     mockSignMessage.mockResolvedValue('signature');
     mockStakefishSign.mockResolvedValue({
@@ -471,8 +541,14 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     await recheckStarted.promise;
     current = false;
     pending.resolve({ address: owner });
-    await expect(send).rejects.toThrow('Earn withdrawal expired');
-    confirmation.onCancel?.();
+    // The form it belongs to moved on: the page closes instead of sending
+    const closed = await send.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    if (!(closed instanceof BeforeSendAbortError))
+      throw new OneKeyLocalError('Expected the expired confirmation to close');
+    expect(closed.onAbort()).toBe(true);
     await expect(operation).resolves.toBe(false);
   });
 
@@ -996,6 +1072,50 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(mockBuildUnstake).not.toHaveBeenCalled();
   });
 
+  // STK-10: a Stakefish signature kept from a try that did not start is sent
+  // again only while its provider expiry leaves more than a minute; one
+  // without an expiry is used once
+  it.each([
+    ['still valid', String(Math.floor(Date.now() / 1000) + 3600), 1],
+    ['about to expire', String(Math.floor(Date.now() / 1000) + 30), 2],
+    ['without an expiry', undefined, 2],
+  ])(
+    'signs a Stakefish withdrawal again only when its kept signature is not reusable (%s)',
+    async (_case, expiredAt, signs) => {
+      mockStakefishSign.mockResolvedValue({
+        signature: 'signed',
+        message: 'message',
+        expiredAt,
+      });
+      mockRiskAccepted.mockResolvedValueOnce(false);
+      const { result } = renderHook(() => useUniversalWithdraw(account));
+      const stakefish = { ...params, provider: 'stakefish', withdrawAll: true };
+      await expect(result.current(stakefish)).resolves.toBe(false);
+      await expect(result.current(stakefish)).resolves.toBe(true);
+      expect(mockStakefishSign).toHaveBeenCalledTimes(signs);
+      expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('signs a Stakefish withdrawal again after its build failed', async () => {
+    mockStakefishSign.mockResolvedValue({
+      signature: 'signed',
+      message: 'message',
+      expiredAt: String(Math.floor(Date.now() / 1000) + 3600),
+    });
+    mockBuildUnstake.mockRejectedValueOnce(
+      new OneKeyLocalError('signature refused'),
+    );
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    const stakefish = { ...params, provider: 'stakefish', withdrawAll: true };
+    await expect(result.current(stakefish)).rejects.toThrow(
+      'signature refused',
+    );
+    await expect(result.current(stakefish)).resolves.toBe(true);
+    expect(mockStakefishSign).toHaveBeenCalledTimes(2);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
+  });
+
   it('does not open the risk gate after a page abort during the post-sign account check', async () => {
     const accountCheck = deferred<{ address: string }>();
     mockGetAccount
@@ -1459,14 +1579,14 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     ).rejects.toThrow('Task account changed before withdrawal');
   });
 
-  it('records a single withdrawal without notifying a changed account address', async () => {
+  it('records a single withdrawal and notifies it when an account read after the send fails', async () => {
     const onSuccess = jest.fn();
     const { result } = renderHook(() => useUniversalWithdraw(account));
     await result.current({ ...params, onSuccess });
-    mockGetAccount.mockResolvedValue({ address: '0xother' });
+    mockGetAccount.mockRejectedValue(new Error('network down'));
     await mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
     expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
-    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('does not start withdrawal after the risk gate is rejected', async () => {
@@ -1476,6 +1596,122 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(mockGetConfig).not.toHaveBeenCalled();
     expect(mockBuildUnstake).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('leaves a single withdrawal confirmation open for another attempt after a failed one', async () => {
+    const sending = { unsignedTxs: [{ encodedTx: tx, uuid: 'same-uuid' }] };
+    mockChangeFunding
+      .mockResolvedValueOnce({ applied: true, funding: { status: 'unknown' } })
+      .mockResolvedValueOnce({
+        applied: true,
+        funding: { status: 'submitted', txId: 'withdraw-tx' },
+      })
+      .mockResolvedValueOnce({ applied: true, funding: null });
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    await expect(
+      result.current({ ...params, taskAccountAddress: owner }),
+    ).resolves.toBe(true);
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.(sending);
+    confirmation.onConfirmationFail?.(new OneKeyLocalError('timeout'));
+    await expect(
+      confirmation.onBeforeSend?.({
+        unsignedTxs: [{ encodedTx: tx, uuid: 'different' }],
+      }),
+    ).rejects.toThrow('Invalid withdrawal confirmation');
+    await confirmation.onBeforeSend?.(sending);
+    confirmation.onSafePreSendFail?.(new OneKeyLocalError('wrong password'));
+    await confirmation.onBeforeSend?.(sending);
+    await confirmation.onSuccess?.(submittedData());
+    expect(
+      mockChangeFunding.mock.calls.map(([, change]) => change),
+    ).toMatchObject([
+      { type: 'claim' },
+      { type: 'submitted', txId: 'withdraw-tx' },
+      { type: 'clear' },
+    ]);
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an ambiguous withdrawal held when the position reopens in another hook', async () => {
+    const pending = {
+      status: 'unknown',
+      destinationRecovery: {
+        ...account,
+        accountAddress: owner,
+        uuid: 'withdraw-1',
+      },
+    };
+    mockGetFunding.mockResolvedValueOnce(null).mockResolvedValue(pending);
+    mockRecoverWithdrawal.mockResolvedValue(pending);
+    mockChangeFunding.mockResolvedValueOnce({
+      applied: true,
+      funding: pending,
+    });
+    const first = renderHook(() => useUniversalWithdraw(account));
+    await first.result.current({ ...params, taskAccountAddress: owner });
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.({
+      unsignedTxs: [{ encodedTx: tx, uuid: 'withdraw-1' }],
+    });
+    const scope = mockGetFunding.mock.calls[0][0];
+    expect(mockChangeFunding).toHaveBeenCalledWith(
+      scope,
+      expect.objectContaining({
+        type: 'claim',
+        destinationRecovery: pending.destinationRecovery,
+      }),
+    );
+    confirmation.onConfirmationFail?.(new OneKeyLocalError('timeout'));
+    confirmation.onCancel?.();
+    first.unmount();
+    const next = renderHook(() => useUniversalWithdraw(account));
+    await expect(
+      next.result.current({ ...params, taskAccountAddress: owner }),
+    ).resolves.toBe(false);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
+    expect(mockRecoverWithdrawal).toHaveBeenCalledWith(scope);
+    mockRecoverWithdrawal.mockResolvedValue({
+      ...pending,
+      status: 'submitted',
+      txId: 'withdraw-tx',
+    });
+    mockChangeFunding.mockResolvedValue({ applied: true, funding: null });
+    await expect(next.result.current(params)).resolves.toBe(false);
+    expect(mockChangeFunding).toHaveBeenCalledWith(scope, {
+      type: 'clear',
+      status: 'submitted',
+      txId: 'withdraw-tx',
+    });
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    mockGetFunding.mockResolvedValue(null);
+    await expect(next.result.current(params)).resolves.toBe(true);
+  });
+
+  it('starts a single withdrawal again after its confirmation closed with nothing sent', async () => {
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    await expect(
+      result.current({ ...params, taskAccountAddress: owner }),
+    ).resolves.toBe(true);
+    const first = mockNavigate.mock.calls[0][0];
+    mockChangeFunding
+      .mockResolvedValueOnce({ applied: true, funding: { status: 'unknown' } })
+      .mockResolvedValueOnce({ applied: true, funding: null });
+    await first.onBeforeSend?.({
+      unsignedTxs: [{ encodedTx: tx, uuid: 'safe' }],
+    });
+    first.onSafePreSendFail?.(new OneKeyLocalError('wrong password'));
+    first.onCancel?.();
+    await expect(
+      result.current({ ...params, taskAccountAddress: owner }),
+    ).resolves.toBe(true);
+    expect(mockNavigate).toHaveBeenCalledTimes(2);
+    expect(mockChangeFunding).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ type: 'cancelled' }),
+    );
   });
 
   it('continues the Ethena unstake without waiting when the swap has no transaction id', async () => {
@@ -1503,18 +1739,18 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(onEthenaCooldownUnstakeReady).toHaveBeenCalledTimes(1);
   });
 
-  it('scopes the in-memory unknown lock to the withdrawal identity and tokens', async () => {
+  it('picks a sent Ethena swap up for the same withdrawal only', async () => {
     const data = submittedData();
+    mockWaitFinality.mockResolvedValueOnce(undefined);
+    mockWaitFinality.mockResolvedValueOnce(undefined);
     mockWaitFinality.mockResolvedValueOnce(undefined);
     mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
       await onSuccess?.(data);
     });
-    mockNavigate.mockImplementationOnce(async ({ onCancel }) => {
-      onCancel?.();
-    });
-    mockNavigate.mockImplementationOnce(async ({ onCancel }) => {
-      onCancel?.();
-    });
+    const cancelNext = () =>
+      mockNavigate.mockImplementationOnce(async ({ onCancel }) => {
+        onCancel?.();
+      });
     const { result } = renderHook(() => useUniversalWithdraw(account));
     const ethena = {
       ...params,
@@ -1522,30 +1758,40 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       identity: 'request-a',
       useEthenaCooldown: true,
     };
+    // Sent, its result not known yet
     await expect(result.current(ethena)).resolves.toBe(false);
-    await expect(
-      result.current({ ...ethena, identity: 'request-b' }),
-    ).resolves.toBe(false);
-    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
-    await expect(result.current({ ...ethena, amount: '3' })).resolves.toBe(
-      false,
-    );
-    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
+    // The same withdrawal asks about that swap instead of sending another
+    await expect(result.current(ethena)).resolves.toBe(false);
     await expect(
       result.current({
         ...ethena,
         protocolVault: 'VAULT',
-        inputTokenAddress: 'INPUT',
+        inputTokenAddress: EthereumStETH.toLowerCase(),
       }),
     ).resolves.toBe(false);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    // Another request or another output token is another withdrawal
+    cancelNext();
+    await expect(
+      result.current({ ...ethena, identity: 'request-b' }),
+    ).resolves.toBe(false);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
+    cancelNext();
     await expect(
       result.current({ ...ethena, outputTokenAddress: 'other-output' }),
     ).resolves.toBe(false);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(3);
+    // So is another amount: it starts from its own swap, held by nothing
+    cancelNext();
+    await expect(result.current({ ...ethena, amount: '3' })).resolves.toBe(
+      false,
+    );
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(4);
   });
 
-  it('keeps unknown Ethena swaps scoped to their account and does not restore the latch on remount', async () => {
+  it('keeps a sent Ethena swap to its own account and forgets it on remount', async () => {
     const data = submittedData();
     mockWaitFinality.mockResolvedValueOnce(undefined);
     mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
@@ -1568,9 +1814,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     await expect(result.current(ethena)).resolves.toBe(false);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
     rerender({ accountId: account.accountId });
-    await expect(result.current({ ...ethena, amount: '2.5' })).resolves.toBe(
-      false,
-    );
+    await expect(result.current(ethena)).resolves.toBe(false);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
     unmount();
     const remounted = renderHook(() => useUniversalWithdraw(account));
@@ -1602,9 +1846,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     ).resolves.toBe(false);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
     mockGetAccount.mockResolvedValue({ address: owner.toUpperCase() });
-    await expect(result.current({ ...ethena, amount: '2.5' })).resolves.toBe(
-      false,
-    );
+    await expect(result.current(ethena)).resolves.toBe(false);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
   });
 
@@ -1782,12 +2024,24 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('blocks an expired Ethena send and does not replay an uncertain submitted swap', async () => {
+  it('closes an expired Ethena confirmation and lets the withdrawal start again', async () => {
     let current = true;
-    mockNavigate.mockImplementationOnce(async ({ onBeforeSend, onCancel }) => {
+    mockNavigate.mockImplementationOnce(async ({ onBeforeSend }) => {
       await onBeforeSend?.();
       current = false;
-      await expect(onBeforeSend?.()).rejects.toThrow();
+      const closed = await Promise.resolve()
+        .then(() => onBeforeSend?.())
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      if (!(closed instanceof BeforeSendAbortError))
+        throw new OneKeyLocalError(
+          'Expected the expired confirmation to close',
+        );
+      expect(closed.onAbort()).toBe(true);
+    });
+    mockNavigate.mockImplementationOnce(async ({ onCancel }) => {
       onCancel?.();
     });
     const { result } = renderHook(() => useUniversalWithdraw(account));
@@ -1800,14 +2054,17 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     await expect(result.current(ethena)).resolves.toBe(false);
     current = true;
     await expect(result.current(ethena)).resolves.toBe(false);
-    expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it('allows Ethena to retry after signing is cancelled before broadcasting', async () => {
     mockNavigate.mockImplementationOnce(
-      async ({ onBeforeSend, onSafePreSendFail }) => {
+      async ({ onBeforeSend, onSafePreSendFail, onCancel }) => {
         await onBeforeSend?.();
         onSafePreSendFail?.(new Error('local signing cancelled'));
+        // The page stays open on the failure: closing it ends the attempt
+        onCancel?.();
       },
     );
     const { result } = renderHook(() => useUniversalWithdraw(account));
@@ -1830,6 +2087,33 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     await expect(result.current(ethena)).resolves.toBe(false);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
   });
+
+  // STK-08: only a swap the chain failed reports failure; one that has not
+  // settled yet says it may have gone out and resumes on the next Withdraw
+  it.each([
+    [
+      undefined,
+      ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+    ],
+    [
+      EOnChainHistoryTxStatus.Pending,
+      ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
+    ],
+    [EOnChainHistoryTxStatus.Failed, ETranslations.global_failed],
+  ])(
+    'tells an Ethena swap that ended %p apart from a failed one',
+    async (status, title) => {
+      mockWaitFinality.mockResolvedValueOnce(status);
+      mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
+        await onSuccess?.(submittedData());
+      });
+      const { result } = renderHook(() => useUniversalWithdraw(account));
+      const ethena = { ...params, provider: 'pendle', useEthenaCooldown: true };
+      await expect(result.current(ethena)).resolves.toBe(false);
+      expect(mockToastError).toHaveBeenCalledTimes(1);
+      expect(mockToastError).toHaveBeenCalledWith({ title });
+    },
+  );
 
   it('rechecks the original Ethena swap and resumes only the cooldown transaction', async () => {
     mockWaitFinality.mockResolvedValueOnce(undefined);
@@ -1863,28 +2147,6 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(mockBuildUnstake.mock.calls[1][0]).toEqual(
       expect.objectContaining({ useEthenaCooldown: true }),
     );
-  });
-
-  it('keeps an Ethena swap blocked when the withdrawal intent changes', async () => {
-    mockWaitFinality.mockResolvedValueOnce(undefined);
-    mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
-      await onSuccess?.(submittedData());
-    });
-    const ready = jest.fn();
-    const { result } = renderHook(() => useUniversalWithdraw(account));
-    const ethena = {
-      ...params,
-      provider: 'pendle',
-      useEthenaCooldown: true,
-      onEthenaCooldownUnstakeReady: ready,
-    };
-    await expect(result.current(ethena)).resolves.toBe(false);
-    await expect(result.current({ ...ethena, amount: '3' })).resolves.toBe(
-      false,
-    );
-    expect(mockWaitFinality).toHaveBeenCalledTimes(1);
-    expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
-    expect(ready).not.toHaveBeenCalled();
   });
 
   it('releases an Ethena swap only after the original transaction fails', async () => {
@@ -1922,6 +2184,66 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       onEthenaCooldownUnstakeReady: ready,
     };
     await expect(result.current(ethena)).resolves.toBe(false);
+    await mockNavigate.mock.calls[0][0].onLateBroadcastAccepted?.({
+      uuid: 'swap-request',
+      ...account,
+      txid: 'late-swap',
+    });
+    await expect(result.current(ethena)).resolves.toBe(false);
+    expect(mockWaitFinality).toHaveBeenCalledWith(
+      expect.objectContaining({ txid: 'late-swap', maxAttempts: 1 }),
+    );
+    expect(ready).toHaveBeenCalledTimes(1);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(1);
+  });
+
+  // An RPC error or a wrong password fails the attempt: the page stays open
+  // and its next Confirm sends, with no "maybe already submitted" in between
+  it('sends the Ethena swap on a second Confirm after a failed attempt', async () => {
+    const failure = new OneKeyLocalError('rpc error');
+    mockWaitFinality.mockResolvedValueOnce(undefined);
+    mockNavigate.mockImplementationOnce(
+      async ({ onBeforeSend, onConfirmationFail, onSuccess }) => {
+        await onBeforeSend?.();
+        onConfirmationFail?.(failure);
+        expect(mockToastError).not.toHaveBeenCalled();
+        await onBeforeSend?.();
+        await onSuccess?.(submittedData());
+      },
+    );
+    const onFail = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    await expect(
+      result.current({
+        ...params,
+        provider: 'pendle',
+        useEthenaCooldown: true,
+        onFail,
+      }),
+    ).resolves.toBe(false);
+    expect(onFail).toHaveBeenCalledWith(failure);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers an Ethena swap from a hash that arrives after its confirmation closed', async () => {
+    mockNavigate.mockImplementationOnce(
+      async ({ onBeforeSend, onConfirmationFail, onCancel }) => {
+        await onBeforeSend?.();
+        onConfirmationFail?.(new OneKeyLocalError('timeout'));
+        onCancel?.();
+      },
+    );
+    const ready = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    const ethena = {
+      ...params,
+      provider: 'pendle',
+      useEthenaCooldown: true,
+      onEthenaCooldownUnstakeReady: ready,
+    };
+    await expect(result.current(ethena)).resolves.toBe(false);
+    expect(mockAddEarnOrder).not.toHaveBeenCalled();
     await mockNavigate.mock.calls[0][0].onLateBroadcastAccepted?.({
       uuid: 'swap-request',
       ...account,
@@ -2051,14 +2373,17 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     const confirmation = mockNavigate.mock.calls[1][0];
     await confirmation.onBeforeSend?.();
     confirmation.onSafePreSendFail?.(new Error('signing cancelled'));
+    // The page stays open on its Confirm, so another resume still waits
+    await expect(result.current(resume)).resolves.toBe(false);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
+    confirmation.onCancel?.();
     await expect(first).resolves.toBe(true);
     mockNavigate.mockImplementationOnce(async ({ onCancel }) => onCancel?.());
     await expect(result.current(resume)).resolves.toBe(true);
     expect(mockBuildUnstake).toHaveBeenCalledTimes(3);
   });
 
-  it('keeps a recovered Ethena cooldown locked after an uncertain send', async () => {
-    mockWaitFinality.mockResolvedValueOnce(undefined);
+  it('sends the Ethena unstake again after its confirmation closed with no hash', async () => {
     mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
       await onSuccess?.(submittedData());
     });
@@ -2066,31 +2391,18 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       await onBeforeSend?.();
       onCancel?.();
     });
-    const { result } = renderHook(() => useUniversalWithdraw(account));
-    const ethena = { ...params, provider: 'pendle', useEthenaCooldown: true };
-    await expect(result.current(ethena)).resolves.toBe(false);
-    await expect(result.current(ethena)).resolves.toBe(false);
-    const resume = { ...ethena, resumeEthenaCooldownUnstake: true };
-    await expect(result.current(resume)).resolves.toBe(true);
-    await expect(result.current(resume)).resolves.toBe(false);
-    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps a normal Ethena cooldown locked after its send becomes uncertain', async () => {
-    mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
-      await onSuccess?.(submittedData());
-    });
-    mockNavigate.mockImplementationOnce(async ({ onBeforeSend, onCancel }) => {
+    mockNavigate.mockImplementationOnce(async ({ onBeforeSend, onSuccess }) => {
       await onBeforeSend?.();
-      onCancel?.();
+      await onSuccess?.(submittedData());
     });
     const { result } = renderHook(() => useUniversalWithdraw(account));
     const ethena = { ...params, provider: 'pendle', useEthenaCooldown: true };
     await expect(result.current(ethena)).resolves.toBe(true);
     await expect(
       result.current({ ...ethena, resumeEthenaCooldownUnstake: true }),
-    ).resolves.toBe(false);
-    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
+    ).resolves.toBe(true);
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(3);
+    expect(mockNavigate).toHaveBeenCalledTimes(3);
   });
 
   it('retains the submitted unstake hash when recording its order fails', async () => {
@@ -2471,7 +2783,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     },
   );
 
-  it('keeps a conflicting late Ethena unstake locked', async () => {
+  it('follows the first hash of a late Ethena unstake and ignores a second', async () => {
     mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
       await onSuccess?.(submittedData());
     });
@@ -2497,7 +2809,9 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       result.current({ ...ethena, resumeEthenaCooldownUnstake: true }),
     ).resolves.toBe(false);
     expect(mockNavigate).toHaveBeenCalledTimes(2);
-    expect(mockWaitFinality).toHaveBeenCalledTimes(1);
+    expect(mockWaitFinality).toHaveBeenLastCalledWith(
+      expect.objectContaining({ txid: 'unstake-1', maxAttempts: 1 }),
+    );
   });
 
   it('does not retry an unstake if a conflicting hash arrives during finality lookup', async () => {
@@ -2554,7 +2868,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(mockBuildUnstake).toHaveBeenCalledTimes(3);
   });
 
-  it('keeps an Ethena cooldown with no transaction hash locked', async () => {
+  it('does not hold the Ethena unstake when its send reports no hash', async () => {
     mockNavigate.mockImplementationOnce(async ({ onSuccess }) => {
       await onSuccess?.(submittedData());
     });
@@ -2565,13 +2879,17 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       sent[0].decodedTx.txid = '';
       await onSuccess?.(sent);
     });
+    mockNavigate.mockImplementationOnce(async ({ onCancel }) => {
+      onCancel?.();
+    });
     const { result } = renderHook(() => useUniversalWithdraw(account));
     const ethena = { ...params, provider: 'pendle', useEthenaCooldown: true };
     await expect(result.current(ethena)).resolves.toBe(true);
-    await expect(
-      result.current({ ...ethena, resumeEthenaCooldownUnstake: true }),
-    ).resolves.toBe(false);
-    expect(mockBuildUnstake).toHaveBeenCalledTimes(2);
+    await result.current({ ...ethena, resumeEthenaCooldownUnstake: true });
+    // Nothing held it: the unstake went to a confirmation again
+    expect(mockBuildUnstake).toHaveBeenCalledTimes(3);
+    expect(mockNavigate).toHaveBeenCalledTimes(3);
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it('propagates a failing Ethena error callback without leaving the task pending', async () => {
@@ -2888,8 +3206,14 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
       request: { origin: 'https://lido.fi/', scope: 'ethereum' },
       unsignedMessage: {
         type: EMessageTypesEth.TYPED_DATA_V4,
-        message: 'typed-message',
-        payload: [owner, 'typed-message'],
+        message: lidoPermitTypedData({
+          permitOwner: owner,
+          amount: params.amount,
+        }),
+        payload: [
+          owner,
+          lidoPermitTypedData({ permitOwner: owner, amount: params.amount }),
+        ],
       },
       walletInternalSign: true,
     });
@@ -2907,7 +3231,7 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
         inputTokenAddress: params.inputTokenAddress,
         outputTokenAddress: params.outputTokenAddress,
         signature: 'signature',
-        deadline: 123,
+        deadline: lidoPermitDeadline,
       }),
     );
     expect(mockBuildUnstake.mock.invocationCallOrder[0]).toBeGreaterThan(
@@ -2934,6 +3258,25 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     mockSignMessage.mockRejectedValue(new OneKeyLocalError('signing rejected'));
     const { result } = renderHook(() => useUniversalWithdraw(account));
     await expect(result.current(params)).rejects.toThrow('signing rejected');
+    expect(mockBuildUnstake).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('does not open Lido signing for a permit another spender could use', async () => {
+    mockGetConfig.mockResolvedValue({ unstakeWithSignMessage: true });
+    mockBuildPermit.mockResolvedValue({
+      message: lidoPermitTypedData({
+        permitOwner: owner,
+        amount: params.amount,
+        spender: '0x000000000000000000000000000000000000dEaD',
+      }),
+      deadline: lidoPermitDeadline,
+    });
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    await expect(result.current(params)).rejects.toThrow(
+      'Invalid DeFi permit spender',
+    );
+    expect(mockSignMessage).not.toHaveBeenCalled();
     expect(mockBuildUnstake).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
@@ -3080,7 +3423,13 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     });
     await waitFor(() => expect(mockBuildPermit).toHaveBeenCalledTimes(1));
     current = false;
-    pending.resolve({ message: 'typed-message', deadline: 123 });
+    pending.resolve({
+      message: lidoPermitTypedData({
+        permitOwner: owner,
+        amount: params.amount,
+      }),
+      deadline: lidoPermitDeadline,
+    });
     await expect(operation).resolves.toBe(false);
     expect(mockSignMessage).not.toHaveBeenCalled();
     expect(mockBuildUnstake).not.toHaveBeenCalled();
@@ -3258,24 +3607,36 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     expect(mockBuildUnstake).not.toHaveBeenCalled();
   });
 
-  it.each(['cancel', 'fail'] as const)(
-    'records a Stakefish withdrawal after %s without notifying the closed page',
-    async (outcome) => {
-      const onSuccess = jest.fn();
-      const { result } = renderHook(() => useUniversalWithdraw(account));
-      await result.current({ ...params, provider: 'stakefish', onSuccess });
-      const confirmation = mockNavigate.mock.calls[0][0];
-      await confirmation.onBeforeSend?.();
-      if (outcome === 'cancel') confirmation.onCancel?.();
-      else confirmation.onConfirmationFail?.(new Error('uncertain'));
-      await confirmation.onSuccess?.(submittedData());
-      expect(mockAddEarnOrder).toHaveBeenCalledWith(
-        expect.objectContaining({ orderId: 'order-1', txId: 'withdraw-tx' }),
-        { remoteSync: 'once', preserveExistingTx: true },
-      );
-      expect(onSuccess).not.toHaveBeenCalled();
-    },
-  );
+  it('records a Stakefish withdrawal after cancel without notifying the closed page', async () => {
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    await result.current({ ...params, provider: 'stakefish', onSuccess });
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.();
+    confirmation.onCancel?.();
+    await confirmation.onSuccess?.(submittedData());
+    expect(mockAddEarnOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: 'order-1', txId: 'withdraw-tx' }),
+      { remoteSync: 'once', preserveExistingTx: true },
+    );
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('records a Stakefish withdrawal sent after a failed attempt and tells its page', async () => {
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(account));
+    await result.current({ ...params, provider: 'stakefish', onSuccess });
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.();
+    confirmation.onConfirmationFail?.(new Error('rpc error'));
+    await confirmation.onBeforeSend?.();
+    await confirmation.onSuccess?.(submittedData());
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
+    expect(mockAddEarnOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: 'order-1', txId: 'withdraw-tx' }),
+    );
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 
   it('reports a Stakefish exit broadcast without building or opening a local transaction', async () => {
     mockBuildUnstake.mockResolvedValue({
@@ -3370,6 +3731,41 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     );
   });
 
+  it('pushes a Babylon signature retried on the same page after a signing failure', async () => {
+    mockGetConfig.mockResolvedValue({ withdrawSignOnly: true });
+    const btcAccount = { accountId: 'btc-account', networkId: 'btc--0' };
+    const onSuccess = jest.fn();
+    const onFail = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(btcAccount));
+    await expect(
+      result.current({
+        ...params,
+        symbol: 'BTC',
+        provider: 'babylon',
+        identity: 'request-1',
+        onSuccess,
+        onFail,
+      }),
+    ).resolves.toBe(true);
+    const confirmation = mockNavigate.mock.calls[0][0];
+    const failure = new OneKeyLocalError('Device disconnected');
+    confirmation.onConfirmationFail?.(failure);
+    expect(onFail).toHaveBeenCalledWith(failure);
+    expect(mockUnstakePush).not.toHaveBeenCalled();
+    const data = submittedData('signed-psbt', btcAccount);
+    await confirmation.onSuccess?.(data);
+    expect(mockUnstakePush).toHaveBeenCalledTimes(1);
+    expect(mockUnstakePush).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...btcAccount,
+        txId: 'request-1',
+        unstakeTxHex: 'signed-psbt',
+      }),
+    );
+    expect(onSuccess).toHaveBeenCalledWith(data);
+    expect(mockShowError).not.toHaveBeenCalled();
+  });
+
   it('reports a Babylon push failure even when confirmation does not await its callback', async () => {
     mockGetConfig.mockResolvedValue({ withdrawSignOnly: true });
     const btcAccount = { accountId: 'btc-account', networkId: 'btc--0' };
@@ -3448,6 +3844,12 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     await mockNavigate.mock.calls[0][0].onSuccess?.(data);
     expect(mockUnstakePush).not.toHaveBeenCalled();
     expect(onSuccess).not.toHaveBeenCalled();
+    expect(mockShowError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'global.try_again',
+        autoToast: true,
+      }),
+    );
   });
 
   it('does not update an expired Babylon action when only the action guard is supplied', async () => {
@@ -3501,12 +3903,9 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
     );
   });
 
-  it.each([
-    { identity: '', finalizedPsbtHex: 'signed-psbt' },
-    { identity: 'request-1', finalizedPsbtHex: undefined },
-  ])(
-    'does not push without both a Babylon request and signed PSBT: %p',
-    async ({ identity, finalizedPsbtHex }) => {
+  it.each([undefined, ''])(
+    'rejects a Babylon withdrawal without its request before building: %p',
+    async (identity) => {
       mockGetConfig.mockResolvedValue({ withdrawSignOnly: true });
       const btcAccount = { accountId: 'btc-account', networkId: 'btc--0' };
       const onSuccess = jest.fn();
@@ -3519,14 +3918,34 @@ describe('useUniversalWithdraw existing transaction behavior', () => {
           identity,
           onSuccess,
         }),
-      ).resolves.toBe(true);
-      await mockNavigate.mock.calls[0][0].onSuccess?.(
-        submittedData(finalizedPsbtHex, btcAccount),
-      );
+      ).rejects.toThrow('Missing Babylon withdrawal order');
+      expect(mockBuildUnstake).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
       expect(mockUnstakePush).not.toHaveBeenCalled();
       expect(onSuccess).not.toHaveBeenCalled();
     },
   );
+
+  it('does not push a Babylon request without its signed PSBT', async () => {
+    mockGetConfig.mockResolvedValue({ withdrawSignOnly: true });
+    const btcAccount = { accountId: 'btc-account', networkId: 'btc--0' };
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalWithdraw(btcAccount));
+    await expect(
+      result.current({
+        ...params,
+        symbol: 'BTC',
+        provider: 'babylon',
+        identity: 'request-1',
+        onSuccess,
+      }),
+    ).resolves.toBe(true);
+    await mockNavigate.mock.calls[0][0].onSuccess?.(
+      submittedData(undefined, btcAccount),
+    );
+    expect(mockUnstakePush).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
 });
 
 describe('useUniversalClaim existing transaction behavior', () => {
@@ -3578,6 +3997,24 @@ describe('useUniversalClaim existing transaction behavior', () => {
         mockNavigate.mock.calls[0][0].onBeforeSend?.(),
       ),
     ).rejects.toThrow('Claim account changed');
+  });
+
+  // STK-02: a claim page left open by an unknown failure closes on another
+  // Confirm instead of claiming twice
+  it('leaves a claim confirmation open for another attempt after a failed one', async () => {
+    const { result } = renderHook(() => useUniversalClaim(account));
+    await expect(
+      result.current({ ...claim, taskAccountAddress: owner }),
+    ).resolves.toBe(true);
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.();
+    confirmation.onConfirmationFail?.(new OneKeyLocalError('timeout'));
+    await confirmation.onBeforeSend?.();
+    await confirmation.onSuccess?.(submittedData());
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
+    expect(mockToastError).not.toHaveBeenCalledWith({
+      title: 'wallet_transaction_maybe_already_submitted_check_activity__msg',
+    });
   });
 
   it('allows a claim confirmation retry after a transient pre-send account error', async () => {
@@ -3954,44 +4391,53 @@ describe('useUniversalClaim existing transaction behavior', () => {
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
-  it.each(['cancel', 'fail'] as const)(
-    'records a claim after %s without notifying the old confirmation',
-    async (outcome) => {
-      const onSubmitted = jest.fn();
-      const onSuccess = jest.fn();
-      const { result } = renderHook(() => useUniversalClaim(account));
-      await result.current({ ...claim, onSubmitted, onSuccess });
-      const confirmation = mockNavigate.mock.calls[0][0];
-      await confirmation.onBeforeSend?.();
-      if (outcome === 'cancel') confirmation.onCancel?.();
-      else confirmation.onConfirmationFail?.(new Error('uncertain'));
-      await confirmation.onSuccess?.(submittedData());
-      await waitFor(() =>
-        expect(onSubmitted).toHaveBeenCalledWith('withdraw-tx', owner),
-      );
-      expect(mockAddEarnOrder).toHaveBeenCalledWith(
-        expect.objectContaining({
-          orderId: 'claim-order',
-          txId: 'withdraw-tx',
-        }),
-        { remoteSync: 'once', preserveExistingTx: true },
-      );
-      expect(onSuccess).not.toHaveBeenCalled();
-    },
-  );
-
-  it('records the submitted claim before a delayed account recheck resolves', async () => {
+  it('records a claim after cancel without notifying the old confirmation', async () => {
+    const onSubmitted = jest.fn();
     const onSuccess = jest.fn();
-    const address = deferred<{ address: string }>();
+    const { result } = renderHook(() => useUniversalClaim(account));
+    await result.current({ ...claim, onSubmitted, onSuccess });
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.();
+    confirmation.onCancel?.();
+    await confirmation.onSuccess?.(submittedData());
+    await waitFor(() =>
+      expect(onSubmitted).toHaveBeenCalledWith('withdraw-tx', owner),
+    );
+    expect(mockAddEarnOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderId: 'claim-order',
+        txId: 'withdraw-tx',
+      }),
+      { remoteSync: 'once', preserveExistingTx: true },
+    );
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('records a claim sent after a failed attempt and tells its page', async () => {
+    const onSuccess = jest.fn();
     const { result } = renderHook(() => useUniversalClaim(account));
     await result.current({ ...claim, onSuccess });
-    mockGetAccount.mockReturnValueOnce(address.promise);
-    const pending = mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
-    await waitFor(() => expect(mockAddEarnOrder).toHaveBeenCalledTimes(1));
-    expect(onSuccess).not.toHaveBeenCalled();
-    address.resolve({ address: owner });
-    await pending;
+    const confirmation = mockNavigate.mock.calls[0][0];
+    await confirmation.onBeforeSend?.();
+    confirmation.onConfirmationFail?.(new Error('rpc error'));
+    await confirmation.onBeforeSend?.();
+    await confirmation.onSuccess?.(submittedData());
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
+    expect(mockAddEarnOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ orderId: 'claim-order', txId: 'withdraw-tx' }),
+    );
     expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies a recorded claim without reading its account again', async () => {
+    const onSuccess = jest.fn();
+    const { result } = renderHook(() => useUniversalClaim(account));
+    await result.current({ ...claim, onSuccess });
+    const reads = mockGetAccount.mock.calls.length;
+    await mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
+    expect(mockAddEarnOrder).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(mockGetAccount).toHaveBeenCalledTimes(reads);
   });
 
   it('waits for claim submission tracking before notifying the current page', async () => {
@@ -4008,21 +4454,15 @@ describe('useUniversalClaim existing transaction behavior', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
 
-  it('does not notify a claim owner whose address changes while tracking is pending', async () => {
+  it('does not notify a claim whose form closed while tracking was pending', async () => {
     const tracking = deferred<void>();
     const onSuccess = jest.fn();
     const onSubmitted = jest.fn(() => tracking.promise);
-    const { result } = renderHook(() => useUniversalClaim(account));
+    const { result, unmount } = renderHook(() => useUniversalClaim(account));
     await result.current({ ...claim, onSuccess, onSubmitted });
-    const before = mockGetAccount.mock.calls.length;
     const pending = mockNavigate.mock.calls[0][0].onSuccess?.(submittedData());
     await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(mockGetAccount.mock.calls.length).toBeGreaterThanOrEqual(
-        before + 2,
-      ),
-    );
-    mockGetAccount.mockResolvedValue({ address: '0xother' });
+    unmount();
     tracking.resolve();
     await pending;
     expect(onSuccess).not.toHaveBeenCalled();

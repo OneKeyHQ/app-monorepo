@@ -128,9 +128,15 @@ jest.mock('@onekeyhq/components', () => ({
   useIsOverlayPage: () => false,
   useMedia: () => ({ gtMd: mockGtMd }),
 }));
+const mockLogTokenSelectorSearch = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    swap: { tokenSelectorSearch: { swapTokenSelectorSearch: jest.fn() } },
+    swap: {
+      tokenSelectorSearch: {
+        swapTokenSelectorSearch: (params: unknown) =>
+          mockLogTokenSelectorSearch(params),
+      },
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -426,6 +432,77 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     });
     expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
     expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+  });
+
+  it('cancels a pending debounced detail load on focus loss and consumes a preserved refresh on focus return', () => {
+    mockRefreshRequested = { from: true, to: false };
+    const { rerender } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+
+    // SwapModal opens over HomeTradePanel before the 300ms debounce fires.
+    mockFocused = false;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    // Closing SwapModal restores focus and consumes the preserved refresh.
+    mockFocused = true;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+    expect(mockRefreshRequested.from).toBe(false);
+  });
+
+  it('preserves a settled-tx forced balance refresh across focus loss before the 300ms debounce fires', () => {
+    const { rerender, unmount } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+    const onTabFocus = jest
+      .mocked(useListenTabFocusState)
+      .mock.calls.at(-1)?.[1];
+    act(() => {
+      onTabFocus?.(true, false, undefined);
+      jest.advanceTimersByTime(300);
+    });
+    mockLoadSelectedToken.mockClear();
+
+    // Settlement/refund history update arrives while focused, then the route
+    // loses focus 100ms later before the 300ms debounce dispatches.
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.SwapTxHistoryStatusUpdate, {
+        status: ESwapTxHistoryStatus.SUCCESS,
+        fromToken: token,
+      });
+      jest.advanceTimersByTime(100);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    mockFocused = false;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    // Returning focus consumes the preserved refresh with fetchBalance = true.
+    mockFocused = true;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+    expect(mockRefreshRequested.from).toBe(false);
+    unmount();
   });
 });
 
@@ -1491,6 +1568,30 @@ describe('useSwapTokenList loading lifecycle', () => {
     rerender({ query: 'TOKEN', round: 1 });
     expect(mockFetchTokenList).toHaveBeenCalledTimes(1);
     expect(getDisplayedTokens(result.current)).toEqual([updatedToken]);
+    unmount();
+  });
+
+  it('logs a finished search without the typed text', async () => {
+    mockSelectedNetwork = network;
+    mockFetchTokenList.mockResolvedValue([token]);
+    const { result, unmount } = renderSearchList(
+      'abandon ability able about above absent',
+      1,
+    );
+    await waitFor(() =>
+      expect(getDisplayedTokens(result.current)).toEqual([token]),
+    );
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledTimes(1);
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledWith({
+      resultCount: 1,
+      networkId: network.networkId,
+      networkName: network.name,
+      network: network.name,
+      direction: ESwapDirectionType.FROM,
+      from: ESwapTabSwitchType.SWAP,
+      tokenRole: 'from',
+      tokenListType: 'swap',
+    });
     unmount();
   });
 

@@ -10,7 +10,7 @@ import {
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Toast, useMedia } from '@onekeyhq/components';
+import { Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -24,7 +24,6 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IEarnPayWithToken } from '@onekeyhq/shared/src/routes';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -32,8 +31,13 @@ import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import {
+  EarnFundingUnavailableError,
   getEarnFunding,
+  isEarnFundingActive,
+  readHeldEarnFunding,
+  recoverEarnSwapFunding,
   refreshEarnFunding,
   releaseEarnFunding,
   reserveEarnFunding,
@@ -46,6 +50,7 @@ import {
 } from '../EarnRouter/earnPayWithPickerData';
 import {
   buildEarnSwapToken,
+  canVerifyEarnSwapOutput,
   findPayToken,
   getEarnSwapDepositAmount,
   getEarnSwapPayMax,
@@ -57,7 +62,6 @@ import {
   refreshPickedPayToken,
   rememberPickedPayToken,
   rememberPickedPayTokenIfMissing,
-  showUnquantifiedSwap,
   usePayTokens,
 } from '../EarnRouter/EarnRouterPayWith';
 import {
@@ -66,8 +70,8 @@ import {
   fetchEarnSwapQuote,
   finishUnquantifiedEarnSwap,
   prepareEarnSwap,
-  readDeliveredSwapAmount,
   readEarnSwapBalance,
+  readEarnSwapCredit,
   reconcileEarnSwapFunding,
   waitForEarnSwap,
   waitForEarnSwapBalance,
@@ -76,12 +80,9 @@ import {
   createEarnSwapRecovery,
   persistEarnSwapHistory,
 } from '../EarnRouter/earnRouterSwapHistory';
+import { sendEarnTransfer } from '../EarnRouter/earnTransferSend';
 
-import {
-  loanFundingGroup,
-  loanOperationKey,
-  pickLoanPayToken,
-} from './loanRouter.utils';
+import { loanOperationKey, pickLoanPayToken } from './loanRouter.utils';
 import {
   getLoanPayPathForToken,
   getLoanWrappedFundingToken,
@@ -91,6 +92,7 @@ import { getLoanNetworkAccountId } from './useLoanRouterFacts';
 import type { ILoanRoute } from './loanRouter.utils';
 import type { ILoanRouterAccount } from './useLoanRouterFacts';
 import type { IEarnDesktopMarketReserves } from '../../components/desktopHome/earnDesktopHome.utils';
+import type { IEarnWaysSendTransfer } from '../../components/EarnWaysRow';
 import type { IEarnRouterPayToken } from '../EarnRouter/earnRouter.utils';
 import type {
   IEarnSwapPrepared,
@@ -112,18 +114,29 @@ const SWAP_ERROR_MESSAGE: Record<IEarnSwapReason, ETranslations | undefined> = {
   noRoute: ETranslations.swap_page_alert_no_provider_supports_trade,
   unsupported: ETranslations.swap_page_alert_no_provider_supports_trade,
   failed: ETranslations.swap_page_toast_swap_failed,
+  expired: ETranslations.global_try_again,
   cancelled: undefined,
   unknown: undefined,
 };
 
 export type ILoanSwapQuote = {
   amount: string;
+  // The pay and collateral tokens the quote was asked for
+  tokensKey: string;
   quote?: IFetchQuoteResult;
+  // What the quote answered: an earlier request's quote stays on screen
+  // while the next one loads, never as the estimate for the new request
+  quoteAmount?: string;
+  quoteTokensKey?: string;
   isLoading: boolean;
   reason?: IEarnSwapReason;
 };
 
-const NO_QUOTE: ILoanSwapQuote = { amount: '', isLoading: false };
+const NO_QUOTE: ILoanSwapQuote = {
+  amount: '',
+  tokensKey: '',
+  isLoading: false,
+};
 
 // Keep a Loan window's zero-balance fallback when its route is reopened,
 // without changing the shared picker balance used by other Earn views.
@@ -162,6 +175,7 @@ export function useLoanPayWith({
   loanAccount,
   typedAmount,
   isLocked,
+  canQuoteBridge = false,
   startKey,
   startWalletKey,
   markets,
@@ -177,6 +191,9 @@ export function useLoanPayWith({
   // What the box holds: an amount of the pay token
   typedAmount: string;
   isLocked: boolean;
+  // A bridge is quoted too where the form runs the whole payment across, so
+  // its line says what lands (12-10)
+  canQuoteBridge?: boolean;
   // The token to start on (the window opened again as it was left)
   startKey?: string;
   startWalletKey?: string;
@@ -311,31 +328,29 @@ export function useLoanPayWith({
     keptWrappedPick.token.networkId === networkId
       ? keptWrappedPick.token
       : undefined);
-  // What pays for a market's collateral: the token picked, else the
-  // wallet's largest holding of the collateral on any network, else its
-  // largest holding. The window asks for each market's card too
+  // What pays for a market's collateral: the token picked, else what the
+  // wallet holds on the market's network, the collateral first, and only
+  // then another network (LOANS-01). The window asks for each market's card
+  // too
   const { heldTokens } = pay;
   const payTokenFor = useCallback(
-    (collateralSymbol: string) =>
-      picked ?? pickLoanPayToken(heldTokens, collateralSymbol),
+    (collateralSymbol: string, marketNetworkId?: string) =>
+      picked ?? pickLoanPayToken(heldTokens, collateralSymbol, marketNetworkId),
     [heldTokens, picked],
   );
-  const payToken = collateral ? payTokenFor(collateral.symbol) : undefined;
-  const wrappedFundingToken = useMemo(
+  const payToken = collateral
+    ? payTokenFor(collateral.symbol, networkId || undefined)
+    : undefined;
+  const candidateWrappedFundingToken = useMemo(
     () => getLoanWrappedFundingToken({ route, payToken, accountId, markets }),
     [route, payToken, accountId, markets],
   );
-  const keepWrappedPick = useCallback(() => {
-    // The wallet omits zero-balance holdings after a full supply.
-    if (wrappedFundingToken && picked && pickedKey) {
-      setKeptWrappedPick({ walletKey, key: pickedKey, token: picked });
-    }
-  }, [picked, pickedKey, walletKey, wrappedFundingToken]);
-  const path = route
-    ? getLoanPayPathForToken({ route, payToken, wrappedFundingToken })
-    : 'direct';
-  const isSwapping = path !== 'direct';
-  const isBridging = path === 'bridge';
+  // From another network what pays is bridged, whatever token it is (a
+  // wrapped pay is on the market's own network), so the swap's accounts and
+  // its funding record do not depend on the wrapped pick
+  const isBridging = Boolean(
+    route && payToken && payToken.networkId !== route.collateral.networkId,
+  );
   const canSpendPayToken =
     (!isBridging && !payToken?.isHoldingFallback) ||
     new BigNumber(payToken?.amount ?? '0').gt(0);
@@ -568,6 +583,45 @@ export function useLoanPayWith({
     ]);
   }, [account, fromAccount, fromToken, route, toToken]);
   const retainedFunding = useEarnFunding(fundingKey);
+  // Recovery can run after the local confirmation closes without unlocking the scope.
+  const staleClaimUuid =
+    retainedFunding?.status === 'unknown' &&
+    fundingKey &&
+    !isEarnFundingActive(fundingKey)
+      ? retainedFunding.swapTxUuid
+      : undefined;
+  useEffect(() => {
+    if (!fundingKey || !staleClaimUuid) return;
+    void recoverEarnSwapFunding(fundingKey).catch(() => undefined);
+  }, [fundingKey, staleClaimUuid]);
+  // A retained conversion keeps its receipt until it is consumed, released
+  // (releaseFundedSwap); the wrapped token is supplied directly
+  // only after that
+  const wrappedFundingToken = retainedFunding
+    ? undefined
+    : candidateWrappedFundingToken;
+  const keepWrappedPick = useCallback(() => {
+    // The wallet omits zero-balance holdings after a full supply.
+    if (wrappedFundingToken && picked && pickedKey) {
+      setKeptWrappedPick({ walletKey, key: pickedKey, token: picked });
+    }
+  }, [picked, pickedKey, walletKey, wrappedFundingToken]);
+  const path = route
+    ? getLoanPayPathForToken({ route, payToken, wrappedFundingToken })
+    : 'direct';
+  const isSwapping = path !== 'direct';
+  // A new same-network swap only where its own receipt proves what it
+  // delivered, as the deposit modal's; a bridge is offered apart
+  const canVerifySwapOutput =
+    isBridging ||
+    Boolean(
+      fromToken &&
+      toToken &&
+      canVerifyEarnSwapOutput({
+        payNetworkId: fromToken.networkId,
+        token: toToken,
+      }),
+    );
   const scope = useCommittedEarnScopeGuard(fundingKey);
   const releaseFundedSwap = useCallback(async () => {
     if (fundingKey && getEarnFunding(fundingKey)?.status === 'funded') {
@@ -587,8 +641,6 @@ export function useLoanPayWith({
         toToken,
         account: fromAccount,
         toAccount,
-        onUnquantified: (finish) =>
-          showUnquantifiedSwap(intl, isCurrent, finish),
       });
     } catch {
       if (isCurrent()) {
@@ -633,11 +685,12 @@ export function useLoanPayWith({
     .join('>');
   const canQuote =
     areFactsCurrent &&
-    !isBridging &&
+    (!isBridging || canQuoteBridge) &&
     !isPayerSelectionPending &&
     ownerReady &&
     (!pay.isExternalOwner || pay.isLoaded) &&
     isSwapping &&
+    canVerifySwapOutput &&
     canSpendPayToken &&
     isPayerBound &&
     Boolean(amountKey && toToken && fromAccount && account);
@@ -656,8 +709,11 @@ export function useLoanPayWith({
       (!pay.isExternalOwner || Boolean(pay.owner?.isCurrent()));
     setQuoteState((prev) => ({
       amount: amountKey,
+      tokensKey,
       // Another amount's quote stays (dimmed) while this one's is asked for
       quote: prev.quote,
+      quoteAmount: prev.quoteAmount,
+      quoteTokensKey: prev.quoteTokensKey,
       isLoading: true,
     }));
     const timer = setTimeout(() => {
@@ -675,17 +731,32 @@ export function useLoanPayWith({
         signal: controller.signal,
         onBest: (quote) => {
           if (isQuoteCurrent())
-            setQuoteState({ amount: amountKey, quote, isLoading: true });
+            setQuoteState({
+              amount: amountKey,
+              tokensKey,
+              quote,
+              quoteAmount: amountKey,
+              quoteTokensKey: tokensKey,
+              isLoading: true,
+            });
         },
       })
         .then((quote) => {
           if (isQuoteCurrent())
-            setQuoteState({ amount: amountKey, quote, isLoading: false });
+            setQuoteState({
+              amount: amountKey,
+              tokensKey,
+              quote,
+              quoteAmount: amountKey,
+              quoteTokensKey: tokensKey,
+              isLoading: false,
+            });
         })
         .catch((error: unknown) => {
           if (isQuoteCurrent()) {
             setQuoteState({
               amount: amountKey,
+              tokensKey,
               isLoading: false,
               reason: error instanceof EarnSwapError ? error.reason : 'noRoute',
             });
@@ -707,21 +778,30 @@ export function useLoanPayWith({
     tokensKey,
   ]);
   // The collateral the amount brings, once quoted for exactly this amount
+  // between exactly these tokens
+  const isQuoteFor = (value: string) =>
+    quoteState.amount === value && quoteState.tokensKey === tokensKey;
   const quoteFor = (value: string) =>
     (!pay.isExternalOwner || pay.owner?.isCurrent()) &&
-    quoteState.amount === value &&
+    quoteState.quoteAmount === value &&
+    quoteState.quoteTokensKey === tokensKey &&
     quoteState.quote?.toAmount
       ? quoteState.quote.toAmount
       : undefined;
   const estimatedSupply = canQuote ? quoteFor(amountKey) : undefined;
-  // Keep the last amount's estimate dimmed while this one's is quoted.
-  const shownSupply = (canQuote && quoteState.quote?.toAmount) || undefined;
+  // Keep the last amount's estimate dimmed while this one's is quoted; a
+  // quote between other tokens says nothing about this pair
+  const shownSupply =
+    (canQuote &&
+      quoteState.quoteTokensKey === tokensKey &&
+      quoteState.quote?.toAmount) ||
+    undefined;
   const isQuoting =
-    canQuote && (quoteState.isLoading || quoteState.amount !== amountKey);
+    canQuote && (quoteState.isLoading || !isQuoteFor(amountKey));
   const hasNoRoute =
     canQuote &&
     !quoteState.isLoading &&
-    quoteState.amount === amountKey &&
+    isQuoteFor(amountKey) &&
     Boolean(quoteState.reason) &&
     quoteState.reason !== 'cancelled';
 
@@ -729,8 +809,7 @@ export function useLoanPayWith({
 
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [{ swapShowLpTokensOnly }] = useTokenSelectorFilterPersistAtom();
-  const { gtMd } = useMedia();
-  const isWide = Boolean((platformEnv.isDesktop || platformEnv.isWeb) && gtMd);
+  const isWide = useIsEarnDesktopDesign();
   // The picker opens on the market's network: the wallet's tokens there
   const payTokenAddressesKey = useMemo(
     () =>
@@ -815,7 +894,6 @@ export function useLoanPayWith({
           // to the market's first (11-05). All Networks lists the wallet's
           // tokens and the column sums them, as the deposit modal's picker
           acrossNetworks: true,
-          preservePayWithAccount: true,
           externalOwner: pay.owner,
           heldTokens: heldTokens.map((item) => ({
             ...toPayTokenSwapToken(item),
@@ -1051,6 +1129,43 @@ export function useLoanPayWith({
     setSwapPhase('idle');
     return () => runRef.current?.abort();
   }, [fundingKey]);
+  // What pays stays the pick while a payment it starts is out (a swap, or
+  // the whole payment across, 12-10): a balance spent to zero, or what lands
+  // on the market's network, leaves Pay with where it was
+  const holdPayer = useCallback(() => {
+    if (!payToken || !collateral || !fromAccount) return;
+    if (heldTokens.includes(payToken)) {
+      pinPayer({
+        ...toPickedPayToken({
+          token: {
+            ...toPayTokenSwapToken(payToken),
+            payWithAccountId: fromAccount.accountId,
+            balanceParsed: '0',
+            fiatValue: '0',
+          },
+          tokens: [],
+          depositToken: {
+            address: collateral.address,
+            isNative: !collateral.address,
+          },
+          depositSymbol: collateral.symbol,
+          depositNetworkId: networkId,
+          accountId: fromAccount.accountId,
+        }),
+        isHoldingFallback: true,
+      });
+    } else {
+      setPickedKey(payToken.key);
+    }
+  }, [
+    collateral,
+    fromAccount,
+    heldTokens,
+    networkId,
+    payToken,
+    pinPayer,
+    setPickedKey,
+  ]);
   /**
    * One press's swap or bridge: a fresh quote, the wallet's confirm on the
    * pay token's network, the wait for what it brings to land on the market's
@@ -1091,30 +1206,7 @@ export function useLoanPayWith({
       const isCurrent = scope.capture();
       if (!isCurrent() || (isSendCurrent && !isSendCurrent())) return undefined;
       const wasDefaultPayer = pickedKey === undefined;
-      if (heldTokens.includes(payToken)) {
-        const payer = {
-          ...toPickedPayToken({
-            token: {
-              ...toPayTokenSwapToken(payToken),
-              payWithAccountId: fromAccount.accountId,
-              balanceParsed: '0',
-              fiatValue: '0',
-            },
-            tokens: [],
-            depositToken: {
-              address: collateral.address,
-              isNative: !collateral.address,
-            },
-            depositSymbol: collateral.symbol,
-            depositNetworkId: networkId,
-            accountId: fromAccount.accountId,
-          }),
-          isHoldingFallback: true,
-        };
-        pinPayer(payer);
-      } else {
-        setPickedKey(payToken.key);
-      }
+      holdPayer();
       const pinnedRevision = pickRevisionRef.current;
       const restoreDefaultPayer = () => {
         if (
@@ -1125,9 +1217,9 @@ export function useLoanPayWith({
           setPickedKey(undefined);
         }
       };
-      let retained: Awaited<ReturnType<typeof refreshEarnFunding>>;
+      let retained: Awaited<ReturnType<typeof readHeldEarnFunding>>;
       try {
-        const priorSupply = await refreshEarnFunding(
+        const priorSupply = await readHeldEarnFunding(
           loanOperationKey(
             {
               route,
@@ -1143,7 +1235,7 @@ export function useLoanPayWith({
           restoreDefaultPayer();
           return undefined;
         }
-        retained = await refreshEarnFunding(fundingKey);
+        retained = await readHeldEarnFunding(fundingKey);
       } catch {
         if (isCurrent()) {
           restoreDefaultPayer();
@@ -1167,36 +1259,31 @@ export function useLoanPayWith({
               current.receivedAmount === previous.receivedAmount
             );
           };
-          const verifiedAmount = await readDeliveredSwapAmount({
+
+          // Do not resume an old service-only amount without verifying the credit.
+          const evidence = await readEarnSwapCredit({
             txId: previous.txId,
             sender: fromAccount,
             receiver: account,
             token: toToken,
           });
           if (!canContinue()) return undefined;
-          if (
-            !verifiedAmount ||
-            new BigNumber(previous.receivedAmount).gt(verifiedAmount)
-          ) {
-            showUnquantifiedSwap(intl, canContinue, () =>
-              finishUnquantifiedEarnSwap({
-                scope: fundingKey,
-                txId: previous.txId,
-                account: fromAccount,
-                receiver: account,
-                expectedStatus: 'funded',
-                isCurrent: canContinue,
-              }),
-            );
-            return undefined;
-          }
+          if (!evidence && !isBridging && canVerifySwapOutput)
+            throw new EarnSwapError('unknown');
           const balance = await readEarnSwapBalance({
             token: toToken,
             account,
           });
           if (!canContinue()) return undefined;
+          let receivedAmount = '0';
+          if (evidence?.type === 'credit')
+            receivedAmount = BigNumber.min(
+              previous.receivedAmount,
+              evidence.amount,
+            ).toFixed();
+
           const resumedAmount = getEarnSwapDepositAmount({
-            receivedAmount: previous.receivedAmount,
+            receivedAmount,
             balanceAfter: balance,
             decimals: Math.min(collateral.decimals, 8),
           });
@@ -1207,35 +1294,41 @@ export function useLoanPayWith({
               receipt: { scope: fundingKey, txId: previous.txId },
             };
           }
+          if (balance !== undefined) {
+            // Nothing to carry on with: the swap's tokens have left the wallet,
+            // or its receipt shows it brought none
+            await finishUnquantifiedEarnSwap({
+              scope: fundingKey,
+              txId: previous.txId,
+              account: fromAccount,
+              receiver: account,
+              expectedStatus: 'funded',
+              isCurrent: canContinue,
+            });
+            if (!getEarnFunding(fundingKey)) restoreDefaultPayer();
+            return undefined;
+          }
         } catch {
           if (!isCurrent()) return undefined;
         }
         Toast.error({
-          title: intl.formatMessage({
-            id: ETranslations.earn_pending_transactions_data_out_of_sync,
-          }),
+          title: intl.formatMessage({ id: ETranslations.global_failed }),
         });
         return undefined;
       }
       // A destination transaction can batch multiple orders. The retained
       // record above can still be reconciled without starting another bridge.
-      if (retained || !canSpendPayToken || isBridging) {
+      if (retained || !canSpendPayToken || isBridging || !canVerifySwapOutput) {
         if (!retained) restoreDefaultPayer();
         return undefined;
       }
-      const group = loanFundingGroup({
-        accountId: account.accountId,
-        networkId: account.networkId,
-        address: account.address,
-        provider: route.market.provider,
-        marketAddress: route.market.marketAddress,
-      });
       const reservation = reserveEarnFunding(fundingKey, {
         amount: payAmount,
-        group,
-        startsGroup: true,
       });
-      if (!reservation) return undefined;
+      if (!reservation) {
+        restoreDefaultPayer();
+        return undefined;
+      }
       const controller = new AbortController();
       runRef.current = controller;
       const { signal } = controller;
@@ -1260,7 +1353,10 @@ export function useLoanPayWith({
           throw new EarnSwapError('cancelled');
         setQuoteState({
           amount: payAmount,
+          tokensKey,
           quote: freshQuote,
+          quoteAmount: payAmount,
+          quoteTokensKey: tokensKey,
           isLoading: false,
         });
         const prepared = await prepareEarnSwap({
@@ -1300,6 +1396,8 @@ export function useLoanPayWith({
         });
         if (!sent) {
           if (isCurrent()) setSwapPhase('idle');
+          // Nothing went out: the default payer is back in charge
+          if (!getEarnFunding(fundingKey)) restoreDefaultPayer();
           return undefined;
         }
         if (!isCurrent()) return undefined;
@@ -1314,19 +1412,17 @@ export function useLoanPayWith({
           signal,
         });
         if (!receivedAmount) {
-          const txIdToRelease = txId;
-          const canFinish = () =>
-            isCurrent() && (!isSendCurrent || isSendCurrent());
-          if (canFinish()) setSwapPhase('idle');
-          showUnquantifiedSwap(intl, canFinish, () =>
-            finishUnquantifiedEarnSwap({
-              scope: fundingKey,
-              txId: txIdToRelease,
-              account: fromAccount,
-              receiver: account,
-              isCurrent: canFinish,
-            }),
-          );
+          // Landed with no amount to carry on with: its tokens are in the
+          // wallet, for the form to take as any balance
+          await finishUnquantifiedEarnSwap({
+            scope: fundingKey,
+            txId,
+            account: fromAccount,
+            receiver: account,
+            isCurrent,
+          });
+          if (!getEarnFunding(fundingKey)) restoreDefaultPayer();
+          if (isCurrent()) setSwapPhase('idle');
           return undefined;
         }
         const balanceAfter = await waitForEarnSwapBalance({
@@ -1359,26 +1455,36 @@ export function useLoanPayWith({
           receipt: { scope: fundingKey, txId },
         };
       } catch (error: unknown) {
-        let reason = error instanceof EarnSwapError ? error.reason : 'failed';
+        const isSwapError = error instanceof EarnSwapError;
+        const reason: IEarnSwapReason = isSwapError ? error.reason : 'failed';
         try {
           if (!confirmationOwnsReservation) await reservation.release();
-          if (txId && reason === 'failed') {
+          // Once sent, only the swap's own failure lets its record go
+          if (txId && isSwapError && reason === 'failed') {
             await releaseEarnFunding(fundingKey, txId);
           }
         } catch {
-          reason = 'unknown';
+          // The record stays, and the form shows it
         }
+        // The payer stays pinned only while a record keeps the send
+        if (!getEarnFunding(fundingKey)) restoreDefaultPayer();
         if (signal.aborted || !isCurrent()) return undefined;
         setSwapPhase('idle');
         // Errors the swap service raised have shown their own toast
         if ((error as IOneKeyError | undefined)?.autoToast) {
           return undefined;
         }
+        if (error instanceof EarnFundingUnavailableError) {
+          // A swap of this supply is already on its way: the form shows it
+          void refreshEarnFunding(fundingKey).catch(() => undefined);
+          return undefined;
+        }
+        // What stays on record is not known to have failed
+        if (!isSwapError && getEarnFunding(fundingKey)) return undefined;
+        let messageId = SWAP_ERROR_MESSAGE[reason];
         // A bridge that failed says so in the Swap history's words
-        const messageId =
-          reason === 'failed' && toAccount
-            ? ETranslations.swap_history_detail_badge_bridge_failed
-            : SWAP_ERROR_MESSAGE[reason];
+        if (reason === 'failed' && toAccount)
+          messageId = ETranslations.swap_history_detail_badge_bridge_failed;
         if (messageId) {
           Toast.error({
             title: intl.formatMessage({ id: messageId }),
@@ -1396,34 +1502,96 @@ export function useLoanPayWith({
     [
       account,
       canSpendPayToken,
+      canVerifySwapOutput,
       collateral,
       currencyInfo,
       fromAccount,
       fromToken,
       fundingKey,
-      heldTokens,
+      holdPayer,
       intl,
       isBridging,
       isPayerBound,
       isPayerSelectionPending,
       isPaymentSelectionCurrent,
       navigationToTxConfirm,
-      networkId,
       pay,
       payToken,
       pickedKey,
-      pinPayer,
       recordSwap,
       route,
       scope,
       setPickedKey,
       toAccount,
       toToken,
+      tokensKey,
+    ],
+  );
+
+  // The whole payment across, sent from the window itself (12-11,
+  // sendEarnTransfer): the press goes to the wallet's own confirmation, with
+  // no Swap page between. The ways follow its order to the landing, and the
+  // next press supplies what landed
+  const sendTransfer = useCallback<IEarnWaysSendTransfer>(
+    async (way, { onBroadcast }) => {
+      const sendAmount = way.fromAmount;
+      if (
+        !sendAmount ||
+        !fromAccount ||
+        !fromToken ||
+        !toToken ||
+        !isPayerBound ||
+        (isBridging && !toAccount)
+      )
+        return false;
+      const isScopeCurrent = scope.capture();
+      const isSendCurrent = () =>
+        isScopeCurrent() && isPaymentSelectionCurrent();
+      try {
+        return await sendEarnTransfer({
+          amount: sendAmount,
+          fromToken,
+          toToken,
+          account: fromAccount,
+          toAccount,
+          currencyInfo,
+          navigateToConfirm: navigationToTxConfirm,
+          isCurrent: isSendCurrent,
+          onBroadcast,
+        });
+      } catch (error: unknown) {
+        if (!isSendCurrent()) return false;
+        // Errors the swap service raised have shown their own toast
+        if ((error as IOneKeyError | undefined)?.autoToast) return false;
+        const reason =
+          error instanceof EarnSwapError ? error.reason : 'unknown';
+        const messageId = SWAP_ERROR_MESSAGE[reason];
+        if (messageId)
+          Toast.error({ title: intl.formatMessage({ id: messageId }) });
+        return false;
+      }
+    },
+    [
+      currencyInfo,
+      fromAccount,
+      fromToken,
+      intl,
+      isBridging,
+      isPayerBound,
+      isPaymentSelectionCurrent,
+      navigationToTxConfirm,
+      scope,
+      toAccount,
+      toToken,
     ],
   );
 
   return {
+    sendTransfer,
     payToken,
+    // What the wallet holds that Pay with lists, for the ways to bring in
+    // what the box is short of
+    payTokens: pay.heldTokens,
     wrappedFundingToken,
     keepWrappedPick,
     // What pays for a market's collateral, for the markets' cards
@@ -1433,11 +1601,16 @@ export function useLoanPayWith({
     // A swap or a bridge brings the collateral first
     isSwapping,
     isBridging,
+    // A same-network swap whose delivered amount its receipt cannot prove:
+    // not offered, as in the deposit modal
+    isSwapFundingUnavailable: isSwapping && !canVerifySwapOutput,
     payMax,
     // Picked in the picker, against the default
     isPicked: Boolean(picked),
     pickedKey,
     setPickedKey,
+    // What pays stays the pick while a payment it starts is out
+    holdPayer,
     openPicker,
     estimatedSupply,
     shownSupply,
@@ -1451,21 +1624,12 @@ export function useLoanPayWith({
         ? { scope: fundingKey, txId: retainedFunding.txId }
         : undefined,
     canReconcileFunding:
-      retainedFunding?.status === 'submitted' ||
-      Boolean(
-        retainedFunding?.status === 'unknown' &&
-        !retainedFunding.txIdConflict &&
-        retainedFunding.swapTxUuid &&
-        retainedFunding.swapRecovery,
-      ),
+      retainedFunding?.status === 'submitted' || Boolean(staleClaimUuid),
     reconcileFunding,
     isRecheckingFunding,
     quoteFor,
     swap,
-    swapPhase:
-      retainedFunding && retainedFunding.status !== 'funded'
-        ? 'landing'
-        : swapPhase,
+    swapPhase: retainedFunding?.status === 'submitted' ? 'landing' : swapPhase,
     isSwapRunning:
       swapPhase !== 'idle' ||
       Boolean(retainedFunding && retainedFunding.status !== 'funded'),

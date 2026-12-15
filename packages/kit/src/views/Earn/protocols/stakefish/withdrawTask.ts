@@ -6,10 +6,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
-import {
-  createEarnConfirmationLifecycle,
-  createEarnConfirmationTaskAdapter,
-} from '../../tasks/confirmationTaskAdapter';
+import { createEarnConfirmationTaskAdapter } from '../../tasks/confirmationTaskAdapter';
 import { createEarnWorkflowTaskController } from '../../tasks/earnWorkflowTaskController';
 import { createEarnWorkflowTask } from '../../tasks/earnWorkflowTaskState';
 import { createLateEarnOrderRecorder } from '../../tasks/lateEarnOrderRecorder';
@@ -176,7 +173,8 @@ export function createStakefishWithdrawFragment<
     if (step.id !== 'withdraw' || step.kind !== 'protocol') {
       throw new OneKeyLocalError('Invalid Stakefish withdrawal step');
     }
-    const confirmationLifetime = createEarnConfirmationLifecycle();
+    // The confirmation was closed, or never opened
+    let confirmationClosed = false;
     const confirmation = createEarnConfirmationTaskAdapter<
       TIdentity,
       ITransactionStep,
@@ -206,23 +204,18 @@ export function createStakefishWithdrawFragment<
           useFeeInTx: prepared.useFeeInTx,
           feeInfoEditable: prepared.feeInfoEditable,
           isNavigationCurrent: current,
-          onBeforeSend: () =>
-            confirmationLifetime.beforeSend(async () => {
-              if (
-                confirmationLifetime.isClosed() ||
-                !(isSendCurrent?.() ?? true)
-              )
-                throw new OneKeyLocalError(expiredMessage);
-              if (isAccountCurrent && !(await isAccountCurrent()))
-                throw new OneKeyLocalError(expiredMessage);
-              if (
-                confirmationLifetime.isClosed() ||
-                !(isSendCurrent?.() ?? true)
-              )
-                throw new OneKeyLocalError(expiredMessage);
-              callbacks.onSendObserved();
-            }),
-          onSafePreSendFail: (error) => onFail?.(error),
+          onBeforeSend: async () => {
+            if (!(isSendCurrent?.() ?? true)) throw callbacks.close();
+            if (isAccountCurrent && !(await isAccountCurrent()))
+              throw new OneKeyLocalError(expiredMessage);
+            if (!(isSendCurrent?.() ?? true)) throw callbacks.close();
+            callbacks.onSendObserved();
+          },
+          // A failed attempt leaves the confirmation open for another
+          onSafePreSendFail: (error) => {
+            callbacks.onSendBlocked();
+            onFail?.(error);
+          },
           onSuccess: callbacks.onSuccess,
           onLateBroadcastAccepted: async (fact) => {
             if (
@@ -249,32 +242,30 @@ export function createStakefishWithdrawFragment<
           },
           onFail: onFail
             ? (error) => {
-                confirmationLifetime.close();
+                confirmationClosed = true;
                 callbacks.onFail(error);
               }
             : undefined,
           onConfirmationFail: (error) => {
-            confirmationLifetime.close();
-            callbacks.onFail(error);
+            callbacks.onSendBlocked();
+            onFail?.(error);
           },
-          onCancel: () => {
-            confirmationLifetime.close();
-            callbacks.onCancel();
-          },
+          onCancel: callbacks.onCancel,
         });
       },
       onSuccess: (data, prepared) =>
         onSubmitted(data, prepared.stakeInfo, {
-          isConfirmationClosed: confirmationLifetime.isClosed(),
+          isConfirmationClosed: confirmationClosed,
         }),
       onFail: onFail ? (error) => onFail(error) : undefined,
+      onCancel: () => {
+        confirmationClosed = true;
+      },
       onObserverError,
       getTxid: (data) => {
         const transaction = data[data.length - 1];
         return transaction?.signedTx?.txid || transaction?.decodedTx?.txid;
       },
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
     void confirmation.navigation.then(
       (outcome) => finish(outcome === 'finished' && current()),

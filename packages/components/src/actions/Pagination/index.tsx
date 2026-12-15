@@ -30,8 +30,9 @@ function PageButton({
     <ButtonFrame
       borderWidth={0}
       key={page}
+      minWidth="$7"
       py="$1"
-      px="$2.5"
+      px="$1.5"
       borderRadius="$2"
       borderCurve="continuous"
       userSelect="none"

@@ -185,6 +185,7 @@ function ReceiveToken() {
     aggregateSubTokenList: routeAggregateSubTokenList,
     allAggregateTokenList: routeAllAggregateTokenList,
     showDoneButton,
+    amount: routeAmount,
   } = route.params;
 
   // The route only seeds the page. Everything the QR code, the hardware
@@ -2426,6 +2427,18 @@ function ReceiveToken() {
                     ),
                   }}
                 />
+              </SizableText>
+            ) : null}
+            {routeAmount && !hasSwitched && token?.symbol ? (
+              <SizableText
+                testID={ReceiveTestIDs.RequestedAmount}
+                size="$bodyMdMedium"
+                textAlign="center"
+              >
+                {intl.formatMessage(
+                  { id: ETranslations.tx_confirm_fee_add_at_least__title },
+                  { amount: `${routeAmount} ${token.symbol}` },
+                )}
               </SizableText>
             ) : null}
           </YStack>

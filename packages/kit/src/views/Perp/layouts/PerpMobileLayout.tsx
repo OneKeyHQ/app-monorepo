@@ -309,7 +309,10 @@ export function PerpMobileLayout() {
     new BigNumber(accountSummary.totalRawUsd).gt(0);
   const holdingsCount = useMemo(() => {
     const nonUsdcSpotCount = displayBalances.filter(
-      (item) => item.coin !== 'USDC' && !new BigNumber(item.total).isZero(),
+      (item) =>
+        item.token !== undefined &&
+        item.coin !== 'USDC' &&
+        !new BigNumber(item.total).isZero(),
     ).length;
     const hasSpotUsdc = displayBalances.some(
       (item) => item.coin === 'USDC' && !new BigNumber(item.total).isZero(),

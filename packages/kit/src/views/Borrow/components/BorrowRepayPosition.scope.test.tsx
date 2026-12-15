@@ -8,11 +8,14 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+
 import { BorrowRepayPosition } from './BorrowRepayPosition';
 
 const mockQuote = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockConfirmation = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, [Record<string, unknown>]>();
+const mockManagePosition = jest.fn<void, [Record<string, unknown>]>();
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -109,17 +112,22 @@ jest.mock(
   '@onekeyhq/kit/src/views/Staking/components/StakingAmountInput',
   () => ({
     StakingAmountInput: ({
+      title,
       value,
       onChange,
     }: {
+      title: string;
       value: string;
       onChange: (value: string) => void;
     }) => (
-      <input
-        aria-label="amount"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <div>
+        <span data-testid="amount-title">{title}</span>
+        <input
+          aria-label="amount"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </div>
     ),
   }),
 );
@@ -133,7 +141,21 @@ jest.mock(
   () => ({ EarnTooltip: () => null }),
 );
 jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
-  EarnFormFooter: () => null,
+  EarnFormFooter: ({
+    confirmText,
+    confirmButtonProps,
+  }: {
+    confirmText: string;
+    confirmButtonProps: { onPress?: () => void; disabled?: boolean };
+  }) => (
+    <button
+      type="button"
+      disabled={confirmButtonProps.disabled}
+      onClick={confirmButtonProps.onPress}
+    >
+      {confirmText}
+    </button>
+  ),
 }));
 jest.mock('@onekeyhq/kit/src/views/Staking/components/StakeProgress', () => ({
   StakeProgress: () => null,
@@ -152,7 +174,12 @@ jest.mock('./BorrowInfoItem', () => ({
     </div>
   ),
 }));
-jest.mock('./ManagePosition', () => ({ ManagePosition: () => null }));
+jest.mock('./ManagePosition', () => ({
+  ManagePosition: (props: Record<string, unknown>) => {
+    mockManagePosition(props);
+    return null;
+  },
+}));
 jest.mock('./ManagePosition/hooks/useAmountInput', () => ({
   useAmountInput: ({
     setAmountValue,
@@ -360,4 +387,174 @@ it('keeps the new quote when the same account and asset refresh during a request
   expect(screen.queryByText('1 BTC = 9 USDC')).toBeNull();
   expect(screen.queryByText('stale-fee')).toBeNull();
   expect(screen.queryByText('stale-check')).toBeNull();
+});
+
+describe('repay with collateral amount check', () => {
+  const props = {
+    accountId: 'same-account',
+    networkId: 'sol--101',
+    providerName: 'kamino',
+    accountAddress: 'address-A',
+    borrowMarketAddress: 'market',
+    borrowReserveAddress: 'debt',
+    balance: '10',
+    debtBalance: '10',
+    decimals: 6,
+    price: '1',
+    tokenSymbol: 'USDC',
+    collateralAssets: collateral,
+    onRepayWithCollateralConfirm: jest.fn(),
+  };
+  const repayButton = () =>
+    screen.getByRole('button', { name: ETranslations.defi_repay });
+  const renderCollateralRepay = async (check: () => Promise<unknown>) => {
+    mockQuote.mockReset().mockResolvedValue({ swapIn: '2', fillPrice: '2' });
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount.mockReset().mockImplementation(check);
+    render(<BorrowRepayPosition {...props} />);
+    fireEvent.click(screen.getByText('collateral'));
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '1' },
+    });
+    await waitFor(() => expect(mockCheckAmount).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByText('1 BTC = 2 USDC')).toBeTruthy(),
+    );
+  };
+
+  it('lets a check that answered yes through', async () => {
+    await renderCollateralRepay(async () => ({
+      code: 0,
+      data: { result: true, alerts: [] },
+    }));
+    await waitFor(() =>
+      expect(repayButton().hasAttribute('disabled')).toBe(false),
+    );
+  });
+
+  it('holds the repay while the check is out', async () => {
+    const check = deferred<unknown>();
+    await renderCollateralRepay(() => check.promise);
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+    await act(async () => check.resolve({ code: 0, data: { result: true } }));
+    expect(repayButton().hasAttribute('disabled')).toBe(false);
+  });
+
+  // A success that never says yes used to pass, as did a code Number() reads
+  // as 0
+  it.each<{ label: string; response: unknown }>([
+    { label: 'a success without a result', response: { code: 0, data: {} } },
+    { label: 'a success without data', response: { code: 0 } },
+    {
+      label: 'a result that is not a boolean',
+      response: { code: 0, data: { result: 'true' } },
+    },
+    {
+      label: 'a null code',
+      response: { code: null, data: { result: true, alerts: [] } },
+    },
+    {
+      label: 'an empty code',
+      response: { code: '', data: { result: true, alerts: [] } },
+    },
+    { label: 'a failure without a reason', response: { code: 1, message: '' } },
+  ])('blocks the repay on $label', async ({ response }) => {
+    await renderCollateralRepay(async () => response);
+    expect(
+      await screen.findByText(ETranslations.global_an_error_occurred),
+    ).toBeTruthy();
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+  });
+
+  it('keeps the reason of a failed check and blocks the repay', async () => {
+    await renderCollateralRepay(async () => ({
+      code: 1,
+      message: 'Collateral too low',
+    }));
+    expect(await screen.findByText('Collateral too low')).toBeTruthy();
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+  });
+
+  it('blocks the repay when the check answers no', async () => {
+    await renderCollateralRepay(async () => ({
+      code: 0,
+      data: { result: false, alerts: [] },
+    }));
+    await act(async () => undefined);
+    expect(repayButton().hasAttribute('disabled')).toBe(true);
+    expect(
+      screen.queryByText(ETranslations.global_an_error_occurred),
+    ).toBeNull();
+  });
+});
+
+describe('the amount box title (MANAGE-10)', () => {
+  const props = {
+    accountId: 'same-account',
+    networkId: 'sol--101',
+    providerName: 'kamino',
+    accountAddress: 'address-A',
+    borrowMarketAddress: 'market',
+    borrowReserveAddress: 'debt',
+    balance: '10',
+    debtBalance: '10',
+    decimals: 6,
+    price: '1',
+    tokenSymbol: 'USDC',
+    collateralAssets: collateral,
+    onRepayWithCollateralConfirm: jest.fn(),
+  };
+
+  beforeEach(() => {
+    mockManagePosition.mockClear();
+    mockQuote.mockReset().mockResolvedValue({ swapIn: '2', fillPrice: '2' });
+    mockConfirmation.mockReset().mockResolvedValue({});
+    mockCheckAmount
+      .mockReset()
+      .mockResolvedValue({ code: 0, data: { result: true } });
+  });
+
+  it('labels both repay boxes Amount, not the action', () => {
+    render(<BorrowRepayPosition {...props} />);
+    expect(mockManagePosition).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: 'repay',
+        inputTitle: ETranslations.content__amount,
+      }),
+    );
+    fireEvent.click(screen.getByText('collateral'));
+    expect(screen.getByTestId('amount-title').textContent).toBe(
+      ETranslations.content__amount,
+    );
+  });
+
+  it("keeps a caller's own title", () => {
+    render(<BorrowRepayPosition {...props} inputTitle="Pay back" />);
+    expect(mockManagePosition).toHaveBeenLastCalledWith(
+      expect.objectContaining({ inputTitle: 'Pay back' }),
+    );
+    fireEvent.click(screen.getByText('collateral'));
+    expect(screen.getByTestId('amount-title').textContent).toBe('Pay back');
+  });
+
+  // A loan's one-action window keeps the amount while the wallet is open:
+  // the wallet's form gets the word, with collateral to repay from or none
+  it.each<[string, typeof collateral]>([
+    ['beside the collateral repay', collateral],
+    ['alone', []],
+  ])('keeps the wallet repay amount %s', (_case, collateralAssets) => {
+    render(
+      <BorrowRepayPosition
+        {...props}
+        collateralAssets={collateralAssets}
+        preserveSubmittedAmount
+      />,
+    );
+    expect(mockManagePosition).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: 'repay',
+        preserveSubmittedAmount: true,
+      }),
+    );
+  });
 });

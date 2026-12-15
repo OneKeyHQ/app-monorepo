@@ -8,6 +8,8 @@ permissions:
 
 jobs:
   get-version:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version-info.outputs.version }}
@@ -15,9 +17,10 @@ jobs:
       npm_tag: ${{ steps.version-info.outputs.npm_tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Get version information
         id: version-info
@@ -39,7 +42,14 @@ jobs:
       publish_to_npm: true
       npm_tag: ${{ needs.get-version.outputs.npm_tag }}
       notarize: true
-    secrets: inherit
+    secrets:
+      APPLEID: ${{ secrets.APPLEID }}
+      APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
+      ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      DESKTOP_KEYS_SECRET: ${{ secrets.DESKTOP_KEYS_SECRET }}
+      KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish:
     needs: [get-version, standalone]
@@ -52,12 +62,13 @@ jobs:
       PLATFORM_SUBPKGS: "@onekeyfe/cli-darwin-arm64 @onekeyfe/cli-darwin-x64"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'

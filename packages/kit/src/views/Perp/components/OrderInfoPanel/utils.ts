@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import type { IPerpsBboWithLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { buildSpotTokenUsdPrices } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import type { INumberFormatProps } from '@onekeyhq/shared/src/utils/numberUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import { getPerpsChaseOrderAmendKind } from '@onekeyhq/shared/src/utils/perpsTpSlUtils';
@@ -111,6 +112,25 @@ export function getTwapHistoryEventTimeMs(record: {
   // Hyperliquid TWAP History displays the history record time, not the
   // TWAP state's start timestamp.
   return normalizeEpochMs(record.time) ?? record.state.timestamp;
+}
+
+export function getOpenOrderTypeLabel(orderType: string, intl: IntlShape) {
+  switch (orderType) {
+    case 'Market':
+      return intl.formatMessage({ id: ETranslations.perp_position_market });
+    case 'Limit':
+      return intl.formatMessage({ id: ETranslations.perp_position_limit });
+    case 'Stop Market':
+      return intl.formatMessage({ id: ETranslations.perp_order_stop_market });
+    case 'Stop Limit':
+      return intl.formatMessage({ id: ETranslations.perp_order_stop_limit });
+    case 'Take Profit Market':
+      return intl.formatMessage({ id: ETranslations.perp_order_tp_market });
+    case 'Take Profit Limit':
+      return intl.formatMessage({ id: ETranslations.perp_order_tp_limit });
+    default:
+      return orderType;
+  }
 }
 
 export function getTwapSideInfo(
@@ -232,44 +252,17 @@ export type ISpotHoldingRawBalance = {
   entryNtl?: string;
 };
 
-type ISpotUniversePriceSource = {
-  name: string;
-  baseName: string;
-  quoteName: string;
-};
-
-type ISpotPriceContext = {
-  markPx?: string;
-};
-
 export function buildSpotTokenPriceLookup({
   spotUniverses,
   priceMap,
 }: {
-  spotUniverses: ISpotUniversePriceSource[];
-  priceMap: Record<string, ISpotPriceContext>;
-}): Record<string, string> {
-  const lookup: Record<string, string> = {};
-
-  for (const universe of spotUniverses) {
-    if (universe.quoteName === 'USDC') {
-      const context = priceMap[universe.name];
-      if (context?.markPx) {
-        lookup[universe.baseName] = context.markPx;
-      }
-    }
-  }
-
-  for (const universe of spotUniverses) {
-    if (!lookup[universe.baseName]) {
-      const context = priceMap[universe.name];
-      if (context?.markPx) {
-        lookup[universe.baseName] = context.markPx;
-      }
-    }
-  }
-
-  return lookup;
+  spotUniverses: { name: string; baseName: string; quoteName: string }[];
+  priceMap: Record<string, { valuationMarkPx?: string }>;
+}) {
+  return buildSpotTokenUsdPrices(
+    spotUniverses,
+    (pair) => priceMap[pair]?.valuationMarkPx,
+  );
 }
 
 export function getSpotHoldingValuation({
@@ -286,16 +279,9 @@ export function getSpotHoldingValuation({
   const totalBN = new BigNumber(total);
   const entryNtlBN = new BigNumber(entryNtl || '0');
   const isStable = isSpotHoldingStableCoin(rawCoin);
-  const hasPriceSource = isStable || Boolean(midPrice);
-
-  let usdcValueBN: BigNumber;
-  if (isStable) {
-    usdcValueBN = totalBN;
-  } else if (midPrice) {
-    usdcValueBN = totalBN.multipliedBy(midPrice);
-  } else {
-    usdcValueBN = entryNtlBN;
-  }
+  const usdMark = rawCoin === 'USDC' ? '1' : midPrice;
+  const hasPriceSource = usdMark !== undefined;
+  const usdcValueBN = totalBN.multipliedBy(usdMark ?? 0);
 
   return {
     totalBN,

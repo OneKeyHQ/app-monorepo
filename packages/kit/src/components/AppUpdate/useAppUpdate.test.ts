@@ -26,6 +26,7 @@ jest.mock('../../background/instance/backgroundApiProxy', () => {
     reconcileAppShellPackage: jest.fn(),
     invalidateCorruptedReadyPackage: jest.fn(),
     prepareUserUpdateRetry: jest.fn(),
+    verifyDesktopAppShellBeforeDownload: jest.fn(),
     getDownloadEvent: jest.fn(),
     downloadPackage: jest.fn(),
     downloadPackageFailed: jest.fn(),
@@ -376,10 +377,10 @@ import * as React from 'react';
 import { act, renderHook } from '@testing-library/react';
 
 import {
-  clearWhatsNewShown,
   EAppUpdateStatus,
   EUpdateFileType,
   EUpdateStrategy,
+  clearWhatsNewShown,
 } from '@onekeyhq/shared/src/appUpdate';
 import {
   EAppEventBusNames,
@@ -3486,6 +3487,43 @@ describe('useAppUpdateInfo useEffect', () => {
       });
 
       expect(svc.fetchAppUpdateInfo).toHaveBeenCalled();
+    });
+
+    test('a force release found during a desktop silent resume opens the force preview', async () => {
+      mockPlatformEnv.isDesktop = true;
+      setAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.silent,
+      });
+      svc.verifyDesktopAppShellBeforeDownload.mockImplementationOnce(
+        async () => {
+          setAtom({
+            latestVersion: '2.1.0',
+            status: EAppUpdateStatus.notify,
+            updateStrategy: EUpdateStrategy.force,
+          });
+          return { allowed: false, forceUpdateVersion: '2.1.0' };
+        },
+      );
+
+      const hooks = requireFreshHooks();
+      renderHook(() => hooks.useAppUpdateInfo(false, true));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+
+      expect(svc.downloadPackage).not.toHaveBeenCalled();
+      expect(nav.pushFullModal).toHaveBeenCalledWith(
+        'AppUpdateModal',
+        expect.objectContaining({
+          screen: 'UpdatePreview',
+          params: expect.objectContaining({
+            latestVersion: '2.1.0',
+            isForceUpdate: true,
+          }),
+        }),
+      );
     });
 
     test('hydration race + force update: preview opens with the force lock derived from authoritative state, not the stale hook snapshot', async () => {

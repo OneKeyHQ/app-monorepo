@@ -7,17 +7,24 @@ type IReservation<TController> = {
 /** Retains a task owner and serializes explicit recovery within this runtime. */
 export function createEarnTaskReservationRegistry<TKey, TController>() {
   const entries = new Map<TKey, IReservation<TController>>();
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    listeners.forEach((listener) => listener());
+  };
   return {
     find: (key: TKey) => entries.get(key),
     reserve: (key: TKey, controller: TController) => {
       if (entries.has(key)) return undefined;
       const token = Symbol('earn-task-reservation');
       entries.set(key, { controller, token });
+      notify();
       return token;
     },
     release: (key: TKey, token: symbol) => {
       if (entries.get(key)?.token !== token) return false;
-      return entries.delete(key);
+      const released = entries.delete(key);
+      if (released) notify();
+      return released;
     },
     acquireRecovery: (key: TKey, token: symbol) => {
       const entry = entries.get(key);
@@ -33,6 +40,13 @@ export function createEarnTaskReservationRegistry<TKey, TController>() {
         return false;
       entry.recoveryLease = undefined;
       return true;
+    },
+    // Told when a reservation is taken or let go
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }

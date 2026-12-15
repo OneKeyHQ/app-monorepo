@@ -17,10 +17,12 @@ const mockRunCheck = jest.fn();
 const mockResetTarget = jest.fn();
 const mockConfirmSwitch = jest.fn();
 const mockPush = jest.fn();
+const mockRefreshPending = jest.fn().mockResolvedValue(undefined);
 const mockPendingState = {
   pendingCount: 0,
   isLoading: false,
   isPendingHistoryVerified: true,
+  refreshPending: mockRefreshPending,
 };
 const mockStatusOptions = jest.fn();
 const mockPendingOptions = jest.fn();
@@ -136,6 +138,17 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Container,
   };
 });
+
+// Any description line drawn with HyperlinkText shows its copy key here
+jest.mock('@onekeyhq/kit/src/components/HyperlinkText', () => ({
+  HyperlinkText: ({
+    testID,
+    translationId,
+  }: {
+    testID?: string;
+    translationId?: string;
+  }) => <div data-testid={testID}>{translationId}</div>,
+}));
 
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
   AccountSelectorProviderMirror: ({ children }: { children?: ReactNode }) =>
@@ -293,10 +306,6 @@ jest.mock('./EModeCategorySelect', () => ({
   },
 }));
 
-jest.mock('./EModeDescription', () => ({
-  EModeDescription: () => <div data-testid="e-mode-description" />,
-}));
-
 jest.mock('./EModeImpactSection', () => ({
   EModeImpactSection: () => <div data-testid="e-mode-impact" />,
 }));
@@ -332,6 +341,14 @@ describe('BorrowEModeSwitch status rendering', () => {
       isError: false,
       refresh: mockRefresh,
     };
+  });
+
+  // The design has no text under the title (MANAGE-07)
+  it('shows the category picker with no description or Learn more', () => {
+    render(<BorrowEModeSwitch />);
+    expect(screen.getByTestId('e-mode-selector')).toBeTruthy();
+    expect(screen.queryByTestId('borrow-e-mode-description')).toBeNull();
+    expect(screen.queryByText('manage_e_mode__desc')).toBeNull();
   });
 
   it('passes the selected market logo to the required-action flow', () => {
@@ -730,6 +747,22 @@ describe('BorrowEModeSwitch status rendering', () => {
     expect(screen.queryByTestId('borrow-e-mode-retry')).toBeNull();
     expect(screen.queryByTestId('e-mode-selector')).toBeNull();
     expect(screen.queryByTestId('e-mode-footer')).toBeNull();
+  });
+
+  it('says the pending-transaction read failed and offers Retry, with no endless spinner', () => {
+    Object.assign(mockPendingState, {
+      pendingCount: 0,
+      isLoading: false,
+      isPendingHistoryVerified: false,
+    });
+    mockCheckState.current = { canSwitch: true };
+    render(<BorrowEModeSwitch />);
+
+    const footer = screen.getByTestId('e-mode-footer');
+    expect(footer.getAttribute('data-loading')).toBe('false');
+    expect(footer.getAttribute('data-disabled')).toBe('true');
+    fireEvent.click(screen.getByTestId('borrow-e-mode-pending-retry'));
+    expect(mockRefreshPending).toHaveBeenCalledTimes(1);
   });
 
   it('keeps cached status visible but blocks submission when its refresh fails', () => {

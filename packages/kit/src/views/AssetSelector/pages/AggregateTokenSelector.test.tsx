@@ -34,6 +34,10 @@ let mockCompatibleNetworks: {
   logoURI?: string;
 }[] = DEFAULT_COMPATIBLE_NETWORKS;
 let mockRouteParams: Record<string, unknown> = {};
+let mockProcessingTokenState: {
+  isProcessing: boolean;
+  token: { $key: string } | null;
+} = { isProcessing: false, token: null };
 let mockActiveAccount: {
   wallet?: { id: string };
   indexedAccount?: { id: string; walletId: string };
@@ -68,6 +72,7 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
           subtitle?: string;
           disabled?: boolean;
           trailing?: { kind: string; primary?: string; secondary?: string }[];
+          style?: { trailingDirection?: string };
           leading?: {
             image?: { uri: string };
             fallbackText?: string;
@@ -97,6 +102,10 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
                   'data-fiat-value': row.trailing?.find(
                     (item) => item.kind === 'valuePair',
                   )?.secondary,
+                  'data-trailing': row.trailing
+                    ?.map((item) => item.kind)
+                    .join(','),
+                  'data-trailing-direction': row.style?.trailingDirection,
                   'data-avatar-letter': row.leading?.fallbackText,
                   'data-avatar-image': row.leading?.image?.uri,
                   'data-avatar-text-color': row.leading?.fallbackTextColor,
@@ -325,7 +334,7 @@ jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
 }));
 
 jest.mock('../../../states/jotai/contexts/tokenList', () => ({
-  useProcessingTokenStateAtom: () => [{ isProcessing: false, token: null }],
+  useProcessingTokenStateAtom: () => [mockProcessingTokenState],
   useTokenListActions: () => ({
     current: { updateProcessingTokenState: jest.fn() },
   }),
@@ -498,6 +507,7 @@ describe('AggregateTokenSelector', () => {
     mockCreateAddressForNetwork.mockReset();
     mockCompatibleNetworks = DEFAULT_COMPATIBLE_NETWORKS;
     mockSubTokenFiat = undefined;
+    mockProcessingTokenState = { isProcessing: false, token: null };
     mockActiveAccount = {
       wallet: { id: 'hd-1' },
       indexedAccount: { id: 'hd-1--1', walletId: 'hd-1' },
@@ -609,6 +619,43 @@ describe('AggregateTokenSelector', () => {
     );
   });
 
+  it('lays the exchange pre-order spinner beside the balance instead of stacking it (OK-68429)', async () => {
+    mockSubTokenFiat = {
+      balanceParsed: '1.5',
+      fiatValue: '1.54',
+      currency: 'usd',
+    };
+    const withdrawable = { USDC: { withdrawEnable: true } };
+    const { row, queryAllByTestId, rerender } = renderSelector({
+      closeAfterSelect: false,
+      exchangeFilter: {
+        exchangeId: 'binance',
+        supportedAssets: {
+          'evm--1': withdrawable,
+          'evm--42161': withdrawable,
+        },
+      },
+    });
+    await waitFor(() => expect(queryAllByTestId('list-item')).toHaveLength(2));
+    expect(row('Arbitrum').getAttribute('data-trailing')).toBe('valuePair');
+    expect(row('Arbitrum').getAttribute('data-trailing-direction')).toBeNull();
+
+    mockProcessingTokenState = {
+      isProcessing: true,
+      token: { $key: 'aggregate_USDC_evm--42161' },
+    };
+    rerender(<AggregateTokenSelector />);
+    // The two-line balance already fills the row, so a stacked spinner lands
+    // on the fiat line.
+    expect(row('Arbitrum').getAttribute('data-trailing')).toBe(
+      'valuePair,spinner',
+    );
+    expect(row('Arbitrum').getAttribute('data-trailing-direction')).toBe(
+      'horizontal',
+    );
+    expect(row('Ethereum').getAttribute('data-trailing-direction')).toBeNull();
+  });
+
   it('preserves an empty balance and unavailable fiat value', async () => {
     mockSubTokenFiat = { fiatValue: '--', currency: 'usd' };
     const { row, queryAllByTestId } = renderSelector();
@@ -706,6 +753,7 @@ describe('AggregateTokenListItem', () => {
   beforeEach(() => {
     mockGetNetworkAccount.mockReset();
     mockSubTokenFiat = undefined;
+    mockProcessingTokenState = { isProcessing: false, token: null };
     mockActiveAccount = {
       wallet: { id: 'hd-1' },
       indexedAccount: { id: 'hd-1--0', walletId: 'hd-1' },

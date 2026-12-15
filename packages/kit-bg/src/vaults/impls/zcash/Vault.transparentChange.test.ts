@@ -6,8 +6,8 @@ import type { IZcashTransparentTxRequest } from '@onekeyhq/core/src/chains/zcash
 
 import Vault from './Vault';
 import {
-  noteZcashChainHeight,
   forgetZcashChainHeights,
+  noteZcashChainHeight,
 } from './vaultTransparent';
 import { getZcashTransactionPolicy } from './vaultUtils';
 

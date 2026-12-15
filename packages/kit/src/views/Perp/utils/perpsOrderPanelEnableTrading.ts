@@ -1,6 +1,7 @@
 import type {
   IPerpsAbstractionModeSource,
   IPerpsActiveAccountStatusAtom,
+  IPerpsSigningMode,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -134,9 +135,11 @@ export function shouldReservePerpsMobileEnableTradingLayout({
 export function getPerpsOrderPanelEnableTradingSteps(
   status: IPerpsActiveAccountStatusAtom,
   {
+    signingMode = status.details?.signingMode,
     abstractionMode,
     passwordStatus,
   }: {
+    signingMode?: IPerpsSigningMode;
     abstractionMode?: IPerpsEnableTradingAbstractionMode;
     passwordStatus?: {
       isPasswordSet: boolean;
@@ -157,7 +160,8 @@ export function getPerpsOrderPanelEnableTradingSteps(
   }
 
   const steps: IPerpsOrderPanelEnableTradingStep[] = [];
-  if (passwordStatus?.requiresPasswordSetupOrVerify) {
+  const useAgent = signingMode !== 'main';
+  if (useAgent && passwordStatus?.requiresPasswordSetupOrVerify) {
     steps.push({
       key: 'password',
       labelId: passwordStatus.isPasswordSet
@@ -173,11 +177,7 @@ export function getPerpsOrderPanelEnableTradingSteps(
       requiresSignature: true,
     });
   }
-  const shouldSetupAgent =
-    !details ||
-    details.agentOk !== true ||
-    details.internalRebateBoundOk !== true;
-  if (shouldSetupAgent) {
+  if (useAgent && !details?.agentOk) {
     if (details?.requiresAgentRemovalSignature) {
       steps.push({
         key: 'agentRemoval',

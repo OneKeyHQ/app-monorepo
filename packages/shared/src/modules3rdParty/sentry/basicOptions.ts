@@ -1,7 +1,7 @@
 import wordLists from 'bip39/src/wordlists/english.json';
 
+import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/consts/primeRouteConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/routes/tabHome';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';

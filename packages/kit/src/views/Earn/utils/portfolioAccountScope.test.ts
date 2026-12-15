@@ -47,7 +47,7 @@ it('uses address selection while remaining stable when map keys are reordered', 
 it('only exposes a persisted portfolio account when its data scope matches', () => {
   const scopeA = earnPortfolioDataScope({ earnAccountKey: 'account-a' });
   const scopeB = earnPortfolioDataScope({ earnAccountKey: 'account-b' });
-  const legacy = { accounts: [], totalFiatValue: '100', hideSmallAssets: true };
+  const legacy = { accounts: [], totalFiatValue: '100' };
   expect(getScopedPortfolioEarnAccount(legacy, scopeA)).toBeUndefined();
   const scoped = { ...legacy, portfolioAccountScope: scopeA };
   expect(getScopedPortfolioEarnAccount(scoped, scopeA)).toBe(scoped);

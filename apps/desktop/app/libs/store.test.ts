@@ -55,7 +55,6 @@ const [preferences, updates, runtime, mmkv] = stores;
 
 const ONEKEY_FIELDS = [
   'WinBounds',
-  'UpdateSettings',
   'DevTools',
   'Theme',
   'EncryptedData',

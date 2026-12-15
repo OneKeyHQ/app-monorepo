@@ -9,8 +9,9 @@ import type { PropsWithChildren } from 'react';
 import { strict as assert } from 'assert';
 
 import { act, render } from '@testing-library/react';
-import { makeMutable } from 'react-native-reanimated';
+import { makeMutable, useAnimatedReaction } from 'react-native-reanimated';
 
+import { Stack } from '@onekeyhq/components';
 import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
 import { TradingViewNativeChartActiveContext } from '../TradingViewNativeChartActiveContext';
@@ -72,6 +73,7 @@ jest.mock('@shopify/react-native-skia', () => ({
   useTypeface: () => null,
 }));
 jest.mock('react-native', () => ({
+  PixelRatio: { get: () => 3 },
   Image: { resolveAssetSource: () => ({ uri: 'test-font' }) },
 }));
 jest.mock('react-native-gesture-handler', () => ({
@@ -79,7 +81,7 @@ jest.mock('react-native-gesture-handler', () => ({
   GestureDetector: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('@onekeyhq/components', () => ({
-  Stack: ({ children }: PropsWithChildren) => children,
+  Stack: jest.fn(({ children }: PropsWithChildren) => children),
   useTheme: () => ({
     bgInfo: { val: '#edf4ff' },
     bgStrong: { val: '#eee' },
@@ -139,7 +141,10 @@ jest.mock('./useTradingViewNativeNavigationVisibility', () => ({
   }),
 }));
 jest.mock('./useTradingViewNativePriceScale', () => ({
-  useTradingViewNativePriceScale: () => ({ priceAxisControlWidth: 0 }),
+  useTradingViewNativePriceScale: () => ({
+    priceAxisControlWidth: 0,
+    mainPriceAxisLayout: { bottomInset: 24 },
+  }),
 }));
 
 function flushUIQueue() {
@@ -180,6 +185,39 @@ describe('TradingViewNativeChart interval lifecycle', () => {
 
   beforeEach(() => {
     mockUIQueue.length = 0;
+  });
+
+  it('frames the bottom date row when the last indicator pane is hidden', () => {
+    const props = propsForInterval(14_400);
+    const pane = createPane();
+    const stack = jest.mocked(Stack);
+    const frame = expect.objectContaining({
+      pointerEvents: 'none',
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      height: 24,
+      borderColor: '$border',
+      borderTopWidth: 1 / 3,
+      borderBottomWidth: 1 / 3,
+    });
+    stack.mockClear();
+    const { rerender } = render(
+      createElement(TradingViewNativeChart, {
+        ...props,
+        subIndicatorPanes: [pane],
+      }),
+    );
+    expect(stack.mock.calls.map(([style]) => style)).not.toContainEqual(frame);
+    stack.mockClear();
+    rerender(
+      createElement(TradingViewNativeChart, {
+        ...props,
+        subIndicatorPanes: [{ ...pane, isVisible: false }],
+      }),
+    );
+    expect(stack.mock.calls.map(([style]) => style)).toContainEqual(frame);
   });
 
   it('replaces candles and resets the viewport on an ordinary interval change without remounting', () => {
@@ -269,6 +307,37 @@ describe('TradingViewNativeChart interval lifecycle', () => {
       fullscreen.pinnedPriceRange,
     );
     expect(inline.decayOffset.value).toBe(100);
+  });
+
+  it('reports when its crosshair shows and hides', () => {
+    const onCrosshairVisibleChange = jest.fn();
+    const { unmount } = render(
+      createElement(TradingViewNativeChart, {
+        ...propsForInterval(60),
+        onCrosshairVisibleChange,
+      }),
+    );
+    const reaction = jest
+      .mocked(useAnimatedReaction)
+      .mock.calls.findLast(([, , dependencies]) =>
+        dependencies?.includes(onCrosshairVisibleChange),
+      );
+    assert.ok(reaction, 'Crosshair reaction was not registered');
+    const [prepare, react] = reaction;
+    expect(prepare()).toBe(false);
+
+    // The first run has no previous value: a hidden crosshair is no change.
+    react(false, null);
+    expect(onCrosshairVisibleChange).not.toHaveBeenCalled();
+    react(true, false);
+    react(true, true);
+    react(false, true);
+    expect(onCrosshairVisibleChange.mock.calls).toEqual([[true], [false]]);
+
+    // A chart that goes away with its crosshair on must not leave it reported.
+    react(true, false);
+    unmount();
+    expect(onCrosshairVisibleChange).toHaveBeenLastCalledWith(false);
   });
 });
 

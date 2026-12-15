@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -12,38 +12,55 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { ANIMATE_ONLY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
+import type {
+  IEarnDetailFact,
+  IStakeEarnDetail,
+} from '@onekeyhq/shared/types/staking';
 
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import {
+  PROTOCOL_TIP_WEB_LINK_PROPS,
+  ProtocolTipsFold,
+  getProtocolTips,
+  pickLeadProtocolTip,
+  useProtocolTipsExpansion,
+} from '../../components/ProtocolTipsFold';
+import { formatEarnMaturity } from '../../utils/earnMaturity';
+import {
   buildHeadlineApyParts,
   isYieldSheetAvailable,
 } from '../EarnProtocolDetails/mobile/yieldSegments.utils';
 
-import { getEarnOfferTipText } from './earnRouter.utils';
 import { getOfferSymbol } from './EarnRouterOffer';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
-
-type IProtocolTip = NonNullable<
-  IStakeEarnDetail['protocolTips']
->['tips'][number];
+import type { IProtocolTipItem } from '../../components/ProtocolTipsFold';
+import type { LayoutChangeEvent } from 'react-native';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Every line in the facts' panel, a figure's and the tip's
+// A figure's line in the card's first row
 const FACT_ROW_HEIGHT = 24;
+// The card's first row stands as high with the offer's name alone as with
+// its figures (a 16 px name over a 24 px line, 4 between, 8 over and under):
+// the row keeps its height while a pick's figures are read, and from one
+// offer to the next, so the tip under it never moves
+const FACT_STRIP_MIN_HEIGHT = 60;
 
 // What a vault's details page says, read once an offer is picked and kept
 // while the app runs, so picking it again shows its facts at once
 const detailCache = new Map<string, IStakeEarnDetail>();
+const detailRequests = new Map<string, Promise<void>>();
 
 const getDetailParams = (offer: IEarnDesktopHoldOffer, symbol: string) => {
   if (offer.kind === 'lending') {
@@ -67,9 +84,61 @@ const getDetailKey = (
     '|',
   );
 
-// A vault's details, for the card the window's form is on. Pendle's facts
-// are on its list row and a market's are in the form, so neither reads them.
-// A card no longer picked keeps what it read while it folds
+// One read a vault at a time, whoever asks: the card picked, or the one
+// under the pointer
+const readOfferDetail = (
+  params: NonNullable<ReturnType<typeof getDetailParams>>,
+  key: string,
+) => {
+  let request = detailRequests.get(key);
+  if (!request) {
+    request = backgroundApiProxy.serviceStaking
+      .getProtocolDetailsV2(params)
+      .then((result) => {
+        detailCache.set(key, result);
+      })
+      .catch((error: unknown) => {
+        // Read ahead of any press: the form reads the same page, and it is
+        // the one to say what failed
+        errorToastUtils.toastIfErrorDisable(error);
+      })
+      .finally(() => {
+        detailRequests.delete(key);
+      });
+    detailRequests.set(key, request);
+  }
+  return request;
+};
+
+/**
+ * Reads an offer's card ahead, for the one under the pointer: its figures
+ * and its tips, so a pick shows the card whole at once, with nothing growing
+ * in a moment later
+ */
+export function warmEarnOfferFacts({
+  offer,
+  symbol,
+}: {
+  offer: IEarnDesktopHoldOffer;
+  symbol: string;
+}) {
+  const params = getDetailParams(offer, symbol);
+  if (!params) return;
+  const key = getDetailKey(params);
+  if (!detailCache.has(key)) {
+    void readOfferDetail(params, key);
+  }
+}
+
+/** For tests: every offer's page is read again */
+export function resetEarnOfferDetails() {
+  detailCache.clear();
+  detailRequests.clear();
+}
+
+// An offer's details page, for the card the window's form is on: a vault's
+// figures, and any offer's tips. A market has no such page, and its facts are
+// in the form. A card no longer picked keeps what it read while it folds
 function useOfferDetail({
   offer,
   symbol,
@@ -79,7 +148,7 @@ function useOfferDetail({
   symbol: string;
   enabled: boolean;
 }) {
-  const params = offer.isFixedRate ? undefined : getDetailParams(offer, symbol);
+  const params = getDetailParams(offer, symbol);
   const key = params ? getDetailKey(params) : undefined;
   const [, setReadKey] = useState<string>();
   useEffect(() => {
@@ -87,15 +156,11 @@ function useOfferDetail({
       return undefined;
     }
     let isCurrent = true;
-    backgroundApiProxy.serviceStaking
-      .getProtocolDetailsV2(params)
-      .then((result) => {
-        detailCache.set(key, result);
-        if (isCurrent) {
-          setReadKey(key);
-        }
-      })
-      .catch(() => undefined);
+    void readOfferDetail(params, key).then(() => {
+      if (isCurrent && detailCache.has(key)) {
+        setReadKey(key);
+      }
+    });
     return () => {
       isCurrent = false;
     };
@@ -105,36 +170,20 @@ function useOfferDetail({
   return key ? detailCache.get(key) : undefined;
 }
 
-// The tip a card shows: the one on how the money comes back out, so every
-// card answers the same question, else the one the details page shows
-// first. Tips carry no type, so it goes by the English title the dashboard
-// gives it, "About redemption" (demo 10-30); in another language the
-// details page's pick stands
-const pickCardTip = (detail?: IStakeEarnDetail): IProtocolTip | undefined => {
-  const tips = (detail?.protocolTips?.tips ?? []).filter((tip) =>
-    getEarnOfferTipText(tip.description?.text),
+// How the money comes back out, as the server words it for the vault (B10,
+// VAULT-07): a figure of the strip under its own title, as on the vault
+// page, ahead of any tip
+const pickWithdrawFact = (
+  detail?: IStakeEarnDetail,
+): IEarnDetailFact | undefined =>
+  detail?.facts?.find(
+    (item) => item.key === 'withdraw' && Boolean(item.value?.text?.trim()),
   );
-  return (
-    tips.find((tip) => /redemption/i.test(tip.title?.text ?? '')) ??
-    tips.find((tip) => tip.showDefault) ??
-    tips[0]
-  );
-};
-
-// A tip's point, for one line: its first sentence up to the dash, colon or
-// semicolon after which these tips go into the detail
-const getTipClause = (tip: IProtocolTip) => {
-  const text = getEarnOfferTipText(tip.description?.text);
-  const end = text.search(/[.!?。](\s|$)/);
-  const sentence = end >= 0 ? text.slice(0, end + 1) : text;
-  const cut = sentence.search(/\s[—–]\s|[:;]\s/);
-  return cut > 0 ? sentence.slice(0, cut) : sentence;
-};
 
 // A figure of the offer: its name over it, a cell in the card's strip
 function FactCell({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <YStack gap="$0.5" minWidth={0} flexShrink={0}>
+    <YStack gap="$1" minWidth={0} flexShrink={0}>
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {label}
       </SizableText>
@@ -145,91 +194,172 @@ function FactCell({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function NoteTip({ text, tip }: { text: string; tip?: IProtocolTip }) {
-  return tip ? (
-    <YStack gap="$1">
-      <EarnText text={tip.title} size="$bodySmMedium" />
-      <EarnText text={tip.description} size="$bodySm" color="$textSubdued" />
-    </YStack>
-  ) : (
-    text
+// The offer's lead tip, as its details page shows it shut (12-11): its title
+// on a line and its text on two, cut there. Where the text runs longer, a
+// press opens it whole in place and a press on its title shuts it again: no
+// window over the form, and no leaving it. The offer's other tips are on its
+// page, the card's first row away
+function OfferTips({
+  tips,
+  isWhole,
+  isExpanded,
+  onToggle,
+}: {
+  tips: IProtocolTipItem[];
+  // Whole while opened, and still as the zone shuts over it
+  isWhole: boolean;
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const contentId = useId();
+  const isWeb = !platformEnv.isNative;
+  const lead = pickLeadProtocolTip(tips);
+  const textKey = lead?.description.text ?? '';
+  // How high the text stands cut and whole, as laid out: there is something
+  // to open only where they differ
+  const [heights, setHeights] = useState<{
+    key: string;
+    cut?: number;
+    whole?: number;
+  }>({ key: textKey });
+  const measure = useCallback(
+    (part: 'cut' | 'whole') => (event: LayoutChangeEvent) => {
+      const { height } = event.nativeEvent.layout;
+      setHeights((current) => {
+        const own = current.key === textKey ? current : { key: textKey };
+        return own === current && current[part] === height
+          ? current
+          : { ...own, [part]: height };
+      });
+    },
+    [textKey],
   );
-}
-
-// The tip's point behind a mark, beside the figures: pointing at it shows
-// the whole tip, worded as on the details page
-function NoteMark({ text, tip }: { text: string; tip?: IProtocolTip }) {
+  if (!lead) return null;
+  const sizes = heights.key === textKey ? heights : undefined;
+  const hasMore =
+    sizes?.cut === undefined ||
+    sizes.whole === undefined ||
+    sizes.whole - sizes.cut > 1;
+  const linkProps = isWeb ? PROTOCOL_TIP_WEB_LINK_PROPS : undefined;
+  // Shut with more to read, all of it is one thing to press
+  const isOneTarget = hasMore && !isExpanded;
+  // The card under it is already the one picked
+  const press = {
+    cursor: 'pointer',
+    hoverStyle: { bg: '$bgHover' },
+    pressStyle: { bg: '$bgActive' },
+    onPress: (event: { stopPropagation: () => void }) => {
+      event.stopPropagation();
+      onToggle();
+    },
+  } as const;
   return (
-    <Tooltip
-      placement="top"
-      contentProps={{ maxWidth: 320 }}
-      renderTrigger={
-        <XStack
-          testID="earn-offer-note"
-          aria-label={text}
-          w="$6"
-          h="$6"
-          ai="center"
-          jc="center"
-          flexShrink={0}
-        >
-          <Icon name="InfoCircleOutline" size="$4" color="$iconSubdued" />
-        </XStack>
-      }
-      renderContent={<NoteTip text={text} tip={tip} />}
-    />
-  );
-}
-
-// With no figure in the strip, the point itself in one line
-function NoteLine({ text, tip }: { text: string; tip?: IProtocolTip }) {
-  const line = (
-    <XStack
-      testID="earn-offer-note"
-      ai="center"
-      gap="$1.5"
-      flex={1}
-      minWidth={0}
-      minHeight={FACT_ROW_HEIGHT}
+    // Shut, all of it takes the press; opened, its title's row alone, so the
+    // text under it is read, selected, and its links followed. What takes
+    // the press changes as it opens, so each part stays a view of its own on
+    // Android (collapsable, set after the spreads so none takes it back): a
+    // view that comes and goes with such a change can crash the screen there
+    // (REACT-NATIVE-3RP)
+    <YStack
+      testID="earn-offer-tips"
+      pb="$3"
+      {...(isOneTarget ? press : undefined)}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
     >
-      <Icon
-        name="InfoCircleOutline"
-        size="$4"
-        color="$iconSubdued"
-        flexShrink={0}
-      />
-      <SizableText
-        size="$bodyMd"
-        color="$textSubdued"
-        numberOfLines={1}
-        flex={1}
-        minWidth={0}
+      <XStack
+        testID="earn-offer-tips-toggle"
+        ai="center"
+        gap="$2"
+        // The title on the card's 14 px inset, the mark under the first
+        // row's own
+        pl="$3.5"
+        pr="$2"
+        pt="$2"
+        pb="$1"
+        userSelect="none"
+        {...(hasMore
+          ? {
+              role: 'button' as const,
+              'aria-expanded': isWeb ? isExpanded : undefined,
+              'aria-controls': isWeb ? contentId : undefined,
+              ...(isExpanded ? press : undefined),
+              ...buildKeyboardPressProps(onToggle, 2),
+            }
+          : undefined)}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
       >
-        {text}
-      </SizableText>
-    </XStack>
-  );
-  if (!tip) {
-    return line;
-  }
-  return (
-    <Tooltip
-      placement="top"
-      triggerAsChild
-      renderTrigger={line}
-      contentProps={{ maxWidth: 320 }}
-      renderContent={<NoteTip text={text} tip={tip} />}
-    />
+        <EarnText
+          text={lead.title}
+          size="$bodyMdMedium"
+          numberOfLines={1}
+          flex={1}
+          minWidth={0}
+        />
+        {/* The mark's room stays with nothing to open, so the title's line
+            is as high either way */}
+        <Stack
+          w="$5"
+          h="$5"
+          flexShrink={0}
+          transition="quick"
+          animateOnly={ANIMATE_ONLY_TRANSFORM}
+          rotate={isExpanded ? '180deg' : '0deg'}
+        >
+          {hasMore ? (
+            <Icon
+              name="ChevronDownSmallOutline"
+              size="$5"
+              color="$iconSubdued"
+            />
+          ) : null}
+        </Stack>
+      </XStack>
+      <YStack
+        id={isWeb ? contentId : undefined}
+        px="$3.5"
+        pointerEvents={isOneTarget ? 'none' : undefined}
+        userSelect={isOneTarget ? 'none' : undefined}
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+      >
+        <YStack onLayout={isWhole ? undefined : measure('cut')}>
+          <EarnText
+            text={lead.description}
+            size="$bodyMd"
+            color="$textSubdued"
+            numberOfLines={isWhole ? undefined : 2}
+            urlTextProps={linkProps}
+          />
+        </YStack>
+        {/* The same text whole and out of sight, over the same width: how
+            high it would stand opened */}
+        <YStack
+          position="absolute"
+          top={0}
+          left="$3.5"
+          right="$3.5"
+          opacity={0}
+          pointerEvents="none"
+          aria-hidden
+          onLayout={measure('whole')}
+        >
+          <EarnText
+            text={lead.description}
+            size="$bodyMd"
+            color="$textSubdued"
+          />
+        </YStack>
+      </YStack>
+    </YStack>
   );
 }
 
 /**
- * Under the card the form is on, what tells it apart before depositing,
- * so the details page is a choice and not a step. One strip: what is
- * already in it, a vault's bonus and how long it has left, a fixed rate's
- * maturity; then a mark for getting the money back out (the tip, or that
- * leaving a fixed rate early is at the market's price). A press on the
- * strip goes to the offer's page with the amount and the Pay with token
+ * Under the form, the offer's own card: what tells it apart before
+ * depositing, so the details page is a choice and not a step. Its first row
+ * is the way to the offer's page, with the amount and the Pay with token:
+ * what is already in it, a vault's bonus and how long it has left, a fixed
+ * rate's maturity. Under it, the offer's lead tip as its page words it, cut
+ * to two lines, and opened whole in place (12-11)
  */
 export function EarnOfferFacts({
   offer,
@@ -239,6 +369,8 @@ export function EarnOfferFacts({
   onDetails,
   logoURI,
   name,
+  disabled = false,
+  isPhoneStrip = false,
 }: {
   offer: IEarnDesktopHoldOffer;
   symbol: string;
@@ -252,11 +384,23 @@ export function EarnOfferFacts({
   // What the portfolio holds in this offer, in the display currency
   depositedFiatValue?: number;
   onDetails: (offer: IEarnDesktopHoldOffer) => void;
+  // A deposit or a swap is running: the window stays until it ends
+  disabled?: boolean;
+  // Under the phone's form (P410): four cells do not fit, so the bonus and
+  // its end share one, and the whole strip is the way to the vault page
+  // with no mark of its own
+  isPhoneStrip?: boolean;
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const [settings] = useSettingsPersistAtom();
-  const detail = useOfferDetail({ offer, symbol, enabled: isShown });
+  const page = useOfferDetail({ offer, symbol, enabled: isShown });
+  // A fixed rate's figures are on its list row: its page is read for its
+  // tips alone
+  const detail = offer.isFixedRate ? undefined : page;
+  const tips = getProtocolTips(page?.protocolTips);
+  const { isExpanded: isTipsExpanded, toggle: toggleTips } =
+    useProtocolTipsExpansion(tips);
   const handleDetails = useCallback(() => onDetails(offer), [offer, onDetails]);
   const detailsLabel = intl.formatMessage({ id: ETranslations.global_details });
 
@@ -284,25 +428,28 @@ export function EarnOfferFacts({
       }
     });
   const [bonusToken] = bonusTokens.size === 1 ? [...bonusTokens] : [];
-  // A tip about the bonus says what its rows already do (Spark's: the
-  // campaign's dates and pool); another tip says something they don't
-  let tip = offer.isFixedRate ? undefined : pickCardTip(detail);
-  const tipClause = tip ? getTipClause(tip) : undefined;
-  if (apyParts?.bonus && tipClause && /campaign|bonus/i.test(tipClause)) {
-    tip = undefined;
-  }
+  // The server's own way out, where it words one for the strip, is a cell
+  const withdrawFact = pickWithdrawFact(detail);
   const maturity =
-    offer.kind === 'protocol' && offer.isFixedRate
-      ? offer.item.provider.maturity
+    offer.kind === 'protocol' &&
+    offer.isFixedRate &&
+    offer.item.provider.maturity
+      ? formatEarnMaturity(offer.item.provider.maturity)
       : undefined;
 
   const cells: ReactNode[] = [];
-  // What is already in it leads: the one figure that is the user's own
+  // What is already in it leads: the one figure that is the user's own,
+  // named as its kind of position is (a market's is supplied)
   if (depositedFiatValue && depositedFiatValue > 0) {
     cells.push(
       <FactCell
         key="deposited"
-        label={intl.formatMessage({ id: ETranslations.earn_deposited })}
+        label={intl.formatMessage({
+          id:
+            offer.kind === 'lending'
+              ? ETranslations.wallet_defi_asset_type_supplied
+              : ETranslations.earn_deposited,
+        })}
       >
         <NumberSizeableTextWrapper
           hideValue
@@ -315,11 +462,42 @@ export function EarnOfferFacts({
       </FactCell>,
     );
   }
+  if (withdrawFact) {
+    cells.push(
+      <FactCell
+        key="withdraw"
+        label={
+          withdrawFact.title?.text?.trim() ||
+          intl.formatMessage({ id: ETranslations.global_withdraw })
+        }
+      >
+        {/* The strip keeps its own size; the server's color stays */}
+        <EarnText
+          text={{
+            text: withdrawFact.value.text.trim(),
+            color: withdrawFact.value.color,
+          }}
+          size="$bodyMdMedium"
+          numberOfLines={1}
+        />
+      </FactCell>,
+    );
+  }
+  const bonusEnds = Boolean(
+    apyParts?.bonus && campaignEnd && bonusDaysLeft > 0,
+  );
   // The bonus alone: the card's rate is the total, and the base is what is
   // left of it
   if (apyParts?.bonus) {
     cells.push(
-      <FactCell key="bonus" label={copy.bonus}>
+      <FactCell
+        key="bonus"
+        label={
+          isPhoneStrip && bonusEnds
+            ? `${copy.bonus}, ${copy.days(bonusDaysLeft)}`
+            : copy.bonus
+        }
+      >
         <SizableText size="$bodyMdMedium" color={apyParts.bonusColor}>
           {apyParts.bonus}
         </SizableText>
@@ -335,7 +513,7 @@ export function EarnOfferFacts({
   }
   // How long the bonus has left, which is what weighs in a choice; its date
   // on hover
-  if (apyParts?.bonus && campaignEnd && bonusDaysLeft > 0) {
+  if (bonusEnds && campaignEnd && !isPhoneStrip) {
     cells.push(
       <FactCell key="ends" label={copy.endsIn}>
         <Tooltip
@@ -361,59 +539,45 @@ export function EarnOfferFacts({
       </FactCell>,
     );
   }
-  // Getting the money back out: the tip, or that leaving a fixed rate early
-  // is at the market's price. Beside the figures it is a mark with the
-  // point behind it; with no figure, the strip's own line
-  let noteText: string | undefined;
-  let noteTip: IProtocolTip | undefined;
-  if (maturity) {
-    noteText = copy.fixedRateEarlySale;
-  } else if (tip && tipClause) {
-    noteText = tipClause;
-    noteTip = tip;
-  }
   let lead: ReactNode = cells;
   if (!cells.length) {
-    const fallback = name ? (
-      // Under the form's own "Details" fold: the offer's name, not the
-      // same word again
-      <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={1}>
+    lead = name ? (
+      // The way to the offer's page, by its name (not "Details" again)
+      <SizableText size="$bodyMdMedium" numberOfLines={1}>
         {name}
       </SizableText>
     ) : (
       <SizableText size="$bodyMdMedium">{detailsLabel}</SizableText>
     );
-    lead = noteText ? <NoteLine text={noteText} tip={noteTip} /> : fallback;
   }
 
-  // One strip under the card's row, and the way to the offer's page: its
-  // figures a cell each, and a chevron at its end. A layer of its own in
-  // the card: lighter than the picked card in the light theme, darker in
-  // the dark one
-  return (
+  // The card's first row, and the way to the offer's page: its figures a
+  // cell each, and a chevron at its end. It takes that press alone: the tip
+  // under it opens where it is
+  const strip = (
     <XStack
       testID="earn-offer-details"
       role="link"
       aria-label={detailsLabel}
-      mt="$3"
+      aria-disabled={disabled ? true : undefined}
       ai="center"
       gap="$2"
-      bg="$bgSubdued"
-      borderRadius="$3"
-      borderCurve="continuous"
-      pl="$3"
+      // In line with the rows over the card and the words in the amount box
+      // (their 14 px inset)
+      pl="$3.5"
       pr="$2"
       py="$2"
+      minHeight={FACT_STRIP_MIN_HEIGHT}
       userSelect="none"
-      cursor="pointer"
-      hoverStyle={{ bg: '$bgHover' }}
-      pressStyle={{ bg: '$bgActive' }}
+      cursor={disabled ? 'default' : 'pointer'}
+      hoverStyle={disabled ? undefined : { bg: '$bgHover' }}
+      pressStyle={disabled ? undefined : { bg: '$bgActive' }}
       // The card under it is already the one picked
       onPress={(event: { stopPropagation: () => void }) => {
         event.stopPropagation();
-        handleDetails();
+        if (!disabled) handleDetails();
       }}
-      {...buildKeyboardPressProps(handleDetails, 2)}
+      {...(disabled ? undefined : buildKeyboardPressProps(handleDetails, 2))}
     >
       {logoURI ? (
         <Image
@@ -435,9 +599,6 @@ export function EarnOfferFacts({
       >
         {lead}
       </XStack>
-      {cells.length && noteText ? (
-        <NoteMark text={noteText} tip={noteTip} />
-      ) : null}
       <Icon
         name="ChevronRightSmallOutline"
         size="$5"
@@ -445,5 +606,30 @@ export function EarnOfferFacts({
         flexShrink={0}
       />
     </XStack>
+  );
+  // One card: a layer of its own, a gray on the white picked card in the
+  // light theme, darker than it in the dark one. The tip grows in under its
+  // row once it is read, and is there at once the next time
+  return (
+    <YStack
+      testID="earn-offer-card"
+      mt="$3"
+      bg="$bgSubdued"
+      borderRadius="$3"
+      borderCurve="continuous"
+      overflow="hidden"
+    >
+      {strip}
+      <ProtocolTipsFold tips={tips} isExpanded={isTipsExpanded}>
+        {(shown) => (
+          <OfferTips
+            tips={shown.tips}
+            isWhole={shown.isWhole}
+            isExpanded={isTipsExpanded}
+            onToggle={toggleTips}
+          />
+        )}
+      </ProtocolTipsFold>
+    </YStack>
   );
 }

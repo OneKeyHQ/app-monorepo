@@ -108,7 +108,6 @@ export const SIMPLE_CHART_CONTROLS = {
     borderWidth: '$px',
     borderColor: '$borderSubdued',
     borderRadius: '$full',
-    left: 0,
     iconSize: '$4',
   },
   denseIndicators: true,

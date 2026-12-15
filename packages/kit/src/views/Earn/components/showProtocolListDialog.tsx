@@ -20,6 +20,7 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { IEarnAnalyticsLayout } from '@onekeyhq/shared/src/logger/scopes/staking/scenes/page';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import { getEarnProviderDisplayName } from '@onekeyhq/shared/types/earn/earnProvider.constants';
@@ -30,6 +31,10 @@ import {
   ProtocolImage,
   formatTvl,
 } from '../../Staking/components/ProtocolDisplayShared';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '../hooks/useEarnLayout';
 
 import { AprText } from './AprText';
 import { EarnAprSuffixText } from './EarnAprSuffixText';
@@ -197,7 +202,10 @@ export function ProtocolListContent({
   indexedAccountId?: string;
   filterNetworkId?: string;
   selectedProtocol?: ISelectedProtocol;
-  onProtocolSelect: (protocol: IStakeProtocolListItem) => Promise<void>;
+  onProtocolSelect: (
+    protocol: IStakeProtocolListItem,
+    layout: IEarnAnalyticsLayout,
+  ) => Promise<void>;
   protocols?: IStakeProtocolListItem[];
   isLoading?: boolean;
   // Kept on the type for existing callers; unused inside the component since
@@ -310,11 +318,15 @@ export function ProtocolListContent({
         (item) => getProtocolItemKey(item) === selectedProtocolKey,
       ));
 
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const handleProtocolPress = useCallback(
     async (protocol: IStakeProtocolListItem) => {
-      await onProtocolSelect(protocol);
+      await onProtocolSelect(
+        protocol,
+        getEarnAnalyticsLayout(isEarnDesktopDesign),
+      );
     },
-    [onProtocolSelect],
+    [isEarnDesktopDesign, onProtocolSelect],
   );
 
   const renderDialogSectionHeader = useCallback(
@@ -356,8 +368,10 @@ export function ProtocolListContent({
           pressStyle={{
             backgroundColor: isSelected ? '$bgSubdued' : '$bgHover',
           }}
-          px="$2.5"
-          mx="$2.5"
+          // The row's text starts 20 px in, under the dialog's title, and
+          // its hover fill 8 px in: both on the 4 px grid
+          px="$3"
+          mx="$2"
           h={62}
         >
           <Token
@@ -654,11 +668,15 @@ export function showProtocolListDialog({
         indexedAccountId={indexedAccountId}
         filterNetworkId={filterNetworkId}
         selectedProtocol={selectedProtocol}
-        onProtocolSelect={async (protocol: IStakeProtocolListItem) => {
+        onProtocolSelect={async (
+          protocol: IStakeProtocolListItem,
+          layout: IEarnAnalyticsLayout,
+        ) => {
           try {
             defaultLogger.staking.page.selectProvider({
               network: protocol.network.networkId,
               stakeProvider: protocol.provider.name,
+              layout,
             });
 
             const earnAccount =
