@@ -1,0 +1,148 @@
+import BigNumber from 'bignumber.js';
+
+import { HYPER_LIQUID_ORIGIN } from '@onekeyhq/shared/src/consts/perp';
+import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
+import type { IRecentTrade } from '@onekeyhq/shared/types/hyperliquid/sdk';
+
+import type {
+  DataColumn,
+  DataRow,
+  NativeListSnapshot,
+  NativeListTheme,
+} from '@onekeyfe/react-native-native-list';
+
+export const RECENT_TRADE_EXPLORER_ACTION = 'explorer';
+// Matches the inline React row: px $5 and a 24px row.
+export const RECENT_TRADES_HORIZONTAL_PADDING = 20;
+export const RECENT_TRADES_ROW_HEIGHT = 24;
+
+export function getRecentTradeKey(trade: IRecentTrade) {
+  return `${trade.time}:${trade.tid}`;
+}
+
+const SLOT_KEY_PREFIX = 'slot-';
+
+export function getRecentTradeSlotKey(index: number) {
+  return `${SLOT_KEY_PREFIX}${index}`;
+}
+
+export function getRecentTradeSlotIndex(rowKey: string | undefined) {
+  if (!rowKey?.startsWith(SLOT_KEY_PREFIX)) return -1;
+  const index = Number(rowKey.slice(SLOT_KEY_PREFIX.length));
+  return Number.isInteger(index) ? index : -1;
+}
+
+export function getRecentTradeExplorerUrl(hash: string | undefined) {
+  return hash && /^0x[0-9a-f]{64}$/i.test(hash)
+    ? `${HYPER_LIQUID_ORIGIN}/explorer/tx/${hash}`
+    : undefined;
+}
+
+// Column shares of the inline React row: time 40%, price 24%, size 36%.
+export function getRecentTradesColumnWidths(listWidth: number) {
+  const content = Math.max(0, listWidth - 2 * RECENT_TRADES_HORIZONTAL_PADDING);
+  const time = Math.floor(content * 0.4);
+  const price = Math.floor(content * 0.24);
+  return { time, price, size: content - time - price };
+}
+
+export type IRecentTradesColumnWidths = ReturnType<
+  typeof getRecentTradesColumnWidths
+>;
+
+export function buildRecentTradeRow({
+  trade,
+  priceDecimals,
+  szDecimals,
+  widths,
+  explorerLabel,
+}: {
+  trade: IRecentTrade;
+  priceDecimals: number;
+  szDecimals?: number;
+  widths: IRecentTradesColumnWidths;
+  explorerLabel: string;
+}): DataRow {
+  const price = formatLocalizedNumberString(
+    new BigNumber(trade.px).toFixed(priceDecimals),
+  );
+  const size = formatLocalizedNumberString(
+    szDecimals === undefined
+      ? trade.sz
+      : new BigNumber(trade.sz).toFixed(szDecimals),
+  );
+  const time = formatTime(new Date(trade.time), {
+    formatTemplate: 'HH:mm:ss',
+  });
+  const timeColumn: DataColumn = { key: 'time', text: time };
+  const priceColumn: DataColumn = {
+    key: 'price',
+    text: price,
+    tone: trade.side === 'B' ? 'positive' : 'negative',
+  };
+  const sizeColumn: DataColumn = {
+    key: 'size',
+    text: size,
+    alignment: 'end',
+  };
+  const hasExplorer = Boolean(getRecentTradeExplorerUrl(trade.hash));
+  return {
+    type: 'dataRow',
+    key: getRecentTradeKey(trade),
+    height: RECENT_TRADES_ROW_HEIGHT,
+    separator: false,
+    // Only the explorer icon is interactive, as in the React row.
+    pressDisabled: true,
+    accessibilityLabel: `${time} ${price} ${size}`,
+    columns: [timeColumn, priceColumn, sizeColumn],
+    tableColumns: [
+      {
+        ...timeColumn,
+        width: widths.time,
+        ...(hasExplorer
+          ? {
+              actions: [
+                {
+                  name: 'OpenOutline',
+                  actionKey: RECENT_TRADE_EXPLORER_ACTION,
+                  accessibilityLabel: `${time} · ${explorerLabel}`,
+                },
+              ],
+              actionPlacement: 'inline' as const,
+            }
+          : {}),
+      },
+      { ...priceColumn, width: widths.price },
+      { ...sizeColumn, width: widths.size },
+    ],
+    style: {
+      horizontalPadding: RECENT_TRADES_HORIZONTAL_PADDING,
+      verticalPadding: 0,
+      columnGap: 0,
+      columns: {
+        fontSize: 12,
+        lineHeight: 16,
+        fontWeight: 'regular',
+        tabularNumbers: true,
+      },
+    },
+  };
+}
+
+export function buildRecentTradesNativeSnapshot({
+  rows,
+  theme,
+}: {
+  rows: DataRow[];
+  theme: NativeListTheme;
+}): NativeListSnapshot {
+  return {
+    schemaVersion: 1,
+    generation: 1,
+    layout: { kind: 'linear' },
+    selection: { mode: 'none', selectedKeys: [] },
+    theme,
+    rows,
+  };
+}
