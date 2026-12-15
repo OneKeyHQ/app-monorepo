@@ -26902,6 +26902,7 @@
     "packages/kit/src/views/Perp/hooks/useTradingPrice.ts": 5074,
     "packages/kit/src/views/Perp/hooks/useTwapReferencePrice.ts": 15659,
     "packages/kit/src/views/Perp/hooks/useVisibleSpotHoldingsCount.ts": 1225,
+    "packages/kit/src/views/Perp/hooks/useVisitedTabs.ts": 3086,
     "packages/kit/src/views/Perp/layouts/PerpDesktopLayout.tsx": 14952,
     "packages/kit/src/views/Perp/layouts/PerpMobileLayout.tsx": 23618,
     "packages/kit/src/views/Perp/layouts/PerpSimpleLayout.tsx": 7833,

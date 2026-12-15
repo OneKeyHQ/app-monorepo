@@ -1050,6 +1050,88 @@ describe('SimpleDbEntityPerp split storage', () => {
     expect(mockStores!.meta.keys()).toEqual([]);
   });
 
+  it('orders the unchanged-mode check after a pending write to the same user', async () => {
+    const storage = createMemoryStorage(null);
+    const entity = createEntity(storage);
+    await entity.setUserAbstractionMode('0xabc', 'unifiedAccount');
+
+    // An update and a confirmation of the stored mode race: both used to see
+    // the stored mode before either write, so the confirmation was dropped.
+    await Promise.all([
+      entity.setUserAbstractionMode('0xabc', 'portfolioMargin'),
+      entity.setUserAbstractionMode('0xabc', 'unifiedAccount'),
+    ]);
+
+    await expect(entity.getUserAbstractionMode('0xabc')).resolves.toBe(
+      'unifiedAccount',
+    );
+  });
+
+  it('orders the unchanged display-section check after a pending write', async () => {
+    const storage = createMemoryStorage(null);
+    const entity = createEntity(storage);
+    const accountAddress = '0xabc';
+    const buildSummary = (accountValue: string) =>
+      ({
+        accountAddress,
+        accountValue,
+      }) as unknown as Parameters<
+        typeof entity.setPerpsAccountDisplaySummary
+      >[0]['data'];
+    await entity.setPerpsAccountDisplaySummary({
+      accountAddress,
+      data: buildSummary('1'),
+    });
+
+    await Promise.all([
+      entity.setPerpsAccountDisplaySummary({
+        accountAddress,
+        data: buildSummary('2'),
+      }),
+      entity.setPerpsAccountDisplaySummary({
+        accountAddress,
+        data: buildSummary('1'),
+      }),
+    ]);
+
+    const entry = await entity.getPerpsAccountDisplayCache(accountAddress);
+    expect(entry?.summary?.data).toMatchObject({ accountValue: '1' });
+  });
+
+  it('skips the write for an unchanged abstraction mode', async () => {
+    const storage = createMemoryStorage(null);
+    const entity = createEntity(storage);
+    await entity.setUserAbstractionMode('0xabc', 'unifiedAccount');
+    const writes = storage.setItem.mock.calls.length;
+
+    await entity.setUserAbstractionMode('0xabc', 'unifiedAccount');
+
+    expect(storage.setItem).toHaveBeenCalledTimes(writes);
+  });
+
+  it('keeps the account display cache across a cold restart on day 31', async () => {
+    const storage = createMemoryStorage(null);
+    const entity = createEntity(storage);
+    const accountAddress = '0xabc';
+    await entity.setPerpsAccountDisplaySummary({
+      accountAddress,
+      data: { accountAddress, accountValue: '12' } as unknown as Parameters<
+        typeof entity.setPerpsAccountDisplaySummary
+      >[0]['data'],
+    });
+    const writtenAt = Date.now();
+    jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(
+        writtenAt + 30 * 24 * 60 * 60 * 1000 + 12 * 60 * 60 * 1000,
+      );
+
+    const restarted = createEntity(storage);
+    const entry = await restarted.getPerpsAccountDisplayCache(accountAddress);
+
+    expect(entry?.summary?.data).toMatchObject({ accountValue: '12' });
+  });
+
   it('writes a market snapshot without touching the SimpleDB record', async () => {
     const storage = createMemoryStorage(null);
     const entity = createEntity(storage);

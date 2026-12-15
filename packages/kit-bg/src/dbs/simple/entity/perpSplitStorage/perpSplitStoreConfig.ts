@@ -1,4 +1,7 @@
-import { PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
+import {
+  PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS,
+  PERPS_FAVORITES_BAR_MARKET_CACHE_MAX_AGE_MS,
+} from '@onekeyhq/shared/src/consts/perpCache';
 import type { INamespacedSnapshotCacheConfig } from '@onekeyhq/shared/src/storage/SnapshotCache';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
@@ -29,7 +32,12 @@ export const PERP_SPLIT_STORE_CONFIGS: Record<
   },
   account: {
     namespace: 'perps-account-snapshot',
-    maxAgeMs: timerUtils.getTimeDurationMs({ day: 30 }),
+    // The account display cache is read for a full month after its last
+    // write. A day of headroom keeps the record past the reader's inclusive
+    // boundary and the gap between the record and section timestamps.
+    maxAgeMs:
+      PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS +
+      timerUtils.getTimeDurationMs({ day: 1 }),
     maxEntries: 64,
     maxRecordBytes: 2 * 1024 * 1024,
   },

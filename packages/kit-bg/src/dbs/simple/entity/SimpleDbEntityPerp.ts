@@ -1055,35 +1055,36 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
 
   @backgroundMethod()
   async setUserAbstractionMode(userAddress: string, mode: string) {
-    // Every account push re-reports the mode; rewriting the whole perp entity
-    // for an unchanged value is pure write amplification.
-    const current = await this.getPerpData();
     const address = userAddress.toLowerCase();
-    if (
-      current.abstractionModeUsers?.[address] === mode &&
-      (mode !== 'dexAbstraction' ||
-        current.dexAbstractionEnabledUsers?.[address] === true)
-    ) {
-      return;
-    }
-    await this.setPerpData(
-      (prev): ISimpleDbPerpData => ({
+    await this.setPerpData((prev): ISimpleDbPerpData => {
+      // Every account push re-reports the mode; rewriting the whole perp
+      // entity for an unchanged value is pure write amplification. Compare
+      // inside the builder so the entity lock orders it after earlier writes.
+      if (
+        prev &&
+        prev.abstractionModeUsers?.[address] === mode &&
+        (mode !== 'dexAbstraction' ||
+          prev.dexAbstractionEnabledUsers?.[address] === true)
+      ) {
+        return prev;
+      }
+      return {
         ...prev,
         abstractionModeUsers: {
           ...prev?.abstractionModeUsers,
-          [userAddress.toLowerCase()]: mode,
+          [address]: mode,
         },
         // Dual-write legacy field only for dexAbstraction; leave untouched for other modes
         ...(mode === 'dexAbstraction'
           ? {
               dexAbstractionEnabledUsers: {
                 ...prev?.dexAbstractionEnabledUsers,
-                [userAddress.toLowerCase()]: true,
+                [address]: true,
               },
             }
           : {}),
-      }),
-    );
+      };
+    });
   }
 
   @backgroundMethod()
@@ -1221,21 +1222,18 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
   // The account display cache is written on an interval while Perps is open,
   // but every write re-serializes the whole perp entity. Skip writes whose
   // data equals what is stored, refreshing the timestamp only occasionally.
-  private async _isAccountDisplaySectionUnchanged({
-    key,
+  private _isAccountDisplaySectionUnchanged({
+    entry,
     section,
     data,
   }: {
-    key: string;
+    entry: IPerpsAccountDisplayCacheEntry;
     section: 'summary' | 'spotBalances';
     data: unknown;
-  }): Promise<boolean> {
-    const current = await this.getPerpData();
-    const entry = current.perpsAccountDisplayCacheByAddress?.[key];
-    const stored = entry?.[section];
+  }): boolean {
+    const stored = entry[section];
     if (
       !stored ||
-      this._normalizePerpsAccountKey(entry.accountAddress) !== key ||
       Date.now() - stored.updatedAt >
         PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS
     ) {
@@ -1251,9 +1249,10 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
 
   private async _upsertPerpsAccountDisplayCache(
     accountAddress: string,
+    // Returning undefined keeps the stored data and skips the write.
     updater: (
       prev: IPerpsAccountDisplayCacheEntry,
-    ) => IPerpsAccountDisplayCacheEntry,
+    ) => IPerpsAccountDisplayCacheEntry | undefined,
   ) {
     const key = this._normalizePerpsAccountKey(accountAddress);
     if (!key) {
@@ -1272,6 +1271,9 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
           ? existing
           : { accountAddress: key, updatedAt: 0 };
       const next = updater(safeExisting);
+      if (!next) {
+        return prev ?? {};
+      }
       // Force the stored address to match the key so consumers can rely on it.
       next.accountAddress = key;
       next.updatedAt = Date.now();
@@ -1304,19 +1306,20 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
     if (summaryAddr && summaryAddr !== key) {
       return;
     }
-    if (
-      await this._isAccountDisplaySectionUnchanged({
-        key,
+    // Compared inside the builder so the entity lock orders the check after
+    // earlier writes to the same section.
+    await this._upsertPerpsAccountDisplayCache(key, (prev) =>
+      this._isAccountDisplaySectionUnchanged({
+        entry: prev,
         section: 'summary',
         data,
       })
-    ) {
-      return;
-    }
-    await this._upsertPerpsAccountDisplayCache(key, (prev) => ({
-      ...prev,
-      summary: { updatedAt: Date.now(), data },
-    }));
+        ? undefined
+        : {
+            ...prev,
+            summary: { updatedAt: Date.now(), data },
+          },
+    );
   }
 
   @backgroundMethod()
@@ -1341,19 +1344,20 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
     if (data.spotTotalUsd === undefined) {
       return;
     }
-    if (
-      await this._isAccountDisplaySectionUnchanged({
-        key,
+    // Compared inside the builder so the entity lock orders the check after
+    // earlier writes to the same section.
+    await this._upsertPerpsAccountDisplayCache(key, (prev) =>
+      this._isAccountDisplaySectionUnchanged({
+        entry: prev,
         section: 'spotBalances',
         data,
       })
-    ) {
-      return;
-    }
-    await this._upsertPerpsAccountDisplayCache(key, (prev) => ({
-      ...prev,
-      spotBalances: { updatedAt: Date.now(), data },
-    }));
+        ? undefined
+        : {
+            ...prev,
+            spotBalances: { updatedAt: Date.now(), data },
+          },
+    );
   }
 
   @backgroundMethod()
