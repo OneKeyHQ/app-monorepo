@@ -57,6 +57,7 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Box,
     Icon: () => null,
     IconButton: () => null,
+    Skeleton: () => <i data-testid="skeleton" />,
     SizableText: ({
       children,
       color,
@@ -235,6 +236,49 @@ it('keeps its rows when a read fails: the earnings line with a dash', () => {
   expect(screen.getByText('净值')).toBeTruthy();
   expect(screen.getByText('预计 24 小时收益')).toBeTruthy();
   expect(screen.getByText('—')).toBeTruthy();
+});
+
+// QA 075, 105: a subtotal standing in while the rest of the account was read
+// showed a dash for the day's earnings and a gap where the split goes, as if
+// there were nothing to show
+it('shows the figures still on their way as loading, not as missing', () => {
+  const view = render(
+    hero({
+      isValueUpdating: true,
+      hasUnpricedPosition: false,
+      earnings24h: undefined,
+    }),
+  );
+  expect(screen.getAllByText('30.45').length).toBeGreaterThan(0);
+  expect(screen.queryByText('—')).toBeNull();
+  expect(screen.queryByText('预计 24 小时收益')).toBeNull();
+  expect(screen.queryByText('ether.fi')).toBeNull();
+  // The earnings line's bar and the split's
+  expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(1);
+
+  // Total earned is the account's own figure: it stays beside the subtotal
+  view.rerender(
+    hero({
+      isValueUpdating: true,
+      hasUnpricedPosition: false,
+      earnings24h: undefined,
+      totalEarned: totalEarned(),
+    }),
+  );
+  expect(screen.getByText('累计收益')).toBeTruthy();
+  expect(screen.getAllByTestId('skeleton').length).toBeGreaterThan(0);
+
+  view.rerender(hero({ isValueUpdating: false, hasUnpricedPosition: false }));
+  expect(screen.queryByTestId('skeleton')).toBeNull();
+  expect(screen.getByText('预计 24 小时收益')).toBeTruthy();
+  expect(screen.getByText('ether.fi')).toBeTruthy();
+});
+
+it('leaves the split out once a read has failed: a part would pass for the whole', () => {
+  render(hero({ hasUnpricedPosition: true, earnings24h: undefined }));
+  expect(screen.getByText('—')).toBeTruthy();
+  expect(screen.queryByText('ether.fi')).toBeNull();
+  expect(screen.queryByTestId('skeleton')).toBeNull();
 });
 
 it('holds Net Worth still between reads, whatever the day earns', () => {

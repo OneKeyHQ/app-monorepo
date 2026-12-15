@@ -8,7 +8,10 @@ import type {
   ISignedMessagePro,
   ISignedTxPro,
 } from '@onekeyhq/core/src/types';
-import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
+import {
+  getPbkdf2KdfParamsForNonDbTx,
+  getPbkdf2KdfParamsForNonDbTxNoCache,
+} from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   OneKeyInternalError,
   OneKeyLocalError,
@@ -125,6 +128,7 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
       credentials,
       unsignedTx,
       addressEncoding,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     return result;
   }
@@ -147,6 +151,9 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
     const credentials = await this.baseGetCredentialsInfo(params);
     const networkInfo = await this.getCoreApiNetworkInfo();
 
+    const kdfParams = kdfBackend
+      ? { kdfBackend, enablePbkdf2Cache }
+      : getPbkdf2KdfParamsForNonDbTx();
     const result = await Promise.all(
       messages.map((msg) =>
         checkIsDefined(this.coreApi).signMessage({
@@ -155,8 +162,7 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
           account,
           password,
           credentials,
-          kdfBackend,
-          enablePbkdf2Cache,
+          ...kdfParams,
           addressEncoding,
         }),
       ),
@@ -472,6 +478,7 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
 
       keyType,
       addressEncoding,
+      ...getPbkdf2KdfParamsForNonDbTxNoCache(),
     });
   }
 

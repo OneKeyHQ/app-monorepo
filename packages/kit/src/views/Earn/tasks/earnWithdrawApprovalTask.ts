@@ -526,12 +526,11 @@ export function createEarnWithdrawApprovalTask<
       (step.id === 'approve' ||
         step.id === 'allowance' ||
         step.id === 'prepareBusiness') &&
+      // An approval reported sent waits for the callback of that report
+      !(step.kind === 'approve' && step.confirmationCallback === 'pending') &&
       (step.status.type === 'cancelled' ||
         step.status.type === 'failed' ||
-        (step.status.type === 'unknown' &&
-          (step.kind === 'wait' ||
-            (step.kind === 'approve' &&
-              step.confirmationCallback !== 'pending'))))
+        step.status.type === 'unknown')
     )
       finish(false);
   });

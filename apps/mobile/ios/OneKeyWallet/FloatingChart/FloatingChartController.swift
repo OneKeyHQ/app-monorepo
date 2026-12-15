@@ -206,8 +206,11 @@ extension FloatingChartController: AVPictureInPictureSampleBufferPlaybackDelegat
   }
 
   func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-    // Without an end the system treats the picture as live.
-    CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+    // The system takes an endless range for live video, and then adds a LIVE label
+    // and greyed-out skip buttons. The clock counts the seconds since the device
+    // started, so it never reaches this end, and with a start this far back the
+    // progress bar always looks full.
+    CMTimeRange(start: CMTime(value: -1_000_000_000_000, timescale: 1), end: CMTime(value: 1_000_000_000, timescale: 1))
   }
 
   func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {

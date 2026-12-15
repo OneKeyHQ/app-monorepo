@@ -289,13 +289,14 @@ describe('ServiceSend confirmed broadcast fact', () => {
   );
 
   it.each([
-    ['none of them settled, even if a node accepted the latest', {}],
+    ['none of them settled and no node accepted the latest', {}, false],
     [
       'more than one reports a result',
       {
         older: EOnChainHistoryTxStatus.Success,
         'sig-u1': EOnChainHistoryTxStatus.Success,
       },
+      true,
     ],
     [
       'a lookup fails',
@@ -303,20 +304,40 @@ describe('ServiceSend confirmed broadcast fact', () => {
         older: EOnChainHistoryTxStatus.Success,
         'sig-u1': new Error('history unavailable'),
       },
+      true,
     ],
-  ])('keeps a re-signed send unknown when %s', async (_case, results) => {
+  ])(
+    'keeps a re-signed send unknown when %s',
+    async (_case, results, isBroadcast) => {
+      const { service, broadcastRecords, backgroundApi } = makeService();
+      broadcastRecords.records.set('u1', { ...resignedRecord(), isBroadcast });
+      backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
+        chainResults(results),
+      );
+      await expect(
+        service.resolveBroadcastAcceptanceFactByUuid({
+          uuid: 'u1',
+          accountId,
+          networkId,
+        }),
+      ).resolves.toEqual({ status: 'unknown' });
+    },
+  );
+
+  it('accepts the latest re-signed payload a node took while none has settled', async () => {
     const { service, broadcastRecords, backgroundApi } = makeService();
     broadcastRecords.records.set('u1', resignedRecord());
     backgroundApi.serviceHistory.fetchHistoryTxDetails.mockImplementation(
-      chainResults(results),
+      chainResults({}),
     );
+    // The replacement is still on its way: its hash is the send's
     await expect(
       service.resolveBroadcastAcceptanceFactByUuid({
         uuid: 'u1',
         accountId,
         networkId,
       }),
-    ).resolves.toEqual({ status: 'unknown' });
+    ).resolves.toEqual({ status: 'accepted', ...request });
   });
 
   it('ignores a re-signed result if another payload was signed during the check', async () => {
@@ -993,6 +1014,7 @@ function batchSend(
     signOnly?: boolean;
     sentTxsTrackingId?: string;
     preserveBatchTxIds?: boolean;
+    replayOnlyTxUuids?: string[];
   } = {},
 ) {
   return service.batchSignAndSendTransaction({
@@ -1003,6 +1025,7 @@ function batchSend(
     transferPayload: undefined,
     sentTxsTrackingId: options.sentTxsTrackingId,
     preserveBatchTxIds: options.preserveBatchTxIds,
+    replayOnlyTxUuids: options.replayOnlyTxUuids,
   });
 }
 
@@ -2052,6 +2075,232 @@ describe('ServiceSend.batchSignAndSendTransaction retry after partial failure', 
           uuids: ['u0'],
         }),
       ).toEqual([{ uuid: 'u0', recorded: true }]);
+    });
+
+    // With the account named, the lookup settles a record the way a retry
+    // settles it before signing, so the confirm page shows what a retry does.
+    describe('a lookup that names the account', () => {
+      const lookup = (service: ServiceSend) =>
+        service.getBatchBroadcastedTxUuids({
+          sentTxsTrackingId: 'screen-1',
+          uuids: ['u0'],
+          networkId,
+          accountId,
+        });
+
+      it('reports a tx with no verdict as sent once the chain shows it landed', async () => {
+        const store = createBroadcastRecordsStore();
+        const { service, vault } = makeService(store);
+        failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+        await expect(
+          batchSend(service, [buildUnsignedTx('u0')], {
+            sentTxsTrackingId: 'screen-1',
+          }),
+        ).rejects.toThrow('timeout');
+        vault.checkSignedTxBroadcastStatus.mockResolvedValue(
+          ESignedTxBroadcastStatus.Broadcast,
+        );
+
+        expect(await lookup(service)).toEqual([
+          { uuid: 'u0', recorded: false },
+        ]);
+      });
+
+      it('reports a tx the chain ruled out, which a retry signs again', async () => {
+        const store = createBroadcastRecordsStore();
+        const { service, vault } = makeService(store);
+        failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+        await expect(
+          batchSend(service, [buildUnsignedTx('u0')], {
+            sentTxsTrackingId: 'screen-1',
+          }),
+        ).rejects.toThrow('timeout');
+        vault.checkSignedTxBroadcastStatus.mockResolvedValue(
+          ESignedTxBroadcastStatus.NotBroadcast,
+        );
+
+        expect(await lookup(service)).toEqual([
+          { uuid: 'u0', recorded: false, isRuledOut: true },
+        ]);
+        expect(store.records.has('u0')).toBe(false);
+        // nothing is on record any more, so the next lookup is silent
+        expect(await lookup(service)).toEqual([]);
+      });
+
+      it('keeps the record as the device has it when the chain cannot be asked', async () => {
+        const store = createBroadcastRecordsStore();
+        const { service, vault } = makeService(store);
+        failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+        await expect(
+          batchSend(service, [buildUnsignedTx('u0')], {
+            sentTxsTrackingId: 'screen-1',
+          }),
+        ).rejects.toThrow('timeout');
+        vault.checkSignedTxBroadcastStatus.mockRejectedValue(
+          new Error('rpc unreachable'),
+        );
+
+        expect(await lookup(service)).toEqual([
+          { uuid: 'u0', recorded: false, isAmbiguous: true },
+        ]);
+        expect(store.records.has('u0')).toBe(true);
+      });
+    });
+  });
+
+  // The confirm page leaves a tx that was broadcast but not recorded out of
+  // the amount and recipients of a retry, and names it in
+  // `replayOnlyTxUuids`.
+  describe('a retry whose confirmation left a broadcast tx out', () => {
+    const failHistoryOnce = (
+      backgroundApi: ReturnType<typeof makeService>['backgroundApi'],
+    ) =>
+      backgroundApi.serviceHistory.saveSendConfirmHistoryTxs.mockRejectedValueOnce(
+        new OneKeyLocalError('history db locked'),
+      );
+
+    it('finishes the record of that tx without signing it again', async () => {
+      const { service, vault, backgroundApi } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      failHistoryOnce(backgroundApi);
+      await expect(
+        batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' }),
+      ).rejects.toThrow('history db locked');
+
+      await batchSend(service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+        replayOnlyTxUuids: ['u0'],
+      });
+
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+      expect(broadcastTxids(vault)).toEqual([
+        signatureOf('u0'),
+        signatureOf('u1'),
+      ]);
+    });
+
+    it('replays that tx from the persisted record after a background restart', async () => {
+      const store = createBroadcastRecordsStore();
+      const first = makeService(store);
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      failHistoryOnce(first.backgroundApi);
+      await expect(
+        batchSend(first.service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+        }),
+      ).rejects.toThrow('history db locked');
+
+      const second = makeService(store);
+      await batchSend(second.service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+        replayOnlyTxUuids: ['u0'],
+      });
+
+      expect(signedUuids(second.vault)).toEqual(['u1']);
+      expect(savedHistoryTxids(second.backgroundApi)).toEqual([
+        signatureOf('u0'),
+        signatureOf('u1'),
+      ]);
+    });
+
+    it('rejects before signing when the chain ruled that tx out since', async () => {
+      const store = createBroadcastRecordsStore();
+      const first = makeService(store);
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      failHistoryOnce(first.backgroundApi);
+      await expect(
+        batchSend(first.service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+        }),
+      ).rejects.toThrow('history db locked');
+
+      // a new background runtime, and the tx was dropped without landing
+      const second = makeService(store);
+      second.vault.checkSignedTxBroadcastStatus.mockResolvedValue(
+        ESignedTxBroadcastStatus.NotBroadcast,
+      );
+      await expect(
+        batchSend(second.service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: ['u0'],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(second.vault)).toEqual([]);
+      expect(broadcastTxids(second.vault)).toEqual([]);
+
+      // a confirmation that includes it again signs it
+      await batchSend(second.service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+      });
+      expect(signedUuids(second.vault)).toEqual(['u0', 'u1']);
+    });
+
+    // The other direction: a tx the confirmation showed as a payment.
+    it('rejects before signing when a tx shown as a payment landed since', async () => {
+      const store = createBroadcastRecordsStore();
+      const { service, vault } = makeService(store);
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      // u0 left the device with no verdict, so the review still counts it
+      failBroadcastOnce(vault, 'timeout of 10000ms exceeded');
+      await expect(
+        batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' }),
+      ).rejects.toThrow('timeout');
+      answerStatusByTxid(vault, [signatureOf('u0')]);
+
+      await expect(
+        batchSend(service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: [],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual(['u0']);
+      expect(broadcastTxids(vault)).toEqual([signatureOf('u0')]);
+
+      // a confirmation that leaves it out records it and pays the rest
+      await batchSend(service, unsignedTxs, {
+        sentTxsTrackingId: 'screen-1',
+        replayOnlyTxUuids: ['u0'],
+      });
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+    });
+
+    it('rejects a tx shown as a payment that an earlier attempt already recorded', async () => {
+      const { service, vault } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      await batchSend(service, [unsignedTxs[0]], {
+        sentTxsTrackingId: 'screen-1',
+      });
+
+      await expect(
+        batchSend(service, unsignedTxs, {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: [],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual(['u0']);
+    });
+
+    it('checks nothing for a caller that names no decision', async () => {
+      const { service, vault } = makeService();
+      const unsignedTxs = [buildUnsignedTx('u0'), buildUnsignedTx('u1')];
+      await batchSend(service, [unsignedTxs[0]], {
+        sentTxsTrackingId: 'screen-1',
+      });
+
+      await batchSend(service, unsignedTxs, { sentTxsTrackingId: 'screen-1' });
+      expect(signedUuids(vault)).toEqual(['u0', 'u1']);
+    });
+
+    it('rejects before signing when no record of that tx is left', async () => {
+      const { service, vault } = makeService();
+
+      await expect(
+        batchSend(service, [buildUnsignedTx('u0'), buildUnsignedTx('u1')], {
+          sentTxsTrackingId: 'screen-1',
+          replayOnlyTxUuids: ['u0'],
+        }),
+      ).rejects.toThrow('have changed since it was shown');
+      expect(signedUuids(vault)).toEqual([]);
     });
   });
 

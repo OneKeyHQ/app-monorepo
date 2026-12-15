@@ -150,6 +150,7 @@ import {
 import { TxFeeMenu } from './TxFeeChoices';
 import { TxFeeEditor } from './TxFeeEditor';
 import { TxFeeSelectorTrigger } from './TxFeeSelectorTrigger';
+import { TxFeeSubsidyLoginNotice } from './TxFeeSubsidyLoginNotice';
 
 import type { ITxFeeEditorProps } from './TxFeeEditor';
 
@@ -3297,7 +3298,8 @@ function TxFeeInfo(props: IProps) {
     const nativeSymbol =
       txFeeCommon?.nativeSymbol ?? nativeTokenInfo.info?.symbol ?? '';
     let value;
-    let note = null;
+    let estimateErrorNotice = null;
+    let balanceNotice;
     if (stickyFeeError) {
       // Couldn't be estimated: no number, and Retry under it (T3.8).
       value = (
@@ -3305,7 +3307,7 @@ function TxFeeInfo(props: IProps) {
           —
         </SizableText>
       );
-      note = (
+      estimateErrorNotice = (
         <Notice
           type="critical"
           title={intl.formatMessage({
@@ -3501,39 +3503,28 @@ function TxFeeInfo(props: IProps) {
             formatter: 'balance',
             formatterOptions: { keepLeadingZero: true },
           });
-        const amount = isTokenFee
-          ? `${formatAmount(sendTxStatus.fillUpTokenBalance)} ${payWithTokenInfo.symbol ?? ''}`
-          : `${formatAmount(sendTxStatus.fillUpNativeBalance)} ${nativeSymbol}`;
-        // What tops the balance up is the action, where there is a way to.
-        note = (
-          <Notice
-            type="critical"
-            title={intl.formatMessage(
-              { id: ETranslations.tx_confirm_fee_add_at_least__title },
-              { amount },
-            )}
-            description={
-              !isTokenFee && sendTxStatus.isBaseOnEstimateMaxFee
-                ? intl.formatMessage(
-                    { id: ETranslations.tx_confirm_fee_covers_up_to__desc },
-                    {
-                      amount: `${formatAmount(sendTxStatus.maxFeeNative)} ${nativeSymbol}`,
-                    },
-                  )
-                : undefined
-            }
-            {...(topUpFeeToken
-              ? {
-                  action: {
-                    primary: intl.formatMessage({
-                      id: ETranslations.global_top_up,
-                    }),
-                    onPrimaryPress: topUpFeeToken,
-                  },
-                }
-              : null)}
-          />
+        const symbol = isTokenFee ? payWithTokenInfo.symbol : nativeSymbol;
+        const amount = formatAmount(
+          isTokenFee
+            ? sendTxStatus.fillUpTokenBalance
+            : sendTxStatus.fillUpNativeBalance,
         );
+        balanceNotice = {
+          title: intl.formatMessage(
+            { id: ETranslations.tx_confirm_fee_add_at_least__title },
+            { amount: symbol ? `${amount} ${symbol}` : amount },
+          ),
+          description:
+            !isTokenFee && sendTxStatus.isBaseOnEstimateMaxFee
+              ? intl.formatMessage(
+                  { id: ETranslations.tx_confirm_fee_covers_up_to__desc },
+                  {
+                    amount: `${formatAmount(sendTxStatus.maxFeeNative)} ${nativeSymbol}`,
+                  },
+                )
+              : undefined,
+          onTopUp: topUpFeeToken,
+        };
       }
     } else if (wasSponsored) {
       // A sponsored fee refreshing in place (T3.6).
@@ -3547,6 +3538,28 @@ function TxFeeInfo(props: IProps) {
       // The rest of the page is read; the fee fills in place (S1.2).
       value = <Skeleton width={120} height="$3" radius={8} />;
     }
+    const isTronClaim = Boolean(
+      currentTxUuid &&
+      transferPayload?.tronResourceLoginTxUuid === currentTxUuid,
+    );
+    const showSubsidyLogin =
+      txFeeInfoInit &&
+      !!selectedFee &&
+      !nativeTokenInfo.isLoading &&
+      // OAuth opens another tab and destroys an extension action popup.
+      !platformEnv.isExtensionUiPopup &&
+      !stickyFeeError &&
+      !shouldShowFreeBadge &&
+      !gasAccountSubmitResultUnknown &&
+      !isCustomFeeSelected &&
+      !isSingleTxWithFeesInfo &&
+      !isSecondApproveTxWithFeeInfo &&
+      !isLastSwapTxWithFeeInfo &&
+      !(useFeeInTx && !feeInfoEditable) &&
+      !isMultiTxs &&
+      !isExternalAccount &&
+      (isTronClaim ||
+        gasAccountUiState.gasAccountSkipReason === 'member_required');
     const networkFeeLabel = intl.formatMessage({
       id: privacyFeeDisplay
         ? ETranslations.fee_expected_fee
@@ -3576,6 +3589,12 @@ function TxFeeInfo(props: IProps) {
             },
           )
         : undefined;
+    // A sponsored fee has no choices: its row opens what today's page opens from it, who pays the fee and why it may
+    // confirm later.
+    const openSponsoredInfo =
+      shouldShowFreeBadge && !isRowEditable && !stickyFeeError
+        ? handleShowSponsoredInfo
+        : undefined;
     // In the desktop modal, the fee's choices drop down under its value; elsewhere they are pushed in place.
     const renderRow = (
       rowOnPress: (() => void) | undefined,
@@ -3598,7 +3617,9 @@ function TxFeeInfo(props: IProps) {
         }
         onPress={rowOnPress}
         valueRef={valueRef}
-        trailingIcon="ChevronGrabberVerOutline"
+        trailingIcon={
+          openSponsoredInfo ? undefined : 'ChevronGrabberVerOutline'
+        }
         // The label reads with the money, the fee's first line, as To's does with its address.
         alignTop
       >
@@ -3621,9 +3642,26 @@ function TxFeeInfo(props: IProps) {
         {isRowEditable && onOpenChoices ? (
           <TxFeeMenu onOpenPage={onOpenChoices}>{renderRow}</TxFeeMenu>
         ) : (
-          renderRow(isRowEditable ? handlePress : undefined)
+          renderRow(isRowEditable ? handlePress : openSponsoredInfo)
         )}
-        {note ? <YStack pb="$3">{note}</YStack> : null}
+        {estimateErrorNotice ? (
+          <YStack pb="$3">{estimateErrorNotice}</YStack>
+        ) : null}
+        {balanceNotice ||
+        showSubsidyLogin ||
+        sendTxStatus.isSubsidyLoginPending ? (
+          <TxFeeSubsidyLoginNotice
+            key={currentTxUuid}
+            accountId={accountId}
+            networkId={networkId}
+            unsignedTxs={unsignedTxs}
+            transferPayload={transferPayload}
+            isTronClaim={isTronClaim}
+            loginAvailable={showSubsidyLogin}
+            balanceNotice={balanceNotice}
+            refreshFee={run}
+          />
+        ) : null}
       </YStack>
     );
   }

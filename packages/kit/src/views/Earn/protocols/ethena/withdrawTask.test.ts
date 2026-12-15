@@ -5,7 +5,6 @@ import { waitFor } from '@testing-library/react';
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
@@ -87,8 +86,7 @@ describe('Ethena withdrawal workflow plan', () => {
         },
         onSubmitted: submitted,
         waitForSwap,
-        onUnknownSwap: jest.fn(),
-        onSwapSend: jest.fn(),
+        onLateSwapBroadcast: jest.fn(),
         onObserverError: jest.fn(),
       });
       const task = createEarnWorkflowTask({
@@ -217,8 +215,7 @@ describe('Ethena withdrawal workflow plan', () => {
       },
       onSubmitted: async () => submitted,
       waitForSwap,
-      onUnknownSwap: jest.fn(),
-      onSwapSend: jest.fn(),
+      onLateSwapBroadcast: jest.fn(),
       onObserverError: jest.fn(),
     });
     await waitFor(() => expect(confirmations).toHaveLength(1));
@@ -260,8 +257,7 @@ describe('Ethena withdrawal workflow plan', () => {
       onFail,
       onSubmitted: async () => undefined,
       waitForSwap: async () => true,
-      onUnknownSwap: jest.fn(),
-      onSwapSend: jest.fn(),
+      onLateSwapBroadcast: jest.fn(),
       onObserverError: jest.fn(),
     });
     const task = createEarnWithdrawApprovalTask<
@@ -352,7 +348,7 @@ describe('Ethena withdrawal workflow plan', () => {
   });
 
   it.each([false, true])(
-    'preserves terminal failure handling after an unsafe pre-send failure (handoff=%s)',
+    'reports a failed send, and ends the withdrawal when its page closes (handoff=%s)',
     async (handoff) => {
       type INavigateParams = Parameters<
         ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
@@ -360,7 +356,7 @@ describe('Ethena withdrawal workflow plan', () => {
       let confirmation: INavigateParams | undefined;
       const onFail = jest.fn();
       const operation = runEthenaWithdrawTask({
-        taskId: 'unsafe-failure',
+        taskId: 'failed-send',
         identity,
         resumeUnstake: false,
         prepare: async () => ({
@@ -377,35 +373,35 @@ describe('Ethena withdrawal workflow plan', () => {
         verifyBeforeSend: handoff ? async () => undefined : undefined,
         onSubmitted: jest.fn(),
         waitForSwap: jest.fn(async () => true),
-        onUnknownSwap: jest.fn(),
-        onSwapSend: jest.fn(),
+        onLateSwapBroadcast: jest.fn(),
         onObserverError: jest.fn(),
         onFail,
       });
       await waitFor(() => expect(confirmation).toBeDefined());
       expect(confirmation?.onSafePreSendFail).toEqual(expect.any(Function));
-      const failure = new Error('pre-send action may have had side effects');
+      await confirmation?.onBeforeSend?.();
+      const failure = new Error('RPC error');
       confirmation?.onConfirmationFail?.(failure);
-      await expect(operation).resolves.toBe(false);
       expect(onFail).toHaveBeenCalledWith(failure);
+      confirmation?.onCancel?.();
+      await expect(operation).resolves.toBe(false);
+      expect(onFail).toHaveBeenCalledTimes(1);
     },
   );
 
   it.each([false, true])(
-    'closes a stale swap confirmation instead of resending after an unknown failure (verify=%s)',
+    'takes a Confirm pressed again on the swap after a failed send (verify=%s)',
     async (verify) => {
       type INavigateParams = Parameters<
         ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
       >[0];
       let confirmation: INavigateParams | undefined;
-      const onSwapSend = jest.fn();
-      const onUnknownSwap = jest.fn();
-      const onRetryBlocked = jest.fn();
+      const onLateSwapBroadcast = jest.fn();
       const onSubmitted = jest.fn(async () => undefined);
       const waitForSwap = jest.fn(async () => true);
       const onFail = jest.fn();
       const operation = runEthenaWithdrawTask({
-        taskId: 'stale-swap',
+        taskId: 'swap-retry',
         identity,
         resumeUnstake: false,
         prepare: async () => ({
@@ -422,32 +418,26 @@ describe('Ethena withdrawal workflow plan', () => {
         verifyBeforeSend: verify ? async () => undefined : undefined,
         onSubmitted,
         waitForSwap,
-        onUnknownSwap,
-        onSwapSend,
-        onRetryBlocked,
+        onLateSwapBroadcast,
         onObserverError: jest.fn(),
         onFail,
       });
+      let settled = false;
+      void operation.then(() => {
+        settled = true;
+      });
       await waitFor(() => expect(confirmation).toBeDefined());
       await confirmation?.onBeforeSend?.();
-      const failure = new Error('broadcast outcome unknown');
+      const failure = new Error('RPC error');
       confirmation?.onConfirmationFail?.(failure);
-      await expect(operation).resolves.toBe(false);
       expect(onFail).toHaveBeenCalledWith(failure);
-      expect(onUnknownSwap).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      expect(settled).toBe(false);
 
-      const retry = await Promise.resolve()
-        .then(() => confirmation?.onBeforeSend?.())
-        .then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-      if (!(retry instanceof BeforeSendAbortError))
-        throw new OneKeyLocalError('Expected the stale confirmation to close');
-      expect(onRetryBlocked).not.toHaveBeenCalled();
-      expect(retry.onAbort()).toBe(true);
-      expect(onRetryBlocked).toHaveBeenCalledTimes(1);
-      expect(onSwapSend).toHaveBeenCalledTimes(1);
+      // The page stayed open: its Confirm sends again
+      await expect(
+        Promise.resolve().then(() => confirmation?.onBeforeSend?.()),
+      ).resolves.toBeUndefined();
       expect(onSubmitted).not.toHaveBeenCalled();
       expect(waitForSwap).not.toHaveBeenCalled();
 
@@ -458,20 +448,19 @@ describe('Ethena withdrawal workflow plan', () => {
         networkId: identity.networkId,
         txid: 'late-swap',
       });
-      expect(onUnknownSwap).toHaveBeenLastCalledWith('late-swap');
+      expect(onLateSwapBroadcast).toHaveBeenLastCalledWith('late-swap');
     },
   );
 
-  it('closes a stale withdrawal confirmation instead of resending after an unknown failure', async () => {
+  it('takes a Confirm pressed again on the withdrawal after a failed send', async () => {
     type INavigateParams = Parameters<
       ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
     >[0];
     let confirmation: INavigateParams | undefined;
     const onUnstakeSend = jest.fn();
-    const onUnknownUnstake = jest.fn();
     const onSubmitted = jest.fn(async () => undefined);
     const operation = runEthenaWithdrawTask({
-      taskId: 'stale-unstake',
+      taskId: 'unstake-retry',
       identity,
       resumeUnstake: true,
       prepare: async () => ({
@@ -488,30 +477,38 @@ describe('Ethena withdrawal workflow plan', () => {
       verifyBeforeSend: async () => undefined,
       onSubmitted,
       waitForSwap: jest.fn(async () => true),
-      onUnknownSwap: jest.fn(),
-      onUnknownUnstake,
+      onLateSwapBroadcast: jest.fn(),
       onUnstakeSend,
-      onSwapSend: jest.fn(),
       onObserverError: jest.fn(),
       onFail: jest.fn(),
     });
     await waitFor(() => expect(confirmation).toBeDefined());
     await confirmation?.onBeforeSend?.();
     confirmation?.onConfirmationFail?.(new Error('device disconnected'));
-    await operation;
-    expect(onUnknownUnstake).toHaveBeenCalledTimes(1);
-    const retry = await Promise.resolve()
-      .then(() => confirmation?.onBeforeSend?.())
-      .then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-    if (!(retry instanceof BeforeSendAbortError))
-      throw new OneKeyLocalError('Expected the stale confirmation to close');
-    // Closing still works when the owner supplies no explanation.
-    expect(retry.onAbort()).toBe(true);
-    expect(onUnstakeSend).toHaveBeenCalledTimes(1);
-    expect(onSubmitted).not.toHaveBeenCalled();
+    await expect(
+      Promise.resolve().then(() => confirmation?.onBeforeSend?.()),
+    ).resolves.toBeUndefined();
+    expect(onUnstakeSend).toHaveBeenCalledTimes(2);
+    await Promise.resolve(
+      confirmation?.onSuccess?.([
+        {
+          signedTx: { txid: 'unstake-tx', rawTx: '0x', encodedTx: null },
+          decodedTx: {
+            accountId: identity.accountId,
+            networkId: identity.networkId,
+            txid: 'unstake-tx',
+            status: EDecodedTxStatus.Pending,
+            owner: identity.accountAddress,
+            signer: identity.accountAddress,
+            nonce: 0,
+            actions: [],
+            extraInfo: null,
+          },
+        },
+      ]),
+    );
+    await expect(operation).resolves.toBe(true);
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
   });
 
   it('carries the attempt on from the same page after a failure before sending', async () => {
@@ -519,10 +516,7 @@ describe('Ethena withdrawal workflow plan', () => {
       ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
     >[0];
     const confirmations: INavigateParams[] = [];
-    const onRetryBlocked = jest.fn();
-    const onUnknownSwap = jest.fn();
-    const onSwapSend = jest.fn();
-    const onSwapSendBlocked = jest.fn();
+    const onLateSwapBroadcast = jest.fn();
     const onFail = jest.fn();
     const submittedTx = (txid: string): ISendTxOnSuccessData[] => [
       {
@@ -558,10 +552,7 @@ describe('Ethena withdrawal workflow plan', () => {
       },
       onSubmitted: jest.fn(async () => undefined),
       waitForSwap: jest.fn(async () => true),
-      onUnknownSwap,
-      onSwapSend,
-      onSwapSendBlocked,
-      onRetryBlocked,
+      onLateSwapBroadcast,
       onObserverError: jest.fn(),
       onFail,
     });
@@ -574,7 +565,6 @@ describe('Ethena withdrawal workflow plan', () => {
     const failure = new Error('password prompt cancelled');
     swap.onSafePreSendFail?.(failure);
     expect(onFail).toHaveBeenCalledWith(failure);
-    expect(onSwapSendBlocked).toHaveBeenCalledTimes(1);
     await Promise.resolve();
     expect(settled).toBe(false);
     // Confirm again on the same page: nothing blocks it, and the swap it
@@ -586,8 +576,6 @@ describe('Ethena withdrawal workflow plan', () => {
         (error: unknown) => error,
       );
     expect(retry).toBeUndefined();
-    expect(onRetryBlocked).not.toHaveBeenCalled();
-    expect(onSwapSend).toHaveBeenCalledTimes(2);
     await Promise.resolve(swap.onSuccess?.(submittedTx('swap-tx')));
     await waitFor(() => expect(confirmations).toHaveLength(2));
     await confirmations[1].onBeforeSend?.();
@@ -595,7 +583,7 @@ describe('Ethena withdrawal workflow plan', () => {
       confirmations[1].onSuccess?.(submittedTx('unstake-tx')),
     );
     await expect(operation).resolves.toBe(true);
-    expect(onUnknownSwap).not.toHaveBeenCalled();
+    expect(onLateSwapBroadcast).not.toHaveBeenCalled();
   });
 
   it('ends an attempt whose page closes after a failure before sending', async () => {
@@ -603,7 +591,7 @@ describe('Ethena withdrawal workflow plan', () => {
       ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
     >[0];
     let confirmation: INavigateParams | undefined;
-    const onUnknownSwap = jest.fn();
+    const onLateSwapBroadcast = jest.fn();
     const onFail = jest.fn();
     const fragment = createEthenaWithdrawFragment({
       identity,
@@ -621,9 +609,7 @@ describe('Ethena withdrawal workflow plan', () => {
       },
       onSubmitted: jest.fn(async () => undefined),
       waitForSwap: jest.fn(async () => true),
-      onUnknownSwap,
-      onSwapSend: jest.fn(),
-      onSwapSendBlocked: jest.fn(),
+      onLateSwapBroadcast,
       onObserverError: jest.fn(),
       onFail,
     });
@@ -650,14 +636,14 @@ describe('Ethena withdrawal workflow plan', () => {
     confirmation?.onSafePreSendFail?.(failure);
     confirmation?.onCancel?.();
     await expect(fragment.result).resolves.toBe(false);
-    // Nothing went out, so the step ends as a pre-send failure rather than
-    // unknown, and onFail is not reported a second time on close
-    expect(onUnknownSwap).not.toHaveBeenCalled();
+    // Nothing went out, so the step ends as cancelled rather than unknown,
+    // and onFail is not reported a second time on close
+    expect(onLateSwapBroadcast).not.toHaveBeenCalled();
     expect(onFail).toHaveBeenCalledTimes(1);
     expect(onFail).toHaveBeenCalledWith(failure);
     expect(
       controller.getTask().steps.find(({ id }) => id === 'swap')?.status,
-    ).toEqual({ type: 'failed', stage: 'beforeSend' });
+    ).toEqual({ type: 'cancelled' });
   });
 
   it('cancels a swap step cleanly when closed before send starts', async () => {
@@ -665,7 +651,7 @@ describe('Ethena withdrawal workflow plan', () => {
       ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
     >[0];
     let confirmation: INavigateParams | undefined;
-    const onUnknownSwap = jest.fn();
+    const onLateSwapBroadcast = jest.fn();
     const fragment = createEthenaWithdrawFragment({
       identity,
       resumeUnstake: false,
@@ -682,8 +668,7 @@ describe('Ethena withdrawal workflow plan', () => {
       },
       onSubmitted: jest.fn(async () => undefined),
       waitForSwap: jest.fn(async () => true),
-      onUnknownSwap,
-      onSwapSend: jest.fn(),
+      onLateSwapBroadcast,
       onObserverError: jest.fn(),
       onFail: jest.fn(),
     });
@@ -707,7 +692,7 @@ describe('Ethena withdrawal workflow plan', () => {
     await waitFor(() => expect(confirmation).toBeDefined());
     confirmation?.onCancel?.();
     await expect(fragment.result).resolves.toBe(false);
-    expect(onUnknownSwap).not.toHaveBeenCalled();
+    expect(onLateSwapBroadcast).not.toHaveBeenCalled();
     expect(
       controller.getTask().steps.find(({ id }) => id === 'swap')?.status,
     ).toEqual({ type: 'cancelled' });
@@ -718,7 +703,7 @@ describe('Ethena withdrawal workflow plan', () => {
       ReturnType<typeof useSignatureConfirm>['navigationToTxConfirm']
     >[0];
     const confirmations: INavigateParams[] = [];
-    const onUnknownSwap = jest.fn();
+    const onLateSwapBroadcast = jest.fn();
     const getProtocolAdapter = createEthenaWithdrawAdapters({
       identity,
       prepare: async () => ({
@@ -734,8 +719,7 @@ describe('Ethena withdrawal workflow plan', () => {
       },
       onSubmitted: jest.fn(),
       waitForSwap: jest.fn(async () => true),
-      onUnknownSwap,
-      onSwapSend: jest.fn(),
+      onLateSwapBroadcast,
       onObserverError: jest.fn(),
       resolveResult: jest.fn(),
       rejectResult: jest.fn(),
@@ -811,7 +795,7 @@ describe('Ethena withdrawal workflow plan', () => {
         fact: expect.objectContaining({ txid: 'late-swap' }),
       }),
     );
-    expect(onUnknownSwap).toHaveBeenCalled();
+    expect(onLateSwapBroadcast).toHaveBeenCalledWith('late-swap');
     expect(confirmations).toHaveLength(1);
   });
 
@@ -838,8 +822,7 @@ describe('Ethena withdrawal workflow plan', () => {
       },
       onSubmitted: jest.fn(),
       waitForSwap: jest.fn(async () => true),
-      onUnknownSwap: jest.fn(),
-      onSwapSend: jest.fn(),
+      onLateSwapBroadcast: jest.fn(),
       onObserverError: jest.fn(),
       onLateUnstakeBroadcast,
     });
@@ -883,8 +866,7 @@ describe('Ethena withdrawal workflow plan', () => {
       navigate: async () => undefined,
       onSubmitted: async () => undefined,
       waitForSwap: async () => true,
-      onUnknownSwap: jest.fn(),
-      onSwapSend: jest.fn(),
+      onLateSwapBroadcast: jest.fn(),
       onObserverError: jest.fn(),
       resolveResult: jest.fn(),
       rejectResult: jest.fn(),

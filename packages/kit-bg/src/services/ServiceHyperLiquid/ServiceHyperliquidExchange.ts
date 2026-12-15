@@ -15,7 +15,6 @@ import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   DEFAULT_PERPS_SLIPPAGE,
   DISABLE_PERPS_WALLET_BIND,
-  type EHyperLiquidAgentName,
   PERPS_EMPTY_ADDRESS,
   PERPS_EVM_CHAIN_ID_HEX,
 } from '@onekeyhq/shared/src/consts/perp';
@@ -63,6 +62,7 @@ import {
   formatSpotPriceToValid,
   getValidPriceDecimals,
   mapTriggerOrderType,
+  parseDexCoin,
   parseSignatureToRSV,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import {
@@ -116,6 +116,7 @@ import type { IHyperLiquidSignatureRSV } from '@onekeyhq/shared/types/hyperliqui
 import { ERookieTaskType } from '@onekeyhq/shared/types/rookieGuide';
 
 import {
+  type IPerpsOrderSigner,
   perpsAbstractionModeAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountStatusAtom,
@@ -176,6 +177,7 @@ interface IOrderLogOptions {
 interface IOrderAccountGuardOptions extends IPerpsTradeAnalyticsContext {
   // Account the user confirmed; the signing client must still belong to it.
   expectedAccountAddress?: string;
+  expectedSigner?: IPerpsOrderSigner;
 }
 
 interface IAccountStatusSigningOptions {
@@ -183,7 +185,9 @@ interface IAccountStatusSigningOptions {
   checkSeq: number;
 }
 
-type IPlaceOrderRawOptions = IOrderLogOptions & IOrderAccountGuardOptions;
+type IPlaceOrderRawOptions = IOrderLogOptions &
+  IOrderAccountGuardOptions &
+  Pick<IOrderOpenParams, 'reviewedMarket'>;
 
 interface IOrderAssetPrecision {
   szDecimals: number;
@@ -220,6 +224,10 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
   // The signer can be an agent; order guards must compare the user it serves.
   private _userAddress: string | null = null;
+
+  private _userAccountId?: string;
+
+  private _agentName?: string;
 
   private _exchangeClient: ExchangeClient | null = null;
 
@@ -449,6 +457,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     userAccountId?: string;
     agentCredential?: IHyperLiquidAgentCredentialInfo;
     checkSeq?: number;
+    assertBeforeSign?: (signerAddress: string) => void;
+    verifyAgentApproval?: (name: string) => Promise<void>;
   }): Promise<void> {
     try {
       const { hyperliquidBuilderAddress, hyperliquidMaxBuilderFee } =
@@ -459,57 +469,102 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         );
       }
 
-      const transport = new HttpTransport();
+      const { userAccountId, userAddress, agentCredential, checkSeq } = params;
+      if (
+        agentCredential &&
+        agentCredential.userAddress.toLowerCase() !== userAddress.toLowerCase()
+      ) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.perp_agent_signer_mismatch__msg,
+          }),
+        );
+      }
+      const isCurrent = () =>
+        checkSeq === undefined ||
+        this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
+          checkSeq,
+        );
+      if (!isCurrent()) return;
+      const builderFeeInfo =
+        hyperliquidBuilderAddress &&
+        isNumber(hyperliquidMaxBuilderFee) &&
+        !Number.isNaN(hyperliquidMaxBuilderFee)
+          ? {
+              b: hyperliquidBuilderAddress.toLowerCase() as IHex,
+              f: hyperliquidMaxBuilderFee,
+            }
+          : undefined;
+
+      // Keep in-flight signatures valid across a passive refresh. A different
+      // wallet record, signing mode or agent must still replace the client.
+      if (
+        !params.assertBeforeSign &&
+        !params.verifyAgentApproval &&
+        this._exchangeClient &&
+        this._userAccountId === userAccountId &&
+        this._userAddress?.toLowerCase() === userAddress.toLowerCase() &&
+        this._agentName === agentCredential?.agentName &&
+        this._account?.toLowerCase() ===
+          (agentCredential?.agentAddress ?? userAddress).toLowerCase()
+      ) {
+        this._builderFeeInfo = builderFeeInfo;
+        return;
+      }
 
       let wallet: WalletHyperliquidProxy | WalletHyperliquidOnekey;
       let account: string;
+      const assertCurrentSigner = (address: string) => {
+        if (this._wallet !== wallet) {
+          throw new OneKeyLocalError(
+            appLocale.intl.formatMessage({
+              id: ETranslations.active_trading_account_changed__msg,
+            }),
+          );
+        }
+        if (userAccountId) {
+          this.assertCurrentAccount(userAccountId, userAddress);
+        } else {
+          this._assertSelectedAccountAddress(userAddress);
+        }
+        params.assertBeforeSign?.(address);
+      };
 
-      if (params.userAccountId) {
+      if (userAccountId && !agentCredential) {
         wallet =
           await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
-            userAccountId: params.userAccountId,
-            expectedUserAddress: params.userAddress,
+            userAccountId,
+            expectedUserAddress: userAddress,
+            assertBeforeSign: assertCurrentSigner,
+            verifyAgentApproval: params.verifyAgentApproval,
           });
-        account = params.userAddress;
+        account = userAddress;
       } else {
         const proxyWallet =
           await this.backgroundApi.serviceHyperliquidWallet.getProxyWallet({
-            agentCredential: params.agentCredential,
+            agentCredential,
+            assertBeforeSign: assertCurrentSigner,
           });
         wallet = proxyWallet.wallet;
         account = proxyWallet.address;
       }
 
       // A newer account check can finish while either wallet is being prepared.
-      if (
-        params.checkSeq !== undefined &&
-        !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
-          params.checkSeq,
-        )
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
 
-      if (
-        hyperliquidBuilderAddress &&
-        !Number.isNaN(hyperliquidMaxBuilderFee) &&
-        isNumber(hyperliquidMaxBuilderFee)
-      ) {
-        this._builderFeeInfo = {
-          b: hyperliquidBuilderAddress.toLowerCase() as `0x${string}`,
-          f: hyperliquidMaxBuilderFee,
-        };
-      }
+      this._builderFeeInfo = builderFeeInfo;
       this._exchangeClient = this._createLoggedExchangeClient(
         new ExchangeClient({
-          transport,
+          transport: new HttpTransport(),
           wallet,
           signatureChainId: PERPS_EVM_CHAIN_ID_HEX,
         }),
       );
 
       this._account = account;
-      this._userAddress = params.userAddress;
+      this._userAddress = userAddress;
+      this._userAccountId = userAccountId;
+      this._agentName = agentCredential?.agentName;
       this._wallet = wallet;
     } catch (error) {
       throw new OneKeyLocalError(
@@ -518,39 +573,48 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
-  /**
-   * Check if agent is ready based on local status only
-   */
-  private async _ensureAgentReady(): Promise<boolean> {
-    const accountStatus = await perpsActiveAccountStatusAtom.get();
-    const isAtomReady = Boolean(
-      accountStatus?.details?.agentOk && accountStatus?.canTrade,
-    );
-    if (isAtomReady) {
-      return true;
-    }
-
-    return false;
-  }
-
-  /**
-   * Get exchange client for trading operations with automatic agent authorization
-   */
   private async getExchangeClientForTrading(
-    options: IOrderAccountGuardOptions = {},
+    options: IOrderAccountGuardOptions & {
+      expectedClient?: ExchangeClient | null;
+    } = {},
   ): Promise<ExchangeClient> {
-    const isReady = await this._ensureAgentReady();
-
-    if (!isReady) {
+    const status = await perpsActiveAccountStatusAtom.get();
+    if (!status?.canTrade) {
       throw new OneKeyLocalError(
-        'Agent authorization required. Please enable trading first.',
+        appLocale.intl.formatMessage({ id: ETranslations.perp_error_enable }),
       );
     }
 
-    // Take the client and verify its owner in one synchronous step so a
-    // concurrent setup() for another account cannot swap it in between.
+    // A switch during order preparation can replace both the client and its ready status.
     const client = this.exchangeClient;
     this._assertExchangeUserAddress(options.expectedAccountAddress);
+    this._assertExchangeUserAddress(status.accountAddress ?? undefined);
+    const mainSigner =
+      this._account?.toLowerCase() === this._userAddress?.toLowerCase();
+    if (options.expectedClient !== undefined) {
+      this.assertOrderClientUnchanged(options.expectedClient);
+    }
+    // A different extension page can finish a switch before the confirming
+    // page receives the new account or mode.
+    const { expectedSigner, expectedAccountAddress } = options;
+    if (expectedSigner && expectedAccountAddress) {
+      this.assertCurrentAccount(
+        expectedSigner.accountId,
+        expectedAccountAddress,
+      );
+    }
+    if (
+      mainSigner !== (status.details?.signingMode === 'main') ||
+      (expectedSigner &&
+        (expectedSigner.accountId !== this._userAccountId ||
+          expectedSigner.mode !== status.details?.signingMode))
+    ) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
     return client;
   }
 
@@ -589,6 +653,79 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         }),
       );
     }
+  }
+
+  private async _getSubmissionLeverage(
+    user: IHex,
+    { coin, addToPosition }: NonNullable<IOrderOpenParams['reviewedMarket']>,
+    isBuy: boolean,
+  ) {
+    if (addToPosition) {
+      // One venue snapshot binds the position direction and its leverage.
+      const state = await hyperLiquidApiClients.infoClient.clearinghouseState({
+        user,
+        dex: parseDexCoin(coin).dexLabel,
+      });
+      const position = state.assetPositions.find(
+        (item) => item.position.coin === coin,
+      )?.position;
+      const size = new BigNumber(position?.szi ?? '0');
+      if (!position || !size.isFinite() || !(isBuy ? size.gt(0) : size.lt(0))) {
+        throw new OneKeyLocalError(
+          appLocale.intl.formatMessage({
+            id: ETranslations.position_or_account_changed__msg,
+          }),
+        );
+      }
+      return position.leverage;
+    }
+    const data =
+      await this.backgroundApi.serviceHyperliquid.getActiveAssetDataByCoin({
+        coin,
+        user,
+      });
+    return data?.user?.toLowerCase() === user.toLowerCase() &&
+      data.coin === coin
+      ? data.leverage
+      : undefined;
+  }
+
+  private async _assertReviewedMarket(
+    order: IOrderParams | undefined,
+    owner: string | undefined,
+    reviewed: IOrderOpenParams['reviewedMarket'],
+  ) {
+    const { accountAddress } = jotaiDefaultStore.get(
+      perpsActiveAccountAtom.atom(),
+    );
+    if (
+      order &&
+      reviewed &&
+      accountAddress &&
+      owner?.toLowerCase() === accountAddress.toLowerCase()
+    ) {
+      const meta = await this.backgroundApi.serviceHyperliquid.getSymbolMeta({
+        coin: reviewed.coin,
+      });
+      if (meta && !meta.isSpot && meta.assetId === order.a) {
+        const leverage = await this._getSubmissionLeverage(
+          accountAddress,
+          reviewed,
+          order.b,
+        );
+        if (
+          leverage?.type === reviewed.leverage.type &&
+          leverage.value === reviewed.leverage.value
+        ) {
+          return;
+        }
+      }
+    }
+    throw new OneKeyLocalError(
+      appLocale.intl.formatMessage({
+        id: ETranslations.target_market_data_changed__msg,
+      }),
+    );
   }
 
   @backgroundMethod()
@@ -1009,7 +1146,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
   @backgroundMethod()
   async removeAgent(
-    params: { agentName: EHyperLiquidAgentName | undefined },
+    params: Pick<IAgentApprovalRequest, 'agentName'>,
     options?: IAccountStatusSigningOptions,
   ) {
     await this.checkAccountCanTrade();
@@ -1076,6 +1213,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     },
     options: IPlaceOrderRawOptions = {},
   ): Promise<IOrderResponse> {
+    const expectedClient = this._exchangeClient;
     const expectedAccountAddress =
       await this._resolveExpectedAccountAddress(options);
     await this.checkAccountCanTrade();
@@ -1095,6 +1233,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     );
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
+      expectedClient,
     });
     const requestPayload: IHyperLiquidOrderRequestPayload = {
       orders: formattedOrders,
@@ -1108,6 +1248,13 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     );
     const firstTimePayload =
       typeof isFirstTime === 'boolean' ? { isFirstTime } : {};
+    if (options.action === 'orderOpen' && options.tradingUiMode === 'simple') {
+      await this._assertReviewedMarket(
+        orders[0],
+        options.expectedAccountAddress,
+        options.reviewedMarket,
+      );
+    }
     const startedAt = Date.now();
     this._assertExchangeUserAddress(expectedAccountAddress);
     this._assertSelectedAccountAddress(options.expectedAccountAddress);
@@ -1169,6 +1316,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   async dispose(): Promise<void> {
     this._account = null;
     this._userAddress = null;
+    this._userAccountId = undefined;
+    this._agentName = undefined;
     this._exchangeClient = null;
     this._builderFeeInfo = undefined;
     this._wallet = null;
@@ -1185,9 +1334,21 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
+  private assertOrderClientUnchanged(client: ExchangeClient | null) {
+    if (this._exchangeClient !== client) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
+  }
+
   @backgroundMethod()
   async placeOrder(params: IPlaceOrderParams): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     try {
       const price = params.limitPx || '0';
 
@@ -1238,10 +1399,15 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeScaleOrder(
-    params: IPlaceScaleOrderParams,
-  ): Promise<IOrderResponse> {
+  async placeScaleOrder({
+    expectedAccountAddress,
+    expectedSigner,
+    ...params
+  }: IPlaceScaleOrderParams &
+    IOrderAccountGuardOptions): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     if (!this._account) {
       throw new OneKeyLocalError(
         'Exchange client not setup. Call setup() first.',
@@ -1291,6 +1457,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'multiOrder',
+          expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             orderCount: orders.length,
@@ -1323,8 +1491,14 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeSpotOrder(params: ISpotOrderParams): Promise<IOrderResponse> {
+  async placeSpotOrder({
+    expectedAccountAddress,
+    expectedSigner,
+    ...params
+  }: ISpotOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     if (
       typeof params.assetId !== 'number' ||
       params.assetId < SPOT_ASSET_ID_OFFSET
@@ -1363,6 +1537,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'placeSpotOrder',
+          expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             isMarket,
@@ -1380,10 +1556,16 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
   @backgroundMethod()
   async orderOpen(
-    params: IOrderOpenParams,
+    {
+      expectedAccountAddress,
+      expectedSigner,
+      ...params
+    }: IOrderOpenParams & IOrderAccountGuardOptions,
     options: IOrderAccountGuardOptions = {},
   ): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     try {
       const isMarket = params.type === 'market';
 
@@ -1472,9 +1654,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'orderOpen',
+          reviewedMarket: params.reviewedMarket,
           tradingUiMode: params.tradingUiMode ?? 'pro',
           expectedAccountAddress:
-            options.expectedAccountAddress ?? params.expectedAccountAddress,
+            options.expectedAccountAddress ?? expectedAccountAddress,
+          expectedSigner: options.expectedSigner ?? expectedSigner,
           originalParams: params,
           extra: {
             hasTp: Boolean(params.tpTriggerPx),
@@ -1495,8 +1679,14 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async orderTrigger(params: ITriggerOrderParams): Promise<IOrderResponse> {
+  async orderTrigger({
+    expectedAccountAddress,
+    expectedSigner,
+    ...params
+  }: ITriggerOrderParams & IOrderAccountGuardOptions): Promise<IOrderResponse> {
+    const client = this._exchangeClient;
     await this.checkAccountCanTrade();
+    this.assertOrderClientUnchanged(client);
     try {
       const { isMarket } = mapTriggerOrderType(params.triggerOrderType);
       const { tpsl } = params;
@@ -1553,6 +1743,8 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           action: 'orderTrigger',
+          expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             triggerOrderType: params.triggerOrderType,
@@ -1619,6 +1811,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         {
           action: 'ordersClose',
           expectedAccountAddress,
+          expectedSigner: options.expectedSigner,
           tradingUiMode: options.tradingUiMode ?? 'pro',
           originalParams: params,
           extra: { orderCount: ordersParam.length },
@@ -1652,6 +1845,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
     });
     const requestPayload = buildHyperliquidModifyRequest({
       oid: params.oid,
@@ -1724,6 +1918,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
     });
     const requestPayload = { cancels: cancelParams };
     const context = await this._buildLogContext();
@@ -1763,9 +1958,13 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeTwapOrder(
-    params: IPlaceTwapOrderParams,
-  ): Promise<ITwapOrderResponse> {
+  async placeTwapOrder({
+    expectedAccountAddress,
+    expectedSigner,
+    ...params
+  }: IPlaceTwapOrderParams &
+    IOrderAccountGuardOptions): Promise<ITwapOrderResponse> {
+    const expectedClient = this._exchangeClient;
     await this.checkAccountCanTrade();
 
     const precisionMap = await this._getOrderAssetPrecisionMap([
@@ -1887,7 +2086,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
             s: stopPrice ?? null,
           }
         : undefined;
-    const client = await this.getExchangeClientForTrading();
+    const client = await this.getExchangeClientForTrading({
+      expectedAccountAddress,
+      expectedSigner,
+      expectedClient,
+    });
     const requestPayload = {
       twap: {
         assetId: params.assetId,
@@ -1953,6 +2156,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
 
     const client = await this.getExchangeClientForTrading({
       expectedAccountAddress,
+      expectedSigner: options.expectedSigner,
     });
     const context = await this._buildLogContext();
     const requestPayload = {
@@ -2040,9 +2244,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async placeOrderByCoin(
-    params: IPlaceOrderByCoinParams,
-  ): Promise<IOrderResponse> {
+  async placeOrderByCoin({
+    expectedSigner,
+    ...params
+  }: IPlaceOrderByCoinParams &
+    IOrderAccountGuardOptions): Promise<IOrderResponse> {
     const activeAccount = await perpsActiveAccountAtom.get();
     if (
       !activeAccount?.accountAddress ||
@@ -2079,7 +2285,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         params,
         assetId: symbolMeta.assetId,
       }),
-      { expectedAccountAddress: params.expectedAccountAddress },
+      { expectedAccountAddress: params.expectedAccountAddress, expectedSigner },
     );
   }
 
@@ -2098,6 +2304,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     alwaysPlace?: true;
     expiresAfter?: number;
     expectedAccountAddress?: string;
+    expectedSigner?: IPerpsOrderSigner;
   }): Promise<IModifyResponse> {
     const symbolMeta =
       await this.backgroundApi.serviceHyperliquid.getSymbolMeta({
@@ -2148,6 +2355,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
         {
           expectedAccountAddress: params.expectedAccountAddress,
+          expectedSigner: params.expectedSigner,
           tradingUiMode: params.tradingUiMode,
         },
       );
@@ -2167,6 +2375,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       },
       {
         expectedAccountAddress: params.expectedAccountAddress,
+        expectedSigner: params.expectedSigner,
         tradingUiMode: params.tradingUiMode,
         expiresAfter: params.expiresAfter,
       },
@@ -2174,9 +2383,11 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
   }
 
   @backgroundMethod()
-  async setPositionTpsl(
-    params: IPositionTpslOrderParams,
-  ): Promise<IOrderResponse> {
+  async setPositionTpsl({
+    expectedSigner,
+    ...params
+  }: IPositionTpslOrderParams &
+    IOrderAccountGuardOptions): Promise<IOrderResponse> {
     await this.checkAccountCanTrade();
     try {
       const activeAccount = await perpsActiveAccountAtom.get();
@@ -2266,6 +2477,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
           action: 'setPositionTpsl',
           tradingUiMode: params.tradingUiMode ?? 'pro',
           expectedAccountAddress: params.expectedAccountAddress,
+          expectedSigner,
           originalParams: params,
           extra: {
             hasTp: Boolean(tpTriggerPx),
@@ -2284,6 +2496,23 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     }
   }
 
+  assertCurrentAccount(accountId: string, address: string, checkSeq?: number) {
+    const active = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+    const { serviceHyperliquid } = this.backgroundApi;
+    if (
+      active.accountId !== accountId ||
+      active.accountAddress?.toLowerCase() !== address.toLowerCase() ||
+      (checkSeq !== undefined &&
+        !serviceHyperliquid.isAccountStatusCheckCurrent(checkSeq))
+    ) {
+      throw new OneKeyLocalError(
+        appLocale.intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      );
+    }
+  }
+
   @backgroundMethod()
   async setAbstractionWithUserWallet(params: {
     userAccountId: string;
@@ -2292,27 +2521,9 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
     abstraction: 'disabled' | 'unifiedAccount' | 'portfolioMargin';
   }): Promise<void> {
     await this.checkAccountCanTrade();
-    const { checkSeq } = params;
-    const assertCurrentAccount = (signingSeq?: number) => {
-      const activeAccount = jotaiDefaultStore.get(
-        perpsActiveAccountAtom.atom(),
-      );
-      if (
-        (signingSeq !== undefined &&
-          !this.backgroundApi.serviceHyperliquid.isAccountStatusCheckCurrent(
-            signingSeq,
-          )) ||
-        activeAccount.accountId !== params.userAccountId ||
-        activeAccount.accountAddress?.toLowerCase() !==
-          params.userAddress.toLowerCase()
-      ) {
-        throw new OneKeyLocalError(
-          appLocale.intl.formatMessage({
-            id: ETranslations.active_trading_account_changed__msg,
-          }),
-        );
-      }
-    };
+    const { checkSeq, userAccountId, userAddress } = params;
+    const assertCurrentAccount = (signingSeq?: number) =>
+      this.assertCurrentAccount(userAccountId, userAddress, signingSeq);
     const wallet =
       await this.backgroundApi.serviceHyperliquidWallet.getOnekeyWallet({
         userAccountId: params.userAccountId,

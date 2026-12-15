@@ -392,7 +392,8 @@ it('records late external acceptance only for the current attempt without advanc
   expect(task).toBe(completed);
 });
 
-it('only advances an unknown approval to its explicitly bound allowance check', () => {
+// Sent with no hash to follow: the allowance says whether it landed
+it('only advances a hash-less approval to its explicitly bound allowance check', () => {
   let task = createEarnWorkflowTask({
     taskId: 'task',
     identity,
@@ -440,10 +441,7 @@ it('only advances an unknown approval to its explicitly bound allowance check', 
   ).toBe(pending);
   task = reduceEarnWorkflowTask(task, event('approve', 'a1', success));
   expect(task.currentStepIndex).toBe(1);
-  expect(task.steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  expect(task.steps[0].status).toEqual({ type: 'cancelled' });
   expect(task.steps[1].status.type).toBe('ready');
   expect(task.steps[2].status.type).toBe('waiting');
   expect(reduceEarnWorkflowTask(task, event('approve', 'a1', success))).toBe(

@@ -1,6 +1,8 @@
 import { isNil } from 'lodash';
 
 import {
+  BtcFreshAddressSyncError,
+  EBtcFreshAddressSyncFailure,
   getLocalUsedAddressFromLocalPendingTxs,
   transformAddress,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc/fresh-address';
@@ -24,6 +26,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
@@ -147,7 +150,7 @@ class ServiceFreshAddress extends ServiceBase {
           excludeEmptyAccount: true,
         },
       );
-    const syncTasks =
+    const syncParams =
       btcAccounts.networkAccounts
         ?.filter(
           (account) =>
@@ -158,14 +161,29 @@ class ServiceFreshAddress extends ServiceBase {
               enableBTCFreshAddress,
             }),
         )
-        .map((account) =>
-          this.syncBTCFreshAddress({
-            networkId: btcAccounts.network.id,
-            accountId: account.account?.id ?? '',
-            deriveType: account.deriveType,
-          }),
-        ) ?? [];
-    await Promise.allSettled(syncTasks);
+        .map((account) => ({
+          networkId: btcAccounts.network.id,
+          accountId: account.account?.id ?? '',
+          deriveType: account.deriveType,
+        })) ?? [];
+    const syncResults = await Promise.allSettled(
+      syncParams.map((params) => this.syncBTCFreshAddress(params)),
+    );
+    // One derive type failing must not stop the others, but it has to leave a
+    // trace: a silently skipped account keeps handing out its first address.
+    syncResults.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        // Log the allowlisted reason only: a raw error message can carry the
+        // account xpub or addresses into exported diagnostics.
+        defaultLogger.account.account.btcFreshAddressSyncFailed({
+          ...syncParams[index],
+          failureCode:
+            result.reason instanceof BtcFreshAddressSyncError
+              ? result.reason.failure
+              : EBtcFreshAddressSyncFailure.Unknown,
+        });
+      }
+    });
   }
 
   @backgroundMethod()
@@ -184,11 +202,17 @@ class ServiceFreshAddress extends ServiceBase {
     if (!account) {
       return;
     }
-    if (!account?.xpub || !account?.xpubSegwit) {
-      throw new OneKeyLocalError('Account xpub not found');
-    }
+    // `xpub` derives the addresses for every derive type. `xpubSegwit` is only
+    // the cache key of Taproot accounts, so it is required for BIP86 alone:
+    // hardware accounts created by app <= v4.0.0 store `xpub` only.
     const xpubForMeta =
       deriveType === 'BIP86' ? account.xpubSegwit : account.xpub;
+    if (!account.xpub || !xpubForMeta) {
+      throw new BtcFreshAddressSyncError(
+        EBtcFreshAddressSyncFailure.AccountXpubNotFound,
+        'Account xpub not found',
+      );
+    }
     const btcFreshAddressMetaRecord =
       (await this.backgroundApi.simpleDb.btcFreshAddressMeta.getRecord({
         networkId,
@@ -301,23 +325,32 @@ class ServiceFreshAddress extends ServiceBase {
     const network = await vault.getBtcForkNetwork();
     const { encoding } = await vault.validateAddress(account.address);
     if (!encoding) {
-      throw new OneKeyLocalError('Invalid account address');
+      throw new BtcFreshAddressSyncError(
+        EBtcFreshAddressSyncFailure.AccountAddressInvalid,
+        'Invalid account address',
+      );
     }
     const derivedInfos = await transformAddress({
       network,
       xpub: account.xpub,
+      accountPath: account.path,
       addressEncoding: encoding,
       derivedInfos: accountDetailsWithXpubDerivedTokens.xpubDerivedTokens,
       localUsedAddressesMap,
     });
     if (derivedInfos) {
+      const xpubForCache =
+        encoding === EAddressEncodings.P2TR ? account.xpubSegwit : account.xpub;
+      if (!xpubForCache) {
+        throw new BtcFreshAddressSyncError(
+          EBtcFreshAddressSyncFailure.AccountXpubNotFound,
+          'Account xpub not found',
+        );
+      }
       await this.backgroundApi.simpleDb.btcFreshAddress.updateBTCFreshAddresses(
         {
           networkId,
-          xpubSegwit:
-            encoding === EAddressEncodings.P2TR
-              ? account.xpubSegwit
-              : account.xpub,
+          xpubSegwit: xpubForCache,
           value: derivedInfos,
         },
       );

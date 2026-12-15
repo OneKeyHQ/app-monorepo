@@ -41,6 +41,33 @@ describe('stock K-line requests', () => {
     },
   );
 
+  it.each([
+    ['1H', { interval: '1hour', period: '1d' }],
+    ['4H', { interval: '4hour' }],
+  ])(
+    'requests %s with the backend candle interval intact',
+    async (interval, query) => {
+      serviceMarketV2Mock.fetchMarketStockChart.mockResolvedValue({
+        stockId: 'AAPL',
+        currency: 'USD',
+        points: [],
+      });
+      const from = 1_796_608_800;
+      const to = from + 24 * 60 * 60;
+
+      await fetchMarketStockKLineData({
+        interval,
+        stockId: 'AAPL',
+        timeFrom: from,
+        timeTo: to,
+      });
+
+      expect(
+        serviceMarketV2Mock.fetchMarketStockChart.mock.calls,
+      ).toStrictEqual([[{ stockId: 'AAPL', from, to, ...query }]]);
+    },
+  );
+
   it('requests seconds-based history and preserves backend OHLCV without aggregating it', async () => {
     const first = { o: 1, h: 4, l: 0, c: 3, v: 10, t: 1_786_041_000 };
     const second = { o: 3, h: 5, l: 2, c: 4, v: 20, t: 1_786_041_300 };
@@ -62,7 +89,15 @@ describe('stock K-line requests', () => {
       timeTo: second.t,
     });
     expect(serviceMarketV2Mock.fetchMarketStockChart.mock.calls).toEqual([
-      [{ stockId: 'AAPL', interval: '5min', from: first.t, to: second.t }],
+      [
+        {
+          stockId: 'AAPL',
+          interval: '5min',
+          period: '1d',
+          from: first.t,
+          to: second.t,
+        },
+      ],
     ]);
     expect(result).toEqual({
       pointType: 'ohlc',
@@ -106,7 +141,13 @@ describe('stock K-line requests', () => {
       timeTo: from - 1,
     });
     expect(serviceMarketV2Mock.fetchMarketStockChart.mock.calls[1]).toEqual([
-      { stockId: 'AAPL', interval: '1min', from: from - 3600, to: from - 1 },
+      {
+        stockId: 'AAPL',
+        interval: '1min',
+        period: '1d',
+        from: from - 3600,
+        to: from - 1,
+      },
     ]);
   });
 });

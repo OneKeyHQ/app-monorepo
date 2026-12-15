@@ -91,6 +91,7 @@ export interface IInpageProviderWebViewProps
    * @default false
    */
   allowFileAccess?: boolean;
+  oneKeyWebEmbedAssets?: boolean;
   /** @platform ios
    * @description URL string that specifies the directory WKWebView can read from when loading local file URLs.
    */

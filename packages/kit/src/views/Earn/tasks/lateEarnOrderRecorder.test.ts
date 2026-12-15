@@ -225,9 +225,11 @@ it.each([
   expect(mockAddOrder).toHaveBeenCalledTimes(2);
 });
 
+// An order on record here is recorded, whatever the server answered to its
+// first report: it is told again when the transaction settles (QA 087, 110)
 it.each([
-  [{ localStatus: 'saved', remoteStatus: 'failed' }, 'remoteUnknown'],
-  [{ localStatus: 'saved', remoteStatus: 'pending' }, 'remoteUnknown'],
+  [{ localStatus: 'saved', remoteStatus: 'failed' }, 'synced'],
+  [{ localStatus: 'saved', remoteStatus: 'pending' }, 'synced'],
   [{ localStatus: 'superseded', remoteStatus: 'skipped' }, 'superseded'],
 ] as const)(
   'retains the outcome %s without another remote request',

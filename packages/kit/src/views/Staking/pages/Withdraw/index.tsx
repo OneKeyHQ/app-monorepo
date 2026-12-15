@@ -9,7 +9,6 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { EarnFundingUnknownNotice } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -31,7 +30,7 @@ import {
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnWithdrawForm } from '../../components/EarnProtocolForms/Withdraw';
-import { useWithdrawSendHold } from '../../earnWithdrawTask/useWithdrawSendHold';
+import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
 import { useEarnWithdrawAssets } from '../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../hooks/useUniversalHooks';
 import { resolveStakeTokenAddress } from '../../utils/utils';
@@ -71,8 +70,10 @@ const WithdrawPage = () => {
 
   const providerName = protocolInfo?.provider || provider || '';
   const isCancelWithdrawal = withdrawType === 'cancel';
+  const protocol = getEarnProtocol(providerName);
+  const vaultShares = protocol.getWithdrawShareSource() === 'vault';
   const amountUnit =
-    getEarnProtocol(providerName).getWithdrawAmountUnit() === 'shares'
+    protocol.getWithdrawAmountUnit() === 'shares' && !isCancelWithdrawal
       ? 'shares'
       : undefined;
   const shareInput = useMemo(
@@ -109,20 +110,16 @@ const WithdrawPage = () => {
     ? String(effectiveTokenInfo.price)
     : '0';
   const vault = protocolInfo?.vault || '';
-  // A withdrawal of this position whose send may be out holds it (WD-FOREIGN-3)
-  const withdrawHold = useWithdrawSendHold({
-    accountId,
-    networkId,
-    provider: providerName,
-    vault,
-  });
   const actionTag = protocolInfo?.stakeTag || '';
   const appNavigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isPhoneWithdraw = useIsEarnPhoneWithdraw();
   // An order's withdrawal (Everstake, Stakefish) ends on the withdraw done
-  // view, its tokens waiting to be claimed (STAKE-04). Babylon's early
-  // withdrawal and a cancellation keep closing at once
+  // view on wide desktop and once the phone withdraw sheet ships (STAKE-04).
+  // Babylon's early withdrawal, cancellations, and legacy phone/narrow flows
+  // keep closing at once
   const showsDone =
+    (isEarnDesktopDesign || isPhoneWithdraw) &&
     fromPage === EModalStakingRoutes.WithdrawOptions &&
     !isCancelWithdrawal &&
     getEarnProtocol(providerName).getWithdrawOrderPresentation() !==
@@ -155,8 +152,7 @@ const WithdrawPage = () => {
   });
   const { assets, selectedAsset, selectAsset, status, retry } =
     useEarnWithdrawAssets({
-      enabled:
-        !isCancelWithdrawal && amountUnit === 'shares' && shareInput.ready,
+      enabled: !vaultShares && amountUnit === 'shares' && shareInput.ready,
       accountId,
       networkId,
       provider: providerName,
@@ -165,9 +161,10 @@ const WithdrawPage = () => {
     });
   const outputTokenAddress = resolveStakeTokenAddress(selectedAsset?.info);
   const withdrawAssetsReady =
-    isCancelWithdrawal ||
     amountUnit !== 'shares' ||
-    Boolean(shareInput.ready && requestSymbol && selectedAsset?.info);
+    Boolean(
+      shareInput.ready && requestSymbol && (vaultShares || selectedAsset?.info),
+    );
 
   const handleOpenReceiveTokenSelector = useCallback(() => {
     if (!accountId || !requestSymbol || !withdrawAssetsReady) return;
@@ -226,6 +223,7 @@ const WithdrawPage = () => {
     const withdrawApprove = protocolInfo?.withdrawApprove;
     if (
       isCancelWithdrawal ||
+      vaultShares ||
       !withdrawApprove?.tokenAddress ||
       !token ||
       (amountUnit === 'shares' && !shareInput.ready)
@@ -248,6 +246,7 @@ const WithdrawPage = () => {
   }, [
     amountUnit,
     isCancelWithdrawal,
+    vaultShares,
     protocolInfo?.protocolInputDecimals,
     protocolInfo?.withdrawApprove,
     shareInput.ready,
@@ -321,7 +320,7 @@ const WithdrawPage = () => {
       taskAccountAddress?: string;
       workflowHandoff?: IUniversalWithdrawWorkflowHandoff;
     }) => {
-      if (amountUnit === 'shares' && !withdrawAssetsReady) return false;
+      if (!withdrawAssetsReady) return false;
       withdrawAbortRef.current?.abort();
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
@@ -517,12 +516,7 @@ const WithdrawPage = () => {
           tokenSymbol={tokenSymbol}
           requestSymbol={requestSymbol}
           amountUnit={amountUnit}
-          isDisabled={!withdrawAssetsReady || withdrawHold.isBlocked}
-          beforeFooter={
-            withdrawHold.notice ? (
-              <EarnFundingUnknownNotice {...withdrawHold.notice} />
-            ) : null
-          }
+          isDisabled={!withdrawAssetsReady}
           withdrawAssetsReady={withdrawAssetsReady}
           withdrawAssetsStatus={status}
           onRetryWithdrawAssets={() => void retry()}

@@ -12,6 +12,13 @@ import {
 import type { IKeyOfIcons, ISelectItem } from '@onekeyhq/components';
 import type { IMarketPriceSource } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import {
+  EUSMarketSessionKey,
+  getUSMarketTradingHours,
+} from '@onekeyhq/shared/src/utils/tradingHoursUtils';
+import type { IMarketStockTradingHours } from '@onekeyhq/shared/types/marketV2';
+
+import { useMarketBasicConfig } from '../../../hooks/useMarketBasicConfig';
 
 import {
   type IStockSimpleChartRange,
@@ -21,28 +28,21 @@ import {
   STOCK_SHARE_TRADING_DAY_SIMPLE_CHART_RANGES,
   STOCK_SIMPLE_CHART_SESSIONS,
   TOKEN_SIMPLE_CHART_RANGES,
+  getStockSimpleChartSessionWindow,
   resolveStockSimpleChartDefaultSelection,
   resolveStockSimpleChartRangeForPriceMode,
 } from './stockSimpleChartData';
 
 const SESSION_LABEL_IDS: Record<IStockSimpleChartSession, ETranslations> = {
+  overnight: ETranslations.trading_hours_overnight,
   preMarket: ETranslations.trading_hours_pre_market,
   regular: ETranslations.trading_hours_regular_market,
   postMarket: ETranslations.trading_hours_post_market,
   fullHours: ETranslations.market_chart_all_sessions__title,
 };
 
-// US listing hours in Eastern Time, which is how the sessions are defined.
-const SESSION_HOURS: Record<IStockSimpleChartSession, string> = {
-  preMarket: '04:00 – 09:30 ET',
-  regular: '09:30 – 16:00 ET',
-  postMarket: '16:00 – 20:00 ET',
-  fullHours: '04:00 – 20:00 ET',
-};
-
-// The first three match the market status badge, so a session reads the same
-// here as it does beside the quote.
 const SESSION_ICONS: Record<IStockSimpleChartSession, IKeyOfIcons> = {
+  overnight: 'MoonOutline',
   preMarket: 'SunriseOutline',
   regular: 'SunOutline',
   postMarket: 'SunDownOutline',
@@ -54,6 +54,27 @@ const STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION: IStockSimpleChartSelection = {
   range: '1D',
   lastSession: 'fullHours',
 };
+
+// The mobile chart remounts when switching to Pro or re-entering a stock page.
+const stockChartSelections = new Map<string, IStockSimpleChartSelection>();
+
+type IStockChartEntry = {
+  stockId?: string;
+  enteredAt: number;
+  marketSession?: string;
+  selection?: IStockSimpleChartSelection;
+};
+
+function createStockChartEntry(
+  stockId?: string,
+  enteredAt = Date.now(),
+): IStockChartEntry {
+  return {
+    stockId,
+    enteredAt,
+    selection: stockId ? stockChartSelections.get(stockId) : undefined,
+  };
+}
 
 function isStockSimpleChartSession(
   value: string,
@@ -72,18 +93,48 @@ export function useStockSimpleChartSelection(
   marketSession?: string,
   // Whether the listing has trading sessions (US listings only so far).
   sessionsSupported = true,
+  stockId?: string,
+  quoteRequestedAt?: number,
+  stockEnteredAt?: number,
 ) {
   const showsSessions = priceMode === 'share' && sessionsSupported;
-  // Unset until the user picks: the default then follows the market, so a page
-  // left open across the regular open moves on from pre-market by itself.
-  const [pickedSelection, setPickedSelection] =
-    useState<IStockSimpleChartSelection>();
-  // The default follows the listing, not the price mode: a range picked on the
-  // token price still carries the session the share price would open on.
+  const { basicConfig } = useMarketBasicConfig({ enabled: sessionsSupported });
+  const tradingHours = basicConfig?.stockTradingHours?.US;
+  const [storedEntry, setStockEntry] = useState(() =>
+    createStockChartEntry(stockId, stockEnteredAt),
+  );
+  const entry =
+    storedEntry.stockId === stockId
+      ? storedEntry
+      : createStockChartEntry(stockId, stockEnteredAt);
+  let entryMarketSession = entry.marketSession;
+  if (entryMarketSession === undefined && sessionsSupported) {
+    const schedule = getUSMarketTradingHours(
+      new Date(entry.enteredAt),
+      tradingHours,
+    );
+    if (schedule) {
+      entryMarketSession =
+        schedule.activeRow === EUSMarketSessionKey.Overnight
+          ? 'OVERNIGHT'
+          : 'CLOSED';
+    } else if (
+      // Cached stock detail may have been fetched before this entry.
+      quoteRequestedAt !== undefined &&
+      quoteRequestedAt >= entry.enteredAt
+    ) {
+      entryMarketSession = marketSession;
+    }
+  }
+  if (entry !== storedEntry || entryMarketSession !== entry.marketSession) {
+    setStockEntry({ ...entry, marketSession: entryMarketSession });
+  }
   const selection =
-    pickedSelection ??
+    entry.selection ??
     (sessionsSupported
-      ? resolveStockSimpleChartDefaultSelection({ marketSession })
+      ? resolveStockSimpleChartDefaultSelection({
+          marketSession: entryMarketSession,
+        })
       : STOCK_SIMPLE_CHART_TRADING_DAY_SELECTION);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
@@ -102,15 +153,32 @@ export function useStockSimpleChartSelection(
       (isShareWithoutRange ? selection.lastSession : undefined))
     : undefined;
   const range = isShareWithoutRange ? '1D' : modeRange;
-  const selectRange = useCallback((next: IStockSimpleChartRange) => {
-    setPickedSelection({
-      range: next,
-      lastSession: selectionRef.current.lastSession,
-    });
-  }, []);
-  const selectSession = useCallback((next: IStockSimpleChartSession) => {
-    setPickedSelection({ range: '1D', session: next, lastSession: next });
-  }, []);
+  const pickSelection = useCallback(
+    (next: IStockSimpleChartSelection) => {
+      setStockEntry((current) =>
+        current.stockId === stockId ? { ...current, selection: next } : current,
+      );
+      if (showsSessions && stockId) {
+        stockChartSelections.set(stockId, next);
+      }
+    },
+    [showsSessions, stockId],
+  );
+  const selectRange = useCallback(
+    (next: IStockSimpleChartRange) => {
+      pickSelection({
+        range: next,
+        lastSession: selectionRef.current.lastSession,
+      });
+    },
+    [pickSelection],
+  );
+  const selectSession = useCallback(
+    (next: IStockSimpleChartSession) => {
+      pickSelection({ range: '1D', session: next, lastSession: next });
+    },
+    [pickSelection],
+  );
   let chartRanges: readonly IStockSimpleChartRange[] =
     TOKEN_SIMPLE_CHART_RANGES;
   if (priceMode === 'share') {
@@ -124,6 +192,7 @@ export function useStockSimpleChartSelection(
     // The capsule and its sessions; ranges only otherwise.
     showsSessions,
     chartRanges,
+    tradingHours,
     // What the capsule names, drawn or not.
     capsuleSession: selection.lastSession,
     // The quick range buttons stay unselected while a session is drawn.
@@ -139,6 +208,7 @@ export function StockSimpleChartTimeRangeSelect({
   height,
   session,
   testID,
+  tradingHours,
   onSessionChange,
 }: {
   // On a touch toolbar the capsule doubles as a range button: a press while a
@@ -150,6 +220,7 @@ export function StockSimpleChartTimeRangeSelect({
   height: number;
   session?: IStockSimpleChartSession;
   testID: string;
+  tradingHours?: IMarketStockTradingHours;
   onSessionChange: (session: IStockSimpleChartSession) => void;
 }) {
   const intl = useIntl();
@@ -159,30 +230,49 @@ export function StockSimpleChartTimeRangeSelect({
     [intl],
   );
   // The ranges sit on the toolbar itself, so the list holds only sessions.
-  const items = useMemo<ISelectItem[]>(
-    () =>
-      STOCK_SIMPLE_CHART_SESSIONS.map((item) => {
-        const label = getSessionLabel(item);
-        return {
-          label,
-          // The hours ride inside the label so both lines take the sizes this
-          // list calls for rather than the Select defaults.
-          labelComponent: (
-            <YStack>
-              <SizableText size="$bodyMdMedium">{label}</SizableText>
+  const items = useMemo<ISelectItem[]>(() => {
+    const format = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tradingHours?.timeZone ?? 'America/New_York',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    return STOCK_SIMPLE_CHART_SESSIONS.map((item) => {
+      const label = getSessionLabel(item);
+      const window = getStockSimpleChartSessionWindow(tradingHours, item);
+      let hours: string | undefined;
+      if (window) {
+        const range = `${format.format(window.start * 1000)} – ${format.format(
+          window.end * 1000,
+        )} ET`;
+        hours = window.spansPreviousDay
+          ? intl.formatMessage(
+              { id: ETranslations.market_chart_session_prev_day_time__title },
+              { time: range },
+            )
+          : range;
+      }
+      return {
+        label,
+        // The hours ride inside the label so both lines take the sizes this
+        // list calls for rather than the Select defaults.
+        labelComponent: (
+          <YStack>
+            <SizableText size="$bodyMdMedium">{label}</SizableText>
+            {hours ? (
               <SizableText size="$bodySm" color="$textSubdued">
-                {SESSION_HOURS[item]}
+                {hours}
               </SizableText>
-            </YStack>
-          ),
-          leading: (
-            <Icon name={SESSION_ICONS[item]} size="$5" color="$iconSubdued" />
-          ),
-          value: item,
-        };
-      }),
-    [getSessionLabel],
-  );
+            ) : null}
+          </YStack>
+        ),
+        leading: (
+          <Icon name={SESSION_ICONS[item]} size="$5" color="$iconSubdued" />
+        ),
+        value: item,
+      };
+    });
+  }, [getSessionLabel, intl, tradingHours]);
   const handleChange = useCallback(
     (value: string) => {
       if (isStockSimpleChartSession(value)) {

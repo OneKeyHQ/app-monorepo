@@ -1,0 +1,55 @@
+name: check-stripe-v3
+
+on:
+  schedule:
+    # Daily check at 09:17 UTC+8 (01:17 UTC)
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      max_age_days:
+        description: 'Warn/fail if vendored Stripe.js resources are older than this many days'
+        required: false
+        default: '35'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-stripe-v3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-stripe-v3:
+    name: Check vendored Stripe.js health
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            development/scripts/stripe-v3.js
+            packages/shared/src/modules3rdParty/stripe-v3/index.js
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+
+      - name: Verify vendored Stripe.js iframe scripts and age
+        env:
+          MAX_AGE_DAYS: ${{ inputs.max_age_days || '35' }}
+        run: node development/scripts/stripe-v3.js --check --max-age-days "$MAX_AGE_DAYS"
+
+  notify-failure:
+    name: Notify on Failure
+    needs: check-stripe-v3
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/ci-failure-issue.yml
+    with:
+      check: stripe-v3

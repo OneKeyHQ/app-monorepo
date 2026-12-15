@@ -1,19 +1,59 @@
 /** @jest-environment jsdom */
 
-import { Children, useLayoutEffect } from 'react';
-import type { ComponentProps, PropsWithChildren, ReactNode, Ref } from 'react';
+import {
+  Children,
+  forwardRef,
+  startTransition,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import type {
+  ComponentProps,
+  PropsWithChildren,
+  ReactElement,
+  ReactNode,
+  Ref,
+} from 'react';
 
-import { act, fireEvent, render, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  renderHook,
+  render as renderView,
+  within,
+} from '@testing-library/react';
+import { createStore } from 'jotai';
 
-import type { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import type { NativeMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
+import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/ServiceWebviewPerp';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
+import type { IPerpsAssetCtx } from '@onekeyhq/shared/types/hyperliquid';
+
+import { getSimpleMarketQuote } from '../utils/simpleDisplay';
 
 import type { LayoutChangeEvent } from 'react-native';
 
+jest.mock('../utils/simpleDisplay', () => {
+  const actual = jest.requireActual<typeof import('../utils/simpleDisplay')>(
+    '../utils/simpleDisplay',
+  );
+  return {
+    ...actual,
+    getSimpleMarketQuote: jest.fn(actual.getSimpleMarketQuote),
+  };
+});
+
+const loadingQuote = ETranslations.tray_loading_title;
 const pushModal = jest.fn();
-const navigation = { pushModal, isFocused: () => true };
+const push = jest.fn();
+const useIsSplitMainActive = jest.fn(() => false);
+const navigation = { push, pushModal, isFocused: () => true };
 const actions = {
   current: {
     switchTradeInstrument: jest.fn(),
@@ -23,19 +63,28 @@ const actions = {
     markAllAssetCtxsNotRequired: () => {},
   },
 };
+const watchlistActions = {
+  current: { moveToTopV2: jest.fn(), refreshWatchListV2: jest.fn() },
+};
+let watchlist: { perpsCoin?: string; assetId?: string }[] = [];
+const setFavoritesOrder = jest.fn<
+  void,
+  [
+    (prev: { sequence: ITokenSelectorFavoriteOrderEntry[] }) => {
+      sequence: ITokenSelectorFavoriteOrderEntry[];
+    },
+  ]
+>();
 const refresh = jest.fn();
 const usePromiseResult = jest.fn().mockReturnValue({ run: refresh });
 let online = false;
+let homeFocused = true;
 let listedMarkets: string[] = [];
 let cachedMarkets: string[] = [];
-let quoteContexts: {
-  markPx: string;
-  prevDayPx: string;
-  dayNtlVlm: string;
-}[][] = [];
-
 const position = { position: { coin: 'ETH', leverage: { value: 7 } } };
-const activePositions = [position];
+let activePositions = [position];
+let positionOwner: string | undefined = 'account-a';
+const renderPosition = jest.fn();
 const getOrderDisplayLeverage = jest.fn(async () => 12);
 const order = {
   oid: 1,
@@ -46,13 +95,30 @@ const order = {
   limitPx: '10',
 };
 const accountA = { accountAddress: 'account-a', accountId: 'wallet-a' };
-const walletA = { account: { id: 'wallet-a' }, ready: true };
+const walletA = {
+  account: { id: 'wallet-a', address: 'account-a' },
+  ready: true,
+};
+let selectedWallet = walletA;
+let activeAccount: {
+  accountAddress: string | null;
+  accountId: string | null;
+  unavailableForAccountId?: string;
+} = accountA;
+let tabs: IPerpDynamicTab[] | null = [];
 const initialAccountValue = {
+  isLoading: false,
   accountValue: '500',
   withdrawable: '90',
   availableUsdc: '90',
   hasOutcomeBalances: false,
 };
+let computedValue: {
+  isLoading: boolean;
+  accountValue?: string;
+  availableUsdc?: string;
+  hasOutcomeBalances?: boolean;
+} = initialAccountValue;
 let hideValue = false;
 const twap = { twapId: 1, state: { coin: 'BTC', timestamp: 1 } };
 let ordinaryOrders = [order];
@@ -91,15 +157,75 @@ const Box = ({
     </div>
   );
 const Empty = () => null;
+const testTheme = new Proxy({}, { get: () => ({ val: '#888888' }) });
+const testIntl = { formatMessage: ({ id }: { id: string }) => id };
+
+// The native pager keeps neighboring categories mounted and acknowledges page commands.
+const TestMarketPager = forwardRef<
+  { setPageWithoutAnimation: (index: number) => void },
+  PropsWithChildren<{
+    header: ReactNode;
+    stickyHeader: ReactNode;
+    initialPage: number;
+    testID: string;
+    onPageSelected: (event: { nativeEvent: { position: number } }) => void;
+    onPageScrollStateChanged: (event: {
+      nativeEvent: { pageScrollState: 'dragging' };
+    }) => void;
+  }>
+>(
+  (
+    {
+      header,
+      stickyHeader,
+      initialPage,
+      children,
+      onPageSelected,
+      onPageScrollStateChanged,
+      testID,
+    },
+    ref,
+  ) => {
+    const [selected, setSelected] = useState(initialPage);
+    useImperativeHandle(ref, () => ({
+      setPageWithoutAnimation(index) {
+        setSelected(index);
+        onPageSelected({ nativeEvent: { position: index } });
+      },
+    }));
+    return (
+      <div
+        data-testid={testID}
+        onTouchStart={() =>
+          onPageScrollStateChanged({
+            nativeEvent: { pageScrollState: 'dragging' },
+          })
+        }
+      >
+        {header}
+        {stickyHeader}
+        {Children.map(children, (child, index) => (
+          <div role="tabpanel" hidden={index !== selected}>
+            {child}
+          </div>
+        ))}
+      </div>
+    );
+  },
+);
+TestMarketPager.displayName = 'TestMarketPager';
+
 const mocks = {
+  '@onekeyfe/react-native-native-list': { NativeList: Empty },
   'react-intl': {
-    useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+    useIntl: () => testIntl,
   },
   '@react-navigation/core': {
-    useIsFocused: () => true,
+    useIsFocused: () => homeFocused,
     useNavigation: () => navigation,
   },
   '@onekeyhq/components': {
+    useIsSplitMainActive,
     useDeferredPromise: jest.requireActual<
       typeof import('../../../../../components/src/hooks/useDeferredPromise')
     >('../../../../../components/src/hooks/useDeferredPromise')
@@ -112,20 +238,17 @@ const mocks = {
     NumberSizeableText: Box,
     Select: Empty,
     SizableText: Box,
-    Skeleton: Empty,
+    Skeleton: () => <div role="progressbar" />,
     SkeletonContainer: ({
       isLoading,
       children,
     }: PropsWithChildren<{ isLoading: boolean }>) =>
-      isLoading ? null : children,
+      isLoading ? <div role="progressbar" /> : children,
     Spinner: Empty,
     XStack: Box,
     YStack: Box,
-    useTheme: () => ({
-      bgAccent: { val: 'green' },
-      bgSubdued: { val: '#fafafa' },
-      bgApp: { val: '#fff' },
-    }),
+    Stack: Box,
+    useTheme: () => testTheme,
     useScrollContentTabBarOffset: () => 0,
   },
   '@onekeyhq/kit/src/hooks/useAppNavigation': {
@@ -148,6 +271,7 @@ const mocks = {
   '@onekeyhq/kit/src/background/instance/backgroundApiProxy': {
     __esModule: true,
     default: {
+      serviceMarketV2: { reconcilePerpsFavorites: jest.fn() },
       serviceHyperliquid: {
         getPortfolioHistory: async () => [],
         getOrderDisplayLeverage,
@@ -180,11 +304,10 @@ const mocks = {
     useHyperliquidActions: () => actions,
     useActiveTradeInstrumentAtom: () => [{ mode: 'perp', coin: 'BTC' }],
     usePerpsActivePositionAtom: () => [
-      { accountAddress: 'account-a', activePositions },
+      { accountAddress: positionOwner, activePositions },
     ],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms': {
-    useSimpleMarketAssetCtxs: () => quoteContexts,
     usePerpsActiveOpenOrdersAtom: () => [
       { accountAddress: 'account-a', openOrders: ordinaryOrders },
     ],
@@ -196,18 +319,18 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
-    usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
+    perpsFavoritesOrderPersistAtom: { set: setFavoritesOrder },
     useSettingsValuePersistAtom: () => [{ hideValue }],
-    usePerpsActiveAccountAtom: () => [accountA],
+    usePerpsActiveAccountAtom: () => [activeAccount],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
-    usePerpsComputedAccountValueAtom: () => [initialAccountValue],
+    usePerpsComputedAccountValueAtom: () => [computedValue],
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
     getPerpsAccountDisplaySnapshotEntry: () => undefined,
     EJotaiContextStoreNames: { marketWatchListV2: 'marketWatchListV2' },
-    usePerpTokenSelectorTabsAtom: () => [[]],
+    usePerpTokenSelectorTabsAtom: () => [tabs],
   },
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms': {
-    useActiveAccount: () => ({ activeAccount: walletA }),
+    useActiveAccount: () => ({ activeAccount: selectedWallet }),
   },
   '@onekeyhq/shared/src/errors/utils/errorToastUtils': {
     __esModule: true,
@@ -218,9 +341,14 @@ const mocks = {
       perp: { hyperliquid: { coldStartInitializationError: jest.fn() } },
     },
   },
-  '../hooks/usePerpsAssetCtx': { usePerpsAssetCtx: () => ({}) },
-  '../hooks/usePerpsFavorites': {
-    usePerpsFavorites: () => ({ favoriteItems: [] }),
+  '../../Market/MarketWatchListProviderMirrorV2': {
+    MarketWatchListProviderMirrorV2: ({ children }: PropsWithChildren) =>
+      children,
+  },
+  '@onekeyhq/kit/src/states/jotai/contexts/marketV2': {
+    useMarketWatchListV2Atom: () => [{ data: watchlist, isMounted: true }],
+    useRefreshWatchListV2OnEvents: jest.fn(),
+    useWatchListV2Actions: () => watchlistActions,
   },
   '../hooks/useShowDepositWithdrawModal': {
     useShowDepositWithdrawModal: () => ({ showDepositWithdrawModal }),
@@ -242,7 +370,28 @@ const mocks = {
     ),
   },
   '../components/Simple/SimpleMarketCategories': {
-    SimpleMarketCategories: Empty,
+    SimpleMarketCategories: ({
+      tabs: items,
+      onSelect,
+      isLoading,
+    }: {
+      tabs: IPerpDynamicTab[];
+      onSelect: (id: string) => void;
+      isLoading?: boolean;
+    }) => (
+      <>
+        {isLoading ? <Box testID="perps-simple-categories-loading" /> : null}
+        {items.map(({ tabId, name }) => (
+          <Box
+            key={tabId}
+            testID={`category-${tabId}`}
+            onPress={() => onSelect(tabId)}
+          >
+            {name}
+          </Box>
+        ))}
+      </>
+    ),
   },
   'react-native': {
     ...jest.requireActual<typeof import('react-native')>('react-native'),
@@ -250,68 +399,131 @@ const mocks = {
   },
   'react-native-pager-view': {
     ScrollEdgeEffect: { Hard: 'hard' },
-    CollapsiblePagerView: ({
-      header,
-      children,
-      initialPage,
-    }: PropsWithChildren<{ header: ReactNode; initialPage: number }>) => (
-      <>
-        {header}
-        {Children.toArray(children)[initialPage]}
-      </>
-    ),
+    CollapsiblePagerView: TestMarketPager,
   },
   'react-native-reanimated': {
     __esModule: true,
     default: { createAnimatedComponent: (component: unknown) => component },
-    useSharedValue: (value: number) => ({ value }),
+    useSharedValue: (value: number | string) => useRef({ value }).current,
     useEvent: () => undefined,
   },
   '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
-  '@onekeyhq/kit/src/components/NativePerpsMarketList': {
-    NativePerpsMarketList: ({
-      tokens,
-      listEmpty,
-      onOpen,
-      onRefresh,
-    }: ComponentProps<typeof NativePerpsMarketList>) => (
-      <>
-        <Box testID="pull" onPress={onRefresh} />
-        {tokens.length
-          ? tokens.map((token) => (
-              <Box
-                key={token.name}
-                testID={token.testID}
-                onPress={() => onOpen(token.name)}
-              >
-                <span>{token.displayName}</span>
-                <span>{token.markPrice ?? '--'}</span>
-                <span>{token.volume24h ?? '--'}</span>
-                <span>{token.change24hPercent ?? '--'}</span>
-              </Box>
-            ))
-          : listEmpty}
-      </>
-    ),
-  },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
-    SimplePositionSummary: ({ onPress }: { onPress: () => void }) => (
-      <Box testID="position" onPress={onPress} />
-    ),
+    SimplePositionSummary: ({ onPress }: { onPress: () => void }) => {
+      renderPosition();
+      return <Box testID="position" onPress={onPress} />;
+    },
   },
   '../components/Simple/SimpleTwapEntry': { SimpleTwapEntry: Empty },
-  '../components/Simple/SimpleValue': {
-    SimpleValue: ({ value }: { value: string }) => (
-      <span data-testid="available-usdc">{value}</span>
-    ),
-  },
 };
 Object.entries(mocks).forEach(([path, exports]) =>
   jest.doMock(path, () => exports),
 );
+const realQuoteAtoms = jest.requireActual<
+  typeof import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms')
+>('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+const { ProviderJotaiContextHyperliquid, perpsAllAssetCtxsAtom } =
+  realQuoteAtoms;
+jest.doMock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms',
+  () => ({
+    ...mocks['@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms'],
+    useSimpleMarketAssetCtxs: realQuoteAtoms.useSimpleMarketAssetCtxs,
+  }),
+);
+jest.doMock(
+  '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList',
+  () => ({
+    ...jest.requireActual<
+      typeof import('@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList')
+    >('@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList'),
+    NativeMarketList: ({
+      rows,
+      listEmpty,
+      onRefresh,
+      onRowAction,
+      testID,
+    }: ComponentProps<typeof NativeMarketList>) => (
+      <div data-testid={testID}>
+        <Box testID="pull" onPress={onRefresh} />
+        {rows.length
+          ? rows.map((row) => (
+              <Box
+                key={row.key}
+                testID={row.testID}
+                onPress={() =>
+                  onRowAction({ rowKey: row.key, actionKey: 'open-detail' })
+                }
+              >
+                <span>{row.title}</span>
+                <span>{row.price}</span>
+                <span>{row.subtitle}</span>
+                <span>{row.change?.text}</span>
+              </Box>
+            ))
+          : listEmpty}
+      </div>
+    ),
+  }),
+);
+const store = createStore();
+function render(screen: ReactElement) {
+  return renderView(screen, {
+    wrapper: ({ children }) => (
+      <ProviderJotaiContextHyperliquid store={store}>
+        {children}
+      </ProviderJotaiContextHyperliquid>
+    ),
+  });
+}
+function publishQuotes(...quotes: Partial<IPerpsAssetCtx>[]) {
+  act(() => {
+    store.set(perpsAllAssetCtxsAtom(), {
+      // A first exchange frame can omit fields declared required by the SDK.
+      assetCtxsByDex: [quotes as IPerpsAssetCtx[]],
+    });
+  });
+}
+afterEach(() => publishQuotes());
+
 const { default: PerpSimpleLayout } =
   jest.requireActual<typeof import('./PerpSimpleLayout')>('./PerpSimpleLayout');
+it('reads the Market order of perpetuals and moves the exact contract to the top of that watchlist', async () => {
+  const { useSimpleMarketFavorites } = jest.requireActual<
+    typeof import('../components/Simple/useSimpleMarketFavorites')
+  >('../components/Simple/useSimpleMarketFavorites');
+  const btc = { perpsCoin: 'BTC' };
+  const dexBtc = { perpsCoin: 'xyz:BTC' };
+  const spot = { assetId: 'bitcoin' };
+  watchlist = [btc, spot, dexBtc];
+  try {
+    const view = renderHook(useSimpleMarketFavorites);
+    expect([...view.result.current.coins]).toEqual(['BTC', 'xyz:BTC']);
+    expect(
+      mocks['@onekeyhq/kit/src/background/instance/backgroundApiProxy'].default
+        .serviceMarketV2.reconcilePerpsFavorites,
+    ).not.toHaveBeenCalled();
+    await view.result.current.moveToTop('xyz:BTC');
+    expect(watchlistActions.current.moveToTopV2).toHaveBeenCalledWith({
+      chainId: '',
+      contractAddress: '',
+      perpsCoin: 'xyz:BTC',
+    });
+    const reorder = setFavoritesOrder.mock.lastCall?.[0];
+    const other = { mode: 'perp', coinName: 'BTC' } as const;
+    const pinned = { mode: 'perp', coinName: 'xyz:BTC' } as const;
+    expect(reorder?.({ sequence: [other, pinned] })).toEqual({
+      sequence: [pinned, other],
+    });
+    watchlist = [dexBtc, spot, btc];
+    view.rerender();
+    expect([...view.result.current.coins]).toEqual(['xyz:BTC', 'BTC']);
+  } finally {
+    watchlist = [];
+  }
+});
+
 it('disables withdrawal for a watch-only account and enables it after switching back', () => {
   const previousId = accountA.accountId;
   const watchingId = 'watching--60--0x1111111111111111111111111111111111111111';
@@ -347,6 +559,73 @@ it('masks the account balance when privacy is enabled', () => {
     expect(balance.textContent).toBe('****');
   } finally {
     hideValue = false;
+  }
+});
+
+it('skips covered position rows and opens the latest position on return', () => {
+  const view = render(<PerpSimpleLayout />);
+  try {
+    homeFocused = false;
+    view.rerender(<PerpSimpleLayout />);
+    renderPosition.mockClear();
+    // Backgrounding invalidates positions before the new owner snapshot arrives.
+    activePositions = [];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.queryByTestId('perps-simple-order-xyz:GOLD')).toBeNull();
+    activePositions = [{ position: { coin: 'BTC', leverage: { value: 3 } } }];
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).not.toHaveBeenCalled();
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    fireEvent.click(view.getByTestId('position'));
+    expect(pushModal).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({ coin: 'BTC' }),
+      }),
+    );
+  } finally {
+    homeFocused = true;
+    activePositions = [position];
+  }
+});
+
+it('keeps the positions tab without stale actions until an owned snapshot arrives', () => {
+  const view = render(<PerpSimpleLayout />);
+  const positionsTab = () => view.queryByTestId('perps-simple-positions-tab');
+  const orderRow = () => view.queryByTestId('perps-simple-order-xyz:GOLD');
+  const updatePositions = (snapshot: typeof activePositions | undefined) => {
+    positionOwner = snapshot ? 'account-a' : undefined;
+    activePositions = snapshot ?? [];
+    view.rerender(<PerpSimpleLayout />);
+  };
+  try {
+    expect(view.getByTestId('position')).toBeTruthy();
+    updatePositions(undefined);
+    expect(positionsTab()?.textContent).toContain('--');
+    expect(view.queryByTestId('position')).toBeNull();
+    expect(orderRow()).toBeNull();
+    updatePositions([]);
+    expect(positionsTab()).toBeNull();
+    expect(orderRow()).toBeTruthy();
+
+    updatePositions([position]);
+    fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    updatePositions(undefined);
+    expect(orderRow()).toBeTruthy();
+    activeAccount = { accountId: 'wallet-b', accountAddress: 'account-b' };
+    selectedWallet = {
+      account: { id: 'wallet-b', address: 'account-b' },
+      ready: true,
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(positionsTab()).toBeNull();
+    expect(orderRow()).toBeNull();
+  } finally {
+    activeAccount = accountA;
+    selectedWallet = walletA;
+    activePositions = [position];
+    positionOwner = 'account-a';
   }
 });
 
@@ -448,7 +727,7 @@ it('requests missing leverage only when an order on the selected tab is visible'
   }
 });
 
-it('measures one native order list while stationary and loads leverage after scrolling', async () => {
+it('batches native portfolio rows even when the pager reports a fixed window offset', async () => {
   jest.useFakeTimers();
   const native = jest.replaceProperty(platformEnv, 'isNative', true);
   const { Dimensions } =
@@ -489,11 +768,16 @@ it('measures one native order list while stationary and loads leverage after scr
     configurable: true,
     value: measure,
   });
-  ordinaryOrders = Array.from({ length: 100 }, (_, index) => ({
+  activePositions = Array.from({ length: 177 }, (_, index) => ({
+    position: { ...position.position, coin: `POS-${index}` },
+  }));
+  const batchSize = 8;
+  const allOrders = Array.from({ length: 100 }, (_, index) => ({
     ...order,
     oid: index + 1,
     coin: `COIN-${index}`,
   }));
+  ordinaryOrders = allOrders.slice(0, -batchSize);
   getOrderDisplayLeverage.mockClear();
   const originalIdle = globalThis.requestIdleCallback;
   const originalCancel = globalThis.cancelIdleCallback;
@@ -507,7 +791,59 @@ it('measures one native order list while stationary and loads leverage after scr
   globalThis.cancelIdleCallback = (id) => globalThis.clearTimeout(id);
   try {
     const view = render(<PerpSimpleLayout />);
+    expect(
+      view.getByTestId('perps-simple-positions-tab').textContent,
+    ).toContain('177');
+    const firstScreen = view.getAllByTestId('position');
+    expect(firstScreen).toHaveLength(batchSize);
+    // Native pager scrolling can leave measureInWindow unchanged on iOS.
+    const finishRows = (total: number) => {
+      for (let start = batchSize; start < total; start += batchSize) {
+        act(() => {
+          jest.advanceTimersByTime(16);
+        });
+      }
+    };
+    finishRows(activePositions.length);
+    const rows = view.getAllByTestId('position');
+    expect(rows).toHaveLength(177);
+    expect(rows[0]).toBe(firstScreen[0]);
+    renderPosition.mockClear();
+    activePositions = activePositions.map(({ position: data }, index) => ({
+      position: {
+        ...data,
+        // A new liquidation price alone is not shown on the summary card.
+        liquidationPx: '123',
+        leverage: { value: index === 0 ? 5 : data.leverage.value },
+      },
+    }));
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).toHaveBeenCalledTimes(1);
+    renderPosition.mockClear();
+    activePositions = activePositions.map(({ position: data }, index) => ({
+      position: index === 1 ? { ...data, unrealizedPnl: '11' } : data,
+    }));
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).toHaveBeenCalledTimes(1);
+    fireEvent.click(rows[rows.length - 1]);
+    expect(pushModal).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        params: expect.objectContaining({ coin: 'POS-176' }),
+      }),
+    );
     fireEvent.click(view.getByTestId('perps-simple-orders-tab'));
+    expect(view.queryByTestId('perps-simple-order-COIN-8')).toBeNull();
+    // A live update and the next batch can commit with the same number of rows left.
+    act(() => {
+      jest.advanceTimersByTime(16);
+      ordinaryOrders = allOrders;
+      startTransition(() => view.rerender(<PerpSimpleLayout />));
+    });
+    expect(view.getByTestId('perps-simple-order-COIN-15')).toBeTruthy();
+    finishRows(ordinaryOrders.length - batchSize);
+    expect(view.getByTestId('perps-simple-order-COIN-99')).toBeTruthy();
+    measure.mockClear();
     await act(async () => {
       jest.advanceTimersByTime(3000);
     });
@@ -535,6 +871,7 @@ it('measures one native order list while stationary and loads leverage after scr
     globalThis.requestIdleCallback = originalIdle;
     globalThis.cancelIdleCallback = originalCancel;
     online = false;
+    activePositions = [position];
     ordinaryOrders = [order];
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
     Reflect.deleteProperty(HTMLElement.prototype, 'measureInWindow');
@@ -589,17 +926,18 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
   cachedMarkets = [];
   try {
     const view = render(<PerpSimpleLayout />);
-    await view.findByText(ETranslations.global_retry);
+    const page = within(view.getByRole('tabpanel'));
+    await page.findByText(ETranslations.global_retry);
     listedMarkets = ['ETH'];
     online = true;
     view.rerender(<PerpSimpleLayout />);
-    const ethRow = within(await view.findByTestId('perps-simple-market-ETH'));
+    const ethRow = within(await page.findByTestId('perps-simple-market-ETH'));
     expect(ethRow.getByText('ETH')).toBeTruthy();
-    expect(ethRow.getAllByText('--')).toHaveLength(3);
-    quoteContexts = [[{ markPx: '120', prevDayPx: '100', dayNtlVlm: '500' }]];
-    view.rerender(<PerpSimpleLayout />);
-    expect(ethRow.getByText('120')).toBeTruthy();
-    expect(ethRow.getByText('20')).toBeTruthy();
+    expect(ethRow.queryAllByText('--')).toHaveLength(0);
+    expect(ethRow.getAllByText(loadingQuote)).toHaveLength(3);
+    publishQuotes({ markPx: '120', prevDayPx: '100', dayNtlVlm: '500' });
+    expect(ethRow.getByText('$120.00')).toBeTruthy();
+    expect(ethRow.getByText('+20.00%')).toBeTruthy();
     fireEvent.click(ethRow.getByText('ETH'));
     expect(pushModal).toHaveBeenCalledWith(
       expect.anything(),
@@ -609,11 +947,309 @@ it('recovers an uncached market list on reconnect and reloads it on pull', async
     );
     listedMarkets = ['SOL'];
     await act(async () => {
-      fireEvent.click(view.getByTestId('pull'));
+      fireEvent.click(page.getByTestId('pull'));
     });
     expect(await view.findByText('SOL')).toBeTruthy();
   } finally {
-    quoteContexts = [];
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+function mockMarketList(names: string[]) {
+  const markets = names.map((name, assetId) => ({ name, assetId }));
+  usePromiseResult.mockImplementation(
+    (_load: unknown, _deps: unknown, options?: { swrKey?: string }) =>
+      options?.swrKey?.startsWith('perpsSimpleMarkets')
+        ? { result: markets, run: refresh }
+        : { run: refresh },
+  );
+}
+
+it('reuses unchanged markets after a refresh and still handles new quotes', () => {
+  try {
+    mockMarketList(['BTC']);
+    publishQuotes({ markPx: '51' });
+    const view = render(<PerpSimpleLayout />);
+    expect(view.getByText('$51.00')).toBeTruthy();
+    jest.mocked(getSimpleMarketQuote).mockClear();
+
+    mockMarketList(['BTC']);
+    view.rerender(<PerpSimpleLayout />);
+    expect(getSimpleMarketQuote).not.toHaveBeenCalled();
+
+    publishQuotes({ markPx: '52' });
+    expect(view.getByText('$52.00')).toBeTruthy();
+  } finally {
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('opens successive contracts in the split detail stack without a modal', () => {
+  useIsSplitMainActive.mockReturnValue(true);
+  mockMarketList(['MEME', 'SOL']);
+  pushModal.mockClear();
+  push.mockClear();
+  try {
+    const view = render(<PerpSimpleLayout />);
+    for (const coin of ['MEME', 'SOL']) {
+      fireEvent.click(view.getByTestId(`perps-simple-market-${coin}`));
+      expect(push).toHaveBeenLastCalledWith(
+        EModalPerpRoutes.MobilePerpSimpleMarket,
+        expect.objectContaining({ coin }),
+      );
+    }
+    expect(pushModal).not.toHaveBeenCalled();
+  } finally {
+    useIsSplitMainActive.mockReturnValue(false);
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('shows only ready quote fields and preserves confirmed zero volume and change', () => {
+  mockMarketList(['BTC']);
+  try {
+    publishQuotes({ markPx: '51' });
+    const view = render(<PerpSimpleLayout />);
+    const row = within(view.getByTestId('perps-simple-market-BTC'));
+    expect(row.getByText('$51.00')).toBeTruthy();
+    expect(row.getAllByText(loadingQuote)).toHaveLength(2);
+    publishQuotes({ markPx: '51', dayNtlVlm: '0', prevDayPx: '51' });
+    expect(row.getByText('$0')).toBeTruthy();
+    expect(row.getByText('+0.00%')).toBeTruthy();
+    expect(row.queryByText(loadingQuote)).toBeNull();
+    publishQuotes({ markPx: '51', dayNtlVlm: '0', prevDayPx: '0' });
+    expect(row.getByText('--')).toBeTruthy();
+    expect(row.queryByText(loadingQuote)).toBeNull();
+  } finally {
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('skips native quotes when Market goes straight through the tab to a detail', () => {
+  jest.useFakeTimers();
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
+  mockMarketList(['BTC']);
+  homeFocused = false;
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const pager = () => view.queryByTestId('perps-simple-market-pager');
+    expect(pager()).toBeNull();
+    expect(view.getByTestId('perps-simple-home-loading')).toBeTruthy();
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    homeFocused = false;
+    view.rerender(<PerpSimpleLayout />);
+    act(() => {
+      jest.advanceTimersByTime(32);
+    });
+    expect(pager()).toBeNull();
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    act(() => {
+      jest.advanceTimersByTime(32);
+    });
+    expect(view.getByTestId('perps-simple-market-BTC')).toBeTruthy();
+    const shown = pager();
+    expect(shown).toBeTruthy();
+    homeFocused = false;
+    view.rerender(<PerpSimpleLayout />);
+    expect(pager()).toBe(shown);
+    view.unmount();
+  } finally {
+    homeFocused = true;
+    native.restore();
+    jest.useRealTimers();
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('resumes pending quote fields when the home regains focus', () => {
+  mockMarketList(['BTC']);
+  homeFocused = false;
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const row = within(view.getByTestId('perps-simple-market-BTC'));
+    expect(row.queryByText(loadingQuote)).toBeNull();
+    expect(row.getAllByText('--')).toHaveLength(3);
+    homeFocused = true;
+    view.rerender(<PerpSimpleLayout />);
+    expect(row.getAllByText(loadingQuote)).toHaveLength(3);
+  } finally {
+    homeFocused = true;
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('keeps the last quote on a retained category and reads the latest one on return', () => {
+  mockMarketList(['BTC', 'ETH']);
+  tabs = [{ tabId: 'majors', name: 'Majors', tokens: ['ETH'] }];
+  try {
+    publishQuotes({ markPx: '100' }, { markPx: '200' });
+    const view = render(<PerpSimpleLayout />);
+    const all = within(view.getByRole('tabpanel'));
+    const btc = within(all.getByTestId('perps-simple-market-BTC'));
+    expect(btc.getByText('$100.00')).toBeTruthy();
+    fireEvent.click(view.getByTestId('category-majors'));
+    const majors = within(view.getByRole('tabpanel'));
+    const eth = within(majors.getByTestId('perps-simple-market-ETH'));
+    expect(majors.queryByTestId('perps-simple-market-BTC')).toBeNull();
+    publishQuotes({ markPx: '125' }, { markPx: '250' });
+    expect(eth.getByText('$250.00')).toBeTruthy();
+    expect(btc.getByText('$100.00')).toBeTruthy();
+    fireEvent.click(view.getByTestId('category-perps'));
+    expect(
+      within(view.getByRole('tabpanel')).getByText('$125.00'),
+    ).toBeTruthy();
+  } finally {
+    tabs = [];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('previews the latest partial quote on the neighboring page when a swipe begins', () => {
+  mockMarketList(['ETH']);
+  tabs = [{ tabId: 'majors', name: 'Majors', tokens: ['ETH'] }];
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const majors = within(view.getByTestId('perps-simple-market-list-majors'));
+    const eth = within(majors.getByTestId('perps-simple-market-ETH'));
+    publishQuotes({ markPx: '250' });
+    expect(eth.getAllByText('--')).toHaveLength(3);
+    fireEvent.touchStart(view.getByTestId('perps-simple-market-pager'));
+    expect(eth.getByText('$250.00')).toBeTruthy();
+    expect(eth.getAllByText(loadingQuote)).toHaveLength(2);
+    expect(
+      within(view.getByRole('tabpanel')).getByTestId(
+        'perps-simple-market-list-perps',
+      ),
+    ).toBeTruthy();
+  } finally {
+    tabs = [];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('indicates pending categories on a new profile and allows selection when resolved', () => {
+  mockMarketList(['BTC', 'xyz:NVDA']);
+  tabs = null;
+  try {
+    const view = render(<PerpSimpleLayout />);
+    expect(view.getByTestId('perps-simple-categories-loading')).toBeTruthy();
+    tabs = [];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.queryByTestId('perps-simple-categories-loading')).toBeNull();
+    expect(view.getByTestId('category-perps')).toBeTruthy();
+    tabs = [{ tabId: 'stocks', name: 'Stocks', tokens: ['xyz:NVDA'] }];
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.getByTestId('perps-simple-market-BTC')).toBeTruthy();
+    fireEvent.click(view.getByText('Stocks'));
+    const stocks = within(view.getByRole('tabpanel'));
+    expect(stocks.queryByTestId('perps-simple-market-BTC')).toBeNull();
+    expect(stocks.getByTestId('perps-simple-market-xyz:NVDA')).toBeTruthy();
+  } finally {
+    tabs = [];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('keeps both balances loading until the selected wallet has a Perps account result', () => {
+  activeAccount = { accountAddress: null, accountId: null };
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const total = within(view.getByTestId('perps-simple-toggle-assets'));
+    const available = within(
+      view.getByTestId('perps-simple-available-balance'),
+    );
+    expect(total.getByRole('progressbar')).toBeTruthy();
+    expect(available.getByRole('progressbar')).toBeTruthy();
+
+    activeAccount = {
+      ...activeAccount,
+      unavailableForAccountId: walletA.account.id,
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(total.getByText('--')).toBeTruthy();
+    expect(available.getByText('--')).toBeTruthy();
+
+    activeAccount = accountA;
+    view.rerender(<PerpSimpleLayout />);
+    expect(total.getByText('$500.00')).toBeTruthy();
+    expect(available.getByText('$90.00')).toBeTruthy();
+  } finally {
+    activeAccount = accountA;
+  }
+});
+
+it('holds pending totals while showing confirmed available USDC and zero balances', () => {
+  try {
+    computedValue = {
+      isLoading: true,
+      accountValue: '100',
+      availableUsdc: '88',
+    };
+    const view = render(<PerpSimpleLayout />);
+    const total = within(view.getByTestId('perps-simple-toggle-assets'));
+    expect(total.queryByText('$100.00')).toBeNull();
+    expect(total.getByRole('progressbar')).toBeTruthy();
+    expect(view.getByText('$88.00')).toBeTruthy();
+    computedValue = {
+      isLoading: false,
+      accountValue: '112',
+      availableUsdc: '88',
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(total.getByText('$112.00')).toBeTruthy();
+    computedValue = { isLoading: false, accountValue: '112' };
+    view.rerender(<PerpSimpleLayout />);
+    expect(total.getByText('$112.00')).toBeTruthy();
+    expect(
+      within(view.getByTestId('perps-simple-available-balance')).getByRole(
+        'progressbar',
+      ),
+    ).toBeTruthy();
+    computedValue = { isLoading: false, accountValue: '0', availableUsdc: '0' };
+    view.rerender(<PerpSimpleLayout />);
+    expect(total.getByText('$0.00')).toBeTruthy();
+    expect(view.getAllByText('$0.00')).toHaveLength(2);
+  } finally {
+    computedValue = initialAccountValue;
+  }
+});
+
+it('removes the previous balance when an external account changes address before perps catches up', () => {
+  const externalId = 'external--60--test-connection';
+  activeAccount = { accountId: externalId, accountAddress: '0xaaa' };
+  selectedWallet = {
+    account: { id: externalId, address: '0xaaa' },
+    ready: true,
+  };
+  try {
+    const view = render(<PerpSimpleLayout />);
+    expect(view.getByText('$500.00')).toBeTruthy();
+    selectedWallet = {
+      account: { id: externalId, address: '0xbbb' },
+      ready: true,
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.queryByText('$500.00')).toBeNull();
+    expect(view.queryByText('$90.00')).toBeNull();
+    expect(
+      within(view.getByTestId('perps-simple-toggle-assets')).getByRole(
+        'progressbar',
+      ),
+    ).toBeTruthy();
+    activeAccount = { accountId: externalId, accountAddress: '0xbbb' };
+    computedValue = {
+      isLoading: false,
+      accountValue: '35',
+      availableUsdc: '25',
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.getByText('$35.00')).toBeTruthy();
+    expect(view.getByText('$25.00')).toBeTruthy();
+  } finally {
+    selectedWallet = walletA;
+    activeAccount = accountA;
+    computedValue = initialAccountValue;
   }
 });

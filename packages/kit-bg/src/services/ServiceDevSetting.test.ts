@@ -80,6 +80,9 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundMethod:
     () => (_target: unknown, _key: string, descriptor: PropertyDescriptor) =>
       descriptor,
+  backgroundMethodForDev:
+    () => (_target: unknown, _key: string, descriptor: PropertyDescriptor) =>
+      descriptor,
 }));
 jest.mock('@onekeyhq/shared/src/config/appConfig', () => ({
   buildServiceEndpoint: jest.fn(

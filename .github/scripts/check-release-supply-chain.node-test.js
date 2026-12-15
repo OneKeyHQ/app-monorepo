@@ -191,3 +191,51 @@ test('requires exact EAS version, matching integrity and disabled install hooks'
   );
   assert.match(f.check().errors.join('\n'), /disable dependency scripts/u);
 });
+
+test('forbids snapshot install mode in privileged release, reusable release, and cache-refresh workflows', (t) => {
+  for (const manifestName of ['action.yml', 'action.yaml']) {
+    const f = fixture(t);
+    f.write(
+      `.github/actions/install-dependencies/${manifestName}`,
+      'runs:\n  using: composite\n  steps:\n    - run: echo ok\n',
+    );
+    f.write(
+      '.github/workflows/release-test.yml',
+      'jobs:\n  build:\n    uses: ./.github/workflows/build-helper.yml\n  direct:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+    );
+    f.write(
+      '.github/workflows/build-helper.yml',
+      'jobs:\n  render:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+    );
+    f.write(
+      '.github/workflows/lint.yml',
+      'jobs:\n  lint:\n    steps:\n      - uses: ./.github/actions/install-dependencies\n        with:\n          mode: snapshot\n',
+    );
+    const errors = f.check().errors;
+    assert.equal(errors.length, 2);
+    assert.match(
+      errors.join('\n'),
+      /release-test\.yml: privileged release\/cache workflows .* must use strict install mode, not snapshot/u,
+    );
+    assert.match(
+      errors.join('\n'),
+      /build-helper\.yml: privileged release\/cache workflows .* must use strict install mode, not snapshot/u,
+    );
+  }
+});
+
+test('checks both CLI entry points and rejects implicit secret inheritance', (t) => {
+  const f = fixture(t);
+  f.write(
+    '.github/workflows/cli-publish.yml',
+    'jobs:\n  standalone:\n    uses: ./.github/workflows/cli-macos-standalone.yml\n    secrets: inherit\n',
+  );
+  f.write(
+    '.github/workflows/cli-macos-standalone.yml',
+    'jobs:\n  package:\n    steps:\n      - uses: actions/checkout@v4\n',
+  );
+  const { errors } = f.check();
+  assert.equal(errors.length, 2);
+  assert.match(errors.join('\n'), /pass named secrets to standalone/u);
+  assert.match(errors.join('\n'), /unpinned action actions\/checkout@v4/u);
+});

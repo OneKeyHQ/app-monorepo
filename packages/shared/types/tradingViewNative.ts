@@ -2,6 +2,9 @@ import platformEnv from '../src/platformEnv';
 
 export const TRADING_VIEW_NATIVE_CHART_SETTINGS_SCHEMA_VERSION = 7 as const;
 export const TRADING_VIEW_NATIVE_INDICATOR_SETTINGS_SCHEMA_VERSION = 2 as const;
+// Whether chart interactions vibrate when nothing is saved yet. Both chart
+// settings factories read it, so the default changes in this one place.
+export const TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT = false;
 
 export const TRADING_VIEW_NATIVE_THEME_COLORS = {
   background: '$bgApp',
@@ -129,6 +132,13 @@ export type ITradingViewNativeIndicatorLineSettings = {
 export type ITradingViewNativeIndicatorSettingsItem = {
   active: boolean;
   id: ITradingViewNativeAnyIndicatorId;
+  /**
+   * Set on every instance of a sub-indicator after its first, e.g. a second
+   * pane of one oscillator with its own periods, and unique among the
+   * sub-indicators. The first instance has none, so it is the one a build
+   * without instances reads.
+   */
+  instanceId?: string;
   lines: Record<string, ITradingViewNativeIndicatorLineSettings>;
   opacityColors?: {
     downColor: string;
@@ -161,6 +171,7 @@ export type ITradingViewNativeChartSettingsOptions = {
   clickInteraction: boolean;
   crossLine: boolean;
   navigationButtons: boolean;
+  vibration: boolean;
 };
 
 export type ITradingViewNativeChartSettings = {
@@ -230,6 +241,7 @@ export function createTradingViewNativeChartSettings(): ITradingViewNativeChartS
       clickInteraction: Boolean(platformEnv.isNative),
       crossLine: true,
       navigationButtons: false,
+      vibration: TRADING_VIEW_NATIVE_CHART_VIBRATION_DEFAULT,
     },
     latestPriceLine: {
       upColor: colors.positive,
@@ -405,7 +417,10 @@ export type ITradingViewNativeLayoutNamespace = 'market' | 'perps';
 /** What the layout list shows of a layout without loading its state. */
 export type ITradingViewNativeLayoutSummary = {
   id: string;
-  /** Unset for the default layout, which the list names in the app language. */
+  /**
+   * Unset for the default layout, which the list names in the app language;
+   * `{default} (n)` for a layout named after it with a copy number.
+   */
   name?: string;
   createdAt: number;
   /** When the layout was last saved. */

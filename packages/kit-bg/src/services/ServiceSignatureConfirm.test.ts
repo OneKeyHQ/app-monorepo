@@ -50,6 +50,10 @@ jest.mock('../states/jotai/atoms/prime', () => ({
 }));
 
 jest.mock('../states/jotai/atoms/devSettings', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   devSettingsPersistAtom: {
     get: jest.fn(async () => ({ enabled: false, settings: {} })),
   },

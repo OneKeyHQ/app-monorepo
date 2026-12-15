@@ -126,6 +126,7 @@ export const {
 export interface IPerpsActiveAccountAtom {
   accountId: string | null;
   indexedAccountId: string | null;
+  unavailableForAccountId?: string;
   deriveType: IAccountDeriveTypes;
   accountAddress: IHex | null;
   walletType?: string;
@@ -440,7 +441,15 @@ export const {
 });
 // #endregion
 
+export type IPerpsSigningMode = 'agent' | 'main';
+
+export type IPerpsOrderSigner = {
+  accountId: string;
+  mode: IPerpsSigningMode;
+};
+
 export type IPerpsActiveAccountStatusDetails = {
+  signingMode?: IPerpsSigningMode;
   // undefined = activation not confirmed (check pending or failed);
   // false = HL userRole confirmed 'missing'; true = confirmed activated
   activatedOk: boolean | undefined;
@@ -667,18 +676,23 @@ export const {
         abstractionMode.mode === EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN;
     }
 
-    const canTrade =
-      account?.accountAddress &&
-      details?.agentOk &&
-      details?.builderFeeOk &&
-      details?.referralCodeOk &&
-      details?.activatedOk &&
-      details?.internalRebateBoundOk &&
-      abstractionOk;
-
     const isReadOnlyAccount = account?.accountId
       ? accountUtils.isWatchingAccount({ accountId: account.accountId })
       : false;
+    const signerReady =
+      details?.signingMode === 'main'
+        ? Boolean(account.accountId)
+        : details?.agentOk &&
+          details.referralCodeOk &&
+          details.internalRebateBoundOk;
+    const canTrade =
+      account?.accountAddress &&
+      !isReadOnlyAccount &&
+      signerReady &&
+      details?.builderFeeOk &&
+      details?.activatedOk &&
+      abstractionOk;
+
     const accountNotSupport =
       (!account?.accountAddress && !account?.indexedAccountId) ||
       isReadOnlyAccount;
@@ -690,23 +704,6 @@ export const {
       accountAddress: account?.accountAddress?.toLowerCase() as IHex | null,
       accountNotSupport,
       details,
-    };
-  },
-});
-
-export const {
-  target: perpsActiveAccountIsAgentReadyAtom,
-  use: usePerpsActiveAccountIsAgentReadyAtom,
-} = globalAtomComputedR<{ isAgentReady: boolean }>({
-  read: (get) => {
-    const status = get(perpsActiveAccountStatusAtom.atom());
-    const isAtomReady = Boolean(status?.details?.agentOk && status?.canTrade);
-    if (isAtomReady) {
-      return { isAgentReady: true };
-    }
-
-    return {
-      isAgentReady: false,
     };
   },
 });
@@ -742,9 +739,11 @@ export const {
 }>({
   read: (get) => {
     const account = get(perpsActiveAccountAtom.atom());
-    const { requiresPasswordSetupOrVerify } = get(
-      hyperLiquidAgentPasswordStatusAtom.atom(),
-    );
+    const requiresPasswordSetupOrVerify =
+      get(perpsActiveAccountStatusAtom.atom()).details?.signingMode !==
+        'main' &&
+      get(hyperLiquidAgentPasswordStatusAtom.atom())
+        .requiresPasswordSetupOrVerify;
 
     const accountId = account.accountId ?? account.indexedAccountId;
 
@@ -1250,7 +1249,10 @@ export const {
 });
 
 export interface IPerpsUserConfigPersistAtom {
+  hyperliquidTermsAccepted?: boolean;
   perpUserConfig: IPerpUserConfig;
+  // A cache reset must not re-enable agent signing for a main-wallet user.
+  signingModeByAddress?: Record<string, IPerpsSigningMode>;
 }
 export const {
   target: perpsUserConfigPersistAtom,

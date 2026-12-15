@@ -126,6 +126,7 @@ const BorrowManagePosition = () => {
   // once Phase 2 ships
   const isSheetsPhaseOn = useEarnPhonePhase('sheets');
   const isPhoneSheet = !isEarnDesktopDesign && isSheetsPhaseOn;
+  const usesBorrowReceipt = isEarnDesktopDesign || isPhoneSheet;
   const isDoneFrame = isEarnDoneWindowFrame({
     isDone: Boolean(borrowDone),
     isEarnDesktopDesign,
@@ -315,7 +316,7 @@ const BorrowManagePosition = () => {
         onHeaderRightChange={
           isOneSideWindow ? handleHeaderRightChange : undefined
         }
-        onBorrowDone={handleBorrowDone}
+        onBorrowDone={usesBorrowReceipt ? handleBorrowDone : undefined}
       />
     );
     body = depositOnly ? (
@@ -343,8 +344,12 @@ const BorrowManagePosition = () => {
               intl.formatMessage({ id: ETranslations.defi_manage_position })
         }
         headerTitle={hasActionTitle ? renderActionTitle : undefined}
-        // The phone's done view keeps History on the right (P268, P269)
-        headerRight={borrowDone && !isPhoneSheet ? undefined : headerRight}
+        // The phone's one-side done view keeps History on the right (P268, P269)
+        headerRight={
+          borrowDone && !(isPhoneSheet && isOneSideWindow)
+            ? undefined
+            : headerRight
+        }
       />
       <Page.Body>{body}</Page.Body>
     </Page>

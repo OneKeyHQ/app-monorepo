@@ -73,6 +73,8 @@ export default {
     'packages/kit/src/views/Onboardingv2/pages/ConfirmPinPage\\.test\\.tsx',
     'packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus\\.test\\.tsx',
     'packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useWalletBoundReferralCode\\.test\\.tsx',
+    'packages/kit/src/views/ReferFriends/pages/RewardDistributionHistory/hooks/usePayoutAddressRow\\.test\\.tsx',
+    'packages/kit/src/views/ReferFriends/pages/RewardDistributionHistory/hooks/usePayoutHistoryData\\.test\\.tsx',
     'packages/kit/src/views/Setting/pages/Notifications/ManageAccountActivity\\.test\\.tsx',
     'packages/kit/src/views/ScanQrCode/utils/scanFromURLAsync/index\\.web\\.test\\.ts$',
     'packages/kit/src/views/Swap/hooks/useSwapIncognitoRecipientInput\\.test\\.ts',

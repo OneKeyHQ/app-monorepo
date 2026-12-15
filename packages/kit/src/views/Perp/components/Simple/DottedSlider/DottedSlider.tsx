@@ -28,6 +28,9 @@ import { resolveDottedSliderColor } from './dottedSliderUtils';
 
 export interface IDottedSliderProps extends ISegmentSliderProps {
   activeColor?: string;
+  dimWhenDisabled?: boolean;
+  fillColors: [string, string, string];
+  fillBackgroundColor?: string;
   onSlideCancel?: () => void;
   snapThreshold?: number;
   forceSnapToStep?: boolean;
@@ -90,6 +93,8 @@ function DottedSliderComponent({
   'aria-label': accessibilityLabel,
   value,
   activeColor,
+  fillColors,
+  fillBackgroundColor,
   onChange,
   segments,
   snapThreshold = 0,
@@ -102,6 +107,7 @@ function DottedSliderComponent({
   min = 0,
   max = 100,
   disabled = false,
+  dimWhenDisabled = true,
   showBubble = true,
   alignSegmentMarksToIntegerValues = false,
   centerOrigin = false,
@@ -133,15 +139,6 @@ function DottedSliderComponent({
         theme.bgApp.val,
       ),
     [sourceColor, theme.neutral3.val, theme.bgApp.val],
-  );
-  const fillStartColor = useMemo(
-    () =>
-      resolveDottedSliderColor(
-        colord(bgPrimary).alpha(0.75).toRgbString(),
-        theme.neutral3.val,
-        theme.bgApp.val,
-      ),
-    [bgPrimary, theme.neutral3.val, theme.bgApp.val],
   );
   const bg = theme.bg.val;
   const borderActive = theme.borderActive.val;
@@ -505,14 +502,14 @@ function DottedSliderComponent({
       cursor: disabled ? 'not-allowed' : 'pointer',
       userSelect: 'none',
       touchAction: 'none',
-      opacity: disabled ? 0.5 : 1,
+      opacity: disabled && dimWhenDisabled ? 0.5 : 1,
       outline: focusVisible ? `2px solid ${borderActive}` : 'none',
       outlineOffset: 2,
       borderRadius: 4,
       transform: `scale(${1 + Number(active) * (DOTTED_ACTIVE_SCALE - 1)})`,
       transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
     }),
-    [disabled, focusVisible, borderActive, active],
+    [disabled, dimWhenDisabled, focusVisible, borderActive, active],
   );
 
   const trackStyle = useMemo<CSSProperties>(
@@ -536,14 +533,14 @@ function DottedSliderComponent({
       left: 0,
       width: '0%',
       height: '100%',
-      backgroundColor: bgPrimary,
-      backgroundImage: `linear-gradient(to right, ${fillStartColor}, ${bgPrimary} calc(100% - ${DOTTED_THUMB_SIZE / 2}px), ${bgPrimary})`,
+      backgroundColor: fillBackgroundColor,
+      backgroundImage: `linear-gradient(to right, ${fillColors.join(', ')})`,
       borderRadius: '14px 0 0 14px',
       pointerEvents: 'none',
       willChange: 'left, width',
       zIndex: 1,
     }),
-    [bgPrimary, fillStartColor],
+    [fillBackgroundColor, fillColors],
   );
 
   const defaultThumbStyle = useMemo<CSSProperties>(

@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { getFundingTxKey } from '@onekeyhq/kit/src/views/Borrow/pages/BorrowEModeNeedAction/useEModeFundingTx';
 import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 
+import { isEarnTransferSent } from './earnSentTransfers';
 import { useEarnWays } from './useEarnWays';
 
 import type { IEarnWayNeed, IEarnWaySource } from './earnWays.types';
@@ -233,6 +234,8 @@ it('lists own balances, then Card and Another wallet, with the first picked', as
   });
   expect(result.current.funding).toBeUndefined();
   expect(result.current.networkNames['evm--8453']).toBe('Base');
+  // Ways from what is held: the row picks, the form has one button
+  expect(result.current.secondary).toBeUndefined();
 });
 
 it('renames the button after the pick', async () => {
@@ -405,6 +408,411 @@ it('settles a bridge whose order ends while the need is gone', async () => {
     });
     expect(result.current.phase).toBe('idle');
     expect(result.current.locked).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("brings a whole payment from Pay with's pick alone, exactly as typed (12-10)", async () => {
+  const transfer = { source: sources[0], fromAmount: '0.01' };
+  const { result } = renderWays({
+    need: { ...need, amount: '0.01', held: '0.5' },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer,
+  });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  // One way, whatever the need's network holds already: no Card or Receive
+  expect(result.current.ways).toEqual([
+    {
+      key: 'bridge:eth-base',
+      kind: 'bridge',
+      source: sources[0],
+      fromAmount: '0.01',
+    },
+  ]);
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(getSwapParams()).toMatchObject({
+    fromAmount: '0.01',
+    swapTabSwitchType: 'bridge',
+  });
+});
+
+// The press goes to the wallet's own confirmation from the form (12-11):
+// no Swap page opens over it
+it('sends a whole payment from the form itself where the form can, with no Swap modal', async () => {
+  // Its record is kept past the form, so this test pays an amount of its own
+  const sent = Promise.withResolvers<boolean>();
+  let broadcast: (() => void) | undefined;
+  const sendTransfer = jest.fn(
+    (_way: unknown, options: { onBroadcast: () => void }) => {
+      broadcast = options.onBroadcast;
+      return sent.promise;
+    },
+  );
+  const base = props({
+    need: { ...need, amount: '0.0093', held: '0.5' },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer: { source: sources[0], fromAmount: '0.0093' },
+    sendTransfer,
+  });
+  const { result, rerender } = renderHook(
+    (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+    { initialProps: base },
+  );
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(sendTransfer).toHaveBeenCalledWith(
+    expect.objectContaining({ key: 'bridge:eth-base', fromAmount: '0.0093' }),
+    expect.objectContaining({ onBroadcast: expect.any(Function) }),
+  );
+  expect(result.current.phase).toBe('funding');
+  // The wallet's confirmation takes the focus and gives it back: the run
+  // holds, as its answer is still out
+  mockFocused = false;
+  rerender(base);
+  mockFocused = true;
+  rerender(base);
+  expect(result.current.phase).toBe('funding');
+  // Sent: the order is followed as one Swap's own page sent
+  act(() => broadcast?.());
+  await act(async () => {
+    sent.resolve(true);
+    await sent.promise;
+  });
+  expect(result.current.phase).toBe('funding');
+  mockPending.swapHistoryPendingList = [makeOrder()];
+  rerender(base);
+  expect(result.current.funding?.estimatedSeconds).toBe(95);
+});
+
+it('lets the form go again when its own send sent nothing', async () => {
+  const sendTransfer = jest.fn().mockResolvedValue(false);
+  const { result } = renderHook(
+    (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+    {
+      initialProps: props({
+        need: { ...need, amount: '0.0094', held: '0.5' },
+        purpose: 'balance',
+        sources: [sources[0]],
+        transfer: { source: sources[0], fromAmount: '0.0094' },
+        sendTransfer,
+      }),
+    },
+  );
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  await waitFor(() => expect(result.current.phase).toBe('idle'));
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(result.current.button?.disabled).toBe(false);
+});
+
+// A way picked from the row for a shortfall is not the whole payment: it
+// still opens Swap on its pair
+it('keeps a shortfall way in the Swap modal even where the form can send', async () => {
+  const sendTransfer = jest.fn().mockResolvedValue(true);
+  const { result } = renderWays({ sendTransfer });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(sendTransfer).not.toHaveBeenCalled();
+  expect(mockPush).toHaveBeenCalledTimes(1);
+});
+
+it('lands a whole payment once its order is over and the balance grew, saying by how much', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = props({
+      need: { ...need, amount: '0.01', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: { source: sources[0], fromAmount: '0.01' },
+    });
+    const grown = {
+      ...base,
+      need: { ...need, amount: '0.01', held: '0.5098' },
+    };
+    const { result, rerender } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: base },
+    );
+    await waitFor(() => expect(result.current.visible).toBe(true));
+    await act(async () => {
+      await result.current.run();
+    });
+    mockFocused = false;
+    rerender(base);
+    act(() => getSwapParams().onSwapBroadcast());
+    mockFocused = true;
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [order];
+    rerender(base);
+    // Something came in while the order is on its way: not landed yet
+    rerender(grown);
+    expect(result.current.phase).toBe('funding');
+    expect(result.current.landed).toBeUndefined();
+    // Swap's status writes what the order received over the quote
+    mockPending.swapHistoryPendingList = [
+      {
+        ...order,
+        status: 'success',
+        baseInfo: { ...order.baseInfo, toAmount: '0.0099' },
+      },
+    ];
+    await act(async () => {
+      rerender(grown);
+    });
+    expect(result.current.phase).toBe('added');
+    expect(result.current.landed).toBe('0.0098');
+    expect(result.current.button).toMatchObject({
+      label: 'added',
+      icon: 'CheckLargeOutline',
+    });
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    expect(result.current.phase).toBe('idle');
+    expect(result.current.landed).toBe('0.0098');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it.each([{ isLanding: true }, { isLanding: false }])(
+  'lands a whole payment its order says arrived within the settle wait, no more than it received, and otherwise lets it go (landing: $isLanding)',
+  async ({ isLanding }) => {
+    jest.useFakeTimers();
+    try {
+      const base = props({
+        need: { ...need, amount: '0.01', held: '0.5' },
+        purpose: 'balance',
+        sources: [sources[0]],
+        transfer: { source: sources[0], fromAmount: '0.01' },
+      });
+      const { result, rerender } = renderHook(
+        (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+        { initialProps: base },
+      );
+      await waitFor(() => expect(result.current.visible).toBe(true));
+      await act(async () => {
+        await result.current.run();
+      });
+      mockFocused = false;
+      rerender(base);
+      act(() => getSwapParams().onSwapBroadcast());
+      mockFocused = true;
+      const order = makeOrder();
+      mockPending.swapHistoryPendingList = [order];
+      rerender(base);
+      // Arrived by its order, with what it received; the balance is late
+      mockPending.swapHistoryPendingList = [
+        {
+          ...order,
+          status: 'success',
+          baseInfo: { ...order.baseInfo, toAmount: '0.0097' },
+        },
+      ];
+      await act(async () => {
+        rerender(base);
+      });
+      act(() => {
+        jest.advanceTimersByTime(20_000);
+      });
+      expect(result.current.phase).toBe('funding');
+      if (!isLanding) {
+        act(() => {
+          jest.advanceTimersByTime(10_000);
+        });
+        // Not in the balance once the settle wait is over: let go with
+        // nothing landed, as a failed order is
+        expect(result.current.phase).toBe('idle');
+        expect(result.current.landed).toBeUndefined();
+        return;
+      }
+      // It shows, with other money beside it: what the order received lands
+      await act(async () => {
+        rerender({ ...base, need: { ...need, amount: '0.01', held: '0.52' } });
+      });
+      expect(result.current.phase).toBe('added');
+      expect(result.current.landed).toBe('0.0097');
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);
+
+it('lets a whole payment go with nothing landed once the settle wait is over', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = props({
+      need: { ...need, amount: '0.01', held: '0.5' },
+      purpose: 'balance',
+      sources: [sources[0]],
+      transfer: { source: sources[0], fromAmount: '0.01' },
+    });
+    const { result, rerender } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: base },
+    );
+    await waitFor(() => expect(result.current.visible).toBe(true));
+    await act(async () => {
+      await result.current.run();
+    });
+    mockFocused = false;
+    rerender(base);
+    act(() => getSwapParams().onSwapBroadcast());
+    mockFocused = true;
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [{ ...order, status: 'failed' }];
+    await act(async () => {
+      rerender(base);
+    });
+    expect(result.current.phase).toBe('funding');
+    act(() => {
+      jest.advanceTimersByTime(30_000);
+    });
+    expect(result.current.phase).toBe('idle');
+    expect(result.current.landed).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+// A whole payment sent from one form, which then closes (12-10)
+async function sendAndClose(base: IUseEarnWaysParams) {
+  const first = renderHook(
+    (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+    { initialProps: base },
+  );
+  await waitFor(() => expect(first.result.current.visible).toBe(true));
+  await act(async () => {
+    await first.result.current.run();
+  });
+  mockFocused = false;
+  first.rerender(base);
+  act(() => getSwapParams().onSwapBroadcast());
+  mockFocused = true;
+  first.unmount();
+}
+
+function wholePayment(fromAmount: string, held = '0.5') {
+  return props({
+    need: { ...need, amount: fromAmount, held },
+    purpose: 'balance',
+    sources: [sources[0]],
+    transfer: { source: sources[0], fromAmount },
+  });
+}
+
+it('takes a whole payment still on its way up again when its form opens again, from the balance it left (12-10)', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = wholePayment('0.011');
+    await sendAndClose(base);
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [order];
+    // The same payment, Pay with's token short by it now
+    const spent = { ...sources[0], amount: '0.0013' };
+    const again = {
+      ...base,
+      sources: [spent],
+      transfer: { source: spent, fromAmount: '0.011' },
+    };
+    const { result, rerender } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: again },
+    );
+    expect(result.current.phase).toBe('funding');
+    expect(result.current.locked).toBe(true);
+    expect(result.current.picked?.key).toBe('bridge:eth-base');
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    // Arrived with what it received, and the balance shows it
+    mockPending.swapHistoryPendingList = [
+      {
+        ...order,
+        status: 'success',
+        baseInfo: { ...order.baseInfo, toAmount: '0.0108' },
+      },
+    ];
+    await act(async () => {
+      rerender({
+        ...again,
+        need: { ...need, amount: '0.011', held: '0.5108' },
+      });
+    });
+    expect(result.current.phase).toBe('added');
+    expect(result.current.landed).toBe('0.0108');
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.011' }),
+    ).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('lands a whole payment that arrived while its form was closed, no more than it received, for that payment alone (12-10)', async () => {
+  jest.useFakeTimers();
+  try {
+    await sendAndClose(wholePayment('0.012'));
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.012' }),
+    ).toBe(true);
+    const order = makeOrder();
+    mockPending.swapHistoryPendingList = [
+      {
+        ...order,
+        status: 'success',
+        baseInfo: { ...order.baseInfo, toAmount: '0.0118' },
+      },
+    ];
+    // Another amount is another payment: nothing to take up
+    const other = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: wholePayment('0.004', '0.513') },
+    );
+    await waitFor(() => expect(other.result.current.visible).toBe(true));
+    expect(other.result.current.phase).toBe('idle');
+    other.unmount();
+    // The same one lands what came, other money beside it left out
+    const { result } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: wholePayment('0.012', '0.513') },
+    );
+    await waitFor(() => expect(result.current.phase).toBe('added'));
+    expect(result.current.landed).toBe('0.0118');
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.012' }),
+    ).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('lets a whole payment that failed while its form was closed go (12-10)', async () => {
+  jest.useFakeTimers();
+  try {
+    const base = wholePayment('0.0115');
+    await sendAndClose(base);
+    mockPending.swapHistoryPendingList = [{ ...makeOrder(), status: 'failed' }];
+    const { result } = renderHook(
+      (hookProps: IUseEarnWaysParams) => useEarnWays(hookProps),
+      { initialProps: base },
+    );
+    await waitFor(() => expect(result.current.visible).toBe(true));
+    expect(result.current.phase).toBe('idle');
+    expect(
+      isEarnTransferSent({ need, source: sources[0], fromAmount: '0.0115' }),
+    ).toBe(false);
   } finally {
     jest.useRealTimers();
   }
@@ -667,27 +1075,80 @@ it('opens Receive for the short coin on its network, naming the shortfall (D122)
   });
 });
 
+// A coin the wallet holds none of, which only Buy or Receive brings in
+const heldNoneNeed: IEarnWayNeed = {
+  ...need,
+  token: usdc,
+  networkId: 'evm--8453',
+  amount: '0',
+  held: '0',
+  open: true,
+};
+
 it('opens Receive naming no amount for a coin the wallet holds none of (D124)', async () => {
   const { result } = renderWays({
-    need: {
-      ...need,
-      token: usdc,
-      networkId: 'evm--8453',
-      amount: '0',
-      held: '0',
-      open: true,
-    },
+    need: heldNoneNeed,
     purpose: 'balance',
+    pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
-  act(() => result.current.pick('receive'));
+  // Receive is the form's second button, beside Buy
+  expect(result.current.secondary?.key).toBe('receive');
   await act(async () => {
-    await result.current.run();
+    await result.current.runWay?.('receive');
   });
   expect(mockPush).toHaveBeenCalledWith('ReceiveModal', {
     screen: 'ReceiveToken',
     params: expect.not.objectContaining({ amount: expect.anything() }),
   });
+  expect(mockBuy).not.toHaveBeenCalled();
+});
+
+it('runs Buy from the main button where Buy and Receive are the only ways (12-10)', async () => {
+  const { result } = renderWays({
+    need: heldNoneNeed,
+    purpose: 'balance',
+    pairOutsideWays: true,
+  });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(mockBuy).toHaveBeenCalledTimes(1);
+  expect(mockBuy.mock.calls[0][0]).toMatchObject({
+    type: 'buy',
+    networkId: 'evm--8453',
+    tokenSymbol: 'USDC',
+  });
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it('keeps Receive beside Buy while what Buy opened is watched', async () => {
+  const { result } = renderWays({
+    need: heldNoneNeed,
+    purpose: 'balance',
+    pairOutsideWays: true,
+  });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  await act(async () => {
+    await result.current.run();
+  });
+  expect(result.current.phase).toBe('watching');
+  // The row stays hidden: its pick would not move the main button
+  expect(result.current.secondary).toEqual({
+    key: 'receive',
+    label: 'receive_token__title {"token":"USDC"}',
+  });
+  expect(result.current.button?.label).toBe(
+    'dexmarket.buy_token_default {"TokenName":"USDC"}',
+  );
+  await act(async () => {
+    await result.current.runWay?.('receive');
+  });
+  expect(mockPush).toHaveBeenCalledWith(
+    'ReceiveModal',
+    expect.objectContaining({ screen: 'ReceiveToken' }),
+  );
 });
 
 it('opens nothing when the wallet cannot be used or the form moved on', async () => {
@@ -729,6 +1190,7 @@ it('offers only what the networks and the wallet support', async () => {
   const { result } = renderWays();
   await waitFor(() => expect(result.current.visible).toBe(true));
   expect(result.current.ways.map((way) => way.key)).toEqual(['receive']);
+  expect(result.current.secondary).toBeUndefined();
   const { result: watching } = renderWays({
     need: { ...need, walletId: 'watching' },
   });
@@ -738,17 +1200,10 @@ it('offers only what the networks and the wallet support', async () => {
 });
 
 it('brings in a coin the wallet holds none of from outside, named by its symbol (D124, P460)', async () => {
-  const openNeed: IEarnWayNeed = {
-    ...need,
-    token: usdc,
-    networkId: 'evm--8453',
-    amount: '0',
-    held: '0',
-    open: true,
-  };
   const { result, rerender } = renderWays({
-    need: openNeed,
+    need: heldNoneNeed,
     purpose: 'balance',
+    pairOutsideWays: true,
   });
   await waitFor(() => expect(result.current.visible).toBe(true));
   expect(result.current.ways.map((way) => way.key)).toEqual([
@@ -756,18 +1211,59 @@ it('brings in a coin the wallet holds none of from outside, named by its symbol 
     'receive',
   ]);
   expect(result.current.active).toBe(true);
+  // Buy has the main button, Receive the second (12-10)
   expect(result.current.button?.label).toBe(
     'dexmarket.buy_token_default {"TokenName":"USDC"}',
   );
+  expect(result.current.secondary).toEqual({
+    key: 'receive',
+    label: 'receive_token__title {"token":"USDC"}',
+  });
+  // No row to pick in: a pick moves neither button
+  act(() => result.current.pick('receive'));
+  expect(result.current.button?.label).toBe(
+    'dexmarket.buy_token_default {"TokenName":"USDC"}',
+  );
+  expect(result.current.secondary?.key).toBe('receive');
+  // Any of the coin held covers it
+  rerender(
+    props({
+      need: { ...heldNoneNeed, held: '5' },
+      purpose: 'balance',
+      pairOutsideWays: true,
+    }),
+  );
+  await act(async () => {});
+  expect(result.current.visible).toBe(false);
+  expect(result.current.button).toBeUndefined();
+  expect(result.current.secondary).toBeUndefined();
+});
+
+it('keeps Buy and Receive in the row where the form draws one button (12-10)', async () => {
+  const { result } = renderWays({ need: heldNoneNeed, purpose: 'balance' });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  expect(result.current.secondary).toBeUndefined();
+  expect(result.current.buttonsOnly).toBe(false);
+  // The row's pick moves the button
   act(() => result.current.pick('receive'));
   expect(result.current.button?.label).toBe(
     'receive_token__title {"token":"USDC"}',
   );
-  // Any of the coin held covers it
-  rerender(props({ need: { ...openNeed, held: '5' }, purpose: 'balance' }));
-  await act(async () => {});
-  expect(result.current.visible).toBe(false);
-  expect(result.current.button).toBeUndefined();
+});
+
+it('makes a lone Receive the button alone where the form draws two (12-10)', async () => {
+  mockSwapSupport.mockResolvedValue({
+    isSupportSwap: false,
+    isSupportCrossChain: false,
+  });
+  mockBuySupport.mockResolvedValue(false);
+  const { result } = renderWays({ pairOutsideWays: true });
+  await waitFor(() => expect(result.current.visible).toBe(true));
+  expect(result.current.ways.map((way) => way.key)).toEqual(['receive']);
+  // No row: the button already names it
+  expect(result.current.buttonsOnly).toBe(true);
+  expect(result.current.secondary).toBeUndefined();
+  expect(result.current.button?.label).toMatch(/^receive_token__title/);
 });
 
 it('stays out of the way while nothing is short', async () => {

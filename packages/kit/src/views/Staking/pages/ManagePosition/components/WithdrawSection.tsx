@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { YStack } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
@@ -43,7 +42,6 @@ import {
   useUniversalBorrowWithdraw,
 } from '@onekeyhq/kit/src/views/Borrow/hooks/useUniversalBorrowHooks';
 import { EarnAprSuffixText } from '@onekeyhq/kit/src/views/Earn/components/EarnAprSuffixText';
-import { EarnFundingUnknownNotice } from '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -75,11 +73,11 @@ import {
 } from '../../../components/EarnWithdrawOrderForm';
 import { useWithdrawOrderInWindow } from '../../../components/EarnWithdrawOrderForm.utils';
 import { ProtocolSwitchRow } from '../../../components/UniversalStake/ProtocolSwitchRow';
-import { useWithdrawSendHold } from '../../../earnWithdrawTask/useWithdrawSendHold';
 import { useBorrowApiParams } from '../../../hooks/useBorrowApiParams';
 import { useEarnWithdrawAssets } from '../../../hooks/useEarnWithdrawAssets';
 import { useUniversalWithdraw } from '../../../hooks/useUniversalHooks';
 import { buildBorrowTag, resolveStakeTokenAddress } from '../../../utils/utils';
+import { resolveWithdrawShareToken } from '../../Withdraw/withdrawShareTokenUtils';
 import { buildManagePageApproveInfo } from '../hooks/useManagePage.utils';
 
 import {
@@ -124,7 +122,7 @@ type IBorrowSelectedAssetState = {
 export const WithdrawSection = ({
   accountId,
   networkId,
-  tokenInfo,
+  tokenInfo: suppliedTokenInfo,
   protocolInfo,
   isDisabled,
   onSuccess,
@@ -153,7 +151,6 @@ export const WithdrawSection = ({
   offerSwitch,
   isEarnLending,
   actionLabel,
-  onRefreshTokenInfo,
 }: {
   accountId: string;
   networkId: string;
@@ -193,8 +190,6 @@ export const WithdrawSection = ({
   // The position's protocol, named in a row under the amount box (a modal
   // for one side of a position)
   offerSwitch?: ReactNode;
-  // Reads the position again (a Recheck of a withdrawal whose send is unknown)
-  onRefreshTokenInfo?: () => void;
 }) => {
   const intl = useIntl();
   // Early return if no tokenInfo or protocolInfo
@@ -202,7 +197,6 @@ export const WithdrawSection = ({
   const navigation = useAppNavigation();
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isOrderInWindow = useWithdrawOrderInWindow();
-  const hasRequiredData = tokenInfo && protocolInfo;
   const providerName = useMemo(
     () => protocolInfo?.provider ?? '',
     [protocolInfo?.provider],
@@ -211,12 +205,36 @@ export const WithdrawSection = ({
     () => getEarnProtocol(providerName),
     [providerName],
   );
+  const vaultShares = earnProtocol.getWithdrawShareSource() === 'vault';
+  const shareInput = useMemo(
+    () =>
+      vaultShares
+        ? resolveWithdrawShareToken({
+            accountId,
+            networkId,
+            provider: providerName,
+            protocolInfo,
+            tokenInfo: suppliedTokenInfo,
+          })
+        : undefined,
+    [
+      vaultShares,
+      accountId,
+      networkId,
+      providerName,
+      protocolInfo,
+      suppliedTokenInfo,
+    ],
+  );
+  const tokenInfo = shareInput ? shareInput.tokenInfo : suppliedTokenInfo;
+  const hasRequiredData = tokenInfo && protocolInfo;
   const withdrawUiPolicy = earnProtocol.getWithdrawUiPolicy();
   const amountUnit =
     earnProtocol.getWithdrawAmountUnit() === 'shares' ? 'shares' : undefined;
   const supportsReceiveAssetSelection =
     withdrawUiPolicy.receiveAssetSelection === 'enabled';
   const hasWithdrawApprove = Boolean(
+    !vaultShares &&
     protocolInfo?.withdrawApprove?.approveTarget &&
     protocolInfo.withdrawApprove.tokenAddress,
   );
@@ -1139,19 +1157,20 @@ export const WithdrawSection = ({
       const abortController = new AbortController();
       withdrawAbortRef.current = abortController;
       const isQueued = Boolean(useEthenaCooldown) || withdrawType === 'queued';
+      const isShareTokenWithdraw = amountUnit === 'shares';
       const notifySuccess = (result?: IUniversalWithdrawResult) => {
         onSuccess?.({
           amount,
           symbol:
-            (amountUnit === 'shares'
+            (isShareTokenWithdraw
               ? undefined
               : protocolInfo?.withdrawApprove?.inputToken?.symbol) ??
             effectiveTokenSymbol,
           logoURI: token?.logoURI,
           isQueued,
           claimableAt: isQueued ? result?.claimableAt : undefined,
-          isShareAmount: amountUnit === 'shares',
-          receivedAmount: amountUnit === 'shares' ? undefined : receiveAmount,
+          isShareAmount: isShareTokenWithdraw,
+          receivedAmount: isShareTokenWithdraw ? undefined : receiveAmount,
         });
         defaultLogger.staking.page.unstaking({
           token,
@@ -1512,28 +1531,6 @@ export const WithdrawSection = ({
     ],
   );
 
-  // A withdrawal from this position whose send may have gone out without a
-  // result holds the form in place until a Recheck finds it on record or the
-  // user lets it go (T5). History stays on the title bar's clock.
-  const withdrawHold = useWithdrawSendHold(
-    !isBorrowWithdraw && accountId && networkId && providerName
-      ? { accountId, networkId, provider: providerName, vault }
-      : undefined,
-    onRefreshTokenInfo,
-  );
-  const unknownWithdrawNotice = withdrawHold.notice ? (
-    <EarnFundingUnknownNotice {...withdrawHold.notice} />
-  ) : null;
-  const withdrawBeforeFooter =
-    unknownWithdrawNotice && beforeFooter ? (
-      <YStack gap="$3">
-        {beforeFooter}
-        {unknownWithdrawNotice}
-      </YStack>
-    ) : (
-      (unknownWithdrawNotice ?? beforeFooter)
-    );
-
   // A provider that withdraws per stake lists its stakes where the amount
   // box is: in the window, on the details page's form (STAKE-03) and in the
   // phone's withdraw sheet once it ships (P252)
@@ -1621,10 +1618,10 @@ export const WithdrawSection = ({
         networkId={networkId}
         protocolInfo={protocolInfo}
         tokenInfo={tokenInfo}
-        isDisabled={isDisabled || withdrawHold.isBlocked}
+        isDisabled={isDisabled}
         isInModalContext={isInModalContext}
         offerSwitch={shownOfferSwitch}
-        beforeFooter={withdrawBeforeFooter}
+        beforeFooter={beforeFooter}
         footerActionOverride={footerActionOverride}
         showApyDetail={showApyDetail}
         actionLabel={actionLabel}
@@ -1748,14 +1745,20 @@ export const WithdrawSection = ({
           offerSwitch={shownOfferSwitch}
           accountAddress={protocolInfo?.earnAccount?.accountAddress || ''}
           price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
-          decimals={protocolInfo?.protocolInputDecimals ?? token?.decimals}
-          balance={protocolInfo?.activeBalance || '0'}
+          decimals={
+            vaultShares
+              ? token?.decimals
+              : (protocolInfo?.protocolInputDecimals ?? token?.decimals)
+          }
+          balance={shareInput?.balance ?? (protocolInfo?.activeBalance || '0')}
           accountId={accountId}
           networkId={networkId}
           tokenSymbol={effectiveTokenSymbol}
           requestSymbol={withdrawRequestSymbol}
           amountUnit={amountUnit}
-          withdrawAssetsReady={!!selectedReceiveAsset}
+          withdrawAssetsReady={
+            shareInput ? shareInput.ready : !!selectedReceiveAsset
+          }
           withdrawAssetsStatus={withdrawAssetsStatus}
           onRetryWithdrawAssets={() => void retryWithdrawAssets()}
           tokenImageUri={token?.logoURI || fallbackTokenImageUri}
@@ -1774,8 +1777,8 @@ export const WithdrawSection = ({
               : undefined
           }
           protocolVault={protocolInfo?.vault ?? ''}
-          isDisabled={isDisabled || withdrawHold.isBlocked}
-          beforeFooter={withdrawBeforeFooter}
+          isDisabled={isDisabled}
+          beforeFooter={beforeFooter}
           footerActionOverride={footerActionOverride}
           showApyDetail={showApyDetail}
           isInModalContext={isInModalContext}

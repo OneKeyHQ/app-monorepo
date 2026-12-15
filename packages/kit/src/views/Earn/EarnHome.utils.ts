@@ -30,6 +30,7 @@ export type IEarnHomeOffersRequest = {
   logoURI?: string;
   // The offer the window opens on (a vault page's Deposit, VAULT-07)
   offerKey?: string;
+  payUsdc?: true;
   // The campaign link's attribution its deposit carries
   utm?: IEarnUtmParams;
   // The Earn guide opened it in the popup: the window shows its step cards
@@ -45,6 +46,7 @@ export const EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS = {
   earnAllNetworks: undefined,
   earnLogoURI: undefined,
   earnOfferKey: undefined,
+  earnPayUsdc: undefined,
   earnUtmSource: undefined,
   earnUtmMedium: undefined,
   earnUtmCampaign: undefined,
@@ -129,6 +131,7 @@ export function getEarnHomeOffersRequest(
     earnAllNetworks,
     earnLogoURI,
     earnOfferKey,
+    earnPayUsdc,
     earnUtmSource,
     earnUtmMedium,
     earnUtmCampaign,
@@ -155,6 +158,7 @@ export function getEarnHomeOffersRequest(
       typeof earnLogoURI === 'string' && /^https:\/\/[^\s]+$/i.test(earnLogoURI)
         ? earnLogoURI
         : undefined,
+    ...(earnPayUsdc === '1' ? { payUsdc: true as const } : {}),
     offerKey:
       typeof earnOfferKey === 'string' && earnOfferKey
         ? earnOfferKey

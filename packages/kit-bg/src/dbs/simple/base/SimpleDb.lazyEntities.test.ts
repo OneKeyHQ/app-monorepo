@@ -98,8 +98,9 @@ describe('SimpleDb lazy entities', () => {
       .filter(([, descriptor]) => typeof descriptor.get === 'function')
       .map(([name]) => name);
 
-    expect(entityNames).toHaveLength(83);
+    expect(entityNames).toHaveLength(84);
     expect(entityNames).toContain('cloudSyncAccountIssues');
+    expect(entityNames).toContain('swapTwapOrders');
     entityNames.forEach((entityName) => {
       const first = Reflect.get(simpleDb, entityName) as Record<
         PropertyKey,

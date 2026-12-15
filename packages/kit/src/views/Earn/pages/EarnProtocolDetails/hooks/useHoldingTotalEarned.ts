@@ -60,12 +60,14 @@ export function useHoldingTotalEarned({
   accountId,
   networkId,
   indexedAccountId,
+  enabled = true,
 }: {
   holding: IEarnPositionView | undefined;
   // The earn account the holding was read with, which owns its positions
   accountId?: string;
   networkId: string;
   indexedAccountId?: string;
+  enabled?: boolean;
 }): IEarnPositionTotalEarned | undefined {
   const positions = useMemo(
     () => buildHoldingEarningsPositions(holding),
@@ -76,7 +78,7 @@ export function useHoldingTotalEarned({
     networkId,
     indexedAccountId,
     positions,
-    enabled: positions.length > 0,
+    enabled: enabled && positions.length > 0,
   });
   return useMemo(
     () => findHoldingTotalEarned(getPosition, positions),

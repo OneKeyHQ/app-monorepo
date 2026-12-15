@@ -8,6 +8,7 @@ import {
   getSwapConfiguredDefaultToToken,
   getSwapDefaultCounterpartToken,
   getSwapEntryDefaultToToken,
+  getSwapEntryNetworkSupport,
   getSwapNetworkDefaultTokenPair,
   isSwapEntryDisabledToken,
   shouldReserveSwapGas,
@@ -50,6 +51,67 @@ describe('isSwapEntryDisabledToken', () => {
         networkId: 'evm--1',
       }),
     ).toBe(false);
+  });
+});
+
+describe('getSwapEntryNetworkSupport', () => {
+  const ethereum: ISwapNetwork = {
+    networkId: 'evm--1',
+    name: 'Ethereum',
+    symbol: 'ETH',
+    supportSingleSwap: true,
+  };
+  const bitcoin: ISwapNetwork = {
+    networkId: 'btc--0',
+    name: 'Bitcoin',
+    symbol: 'BTC',
+    supportCrossChainSwap: true,
+  };
+  const limitOnly: ISwapNetwork = {
+    networkId: 'evm--100',
+    name: 'Gnosis',
+    symbol: 'XDAI',
+    supportLimit: true,
+  };
+
+  it('supports a network with same-chain or cross-chain Swap', () => {
+    const swapNetworks = [ethereum, bitcoin, limitOnly];
+
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'evm--1', swapNetworks }),
+    ).toBe('supported');
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'btc--0', swapNetworks }),
+    ).toBe('supported');
+  });
+
+  it('rules out a network the catalog omits or lists without Swap or Bridge', () => {
+    const swapNetworks = [ethereum, limitOnly];
+
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'algo--4160', swapNetworks }),
+    ).toBe('unsupported');
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'evm--100', swapNetworks }),
+    ).toBe('unsupported');
+  });
+
+  it('does not rule a network out before a usable catalog is known', () => {
+    expect(getSwapEntryNetworkSupport({ networkId: 'algo--4160' })).toBe(
+      'unknown',
+    );
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'algo--4160', swapNetworks: [] }),
+    ).toBe('unknown');
+    expect(
+      getSwapEntryNetworkSupport({
+        networkId: 'algo--4160',
+        swapNetworks: [limitOnly],
+      }),
+    ).toBe('unknown');
+    expect(getSwapEntryNetworkSupport({ swapNetworks: [ethereum] })).toBe(
+      'unknown',
+    );
   });
 });
 

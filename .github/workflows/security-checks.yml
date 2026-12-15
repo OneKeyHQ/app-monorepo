@@ -1,6 +1,12 @@
 name: 05-security-checks
 
 on:
+  # Design intent (security invariant — do NOT add a workflow-level `paths:` filter):
+  # GitHub Actions evaluates `pull_request.paths` against at most the first 300
+  # changed files. On large PRs (>300 files), a modified yarn.lock could fall
+  # outside the first 300 entries and silently bypass the 7-day release-age gate.
+  # minimum-release-age/run.ts already inspects the full merge diff and exits
+  # early (~20s) when yarn.lock has no changes.
   pull_request:
     branches:
       - x
