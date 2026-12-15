@@ -64,6 +64,7 @@ export interface IAppStorage extends AsyncStorageStatic {
   patchObjectItem?: (
     key: string,
     patch: Record<string, unknown>,
+    options?: IDBTransactionOptions,
   ) => Promise<void>;
   syncStorage: ISyncStorage;
   secureStorage: ISecureStorage;

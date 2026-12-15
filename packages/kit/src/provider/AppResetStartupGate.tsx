@@ -16,20 +16,25 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
   type IDesktopIndexedDbFault,
+  classifyStorageError,
   clearDesktopIndexedDbStartupFault,
   reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import type { ILocaleSymbol } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 import { HyperlinkText } from '../components/HyperlinkText';
 
+import { useDesktopRecoveryIntl } from './desktopRecoveryLocale';
+
 const DESKTOP_RESET_CHECK_TIMEOUT_MS = 5000;
 
 export function AppResetStartupGate({ children }: PropsWithChildren) {
+  const recoveryIntl = useDesktopRecoveryIntl();
   const [operationId, setOperationId] = useState<string | null>();
   const [status, setStatus] = useState<'idle' | 'working' | 'failed'>('idle');
   const [check, setCheck] = useState(0);
@@ -39,13 +44,19 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
     const clearStorage = () => {
       try {
         globalThis.localStorage.clear();
-      } catch {
-        console.error('window.localStorage.clear() error');
+      } catch (error) {
+        defaultLogger.app.storage.storageOperationFailed({
+          operation: 'clearExtensionLocalStorage',
+          category: classifyStorageError(error),
+        });
       }
       try {
         globalThis.sessionStorage.clear();
-      } catch {
-        console.error('window.sessionStorage.clear() error');
+      } catch (error) {
+        defaultLogger.app.storage.storageOperationFailed({
+          operation: 'clearExtensionSessionStorage',
+          category: classifyStorageError(error),
+        });
       }
     };
     appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, clearStorage);
@@ -71,6 +82,8 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
             'onekey-app-reset-control',
             'open',
             new DOMException('App reset state is unavailable', 'TimeoutError'),
+            undefined,
+            { terminal: true, provisional: true },
           );
         }, DESKTOP_RESET_CHECK_TIMEOUT_MS)
       : undefined;
@@ -81,8 +94,16 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
           if (watchdogFault) clearDesktopIndexedDbStartupFault(watchdogFault);
           setOperationId(id ?? null);
         },
-        () => {
-          if (mounted) setStatus('failed');
+        (error: unknown) => {
+          if (!mounted) return;
+          reportDesktopIndexedDbStartupFault(
+            'onekey-app-reset-control',
+            'open',
+            error,
+            undefined,
+            { terminal: true },
+          );
+          setStatus('failed');
         },
       )
       .finally(() => clearTimeout(timeout));
@@ -135,7 +156,8 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
           ? 'dark'
           : 'light'
       }
-      locale={appLocale.getLocale()}
+      locale={recoveryIntl.locale as ILocaleSymbol}
+      intl={recoveryIntl}
       HyperlinkText={HyperlinkText}
     >
       {prompt}
@@ -165,11 +187,17 @@ function InterruptedAppResetPrompt({
         gap="$4"
       >
         <SizableText size="$headingLg">
-          {intl.formatMessage({ id: ETranslations.settings_reset_app })}
+          {intl.formatMessage({
+            id: ETranslations.settings_reset_app,
+            defaultMessage: 'Reset App',
+          })}
         </SizableText>
         {status === 'failed' ? (
           <SizableText textAlign="center">
-            {intl.formatMessage({ id: ETranslations.global_failed })}
+            {intl.formatMessage({
+              id: ETranslations.global_failed,
+              defaultMessage: 'Failed',
+            })}
           </SizableText>
         ) : null}
         {operationId ? (
@@ -185,19 +213,28 @@ function InterruptedAppResetPrompt({
               disabled={status === 'working'}
               onPress={() => decide(true)}
             >
-              {intl.formatMessage({ id: ETranslations.global_continue })}
+              {intl.formatMessage({
+                id: ETranslations.global_continue,
+                defaultMessage: 'Continue',
+              })}
             </Button>
             <Button
               testID="interrupted-reset-cancel"
               disabled={status === 'working'}
               onPress={() => decide(false)}
             >
-              {intl.formatMessage({ id: ETranslations.global_cancel })}
+              {intl.formatMessage({
+                id: ETranslations.global_cancel,
+                defaultMessage: 'Cancel',
+              })}
             </Button>
           </>
         ) : (
           <Button testID="interrupted-reset-retry" onPress={retry}>
-            {intl.formatMessage({ id: ETranslations.global_retry })}
+            {intl.formatMessage({
+              id: ETranslations.global_retry,
+              defaultMessage: 'Retry',
+            })}
           </Button>
         )}
       </YStack>

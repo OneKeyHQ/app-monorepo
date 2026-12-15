@@ -18,24 +18,34 @@ import type {
   IndexedDBTransactionPromised,
 } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
-import { reportDesktopIndexedDbStartupFault } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import {
+  classifyStorageError,
+  reportDesktopIndexedDbStartupFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
-import { initializeDesktopWalletStorage } from '../../../migrations/indexedToBucketsMigration/desktopLegacyMigration';
+import {
+  hasCurrentAccountData,
+  initializeDesktopWalletStorage,
+} from '../../../migrations/indexedToBucketsMigration/desktopLegacyMigration';
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import {
   isWalletMigrationBlockedByReset,
   ownsDesktopAppResetLock,
+  prepareDesktopWalletBucketErasure,
+  readAppResetMarker,
+  recordDesktopWalletErasure,
+  runWithDesktopWalletErasureLock,
 } from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
 import {
-  DESKTOP_INDEXED_DB_BUCKET_VERSION,
   DESKTOP_LEGACY_MIGRATION_STORE,
   INDEXED_DB_VERSION,
+  getDesktopWalletBucketSchema,
   storeNameSupportCreatedAt,
 } from '../consts';
 import { LocalDbBase } from '../LocalDbBase';
@@ -53,11 +63,15 @@ import type { ICheckCurrentDBIsMigratedToBucketResult } from '../../../migration
 import type {
   IDBContext,
   IDBWalletIdSingleton,
-  IIndexedBucketsMap,
   IIndexedDBSchemaMap,
   ILocalDBAgent,
   ILocalDBResetOptions,
 } from '../types';
+
+const localBackupBuckets = [
+  EIndexedDBBucketNames.account,
+  EIndexedDBBucketNames.backupAccount,
+] as const;
 
 const singletonWalletIds = [
   WALLET_TYPE_IMPORTED,
@@ -193,40 +207,81 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     return null;
   }
 
-  private async _openDb({
-    forDesktopReset = false,
-  }: { forDesktopReset?: boolean } = {}): Promise<IndexedDBAgent> {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const self = this;
+  private desktopBackupConfirmationRequired = false;
 
-    const buckets: IIndexedBucketsMap = {
-      [EIndexedDBBucketNames.account]: undefined as any,
-      [EIndexedDBBucketNames.backupAccount]: undefined as any,
-      [EIndexedDBBucketNames.address]: undefined as any,
-      [EIndexedDBBucketNames.archive]: undefined as any,
-      // [EIndexedDBBucketNames.cloudSync]: undefined as any,
+  get needsDesktopBackupConfirmation() {
+    return this.desktopBackupConfirmationRequired;
+  }
+
+  async openDesktopBackupRestoreBuckets() {
+    const environment = await travelModeManager.getRuntimeEnvironment();
+    if (
+      !platformEnv.isDesktop ||
+      !this.desktopBackupConfirmationRequired ||
+      !ownsDesktopAppResetLock() ||
+      resetUtils.getIsResetting() ||
+      environment.commands.isBlocked ||
+      (await readAppResetMarker())
+    ) {
+      throw new OneKeyLocalError('Desktop backup recovery is unavailable');
+    }
+    return this.openWalletBuckets(localBackupBuckets, false);
+  }
+
+  private getDesktopInitialRecords() {
+    return {
+      context: this.buildInitialContext(),
+      wallets: singletonWalletIds.map((walletId) =>
+        this.buildSingletonWalletRecord({ walletId }),
+      ),
     };
+  }
 
-    const bucketNames = Object.values(EIndexedDBBucketNames);
-    const supportsDesktopLayout =
-      platformEnv.isDesktop === true &&
-      globalThis.desktopApi?.supportsWalletBucketVersion22 === true;
+  hasDesktopWalletData(
+    read: Parameters<typeof hasCurrentAccountData>[0],
+    getAll: Parameters<typeof hasCurrentAccountData>[1],
+  ) {
+    return hasCurrentAccountData(read, getAll, this.getDesktopInitialRecords());
+  }
 
+  private getWalletBucketSchema() {
+    if (!platformEnv.isDesktop) {
+      return { primaryVersion: INDEXED_DB_VERSION, migrationStore: false };
+    }
+    const schema = getDesktopWalletBucketSchema(globalThis.desktopApi);
+    if (!schema.compatible) {
+      const error = new DOMException(
+        'The installed app cannot reopen this wallet schema',
+        'VersionError',
+      );
+      reportDesktopIndexedDbStartupFault(
+        indexedDBUtils.buildDbName(EIndexedDBBucketNames.account),
+        'open',
+        error,
+      );
+      throw error;
+    }
+    return schema;
+  }
+
+  private async openWalletBuckets<B extends EIndexedDBBucketNames>(
+    bucketNames: readonly B[],
+    reportStartup = true,
+  ): Promise<Record<B, IndexedDBPromised<IIndexedDBSchemaMap>>> {
+    const { primaryVersion, migrationStore } = this.getWalletBucketSchema();
+    const buckets = {} as Record<B, IndexedDBPromised<IIndexedDBSchemaMap>>;
     // Open all IndexedDB buckets in parallel for faster DB initialization
     let openingFailed = false;
     await Promise.all(
       bucketNames.map(async (bucketName) => {
         const useDesktopVersion =
-          supportsDesktopLayout &&
-          bucketName !== EIndexedDBBucketNames.backupAccount;
+          migrationStore && bucketName !== EIndexedDBBucketNames.backupAccount;
         const indexed = new IndexedDBPromised<IIndexedDBSchemaMap>({
           bucketName,
           name: indexedDBUtils.buildDbName(bucketName),
-          version: useDesktopVersion
-            ? DESKTOP_INDEXED_DB_BUCKET_VERSION
-            : INDEXED_DB_VERSION,
+          version: useDesktopVersion ? primaryVersion : INDEXED_DB_VERSION,
           upgrade: (params) => {
-            return self._handleDbUpgrade({
+            return this._handleDbUpgrade({
               createDesktopMigrationStore: useDesktopVersion,
               bucketName,
               db: params.database,
@@ -240,6 +295,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         try {
           await indexed.open();
         } catch (error) {
+          if (!reportStartup) throw error;
           reportDesktopIndexedDbStartupFault(indexed.name, 'open', error);
           // Any failure to open the local database is re-thrown as a generic
           // LocalDbOpenError. A version downgrade (on-disk DB newer than this
@@ -270,9 +326,20 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
       }),
     ).catch((error: unknown) => {
       openingFailed = true;
-      Object.values(buckets).forEach((bucket) => bucket?.close());
+      for (const bucketName of bucketNames) {
+        buckets[bucketName]?.close();
+      }
       throw error;
     });
+    return buckets;
+  }
+
+  private async _openDb({
+    forDesktopReset = false,
+  }: { forDesktopReset?: boolean } = {}): Promise<IndexedDBAgent> {
+    const buckets = await this.openWalletBuckets(
+      Object.values(EIndexedDBBucketNames),
+    );
     if (process.env.NODE_ENV !== 'production') {
       appGlobals.$$indexedDBBuckets = buckets;
     }
@@ -283,16 +350,14 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
       try {
         await initializeDesktopWalletStorage({
           buckets,
-          supportsDesktopLayout,
-          desktopInitialRecords: {
-            context: this.buildInitialContext(),
-            wallets: singletonWalletIds.map((walletId) =>
-              this.buildSingletonWalletRecord({ walletId }),
-            ),
-          },
+          supportsDesktopLayout: this.getWalletBucketSchema().migrationStore,
+          desktopInitialRecords: this.getDesktopInitialRecords(),
           initializeRecords: () => this._initDBRecords(db),
         });
       } catch (error) {
+        this.desktopBackupConfirmationRequired =
+          error instanceof DOMException &&
+          error.name === 'WalletBackupConfirmationRequired';
         Object.values(buckets).forEach((bucket) => bucket.close());
         throw error;
       }
@@ -318,26 +383,27 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           checkMigratedResult,
         );
       } catch (error) {
-        console.error(
-          'migrateOneKeyV5LegacyDBToBucket ERROR: ',
-          error,
-          checkMigratedResult,
-        );
+        defaultLogger.app.storage.storageOperationFailed({
+          operation: 'migrateOneKeyV5LegacyDBToBucket',
+          category: classifyStorageError(error),
+        });
       }
       try {
         await indexedToBucketsMigration.migrateBackupedDataToBucket(
           checkMigratedResult,
         );
       } catch (error) {
-        console.error(
-          'migrateBackupedDataToBucket ERROR: ',
-          error,
-          checkMigratedResult,
-        );
+        defaultLogger.app.storage.storageOperationFailed({
+          operation: 'migrateBackupedDataToBucket',
+          category: classifyStorageError(error),
+        });
       }
       globalThis.$indexedDBIsMigratedToBucket = checkMigratedResult;
     } catch (error) {
-      console.error('checkCurrentDBIsMigrated ERROR: ', error);
+      defaultLogger.app.storage.storageOperationFailed({
+        operation: 'checkCurrentDBIsMigrated',
+        category: classifyStorageError(error),
+      });
     }
 
     return db;
@@ -512,73 +578,113 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
   async deleteIndexedDb(options?: ILocalDBResetOptions) {
     const environment = await travelModeManager.getRuntimeEnvironment();
-    return environment.persistence.run({
-      operation: async () => {
-        const bucketNames = Object.values(EIndexedDBBucketNames);
-        const storageBuckets = (globalThis.navigator as INavigator | undefined)
-          ?.storageBuckets;
-        const pending = new Map<string, number>();
-        // Observe delayed databases without changing their cleanup outcome.
-        const timer = options
-          ? setTimeout(() => {
-              for (const [name, start] of pending) {
-                options.onBucketStage(name, 'timeout', {
-                  elapsedMs: Date.now() - start,
-                  deadlineMs: options.reportAfterMs,
-                });
-              }
-            }, options.reportAfterMs)
-          : undefined;
-        const results = await Promise.allSettled(
-          bucketNames.map(async (bucketName) => {
-            const name = storageBuckets
-              ? bucketName
-              : indexedDBUtils.buildDbName(bucketName);
-            const start = Date.now();
-            pending.set(name, start);
-            const log = (
-              event: Parameters<ILocalDBResetOptions['onBucketStage']>[1],
-            ) =>
-              options?.onBucketStage(name, event, {
+    const operationId = options?.desktopWalletErasureOperationId;
+    const erase = async () => {
+      if (
+        operationId &&
+        (await readAppResetMarker())?.operationId !== operationId
+      ) {
+        throw new OneKeyLocalError('The pending app reset has changed.');
+      }
+      const bucketNames = Object.values(EIndexedDBBucketNames);
+      const storageBuckets = (globalThis.navigator as INavigator | undefined)
+        ?.storageBuckets;
+      const pending = new Map<string, number>();
+      // Observe delayed databases without changing their cleanup outcome.
+      const timer = options
+        ? setTimeout(() => {
+            for (const [name, start] of pending) {
+              options.onBucketStage(name, 'timeout', {
                 elapsedMs: Date.now() - start,
+                deadlineMs: options.reportAfterMs,
               });
-            try {
-              if (options?.canClear?.() === false) {
-                log('timeout');
-                return;
-              }
-              log('start');
-              if (storageBuckets) {
-                // Whole-bucket deletion closes the browser's bucket
-                // connections. Do not open or individually delete its IDB first.
-                await storageBuckets.delete(bucketName);
-              } else {
-                await IndexedDBPromised.clearDatabaseForReset(
-                  globalThis.indexedDB,
-                  name,
-                  () => log('blocked'),
-                  options?.canClear,
-                );
-              }
-              if (options?.canClear?.() !== false) log('cleared');
-            } catch (error) {
-              log('failed');
-              throw error;
-            } finally {
-              pending.delete(name);
             }
-          }),
+          }, options.reportAfterMs)
+        : undefined;
+      const results = await Promise.allSettled(
+        bucketNames.map(async (bucketName) => {
+          const name = storageBuckets
+            ? bucketName
+            : indexedDBUtils.buildDbName(bucketName);
+          const start = Date.now();
+          pending.set(name, start);
+          const log = (
+            event: Parameters<ILocalDBResetOptions['onBucketStage']>[1],
+          ) =>
+            options?.onBucketStage(name, event, {
+              elapsedMs: Date.now() - start,
+            });
+          try {
+            if (options?.canClear?.() === false) {
+              log('timeout');
+              return;
+            }
+            const prepared =
+              operationId && bucketName !== EIndexedDBBucketNames.backupAccount
+                ? await prepareDesktopWalletBucketErasure(
+                    operationId,
+                    bucketName,
+                    storageBuckets,
+                  ).catch((error: unknown) => {
+                    defaultLogger.app.storage.storageOperationFailed({
+                      operation: 'prepareWalletResetErasure',
+                      category: classifyStorageError(error),
+                    });
+                    throw error;
+                  })
+                : false;
+            if (options?.canClear?.() === false) {
+              log('timeout');
+              return;
+            }
+            let cleared = false;
+            log('start');
+            if (storageBuckets) {
+              // Whole-bucket deletion closes the browser's bucket
+              // connections. Erase at the bucket level.
+              await storageBuckets.delete(bucketName);
+              cleared = true;
+            } else {
+              await IndexedDBPromised.clearDatabaseForReset(
+                globalThis.indexedDB,
+                name,
+                () => log('blocked'),
+                options?.canClear,
+                () => {
+                  cleared = true;
+                },
+              );
+            }
+            if (
+              operationId &&
+              prepared &&
+              cleared &&
+              !(await recordDesktopWalletErasure(operationId, name))
+            ) {
+              throw new OneKeyLocalError('The pending app reset has changed.');
+            }
+            if (options?.canClear?.() !== false) log('cleared');
+          } catch (error) {
+            log('failed');
+            throw error;
+          } finally {
+            pending.delete(name);
+          }
+        }),
+      );
+      clearTimeout(timer);
+      const failedIndex = results.findIndex(
+        (result) => result.status === 'rejected',
+      );
+      if (failedIndex >= 0) {
+        throw new OneKeyLocalError(
+          `Unable to erase wallet database bucket ${bucketNames[failedIndex]}`,
         );
-        clearTimeout(timer);
-        const failedIndex = results.findIndex(
-          (result) => result.status === 'rejected',
-        );
-        if (failedIndex >= 0) {
-          throw new OneKeyLocalError(
-            `Unable to erase wallet database bucket ${bucketNames[failedIndex]}`,
-          );
-        }
-      },
+      }
+    };
+    return environment.persistence.run({
+      operation: () =>
+        operationId ? runWithDesktopWalletErasureLock(erase) : erase(),
       onBlocked: () => undefined,
     });
   }

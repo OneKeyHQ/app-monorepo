@@ -16,6 +16,7 @@ import { SettingConfigContext } from './hooks/useProviderValue';
 import { TamaguiProvider } from './TamaguiProvider';
 
 import type { IHyperlinkTextComponent } from './types';
+import type { IntlShape } from 'react-intl';
 import type { TamaguiConfig } from 'tamagui';
 
 export { setSystemBarsOverride } from './hooks/useAppearanceTheme';
@@ -36,6 +37,7 @@ export type IUIProviderProps = PropsWithChildren<{
    * default locale symbol
    */
   locale: ILocaleSymbol;
+  intl?: IntlShape;
 
   onLocaleChange?: (locale: ILocaleSymbol) => void;
 
@@ -51,6 +53,7 @@ export function ConfigProvider({
   theme,
   themeSetting,
   locale,
+  intl,
   HyperlinkText,
   onLocaleChange,
   hapticFeedbackEnabled = true,
@@ -94,7 +97,11 @@ export function ConfigProvider({
 
   useAppearanceTheme(theme);
   return (
-    <AppIntlProvider locale={locale} onLocaleChange={onLocaleChange}>
+    <AppIntlProvider
+      locale={locale}
+      intl={intl}
+      onLocaleChange={onLocaleChange}
+    >
       <SettingConfigContext.Provider value={providerValue}>
         <SafeAreaProvider>
           <MemoizedTamaguiProvider config={config} defaultTheme={theme}>

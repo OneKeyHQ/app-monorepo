@@ -589,6 +589,7 @@ export type IIndexedBucketsMap = Record<
 export type ILocalDBResetOptions = {
   canClear?: () => boolean;
   reportAfterMs: number;
+  desktopWalletErasureOperationId?: string;
   onBucketStage: (
     name: string,
     event: 'start' | 'blocked' | 'cleared' | 'failed' | 'timeout',

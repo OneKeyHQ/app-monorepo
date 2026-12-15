@@ -1,3 +1,4 @@
+import type { classifyStorageError } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import type {
   IStorageFullDiagnostics,
   IStorageQuotaInfo,
@@ -14,6 +15,21 @@ export type ISimpleDbUnreadableSelfHealPhase =
   | 'deleteSkipped';
 
 export class StorageScene extends BaseScene {
+  @LogToLocal({ level: 'warn' })
+  public storageOperationFailed(params: {
+    operation:
+      | 'migrateOneKeyV5LegacyDBToBucket'
+      | 'migrateBackupedDataToBucket'
+      | 'checkCurrentDBIsMigrated'
+      | 'prepareWalletResetErasure'
+      | 'readWalletResetMigrationMarker'
+      | 'clearExtensionLocalStorage'
+      | 'clearExtensionSessionStorage';
+    category: ReturnType<typeof classifyStorageError>;
+  }) {
+    return params;
+  }
+
   @LogToLocal()
   public quotaMeasured(quotaInfo: IStorageQuotaInfo) {
     return quotaInfo;

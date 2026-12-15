@@ -76,6 +76,7 @@ import {
   listenForAppReset,
   readAppResetMarker,
   readWalletConnectResetState,
+  recordDesktopWalletErasure,
   runWithAppResetLock,
   saveAppResetSummary,
   unblockWalletMigrationAfterReset,
@@ -506,6 +507,12 @@ class ServiceApp extends ServiceBase {
         );
       }
     };
+    const marker = platformEnv.isDesktop
+      ? await readAppResetMarker()
+      : undefined;
+    if (marker && !(await recordDesktopWalletErasure(marker.operationId))) {
+      throw new OneKeyLocalError('The pending app reset has changed.');
+    }
     const walletCleanups = [
       runWalletCleanup('legacyWalletDatabase', async (canClear) => {
         // The browser clear handles missing databases and surfaces open errors.
@@ -528,6 +535,7 @@ class ServiceApp extends ServiceBase {
               reportAfterMs: platformEnv.isNative
                 ? RESET_LOCAL_STAGE_DEADLINE_MS
                 : Math.max(0, browserDbDeadline - Date.now()),
+              desktopWalletErasureOperationId: marker?.operationId,
               onBucketStage: (name, event, details) => {
                 if (event === 'cleared')
                   clearedWalletCredentialBuckets.add(name);
@@ -538,7 +546,10 @@ class ServiceApp extends ServiceBase {
               },
             }),
           () =>
-            WALLET_CREDENTIAL_BUCKETS.some(
+            (marker
+              ? Object.values(EIndexedDBBucketNames)
+              : WALLET_CREDENTIAL_BUCKETS
+            ).some(
               (bucket) =>
                 !clearedWalletCredentialBuckets.has(
                   storageBuckets ? bucket : INDEXED_DB_NAME(bucket),

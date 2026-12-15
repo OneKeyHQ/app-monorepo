@@ -134,8 +134,9 @@ class JotaiStorage implements AsyncStorage<any> {
                 parsedMap.set(key, JSON.parse(value));
               } catch {
                 if (platformEnv.isDesktop && isPasswordStartupKey(key)) {
-                  throw new OneKeyLocalError(
+                  throw new DOMException(
                     'Invalid persisted password lock state',
+                    'InvalidPersistedPasswordState',
                   );
                 }
                 parsedMap.set(key, undefined);
@@ -159,6 +160,88 @@ class JotaiStorage implements AsyncStorage<any> {
   }
 
   subscribe = undefined;
+}
+
+async function readDesktopStartupState(key: EAtomNames): Promise<unknown> {
+  const raw: unknown = await appStorage.getItem(buildJotaiStorageKey(key));
+  return isString(raw) ? (JSON.parse(raw) as unknown) : raw;
+}
+
+export async function getDesktopStartupLocalePreference(): Promise<unknown> {
+  if (!platformEnv.isDesktop) return undefined;
+  const environment = await travelModeManager.getRuntimeEnvironment();
+  return environment.persistence.run({
+    operation: async () => {
+      const state = await readDesktopStartupState(
+        EAtomNames.settingsPersistAtom,
+      );
+      return (state as { locale?: unknown } | null)?.locale;
+    },
+    onBlocked: () => undefined,
+  });
+}
+
+async function syncDesktopWalletPasswordState(
+  isPasswordSet: boolean,
+  afterErasure = false,
+) {
+  const environment = await travelModeManager.getRuntimeEnvironment();
+  const unavailable = () =>
+    new OneKeyLocalError('Desktop password storage is unavailable');
+  const invalidPasswordState = () =>
+    new DOMException(
+      'Invalid persisted password lock state',
+      'InvalidPersistedPasswordState',
+    );
+  if (!platformEnv.isDesktop || environment.profile.kind === 'travel-mode') {
+    throw unavailable();
+  }
+  await environment.persistence.run({
+    operation: async () => {
+      const current = await readDesktopStartupState(
+        EAtomNames.passwordPersistAtom,
+      ).catch(() => {
+        throw invalidPasswordState();
+      });
+      if (
+        current !== null &&
+        current !== undefined &&
+        !isPlainObject(current)
+      ) {
+        throw invalidPasswordState();
+      }
+      const key = buildJotaiStorageKey(EAtomNames.passwordPersistAtom);
+      if (afterErasure) {
+        if (current === undefined || current === null) return;
+        const savedFlag = (current as { isPasswordSet?: unknown })
+          .isPasswordSet;
+        if (typeof savedFlag !== 'boolean') throw invalidPasswordState();
+        if (!savedFlag) return;
+        if (!appStorage.patchObjectItem) throw unavailable();
+        // The erase receipt lives in another database and is consumed after this commit.
+        await appStorage.patchObjectItem(
+          key,
+          { isPasswordSet },
+          { durability: 'strict' },
+        );
+        return;
+      }
+      // Only the persistent flag is copied. Unlock state always starts locked.
+      const state = { ...(current as object | null), isPasswordSet };
+      await appStorage.setItem(key, JSON.stringify(state));
+    },
+    onBlocked: () => {
+      throw unavailable();
+    },
+  });
+}
+
+export function syncDesktopRestoredPasswordState(isPasswordSet: boolean) {
+  return syncDesktopWalletPasswordState(isPasswordSet);
+}
+
+export function syncDesktopErasedWalletPasswordState() {
+  return syncDesktopWalletPasswordState(false, true);
 }
 
 function createJotaiStorage() {

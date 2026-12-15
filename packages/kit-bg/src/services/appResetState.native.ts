@@ -5,6 +5,7 @@ import type {
   IAppResetMarker,
   IAppResetPrivacyCleanup,
 } from './appResetState';
+import type { EIndexedDBBucketNames } from '../dbs/local/types';
 
 export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const KEY = 'pending';
@@ -47,6 +48,33 @@ export async function readDesktopWalletLayoutCompleted(): Promise<boolean> {
 }
 
 export async function completeDesktopWalletLayout(): Promise<void> {}
+
+export async function recordDesktopWalletErasure(
+  _operationId: string,
+  _clearedBucket?: string,
+): Promise<boolean> {
+  return false;
+}
+
+export async function prepareDesktopWalletBucketErasure(
+  _operationId: string,
+  _bucket: EIndexedDBBucketNames,
+  _storageBuckets: IStorageBucketManager | undefined,
+): Promise<boolean> {
+  return false;
+}
+
+export function runWithDesktopWalletErasureLock<T>(
+  task: () => Promise<T>,
+): Promise<T> {
+  return task();
+}
+
+export async function readCancelledDesktopWalletErasure(): Promise<undefined> {
+  return undefined;
+}
+
+export async function acknowledgeCancelledDesktopWalletErasure(): Promise<void> {}
 
 export function ownsDesktopAppResetLock() {
   return false;

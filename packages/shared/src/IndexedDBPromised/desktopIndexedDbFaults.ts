@@ -18,6 +18,7 @@ const archiveStores = [
   'HardwareHomeScreen',
 ];
 const storesByDatabase = new Map<string, readonly string[]>([
+  ['desktop-profile', []],
   ['OneKeyV5', [...walletStores, ...archiveStores, 'Address']],
   ['OneKeyV5-account', [...walletStores, 'LegacyBucketMigration']],
   ['OneKeyV5-backup-account', walletStores],
@@ -39,8 +40,16 @@ const storesByDatabase = new Map<string, readonly string[]>([
   ['onekey-ui-snapshot', ['records']],
 ]);
 
+function getErrorDetails(error: unknown) {
+  const value = error as { name?: unknown; message?: unknown } | null;
+  return {
+    name: value?.name,
+    message: typeof value?.message === 'string' ? value.message : undefined,
+  };
+}
+
 export function isIndexedDbMissingRecordFile(error: unknown): boolean {
-  const { name, message } = (error as Partial<DOMException> | null) ?? {};
+  const { name, message } = getErrorDetails(error);
   return (
     name === 'NotReadableError' &&
     message ===
@@ -49,7 +58,7 @@ export function isIndexedDbMissingRecordFile(error: unknown): boolean {
 }
 
 export function isIndexedDbUnreadableValue(error: unknown): boolean {
-  const { name, message } = (error as Partial<DOMException> | null) ?? {};
+  const { name, message } = getErrorDetails(error);
   return (
     name === 'NotReadableError' ||
     (name === 'UnknownError' &&
@@ -57,8 +66,8 @@ export function isIndexedDbUnreadableValue(error: unknown): boolean {
   );
 }
 
-function classify(error: unknown) {
-  const { name, message } = (error as Partial<DOMException> | null) ?? {};
+export function classifyStorageError(error: unknown) {
+  const { name, message } = getErrorDetails(error);
   if (isIndexedDbMissingRecordFile(error)) return 'missing-record-file';
   if (isIndexedDbUnreadableValue(error)) return 'unreadable';
   if (
@@ -79,6 +88,10 @@ function classify(error: unknown) {
   }
   if (name === 'VersionError') return 'version';
   if (name === 'TimeoutError') return 'timeout';
+  if (name === 'InvalidWalletPasswordVerification')
+    return 'wallet-password-verification';
+  if (name === 'InvalidPersistedPasswordState') return 'password-state-invalid';
+  if (name === 'WalletPasswordStateMismatch') return 'password-state-mismatch';
   if (name === 'WalletBucketMissing') return 'wallet-bucket-missing';
   if (name === 'WalletBackupConfirmationRequired') return 'backup-confirmation';
   if (name === 'LegacyMigrationStateUnknown')
@@ -95,12 +108,15 @@ type IIndexedDbPhase =
   | 'read'
   | 'request'
   | 'commit'
-  | 'repair';
+  | 'repair'
+  | 'legacy-enumeration'
+  | 'boot-success-marker'
+  | 'reload';
 export type IDesktopIndexedDbFault = {
   database: string;
   store: string;
   phase: IIndexedDbPhase;
-  category: ReturnType<typeof classify> | 'blocked';
+  category: ReturnType<typeof classifyStorageError> | 'blocked';
   channel: 'mas' | 'ms-store' | 'snap' | 'flatpak' | 'appImage' | 'other';
 };
 
@@ -122,6 +138,7 @@ const reported = new Map<string, IDesktopIndexedDbFault>();
 let reporter: ((fault: IDesktopIndexedDbFault) => void) | undefined;
 let recoveryFault: IDesktopIndexedDbFault | undefined;
 let startupFault: IDesktopIndexedDbFault | undefined;
+let startupFaultIsProvisional = false;
 const dismissedRuntimeFaults = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -138,15 +155,18 @@ export function reportDesktopIndexedDbStartupFault(
   phase: 'open' | 'read',
   error: unknown,
   store?: string,
-  { terminal = false }: { terminal?: boolean } = {},
+  {
+    terminal = false,
+    provisional = false,
+  }: { terminal?: boolean; provisional?: boolean } = {},
 ) {
-  if (
-    !platformEnv.isDesktop ||
-    startupFault ||
-    (!terminal && resetUtils.getIsResetting())
-  )
+  if (!platformEnv.isDesktop || (!terminal && resetUtils.getIsResetting())) {
     return;
+  }
   const fault = normalizeFault(database, phase, error, store);
+  recordFault(fault);
+  if (startupFault && (!startupFaultIsProvisional || provisional)) return;
+  startupFaultIsProvisional = provisional;
   startupFault =
     fault.category === 'unknown' &&
     recoveryFault?.database === database &&
@@ -154,7 +174,6 @@ export function reportDesktopIndexedDbStartupFault(
       ? recoveryFault
       : fault;
   listeners.forEach((listener) => listener());
-  recordFault(fault);
   return startupFault;
 }
 
@@ -163,6 +182,7 @@ export function clearDesktopIndexedDbStartupFault(
 ) {
   if (startupFault && (!expectedFault || startupFault === expectedFault)) {
     startupFault = undefined;
+    startupFaultIsProvisional = false;
     listeners.forEach((listener) => listener());
   }
 }
@@ -212,7 +232,7 @@ function normalizeFault(
     database: knownStores ? databaseName : 'other',
     store: storeName && knownStores?.includes(storeName) ? storeName : 'other',
     phase,
-    category: phase === 'blocked' ? 'blocked' : classify(error),
+    category: phase === 'blocked' ? 'blocked' : classifyStorageError(error),
     channel: getChannel(),
   };
 }
@@ -223,7 +243,13 @@ export function reportDesktopIndexedDbFault(
   error: unknown,
   storeName?: string,
 ) {
-  if (!platformEnv.isDesktop || resetUtils.getIsResetting()) return;
+  if (!platformEnv.isDesktop) return;
+  if (
+    resetUtils.getIsResetting() &&
+    phase !== 'boot-success-marker' &&
+    phase !== 'reload'
+  )
+    return;
   const fault = normalizeFault(databaseName, phase, error, storeName);
   const { category } = fault;
 
@@ -268,7 +294,7 @@ export function observeDesktopIndexedDbRequests(db: IDBDatabase) {
   db.addEventListener('abort', (event) => {
     const tx = event.target;
     if (!(tx instanceof IDBTransaction) || tx.mode === 'readonly') return;
-    const category = classify(tx.error);
+    const category = classifyStorageError(tx.error);
     if (category === 'quota-or-disk-full' || category === 'access-denied') {
       reportDesktopIndexedDbFault(
         db.name,
@@ -288,7 +314,7 @@ export function observeDesktopIndexedDbRequests(db: IDBDatabase) {
     } else if (storeSource instanceof IDBObjectStore) {
       store = storeSource.name;
     }
-    const category = classify(error);
+    const category = classifyStorageError(error);
     if (category === 'missing-record-file' || category === 'unreadable') {
       reportDesktopIndexedDbFault(db.name, 'read', error, store);
     } else if (

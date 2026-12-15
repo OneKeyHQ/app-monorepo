@@ -41,7 +41,10 @@ it('advertises wallet bucket v22 support to the renderer', async () => {
   });
   expect(mockExposeInMainWorld).toHaveBeenCalledWith(
     'desktopApi',
-    expect.objectContaining({ supportsWalletBucketVersion22: true }),
+    expect.objectContaining({
+      supportsWalletBucketVersion22: true,
+      maxWalletBucketVersion: 22,
+    }),
   );
 });
 

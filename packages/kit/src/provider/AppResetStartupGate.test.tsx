@@ -5,9 +5,17 @@ import type { PropsWithChildren } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import {
   clearDesktopIndexedDbStartupFault,
   getDesktopIndexedDbStartupFault,
+  reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 
@@ -24,10 +32,14 @@ jest.mock('../background/instance/backgroundApiProxy', () => ({
   },
 }));
 
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: { app: { storage: { storageOperationFailed: jest.fn() } } },
+}));
+
 jest.mock('../components/HyperlinkText', () => ({ HyperlinkText: () => null }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isDesktop: true, isExtension: false },
 }));
 jest.mock('@onekeyhq/shared/src/travelMode', () => ({
   travelModeManager: {
@@ -75,7 +87,9 @@ beforeEach(() => jest.clearAllMocks());
 
 afterEach(() => {
   clearDesktopIndexedDbStartupFault();
+  resetUtils.endResetting();
   jest.useRealTimers();
+  jest.restoreAllMocks();
 });
 
 it('offers continuation before storage is ready and keeps the wallet gated when a retry fails', async () => {
@@ -136,6 +150,7 @@ it('keeps the wallet gated while a cancellation restarts the renderer', async ()
 
 it('keeps recovery available if reading the initial reset state stalls', async () => {
   jest.useFakeTimers();
+  resetUtils.startResetting();
   const pending = Promise.withResolvers<string | undefined>();
   app.getInterruptedAppResetId.mockReturnValueOnce(pending.promise);
   render(
@@ -157,4 +172,61 @@ it('keeps recovery available if reading the initial reset state stalls', async (
     'disabled',
     false,
   );
+});
+
+it('keeps a specific startup error when the reset check resolves after the watchdog', async () => {
+  jest.useFakeTimers();
+  resetUtils.startResetting();
+  const check = Promise.withResolvers<string | undefined>();
+  app.getInterruptedAppResetId.mockReturnValueOnce(check.promise);
+  render(
+    <AppResetStartupGate>
+      <div>Wallet content</div>
+    </AppResetStartupGate>,
+  );
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(5000);
+  });
+  expect(getDesktopIndexedDbStartupFault()?.category).toBe('timeout');
+  expect(screen.queryByText('Wallet content')).toBeNull();
+  const specific = reportDesktopIndexedDbStartupFault(
+    'onekey-app-reset-control',
+    'open',
+    new DOMException('fixture state rejected', 'SecurityError'),
+    undefined,
+    { terminal: true },
+  );
+  await act(async () => check.resolve('fixture-operation'));
+  expect(getDesktopIndexedDbStartupFault()).toBe(specific);
+  expect(screen.queryByText('Wallet content')).toBeNull();
+});
+
+it('records both extension storage failures and continues initialization', async () => {
+  jest.replaceProperty(platformEnv, 'isDesktop', false);
+  jest.replaceProperty(platformEnv, 'isExtension', true);
+  app.getInterruptedAppResetId.mockResolvedValueOnce(undefined);
+  const clear = jest
+    .spyOn(Storage.prototype, 'clear')
+    .mockImplementation(() => {
+      throw new DOMException('fixture-private-value', 'SecurityError');
+    });
+  const log = jest.spyOn(defaultLogger.app.storage, 'storageOperationFailed');
+  render(
+    <AppResetStartupGate>
+      <div>Wallet content</div>
+    </AppResetStartupGate>,
+  );
+  act(() => {
+    appEventBus.emit(EAppEventBusNames.ClearStorageOnExtension, undefined);
+  });
+  expect(clear).toHaveBeenCalledTimes(2);
+  expect(log).toHaveBeenCalledWith({
+    operation: 'clearExtensionLocalStorage',
+    category: 'access-denied',
+  });
+  expect(log).toHaveBeenCalledWith({
+    operation: 'clearExtensionSessionStorage',
+    category: 'access-denied',
+  });
+  expect(await screen.findByText('Wallet content')).toBeTruthy();
 });

@@ -8,13 +8,16 @@ import { loadLocaleMessages } from './localeLoaders';
 
 import type { ILocaleJSONSymbol, ILocaleSymbol } from './type';
 import type { ResolvedIntlConfig } from '@formatjs/intl';
+import type { IntlShape } from 'react-intl';
 
 export function AppIntlProvider({
   locale,
   children,
   onLocaleChange,
+  intl,
 }: PropsWithChildren<{
   locale: ResolvedIntlConfig['locale'];
+  intl?: IntlShape;
   onLocaleChange?: (locale: ILocaleSymbol) => void;
 }>) {
   const [localeUpdateTs, setLocaleUpdateTs] = useState(0);
@@ -29,6 +32,7 @@ export function AppIntlProvider({
   );
 
   useEffect(() => {
+    if (intl) return;
     let cancelled = false;
     void loadLocaleMessages(locale as ILocaleJSONSymbol).then((messages) => {
       if (cancelled) {
@@ -39,8 +43,10 @@ export function AppIntlProvider({
     return () => {
       cancelled = true;
     };
-  }, [locale, onLocaleChange, updateAppLocaleMessage]);
-  return localeUpdateTs ? (
-    <RawIntlProvider value={appLocale.intl}>{children as any}</RawIntlProvider>
+  }, [intl, locale, onLocaleChange, updateAppLocaleMessage]);
+  return intl || localeUpdateTs ? (
+    <RawIntlProvider value={intl ?? appLocale.intl}>
+      {children as any}
+    </RawIntlProvider>
   ) : null;
 }

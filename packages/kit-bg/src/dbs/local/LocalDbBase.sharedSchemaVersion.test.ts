@@ -29,6 +29,19 @@ import { EIndexedDBBucketNames } from './types';
 
 import type { IDBCloudSyncItem, IDBWallet } from './types';
 
+let mockSharedVersion: number | undefined;
+jest.mock('./consts', () => {
+  const actual = jest.requireActual<typeof import('./consts')>('./consts');
+  return {
+    ...actual,
+    get INDEXED_DB_VERSION() {
+      return mockSharedVersion ?? actual.INDEXED_DB_VERSION;
+    },
+    getDesktopWalletBucketSchema: (
+      capability: Parameters<typeof actual.getDesktopWalletBucketSchema>[0],
+    ) => actual.getDesktopWalletBucketSchema(capability, mockSharedVersion),
+  };
+});
 const desktopApiDescriptor = Object.getOwnPropertyDescriptor(
   globalThis,
   'desktopApi',
@@ -75,6 +88,7 @@ function read(
 }
 
 afterEach(() => {
+  mockSharedVersion = undefined;
   jest.restoreAllMocks();
   if (desktopApiDescriptor) {
     Object.defineProperty(globalThis, 'desktopApi', desktopApiDescriptor);
@@ -358,4 +372,75 @@ it('can reopen a verified newer live Account cache on v21 without changing the l
   } finally {
     reopened.close();
   }
+});
+
+it('upgrades desktop buckets on the next shared schema and gates older preloads before opening', async () => {
+  const fixture = new IDBFactory();
+  jest.replaceProperty(globalThis, 'indexedDB', fixture);
+  jest.replaceProperty(platformEnv, 'isDesktop', true);
+  setDesktopCapability(true);
+  const v22 = await new LocalDbIndexed().readyDb;
+  if (!(v22 instanceof IndexedDBAgent))
+    throw new OneKeyLocalError('Expected IndexedDB agent');
+  const account = v22.getIndexedByBucketName(EIndexedDBBucketNames.account);
+  await account.put(ELocalDBStoreNames.Account, canonical as never);
+  const rawDb = await account.open();
+  // Make an old-layout fixture with a store absent, so the next open proves
+  // that the versionchange handler runs.
+  const realOpen = fixture.open.bind(fixture);
+  const openFactory = jest.spyOn(fixture, 'open');
+  const absentStore = ELocalDBStoreNames.ConnectedSite;
+  const fixtureV22 = await open(
+    fixture,
+    22,
+    (db) => {
+      db.createObjectStore(ELocalDBStoreNames.SignedMessage, {
+        keyPath: 'id',
+      }).add(historical);
+      db.createObjectStore(DESKTOP_LEGACY_MIGRATION_STORE, {
+        keyPath: 'id',
+      }).add({ id: 'OneKeyV5', state: 'kept' });
+    },
+    'fixture-schema-v22',
+  );
+  expect(fixtureV22.objectStoreNames.contains(absentStore)).toBe(false);
+  fixtureV22.close();
+  expect(rawDb.version).toBe(22);
+  for (const name of Object.values(EIndexedDBBucketNames)) {
+    v22.getIndexedByBucketName(name).close();
+  }
+  openFactory.mockClear();
+  mockSharedVersion = 23;
+  await expect(new LocalDbIndexed().readyDb).rejects.toMatchObject({
+    name: 'VersionError',
+  });
+  expect(openFactory).not.toHaveBeenCalled();
+  Object.defineProperty(globalThis, 'desktopApi', {
+    configurable: true,
+    value: { maxWalletBucketVersion: 23 },
+  });
+  openFactory.mockImplementation((name, version) =>
+    realOpen(
+      name === INDEXED_DB_NAME(EIndexedDBBucketNames.archive)
+        ? 'fixture-schema-v22'
+        : name,
+      version,
+    ),
+  );
+  const db = await new LocalDbIndexed().readyDb;
+  if (!(db instanceof IndexedDBAgent))
+    throw new OneKeyLocalError('Expected IndexedDB agent');
+  const archived = await db
+    .getIndexedByBucketName(EIndexedDBBucketNames.archive)
+    .open();
+  expect(archived.version).toBe(23);
+  expect(archived.objectStoreNames.contains(absentStore)).toBe(true);
+  await expect(
+    read(archived, ELocalDBStoreNames.SignedMessage, historical.id),
+  ).resolves.toEqual(historical);
+  await expect(
+    db
+      .getIndexedByBucketName(EIndexedDBBucketNames.account)
+      .get(ELocalDBStoreNames.Account, canonical.id),
+  ).resolves.toEqual(canonical);
 });

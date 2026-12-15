@@ -88,6 +88,8 @@ async function waitForJotaiReadyOnWebOrDesktop(): Promise<boolean> {
         'Persistent startup state is still unavailable',
         'TimeoutError',
       ),
+      undefined,
+      { provisional: true },
     );
   }
   return ready;

@@ -1,5 +1,5 @@
 import { Semaphore } from 'async-mutex';
-import { isFunction, isNil, isString } from 'lodash';
+import { cloneDeep, isFunction, isNil, isString } from 'lodash';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -310,7 +310,11 @@ abstract class SimpleDbEntityBase<T> {
           if (isFunction(dataOrBuilder)) {
             const rawData = await this.getRawDataInner();
             assertCanCommit?.();
-            data = await dataOrBuilder(rawData);
+            data = await dataOrBuilder(
+              platformEnv.isDesktop && !this.enableReferenceEqualityWriteSkip
+                ? cloneDeep(rawData)
+                : rawData,
+            );
             if (
               this.enableReferenceEqualityWriteSkip &&
               rawData !== null &&
@@ -366,6 +370,9 @@ abstract class SimpleDbEntityBase<T> {
             );
             await this.appStorage.setItem(this.entityKey, serialized);
             stopWriteTimer();
+          } catch (error) {
+            if (platformEnv.isDesktop) this.clearRawDataCache();
+            throw error;
           } finally {
             this.pendingWrites -= 1;
           }
@@ -407,7 +414,9 @@ abstract class SimpleDbEntityBase<T> {
         this.mutex.runExclusive(async () => {
           const previousData = await this.getRawDataInner();
           const previousUpdatedAt = this.updatedAt;
-          const next = await build(previousData);
+          const next = await build(
+            platformEnv.isDesktop ? cloneDeep(previousData) : previousData,
+          );
           if (!next || !shouldCommit()) {
             return {
               committed: false,
@@ -537,8 +546,12 @@ abstract class SimpleDbEntityBase<T> {
             // A rollback invoked from the guarded path is still inside this try.
             // If its first storage write fails, retry it here instead of treating
             // the attempted rollback as complete and leaving rejected data on disk.
-            if (writeAttempted && !restoreCompleted && !restoreStarted) {
-              await restorePreviousDataWithRetry(error);
+            try {
+              if (writeAttempted && !restoreCompleted && !restoreStarted) {
+                await restorePreviousDataWithRetry(error);
+              }
+            } finally {
+              if (platformEnv.isDesktop) this.clearRawDataCache();
             }
             throw error;
           } finally {

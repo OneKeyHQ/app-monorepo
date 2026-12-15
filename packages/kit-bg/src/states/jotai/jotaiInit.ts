@@ -65,8 +65,9 @@ async function initLocalDbForJotaiIfNeeded() {
         localDb.getAllAccounts(),
       ]);
       if (typeof context.verifyString !== 'string' || !context.verifyString) {
-        throw new OneKeyLocalError(
+        throw new DOMException(
           'Invalid wallet password verification state',
+          'InvalidWalletPasswordVerification',
         );
       }
       return context.verifyString !== DEFAULT_VERIFY_STRING;
@@ -98,12 +99,16 @@ function reconcileDesktopPasswordState(
       typeof (lockState as { manualLocking?: unknown }).manualLocking ===
         'boolean');
   if (!passwordIsValid || !lockIsValid) {
-    throw new OneKeyLocalError('Invalid persisted password lock state');
+    throw new DOMException(
+      'Invalid persisted password lock state',
+      'InvalidPersistedPasswordState',
+    );
   }
   const savedPassword = passwordState as { isPasswordSet: boolean } | undefined;
   if (!walletHasPassword && savedPassword?.isPasswordSet) {
-    throw new OneKeyLocalError(
+    throw new DOMException(
       'Wallet and persisted password state do not agree',
+      'WalletPasswordStateMismatch',
     );
   }
   if (walletHasPassword && !savedPassword?.isPasswordSet) {
@@ -241,10 +246,14 @@ async function jotaiInitImpl() {
     await migrateToMMKVIfNeeded();
   }
 
-  // Parallelize: import atoms + preload all storage values at the same time
+  // Desktop wallet recovery can update the persisted password flag before startup.
+  // Snapshot global state only after that recovery has settled.
+  const preloadStorage = platformEnv.isDesktop
+    ? walletPassword.then(() => preloadAtomStorageValues(isTravelModeActive))
+    : preloadAtomStorageValues(isTravelModeActive);
   const [allAtoms, preloadedStorage, walletHasPassword] = await Promise.all([
     import('./atoms'),
-    preloadAtomStorageValues(isTravelModeActive),
+    preloadStorage,
     walletPassword,
   ]);
   if (walletHasPassword !== undefined) {

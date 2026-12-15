@@ -122,6 +122,7 @@ import {
   IDBRequest,
   IDBTransaction,
 } from 'fake-indexeddb';
+import { openDB } from 'idb';
 
 import { ECloudBackupProviderType } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -140,7 +141,11 @@ import { clearAllSnapshotCaches } from '@onekeyhq/shared/src/storage/SnapshotCac
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-import { INDEXED_DB_NAME } from '../dbs/local/consts';
+import {
+  DESKTOP_LEGACY_MIGRATION_STORE,
+  INDEXED_DB_NAME,
+  LEGACY_INDEXED_DB_NAME,
+} from '../dbs/local/consts';
 import localDb from '../dbs/local/localDb';
 import { EIndexedDBBucketNames } from '../dbs/local/types';
 import { resetNativeEarnStorageForAppReset } from '../dbs/simple/base/nativeEarnStorage';
@@ -150,9 +155,13 @@ import {
   completeDesktopWalletLayout,
   getAppResetSummaryLog,
   isWalletMigrationBlockedByReset,
+  prepareDesktopWalletBucketErasure,
   readAppResetMarker,
   readAppResetPrivacyCleanup,
+  readCancelledDesktopWalletErasure,
   readDesktopWalletLayoutCompleted,
+  recordDesktopWalletErasure,
+  runWithDesktopWalletErasureLock,
   saveAppResetSummary,
   unblockWalletMigrationAfterReset,
   writeAppResetMarker,
@@ -3063,6 +3072,97 @@ describe('ServiceApp privacy database reset ordering', () => {
     await expect(continuing.waitForAppResetDecision()).resolves.toBe(false);
     await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(false);
     await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
+  });
+
+  it('reconciles a bucket erased before completion was recorded across a failed cold cleanup and cancellation', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    const operationId = 'partially-erased-desktop-reset';
+    await completeDesktopWalletLayout();
+    await writeAppResetMarker(
+      {
+        operationId,
+        preserveBackupRecovery: false,
+        desktopIndexedDBCleanup: true,
+      },
+      true,
+    );
+    const addressDbName = INDEXED_DB_NAME(EIndexedDBBucketNames.address);
+    const addressDb = await openDB(addressDbName, 22, {
+      upgrade(db) {
+        db.createObjectStore(DESKTOP_LEGACY_MIGRATION_STORE, { keyPath: 'id' });
+      },
+    });
+    await addressDb.put(DESKTOP_LEGACY_MIGRATION_STORE, {
+      id: LEGACY_INDEXED_DB_NAME,
+      state: 'copied',
+    });
+    addressDb.close();
+    await expect(
+      prepareDesktopWalletBucketErasure(
+        operationId,
+        EIndexedDBBucketNames.address,
+        undefined,
+      ),
+    ).resolves.toBe(true);
+    // The prior process exited after the wallet transaction committed.
+    await IndexedDBPromised.clearDatabaseForReset(
+      globalThis.indexedDB,
+      addressDbName,
+    );
+    const originalClear = IndexedDBPromised.clearDatabaseForReset;
+    jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockImplementation((factory, name, ...args) => {
+        if (name === INDEXED_DB_CRYPTO_KEY_DB_NAME) {
+          return Promise.reject(
+            new OneKeyLocalError('fixture incomplete credential cleanup'),
+          );
+        }
+        return originalClear.call(IndexedDBPromised, factory, name, ...args);
+      });
+    const service = new ServiceApp({ backgroundApi: {} });
+    const restart = jest
+      .spyOn(service, 'restartApp')
+      .mockResolvedValue(undefined);
+    const pendingDecision = service.waitForAppResetDecision();
+    await expect(service.getInterruptedAppResetId()).resolves.toBe(operationId);
+    await expect(readAppResetMarker()).resolves.toMatchObject({
+      desktopAutoCleanupAttempted: true,
+      desktopWalletErasure: {
+        preparedBuckets: [addressDbName],
+        clearedBuckets: [],
+      },
+    });
+    await expect(
+      service.cancelInterruptedAppReset('stale-operation'),
+    ).resolves.toBe(false);
+    await runWithDesktopWalletErasureLock(async () => {
+      // An erase can outlive the deadline of the outer reset operation.
+      await expect(
+        service.cancelInterruptedAppReset(operationId),
+      ).rejects.toThrow('Wallet database cleanup is still running');
+      await expect(readAppResetMarker()).resolves.toMatchObject({
+        operationId,
+      });
+    });
+    await expect(service.cancelInterruptedAppReset(operationId)).resolves.toBe(
+      true,
+    );
+    await expect(service.cancelInterruptedAppReset(operationId)).resolves.toBe(
+      false,
+    );
+    await expect(pendingDecision).resolves.toBe(true);
+    expect(restart).toHaveBeenCalledTimes(1);
+    await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(true);
+    await expect(readCancelledDesktopWalletErasure()).resolves.toEqual({
+      clearedBuckets: [addressDbName],
+    });
+    await expect(
+      recordDesktopWalletErasure(
+        operationId,
+        INDEXED_DB_NAME(EIndexedDBBucketNames.account),
+      ),
+    ).resolves.toBe(false);
   });
 
   it('keeps the reset lock across automatic cleanup and rejects concurrent continuation', async () => {

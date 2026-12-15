@@ -8,6 +8,8 @@
  * quota, IndexedDB blocked — not an exotic one.
  */
 import { OneKeyLocalError } from '../../errors';
+import { setDesktopIndexedDbFaultReporter } from '../../IndexedDBPromised/desktopIndexedDbFaults';
+import platformEnv from '../../platformEnv';
 import resetUtils from '../../utils/resetUtils';
 
 // The node test environment has no IndexedDB globals, and the store only
@@ -47,6 +49,28 @@ let rangeDeleteShouldFail = false;
 let keyDeleteShouldFail = false;
 let releaseTransaction: (() => void) | undefined;
 
+type IFixtureRange = { lower: string; upper: string };
+const missingValueFile = new DOMException(
+  'Data lost due to missing file. Affected record should be considered irrecoverable',
+  'NotReadableError',
+);
+const abortError = new DOMException(
+  'fixture transaction aborted',
+  'AbortError',
+);
+let records = new Map<string, string | DOMException>();
+let transactionModes: unknown[] = [];
+let requestErrorsCancelled: string[] = [];
+let bulkReadError: DOMException | undefined;
+let lateReadAbort = false;
+let repairCommitAbort = false;
+let beforeRepairTransaction: (() => void) | undefined;
+
+function matchingKeys(range?: IFixtureRange) {
+  return [...records.keys()].filter(
+    (key) => !range || (key >= range.lower && key < range.upper),
+  );
+}
 jest.mock('../../IndexedDBPromised', () => ({
   IndexedDBPromised: class {
     // eslint-disable-next-line @typescript-eslint/no-useless-constructor, @typescript-eslint/no-empty-function
@@ -65,7 +89,7 @@ jest.mock('../../IndexedDBPromised', () => ({
 
     async createBucketTransaction(
       _storeNames: unknown,
-      _mode: unknown,
+      mode: unknown,
       options?: { allowWhenStorageFull?: boolean },
     ) {
       if (quotaRejectsWrites && !options?.allowWhenStorageFull) {
@@ -76,8 +100,38 @@ jest.mock('../../IndexedDBPromised', () => ({
           releaseTransaction = resolve;
         });
       }
+      transactionModes.push(mode);
+      if (mode === 'readwrite') beforeRepairTransaction?.();
       return {
         objectStore: () => ({
+          getAllKeys: async (range?: IFixtureRange) => matchingKeys(range),
+          getAll: async (range?: IFixtureRange) => {
+            if (bulkReadError) throw bulkReadError;
+            return matchingKeys(range).map((key) => records.get(key));
+          },
+          store: {
+            get: (key: string) => {
+              const value = records.get(key);
+              const request: {
+                result?: string;
+                error?: DOMException;
+                onsuccess?: () => void;
+                onerror?: (event: { preventDefault: () => void }) => void;
+              } = {};
+              queueMicrotask(() => {
+                if (value instanceof DOMException) {
+                  request.error = value;
+                  request.onerror?.({
+                    preventDefault: () => requestErrorsCancelled.push(key),
+                  });
+                } else {
+                  request.result = value;
+                  request.onsuccess?.();
+                }
+              });
+              return request;
+            },
+          },
           put: (value: string, key: string) => {
             putCalls.push({ key, value });
             operations.push(`put:${key}`);
@@ -105,7 +159,11 @@ jest.mock('../../IndexedDBPromised', () => ({
             return Promise.resolve();
           },
         }),
-        done: Promise.resolve(),
+        get done() {
+          const abort = mode === 'readonly' ? lateReadAbort : repairCommitAbort;
+          if (abort) return Promise.reject(abortError);
+          return Promise.resolve();
+        },
       };
     }
   },
@@ -117,6 +175,7 @@ const {
   createWebUiSnapshotSyncBackend,
   flushUiSnapshotStoreNow,
   primeWebUiSnapshotStore,
+  readWebUiSnapshotEntriesFromIdb,
   resetWebUiSnapshotStore,
 } = require('./webUiSnapshotStore') as typeof import('./webUiSnapshotStore');
 
@@ -530,5 +589,151 @@ describe('webUiSnapshotStore write-behind', () => {
     expect(clearAttempts).toBe(2);
     expect(openAttempts).toBe(2);
     expect(closeAttempts).toBe(2);
+  });
+});
+
+describe('desktop UI snapshot record repair', () => {
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'navigator',
+  );
+
+  function setWriteLock(mode: 'acquire' | 'reject' | 'unavailable') {
+    const request = jest.fn(
+      async (_name: string, callback: () => Promise<unknown>) => {
+        if (mode === 'reject')
+          throw new DOMException('fixture lock denied', 'NotAllowedError');
+        return callback();
+      },
+    );
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: mode === 'unavailable' ? {} : { locks: { request } },
+    });
+    return request;
+  }
+
+  beforeEach(() => {
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    __resetWebUiSnapshotStoreForTests();
+    resetUtils.endResetting();
+    openShouldFail = false;
+    keyDeleteShouldFail = false;
+    releaseTransaction = undefined;
+    records = new Map([
+      ['a:good', 'good'],
+      ['b:other', 'other'],
+    ]);
+    transactionModes = [];
+    requestErrorsCancelled = [];
+    deleteCalls = [];
+    bulkReadError = undefined;
+    lateReadAbort = false;
+    repairCommitAbort = false;
+    beforeRepairTransaction = undefined;
+    setWriteLock('acquire');
+  });
+
+  afterEach(() => {
+    setDesktopIndexedDbFaultReporter(undefined);
+    resetUtils.endResetting();
+    jest.restoreAllMocks();
+    if (navigatorDescriptor)
+      Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  });
+
+  test('uses one readonly transaction for full and namespace reads', async () => {
+    await expect(readWebUiSnapshotEntriesFromIdb()).resolves.toEqual(records);
+    await expect(
+      readWebUiSnapshotEntriesFromIdb({ namespaces: ['a', 'a'] }),
+    ).resolves.toEqual(new Map([['a:good', 'good']]));
+    expect(transactionModes).toEqual(['readonly', 'readonly']);
+    expect(deleteCalls).toEqual([]);
+  });
+
+  test('repairs only verified unreadable keys after the retry read aborts late', async () => {
+    bulkReadError = missingValueFile;
+    lateReadAbort = true;
+    records.set('a:bad', missingValueFile);
+    records.set('b:bad', missingValueFile);
+    await expect(
+      readWebUiSnapshotEntriesFromIdb({ namespaces: ['a'] }),
+    ).resolves.toEqual(new Map([['a:good', 'good']]));
+    expect(transactionModes).toEqual(['readonly', 'readonly', 'readwrite']);
+    expect(requestErrorsCancelled).toEqual(['a:bad']);
+    expect(deleteCalls).toEqual(['a:bad']);
+  });
+
+  test.each([
+    'lock-rejected',
+    'no-lock',
+    'resetting',
+    'reset-after-lock',
+  ] as const)(
+    'returns healthy data without deleting during %s',
+    async (condition) => {
+      bulkReadError = missingValueFile;
+      records.set('a:bad', missingValueFile);
+      if (condition === 'lock-rejected') setWriteLock('reject');
+      if (condition === 'no-lock') setWriteLock('unavailable');
+      if (condition === 'resetting') resetUtils.startResetting();
+      if (condition === 'reset-after-lock')
+        beforeRepairTransaction = () => resetUtils.startResetting();
+      await expect(readWebUiSnapshotEntriesFromIdb()).resolves.toEqual(
+        new Map([
+          ['a:good', 'good'],
+          ['b:other', 'other'],
+        ]),
+      );
+      expect(deleteCalls).toEqual([]);
+      expect(transactionModes).toEqual(
+        condition === 'reset-after-lock'
+          ? ['readonly', 'readonly', 'readwrite']
+          : ['readonly', 'readonly'],
+      );
+    },
+  );
+
+  test('propagates unrelated read errors and an abort with no unreadable requests', async () => {
+    const unreadable = new DOMException(
+      'fixture unrelated error',
+      'NotReadableError',
+    );
+    bulkReadError = unreadable;
+    await expect(readWebUiSnapshotEntriesFromIdb()).rejects.toBe(unreadable);
+    expect(transactionModes).toEqual(['readonly']);
+    transactionModes = [];
+    bulkReadError = missingValueFile;
+    lateReadAbort = true;
+    await expect(readWebUiSnapshotEntriesFromIdb()).rejects.toBe(abortError);
+    expect(transactionModes).toEqual(['readonly', 'readonly']);
+    records.set('a:bad', unreadable);
+    await expect(readWebUiSnapshotEntriesFromIdb()).rejects.toBe(unreadable);
+    expect(requestErrorsCancelled).toEqual([]);
+    expect(deleteCalls).toEqual([]);
+  });
+
+  test('reports a failed repair commit and still serves healthy values', async () => {
+    bulkReadError = missingValueFile;
+    records.set('a:bad', missingValueFile);
+    repairCommitAbort = true;
+    const reporter = jest.fn();
+    setDesktopIndexedDbFaultReporter(reporter);
+    await expect(readWebUiSnapshotEntriesFromIdb()).resolves.toEqual(
+      new Map([
+        ['a:good', 'good'],
+        ['b:other', 'other'],
+      ]),
+    );
+    expect(deleteCalls).toEqual(['a:bad']);
+    expect(reporter).toHaveBeenCalledWith(
+      expect.objectContaining({
+        database: 'onekey-ui-snapshot',
+        phase: 'repair',
+        store: 'records',
+        category: 'aborted-or-invalid-state',
+      }),
+    );
   });
 });

@@ -459,7 +459,7 @@ async function recoverUnreadableSnapshots(
     // value file even if the error event was canceled. Issue only
     // deletions in the second transaction. The origin-wide lock also covers
     // flushes and resets, so no writer can replace a key between the two.
-    if (unreadableKeys.length > 0 && locked && !isClearing) {
+    if (unreadableKeys.length > 0 && locked && !isWriteBlocked()) {
       try {
         const repair = await database.createBucketTransaction(
           [RECORD_STORE],
@@ -468,6 +468,10 @@ async function recoverUnreadableSnapshots(
             allowWhenStorageFull: true,
           },
         );
+        if (isWriteBlocked()) {
+          await repair.done;
+          return result;
+        }
         const repairStore = repair.objectStore(RECORD_STORE);
         await Promise.all(unreadableKeys.map((key) => repairStore.delete(key)));
         await repair.done;

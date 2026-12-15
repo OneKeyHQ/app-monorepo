@@ -320,11 +320,19 @@ class WebStorage implements AsyncStorageStatic {
 
   // Use this for partial persisted settings updates that must not race an
   // independent read and write. Keep the existing string/object representation.
-  async patchObjectItem(key: string, patch: Record<string, unknown>) {
+  async patchObjectItem(
+    key: string,
+    patch: Record<string, unknown>,
+    options?: IDBTransactionOptions,
+  ) {
     resetUtils.checkNotInResetting();
     this.checkDiskFull({ method: 'patchObjectItem', key });
     const indexed = await this.indexed;
-    const tx = await indexed.transactionAsync([this.tableName], 'readwrite');
+    const tx = await indexed.transactionAsync(
+      [this.tableName],
+      'readwrite',
+      options,
+    );
     void tx.done.catch(() => undefined);
     const store = tx.objectStore(this.tableName);
     try {

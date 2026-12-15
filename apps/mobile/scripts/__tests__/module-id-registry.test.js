@@ -49,7 +49,9 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
     'packages/kit/src/provider/AppResetStartupGate.tsx',
     'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/index.tsx',
+    'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/localBackupRestoreCopy.ts',
     'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/reloadProfile.ts',
+    'packages/kit/src/provider/desktopRecoveryLocale.ts',
     'packages/shared/src/IndexedDBPromised/desktopIndexedDbFaults.ts',
   ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });

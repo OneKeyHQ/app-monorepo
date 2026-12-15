@@ -1,4 +1,4 @@
-import { openDB, unwrap } from 'idb';
+import { openDB, unwrap, wrap } from 'idb';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
@@ -6,6 +6,13 @@ import {
   reportDesktopIndexedDbFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import {
+  DESKTOP_LEGACY_MIGRATION_STORE,
+  INDEXED_DB_NAME,
+  LEGACY_INDEXED_DB_NAME,
+} from '../dbs/local/consts';
+import { EIndexedDBBucketNames } from '../dbs/local/types';
 
 import {
   broadcastAppReset,
@@ -19,7 +26,14 @@ const KEY = 'pending';
 const DESKTOP_WALLET_LAYOUT_KEY = 'desktop-wallet-buckets-ready-v1';
 const WALLET_CONNECT_RESET_GENERATION_KEY = 'wallet-connect-reset-generation';
 const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
+const CANCELLED_WALLET_ERASURE_KEY = 'desktop-wallet-erasure-cancelled';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
+const DESKTOP_WALLET_ERASURE_LOCK = 'onekey-app-reset-wallet-erasure';
+const desktopWalletBuckets = [
+  EIndexedDBBucketNames.account,
+  EIndexedDBBucketNames.address,
+  EIndexedDBBucketNames.archive,
+];
 
 export { broadcastAppReset };
 export const {
@@ -35,6 +49,10 @@ export type IAppResetMarker = {
   desktopIndexedDBCleanup?: true;
   desktopAutoCleanupAttempted?: true;
   walletConnectRuntimeRestarted?: true;
+  desktopWalletErasure?: {
+    preparedBuckets?: string[];
+    clearedBuckets: string[];
+  };
 };
 
 export type IAppResetPrivacyCleanup = {
@@ -92,8 +110,17 @@ export async function writeAppResetMarker(
         'readwrite',
         platformEnv.isDesktop ? { durability: 'strict' } : undefined,
       );
+      const current = platformEnv.isDesktop
+        ? ((await tx.store.get(KEY)) as IAppResetMarker | undefined)
+        : undefined;
+      const erasure =
+        current?.operationId === marker.operationId &&
+        current.desktopWalletErasure;
       await Promise.all([
-        tx.store.put(marker, KEY),
+        tx.store.put(
+          erasure ? { ...marker, desktopWalletErasure: erasure } : marker,
+          KEY,
+        ),
         blockWalletMigration
           ? tx.store.put(marker.operationId, WALLET_MIGRATION_BLOCK_KEY)
           : undefined,
@@ -111,6 +138,237 @@ export async function writeAppResetMarker(
   });
 }
 
+async function updateDesktopWalletErasure(
+  operationId: string,
+  bucket?: string,
+  phase?: 'prepared' | 'cleared',
+) {
+  return withResetControl(async (db) => {
+    const tx = db.transaction(STORE, 'readwrite', { durability: 'strict' });
+    const marker = (await tx.store.get(KEY)) as IAppResetMarker | undefined;
+    if (marker?.operationId !== operationId) {
+      await tx.done;
+      return false;
+    }
+    const erasure = marker.desktopWalletErasure ?? { clearedBuckets: [] };
+    const preparedBuckets = new Set(erasure.preparedBuckets);
+    const clearedBuckets = new Set(erasure.clearedBuckets);
+    if (bucket && phase === 'prepared' && !clearedBuckets.has(bucket)) {
+      preparedBuckets.add(bucket);
+    }
+    if (bucket && phase === 'cleared') {
+      if (!preparedBuckets.has(bucket) && !clearedBuckets.has(bucket)) {
+        await tx.done;
+        return false;
+      }
+      preparedBuckets.delete(bucket);
+      clearedBuckets.add(bucket);
+    }
+    await Promise.all([
+      tx.store.put(
+        {
+          ...marker,
+          desktopWalletErasure: {
+            preparedBuckets: [...preparedBuckets],
+            clearedBuckets: [...clearedBuckets],
+          },
+        },
+        KEY,
+      ),
+      tx.done,
+    ]);
+    return true;
+  });
+}
+
+export function recordDesktopWalletErasure(
+  operationId: string,
+  clearedBucket?: string,
+) {
+  return updateDesktopWalletErasure(operationId, clearedBucket, 'cleared');
+}
+
+async function inspectWalletBucketForErasure(
+  bucket: EIndexedDBBucketNames,
+  storageBuckets: IStorageBucketManager | undefined,
+  verifyEmpty = false,
+): Promise<'marked' | 'unmarked' | 'empty'> {
+  if (storageBuckets && !(await storageBuckets.keys()).includes(bucket)) {
+    return 'empty';
+  }
+  const factory = storageBuckets
+    ? (await storageBuckets.open(bucket)).indexedDB
+    : globalThis.indexedDB;
+  const dbName = INDEXED_DB_NAME(bucket);
+  const database = await new Promise<IDBDatabase | undefined>(
+    (resolve, reject) => {
+      const request = factory.open(dbName);
+      let missing = false;
+      request.onupgradeneeded = () => {
+        missing = true;
+        request.transaction?.abort();
+        request.result.close();
+      };
+      request.onerror = () => {
+        if (missing && request.error?.name === 'AbortError') resolve(undefined);
+        else reject(request.error);
+      };
+      request.onsuccess = () => resolve(request.result);
+    },
+  );
+  if (!database) return 'empty';
+  const db = wrap(database);
+  try {
+    const stores = Array.from(db.objectStoreNames);
+    if (!stores.length) return 'empty';
+    const tx = db.transaction(stores);
+    const inspect = async (): Promise<'marked' | 'unmarked' | 'empty'> => {
+      if (stores.includes(DESKTOP_LEGACY_MIGRATION_STORE)) {
+        const marker = (await tx
+          .objectStore(DESKTOP_LEGACY_MIGRATION_STORE)
+          .get(LEGACY_INDEXED_DB_NAME)) as
+          | { id?: unknown; state?: unknown }
+          | undefined;
+        if (marker !== undefined) {
+          if (
+            marker?.id === LEGACY_INDEXED_DB_NAME &&
+            (marker.state === 'kept' || marker.state === 'copied')
+          ) {
+            return 'marked';
+          }
+          throw new OneKeyLocalError('Invalid wallet bucket marker.');
+        }
+      }
+      if (!verifyEmpty) return 'unmarked';
+      const counts = await Promise.all(
+        stores.map((store) => tx.objectStore(store).count()),
+      );
+      return counts.some(Boolean) ? 'unmarked' : 'empty';
+    };
+    const [state] = await Promise.all([inspect(), tx.done]);
+    return state;
+  } finally {
+    db.close();
+  }
+}
+
+export async function prepareDesktopWalletBucketErasure(
+  operationId: string,
+  bucket: EIndexedDBBucketNames,
+  storageBuckets: IStorageBucketManager | undefined,
+): Promise<boolean> {
+  const name = storageBuckets ? bucket : INDEXED_DB_NAME(bucket);
+  const pending = await readAppResetMarker();
+  if (pending?.operationId !== operationId) {
+    throw new OneKeyLocalError('The pending app reset has changed.');
+  }
+  const alreadyPrepared =
+    pending.desktopWalletErasure?.preparedBuckets?.includes(name);
+  const state = await inspectWalletBucketForErasure(
+    bucket,
+    storageBuckets,
+    alreadyPrepared,
+  );
+  if (state !== 'marked') {
+    if (alreadyPrepared && state !== 'empty') {
+      throw new OneKeyLocalError('Unable to verify wallet bucket erasure.');
+    }
+    return false;
+  }
+  // The bucket clear and this journal use separate databases. Persist the
+  // observed marker before removing it, so cancellation can resolve a crash
+  // before the completion write without trusting an unrelated empty bucket.
+  if (!(await updateDesktopWalletErasure(operationId, name, 'prepared'))) {
+    throw new OneKeyLocalError('The pending app reset has changed.');
+  }
+  return true;
+}
+
+async function reconcileDesktopWalletErasure(marker: IAppResetMarker) {
+  const erasure = marker.desktopWalletErasure;
+  if (!erasure) return undefined;
+  const cleared = new Set(erasure.clearedBuckets);
+  for (const name of erasure.preparedBuckets ?? []) {
+    const bucket = desktopWalletBuckets.find(
+      (candidate) => name === candidate || name === INDEXED_DB_NAME(candidate),
+    );
+    const storageBuckets =
+      name === bucket
+        ? (globalThis.navigator as INavigator | undefined)?.storageBuckets
+        : undefined;
+    if (!bucket || (name === bucket && !storageBuckets)) {
+      throw new OneKeyLocalError('Unable to verify wallet bucket erasure.');
+    }
+    const state = await inspectWalletBucketForErasure(
+      bucket,
+      storageBuckets,
+      true,
+    );
+    if (state === 'empty') cleared.add(name);
+    else if (state !== 'marked') {
+      throw new OneKeyLocalError('Unable to verify wallet bucket erasure.');
+    }
+  }
+  return [...cleared];
+}
+
+let desktopWalletErasureInProgress = false;
+
+export async function runWithDesktopWalletErasureLock<T>(
+  task: () => Promise<T>,
+): Promise<T> {
+  const busy = () =>
+    new OneKeyLocalError('Wallet database cleanup is still running.');
+  const locks = globalThis.navigator?.locks;
+  if (locks) {
+    return locks.request(
+      DESKTOP_WALLET_ERASURE_LOCK,
+      { ifAvailable: true },
+      (lock) => {
+        if (!lock) throw busy();
+        return task();
+      },
+    );
+  }
+  if (desktopWalletErasureInProgress) throw busy();
+  desktopWalletErasureInProgress = true;
+  try {
+    return await task();
+  } finally {
+    desktopWalletErasureInProgress = false;
+  }
+}
+
+export async function readCancelledDesktopWalletErasure() {
+  const state = await readResetControlValue<{ clearedBuckets?: unknown }>(
+    CANCELLED_WALLET_ERASURE_KEY,
+  );
+  if (state === undefined) return undefined;
+  const clearedBuckets = state?.clearedBuckets;
+  if (
+    !Array.isArray(clearedBuckets) ||
+    clearedBuckets.some((name) => typeof name !== 'string')
+  ) {
+    throw new DOMException(
+      'Invalid wallet reset evidence',
+      'InvalidStateError',
+    );
+  }
+  return { clearedBuckets: clearedBuckets as string[] };
+}
+
+export async function acknowledgeCancelledDesktopWalletErasure() {
+  return withResetControl(async (db) => {
+    const tx = db.transaction(STORE, 'readwrite', { durability: 'strict' });
+    // The old source may still contain credentials. Only consume proofs of
+    // cleared buckets, leaving automatic legacy migration disabled.
+    await Promise.all([
+      tx.store.put({ clearedBuckets: [] }, CANCELLED_WALLET_ERASURE_KEY),
+      tx.done,
+    ]);
+  });
+}
+
 export async function finishAppResetMarker(
   operationId: string,
   outcome: 'completed' | 'cancelled',
@@ -119,6 +377,29 @@ export async function finishAppResetMarker(
   if (!platformEnv.isDesktop && outcome === 'completed') {
     return writeAppResetMarker();
   }
+  if (!platformEnv.isDesktop) {
+    return finishResetControlMarker(operationId, outcome);
+  }
+  // A deadline may release the reset lock while a bucket deletion is still
+  // running. Do not reconcile or release the startup gate until it settles.
+  return runWithDesktopWalletErasureLock(async () => {
+    const marker = await readAppResetMarker();
+    if (marker?.operationId !== operationId) {
+      throw new OneKeyLocalError('The pending app reset has changed.');
+    }
+    const reconciledBuckets =
+      outcome === 'cancelled'
+        ? await reconcileDesktopWalletErasure(marker)
+        : undefined;
+    return finishResetControlMarker(operationId, outcome, reconciledBuckets);
+  });
+}
+
+async function finishResetControlMarker(
+  operationId: string,
+  outcome: 'completed' | 'cancelled',
+  reconciledBuckets?: string[],
+) {
   return withResetControl(async (db) => {
     const tx = db.transaction(
       STORE,
@@ -133,8 +414,29 @@ export async function finishAppResetMarker(
       await tx.done;
       throw new OneKeyLocalError('The pending app reset has changed.');
     }
+    const updateCancelledErasure = async () => {
+      if (outcome === 'completed') {
+        await tx.store.delete(CANCELLED_WALLET_ERASURE_KEY);
+      } else if (reconciledBuckets) {
+        const previousErasure = (await tx.store.get(
+          CANCELLED_WALLET_ERASURE_KEY,
+        )) as IAppResetMarker['desktopWalletErasure'] | undefined;
+        await tx.store.put(
+          {
+            clearedBuckets: [
+              ...new Set([
+                ...(previousErasure?.clearedBuckets ?? []),
+                ...reconciledBuckets,
+              ]),
+            ],
+          },
+          CANCELLED_WALLET_ERASURE_KEY,
+        );
+      }
+    };
     await Promise.all([
       tx.store.delete(KEY),
+      platformEnv.isDesktop ? updateCancelledErasure() : undefined,
       outcome === 'completed'
         ? tx.store.delete(DESKTOP_WALLET_LAYOUT_KEY)
         : undefined,

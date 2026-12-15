@@ -11,14 +11,29 @@ import {
   getDesktopIndexedDbRecoveryFault,
   reportDesktopIndexedDbFault,
   reportDesktopIndexedDbStartupFault,
+  setDesktopIndexedDbFaultReporter,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
+
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
 import { reloadDesktopProfile } from './reloadProfile';
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isDesktop: true },
+}));
+
+jest.mock('../../../background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: { serviceDBBackup: { forceRestoreFromLocalBackup: jest.fn() } },
+}));
+
+jest.mock('../../desktopRecoveryLocale', () => ({
+  useDesktopRecoveryIntl: () =>
+    jest.requireActual<typeof import('@onekeyhq/shared/src/locale/appLocale')>(
+      '@onekeyhq/shared/src/locale/appLocale',
+    ).fallbackAppLocaleIntl,
 }));
 
 jest.mock('./reloadProfile', () => ({
@@ -41,6 +56,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  setDesktopIndexedDbFaultReporter(undefined);
   clearDesktopIndexedDbStartupFault();
   clearDesktopIndexedDbBlockedFault('OneKeyStorage');
   const fault = getDesktopIndexedDbRecoveryFault();
@@ -181,4 +197,109 @@ it('surfaces terminal startup failures while ordinary reset storage errors stay 
     false,
   );
   expect(view.queryByRole('button', { name: 'Close' })).toBeNull();
+});
+
+it.each([
+  ['OneKeyV5-account', 'VersionError', 'version'],
+  [
+    'OneKeyGlobalStates',
+    'InvalidPersistedPasswordState',
+    'password-state-invalid',
+  ],
+  [
+    'OneKeyGlobalStates',
+    'WalletPasswordStateMismatch',
+    'password-state-mismatch',
+  ],
+  [
+    'OneKeyV5-account',
+    'InvalidWalletPasswordVerification',
+    'wallet-password-verification',
+  ],
+])(
+  'keeps the specific startup fault after a timeout (%s, %s)',
+  (database, name, category) => {
+    const report = jest.fn();
+    setDesktopIndexedDbFaultReporter(report);
+    report.mockClear();
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyGlobalStates',
+      'open',
+      new DOMException('fixture timeout', 'TimeoutError'),
+      undefined,
+      { provisional: true },
+    );
+    const specific = reportDesktopIndexedDbStartupFault(
+      database,
+      'read',
+      new DOMException('fixture-private-value', name),
+    );
+    reportDesktopIndexedDbStartupFault(
+      database,
+      'open',
+      new Error('fixture-private-wrapper'),
+    );
+    expect(specific).toMatchObject({ database, category });
+    expect(getDesktopIndexedDbRecoveryFault()).toBe(specific);
+    expect(report).toHaveBeenCalledWith(specific);
+    expect(JSON.stringify(report.mock.calls)).not.toContain('fixture-private');
+  },
+);
+
+it('allows explicit restore after a provisional timeout and keeps later wrapper errors from replacing it', async () => {
+  const report = jest.fn();
+  setDesktopIndexedDbFaultReporter(report);
+  report.mockClear();
+  const restore = jest.spyOn(
+    backgroundApiProxy.serviceDBBackup,
+    'forceRestoreFromLocalBackup',
+  );
+  const confirmation = Promise.withResolvers<boolean>();
+  restore.mockReturnValueOnce(confirmation.promise);
+  const view = render(<DesktopIndexedDbRecovery />);
+  act(() => {
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyGlobalStates',
+      'open',
+      new DOMException('fixture idle', 'TimeoutError'),
+      undefined,
+      { provisional: true },
+    );
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyV5-backup-account',
+      'read',
+      new DOMException('fixture backup', 'WalletBackupConfirmationRequired'),
+    );
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyV5-account',
+      'read',
+      new Error('fixture raw wrapper path'),
+    );
+  });
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({ category: 'backup-confirmation' }),
+  );
+  expect(getDesktopIndexedDbRecoveryFault()?.category).toBe(
+    'backup-confirmation',
+  );
+  expect(JSON.stringify(report.mock.calls)).not.toContain(
+    'fixture raw wrapper path',
+  );
+  fireEvent.click(
+    view.getByRole('button', { name: 'Restore wallet from local backup' }),
+  );
+  fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  expect(restore).not.toHaveBeenCalled();
+  fireEvent.click(
+    view.getByRole('button', { name: 'Restore wallet from local backup' }),
+  );
+  const confirm = view.getByRole('button', { name: /^Restore$/ });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(restore).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    confirmation.reject(new Error('fixture restore failure')),
+  );
+  expect(view.getByText('Failed to restore from local backup')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Retry' })).toBeTruthy();
 });

@@ -74,8 +74,8 @@ class LegacyIndexedDb {
       const legacyDb = await this.open();
       return await legacyDb.count(name);
     } catch (error) {
-      console.error(error);
       if (platformEnv.isDesktop) throw error;
+      console.error(error);
       return 0;
     }
   }
@@ -85,8 +85,8 @@ class LegacyIndexedDb {
       const legacyDb = await this.open();
       return await legacyDb.getAll(name);
     } catch (error) {
-      console.error(error);
       if (platformEnv.isDesktop) throw error;
+      console.error(error);
       return [];
     }
   }

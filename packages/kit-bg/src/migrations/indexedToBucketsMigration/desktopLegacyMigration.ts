@@ -1,3 +1,4 @@
+import { openDB } from 'idb';
 import { isEqual } from 'lodash';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -12,16 +13,21 @@ import {
   DESKTOP_LEGACY_MIGRATION_STORE,
   INDEXED_DB_BUCKET_PRESET_STORE_NAMES,
   LEGACY_INDEXED_DB_NAME,
+  desktopPrimaryWalletStores,
 } from '../../dbs/local/consts';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import {
   APP_RESET_CONTROL_NAME,
+  acknowledgeCancelledDesktopWalletErasure,
   completeDesktopWalletLayout,
   isWalletMigrationBlockedByReset,
   readAppResetMarker,
+  readCancelledDesktopWalletErasure,
   readDesktopWalletLayoutCompleted,
+  runWithAppResetLock,
 } from '../../services/appResetState';
+import { syncDesktopErasedWalletPasswordState } from '../../states/jotai/jotaiStorage';
 
 import indexedToBucketsMigration from './indexedToBucketsMigration';
 import legacyIndexedDb from './legacyIndexedDb';
@@ -51,14 +57,14 @@ type IDesktopMigrationInitialRecords = {
   wallets: IDBWallet[];
 };
 
-const accountStores = [
-  ...INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account],
-  ELocalDBStoreNames.AccountDerivation,
-];
 const addressStores =
   INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.address];
 const archiveStores =
   INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.archive];
+
+function excludeAgentCredential({ id }: IRecord): boolean {
+  return !accountUtils.isHyperLiquidAgentCredentialId({ credentialId: id });
+}
 
 async function readRecords(
   stores: ELocalDBStoreNames[],
@@ -72,12 +78,7 @@ async function readRecords(
         return [
           name,
           excludeAgentCredentials && name === ELocalDBStoreNames.Credential
-            ? records.filter(
-                ({ id }) =>
-                  !accountUtils.isHyperLiquidAgentCredentialId({
-                    credentialId: id,
-                  }),
-              )
+            ? records.filter(excludeAgentCredential)
             : records,
         ] as const;
       }),
@@ -192,7 +193,7 @@ async function copyEmptyBucket(bucket: IBucket, stores: ELocalDBStoreNames[]) {
   });
 }
 
-async function hasCurrentAccountData(
+export async function hasCurrentAccountData(
   count: (store: ELocalDBStoreNames) => Promise<number>,
   getAll: (store: ELocalDBStoreNames) => Promise<IRecord[]>,
   initial: IDesktopMigrationInitialRecords | undefined,
@@ -200,7 +201,9 @@ async function hasCurrentAccountData(
   const placeholders = [ELocalDBStoreNames.Context, ELocalDBStoreNames.Wallet];
   const [hasOtherRecords, current] = await Promise.all([
     hasRecords(
-      accountStores.filter((store) => !placeholders.includes(store)),
+      desktopPrimaryWalletStores.filter(
+        (store) => !placeholders.includes(store),
+      ),
       count,
     ),
     readRecords(placeholders, getAll),
@@ -217,24 +220,86 @@ async function legacyExists(): Promise<boolean> {
     const databases = await globalThis.indexedDB.databases();
     return databases.some(({ name }) => name === LEGACY_INDEXED_DB_NAME);
   } catch (error) {
-    reportDesktopIndexedDbFault(LEGACY_INDEXED_DB_NAME, 'open', error);
+    reportDesktopIndexedDbFault(
+      LEGACY_INDEXED_DB_NAME,
+      'legacy-enumeration',
+      error,
+    );
     throw error;
   }
 }
 
-function hasPrimaryAccountData({
+async function legacyHasUserData(initial: IDesktopMigrationInitialRecords) {
+  if (!(await legacyExists())) return false;
+  let missing = false;
+  const db = await openDB<IIndexedDBSchemaMap>(
+    LEGACY_INDEXED_DB_NAME,
+    undefined,
+    {
+      upgrade(_db, _oldVersion, _newVersion, tx) {
+        // The source disappeared after enumeration. Abort creation.
+        missing = true;
+        tx.abort();
+      },
+    },
+  ).catch((error: unknown) => {
+    if (missing && error instanceof DOMException && error.name === 'AbortError')
+      return undefined;
+    throw error;
+  });
+  if (!db) return false;
+  try {
+    const stores = [
+      ...desktopPrimaryWalletStores,
+      ...addressStores,
+      ...archiveStores,
+    ].filter((store) => db.objectStoreNames.contains(store));
+    if (!stores.length) return false;
+    const tx = db.transaction(stores, 'readonly');
+    const [records] = await Promise.all([
+      readRecords(stores, (store) => tx.objectStore(store).getAll(), true),
+      tx.done,
+    ]);
+    return hasUserRecords(records, initial);
+  } finally {
+    db.close();
+  }
+}
+
+async function hasPrimaryAccountData({
   accountBucket,
   desktopInitialRecords,
   isMigrated,
 }: IDesktopMigrationResult) {
-  return (
-    isMigrated ||
-    hasCurrentAccountData(
-      (store) => accountBucket.count(store),
-      (store) => accountBucket.getAll(store),
-      desktopInitialRecords,
-    )
+  if (isMigrated) return true;
+  const tx = await accountBucket.transactionAsync(
+    desktopPrimaryWalletStores,
+    'readonly',
   );
+  const [hasData] = await Promise.all([
+    hasCurrentAccountData(
+      (store) => tx.objectStore(store).count(),
+      (store) => tx.objectStore(store).getAll(),
+      desktopInitialRecords,
+    ),
+    tx.done,
+  ]);
+  return hasData;
+}
+
+async function syncErasedPrimaryPassword(result: IDesktopMigrationResult) {
+  const security = globalThis.desktopApiProxy?.security;
+  if (!security) {
+    throw new OneKeyLocalError(
+      'Unable to lock the desktop session after wallet erasure',
+    );
+  }
+  await security.setAppSessionUnlocked(false);
+  // Recheck after IPC while startup and explicit restore still share the reset lock.
+  await checkDesktopWalletBackup(result);
+  if (!(await hasPrimaryAccountData(result))) {
+    await syncDesktopErasedWalletPasswordState();
+  }
 }
 
 function throwMissingWalletBucket(bucket: IBucket): never {
@@ -246,11 +311,21 @@ function throwMissingWalletBucket(bucket: IBucket): never {
   throw error;
 }
 
-async function initializeAccountBucket(result: IDesktopMigrationResult) {
+async function initializeAccountBucket(
+  result: IDesktopMigrationResult,
+  suppressLegacyReplay: boolean,
+) {
   const { accountBucket, addressBucket, archiveBucket, desktopInitialRecords } =
     result;
   const hasTargetAccount = await hasPrimaryAccountData(result);
   if (!hasTargetAccount) await checkDesktopWalletBackup(result);
+  if (suppressLegacyReplay) {
+    return commitStage(
+      accountBucket,
+      desktopPrimaryWalletStores,
+      async () => 'kept',
+    );
+  }
 
   const [hasTargetAddress, hasTargetArchive] = await Promise.all([
     hasRecords(addressStores, (store) => addressBucket.count(store)),
@@ -260,8 +335,7 @@ async function initializeAccountBucket(result: IDesktopMigrationResult) {
     // An established unmarked target has no proof of an interrupted old
     // migration. Empty stores can also reflect a deletion or revocation.
     if (!hasTargetAddress || !hasTargetArchive) {
-      const databases = await globalThis.indexedDB.databases().catch(() => []);
-      if (databases.some(({ name }) => name === LEGACY_INDEXED_DB_NAME)) {
+      if (await legacyExists().catch(() => false)) {
         reportDesktopIndexedDbFault(
           LEGACY_INDEXED_DB_NAME,
           'repair',
@@ -272,13 +346,17 @@ async function initializeAccountBucket(result: IDesktopMigrationResult) {
         );
       }
     }
-    return commitStage(accountBucket, accountStores, async () => 'kept');
+    return commitStage(
+      accountBucket,
+      desktopPrimaryWalletStores,
+      async () => 'kept',
+    );
   }
 
   if (await legacyExists()) {
     const [source, hasSourceAddress, hasSourceArchive] = await Promise.all([
       readRecords(
-        accountStores,
+        desktopPrimaryWalletStores,
         (store) => legacyIndexedDb.getAll(store),
         true,
       ),
@@ -290,26 +368,36 @@ async function initializeAccountBucket(result: IDesktopMigrationResult) {
       hasSourceAddress ||
       hasSourceArchive
     ) {
-      return commitStage(accountBucket, accountStores, async (tx) => {
-        if (
-          await hasCurrentAccountData(
-            (store) => tx.objectStore(store).count(),
-            (store) => tx.objectStore(store).getAll(),
-            desktopInitialRecords,
+      return commitStage(
+        accountBucket,
+        desktopPrimaryWalletStores,
+        async (tx) => {
+          if (
+            await hasCurrentAccountData(
+              (store) => tx.objectStore(store).count(),
+              (store) => tx.objectStore(store).getAll(),
+              desktopInitialRecords,
+            )
           )
-        )
-          return 'kept';
-        await writeRows(tx, source);
-        return 'copied';
-      });
+            return 'kept';
+          await writeRows(tx, source);
+          return 'copied';
+        },
+      );
     }
   }
 
-  return commitStage(accountBucket, accountStores, async () => 'kept');
+  return commitStage(
+    accountBucket,
+    desktopPrimaryWalletStores,
+    async () => 'kept',
+  );
 }
 
 async function migrateDesktopWalletLayout(
   result: IDesktopMigrationResult,
+  suppressLegacyReplay: boolean,
+  wasCleared: (bucketName: EIndexedDBBucketNames) => boolean,
 ): Promise<void> {
   const { accountBucket, addressBucket, archiveBucket } = result;
   const [completed, accountMarker, addressMarker, archiveMarker] =
@@ -319,19 +407,38 @@ async function migrateDesktopWalletLayout(
       getMarker(addressBucket),
       getMarker(archiveBucket),
     ]);
-  if (completed) {
-    if (!accountMarker) throwMissingWalletBucket(accountBucket);
-    if (!addressMarker) throwMissingWalletBucket(addressBucket);
-    if (!archiveMarker) throwMissingWalletBucket(archiveBucket);
-    return;
-  }
+  const accountCleared = wasCleared(EIndexedDBBucketNames.account);
+  const addressCleared = wasCleared(EIndexedDBBucketNames.address);
+  const archiveCleared = wasCleared(EIndexedDBBucketNames.archive);
+  const accountKnown = accountMarker || accountCleared;
+  const addressKnown = addressMarker || addressCleared;
+  const archiveKnown = archiveMarker || archiveCleared;
 
-  if (!accountMarker && (addressMarker || archiveMarker)) {
+  if (!accountKnown && (completed || addressKnown || archiveKnown)) {
     throwMissingWalletBucket(accountBucket);
   }
-  const state = accountMarker?.state ?? (await initializeAccountBucket(result));
+  if (!addressKnown && (completed || archiveKnown)) {
+    throwMissingWalletBucket(addressBucket);
+  }
+  if (completed && !archiveKnown) throwMissingWalletBucket(archiveBucket);
+  if (
+    completed &&
+    accountMarker &&
+    addressMarker &&
+    archiveMarker &&
+    !accountCleared
+  )
+    return;
 
-  if (state === 'copied') {
+  if (accountCleared && !(await hasPrimaryAccountData(result))) {
+    await checkDesktopWalletBackup(result);
+    await syncErasedPrimaryPassword(result);
+  }
+  const state =
+    accountMarker?.state ??
+    (await initializeAccountBucket(result, suppressLegacyReplay));
+
+  if (state === 'copied' && !suppressLegacyReplay) {
     if ((addressMarker && archiveMarker) || (await legacyExists())) {
       if (!addressMarker) await copyEmptyBucket(addressBucket, addressStores);
       if (!archiveMarker) await copyEmptyBucket(archiveBucket, archiveStores);
@@ -375,20 +482,62 @@ export async function initializeDesktopWalletStorage({
       })),
       desktopInitialRecords,
     };
+    const cancelledErasure = await readCancelledDesktopWalletErasure();
+    const namedBuckets = Boolean(
+      (globalThis.navigator as INavigator | undefined)?.storageBuckets,
+    );
+    const wasCleared = (bucketName: EIndexedDBBucketNames) =>
+      cancelledErasure?.clearedBuckets.includes(
+        namedBuckets ? bucketName : buckets[bucketName].name,
+      ) ?? false;
     if (supportsDesktopLayout) {
-      await migrateDesktopWalletLayout(result);
+      await migrateDesktopWalletLayout(
+        result,
+        Boolean(cancelledErasure),
+        wasCleared,
+      );
     } else if (!(await hasPrimaryAccountData(result))) {
       // An older built-in renderer must be able to reopen these v21 buckets.
       await checkDesktopWalletBackup(result);
+      if (wasCleared(EIndexedDBBucketNames.account)) {
+        await syncErasedPrimaryPassword(result);
+      }
+      if (
+        !cancelledErasure &&
+        (await legacyHasUserData(desktopInitialRecords).catch(
+          (error: unknown) => {
+            reportDesktopIndexedDbStartupFault(
+              LEGACY_INDEXED_DB_NAME,
+              'read',
+              error,
+            );
+            throw error;
+          },
+        ))
+      ) {
+        const error = new DOMException(
+          'The installed app cannot safely migrate the legacy wallet database',
+          'VersionError',
+        );
+        reportDesktopIndexedDbStartupFault(
+          LEGACY_INDEXED_DB_NAME,
+          'open',
+          error,
+        );
+        throw error;
+      }
     }
     await initializeRecords();
+    if (supportsDesktopLayout && cancelledErasure?.clearedBuckets.length) {
+      await acknowledgeCancelledDesktopWalletErasure();
+    }
     globalThis.$indexedDBIsMigratedToBucket = result;
   };
   const locks = globalThis.navigator?.locks;
   if (locks) {
     await locks.request(APP_RESET_CONTROL_NAME, initialize);
   } else {
-    await initialize();
+    await runWithAppResetLock(initialize);
   }
 }
 
@@ -398,7 +547,13 @@ async function checkDesktopWalletBackup({
 }: IDesktopMigrationResult): Promise<void> {
   if (
     await hasCurrentAccountData(
-      (store) => backupAccountBucket.count(store),
+      async (store) => {
+        if (store !== ELocalDBStoreNames.Credential) {
+          return backupAccountBucket.count(store);
+        }
+        const credentials = await backupAccountBucket.getAll(store);
+        return credentials.filter(excludeAgentCredential).length;
+      },
       (store) => backupAccountBucket.getAll(store),
       desktopInitialRecords,
     )

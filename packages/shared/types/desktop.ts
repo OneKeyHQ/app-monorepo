@@ -81,6 +81,7 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   supportsCustomUserAgent?: boolean;
   // The built-in renderer can reopen v22 wallet buckets after an OTA rollback.
   supportsWalletBucketVersion22?: boolean;
+  maxWalletBucketVersion?: number;
   on: (
     channel: string,
     func: (...args: any[]) => any,
