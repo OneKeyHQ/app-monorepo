@@ -1,6 +1,7 @@
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
 import type {
   ENotificationPushTopicTypes,
+  INotificationBadgeIconDiagnostics,
   INotificationPermissionDetail,
   INotificationPermissionRecoveryActionResult,
   INotificationPermissionRecoveryResult,
@@ -117,6 +118,14 @@ export class CommonScene extends BaseScene {
   }) {
     const { notificationId, title, content, topic, messageInfo } = params;
     return [messageInfo?.pushSource, notificationId, title, content, topic];
+  }
+
+  @LogToLocal()
+  pushBadgeIconSelected({
+    source,
+    fallbackReason,
+  }: INotificationBadgeIconDiagnostics) {
+    return { source, fallbackReason };
   }
 
   @LogToLocal()
