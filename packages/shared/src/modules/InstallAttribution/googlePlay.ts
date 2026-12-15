@@ -20,20 +20,23 @@ const MAX_VALUE_LENGTH = 128;
 
 const referrerFields = [
   ['click_id', 'clickId'],
-  ['gad_source', 'gadSource'],
-  ['gbraid', 'gbraid'],
-  ['gclid', 'gclid'],
   ['utm_campaign', 'utmCampaign'],
   ['utm_content', 'utmContent'],
   ['utm_id', 'utmId'],
   ['utm_medium', 'utmMedium'],
   ['utm_source', 'utmSource'],
   ['utm_term', 'utmTerm'],
-  ['wbraid', 'wbraid'],
 ] as const;
 
+const googleClickIds = ['gclid', 'gbraid', 'wbraid'] as const;
+
 type IParsedReferrer = Partial<
-  Record<(typeof referrerFields)[number][1], string>
+  Record<
+    | (typeof referrerFields)[number][1]
+    | (typeof googleClickIds)[number]
+    | 'gadSource',
+    string
+  >
 >;
 
 function getValidReferrerValue(value: string | null): string | undefined {
@@ -78,11 +81,37 @@ export function createInstallAttributionSource(): IInstallAttributionSource {
   };
 }
 
-function boundReferrer(raw: string): string {
+/**
+ * Reads a referrer string, retrying once against a decoded copy when the
+ * first pass finds nothing and the raw value still looks percent-encoded —
+ * some landing pages double-encode the value Play hands back.
+ */
+function readFromReferrer<T>({
+  rawReferrer,
+  read,
+  isEmpty,
+}: {
+  rawReferrer: string;
+  read: (searchParams: URLSearchParams) => T;
+  isEmpty: (value: T) => boolean;
+}): T {
+  const boundedReferrer = rawReferrer.slice(0, MAX_REFERRER_LENGTH);
+  const parsed = read(new URLSearchParams(boundedReferrer));
+  if (!isEmpty(parsed) || !/%3D/i.test(boundedReferrer)) {
+    return parsed;
+  }
+  try {
+    return read(new URLSearchParams(decodeURIComponent(boundedReferrer)));
+  } catch {
+    return parsed;
+  }
+}
+
+function completeAdParameters(raw: string): string {
   if (raw.length <= MAX_REFERRER_LENGTH) {
     return raw;
   }
-  // Never treat a partial value as a complete click ID or invite code.
+  // Never treat a partial value as a complete Google Ads click ID.
   const end = raw.lastIndexOf('&', MAX_REFERRER_LENGTH);
   const tail = raw.slice(end + 1, MAX_REFERRER_LENGTH);
   if (!tail.includes('=')) {
@@ -95,23 +124,21 @@ function boundReferrer(raw: string): string {
   return raw.slice(0, Math.max(0, end));
 }
 
-/**
- * Utility serializes the inner query and the outer Play URL independently.
- * A literal assignment delimiter identifies a direct parameter, even when
- * its name contains an escaped delimiter. Decode bare encoded segments once.
- */
-function readFromReferrer<T>({
-  rawReferrer,
-  read,
-  merge,
-}: {
-  rawReferrer: string;
-  read: (searchParams: URLSearchParams) => T;
-  merge: (direct: T, decoded: T) => T;
-}): T {
-  const boundedReferrer = boundReferrer(rawReferrer);
-  const direct = read(new URLSearchParams(boundedReferrer));
-  const decoded = boundedReferrer.split('&').flatMap((segment) => {
+function readCampaignFields(searchParams: URLSearchParams): IParsedReferrer {
+  const parsed: IParsedReferrer = {};
+  for (const [referrerField, eventField] of referrerFields) {
+    const fieldValue = getValidReferrerValue(searchParams.get(referrerField));
+    if (fieldValue) {
+      parsed[eventField] = fieldValue.slice(0, MAX_VALUE_LENGTH);
+    }
+  }
+  return parsed;
+}
+
+// Only bare segments can contain an encoded query. A direct value can
+// legitimately contain escaped ampersands and equals signs.
+function decodeAdSegments(query: string): URLSearchParams {
+  const decoded = query.split('&').flatMap((segment) => {
     if (segment.includes('=') || !/%3D/i.test(segment)) {
       return [];
     }
@@ -121,35 +148,50 @@ function readFromReferrer<T>({
       return [];
     }
   });
-  return decoded.length
-    ? merge(direct, read(new URLSearchParams(decoded.join('&'))))
-    : direct;
+  return new URLSearchParams(decoded.join('&'));
 }
 
 export function parseGooglePlayInstallReferrer(
   rawReferrer: string,
 ): IParsedReferrer {
-  return readFromReferrer({
-    rawReferrer,
-    read: (searchParams) => {
-      const parsed: IParsedReferrer = {};
-      for (const [referrerField, eventField] of referrerFields) {
-        const fieldValue = getValidReferrerValue(
-          searchParams.get(referrerField),
-        );
-        if (fieldValue) {
-          parsed[eventField] =
-            eventField === 'gclid' ||
-            eventField === 'gbraid' ||
-            eventField === 'wbraid'
-              ? fieldValue
-              : fieldValue.slice(0, MAX_VALUE_LENGTH);
-        }
-      }
-      return parsed;
-    },
-    merge: (direct, decoded) => ({ ...decoded, ...direct }),
-  });
+  const complete = completeAdParameters(rawReferrer);
+  const direct = new URLSearchParams(complete);
+  const decoded = decodeAdSegments(complete);
+  const readAdField = (key: string) =>
+    getValidReferrerValue(direct.get(key)) ??
+    getValidReferrerValue(decoded.get(key));
+  const ads: IParsedReferrer = {};
+  for (const key of googleClickIds) {
+    const id = readAdField(key);
+    if (id) {
+      ads[key] = id;
+    }
+  }
+  const source = readAdField('gad_source');
+  if (source) {
+    ads.gadSource = source.slice(0, MAX_VALUE_LENGTH);
+  }
+
+  if (Object.keys(ads).length === 0) {
+    return readFromReferrer({
+      rawReferrer,
+      read: readCampaignFields,
+      isEmpty: (parsed) => Object.keys(parsed).length === 0,
+    });
+  }
+
+  // Mixed Play referrers can put the ad tag and campaign in different
+  // segments. Keep the existing bounds for campaign fields.
+  const bounded = rawReferrer.slice(0, MAX_REFERRER_LENGTH);
+  return {
+    ...readCampaignFields(
+      bounded === complete ? decoded : decodeAdSegments(bounded),
+    ),
+    ...readCampaignFields(
+      bounded === complete ? direct : new URLSearchParams(bounded),
+    ),
+    ...ads,
+  };
 }
 
 /**
@@ -168,7 +210,7 @@ export function extractInviteCodeFromInstallReferrer(
           searchParams.get(INSTALL_REFERRER_INVITE_CODE_KEY),
         ),
       ),
-    merge: (direct, decoded) => direct ?? decoded,
+    isEmpty: (code) => code === undefined,
   });
 }
 

@@ -4,15 +4,18 @@ import { LogToLocal, LogToServer } from '../../../base/decorators';
 
 export type IInstallAttributionParams = {
   clickId?: string;
-  gadSource?: string;
-  gbraid?: string;
-  gclid?: string;
   utmCampaign?: string;
   utmContent?: string;
   utmId?: string;
   utmMedium?: string;
   utmSource?: string;
   utmTerm?: string;
+};
+
+type IGooglePlayInstallAttributionParams = IInstallAttributionParams & {
+  gadSource?: string;
+  gbraid?: string;
+  gclid?: string;
   wbraid?: string;
 };
 
@@ -31,33 +34,54 @@ export type IAppClipInstallAttributionParams = IInstallAttributionParams & {
 };
 
 export class InstallScene extends BaseScene {
+  override _emitLog(
+    methodName: string,
+    args: unknown[],
+    metadataList: Parameters<BaseScene['_emitLog']>[2],
+  ) {
+    const [params] = args;
+    if (
+      methodName === 'installAttribution' &&
+      params &&
+      typeof params === 'object' &&
+      ('gclid' in params || 'gbraid' in params || 'wbraid' in params)
+    ) {
+      // Split only ad-tagged installs so click IDs never reach local diagnostics.
+      const {
+        gclid: _gclid,
+        gbraid: _gbraid,
+        wbraid: _wbraid,
+        ...diagnostics
+      } = params as IGooglePlayInstallAttributionParams;
+      void super._emitLog(
+        methodName,
+        [diagnostics],
+        metadataList.filter(({ type }) => type === 'local'),
+      );
+      return super._emitLog(
+        methodName,
+        args,
+        metadataList.filter(({ type }) => type === 'server'),
+      );
+    }
+    return super._emitLog(methodName, args, metadataList);
+  }
+
   @LogToServer({ level: 'info', waitForServer: true })
+  @LogToLocal({ level: 'info' })
   private installAttribution(params: IInstallAttributionParams) {
     return params;
   }
 
-  @LogToLocal({ level: 'info' })
-  private installAttributionDiagnostic(params: IInstallAttributionParams) {
-    return params;
-  }
-
   public reportGooglePlayInstallAttribution(
-    params: IInstallAttributionParams,
+    params: IGooglePlayInstallAttributionParams,
   ): Promise<void> {
-    const {
-      gbraid: _gbraid,
-      gclid: _gclid,
-      wbraid: _wbraid,
-      ...diagnostics
-    } = params;
-    this.installAttributionDiagnostic(diagnostics);
     return this.installAttribution(params) as unknown as Promise<void>;
   }
 
   public reportAppClipInstallAttribution(
     params: IAppClipInstallAttributionParams,
   ): Promise<void> {
-    this.installAttributionDiagnostic(params);
     return this.installAttribution(params) as unknown as Promise<void>;
   }
 

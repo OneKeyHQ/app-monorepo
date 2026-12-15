@@ -62,27 +62,26 @@ const LastActivityTracker = () => {
         await backgroundApiProxy.serviceApp.getEndpointInfo({
           name: EServiceEndpointEnum.Utility,
         });
-      if (isCancelled) {
-        return;
-      }
       analytics.init({
         instanceId,
         baseURL: utilityEndpointInfo.endpoint,
         enableAnalyticsInDev:
           devSettings.enabled && devSettings.settings?.enableAnalyticsRequest,
       });
-      if (platformEnv.isNativeIOSStore) {
+      if (!isCancelled && platformEnv.isNativeIOSStore) {
         retryAppleAdsRef.current = () => {
           void retryAppleAdsInstallAttribution(
             utilityEndpointInfo.endpoint,
             instanceId,
           ).catch(logInstallAttributionError);
         };
+        void reportInstallAttribution(
+          utilityEndpointInfo.endpoint,
+          instanceId,
+        ).catch(logInstallAttributionError);
+      } else {
+        void reportInstallAttribution().catch(logInstallAttributionError);
       }
-      void reportInstallAttribution(
-        utilityEndpointInfo.endpoint,
-        instanceId,
-      ).catch(logInstallAttributionError);
       initPosthog({
         enableTestEndpoint:
           devSettings.enabled && devSettings.settings?.enableTestEndpoint,

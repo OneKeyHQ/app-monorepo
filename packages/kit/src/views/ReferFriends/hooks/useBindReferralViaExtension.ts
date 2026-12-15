@@ -73,6 +73,7 @@ export function useBindReferralViaExtension({
       await backgroundApiProxy.serviceReferralCode.setCachedInviteCode('');
       defaultLogger.referral.page.referralBindingCompleted({
         referralCode,
+        address,
         networkId,
       });
       Toast.success({

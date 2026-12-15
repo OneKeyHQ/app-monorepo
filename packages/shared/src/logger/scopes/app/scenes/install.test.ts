@@ -1,10 +1,40 @@
 /* cspell:ignore gbraid gclid wbraid */
+import { BaseScene } from '../../../base/baseScene';
+
 import { InstallScene } from './install';
 
 describe('install attribution diagnostics', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('keeps the original combined event for App Clip and ordinary Play installs', async () => {
+    const scene = new InstallScene();
+    const emit = jest
+      .spyOn(BaseScene.prototype, '_emitLog')
+      .mockResolvedValue(undefined);
+    const clip = { clickId: 'clip', route: '/clip/market' };
+    const play = { utmSource: 'onekey.so' };
+    await scene.reportAppClipInstallAttribution(clip);
+    await scene.reportGooglePlayInstallAttribution(play);
+    expect(emit).toHaveBeenCalledTimes(2);
+    for (const params of [clip, play]) {
+      expect(emit).toHaveBeenCalledWith(
+        'installAttribution',
+        [params],
+        [
+          expect.objectContaining({ type: 'local' }),
+          expect.objectContaining({ type: 'server', waitForServer: true }),
+        ],
+      );
+    }
+  });
+
   it('sends Google Ads click identifiers to analytics only', async () => {
     const scene = new InstallScene();
-    const emit = jest.spyOn(scene, '_emitLog').mockResolvedValue(undefined);
+    const emit = jest
+      .spyOn(BaseScene.prototype, '_emitLog')
+      .mockResolvedValue(undefined);
     const params = {
       gadSource: '1',
       gbraid: 'google-braid',
@@ -17,7 +47,7 @@ describe('install attribution diagnostics', () => {
 
     expect(emit).toHaveBeenCalledTimes(2);
     expect(emit).toHaveBeenCalledWith(
-      'installAttributionDiagnostic',
+      'installAttribution',
       [{ gadSource: '1', utmSource: 'onekey.so' }],
       [expect.objectContaining({ type: 'local' })],
     );

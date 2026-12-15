@@ -152,7 +152,7 @@ describe('Google Play install attribution', () => {
     'utm_source%3Dname=value%26utm_source%3Dother%26ref_code%3DABC123',
     'channel%3Dlanding=partner%26utm_source%3Dother%26ref_code%3DABC123',
   ])(
-    'keeps escaped direct parameter names and values opaque: %s',
+    'keeps escaped fields out of Google Ads without changing invite capture: %s',
     async (param) => {
       const rawReferrer = `gad_source=1&${param}`;
       getInstallReferrerMock.mockResolvedValue(rawReferrer);
@@ -161,7 +161,7 @@ describe('Google Play install attribution', () => {
 
       expect(logAttributionMock).not.toHaveBeenCalled();
       expect(markReportedMock).not.toHaveBeenCalled();
-      expect(extractInviteCodeFromInstallReferrer(rawReferrer)).toBeUndefined();
+      expect(extractInviteCodeFromInstallReferrer(rawReferrer)).toBe('ABC123');
     },
   );
 
@@ -175,7 +175,7 @@ describe('Google Play install attribution', () => {
       '?ref_code=ABC123&utm_source=partner',
     ],
   ])(
-    'keeps a query-shaped escaped name as one direct parameter: %s',
+    'retains the existing fallback for untagged referrers: %s',
     async (rawReferrer, parameterName) => {
       expect(
         new URLSearchParams([[parameterName, 'referral']]).toString(),
@@ -184,18 +184,20 @@ describe('Google Play install attribution', () => {
 
       await reportGooglePlayInstallAttribution();
 
-      expect(logAttributionMock).not.toHaveBeenCalled();
-      expect(markReportedMock).not.toHaveBeenCalled();
-      expect(extractInviteCodeFromInstallReferrer(rawReferrer)).toBeUndefined();
+      expect(logAttributionMock).toHaveBeenCalledWith({
+        utmSource: 'partner=referral',
+      });
+      expect(extractInviteCodeFromInstallReferrer(rawReferrer)).toBe('ABC123');
     },
   );
 
   it('keeps direct values and treats their encoded delimiters as literal text', () => {
     expect(
       parseGooglePlayInstallReferrer(
-        'utm_source=direct&ignored=literal%26gclid%3Dother&utm_source%3Dencoded%26utm_campaign%3Ddownload_page',
+        'gad_source=1&utm_source=direct&ignored=literal%26gclid%3Dother&utm_source%3Dencoded%26utm_campaign%3Ddownload_page',
       ),
     ).toEqual({
+      gadSource: '1',
       utmCampaign: 'download_page',
       utmSource: 'direct',
     });
@@ -266,6 +268,37 @@ describe('Google Play install attribution', () => {
     expect(
       parseGooglePlayInstallReferrer(`gclid%3Dok%26gbraid%3D${id}`),
     ).toEqual({ gclid: 'ok' });
+  });
+
+  it('preserves the original invite and campaign truncation independently of ad IDs', () => {
+    const atLimit = (tail: string) => 'x'.repeat(2048 - tail.length) + tail;
+    expect(
+      extractInviteCodeFromInstallReferrer(`${atLimit('&ref_code=ABC')}123`),
+    ).toBe('ABC');
+    expect(
+      parseGooglePlayInstallReferrer(`${atLimit('&utm_source=abc')}def`),
+    ).toEqual({ utmSource: 'abc' });
+    expect(
+      parseGooglePlayInstallReferrer(
+        `${atLimit('&gclid=complete&utm_campaign=abc')}def`,
+      ),
+    ).toEqual({ gclid: 'complete', utmCampaign: 'abc' });
+  });
+
+  it('leaves the single-pass result intact without Google Ads tags', () => {
+    expect(
+      parseGooglePlayInstallReferrer(
+        'utm_source=direct&utm_campaign%3Dencoded',
+      ),
+    ).toEqual({ utmSource: 'direct' });
+  });
+
+  it('combines encoded ad IDs with a direct source without promoting nested click IDs', () => {
+    expect(
+      parseGooglePlayInstallReferrer(
+        'utm_source=direct&other=x%26gclid%3Dfake&gbraid%3Dreal',
+      ),
+    ).toEqual({ utmSource: 'direct', gbraid: 'real' });
   });
 
   it('does not mark attribution as reported when delivery fails', async () => {
