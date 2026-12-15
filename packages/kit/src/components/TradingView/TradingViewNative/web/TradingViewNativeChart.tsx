@@ -57,7 +57,10 @@ import {
 } from '../utils/chartRuntime';
 import { getTradingViewNativeDataUpdateMetadata } from '../utils/chartViewport';
 import { getTradingViewNativeCompareAxisColumnLabel } from '../utils/compareScene';
-import { getTradingViewNativeLiquidationMapAxisInset } from '../utils/liquidationMapScene';
+import {
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH,
+  getTradingViewNativeLiquidationMapAxisInset,
+} from '../utils/liquidationMapScene';
 import { getTradingViewNativeMainPriceRange } from '../utils/mainPriceRange';
 import { getTradingViewNativeMainPriceAxisLayout } from '../utils/priceAxisScale';
 import {
@@ -410,6 +413,17 @@ export const TradingViewNativeChart = memo(
         initialZoomScale,
       }),
     );
+    const hasRightRibbon = useMemo(
+      () =>
+        chartComponents.some(
+          (component) =>
+            component.type === 'liquidationMap' &&
+            component.props.layout === 'ribbons' &&
+            component.props.side !== 'left' &&
+            component.props.groups.some((group) => group.buckets.length > 0),
+        ),
+      [chartComponents],
+    );
     const priceSelection = useChartPriceSelection({
       canvasRef,
       enabled:
@@ -421,6 +435,9 @@ export const TradingViewNativeChart = memo(
       onSelect: onPriceSelect,
       pointerLeaveRef: priceSelectionLeaveRef,
       projectionRef: drawingProjectionRef,
+      rightInset: hasRightRibbon
+        ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH
+        : 0,
       scopeKey: drawingStorageKey,
     });
     const {
@@ -927,10 +944,23 @@ export const TradingViewNativeChart = memo(
           scene?.autoPriceRange ?? null;
         const canvasBounds = canvas.getBoundingClientRect();
         const sceneLiquidationMapHover = scene?.liquidationMapHover;
+        const pane = sceneLiquidationMapHover?.pane;
         const liquidationMapHover =
           sceneLiquidationMapHover && onLiquidationMapHoverRef.current
             ? {
                 ...sceneLiquidationMapHover,
+                pane: pane
+                  ? {
+                      left: canvasBounds.left + pane.left,
+                      right: canvasBounds.left + pane.right,
+                      top: canvasBounds.top + pane.top,
+                      bottom: canvasBounds.top + pane.bottom,
+                      priceY:
+                        pane.priceY === undefined
+                          ? undefined
+                          : canvasBounds.top + pane.priceY,
+                    }
+                  : undefined,
                 anchor: {
                   x: canvasBounds.left + sceneLiquidationMapHover.anchor.x,
                   y: canvasBounds.top + sceneLiquidationMapHover.anchor.y,

@@ -425,69 +425,51 @@ export function formatPerpLiquidationMapPrice(price: number) {
   ).format(price);
 }
 
-export type IPerpLiquidationMapPreset = 'minimal' | 'standard' | 'detailed';
-
-/** What the map shows until its settings change: the standard preset. */
 export const PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS: Required<IPerpsLiquidationMapSettings> =
   {
     layout: 'dock',
     side: 'right',
     grouping: 'auto',
     cumulative: true,
-    cumulativeStyle: 'line',
+    cumulativeStyle: 'area',
     widthPercent: 30,
     tooltip: true,
     whatIf: false,
     changes: false,
-    palette: 'standard',
   };
-
-/** What each preset of Hydromancer's panel turns on and off. */
-export const PERP_LIQUIDATION_MAP_PRESETS: Record<
-  IPerpLiquidationMapPreset,
-  Pick<
-    Required<IPerpsLiquidationMapSettings>,
-    'changes' | 'cumulative' | 'cumulativeStyle' | 'whatIf'
-  >
-> = {
-  minimal: {
-    changes: false,
-    cumulative: false,
-    cumulativeStyle: 'line',
-    whatIf: false,
-  },
-  standard: {
-    changes: false,
-    cumulative: true,
-    cumulativeStyle: 'line',
-    whatIf: false,
-  },
-  detailed: {
-    changes: true,
-    cumulative: true,
-    cumulativeStyle: 'area',
-    whatIf: true,
-  },
-};
 
 /** The widths on offer: the longest bar as a share of the chart width. */
 export const PERP_LIQUIDATION_MAP_WIDTH_PERCENTS: readonly number[] = [
   10, 15, 20, 25, 30, 40, 50, 60,
 ];
 
+// Keep only current settings so retired options do not get saved again.
+export function getPerpLiquidationMapOverrides(
+  settings: IPerpsLiquidationMapSettings | undefined,
+): IPerpsLiquidationMapSettings | undefined {
+  if (!settings) return undefined;
+  const overrides: IPerpsLiquidationMapSettings = {};
+  for (const key of Object.keys(
+    PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
+  ) as (keyof IPerpsLiquidationMapSettings)[]) {
+    const value = settings[key];
+    if (value !== undefined) {
+      Object.assign(overrides, { [key]: value });
+    }
+  }
+  return overrides;
+}
+
 /** The saved settings over the defaults. */
 export function getPerpLiquidationMapSettings(
   settings: IPerpsLiquidationMapSettings | undefined,
 ): Required<IPerpsLiquidationMapSettings> {
-  const resolved = { ...PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS };
-  if (settings) {
-    for (const key of Object.keys(settings) as (keyof typeof settings)[]) {
-      const value = settings[key];
-      if (value !== undefined) {
-        Object.assign(resolved, { [key]: value });
-      }
-    }
-  }
+  const resolved = {
+    ...PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
+    ...getPerpLiquidationMapOverrides(settings),
+  };
+  // A saved price-axis layout moves to the separate rail beside the labels.
+  if (resolved.layout === 'axis') resolved.layout = 'rail';
   // A width saved before the offer changed moves to the nearest one on it.
   resolved.widthPercent = PERP_LIQUIDATION_MAP_WIDTH_PERCENTS.reduce(
     (nearest, option) =>
@@ -497,25 +479,6 @@ export function getPerpLiquidationMapSettings(
         : nearest,
   );
   return resolved;
-}
-
-/** The preset the settings match, if any. */
-export function getPerpLiquidationMapPreset(
-  settings: Required<IPerpsLiquidationMapSettings>,
-): IPerpLiquidationMapPreset | undefined {
-  return (
-    Object.keys(PERP_LIQUIDATION_MAP_PRESETS) as IPerpLiquidationMapPreset[]
-  ).find((preset) => {
-    const values = PERP_LIQUIDATION_MAP_PRESETS[preset];
-    return (
-      values.cumulative === settings.cumulative &&
-      // The style of a hidden line does not count.
-      (!values.cumulative ||
-        values.cumulativeStyle === settings.cumulativeStyle) &&
-      values.whatIf === settings.whatIf &&
-      values.changes === settings.changes
-    );
-  });
 }
 
 /** What a move of the price to a what-if price would liquidate. */

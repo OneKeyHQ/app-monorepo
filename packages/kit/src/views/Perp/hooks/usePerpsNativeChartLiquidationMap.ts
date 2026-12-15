@@ -7,9 +7,10 @@ import {
   useState,
 } from 'react';
 
+import { colorTokens } from '@tamagui/themes';
 import { useIntl } from 'react-intl';
 
-import { useTheme } from '@onekeyhq/components';
+import { useTheme, useThemeName } from '@onekeyhq/components';
 import { useTradingViewSettingsThemeColors } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewSettingsThemeColors';
 import type {
   ITradingViewNativeChartComponentNode,
@@ -19,7 +20,6 @@ import type {
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
@@ -30,7 +30,6 @@ import {
   getMockPerpLiquidationMapSnapshot,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapSettings,
-  getPerpLiquidationMapSnapshotMinutes,
   getPerpLiquidationMapWhatIf,
 } from '../utils/perpLiquidationMap';
 import { getPerpLiquidationMapLiveKey } from '../utils/perpLiquidationMapClient';
@@ -46,7 +45,6 @@ import type {
   IPerpLiquidationMapBucketGroup,
   IPerpLiquidationMapTradedPriceRange,
 } from '../utils/perpLiquidationMap';
-import type { IntlShape } from 'react-intl';
 
 const EMPTY_COMPONENTS: ITradingViewNativeChartComponentNode[] = [];
 const EMPTY_GROUPS: IPerpLiquidationMapBucketGroup[] = [];
@@ -57,21 +55,6 @@ const WHAT_IF_START_RATIO = 1.01;
 // latest one, so price ticks do not render the chart's owner each time.
 const WHAT_IF_REFERENCE_TOLERANCE = 0.0005;
 const WHAT_IF_LABEL_OFFSET = 10;
-
-function getSnapshotLabel(
-  intl: IntlShape,
-  snapshot: IHydromancerLiquidationMapSnapshot,
-  now: number,
-) {
-  const { interval, untilNext } = getPerpLiquidationMapSnapshotMinutes(
-    snapshot,
-    now,
-  );
-  return intl.formatMessage(
-    { id: ETranslations.perp_liquidation_map_snapshot__desc },
-    { interval, minutes: untilNext },
-  );
-}
 
 interface IMapSource {
   coin: string;
@@ -84,29 +67,14 @@ interface IMapSource {
   previousMap?: IHydromancerLiquidationMap;
 }
 
-/**
- * The map's colors for liquidated longs and shorts. Liquidated longs are
- * forced sells and liquidated shorts forced buys; the color-blind palette
- * trades red and green for orange and blue.
- */
-export function usePerpLiquidationMapSideColors(
-  palette: Required<IPerpsLiquidationMapSettings>['palette'],
-) {
+export function usePerpLiquidationMapColors() {
   const themeColors = useTradingViewSettingsThemeColors();
-  const isColorBlind = palette === 'colorBlind';
   return {
-    longColor:
-      themeColors[
-        isColorBlind
-          ? TRADING_VIEW_NATIVE_THEME_COLORS.indicatorSecondary
-          : TRADING_VIEW_NATIVE_THEME_COLORS.negative
-      ],
-    shortColor:
-      themeColors[
-        isColorBlind
-          ? TRADING_VIEW_NATIVE_THEME_COLORS.indicatorPrimary
-          : TRADING_VIEW_NATIVE_THEME_COLORS.positive
-      ],
+    // Liquidated longs are forced sells and liquidated shorts are forced buys.
+    longColor: themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.negative],
+    shortColor: themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.positive],
+    whatIfColor: themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.indicatorPrimary],
+    backgroundColor: themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.background],
   };
 }
 
@@ -136,8 +104,8 @@ export function usePerpsNativeChartLiquidationMap(
     () => getPerpLiquidationMapSettings(liquidationMapSettings),
     [liquidationMapSettings],
   );
-  const themeColors = useTradingViewSettingsThemeColors();
   const theme = useTheme();
+  const themeName = useThemeName();
   const guideColor = theme.text.val;
   const activeInstrument = useActivePerpsChartInstrument();
   const { coin, mode } = target ?? activeInstrument;
@@ -178,7 +146,6 @@ export function usePerpsNativeChartLiquidationMap(
   useEffect(() => {
     mapSourceRef.current = mapSource;
   }, [mapSource]);
-  const [snapshotLabel, setSnapshotLabel] = useState<string>();
   // The lowest and highest price since the snapshot: ranges the price went
   // through are faded, their positions already liquidated.
   const [tradedPriceRange, setTradedPriceRange] = useState<{
@@ -199,10 +166,7 @@ export function usePerpsNativeChartLiquidationMap(
   }>();
 
   const refreshSnapshot = useCallback(() => {
-    const now = Date.now();
-    const snapshot = getMockPerpLiquidationMapSnapshot(now);
-    // Counts down to the next snapshot, minute by minute.
-    setSnapshotLabel(getSnapshotLabel(intl, snapshot, now));
+    const snapshot = getMockPerpLiquidationMapSnapshot(Date.now());
     const latestPrice = latestPriceRef.current;
     if (latestPrice?.coin !== coin) return;
     // A snapshot stays anchored on the price at the time it was taken.
@@ -212,30 +176,13 @@ export function usePerpsNativeChartLiquidationMap(
         ? current
         : { coin, markPrice: latestPrice.price, snapshot },
     );
-  }, [coin, intl]);
+  }, [coin]);
   useEffect(() => {
     if (!isEnabled || isLive) return undefined;
     refreshSnapshot();
     const timer = setInterval(refreshSnapshot, SNAPSHOT_REFRESH_MS);
     return () => clearInterval(timer);
   }, [isEnabled, isLive, refreshSnapshot]);
-  // Never the label of one coin's snapshot on the chart of another.
-  const liveSnapshot =
-    liveSource?.coin === coin ? liveSource.snapshot : undefined;
-  useEffect(() => {
-    if (!isEnabled || !isLive) return undefined;
-    if (!liveSnapshot) {
-      setSnapshotLabel(undefined);
-      return undefined;
-    }
-    // Counts down to the next snapshot, minute by minute.
-    const updateLabel = () =>
-      setSnapshotLabel(getSnapshotLabel(intl, liveSnapshot, Date.now()));
-    updateLabel();
-    const timer = setInterval(updateLabel, SNAPSHOT_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [intl, isEnabled, isLive, liveSnapshot]);
-
   const isWhatIfShown = isEnabled && settings.whatIf;
   // The reference follows the price only while the line shows, and the chart
   // reports a price only as it changes: shown, the line measures from the
@@ -304,13 +251,8 @@ export function usePerpsNativeChartLiquidationMap(
     [],
   );
 
-  const { longColor, shortColor } = usePerpLiquidationMapSideColors(
-    settings.palette,
-  );
-  const whatIfColor =
-    themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.indicatorPrimary];
-  const backgroundColor =
-    themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.background];
+  const { longColor, shortColor, whatIfColor, backgroundColor } =
+    usePerpLiquidationMapColors();
 
   const isCurrentSource = isEnabled && mapSource?.coin === coin;
   const groups = useMemo(() => {
@@ -409,7 +351,18 @@ export function usePerpsNativeChartLiquidationMap(
         props: {
           backgroundColor,
           cumulative: settings.cumulative
-            ? { style: settings.cumulativeStyle, ...totalLabels }
+            ? {
+                style: settings.cumulativeStyle,
+                ...totalLabels,
+                // Match the depth fills in the order book.
+                areaColors:
+                  settings.cumulativeStyle === 'area'
+                    ? {
+                        long: colorTokens[themeName].red.red3,
+                        short: colorTokens[themeName].green.green3,
+                      }
+                    : undefined,
+              }
             : undefined,
           groupIndex:
             groupIndex !== undefined && groupIndex >= 0
@@ -467,6 +420,7 @@ export function usePerpsNativeChartLiquidationMap(
       settings.side,
       settings.widthPercent,
       shortColor,
+      themeName,
       totalLabels,
       tradedPrices,
       whatIfColor,
@@ -484,24 +438,18 @@ export function usePerpsNativeChartLiquidationMap(
     [coin],
   );
 
+  const snapshot = isCurrentSource ? mapSource?.snapshot : undefined;
   const card = useMemo(
     () => ({
       ref: cardRef,
       groups,
       isEnabled: settings.tooltip,
+      snapshot,
       longColor,
       shortColor,
-      snapshotLabel,
       tradedPriceRange: tradedPrices,
     }),
-    [
-      groups,
-      longColor,
-      settings.tooltip,
-      shortColor,
-      snapshotLabel,
-      tradedPrices,
-    ],
+    [groups, longColor, settings.tooltip, shortColor, snapshot, tradedPrices],
   );
 
   return {
