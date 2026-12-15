@@ -254,6 +254,29 @@ describe('initSentry', () => {
       },
     });
 
+    // A page sent to the dApp risk check keeps only its origin and path.
+    const checkHostUrl = (pageUrl: string) =>
+      `https://wallet.onekey.so/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
+    expect(
+      [
+        'https:%2F%2Fhelp.onekey.so%3Fq%3Dabandon%2520ability%2520able',
+        'https%253A%252F%252Fhelp.onekey.so%253Fq%253Dabandon%252520ability%252520able',
+      ].map((pageUrl) =>
+        beforeBreadcrumb?.({
+          category: 'xhr',
+          data: { url: checkHostUrl(pageUrl) },
+        }),
+      ),
+    ).toEqual(
+      [
+        'https%3A%2F%2Fhelp.onekey.so',
+        'https%253A%252F%252Fhelp.onekey.so',
+      ].map((pageUrl) => ({
+        category: 'xhr',
+        data: { url: checkHostUrl(pageUrl) },
+      })),
+    );
+
     const otherBreadcrumbs = [
       {
         category: 'xhr',

@@ -211,6 +211,42 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
 const SEARCH_INPUT_QUERY_PARAM_REGEXP =
   /([?&](?:keyword|keywords|query)=)[^&#]*/gi;
 
+// A query parameter can carry a whole URL, such as the page sent to the dApp
+// risk check. That page's own query and fragment can hold what the user typed
+// into the page (a help center or web search opened in the browser), so only
+// its origin and path are kept, however many times it was percent-encoded.
+const QUERY_PARAM_REGEXP = /([?&][^=&#]*=)([^&#]*)/g;
+const URL_SCHEME_REGEXP = /^[a-z][a-z\d+.-]*:/i;
+const URL_CREDENTIALS_REGEXP = /^([a-z][a-z\d+.-]*:\/\/)[^/@]*@/i;
+const MAX_NESTED_URL_DECODES = 3;
+
+const keepOriginAndPathOfNestedUrl = (value: string): string => {
+  let candidate = value;
+  for (let decodes = 0; decodes <= MAX_NESTED_URL_DECODES; decodes += 1) {
+    if (URL_SCHEME_REGEXP.test(candidate)) {
+      const [beforeQuery] = candidate.split(/[?#]/, 1);
+      let originAndPath = beforeQuery.replace(URL_CREDENTIALS_REGEXP, '$1');
+      if (originAndPath !== candidate) {
+        for (let index = 0; index < decodes; index += 1) {
+          originAndPath = encodeURIComponent(originAndPath);
+        }
+        return originAndPath;
+      }
+    }
+    let decoded = candidate;
+    try {
+      decoded = decodeURIComponent(candidate);
+    } catch {
+      return value;
+    }
+    if (decoded === candidate) {
+      return value;
+    }
+    candidate = decoded;
+  }
+  return value;
+};
+
 export const redactSearchInputFromRequestBreadcrumb = <
   T extends { data?: Record<string, unknown> },
 >(
@@ -220,7 +256,15 @@ export const redactSearchInputFromRequestBreadcrumb = <
   if (typeof url !== 'string') {
     return breadcrumb;
   }
-  const redactedUrl = url.replace(SEARCH_INPUT_QUERY_PARAM_REGEXP, '$1****');
+  const redactedUrl = url
+    .replace(SEARCH_INPUT_QUERY_PARAM_REGEXP, '$1****')
+    .replace(
+      QUERY_PARAM_REGEXP,
+      (param, nameAndEquals: string, value: string) => {
+        const nestedUrl = keepOriginAndPathOfNestedUrl(value);
+        return nestedUrl === value ? param : `${nameAndEquals}${nestedUrl}`;
+      },
+    );
   return redactedUrl === url
     ? breadcrumb
     : { ...breadcrumb, data: { ...breadcrumb.data, url: redactedUrl } };

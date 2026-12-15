@@ -1208,6 +1208,53 @@ describe('buildBasicOptions', () => {
       );
     });
 
+    test('keeps only the origin and path of a URL sent as a request parameter', () => {
+      const options = buildBasicOptions({ onError: jest.fn() });
+      // The Perps guide search opens this page in the browser, whose risk check
+      // sends it as the `url` parameter of the check-host request.
+      const helpCenterSearchUrl = `https://help.onekey.so?q=${encodeURIComponent(
+        TEST_MNEMONIC_12,
+      )}`;
+      const checkHostUrl = (pageUrl: string) =>
+        `https://wallet.onekey.so/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
+      const event: any = {
+        breadcrumbs: [
+          // As axios encodes it: `:` stays unescaped.
+          checkHostUrl(
+            encodeURIComponent(helpCenterSearchUrl).replace(/%3A/g, ':'),
+          ),
+          checkHostUrl(
+            encodeURIComponent(encodeURIComponent(helpCenterSearchUrl)),
+          ),
+          checkHostUrl('https://help.onekey.so/search?q=abandon'),
+          `/redirect?target=${encodeURIComponent(
+            'https://user@example.com/path#q=abandon%20ability',
+          )}`,
+        ].map((url) => ({ category: 'xhr', data: { url } })),
+      };
+
+      const result = callBeforeSend(options, event) as {
+        breadcrumbs: { data: Record<string, unknown> }[];
+      };
+
+      expect(
+        result.breadcrumbs.map((breadcrumb) => breadcrumb.data.url),
+      ).toEqual([
+        checkHostUrl('https%3A%2F%2Fhelp.onekey.so'),
+        checkHostUrl('https%253A%252F%252Fhelp.onekey.so'),
+        checkHostUrl('https://help.onekey.so/search'),
+        '/redirect?target=https%3A%2F%2Fexample.com%2Fpath',
+      ]);
+
+      const unchanged = [
+        checkHostUrl(encodeURIComponent('https://app.uniswap.org/swap')),
+        '/utility/v1/market/list?sort=price:desc&networkId=evm--1',
+      ].map((url) => ({ category: 'xhr', data: { url } }));
+      expect(callBeforeSend(options, { breadcrumbs: unchanged })).toEqual({
+        breadcrumbs: unchanged,
+      });
+    });
+
     test('keeps request URLs without search text and other breadcrumbs', () => {
       const options = buildBasicOptions({ onError: jest.fn() });
       const breadcrumbs = [
