@@ -12,7 +12,10 @@ import type { IMarketBasicConfigToken } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { getRecommendTokenNetworkId } from '../../../utils/getRecommendTokenNetworkId';
-import { mapRecommendTokensToWatchlistItems } from '../../../utils/mapRecommendTokensToWatchlistItems';
+import {
+  mapRecommendTokensToWatchlistItems,
+  toRecommendWatchlistItem,
+} from '../../../utils/mapRecommendTokensToWatchlistItems';
 import { orderSelectedRecommendTokens } from '../../../utils/orderSelectedRecommendTokens';
 import { getMarketRecommendContainerPaddingTop } from '../../layouts/mobileLayoutUtils';
 
@@ -23,12 +26,15 @@ function getTokenKey(token: { chainId: string; contractAddress: string }) {
 }
 
 function getRecommendTokenIdentitySignature(token: IMarketBasicConfigToken) {
+  const item = toRecommendWatchlistItem(token);
   return JSON.stringify([
     token.chainId,
     token.contractAddress,
-    token.assetId?.trim() ?? '',
-    token.stockId?.trim() ?? '',
-    token.isNative ?? null,
+    item.stockId ?? '',
+    item.assetId ?? '',
+    item.chainId,
+    item.contractAddress,
+    item.isNative ?? null,
   ]);
 }
 

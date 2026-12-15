@@ -255,3 +255,24 @@ it.each([
     expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(8);
   },
 );
+
+it('preserves deselections when a listing keeps its effective identity across refreshes', () => {
+  mockRecommendedTokens = mockTokens.map((token, index) =>
+    index === 2 ? { ...token, stockId: 'AAPL' } : { ...token },
+  );
+  const { rerender } = render(<SelectorWatchlistRecommendations />);
+  fireEvent.click(screen.getByRole('button', { name: 'T1' }));
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+  mockRecommendedTokens = mockRecommendedTokens.map((token, index) => {
+    if (index === 0) {
+      return { ...token, isNative: true };
+    }
+    if (index === 2) {
+      return { ...token, assetId: 'apple', isNative: true };
+    }
+    return { ...token };
+  });
+  rerender(<SelectorWatchlistRecommendations />);
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+});
