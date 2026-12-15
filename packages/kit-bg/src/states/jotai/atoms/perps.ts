@@ -1287,7 +1287,6 @@ export interface IPerpsLiquidationMapSettings {
   tooltip?: boolean;
   whatIf?: boolean;
   changes?: boolean;
-  palette?: 'standard' | 'colorBlind';
 }
 
 export interface IPerpsCustomSettings {
