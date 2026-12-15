@@ -18,7 +18,7 @@ const videoStyle: CSSProperties = {
   transform: 'scale(1.01)',
 };
 
-export function isVideoFullyBuffered(video: HTMLVideoElement): boolean {
+function isVideoFullyBuffered(video: HTMLVideoElement): boolean {
   const { duration, buffered } = video;
   if (!Number.isFinite(duration) || duration <= 0) {
     return false;
@@ -35,12 +35,10 @@ export function isVideoFullyBuffered(video: HTMLVideoElement): boolean {
 }
 
 /**
- * Web, desktop and extension: the CDN does not allow cross-origin reads from
- * the desktop (file://) or extension origins, so the file cannot be fetched
- * into a blob. The <video> element buffers it instead, under the poster, and
- * starts only once the whole file is buffered. A truncated or interrupted
- * response never buffers to the end (browsers still fire `canplaythrough` for
- * it), so it keeps the poster.
+ * Web, desktop and extension: the CDN allows no cross-origin reads from
+ * file:// or extension origins, so the <video> buffers the file under the
+ * poster and starts only once all of it is buffered. A truncated response
+ * never gets there (browsers still fire `canplaythrough`), so the poster stays.
  */
 export function PrimeFeatureVideoPlayer({
   uri,
@@ -51,23 +49,19 @@ export function PrimeFeatureVideoPlayer({
   const callbacksRef = useRef({ onReady, onFailed });
   callbacksRef.current = { onReady, onFailed };
 
-  // The effect owns the element's source: it sets it after the listeners are
-  // attached and drops it on cleanup to stop the download right away.
+  // Owns the source: set after the listeners, dropped on cleanup.
   useEffect(() => {
     const video = videoRef.current;
     if (!video) {
       return undefined;
     }
-    // Aborting removes every listener: on unmount, and on an error, which is
-    // final until the page mounts the player again.
+    // Aborted on unmount and on an error (final until the next mount).
     const listening = new AbortController();
     let isComplete = false;
     let isRevealed = false;
     let endTimer: ReturnType<typeof setTimeout> | undefined;
     const play = () => {
-      void video.play().catch(() => {
-        // Autoplay can be refused; the poster stays.
-      });
+      void video.play().catch(() => undefined); // refused: poster stays
     };
 
     const checkComplete = () => {
@@ -88,17 +82,14 @@ export function PrimeFeatureVideoPlayer({
     };
     const handleSuspend = () => {
       checkComplete();
-      // Some browsers stop buffering a paused video early. Play it muted under
-      // the poster to keep it loading; it is revealed only once complete.
+      // Browsers may stop buffering a paused video: play it hidden to go on.
       if (!isComplete && !video.error && video.paused) {
         play();
       }
     };
     const handleEnded = () => {
       if (!isComplete) {
-        // A hidden pre-play can reach the end before `progress` reports the
-        // last range; starting over from here reveals it.
-        checkComplete();
+        checkComplete(); // a hidden play can end before `progress` catches up
         return;
       }
       clearTimeout(endTimer);
@@ -133,8 +124,7 @@ export function PrimeFeatureVideoPlayer({
     return () => {
       clearTimeout(endTimer);
       listening.abort();
-      // Release the decoder and abort the download right away.
-      video.pause();
+      video.pause(); // release the decoder, abort the download
       video.removeAttribute('src');
       video.load();
     };

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { StyleSheet } from 'react-native';
-
 import type {
   IVideoProgressData,
   IVideoRef,
@@ -13,6 +11,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { primeFeatureVideoCache } from './primeFeatureVideoCache';
 import {
   PRIME_FEATURE_VIDEO_END_PAUSE_MS,
+  PRIME_FEATURE_VIDEO_FILL_STYLE,
   isPlaybackFullyBuffered,
 } from './primeFeatureVideoTypes';
 
@@ -24,19 +23,6 @@ const ANDROID_BUFFER_CONFIG = {
   maxBufferMs: 60_000,
   backBufferDurationMs: 60_000,
 };
-
-const styles = StyleSheet.create({
-  fill: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    width: '100%',
-    height: '100%',
-    transform: [{ scale: 1.01 }],
-  },
-});
 
 /**
  * Mounted only after the whole file is downloaded, so an unfinished, offline
@@ -61,45 +47,30 @@ export function PrimeFeatureVideoPlayer({
     isSettled: false,
   });
   const videoRef = useRef<IVideoRef>(null);
-  const endTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const endTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
-    if (fileUri) {
-      return undefined;
-    }
     let isCancelled = false;
-    primeFeatureVideoCache.download(uri).then(
-      (downloadedUri) => {
-        if (!isCancelled) {
-          setFileUri(downloadedUri);
-        }
-      },
-      () => {
-        // Keep the poster. The page retries the next time it becomes active.
-      },
-    );
+    if (!fileUri) {
+      primeFeatureVideoCache.download(uri).then(
+        (downloadedUri) => !isCancelled && setFileUri(downloadedUri),
+        () => undefined, // Keep the poster; the next activation retries.
+      );
+    }
     return () => {
       isCancelled = true;
     };
   }, [fileUri, uri]);
 
-  const clearEndTimer = useCallback(() => {
-    if (endTimerRef.current) {
-      clearTimeout(endTimerRef.current);
-      endTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearEndTimer, [clearEndTimer]);
+  useEffect(() => () => clearTimeout(endTimerRef.current), []);
 
   const handleEnd = useCallback(() => {
-    clearEndTimer();
+    clearTimeout(endTimerRef.current);
     endTimerRef.current = setTimeout(() => {
-      endTimerRef.current = null;
       videoRef.current?.seek(0);
       videoRef.current?.resume();
     }, PRIME_FEATURE_VIDEO_END_PAUSE_MS);
-  }, [clearEndTimer]);
+  }, []);
 
   const revealWhen = useCallback(
     (update: { isBuffered?: boolean; isDisplayReady?: boolean }) => {
@@ -112,28 +83,14 @@ export function PrimeFeatureVideoPlayer({
     },
     [onReady],
   );
-  const handleDisplayReady = useCallback(
-    () => revealWhen({ isDisplayReady: true }),
-    [revealWhen],
-  );
-  const handleProgress = useCallback(
-    (data: IVideoProgressData) => {
-      if (isPlaybackFullyBuffered(data)) {
-        revealWhen({ isBuffered: true });
-      }
-    },
-    [revealWhen],
-  );
 
   const handleError = useCallback(() => {
     revealRef.current.isSettled = true;
-    // A file that fails to play is dropped and downloaded again on the next
-    // activation; until then the poster stays.
+    clearTimeout(endTimerRef.current);
     primeFeatureVideoCache.forget(uri);
-    clearEndTimer();
     setHasFailed(true);
     onFailed();
-  }, [clearEndTimer, onFailed, uri]);
+  }, [onFailed, uri]);
 
   if (!fileUri || hasFailed) {
     return null;
@@ -147,13 +104,18 @@ export function PrimeFeatureVideoPlayer({
           ? ({ uri, bufferConfig: ANDROID_BUFFER_CONFIG } as IVideoSource)
           : { uri: fileUri }
       }
-      style={styles.fill}
+      style={PRIME_FEATURE_VIDEO_FILL_STYLE}
       resizeMode={EVideoResizeMode.COVER}
       muted
       repeat={false}
       paused={platformEnv.isNativeAndroid}
-      onReadyForDisplay={handleDisplayReady}
-      onProgress={platformEnv.isNativeAndroid ? handleProgress : undefined}
+      onReadyForDisplay={() => revealWhen({ isDisplayReady: true })}
+      onProgress={
+        platformEnv.isNativeAndroid
+          ? (data: IVideoProgressData) =>
+              isPlaybackFullyBuffered(data) && revealWhen({ isBuffered: true })
+          : undefined
+      }
       onError={handleError}
       onEnd={handleEnd}
     />

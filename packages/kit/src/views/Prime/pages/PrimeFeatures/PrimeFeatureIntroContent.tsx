@@ -310,14 +310,6 @@ export function PrimeFeatureIntroContent({
   );
   // The only page index. ControlledPager follows it and reports swipes.
   const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const goToFeatureIndex = useCallback(
-    (index: number) => {
-      if (index >= 0 && index < features.length) {
-        setActiveIndex(index);
-      }
-    },
-    [features.length],
-  );
   // Step from the latest index, so quick repeated presses never act on a
   // stale page.
   const stepFeatureIndex = useCallback(
@@ -668,10 +660,6 @@ export function PrimeFeatureIntroContent({
     (item: IPrimeFeatureIntro) => item.id,
     [],
   );
-  const getFeatureAccessibilityLabel = useCallback(
-    (item: IPrimeFeatureIntro) => intl.formatMessage({ id: item.title }),
-    [intl],
-  );
 
   const showOverlayPaginationButton =
     features.length > 1 &&
@@ -759,7 +747,7 @@ export function PrimeFeatureIntroContent({
   ]);
 
   const handleIndicatorPress = (index: number) => {
-    goToFeatureIndex(index);
+    setActiveIndex(index);
   };
 
   const footerIndicators =
@@ -979,15 +967,9 @@ export function PrimeFeatureIntroContent({
               testID="prime-feature-intro-pager"
               data={features}
               index={activeIndex}
-              onIndexChange={goToFeatureIndex}
+              onIndexChange={setActiveIndex}
               keyExtractor={featureKeyExtractor}
               renderItem={renderMedia}
-              accessibilityLabel={intl.formatMessage({
-                id: ETranslations.prime_gift_benefits__title,
-              })}
-              getPageAccessibilityLabel={getFeatureAccessibilityLabel}
-              // Pages hold only a video; keep its labels out of the pager's.
-              hidePagesFromAccessibility
             />
             {showOverlayPaginationButton ? (
               <Stack

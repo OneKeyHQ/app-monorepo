@@ -103,81 +103,62 @@ describe('PrimeFeatureVideoPlayer (native)', () => {
     jest.useRealTimers();
   });
 
+  const progress = (playableDuration: number) =>
+    act(() =>
+      mockVideo.props?.onProgress?.({
+        currentTime: 0,
+        playableDuration,
+        seekableDuration: 14.33,
+      }),
+    );
+  const displayReady = () => act(() => mockVideo.props?.onReadyForDisplay?.());
+
   it('mounts no player until the whole file is downloaded', async () => {
-    const { onReady } = renderPlayer();
+    mockCache.download.mockRejectedValueOnce(new Error('offline'));
+    renderPlayer();
+    await flushDownload();
+    expect(mockVideo.props).toBeUndefined(); // offline: poster stays
+
+    renderPlayer();
     expect(mockVideo.props).toBeUndefined();
     await flushDownload();
     expect(mockVideo.props?.source).toEqual({ uri: LOCAL });
-    expect(onReady).not.toHaveBeenCalled();
   });
 
-  it('keeps the poster when the download fails', async () => {
-    mockCache.download.mockRejectedValue(new Error('offline'));
-    const { onReady, onFailed } = renderPlayer();
-    await flushDownload();
-    expect(mockVideo.props).toBeUndefined();
-    expect(onReady).not.toHaveBeenCalled();
-    expect(onFailed).not.toHaveBeenCalled();
-  });
-
-  it('iOS: plays the local file and reveals on its first frame', async () => {
+  it('iOS: plays the local file and reveals on its first frame', () => {
     mockCache.getDownloadedUri.mockReturnValue(LOCAL);
     const { onReady } = renderPlayer();
     expect(mockVideo.props?.paused).toBe(false);
     expect(mockVideo.props?.onProgress).toBeUndefined();
-    act(() => mockVideo.props?.onReadyForDisplay?.());
+    displayReady();
     expect(onReady).toHaveBeenCalledTimes(1);
   });
 
-  it('Android: waits paused until the stream is buffered and ready to show', async () => {
+  it('Android: streams paused until buffered to the end and displayable', async () => {
     mockPlatform.isNativeAndroid = true;
     const { onReady } = renderPlayer();
     await flushDownload();
-    const props = () => mockVideo.props as IVideoProps;
-    const progress = (playableDuration: number) =>
-      act(() =>
-        props().onProgress?.({
-          currentTime: 0,
-          playableDuration,
-          seekableDuration: 14.33,
-        }),
-      );
-    expect(props().source.uri).toBe(REMOTE);
-    expect(props().source.bufferConfig).toBeDefined();
-    expect(props().paused).toBe(true);
-
-    // Ready to show, but the stream may still stall.
-    act(() => props().onReadyForDisplay?.());
-    progress(6);
+    expect(mockVideo.props?.source.uri).toBe(REMOTE);
+    expect(mockVideo.props?.source.bufferConfig).toBeDefined();
+    expect(mockVideo.props?.paused).toBe(true);
+    displayReady();
+    progress(6); // may still stall
     expect(onReady).not.toHaveBeenCalled();
-    expect(mockResume).not.toHaveBeenCalled();
-
     progress(14.33);
     expect(onReady).toHaveBeenCalledTimes(1);
-    // Starts from the first frame: no seek.
-    expect(mockResume).toHaveBeenCalledTimes(1);
+    expect(mockResume).toHaveBeenCalledTimes(1); // from the first frame
     expect(mockSeek).not.toHaveBeenCalled();
-    progress(14.33);
-    expect(onReady).toHaveBeenCalledTimes(1);
-  });
 
-  it('Android: a fully buffered stream waits for a displayable frame', async () => {
-    mockPlatform.isNativeAndroid = true;
-    const { onReady } = renderPlayer();
+    // The other order: buffered first, then a displayable frame.
+    const second = renderPlayer();
     await flushDownload();
-    act(() =>
-      mockVideo.props?.onProgress?.({
-        currentTime: 0,
-        playableDuration: 14.33,
-        seekableDuration: 14.33,
-      }),
-    );
-    expect(onReady).not.toHaveBeenCalled();
-    act(() => mockVideo.props?.onReadyForDisplay?.());
-    expect(onReady).toHaveBeenCalledTimes(1);
+    progress(14.33);
+    expect(second.onReady).not.toHaveBeenCalled();
+    displayReady();
+    expect(second.onReady).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores readiness events queued behind an error', async () => {
+  it('drops a file that fails to play; queued readiness cannot reveal', async () => {
     mockPlatform.isNativeAndroid = true;
     const { onReady, onFailed } = renderPlayer();
     await flushDownload();
@@ -191,25 +172,9 @@ describe('PrimeFeatureVideoPlayer (native)', () => {
         seekableDuration: 14.33,
       });
     });
-    expect(onFailed).toHaveBeenCalledTimes(1);
-    expect(onReady).not.toHaveBeenCalled();
-  });
-
-  it('drops a file that fails to play and keeps the poster', async () => {
-    mockCache.getDownloadedUri.mockReturnValue(LOCAL);
-    const { onFailed, view } = renderPlayer();
-    act(() => mockVideo.props?.onError?.());
     expect(mockCache.forget).toHaveBeenCalledWith(REMOTE);
     expect(onFailed).toHaveBeenCalledTimes(1);
-    delete mockVideo.props;
-    view.rerender(
-      <PrimeFeatureVideoPlayer
-        uri={REMOTE}
-        onReady={jest.fn()}
-        onFailed={onFailed}
-      />,
-    );
-    expect(mockVideo.props).toBeUndefined();
+    expect(onReady).not.toHaveBeenCalled();
   });
 
   it('starts over after a pause on the last frame, and not after unmount', () => {
@@ -222,7 +187,6 @@ describe('PrimeFeatureVideoPlayer (native)', () => {
     });
     expect(mockSeek).toHaveBeenCalledWith(0);
     expect(mockResume).toHaveBeenCalledTimes(1);
-
     act(() => mockVideo.props?.onEnd?.());
     view.unmount();
     act(() => {

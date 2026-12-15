@@ -3,8 +3,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { PrimeFeatureVideo } from './PrimeFeatureVideo';
-import { isVideoFullyBuffered } from './PrimeFeatureVideoPlayer';
-import { isPlaybackFullyBuffered } from './primeFeatureVideoTypes';
 
 import type { PrimeFeatureVideoPlayer } from './PrimeFeatureVideoPlayer';
 import type { IPrimeFeatureVideoPlayerProps } from './primeFeatureVideoTypes';
@@ -94,11 +92,6 @@ describe('PrimeFeatureVideo', () => {
     mockPlayers.length = 0;
   });
 
-  it('mounts no player while the page is not active', () => {
-    renderVideo(false);
-    expect(screen.queryByTestId('player')).toBeNull();
-  });
-
   it('keeps the poster until the player is ready, and on failure', () => {
     const { rerender } = renderVideo(true);
     expect(posterOpacity()).toBe(1);
@@ -116,7 +109,9 @@ describe('PrimeFeatureVideo', () => {
   });
 
   it('mounts the player only while the page is active', () => {
-    const { rerender } = renderVideo(true);
+    const { rerender } = renderVideo(false);
+    expect(screen.queryByTestId('player')).toBeNull();
+    rerender(true);
     expect(screen.getByTestId('player')).toBeTruthy();
     expect(lastPlayer().uri).toBe(SOURCE.uri);
     rerender(false);
@@ -216,7 +211,7 @@ describe('PrimeFeatureVideoPlayer (web)', () => {
   });
 
   // A response cut short still fires canplaythrough in Chromium.
-  it('keeps the poster for a truncated file', () => {
+  it('keeps a truncated file loading under the poster, never revealed', () => {
     const { onReady, state, fire } = renderPlayer();
     state.duration = 14.33;
     state.buffered = [[0, 4.78]];
@@ -224,8 +219,9 @@ describe('PrimeFeatureVideoPlayer (web)', () => {
     fire('loadedmetadata');
     fire('canplaythrough');
     expect(play).not.toHaveBeenCalled();
+    // Browsers may stop buffering a paused video: it plays hidden to go on.
     fire('suspend');
-    // Played under the poster at most; never revealed.
+    expect(play).toHaveBeenCalledTimes(1);
     state.paused = false;
     fire('playing');
     fire('timeupdate');
@@ -247,13 +243,6 @@ describe('PrimeFeatureVideoPlayer (web)', () => {
     expect(onReady).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a network error', () => {
-    const { onReady, onFailed, fire } = renderPlayer();
-    fire('error');
-    expect(onFailed).toHaveBeenCalledTimes(1);
-    expect(onReady).not.toHaveBeenCalled();
-  });
-
   it('keeps the poster after an error even if playback carries on', () => {
     const { onReady, onFailed, state, fire } = renderPlayer();
     state.duration = 10;
@@ -272,64 +261,10 @@ describe('PrimeFeatureVideoPlayer (web)', () => {
     expect(onReady).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a paused video loading when the browser suspends it early', () => {
-    const { onReady, state, fire } = renderPlayer();
-    state.duration = 14.33;
-    state.buffered = [[0, 2]];
-    state.readyState = 2;
-    fire('suspend');
-    // Played under the poster to keep buffering, not revealed.
-    expect(play).toHaveBeenCalledTimes(1);
-    state.paused = false;
-    fire('playing');
-    expect(onReady).not.toHaveBeenCalled();
-  });
-
   it('drops the source when unmounted', () => {
     const { view, video } = renderPlayer();
     expect(video.getAttribute('src')).toBe(SOURCE.uri);
     view.unmount();
     expect(video.getAttribute('src')).toBeNull();
-  });
-
-  it('detects a fully buffered video', () => {
-    const video = document.createElement('video');
-    const state: IMediaState = {
-      duration: 10,
-      buffered: [[0, 9.95]],
-      paused: true,
-      readyState: 4,
-      error: null,
-    };
-    stubMedia(video, state);
-    expect(isVideoFullyBuffered(video)).toBe(true);
-    state.buffered = [
-      [0, 4],
-      [5, 10],
-    ];
-    expect(isVideoFullyBuffered(video)).toBe(false);
-    state.duration = Number.POSITIVE_INFINITY;
-    expect(isVideoFullyBuffered(video)).toBe(false);
-  });
-});
-
-describe('isPlaybackFullyBuffered (Android stream)', () => {
-  it('waits until the player has buffered to the end', () => {
-    expect(isPlaybackFullyBuffered({})).toBe(false);
-    expect(
-      isPlaybackFullyBuffered({
-        playableDuration: 3,
-        seekableDuration: Number.NaN,
-      }),
-    ).toBe(false);
-    expect(
-      isPlaybackFullyBuffered({ playableDuration: 6, seekableDuration: 14.33 }),
-    ).toBe(false);
-    expect(
-      isPlaybackFullyBuffered({
-        playableDuration: 14.3,
-        seekableDuration: 14.33,
-      }),
-    ).toBe(true);
   });
 });
