@@ -2038,6 +2038,51 @@ it('names the protocol the deposit went to, for My portfolio to scroll to', () =
 });
 
 describe('a vault the offers no longer list (VAULT-07)', () => {
+  it.each(['missing', 'disabled', 'disabled by key', 'mismatched'] as const)(
+    'handles a legacy vault carried into a wide window when the target is %s',
+    (state) => {
+      const [first, other] = mockOffers;
+      mockVisibleOffers = [
+        { ...other, catalogOffer: { disable: false } },
+        ...(state.startsWith('disabled')
+          ? [{ ...first, catalogOffer: { disable: true } }]
+          : []),
+      ];
+      const onOfferMissing = jest.fn();
+      render(
+        <EarnOffersDeposit
+          symbol="USDC"
+          networkId="evm--1"
+          offerKey="evm--1-A-0xA"
+          depositRoute={
+            state === 'disabled by key'
+              ? undefined
+              : JSON.stringify([
+                  'protocol',
+                  'evm--1',
+                  'usdc',
+                  'a',
+                  state === 'mismatched' ? '0xc' : '0xa',
+                ])
+          }
+          onOfferMissing={onOfferMissing}
+        />,
+      );
+      if (state === 'missing') {
+        expect(onOfferMissing).toHaveBeenCalledWith({
+          networkId: 'evm--1',
+          provider: 'A',
+          vault: '0xA',
+        });
+        expect(screen.queryByTestId('earn-offer-first-choice')).toBeNull();
+      } else {
+        expect(onOfferMissing).not.toHaveBeenCalled();
+        expect(screen.getByTestId('earn-offer-first-choice')).toBeTruthy();
+      }
+      expect(mockCurrentForm.onAmountChange).toBeUndefined();
+    },
+  );
+
   it("hands the window to that vault's own form, never another vault's", () => {
     mockVisibleOffers = [mockOffers[1]];
     const onOfferMissing = jest.fn();

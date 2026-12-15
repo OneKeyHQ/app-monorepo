@@ -1237,12 +1237,25 @@ function EarnOffersDepositContent({
   );
   // The offer asked for, where it is a vault: its own form opens in the
   // window's place rather than the prompt for another (VAULT-07 step 4)
-  const missingVault =
+  const openingVault =
     needsFirstChoice &&
     offerKey &&
-    (!pickedRoute || (!desktopCatalog && legacyRoute === pickedRoute))
+    (!pickedRoute || legacyRoute === pickedRoute)
       ? parseEarnProtocolOfferKey(offerKey, scopeNetworkId ?? networkId)
       : undefined;
+  // A popup can hand its legacy vault to a wide window. A disabled
+  // recommendation is still listed and must not open through the direct form.
+  const missingVault =
+    desktopCatalog &&
+    openingVault &&
+    ((pickedRoute && !openingVault.vault) ||
+      allOffers.some(
+        (offer) =>
+          offer.catalogOffer?.disable &&
+          getDepositRoute(offer, tokenSymbol) === legacyRoute,
+      ))
+      ? undefined
+      : openingVault;
   const missingVaultKey = missingVault ? offerKey : undefined;
   const missingVaultRef = useRef(missingVault);
   missingVaultRef.current = missingVault;
