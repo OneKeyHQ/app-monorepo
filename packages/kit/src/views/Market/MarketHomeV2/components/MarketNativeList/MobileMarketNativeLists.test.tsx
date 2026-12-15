@@ -1275,8 +1275,10 @@ describe('native market listing favorites', () => {
       expect(row.volumeSubtitle).toBeUndefined();
       expect(row.title).toBe('Apple');
       if (expectedMode === 'three') {
-        expect(row.subtitlePrefix?.text).toBe('AAPL');
-        expect(row.subtitle).toBeUndefined();
+        // Alone on its line, the ticker takes the place it has in compact rows:
+        // iOS loses it when a resize moves it from one place to the other.
+        expect(row.subtitle).toBe('AAPL');
+        expect(row.subtitlePrefix).toBeUndefined();
       } else if (expectedMode === 'two') {
         // The list header names the volume, so the figure stays bare.
         expect(row.subtitlePrefix?.text).toBe('AAPL');

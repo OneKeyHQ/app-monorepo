@@ -247,9 +247,16 @@ export function NativeMarketList({
           const {
             subtitle: _subtitle,
             subtitleSegments: _subtitleSegments,
+            subtitlePrefix,
             ...identityRow
           } = wideRow;
-          return { ...identityRow, metrics };
+          // A lone name goes where compact rows show theirs. iOS lays the row
+          // out again in place, and loses a name that moves between the two.
+          return {
+            ...identityRow,
+            ...(subtitlePrefix ? { subtitle: subtitlePrefix.text } : undefined),
+            metrics,
+          };
         }
         return {
           ...wideRow,
