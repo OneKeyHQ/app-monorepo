@@ -3,9 +3,11 @@ import { isNil, isString } from 'lodash';
 import { defaultLogger } from '../logger/logger';
 import { isEnableLogNetwork } from '../logger/scopes/app/scenes/networkFilter';
 import systemTimeUtils from '../utils/systemTimeUtils';
+import uriUtils from '../utils/uriUtils';
 
 import {
   createApiAvailabilityTiming,
+  getNetworkCauseToken,
   reportApiAvailabilityError,
   reportApiAvailabilityResponse,
 } from './availabilityMetrics';
@@ -49,6 +51,38 @@ function getUrlFromResource(resource: RequestInfo | URL | string) {
     return resource.href;
   }
   return resource.url;
+}
+
+// Users export the request log. A query or a fragment can hold user input and
+// account identifiers, and a URL can hold a login: a log line holds origin and
+// path only.
+function getRequestLogUrl(url: string) {
+  // Not a string when the caller passed neither a string, a URL nor a Request.
+  return isString(url) ? uriUtils.sanitizeUrlForRequestLog(url) : url;
+}
+
+// The names an engine gives the error of a failed request.
+const REQUEST_LOG_ERROR_NAMES = new Set([
+  'AbortError',
+  'TimeoutError',
+  'TypeError',
+  'NetworkError',
+  'SecurityError',
+]);
+
+// An engine can name the URL it was given, or a part of it, in the message of
+// a failed request. The error line holds fixed words only: the name of the
+// error and, when the cause is a known one, its token. Never the message.
+function getRequestLogErrorMessage(e: unknown, url: unknown) {
+  const name = (e as { name?: unknown } | null)?.name;
+  const errorName =
+    isString(name) && REQUEST_LOG_ERROR_NAMES.has(name) ? name : 'Error';
+  // A word of the request's own URL, repeated in the message, must not pass
+  // for the cause: a URL that holds such a word gets the name alone.
+  const cause = getNetworkCauseToken({ message: url })
+    ? undefined
+    : getNetworkCauseToken(e);
+  return cause ? `${errorName}: ${cause}` : errorName;
 }
 
 type IFetchTransport = (
@@ -129,7 +163,7 @@ export function createFetchInterceptor(
     }
 
     const logLabel = options[FETCH_LOG_LABEL_OPTION];
-    const logPath = logLabel ?? url;
+    const logPath = logLabel ?? getRequestLogUrl(url);
     if (isEnableLogNetwork(url)) {
       defaultLogger.app.network.start(
         'fetch',
@@ -200,10 +234,7 @@ export function createFetchInterceptor(
                 typeof e === 'object' && 'code' in e ? (e.code as number) : -1,
               // Fetch implementations can include the full request URL in the error.
               ...(logLabel === undefined && {
-                errorMessage:
-                  typeof e === 'object' && 'message' in e
-                    ? (e.message as string)
-                    : String(e),
+                errorMessage: getRequestLogErrorMessage(e, url),
               }),
               requestId,
             });

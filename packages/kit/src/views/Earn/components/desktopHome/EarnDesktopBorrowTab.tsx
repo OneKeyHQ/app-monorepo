@@ -285,9 +285,9 @@ function NetApyInfo() {
 const formatRate = (value: number) => `${value.toFixed(2)}%`;
 export const formatEarnLoanPairRate = formatRate;
 
-// Red when the loan costs more than the collateral earns. A gain stays in the
-// text color, with no sign: in a list of loans, green read as
-// borrowing to earn more
+// Green when the collateral earns more than the loan costs. A loss stays in
+// the text color, the normal cost of a loan: red is left for what is at
+// risk (12-08)
 function NetApyText({
   value,
   size = '$bodyLgMedium',
@@ -296,7 +296,7 @@ function NetApyText({
   size?: '$bodyLgMedium' | '$bodyMdMedium';
 }) {
   const rounded = Number(value.toFixed(2));
-  const color = rounded < 0 ? '$textCritical' : '$text';
+  const color = rounded > 0 ? '$textSuccess' : '$text';
   return (
     <SizableText size={size} color={color} numberOfLines={1}>
       {formatRate(rounded)}

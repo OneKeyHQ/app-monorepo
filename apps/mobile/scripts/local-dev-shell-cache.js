@@ -47,7 +47,7 @@ function getBuildDigest(
   const yarnLockDigest = computeNativeShellYarnLockDigest(platform, repoRoot);
   return crypto
     .createHash('sha256')
-    .update('onekey-mobile-dev-shell-build-v2\0')
+    .update('onekey-mobile-dev-shell-build-v3\0')
     .update(`files=${filesDigest}\0`)
     .update(`yarn-lock=${yarnLockDigest}\0`)
     .digest('hex');

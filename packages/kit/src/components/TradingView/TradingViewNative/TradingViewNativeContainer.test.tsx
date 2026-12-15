@@ -21,8 +21,14 @@ import {
   waitFor,
 } from '@testing-library/react';
 
+import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
 import { getMarketDetailTradingViewNativeSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/getMarketDetailTradingViewNativeSource';
+import { perpsTradingViewIndicatorSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import * as wrapAtomPro from '@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import type { IMarketTokenKLineDataPoint } from '@onekeyhq/shared/types/marketV2';
 import {
   type ITradingViewNativeChartSettings,
@@ -56,6 +62,7 @@ import {
 import { TRADING_VIEW_NATIVE_SUB_INDICATORS } from './utils/chartIndicators';
 
 import type { ITradingViewNativeCompareSeriesSnapshot } from './compare/compareSeriesLoader';
+import type { ITradingViewNativeCompareSymbolProvider } from './compare/types';
 import type { ITradingViewNativeLayoutsController } from './layouts/TradingViewNativeLayoutsContext';
 import type {
   ITradingViewNativeMultiChartControlsSlot,
@@ -241,10 +248,11 @@ jest.mock('./layouts/chartDataExport', () => ({
     mockSaveChartDataCsv(csv, fileName),
 }));
 
+let mockGtMd = true;
 jest.mock('@onekeyhq/components', () => ({
   getFontSize: (size: '$bodyXs' | '$bodySm' | '$bodyMd') =>
     ({ $bodyXs: 11, $bodySm: 12, $bodyMd: 14 })[size],
-  useMedia: () => ({ gtMd: true }),
+  useMedia: () => ({ gtMd: mockGtMd }),
   IconButton: ({
     onPress,
     testID,
@@ -351,11 +359,19 @@ jest.mock('@onekeyhq/components', () => ({
   ),
 }));
 
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: { app: { error: { log: jest.fn() } } },
+}));
+
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
   const React = jest.requireActual<typeof import('react')>('react');
+  const { atom } = jest.requireActual<typeof import('jotai')>('jotai');
   const tradingViewNative = jest.requireActual<
     typeof import('@onekeyhq/shared/types/tradingViewNative')
   >('@onekeyhq/shared/types/tradingViewNative');
+  const perpsIndicatorSettingsAtom = atom(
+    tradingViewNative.createTradingViewNativeIndicatorSettings(),
+  );
 
   const useLayouts = () =>
     [
@@ -363,14 +379,18 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
       () => Promise.resolve(),
     ] as const;
   return {
+    perpsTradingViewIndicatorSettingsPersistAtom: {
+      atom: () => perpsIndicatorSettingsAtom,
+      get: () =>
+        Promise.resolve(jotaiDefaultStore.get(perpsIndicatorSettingsAtom)),
+      setOptimistic: () => Promise.resolve(),
+    },
     usePerpsTradingViewLayoutsAtom: useLayouts,
     useMarketTradingViewLayoutsAtom: useLayouts,
     usePerpsTradingViewChartSettingsPersistAtom: () =>
       React.useState(tradingViewNative.createTradingViewNativeChartSettings),
     usePerpsTradingViewIndicatorSettingsPersistAtom: () =>
-      React.useState(
-        tradingViewNative.createTradingViewNativeIndicatorSettings,
-      ),
+      React.useState(() => jotaiDefaultStore.get(perpsIndicatorSettingsAtom)),
     useSwapTradingViewChartSettingsPersistAtom: () => {
       const [settings, setSettings] = React.useState(
         () =>
@@ -459,6 +479,22 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
     },
   };
 });
+
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro', () => ({
+  __esModule: true,
+  shouldProxyAtomUpdateFromUiToBg: () => false,
+}));
+
+let mockIsPageFocused = true;
+jest.mock('@react-navigation/core', () => ({
+  useIsFocused: () => mockIsPageFocused,
+}));
+const mockShownTab = { key: 'chart', name: 'Chart', isFocused: true };
+const mockHiddenTab = { ...mockShownTab, isFocused: false };
+let mockIsAppLocked = false;
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
+  useAppIsLockedAtom: () => [mockIsAppLocked],
+}));
 
 jest.mock('./compare/useTradingViewNativeCompareSeries', () => ({
   useTradingViewNativeCompareSeries: () => mockCompareSeriesData,
@@ -560,6 +596,10 @@ const mockMarketExportController: ITradingViewNativeLayoutsController = {
 describe('TradingViewNativeContainer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jotaiDefaultStore.set(
+      perpsTradingViewIndicatorSettingsPersistAtom.atom(),
+      createTradingViewNativeIndicatorSettings(),
+    );
     mockFetchAccountTransactionMarks.mockResolvedValue([]);
     mockDataProviderKey = 'market:evm--1:0xabc:TOKEN';
     mockActiveInterval = '60';
@@ -584,6 +624,8 @@ describe('TradingViewNativeContainer', () => {
     mockPersistedIndicatorSettings = undefined;
     mockIndicatorSettingsPersistence = undefined;
     mockLayouts = undefined;
+    mockIsPageFocused = true;
+    mockIsAppLocked = false;
   });
 
   afterEach(() => {
@@ -648,6 +690,37 @@ describe('TradingViewNativeContainer', () => {
       priceAxisDecimalPlaces: 1,
       currentPriceLabel: '1278.5',
     });
+  });
+
+  it.each([
+    ['on its page', {}, false],
+    ['under another page', { isPageFocused: false }, true],
+    ['behind another tab of its page', { isTabShown: false }, true],
+    ['under the lock screen', { isAppLocked: true }, true],
+    ['in full screen', { isPageFocused: false, fullscreen: true }, false],
+  ])('knows whether a chart %s is covered', (_name, state, isCovered) => {
+    const { fullscreen, isAppLocked, isPageFocused, isTabShown } = {
+      fullscreen: false,
+      isAppLocked: false,
+      isPageFocused: true,
+      isTabShown: true,
+      ...state,
+    };
+    mockIsPageFocused = isPageFocused;
+    mockIsAppLocked = isAppLocked;
+    render(
+      <AppPagerPageContext.Provider
+        value={isTabShown ? mockShownTab : mockHiddenTab}
+      >
+        <TradingViewNativeContainer
+          source={{ kind: 'asset', assetId: 'bitcoin' }}
+          isNativeChartFullscreen={fullscreen}
+        />
+      </AppPagerPageContext.Provider>,
+    );
+    expect(mockUseTradingViewNativeKLine).toHaveBeenLastCalledWith(
+      expect.objectContaining({ isCovered }),
+    );
   });
 
   it('tells the chart that a stock feed sends zero for a volume it lacks', () => {
@@ -1555,6 +1628,155 @@ describe('TradingViewNativeContainer', () => {
     ).toEqual(['MACD']);
   });
 
+  it('uses visible panes for standalone Perps toggles, including secondary instances', () => {
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    const value = createTradingViewNativeIndicatorSettingsValue();
+    for (const item of value.indicators) {
+      item.active = ['VOL', 'OBV', 'KDJ'].includes(item.id);
+      if (item.id === 'VOL') {
+        item.lines.forEach((line) => {
+          line.enabled = false;
+        });
+      }
+    }
+    const settings = getTradingViewNativeIndicatorSettings(value);
+    settings.subIndicators.push({
+      active: true,
+      id: 'MACD',
+      instanceId: 'MACD#2',
+      lines: {},
+      parameters: {},
+      transparency: 0,
+    });
+    jotaiDefaultStore.set(
+      perpsTradingViewIndicatorSettingsPersistAtom.atom(),
+      settings,
+    );
+    mockPoints = [{ c: 12, h: 13, l: 10, o: 11, t: 1000, v: 25 }];
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+        storageNamespace="perps"
+        nativeControlsLayoutMode="mobile"
+        showNativeIndicatorQuickBar
+        maxSelectableSubIndicatorCount={4}
+      />,
+    );
+
+    const macd = screen.getByRole('button', { name: 'MACD' });
+    const rsi = screen.getByRole('button', { name: 'RSI' });
+    const volume = screen.getByTestId(
+      'trading-view-native-indicator-quick-bar-item-VOL',
+    );
+    expect(volume.getAttribute('aria-pressed')).toBe('false');
+    expect(macd.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(rsi);
+    expect(rsi.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(macd);
+    expect(macd.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(volume);
+    expect(volume.getAttribute('aria-pressed')).toBe('true');
+    const chart = mockTradingViewNativeChart.mock
+      .lastCall?.[0] as ITradingViewNativeChartProps;
+    expect(chart.subIndicatorPanes).toHaveLength(4);
+    expect(
+      chart.subIndicatorPanes?.find((pane) => pane.indicator === 'VOL')?.series,
+    ).toContainEqual(expect.objectContaining({ values: [25] }));
+  });
+
+  it('composes standalone Perps quick-bar taps while optimistic writes are pending', async () => {
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    jest
+      .spyOn(wrapAtomPro, 'shouldProxyAtomUpdateFromUiToBg')
+      .mockReturnValue(true);
+
+    const perpsAtom = perpsTradingViewIndicatorSettingsPersistAtom.atom();
+    const initialValue = createTradingViewNativeIndicatorSettingsValue();
+    initialValue.indicators.forEach((indicator) => {
+      indicator.active = indicator.id === 'VOL' || indicator.id === 'OBV';
+    });
+    const storedSettings = getTradingViewNativeIndicatorSettings(initialValue);
+    const ready = Promise.withResolvers<ITradingViewNativeIndicatorSettings>();
+    jest
+      .spyOn(perpsTradingViewIndicatorSettingsPersistAtom, 'get')
+      .mockReturnValueOnce(ready.promise)
+      .mockReturnValueOnce(ready.promise)
+      .mockReturnValueOnce(ready.promise);
+    const pending = Promise.withResolvers<void>();
+    const setOptimistic = jest
+      .spyOn(perpsTradingViewIndicatorSettingsPersistAtom, 'setOptimistic')
+      .mockImplementation(async (settings) => {
+        await Promise.resolve();
+        jotaiDefaultStore.set(perpsAtom, settings);
+        return pending.promise;
+      });
+    render(
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin: 'ETH', environment: 'mainnet' }}
+        storageNamespace="perps"
+        nativeControlsLayoutMode="mobile"
+        showNativeIndicatorQuickBar
+        maxSelectableSubIndicatorCount={4}
+      />,
+    );
+
+    const kdjButton = screen.getByRole('button', { name: 'KDJ' });
+    const divergenceButton = screen.getByRole('button', { name: 'MACD' });
+    act(() => {
+      fireEvent.click(kdjButton);
+      fireEvent.click(divergenceButton);
+      // The second tap filled the last pane before the UI could disable RSI.
+      fireEvent.click(screen.getByRole('button', { name: 'RSI' }));
+    });
+
+    expect(setOptimistic).not.toHaveBeenCalled();
+    await act(async () => {
+      ready.resolve(storedSettings);
+      await ready.promise;
+    });
+    const getWrittenActiveSubIndicators = () =>
+      setOptimistic.mock.calls.map(([settings]) =>
+        settings.subIndicators
+          .filter(({ active }) => active)
+          .map(({ id }) => id)
+          .toSorted(),
+      );
+    expect(getWrittenActiveSubIndicators()).toEqual([
+      ['KDJ', 'OBV', 'VOL'],
+      ['KDJ', 'MACD', 'OBV', 'VOL'],
+    ]);
+    expect(jotaiDefaultStore.get(perpsAtom)).toBe(
+      setOptimistic.mock.calls[1]?.[0],
+    );
+    expect(divergenceButton.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      fireEvent.click(divergenceButton);
+    });
+    expect(getWrittenActiveSubIndicators().slice(2)).toEqual([
+      ['KDJ', 'OBV', 'VOL'],
+    ]);
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+    const logError = jest.spyOn(defaultLogger.app.error, 'log');
+    setOptimistic.mockRejectedValueOnce(new Error('write rejected'));
+    await act(async () => {
+      fireEvent.click(divergenceButton);
+    });
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith(
+      'Perps chart indicator persistence failed (Error)',
+    );
+    await act(async () => {
+      fireEvent.click(divergenceButton);
+    });
+    expect(getWrittenActiveSubIndicators().slice(3)).toEqual([
+      ['KDJ', 'MACD', 'OBV', 'VOL'],
+      ['KDJ', 'MACD', 'OBV', 'VOL'],
+    ]);
+  });
+
   it('isolates Swap chart settings and indicators from Market across remounts', () => {
     mockInitialChartSettings = {
       ...createTradingViewNativeChartSettings(),
@@ -1704,6 +1926,10 @@ describe('TradingViewNativeContainer', () => {
     expect(
       screen.getByTestId('trading-view-native-loading-animation'),
     ).toBeTruthy();
+    // The chart knows it is covered: it has not drawn what it will show.
+    expect(mockTradingViewNativeChart.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ isLoading: true }),
+    );
 
     mockDataState = { status: 'loading' };
     rerender(
@@ -1717,6 +1943,9 @@ describe('TradingViewNativeContainer', () => {
       <TradingViewNativeContainer source={{ ...source }} testID="chart" />,
     );
     expect(screen.queryByTestId('chart-loading')).toBeNull();
+    expect(mockTradingViewNativeChart.mock.calls.at(-1)?.[0]).toEqual(
+      expect.objectContaining({ isLoading: false }),
+    );
   });
 
   it('emits history prices when the latest point changes, not when the callback changes', () => {
@@ -2913,9 +3142,58 @@ describe('TradingViewNativeContainer', () => {
       }),
     );
     expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
-      expect.objectContaining({ isMobileLayout: false }),
+      expect.objectContaining({
+        isMobileLayout: false,
+        compactPriceLabels: false,
+      }),
     );
   });
+
+  it.each(['app', 'narrow web'])(
+    'keeps price labels over the plot when entering and leaving fullscreen on %s',
+    (platform) => {
+      const native = jest.replaceProperty(
+        platformEnv,
+        'isNative',
+        platform === 'app',
+      );
+      const web = jest.replaceProperty(
+        platformEnv,
+        'isWeb',
+        platform === 'narrow web',
+      );
+      mockGtMd = platform === 'app';
+      try {
+        const chart = (fullscreen: boolean) => (
+          <TradingViewNativeContainer
+            source={{
+              kind: 'hyperliquid',
+              coin: 'ETH',
+              environment: 'mainnet',
+            }}
+            nativeControlsLayoutMode="mobile"
+            compactPriceLabels={fullscreen ? undefined : true}
+            isNativeChartFullscreen={fullscreen}
+          />
+        );
+        const { rerender } = render(chart(false));
+        const expected = expect.objectContaining({
+          compactPriceLabels: true,
+          showPriceLegend: true,
+          timeAxisHeight: 24,
+        });
+        expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(expected);
+        rerender(chart(true));
+        expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(expected);
+        rerender(chart(false));
+        expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(expected);
+      } finally {
+        mockGtMd = true;
+        web.restore();
+        native.restore();
+      }
+    },
+  );
 
   it('renders the mobile fullscreen control after initial loading finishes', () => {
     const handleFullscreenChange = jest.fn();
@@ -3181,6 +3459,143 @@ describe('TradingViewNativeContainer', () => {
       candleIntervalSeconds: 14_400,
       isSwitchingInterval: false,
       points: fourHourPoints,
+    });
+  });
+
+  describe('a chart with a compared symbol', () => {
+    const ETH_KEY = 'hyperliquid:mainnet:ETH';
+    const points = [{ c: 2, h: 2, l: 2, o: 2, t: 3600, v: 1 }];
+    const compareSymbolProvider: ITradingViewNativeCompareSymbolProvider = {
+      getDefaultSymbols: async () => [],
+      searchSymbols: async () => [],
+    };
+    const chart = (coin = 'SOL') => (
+      <TradingViewNativeContainer
+        source={{ kind: 'hyperliquid', coin, environment: 'mainnet' }}
+        storageNamespace="perps"
+        nativeControlsLayoutMode="desktop"
+        compareSymbolProvider={compareSymbolProvider}
+      />
+    );
+    const lastChartProps = () =>
+      mockTradingViewNativeChart.mock.calls.at(
+        -1,
+      )?.[0] as ITradingViewNativeChartProps;
+    const compared = (
+      status: ITradingViewNativeCompareSeriesSnapshot['status'],
+      candles: IMarketTokenKLineDataPoint[] = [],
+    ) =>
+      new Map<string, ITradingViewNativeCompareSeriesSnapshot>([
+        [ETH_KEY, { points: candles, status, unloadedRanges: [] }],
+      ]);
+    const saveCompared = (...symbols: { hidden?: boolean }[]) => {
+      const saved = symbols.map((symbol) => ({
+        color: '#3179F5',
+        key: ETH_KEY,
+        mode: 'pane',
+        source: { coin: 'ETH', environment: 'mainnet', kind: 'hyperliquid' },
+        symbol: 'ETHUSDC',
+        ...symbol,
+      }));
+      jest
+        .spyOn(appStorage, 'getItem')
+        .mockImplementation(async (key: string) =>
+          key === 'trading-view-native-compare:v1:perps'
+            ? JSON.stringify(saved)
+            : null,
+        );
+      jest.spyOn(appStorage, 'setItem').mockResolvedValue(undefined);
+    };
+    const renderChart = async () => {
+      mockDataState = { status: 'live' };
+      mockPoints = points;
+      const view = render(chart());
+      // The chart's own candles are in, what is compared with them is not
+      // read yet.
+      expect(lastChartProps()).toMatchObject({ isLoading: true, points });
+      await act(async () => undefined);
+      return view;
+    };
+
+    it('is loading until the symbol has its candles', async () => {
+      saveCompared({});
+      const { rerender } = await renderChart();
+      expect(lastChartProps().compareSymbols).toHaveLength(1);
+      expect(lastChartProps().isLoading).toBe(true);
+      for (const status of ['idle', 'loading'] as const) {
+        mockCompareSeriesData = compared(status);
+        rerender(chart());
+        expect(lastChartProps().isLoading).toBe(true);
+      }
+      mockCompareSeriesData = compared('ready', points);
+      rerender(chart());
+      expect(lastChartProps().isLoading).toBe(false);
+    });
+
+    it.each([
+      ['failed and is sent again', 'retrying'],
+      ['failed for good', 'error'],
+      ['came back empty', 'ready'],
+    ] as const)(
+      'does not wait for a symbol whose request %s',
+      async (_, status) => {
+        saveCompared({});
+        mockCompareSeriesData = compared('loading');
+        const { rerender } = await renderChart();
+        expect(lastChartProps().isLoading).toBe(true);
+        mockCompareSeriesData = compared(status);
+        rerender(chart());
+        expect(lastChartProps().isLoading).toBe(false);
+      },
+    );
+
+    it.each(['remove', 'toggleHidden'] as const)(
+      'does not wait for a symbol any longer after %s in its legend',
+      async (type) => {
+        saveCompared({});
+        mockCompareSeriesData = compared('loading');
+        await renderChart();
+        expect(lastChartProps().isLoading).toBe(true);
+        await act(async () => {
+          lastChartProps().onCompareLegendAction?.({ key: ETH_KEY, type });
+        });
+        expect(lastChartProps().compareSymbols).toHaveLength(
+          type === 'remove' ? 0 : 1,
+        );
+        expect(lastChartProps().isLoading).toBe(false);
+      },
+    );
+
+    it('does not wait for the symbol the chart itself moves to', async () => {
+      saveCompared({});
+      mockCompareSeriesData = compared('loading');
+      const { rerender } = await renderChart();
+      expect(lastChartProps().isLoading).toBe(true);
+      rerender(chart('ETH'));
+      expect(lastChartProps().compareSymbols).toHaveLength(0);
+      expect(lastChartProps().isLoading).toBe(false);
+    });
+
+    it('does not wait for a symbol saved hidden, nor without any', async () => {
+      saveCompared({ hidden: true });
+      const { unmount } = await renderChart();
+      expect(lastChartProps().compareSymbols).toHaveLength(1);
+      expect(lastChartProps().isLoading).toBe(false);
+      unmount();
+
+      saveCompared();
+      await renderChart();
+      expect(lastChartProps().compareSymbols).toHaveLength(0);
+      expect(lastChartProps().isLoading).toBe(false);
+    });
+
+    it('waits for no symbol when the chart has no candles of its own', async () => {
+      // A compared symbol loads the time the chart's own candles span.
+      saveCompared({});
+      mockCompareSeriesData = compared('idle');
+      render(chart());
+      await act(async () => undefined);
+      expect(lastChartProps()).toMatchObject({ isLoading: false, points: [] });
     });
   });
 
@@ -3861,6 +4276,7 @@ describe('TradingViewNativeContainer', () => {
 
     expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
       expect.objectContaining({
+        compactPriceLabels: true,
         extendTimeAxisBorderToCanvasEdge: true,
         hasVolume: false,
         indicatorSeries: [],
@@ -4013,6 +4429,7 @@ describe('TradingViewNativeContainer', () => {
 
     expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
       expect.objectContaining({
+        compactPriceLabels: false,
         extendTimeAxisBorderToCanvasEdge: false,
         priceAxisFontSize: undefined,
         priceAxisTickCount: undefined,

@@ -151,6 +151,41 @@ it('does not show data for an address that no longer matches the account', async
   expect(view.result.current.tokenInfo?.balanceVerified).toBe(true);
 });
 
+it.each([
+  ['Solana', 'sol--101', 'SOL', 'everstake'],
+  ['Bitcoin', 'btc--0', 'BTC', 'babylon'],
+] as const)(
+  'reads a %s vault an EVM external wallet has no address on as no address, not a wallet error',
+  async (_name, networkId, symbol, provider) => {
+    mockEarnAccount.mockResolvedValueOnce({
+      accountId: params.accountId,
+      accountAddress: '',
+    });
+    const view = renderHook(() => {
+      const externalOwner = useVerifiedExternalWalletOwner(params.accountId);
+      return useManagePage({
+        ...params,
+        networkId,
+        symbol,
+        provider,
+        type: EManagePositionType.Staking,
+        marketAddress: undefined,
+        reserveAddress: undefined,
+        externalOwner,
+      });
+    });
+    mockResult = await mockLoader?.();
+    view.rerender();
+    // The page then shows its no-address warning, as for any wallet
+    expect(view.result.current.earnAccount).toBeUndefined();
+    expect(view.result.current.ownerError).toBe(false);
+    expect(view.result.current.loadFailed).toBe(false);
+    expect(view.result.current.isLoading).toBe(false);
+    expect(mockAccountAddress).not.toHaveBeenCalled();
+    expect(mockBorrowPage).not.toHaveBeenCalled();
+  },
+);
+
 it('checks a supplied external owner on native too', async () => {
   platformEnv.isNative = true;
   mockAccountAddress.mockResolvedValue('0xbbb');

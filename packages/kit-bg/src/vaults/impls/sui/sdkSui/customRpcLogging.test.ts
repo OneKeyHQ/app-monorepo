@@ -101,8 +101,8 @@ it('preserves existing diagnostics for ordinary requests', async () => {
   await expect(interceptedFetch(url)).rejects.toBe(error);
   expect(logError).toHaveBeenCalledWith(
     expect.objectContaining({
-      path: url,
-      errorMessage: 'ordinary network error',
+      path: 'https://ordinary.example/path',
+      errorMessage: 'TypeError',
     }),
   );
 });

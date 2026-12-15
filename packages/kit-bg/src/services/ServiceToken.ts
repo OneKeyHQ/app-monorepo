@@ -1311,12 +1311,24 @@ class ServiceToken extends ServiceBase {
   public async fetchTokenInfoOnly(params: {
     networkId: string;
     tokenAddress: string;
+    autoHandleError?: boolean;
     forceRefresh?: boolean;
   }) {
-    if (params.forceRefresh) {
-      return this.fetchTokenInfoOnlyUncached(params);
+    try {
+      return await (params.forceRefresh
+        ? this.fetchTokenInfoOnlyUncached(params)
+        : this.fetchTokenInfoOnlyMemo(params));
+    } catch (error) {
+      if (params.autoHandleError === false) {
+        // Callers that wait for the same request share its error object, so
+        // this one leaves it alone and throws its own without a toast.
+        throw new OneKeyLocalError({
+          message: (error as Error | undefined)?.message,
+          autoToast: false,
+        });
+      }
+      throw error;
     }
-    return this.fetchTokenInfoOnlyMemo(params);
   }
 
   private async fetchTokenInfoOnlyUncached({

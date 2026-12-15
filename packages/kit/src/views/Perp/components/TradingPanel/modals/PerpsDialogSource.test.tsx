@@ -66,12 +66,13 @@ jest.mock('../../PerpsSlider', () => ({}));
 
 const intl = { formatMessage: ({ id }: { id: string }) => id } as IntlShape;
 const sourcePage = { hostKey: 'main-host', ownerKey: 'perps-page' };
+const orderOptions = { intl, expectedAccountAddress: '0xabc' };
 
 describe('Perps global tickets restore their source page inside content', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it.each([
-    ['order', () => showOrderConfirmDialog({ sourcePage, intl })],
+    ['order', () => showOrderConfirmDialog({ sourcePage, ...orderOptions })],
     [
       'limit',
       () =>
@@ -101,7 +102,7 @@ describe('Perps global tickets restore their source page inside content', () => 
   );
 
   it('rejects missing page ownership without opening a global ticket', () => {
-    expect(() => showOrderConfirmDialog({ intl })).toThrow(
+    expect(() => showOrderConfirmDialog(orderOptions)).toThrow(
       'Order confirmation requires a source page',
     );
     expect(() =>

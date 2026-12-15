@@ -129,6 +129,7 @@ import { useStakingPendingTxs } from '../../hooks/useStakingPendingTxs';
 import { shouldHandEarnWindowsToExpandTab } from '../../openExtensionEarnHomeInExpandTab';
 import { getEarnProtocol } from '../../protocols';
 import { isEarnDepositOffer } from '../../utils/availableAssetsUtils';
+import { USD_AI_USDC_PAY_KEY } from '../../utils/usdAiOtherStrategy';
 import {
   getEtherFiManagedRedeem,
   isActivationPending,
@@ -299,6 +300,10 @@ const ProtocolHeader = ({
         parts: headlineApyParts,
         description: apyDetail?.description,
         title: apyDetail?.title,
+        fixedRateLabel:
+          maturity?.date || maturityText?.text
+            ? intl.formatMessage({ id: ETranslations.defi_fixed_rate })
+            : undefined,
       })
     : undefined;
   let desktopTriggerLabel: string | undefined;
@@ -1402,8 +1407,6 @@ const ManagePositionPart = ({
   onCreateAddress,
   onStakeWithdrawSuccess,
   utm,
-  tab,
-  onTabChange,
   depositOnly,
   initialAmount,
   initialPayKey,
@@ -1423,14 +1426,10 @@ const ManagePositionPart = ({
   // From the Earn window's Details: the amount and Pay with token it had
   initialAmount?: string;
   initialPayKey?: string;
-  // The page keeps the form's side, so the Investment rows' Redeem can turn
-  // it to Withdraw (demo 10-29)
-  tab?: 'deposit' | 'withdraw';
-  onTabChange?: (tab: 'deposit' | 'withdraw') => void;
+  // The vault's way in alone, where it has one (12-11)
   depositOnly?: boolean;
 }) => {
-  // The deposit side can be paid with another token the wallet holds. The
-  // pick is kept here, so it survives a look at the Withdraw tab
+  // The deposit side can be paid with another token the wallet holds
   const [payKey, setPayKey] = useState(initialPayKey);
   const payWith = useMemo<IManagePositionPayWith>(
     () => ({ selectedKey: payKey, onSelectedKeyChange: setPayKey }),
@@ -1455,8 +1454,6 @@ const ManagePositionPart = ({
           onStakeWithdrawSuccess={onStakeWithdrawSuccess}
           utm={utm}
           payWith={payWith}
-          defaultTab={tab}
-          onTabChange={onTabChange}
           depositOnly={depositOnly}
         />
       </YStack>
@@ -1518,6 +1515,9 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         networkId,
         symbol,
         provider: normalizedProvider.toLowerCase(), // Keep lowercase for API consistency
+        ...(routeParams.earnPayUsdc === '1'
+          ? { payKey: USD_AI_USDC_PAY_KEY }
+          : {}),
         vault,
         utm: earnUtils.normalizeEarnUtmParams(routeParams),
       };
@@ -1978,6 +1978,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
           provider,
           vault: protocolVault,
           tab,
+          payKey: tab === 'deposit' ? resolvedParams.payKey : undefined,
           utm,
           tokenImageUri: tokenInfo?.token?.logoURI,
           // Redeem leaves this page for the modal; without this the balances
@@ -1995,6 +1996,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
       symbol,
       provider,
       vault,
+      resolvedParams.payKey,
       utm,
       tokenInfo?.token?.logoURI,
     ],
@@ -2028,6 +2030,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         networkId,
         logoURI: headerTokenLogoURI,
         offerKey: panelOfferKey,
+        payKey: resolvedParams.payKey,
         onSuccess: handleActionSuccess,
         fromVaultPage: true,
         utm,
@@ -2043,6 +2046,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     isEarnPhoneSheet,
     networkId,
     panelOfferKey,
+    resolvedParams.payKey,
     symbol,
     utm,
   ]);
@@ -2245,46 +2249,17 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     handleOpenRedeem,
   ]);
 
-  // Wide, the form beside the Investment rows is where a holding is
-  // withdrawn: their Redeem turns it to Withdraw, where My portfolio's opens
-  // the manage window. An order provider's picks its order first, as there
-  // (demo 10-29)
-  const [formTab, setFormTab] = useState<'deposit' | 'withdraw'>('deposit');
-  // While nothing in the holding earns yet the form offers Deposit alone
-  // (STAKE-01, D392). The tabs hold still once the user has picked a side: a
-  // positions read landing later takes Withdraw away only from a form not
-  // used yet, and gives it back whenever a stake earns.
-  const [formTabPicked, setFormTabPicked] = useState(false);
-  const [formDepositOnly, setFormDepositOnly] = useState(isHoldingActivating);
-  if (
-    formDepositOnly !== isHoldingActivating &&
-    (!isHoldingActivating || !formTabPicked)
-  ) {
-    setFormDepositOnly(isHoldingActivating);
-  }
-  if (formDepositOnly && formTab === 'withdraw') {
-    setFormTab('deposit');
-  }
-  // Another account, or another vault, in the same page starts its form
-  // over, on Deposit
-  const formScope = JSON.stringify([
-    selectedAccount.indexedAccountId,
-    selectedAccount.othersWalletAccountId,
-    networkId,
-    provider,
-    symbol,
-    vault,
-  ]);
-  const [formScopeSeen, setFormScopeSeen] = useState(formScope);
-  if (formScopeSeen !== formScope) {
-    setFormScopeSeen(formScope);
-    setFormTab('deposit');
-    setFormTabPicked(false);
-  }
-  const handleFormTabChange = useCallback((tab: 'deposit' | 'withdraw') => {
-    setFormTabPicked(true);
-    setFormTab(tab);
-  }, []);
+  // Wide, the form beside the page is the vault's way in, and that alone
+  // (12-11): money goes in at an entry, and comes out from the position it
+  // is in, so the Investment rows' Redeem opens the withdraw window, as My
+  // portfolio's does. A vault that takes nothing in keeps the form it had,
+  // which turns itself to its way out
+  const isWithdrawOnlyVault = Boolean(
+    detailInfo?.actions?.some(
+      (action) => action.type === 'withdraw' || action.type === 'withdrawOrder',
+    ) && !detailInfo.actions.some((action) => action.type === 'deposit'),
+  );
+  const formDepositOnly = !isWithdrawOnlyVault;
   // Vault details missing or failed: the form keeps its side and its inputs
   // while its action stays locked (VAULT-01).
   const isDetailsUnavailable = isError || !detailInfo;
@@ -2292,23 +2267,18 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     () =>
       isDetailsUnavailable
         ? {
-            text: intl.formatMessage({
-              id:
-                formTab === 'withdraw'
-                  ? ETranslations.global_withdraw
-                  : ETranslations.earn_deposit,
-            }),
+            text: intl.formatMessage({ id: ETranslations.earn_deposit }),
             onPress: () => {},
             disabled: true,
           }
         : undefined,
-    [formTab, intl, isDetailsUnavailable],
+    [intl, isDetailsUnavailable],
   );
   const handleWideRedeem = useCallback(
     (_target: IEarnPositionManageTarget, { byOrder }: { byOrder: boolean }) => {
       const earnAccountId = protocolInfo?.earnAccount?.accountId;
-      // A provider that lists its stakes in the withdraw form turns the form
-      // to Withdraw like any other (STAKE-03, D378)
+      // A provider that lists its stakes in the withdraw form opens that
+      // form's window like any other (STAKE-03, D378)
       if (
         byOrder &&
         earnAccountId &&
@@ -2330,12 +2300,12 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
         });
         return;
       }
-      handleFormTabChange('withdraw');
+      handleOpenManageModal('withdraw');
     },
     [
       appNavigation,
       handleActionSuccess,
-      handleFormTabChange,
+      handleOpenManageModal,
       isOrderInWindow,
       networkId,
       protocolInfo,
@@ -2504,8 +2474,6 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
               onCreateAddress={onCreateAddress}
               onStakeWithdrawSuccess={handleActionSuccess}
               utm={utm}
-              tab={formTab}
-              onTabChange={handleFormTabChange}
               depositOnly={formDepositOnly}
               initialAmount={resolvedParams.amount}
               initialPayKey={resolvedParams.payKey}

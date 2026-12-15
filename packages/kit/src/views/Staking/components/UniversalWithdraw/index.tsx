@@ -56,6 +56,7 @@ import {
   EarnWaysFundingValue,
   EarnWaysRow,
   resolveEarnFeeRowState,
+  showsEarnFeeRow,
   useEarnFeeShortReason,
   useEarnFeeShortfall,
   useEarnWays,
@@ -143,6 +144,7 @@ import {
 } from '../StakingAmountInput';
 import StakingFormWrapper from '../StakingFormWrapper';
 import {
+  EarnFormFold,
   EarnFormRow,
   EarnFormSummary,
   buildRewardNoteRows,
@@ -480,13 +482,17 @@ export function UniversalWithdraw({
   const shouldUseLiveBalanceForMax = maxWithdrawAmountMode !== 'fixed';
   const isCancelWithdrawal = initialWithdrawType === 'cancel';
   const requiresConfirmedWithdrawal = Boolean(withdrawalSafetyPolicy);
+  const earnProtocol = useMemo(
+    () => getEarnProtocol(providerName ?? ''),
+    [providerName],
+  );
   const areWithdrawAssetsReady =
     isCancelWithdrawal ||
     amountUnit !== 'shares' ||
     (!!withdrawAssetsReady &&
       !!transactionInputTokenAddress &&
       transactionInputTokenAddress.toLowerCase() ===
-        protocolInfo?.withdrawApprove?.tokenAddress?.toLowerCase());
+        earnProtocol.getWithdrawShareAddress(protocolInfo)?.toLowerCase());
   const [typedAmountValue, setAmountValue] = useState(
     isCancelWithdrawal ? '0' : (initialAmount ?? ''),
   );
@@ -531,10 +537,6 @@ export function UniversalWithdraw({
   const transactionConfirmationRequestIdRef = useRef(0);
   const transactionConfirmationRequestKeyRef = useRef('');
 
-  const earnProtocol = useMemo(
-    () => getEarnProtocol(providerName ?? ''),
-    [providerName],
-  );
   const {
     allowNonQueuedApproval,
     requireCurrentQuoteAfterApproval,
@@ -714,6 +716,9 @@ export function UniversalWithdraw({
     requiresCurrentRequest: requiresEarnWithdrawPath,
   });
 
+  // The current answer's tips: what their buttons act on, and what the
+  // legacy layout's notices show. The redesign's lines read the answer on
+  // screen (shownTips)
   const { formTip: formTransactionTip, inlinePathTip } = getWithdrawFormTips(
     transactionConfirmation,
     effectiveSelectedWithdrawPathIndex,
@@ -1224,7 +1229,6 @@ export function UniversalWithdraw({
       return;
     Keyboard.dismiss();
     setApproving(true);
-    let pendingWithoutTxid = false;
     let abortController: AbortController | undefined;
     try {
       let approveAllowance = allowance;
@@ -1345,23 +1349,18 @@ export function UniversalWithdraw({
           await navigationToTxConfirm({
             isNavigationCurrent: isApprovalSendCurrent,
             onBeforeSend: async () => {
-              if (
+              // The form this approval belongs to has moved on
+              const isStale = () =>
                 !isApprovalSendCurrent() ||
-                (requiresConfirmedWithdrawal && !isWithdrawalGuardAllowed())
-              )
-                throw new OneKeyLocalError(
-                  intl.formatMessage({
-                    id: ETranslations.privacy_error_review_expired__msg,
-                  }),
-                );
+                (requiresConfirmedWithdrawal && !isWithdrawalGuardAllowed());
+              if (isStale()) throw callbacks.close();
               const currentAccount =
                 await backgroundApiProxy.serviceAccount.getAccount({
                   accountId: approveTarget.accountId,
                   networkId: approveTarget.networkId,
                 });
+              if (isStale()) throw callbacks.close();
               if (
-                !isApprovalSendCurrent() ||
-                (requiresConfirmedWithdrawal && !isWithdrawalGuardAllowed()) ||
                 normalizeTaskAccountAddress(
                   networkId,
                   currentAccount.address,
@@ -1399,10 +1398,13 @@ export function UniversalWithdraw({
               }
             },
             onFail: callbacks.onFail,
+            // As any send's, a failed attempt leaves the page open for
+            // another; closing the page ends the step
             onSafePreSendFail: (error) => {
+              callbacks.onSendBlocked();
               if (isApprovalCurrent()) errorToastUtils.showToastOfError(error);
             },
-            onConfirmationFail: callbacks.onFail,
+            onConfirmationFail: callbacks.onSendBlocked,
             onCancel: callbacks.onCancel,
           });
         },
@@ -1410,11 +1412,9 @@ export function UniversalWithdraw({
           if (!isApprovalCurrent()) return;
           const txid =
             data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim();
+          // Sent with no hash to follow: the allowance says whether it landed
           if (!txid && requiresConfirmedWithdrawal) {
-            pendingWithoutTxid = true;
-            Toast.message({
-              title: intl.formatMessage({ id: ETranslations.global_pending }),
-            });
+            retryAllowance();
             return;
           }
           if (requiresConfirmedWithdrawal && txid) {
@@ -1430,8 +1430,6 @@ export function UniversalWithdraw({
         },
         getTxid: (data) =>
           data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim(),
-        failureCertainty: () => 'unknown',
-        cancellationCertainty: () => 'unknown',
       });
       void confirmation.navigation.catch((error: unknown) => {
         defaultLogger.staking.page.workflowDiagnostic(
@@ -1562,9 +1560,9 @@ export function UniversalWithdraw({
         errorToastUtils.showToastOfError(error);
       }
     } finally {
-      if (allowanceAbortRef.current === abortController && !pendingWithoutTxid)
+      if (allowanceAbortRef.current === abortController)
         allowanceAbortRef.current = undefined;
-      if (!pendingWithoutTxid) releaseApproving();
+      releaseApproving();
     }
   }, [
     accountAddress,
@@ -2975,7 +2973,31 @@ export function UniversalWithdraw({
     return isDisable || isFeeShort;
   }, [shouldApprove, effectiveShowExpiredRefresh, isDisable, isFeeShort]);
 
+  // The amount on screen is fine as far as the form can tell, and what the
+  // button waits for is on its way (the check, the ways out, the quote, the
+  // allowance): it keeps its look through that (QA 050)
+  // An EtherFi share withdrawal keeps its own button: it is held through
+  // its quote and check by design, and nothing of an older quote may show
+  const isCheckingAmount = Boolean(
+    !isEtherFiShareWithdrawal &&
+    !isDisabled &&
+    areWithdrawAssetsReady &&
+    !isCancelWithdrawal &&
+    !isTransacting &&
+    !isInvalidAmount(amountValue) &&
+    new BigNumber(amountValue).gt(0) &&
+    !isOverBalance &&
+    (checkAmountLoading ||
+      isCurrentCheckAmountPending ||
+      receiveQuoteLoading ||
+      quoteLoading ||
+      loadingAllowance ||
+      (requiresEarnWithdrawPath && transactionConfirmationLoading) ||
+      quoteSettlement.key !== transactionConfirmationRequestKey ||
+      quoteSettlement.status === 'pending'),
+  );
   const guardedAction = useEarnActionGuard({
+    isChecking: isCheckingAmount,
     action: {
       text:
         !shouldApprove &&
@@ -3072,10 +3094,26 @@ export function UniversalWithdraw({
         Date.now(),
       )
     : undefined;
-  const displayConfirmation =
-    (isTransactionConfirmationCurrent ? transactionConfirmation : undefined) ??
-    pathPreview ??
-    (isSummaryUpdating || isEmptyHold ? heldConfirmation : undefined);
+  // An amount over the balance can't be sent: the line under the box says
+  // so, and the form says nothing of what it would bring (QA 049: the result
+  // and the server's notes stood for an amount no one holds)
+  const displayConfirmation = isOverBalance
+    ? undefined
+    : ((isTransactionConfirmationCurrent
+        ? transactionConfirmation
+        : undefined) ??
+      pathPreview ??
+      (isSummaryUpdating || isEmptyHold ? heldConfirmation : undefined));
+  // The tips of the answer on screen: this amount's or, while the next one
+  // is on its way, the last one's, as the result and the rows under them
+  // hold. Read from the current answer alone they left with every keystroke
+  // and came back a second later, the rows jumping up and down (QA 096).
+  // Held, a tip takes no press, as a held way takes none (WD-04)
+  const shownTips = getWithdrawFormTips(
+    displayConfirmation,
+    effectiveSelectedWithdrawPathIndex,
+  );
+  const isShownTipHeld = !isTransactionConfirmationCurrent;
   const displaySelectedPath =
     displayConfirmation?.withdrawPath?.data?.confirmBoxes?.find(
       (box) => box.withdrawType === selectedWithdrawType,
@@ -3495,7 +3533,17 @@ export function UniversalWithdraw({
           />,
         );
       }
-      rows.push(...accordionContent);
+      // The server's Receive row says again what You receive already shows
+      // from the selected way: kept only where it says something else
+      const pathReceiveText = displayConfirmation
+        ? displaySelectedPath?.description?.text?.trim()
+        : undefined;
+      const isReceiveRepeated =
+        !isPendleLikeLayout &&
+        Boolean(pathReceiveText) &&
+        transactionConfirmation?.receive?.description?.text?.trim() ===
+          pathReceiveText;
+      if (!isReceiveRepeated) rows.push(...accordionContent);
     }
     if (!usesWithdrawRedesign) {
       const hasInlineFee =
@@ -3636,7 +3684,8 @@ export function UniversalWithdraw({
   const canEstimateFee =
     !isDisabled &&
     !skipWithdrawFeeEstimate &&
-    (isCancelWithdrawal || new BigNumber(amountValue).gt(0));
+    (isCancelWithdrawal ||
+      (new BigNumber(amountValue).gt(0) && !isOverBalance));
   const shownFeeFiatValue =
     !showFeePlaceholder &&
     estimateFeeResp &&
@@ -3685,6 +3734,12 @@ export function UniversalWithdraw({
       value={feeValue}
     />
   );
+  // In a window the row is there while it has something to show: before an
+  // amount it would be its label over a dash (QA 048). A page's form holds
+  // the row's place
+  const showsFootFee =
+    !isInModalContext ||
+    showsEarnFeeRow({ state: feeRowState, feeFiatValue: shownFeeFiatValue });
   const showsFeeWaysRow = canUseFeeWays && feeWays.visible;
 
   const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
@@ -3815,8 +3870,11 @@ export function UniversalWithdraw({
   }
   // A single way's tip, with no rows to carry it, then the form's tip
   [
-    { key: 'path-tip', tip: showWithdrawPathRows ? undefined : inlinePathTip },
-    { key: 'form-tip', tip: formTransactionTip },
+    {
+      key: 'path-tip',
+      tip: showWithdrawPathRows ? undefined : shownTips.inlinePathTip,
+    },
+    { key: 'form-tip', tip: shownTips.formTip },
   ].forEach(({ key, tip }) => {
     const text = tip?.text?.text?.trim();
     if (!tip || !text) return;
@@ -3832,7 +3890,6 @@ export function UniversalWithdraw({
     // A claim's tip comes on its line with Claim
     if (
       key === 'path-tip' &&
-      isTransactionConfirmationCurrent &&
       getClaimTipButton(tip) &&
       protocolInfo &&
       tokenInfo
@@ -3845,7 +3902,10 @@ export function UniversalWithdraw({
         type={tip.type}
         text={tip.text}
         description={tip.description}
-        action={renderTipAction(tip, `earn-withdraw-${key}-action`)}
+        isHeld={isShownTipHeld}
+        action={renderTipAction(tip, `earn-withdraw-${key}-action`, {
+          isHeld: isShownTipHeld,
+        })}
       />,
     );
   });
@@ -4182,10 +4242,11 @@ export function UniversalWithdraw({
       )}
       <EarnFormSummary
         outcome={outcome}
-        isLoading={isSummaryUpdating}
+        isLoading={isSummaryUpdating && !isOverBalance}
         isDimmed={isEmptyHold}
         rows={summaryRows}
         footnote={summaryFootnote}
+        hidesEmptyFigures={Boolean(isInModalContext)}
       />
       {!usesWithdrawRedesign &&
       amountUnit === 'shares' &&
@@ -4232,15 +4293,17 @@ export function UniversalWithdraw({
         extraContent={
           usesWithdrawRedesign ? (
             <YStack>
-              {isActionInline ? (
-                <Stack px="$3.5" pb="$3">
-                  {feeRow}
-                </Stack>
-              ) : (
-                <Stack px="$5" pt="$5">
-                  <Stack px="$3.5">{feeRow}</Stack>
-                </Stack>
-              )}
+              <EarnFormFold shows={showsFootFee}>
+                {isActionInline ? (
+                  <Stack px="$3.5" pb="$3">
+                    {feeRow}
+                  </Stack>
+                ) : (
+                  <Stack px="$5" pt="$5">
+                    <Stack px="$3.5">{feeRow}</Stack>
+                  </Stack>
+                )}
+              </EarnFormFold>
               {showsFeeWaysRow ? (
                 <EarnWaysRow
                   ways={feeWays}

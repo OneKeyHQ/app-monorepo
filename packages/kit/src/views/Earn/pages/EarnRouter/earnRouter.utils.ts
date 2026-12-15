@@ -12,6 +12,8 @@ import type { IStakeTransactionConfirmation } from '@onekeyhq/shared/types/staki
 import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   IFetchQuoteResult,
+  ISwapNetwork,
+  ISwapNetworkBase,
   ISwapToken,
   ISwapTokenBase,
 } from '@onekeyhq/shared/types/swap/types';
@@ -263,6 +265,70 @@ export function listPayTokensAcrossNetworks({
     );
 }
 
+type IEarnSwapNetworkSupport = Pick<
+  ISwapNetworkBase,
+  'networkId' | 'supportCrossChainSwap'
+>;
+
+/**
+ * Across networks, the tokens Swap can bring to the deposit's network: the
+ * ones already on it, and the ones on a network Swap bridges from when Swap
+ * bridges into the deposit's network too. A chain Swap doesn't list (ZEC's)
+ * neither shows in Pay with nor starts it. Until Swap's networks are in, or
+ * when they fail, the list stays as the wallet's
+ */
+export function filterPayTokensBySwapNetworks<
+  T extends Pick<IEarnRouterPayToken, 'networkId'>,
+>({
+  tokens,
+  depositNetworkId,
+  swapNetworks,
+}: {
+  tokens: T[];
+  depositNetworkId: string;
+  swapNetworks?: IEarnSwapNetworkSupport[];
+}): T[] {
+  if (!swapNetworks?.length) {
+    return tokens;
+  }
+  const bridgeNetworkIds = new Set(
+    swapNetworks
+      .filter((item) => item.supportCrossChainSwap)
+      .map((item) => item.networkId),
+  );
+  const bridgesIn = bridgeNetworkIds.has(depositNetworkId);
+  const kept = tokens.filter(
+    (item) =>
+      item.networkId === depositNetworkId ||
+      (bridgesIn && bridgeNetworkIds.has(item.networkId)),
+  );
+  return kept.length === tokens.length ? tokens : kept;
+}
+
+/**
+ * The networks Pay with's picker lists across networks: the deposit's, and
+ * each one a bridge leaves from where the wallet holds a token Pay with
+ * takes. Any other has nothing to pay with
+ */
+export function listPayWithPickerNetworks({
+  swapNetworks,
+  depositNetworkId,
+  heldTokens,
+}: {
+  swapNetworks: ISwapNetwork[];
+  depositNetworkId: string;
+  heldTokens: Pick<ISwapTokenBase, 'networkId'>[];
+}): ISwapNetwork[] {
+  const heldNetworkIds = new Set(heldTokens.map((item) => item.networkId));
+  return swapNetworks.filter(
+    (item) =>
+      !item.isAllNetworks &&
+      (item.networkId === depositNetworkId ||
+        (Boolean(item.supportCrossChainSwap) &&
+          heldNetworkIds.has(item.networkId))),
+  );
+}
+
 /**
  * What can pay for a deposit on the deposit's own network: the deposit
  * token, a token the provider takes in itself (a zap), or a token a swap
@@ -279,7 +345,8 @@ export type IEarnDepositFunding = {
   };
   // The tokens the provider takes in itself (Pendle, native staking)
   zapInputs?: { address?: string; isNative?: boolean }[];
-  // False where the protocol runs the stake itself: no swap funds it
+  // False where the protocol runs the stake itself: no combined order of a
+  // swap and the deposit; another token pays in two steps through Swap
   supportsSwapFunding?: boolean;
 };
 
@@ -300,9 +367,10 @@ export function canFundEarnDepositOnNetwork(
   if (mode === 'direct' || mode === 'zap') {
     return true;
   }
+  // A protocol that runs the deposit itself (Unitas) is paid here too: the
+  // swap is a step of its own, then the deposit (12-10)
   if (
     mode !== 'swapThenDeposit' ||
-    funding.supportsSwapFunding === false ||
     depositToken?.decimals === undefined ||
     tokenRebaseUtils.isScalingBalanceMultiplier(
       payToken.token.balanceMultiplier,
@@ -312,6 +380,39 @@ export function canFundEarnDepositOnNetwork(
   }
   return canVerifyEarnSwapOutput({
     payNetworkId: payToken.networkId,
+    token: {
+      networkId: depositNetworkId,
+      contractAddress: depositToken.address ?? '',
+      isNative: depositToken.isNative,
+      decimals: depositToken.decimals,
+      balanceMultiplier: depositToken.balanceMultiplier,
+    },
+  });
+}
+
+/**
+ * Whether anything but the deposit's own token pays: a token the provider
+ * takes in itself, a token on another network (the form bridges it over
+ * first), or a swap on the deposit's network whose output the form can
+ * check. Without any, Pay with has nothing to pick
+ */
+export function canPayEarnDepositWithOtherTokens(
+  funding: IEarnDepositFunding,
+  acrossNetworks = false,
+) {
+  const { depositNetworkId, depositToken, zapInputs } = funding;
+  if (zapInputs?.length) return true;
+  // Across networks every token pays: another network's is bridged over
+  // first, and where the protocol runs the deposit itself (Unitas) a token
+  // on its own network is swapped first too, each then deposited on the
+  // next press (12-10)
+  if (acrossNetworks) return true;
+  // On one network the swap and the deposit are one order, which a protocol
+  // that runs the deposit itself can't follow
+  if (funding.supportsSwapFunding === false) return false;
+  if (depositToken?.decimals === undefined) return false;
+  return canVerifyEarnSwapOutput({
+    payNetworkId: depositNetworkId,
     token: {
       networkId: depositNetworkId,
       contractAddress: depositToken.address ?? '',

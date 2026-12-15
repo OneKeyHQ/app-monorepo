@@ -354,21 +354,32 @@ function computeNativeShellYarnLockDigest(platform, repoRoot = REPO_ROOT) {
   if (!SUPPORTED_PLATFORMS.has(platform)) {
     throw new Error(`[devVendor] Unsupported native platform: ${platform}`);
   }
-  const mobilePackageJson = readPackageJson(
-    'apps/mobile/package.json',
-    repoRoot,
-  );
-  const mobileDependencies = Object.keys(
-    mobilePackageJson.dependencies || {},
-  ).filter((name) => !name.startsWith('@onekeyhq/'));
-  const seeds = new Set([
-    ...devVendorConfig.nativeContractDependencies.shared,
-    ...devVendorConfig.nativeContractDependencies[platform],
-    ...mobileDependencies,
-    ...devVendorConfig.nativeShellLockfileBuildSeeds,
+  const { selectNativeShellGraph } = require('./nativeShellYarnLock');
+  const nativeByPlatform = devVendorConfig.nativeContractDependencies;
+  const nativeNames = new Set([
+    ...nativeByPlatform.shared,
+    ...nativeByPlatform[platform],
   ]);
-  const closure = expandYarnLockClosure(readYarnLockEntries(repoRoot), seeds);
-  return hashYarnLockEntries(closure.entries);
+  const otherPlatform = platform === 'android' ? 'ios' : 'android';
+  return sha256(
+    stableJsonStringify(
+      selectNativeShellGraph({
+        lockContent: fs.readFileSync(
+          path.resolve(repoRoot, 'yarn.lock'),
+          'utf8',
+        ),
+        rootManifest: readPackageJson('package.json', repoRoot),
+        mobileManifest: readPackageJson('apps/mobile/package.json', repoRoot),
+        nativeNames,
+        buildNames: devVendorConfig.nativeShellLockfileBuildSeeds,
+        excludedRuntimeNames: new Set(
+          nativeByPlatform[otherPlatform].filter(
+            (name) => !nativeNames.has(name),
+          ),
+        ),
+      }),
+    ),
+  );
 }
 
 function getMetroLockfileClosure(repoRoot = REPO_ROOT) {

@@ -3,6 +3,7 @@ import { isNil } from 'lodash';
 
 import { decryptStringAsync } from '@onekeyhq/core/src/secret';
 import { sha512ProSync } from '@onekeyhq/core/src/secret/hash';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   DEV_UNKNOWN_AVATAR_DEVICE_ID,
   WALLET_TYPE_HW,
@@ -291,6 +292,7 @@ class CloudSyncItemBuilder {
           data: rawData,
           dataEncoding: 'utf8',
           sharedScene: EAppCryptoSharedEncryptScene.primeCloudSyncItem,
+          ...getPbkdf2KdfParamsForNonDbTx(),
         });
       }
     }
@@ -365,6 +367,7 @@ class CloudSyncItemBuilder {
             data: item.data,
             dataEncoding: 'hex',
             resultEncoding: 'utf8',
+            ...getPbkdf2KdfParamsForNonDbTx(),
           });
         } catch (error) {
           console.error('decryptSyncItem decrypt error', error, item);

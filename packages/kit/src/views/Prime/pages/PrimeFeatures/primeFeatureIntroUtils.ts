@@ -26,6 +26,7 @@ export type IPrimeFeatureIntroAction =
   | 'notifications'
   | 'addressRiskCheck'
   | 'receiveRiskMonitoring'
+  | 'support'
   | 'browser';
 
 export type IPrimeFeatureIntro = {
@@ -73,7 +74,7 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
       type: 'video',
       getSource: () =>
         getPrimeFeatureVideoSource(
-          'prime-feature-transaction-security-check-20260910.mp4',
+          'prime-feature-transaction-security-check-20261214.mp4',
         ),
       getPosterSource: () =>
         require('@onekeyhq/kit/assets/prime/transaction_security_check_poster.png') as ImageSourcePropType,
@@ -285,6 +286,24 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
         description: ETranslations.prime_features_ai_translate_detail_two_desc,
       },
     ],
+  },
+  {
+    id: EPrimeFeatures.PrioritySupport,
+    listIcon: 'HelpSupportOutline',
+    title: ETranslations.prime_feature_priority_support__title,
+    description: ETranslations.prime_feature_priority_support__desc,
+    media: {
+      type: 'video',
+      getSource: () =>
+        getPrimeFeatureVideoSource(
+          'prime-feature-priority-support-20261214.mp4',
+        ),
+      getPosterSource: () =>
+        require('@onekeyhq/kit/assets/prime/priority_support_poster.png') as ImageSourcePropType,
+    },
+    action: 'support',
+    actionLabel: ETranslations.prime_feature_priority_support_cta__action,
+    details: [],
   },
   {
     id: EPrimeFeatures.Notifications,

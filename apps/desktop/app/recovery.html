@@ -351,17 +351,22 @@
       }
     }
 
+    async function requestRestart() {
+      const result = await window.desktopApi?.recoveryTryAgain?.();
+      if (result?.error) {
+        throw new Error(result.error);
+      }
+      if (result?.needsManualRestart) {
+        alert(i18n.pleaseRestart || 'Please reopen the app');
+        setButtonsDisabled(false);
+      }
+    }
+
     async function handleTryAgain() {
       showError('');
       setButtonsDisabled(true);
       try {
-        const result = await window.desktopApi?.recoveryTryAgain?.();
-        if (result && result.needsManualRestart) {
-          // MAS cannot relaunch — prompt user
-          alert(i18n.pleaseRestart || 'Please reopen the app');
-          setButtonsDisabled(false);
-        }
-        // Non-MAS: app.relaunch() already called, process will exit
+        await requestRestart();
       } catch (e) {
         showError(e.message || e);
         setButtonsDisabled(false);
@@ -380,10 +385,7 @@
         }
         // Show success prompt first, then restart on confirm
         alert(i18n.repairComplete);
-        await window.desktopApi?.recoveryTryAgain?.();
-        // If MAS (can't relaunch), show manual restart hint
-        alert(i18n.pleaseRestart);
-        setButtonsDisabled(false);
+        await requestRestart();
       } catch (e) {
         showError(i18n.repairError);
         setButtonsDisabled(false);

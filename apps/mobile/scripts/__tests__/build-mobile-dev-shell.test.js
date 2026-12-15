@@ -166,9 +166,21 @@ SPEC CHECKSUMS:
     ).toEqual({
       outputDirectory: '/tmp/onekey-shell',
       platform: 'ios',
+      refreshGradleDependencies: false,
       resultPath: '/tmp/onekey-shell-result.json',
       skipPods: true,
     });
+  });
+
+  it('accepts a Gradle dependency refresh only for Android retries', () => {
+    const retry = '--refresh-gradle-dependencies';
+    expect(parseArgs(['build', '--platform', 'android', retry])).toMatchObject({
+      platform: 'android',
+      refreshGradleDependencies: true,
+    });
+    expect(() => parseArgs(['build', '--platform', 'ios', retry])).toThrow(
+      '--refresh-gradle-dependencies requires --platform android',
+    );
   });
 
   it('rejects a combined or unsupported platform', () => {
@@ -267,7 +279,164 @@ SPEC CHECKSUMS:
     }
   });
 
-  it('serializes x-only publishing with branch dispatch builds', () => {
+  describe.each([
+    ['android', 'android', 'arm64-v8a', 'apk'],
+    ['ios', 'ios-simulator', 'arm64', 'zip'],
+  ])(
+    '%s dev shell queue',
+    (platform, resourcePlatform, architecture, extension) => {
+      const {
+        resolveForCI,
+      } = require('../../../../.github/scripts/resolve-mobile-dev-shell');
+      const ref = 'refs/heads/x';
+      const olderSha = '1'.repeat(40);
+      const newerSha = '2'.repeat(40);
+      const olderKey = 'a'.repeat(64);
+      const newerKey = 'b'.repeat(64);
+      const tagPrefix = `mobile-dev-shell-input-v3-${resourcePlatform}-${architecture}-`;
+      const olderTag = tagPrefix + olderKey;
+      const newerTag = tagPrefix + newerKey;
+      const compatibility = {
+        platform,
+        resourcePlatform,
+        architecture,
+        artifactFile: `OneKeyWallet-DevShell-${resourcePlatform}-${architecture}.${extension}`,
+        exactTag: newerTag,
+        shellInputKey: newerKey,
+        compatibilityTag: `mobile-dev-shell-contract-v3-${resourcePlatform}-${architecture}-${olderKey}`,
+      };
+      let workflow;
+      let build;
+
+      beforeAll(() => {
+        workflow = yaml.parse(
+          fs.readFileSync(
+            path.join(
+              repoRoot,
+              '.github/workflows',
+              `mobile-dev-shell-${resourcePlatform}.yml`,
+            ),
+            'utf8',
+          ),
+        );
+        build = workflow.jobs[`build-${resourcePlatform}-dev-shell`];
+      });
+
+      const workflowGroup = (tag, sha) =>
+        workflow.concurrency.group
+          .replace(`\${{ github.ref }}`, ref)
+          .replace(`\${{ inputs.resolved_tag || github.sha }}`, tag || sha);
+
+      const recheck = (resolved, lookup) =>
+        resolveForCI({
+          platform,
+          expectedTag: resolved.tag,
+          compatibilityJson: JSON.stringify(resolved.compatibility),
+          lookup,
+        });
+
+      // Actions keeps one active and one pending run in a default concurrency group.
+      const scheduledTags = (tags) => {
+        const groups = new Map([
+          [workflowGroup(olderTag, olderSha), { running: null, pending: null }],
+        ]);
+        for (const tag of tags) {
+          const group = workflowGroup(tag, newerSha);
+          const queue = groups.get(group);
+          if (queue) {
+            queue.pending = tag;
+          } else {
+            groups.set(group, { running: tag, pending: null });
+          }
+        }
+        return [...groups.values()].flatMap(({ running, pending }) =>
+          [running, pending].filter(Boolean),
+        );
+      };
+
+      it.each([
+        ['commit order', [olderTag, newerTag]],
+        ['reverse order', [newerTag, olderTag]],
+      ])(
+        'retains both exact tags in %s with an active build',
+        (_order, tags) => {
+          expect(scheduledTags(tags).toSorted()).toEqual([olderTag, newerTag]);
+        },
+      );
+
+      it('coalesces repeated requests for the same exact tag', () => {
+        expect(scheduledTags([olderTag, olderTag, newerTag])).toEqual([
+          olderTag,
+          newerTag,
+        ]);
+      });
+
+      it('queues manual requests by SHA and both entry points by compatibility during builds', async () => {
+        expect(workflowGroup('', olderSha)).not.toBe(
+          workflowGroup('', newerSha),
+        );
+        expect(workflowGroup('', newerSha)).not.toBe(
+          workflowGroup(newerTag, newerSha),
+        );
+
+        const published = new Set();
+        const lookup = async ({ compatibility: { exactTag } }) => ({
+          exists: published.has(exactTag),
+          tag: exactTag,
+        });
+        const automatic = await resolveForCI({
+          platform,
+          expectedTag: newerTag,
+          compatibilityJson: JSON.stringify(compatibility),
+          lookup,
+        });
+        const manual = await resolveForCI({
+          platform,
+          computeCompatibility: () => compatibility,
+          lookup,
+        });
+        expect(automatic.exists).toBe(false);
+        expect(manual.exists).toBe(false);
+
+        const buildGroup = (resolved) =>
+          build.concurrency.group
+            .replace(`\${{ github.ref }}`, ref)
+            .replace(
+              `\${{ fromJSON(needs.resolve.outputs.compatibility).compatibilityTag }}`,
+              resolved.compatibility.compatibilityTag,
+            );
+        const group = buildGroup(automatic);
+        expect(group).toBe(buildGroup(manual));
+        expect(group).toBe(
+          buildGroup({
+            tag: olderTag,
+            compatibility: {
+              ...compatibility,
+              exactTag: olderTag,
+              shellInputKey: olderKey,
+            },
+          }),
+        );
+        expect(group).not.toBe(workflowGroup(newerTag, newerSha));
+        expect(build.concurrency.queue).toBe('max');
+        expect(build.concurrency['cancel-in-progress']).toBe(false);
+
+        expect((await recheck(automatic, lookup)).exists).toBe(false);
+        published.add(automatic.tag);
+        expect((await recheck(manual, lookup)).exists).toBe(true);
+      });
+
+      it('fails the build recheck on a registry error', async () => {
+        await expect(
+          recheck({ tag: newerTag, compatibility }, () =>
+            Promise.reject(new Error('registry unavailable')),
+          ),
+        ).rejects.toThrow('registry unavailable');
+      });
+    },
+  );
+
+  it('keeps publishing restricted to x while allowing direct branch dispatch', () => {
     const dispatchSource = fs.readFileSync(
       path.join(repoRoot, '.github/workflows/dev-artifacts-dispatch.yml'),
       'utf8',
@@ -278,6 +447,16 @@ SPEC CHECKSUMS:
     } = require('../../../../.github/scripts/detect-dev-artifacts');
     expect(dispatchSource).toContain('push:\n    branches:\n      - x');
     expect(dispatchConfig.on.push.paths).toBeUndefined();
+    const dispatchSteps = dispatchConfig.jobs.detect.steps;
+    for (const platform of ['android', 'ios']) {
+      expect(dispatchSteps.findIndex(({ id }) => id === platform)).toBeLessThan(
+        dispatchSteps.findIndex(({ id }) => id === 'oras'),
+      );
+      const workflow = platform === 'android' ? 'android' : 'ios-simulator';
+      expect(dispatchConfig.jobs[`mobile-dev-shell-${workflow}`].if).toBe(
+        `always() && !cancelled() && needs.detect.outputs.run_${platform} == 'true'`,
+      );
+    }
 
     for (const [platform, workflow, targetKey] of [
       ['android', 'mobile-dev-shell-android.yml', 'androidDevShell'],
@@ -288,13 +467,28 @@ SPEC CHECKSUMS:
         'utf8',
       );
       const targetPaths = TARGET_PATHS[targetKey];
-      expect(source).toContain(
-        `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
+      const workflowConfig = yaml.parse(source);
+      expect(workflowConfig.concurrency.group).toBe(
+        `mobile-dev-shell-${platform}-${'$'}{{ github.ref }}-${'$'}{{ inputs.resolved_tag || github.sha }}`,
       );
       expect(dispatchSource).not.toContain(
         `group: mobile-dev-shell-${platform}-${'$'}{{ github.ref }}`,
       );
       expect(source).toContain('workflow_call:');
+      expect(workflowConfig.concurrency['cancel-in-progress']).toBe(false);
+      const resolveSteps = workflowConfig.jobs.resolve.steps;
+      expect(resolveSteps.find(({ id }) => id === 'dependencies').if).toBe(
+        "inputs.resolved_compatibility == ''",
+      );
+      expect(resolveSteps.find(({ id }) => id === 'shell').env).toEqual({
+        EXPECTED_SHELL_TAG: `${'$'}{{ inputs.resolved_tag }}`,
+        SHELL_COMPATIBILITY: `${'$'}{{ inputs.resolved_compatibility }}`,
+      });
+      expect(
+        Object.values(workflowConfig.jobs).find(
+          (job) => job.needs === 'resolve',
+        ).if,
+      ).toBe("needs.resolve.outputs.exists == 'false'");
       expect(targetPaths).toContain('apps/mobile/package.json');
       expect(targetPaths).toContain('apps/mobile/dev-vendor.config.js');
       expect(targetPaths).toContain('apps/mobile/native/mmkv/**');
@@ -317,10 +511,10 @@ SPEC CHECKSUMS:
       expect(source).toContain("github.ref != 'refs/heads/x'");
       expect(source).toContain("github.event_name != 'workflow_dispatch'");
       expect(source).toContain(
-        `- name: Publish ${platform === 'android' ? 'Android' : 'iOS Simulator'} dev shell to GHCR\n        if: ${'$'}{{ github.ref == 'refs/heads/x' }}`,
+        `- name: Publish ${platform === 'android' ? 'Android' : 'iOS Simulator'} dev shell to GHCR\n        if: ${'$'}{{ steps.shell.outputs.exists == 'false' && github.ref == 'refs/heads/x' }}`,
       );
       expect(source).toContain(
-        `exact_tag: ${'$'}{{ inputs.resolved_tag || needs.resolve.outputs.tag }}`,
+        `exact_tag: ${'$'}{{ needs.resolve.outputs.tag }}`,
       );
       expect(source).toContain('--expected-exact-tag "$EXPECTED_EXACT_TAG"');
       expect(source).toContain(
