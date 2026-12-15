@@ -28,7 +28,7 @@ describe('travelModeCommandPolicy', () => {
     ['serviceAccount', 'getOrCreateAccount'],
     ['serviceSend', 'validateAndSendTransaction'],
     ['serviceTransaction', 'simulateAndBroadcastTransaction'],
-    ['serviceReferralCode', 'boundReferralCodeWithSignedMessage'],
+    ['serviceReferralCode', 'autoSignBoundReferralCodeMessageByHDWallet'],
     ['serviceHyperliquidReferral', 'submitSetReferrerWithSignature'],
     ['serviceWebviewPerp', 'approveBuilderFeeIfRequired'],
     ['serviceToken', 'createBinancePreOrder'],

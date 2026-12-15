@@ -1,3 +1,4 @@
+import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { appApiClient } from '@onekeyhq/shared/src/appApiClient/appApiClient';
 import type { IBackgroundMethodWithDevOnlyPassword } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
@@ -1603,6 +1604,33 @@ class ServiceReferralCode extends ServiceBase {
     } catch {
       // Keep migration retryable on the next launch.
     }
+  }
+
+  @backgroundMethod()
+  async autoSignBoundReferralCodeMessageByHDWallet({
+    unsignedMessage,
+    networkId,
+    accountId,
+  }: {
+    unsignedMessage: IUnsignedMessage;
+    networkId: string;
+    accountId: string;
+  }) {
+    if (!accountUtils.isHdAccount({ accountId })) {
+      return null;
+    }
+    const cachedPassword =
+      await this.backgroundApi.servicePassword.getCachedPassword();
+    if (!cachedPassword) {
+      return null;
+    }
+
+    const result = await this.backgroundApi.serviceSend.signMessage({
+      unsignedMessage,
+      networkId,
+      accountId,
+    });
+    return result;
   }
 
   @backgroundMethod()
