@@ -29,6 +29,9 @@ const preview = web.jobs['test-web'];
 const production = web.jobs['build-production'];
 const pages = workflow('release-web').jobs['deploy-pages'];
 const bundles = workflow('release-app-bundles').jobs;
+const daily = workflow('daily-build').jobs;
+const fontWorkflow = workflow('private-fonts');
+const fetchFonts = fontWorkflow.jobs.fetch;
 const generate = step(bundles['prepare-params'], 'Generate build parameters');
 const prepare = step(preview, 'Prepare preview artifact');
 const sha = 'a'.repeat(40);
@@ -170,9 +173,28 @@ function fontArtifact(runId, attempt, { expired = false, suffix = 'f' } = {}) {
   };
 }
 
+function lockFileResponse(content) {
+  return { data: { type: 'file', encoding: 'base64', content } };
+}
+
+function expectSafeError(task, message) {
+  return assert.rejects(task, (failure) => {
+    assert.equal(failure.message, message);
+    assert.equal(failure.cause, undefined);
+    assert.deepEqual(Object.keys(failure), []);
+    assert.doesNotMatch(failure.stack, /fixture-sensitive/u);
+    return true;
+  });
+}
+
 function resolveDailyFonts(
   context,
-  { sourceSha = dailySha, eventLock = makeFontLock('b'), artifacts = [] } = {},
+  {
+    sourceSha = dailySha,
+    eventLock = makeFontLock('b'),
+    lockResponse,
+    artifacts = [],
+  } = {},
 ) {
   const resolver = step(
     web.jobs['daily-fonts'],
@@ -190,17 +212,18 @@ function resolveDailyFonts(
         request: async (route, params) => {
           requests.push({ route, ...params });
           assert.ok([dailySha, sha].includes(params.ref));
+          if (params.ref === sha && lockResponse !== undefined) {
+            if (lockResponse instanceof Error) throw lockResponse;
+            return lockResponse;
+          }
           const lock = params.ref === dailySha ? makeFontLock('a') : eventLock;
-          return {
-            data: {
-              type: 'file',
-              encoding: 'base64',
-              content: Buffer.from(JSON.stringify(lock)).toString('base64'),
-            },
-          };
+          return lockFileResponse(
+            Buffer.from(JSON.stringify(lock)).toString('base64'),
+          );
         },
         paginate: async (route, params) => {
           lists.push({ route, ...params });
+          if (artifacts instanceof Error) throw artifacts;
           return artifacts;
         },
       },
@@ -264,13 +287,11 @@ test('Web jobs consume one verified checkout SHA and omit the deprecated Shared 
 });
 
 test('daily-build only produces a font artifact on the exact default branch', (t) => {
-  const daily = workflow('daily-build').jobs;
   const producer = daily['private-fonts'];
   const branchCheck = step(
     daily['daily-build'],
     'Check default branch for private fonts',
   );
-  const isolated = workflow('private-fonts');
   assert.equal(producer.needs, 'daily-build');
   assert.equal(
     producer.if,
@@ -301,17 +322,155 @@ test('daily-build only produces a font artifact on the exact default branch', (t
     );
   }
   assert.equal(producer.uses, './.github/workflows/private-fonts.yml');
-  assert.equal(producer.with, undefined);
-  assert.equal(isolated.on.workflow_call.inputs, undefined);
-  const fetchJob = isolated.jobs.fetch;
-  const lockCheckout = step(fetchJob, 'Checkout brand.lock.json');
+  assert.deepEqual(producer.with, { daily_staging: true });
+  const inputs = fontWorkflow.on.workflow_call.inputs;
+  assert.deepEqual(Object.keys(inputs), ['daily_staging']);
+  assert.equal(inputs.daily_staging.type, 'boolean');
+  assert.equal(inputs.daily_staging.default, false);
+  const lockCheckout = step(fetchFonts, 'Checkout brand.lock.json');
   assert.equal(lockCheckout.with.ref, undefined);
   assert.equal(lockCheckout.with['persist-credentials'], false);
   assert.equal(lockCheckout.with['sparse-checkout'], fontLockPath);
   assert.match(
-    step(fetchJob, 'Download and encrypt private fonts').run,
+    step(fetchFonts, 'Download and encrypt private fonts').run,
     /private-fonts-\$\{GITHUB_RUN_ID\}-\$\{GITHUB_RUN_ATTEMPT\}-\$\{suffix\}/u,
   );
+});
+
+test('only daily font staging tolerates step failures and only a successful upload is exported', (t) => {
+  const checkout = step(fetchFonts, 'Checkout brand.lock.json');
+  const config = step(fetchFonts, 'Check configuration');
+  const download = step(fetchFonts, 'Download and encrypt private fonts');
+  const upload = step(fetchFonts, 'Upload encrypted fonts');
+  for (const operation of [checkout, config, download, upload]) {
+    assert.equal(
+      operation['continue-on-error'],
+      expression('inputs.daily_staging'),
+    );
+  }
+  assert.equal(config.if, `steps.${checkout.id}.outcome == 'success'`);
+  assert.equal(
+    download.if,
+    `steps.${config.id}.outcome == 'success' && steps.${config.id}.outputs.enabled == 'true'`,
+  );
+  const artifact = `steps.${download.id}.outputs.artifact`;
+  assert.equal(
+    upload.if,
+    `steps.${download.id}.outcome == 'success' && ${artifact} != ''`,
+  );
+  assert.equal(upload.with.name, expression(artifact));
+  assert.equal(upload.with['if-no-files-found'], 'error');
+  assert.equal(
+    fetchFonts.outputs.artifact,
+    expression(`steps.${upload.id}.outcome == 'success' && ${artifact} || ''`),
+  );
+  assert.equal(
+    fontWorkflow.on.workflow_call.outputs.artifact.value,
+    expression('jobs.fetch.outputs.artifact'),
+  );
+
+  const warning = step(fetchFonts, 'Warn about daily font staging failure');
+  assert.equal(
+    warning.if,
+    expression(
+      "!cancelled() && inputs.daily_staging && contains(steps.*.outcome, 'failure')",
+    ),
+  );
+  const result = success(fixture(t), warning.run);
+  assert.equal(
+    result.log,
+    '::warning::Daily private font staging failed. Web releases with different font digests require an available artifact from this run attempt.\n',
+  );
+  assert.equal(result.output, '');
+});
+
+test('daily releases retain their success trigger and use strict font fetching', () => {
+  for (const name of [
+    'release-android',
+    'release-ios',
+    'release-ext',
+    'release-native-bundle',
+    'release-desktop-bundle',
+    'release-web',
+  ]) {
+    const release = workflow(name);
+    assert.ok(release.on.workflow_run.workflows.includes('daily-build'), name);
+    assert.ok(release.on.workflow_run.types.includes('completed'), name);
+    const entry =
+      release.jobs[name === 'release-web' ? 'build' : 'private-fonts'];
+    assert.match(
+      entry.if,
+      /github\.event\.workflow_run\.conclusion == 'success'/u,
+      name,
+    );
+    assert.equal(entry.with?.daily_staging, undefined, name);
+  }
+});
+
+for (const [operation, exitCode] of [
+  ['curl', 22],
+  ['node', 42],
+]) {
+  test(`private font staging produces no artifact after ${operation} fails`, (t) => {
+    const mocks = `
+      jq() {
+        if [[ "$*" == *commit* ]]; then
+          echo '${sha}'
+        elif [[ "$*" == *path* ]]; then
+          echo 'fonts/fixture.ttf'
+        elif [[ "$*" == *sha256* ]]; then
+          echo '${'a'.repeat(64)}'
+        else
+          return 2
+        fi
+      }
+      curl() { printf 'font fixture' > "\${@: -2:1}"; }
+      sha256sum() { echo '${'a'.repeat(64)}'; }
+      ${operation}() { return ${exitCode}; }
+    `;
+    const result = run(
+      fixture(t),
+      mocks + step(fetchFonts, 'Download and encrypt private fonts').run,
+      {
+        FONTS_KEY: '0'.repeat(64),
+        GH_TOKEN: 'fixture-token',
+        LOCK: fontLockPath,
+      },
+    );
+    assert.equal(result.status, exitCode, result.log);
+    assert.equal(result.output, '');
+  });
+}
+
+test('daily font retention covers the same Web retry window as the workflow parameters', async () => {
+  const retention = step(fetchFonts, 'Upload encrypted fonts').with[
+    'retention-days'
+  ];
+  const paramsDays = step(daily['daily-build'], 'Upload workflow parameters')
+    .with['retention-days'];
+  assert.equal(paramsDays, 7);
+  const match = /^\$\{\{ inputs\.daily_staging && (\d+) \|\| (\d+) \}\}$/u.exec(
+    retention,
+  );
+  assert.ok(match);
+  const [, stagedRetention, standardRetention] = match;
+  const stagedDays = Number(stagedRetention);
+  assert.equal(stagedDays, paramsDays);
+  assert.equal(Number(standardRetention), 1);
+
+  for (const day of [2, 7, 8]) {
+    const artifact = fontArtifact(dailyRunId, 1, { expired: day > stagedDays });
+    const { task, output } = resolveDailyFonts(dailyEvent, {
+      artifacts: [artifact],
+    });
+    if (day <= paramsDays) {
+      await task;
+      assert.deepEqual(output, { artifact: artifact.name, run_id: dailyRunId });
+    } else {
+      await assert.rejects(task, /\(expired\)/u);
+      assert.deepEqual(output, {});
+    }
+  }
 });
 
 test('only verified daily Web sources can select upstream fonts, with the token isolated from builds', () => {
@@ -391,6 +550,7 @@ test('daily Web builds with different locks select the artifact for the triggeri
     const { task, output, lists } = resolveDailyFonts(context, {
       sourceSha: source.output.sha,
       artifacts: [
+        fontArtifact(dailyRunId, attempt, { expired: true, suffix: 'e' }),
         fontArtifact(dailyRunId + 1, attempt),
         fontArtifact(dailyRunId, attempt === 1 ? 2 : 1),
         selected,
@@ -409,24 +569,31 @@ test('daily Web builds with different locks select the artifact for the triggeri
   }
 });
 
-for (const [label, artifacts] of [
-  ['missing', []],
-  ['expired', [fontArtifact(dailyRunId, 1, { expired: true })]],
+for (const [label, artifacts, reason] of [
+  ['missing', [], 'missing'],
+  ['expired', [fontArtifact(dailyRunId, 1, { expired: true })], 'expired'],
   [
     'from another run or attempt',
     [fontArtifact(789, 1), fontArtifact(dailyRunId, 2)],
+    'missing',
   ],
   [
     'ambiguous',
     [fontArtifact(dailyRunId, 1), fontArtifact(dailyRunId, 1, { suffix: 'e' })],
+    'multiple active matches',
   ],
+  [
+    'a malformed list',
+    { data: 'fixture-sensitive' },
+    'invalid artifact response',
+  ],
+  ['a malformed entry', [null], 'invalid artifact response'],
 ]) {
   test(`daily Web font selection rejects an artifact that is ${label}`, async () => {
     const { task, output } = resolveDailyFonts(dailyEvent, { artifacts });
-    await assert.rejects(
-      task,
-      /Expected one available encrypted font artifact/u,
-    );
+    await assert.rejects(task, {
+      message: `Unable to select encrypted font artifact for daily-build run ${dailyRunId}, attempt 1 (${reason}).`,
+    });
     assert.deepEqual(output, {});
   });
 }
@@ -445,10 +612,41 @@ test('daily Web font selection rejects invalid run metadata before listing artif
 test('daily Web font selection rejects malformed digests before listing artifacts', async () => {
   const eventLock = makeFontLock('!');
   const { task, output, lists } = resolveDailyFonts(dailyEvent, { eventLock });
-  await assert.rejects(task, /Unable to read brand font digests at commit/u);
+  await assert.rejects(task, {
+    message: `Unable to read brand font digests at commit ${sha} (invalid lock digests).`,
+  });
   assert.deepEqual(output, {});
   assert.deepEqual(lists, []);
 });
+
+for (const [label, lockResponse, reason] of [
+  [
+    'wrong encoding',
+    { data: { type: 'file', encoding: 'fixture-sensitive' } },
+    'invalid lock response',
+  ],
+  [
+    'invalid content shape',
+    lockFileResponse(['fixture-sensitive']),
+    'invalid lock response',
+  ],
+  [
+    'invalid JSON',
+    lockFileResponse(Buffer.from('{fixture-sensitive').toString('base64')),
+    'invalid lock JSON',
+  ],
+]) {
+  test(`daily Web fonts reject ${label} without exposing the lock`, async () => {
+    const { task, output, lists } = resolveDailyFonts(dailyEvent, {
+      lockResponse,
+    });
+    await assert.rejects(task, {
+      message: `Unable to read brand font digests at commit ${sha} (${reason}).`,
+    });
+    assert.deepEqual(output, {});
+    assert.deepEqual(lists, []);
+  });
+}
 
 test('daily Web source stays pinned when the event commit is newer or a run is retried', async () => {
   for (const runAttempt of [1, 2]) {
@@ -540,27 +738,41 @@ for (const [label, fields, diagnostic] of [
     'unknown error',
   ],
 ]) {
+  const sensitive = 'fixture-sensitive';
+  const error = Object.assign(new Error(sensitive), {
+    request: { headers: { authorization: sensitive } },
+    ...fields,
+    response: { data: sensitive, ...fields.response },
+  });
+
   test(`daily Web comparison reports a safe diagnostic for ${label}`, async () => {
-    const sensitive = 'fixture-sensitive';
-    const error = Object.assign(new Error(sensitive), {
-      request: { headers: { authorization: sensitive } },
-      ...fields,
-      response: { data: sensitive, ...fields.response },
-    });
     const { task, output, compare } = resolveSource(dailyEvent, {
       status: error,
     });
-    await assert.rejects(task, (failure) => {
-      assert.equal(
-        failure.message,
-        `Failed to compare daily-build commit ${dailySha} with event commit ${sha} (${diagnostic}).`,
-      );
-      assert.equal(failure.cause, undefined);
-      assert.deepEqual(Object.keys(failure), []);
-      return true;
-    });
+    await expectSafeError(
+      task,
+      `Failed to compare daily-build commit ${dailySha} with event commit ${sha} (${diagnostic}).`,
+    );
     assert.deepEqual(output, {});
     assert.equal(compare.length, 1);
+  });
+
+  test(`daily Web font requests report a safe diagnostic for ${label}`, async () => {
+    const lock = resolveDailyFonts(dailyEvent, { lockResponse: error });
+    await expectSafeError(
+      lock.task,
+      `Unable to read brand font digests at commit ${sha} (lock request failed: ${diagnostic}).`,
+    );
+    assert.deepEqual(lock.output, {});
+    assert.deepEqual(lock.lists, []);
+
+    const listing = resolveDailyFonts(dailyEvent, { artifacts: error });
+    await expectSafeError(
+      listing.task,
+      `Unable to list artifacts for daily-build run ${dailyRunId}, attempt 1 (${diagnostic}).`,
+    );
+    assert.deepEqual(listing.output, {});
+    assert.equal(listing.lists.length, 1);
   });
 }
 

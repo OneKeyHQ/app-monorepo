@@ -177,20 +177,42 @@ jobs:
             const { SOURCE_SHA: sourceSha } = process.env;
             const path = 'packages/components/src/hocs/Provider/fonts/brand.lock.json';
             const slots = ['regular', 'medium', 'semibold', 'bold'];
+
+            function requestDiagnostic(error) {
+              const networkCodes = [
+                'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+                'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+                'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
+              ];
+              const networkCode = [error?.code, error?.cause?.code, error?.cause?.cause?.code]
+                .find((code) => networkCodes.includes(code));
+              const httpStatus = error?.response?.status ?? (networkCode ? undefined : error?.status);
+              return Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
+                ? `HTTP ${httpStatus}` : networkCode || 'unknown error';
+            }
+
             async function readDigests(ref) {
-              try {
-                const { data } = await github.request('GET /repos/{owner}/{repo}/contents/{path}', { ...repo, path, ref });
-                if (data.type === 'file' && data.encoding === 'base64') {
-                  const lock = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
-                  const digests = slots.map((slot) => lock.files?.[slot]?.sha256);
-                  if (digests.every((digest) => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
-                    return digests;
-                  }
-                }
-              } catch {
-                // The API response and lock are untrusted diagnostic data.
+              const diagnostic = `Unable to read brand font digests at commit ${ref}`;
+              const response = await github.request(
+                'GET /repos/{owner}/{repo}/contents/{path}', { ...repo, path, ref },
+              ).catch((error) => {
+                throw new Error(`${diagnostic} (lock request failed: ${requestDiagnostic(error)}).`);
+              });
+              const data = response?.data;
+              if (data?.type !== 'file' || data.encoding !== 'base64' || typeof data.content !== 'string') {
+                throw new Error(`${diagnostic} (invalid lock response).`);
               }
-              throw new Error(`Unable to read brand font digests at commit ${ref}.`);
+              let lock;
+              try {
+                lock = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+              } catch {
+                throw new Error(`${diagnostic} (invalid lock JSON).`);
+              }
+              const digests = slots.map((slot) => lock?.files?.[slot]?.sha256);
+              if (!digests.every((digest) => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
+                throw new Error(`${diagnostic} (invalid lock digests).`);
+              }
+              return digests;
             }
             // Matching fonts can still be fetched when the upstream artifact has expired.
             const [sourceDigests, eventDigests] = await Promise.all([readDigests(sourceSha), readDigests(sha)]);
@@ -204,14 +226,23 @@ jobs:
             const artifacts = await github.paginate(
               'GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts',
               { ...repo, run_id: id, per_page: 100 },
-            ).catch(() => {
-              throw new Error(`Unable to list artifacts for daily-build run ${id}, attempt ${attempt}.`);
+            ).catch((error) => {
+              throw new Error(`Unable to list artifacts for daily-build run ${id}, attempt ${attempt} (${requestDiagnostic(error)}).`);
             });
-            const matches = artifacts.filter((artifact) => artifact.expired === false && name.test(artifact.name));
-            if (matches.length !== 1) {
-              throw new Error(`Expected one available encrypted font artifact for daily-build run ${id}, attempt ${attempt}.`);
+            const diagnostic = `Unable to select encrypted font artifact for daily-build run ${id}, attempt ${attempt}`;
+            if (!Array.isArray(artifacts) || artifacts.some((artifact) =>
+              typeof artifact?.name !== 'string' || typeof artifact.expired !== 'boolean')) {
+              throw new Error(`${diagnostic} (invalid artifact response).`);
             }
-            core.setOutput('artifact', matches[0].name);
+            const matches = artifacts.filter((artifact) => name.test(artifact.name));
+            const active = matches.filter((artifact) => !artifact.expired);
+            if (active.length === 0) {
+              throw new Error(`${diagnostic} (${matches.length ? 'expired' : 'missing'}).`);
+            }
+            if (active.length > 1) {
+              throw new Error(`${diagnostic} (multiple active matches).`);
+            }
+            core.setOutput('artifact', active[0].name);
             core.setOutput('run_id', id);
 
   # Fetches the licensed brand font without running repository code; build

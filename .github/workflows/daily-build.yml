@@ -20,6 +20,8 @@ jobs:
     needs: daily-build
     if: needs.daily-build.outputs.is_default_branch == 'true'
     uses: ./.github/workflows/private-fonts.yml
+    with:
+      daily_staging: true
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
