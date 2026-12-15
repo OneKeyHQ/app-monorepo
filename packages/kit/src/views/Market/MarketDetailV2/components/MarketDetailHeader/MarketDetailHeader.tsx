@@ -108,11 +108,9 @@ export function MarketDetailHeader({
   const intl = useIntl();
   const isFocused = useIsFocused();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  // The navigation bar spans the page, not the window: an iPad modal or a
-  // split-view pane is narrower than the window.
+  // The navigation bar spans the page, not the window: an iPad modal, a
+  // split-view pane or a column is narrower than the window.
   const containerWidth = useTabContainerWidth();
-  const headerBarWidth =
-    typeof containerWidth === 'number' ? containerWidth : windowWidth;
   const {
     top: safeAreaTop,
     left: safeAreaLeft,
@@ -125,9 +123,16 @@ export function MarketDetailHeader({
   const navigation = useAppNavigation();
   const {
     canFullscreen,
+    isListShown,
     isFullscreen: isDetailFullscreen,
     toggleFullscreen: toggleDetailFullscreen,
+    detailMotion,
   } = useMarketTwoColumn();
+  // The width of the column beside the market list.
+  const columnWidth = isListShown ? detailMotion?.besideListWidth : undefined;
+  const headerBarWidth =
+    columnWidth ??
+    (typeof containerWidth === 'number' ? containerWidth : windowWidth);
   const fullscreenIcon = isDetailFullscreen
     ? 'CornersCollapseCustom'
     : 'CornersExpandCustom';
@@ -314,7 +319,8 @@ export function MarketDetailHeader({
           44 -
           (showFavoriteButton ? 100 : 44) -
           (canFullscreen ? 44 : 0) -
-          32,
+          // A column has no room to spare beyond the bar's own spacing.
+          (columnWidth ? 12 : 32),
       );
 
   const renderNativeHeaderTitle = useCallback(

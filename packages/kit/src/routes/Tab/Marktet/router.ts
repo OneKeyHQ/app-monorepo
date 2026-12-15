@@ -15,6 +15,7 @@ import {
 import { createMarketDetailV2Route } from '../../../views/Market/MarketDetailV2/MarketDetailV2Route';
 import { MarketHomeLoadingFallback } from '../../../views/Market/MarketHomeV2/components/MarketHomeLoadingFallback';
 import {
+  MARKET_TWO_COLUMN_OPTIONS,
   getMarketCoveringScreenOptions,
   getMarketDetailScreenOptions,
 } from '../../../views/Market/MarketTabLayout/marketTabLayoutState';
@@ -56,7 +57,7 @@ const marketDetailScreenOptions = ({
   navigation,
 }: IMarketScreenOptionsProps): IStackNavigationOptions =>
   getMarketDetailScreenOptions({
-    isTwoColumn: getIsInPageTwoColumn(),
+    isTwoColumn: getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
     routes: navigation.getState().routes,
     routeKey: route.key,
   });
@@ -65,7 +66,7 @@ const marketCoveringScreenOptions = ({
   navigation,
 }: IMarketScreenOptionsProps): IStackNavigationOptions =>
   getMarketCoveringScreenOptions({
-    isTwoColumn: getIsInPageTwoColumn(),
+    isTwoColumn: getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
     routes: navigation.getState().routes,
     routeKey: route.key,
   });

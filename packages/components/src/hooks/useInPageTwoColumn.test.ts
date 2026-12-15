@@ -26,6 +26,19 @@ describe('isInPageTwoColumnWindow', () => {
   ])('%o → %s', (args, expected) => {
     expect(isInPageTwoColumnWindow(args)).toBe(expected);
   });
+
+  it.each([
+    [{ isIPad: true, width: 1158, height: 756 }, true], // iPad mini landscape
+    [{ isIPad: true, width: 756, height: 1158 }, true], // iPad mini portrait
+    [{ isIPad: true, width: 744, height: 1133 }, true], // the narrowest iPad
+    [{ isIPad: true, width: 743, height: 1133 }, false], // Split View / Stage Manager
+    [{ isIPad: true, width: 743, height: 600 }, false],
+    [{ isIPad: false, width: 800, height: 1200 }, false], // Android tablet
+  ])('with phone-wide columns %o → %s', (args, expected) => {
+    expect(
+      isInPageTwoColumnWindow({ ...args, allowPhoneWideColumns: true }),
+    ).toBe(expected);
+  });
 });
 
 describe('getIsInPageTwoColumn', () => {
@@ -41,4 +54,11 @@ describe('getIsInPageTwoColumn', () => {
       expect(getIsInPageTwoColumn()).toBe(expected);
     },
   );
+
+  it('splits an upright iPad only for pages that fit phone-wide columns', () => {
+    platformEnv.isNativeIOSPad = true;
+    mockWindow = { width: 756, height: 1158 };
+    expect(getIsInPageTwoColumn()).toBe(false);
+    expect(getIsInPageTwoColumn({ allowPhoneWideColumns: true })).toBe(true);
+  });
 });

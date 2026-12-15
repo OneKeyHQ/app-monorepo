@@ -7,9 +7,31 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 
+import { MarketTwoColumnContext } from '../../../MarketTabLayout/MarketTwoColumnContext';
+
 import { MarketDetailHeader } from './MarketDetailHeader';
 
+import type { IMarketDetailMotion } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import type { ShareButton } from '../TokenDetailHeader/ShareButton';
+
+// An upright iPad mini, split evenly.
+const uprightBesideList = {
+  canFullscreen: true,
+  isListShown: true,
+  isFullscreen: false,
+  toggleFullscreen: jest.fn(),
+  setChartFullscreen: jest.fn(),
+  detailMotion: {
+    progress: { value: 0 } as IMarketDetailMotion['progress'],
+    besideListWidth: 378,
+    fullWidth: 756,
+  },
+};
+const uprightFullscreen = {
+  ...uprightBesideList,
+  isListShown: false,
+  isFullscreen: true,
+};
 
 let mockWidth = 900;
 let mockHeight = 800;
@@ -541,6 +563,40 @@ describe('Market detail global navigation', () => {
       screen.getByTestId('market-detail-native-header-title').dataset.width,
     ).toBe('324');
   });
+
+  it.each([
+    // 378 - margins(40) - back(44) - full screen, star and share(144) -
+    // gaps(12); the 756pt window would have given 496.
+    { isListShown: true, titleWidth: '138' },
+    // Full screen: 756 - margins(40) - back(44) - buttons(144) - gaps(32).
+    { isListShown: false, titleWidth: '496' },
+  ])(
+    'sizes the iPad title to its column when isListShown=$isListShown',
+    ({ isListShown, titleWidth }) => {
+      mockWidth = 756;
+      mockHeight = 1158;
+      jest.replaceProperty(platformEnv, 'isWeb', false);
+      jest.replaceProperty(platformEnv, 'isNative', true);
+      jest.replaceProperty(platformEnv, 'isNativeIOS26Plus', true);
+      jest.replaceProperty(platformEnv, 'isNativeIOSPad', true);
+
+      render(
+        <MarketTwoColumnContext.Provider
+          value={isListShown ? uprightBesideList : uprightFullscreen}
+        >
+          <MarketDetailHeader />
+        </MarketTwoColumnContext.Provider>,
+      );
+
+      const headerProps = mockPageHeader.mock.calls.at(-1)?.[0] as {
+        headerTitle?: () => ReactNode;
+      };
+      render(<>{headerProps.headerTitle?.()}</>);
+      expect(
+        screen.getByTestId('market-detail-native-header-title').dataset.width,
+      ).toBe(titleWidth);
+    },
+  );
 
   it('shares the active contract address even while detail is loading', () => {
     mockWidth = 767;

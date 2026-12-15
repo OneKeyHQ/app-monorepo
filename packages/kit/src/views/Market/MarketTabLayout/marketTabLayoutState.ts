@@ -1,9 +1,18 @@
 import { useSyncExternalStore } from 'react';
 
-import type { IStackNavigationOptions } from '@onekeyhq/components';
+import type {
+  IInPageTwoColumnOptions,
+  IStackNavigationOptions,
+} from '@onekeyhq/components';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import { createInPageFullscreenStore } from '../../../components/InPageTwoColumn/createInPageFullscreenStore';
+
+// The list and the detail are both phone pages, so an iPad held upright shows
+// them side by side like one in landscape.
+export const MARKET_TWO_COLUMN_OPTIONS: IInPageTwoColumnOptions = {
+  allowPhoneWideColumns: true,
+};
 
 // The list and the detail beside it split the window evenly.
 export function getMarketSideListWidth(windowWidth: number): number {

@@ -19,6 +19,7 @@ import { MarketListWidthContext } from '../../../components/NativePerpsMarketLis
 import { MarketHomeLoadingFallback } from '../MarketHomeV2/components/MarketHomeLoadingFallback';
 
 import {
+  MARKET_TWO_COLUMN_OPTIONS,
   getMarketSideListWidth,
   getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
@@ -89,14 +90,14 @@ function useIsLeavingMarketColumns(
 
 // iPad only. The market home lies below the tab's screens, so one list stays
 // through everything that opens over it or beside it, and through a rotation.
-// In landscape a token detail opened from the home slides in beside the list,
-// and can take the whole width.
+// A token detail opened from the home slides in beside the list, and can take
+// the whole width. A window too narrow for two phones shows one page at a time.
 export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,
   descriptors,
   children,
 }) => {
-  const isTwoColumn = useIsInPageTwoColumn();
+  const isTwoColumn = useIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS);
   const { width: windowWidth } = useWindowDimensions();
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
