@@ -24157,6 +24157,8 @@
     "packages/kit/src/routes/Tab/ReferFriends/router.ts": 12279,
     "packages/kit/src/routes/Tab/RootTabLoadingFallback.tsx": 13813,
     "packages/kit/src/routes/Tab/Swap/router.ts": 5160,
+    "packages/kit/src/routes/Tab/iPadTabLayouts.ios.ts": 3198,
+    "packages/kit/src/routes/Tab/iPadTabLayouts.ts": 3417,
     "packages/kit/src/routes/Tab/preloadConfig.ts": 15511,
     "packages/kit/src/routes/Tab/preloadPolicy.native.ts": 12257,
     "packages/kit/src/routes/Tab/preloadPolicyResolver.ts": 731,

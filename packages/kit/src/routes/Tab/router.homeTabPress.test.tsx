@@ -49,15 +49,6 @@ jest.mock(
 jest.mock('../../views/Home/router', () => ({ homeRouters: [] }));
 jest.mock('../../views/Perp/router', () => ({ perpRouters: [] }));
 jest.mock('../../views/PerpTrade/router', () => ({ perpTradeRouters: [] }));
-jest.mock(
-  '../../views/Market/MarketTabLayout/MarketTabNavigatorLayout',
-  () => ({
-    MarketTabNavigatorLayout: () => null,
-  }),
-);
-jest.mock('../../views/Perp/PerpTabLayout/PerpTabNavigatorLayout', () => ({
-  PerpTabNavigatorLayout: () => null,
-}));
 jest.mock('./DeviceManagement/router', () => ({ deviceManagementRouters: [] }));
 jest.mock('./Discovery/router', () => ({ discoveryRouters: [] }));
 jest.mock('./Earn/router', () => ({ earnRouters: [] }));

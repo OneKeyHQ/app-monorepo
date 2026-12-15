@@ -21,14 +21,16 @@ import {
   urlAccountNavigation,
 } from '../../views/Home/pages/urlAccount/urlAccountUtils';
 import { homeRouters } from '../../views/Home/router';
-import { MarketTabNavigatorLayout } from '../../views/Market/MarketTabLayout/MarketTabNavigatorLayout';
-import { PerpTabNavigatorLayout } from '../../views/Perp/PerpTabLayout/PerpTabNavigatorLayout';
 import { perpRouters } from '../../views/Perp/router';
 import { perpTradeRouters as perpWebviewRouters } from '../../views/PerpTrade/router';
 
 import { deviceManagementRouters } from './DeviceManagement/router';
 import { discoveryRouters } from './Discovery/router';
 import { earnRouters } from './Earn/router';
+import {
+  MarketTabNavigatorLayout,
+  PerpTabNavigatorLayout,
+} from './iPadTabLayouts';
 import { marketRouters } from './Marktet/router';
 import { multiTabBrowserRouters } from './MultiTabBrowser/router';
 import { referFriendsRouters } from './ReferFriends/router';
