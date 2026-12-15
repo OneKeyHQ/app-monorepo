@@ -1574,22 +1574,26 @@ function PerpOrderBookLadder({
             )
           }
           loadingBody={
-            <OrderBookMobile
-              displayMode={mobileDisplayMode}
-              onDisplayModeChange={setMobileDisplayMode}
-              symbol={activeTradeInstrument.coin}
-              bids={[]}
-              asks={[]}
-              maxLevelsPerSide={mobileMaxLevelsPerSide}
-              selectedTickOption={selectedTickOption}
-              onTickOptionChange={handleTickOptionChange}
-              tickOptions={tickOptions}
-              showTickSelector
-              priceDecimals={priceDecimals}
-              sizeDecimals={sizeDecimals}
-              onSelectLevel={undefined}
-              variant="mobileVertical"
-            />
+            // Same wrapper as the ready body, so switching between the two
+            // keeps the OrderBookMobile instance instead of remounting it.
+            <PerpsCensusProfiler id="orderBook.ladderBody">
+              <OrderBookMobile
+                displayMode={mobileDisplayMode}
+                onDisplayModeChange={setMobileDisplayMode}
+                symbol={activeTradeInstrument.coin}
+                bids={[]}
+                asks={[]}
+                maxLevelsPerSide={mobileMaxLevelsPerSide}
+                selectedTickOption={selectedTickOption}
+                onTickOptionChange={handleTickOptionChange}
+                tickOptions={tickOptions}
+                showTickSelector
+                priceDecimals={priceDecimals}
+                sizeDecimals={sizeDecimals}
+                onSelectLevel={undefined}
+                variant="mobileVertical"
+              />
+            </PerpsCensusProfiler>
           }
           readyBody={
             visibleL2Book ? (

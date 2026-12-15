@@ -349,8 +349,8 @@ export function PerpMobileLayout() {
     getMobileInfoPanelTab(tradeRouteViewState.infoPanelTab),
   );
   const [refreshing, setRefreshing] = useState(false);
-  // Positions and open orders keep local state (chase guards, page, size
-  // unit); once shown they stay mounted and hide with display instead.
+  // The panels keep local state (chase guards, page, size unit, loaded spot
+  // metadata); once shown they stay mounted and hide with display instead.
   const visitedTabs = useVisitedTabs(activeTab);
   const layoutRectsRef = useRef<
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
@@ -583,8 +583,9 @@ export function PerpMobileLayout() {
                 </PerpsCensusProfiler>
               </YStack>
             ) : null}
-            {activeTab === ETabName.Balances ? (
+            {visitedTabs.has(ETabName.Balances) ? (
               <YStack
+                display={activeTab === ETabName.Balances ? 'flex' : 'none'}
                 flex={1}
                 onLayout={(event) => handleTraceLayout('balancesPanel', event)}
               >
