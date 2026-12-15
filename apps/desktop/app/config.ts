@@ -1,8 +1,5 @@
 import { EDesktopIpcChannel } from '@onekeyhq/shared/src/consts/desktopIpcChannels';
 
-import type { Contexts } from '@sentry/core';
-import type { Systeminformation } from 'systeminformation';
-
 export const WALLET_SHELL_PRELOAD_ARGUMENT = '--onekey-wallet-shell';
 
 export const cspRules = [
@@ -19,13 +16,6 @@ export const cspRules = [
   "base-uri 'self'",
   "form-action 'self'",
 ];
-
-export type IDesktopSystemInfo = {
-  system: Systeminformation.SystemData;
-  cpu: Systeminformation.CpuData;
-  os: Systeminformation.OsData;
-  sentryContexts: Contexts | undefined;
-};
 
 export type IDesktopIAPGetProductsParams = {
   productIDs: string[];
