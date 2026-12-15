@@ -21,6 +21,9 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EHomeTab } from '@onekeyhq/shared/types';
 
+const IPAD_BUTTONS_WIDTH = { w: 280 } as const;
+const BUTTONS_WIDTH = { w: '100%', $gtMd: { w: 280 } } as const;
+
 function NotBackedUp() {
   const intl = useIntl();
   const {
@@ -114,7 +117,11 @@ function NotBackedUp() {
         </SizableText>
       </YStack>
 
-      <YStack gap="$4" w="100%" $gtMd={{ w: 280 }}>
+      <YStack
+        gap="$4"
+        // iPad media queries never reach `$gtMd`, so it needs the width directly.
+        {...(platformEnv.isNativeIOSPad ? IPAD_BUTTONS_WIDTH : BUTTONS_WIDTH)}
+      >
         <Button
           variant="primary"
           size="large"
