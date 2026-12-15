@@ -26,6 +26,7 @@ import {
   getExpandTabHashPath,
   isExpandTabTradingPath,
 } from '@onekeyhq/shared/src/utils/extensionExpandTabLookup';
+import { getEarnExpandTabRequest } from '@onekeyhq/shared/src/utils/extensionExpandTabTargets';
 import { getExtensionIndexHtml } from '@onekeyhq/shared/src/utils/extUtils';
 import { marketTokenPreviewRouteConfig } from '@onekeyhq/shared/src/utils/marketTokenPreviewRoute';
 import type { IScreenPathConfig } from '@onekeyhq/shared/src/utils/routeUtils';
@@ -185,7 +186,7 @@ const onGetStateFromPath = (path: string, options?: any) => {
 };
 
 const useBuildLinking = () => {
-  const initialTradingHashSyncComplete = useRef(false);
+  const initialExpandTabHashSyncComplete = useRef(false);
   const routes = useRootRouter();
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
   const linking = useMemo<
@@ -221,12 +222,15 @@ const useBuildLinking = () => {
       getPathFromState(state, options) {
         if (
           platformEnv.isExtensionUiExpandTab &&
-          !initialTradingHashSyncComplete.current
+          !initialExpandTabHashSyncComplete.current
         ) {
           const { hash } = globalThis.location;
-          if (isExpandTabTradingPath(getExpandTabHashPath(hash))) {
+          if (
+            isExpandTabTradingPath(getExpandTabHashPath(hash)) ||
+            getEarnExpandTabRequest(hash.slice(1))
+          ) {
             // Linking can sync the initial navigation state before onReady.
-            // Keep a newer trading hash available for the startup check.
+            // Keep a newer handoff hash available for the startup check.
             return `${extHtmlFileUrl}${hash}`;
           }
         }
@@ -332,7 +336,7 @@ const useBuildLinking = () => {
 
   const onReady = useExtensionTradingHashNavigation(
     linking.config,
-    initialTradingHashSyncComplete,
+    initialExpandTabHashSyncComplete,
   );
   return { linking, onReady };
 };

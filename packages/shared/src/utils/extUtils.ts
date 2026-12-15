@@ -19,6 +19,11 @@ import {
   isExpandTabTradingPath,
   isExpandedWalletTab,
 } from './extensionExpandTabLookup';
+import {
+  getEarnExpandTabRequest,
+  getWalletExpandTabIdentity,
+  isWalletExpandTabTarget,
+} from './extensionExpandTabTargets';
 import { generateUUID } from './miscUtils';
 import { buildModalRouteParams } from './routeUtils';
 
@@ -75,10 +80,17 @@ function buildExtRouteUrl(
   return chrome.runtime.getURL(`/${htmlFile}${hash}`);
 }
 
-async function getTabById(tabId: number): Promise<chrome.tabs.Tab | undefined> {
+function getTabById(
+  tabId: number,
+  onUnexpectedError?: () => void,
+): Promise<chrome.tabs.Tab | undefined> {
   return new Promise((resolve) => {
     chrome.tabs.get(tabId, (tab) => {
-      resolve(chrome.runtime.lastError ? undefined : tab);
+      const lastError = chrome.runtime.lastError;
+      if (lastError && !lastError.message?.startsWith('No tab with id:')) {
+        onUnexpectedError?.();
+      }
+      resolve(lastError ? undefined : tab);
     });
   });
 }
@@ -317,21 +329,34 @@ async function openExpandedTabUrl(
     });
   }
 
+  let tab: chrome.tabs.Tab | undefined;
   try {
-    const tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
+    tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
       chrome.tabs.create({ url }, (createdTab) => {
         resolve(chrome.runtime.lastError ? undefined : createdTab);
       });
     });
-    if (tab) return { tab, reused: false };
   } catch {
-    // Report synchronous API failures through the same fixed diagnostic.
+    throw new OneKeyLocalError('Failed to create extension expand tab');
+  } finally {
+    if (!tab) {
+      defaultLogger.app.router.extensionExpandTabFallback({
+        step: 'create',
+        reason: 'tab-create-failed',
+      });
+    }
   }
-  defaultLogger.app.router.extensionExpandTabFallback({
-    step: 'create',
-    reason: 'tab-create-failed',
-  });
-  return undefined;
+  return tab ? { tab, reused: false } : undefined;
+}
+
+function isDedicatedRootHandoff(hash: string) {
+  if (!hash.startsWith('#/?')) return false;
+  const params = new URLSearchParams(hash.slice(3));
+  return (
+    params.has(EXT_ONEKEY_ID_AUTH_FLOW_PARAM) ||
+    params.has(PRIME_SUBSCRIPTION_EXT_HANDOFF_QUERY) ||
+    params.has(PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY)
+  );
 }
 
 async function getWalletExpandTabReuse(
@@ -340,7 +365,16 @@ async function getWalletExpandTabReuse(
   expandPageUrl: string,
 ) {
   if (tabId === undefined) return {};
-  const tab = await getTabById(tabId).catch(() => undefined);
+  const reportWalletQueryFailure = () => {
+    defaultLogger.app.router.extensionExpandTabFallback({
+      step: 'lookup',
+      reason: 'wallet-tab-query-failed',
+    });
+  };
+  const tab = await getTabById(tabId, reportWalletQueryFailure).catch(() => {
+    reportWalletQueryFailure();
+    return undefined;
+  });
   if (tab?.id !== tabId) return {};
   if (tab.url && tab.url.split(/[?#]/, 1)[0] !== expandPageUrl) return {};
   if (tab.pendingUrl === url) return { tabId, activateOnly: true };
@@ -350,24 +384,41 @@ async function getWalletExpandTabReuse(
 
   // These handoffs have their own hashchange consumers and parameter checks.
   const hash = url.slice(expandPageUrl.length);
-  if (hash.startsWith('#/?')) {
-    const params = new URLSearchParams(hash.slice(3));
-    if (
-      params.has(EXT_ONEKEY_ID_AUTH_FLOW_PARAM) ||
-      params.has(PRIME_SUBSCRIPTION_EXT_HANDOFF_QUERY) ||
-      params.has(PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY)
-    ) {
-      return { tabId };
-    }
-  }
+  if (isDedicatedRootHandoff(hash)) return { tabId };
   const marketDetailHash = /^#\/market\/(token|stock)\/[^/?]+/;
   if (marketDetailHash.test(hash) && marketDetailHash.test(currentHash)) {
     return { tabId };
   }
+
+  const path = getExpandTabHashPath(hash);
+  const walletTarget = path.slice(1);
+  if (isWalletExpandTabTarget(walletTarget)) {
+    const query = new URLSearchParams(hash.slice(path.length + 1));
+    const identity = getWalletExpandTabIdentity(query);
+    return identity !== undefined &&
+      (await isExpandedWalletTab(tabId, walletTarget, identity))
+      ? { tabId, activateOnly: true }
+      : {};
+  }
+
+  const earn = getEarnExpandTabRequest(hash.slice(1));
+  if (earn) {
+    if (
+      isDedicatedRootHandoff(currentHash) ||
+      marketDetailHash.test(currentHash)
+    ) {
+      return {};
+    }
+    return (await isExpandedWalletTab(tabId, 'earn', earn.identity))
+      ? { tabId, activateOnly: tab.url === url }
+      : {};
+  }
+
   if (
     (hash !== '#/' && tab.url === url) ||
-    ((tab.url === expandPageUrl || tab.url === `${expandPageUrl}#/`) &&
-      (await isExpandedWalletTab(tabId, hash)))
+    (hash === '#/' &&
+      (tab.url === expandPageUrl || tab.url === `${expandPageUrl}#/`) &&
+      (await isExpandedWalletTab(tabId, 'idle')))
   ) {
     return { tabId, activateOnly: true };
   }
@@ -394,9 +445,9 @@ async function openExpandTabOnce(routeInfo: IOpenUrlRouteInfo) {
     : (expandTabId ?? reservation);
   const reuse = await getWalletExpandTabReuse(walletTabId, url, expandPageUrl);
   const tab = (await openExpandedTabUrl(url, reuse))?.tab;
-  expandTabId = tab?.id;
-  if (isExpandTabId(expandTabId) && targeted) {
-    await rememberWalletExpandTab(expandTabId);
+  if (isExpandTabId(tab?.id)) {
+    expandTabId = tab.id;
+    if (targeted) await rememberWalletExpandTab(tab.id);
   }
   return tab;
 }

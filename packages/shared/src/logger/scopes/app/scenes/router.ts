@@ -51,7 +51,8 @@ export class RouterScene extends BaseScene {
             | 'context-query-failed'
             | 'renderer-message-failed'
             | 'renderer-tab-query-failed'
-            | 'renderer-tab-id-invalid';
+            | 'renderer-tab-id-invalid'
+            | 'wallet-tab-query-failed';
         }
       | {
           step: 'wallet-reservation';

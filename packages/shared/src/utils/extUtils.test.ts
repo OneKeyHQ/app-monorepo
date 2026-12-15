@@ -97,6 +97,15 @@ function connectLookupRenderers(listeners: IConnectListener[]) {
   };
 }
 
+function withRuntimeError(message: string, callback: () => void) {
+  Object.assign(chrome.runtime, { lastError: { message } });
+  try {
+    callback();
+  } finally {
+    Reflect.deleteProperty(chrome.runtime, 'lastError');
+  }
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockUuid = 0;
@@ -215,8 +224,21 @@ describe('expand tab trading navigation', () => {
     });
   }
 
+  function respondToWallet(identity: string, id = 23) {
+    sendMessage.mockResolvedValueOnce({ id, identity });
+  }
+
   beforeEach(() => {
     restartWorker();
+    [
+      getContexts,
+      getTab,
+      updateTab,
+      createTab,
+      getWindow,
+      updateWindow,
+    ].forEach((mock) => mock.mockReset());
+    sendMessage.mockReset().mockResolvedValue(undefined);
     getWindow.mockImplementation((_id, callback) =>
       callback({ state: 'minimized' }),
     );
@@ -227,14 +249,19 @@ describe('expand tab trading navigation', () => {
         getURL: (path: string) => origin + path,
         getContexts,
         sendMessage,
-        connect: () => ({
-          onDisconnect: { addListener: jest.fn() },
-          onMessage: { addListener: jest.fn() },
-          postMessage: () => {
-            throw new OneKeyLocalError('No receiver');
-          },
-          disconnect: jest.fn(),
-        }),
+        connect: () => {
+          const onDisconnect = jest.fn<void, [() => void]>();
+          return {
+            onDisconnect: { addListener: onDisconnect },
+            onMessage: { addListener: jest.fn() },
+            postMessage: () =>
+              withRuntimeError(
+                'Could not establish connection. Receiving end does not exist.',
+                () => onDisconnect.mock.lastCall?.[0](),
+              ),
+            disconnect: jest.fn(),
+          };
+        },
       },
       tabs: {
         get: getTab,
@@ -604,6 +631,7 @@ describe('expand tab trading navigation', () => {
       );
       expect(sendMessage).not.toHaveBeenCalled();
       expect(updateTab).not.toHaveBeenCalled();
+      respondToWallet('');
       await expect(openExpandTab({ path: '/approval-list' })).resolves.toBe(
         walletTab,
       );
@@ -662,6 +690,185 @@ describe('expand tab trading navigation', () => {
     },
   );
 
+  describe.each(['approval-list', 'bulk-send-addresses', 'dust-sweep'])(
+    '%s handoff identity',
+    (candidate) => {
+      const path = `/${candidate}`;
+      const detail =
+        candidate === 'bulk-send-addresses'
+          ? { bulkSendMode: 'OneToMany' }
+          : { walletId: 'wallet-one' };
+      const params = {
+        networkId: 'evm--1',
+        ...detail,
+        accountId: 'account-one',
+      };
+      const identity = new URLSearchParams(Object.entries(params));
+      identity.sort();
+
+      it.each([
+        ['full hash', false, true],
+        ['hidden query', true, true],
+        ['root hash', true, true],
+        ['bare root', false, true],
+        ['different params', true, false],
+        ['unconfirmed params', true, false],
+      ] as const)(
+        'handles %s (worker restart: %s)',
+        async (state, restart, reused) => {
+          const url = `${expandPage}#${path}?${identity}`;
+          const wallet = { id: 23, windowId, url };
+          const opened = { id: 24, windowId };
+          createTab
+            .mockImplementationOnce((_options, callback) => callback(wallet))
+            .mockImplementationOnce((_options, callback) => callback(opened));
+          await expect(
+            openExpandTab({ path, params: Object.fromEntries(identity) }),
+          ).resolves.toBe(wallet);
+          if (restart) restartWorker();
+
+          const visibleUrls = {
+            'bare root': expandPage,
+            'root hash': `${expandPage}#/`,
+            'hidden query': `${expandPage}#${path}`,
+            'full hash': url,
+            'different params': url,
+            'unconfirmed params': url,
+          };
+          getTab.mockImplementationOnce((_id, callback) =>
+            callback({ ...wallet, url: visibleUrls[state] }),
+          );
+          if (state === 'different params') {
+            respondToWallet(
+              candidate === 'bulk-send-addresses'
+                ? identity.toString().replace('OneToMany', 'ManyToOne')
+                : identity.toString().replace('account-one', 'account-two'),
+            );
+          } else if (reused) {
+            respondToWallet(identity.toString());
+            updateTab.mockImplementationOnce((_id, _options, callback) =>
+              callback(wallet),
+            );
+          }
+
+          await expect(openExpandTab({ path, params })).resolves.toBe(
+            reused ? wallet : opened,
+          );
+          expect(sendMessage.mock.calls).toEqual([
+            [
+              {
+                type: lookup,
+                candidate,
+                tabIds: [wallet.id],
+                walletTabId: undefined,
+              },
+            ],
+          ]);
+          expect(
+            updateTab.mock.calls.map(([id, options]) => [id, options]),
+          ).toEqual(reused ? [[wallet.id, { active: true }]] : []);
+          expect(updateWindow).toHaveBeenCalledTimes(reused ? 1 : 0);
+          expect(createTab).toHaveBeenCalledTimes(reused ? 1 : 2);
+          expect(mockFallback).not.toHaveBeenCalled();
+        },
+      );
+    },
+  );
+
+  it.each([
+    ['/defi', 'openCategory=stable'],
+    ['/defi', 'earnNetworkId=evm--1&earnSymbol=USDC'],
+    ['/earn/ethereum/USDC/morpho', 'vault=vault-one'],
+    [
+      '/borrow/evm--1/USDC/aave',
+      'marketAddress=market-one&reserveAddress=reserve-one',
+    ],
+  ])(
+    'reuses a mounted %s request and forwards the new openAt (%s)',
+    async (path, stableParams) => {
+      const params = Object.fromEntries(new URLSearchParams(stableParams));
+      const original = {
+        id: 23,
+        windowId,
+        url: `${expandPage}#${path}?${stableParams}&openAt=1`,
+      };
+      const refreshed = {
+        ...original,
+        url: `${expandPage}#${path}?openAt=2&${stableParams}`,
+      };
+      createTab.mockImplementationOnce((_options, callback) =>
+        callback(original),
+      );
+      await expect(
+        openExpandTab({ path, params: { ...params, openAt: '1' } }),
+      ).resolves.toBe(original);
+      restartWorker();
+      getTab.mockImplementationOnce((_id, callback) =>
+        callback({ ...original, url: expandPage }),
+      );
+      respondToWallet(`${path}?${stableParams}`);
+      updateTab.mockImplementationOnce((_id, _options, callback) =>
+        callback(refreshed),
+      );
+      await expect(
+        openExpandTab({ path, params: { openAt: '2', ...params } }),
+      ).resolves.toBe(refreshed);
+
+      expect(sendMessage.mock.calls).toEqual([
+        [
+          {
+            type: lookup,
+            candidate: 'earn',
+            tabIds: [original.id],
+            walletTabId: undefined,
+          },
+        ],
+      ]);
+      expect(createTab).toHaveBeenCalledTimes(1);
+      expect(updateTab).toHaveBeenCalledWith(
+        original.id,
+        { active: true, url: refreshed.url },
+        expect.any(Function),
+      );
+    },
+  );
+
+  it.each([
+    ['different vault', undefined, undefined, true],
+    ['pending document', undefined, '/defi', false],
+    ['OneKey ID handoff', '/?oneKeyIdAuthFlow=login', undefined, false],
+    ['Prime handoff', '/?prime_card_checkout=P1M', undefined, false],
+    ['market detail', '/market/stock/example-stock', undefined, false],
+  ] as const)(
+    'keeps a separate Earn tab for a %s',
+    async (_state, visiblePath, pendingPath, queriesRenderer) => {
+      const path = '/earn/ethereum/USDC/morpho';
+      const original = {
+        id: 23,
+        windowId,
+        url: `${expandPage}#${visiblePath ?? `${path}?vault=old&openAt=1`}`,
+      };
+      const opened = { id: 24, windowId };
+      mockValues[walletReservationKey] = original.id;
+      getTab.mockImplementationOnce((_id, callback) =>
+        callback({
+          ...original,
+          pendingUrl: pendingPath ? `${expandPage}#${pendingPath}` : undefined,
+        }),
+      );
+      if (queriesRenderer) respondToWallet(`${path}?vault=old`);
+      createTab.mockImplementationOnce((_options, callback) =>
+        callback(opened),
+      );
+
+      await expect(
+        openExpandTab({ path, params: { vault: 'new', openAt: '2' } }),
+      ).resolves.toBe(opened);
+      expect(updateTab).not.toHaveBeenCalled();
+      expect(sendMessage).toHaveBeenCalledTimes(queriesRenderer ? 1 : 0);
+    },
+  );
+
   it.each([
     'same target',
     'closed during update',
@@ -694,6 +901,9 @@ describe('expand tab trading navigation', () => {
       createTab.mockImplementationOnce((_options, callback) =>
         callback(replacement),
       );
+    }
+    if (state === 'same target' || state === 'closed during update') {
+      respondToWallet('networkId=evm--1');
     }
     if (state === 'closed during update') {
       updateTab.mockImplementationOnce((_id, _options, callback) => {
@@ -759,6 +969,7 @@ describe('expand tab trading navigation', () => {
         );
       }
 
+      respondToWallet('');
       await expect(openExpandTab({ path: '/approval-list' })).resolves.toBe(
         activated,
       );
@@ -904,6 +1115,142 @@ describe('expand tab trading navigation', () => {
     ]);
   });
 
+  it.each(['direct create', 'after failed activation'])(
+    'rejects a synchronous create failure %s and lets the next request reuse the reservation',
+    async (stage) => {
+      const wallet = { id: 23, windowId, url: `${expandPage}#/approval-list` };
+      mockValues[walletReservationKey] = wallet.id;
+      getTab.mockImplementationOnce((_id, callback) => callback(wallet));
+      if (stage === 'after failed activation') {
+        respondToWallet('');
+        updateTab.mockImplementationOnce((_id, _options, callback) =>
+          withRuntimeError('No tab with id: 23.', () => callback()),
+        );
+      }
+      createTab.mockImplementationOnce(() => {
+        throw new OneKeyLocalError('Private create detail');
+      });
+
+      await expect(
+        openExpandTab({
+          path: stage === 'direct create' ? '/dust-sweep' : '/approval-list',
+        }),
+      ).rejects.toThrow('Failed to create extension expand tab');
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockValues[walletReservationKey]).toBe(wallet.id);
+      expect(mockFallback.mock.calls).toEqual([
+        ...(stage === 'after failed activation'
+          ? [[{ step: 'activate', reason: 'tab-closed' }]]
+          : []),
+        [{ step: 'create', reason: 'tab-create-failed' }],
+      ]);
+
+      getTab.mockImplementationOnce((_id, callback) => callback(wallet));
+      respondToWallet('');
+      updateTab.mockImplementationOnce((_id, _options, callback) =>
+        callback(wallet),
+      );
+      await expect(openExpandTab({ path: '/approval-list' })).resolves.toBe(
+        wallet,
+      );
+      expect(createTab).toHaveBeenCalledTimes(1);
+      expect(mockValues[walletReservationKey]).toBe(wallet.id);
+    },
+  );
+
+  it.each(['synchronous error', 'unexpected lastError', 'closed tab'])(
+    'diagnoses failed wallet tab queries and allows retry (%s)',
+    async (failure) => {
+      mockValues[walletReservationKey] = 23;
+      const replacement = {
+        id: 24,
+        windowId,
+        url: `${expandPage}#/dust-sweep`,
+      };
+      getTab.mockImplementationOnce((_id, callback) => {
+        if (failure === 'synchronous error')
+          throw new OneKeyLocalError('Private query detail');
+        withRuntimeError(
+          failure === 'closed tab'
+            ? 'No tab with id: 23.'
+            : 'Private API detail',
+          () => callback(),
+        );
+      });
+      createTab.mockImplementationOnce((_options, callback) =>
+        callback(replacement),
+      );
+      await expect(openExpandTab({ path: '/dust-sweep' })).resolves.toBe(
+        replacement,
+      );
+      expect(mockFallback.mock.calls).toEqual(
+        failure === 'closed tab'
+          ? []
+          : [[{ step: 'lookup', reason: 'wallet-tab-query-failed' }]],
+      );
+      expect(sendMessage).not.toHaveBeenCalled();
+
+      getTab.mockImplementationOnce((_id, callback) => callback(replacement));
+      respondToWallet('', replacement.id);
+      updateTab.mockImplementationOnce((_id, _options, callback) =>
+        callback(replacement),
+      );
+      await expect(openExpandTab({ path: '/dust-sweep' })).resolves.toBe(
+        replacement,
+      );
+      expect(createTab).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['fallback candidate', 'both candidates fail'])(
+    'diagnoses port send exceptions once per lookup (%s)',
+    async (state) => {
+      getContexts
+        .mockResolvedValueOnce([idleTab])
+        .mockResolvedValueOnce([idleTab]);
+      const postMessage = jest.fn(() => {
+        throw new OneKeyLocalError('Private port detail');
+      });
+      const disconnect = jest.fn();
+      const connect = jest.fn(() => ({
+        onDisconnect: { addListener: jest.fn() },
+        onMessage: { addListener: jest.fn() },
+        postMessage,
+        disconnect,
+      }));
+      Object.assign(chrome.runtime, { connect });
+      if (state === 'fallback candidate') {
+        sendMessage.mockResolvedValueOnce(undefined).mockResolvedValueOnce(23);
+        updateTab.mockImplementationOnce((_id, _options, callback) =>
+          callback(selectedTab),
+        );
+      } else {
+        createTab.mockImplementationOnce((_options, callback) =>
+          callback(selectedTab),
+        );
+      }
+      await expect(openExpandTab({ path: '/market' })).resolves.toBe(
+        selectedTab,
+      );
+      const ports = state === 'fallback candidate' ? 1 : 2;
+      expect(postMessage).toHaveBeenCalledTimes(ports);
+      expect(disconnect).toHaveBeenCalledTimes(ports);
+      expect(mockFallback.mock.calls).toEqual([
+        [{ step: 'lookup', reason: 'renderer-message-failed' }],
+      ]);
+
+      sendMessage.mockResolvedValueOnce(23);
+      updateTab.mockImplementationOnce((_id, _options, callback) =>
+        callback(selectedTab),
+      );
+      await expect(openExpandTab({ path: '/perps' })).resolves.toBe(
+        selectedTab,
+      );
+      expect(connect).toHaveBeenCalledTimes(ports);
+      expect(mockFallback).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each([
     ['contexts', false],
     ['contexts', true],
@@ -916,7 +1263,9 @@ describe('expand tab trading navigation', () => {
         id: number;
         windowId: number;
         url: string;
-        candidate?: 'trading' | 'idle' | 'approval-list';
+        candidate?: ReturnType<
+          Parameters<ILookup['registerExpandedTabCandidate']>[0]
+        >;
         listener?: ILookupListener;
       };
 
@@ -967,7 +1316,10 @@ describe('expand tab trading navigation', () => {
             id: nextTabId,
             windowId,
             url,
-            candidate: url === approvalUrl ? 'approval-list' : 'trading',
+            candidate:
+              url === approvalUrl
+                ? { candidate: 'approval-list', identity: '' }
+                : 'trading',
           };
           nextTabId += 1;
           tabs.set(tab.id, tab);
@@ -996,7 +1348,10 @@ describe('expand tab trading navigation', () => {
           expect(first?.id).toBe(walletFirst ? walletId : tradingId);
           expect(second?.id).toBe(walletFirst ? tradingId : walletId);
           expect(tabs.get(walletId)?.url).toBe(expectedWalletUrl);
-          expect(tabs.get(walletId)?.candidate).toBe('approval-list');
+          expect(tabs.get(walletId)?.candidate).toEqual({
+            candidate: 'approval-list',
+            identity: '',
+          });
           // The approvals modal can be active even when linking shows the root.
           const approvalTab = tabs.get(walletId);
           if (approvalTab) approvalTab.url = expandPage;

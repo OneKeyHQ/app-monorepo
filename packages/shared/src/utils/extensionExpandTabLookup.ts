@@ -1,12 +1,20 @@
 import { defaultLogger } from '../logger/logger';
 
+import { isWalletExpandTabTarget } from './extensionExpandTabTargets';
+
+import type { IWalletExpandTabTarget } from './extensionExpandTabTargets';
+
 const EXPANDED_TAB_LOOKUP = 'ONEKEY_EXPANDED_TAB_LOOKUP';
 const EXPANDED_TAB_LOOKUP_RETRY_MS = 200;
-type IWalletTabCandidate =
-  | 'approval-list'
-  | 'bulk-send-addresses'
-  | 'dust-sweep';
-type IExpandTabCandidate = 'trading' | 'idle' | IWalletTabCandidate;
+const NO_RECEIVER =
+  'Could not establish connection. Receiving end does not exist.';
+const NO_RESPONSE = 'The message port closed before a response was received.';
+type ITargetedExpandTabCandidate = IWalletExpandTabTarget | 'earn';
+type IExpandTabCandidate = 'trading' | 'idle' | ITargetedExpandTabCandidate;
+type IExpandTabCandidateState =
+  | 'trading'
+  | 'idle'
+  | { candidate: ITargetedExpandTabCandidate; identity: string };
 export type IWalletExpandTabReservation = number | undefined | 'unavailable';
 
 type IExpandTabLookupRequest = {
@@ -16,13 +24,13 @@ type IExpandTabLookupRequest = {
   walletTabId?: number;
 };
 
-let readCandidate: (() => IExpandTabCandidate | undefined) | undefined;
+let readCandidate: (() => IExpandTabCandidateState | undefined) | undefined;
 let rendererTabId: number | undefined;
 let rendererTabQuery: Promise<number | undefined> | undefined;
 let lookupInstalled = false;
 
 export function registerExpandedTabCandidate(
-  read: () => IExpandTabCandidate | undefined,
+  read: () => IExpandTabCandidateState | undefined,
 ) {
   readCandidate = read;
   return () => {
@@ -44,16 +52,6 @@ export function getExpandTabHashPath(hash: string) {
   return hash.slice(1).split('?')[0];
 }
 
-function isWalletTabCandidate(
-  candidate: unknown,
-): candidate is IWalletTabCandidate {
-  return (
-    candidate === 'approval-list' ||
-    candidate === 'bulk-send-addresses' ||
-    candidate === 'dust-sweep'
-  );
-}
-
 function isLookupRequest(message: unknown): message is IExpandTabLookupRequest {
   if (!message || typeof message !== 'object') return false;
   const request = message as Partial<IExpandTabLookupRequest>;
@@ -62,7 +60,8 @@ function isLookupRequest(message: unknown): message is IExpandTabLookupRequest {
     (request.candidate === 'trading' ||
       request.candidate === 'idle' ||
       (request.tabIds?.length === 1 &&
-        isWalletTabCandidate(request.candidate))) &&
+        (request.candidate === 'earn' ||
+          isWalletExpandTabTarget(request.candidate)))) &&
     (request.walletTabId === undefined || isExpandTabId(request.walletTabId)) &&
     (request.tabIds === undefined ||
       (Array.isArray(request.tabIds) && request.tabIds.every(isExpandTabId)))
@@ -118,6 +117,20 @@ function isEligibleTabId(
   );
 }
 
+function getLookupResponse(id: unknown, request: IExpandTabLookupRequest) {
+  if (!isEligibleTabId(id, request)) return undefined;
+  const candidate = getCandidate();
+  if (typeof candidate === 'object') {
+    if (candidate.candidate === request.candidate) {
+      // The identity goes only to the requester, never in the broadcast query.
+      return { id, identity: candidate.identity };
+    }
+  } else if (candidate === request.candidate) {
+    return id;
+  }
+  return undefined;
+}
+
 export async function setupExpandedTabLookup() {
   if (lookupInstalled) return;
   lookupInstalled = true;
@@ -127,11 +140,10 @@ export async function setupExpandedTabLookup() {
       if (
         sender.id === chrome.runtime.id &&
         !sender.tab &&
-        isLookupRequest(message) &&
-        isEligibleTabId(rendererTabId, message) &&
-        message.candidate === getCandidate()
+        isLookupRequest(message)
       ) {
-        sendResponse(rendererTabId);
+        const response = getLookupResponse(rendererTabId, message);
+        if (response !== undefined) sendResponse(response);
       }
     },
   );
@@ -151,18 +163,18 @@ export async function setupExpandedTabLookup() {
       disconnected = true;
     });
     port.onMessage.addListener((message: unknown) => {
-      if (!isLookupRequest(message) || message.candidate !== getCandidate()) {
+      if (!isLookupRequest(message)) return;
+      const candidate = getCandidate();
+      if (
+        message.candidate !==
+        (typeof candidate === 'object' ? candidate.candidate : candidate)
+      )
         return;
-      }
       void getRendererTabId()
         .then((id) => {
-          if (
-            !disconnected &&
-            isEligibleTabId(id, message) &&
-            message.candidate === getCandidate()
-          ) {
-            port.postMessage(id);
-          }
+          if (disconnected) return;
+          const response = getLookupResponse(id, message);
+          if (response !== undefined) port.postMessage(response);
         })
         .catch(() => {
           defaultLogger.app.router.extensionExpandTabFallback({
@@ -213,39 +225,72 @@ export async function findTradingExpandTabId(
   );
 }
 
-export async function isExpandedWalletTab(tabId: number, hash: string) {
-  if (!hash.startsWith('#/')) return false;
-  const candidate = hash.slice(2);
-  if (candidate !== '' && !isWalletTabCandidate(candidate)) return false;
+export async function isExpandedWalletTab(
+  tabId: number,
+  candidate: 'idle' | ITargetedExpandTabCandidate,
+  identity?: string,
+) {
   return (
-    (await findExpandedTabCandidate([candidate || 'idle'], [tabId])) === tabId
+    (await findExpandedTabCandidate(
+      [candidate],
+      [tabId],
+      undefined,
+      identity,
+    )) === tabId
   );
 }
 
-function retryExpandedTabLookup(request: IExpandTabLookupRequest) {
-  return new Promise<number | undefined>((resolve) => {
+function getMatchingTabId(
+  response: unknown,
+  request: IExpandTabLookupRequest,
+  identity: string | undefined,
+) {
+  if (identity === undefined) {
+    return isEligibleTabId(response, request) ? response : undefined;
+  }
+  if (!response || typeof response !== 'object') return undefined;
+  const reply = response as { id?: unknown; identity?: unknown };
+  return reply.identity === identity && isEligibleTabId(reply.id, request)
+    ? reply.id
+    : undefined;
+}
+
+function retryExpandedTabLookup(
+  request: IExpandTabLookupRequest,
+  identity: string | undefined,
+) {
+  return new Promise<number | undefined>((resolve, reject) => {
     const port = chrome.runtime.connect({ name: EXPANDED_TAB_LOOKUP });
-    const timer = setTimeout(finish, EXPANDED_TAB_LOOKUP_RETRY_MS);
+    const timer = setTimeout(() => finish(), EXPANDED_TAB_LOOKUP_RETRY_MS);
     let finished = false;
-    function finish(id?: number) {
+    function finish(id?: number, failed = false) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      resolve(id);
+      if (failed) reject(new Error('Expanded tab lookup failed'));
+      else resolve(id);
       port.disconnect();
     }
     port.onDisconnect.addListener(() => {
       // Without a receiver Chrome sets lastError. A clean disconnect may be
       // from just one of several receiving contexts.
-      if (chrome.runtime.lastError) finish();
+      const lastError = chrome.runtime.lastError;
+      if (lastError) {
+        finish(
+          undefined,
+          lastError.message !== NO_RECEIVER &&
+            lastError.message !== NO_RESPONSE,
+        );
+      }
     });
-    port.onMessage.addListener((id: unknown) => {
-      if (isEligibleTabId(id, request)) finish(id);
+    port.onMessage.addListener((response: unknown) => {
+      const id = getMatchingTabId(response, request, identity);
+      if (id !== undefined) finish(id);
     });
     try {
       port.postMessage(request);
     } catch {
-      finish();
+      finish(undefined, true);
     }
   });
 }
@@ -254,43 +299,47 @@ async function findExpandedTabCandidate(
   candidates: IExpandTabCandidate[],
   tabIds: number[] | undefined,
   walletTabId?: number,
+  identity?: string,
 ) {
+  let reportedFailure = false;
+  const reportFailure = () => {
+    if (reportedFailure) return;
+    reportedFailure = true;
+    defaultLogger.app.router.extensionExpandTabFallback({
+      step: 'lookup',
+      reason: 'renderer-message-failed',
+    });
+  };
   for (const candidate of candidates) {
+    const request: IExpandTabLookupRequest = {
+      type: EXPANDED_TAB_LOOKUP,
+      candidate,
+      tabIds,
+      walletTabId,
+    };
     try {
-      const request: IExpandTabLookupRequest = {
-        type: EXPANDED_TAB_LOOKUP,
-        candidate,
-        tabIds,
-        walletTabId,
-      };
       const id: unknown = await chrome.runtime
         .sendMessage(request)
         .catch((error: unknown) => {
-          if (
-            error instanceof Error &&
-            error.message ===
-              'The message port closed before a response was received.'
-          ) {
+          if (error instanceof Error && error.message === NO_RESPONSE) {
             return undefined;
           }
           throw error;
         });
-      if (isEligibleTabId(id, request)) return id;
-      const recovered = await retryExpandedTabLookup(request);
-      if (recovered !== undefined) return recovered;
+      const match = getMatchingTabId(id, request, identity);
+      if (match !== undefined) return match;
     } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message ===
-          'Could not establish connection. Receiving end does not exist.'
-      ) {
+      if (error instanceof Error && error.message === NO_RECEIVER) {
         return undefined;
       }
-      defaultLogger.app.router.extensionExpandTabFallback({
-        step: 'lookup',
-        reason: 'renderer-message-failed',
-      });
+      reportFailure();
       return undefined;
+    }
+    try {
+      const recovered = await retryExpandedTabLookup(request, identity);
+      if (recovered !== undefined) return recovered;
+    } catch {
+      reportFailure();
     }
   }
   return undefined;

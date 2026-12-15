@@ -1,24 +1,39 @@
 /** @jest-environment jsdom */
 
-import { type ComponentType, Fragment, type PropsWithChildren } from 'react';
+import {
+  type ComponentType,
+  Fragment,
+  type PropsWithChildren,
+  useEffect,
+  useRef,
+} from 'react';
 
 import { useRouterConfig } from '.';
 
 import {
   CommonActions,
   NavigationContainer,
+  StackActions,
   StackRouter,
   TabRouter,
   createNavigationContainerRef,
   createNavigatorFactory,
   useIsFocused,
+  useNavigation,
   useNavigationBuilder,
   useRoute,
 } from '@react-navigation/native';
 import { act, render, screen } from '@testing-library/react';
 
 import {
+  EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS,
+  getEarnHomeOffersRequest,
+} from '@onekeyhq/kit/src/views/Earn/EarnHome.utils';
+import { getEarnExpandTabRoute } from '@onekeyhq/kit/src/views/Earn/openExtensionEarnHomeInExpandTab';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
   ERootRoutes,
+  ETabEarnRoutes,
   ETabHomeRoutes,
   ETabMarketRoutes,
   ETabRoutes,
@@ -32,6 +47,10 @@ let mockHasConfig = true;
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isExtension: true, isExtensionUiExpandTab: true },
+}));
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {},
 }));
 jest.mock('@onekeyhq/components', () => ({
   get rootNavigationRef() {
@@ -63,6 +82,7 @@ jest.mock('./getStateFromPath', () =>
 jest.mock('../router', () => {
   const {
     ERootRoutes: Root,
+    ETabEarnRoutes: EarnRoutes,
     ETabHomeRoutes: HomeRoutes,
     ETabMarketRoutes: MarketRoutes,
     ETabRoutes: Tabs,
@@ -89,6 +109,11 @@ jest.mock('../router', () => {
               rewrite: '/bulk-send-addresses',
               exact: true,
             },
+            {
+              name: HomeRoutes.TabHomeDustSweep,
+              rewrite: '/dust-sweep',
+              exact: true,
+            },
           ],
         },
         {
@@ -98,6 +123,25 @@ jest.mock('../router', () => {
           children: [{ name: MarketRoutes.TabMarket, rewrite: '/' }],
         },
         { name: Tabs.Perp, rewrite: '/perps', exact: true },
+        {
+          name: Tabs.Earn,
+          rewrite: '/defi',
+          exact: true,
+          children: [
+            { name: EarnRoutes.EarnHome, rewrite: '/' },
+            { name: EarnRoutes.EarnPositions },
+            {
+              name: EarnRoutes.EarnProtocolDetailsShare,
+              rewrite: '/earn/:network/:symbol/:provider',
+              exact: true,
+            },
+            {
+              name: EarnRoutes.BorrowReserveDetailsShare,
+              rewrite: '/borrow/:networkId/:symbol/:provider',
+              exact: true,
+            },
+          ],
+        },
       ],
     },
     { name: Root.Modal },
@@ -134,6 +178,7 @@ const RootStack = createTestNavigator(StackRouter);
 const MainTabs = createTestNavigator(TabRouter);
 const HomeStack = createTestNavigator(StackRouter);
 const MarketStack = createTestNavigator(StackRouter);
+const EarnStack = createTestNavigator(StackRouter);
 
 function Home() {
   return useIsFocused() ? <div>Wallet home</div> : null;
@@ -148,6 +193,33 @@ function BulkSend() {
     <div>Bulk send addresses {params?.accountId}</div>
   ) : null;
 }
+function DustSweep() {
+  return useIsFocused() ? <div>Dust Sweep</div> : null;
+}
+const mockConsumeOffers = jest.fn();
+function EarnScreen() {
+  const route = useRoute();
+  const navigation = useNavigation();
+  const handledAt = useRef<number>(undefined);
+  const params = route.params as { openAt?: string; tab?: string } | undefined;
+  useEffect(() => {
+    const request = getEarnHomeOffersRequest(params, handledAt.current);
+    if (request) {
+      handledAt.current = request.at;
+      navigation.dispatch(
+        CommonActions.setParams(EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS),
+      );
+      mockConsumeOffers(request);
+      navigation.dispatch(CommonActions.navigate(ERootRoutes.Modal));
+    } else if (params?.tab === 'portfolio') {
+      navigation.dispatch(CommonActions.setParams({ tab: undefined }));
+      navigation.dispatch(StackActions.push(ETabEarnRoutes.EarnPositions));
+    }
+  }, [navigation, params]);
+
+  return <div data-testid={route.name}>{params?.openAt}</div>;
+}
+
 function ApprovalModal() {
   return <input aria-label="Approval selection" defaultValue="selected" />;
 }
@@ -170,6 +242,10 @@ function HomeTab() {
         name={ETabHomeRoutes.TabHomeBulkSendAddressesInput}
         component={BulkSend}
       />
+      <HomeStack.Screen
+        name={ETabHomeRoutes.TabHomeDustSweep}
+        component={DustSweep}
+      />
     </HomeStack.Navigator>
   );
 }
@@ -185,12 +261,33 @@ function MarketTab() {
   );
 }
 
+function EarnTab() {
+  return (
+    <EarnStack.Navigator>
+      <EarnStack.Screen name={ETabEarnRoutes.EarnHome} component={EarnScreen} />
+      <EarnStack.Screen
+        name={ETabEarnRoutes.EarnPositions}
+        component={EarnScreen}
+      />
+      <EarnStack.Screen
+        name={ETabEarnRoutes.EarnProtocolDetailsShare}
+        component={EarnScreen}
+      />
+      <EarnStack.Screen
+        name={ETabEarnRoutes.BorrowReserveDetailsShare}
+        component={EarnScreen}
+      />
+    </EarnStack.Navigator>
+  );
+}
+
 function Main() {
   return (
     <MainTabs.Navigator>
       <MainTabs.Screen name={ETabRoutes.Home} component={HomeTab} />
       <MainTabs.Screen name={ETabRoutes.Market} component={MarketTab} />
       <MainTabs.Screen name={ETabRoutes.Perp} component={Perps} />
+      <MainTabs.Screen name={ETabRoutes.Earn} component={EarnTab} />
     </MainTabs.Navigator>
   );
 }
@@ -200,6 +297,24 @@ const mockDispatch = jest.fn();
 type ILookupListener = Parameters<
   typeof chrome.runtime.onMessage.addListener
 >[0];
+const originalChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome');
+const lookupListener = jest.fn<void, [ILookupListener]>();
+
+function queryRenderer(candidate: string, sender = { id: 'onekey' }) {
+  const reply = jest.fn();
+  const listener = lookupListener.mock.lastCall?.[0];
+  if (!listener) throw new OneKeyLocalError('Missing lookup listener');
+  listener(
+    {
+      type: 'ONEKEY_EXPANDED_TAB_LOOKUP',
+      candidate,
+      tabIds: [23],
+    },
+    sender,
+    reply,
+  );
+  return reply;
+}
 
 function writeHash(path: string) {
   globalThis.history.replaceState(null, '', `${extensionPage}#${path}`);
@@ -260,19 +375,39 @@ function TestApp({
   );
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   // The shared Jest setup replaces the window listener with a stub.
   globalThis.addEventListener =
     EventTarget.prototype.addEventListener.bind(globalThis);
+  Object.defineProperty(globalThis, 'chrome', {
+    configurable: true,
+    value: {
+      runtime: {
+        id: 'onekey',
+        onMessage: { addListener: lookupListener },
+        onConnect: { addListener: jest.fn() },
+      },
+      tabs: { getCurrent: async () => ({ id: 23 }) },
+    },
+  });
+  await setupExpandedTabLookup();
 });
 
 beforeEach(() => {
   mockHasConfig = true;
   mockDispatch.mockClear();
+  mockConsumeOffers.mockClear();
   writeHash('/');
 });
 
 afterEach(() => jest.restoreAllMocks());
+afterAll(() => {
+  if (originalChrome) {
+    Object.defineProperty(globalThis, 'chrome', originalChrome);
+  } else {
+    Reflect.deleteProperty(globalThis, 'chrome');
+  }
+});
 
 const tradingCases = [
   ['/market', ETabMarketRoutes.TabMarket, 'Market home'],
@@ -383,6 +518,7 @@ it.each([
     ETabHomeRoutes.TabHomeBulkSendAddressesInput,
     'Bulk send addresses selected-account',
   ],
+  ['/dust-sweep', ETabHomeRoutes.TabHomeDustSweep, 'Dust Sweep'],
 ] as const)(
   'renders %s and receives the requested account on a fresh load',
   async (path, route, content) => {
@@ -399,65 +535,61 @@ it.each([
   },
 );
 
-it('does not offer an approval modal as idle even when the URL is the root', async () => {
-  const originalChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome');
-  const addListener = jest.fn<void, [ILookupListener]>();
-  Object.defineProperty(globalThis, 'chrome', {
-    configurable: true,
-    value: {
-      runtime: {
-        id: 'onekey',
-        onMessage: { addListener },
-        onConnect: { addListener: jest.fn() },
-      },
-      tabs: { getCurrent: async () => ({ id: 23 }) },
-    },
-  });
-  try {
-    await setupExpandedTabLookup();
-    const listener = addListener.mock.lastCall?.[0];
-    expect(listener).toBeDefined();
-    const request = { type: 'ONEKEY_EXPANDED_TAB_LOOKUP', candidate: 'idle' };
-    const respond = jest.fn();
-    const approvalRequest = {
-      ...request,
-      candidate: 'approval-list',
-      tabIds: [23],
-    };
-    const respondToApproval = jest.fn();
-    writeHash('/approval-list');
+it.each([
+  ['approval-list', 'walletId=wallet-one'],
+  ['bulk-send-addresses', 'bulkSendMode=OneToMany'],
+  ['dust-sweep', 'walletId=wallet-one'],
+])(
+  'reads live %s params without replacing an open modal or its input',
+  async (candidate, detail) => {
+    const path = `/${candidate}?${detail}&accountId=selected-account`;
+    writeHash(path);
     await act(async () => {
       render(<TestApp />);
     });
-    expect(screen.getByText('Approvals list')).toBeTruthy();
+    const identity = `accountId=selected-account&${detail}`;
+    writeHash(path);
+    expect(queryRenderer(candidate).mock.calls).toEqual([
+      [{ id: 23, identity }],
+    ]);
 
     await act(async () => {
       mockNavigation.dispatch(CommonActions.navigate(ERootRoutes.Modal));
     });
-    writeHash('/');
-    listener?.(request, { id: 'onekey' }, respond);
-    expect(respond).not.toHaveBeenCalled();
-    listener?.(approvalRequest, { id: 'onekey' }, respondToApproval);
-    expect(respondToApproval.mock.calls).toEqual([[23]]);
+    const input = screen.getByRole<HTMLInputElement>('textbox', {
+      name: 'Approval selection',
+    });
+    input.value = 'edited input';
+    for (const hiddenPath of ['/', `/${candidate}`]) {
+      writeHash(hiddenPath);
+      expect(queryRenderer('idle')).not.toHaveBeenCalled();
+      expect(queryRenderer(candidate).mock.calls).toEqual([
+        [{ id: 23, identity }],
+      ]);
+      expect(
+        queryRenderer(candidate, { id: 'other-extension' }),
+      ).not.toHaveBeenCalled();
+    }
     await act(async () => {
       changeHash('/market');
     });
     expect(mockNavigation.getCurrentRoute()?.name).toBe(ERootRoutes.Modal);
-    expect(
-      screen
-        .getByRole('textbox', {
-          name: 'Approval selection',
-        })
-        .getAttribute('value'),
-    ).toBe('selected');
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe('edited input');
 
     await act(async () => {
       mockNavigation.goBack();
     });
+    await act(async () => {
+      mockNavigation.dispatch(
+        CommonActions.setParams({ accountId: 'changed' }),
+      );
+    });
     writeHash('/');
-    listener?.(request, { id: 'onekey' }, respond);
-    expect(respond).not.toHaveBeenCalled();
-    expect(screen.getByText('Approvals list')).toBeTruthy();
+    expect(queryRenderer(candidate).mock.calls).toEqual([
+      [{ id: 23, identity: `accountId=changed&${detail}` }],
+    ]);
+    expect(queryRenderer('idle')).not.toHaveBeenCalled();
 
     await act(async () => {
       mockNavigation.dispatch(
@@ -468,48 +600,85 @@ it('does not offer an approval modal as idle even when the URL is the root', asy
       );
     });
     writeHash('/');
-    listener?.(request, { id: 'onekey' }, respond);
-    expect(respond.mock.calls).toEqual([[23]]);
-    listener?.(approvalRequest, { id: 'onekey' }, respondToApproval);
-    expect(respondToApproval.mock.calls).toEqual([[23]]);
+    expect(queryRenderer('idle').mock.calls).toEqual([[23]]);
+    expect(queryRenderer(candidate)).not.toHaveBeenCalled();
     expect(screen.getByText('Wallet home')).toBeTruthy();
+  },
+);
 
-    const bulkSendRequest = {
-      ...approvalRequest,
-      candidate: 'bulk-send-addresses',
-    };
-    const respondToBulkSend = jest.fn();
-    await act(async () => {
-      mockNavigation.dispatch(
-        CommonActions.navigate(ERootRoutes.Main, {
-          screen: ETabRoutes.Home,
-          params: { screen: ETabHomeRoutes.TabHomeBulkSendAddressesInput },
-        }),
-      );
-    });
-    writeHash('/');
-    listener?.(bulkSendRequest, { id: 'onekey' }, respondToBulkSend);
-    listener?.(approvalRequest, { id: 'onekey' }, respondToApproval);
-    expect(respondToBulkSend.mock.calls).toEqual([[23]]);
-    expect(respondToApproval.mock.calls).toEqual([[23]]);
-    expect(screen.getByText('Bulk send addresses')).toBeTruthy();
+function earnPath(
+  target: Parameters<typeof getEarnExpandTabRoute>[0],
+  openAt: number,
+) {
+  const { path, params } = getEarnExpandTabRoute(target, openAt);
+  return `${path}?${new URLSearchParams(params)}`;
+}
 
+it.each([
+  [{ kind: 'home', openCategory: 'stable' }, ETabEarnRoutes.EarnHome],
+  [{ kind: 'home', tab: 'portfolio' }, ETabEarnRoutes.EarnHome],
+  [
+    { kind: 'offers', networkId: 'evm--1', symbol: 'USDC' },
+    ETabEarnRoutes.EarnHome,
+  ],
+  [
+    {
+      kind: 'vault',
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      provider: 'morpho',
+      vault: 'vault-one',
+    },
+    ETabEarnRoutes.EarnProtocolDetailsShare,
+  ],
+  [
+    {
+      kind: 'reserve',
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      provider: 'aave',
+      marketAddress: 'market-one',
+      reserveAddress: 'reserve-one',
+    },
+    ETabEarnRoutes.BorrowReserveDetailsShare,
+  ],
+] as const)(
+  'replays the same Earn target on its mounted route (%j)',
+  async (target, route) => {
+    const initial = earnPath(target, 1);
+    writeHash(initial);
     await act(async () => {
-      mockNavigation.dispatch(
-        CommonActions.setParams({ accountId: 'selected-account' }),
-      );
+      render(<TestApp />);
     });
+    const mounted = screen.getByTestId(route);
+    expect(mounted.textContent).toBe('1');
     writeHash('/');
-    listener?.(bulkSendRequest, { id: 'onekey' }, respondToBulkSend);
-    expect(respondToBulkSend.mock.calls).toEqual([[23]]);
-    expect(
-      screen.getByText('Bulk send addresses selected-account'),
-    ).toBeTruthy();
-  } finally {
-    if (originalChrome) {
-      Object.defineProperty(globalThis, 'chrome', originalChrome);
-    } else {
-      Reflect.deleteProperty(globalThis, 'chrome');
+    expect(queryRenderer('earn')).toHaveBeenCalledTimes(1);
+    expect(queryRenderer('idle')).not.toHaveBeenCalled();
+    mockDispatch.mockClear();
+
+    const next = earnPath(target, 2);
+    await act(async () => {
+      const hashChanged = new Promise<void>((resolve) => {
+        globalThis.addEventListener('hashchange', () => resolve(), {
+          once: true,
+        });
+      });
+      globalThis.location.hash = next;
+      await hashChanged;
+    });
+    expect(screen.getByTestId(route)).toBe(mounted);
+    expect(mounted.textContent).toBe('2');
+    await act(async () => {
+      changeHash(next);
+    });
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    if (target.kind === 'offers') {
+      expect(mockConsumeOffers.mock.calls).toEqual([
+        [expect.objectContaining({ at: 1, symbol: 'USDC' })],
+        [expect.objectContaining({ at: 2, symbol: 'USDC' })],
+      ]);
+      expect(mockNavigation.getCurrentRoute()?.name).toBe(ERootRoutes.Modal);
     }
-  }
-});
+  },
+);

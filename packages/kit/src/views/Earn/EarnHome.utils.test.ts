@@ -154,15 +154,17 @@ describe('getEarnHomeOffersRequest', () => {
   });
 
   it('clears every param of a handled request', () => {
-    expect(EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS).toEqual({
+    expect(EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS).toStrictEqual({
       earnSymbol: undefined,
       earnNetworkId: undefined,
       earnAllNetworks: undefined,
       earnLogoURI: undefined,
       earnOfferKey: undefined,
+      earnPayUsdc: undefined,
       earnUtmSource: undefined,
       earnUtmMedium: undefined,
       earnUtmCampaign: undefined,
+      earnGuide: undefined,
     });
     const written = offersParams({
       kind: 'offers',
@@ -171,6 +173,8 @@ describe('getEarnHomeOffersRequest', () => {
       logoURI: 'https://token.logo/usdc.png',
       allNetworks: true,
       offerKey: 'morpho:evm--1:0xvault',
+      payUsdc: true,
+      guide: true,
       utm: { utmSource: 'x', utmMedium: 'y', utmCampaign: 'z' },
     });
     const left = Object.keys(written).filter(
@@ -185,24 +189,24 @@ describe('getEarnHomeOffersRequest', () => {
   });
 
   it('handles a request once', () => {
-    const params = offersParams({
+    const target = {
       kind: 'offers',
       symbol: 'USDC',
       networkId: 'evm--1',
-    });
+    } as const;
+    const params = offersParams(target);
     const request = getEarnHomeOffersRequest(params);
     expect(request).toBeDefined();
     expect(getEarnHomeOffersRequest(params, request?.at)).toBeUndefined();
     // The next press is a new request
-    expect(
-      getEarnHomeOffersRequest(
-        offersParams(
-          { kind: 'offers', symbol: 'USDC', networkId: 'evm--1' },
-          1_733_456_799_000,
-        ),
-        request?.at,
-      ),
-    ).toEqual(expect.objectContaining({ at: 1_733_456_799_000 }));
+    const nextParams = {
+      ...params,
+      ...EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS,
+      ...offersParams(target, 1_733_456_799_000),
+    };
+    const next = getEarnHomeOffersRequest(nextParams, request?.at);
+    expect(next).toEqual(expect.objectContaining({ at: 1_733_456_799_000 }));
+    expect(getEarnHomeOffersRequest(nextParams, next?.at)).toBeUndefined();
   });
 
   it('ignores the home without a complete request', () => {
