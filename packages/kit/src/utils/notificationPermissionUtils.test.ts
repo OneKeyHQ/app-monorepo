@@ -494,6 +494,18 @@ describe('isNotificationFullyEnabled', () => {
     await expect(isNotificationFullyEnabled()).resolves.toBe(true);
   });
 
+  it('returns false when the feature category is off', async () => {
+    mockPlatformEnv.isDesktop = true;
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      pushEnabled: true,
+      serviceNotificationEnabled: false,
+    });
+    await expect(
+      isNotificationFullyEnabled({ category: 'serviceNotificationEnabled' }),
+    ).resolves.toBe(false);
+    await expect(isNotificationFullyEnabled()).resolves.toBe(true);
+  });
+
   it('ignores the unknowable system permission on desktop', async () => {
     // The desktop notification provider cannot resolve the real OS permission
     // and always reports `default`; the master switch alone must decide there.
@@ -539,7 +551,6 @@ describe('notification setup on the Prime gift success page', () => {
     });
     expect(mockUpdateServerNotificationSettings).toHaveBeenCalledWith({
       pushEnabled: true,
-      accountActivityPushEnabled: true,
     });
     expect(mockRequestPermission).toHaveBeenCalledTimes(1);
     expect(mockOpenPermissionSettings).not.toHaveBeenCalled();
@@ -557,15 +568,45 @@ describe('notification setup on the Prime gift success page', () => {
     expect(pushModal).not.toHaveBeenCalled();
   });
 
-  it('defers missing server settings without overwriting defaults or leaving success', async () => {
-    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({});
+  it('sends only the master switch, even before the client is registered', async () => {
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      maxAccount: 20,
+    });
+    await enableNotificationsBestEffort({
+      navigation,
+      stayOnCurrentPage: true,
+    });
+    expect(mockUpdateServerNotificationSettings).toHaveBeenCalledWith({
+      pushEnabled: true,
+    });
+    expect(mockRequestPermission).toHaveBeenCalledTimes(1);
+    expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('leaves the server alone when push is already on', async () => {
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      pushEnabled: true,
+    });
     await enableNotificationsBestEffort({
       navigation,
       stayOnCurrentPage: true,
     });
     expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
-    expect(mockRequestPermission).not.toHaveBeenCalled();
-    expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('also turns on the feature category', async () => {
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      pushEnabled: true,
+      serviceNotificationEnabled: false,
+    });
+    await enableNotificationsBestEffort({
+      navigation,
+      category: 'serviceNotificationEnabled',
+      stayOnCurrentPage: true,
+    });
+    expect(mockUpdateServerNotificationSettings).toHaveBeenCalledWith({
+      serviceNotificationEnabled: true,
+    });
   });
 
   it('abandons notification setup when the recipient is no longer current', async () => {
