@@ -302,18 +302,13 @@ export function usePrimePaymentMethods(): IUsePrimePayment {
         // visa: 4242424242424242
         return purchase;
       } catch (error) {
-        const { reason } = primePaymentUtils.trackPrimeSubscriptionFailed({
+        primePaymentUtils.trackPrimeSubscriptionFailed({
           error,
           paymentMethod: 'stripe',
           subscriptionPeriod,
           featureName,
           cardCheckoutFlow: 'embedded',
         });
-        if (reason !== 'userCancelled') {
-          console.error('purchasePaywallPackage ERROR', error);
-        }
-        // TODO alert error
-        // errorToastUtils.toastIfError(error);
         throw error;
       } finally {
         // will block stripe modal
