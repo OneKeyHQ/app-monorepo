@@ -275,6 +275,23 @@ jest.mock('../../hooks/usePerpsNativeChartMarks', () => ({
 jest.mock('../../hooks/usePerpsNativeChartMetadata', () => ({
   usePerpsNativeChartMetadata: () => ({ priceDecimalPlaces: 2 }),
 }));
+// The panels' liquidation map, which reads settings this test does not store.
+jest.mock('../../hooks/usePerpsNativeChartLiquidationMap', () => ({
+  usePerpsNativeChartLiquidationMap: () => ({
+    card: {},
+    chartComponents: [],
+    onLiquidationMapHover: undefined,
+    onPriceUpdate: undefined,
+    onWhatIfLineAction: () => undefined,
+    whatIfLineId: undefined,
+  }),
+}));
+jest.mock('../PerpLiquidationMapSettings', () => ({
+  usePerpLiquidationMapSettingsSections: () => undefined,
+}));
+jest.mock('../PerpLiquidationMapCard', () => ({
+  PerpLiquidationMapCard: () => null,
+}));
 jest.mock('../FavoritesBar/FavoriteTokenItem', () => ({
   CtxPriceDisplay: () => null,
   TABULAR_NUMS_STYLE: {},

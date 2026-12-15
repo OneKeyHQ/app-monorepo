@@ -1710,3 +1710,4 @@ inspectable
 napi
 protectable
 chunkweb
+hydromancer
