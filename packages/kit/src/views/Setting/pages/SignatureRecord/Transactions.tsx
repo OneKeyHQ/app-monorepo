@@ -55,10 +55,18 @@ export const Transactions = () => {
   const intl = useIntl();
   const colors = useSignatureRowColors();
   const earnLabel = useEarnTxLabel();
-  const { sections, isLoading, hasMore, hasError, onRetry, onEndReached } =
-    useGetSignatureSections(async (params) =>
-      backgroundApiProxy.serviceSignature.getSignedTransactions(params),
-    );
+  const {
+    sections,
+    isLoading,
+    hasMore,
+    hasError,
+    pageFailures,
+    paginationKey,
+    onRetry,
+    onEndReached,
+  } = useGetSignatureSections(async (params) =>
+    backgroundApiProxy.serviceSignature.getSignedTransactions(params),
+  );
 
   const { rows, itemsByKey } = useMemo(
     () =>
@@ -97,6 +105,8 @@ export const Transactions = () => {
       rows={rows}
       isLoading={isLoading}
       hasMore={hasMore}
+      pageFailures={pageFailures}
+      paginationKey={paginationKey}
       empty={<ListEmptyComponent onRetry={hasError ? onRetry : undefined} />}
       onEndReached={onEndReached}
       onRowAction={onRowAction}

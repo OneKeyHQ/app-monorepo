@@ -1,21 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { NativeList } from '@onekeyfe/react-native-native-list';
 import { isEqual } from 'lodash';
+import { useIntl } from 'react-intl';
 import { StyleSheet, View } from 'react-native';
 
-import { Skeleton, YStack, useTheme } from '@onekeyhq/components';
+import { Button, Skeleton, YStack, useTheme } from '@onekeyhq/components';
 import { AppPagerContent } from '@onekeyhq/kit/src/components/AppPager/AppPagerContent';
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
 import { useNativeListTheme } from '@onekeyhq/kit/src/hooks/useNativeListTheme';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { prepareNativeListSnapshot } from '@onekeyhq/kit/src/utils/nativeListSnapshot';
 import { TokenDetailsPaginationObserver } from '@onekeyhq/kit/src/views/AssetDetails/pages/TokenDetails/TokenDetailsPager';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import type { ISignatureRowColors } from './signatureRecordRows';
 import type {
+  EndReachedEvent,
   NativeListSnapshot,
   RowActionEvent,
   RowModel,
@@ -23,6 +26,7 @@ import type {
 
 const CONTENT_PADDING_X = platformEnv.isNative ? 20 : 24;
 const CONTENT_PADDING_BOTTOM = 40;
+const MAX_NATIVE_PAGE_ATTEMPTS = 2;
 const WEB_PADDING = { top: 0, bottom: CONTENT_PADDING_BOTTOM };
 // The original cards: a hairline `$borderSubdued` outline with radius `$3`.
 const LIST_STYLE = {
@@ -39,6 +43,8 @@ export function useSignatureRowColors(): ISignatureRowColors {
       iconSubdued: theme.iconSubdued.val,
       iconBackground: theme.gray5.val,
       footerBackground: theme.bgSubdued.val,
+      inverseBackground: theme.bgInverse.val,
+      inverseText: theme.textInverse.val,
       badgeInfoText: theme.textInfo.val,
       badgeInfoBackground: theme.bgInfo.val,
     }),
@@ -62,8 +68,10 @@ type ISignatureNativeListProps = {
   rows: RowModel[];
   isLoading: boolean;
   hasMore: boolean;
+  pageFailures: number;
+  paginationKey: string;
   empty: ReactNode;
-  onEndReached: () => void;
+  onEndReached: () => Promise<void>;
   onRowAction: (event: RowActionEvent) => void;
 };
 
@@ -72,6 +80,8 @@ function SignatureNativeListContent({
   rows,
   isLoading,
   hasMore,
+  pageFailures,
+  paginationKey,
   empty,
   onEndReached,
   onRowAction,
@@ -82,9 +92,17 @@ function SignatureNativeListContent({
   webScrollHost?: HTMLElement | null;
 }) {
   const theme = useNativeListTheme();
+  const intl = useIntl();
+  const isWebHosted = webScrollHost !== undefined;
+  const needsManualRetry = pageFailures >= MAX_NATIVE_PAGE_ATTEMPTS;
+  const showNativeRetry =
+    !isWebHosted && focused && hasMore && needsManualRetry;
+  // Re-arm native end-reached once after a failure without changing the rows.
+  const rearmNative = !isWebHosted && pageFailures > 0;
   const rowStructure = useMemo(
-    () => JSON.stringify(rows.map((row) => row.key)),
-    [rows],
+    () =>
+      JSON.stringify([paginationKey, rearmNative, rows.map((row) => row.key)]),
+    [paginationKey, rearmNative, rows],
   );
   // NativeList emits end-reached once per generation, so every appended page
   // or filter reset needs a new one for the next page to load.
@@ -101,6 +119,16 @@ function SignatureNativeListContent({
   }
   const { generation } = listGeneration;
   const isLoadingMore = isLoading && rows.length > 0;
+  const canLoadNative =
+    !isWebHosted && focused && hasMore && !isLoading && !needsManualRetry;
+  const onNativeEndReached = useCallback(
+    (event: EndReachedEvent) => {
+      if (canLoadNative && event.generation === generation) {
+        void onEndReached();
+      }
+    },
+    [canLoadNative, generation, onEndReached],
+  );
   const snapshot = useMemo<NativeListSnapshot>(
     () =>
       prepareNativeListSnapshot({
@@ -117,18 +145,16 @@ function SignatureNativeListContent({
         theme,
         listStyle: LIST_STYLE,
         capabilities: {
-          loadMore:
-            webScrollHost === undefined && focused && hasMore && !isLoading,
+          loadMore: canLoadNative,
           endReachedThreshold: 0.3,
         },
       }),
-    [generation, rows, theme, webScrollHost, focused, hasMore, isLoading],
+    [generation, rows, theme, canLoadNative],
   );
   const [webSnapshot, setWebSnapshot] = useState(snapshot);
   if (!platformEnv.isNative && !isEqual(webSnapshot, snapshot)) {
     setWebSnapshot(snapshot);
   }
-  const isWebHosted = webScrollHost !== undefined;
   return (
     <>
       <View
@@ -141,7 +167,7 @@ function SignatureNativeListContent({
           snapshot={platformEnv.isNative ? snapshot : webSnapshot}
           webScrollHost={webScrollHost}
           listEmpty={isLoading ? <LoadingView /> : empty}
-          onEndReached={isWebHosted ? undefined : onEndReached}
+          onEndReached={isWebHosted ? undefined : onNativeEndReached}
           onRowAction={onRowAction}
         />
       </View>
@@ -150,11 +176,23 @@ function SignatureNativeListContent({
           enabled={focused && rows.length > 0}
           hasMore={hasMore}
           isLoadingMore={isLoadingMore}
-          progressKey={`${rows.length}:${rows.at(-1)?.key ?? ''}`}
+          progressKey={rowStructure}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.3}
           padding={WEB_PADDING}
         />
+      ) : null}
+      {showNativeRetry ? (
+        <Button
+          alignSelf="center"
+          my="$3"
+          variant="tertiary"
+          testID={`${testID}-pagination-retry`}
+          disabled={isLoadingMore}
+          onPress={onEndReached}
+        >
+          {intl.formatMessage({ id: ETranslations.global_retry })}
+        </Button>
       ) : null}
     </>
   );

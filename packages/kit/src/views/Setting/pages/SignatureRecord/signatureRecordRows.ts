@@ -1,4 +1,8 @@
-import { truncateNativeListText } from '@onekeyhq/kit/src/utils/nativeListSnapshot';
+import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
+import {
+  MAX_NATIVE_LIST_TEXT_LENGTH,
+  truncateNativeListText,
+} from '@onekeyhq/kit/src/utils/nativeListSnapshot';
 import { formatHistoryNumber } from '@onekeyhq/kit/src/utils/nativeListText';
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -14,7 +18,7 @@ import type {
 } from '@onekeyhq/shared/types/signatureRecord';
 import type { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
-import { getSignedMessageDisplayText } from './signTextDetailModel';
+import { formatSignedJsonPreview } from './signTextDetailModel';
 
 import type {
   ActionRow,
@@ -55,6 +59,8 @@ export type ISignatureRowColors = {
   iconSubdued: string;
   iconBackground: string;
   footerBackground: string;
+  inverseBackground: string;
+  inverseText: string;
   badgeInfoText: string;
   badgeInfoBackground: string;
 };
@@ -106,18 +112,47 @@ function formatRecordTime(createdAt: number) {
   return formatTime(new Date(createdAt), { hideSeconds: true });
 }
 
-function tokenVisual(token?: IBaseToken, size = 40): LeadingVisual {
+function tokenVisual(
+  token: IBaseToken | undefined,
+  colors: ISignatureRowColors,
+  size = 40,
+): LeadingVisual {
   return {
     kind: 'token',
     ...(token?.logoURI
-      ? { image: { uri: token.logoURI, width: size, height: size } }
+      ? {
+          image: {
+            uri: token.logoURI,
+            width: size,
+            height: size,
+            loadingStrategy: 'static' as const,
+          },
+        }
       : {}),
     shape: 'circle',
-    fallbackIcon: { name: 'CryptoCoinOutline' },
+    ...getNativeListTokenFallback({
+      symbol: token?.symbol,
+      size,
+      theme: colors,
+      fallbackIcon: { name: 'CryptoCoinOutline' },
+    }),
   };
 }
 
-function networkVisual(logoURI?: string): LeadingVisual {
+type IFooterNetwork = Pick<
+  ISignedMessage['network'],
+  'logoURI' | 'name' | 'isCustomNetwork'
+>;
+
+function networkVisual(
+  network: IFooterNetwork | undefined,
+  colors: ISignatureRowColors,
+): LeadingVisual {
+  const custom = network?.isCustomNetwork;
+  const name = network?.name?.trim();
+  const letter =
+    custom && name ? Array.from(name)[0]?.toUpperCase() : undefined;
+  const logoURI = custom ? undefined : network?.logoURI;
   return {
     kind: 'network',
     ...(logoURI
@@ -130,7 +165,15 @@ function networkVisual(logoURI?: string): LeadingVisual {
         }
       : {}),
     shape: 'circle',
-    fallbackIcon: { name: 'GlobusOutline' },
+    ...(letter
+      ? {
+          fallbackText: letter,
+          backgroundColor: colors.inverseBackground,
+          fallbackTextSize: 9,
+          fallbackTextColor: colors.inverseText,
+          fallbackTextBackgroundColor: colors.inverseBackground,
+        }
+      : { fallbackIcon: { name: 'GlobusOutline' } }),
   };
 }
 
@@ -139,7 +182,7 @@ type IAmountText = Pick<ActivityAmount, 'text' | 'textSegments'>;
 function balanceAmount(value: string, symbol: string): IAmountText {
   return formatHistoryNumber(value, {
     balance: true,
-    symbol: symbol.toUpperCase(),
+    symbol,
     signs: true,
   });
 }
@@ -227,7 +270,7 @@ type IFooterLine = 'single' | 'first' | 'middle' | 'last';
 /** Avatar and short address; several lines stack inside one `p="$3"` strip. */
 function cardFooter({
   key,
-  logoURI,
+  network,
   address,
   colors,
   backgroundColor,
@@ -235,7 +278,7 @@ function cardFooter({
   line = 'single',
 }: {
   key: string;
-  logoURI?: string;
+  network?: IFooterNetwork;
   address: string;
   colors: ISignatureRowColors;
   backgroundColor?: string;
@@ -259,7 +302,7 @@ function cardFooter({
   return {
     type: 'identity',
     key,
-    leading: networkVisual(logoURI),
+    leading: networkVisual(network, colors),
     title: truncateNativeListText(
       accountUtils.shortenAddress({ address }) || address,
     ),
@@ -367,12 +410,14 @@ function transactionBody(
   let amounts: IAmountText[] = [];
   switch (data.type) {
     case ETransactionType.SEND:
-      leading = tokenVisual(data.token);
+      leading = tokenVisual(data.token, colors);
       title = translate(ETranslations.global_send);
-      amounts = [balanceAmount(`-${data.amount}`, data.token.symbol)];
+      amounts = [
+        balanceAmount(`-${data.amount}`, data.token.symbol.toUpperCase()),
+      ];
       break;
     case ETransactionType.APPROVE:
-      leading = tokenVisual(data.token);
+      leading = tokenVisual(data.token, colors);
       title = translate(ETranslations.global_approve);
       amounts = [
         data.isUnlimited
@@ -381,18 +426,21 @@ function transactionBody(
                 ETranslations.swap_page_provider_approve_amount_un_limit,
               ),
             }
-          : balanceAmount(`-${data.amount}`, data.token.symbol),
+          : balanceAmount(`-${data.amount}`, data.token.symbol.toUpperCase()),
       ];
       break;
     case ETransactionType.SWAP:
       // The activity template stacks the pair diagonally, like the original
       // 24-point from/to tokens in a 40-point box.
-      leading = tokenVisual(data.fromToken, 24);
-      secondaryLeading = tokenVisual(data.toToken, 24);
+      leading = tokenVisual(data.fromToken, colors, 24);
+      secondaryLeading = tokenVisual(data.toToken, colors, 24);
       title = translate(ETranslations.global_swap);
       amounts = [
-        balanceAmount(`+${data.toAmount}`, data.toToken.symbol),
-        balanceAmount(`-${data.fromAmount}`, data.fromToken.symbol),
+        balanceAmount(`+${data.toAmount}`, data.toToken.symbol.toUpperCase()),
+        balanceAmount(
+          `-${data.fromAmount}`,
+          data.fromToken.symbol.toUpperCase(),
+        ),
       ];
       break;
     case ETransactionType.EARN: {
@@ -400,7 +448,7 @@ function transactionBody(
         data.receive ? { value: data.receive, sign: '+' } : undefined,
         data.send ? { value: data.send, sign: '-' } : undefined,
       ].filter((entry): entry is NonNullable<typeof entry> => !!entry);
-      leading = tokenVisual(entries[0]?.value.token);
+      leading = tokenVisual(entries[0]?.value.token, colors);
       title = earnLabel(data.label);
       amounts = entries.map((entry) =>
         balanceAmount(
@@ -512,7 +560,7 @@ export function buildSignedTransactionRows(
         transactionBody(item, `${key}:body`, context),
         cardFooter({
           key: `${key}:footer`,
-          logoURI: item.network?.logoURI,
+          network: item.network,
           address: item.address,
           colors,
           backgroundColor: colors.footerBackground,
@@ -524,17 +572,16 @@ export function buildSignedTransactionRows(
 // ---------------------------------------------------------------------------
 // Signed messages
 
-export function getSignedMessagePrimaryType(item: ISignedMessage) {
-  if (item.network?.impl !== IMPL_EVM || item.contentType !== 'json')
-    return undefined;
-  try {
-    const parsed = JSON.parse(item.message) as { primaryType?: unknown };
-    return typeof parsed.primaryType === 'string' && parsed.primaryType
-      ? parsed.primaryType
+export function getSignedMessagePreview(item: ISignedMessage): {
+  body: string;
+  primaryType?: string;
+} {
+  const preview =
+    item.contentType === 'json'
+      ? formatSignedJsonPreview(item.message, MAX_NATIVE_LIST_TEXT_LENGTH)
       : undefined;
-  } catch {
-    return undefined;
-  }
+  if (!preview) return { body: truncateNativeListText(item.message) };
+  return item.network?.impl === IMPL_EVM ? preview : { body: preview.body };
 }
 
 export function getSignedMessageKey(item: ISignedMessage) {
@@ -552,12 +599,13 @@ export function buildSignedMessageRows(
     (item, key, sectionKey) => {
       // An empty title and time leave only the body, which keeps the
       // message's own line breaks (pretty-printed JSON).
+      const { body: preview, primaryType } = getSignedMessagePreview(item);
       const body: MessageRow = {
         type: 'message',
         key: `${key}:body`,
         title: '',
         time: '',
-        body: truncateNativeListText(getSignedMessageDisplayText(item)),
+        body: preview,
         bodyLines: 3,
         // Opens the full content; the card shows only the first lines.
         accessibilityLabel: truncateNativeListText(item.title),
@@ -572,7 +620,6 @@ export function buildSignedMessageRows(
           body: { fontSize: 16, lineHeight: 19, color: colors.text },
         },
       };
-      const primaryType = getSignedMessagePrimaryType(item);
       return card(key, sectionKey, [
         cardHeader({
           key: `${key}:header`,
@@ -591,7 +638,7 @@ export function buildSignedMessageRows(
         body,
         cardFooter({
           key: `${key}:footer`,
-          logoURI: item.network?.logoURI,
+          network: item.network,
           address: item.address,
           colors,
           trailing: primaryType
@@ -640,8 +687,8 @@ export function buildConnectedSiteRows(
     colors,
     getConnectedSiteKey,
     (item, key, sectionKey) => {
-      const logos = new Map(
-        (item.networks ?? []).map((network) => [network.id, network.logoURI]),
+      const networks = new Map(
+        (item.networks ?? []).map((network) => [network.id, network]),
       );
       const site: IdentityRow = {
         type: 'identity',
@@ -686,7 +733,7 @@ export function buildConnectedSiteRows(
         ...item.networkIds.map((networkId, index) =>
           cardFooter({
             key: `${key}:network:${index}`,
-            logoURI: logos.get(networkId),
+            network: networks.get(networkId),
             address: item.addresses[index] ?? '',
             colors,
             backgroundColor: colors.footerBackground,

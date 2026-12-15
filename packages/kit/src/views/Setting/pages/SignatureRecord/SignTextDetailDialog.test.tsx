@@ -73,3 +73,23 @@ it('renders and copies the original signed text from Raw Data', () => {
   fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
   expect(mockCopyText).toHaveBeenCalledWith(source);
 });
+
+it('shows sibling business fields and exact non-allowance values in the default Overview', () => {
+  mockShow.mockClear();
+  const tokenId = '1461501637330902918203684832716283019655932542975';
+  const item = {
+    title: 'example.com',
+    networkId: 'evm--1',
+    address: '0x1234567890abcdef1234567890abcdef12345678',
+    createdAt: 1_700_000_000_000,
+    contentType: 'json',
+    message: `{"message":{"tokenId":${tokenId}},"nonce":19}`,
+  } as ISignedMessage;
+  showSignTextDetailDialog(item);
+  render(mockShow.mock.calls[0][0].renderContent);
+
+  expect(screen.getByText('tokenId')).toBeTruthy();
+  expect(screen.getByText(tokenId)).toBeTruthy();
+  expect(screen.getByText('nonce')).toBeTruthy();
+  expect(screen.getByText('19')).toBeTruthy();
+});

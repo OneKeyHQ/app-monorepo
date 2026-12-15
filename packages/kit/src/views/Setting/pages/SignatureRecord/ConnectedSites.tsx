@@ -45,10 +45,18 @@ const noop = () => undefined;
 
 export const ConnectedSites = () => {
   const colors = useSignatureRowColors();
-  const { sections, isLoading, hasMore, hasError, onRetry, onEndReached } =
-    useGetSignatureSections(async (params) =>
-      backgroundApiProxy.serviceSignature.getConnectedSites(params),
-    );
+  const {
+    sections,
+    isLoading,
+    hasMore,
+    hasError,
+    pageFailures,
+    paginationKey,
+    onRetry,
+    onEndReached,
+  } = useGetSignatureSections(async (params) =>
+    backgroundApiProxy.serviceSignature.getConnectedSites(params),
+  );
 
   const { rows } = useMemo(
     () => buildConnectedSiteRows(sections, { colors }),
@@ -61,6 +69,8 @@ export const ConnectedSites = () => {
       rows={rows}
       isLoading={isLoading}
       hasMore={hasMore}
+      pageFailures={pageFailures}
+      paginationKey={paginationKey}
       empty={<ListEmptyComponent onRetry={hasError ? onRetry : undefined} />}
       onEndReached={onEndReached}
       onRowAction={noop}

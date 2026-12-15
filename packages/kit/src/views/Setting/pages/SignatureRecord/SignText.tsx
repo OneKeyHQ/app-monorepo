@@ -51,10 +51,18 @@ export const SignText = () => {
   const intl = useIntl();
   const colors = useSignatureRowColors();
   const { copyText } = useClipboard();
-  const { sections, isLoading, hasMore, hasError, onRetry, onEndReached } =
-    useGetSignatureSections(async (params) =>
-      backgroundApiProxy.serviceSignature.getSignedMessages(params),
-    );
+  const {
+    sections,
+    isLoading,
+    hasMore,
+    hasError,
+    pageFailures,
+    paginationKey,
+    onRetry,
+    onEndReached,
+  } = useGetSignatureSections(async (params) =>
+    backgroundApiProxy.serviceSignature.getSignedMessages(params),
+  );
 
   const { rows, itemsByKey } = useMemo(
     () =>
@@ -85,6 +93,8 @@ export const SignText = () => {
       rows={rows}
       isLoading={isLoading}
       hasMore={hasMore}
+      pageFailures={pageFailures}
+      paginationKey={paginationKey}
       empty={<ListEmptyComponent onRetry={hasError ? onRetry : undefined} />}
       onEndReached={onEndReached}
       onRowAction={onRowAction}

@@ -15,9 +15,9 @@ import {
   buildConnectedSiteRows,
   buildSignedMessageRows,
   buildSignedTransactionRows,
-  getSignedMessagePrimaryType,
+  getSignedMessagePreview,
 } from './signatureRecordRows';
-import { getSignedMessageDisplayText } from './signTextDetailModel';
+import { format, parseTree } from './signedJsonParser';
 
 import type {
   ActionRow,
@@ -27,6 +27,23 @@ import type {
   NativeListSnapshot,
   RowModel,
 } from '@onekeyfe/react-native-native-list';
+
+jest.mock('./signedJsonParser', () => {
+  const parser =
+    jest.requireActual<typeof import('./signedJsonParser')>(
+      './signedJsonParser',
+    );
+  return {
+    ...parser,
+    parseTree: jest.fn(parser.parseTree),
+    format: jest.fn(parser.format),
+  };
+});
+
+afterEach(() => {
+  jest.clearAllMocks();
+  jest.restoreAllMocks();
+});
 
 jest.mock('@onekeyfe/react-native-native-list', () => {
   const { execFileSync } =
@@ -81,6 +98,8 @@ jest.mock('@onekeyhq/kit/src/utils/nativeListText', () => ({
 
 const colors = {
   footerBackground: '#F9F9F9',
+  inverseBackground: '#222222',
+  inverseText: '#FFFFFF',
   badgeInfoText: '#0D74CE',
   badgeInfoBackground: '#E6F4FE',
   text: '#000000',
@@ -158,6 +177,12 @@ describe('buildSignedTransactionRows', () => {
     });
     const body = byKey<ActivityRow>(rows, '0xhash:body');
     expect(body.title).toBe(`t:${ETranslations.global_send}`);
+    expect(body.leading).toMatchObject({
+      fallbackText: 'E',
+      fallbackTextSize: 22,
+      fallbackTextBackgroundColor: colors.inverseBackground,
+      fallbackTextColor: colors.inverseText,
+    });
     expect(body.amounts?.map((amount) => amount.text)).toEqual(['-1 ETH']);
   });
 
@@ -225,7 +250,7 @@ describe('buildSignedTransactionRows', () => {
                 label: 'stake' as EEarnLabels,
                 send: {
                   amount: '5',
-                  token: { name: 'A', symbol: 'A', address: '' },
+                  token: { name: 'Lido', symbol: 'stETH', address: '' },
                 },
               },
             }),
@@ -240,22 +265,156 @@ describe('buildSignedTransactionRows', () => {
     );
     assertValid(rows);
     const swap = byKey<ActivityRow>(rows, 'swap:body');
-    expect(swap.secondaryLeading).toBeDefined();
+    expect(swap.leading).toMatchObject({
+      fallbackText: 'A',
+      fallbackTextSize: 13,
+    });
+    expect(swap.secondaryLeading).toMatchObject({
+      fallbackText: 'B',
+      fallbackTextSize: 13,
+    });
     // Web: the from-amount is a second entry with the secondary tone.
     expect(swap.amounts).toEqual([
       expect.objectContaining({ text: '+3 B', tone: 'primary' }),
       expect.objectContaining({ text: '-2 A', tone: 'secondary' }),
     ]);
-    expect(byKey<ActivityRow>(rows, 'approve:body').amounts?.[0].text).toBe(
+    const approve = byKey<ActivityRow>(rows, 'approve:body');
+    expect(approve.leading).toMatchObject({
+      fallbackText: 'A',
+      fallbackTextSize: 22,
+    });
+    expect(approve.amounts?.[0].text).toBe(
       `t:${ETranslations.swap_page_provider_approve_amount_un_limit}`,
     );
     const earn = byKey<ActivityRow>(rows, 'earn:body');
     expect(earn.title).toBe('earn:stake');
-    expect(earn.amounts?.map((amount) => amount.text)).toEqual(['-5 A']);
+    expect(earn.amounts?.map((amount) => amount.text)).toEqual(['-5 stETH']);
+    expect(earn.leading).toMatchObject({
+      fallbackText: 'S',
+      fallbackTextSize: 22,
+    });
     const contract = byKey<IdentityRow>(rows, 'contract:body');
     expect(contract.type).toBe('identity');
     expect(contract.leading.kind).toBe('icon');
     expect(contract.trailing).toBeUndefined();
+  });
+
+  it.each([false, true])(
+    'keeps Earn symbols as recorded, with native=%s',
+    (native) => {
+      jest.replaceProperty(platformEnv, 'isNative', native);
+      const { rows } = buildSignedTransactionRows(
+        [
+          {
+            title: 'today',
+            data: [
+              tx({
+                hash: 'earn-pair',
+                data: {
+                  type: ETransactionType.EARN,
+                  label: 'stake' as EEarnLabels,
+                  receive: {
+                    amount: '3',
+                    token: {
+                      name: 'Wrapped Lido',
+                      symbol: 'wstETH',
+                      address: '',
+                    },
+                  },
+                  send: {
+                    amount: '2',
+                    token: { name: 'Lido', symbol: 'stETH', address: '' },
+                  },
+                },
+              }),
+            ],
+          },
+        ],
+        { colors, translate, earnLabel },
+      );
+      const earn = byKey<ActivityRow>(rows, 'earn-pair:body');
+      expect(earn.amounts?.[0].text).toBe('+3 wstETH');
+      if (native) {
+        expect(earn.amounts?.[0].secondaryText).toBe('-2 stETH');
+        expect(earn.leading).toMatchObject({
+          fallbackIcon: { name: 'CryptoCoinOutline' },
+        });
+      } else {
+        expect(earn.amounts?.[1].text).toBe('-2 stETH');
+        expect(earn.leading).toMatchObject({
+          fallbackText: 'W',
+          fallbackTextSize: 22,
+        });
+      }
+    },
+  );
+
+  it('opts in to fallback on a broken logo and retains coins for empty symbols', () => {
+    const logoURI = 'https://example.com/missing.png';
+    const { rows } = buildSignedTransactionRows(
+      [
+        {
+          title: 'today',
+          data: [
+            tx({
+              hash: 'approve-logo',
+              data: {
+                type: ETransactionType.APPROVE,
+                amount: '2',
+                token: { name: 'Lido', symbol: 'stETH', address: '', logoURI },
+              },
+            }),
+            tx({
+              hash: 'empty-symbol',
+              data: {
+                type: ETransactionType.SEND,
+                amount: '1',
+                token: { name: '', symbol: '', address: '' },
+              },
+            }),
+          ],
+        },
+      ],
+      { colors, translate, earnLabel },
+    );
+    const approve = byKey<ActivityRow>(rows, 'approve-logo:body');
+    expect(approve.amounts?.[0].text).toBe('-2 STETH');
+    expect(approve.leading).toMatchObject({
+      image: { uri: logoURI, width: 40, height: 40, loadingStrategy: 'static' },
+      fallbackText: 'S',
+      fallbackTextSize: 22,
+    });
+    expect(byKey<ActivityRow>(rows, 'empty-symbol:body').leading).toMatchObject(
+      {
+        fallbackIcon: { name: 'CryptoCoinOutline' },
+      },
+    );
+    assertValid(rows);
+  });
+
+  it('uses the custom network letter in transaction footers', () => {
+    const { rows } = buildSignedTransactionRows(
+      [
+        {
+          title: 'today',
+          data: [
+            tx({
+              network: {
+                ...network,
+                isCustomNetwork: true,
+                name: '  Local RPC',
+              },
+            }),
+          ],
+        },
+      ],
+      { colors, translate, earnLabel },
+    );
+    expect(byKey<IdentityRow>(rows, '0xhash:footer').leading).toMatchObject({
+      kind: 'network',
+      fallbackText: 'L',
+    });
+    assertValid(rows);
   });
 
   it('puts the swap from-amount on the secondary line on native', () => {
@@ -307,10 +466,6 @@ describe('buildSignedMessageRows', () => {
       contentType: 'json',
       message: JSON.stringify({ primaryType: 'Permit', a: 1 }, null, 2),
     });
-    expect(getSignedMessageDisplayText(item)).toBe(
-      '{\n  "primaryType": "Permit",\n  "a": 1\n}',
-    );
-    expect(getSignedMessagePrimaryType(item)).toBe('Permit');
     const { rows } = buildSignedMessageRows(
       [{ title: 'today', data: [item] }],
       {
@@ -322,6 +477,9 @@ describe('buildSignedMessageRows', () => {
     const key = `${item.createdAt}:${item.address}`;
     const body = byKey<MessageRow>(rows, `${key}:body`);
     expect(body.title).toBe('');
+    expect(body.body).toBe('{\n  "primaryType": "Permit",\n  "a": 1\n}');
+    expect(parseTree).toHaveBeenCalledTimes(1);
+    expect(format).toHaveBeenCalledTimes(1);
     // The body opens the full-content dialog.
     expect(body.pressDisabled).toBeUndefined();
     expect(byKey<ActionRow>(rows, `${key}:header`).trailing?.[0]).toMatchObject(
@@ -337,8 +495,7 @@ describe('buildSignedMessageRows', () => {
 
   it('keeps invalid JSON as-is and truncates oversized text', () => {
     const invalid = message({ contentType: 'json', message: '{oops' });
-    expect(getSignedMessageDisplayText(invalid)).toBe('{oops');
-    expect(getSignedMessagePrimaryType(invalid)).toBeUndefined();
+    expect(getSignedMessagePreview(invalid)).toEqual({ body: '{oops' });
     const { rows } = buildSignedMessageRows(
       [{ title: 'today', data: [message({ message: 'x'.repeat(5000) })] }],
       { colors, translate },
@@ -346,6 +503,75 @@ describe('buildSignedMessageRows', () => {
     assertValid(rows);
     const body = rows.find((row) => row.type === 'message') as MessageRow;
     expect(body.body).toHaveLength(4096);
+  });
+
+  it('skips parsing and formatting oversized JSON throughout a filtered batch', () => {
+    const source = `{"primaryType":"Permit","text":"${'x'.repeat(5000)}"}`;
+    const parsed = message({ contentType: 'json', message: source });
+    const data = Array.from({ length: 50 }, (_, index) => ({
+      ...parsed,
+      createdAt: index,
+    }));
+    const { rows, itemsByKey } = buildSignedMessageRows(
+      [{ title: 'today', data }],
+      { colors, translate },
+    );
+    const bodies = rows.filter((row) => row.type === 'message');
+    expect(bodies).toHaveLength(data.length);
+    expect(bodies.every((row) => row.body === source.slice(0, 4096))).toBe(
+      true,
+    );
+    expect([...itemsByKey.values()]).toEqual(data);
+    expect(itemsByKey.values().next().value?.message).toBe(source);
+    expect(parseTree).not.toHaveBeenCalled();
+    expect(format).not.toHaveBeenCalled();
+  });
+
+  it('keeps UTF-16 pairs intact at the preview limit', () => {
+    const exact = `"${'x'.repeat(4092)}😀"`;
+    expect(
+      getSignedMessagePreview(message({ contentType: 'json', message: exact }))
+        .body,
+    ).toBe(exact);
+    expect(parseTree).toHaveBeenCalledTimes(1);
+    const split = `"${'x'.repeat(4094)}😀"`;
+    expect(
+      getSignedMessagePreview(message({ contentType: 'json', message: split }))
+        .body,
+    ).toBe(split.slice(0, 4095));
+    expect(parseTree).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips formatting deep JSON and retains compact JSON when edits exceed the output limit', () => {
+    const deep = `{"primaryType":"Batch","data":${'['.repeat(60)}0${']'.repeat(60)}}`;
+    expect(
+      getSignedMessagePreview(message({ contentType: 'json', message: deep })),
+    ).toEqual({ body: deep, primaryType: 'Batch' });
+    expect(format).not.toHaveBeenCalled();
+    const wide = `[${'0,'.repeat(1900)}0]`;
+    expect(
+      getSignedMessagePreview(message({ contentType: 'json', message: wide }))
+        .body,
+    ).toBe(wide);
+    expect(format).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the custom network avatar and the signed message action', () => {
+    const item = message({
+      network: { ...network, isCustomNetwork: true, name: ' Custom' },
+    });
+    const { rows } = buildSignedMessageRows(
+      [{ title: 'today', data: [item] }],
+      { colors, translate },
+    );
+    const key = `${item.createdAt}:${item.address}`;
+    expect(byKey<IdentityRow>(rows, `${key}:footer`).leading).toMatchObject({
+      fallbackText: 'C',
+    });
+    expect(
+      byKey<MessageRow>(rows, `${key}:body`).pressDisabled,
+    ).toBeUndefined();
+    assertValid(rows);
   });
 
   it('renders exact numeric literals in the list preview', () => {
@@ -373,11 +599,16 @@ describe('buildConnectedSiteRows', () => {
   it('adds one footer row per connected network', () => {
     const site: IConnectedSite = {
       url: 'https://app.uniswap.org/swap',
-      logo: '',
+      logo: 'https://example.com/site.png',
       createdAt: 1_700_000_000_000,
-      networkIds: ['evm--1', 'evm--56'],
-      addresses: ['0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '0xbbbb'],
-      networks: [network],
+      networkIds: ['evm--1', 'evm--a', 'evm--missing', 'evm--b', 'evm--blank'],
+      addresses: ['0x1111', '0xaaaa', '0xcccc', '0xaaaa', '0xdddd'],
+      networks: [
+        { ...network, id: 'evm--b', isCustomNetwork: true, name: 'Beta' },
+        { ...network, id: 'evm--blank', isCustomNetwork: true, name: '  ' },
+        network,
+        { ...network, id: 'evm--a', isCustomNetwork: true, name: '  Alpha' },
+      ],
     };
     const { rows } = buildConnectedSiteRows(
       [{ title: 'today', data: [site] }],
@@ -389,13 +620,26 @@ describe('buildConnectedSiteRows', () => {
       'first',
       'middle',
       'middle',
+      'middle',
+      'middle',
+      'middle',
       'last',
     ]);
     const body = cardRows[1] as IdentityRow;
     expect(body.title).toBe('app.uniswap.org');
     expect(body.leading).toMatchObject({
       kind: 'token',
+      image: { uri: site.logo },
       fallbackIcon: { name: 'GlobusOutline' },
     });
+    const footers = cardRows.slice(2) as IdentityRow[];
+    expect(footers.map((row) => row.title)).toEqual(site.addresses);
+    expect(footers.map((row) => row.leading)).toMatchObject([
+      { image: { uri: network.logoURI } },
+      { fallbackText: 'A' },
+      { fallbackIcon: { name: 'GlobusOutline' } },
+      { fallbackText: 'B' },
+      { fallbackIcon: { name: 'GlobusOutline' } },
+    ]);
   });
 });

@@ -152,3 +152,56 @@ test('a disabled Swap button emits its hover reason and suppresses its action', 
   button.dispatchEvent(new window.MouseEvent('pointerover', { bubbles: true }));
   assert.deepEqual(actions, ['swap-disabled-reason']);
 });
+
+test('shows both token letters in an activity row after a broken image', (t) => {
+  const row = {
+    type: 'activity',
+    key: 'swap',
+    title: 'Swap',
+    height: 68,
+    leading: {
+      kind: 'token',
+      image: {
+        uri: '/missing.png',
+        width: 24,
+        height: 24,
+        loadingStrategy: 'static',
+      },
+      fallbackText: 'S',
+      fallbackTextSize: 13,
+      fallbackTextColor: '#FFFFFF',
+      fallbackTextBackgroundColor: '#222222',
+    },
+    secondaryLeading: {
+      kind: 'token',
+      fallbackText: 'W',
+      fallbackTextSize: 13,
+      fallbackTextColor: '#FFFFFF',
+      fallbackTextBackgroundColor: '#222222',
+    },
+  };
+  const { window, host } = mountList(t, snapshot([row]));
+  const letters = () => [
+    ...host.querySelectorAll('.ok-native-list-visual-fallback'),
+  ];
+  assert.deepEqual(
+    letters().map((letter) => letter.textContent),
+    ['W'],
+  );
+  const image = host.querySelector('.ok-native-list-visual-main');
+  assert.ok(image);
+  image.dispatchEvent(new window.Event('error'));
+  assert.equal(image.isConnected, false);
+  assert.deepEqual(
+    letters().map((letter) => letter.textContent),
+    ['S', 'W'],
+  );
+  assert.deepEqual(
+    letters().map((letter) => letter.style.fontSize),
+    ['13px', '13px'],
+  );
+  assert.deepEqual(
+    letters().map((letter) => letter.style.backgroundColor),
+    ['rgb(34, 34, 34)', 'rgb(34, 34, 34)'],
+  );
+});

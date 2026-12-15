@@ -6,7 +6,7 @@ import type {
   ValueTextSegment,
 } from '@onekeyfe/react-native-native-list';
 
-const MAX_NATIVE_LIST_TEXT_LENGTH = 4096;
+export const MAX_NATIVE_LIST_TEXT_LENGTH = 4096;
 
 export function truncateNativeListText(text: string): string {
   if (typeof text !== 'string' || text.length <= MAX_NATIVE_LIST_TEXT_LENGTH)
