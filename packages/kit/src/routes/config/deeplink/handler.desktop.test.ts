@@ -1,6 +1,8 @@
 import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 import { createDeepLinkInbox } from '@onekeyhq/desktop/app/libs/deepLinkInbox';
+import appGlobals from '@onekeyhq/shared/src/appGlobals';
 
+import { DeepLinkNavigationUnavailable } from './deepLinkNavigation';
 import { registerHandler } from './handler.desktop';
 
 const mockErrorLog = jest.fn<void, unknown[]>();
@@ -91,6 +93,147 @@ describe('desktop route deep-link delivery', () => {
     await Promise.resolve();
     expect(acknowledge.mock.calls).toEqual([[11]]);
     expect(handle.mock.calls).toEqual([[link], [link]]);
+  });
+
+  describe('navigation retries', () => {
+    const root = appGlobals.$rootAppNavigation;
+    const ref = appGlobals.$navigationRef;
+    const readiness = jest.fn(() => false);
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      readiness.mockReturnValue(false);
+      appGlobals.$rootAppNavigation = {} as typeof root;
+      appGlobals.$navigationRef = {
+        current: { isReady: readiness },
+      } as unknown as typeof ref;
+    });
+    afterEach(() => {
+      appGlobals.$rootAppNavigation = root;
+      appGlobals.$navigationRef = ref;
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    it('delivers once when navigation becomes ready beyond the bounded wait, including after registration repeats', async () => {
+      const { inbox, acknowledge } = installInbox();
+      const route = jest.fn();
+      const handle = jest.fn(async (data: IDesktopOpenUrlEventData) => {
+        if (!readiness()) throw new DeepLinkNavigationUnavailable();
+        route(data);
+      });
+      const link = { deliveryId: 20, url: 'onekey-wallet://prime_dashboard' };
+      registerHandler(handle);
+      inbox.receive(link);
+      await jest.advanceTimersByTimeAsync(17_000);
+      expect(handle).toHaveBeenCalledTimes(1);
+      expect(acknowledge).not.toHaveBeenCalled();
+
+      registerHandler(route);
+      inbox.receive(link);
+      readiness.mockReturnValue(true);
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(handle).toHaveBeenCalledTimes(1);
+      expect(route.mock.calls).toEqual([[link]]);
+      expect(acknowledge.mock.calls).toEqual([[20]]);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each([false, true])(
+      'resumes immediately at the navigation-ready registration (cached: %s)',
+      async (cached) => {
+        const { inbox, acknowledge } = installInbox();
+        const route = jest.fn();
+        const handle = jest
+          .fn()
+          .mockRejectedValueOnce(new DeepLinkNavigationUnavailable())
+          .mockImplementation(route);
+        const link = { deliveryId: 28, url: 'onekey-wallet://prime_dashboard' };
+        if (cached) inbox.receive(link);
+        registerHandler(handle);
+        if (!cached) inbox.receive(link);
+        await jest.advanceTimersByTimeAsync(16_501);
+        expect(acknowledge).not.toHaveBeenCalled();
+
+        readiness.mockReturnValue(true);
+        registerHandler(handle);
+        await Promise.resolve();
+        expect(route.mock.calls).toEqual([[link]]);
+        expect(acknowledge.mock.calls).toEqual([[28]]);
+        expect(jest.getTimerCount()).toBe(0);
+      },
+    );
+
+    it.each(['eviction', 'acknowledgement', 'reset'] as const)(
+      'cancels navigation waiting after %s',
+      async (reason) => {
+        const { inbox, acknowledge } = installInbox();
+        const unavailable = jest
+          .fn()
+          .mockRejectedValueOnce(new DeepLinkNavigationUnavailable());
+        registerHandler(unavailable);
+        inbox.receive({
+          deliveryId: 21,
+          url: 'onekey-wallet://prime_dashboard',
+        });
+        await Promise.resolve();
+        if (reason === 'acknowledgement') inbox.acknowledge(21);
+        else if (reason === 'reset') inbox.discardThrough(21);
+        else {
+          for (let id = 22; id <= 26; id += 1) {
+            inbox.receive({
+              deliveryId: id,
+              url: 'onekey-wallet://prime_dashboard',
+            });
+          }
+        }
+        acknowledge.mockClear();
+        unavailable.mockClear();
+        readiness.mockReturnValue(true);
+        await jest.advanceTimersByTimeAsync(1500);
+        expect(unavailable).not.toHaveBeenCalled();
+        expect(acknowledge).not.toHaveBeenCalledWith(21);
+        expect(jest.getTimerCount()).toBe(0);
+      },
+    );
+
+    it('clears navigation waiting when the document is replaced', async () => {
+      const documentEvents = new EventTarget();
+      const savedAdd = globalThis.addEventListener;
+      const savedRemove = globalThis.removeEventListener;
+      globalThis.addEventListener =
+        documentEvents.addEventListener.bind(documentEvents);
+      globalThis.removeEventListener =
+        documentEvents.removeEventListener.bind(documentEvents);
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const freshHandler = await import('./handler.desktop');
+          const freshNavigation = await import('./deepLinkNavigation');
+          const { inbox, acknowledge } = installInbox();
+          const handle = jest
+            .fn()
+            .mockRejectedValue(
+              new freshNavigation.DeepLinkNavigationUnavailable(),
+            );
+          freshHandler.registerHandler(handle);
+          inbox.receive({
+            deliveryId: 27,
+            url: 'onekey-wallet://prime_dashboard',
+          });
+          await Promise.resolve();
+          expect(jest.getTimerCount()).toBe(1);
+          documentEvents.dispatchEvent(new Event('pagehide'));
+          readiness.mockReturnValue(true);
+          await jest.advanceTimersByTimeAsync(1500);
+          expect(handle).toHaveBeenCalledTimes(1);
+          expect(acknowledge).not.toHaveBeenCalled();
+          expect(jest.getTimerCount()).toBe(0);
+        });
+      } finally {
+        globalThis.addEventListener = savedAdd;
+        globalThis.removeEventListener = savedRemove;
+      }
+    });
   });
 
   it('supports cached and live links from an older preload without explicit acknowledgements', async () => {

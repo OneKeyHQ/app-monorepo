@@ -13,7 +13,7 @@ import {
   getBundleExtractDir,
   lastSHA256FailureReason,
   parseMetadataBuffer,
-  readMetadataFileSha256,
+  readDesktopMetadataFileSha256,
   readVerifiedMetadataFile,
   testExtractedSha256FromVerifyAscFile,
   verifyMetadataFileSha256,
@@ -699,7 +699,7 @@ class DesktopApiAppBundleUpdate {
         });
       }
       try {
-        await readMetadataFileSha256(signature!, {
+        await readDesktopMetadataFileSha256(signature!, {
           appVersion,
           bundleVersion,
         });
@@ -737,7 +737,6 @@ class DesktopApiAppBundleUpdate {
         ? await readSignedMetadata(
             {
               appVersion,
-              expectedAppVersion: appVersion,
               bundleVersion,
               signature: signature!,
               metadataPath: metadataFilePath,
@@ -865,7 +864,6 @@ class DesktopApiAppBundleUpdate {
           await readSignedMetadata(
             {
               appVersion,
-              expectedAppVersion: appVersion,
               bundleVersion,
               signature: signature!,
               metadataPath: stagingMetadataPath,
@@ -885,7 +883,6 @@ class DesktopApiAppBundleUpdate {
           metadata = await readSignedMetadata(
             {
               appVersion,
-              expectedAppVersion: appVersion,
               bundleVersion,
               signature: signature!,
               metadataPath: stagingMetadataPath,
@@ -1284,7 +1281,6 @@ class DesktopApiAppBundleUpdate {
       metadata = await readSignedMetadata(
         {
           appVersion,
-          expectedAppVersion: appVersion,
           bundleVersion,
           signature: effectiveSignature,
           metadataPath: metadataFilePath,
@@ -1378,7 +1374,6 @@ class DesktopApiAppBundleUpdate {
       ? await readSignedMetadata(
           {
             appVersion,
-            expectedAppVersion: appVersion,
             bundleVersion,
             signature: signature!,
             metadataPath: metadataFilePath,
@@ -1484,7 +1479,6 @@ class DesktopApiAppBundleUpdate {
       ? await readSignedMetadata(
           {
             appVersion,
-            expectedAppVersion: appVersion,
             bundleVersion,
             signature: signature!,
             metadataPath: metadataFilePath,

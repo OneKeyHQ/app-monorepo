@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 
@@ -128,12 +128,16 @@ it.each(['continue', 'cancel'])(
       .mockResolvedValueOnce('reset-fixture')
       .mockResolvedValueOnce(undefined);
     const action = decision === 'continue' ? mockContinue : mockCancel;
-    action.mockResolvedValue(false);
+    const cleanup = Promise.withResolvers<boolean>();
+    action.mockReturnValue(cleanup.promise);
     const view = renderGate();
     const button = await view.findByTestId(`interrupted-reset-${decision}`);
     expect(view.queryByText('App content')).toBeNull();
     expect(mockReportWaiting.mock.calls).toEqual([[true]]);
     fireEvent.click(button);
+    expect(view.queryByText('App content')).toBeNull();
+    expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+    await act(async () => cleanup.resolve(false));
     expect(await view.findByText('App content')).toBeTruthy();
     expect(action).toHaveBeenCalledWith('reset-fixture');
     expect(mockReportWaiting.mock.calls).toEqual([[true], [false]]);
@@ -141,15 +145,38 @@ it.each(['continue', 'cancel'])(
 );
 
 it('pauses on a failed read and resumes when the user retries', async () => {
+  const read = Promise.withResolvers<undefined>();
   mockRead
     .mockRejectedValueOnce(new Error('read failure'))
-    .mockResolvedValueOnce(undefined);
+    .mockReturnValueOnce(read.promise);
   const view = renderGate();
   const retry = await view.findByTestId('interrupted-reset-retry');
   expect(mockReportWaiting.mock.calls).toEqual([[true]]);
   fireEvent.click(retry);
+  expect(view.queryByText('App content')).toBeNull();
+  expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  await act(async () => read.resolve(undefined));
   expect(await view.findByText('App content')).toBeTruthy();
   expect(mockRead).toHaveBeenCalledTimes(2);
+  expect(mockReportWaiting.mock.calls).toEqual([[true], [false]]);
+});
+
+it('stays paused after cleanup fails, during retry, and until the restart replaces the document', async () => {
+  mockRead.mockResolvedValueOnce('reset-fixture');
+  const retry = Promise.withResolvers<boolean>();
+  mockContinue
+    .mockRejectedValueOnce(new Error('cleanup failure'))
+    .mockReturnValueOnce(retry.promise);
+  const view = renderGate();
+  const next = await view.findByTestId('interrupted-reset-continue');
+  await act(async () => fireEvent.click(next));
+  expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  fireEvent.click(next);
+  await act(async () => retry.resolve(true));
+  expect(mockContinue).toHaveBeenCalledTimes(2);
+  expect(view.queryByText('App content')).toBeNull();
+  expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  view.unmount();
   expect(mockReportWaiting.mock.calls).toEqual([[true], [false]]);
 });
 
@@ -237,3 +264,21 @@ it.each([
     expect(mockOff.mock.calls).toEqual([[event, clearStorage]]);
   },
 );
+
+it('keeps the watchdog paused through a failed cleanup, a retry and then reload', async () => {
+  mockRead.mockResolvedValue('reset-fixture');
+  const retry = Promise.withResolvers<boolean>();
+  mockContinue
+    .mockRejectedValueOnce(new Error('cleanup failed'))
+    .mockReturnValueOnce(retry.promise);
+  const view = renderGate();
+  const button = await view.findByTestId('interrupted-reset-continue');
+  await act(async () => fireEvent.click(button));
+  expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  fireEvent.click(button);
+  await act(async () => retry.resolve(true));
+  expect(view.queryByText('App content')).toBeNull();
+  expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  view.unmount();
+  expect(mockReportWaiting.mock.calls).toEqual([[true], [false]]);
+});

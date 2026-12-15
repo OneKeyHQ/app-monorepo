@@ -137,6 +137,7 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   appVersion: string;
   markBootSuccess: () => void;
   setBootResetPromptWaiting?: (waiting: boolean) => void;
+  discardAppResetDeepLinks?: (operationId: string) => Promise<void>;
   setConsecutiveBootFailCount: (count: number) => void;
   recoveryExportLogs: () => Promise<{ error?: string }>;
   recoveryTryAgain: () => Promise<{
@@ -195,6 +196,7 @@ export enum EDesktopStoreKeys {
   UpdateBundleData = 'updateBundleData',
   FallbackUpdateBundleData = 'fallbackUpdateBundleData',
   FailedOtaBundles = 'failedOtaBundles',
+  EvictedOtaBundles = 'evictedOtaBundles',
   NativeVersion = 'nativeVersion',
   NativeBuildNumber = 'nativeBuildNumber',
   AppInstanceMetaBackup = INSTANCE_META_BACKUP_KEY,
@@ -205,6 +207,7 @@ export enum EDesktopStoreKeys {
   ConsecutiveBootFailCount = 'consecutiveBootFailCount',
   BootFailAppVersion = 'bootFailAppVersion',
   BootAttempt = 'bootAttempt',
+  WindowInitializationAttempt = 'windowInitializationAttempt',
   NetworkThrottle = 'networkThrottle',
 }
 
@@ -246,11 +249,8 @@ export type IDesktopStoreMap = {
   [EDesktopStoreKeys.AppInstanceMetaBackup]: IInstanceMetaBackup;
   [EDesktopStoreKeys.UpdateBundleData]: IDesktopStoreUpdateBundleData;
   [EDesktopStoreKeys.FallbackUpdateBundleData]: IDesktopStoreFallbackUpdateBundleData;
-  [EDesktopStoreKeys.FailedOtaBundles]: {
-    appVersion: string;
-    buildNumber: string;
-    bundleVersions: string[];
-  };
+  [EDesktopStoreKeys.FailedOtaBundles]: IDesktopFailedOtaBundles;
+  [EDesktopStoreKeys.EvictedOtaBundles]: IDesktopFailedOtaBundles;
   // GPU Crash Statistics
   [EDesktopStoreKeys.GPUCrashCount]: number;
   [EDesktopStoreKeys.LastGPUCrashTime]: number;
@@ -258,6 +258,10 @@ export type IDesktopStoreMap = {
   [EDesktopStoreKeys.ConsecutiveBootFailCount]: number;
   [EDesktopStoreKeys.BootFailAppVersion]: string;
   [EDesktopStoreKeys.BootAttempt]: IDesktopBootAttempt;
+  [EDesktopStoreKeys.WindowInitializationAttempt]: Omit<
+    IDesktopBootAttempt,
+    'bundleVersion'
+  >;
   [EDesktopStoreKeys.NetworkThrottle]: IDesktopStoreNetworkThrottle;
 };
 

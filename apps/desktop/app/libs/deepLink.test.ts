@@ -361,6 +361,46 @@ describe('desktop deep link arguments', () => {
     expect(connect(50).peek()).toEqual([]);
   });
 
+  test('discards delivered and queued vouchers across an erased wallet reload', () => {
+    const oldUrl = 'onekey-wallet://redeem_bitcoin_voucher?code=old-fixture';
+    const newUrl = 'onekey-wallet://redeem_bitcoin_voucher?code=new-fixture';
+    const receive = jest.fn<void, [string, IDesktopDeepLinkDelivery]>();
+    const readyWindow = { webContents: { id: 1, send: receive } };
+    let ready = true;
+    const logger = { info: jest.fn(), warn: jest.fn() };
+    const links = createDeepLinkHandler({
+      logger,
+      getReadyWindow: () => (ready ? readyWindow : undefined),
+      showMainWindow: jest.fn(),
+    });
+    links.handleDeepLinkUrl(null, oldUrl);
+    const firstId = receive.mock.calls[0][1].deliveryId;
+    ready = false;
+    links.handleDeepLinkUrl(null, oldUrl);
+    const cutoff = links.discardForAppReset();
+    expect(cutoff).toBe(firstId);
+    links.resetWindowDocument(1);
+    ready = true;
+    links.deliver();
+    expect(receive).toHaveBeenCalledTimes(1);
+
+    links.handleDeepLinkUrl(null, newUrl);
+    const newDelivery = receive.mock.calls[1][1];
+    expect(newDelivery.deliveryId).toBeGreaterThan(firstId);
+    links.acknowledge(1, firstId);
+    links.resetWindowDocument(1);
+    links.deliver();
+    expect(receive.mock.calls[2][1]).toMatchObject({ url: newUrl });
+    expect(links.discardForAppReset()).toBe(
+      receive.mock.calls[2][1].deliveryId,
+    );
+    links.resetWindowDocument(1);
+    links.deliver();
+    expect(receive).toHaveBeenCalledTimes(3);
+    expect(logger.info).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   test('replays links still routing when the main document is replaced in the same window', async () => {
     const id = 10;
     const state = createShellDocumentTrustState();

@@ -65,20 +65,17 @@ function requireOtaExtractDir(bundle: IDesktopStoreUpdateBundleData) {
   return extractDir;
 }
 
-function readOtaMetadata(
-  bundle: IDesktopStoreUpdateBundleData,
-  expectedBuildNumber?: string,
-) {
+function readOtaMetadata(bundle: IDesktopStoreUpdateBundleData) {
   const bundleDir = path.join(requireOtaExtractDir(bundle), 'build');
-  return getMetadata({ bundleDir, ...bundle, expectedBuildNumber });
+  return getMetadata({ bundleDir, ...bundle, requireSignature: true });
 }
 
 async function verifyOtaBundle(
   bundle: IDesktopStoreUpdateBundleData,
   {
-    expectedBuildNumber,
     allowMissingDirectory = false,
-  }: { expectedBuildNumber?: string; allowMissingDirectory?: boolean } = {},
+    requireSignature = false,
+  }: { requireSignature?: boolean; allowMissingDirectory?: boolean } = {},
 ): Promise<IVerifiedDesktopOta | undefined> {
   const extractDir = allowMissingDirectory
     ? findOtaExtractDir(bundle)
@@ -89,7 +86,7 @@ async function verifyOtaBundle(
   const metadata = await getMetadata({
     bundleDir: bundleDirPath,
     ...bundle,
-    expectedBuildNumber,
+    requireSignature,
   });
   verifyBundleDirectoryStructure(extractDir, metadata);
   const { buffer } = readVerifiedBundleFile({
@@ -236,7 +233,6 @@ export function handleOtaVerificationFailure(
 async function proveLegacyHistory(
   history: IDesktopStoreUpdateBundleData[],
   selected: IDesktopStoreUpdateBundleData,
-  legacyBuild: string,
   attempted: Set<string>,
 ): Promise<IDesktopStoreUpdateBundleData[] | undefined> {
   const unproven = history.slice(-store.MAX_OTA_HISTORY).filter((entry) => {
@@ -255,7 +251,7 @@ async function proveLegacyHistory(
   // Backfilling the native build must only carry forward entries
   // whose signed metadata independently proves that build.
   const proofs = await Promise.allSettled(
-    unproven.map(async (entry) => readOtaMetadata(entry, legacyBuild)),
+    unproven.map(async (entry) => readOtaMetadata(entry)),
   );
   if (
     proofs.some(
@@ -291,12 +287,16 @@ export async function selectDesktopOta({
       logger.info('[OTA startup] invalidating state from another native shell');
       try {
         store.clearIncompatibleOtaState();
+        store.cleanEvictedOtaDirectories();
       } catch (error) {
         logger.warn('[OTA startup] could not invalidate stale state:', error);
       }
       return undefined;
     }
-    if (forceBuiltin) return undefined;
+    if (forceBuiltin) {
+      store.cleanEvictedOtaDirectories();
+      return undefined;
+    }
 
     let pendingOta: IVerifiedDesktopOta | undefined;
     let rejectedPendingRecord: string | undefined;
@@ -350,6 +350,7 @@ export async function selectDesktopOta({
 
     // A missing pointer is also how the user explicitly selects built-in.
     if (!state.hasActive || (!state.compatible && !state.legacyBuild)) {
+      store.cleanEvictedOtaDirectories();
       return undefined;
     }
     const { active, history, legacyBuild } = state;
@@ -401,7 +402,7 @@ export async function selectDesktopOta({
             pendingOta && signedRecordKey(pendingOta.bundle) === key
               ? pendingOta
               : await verifyOtaBundle(candidate, {
-                  expectedBuildNumber: legacyBuild,
+                  requireSignature: Boolean(legacyBuild),
                   allowMissingDirectory:
                     pending?.appVersion === candidate.appVersion &&
                     pending.bundleVersion === version,
@@ -418,15 +419,12 @@ export async function selectDesktopOta({
       }
 
       if (verified) {
-        if (!preserveSelection && (candidate !== active || legacyBuild)) {
+        if (candidate === active && !legacyBuild) {
+          store.cleanEvictedOtaDirectories();
+        } else if (!preserveSelection) {
           try {
             const verifiedLegacyHistory = legacyBuild
-              ? await proveLegacyHistory(
-                  history,
-                  candidate,
-                  legacyBuild,
-                  attempted,
-                )
+              ? await proveLegacyHistory(history, candidate, attempted)
               : [];
             if (verifiedLegacyHistory) {
               store.activateOtaBundle(candidate, verifiedLegacyHistory);
@@ -468,6 +466,7 @@ export async function selectDesktopOta({
     try {
       if (legacyBuild) store.clearIncompatibleOtaState();
       else store.clearUpdateBundleData();
+      store.cleanEvictedOtaDirectories();
     } catch (error) {
       logger.warn(
         '[OTA startup] could not clear rejected bundle pointer:',
@@ -478,6 +477,20 @@ export async function selectDesktopOta({
     logger.warn('[OTA startup] could not select a verified bundle:', error);
   }
   return undefined;
+}
+
+export async function prepareDesktopWindowBoot(
+  options: Parameters<typeof selectDesktopBoot>[0],
+) {
+  const attempts = store.beginWindowInitialization();
+  if (attempts >= DESKTOP_BOOT_FAIL_THRESHOLD) {
+    return {
+      ota: undefined,
+      bootFailCount: attempts,
+      initializationFailed: true,
+    };
+  }
+  return { ...(await selectDesktopBoot(options)), initializationFailed: false };
 }
 
 export async function selectDesktopBoot({

@@ -41,6 +41,7 @@ declare global {
   var $desktopMainAppFunctions: {
     getSafelyMainWindow: () => BrowserWindow | undefined;
     getSafelyBrowserWindow: () => BrowserWindow | undefined;
+    discardAppResetDeepLinks?: () => number;
     isTrustedMainWindowSender?: (
       senderId: number,
       senderFrame: { url: string } | null,

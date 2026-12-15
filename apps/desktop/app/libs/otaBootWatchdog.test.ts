@@ -9,13 +9,13 @@ describe('OTA document boot watchdog', () => {
     const boot = createOtaBootWatchdog({ enabled: true, onTimeout });
     boot.beginDocument();
     const document = boot.connectDocument();
-    jest.advanceTimersByTime(20_000);
+    jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS - 5);
     boot.setResetPromptWaiting(document, true);
     jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS * 2);
     expect(onTimeout).not.toHaveBeenCalled();
 
     boot.setResetPromptWaiting(document, false);
-    jest.advanceTimersByTime(99_999);
+    jest.advanceTimersByTime(4);
     expect(onTimeout).not.toHaveBeenCalled();
     jest.advanceTimersByTime(1);
     expect(onTimeout).toHaveBeenCalledTimes(1);
@@ -73,6 +73,25 @@ describe('OTA document boot watchdog', () => {
     boot.setResetPromptWaiting(first, true);
     expect(boot.markSucceeded(first)).toBe(false);
     jest.advanceTimersByTime(99_999);
+    expect(onTimeout).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the next document the full budget after success while paused', () => {
+    const onTimeout = jest.fn();
+    const boot = createOtaBootWatchdog({ enabled: true, onTimeout });
+    boot.beginDocument();
+    const first = boot.connectDocument();
+    jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS - 5);
+    boot.setResetPromptWaiting(first, true);
+    expect(boot.markSucceeded(first)).toBe(true);
+    boot.invalidateDocument();
+    jest.advanceTimersByTime(10);
+    expect(onTimeout).not.toHaveBeenCalled();
+    boot.beginDocument();
+    expect(boot.connectDocument()).not.toBe(first);
+    jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS - 1);
     expect(onTimeout).not.toHaveBeenCalled();
     jest.advanceTimersByTime(1);
     expect(onTimeout).toHaveBeenCalledTimes(1);

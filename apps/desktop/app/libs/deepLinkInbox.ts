@@ -4,6 +4,7 @@ import type { IDesktopDeepLinkDelivery } from './deepLinkHandler';
 export function createDeepLinkInbox(ack: (deliveryId: number) => void) {
   const pending = new Map<number, IDesktopDeepLinkDelivery>();
   const listeners = new Set<(data: IDesktopDeepLinkDelivery) => void>();
+  let discardedThrough = 0;
   let completionListener:
     | ((data: IDesktopDeepLinkDelivery) => void)
     | undefined;
@@ -14,6 +15,7 @@ export function createDeepLinkInbox(ack: (deliveryId: number) => void) {
 
   return {
     receive(data: IDesktopDeepLinkDelivery) {
+      if (data.deliveryId <= discardedThrough) return;
       pending.set(data.deliveryId, data);
       if (pending.size > 5) {
         const oldest = pending.keys().next();
@@ -40,6 +42,16 @@ export function createDeepLinkInbox(ack: (deliveryId: number) => void) {
       return () => {
         if (completionListener === listener) completionListener = undefined;
       };
+    },
+    discardThrough(deliveryId: number) {
+      // An open-URL event may still arrive after the reset reply.
+      if (!Number.isSafeInteger(deliveryId) || deliveryId <= discardedThrough) {
+        return;
+      }
+      discardedThrough = deliveryId;
+      for (const id of pending.keys()) {
+        if (id <= deliveryId) pending.delete(id);
+      }
     },
     peek: () => [...pending.values()],
     acknowledge,

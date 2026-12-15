@@ -53,6 +53,7 @@ export function createOtaBootWatchdog({
     },
     stop() {
       finished = true;
+      waiting = false;
       documentId = undefined;
       clearTimer();
     },
@@ -86,6 +87,7 @@ export function createOtaBootWatchdog({
       if (documentId === undefined || id !== documentId || succeeded)
         return false;
       succeeded = true;
+      waiting = false;
       clearTimer();
       return true;
     },

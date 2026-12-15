@@ -1,5 +1,10 @@
 /* cspell:ignore Infini */
+import { createDeepLinkHandler } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
+import { createDeepLinkInbox } from '@onekeyhq/desktop/app/libs/deepLinkInbox';
+import deepLinkBackgroundApi from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { reportInstallAttribution } from '@onekeyhq/kit/src/components/LastActivityTracker/installAttribution';
+import { connectWalletConnectToDapp as walletConnectPair } from '@onekeyhq/kit/src/components/WalletConnect/connectWalletConnectToDapp';
+import { urlAccountNavigation } from '@onekeyhq/kit/src/views/Home/pages/urlAccount/urlAccountUtils';
 import {
   closeWcPayDialog,
   getWcPayDialogState,
@@ -10,7 +15,7 @@ import { openWebView as openWebViewOverlay } from '@onekeyhq/kit/src/views/WebVi
 import { perpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { EOneKeyDeepLinkPath } from '@onekeyhq/shared/src/consts/deeplinkConsts';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { InvalidAddress, OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EMarketHomeEntrySource,
@@ -33,6 +38,7 @@ import {
   registerDeepLinking,
 } from '..';
 import { registerHandler } from '../handler';
+import { registerHandler as registerDesktopHandler } from '../handler.desktop';
 import { handleMarketWidgetLink } from '../marketWidgetLink';
 import {
   handleReferralLandingUrl,
@@ -232,6 +238,197 @@ describe('desktop route completion', () => {
       expect(routing).rejects.toThrow('Deep link navigation is unavailable'),
       jest.advanceTimersByTimeAsync(16_500),
     ]);
+  });
+
+  it.each([
+    [
+      'expired',
+      'Expired. pair() URI has expired. Please try again with a new connection URI.',
+    ],
+    [
+      'already used',
+      `Pairing already exists: ${'a'.repeat(64)}. Please try again with a new connection URI.`,
+    ],
+  ])(
+    'consumes a pairing failure for an %s WalletConnect URI without logging it',
+    async (_reason, message) => {
+      const url = 'wc:pairing-fixture@2?relay-protocol=irn&symKey=fixture';
+      const pair = jest.mocked(walletConnectPair);
+      pair.mockClear();
+      pair.mockRejectedValueOnce(new Error(message));
+      const log = jest.spyOn(defaultLogger.app.error, 'log').mockReturnValue({
+        errorMessage: '',
+        stacktrace: '',
+      });
+      try {
+        await expect(deliverDesktopDeepLink(url)).resolves.toBeUndefined();
+        expect(pair.mock.calls).toEqual([[url]]);
+        expect(log.mock.calls).toEqual([
+          ['WalletConnect deep link pairing failed'],
+        ]);
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
+
+  const pairingTopic = 'a'.repeat(64);
+  const malformedUri = 'wc://[invalid?relay-protocol=irn&symKey=fixture';
+
+  it.each([
+    [
+      'missing symKey',
+      `wc:${pairingTopic}@2?relay-protocol=irn`,
+      'Missing or invalid. pair() uri#symKey',
+    ],
+    [
+      'missing relay-protocol',
+      `wc:${pairingTopic}@2?symKey=fixture`,
+      'Missing or invalid. pair() uri#relay-protocol',
+    ],
+    [
+      'malformed URL',
+      malformedUri,
+      `Missing or invalid. pair() uri: ${malformedUri}`,
+    ],
+  ])(
+    'acknowledges a wrapped WalletConnect URI with %s across registration and reload',
+    async (_reason, uri, message) => {
+      const url = `onekey-wallet://wc?uri=${encodeURIComponent(uri)}`;
+      const pair = jest.mocked(walletConnectPair);
+      pair.mockClear();
+      pair.mockRejectedValueOnce(new Error(message));
+      const log = jest.spyOn(defaultLogger.app.error, 'log').mockReturnValue({
+        errorMessage: '',
+        stacktrace: '',
+      });
+      const saved = {
+        ONEKEY_DESKTOP_DEEP_LINKS_GETTER:
+          globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER,
+        ONEKEY_DESKTOP_DEEP_LINKS_ACK: globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK,
+        ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE:
+          globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE,
+      };
+      const windowId = 1;
+      const acknowledge = jest.fn<void, [number]>();
+      let inbox = createDeepLinkInbox(acknowledge);
+      const handler = createDeepLinkHandler({
+        getReadyWindow: () => ({
+          webContents: {
+            id: windowId,
+            send: (_channel, data) => inbox.receive(data),
+          },
+        }),
+        logger: { info: jest.fn(), warn: jest.fn() },
+        showMainWindow: jest.fn(),
+      });
+      acknowledge.mockImplementation((id) => handler.acknowledge(windowId, id));
+      const registerDocument = () => {
+        Object.assign(globalThis, {
+          ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
+          ONEKEY_DESKTOP_DEEP_LINKS_ACK: inbox.acknowledge,
+          ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE: inbox.subscribeForCompletion,
+        });
+        jest
+          .mocked(registerHandler)
+          .mockImplementationOnce(registerDesktopHandler);
+        registerDeepLinking();
+      };
+
+      try {
+        registerDocument();
+        handler.handleDeepLinkUrl(null, url);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(acknowledge.mock.calls).toEqual([[1]]);
+        expect(inbox.peek()).toEqual([]);
+
+        registerDocument();
+        inbox = createDeepLinkInbox(acknowledge);
+        registerDocument();
+        handler.resetWindowDocument(windowId);
+        handler.deliver();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(inbox.peek()).toEqual([]);
+        expect(pair.mock.calls).toEqual([[uri]]);
+        expect(acknowledge.mock.calls).toEqual([[1]]);
+        expect(log.mock.calls).toEqual([
+          ['WalletConnect deep link pairing failed'],
+        ]);
+      } finally {
+        Object.assign(globalThis, saved);
+        log.mockRestore();
+      }
+    },
+  );
+
+  it('consumes an account route failure after navigation is ready', async () => {
+    const url = `onekey-wallet://${EOneKeyDeepLinkPath.url_account}?networkCode=eth&address=fixture`;
+    appGlobals.$rootAppNavigation = {} as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+    const push = jest.spyOn(
+      urlAccountNavigation,
+      'pushUrlAccountPageFromDeeplink',
+    );
+    push.mockRejectedValueOnce(new InvalidAddress());
+    const log = jest.spyOn(defaultLogger.app.error, 'log').mockReturnValue({
+      errorMessage: '',
+      stacktrace: '',
+    });
+    try {
+      await expect(deliverDesktopDeepLink(url)).resolves.toBeUndefined();
+      expect(log.mock.calls).toEqual([['Account deep link processing failed']]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each(['Relay unavailable', 'web3Wallet is not initialized'])(
+    'keeps retryable pairing failures pending (%s)',
+    async (message) => {
+      const url = 'wc:retry-fixture@2?relay-protocol=irn&symKey=fixture';
+      const pair = jest.mocked(walletConnectPair);
+      const failure = new Error(message);
+      pair.mockRejectedValueOnce(failure);
+      await expect(deliverDesktopDeepLink(url)).rejects.toBe(failure);
+      await expect(deliverDesktopDeepLink(url)).resolves.toBeUndefined();
+    },
+  );
+
+  it('stops routing after the Prime dashboard handoff', async () => {
+    const url = `onekey-wallet://${EOneKeyDeepLinkPath.prime_dashboard}`;
+    const pushModal = jest.fn();
+    const settings = jest.spyOn(
+      deepLinkBackgroundApi.serviceDevSetting,
+      'getDevSetting',
+    );
+    const payment = jest.spyOn(
+      deepLinkBackgroundApi.serviceWalletConnectPay,
+      'isPaymentLink',
+    );
+    settings.mockClear();
+    payment.mockClear();
+    appGlobals.$rootAppNavigation = {
+      pushModal,
+    } as unknown as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+
+    await deliverDesktopDeepLink(url);
+    expect(pushModal).toHaveBeenCalledTimes(1);
+    expect(settings).not.toHaveBeenCalled();
+    expect(payment).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed Prime dashboard handoff pending for window recovery', async () => {
+    const url = `onekey-wallet://${EOneKeyDeepLinkPath.prime_dashboard}`;
+    const handoffError = new Error('Prime dashboard could not open');
+    appGlobals.$rootAppNavigation = {
+      pushModal: jest.fn(() => {
+        throw handoffError;
+      }),
+    } as unknown as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+
+    await expect(deliverDesktopDeepLink(url)).rejects.toBe(handoffError);
   });
 
   it('handles routing failures for desktop callers outside the delivery bridge', async () => {

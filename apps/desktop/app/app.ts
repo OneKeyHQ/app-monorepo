@@ -134,8 +134,8 @@ import {
   builtInDesktopShellUrl,
   createOtaRecoveryState,
   handleOtaVerificationFailure,
+  prepareDesktopWindowBoot,
   rejectOtaBundle,
-  selectDesktopBoot,
   shouldRecoverOtaAssetFailure,
 } from './libs/otaStartup';
 import { createPrimeStripeRequestMonitor } from './libs/primeStripeRequestMonitor';
@@ -801,24 +801,28 @@ async function createMainWindowImpl(opts?: {
   otaRecovery?: IOtaRecoveryState;
 }) {
   await trezorBleWindowCleanup;
-  if (bleQuitStarted) return null;
+  if (bleQuitStarted || appQuitStarted) return null;
   const isSoftRestart = opts?.isSoftRestart ?? false;
   const otaRecoveryCount = opts?.otaRecoveryCount ?? 0;
   const otaRecovery = opts?.otaRecovery ?? createOtaRecoveryState();
   desktopOta = undefined;
-  const { ota, bootFailCount } = await selectDesktopBoot({
-    useOta: !isLocalUnpacked && !isDev && !isPerfCiMode,
-    skipPending: otaRecoveryCount > 0,
-    sameLaunch: otaRecoveryCount > 0,
-    recovery: otaRecovery,
-    forceBuiltin: otaRecoveryCount > store.MAX_OTA_HISTORY,
-  });
+  const { ota, bootFailCount, initializationFailed } =
+    await prepareDesktopWindowBoot({
+      useOta: !isLocalUnpacked && !isDev && !isPerfCiMode,
+      skipPending: otaRecoveryCount > 0,
+      sameLaunch: otaRecoveryCount > 0,
+      recovery: otaRecovery,
+      forceBuiltin: otaRecoveryCount > store.MAX_OTA_HISTORY,
+    });
   if (bleQuitStarted || appQuitStarted) return null;
 
   logger.info('Boot fail count:', bootFailCount, { isSoftRestart });
   if (bootFailCount >= DESKTOP_BOOT_FAIL_THRESHOLD) {
-    store.recordBootAttempt(null, bootFailCount);
-    logger.error('Recovery page triggered', { crashCount: bootFailCount });
+    if (!initializationFailed) store.recordBootAttempt(null, bootFailCount);
+    logger.error('Recovery page triggered', {
+      crashCount: bootFailCount,
+      initializationFailed,
+    });
     const recoveryWin = createRecoveryWindow({ reason: 'boot-threshold' });
     setRecoveryAsMainWindow(recoveryWin);
     return recoveryWin;
@@ -911,6 +915,7 @@ async function createMainWindowImpl(opts?: {
   globalThis.$desktopMainAppFunctions = {
     getSafelyMainWindow,
     getSafelyBrowserWindow,
+    discardAppResetDeepLinks: () => deepLinks.discardForAppReset(),
     getBackgroundColor,
     quitOrMinimizeApp,
     showMainWindow,
@@ -2090,8 +2095,8 @@ async function createMainWindowImpl(opts?: {
     return null;
   }
   mainRendererRecoveryState.bootFailed = false;
-  store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, bootFailCount);
   beginMainDocument();
+  store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, bootFailCount);
   void browserWindow.loadURL(src).catch((error) => {
     logger.warn('Main renderer loadURL rejected:', error);
   });

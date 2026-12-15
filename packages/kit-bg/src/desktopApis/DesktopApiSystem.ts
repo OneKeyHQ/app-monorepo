@@ -260,7 +260,20 @@ class DesktopApiSystem {
     return null;
   }
 
-  async reload(): Promise<void> {
+  private discardResetLinks(operationId: string | undefined) {
+    if (typeof operationId === 'string' && operationId.length > 0) {
+      return globalThis.$desktopMainAppFunctions?.discardAppResetDeepLinks?.();
+    }
+  }
+
+  async discardAppResetDeepLinks(
+    operationId: string,
+  ): Promise<number | undefined> {
+    return this.discardResetLinks(operationId);
+  }
+
+  async reload(appResetOperationId?: string): Promise<void> {
+    this.discardResetLinks(appResetOperationId);
     const safelyBrowserWindow =
       globalThis.$desktopMainAppFunctions?.getSafelyBrowserWindow?.();
     safelyBrowserWindow?.reload();

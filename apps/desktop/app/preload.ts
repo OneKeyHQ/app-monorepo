@@ -210,7 +210,7 @@ function watchLegacyResetPrompt() {
   // the pause signal. Stop inspecting the DOM once the renderer reports state.
   const update = () => {
     const choice = document.querySelector(
-      '[data-testid="interrupted-reset-cancel"]:not([disabled]):not([aria-disabled="true"]), [data-testid="interrupted-reset-retry"]',
+      '[data-testid="interrupted-reset-cancel"], [data-testid="interrupted-reset-retry"]',
     );
     reportResetPromptWaiting(Boolean(choice));
   };
@@ -218,8 +218,6 @@ function watchLegacyResetPrompt() {
   legacyResetPromptObserver.observe(document.body, {
     childList: true,
     subtree: true,
-    attributes: true,
-    attributeFilter: ['disabled', 'aria-disabled'],
   });
   update();
 }
@@ -606,6 +604,21 @@ const desktopApi = {
     legacyResetPromptObserver?.disconnect();
     reportResetPromptWaiting(waiting);
   },
+  discardAppResetDeepLinks: isWalletShell
+    ? async (operationId: string): Promise<void> => {
+        const throughDeliveryId: unknown = await ipcRenderer.invoke(
+          'DESKTOP_API_CALL',
+          {
+            module: 'system',
+            method: 'discardAppResetDeepLinks',
+            params: [operationId],
+          },
+        );
+        if (typeof throughDeliveryId === 'number') {
+          deepLinks.discardThrough(throughDeliveryId);
+        }
+      }
+    : undefined,
   setConsecutiveBootFailCount: (count: number) =>
     ipcRenderer.send(ipcMessageKeys.SET_CONSECUTIVE_BOOT_FAIL_COUNT, count),
   recoveryExportLogs: () =>

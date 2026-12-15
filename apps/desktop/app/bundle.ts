@@ -122,6 +122,20 @@ export const readMetadataFileSha256 = async (
   return sha256;
 };
 
+export const readDesktopMetadataFileSha256 = (
+  signature: string,
+  identity: { appVersion: string; bundleVersion: string },
+) => {
+  const buildNumber = process.env.BUILD_NUMBER;
+  if (!buildNumber) {
+    throw new OneKeyLocalError('Desktop native build number is unavailable');
+  }
+  if (identity.appVersion !== app.getVersion()) {
+    throw new OneKeyLocalError('Signed metadata appVersion mismatch');
+  }
+  return readMetadataFileSha256(signature, { ...identity, buildNumber });
+};
+
 // Side-channel reason from the most recent SHA256 operation.
 // Stamped by calculateSHA256 / verifySha256 before they return or throw, so
 // callers (notably DesktopApiBundleUpdate.verifyAndResolve) can attach a
@@ -400,15 +414,11 @@ export const parseMetadataBuffer = (
 
 const readAndVerifyMetadataBuffer = async ({
   appVersion,
-  expectedAppVersion,
-  expectedBuildNumber,
   bundleVersion,
   signature,
   metadataPath,
 }: {
   appVersion: string;
-  expectedAppVersion?: string;
-  expectedBuildNumber?: string;
   bundleVersion: string;
   signature: string;
   metadataPath?: string;
@@ -420,10 +430,8 @@ const readAndVerifyMetadataBuffer = async ({
       bundleVersion,
     });
   logger.info('bundle-verifyBundleASC', metadataFilePath);
-  const targetAppVersion = expectedAppVersion ?? appVersion;
-  const metadataFilesSha256 = await readMetadataFileSha256(signature, {
-    appVersion: targetAppVersion,
-    buildNumber: expectedBuildNumber,
+  const metadataFilesSha256 = await readDesktopMetadataFileSha256(signature, {
+    appVersion,
     bundleVersion,
   });
   if (!metadataFilesSha256) {
@@ -461,21 +469,15 @@ const readAndVerifyMetadataBuffer = async ({
 
 export const verifyMetadataFileSha256 = async ({
   appVersion,
-  expectedAppVersion,
-  expectedBuildNumber,
   bundleVersion,
   signature,
 }: {
   appVersion: string;
-  expectedAppVersion?: string;
-  expectedBuildNumber?: string;
   bundleVersion: string;
   signature: string;
 }) => {
   await readAndVerifyMetadataBuffer({
     appVersion,
-    expectedAppVersion,
-    expectedBuildNumber,
     bundleVersion,
     signature,
   });
@@ -484,23 +486,17 @@ export const verifyMetadataFileSha256 = async ({
 
 export const readVerifiedMetadataFile = async ({
   appVersion,
-  expectedAppVersion,
-  expectedBuildNumber,
   bundleVersion,
   signature,
   metadataPath,
 }: {
   appVersion: string;
-  expectedAppVersion?: string;
-  expectedBuildNumber?: string;
   bundleVersion: string;
   signature: string;
   metadataPath?: string;
 }): Promise<Record<string, string>> => {
   const fileBuffer = await readAndVerifyMetadataBuffer({
     appVersion,
-    expectedAppVersion,
-    expectedBuildNumber,
     bundleVersion,
     signature,
     metadataPath,
@@ -510,26 +506,24 @@ export const readVerifiedMetadataFile = async ({
 
 export const getMetadata = async ({
   bundleDir,
+  requireSignature = false,
   appVersion,
   bundleVersion,
-  expectedBuildNumber,
   signature,
 }: {
   bundleDir: string;
+  requireSignature?: boolean;
   appVersion: string;
   bundleVersion: string;
-  expectedBuildNumber?: string;
   signature: string;
 }): Promise<Record<string, string>> => {
   const metadataPath = path.join(bundleDir, '..', 'metadata.json');
   const allowSkipGPG =
     String(process.env.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION) === 'true' &&
     Boolean(getDevSettingsEnabled?.() && getSkipGPGVerification?.());
-  if (!allowSkipGPG || expectedBuildNumber !== undefined) {
+  if (!allowSkipGPG || requireSignature) {
     return readVerifiedMetadataFile({
       appVersion,
-      expectedAppVersion: app.getVersion(),
-      expectedBuildNumber,
       bundleVersion,
       signature,
       metadataPath,

@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
   ERootRoutes,
@@ -6,6 +8,7 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+import { DeepLinkNavigationUnavailable } from '../deepLinkNavigation';
 import {
   navigateToReferralLanding,
   parseReferralLandingUrl,
@@ -168,6 +171,35 @@ describe('navigateToReferralLanding', () => {
     expect(navigation.push).not.toHaveBeenCalled();
     expectReferralLandingRouteNavigation(navigation, {
       code: 'R7EKUT',
+      page: 'perps',
+      fromDeepLink: true,
+    });
+  });
+
+  it('resumes only the latest referral after navigation becomes ready', async () => {
+    mockShowReferralBlockingOverlayToast.mockReturnValue(false);
+    const deferred = (code: string) =>
+      navigateToReferralLanding({
+        code,
+        page: 'perps',
+        waitForNavigation: true,
+        deferNavigation: true,
+      }).catch((error: unknown) => error);
+    const older = await deferred('OLDFIXTURE');
+    const newer = await deferred('NEWFIXTURE');
+    assert.ok(older instanceof DeepLinkNavigationUnavailable);
+    assert.ok(newer instanceof DeepLinkNavigationUnavailable);
+    const navigation = createNavigation();
+    appGlobals.$rootAppNavigation = asReferralLandingNavigation(navigation);
+    appGlobals.$navigationRef = {
+      current: { isReady: () => true },
+    } as unknown as typeof appGlobals.$navigationRef;
+    expect(older.isCurrent()).toBe(false);
+    await expect(older.resume?.(() => true)).resolves.toBe(false);
+    await expect(newer.resume?.(() => true)).resolves.toBe(true);
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expectReferralLandingRouteNavigation(navigation, {
+      code: 'NEWFIXTURE',
       page: 'perps',
       fromDeepLink: true,
     });

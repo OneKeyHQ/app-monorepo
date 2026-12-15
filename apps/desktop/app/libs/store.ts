@@ -23,6 +23,7 @@ import type {
   IDesktopStoreUpdateBundleData,
 } from '@onekeyhq/shared/types/desktop';
 
+import { DESKTOP_BOOT_FAIL_THRESHOLD } from './bootFailRecovery';
 import {
   assertSafeBundleVersion,
   getBundleCacheRoot,
@@ -68,6 +69,7 @@ const storeByKey = {
   [EDesktopStoreKeys.UpdateBundleData]: updateStateStore,
   [EDesktopStoreKeys.FallbackUpdateBundleData]: updateStateStore,
   [EDesktopStoreKeys.FailedOtaBundles]: updateStateStore,
+  [EDesktopStoreKeys.EvictedOtaBundles]: updateStateStore,
   [EDesktopStoreKeys.NativeVersion]: updateStateStore,
   [EDesktopStoreKeys.NativeBuildNumber]: updateStateStore,
   [EDesktopStoreKeys.GPUCrashCount]: runtimeStateStore,
@@ -75,6 +77,7 @@ const storeByKey = {
   [EDesktopStoreKeys.ConsecutiveBootFailCount]: runtimeStateStore,
   [EDesktopStoreKeys.BootFailAppVersion]: runtimeStateStore,
   [EDesktopStoreKeys.BootAttempt]: runtimeStateStore,
+  [EDesktopStoreKeys.WindowInitializationAttempt]: runtimeStateStore,
 } satisfies Record<EDesktopStoreKeys, Store<IDesktopStoreMap>>;
 
 export const getStoreForKey = (key: keyof IDesktopStoreMap) => storeByKey[key];
@@ -342,6 +345,11 @@ export const clearGPUCrashStats = () => {
   logger.info('GPU crash statistics cleared');
 };
 
+const getOtaShell = () => ({
+  appVersion: app.getVersion(),
+  buildNumber: process.env.BUILD_NUMBER ?? '',
+});
+
 // ==================== Boot Recovery ====================
 function isBootFailCount(count: unknown): count is number {
   return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
@@ -367,12 +375,40 @@ export function getBootAttempt(): IDesktopBootAttempt | undefined {
 }
 
 export function recordBootAttempt(bundleVersion: string | null, count: number) {
-  runtimeStateStore.set(EDesktopStoreKeys.BootAttempt, {
-    appVersion: app.getVersion(),
-    buildNumber: process.env.BUILD_NUMBER ?? '',
+  const next = runtimeStateStore.store;
+  next[EDesktopStoreKeys.BootAttempt] = {
+    ...getOtaShell(),
     bundleVersion,
     count,
+  };
+  Reflect.deleteProperty(next, EDesktopStoreKeys.WindowInitializationAttempt);
+  runtimeStateStore.store = next;
+}
+
+export function getWindowInitializationAttempts() {
+  const attempt = runtimeStateStore.get(
+    EDesktopStoreKeys.WindowInitializationAttempt,
+  );
+  if (
+    attempt?.appVersion === app.getVersion() &&
+    attempt.buildNumber === (process.env.BUILD_NUMBER ?? '') &&
+    isBootFailCount(attempt.count)
+  ) {
+    return attempt.count;
+  }
+  return 0;
+}
+
+export function beginWindowInitialization() {
+  const count = Math.min(
+    getWindowInitializationAttempts() + 1,
+    DESKTOP_BOOT_FAIL_THRESHOLD,
+  );
+  runtimeStateStore.set(EDesktopStoreKeys.WindowInitializationAttempt, {
+    ...getOtaShell(),
+    count,
   });
+  return count;
 }
 
 function getLegacyBootFailCount() {
@@ -403,8 +439,21 @@ export function setConsecutiveBootFailCount(count: number) {
   }
 }
 
-export const resetConsecutiveBootFailCount = () =>
-  setConsecutiveBootFailCount(0);
+export function resetWindowInitializationAttempts() {
+  runtimeStateStore.delete(EDesktopStoreKeys.WindowInitializationAttempt);
+}
+
+export function resetConsecutiveBootFailCount() {
+  const attempt = getBootAttempt();
+  if (attempt) {
+    recordBootAttempt(attempt.bundleVersion, 0);
+  } else {
+    const next = runtimeStateStore.store;
+    Reflect.deleteProperty(next, EDesktopStoreKeys.WindowInitializationAttempt);
+    next[EDesktopStoreKeys.ConsecutiveBootFailCount] = 0;
+    runtimeStateStore.store = next;
+  }
+}
 
 export const incrementConsecutiveBootFailCount = () => {
   const count = Math.min(
@@ -572,14 +621,9 @@ export function deferPendingSwitchForUnavailableBundle(
   }
 }
 
-const getOtaShell = () => ({
-  appVersion: app.getVersion(),
-  buildNumber: process.env.BUILD_NUMBER ?? '',
-});
-
 let failedBundlesInProcess: IDesktopFailedOtaBundles | undefined;
 
-function readFailedBundleVersions(value: unknown): string[] {
+function readOtaShellBundleVersions(value: unknown): string[] {
   const failed = value as Partial<IDesktopFailedOtaBundles> | null | undefined;
   const shell = getOtaShell();
   if (
@@ -592,25 +636,29 @@ function readFailedBundleVersions(value: unknown): string[] {
   return failed.bundleVersions.filter((version) => typeof version === 'string');
 }
 
-function readFailedOtaBundles() {
-  const failed = new Set(readFailedBundleVersions(failedBundlesInProcess));
+function readFailedOtaBundles({ requirePersisted = false } = {}) {
+  const failed = new Set(
+    requirePersisted ? [] : readOtaShellBundleVersions(failedBundlesInProcess),
+  );
   try {
-    for (const version of readFailedBundleVersions(
+    for (const version of readOtaShellBundleVersions(
       updateStateStore.get(EDesktopStoreKeys.FailedOtaBundles),
     )) {
       failed.add(version);
     }
   } catch (error) {
+    if (requirePersisted) throw error;
     logger.warn('[OTA startup] could not read update-state failures:', error);
   }
   try {
     const value = mmkvAppSettingStore.get(FAILED_OTA_BUNDLES_KEY);
     if (typeof value === 'string') {
-      for (const version of readFailedBundleVersions(JSON.parse(value))) {
+      for (const version of readOtaShellBundleVersions(JSON.parse(value))) {
         failed.add(version);
       }
     }
   } catch (error) {
+    if (requirePersisted) throw error;
     logger.warn('[OTA startup] could not read MMKV failures:', error);
   }
   return failed;
@@ -674,45 +722,83 @@ export const recordFailedOtaBundle = (
   }
 };
 
-function cleanEvictedOtaDirectories(
-  evicted: IDesktopStoreFallbackUpdateBundleData,
-  retained: IDesktopStoreFallbackUpdateBundleData,
-) {
-  if (!evicted.length) return;
+export function cleanEvictedOtaDirectories() {
   try {
+    const shell = getOtaShell();
+    const { appVersion } = shell;
+    // Cleanup requires readable persisted state. In-process quarantine alone
+    // keeps a failed renderer out of selection if both stores failed to write.
+    const failed = readFailedOtaBundles({ requirePersisted: true });
+    const evicted = new Set(
+      readOtaShellBundleVersions(
+        updateStateStore.get(EDesktopStoreKeys.EvictedOtaBundles),
+      ),
+    );
+    const candidates = new Set([...evicted, ...failed]);
+    if (!candidates.size) return;
+
     const root = getBundleCacheRoot();
     if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+    const realRoot = fs.realpathSync.native(root);
+    const { active, history } = readOtaStartupState();
     const pending = readStoredBundleSwitch(
       mmkvAppSettingStore.get(PENDING_INSTALL_TASK_KEY),
     );
-    const protectedDirs = new Set(retained.map(resolveBundleExtractDir));
-    if (pending) protectedDirs.add(resolveBundleExtractDir(pending.bundle));
+    const protectedDirs = new Set(
+      history
+        .filter(
+          (entry) =>
+            entry.appVersion !== appVersion || !failed.has(entry.bundleVersion),
+        )
+        .map(resolveBundleExtractDir),
+    );
+    for (const entry of [active, pending?.bundle]) {
+      if (entry) protectedDirs.add(resolveBundleExtractDir(entry));
+    }
     const runningIndex =
       globalThis.$desktopMainAppFunctions?.getBundleIndexHtmlPath?.();
     if (runningIndex) protectedDirs.add(path.resolve(runningIndex, '..', '..'));
-    const visitedDirs = new Set<string>();
+    const protectedRealDirs = new Set<string>();
     for (const dir of protectedDirs) {
-      if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
-        visitedDirs.add(fs.realpathSync.native(dir));
+      if (fs.lstatSync(dir, { throwIfNoEntry: false })) {
+        protectedRealDirs.add(fs.realpathSync.native(dir));
       }
     }
 
-    for (const entry of evicted) {
+    const removedDirs = new Set<string>();
+    const evictionCount = evicted.size;
+    for (const bundleVersion of candidates) {
       try {
-        const dir = resolveBundleExtractDir(entry);
-        if (
-          !protectedDirs.has(dir) &&
-          fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()
-        ) {
-          const realDir = fs.realpathSync.native(dir);
-          if (!visitedDirs.has(realDir)) {
-            visitedDirs.add(realDir);
-            fs.rmSync(dir, { recursive: true, force: true });
+        const dir = resolveBundleExtractDir({ appVersion, bundleVersion });
+        if (!protectedDirs.has(dir)) {
+          const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+          if (!entry?.isDirectory()) {
+            evicted.delete(bundleVersion);
+          } else {
+            const realDir = fs.realpathSync.native(dir);
+            const isReferenced = [...protectedRealDirs].some(
+              (reference) =>
+                reference === realDir ||
+                reference.startsWith(`${realDir}${path.sep}`),
+            );
+            if (path.dirname(realDir) === realRoot && !isReferenced) {
+              if (!removedDirs.has(realDir)) {
+                fs.rmSync(dir, { recursive: true, force: true });
+                removedDirs.add(realDir);
+              }
+              evicted.delete(bundleVersion);
+            }
           }
         }
       } catch (error) {
         logger.warn('[OTA activation] could not remove evicted bundle:', error);
       }
+    }
+    if (evicted.size !== evictionCount) {
+      updateStateStore.set(EDesktopStoreKeys.EvictedOtaBundles, {
+        ...shell,
+        bundleVersions: [...evicted],
+      });
     }
   } catch (error) {
     logger.warn(
@@ -762,9 +848,22 @@ export const activateOtaBundle = (
   next[EDesktopStoreKeys.FallbackUpdateBundleData] = nextHistory;
   next[EDesktopStoreKeys.NativeVersion] = app.getVersion();
   next[EDesktopStoreKeys.NativeBuildNumber] = process.env.BUILD_NUMBER ?? '';
+  if (evicted.length) {
+    next[EDesktopStoreKeys.EvictedOtaBundles] = {
+      ...getOtaShell(),
+      bundleVersions: [
+        ...new Set([
+          ...readOtaShellBundleVersions(
+            next[EDesktopStoreKeys.EvictedOtaBundles],
+          ),
+          ...evicted.map(({ bundleVersion }) => bundleVersion),
+        ]),
+      ],
+    };
+  }
   // Conf persists the whole object with one atomic replacement.
   updateStateStore.store = next;
-  cleanEvictedOtaDirectories(evicted, [bundle, ...nextHistory]);
+  cleanEvictedOtaDirectories();
   return evicted;
 };
 

@@ -7,6 +7,7 @@ import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import type { IDesktopDeepLinkDelivery } from './libs/deepLinkHandler';
 
 const mockOn = jest.fn<void, unknown[]>();
+const mockInvoke = jest.fn<Promise<unknown>, unknown[]>();
 const mockSend = jest.fn<void, unknown[]>();
 const mockExposeInMainWorld = jest.fn<void, [string, unknown]>();
 const mockInstallShellSelectAll = jest.fn(() => jest.fn());
@@ -19,6 +20,7 @@ jest.mock('electron', () => ({
   ipcRenderer: {
     on: (...args: unknown[]) => mockOn(...args),
     send: (...args: unknown[]) => mockSend(...args),
+    invoke: (...args: unknown[]) => mockInvoke(...args),
     sendSync: jest.fn(() => ({ platform: 'darwin' })),
   },
 }));
@@ -146,7 +148,15 @@ it.each([
       onDocumentReady({}, 3, true);
       choice.disabled = true;
       await Promise.resolve();
+      expect(mockSend.mock.calls).toEqual([
+        [ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, 2, true],
+      ]);
+      choice.disabled = false;
+      choice.setAttribute('aria-disabled', 'true');
+      await Promise.resolve();
+      expect(mockSend).toHaveBeenCalledTimes(1);
       choice.remove();
+      await Promise.resolve();
     } else {
       api.setBootResetPromptWaiting(true);
       expect(mockSend).not.toHaveBeenCalled();
@@ -175,11 +185,26 @@ it.each([
       link.deliveryId,
     );
 
-    const legacyLink = { ...link, deliveryId: 2 };
+    receive({}, { ...link, deliveryId: 2 });
+    receive({}, { ...link, deliveryId: 3 });
+    assert.ok(api.discardAppResetDeepLinks);
+    mockInvoke.mockResolvedValueOnce(2);
+    await api.discardAppResetDeepLinks('reset-fixture');
+    expect(mockInvoke).toHaveBeenCalledWith('DESKTOP_API_CALL', {
+      module: 'system',
+      method: 'discardAppResetDeepLinks',
+      params: ['reset-fixture'],
+    });
+    receive({}, { ...link, deliveryId: 2 });
+    expect(getLinks().map(({ deliveryId }) => deliveryId)).toEqual([3]);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    acknowledge(3);
+
+    const legacyLink = { ...link, deliveryId: 4 };
     receive({}, legacyLink);
     clear();
     expect(getLinks()).toEqual([]);
-    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(mockSend).toHaveBeenCalledTimes(3);
     expect(mockSend).toHaveBeenLastCalledWith(
       ipcMessageKeys.ACK_DEEP_LINK_URL,
       legacyLink.deliveryId,
@@ -188,7 +213,7 @@ it.each([
     mockSend.mockClear();
     const completedByRoute = jest.fn();
     const unsubscribe = subscribe(completedByRoute);
-    const liveLink = { ...link, deliveryId: 3 };
+    const liveLink = { ...link, deliveryId: 5 };
     receive({}, liveLink);
     expect(completedByRoute).toHaveBeenCalledWith(liveLink);
     expect(getLinks()).toEqual([liveLink]);

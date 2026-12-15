@@ -67,3 +67,33 @@ describe('DesktopApiSystem subscription management', () => {
     );
   });
 });
+
+describe('DesktopApiSystem reload', () => {
+  it('discards the reset inbox before reload and preserves it for a plain reload', async () => {
+    const previous = globalThis.$desktopMainAppFunctions;
+    const calls: string[] = [];
+    globalThis.$desktopMainAppFunctions = {
+      ...previous,
+      discardAppResetDeepLinks: () => {
+        calls.push('discard');
+        return 42;
+      },
+      getSafelyBrowserWindow: () =>
+        ({ reload: () => calls.push('reload') }) as unknown as ReturnType<
+          typeof previous.getSafelyBrowserWindow
+        >,
+    };
+    try {
+      const system = new DesktopApiSystem({ desktopApi: {} as IDesktopApi });
+      await system.reload();
+      await system.reload('reset-fixture');
+      expect(calls).toEqual(['reload', 'discard', 'reload']);
+      await expect(
+        system.discardAppResetDeepLinks('sweep-fixture'),
+      ).resolves.toBe(42);
+      expect(calls.at(-1)).toBe('discard');
+    } finally {
+      globalThis.$desktopMainAppFunctions = previous;
+    }
+  });
+});

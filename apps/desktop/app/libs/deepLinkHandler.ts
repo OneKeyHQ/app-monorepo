@@ -101,6 +101,10 @@ export function createDeepLinkHandler(deps: {
       deliver();
     },
     deliver,
+    discardForAppReset() {
+      pending.length = 0;
+      return nextId;
+    },
     acknowledge(windowId: number, deliveryId: unknown) {
       if (typeof deliveryId !== 'number') return;
       const index = pending.findIndex(

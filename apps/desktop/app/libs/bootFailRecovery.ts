@@ -42,11 +42,20 @@ export function prepareRecoveryRetry(
 // must be preserved.
 export function resetBootFailCountOnGracefulQuit(params: {
   store: {
+    getWindowInitializationAttempts: () => number;
+    resetWindowInitializationAttempts: () => void;
     getConsecutiveBootFailCount: () => number;
     resetConsecutiveBootFailCount: () => void;
   };
   mainRendererBootFailed: boolean;
 }): void {
+  const initializationAttempts = params.store.getWindowInitializationAttempts();
+  if (initializationAttempts > 0) {
+    if (initializationAttempts < DESKTOP_BOOT_FAIL_THRESHOLD) {
+      params.store.resetWindowInitializationAttempts();
+    }
+    return;
+  }
   if (
     !params.mainRendererBootFailed &&
     params.store.getConsecutiveBootFailCount() < DESKTOP_BOOT_FAIL_THRESHOLD

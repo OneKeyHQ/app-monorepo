@@ -19,7 +19,10 @@ import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { appRestart } from '@onekeyhq/shared/src/modules3rdParty/appRestart';
-import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
+import {
+  EAppRestartMode,
+  type IAppRestartOptions,
+} from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import { resetIntercomVisitorStorage } from '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { flushAvailabilitySnapshotOnHidden } from '@onekeyhq/shared/src/request/availabilityAggregator';
@@ -252,7 +255,7 @@ class ServiceApp extends ServiceBase {
   }
 
   @backgroundMethod()
-  async restartApp(opts: { mode?: EAppRestartMode; reason?: string } = {}) {
+  async restartApp(opts: Partial<IAppRestartOptions> = {}) {
     // restartApp() MUST be called from background in Ext, UI reload will close
     // whole Browser. The platform-specific routing (desktopApi reload,
     // chrome.runtime.reload, location.reload, BackgroundThread.restart for
@@ -260,6 +263,7 @@ class ServiceApp extends ServiceBase {
     await appRestart({
       mode: opts.mode ?? EAppRestartMode.All,
       reason: opts.reason ?? 'serviceApp.restartApp',
+      appResetOperationId: opts.appResetOperationId,
     });
   }
 
@@ -1169,6 +1173,9 @@ class ServiceApp extends ServiceBase {
         () => unblockWalletMigrationAfterReset(marker.operationId),
         { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
       );
+      await globalThis.desktopApi?.discardAppResetDeepLinks?.(
+        marker.operationId,
+      );
       await this.finishAppReset(log);
       resetUtils.endResetting();
       return true;
@@ -1354,7 +1361,7 @@ class ServiceApp extends ServiceBase {
     this.walletDatabaseResetLogger ??= { log };
     this.walletDatabaseResetLogger.log = log;
     if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
-      await this.restartAfterAppReset(log);
+      await this.restartAfterAppReset(log, marker.operationId);
       return;
     }
 
@@ -1505,13 +1512,19 @@ class ServiceApp extends ServiceBase {
       await this.finishAppReset(log);
     }
 
-    await this.restartAfterAppReset(log);
+    await this.restartAfterAppReset(
+      log,
+      platformEnv.isDesktop ? marker.operationId : undefined,
+    );
     if (liveActivityCleanupFailed) {
       throw new OneKeyLocalError('Live Activity cleanup failed');
     }
   }
 
-  private async restartAfterAppReset(log: IResetStageLogger) {
+  private async restartAfterAppReset(
+    log: IResetStageLogger,
+    appResetOperationId?: string,
+  ) {
     if (!platformEnv.isNative && (platformEnv.isWeb || platformEnv.isDesktop)) {
       // reset route/href
       try {
@@ -1539,6 +1552,7 @@ class ServiceApp extends ServiceBase {
       await this.restartApp({
         mode: EAppRestartMode.All,
         reason: 'auth.resetData',
+        ...(appResetOperationId ? { appResetOperationId } : {}),
       });
     });
   }

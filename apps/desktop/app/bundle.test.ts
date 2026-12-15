@@ -45,6 +45,7 @@ jest.mock('./libs/store', () => ({
   setFallbackUpdateBundleData: jest.fn(),
 }));
 
+import { app } from 'electron';
 import * as openpgp from 'openpgp';
 
 import {
@@ -55,6 +56,7 @@ import {
   getMetadata,
   lastSHA256FailureReason,
   parseMetadataBuffer,
+  readDesktopMetadataFileSha256,
   readMetadataFileSha256,
   readVerifiedBundleFile,
   testExtractedSha256FromVerifyAscFile,
@@ -68,6 +70,15 @@ import {
   getSkipGPGVerification,
 } from './libs/store';
 import { createVerifiedFileCache } from './libs/verifiedFileCache';
+
+const originalBuildNumber = process.env.BUILD_NUMBER;
+beforeEach(() => {
+  process.env.BUILD_NUMBER = '2026032032';
+});
+afterEach(() => {
+  if (originalBuildNumber === undefined) delete process.env.BUILD_NUMBER;
+  else process.env.BUILD_NUMBER = originalBuildNumber;
+});
 
 // --- Helpers ---
 
@@ -275,6 +286,7 @@ describe('testExtractedSha256FromVerifyAscFile', () => {
       }),
     ).rejects.toThrow('Signed metadata appVersion mismatch');
 
+    jest.spyOn(app, 'getVersion').mockReturnValueOnce('6.1.0');
     await expect(
       verifyMetadataFileSha256({
         appVersion: '6.1.0',
@@ -552,6 +564,7 @@ test('getMetadata reads metadata.json once and parses the verified buffer withou
           sha256: expectedSha256,
           appVersion: '1.0.0',
           bundleVersion: '7701116',
+          buildNumber: '2026032032',
           appType: 'electron',
         }),
     } as unknown as openpgp.CleartextMessage);
@@ -826,5 +839,18 @@ test('requires signed proof of the native build when explicitly requested', asyn
       ...expected,
       buildNumber: '2026032033',
     }),
+  ).rejects.toThrow('Signed metadata buildNumber mismatch');
+});
+
+it('rejects an otherwise valid desktop signature from another native build', async () => {
+  const identity = { appVersion: '6.1.0', bundleVersion: '7701116' };
+  jest.spyOn(app, 'getVersion').mockReturnValueOnce(identity.appVersion);
+  await expect(
+    readDesktopMetadataFileSha256(TEST_SIGNATURE, identity),
+  ).resolves.toMatch(/^[a-f0-9]{64}$/);
+  process.env.BUILD_NUMBER = '2026032033';
+  jest.spyOn(app, 'getVersion').mockReturnValueOnce(identity.appVersion);
+  await expect(
+    readDesktopMetadataFileSha256(TEST_SIGNATURE, identity),
   ).rejects.toThrow('Signed metadata buildNumber mismatch');
 });

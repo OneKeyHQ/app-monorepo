@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 
 import AdmZip from 'adm-zip';
+import { app } from 'electron';
 import * as openpgp from 'openpgp';
 
 import {
@@ -103,6 +104,8 @@ jest.mock('./nodeDownload', () => ({
 jest.mock('./electronUpdateRequest', () => ({ requestUpdateUrl: jest.fn() }));
 
 const previousNodeEnv = process.env.NODE_ENV;
+const previousBuildNumber = process.env.BUILD_NUMBER;
+const fixtureBuildNumber = '2026032032';
 let api: DesktopApiBundleUpdate;
 let restartSpy: jest.SpyInstance;
 let sentinel: string;
@@ -130,6 +133,7 @@ async function expectUpdateError(
 function prepareValidExtractedBundle(
   appVersion: string,
   bundleVersion: string,
+  signedBuild: string | null = fixtureBuildNumber,
 ) {
   const extractDir = getBundleExtractDir({ appVersion, bundleVersion });
   const buildDir = path.join(extractDir, 'build');
@@ -159,12 +163,14 @@ function prepareValidExtractedBundle(
         appVersion,
         bundleVersion,
         appType: 'electron',
+        buildNumber: signedBuild ?? undefined,
       }),
   } as unknown as openpgp.CleartextMessage);
   return { extractDir, buildDir, metadataSha256 };
 }
 
 beforeEach(() => {
+  process.env.BUILD_NUMBER = fixtureBuildNumber;
   jest.clearAllMocks();
   mockUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-boundary-'));
   sentinel = path.join(mockUserData, 'outside', 'sentinel');
@@ -179,6 +185,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   process.env.NODE_ENV = previousNodeEnv;
+  if (previousBuildNumber === undefined) delete process.env.BUILD_NUMBER;
+  else process.env.BUILD_NUMBER = previousBuildNumber;
   jest.restoreAllMocks();
   fs.rmSync(mockUserData, { recursive: true, force: true });
 });
@@ -278,6 +286,7 @@ test.each(['current', 'fallback'])(
           appVersion: identity.appVersion,
           bundleVersion: identity.bundleVersion,
           appType: 'electron',
+          buildNumber: fixtureBuildNumber,
         }),
     } as unknown as openpgp.CleartextMessage);
     const zipPath = path.join(api.getDownloadDir(), '6.6.0-123.zip');
@@ -461,6 +470,7 @@ test.each([
           fileName: 'metadata.json',
           sha256: crypto.createHash('sha256').update(metadata).digest('hex'),
           appType: 'electron',
+          buildNumber: fixtureBuildNumber,
         }),
     } as unknown as openpgp.CleartextMessage);
 
@@ -734,6 +744,7 @@ test('uses URL-independent identity and prevents different hashes from writing o
 test('verifyBundleASC rejects zip bombs exceeding entry count or uncompressed byte quotas', async () => {
   const appVersion = '6.1.0';
   const bundleVersion = '7701116';
+  jest.spyOn(app, 'getVersion').mockReturnValue(appVersion);
   mockStore.getFallbackUpdateBundleData.mockReturnValue(
     'malformed persisted fallback',
   );
@@ -1118,3 +1129,96 @@ test('verifyExtractedBundle classifies malformed unsigned metadata.json as INTEG
     }
   }
 });
+
+test.each(['install', 'direct switch'] as const)(
+  '%s requires the signed native build before writing or restarting',
+  async (entryPoint) => {
+    const identity = {
+      appVersion: '6.6.0',
+      bundleVersion: '301',
+      signature: 'signed-fixture',
+    };
+    const activate = () =>
+      entryPoint === 'install'
+        ? api.installBundle({ ...identity, latestVersion: identity.appVersion })
+        : api.setCurrentUpdateBundleData(identity);
+    for (const buildNumber of [null, '2026032033']) {
+      prepareValidExtractedBundle(
+        identity.appVersion,
+        identity.bundleVersion,
+        buildNumber,
+      );
+      await expectUpdateError(activate(), {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'install',
+      });
+      expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
+      expect(restartSpy).not.toHaveBeenCalled();
+    }
+    prepareValidExtractedBundle(identity.appVersion, identity.bundleVersion);
+    await activate();
+    expect(mockStore.activateOtaBundle).toHaveBeenCalledWith(identity);
+    expect(restartSpy).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(['verify package', 'verify extracted'] as const)(
+  '%s requires the signed native build',
+  async (operation) => {
+    const appVersion = '6.6.0';
+    const bundleVersion = '301';
+    const signature = 'signed-fixture';
+    const verify = () => {
+      if (operation === 'verify extracted') {
+        return api.verifyExtractedBundle(appVersion, bundleVersion, signature);
+      }
+      return api.verifyBundle({
+        latestVersion: appVersion,
+        bundleVersion,
+        signature,
+        sha256: 'a'.repeat(64),
+      });
+    };
+    for (const buildNumber of [null, '2026032033']) {
+      prepareValidExtractedBundle(appVersion, bundleVersion, buildNumber);
+      await expectUpdateError(verify(), {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyPackage',
+      });
+    }
+    prepareValidExtractedBundle(appVersion, bundleVersion);
+    await expect(verify()).resolves.toBeUndefined();
+    expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
+    expect(restartSpy).not.toHaveBeenCalled();
+  },
+);
+
+test.each([null, '2026032033'])(
+  'rejects download signed with build %s before changing the cache',
+  async (signedBuild) => {
+    const appVersion = '6.6.0';
+    const bundleVersion = '123';
+    const { buildDir } = prepareValidExtractedBundle(
+      appVersion,
+      bundleVersion,
+      signedBuild,
+    );
+    const existingIndex = path.join(buildDir, 'index.html');
+    const indexContents = fs.readFileSync(existingIndex);
+    const download = Buffer.from('download fixture');
+    const zipPath = path.join(api.getDownloadDir(), '6.6.0-123.zip');
+    fs.writeFileSync(zipPath, download);
+    await expectUpdateError(
+      api.verifyBundleASC({
+        latestVersion: appVersion,
+        bundleVersion,
+        signature: 'signed-fixture',
+        sha256: crypto.createHash('sha256').update(download).digest('hex'),
+      }),
+      { code: EUpdateErrorCode.integrityFailed, step: 'verifyASC' },
+    );
+    expect(fs.readFileSync(existingIndex)).toEqual(indexContents);
+    expect(mockStore.activateOtaBundle).not.toHaveBeenCalled();
+    expect(restartSpy).not.toHaveBeenCalled();
+  },
+);

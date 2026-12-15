@@ -376,6 +376,8 @@ it.each(['active', 'unused', 'timed out'])(
           buildNumber: '100',
           count: 2,
         }),
+        getWindowInitializationAttempts: () => 0,
+        resetWindowInitializationAttempts: jest.fn(),
         getConsecutiveBootFailCount: () => 2,
         resetConsecutiveBootFailCount: jest.fn(),
       };

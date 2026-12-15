@@ -24,6 +24,7 @@ export const desktopApiPublicMethods: Readonly<
     'changeLanguage',
     'changeTheme',
     'disableShortcuts',
+    'discardAppResetDeepLinks',
     'executeMenuCommand',
     'focus',
     'getAppName',

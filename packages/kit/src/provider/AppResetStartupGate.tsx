@@ -18,7 +18,9 @@ import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 export function AppResetStartupGate({ children }: PropsWithChildren) {
   const intl = useIntl();
   const [operationId, setOperationId] = useState<string | null>();
-  const [status, setStatus] = useState<'idle' | 'working' | 'failed'>('idle');
+  const [status, setStatus] = useState<
+    'idle' | 'working' | 'failed' | 'retrying'
+  >('idle');
   const [check, setCheck] = useState(0);
 
   useEffect(() => {
@@ -51,7 +53,10 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
     };
     void readPending().then(
       (id) => {
-        if (mounted) setOperationId(id ?? null);
+        if (mounted) {
+          setOperationId(id ?? null);
+          setStatus('idle');
+        }
       },
       () => {
         if (mounted) setStatus('failed');
@@ -62,17 +67,17 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
     };
   }, [check]);
 
-  const waitingForResetChoice =
+  const resetBlocksStartup =
     operationId !== null &&
-    (status === 'failed' || (Boolean(operationId) && status === 'idle'));
+    (Boolean(operationId) || status === 'failed' || status === 'retrying');
   useEffect(() => {
-    if (!platformEnv.isDesktop || !waitingForResetChoice) return;
+    if (!platformEnv.isDesktop || !resetBlocksStartup) return;
     globalThis.desktopApi?.setBootResetPromptWaiting?.(true);
     return () => globalThis.desktopApi?.setBootResetPromptWaiting?.(false);
-  }, [waitingForResetChoice]);
+  }, [resetBlocksStartup]);
 
   if (operationId === null) return children;
-  if (!operationId && status !== 'failed') return null;
+  if (!resetBlocksStartup) return null;
 
   const decide = async (continueReset: boolean) => {
     if (!operationId || status === 'working') return;
@@ -138,8 +143,9 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
         ) : (
           <Button
             testID="interrupted-reset-retry"
+            disabled={status === 'retrying'}
             onPress={() => {
-              setStatus('idle');
+              setStatus('retrying');
               setCheck((value) => value + 1);
             }}
           >
