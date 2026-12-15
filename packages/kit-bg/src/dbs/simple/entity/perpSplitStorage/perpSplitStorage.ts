@@ -47,12 +47,8 @@ const SERVER_CONFIG_FIELDS = [
 const ACCOUNT_DISPLAY_PREFIX = 'display';
 const PORTFOLIO_PREFIX = 'portfolio';
 const ACCOUNT_DISPLAY_SECTIONS = ['summary', 'spotBalances'] as const;
-type IPerpSplitComponent =
-  | (typeof SERVER_CONFIG_FIELDS)[number]
-  | (typeof ACCOUNT_DISPLAY_SECTIONS)[number];
-
 /** Metadata shares records by refresh source. Universe fields update together. */
-const META_GROUPS: Record<string, readonly string[]> = {
+const META_GROUPS = {
   universe: [
     'tradingUniverse',
     'marginTablesMap',
@@ -62,7 +58,11 @@ const META_GROUPS: Record<string, readonly string[]> = {
   ],
   'spot-meta': ['spotTokens', 'spotUniverses'],
   'server-config': SERVER_CONFIG_FIELDS,
-};
+} as const;
+
+type IPerpSplitComponent =
+  | (typeof META_GROUPS)[keyof typeof META_GROUPS][number]
+  | (typeof ACCOUNT_DISPLAY_SECTIONS)[number];
 
 /** Keyed maps: one snapshot record per map entry. */
 const MAP_FIELDS: ReadonlyArray<{
@@ -139,6 +139,38 @@ function getMapKeysToEvict(
     .toSorted((a, b) => b.time - a.time)
     .slice(maxEntries)
     .map(({ key }) => key);
+}
+
+function trimPerpSnapshotMap(
+  map: IPerpData,
+  maxEntries: number,
+  timestamp: 'updatedAt' | 'fetchedAt',
+  onEvict: (key: string) => void,
+) {
+  getMapKeysToEvict(Object.keys(map), maxEntries, (key) => {
+    const entry = map[key] as Partial<Record<typeof timestamp, number>>;
+    return entry?.[timestamp] ?? 0;
+  }).forEach((key) => {
+    onEvict(key);
+    delete map[key];
+  });
+}
+
+export function limitPerpMarketSnapshots<T extends object>(
+  split: Partial<T>,
+  evictions: Set<string>,
+) {
+  const data = split as IPerpData;
+  for (const { field, store, prefix, maxEntries } of MAP_FIELDS) {
+    const map = data[field] as IPerpData | undefined;
+    if (store === 'market' && map && Object.keys(map).length > maxEntries) {
+      const limited = { ...map };
+      trimPerpSnapshotMap(limited, maxEntries, 'updatedAt', (key) => {
+        evictions.add(mapRecordKey(prefix, key));
+      });
+      data[field] = limited;
+    }
+  }
 }
 
 export function getPerpSplitHydrationEvictions(
@@ -355,6 +387,62 @@ export type IPerpSplitFallback = {
   removals: IPerpSplitRemoval[];
 };
 
+type IUnconfirmedWrites = Partial<
+  Record<IPerpSplitStoreName, ReadonlySet<string>>
+>;
+
+export function selectUnconfirmedPerpLegacyData<T extends object>(
+  legacy: Partial<T>,
+  next: Partial<T>,
+  unconfirmed: IUnconfirmedWrites,
+  unconfirmedMarketEvictions: ReadonlySet<string>,
+): Partial<T> {
+  const original = legacy as IPerpData;
+  const desired = next as IPerpData;
+  const retained: IPerpData = {};
+  const keepField = (field: string) => {
+    if (original[field] !== undefined && desired[field] !== undefined) {
+      retained[field] = original[field];
+    }
+  };
+  for (const [group, fields] of Object.entries(META_GROUPS)) {
+    if (unconfirmed.meta?.has(group)) fields.forEach(keepField);
+  }
+  for (const { store, key, field } of SINGLE_FIELDS) {
+    if (unconfirmed[store]?.has(key)) keepField(field);
+  }
+  MAP_FIELDS.forEach(({ field, store, prefix }) => {
+    const pending = unconfirmed[store];
+    if (!original[field]) return;
+    const desiredMap = desired[field] as IPerpData | undefined;
+    const entries = Object.entries(original[field] as IPerpData).filter(
+      ([key]) => {
+        const recordKey = mapRecordKey(prefix, key);
+        return (
+          (pending?.has(recordKey) && desiredMap?.[key] !== undefined) ||
+          (store === 'market' && unconfirmedMarketEvictions.has(recordKey))
+        );
+      },
+    );
+    if (entries.length) {
+      retained[field] = Object.fromEntries(
+        prefix === ACCOUNT_DISPLAY_PREFIX
+          ? entries.map(([key, value]) => {
+              // A section removed from a composite must stay absent on restart.
+              const record = { ...(value as IPerpData) };
+              const nextRecord = desiredMap?.[key] as IPerpData;
+              for (const section of ACCOUNT_DISPLAY_SECTIONS) {
+                if (nextRecord[section] === undefined) delete record[section];
+              }
+              return [key, record];
+            })
+          : entries,
+      );
+    }
+  });
+  return retained as Partial<T>;
+}
+
 export function perpAccountCacheRemoval(
   kind: 'display' | 'portfolio',
   key?: string,
@@ -367,9 +455,15 @@ export function perpAccountCacheRemoval(
 export function restorePerpSplitData<T extends object>(
   persisted: Partial<T>,
   legacy: Partial<T>,
-  fallback: IPerpSplitFallback,
+  fallback: IPerpSplitFallback = { complete: false, removals: [] },
+  marketEvictions?: Set<string>,
 ): Partial<T> {
   if (fallback.complete) {
+    if (marketEvictions) {
+      const data = { ...legacy };
+      limitPerpMarketSnapshots(data, marketEvictions);
+      return data;
+    }
     return legacy;
   }
   const persistedData = persisted as IPerpData;
@@ -406,7 +500,13 @@ export function restorePerpSplitData<T extends object>(
     }
   }
   MAP_FIELDS.forEach(
-    ({ field, store, prefix, maxEntries, timestamp = 'updatedAt' }) => {
+    ({
+      field,
+      store,
+      prefix,
+      maxEntries,
+      timestamp = 'updatedAt' as const,
+    }) => {
       if (restored[field] === undefined) {
         return;
       }
@@ -414,11 +514,21 @@ export function restorePerpSplitData<T extends object>(
         ...(persistedData[field] as IPerpData | undefined),
       };
       if (fallback.removals.length > 0) {
-        Object.keys(map)
-          .filter((key) => wasRemoved(store, mapRecordKey(prefix, key)))
-          .forEach((key) => {
+        for (const key of Object.keys(map)) {
+          const recordKey = mapRecordKey(prefix, key);
+          if (wasRemoved(store, recordKey)) {
             delete map[key];
-          });
+          } else if (prefix === ACCOUNT_DISPLAY_PREFIX) {
+            const deleted = ACCOUNT_DISPLAY_SECTIONS.filter((section) =>
+              wasRemoved(store, recordKey, section),
+            );
+            if (deleted.length) {
+              const record = { ...(map[key] as IPerpData) };
+              deleted.forEach((section) => delete record[section]);
+              map[key] = record;
+            }
+          }
+        }
       }
       const legacyMap = legacyData[field] as IPerpData | undefined;
       const merged = { ...map, ...legacyMap };
@@ -455,11 +565,8 @@ export function restorePerpSplitData<T extends object>(
           merged[key] = record;
         });
       }
-      getMapKeysToEvict(Object.keys(merged), maxEntries, (key) => {
-        const entry = merged[key] as Partial<Record<typeof timestamp, number>>;
-        return entry?.[timestamp] ?? 0;
-      }).forEach((key) => {
-        delete merged[key];
+      trimPerpSnapshotMap(merged, maxEntries, timestamp, (key) => {
+        if (store === 'market') marketEvictions?.add(mapRecordKey(prefix, key));
       });
       restored[field] = merged;
     },
@@ -478,31 +585,34 @@ export function persistPerpSplitDiff(
   next: object,
   {
     requireConfirmation = false,
+    retryUnconfirmed = false,
     explicitRemoval,
     previousDesired,
     pendingRemovals = [],
     deferCompositeWrites = false,
+    allowPartialWrites = false,
+    marketEvictions,
   }: {
     requireConfirmation?: boolean;
+    retryUnconfirmed?: boolean;
     explicitRemoval?: IPerpSplitRemoval;
     previousDesired?: object;
     pendingRemovals?: readonly IPerpSplitRemoval[];
     deferCompositeWrites?: boolean;
+    allowPartialWrites?: boolean;
+    marketEvictions?: ReadonlySet<string>;
   } = {},
-): {
-  writes: IPerpSplitWrite[];
-  removals: IPerpSplitRemoval[];
-  accepted: boolean;
-  deferred: boolean;
-} {
+) {
   const prevData = prev as IPerpData;
   const nextData = next as IPerpData;
   const desired = (previousDesired ?? prev) as IPerpData;
-  const sameValue = requireConfirmation ? isEqual : Object.is;
+  const confirmManifest = requireConfirmation || retryUnconfirmed;
+  const sameValue = confirmManifest ? isEqual : Object.is;
   const names = ['meta', 'market', 'account'] as const;
   const planForStore = () => ({
     writes: new Map<string, unknown>(),
     removals: new Set<string>(),
+    componentRemovals: new Map<string, IPerpSplitRemoval[]>(),
     required: new Set<string>(),
     manifest: undefined as Set<string> | undefined,
   });
@@ -511,17 +621,24 @@ export function persistPerpSplitDiff(
     market: planForStore(),
     account: planForStore(),
   };
+  const marketCapacityRemovals = new Set(marketEvictions);
   const needsWrite = (
     store: IPerpSplitStoreName,
     key: string,
     changed: boolean,
   ) => {
-    if (!requireConfirmation) return changed;
+    if (!confirmManifest) return changed;
+    if (!requireConfirmation && !isValidSnapshotCacheKey(key)) return false;
     const plan = plans[store];
     plan.required.add(key);
     // Native can retain a record whose manifest write failed.
     return (
-      changed || !(plan.manifest ??= new Set(stores[store].keys())).has(key)
+      changed ||
+      !(plan.manifest ??= new Set(stores[store].keys())).has(key) ||
+      // Replacing a deleted record requires a commit even if the value matches.
+      pendingRemovals.some(
+        (entry) => !entry.prefix && entry.store === store && entry.key === key,
+      )
     );
   };
   const remove = (store: IPerpSplitStoreName, key: string) => {
@@ -530,31 +647,30 @@ export function persistPerpSplitDiff(
   };
   const removals: IPerpSplitRemoval[] = [];
   let deferred = false;
-  // A physical write would replace the unseen parts of this record. Keep
-  // its new values and any explicit component deletions in the core fallback.
-  const deferWrite = (
+  const recordComponentRemovals = (
     store: IPerpSplitStoreName,
     key: string,
     components: readonly IPerpSplitComponent[],
     previous: IPerpData | undefined,
     nextValue: IPerpData,
+    target: IPerpSplitRemoval[] = [],
   ) => {
-    deferred = true;
-    components.forEach((component) => {
+    for (const component of components) {
       if (
         previous?.[component] !== undefined &&
         nextValue[component] === undefined
       ) {
-        removals.push({ store, key, component });
+        target.push({ store, key, component });
       }
-    });
+    }
+    return target;
   };
 
   Object.entries(META_GROUPS).forEach(([group, fields]) => {
     const changed = fields.some(
       (field) => !sameValue(prevData[field], nextData[field]),
     );
-    if (!requireConfirmation && !changed) {
+    if (!confirmManifest && !changed) {
       return;
     }
     const record: IPerpData = {};
@@ -570,11 +686,23 @@ export function persistPerpSplitDiff(
           (field) => !sameValue(desired[field], record[field]),
         )
       ) {
-        deferWrite('meta', group, SERVER_CONFIG_FIELDS, desired, record);
+        deferred = true;
+        recordComponentRemovals(
+          'meta',
+          group,
+          fields,
+          desired,
+          record,
+          removals,
+        );
       }
     } else if (Object.keys(record).length > 0) {
       if (needsWrite('meta', group, changed)) {
         plans.meta.writes.set(group, record);
+        plans.meta.componentRemovals.set(
+          group,
+          recordComponentRemovals('meta', group, fields, prevData, record),
+        );
       }
     } else if (
       fields.some(
@@ -590,21 +718,32 @@ export function persistPerpSplitDiff(
     const prevMap = (prevData[field] ?? {}) as IPerpData;
     const nextMap = (nextData[field] ?? {}) as IPerpData;
     const desiredMap = (desired[field] ?? prevMap) as IPerpData;
-    if (!requireConfirmation && prevMap === nextMap && desiredMap === nextMap) {
+    if (!confirmManifest && prevMap === nextMap && desiredMap === nextMap) {
       return;
     }
     Object.entries(nextMap).forEach(([key, value]) => {
       const changed = !sameValue(prevMap[key], value);
-      if (value === undefined || (!requireConfirmation && !changed)) return;
+      const checkingEvictions =
+        store === 'market' && marketCapacityRemovals.size > 0;
+      if (
+        value === undefined ||
+        (!confirmManifest && !changed && !checkingEvictions)
+      ) {
+        return;
+      }
       const recordKey = mapRecordKey(prefix, key);
+      if (checkingEvictions) marketCapacityRemovals.delete(recordKey);
+      if (!confirmManifest && !changed) return;
       if (deferCompositeWrites && prefix === ACCOUNT_DISPLAY_PREFIX) {
         if (changed || !sameValue(desiredMap[key], value)) {
-          deferWrite(
+          deferred = true;
+          recordComponentRemovals(
             store,
             recordKey,
             ACCOUNT_DISPLAY_SECTIONS,
             desiredMap[key] as IPerpData | undefined,
             value as IPerpData,
+            removals,
           );
         }
       } else if (needsWrite(store, recordKey, changed)) {
@@ -612,6 +751,18 @@ export function persistPerpSplitDiff(
           k: key,
           v: value,
         } satisfies IMapEntryRecord);
+        if (prefix === ACCOUNT_DISPLAY_PREFIX) {
+          plans[store].componentRemovals.set(
+            recordKey,
+            recordComponentRemovals(
+              store,
+              recordKey,
+              ACCOUNT_DISPLAY_SECTIONS,
+              prevMap[key] as IPerpData | undefined,
+              value as IPerpData,
+            ),
+          );
+        }
       }
     });
     const previousKeys = previousDesired
@@ -644,33 +795,125 @@ export function persistPerpSplitDiff(
     : pendingRemovals;
   for (const entry of requestedRemovals) {
     const { store, key, prefix, component } = entry;
-    if (!prefix && !component && !plans[store].required.has(key))
+    const plan = plans[store];
+    if (store === 'market') marketCapacityRemovals.delete(key);
+    if (prefix) {
+      (plan.manifest ??= new Set(stores[store].keys())).forEach((recordKey) => {
+        if (
+          recordKey.startsWith(key) &&
+          !plan.required.has(recordKey) &&
+          !plan.writes.has(recordKey)
+        ) {
+          if (store === 'market') marketCapacityRemovals.delete(recordKey);
+          remove(store, recordKey);
+        }
+      });
+    } else if (!component && !plan.required.has(key) && !plan.writes.has(key)) {
       remove(store, key);
+    }
   }
   const writes: IPerpSplitWrite[] = [];
-  let accepted = true;
+  const committedComponentRemovals: IPerpSplitRemoval[] = [];
+  const failedRemovals: IPerpSplitRemoval[] = [];
+  const unconfirmedMarketEvictions = new Set<string>();
+  const unconfirmedWrites: IUnconfirmedWrites = {};
+  const failures = new Set<
+    'splitWriteRejected' | 'splitRemovalRejected' | 'splitManifestUnconfirmed'
+  >();
   for (const store of names) {
     const cache = stores[store];
     const plan = plans[store];
+    const unconfirmed = new Set<string>();
+    const markUnconfirmed = (key: string) => {
+      unconfirmed.add(key);
+      const components = plan.componentRemovals.get(key);
+      if (components) failedRemovals.push(...components);
+    };
     if (plan.writes.size) {
-      const entries = [...plan.writes];
-      if (requireConfirmation) {
-        accepted = cache.trySetMany(entries) && accepted;
-      } else {
-        cache.setMany(entries);
+      // Routine cache writes may evict entries. During migration every
+      // intended record must be listed before the legacy copy is discarded.
+      const entries = [...plan.writes].filter(
+        ([key]) => confirmManifest || isValidSnapshotCacheKey(key),
+      );
+      const accepted = cache.trySetMany(entries, {
+        allowEviction: !confirmManifest,
+      });
+      if (!accepted) {
+        for (const entry of entries) {
+          if (
+            !allowPartialWrites ||
+            entries.length === 1 ||
+            !cache.trySetMany([entry])
+          ) {
+            failures.add('splitWriteRejected');
+            markUnconfirmed(entry[0]);
+          }
+        }
       }
       entries.forEach(([key, value]) => writes.push({ store, key, value }));
     }
     for (const key of plan.removals) {
-      accepted = cache.tryRemove(key) && accepted;
-      removals.push({ store, key });
+      if (store !== 'market' || !marketCapacityRemovals.has(key)) {
+        const entry = { store, key };
+        if (!cache.tryRemove(key)) {
+          failures.add('splitRemovalRejected');
+          failedRemovals.push(entry);
+        }
+        removals.push(entry);
+      }
     }
-    if (requireConfirmation && accepted && plan.required.size) {
+    if (confirmManifest && plan.required.size) {
       const keys = new Set(cache.keys());
-      accepted = [...plan.required].every((key) => keys.has(key));
+      for (const key of plan.required) {
+        if (!unconfirmed.has(key) && !keys.has(key)) {
+          failures.add('splitManifestUnconfirmed');
+          markUnconfirmed(key);
+        }
+      }
+    }
+    if (store === 'market') {
+      // Keep the old quotes available on restart until their replacements
+      // are listed. Capacity can be recalculated, so it needs no core tombstone.
+      for (const key of marketCapacityRemovals) {
+        if (isValidSnapshotCacheKey(key)) {
+          if (unconfirmed.size > 0) {
+            unconfirmedMarketEvictions.add(key);
+          } else if (!cache.tryRemove(key)) {
+            failures.add('splitRemovalRejected');
+            unconfirmedMarketEvictions.add(key);
+          }
+          removals.push({ store, key });
+        }
+      }
+    }
+    if (unconfirmed.size) unconfirmedWrites[store] = unconfirmed;
+    plan.componentRemovals.forEach((components, key) => {
+      if (!unconfirmed.has(key)) committedComponentRemovals.push(...components);
+    });
+  }
+  // A rejected replacement leaves the previous deletion in effect on restart.
+  for (const entry of pendingRemovals) {
+    for (const key of unconfirmedWrites[entry.store] ?? []) {
+      if (entry.prefix ? key.startsWith(entry.key) : key === entry.key) {
+        failedRemovals.push({
+          store: entry.store,
+          key,
+          component: entry.component,
+        });
+      }
     }
   }
-  return { writes, removals, accepted, deferred };
+  return {
+    writes,
+    removals,
+    accepted: failures.size === 0,
+    deferred,
+    failures,
+    failedRemovals,
+    committedComponentRemovals,
+    unconfirmedWrites,
+    unconfirmedMarketEvictions,
+  };
 }
 
 export function clearPerpSplitStores(stores: IPerpSplitStores) {

@@ -45,7 +45,10 @@ export type ISnapshotCacheSync<T> = {
    * time and lose more races than it needs to.
    */
   setMany: (entries: readonly (readonly [string, T])[]) => void;
-  trySetMany: (entries: readonly (readonly [string, T])[]) => boolean;
+  trySetMany: (
+    entries: readonly (readonly [string, T])[],
+    options?: { allowEviction?: boolean },
+  ) => boolean;
   remove: (key: string) => void;
   tryRemove: (key: string) => boolean;
   /**
@@ -272,9 +275,9 @@ export function createSnapshotCacheSync<T>({
       }
     },
 
-    trySetMany(entries) {
+    trySetMany(entries, { allowEviction = false } = {}) {
       if (
-        entries.length > retention.maxEntries ||
+        (!allowEviction && entries.length > retention.maxEntries) ||
         entries.some(([key]) => !isValidSnapshotCacheKey(key))
       ) {
         return false;

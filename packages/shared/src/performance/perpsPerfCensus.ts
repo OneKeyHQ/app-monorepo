@@ -35,7 +35,6 @@ type ICensusMetric = {
 
 const metrics = new Map<string, ICensusMetric>();
 let flushTimer: ReturnType<typeof setInterval> | null = null;
-let lagTimer: ReturnType<typeof setInterval> | null = null;
 let windowStartedAt = 0;
 
 function now(): number {
@@ -103,7 +102,7 @@ function flushCensus() {
 
 function startLagSampler() {
   let last = now();
-  lagTimer = setInterval(() => {
+  setInterval(() => {
     const current = now();
     const drift = current - last - LAG_SAMPLE_INTERVAL_MS;
     last = current;
@@ -138,11 +137,3 @@ export function startPerpsCensusTimer(name: string): () => void {
 }
 
 function noop() {}
-
-export function stopPerpsPerfCensusForTest() {
-  if (flushTimer) clearInterval(flushTimer);
-  if (lagTimer) clearInterval(lagTimer);
-  flushTimer = null;
-  lagTimer = null;
-  metrics.clear();
-}

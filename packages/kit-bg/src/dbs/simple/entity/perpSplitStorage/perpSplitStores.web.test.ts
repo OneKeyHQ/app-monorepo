@@ -119,7 +119,10 @@ describe('Perps split storage on web/desktop/extension', () => {
   it('reads back what an earlier session wrote', async () => {
     const storage = createMemoryStorage(null);
     const { entity: first, flush } = createSession(storage);
-    await first.setHyperliquidTermsAccepted(true);
+    await first.setPerpData((prev) => ({
+      ...prev,
+      hyperliquidTermsAccepted: true,
+    }));
     await first.setTradingUniverse({
       universes: [[{ name: 'BTC' } as never]],
       marginTablesMapList: [],
@@ -152,7 +155,10 @@ describe('Perps split storage on web/desktop/extension', () => {
 
   async function seed(storage: IMemoryStorage) {
     const session = createSession(storage);
-    await session.entity.setHyperliquidTermsAccepted(true);
+    await session.entity.setPerpData((prev) => ({
+      ...prev,
+      hyperliquidTermsAccepted: true,
+    }));
     await session.entity.setPerpData((prev) => ({
       ...prev,
       activeAssetCtxSnapshotCache: {
@@ -289,7 +295,10 @@ describe('Perps split storage on web/desktop/extension', () => {
       expect(
         await hydrated.entity.getPerpsAccountDisplayCache(accountAddress),
       ).toEqual(expected);
-      await hydrated.entity.setHyperliquidTermsAccepted(true);
+      await hydrated.entity.setPerpData((prev) => ({
+        ...prev,
+        hyperliquidTermsAccepted: true,
+      }));
       expect(await hydrated.flush()).toBe(true);
       const record = (await hydrated.readDisk()).get(displayKey);
       expect(record && JSON.parse(record)).toEqual({
@@ -396,7 +405,10 @@ describe('Perps split storage on web/desktop/extension', () => {
         await hydrated.entity.getPerpsAccountDisplayCache(accountAddress);
       expect(entry?.summary).toBeUndefined();
       expect(entry?.spotBalances?.data).toEqual(newSpot);
-      await hydrated.entity.setHyperliquidTermsAccepted(true);
+      await hydrated.entity.setPerpData((prev) => ({
+        ...prev,
+        hyperliquidTermsAccepted: true,
+      }));
       expect(await hydrated.flush()).toBe(true);
       const record = (await hydrated.readDisk()).get(displayKey);
       expect(record && JSON.parse(record)).toEqual({
@@ -442,7 +454,10 @@ describe('Perps split storage on web/desktop/extension', () => {
     const data = await session.entity.getPerpData();
     expect(data).toMatchObject(expected);
     expect(data.hyperliquidErrorLocales).toBeUndefined();
-    await session.entity.setHyperliquidTermsAccepted(true);
+    await session.entity.setPerpData((prev) => ({
+      ...prev,
+      hyperliquidTermsAccepted: true,
+    }));
     expect(await session.flush()).toBe(true);
     const record = (await session.readDisk()).get(serverConfigKey);
     expect(record && JSON.parse(record)).toEqual({
@@ -674,7 +689,10 @@ describe('Perps split storage on web/desktop/extension', () => {
       ).toEqual(
         address ? { accountAddress: '0xdef', updatedAt: 1 } : undefined,
       );
-      await restarted.entity.setHyperliquidTermsAccepted(true);
+      await restarted.entity.setPerpData((prev) => ({
+        ...prev,
+        hyperliquidTermsAccepted: true,
+      }));
       expect(await restarted.flush()).toBe(true);
       expect(
         (await restarted.readDisk()).has(`${accountPrefix}d:display/0xabc`),
@@ -866,6 +884,194 @@ describe('Perps split storage on web/desktop/extension', () => {
     session.resetRuntime();
   });
 
+  it.each([
+    'hangs',
+    'resolves before the retry',
+    'resolves after the retry',
+    'rejects after the retry',
+  ] as const)(
+    'shares one replacement read when the timed-out read %s',
+    async (firstOutcome) => {
+      const storage = createMemoryStorage(null);
+      await seed(storage);
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+      const releaseFirst = deferred();
+      const releaseRetry = deferred();
+      const startedRetry = deferred();
+      const read = jest.fn<
+        ReturnType<IWebStore['readWebUiSnapshotEntriesFromIdb']>,
+        Parameters<IWebStore['readWebUiSnapshotEntriesFromIdb']>
+      >();
+      const session = createSession(storage, (store) => {
+        read
+          .mockImplementation(store.readWebUiSnapshotEntriesFromIdb)
+          .mockImplementationOnce(async () => {
+            await releaseFirst.promise;
+            if (firstOutcome === 'rejects after the retry')
+              throw new OneKeyLocalError('obsolete request');
+            return new Map();
+          })
+          .mockImplementationOnce(async (options) => {
+            startedRetry.resolve();
+            await releaseRetry.promise;
+            return store.readWebUiSnapshotEntriesFromIdb(options);
+          });
+        return { ...store, readWebUiSnapshotEntriesFromIdb: read };
+      });
+      const first = session.entity.getPerpData();
+      await jest.advanceTimersByTimeAsync(3000);
+      expect((await first).activeAssetCtxSnapshotCache).toBeUndefined();
+      await session.entity.setActiveAssetCtxSnapshotCache(
+        activeAssetCtx('BTC', '2'),
+      );
+      await session.entity.clearPerpsAccountDisplayCache('0xabc');
+      expect(await session.flush()).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(2999);
+      expect(
+        (await session.entity.getPerpData()).activeAssetCtxSnapshotCache?.ETH,
+      ).toBeUndefined();
+      expect(read).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      const waiting = Array.from({ length: 4 }, () =>
+        session.entity.getPerpData(),
+      );
+      await startedRetry.promise;
+      if (firstOutcome === 'resolves before the retry') releaseFirst.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(await session.flush()).toBe(false);
+
+      releaseRetry.resolve();
+      for (const data of await Promise.all(waiting)) {
+        expect(data.activeAssetCtxSnapshotCache?.BTC.data.ctx.markPx).toBe('2');
+        expect(data.activeAssetCtxSnapshotCache?.ETH.data.coin).toBe('ETH');
+        expect(
+          data.perpsAccountDisplayCacheByAddress?.['0xabc'],
+        ).toBeUndefined();
+        expect(data.perpsAccountDisplayCacheByAddress?.['0xdef']).toBeDefined();
+      }
+      if (firstOutcome.endsWith('after the retry')) {
+        releaseFirst.resolve();
+        await jest.advanceTimersByTimeAsync(3000);
+        const data = await session.entity.getPerpData();
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(data.activeAssetCtxSnapshotCache?.BTC.data.ctx.markPx).toBe('2');
+      }
+      await session.entity.setPerpData((prev) => prev ?? {});
+      expect(await session.flush()).toBe(true);
+      session.resetRuntime();
+      const restarted = createSession(storage);
+      const data = await restarted.entity.getPerpData();
+      expect(data.activeAssetCtxSnapshotCache?.BTC.data.ctx.markPx).toBe('2');
+      expect(data.activeAssetCtxSnapshotCache?.ETH.data.coin).toBe('ETH');
+      expect(data.perpsAccountDisplayCacheByAddress?.['0xabc']).toBeUndefined();
+      expect(data.perpsAccountDisplayCacheByAddress?.['0xdef']).toBeDefined();
+      restarted.resetRuntime();
+    },
+  );
+
+  it('opens a fresh connection after a stalled IndexedDB open', async () => {
+    const storage = createMemoryStorage(null);
+    await seed(storage);
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    const open = jest
+      .spyOn(IDBFactory.prototype, 'open')
+      .mockReturnValueOnce({} as IDBOpenDBRequest);
+    const session = createSession(storage);
+    const first = session.entity.getPerpData();
+    await jest.advanceTimersByTimeAsync(3000);
+    expect((await first).activeAssetCtxSnapshotCache).toBeUndefined();
+    await session.entity.setActiveAssetCtxSnapshotCache(
+      activeAssetCtx('BTC', '3'),
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(3000);
+    const data = await session.entity.getPerpData();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(data.activeAssetCtxSnapshotCache?.BTC.data.ctx.markPx).toBe('3');
+    expect(data.activeAssetCtxSnapshotCache?.ETH.data.coin).toBe('ETH');
+    expect(await session.flush()).toBe(true);
+    session.resetRuntime();
+    const restarted = createSession(storage);
+    expect(
+      (await restarted.entity.getPerpData()).activeAssetCtxSnapshotCache?.BTC
+        .data.ctx.markPx,
+    ).toBe('3');
+    restarted.resetRuntime();
+  });
+
+  it('discards the replacement read when the entity is cleared while it is loading', async () => {
+    const storage = createMemoryStorage(null);
+    await seed(storage);
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    const captured = deferred();
+    const release = deferred();
+    const session = createSession(storage, (store) => ({
+      ...store,
+      readWebUiSnapshotEntriesFromIdb: jest
+        .fn(store.readWebUiSnapshotEntriesFromIdb)
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockImplementationOnce(async (options) => {
+          const entries = await store.readWebUiSnapshotEntriesFromIdb(options);
+          captured.resolve();
+          await release.promise;
+          return entries;
+        }),
+    }));
+    const first = session.entity.getPerpData();
+    await jest.advanceTimersByTimeAsync(6000);
+    await first;
+    const retry = session.entity.getPerpData();
+    await captured.promise;
+    await session.entity.clearRawData();
+    release.resolve();
+    expect((await retry).activeAssetCtxSnapshotCache).toBeUndefined();
+    expect(await session.readDisk()).toHaveProperty('size', 0);
+    session.resetRuntime();
+  });
+
+  it('rejects a per-account delete that IndexedDB could not flush and retries it on restart', async () => {
+    const storage = createMemoryStorage(null);
+    await seed(storage);
+    const session = createSession(storage);
+    const transaction = Reflect.get(
+      IDBDatabase.prototype,
+      'transaction',
+    ) as IDBDatabase['transaction'];
+    const abort = jest
+      .spyOn(IDBDatabase.prototype, 'transaction')
+      .mockImplementation(function (
+        this: IDBDatabase,
+        ...args: Parameters<typeof transaction>
+      ) {
+        const result = transaction.call(this, ...args);
+        if (result.mode === 'readwrite') result.abort();
+        return result;
+      });
+    await expect(
+      session.entity.clearPerpsAccountDisplayCache('0xabc'),
+    ).rejects.toThrow('Unable to confirm Perps cache removal');
+    expect((await session.readDisk()).has(displayKey)).toBe(true);
+    expect(storedCore(storage)).toMatchObject({
+      perpSplitFallback: {
+        complete: false,
+        removals: [{ store: 'account', key: 'display/0xabc' }],
+      },
+    });
+    session.resetRuntime();
+    abort.mockRestore();
+
+    const restarted = createSession(storage);
+    const data = await restarted.entity.getPerpData();
+    expect(data.perpsAccountDisplayCacheByAddress?.['0xabc']).toBeUndefined();
+    expect(data.perpsAccountDisplayCacheByAddress?.['0xdef']).toBeDefined();
+    await restarted.entity.setPerpData((prev) => prev ?? {});
+    expect((await restarted.readDisk()).has(displayKey)).toBe(false);
+    expect(storedCore(storage)).toEqual({ hyperliquidTermsAccepted: true });
+    restarted.resetRuntime();
+  });
+
   it('rejects an aborted clear before dropping the core and allows a durable retry', async () => {
     const storage = createMemoryStorage(null);
     await seed(storage);
@@ -903,6 +1109,36 @@ describe('Perps split storage on web/desktop/extension', () => {
     expect(await restarted.readDisk()).toHaveProperty('size', 0);
     expect(storage.removeItem).toHaveBeenCalledTimes(1);
     restarted.resetRuntime();
+  });
+
+  it('removes Perps snapshots and core data while an unrelated write hits the disk guard', async () => {
+    const storage = createMemoryStorage(null);
+    await seed(storage);
+    const unrelatedKey = 'unrelated:record';
+    const session = createSession(storage, (store) => {
+      const { default: storageChecker } = jest.requireActual<
+        typeof import('@onekeyhq/shared/src/storageChecker/storageChecker')
+      >('@onekeyhq/shared/src/storageChecker/storageChecker');
+      jest
+        .spyOn(storageChecker, 'checkIfDiskIsFullSync')
+        .mockImplementation(() => {
+          throw new OneKeyLocalError('disk is full');
+        });
+      store.createWebUiSnapshotSyncBackend('unrelated').commit({
+        entries: [{ key: 'record', value: 'queued' }],
+        commitMarker: { key: 'manifest', value: 'marker' },
+      });
+      return store;
+    });
+    expect(await session.flush()).toBe(false);
+    await session.entity.clearRawData();
+    expect(storage.removeItem).toHaveBeenCalledTimes(1);
+    expect(await session.readDisk()).toHaveProperty('size', 0);
+    expect(await session.flush()).toBe(false);
+    jest.restoreAllMocks();
+    expect(await session.flush()).toBe(true);
+    expect((await session.readDisk()).get(unrelatedKey)).toBe('queued');
+    session.resetRuntime();
   });
 
   it('rejects a stalled clear at the deadline and can clear once the database resumes', async () => {
@@ -959,7 +1195,10 @@ describe('Perps split storage on web/desktop/extension', () => {
       JSON.stringify({ updatedAt: 1, data: initial }),
     );
     const session = createSession(storage);
-    await session.entity.setHyperliquidTermsAccepted(true);
+    await session.entity.setPerpData((prev) => ({
+      ...prev,
+      hyperliquidTermsAccepted: true,
+    }));
     expect(await session.flush()).toBe(true);
     expect(await session.readDisk()).toHaveProperty('size', 0);
     expect(storedCore(storage)).toMatchObject(initial);

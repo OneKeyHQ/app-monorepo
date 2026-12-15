@@ -28,6 +28,7 @@ const DB_NAME = 'onekey-ui-snapshot';
 const DB_VERSION = 1;
 const RECORD_STORE = 'records';
 const FLUSH_DEBOUNCE_MS = 2000;
+const DATABASE_OPEN_TIMEOUT_MS = 3000;
 
 // Held on globalThis so a second copy of this module — an isolated registry
 // in tests, a differently-resolved bundle chunk — still reads one store.
@@ -79,23 +80,25 @@ const MAX_CONSECUTIVE_FLUSH_RETRIES = 3;
 
 function getDatabase() {
   if (!databasePromise) {
-    databasePromise = (async () => {
-      const database = new IndexedDBPromised<unknown>({
-        name: DB_NAME,
-        bucketName: DB_NAME,
-        version: DB_VERSION,
-        upgrade: ({ nativeDB }) => {
-          if (!nativeDB.objectStoreNames.contains(RECORD_STORE)) {
-            nativeDB.createObjectStore(RECORD_STORE);
-          }
-        },
-      });
-      await database.open();
-      return database;
-    })().catch((error) => {
-      databasePromise = undefined;
-      throw error;
+    const database = new IndexedDBPromised<unknown>({
+      name: DB_NAME,
+      bucketName: DB_NAME,
+      version: DB_VERSION,
+      openTimeoutMs: DATABASE_OPEN_TIMEOUT_MS,
+      upgrade: ({ nativeDB }) => {
+        if (!nativeDB.objectStoreNames.contains(RECORD_STORE)) {
+          nativeDB.createObjectStore(RECORD_STORE);
+        }
+      },
     });
+    const attempt: Promise<IndexedDBPromised<unknown>> = database
+      .open()
+      .then(() => database)
+      .catch((error: unknown) => {
+        if (databasePromise === attempt) databasePromise = undefined;
+        throw error;
+      });
+    databasePromise = attempt;
   }
   return databasePromise;
 }
@@ -148,12 +151,17 @@ function namespaceOfRecordKey(key: string) {
  *
  * Resolves `true` when the queued batch reached the database and no writes
  * are deferred behind hydration. Callers that only write to the queue can
- * ask for its result with `queuedOnly`. The boolean lets a caller waiting for
+ * ask for its result with `queuedOnly`. A scoped pass drains only the given
+ * namespaces, leaving other work in the shared queue. The boolean lets a caller waiting for
  * a durable change distinguish a commit from a retry scheduled on a timer
  * that may be lost when the surface closes.
  */
 export function flushUiSnapshotStoreNow({
   queuedOnly = false,
+  namespaces: targetNamespaces,
+}: {
+  queuedOnly?: boolean;
+  namespaces?: readonly string[];
 } = {}): Promise<boolean> {
   if (flushPromise) {
     // The in-flight flush took its key list when it started, so it does not
@@ -164,19 +172,30 @@ export function flushUiSnapshotStoreNow({
     // The chained pass is the one that answers the caller: a failure in the
     // flush ahead of it re-queued its keys, so they are in this pass's batch
     // too and its verdict covers both.
-    return flushPromise.then(() => flushUiSnapshotStoreNow({ queuedOnly }));
+    return flushPromise.then(() =>
+      flushUiSnapshotStoreNow({ queuedOnly, namespaces: targetNamespaces }),
+    );
   }
+  const includesNamespace = (namespace: string) =>
+    !targetNamespaces || targetNamespaces.includes(namespace);
   // The partial manifest cannot reach disk until hydration has merged it.
   const hasDeferredWrites =
     !queuedOnly &&
-    [...pendingHydrations.values()].some(({ keys }) => keys.size > 0);
+    [...pendingHydrations].some(
+      ([namespace, { keys }]) => includesNamespace(namespace) && keys.size > 0,
+    );
   if (dirtyKeys.size === 0 && dirtyNamespaces.size === 0) {
     return Promise.resolve(!hasDeferredWrites);
   }
-  const keys = [...dirtyKeys];
-  dirtyKeys.clear();
-  const namespaces = [...dirtyNamespaces];
-  dirtyNamespaces.clear();
+  const keys = [...dirtyKeys].filter((key) =>
+    includesNamespace(namespaceOfRecordKey(key)),
+  );
+  const namespaces = [...dirtyNamespaces].filter(includesNamespace);
+  if (!keys.length && !namespaces.length) {
+    return Promise.resolve(!hasDeferredWrites);
+  }
+  keys.forEach((key) => dirtyKeys.delete(key));
+  namespaces.forEach((namespace) => dirtyNamespaces.delete(namespace));
   const next = (async () => {
     const map = getMap();
     const writes: { key: string; value: string }[] = [];
@@ -216,14 +235,14 @@ export function flushUiSnapshotStoreNow({
           { allowWhenStorageFull: true },
         );
         const store = transaction.objectStore(RECORD_STORE);
-        await Promise.all(
-          namespaces.map((namespace) =>
+        await Promise.all([
+          transaction.done,
+          ...namespaces.map((namespace) =>
             store.delete(
               IDBKeyRange.bound(`${namespace}:`, `${namespace};`, false, true),
             ),
           ),
-        );
-        await transaction.done;
+        ]);
       } catch {
         failedNamespaces.push(...namespaces);
         namespaces.forEach((namespace) => blockedNamespaces.add(namespace));
@@ -248,8 +267,10 @@ export function flushUiSnapshotStoreNow({
           { allowWhenStorageFull: true },
         );
         const store = transaction.objectStore(RECORD_STORE);
-        await Promise.all(removals.map((key) => store.delete(key)));
-        await transaction.done;
+        await Promise.all([
+          transaction.done,
+          ...removals.map((key) => store.delete(key)),
+        ]);
       } catch {
         failedKeys.push(...removals);
         // The writes behind this delete carry the manifest that drops these
@@ -284,16 +305,18 @@ export function flushUiSnapshotStoreNow({
           'readwrite',
         );
         const store = transaction.objectStore(RECORD_STORE);
-        await Promise.all(
-          pendingWrites.map(({ key, value }) => store.put(value, key)),
-        );
-        await transaction.done;
+        await Promise.all([
+          transaction.done,
+          ...pendingWrites.map(({ key, value }) => store.put(value, key)),
+        ]);
       } catch {
         failedKeys.push(...pendingWrites.map(({ key }) => key));
       }
     }
     if (failedKeys.length === 0 && failedNamespaces.length === 0) {
-      flushFailureStreak = 0;
+      if (!targetNamespaces || (!dirtyKeys.size && !dirtyNamespaces.size)) {
+        flushFailureStreak = 0;
+      }
       return !hasDeferredWrites;
     }
     // Re-queue so the next flush tries again. A cache that cannot reach

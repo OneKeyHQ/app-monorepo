@@ -39,6 +39,8 @@ export interface IDBInitOptions<DBTypes extends DBSchema | unknown = unknown> {
   bucketName: string;
   name: string;
   version: number;
+  /** Bounds a shared open, including a reconnect after invalidation. */
+  openTimeoutMs?: number;
   stores?: {
     [storeName: string]: {
       keyPath?: string | string[];
@@ -75,6 +77,8 @@ export class IndexedDBPromised<
 
   private upgrade?: IDBInitOptions<DBTypes>['upgrade'];
 
+  private readonly openTimeoutMs?: number;
+
   nativeDBFactory: IDBFactory | null = null;
 
   nativeDB: IDBDatabase | null = null;
@@ -108,6 +112,7 @@ export class IndexedDBPromised<
     this.name = options.name;
     this.version = options.version;
     this.upgrade = options.upgrade;
+    this.openTimeoutMs = options.openTimeoutMs;
   }
 
   ensureDBOpened() {
@@ -549,20 +554,54 @@ export class IndexedDBPromised<
     if (this.nativeDB) {
       return this.nativeDB;
     }
-    this.openPromise = this.doOpen();
+    const timeoutMs = this.openTimeoutMs;
+    const attempt: Promise<IDBDatabase> =
+      timeoutMs === undefined
+        ? this.doOpen()
+        : this.openWithDeadline(timeoutMs, () => this.openPromise === attempt);
+    this.openPromise = attempt;
     try {
-      return await this.openPromise;
+      return await attempt;
     } finally {
-      this.openPromise = null;
+      if (this.openPromise === attempt) this.openPromise = null;
     }
   }
 
-  private async doOpen(): Promise<IDBDatabase> {
+  private async openWithDeadline(
+    timeoutMs: number,
+    isCurrent: () => boolean,
+  ): Promise<IDBDatabase> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    try {
+      return await Promise.race([
+        this.doOpen(() => expired || !isCurrent()),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            expired = true;
+            reject(new OneKeyLocalError('IndexedDB open timed out'));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (expired && isCurrent()) {
+        // Only the unpublished upgrade handle can belong to this attempt.
+        this.nativeDB?.close();
+        this.invalidateNativeDB('openTimeout');
+      }
+    }
+  }
+
+  private async doOpen(isExpired?: () => boolean): Promise<IDBDatabase> {
     if (!this.nativeDBFactory) {
       // TODO should always open bucket or database? can we cache the bucket instance?
       const dbFactory = await IndexedDBPromised.getBucketIndexedDBFactory(
         this.bucketName,
       );
+      if (isExpired?.()) {
+        throw new OneKeyLocalError('IndexedDB open expired');
+      }
       this.nativeDBFactory = dbFactory;
     }
     const request: IDBOpenDBRequest = this.nativeDBFactory.open(
@@ -574,6 +613,10 @@ export class IndexedDBPromised<
       request.onerror = (event) => {
         const target = event.target as IDBOpenDBRequest;
         const error = target?.error || indexedDBPromisedUtils.newDBOpenError();
+        if (isExpired?.()) {
+          reject(error);
+          return;
+        }
         // A full backing store fails here, before any transaction exists —
         // "QuotaExceededError: Encountered full disk while opening backing
         // store for indexedDB.open". Without reporting it the guard, the
@@ -590,6 +633,11 @@ export class IndexedDBPromised<
       request.onsuccess = (event) => {
         const target = event.target as IDBOpenDBRequest;
         const nativeDB = target.result;
+        if (isExpired?.()) {
+          nativeDB.close();
+          reject(new OneKeyLocalError('IndexedDB open expired'));
+          return;
+        }
 
         // @ts-ignore
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -602,6 +650,10 @@ export class IndexedDBPromised<
 
       request.onupgradeneeded = (event) => {
         const target = event.target as IDBOpenDBRequest;
+        if (isExpired?.()) {
+          target.transaction?.abort();
+          return;
+        }
         const nativeDB = target.result;
         this.nativeDB = nativeDB;
         const transaction = target.transaction;

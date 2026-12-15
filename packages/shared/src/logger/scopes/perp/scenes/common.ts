@@ -16,6 +16,20 @@ import type {
   IPerpTradingModeSwitchParams,
 } from '../type';
 
+export type IPerpSplitStorageFailure =
+  | { stage: 'prepareTimeout'; errorName: 'Timeout' }
+  | {
+      stage: 'prepareReadFailed' | 'prepareLatePrimeFailed';
+      errorName: 'ReadFailed';
+    }
+  | {
+      stage: 'splitWriteRejected' | 'splitRemovalRejected';
+      errorName: 'CommitRejected';
+    }
+  | { stage: 'splitManifestUnconfirmed'; errorName: 'MissingRecord' }
+  | { stage: 'splitFlushFailed'; errorName: 'FlushFailed' }
+  | { stage: 'coreWriteFailed'; errorName: 'WriteFailed' };
+
 export class CommonScene extends BaseScene {
   /** One Perps perf census window; only written when the census is enabled locally. */
   @LogToLocalDevOnly({ level: 'info' })
@@ -29,16 +43,11 @@ export class CommonScene extends BaseScene {
    * keys, addresses or cached content.
    */
   @LogToLocal({ level: 'warn' })
-  public perpSplitStorageFailed(params: {
-    stage:
-      | 'shrinkLegacyRecord'
-      | 'flushBeforeShrink'
-      | 'prepareTimeout'
-      | 'prepareReadFailed'
-      | 'prepareLatePrimeFailed';
-    errorName: string;
-  }) {
-    return params;
+  public perpSplitStorageFailed({
+    stage,
+    errorName,
+  }: IPerpSplitStorageFailure) {
+    return { stage, errorName };
   }
 
   @LogToLocal({ level: 'warn' })
