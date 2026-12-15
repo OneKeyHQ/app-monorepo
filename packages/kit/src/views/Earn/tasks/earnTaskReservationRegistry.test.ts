@@ -35,3 +35,24 @@ it('serializes recovery and rejects stale owners and leases', () => {
   expect(registry.release('key', owner)).toBe(false);
   expect(registry.releaseRecovery('key', replacement, lease)).toBe(false);
 });
+
+it('tells subscribers when a reservation is taken or let go', () => {
+  const registry = createEarnTaskReservationRegistry<string, object>();
+  const listener = jest.fn();
+  const unsubscribe = registry.subscribe(listener);
+  const owner = registry.reserve('key', {});
+  if (!owner) throw new OneKeyLocalError('Missing reservation');
+  expect(listener).toHaveBeenCalledTimes(1);
+  // Refused reservations and releases change nothing
+  expect(registry.reserve('key', {})).toBeUndefined();
+  expect(registry.release('key', Symbol('stale'))).toBe(false);
+  const lease = registry.acquireRecovery('key', owner);
+  if (!lease) throw new OneKeyLocalError('Missing recovery lease');
+  registry.releaseRecovery('key', owner, lease);
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(registry.release('key', owner)).toBe(true);
+  expect(listener).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  registry.reserve('key', {});
+  expect(listener).toHaveBeenCalledTimes(2);
+});

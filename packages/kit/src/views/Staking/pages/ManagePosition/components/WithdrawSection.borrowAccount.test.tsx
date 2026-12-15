@@ -5,6 +5,8 @@ const mockRisk = jest.fn<Promise<boolean>, [unknown]>();
 const mockAddress = jest.fn<Promise<string>, [unknown]>();
 const mockBuild = jest.fn<Promise<void>, [unknown]>();
 const mockConfirm = jest.fn();
+const mockOfferSwitch = jest.fn();
+const mockPreserveSubmittedAmount = jest.fn<void, [boolean | undefined]>();
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -66,8 +68,18 @@ jest.mock(
   },
 );
 jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
-  ManagePosition: ({ onConfirm }: { onConfirm: unknown }) => {
+  ManagePosition: ({
+    onConfirm,
+    offerSwitch,
+    preserveSubmittedAmount,
+  }: {
+    onConfirm: unknown;
+    offerSwitch?: unknown;
+    preserveSubmittedAmount?: boolean;
+  }) => {
     mockConfirm(onConfirm);
+    mockOfferSwitch(offerSwitch);
+    mockPreserveSubmittedAmount(preserveSubmittedAmount);
     return null;
   },
 }));
@@ -76,16 +88,27 @@ jest.mock(
   () => ({
     BorrowRepayPosition: ({
       onWalletConfirm,
+      preserveSubmittedAmount,
     }: {
       onWalletConfirm: unknown;
+      preserveSubmittedAmount?: boolean;
     }) => {
       mockConfirm(onWalletConfirm);
+      mockPreserveSubmittedAmount(preserveSubmittedAmount);
       return null;
     },
   }),
 );
 jest.mock('../../../components/EarnProtocolForms/Withdraw', () => ({
   EarnWithdrawForm: () => null,
+}));
+// The jest components stub has no layout hooks: the form reads the phone
+// design, as a narrow window does
+jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout')
+  >('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout'),
+  useIsEarnDesktopDesign: () => false,
 }));
 jest.mock('../../../hooks/useBorrowApiParams', () => ({
   useBorrowApiParams: (params: unknown) => ({
@@ -103,8 +126,11 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 
+import { isValidElement } from 'react';
+
 import { act, render } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type {
   IEarnTokenInfo,
   IProtocolInfo,
@@ -130,6 +156,35 @@ const tokenInfo = {
   balanceParsed: '1',
   price: '1',
 } as IEarnTokenInfo;
+
+describe('Borrow withdraw protocol row', () => {
+  it("names the market without the deposit's rate (D473)", () => {
+    render(
+      <WithdrawSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={
+          {
+            ...protocol,
+            apyDetail: { description: { text: '3.2%' } },
+          } as IProtocolInfo
+        }
+        isInModalContext
+        useBorrowApi
+        borrowAction="withdraw"
+        borrowMarketAddress="market"
+        borrowReserveAddress="reserve"
+      />,
+    );
+    const row: unknown = mockOfferSwitch.mock.lastCall?.[0];
+    if (!isValidElement<{ name?: string; aprElement?: unknown }>(row)) {
+      throw new OneKeyLocalError('the withdraw form got no protocol row');
+    }
+    expect(row.props.name).toBe('Aave');
+    expect(row.props.aprElement).toBeNull();
+  });
+});
 
 describe.each(['withdraw', 'repay'] as const)(
   'Borrow %s account scope',
@@ -208,6 +263,38 @@ describe.each(['withdraw', 'repay'] as const)(
         );
       });
       expect(mockBuild).not.toHaveBeenCalled();
+    });
+  },
+);
+
+// A loan's one-action window keeps the amount while the wallet is open:
+// closed without signing, the form is as it was
+describe.each(['withdraw', 'repay'] as const)(
+  'Borrow %s amount after the wallet',
+  (action) => {
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+    it.each<[string, boolean]>([
+      ['keeps', true],
+      ['clears', false],
+    ])('%s the submitted amount (loan window: %s)', (_verb, isEarnLending) => {
+      render(
+        <WithdrawSection
+          accountId="account-1"
+          networkId="evm--1"
+          tokenInfo={tokenInfo}
+          protocolInfo={protocol}
+          useBorrowApi
+          borrowAction={action}
+          borrowMarketAddress="market"
+          borrowReserveAddress="reserve"
+          isEarnLending={isEarnLending}
+        />,
+      );
+      expect(mockPreserveSubmittedAmount).toHaveBeenLastCalledWith(
+        isEarnLending,
+      );
     });
   },
 );

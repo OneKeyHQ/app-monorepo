@@ -1,6 +1,4 @@
-import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex } from '@noble/hashes/utils';
-
+import { toMarketRowKey } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketRowKey';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
@@ -27,15 +25,7 @@ export function marketTokenKey(
   );
 }
 
-const MARKET_ROW_KEY_MAX_LENGTH = 256;
-
-// Prefixes keep compact identities distinct from hashed long or padded inputs.
-export function toMarketRowKey(raw: string) {
-  if (raw === raw.trim() && raw.length <= MARKET_ROW_KEY_MAX_LENGTH - 2) {
-    return `s:${raw}`;
-  }
-  return `h:${bytesToHex(sha256(raw))}`;
-}
+export { toMarketRowKey };
 
 // Helper function to check if token is native and get normalized address for matching
 // Only uses fallback address length check when isNative field is not present (undefined)

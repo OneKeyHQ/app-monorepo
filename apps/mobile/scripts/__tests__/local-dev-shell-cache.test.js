@@ -31,7 +31,10 @@ describe('local shell artifact cache', () => {
     };
     fs.writeFileSync(options.artifactPath, 'complete shell archive');
   });
-  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
 
   function writeShellInputFixture(platform) {
     expect(spawnSync('git', ['init', '-q', directory]).status).toBe(0);
@@ -44,8 +47,44 @@ describe('local shell artifact cache', () => {
     for (const relativePath of files) {
       const file = path.join(directory, relativePath);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, 'native build input');
+      if (relativePath === 'apps/mobile/package.json') {
+        fs.writeFileSync(
+          file,
+          JSON.stringify({
+            name: '@onekeyhq/mobile',
+            dependencies: { 'react-native': '0.88.0' },
+          }),
+        );
+      } else {
+        fs.writeFileSync(file, 'native build input');
+      }
     }
+    jest.replaceProperty(devVendorConfig, 'nativeContractDependencies', {
+      shared: ['react-native'],
+      android: [],
+      ios: [],
+    });
+    jest.replaceProperty(devVendorConfig, 'nativeShellLockfileBuildSeeds', []);
+    fs.writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: 'repo' }),
+    );
+    fs.writeFileSync(
+      path.join(directory, 'yarn.lock'),
+      [
+        '"repo@workspace:.":',
+        '  resolution: "repo@workspace:."',
+        '"@onekeyhq/mobile@workspace:apps/mobile":',
+        '  resolution: "@onekeyhq/mobile@workspace:apps/mobile"',
+        '  dependencies:',
+        '    react-native: "npm:0.88.0"',
+        '"react-native@npm:0.88.0":',
+        '  version: 0.88.0',
+        '  resolution: "react-native@npm:0.88.0"',
+        '  checksum: 10/deadbeef',
+        '',
+      ].join('\n'),
+    );
   }
 
   it('keeps a complete validated package independent of the build output', async () => {

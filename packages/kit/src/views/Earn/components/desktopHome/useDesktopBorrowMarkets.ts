@@ -15,8 +15,9 @@ const store = createDesktopBorrowMarketsStore(
   () => backgroundApiProxy.serviceStaking.getBorrowMarketsStrict(),
   timerUtils.getTimeDurationMs({ minute: 3 }),
   {
-    getCurrent: getCurrentVisibilityState,
-    subscribe: onVisibilityStateChange,
+    getCurrent: () => getCurrentVisibilityState({ ignoreDesktopFocus: true }),
+    subscribe: (listener) =>
+      onVisibilityStateChange(listener, { ignoreDesktopFocus: true }),
   },
 );
 

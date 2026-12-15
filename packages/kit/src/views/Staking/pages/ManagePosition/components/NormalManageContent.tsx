@@ -20,7 +20,6 @@ import {
   Dialog,
   SegmentControl,
   SizableText,
-  Toast,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -50,8 +49,9 @@ import { swapSlippageAutoValue } from '@onekeyhq/shared/types/swap/SwapProvider.
 import type { ISwapSlippageSegmentItem } from '@onekeyhq/shared/types/swap/types';
 import { ESwapSlippageSegmentKey } from '@onekeyhq/shared/types/swap/types';
 
-import { readConfirmWordId } from '../../../components/UniversalStake/earnConfirmWord';
-import { warmWithdrawWaysOut } from '../../../components/UniversalWithdraw/warmWithdrawWaysOut';
+import { useWithdrawOrderInWindow } from '../../../components/EarnWithdrawOrderForm.utils';
+import { EARN_PHONE_SMALL_BUTTON_HIT_SLOP } from '../../../components/UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
+import { useIsEarnPhoneWithdraw } from '../../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
 import { useQuoteCountdown } from '../../../hooks/useQuoteCountdown';
 import { EManagePositionType } from '../hooks/useManagePage';
 import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
@@ -293,9 +293,6 @@ interface INormalManageContentProps {
   onIndicatorRefresh?: () => void;
   onRefreshPendingRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onSuccess?: (info?: IWithdrawSuccessInfo) => void;
-  onGuideDepositSubmitted?: (
-    event: import('@onekeyhq/kit/src/views/Earn/utils/guideDepositSubmitted').IEarnDepositSubmitted,
-  ) => void;
   defaultTab?: 'deposit' | 'withdraw';
   onTabChange?: (tab: 'deposit' | 'withdraw') => void;
   isInModalContext: boolean;
@@ -353,7 +350,6 @@ export function NormalManageContent({
   onIndicatorRefresh,
   onRefreshPendingRef,
   onSuccess,
-  onGuideDepositSubmitted,
   defaultTab,
   onTabChange,
   isInModalContext,
@@ -576,9 +572,7 @@ export function NormalManageContent({
         networkId,
         provider,
         vault: _vault,
-        accountId: platformEnv.isDesktop
-          ? earnAccount?.accountId || tokenInfo?.accountId || ''
-          : (tokenInfo?.accountId ?? earnAccount?.accountId ?? ''),
+        accountId: earnAccount?.accountId || tokenInfo?.accountId || '',
         indexedAccountId: tokenInfo?.indexedAccountId,
         nativeToken: tokenInfo?.nativeToken,
         balanceParsed:
@@ -884,54 +878,35 @@ export function NormalManageContent({
     return tabNames;
   }, [depositOnly, withdrawOnly, tabNames]);
 
-  // The Withdraw side's rows and ways out, read while Deposit is on screen:
-  // it fades in with them in place rather than settling after it shows
-  const withdrawSymbol = protocolInfo?.symbol || tokenInfo?.token?.symbol;
-  const withdrawTokenAddress = tokenInfo?.token?.isNative
-    ? ''
-    : tokenInfo?.token?.address;
-  const canWarmWithdraw =
-    !isInModalContext &&
-    visibleTabNames.length > 1 &&
-    !withdrawDisabled &&
-    !useBorrowApi;
-  useEffect(() => {
-    if (!canWarmWithdraw || !earnAccount?.accountId || !withdrawSymbol) {
-      return;
-    }
-    void warmWithdrawWaysOut({
-      accountId: earnAccount.accountId,
-      networkId,
-      providerName: provider,
-      symbol: withdrawSymbol,
-      vault: protocolInfo?.vault,
-      inputTokenAddress: withdrawTokenAddress,
-    });
-  }, [
-    canWarmWithdraw,
-    earnAccount?.accountId,
-    networkId,
-    protocolInfo?.vault,
-    provider,
-    withdrawSymbol,
-    withdrawTokenAddress,
-  ]);
+  // An order provider whose stakes the form does not list opens the
+  // two-page order picker (STAKE-03)
+  const isOrderInWindow = useWithdrawOrderInWindow();
+  const isPhoneWithdraw = useIsEarnPhoneWithdraw();
+  const opensOrderPicker = useMemo(() => {
+    return (
+      protocolInfo?.withdrawAction?.type === EStakingActionType.WithdrawOrder &&
+      !isOrderInWindow(provider)
+    );
+  }, [isOrderInWindow, protocolInfo?.withdrawAction?.type, provider]);
 
   useEffect(() => {
-    if (depositOnly) {
+    // An order provider has no amount for the withdraw side: its Withdraw
+    // tab and Redeem open the order list. Switching to it would also loop
+    // through the page's remembered tab into opening that list (G2.4)
+    if (depositOnly || opensOrderPicker) {
       return;
     }
     if (depositDisabled && selectedTabIndex === 0) {
       setSelectedTabIndex(1);
       onTabChange?.('withdraw');
     }
-  }, [depositOnly, depositDisabled, selectedTabIndex, onTabChange]);
-
-  const isWithdrawOrder = useMemo(() => {
-    return (
-      protocolInfo?.withdrawAction?.type === EStakingActionType.WithdrawOrder
-    );
-  }, [protocolInfo?.withdrawAction?.type]);
+  }, [
+    depositOnly,
+    depositDisabled,
+    opensOrderPicker,
+    selectedTabIndex,
+    onTabChange,
+  ]);
 
   // A provider that redeems per order (Stakefish SOL/ETH, Everstake SOL,
   // Babylon) has no amount for the withdraw tab to take: Redeem is picking
@@ -982,7 +957,7 @@ export function NormalManageContent({
     tabContextKey,
     selectedTabIndex,
     shouldDisablePrimaryTab,
-    isWithdrawOrder,
+    opensOrderPicker,
     tabData,
     onTabChange,
   });
@@ -990,7 +965,7 @@ export function NormalManageContent({
     tabContextKey,
     selectedTabIndex,
     shouldDisablePrimaryTab,
-    isWithdrawOrder,
+    opensOrderPicker,
     tabData,
     onTabChange,
   };
@@ -1002,7 +977,7 @@ export function NormalManageContent({
         if (index === 0 && shouldDisablePrimaryTab) {
           return;
         }
-        if (index === 1 && isWithdrawOrder) {
+        if (index === 1 && opensOrderPicker) {
           pendingKeyboardHandoffRef.current?.cleanup();
           openWithdrawOptions();
           return;
@@ -1046,7 +1021,7 @@ export function NormalManageContent({
               pending.index === latest.selectedTabIndex ||
               latest.tabData[pending.index]?.title !== pending.name ||
               (pending.index === 0 && latest.shouldDisablePrimaryTab) ||
-              (pending.index === 1 && latest.isWithdrawOrder)
+              (pending.index === 1 && latest.opensOrderPicker)
             ) {
               return;
             }
@@ -1056,34 +1031,8 @@ export function NormalManageContent({
           handoff.subscription = Keyboard.addListener('keyboardDidHide', () => {
             finishHandoff();
           });
-          handoff.timeout = setTimeout(() => {
-            if (
-              !Keyboard.isVisible() &&
-              !DeviceKeyboard.Controller.isVisible()
-            ) {
-              finishHandoff();
-            } else {
-              const pending = pendingKeyboardHandoffRef.current;
-              const latest = latestTabStateRef.current;
-              cleanup();
-              if (
-                pending &&
-                navigation.isFocused() &&
-                !TextInput.State.currentlyFocusedInput() &&
-                pending.contextKey === latest.tabContextKey &&
-                pending.index !== latest.selectedTabIndex &&
-                latest.tabData[pending.index]?.title === pending.name &&
-                !(pending.index === 0 && latest.shouldDisablePrimaryTab) &&
-                !(pending.index === 1 && latest.isWithdrawOrder)
-              ) {
-                Toast.error({
-                  title: intl.formatMessage({
-                    id: ETranslations.global_try_again,
-                  }),
-                });
-              }
-            }
-          }, 1500);
+          // A hide not reported in time does not hold the switch back
+          handoff.timeout = setTimeout(finishHandoff, 1500);
           pendingKeyboardHandoffRef.current = {
             index,
             name,
@@ -1097,14 +1046,13 @@ export function NormalManageContent({
       }
     },
     [
-      isWithdrawOrder,
+      opensOrderPicker,
       shouldDisablePrimaryTab,
       tabData,
       onTabChange,
       openWithdrawOptions,
       selectedTabIndex,
       tabContextKey,
-      intl,
       navigation,
     ],
   );
@@ -1119,7 +1067,7 @@ export function NormalManageContent({
   useEffect(() => {
     if (
       defaultTab !== 'withdraw' ||
-      !isWithdrawOrder ||
+      !opensOrderPicker ||
       !earnAccount?.accountId ||
       withdrawOrderHandoffRef.current
     ) {
@@ -1134,7 +1082,7 @@ export function NormalManageContent({
     openWithdrawOptions();
   }, [
     defaultTab,
-    isWithdrawOrder,
+    opensOrderPicker,
     earnAccount?.accountId,
     depositDisabled,
     withdrawOnly,
@@ -1142,6 +1090,10 @@ export function NormalManageContent({
     openWithdrawOptions,
   ]);
 
+  // On a page, where the deposit's amount box names what it takes (Pay with
+  // on: "Deposit", "Pay"), a title over it would say the same word twice
+  const repeatsBoxTitle =
+    Boolean(payWith) && !isInModalContext && !withdrawOnly;
   // A modal showing one side draws the controls in its header, so the line
   // they share with the tabs goes; so does a caller with a line of its own
   const liftsHeaderControls =
@@ -1172,12 +1124,16 @@ export function NormalManageContent({
       refreshCooldownTrigger={refreshCooldownTrigger}
       onOpenSlippage={handleOpenSlippage}
       onLift={liftsHeaderControls ? onHeaderRightChange : undefined}
+      alwaysShowHistory={
+        useBorrowApi &&
+        Boolean(withdrawOnly || depositOnly) &&
+        liftsHeaderControls
+      }
     />
   );
 
   const stakeSection = withdrawOnly ? null : (
     <StakeSection
-      onGuideDepositSubmitted={onGuideDepositSubmitted}
       onLegacyApprovalCleared={onIndicatorRefresh}
       onTaskRecoveryComplete={() => {
         onIndicatorRefresh?.();
@@ -1193,12 +1149,6 @@ export function NormalManageContent({
       onSuccess={onSuccess}
       beforeFooter={stakeBeforeFooter}
       footerActionOverride={footerActionOverride}
-      confirmWordIdWhileLoading={readConfirmWordId({
-        networkId,
-        providerName: provider,
-        symbol,
-        vault: _vault,
-      })}
       showApyDetail={showApyDetail}
       suppressPlatformBonus={suppressPlatformBonus}
       isInModalContext={isInModalContext}
@@ -1221,6 +1171,7 @@ export function NormalManageContent({
       refreshKey={stakeRefreshKey}
       onQuoteRefreshingChange={handleStakeQuoteRefreshingChange}
       onRefreshTokenInfo={onIndicatorRefresh}
+      isEarnLending={isEarnLending}
     />
   );
 
@@ -1234,6 +1185,9 @@ export function NormalManageContent({
           <Button
             testID="earn-withdraw-approval-retry"
             size="small"
+            hitSlop={
+              isPhoneWithdraw ? EARN_PHONE_SMALL_BUTTON_HIT_SLOP : undefined
+            }
             onPress={onIndicatorRefresh}
           >
             {intl.formatMessage({ id: ETranslations.global_retry })}
@@ -1288,7 +1242,12 @@ export function NormalManageContent({
         headerRight
       ) : (
         <XStack jc="space-between" px="$5">
-          {visibleTabNames.length === 1 ? (
+          {/* eslint-disable-next-line no-nested-ternary */}
+          {visibleTabNames.length !== 1 ? null : repeatsBoxTitle ? (
+            // The amount box under it already says the word (12-11): the
+            // line keeps its controls alone
+            <XStack />
+          ) : (
             // One side alone (the router, or a modal opened for one action)
             // gets a title on the tab's line, in line with the amount box's
             // label, instead of a tab with nothing beside it to switch to
@@ -1305,7 +1264,8 @@ export function NormalManageContent({
             >
               {visibleTabNames[0]}
             </SizableText>
-          ) : (
+          )}
+          {visibleTabNames.length === 1 ? null : (
             <SegmentControl
               value={tabNames[selectedTabIndex] ?? visibleTabNames[0]}
               onChange={(value) => handleTabChange(String(value))}

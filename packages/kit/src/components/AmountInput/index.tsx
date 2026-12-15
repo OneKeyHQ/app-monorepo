@@ -16,6 +16,7 @@ import {
   getFontSize,
 } from '@onekeyhq/components';
 import type {
+  IImageProps,
   IInputProps,
   IInputRef,
   IKeyOfIcons,
@@ -51,6 +52,9 @@ export type IAmountInputFormItemProps = IFormFieldProps<
     };
     enableMaxAmount?: boolean;
     maxAmountText?: string;
+    // The balance still fills the maximum, without the Max word: for a page
+    // whose keypad has its own 100%
+    hideMaxLabel?: boolean;
     valueProps?: {
       value?: string;
       color?: string;
@@ -88,6 +92,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
     };
     tokenSelectorTriggerProps?: {
       selectedTokenImageUri?: string;
+      selectedTokenFallbackImageSource?: IImageProps['source'];
       selectedTokenImageRecyclingKey?: string;
       /**
        * Skeleton just the token image while its URI is still being resolved,
@@ -110,6 +115,8 @@ export type IAmountInputFormItemProps = IFormFieldProps<
     reversible?: boolean;
     // The text size of the row under the amount (value, balance, Max).
     footerSize?: 'small' | 'medium';
+    // Placed before the balance
+    balanceLeading?: React.ReactNode;
   } & Omit<IStackProps, 'onChange'>
 >;
 
@@ -117,6 +124,7 @@ export function AmountInput({
   inputProps,
   enableMaxAmount,
   maxAmountText,
+  hideMaxLabel,
   tokenSelectorTriggerProps,
   reversible,
   onChange,
@@ -126,6 +134,7 @@ export function AmountInput({
   balanceProps,
   balanceHelperProps,
   footerSize = 'small',
+  balanceLeading,
   ...rest
 }: IAmountInputFormItemProps) {
   const intl = useIntl();
@@ -244,6 +253,7 @@ export function AmountInput({
     const {
       popover: popoverProps,
       selectedTokenImageUri,
+      selectedTokenFallbackImageSource,
       selectedTokenImageRecyclingKey,
       selectedTokenImageLoading,
       selectedNetworkImageUri,
@@ -333,19 +343,27 @@ export function AmountInput({
               recyclingKey={selectedTokenImageRecyclingKey}
               placeholder={<Stack width="100%" height="100%" />}
               fallback={
-                <Image.Fallback
-                  borderRadius="$full"
-                  alignItems="center"
-                  justifyContent="center"
-                  bg="$gray5"
-                >
-                  <Icon
-                    size="$6"
-                    m="$1"
-                    name="CryptoCoinOutline"
-                    color="$iconSubdued"
+                selectedTokenFallbackImageSource ? (
+                  <Image
+                    size="$7"
+                    borderRadius="$full"
+                    source={selectedTokenFallbackImageSource}
                   />
-                </Image.Fallback>
+                ) : (
+                  <Image.Fallback
+                    borderRadius="$full"
+                    alignItems="center"
+                    justifyContent="center"
+                    bg="$gray5"
+                  >
+                    <Icon
+                      size="$6"
+                      m="$1"
+                      name="CryptoCoinOutline"
+                      color="$iconSubdued"
+                    />
+                  </Image.Fallback>
+                )
               }
             />
           )}
@@ -435,7 +453,7 @@ export function AmountInput({
           <Stack py={footerSize === 'medium' ? '$0.5' : '$0'}>
             <Skeleton h="$4" w="$16" />
           </Stack>
-          {enableMaxAmount ? (
+          {enableMaxAmount && !hideMaxLabel ? (
             <SizableText
               pl="$1"
               size={footerTextMedium}
@@ -553,7 +571,7 @@ export function AmountInput({
               />
             </Stack>
           ) : null}
-          {enableMaxAmount && !balanceProps.actionIconName ? (
+          {enableMaxAmount && !balanceProps.actionIconName && !hideMaxLabel ? (
             <SizableText
               pl="$1"
               size={footerTextMedium}
@@ -585,6 +603,7 @@ export function AmountInput({
     footerSize,
     footerText,
     footerTextMedium,
+    hideMaxLabel,
     intl,
     maxAmountText,
   ]);
@@ -665,6 +684,7 @@ export function AmountInput({
           {AmountElement}
         </XStack>
         <XStack alignItems="center" flexShrink={0}>
+          {balanceLeading}
           {BalanceElement}
           {balanceHelper}
         </XStack>

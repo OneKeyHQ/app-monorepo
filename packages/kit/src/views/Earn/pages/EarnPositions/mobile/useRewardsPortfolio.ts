@@ -4,7 +4,6 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IEarnRewardsPortfolioResponse,
   IEarnRewardsPortfolioStage,
@@ -73,11 +72,8 @@ export function useRewardsPortfolio({
   const indexedAccountId =
     account?.indexedAccountId || indexedAccount?.id || '';
   const hasAccount = Boolean(accountId || indexedAccountId);
-  const scopeKey = JSON.stringify([
-    earnPortfolioAccountScope({ account, indexedAccountId }),
-    stage,
-    networkIds,
-  ]);
+  const walletScope = earnPortfolioAccountScope({ account, indexedAccountId });
+  const scopeKey = JSON.stringify([walletScope, stage, networkIds]);
   const lastReadRef = useRef<IRewardsRead | undefined>(undefined);
   const readSequenceRef = useRef(0);
   // The scope the page is on, read as a request lands: a read of a scope
@@ -94,7 +90,7 @@ export function useRewardsPortfolio({
 
   const { result, isLoading, run } = usePromiseResult<IRewardsRead | undefined>(
     async () => {
-      if (!hasAccount || !isActive) {
+      if (!hasAccount) {
         return undefined;
       }
       readSequenceRef.current += 1;
@@ -131,14 +127,14 @@ export function useRewardsPortfolio({
       indexedAccountId,
       stage,
       networkIds,
-      isActive,
       scopeKey,
       generation,
     ],
     {
       watchLoading: true,
+      overrideIsFocused: (focused) => focused && isActive,
       revalidateOnFocus: true,
-      resumeOnEffectReconnect: platformEnv.isDesktop,
+      resumeOnEffectReconnect: true,
     },
   );
 
@@ -152,6 +148,22 @@ export function useRewardsPortfolio({
       ? result
       : undefined;
   const firstPage = read?.response;
+  // The totals are the wallet's, whatever the stage and the network filter:
+  // the last ones read for this wallet stand while another stage is on its
+  // way. Taken from the stage on screen alone, the tab's figure fell to the
+  // positions' part and came back with every switch (QA 113)
+  const totalsRef = useRef<
+    | { walletScope: string; totals: IEarnRewardsPortfolioResponse['totals'] }
+    | undefined
+  >(undefined);
+  if (firstPage?.totals && !read?.failed) {
+    totalsRef.current = { walletScope, totals: firstPage.totals };
+  }
+  const totals =
+    firstPage?.totals ??
+    (totalsRef.current?.walletScope === walletScope
+      ? totalsRef.current.totals
+      : undefined);
 
   const [pagedRewards, setPagedRewards] = useState<IPagedRewards>();
   const [loadingMoreKey, setLoadingMoreKey] = useState<string>();
@@ -237,6 +249,7 @@ export function useRewardsPortfolio({
 
   return {
     rewards,
+    totals,
     isLoading: Boolean(isLoading) || isScopeStale,
     isWaitingForFirstRead: Boolean(isActive && hasAccount && !read),
     hasError: Boolean(read?.failed),

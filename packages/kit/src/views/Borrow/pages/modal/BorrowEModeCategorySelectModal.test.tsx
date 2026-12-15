@@ -23,7 +23,14 @@ jest.mock('@onekeyhq/shared/src/routes', () => ({
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true, isRuntimeBrowser: true },
+  default: { isNative: false, isRuntimeBrowser: true },
+}));
+
+// Phase 2 of the phone design (the loan sheets), as dev settings may turn it on
+let mockSheetsPhaseOn = false;
+jest.mock('@onekeyhq/kit/src/views/Earn/earnPhoneRollout', () => ({
+  __esModule: true,
+  useEarnPhonePhase: (phase: string) => phase === 'sheets' && mockSheetsPhaseOn,
 }));
 
 jest.mock('@onekeyhq/components', () => {
@@ -240,7 +247,8 @@ const markOf = (container: HTMLElement, eModeId: number) =>
 
 describe('BorrowEModeCategorySelectModal', () => {
   beforeEach(() => {
-    platformEnv.isDesktop = true;
+    platformEnv.isNative = false;
+    mockSheetsPhaseOn = false;
     pop.mockClear();
     mockUseBorrowEModeStatus.mockClear();
   });
@@ -286,8 +294,8 @@ describe('BorrowEModeCategorySelectModal', () => {
     ).toBe('defi_emode_need_action');
   });
 
-  it('keeps the combined subtitle on non-desktop platforms', () => {
-    platformEnv.isDesktop = false;
+  it('keeps the combined subtitle on native', () => {
+    platformEnv.isNative = true;
     const { container } = renderModal();
 
     expect(rowOf(container, 2).textContent).toContain(
@@ -296,6 +304,43 @@ describe('BorrowEModeCategorySelectModal', () => {
     expect(
       rowOf(container, 2).querySelector('[data-color="$textCaution"]'),
     ).toBeNull();
+  });
+
+  // P280, P281: the phone design's sheets put the caution beside the
+  // subtitle, as the desktop design does
+  it('puts the caution beside the subtitle on native once the sheets phase is on', () => {
+    platformEnv.isNative = true;
+    mockSheetsPhaseOn = true;
+    const { container } = renderModal();
+
+    expect(
+      rowOf(container, 2).querySelector('[data-color="$textCaution"]')
+        ?.textContent,
+    ).toBe('defi_emode_need_action');
+    expect(rowOf(container, 2).textContent).not.toContain(
+      ' · defi_emode_need_action',
+    );
+  });
+
+  it('puts the caution beside the picked category on native once the sheets phase is on', () => {
+    platformEnv.isNative = true;
+    mockSheetsPhaseOn = true;
+    const { container } = render(
+      <EModeCategorySelect
+        rows={buildEModeRows(eModeStatus, 'Off')}
+        scope={scope}
+        currentEModeId={1}
+        value={2}
+        userSelection={2}
+        onChange={jest.fn()}
+        onOpen={jest.fn()}
+      />,
+    );
+
+    expect(
+      container.querySelector('[data-color="$textCaution"]')?.textContent,
+    ).toBe('defi_emode_need_action');
+    expect(container.textContent).not.toContain(' · defi_emode_need_action');
   });
 
   it('shows the caution on the selected target but not the current category', () => {
@@ -318,7 +363,7 @@ describe('BorrowEModeCategorySelectModal', () => {
     expect(container.textContent).toContain('global_current');
     expect(container.querySelector('[data-color="$textCaution"]')).toBeNull();
 
-    platformEnv.isDesktop = false;
+    platformEnv.isNative = true;
     rerender(<EModeCategorySelect {...props} />);
     expect(container.textContent).toContain(
       'defi_emode_max_ltv({"ltv":"90"}) · defi_emode_need_action',

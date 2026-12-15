@@ -21,6 +21,8 @@ import {
   useHyperliquidActions,
   usePerpsAllMidsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { usePerpsPositionSessionGuard } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
+import { getPerpsActiveAccountChangedMessage } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/config';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -85,6 +87,7 @@ const ClosePositionForm = memo(
     expectedAccountAddress,
   }: IClosePositionFormProps) => {
     const intl = useIntl();
+    const isPositionSessionCurrent = usePerpsPositionSessionGuard();
     const [activeAccount] = usePerpsActiveAccountAtom();
     const selectionResolved = useIsPerpsAccountSelectionResolved();
     const { accountAddress: positionsOwner, activePositions } =
@@ -170,13 +173,13 @@ const ClosePositionForm = memo(
         !priceUnavailableToastShownRef.current
       ) {
         priceUnavailableToastShownRef.current = true;
-        // TODO(i18n): pre-existing English literal shared with the submit
-        // path below and closeAllPositions; needs a Lokalise key.
         Toast.error({
-          title: 'Unable to get current market price',
+          title: intl.formatMessage({
+            id: ETranslations.wallet_price_unavailable,
+          }),
         });
       }
-    }, [formData.type, isMarketPriceUnavailable]);
+    }, [formData.type, intl, isMarketPriceUnavailable]);
 
     useEffect(() => {
       if (!midPrice) return;
@@ -320,7 +323,7 @@ const ClosePositionForm = memo(
     const handleSubmit = useCallback(async () => {
       // The disabled state lands one render late, so same-frame double taps
       // would otherwise send a second reduce-only order for the full size.
-      if (submittingRef.current) {
+      if (submittingRef.current || !isPositionSessionCurrent()) {
         return;
       }
       submittingRef.current = true;
@@ -338,19 +341,34 @@ const ClosePositionForm = memo(
 
         if (!closeAmount || closeAmountBN.lte(0)) {
           Toast.error({
-            title: 'Please enter a valid amount',
+            title: intl.formatMessage({
+              id: ETranslations.perp_tp_sl_error_enter,
+            }),
           });
           return;
         }
 
+        const expectedSigner = hyperliquidActions.current.getOrderSigner();
+        if (!expectedSigner) {
+          Toast.error({ title: getPerpsActiveAccountChangedMessage() });
+          return;
+        }
+        const context = {
+          tradingUiMode,
+          expectedAccountAddress,
+          expectedSigner,
+        };
         if (formData.type === 'market') {
           const latestMidPrice =
             await backgroundApiProxy.serviceHyperliquid.getMarketOrderReferencePrice(
               position.coin,
             );
+          if (!isPositionSessionCurrent()) return;
           if (!latestMidPrice) {
             Toast.error({
-              title: 'Unable to get current market price',
+              title: intl.formatMessage({
+                id: ETranslations.wallet_price_unavailable,
+              }),
             });
             return;
           }
@@ -364,13 +382,15 @@ const ClosePositionForm = memo(
                 midPx: latestMidPrice,
               },
             ],
-            { tradingUiMode, expectedAccountAddress },
+            context,
           );
         } else {
           const limitPriceBN = new BigNumber(formData.limitPrice || '0');
           if (!formData.limitPrice || limitPriceBN.lte(0)) {
             Toast.error({
-              title: 'Please enter a valid limit price',
+              title: intl.formatMessage({
+                id: ETranslations.perp_simple_invalid_limit_price__msg,
+              }),
             });
             return;
           }
@@ -384,7 +404,7 @@ const ClosePositionForm = memo(
                 limitPx: formData.limitPrice,
               },
             ],
-            { tradingUiMode, expectedAccountAddress },
+            context,
           );
         }
 
@@ -404,8 +424,10 @@ const ClosePositionForm = memo(
         }
       }
     }, [
+      isPositionSessionCurrent,
       tradingUiMode,
       expectedAccountAddress,
+      intl,
       formData.amount,
       formData.type,
       formData.limitPrice,
@@ -492,6 +514,7 @@ const ClosePositionForm = memo(
     }, [isAmountValid, isPriceValid]);
 
     const positionMatches =
+      isPositionSessionCurrent() &&
       selectionResolved &&
       activeAccount.accountAddress?.toLowerCase() ===
         expectedAccountAddress.toLowerCase() &&

@@ -4,6 +4,10 @@ import BigNumber from 'bignumber.js';
 import { PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import {
+  hasSpotOutcomeBalances,
+  spotBalancesNeedPriceRefresh,
+} from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
 import { computePerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type { IPerpsCrossMarginRatio } from '@onekeyhq/shared/src/utils/perpsMarginRatioUtils';
 import type {
@@ -122,6 +126,7 @@ export const {
 export interface IPerpsActiveAccountAtom {
   accountId: string | null;
   indexedAccountId: string | null;
+  unavailableForAccountId?: string;
   deriveType: IAccountDeriveTypes;
   accountAddress: IHex | null;
   walletType?: string;
@@ -176,7 +181,7 @@ export interface IPerpsAccountDisplaySnapshotEntry {
   account: IPerpsActiveAccountAtom;
   accountValue: string | undefined;
   withdrawable: string | undefined;
-  isAccountValuePartial?: boolean;
+  hasOutcomeBalances?: boolean;
   activeAsset:
     | {
         coin: string;
@@ -383,7 +388,7 @@ export const { target: perpsSpotDustingAtom, use: usePerpsSpotDustingAtom } =
 // #region Spot Balances
 export interface ISpotBalanceItem {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   hold: string;
   entryNtl: string;
@@ -394,12 +399,25 @@ export const { target: perpsSpotBalancesAtom, use: usePerpsSpotBalancesAtom } =
         accountAddress: IHex | undefined;
         balances: ISpotBalanceItem[];
         spotTotalUsd: string | undefined;
-        hasUnsupportedBalances?: boolean;
+        spotTokenTotalUsd?: string;
       }
     | undefined
   >({
     name: EAtomNames.perpsSpotBalancesAtom,
     initialValue: undefined,
+  });
+export const { use: usePerpsBalanceNeedsMarksAtom } =
+  globalAtomComputedR<boolean>({
+    read: (get) => {
+      const data = get(perpsSpotBalancesAtom.atom());
+      const account = get(perpsActiveAccountAtom.atom());
+      return Boolean(
+        data?.accountAddress &&
+        data.accountAddress.toLowerCase() ===
+          account.accountAddress?.toLowerCase() &&
+        spotBalancesNeedPriceRefresh(data.balances),
+      );
+    },
   });
 // #endregion
 
@@ -423,7 +441,15 @@ export const {
 });
 // #endregion
 
+export type IPerpsSigningMode = 'agent' | 'main';
+
+export type IPerpsOrderSigner = {
+  accountId: string;
+  mode: IPerpsSigningMode;
+};
+
 export type IPerpsActiveAccountStatusDetails = {
+  signingMode?: IPerpsSigningMode;
   // undefined = activation not confirmed (check pending or failed);
   // false = HL userRole confirmed 'missing'; true = confirmed activated
   activatedOk: boolean | undefined;
@@ -451,10 +477,11 @@ export const {
   use: usePerpsComputedAccountValueAtom,
 } = globalAtomComputedR<{
   accountValue: string | undefined;
+  accountHealthEquityUsd?: string;
+  hasOutcomeBalances?: boolean;
   withdrawable: string | undefined;
   availableUsdc: string | undefined;
   isLoading: boolean;
-  isAccountValuePartial?: boolean;
 }>({
   read: (get) => {
     const account = get(perpsActiveAccountAtom.atom());
@@ -494,11 +521,14 @@ export const {
       };
     }
 
-    // Mode unknown or DEFAULT: use existing clearinghouse value as fallback, mark loading
-    // DEFAULT is treated like disabled (spot+perps) until auto-correction sets it to unified
-    if (!mode || mode === EHyperLiquidAbstractionMode.DEFAULT) {
+    const hasOutcomeBalances =
+      activeSpotData && hasSpotOutcomeBalances(activeSpotData.balances);
+
+    // Wait for the account mode before choosing the equity formula.
+    if (!mode) {
       return {
-        accountValue: activeSummary?.accountValue,
+        accountValue: undefined,
+        hasOutcomeBalances,
         withdrawable: activeSummary?.withdrawable,
         availableUsdc: undefined,
         isLoading: true,
@@ -509,14 +539,26 @@ export const {
       mode === EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT ||
       mode === EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN;
 
+    const accountEquity = (spotUsd: string | undefined) => {
+      if (isUnified || spotUsd === undefined) return spotUsd;
+      const perpEquity = activeSummary?.accountValue;
+      return perpEquity === undefined
+        ? undefined
+        : new BigNumber(perpEquity).plus(spotUsd).toFixed();
+    };
+    const accountValue = accountEquity(activeSpotData?.spotTotalUsd);
+    // A cached total from before the split is usable for health only without outcomes.
+    const accountHealthEquityUsd = hasOutcomeBalances
+      ? accountEquity(activeSpotData?.spotTokenTotalUsd)
+      : accountValue;
+
     if (isUnified) {
       // Unified/portfolio: account value + withdrawable come from spotState. The
       // per-dex perp clearinghouse summaries (incl. the summed summary.withdrawable)
       // are not meaningful when collateral is shared, and HL's true PM withdrawable
       // is health-factor-capped — a value absent from every feed we fetch. So both
       // modes fall back to the spot-side USDC proxy; do not swap in summary.withdrawable.
-      if (activeSpotData?.spotTotalUsd === undefined) {
-        // Spot data not yet loaded: return undefined for skeleton screen
+      if (!activeSpotData) {
         return {
           accountValue: undefined,
           withdrawable: undefined,
@@ -529,23 +571,23 @@ export const {
         ? new BigNumber(usdcBalance.total).minus(usdcBalance.hold).toFixed()
         : '0';
       return {
-        accountValue: activeSpotData.spotTotalUsd,
-        isAccountValuePartial: activeSpotData.hasUnsupportedBalances,
+        accountValue,
+        accountHealthEquityUsd,
+        hasOutcomeBalances,
         withdrawable: usdcWithdrawable,
         availableUsdc: usdcWithdrawable,
-        isLoading: false,
+        isLoading: activeSpotData.spotTotalUsd === undefined,
       };
     }
 
     // disabled / dexAbstraction: account value = spot + perps clearinghouse
-    const perpsValue = new BigNumber(activeSummary?.accountValue || '0');
-    const spotValue = new BigNumber(activeSpotData?.spotTotalUsd || '0');
     return {
-      accountValue: spotValue.plus(perpsValue).toFixed(),
-      isAccountValuePartial: activeSpotData?.hasUnsupportedBalances,
+      accountValue,
+      accountHealthEquityUsd,
+      hasOutcomeBalances,
       withdrawable: activeSummary?.withdrawable,
       availableUsdc: activeSummary?.usdcWithdrawable,
-      isLoading: activeSpotData?.spotTotalUsd === undefined,
+      isLoading: accountValue === undefined,
     };
   },
 });
@@ -591,10 +633,9 @@ export const {
       crossMaintenanceMarginUsed: activeSummary?.crossMaintenanceMarginUsed,
       crossAccountValue: activeSummary?.crossAccountValue,
       isolatedMarginUsed: activeSummary?.isolatedMarginUsed,
-      spotCollateralTotal:
-        activeSpotData?.spotTotalUsd === undefined
-          ? undefined
-          : (usdcBalance?.total ?? '0'),
+      spotCollateralTotal: activeSpotData
+        ? (usdcBalance?.total ?? '0')
+        : undefined,
     });
   },
 });
@@ -635,18 +676,23 @@ export const {
         abstractionMode.mode === EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN;
     }
 
-    const canTrade =
-      account?.accountAddress &&
-      details?.agentOk &&
-      details?.builderFeeOk &&
-      details?.referralCodeOk &&
-      details?.activatedOk &&
-      details?.internalRebateBoundOk &&
-      abstractionOk;
-
     const isReadOnlyAccount = account?.accountId
       ? accountUtils.isWatchingAccount({ accountId: account.accountId })
       : false;
+    const signerReady =
+      details?.signingMode === 'main'
+        ? Boolean(account.accountId)
+        : details?.agentOk &&
+          details.referralCodeOk &&
+          details.internalRebateBoundOk;
+    const canTrade =
+      account?.accountAddress &&
+      !isReadOnlyAccount &&
+      signerReady &&
+      details?.builderFeeOk &&
+      details?.activatedOk &&
+      abstractionOk;
+
     const accountNotSupport =
       (!account?.accountAddress && !account?.indexedAccountId) ||
       isReadOnlyAccount;
@@ -658,23 +704,6 @@ export const {
       accountAddress: account?.accountAddress?.toLowerCase() as IHex | null,
       accountNotSupport,
       details,
-    };
-  },
-});
-
-export const {
-  target: perpsActiveAccountIsAgentReadyAtom,
-  use: usePerpsActiveAccountIsAgentReadyAtom,
-} = globalAtomComputedR<{ isAgentReady: boolean }>({
-  read: (get) => {
-    const status = get(perpsActiveAccountStatusAtom.atom());
-    const isAtomReady = Boolean(status?.details?.agentOk && status?.canTrade);
-    if (isAtomReady) {
-      return { isAgentReady: true };
-    }
-
-    return {
-      isAgentReady: false,
     };
   },
 });
@@ -710,9 +739,11 @@ export const {
 }>({
   read: (get) => {
     const account = get(perpsActiveAccountAtom.atom());
-    const { requiresPasswordSetupOrVerify } = get(
-      hyperLiquidAgentPasswordStatusAtom.atom(),
-    );
+    const requiresPasswordSetupOrVerify =
+      get(perpsActiveAccountStatusAtom.atom()).details?.signingMode !==
+        'main' &&
+      get(hyperLiquidAgentPasswordStatusAtom.atom())
+        .requiresPasswordSetupOrVerify;
 
     const accountId = account.accountId ?? account.indexedAccountId;
 
@@ -1218,7 +1249,10 @@ export const {
 });
 
 export interface IPerpsUserConfigPersistAtom {
+  hyperliquidTermsAccepted?: boolean;
   perpUserConfig: IPerpUserConfig;
+  // A cache reset must not re-enable agent signing for a main-wallet user.
+  signingModeByAddress?: Record<string, IPerpsSigningMode>;
 }
 export const {
   target: perpsUserConfigPersistAtom,
@@ -1237,6 +1271,25 @@ export type IPerpsLastAdvancedOrderType = ETriggerOrderType | 'scale' | 'twap';
 
 export type IPerpsChartPosition = 'top' | 'bottom' | 'hidden';
 
+/**
+ * How the chart's liquidation map draws, as its settings panel leaves it.
+ * Fields left out take their defaults.
+ */
+export interface IPerpsLiquidationMapSettings {
+  layout?: 'dock' | 'rail' | 'axis' | 'ribbons';
+  side?: 'left' | 'right';
+  /** Grid steps per bar, or `auto` to fit the zoom. */
+  grouping?: 'auto' | number;
+  cumulative?: boolean;
+  cumulativeStyle?: 'line' | 'area';
+  /** How far dock bars reach into the chart, in percent of its width. */
+  widthPercent?: number;
+  tooltip?: boolean;
+  whatIf?: boolean;
+  changes?: boolean;
+  palette?: 'standard' | 'colorBlind';
+}
+
 export interface IPerpsCustomSettings {
   // Numbers are dismissal timestamps; booleans are legacy records.
   dismissedRecallBanners?: Record<string, boolean | number>;
@@ -1253,6 +1306,15 @@ export interface IPerpsCustomSettings {
   showLiquidationLine?: boolean;
   // Unset means enabled.
   enableChartQuickOrder?: boolean;
+  // Liquidation map on the chart. Off unless switched on, and only offered
+  // in dev mode while it draws mock data.
+  showLiquidationMap?: boolean;
+  liquidationMapSettings?: IPerpsLiquidationMapSettings;
+  // The provider's publishable key (`pk_…`) the user entered for the map. It
+  // is public by design and bound to the page origins registered for it; a
+  // secret key (`sk_…`) is never stored. With it the web app draws the live
+  // map instead of sample data.
+  liquidationMapPublishableKey?: string;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   simpleMarketChartMode?: 'line' | 'candles';

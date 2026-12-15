@@ -5,28 +5,22 @@ import { useIntl } from 'react-intl';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
-
-import { BorrowNavigation } from '../../../borrowUtils';
 
 interface IUseBorrowReserveDetailBreadcrumbParams {
   symbol: string;
   provider: string;
-  networkId: string;
-  marketAddress: string;
   // The market's short name ("Aave Core"), once the market list is in
   marketLabel?: string;
 }
 
-// DeFi › Aave Core › cbBTC (demo 11-03): home, the reserve's own market, the
-// reserve. On web the market is named only: its own page is retired there
-// (demo 11-10), the Loans window and My portfolio hold what it did
+// DeFi › USDC › Aave Core (12-04), as a vault's page reads DeFi › USDC ›
+// Morpho: home, the token, then the market. The market's own page is retired
+// (demo 11-10): it goes to the home's Loans tab, where loans start
+// (PHONE-BUILD-PLAN Phase 5). Only the wide layout shows it
 export function useBorrowReserveDetailBreadcrumb({
   symbol,
   provider,
-  networkId,
-  marketAddress,
   marketLabel,
 }: IUseBorrowReserveDetailBreadcrumbParams) {
   const appNavigation = useAppNavigation();
@@ -42,29 +36,26 @@ export function useBorrowReserveDetailBreadcrumb({
           },
         },
         {
-          label: marketLabel || normalizeToEarnProvider(provider) || provider,
-          onClick: platformEnv.isNative
-            ? () => {
-                BorrowNavigation.pushToBorrowHome(appNavigation, {
-                  provider,
-                  networkId,
-                  marketAddress,
-                });
-              }
-            : undefined,
+          label: symbol,
+          // The desktop home lists every offer for the token under its row,
+          // the lending markets with them
+          onClick: () => {
+            void EarnNavigation.popToEarnHome(appNavigation, {
+              openSymbol: symbol,
+            });
+          },
         },
-        { label: symbol },
+        {
+          label: marketLabel || normalizeToEarnProvider(provider) || provider,
+          onClick: () => {
+            void EarnNavigation.popToEarnHome(appNavigation, {
+              mode: 'borrow',
+            });
+          },
+        },
       ],
     }),
-    [
-      appNavigation,
-      intl,
-      marketAddress,
-      marketLabel,
-      networkId,
-      provider,
-      symbol,
-    ],
+    [appNavigation, intl, marketLabel, provider, symbol],
   );
 
   return {

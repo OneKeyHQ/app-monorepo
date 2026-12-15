@@ -44,6 +44,7 @@ export const SendTestIDs = {
 
   // Replace tx
   replaceTxPage: 'replace-tx-modal', // preserve existing
+  replaceTxFeeReset: 'send-replace-tx-fee-reset',
 
   // Coin control
   coinControlPage: 'send-coin-control-page',
@@ -53,6 +54,7 @@ export const SendTestIDs = {
 
   // Amount input extras
   nftMaxButton: 'send-nft-max-button',
+  balanceDetailsButton: 'send-balance-details-button',
   hexDataFaqButton: 'send-hex-data-faq-button',
   hexDataInput: 'send-hex-data-input',
   buyTokenButton: 'send-buy-token-button',

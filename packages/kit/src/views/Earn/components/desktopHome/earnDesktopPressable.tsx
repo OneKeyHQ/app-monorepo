@@ -139,7 +139,13 @@ export function SurfaceNetworkLogos({
           zIndex={shown.length - index}
           bg={spread ? undefined : ringColor}
           borderRadius="$full"
-          {...(reduceMotion || spread ? undefined : RING_MOTION)}
+          // Always given, eased or not: the list spreads its logos out past
+          // 1024 px, and a view that takes its first transition after it has
+          // drawn takes the screen down with it
+          transition={
+            reduceMotion || spread ? undefined : RING_MOTION.transition
+          }
+          animateOnly={RING_MOTION.animateOnly}
         >
           <NetworkAvatar networkId={networkId} size={size} />
         </Stack>
@@ -177,6 +183,7 @@ export function SurfaceToken({
       showCornerBadgeBorder={false}
       cornerBadge={
         networkId ? (
+          // The 2 px ring Token draws around its corner badge
           <Stack
             p="$0.5"
             bg={ringColor}

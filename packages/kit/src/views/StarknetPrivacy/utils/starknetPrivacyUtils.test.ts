@@ -5,14 +5,56 @@ import {
   EStrk20ErrorCode,
   EStrk20ErrorRetry,
 } from '@onekeyhq/shared/types/starknetPrivacy';
+import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
 import {
   getStarknetPrivacyAmountError,
   getStarknetPrivacyFeeDisplay,
   getStarknetPrivateBalanceParsed,
+  getStarknetPrivateTransferEnds,
   isStarknetPublicHistoryVisible,
   readStarknetPrivacyBlock,
 } from './starknetPrivacyUtils';
+
+describe('getStarknetPrivateTransferEnds', () => {
+  const decodedTx = (
+    sends: { from?: string; to?: string }[],
+    receives: { from?: string; to?: string }[],
+  ) =>
+    ({
+      signer: '0xpublic-signer',
+      actions: [
+        {
+          assetTransfer: {
+            from: '0xaction',
+            to: '0xaction-to',
+            sends,
+            receives,
+          },
+        },
+      ],
+    }) as unknown as IDecodedTx;
+
+  it('names a receipt’s private sender, not the public signer that carried it', () => {
+    expect(
+      getStarknetPrivateTransferEnds(
+        decodedTx([], [{ from: '0xprivate-sender', to: '0xme' }]),
+      ),
+    ).toMatchObject({ isReceive: true, from: '0xprivate-sender', to: '0xme' });
+  });
+
+  it('falls back to the action’s ends, then the signer', () => {
+    expect(getStarknetPrivateTransferEnds(decodedTx([{}], []))).toMatchObject({
+      isReceive: false,
+      from: '0xaction',
+      to: '0xaction-to',
+    });
+  });
+
+  it('has no ends without a transfer', () => {
+    expect(getStarknetPrivateTransferEnds(undefined).primary).toBeUndefined();
+  });
+});
 
 describe('Starknet privacy fee display', () => {
   const extraInfo: IDecodedTxExtraStarknet = {

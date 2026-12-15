@@ -1,4 +1,4 @@
-// cspell:ignore lockdown Agentation
+// cspell:ignore lockdown
 import { execFileSync } from 'node:child_process';
 
 import {
@@ -740,120 +740,6 @@ test('accepts legacy timer interceptor wrappers without marker', async () => {
   }
 });
 
-test('accepts agentation timer wrappers when OneKey wrapper remains in the chain', async () => {
-  const originalSetTimeout = globalThis.setTimeout;
-  const originalSetInterval = globalThis.setInterval;
-
-  const oneKeySetTimeout = function oneKeyTimerInterceptor(
-    fn: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return originalSetTimeout(() => {
-      if (Reflect.get(globalThis, '$$onekeyDisabledSetTimeout')) {
-        return;
-      }
-      fn(...args);
-    }, timeout);
-  };
-  const oneKeySetInterval = function oneKeyTimerInterceptor(
-    fn: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return originalSetInterval(() => {
-      if (Reflect.get(globalThis, '$$onekeyDisabledSetInterval')) {
-        return;
-      }
-      fn(...args);
-    }, timeout);
-  };
-
-  const _s = {
-    frozen: false,
-    frozenTimeoutQueue: [] as Array<() => void>,
-    origSetInterval: oneKeySetInterval,
-    origSetTimeout: oneKeySetTimeout,
-  };
-
-  const agentationSetTimeout = function agentationSetTimeout(
-    handler: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return _s.origSetTimeout(
-      (...a: unknown[]) => {
-        if (_s.frozen) {
-          _s.frozenTimeoutQueue.push(() => handler(...a));
-        } else {
-          handler(...a);
-        }
-      },
-      timeout,
-      ...args,
-    );
-  };
-  const agentationSetInterval = function agentationSetInterval(
-    handler: (...args: unknown[]) => unknown,
-    timeout?: number,
-    ...args: unknown[]
-  ) {
-    return _s.origSetInterval(
-      (...a: unknown[]) => {
-        if (!_s.frozen) handler(...a);
-      },
-      timeout,
-      ...args,
-    );
-  };
-
-  globalThis.setTimeout = agentationSetTimeout as typeof globalThis.setTimeout;
-  globalThis.setInterval =
-    agentationSetInterval as typeof globalThis.setInterval;
-
-  try {
-    const report = await buildSesRuntimeCheckReport();
-    const timerCheck = report.checks.find(
-      (check) => check.name === 'timer interceptor',
-    );
-    const detail = JSON.parse(timerCheck?.detail ?? '{}') as {
-      setTimeout?: {
-        behavior: {
-          disabledFlagBlocksCallbacks: boolean;
-          enabledCallbackRan: boolean;
-        };
-        sourceLooksAgentationWrapped: boolean;
-      };
-      setInterval?: {
-        behavior: {
-          disabledFlagBlocksCallbacks: boolean;
-          enabledCallbackRan: boolean;
-        };
-        sourceLooksAgentationWrapped: boolean;
-      };
-    };
-
-    expect(timerCheck?.status).toBe('pass');
-    expect(detail.setTimeout).toMatchObject({
-      behavior: {
-        disabledFlagBlocksCallbacks: true,
-        enabledCallbackRan: true,
-      },
-      sourceLooksAgentationWrapped: true,
-    });
-    expect(detail.setInterval).toMatchObject({
-      behavior: {
-        disabledFlagBlocksCallbacks: true,
-        enabledCallbackRan: true,
-      },
-      sourceLooksAgentationWrapped: true,
-    });
-  } finally {
-    globalThis.setTimeout = originalSetTimeout;
-    globalThis.setInterval = originalSetInterval;
-  }
-});
-
 test('returns the SES-provided harden function without wrapping it', () => {
   const g = globalThis as unknown as {
     harden?: <T>(value: T) => T;
@@ -971,4 +857,61 @@ test('runs real SES lockdown in an isolated child process for L2', () => {
     functionResult: 4,
     functionThisIsGlobal: false,
   });
+});
+
+test('aligns SES intrinsic roots when already locked down and tolerates scuttled global getters', () => {
+  const globalRecord = globalThis as unknown as Record<string, unknown>;
+  const hardenDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'harden',
+  );
+  const temporalDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'Temporal',
+  );
+  const hardened = new Set<unknown>();
+  const mockHarden = jest.fn((value: unknown) => {
+    hardened.add(value);
+    return value;
+  });
+  const isFrozenSpy = jest
+    .spyOn(Object, 'isFrozen')
+    .mockImplementation((target) => target === Object.prototype);
+
+  Object.defineProperty(globalThis, 'harden', {
+    configurable: true,
+    value: mockHarden,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, 'Temporal', {
+    configurable: true,
+    get() {
+      throw new TypeError('scuttled global');
+    },
+  });
+
+  try {
+    const state = maybeLockdownOneKeyRuntime({
+      runtime: 'web',
+      level: 'L2',
+      lockdown: jest.fn(),
+    });
+
+    expect(state.reason).toBe('already-locked-down');
+    expect(state.lockdownApplied).toBe(true);
+    expect(hardened.has(TextEncoder)).toBe(true);
+    expect(hardened.has(AggregateError)).toBe(true);
+  } finally {
+    isFrozenSpy.mockRestore();
+    if (hardenDescriptor) {
+      Object.defineProperty(globalThis, 'harden', hardenDescriptor);
+    } else {
+      delete globalRecord.harden;
+    }
+    if (temporalDescriptor) {
+      Object.defineProperty(globalThis, 'Temporal', temporalDescriptor);
+    } else {
+      delete globalRecord.Temporal;
+    }
+  }
 });

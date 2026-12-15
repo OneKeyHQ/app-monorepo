@@ -13,11 +13,9 @@ import {
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { useReducedMotion } from 'react-native-reanimated';
 
 import {
   Accordion,
-  AnimatePresence,
   HeightTransition,
   Icon,
   SizableText,
@@ -28,9 +26,10 @@ import {
 import type { IColorTokens, IElement } from '@onekeyhq/components';
 import {
   ANIMATE_ONLY_OPACITY,
-  ANIMATE_ONLY_OPACITY_TRANSFORM,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
+import { getEarnAmountPlainText } from '@onekeyhq/kit/src/components/EarnAlertContent';
+import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -51,11 +50,6 @@ import {
   readEarnAmountToken,
 } from '../ProtocolDetails/EarnAmountText';
 import { EarnTooltip } from '../ProtocolDetails/EarnTooltip';
-
-import {
-  scaleOutcomeFiat,
-  useEarnOutcomePreview,
-} from './earnOutcomePreviewStore';
 
 const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 const FADE_IN = { opacity: 0 } as const;
@@ -153,12 +147,6 @@ function mergeCarriedRows(carried: ReactElement[], own: ReactElement[]) {
     ...own.filter((row) => !carriedKeys.has(row.key)),
   ];
 }
-
-// From a pick in the deposit modal's protocol list until the form is the
-// picked protocol's (the list folds first): the figures on screen dim, as
-// they are about to change, and the button doesn't act for the protocol
-// being left
-export const EarnFormSwitchingContext = createContext(false);
 
 // The form's protocol slot holds every offer as a list of cards (the Earn
 // window where it is too narrow for the offers beside the form). What an
@@ -366,38 +354,10 @@ export function buildOutcomeValueFromText(
   };
 }
 
-type IPendleRewardRow = {
-  title: IEarnText;
-  description: IEarnText;
-  tooltip?: IEarnTooltip;
-};
-
-const isPercentRow = (row: IPendleRewardRow) =>
-  row.description.text.trim().endsWith('%');
-
-// A plain date such as "17 Dec 2026"
-const isDateRow = (row: IPendleRewardRow) => {
-  const text = row.description.text.trim();
-  return (
-    !text.includes('\n') &&
-    !text.includes('%') &&
-    /[a-z]/i.test(text) &&
-    !Number.isNaN(Date.parse(text))
-  );
-};
-
-// Pendle's rows for an amount, as the form shows them: what you get at
-// maturity is the result, the rates stay as rows, and the maturity date is
-// left out (the protocol row and the page header show it)
-export function splitPendleRewardRows(rows: IPendleRewardRow[]) {
-  const outcomeRow = rows
-    .toReversed()
-    .find((row) => !isPercentRow(row) && !isDateRow(row));
-  return {
-    outcomeRow,
-    detailRows: rows.filter((row) => row !== outcomeRow && !isDateRow(row)),
-  };
-}
+export {
+  splitPendleRewardRows,
+  withoutPendleDateRows,
+} from './pendleRewardRows';
 
 /**
  * Rows' keys by their labels: a row holding its place (its label, with a
@@ -454,10 +414,8 @@ export function EarnFormValue({
   isLoading?: boolean;
 }) {
   const quoting = useContext(EarnFormQuotingContext);
-  const isSwitching = useContext(EarnFormSwitchingContext);
   const isQuoting = isLoading ?? quoting.isQuoting;
-  const isDimmed =
-    isLoading === undefined ? quoting.isDimmed : isLoading || isSwitching;
+  const isDimmed = isLoading === undefined ? quoting.isDimmed : isLoading;
   // A value there as the row mounts shows at once; one that comes later
   // fades in
   const isMountedRef = useRef(false);
@@ -603,8 +561,13 @@ function OutcomeValues({
                 {padCents(value.suffix)}
               </SizableText>
             ) : null;
+            // A window's title takes a string: the amount's subscript zeros
+            // go in as digits, its tags never written out
             const tooltip = value.tooltip ? (
-              <EarnTooltip title={value.main} tooltip={value.tooltip} />
+              <EarnTooltip
+                title={getEarnAmountPlainText(value.main)}
+                tooltip={value.tooltip}
+              />
             ) : null;
             return (
               <YStack key={index} ai="flex-end">
@@ -768,33 +731,46 @@ export function EarnOutcomeRow({
 
 // "$0.94" and "$0.35" as "$1.29": the figures' money values as one sum, in
 // their own notation. None where a figure has no money value
-function sumOutcomeFiat(values: IEarnOutcomeValue[]): string | undefined {
+// The result's money figure: its lines' values added up. A line too small to
+// price comes as a bound ("< $0.01"): lines that are all bounds add up to a
+// bound, and beside priced lines a bound adds less than the figure shows.
+// The figure stays money whatever the amount (QA 057: a small amount turned
+// it into the token's amount, its tags written out)
+export function sumOutcomeFiat(
+  values: IEarnOutcomeValue[],
+): string | undefined {
   let sign: string | undefined;
   let decimals = 2;
   let total = new BigNumber(0);
+  let bound = new BigNumber(0);
   for (const value of values) {
     const match = value.suffix
       ?.trim()
-      .match(/^([^\d.,\s-]+)(\d[\d,]*(?:\.\d+)?)$/);
-    if (!match || (sign !== undefined && sign !== match[1])) {
+      .match(/^(<\s*)?([^\d.,\s<-]+)(\d[\d,]*(?:\.\d+)?)$/);
+    if (!match || (sign !== undefined && sign !== match[2])) {
       return undefined;
     }
-    sign = match[1];
-    const digits = match[2].replace(/,/g, '');
+    sign = match[2];
+    const digits = match[3].replace(/,/g, '');
     decimals = Math.max(decimals, digits.split('.')[1]?.length ?? 0);
-    total = total.plus(digits);
+    if (match[1]) {
+      bound = bound.plus(digits);
+    } else {
+      total = total.plus(digits);
+    }
   }
-  return sign ? `${sign}${total.toFormat(decimals)}` : undefined;
+  if (!sign) {
+    return undefined;
+  }
+  return total.isZero() && bound.gt(0)
+    ? `< ${sign}${bound.toFormat(decimals)}`
+    : `${sign}${total.toFormat(decimals)}`;
 }
 
 // Every line of the windows' result keeps its room, so the button under it
 // stays put as the figures come and go
 const HERO_FIGURE_HEIGHT = 36;
 const HERO_PARTS_HEIGHT = 20;
-// How far the figure travels as an offer pointed at takes its place
-const HERO_TURN = 8;
-const HERO_TURN_IN = { opacity: 0, y: HERO_TURN } as const;
-const HERO_TURN_OUT = { opacity: 0, y: -HERO_TURN } as const;
 
 /**
  * The windows' result, as the home's Net Worth stands: its label over one
@@ -839,24 +815,18 @@ function EarnOutcomeHero({
   } else if (outcome.isCost) {
     color = '$textCritical';
   }
-  // The pointer on another offer: what the same amount would earn there, in
-  // the figure's place until the pointer leaves. Its tokens are the picked
-  // offer's, so their line steps out meanwhile
-  const reduceMotion = useReducedMotion();
-  const previewRatio = useEarnOutcomePreview();
-  const preview =
-    outcome.isEarning && total && previewRatio !== undefined
-      ? scaleOutcomeFiat(total, previewRatio)
-      : undefined;
+  // The server's amounts are text that can carry tags
+  // ("0.0<subscripts>7</subscripts>918 ETH"): every figure of the result goes
+  // through the renderer that draws them, as the rows' do
   const figureText = (
-    <SizableText
+    <EarnAmountText
       size="$heading3xl"
       color={color}
       fontVariant={TABULAR_NUMS}
       numberOfLines={1}
     >
-      {preview ?? figure}
-    </SizableText>
+      {figure}
+    </EarnAmountText>
   );
   return (
     <YStack testID={testID} gap="$0.5" py="$1">
@@ -868,49 +838,18 @@ function EarnOutcomeHero({
         animateOnly={ANIMATE_ONLY_OPACITY}
         enterStyle={fadesIn && hasValues ? FADE_IN : undefined}
       >
-        {reduceMotion ? (
-          <XStack h={HERO_FIGURE_HEIGHT} ai="center">
-            {figureText}
-          </XStack>
-        ) : (
-          // The offer's figure comes up as the picked one's leaves, and
-          // back; from one offer to the next it changes in place
-          <XStack h={HERO_FIGURE_HEIGHT}>
-            <AnimatePresence initial={false}>
-              <XStack
-                key={preview ? 'preview' : 'own'}
-                testID={preview && testID ? `${testID}-preview` : undefined}
-                position="absolute"
-                t={0}
-                b={0}
-                l={0}
-                r={0}
-                ai="center"
-                transition="quick"
-                animateOnly={ANIMATE_ONLY_OPACITY_TRANSFORM}
-                enterStyle={HERO_TURN_IN}
-                exitStyle={HERO_TURN_OUT}
-              >
-                {figureText}
-              </XStack>
-            </AnimatePresence>
-          </XStack>
-        )}
-        <XStack
-          h={HERO_PARTS_HEIGHT}
-          ai="center"
-          opacity={preview ? 0 : 1}
-          transition={reduceMotion ? undefined : 'quick'}
-          animateOnly={ANIMATE_ONLY_OPACITY}
-        >
-          <SizableText
+        <XStack h={HERO_FIGURE_HEIGHT} ai="center">
+          {figureText}
+        </XStack>
+        <XStack h={HERO_PARTS_HEIGHT} ai="center">
+          <EarnAmountText
             size="$bodyMd"
             color="$textSubdued"
             fontVariant={TABULAR_NUMS}
             numberOfLines={1}
           >
             {parts}
-          </SizableText>
+          </EarnAmountText>
         </XStack>
       </YStack>
     </YStack>
@@ -970,6 +909,68 @@ export function EarnFormRow({
         valueLine
       )}
     </XStack>
+  );
+}
+
+/**
+ * A part of a form that is there only while it has something to show (the
+ * result, the fee over the button). It opens and closes with a height ease
+ * and stays drawn while its space closes; closed, it is gone, so nothing in
+ * it can take the keyboard's focus. Its own padding goes inside, so that
+ * closes with it
+ */
+export function EarnFormFold({
+  shows,
+  duration = ROWS_HEIGHT_MS,
+  children,
+}: {
+  shows: boolean;
+  duration?: number;
+  children: ReactNode;
+}) {
+  // There as the form opens, it shows at once; later, it opens
+  const [isThereAtOpen] = useState(shows);
+  const lastRef = useRef<ReactNode>(shows ? children : null);
+  if (shows) {
+    lastRef.current = children;
+  }
+  const [isGone, setIsGone] = useState(!shows);
+  useEffect(() => {
+    if (shows) {
+      setIsGone(false);
+      return;
+    }
+    const timer = setTimeout(() => setIsGone(true), duration + 50);
+    return () => clearTimeout(timer);
+  }, [duration, shows]);
+  let content: ReactNode = null;
+  if (shows) {
+    content = children;
+  } else if (!isGone) {
+    content = lastRef.current;
+  }
+  return (
+    <HeightTransition
+      hide={!shows}
+      duration={duration}
+      skipInitialAnimation={isThereAtOpen}
+    >
+      {content ? <YStack aria-hidden={!shows}>{content}</YStack> : null}
+    </HeightTransition>
+  );
+}
+
+// A row with no value and none of its own on its way: its label over a dash
+function isDashRow(row: ReactElement) {
+  if (row.type !== EarnFormRow) {
+    return false;
+  }
+  const { value, isLoading } = row.props as {
+    value?: ReactNode;
+    isLoading?: boolean;
+  };
+  return (
+    (value === undefined || value === null || value === false) && !isLoading
   );
 }
 
@@ -1111,7 +1112,7 @@ function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
         {/* A row like the others, quieter than the figures it hides */}
         <Accordion.Trigger
           unstyled
-          {...(platformEnv.isDesktop
+          {...(isEarnDesktopDesignPlatform()
             ? { 'aria-controls': detailsContentId }
             : undefined)}
           flexDirection="row"
@@ -1146,7 +1147,9 @@ function EarnFormDetails({ rows }: { rows: ReactElement[] }) {
         <Accordion.HeightAnimator
           ref={animatorRef}
           transition="fast"
-          {...(platformEnv.isDesktop ? { id: detailsContentId } : undefined)}
+          {...(isEarnDesktopDesignPlatform()
+            ? { id: detailsContentId }
+            : undefined)}
         >
           <Accordion.Content
             transition="fast"
@@ -1194,6 +1197,7 @@ export function EarnFormSummary({
   detailsPlaceholder,
   detailsReady,
   isLendingMarket,
+  hidesEmptyFigures,
 }: {
   outcome?: IEarnOutcome;
   // A new amount's figures on their way
@@ -1213,10 +1217,16 @@ export function EarnFormSummary({
   // A lending market's form (My supply, Health factor), whose rows are not
   // a vault's
   isLendingMarket?: boolean;
+  // A form whose button is pinned under it (a window, a sheet) says nothing
+  // about an amount that is not there: no result, and no row that would be
+  // its label over a dash, until a figure is in or on its way (QA 048, 055).
+  // A page's form, its button right under the rows, holds their places.
+  // Compact forms always do
+  hidesEmptyFigures?: boolean;
 }) {
   const carry = useContext(EarnOutcomeCarryContext);
-  const isSwitching = useContext(EarnFormSwitchingContext);
   const isCompact = useContext(EarnFormCompactContext);
+  const hidesEmpty = hidesEmptyFigures ?? isCompact;
   const part = useContext(EarnFormSummaryPartContext);
   // Figures there as the form mounts are on screen already (the last
   // protocol's, carried over a switch): only figures that come later fade in
@@ -1281,15 +1291,22 @@ export function EarnFormSummary({
     Boolean(carry.isLendingMarket) === Boolean(isLendingMarket)
       ? carry.rows
       : undefined;
-  const shownRows = carriedRows ? mergeCarriedRows(carriedRows, rows) : rows;
+  const mergedRows = carriedRows ? mergeCarriedRows(carriedRows, rows) : rows;
+  const shownRows =
+    hidesEmpty && !isLoading
+      ? mergedRows.filter((row) => !isDashRow(row))
+      : mergedRows;
   // Rows there from the first frame show at once; rows that come later open
   const [hasRowsFromStart] = useState(shownRows.length > 0);
+  const hasNothingToSay =
+    !hasOwnValues && !carried && !isOutcomeLoading && !isLoading;
+  const showsResult = Boolean(shownOutcome) && !(hidesEmpty && hasNothingToSay);
   const rowsQuoting = useMemo(
     () => ({
       isQuoting: Boolean(isLoading),
-      isDimmed: Boolean(isLoading) || isDimmed || isSwitching,
+      isDimmed: Boolean(isLoading) || isDimmed,
     }),
-    [isDimmed, isLoading, isSwitching],
+    [isDimmed, isLoading],
   );
   const shouldFold = shownRows.length > VISIBLE_ROW_LIMIT;
   let visibleRows = shouldFold
@@ -1303,17 +1320,21 @@ export function EarnFormSummary({
   if (!shownOutcome && !shownRows.length && !footnote) {
     return null;
   }
-  const hasNothingToSay =
-    !hasOwnValues && !carried && !isOutcomeLoading && !isLoading;
   if (isCompact && part === 'result') {
+    // Always there, so the result opens and closes with its figures: its
+    // margin takes back the form's gap while it is closed
     return shownOutcome ? (
-      <YStack px="$3.5">
-        <EarnOutcomeHero
-          testID="earn-form-outcome"
-          outcome={shownOutcome}
-          isDimmed={Boolean(isOutcomeLoading) || isDimmed || isSwitching}
-          fadesIn={!isFirstRenderRef.current}
-        />
+      <YStack mb="$-4">
+        <EarnFormFold shows={showsResult}>
+          <YStack px="$3.5" pb="$4">
+            <EarnOutcomeHero
+              testID="earn-form-outcome"
+              outcome={shownOutcome}
+              isDimmed={Boolean(isOutcomeLoading) || isDimmed}
+              fadesIn={!isFirstRenderRef.current}
+            />
+          </YStack>
+        </EarnFormFold>
       </YStack>
     ) : null;
   }
@@ -1353,17 +1374,17 @@ export function EarnFormSummary({
           around it keeps a focus ring on its (i) whole, as the rows' does */}
       {shownOutcome ? (
         <YStack my="$-1">
-          <HeightTransition duration={ROWS_HEIGHT_MS} skipInitialAnimation>
+          <EarnFormFold shows={showsResult}>
             <YStack py="$1">
               <EarnOutcomeRow
                 testID="earn-form-outcome"
                 outcome={shownOutcome}
                 isLoading={isOutcomeLoading}
-                isDimmed={Boolean(isOutcomeLoading) || isDimmed || isSwitching}
+                isDimmed={Boolean(isOutcomeLoading) || isDimmed}
                 fadesIn={!isFirstRenderRef.current}
               />
             </YStack>
-          </HeightTransition>
+          </EarnFormFold>
         </YStack>
       ) : null}
       {/* The block clips while it opens and closes; 4 px of room above and
@@ -1376,7 +1397,7 @@ export function EarnFormSummary({
             skipInitialAnimation={hasRowsFromStart}
           >
             {visibleRows.length ? (
-              <YStack pt={shownOutcome ? '$4' : '$1'} pb="$1" gap="$3">
+              <YStack pt={showsResult ? '$4' : '$1'} pb="$1" gap="$3">
                 {visibleRows.map((row, index) => (
                   <EarnFormRowEntry
                     key={row.key ?? index}
@@ -1395,7 +1416,7 @@ export function EarnFormSummary({
           (foldedRows.length || (detailsPlaceholder && !isCompact)) ? (
             // Right under the result, it keeps a row's distance from it
             <YStack
-              pt={!visibleRows.length && shownOutcome ? '$4' : '$2'}
+              pt={!visibleRows.length && showsResult ? '$4' : '$2'}
               pb="$1"
             >
               {foldedRows.length ? (

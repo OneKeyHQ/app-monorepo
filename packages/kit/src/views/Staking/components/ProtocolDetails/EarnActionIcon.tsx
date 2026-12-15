@@ -20,10 +20,9 @@ import {
   useClipboard,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { showClaimWithKycDialog } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/showKYCDialog';
-import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import {
@@ -52,6 +51,7 @@ import { useHandleClaim } from '../../pages/ProtocolDetails/useHandleClaim';
 import { EarnAmountText } from './EarnAmountText';
 import { EarnIcon } from './EarnIcon';
 import { EarnText } from './EarnText';
+import { useOpenStakingModalRoute } from './useOpenStakingModalRoute';
 
 type IActionTrigger = ({
   onPress,
@@ -278,17 +278,22 @@ function BasicPortfolioActionIcon({
   actionIcon: IEarnPortfolioActionIcon;
   trigger?: IActionTrigger;
 }) {
-  const appNavigation = useAppNavigation();
+  // A plain push lands only inside the staking modal: the vault page on the
+  // Earn tab opens the modal (Babylon's stakes)
+  const openStakingRoute = useOpenStakingModalRoute();
 
   const onPortfolioDetails = useCallback(() => {
-    appNavigation.push(EModalStakingRoutes.PortfolioDetails, {
-      accountId: protocolInfo?.earnAccount?.accountId || '',
-      networkId: tokenInfo?.networkId || '',
-      symbol: protocolInfo?.symbol || '',
-      provider: protocolInfo?.provider || '',
+    openStakingRoute({
+      screen: EModalStakingRoutes.PortfolioDetails,
+      params: {
+        accountId: protocolInfo?.earnAccount?.accountId || '',
+        networkId: tokenInfo?.networkId || '',
+        symbol: protocolInfo?.symbol || '',
+        provider: protocolInfo?.provider || '',
+      },
     });
   }, [
-    appNavigation,
+    openStakingRoute,
     protocolInfo?.earnAccount?.accountId,
     protocolInfo?.provider,
     protocolInfo?.symbol,
@@ -591,7 +596,7 @@ function BasicEarnActionIcon({
   onActionSuccess?: () => void;
 }) {
   const [cancelLoading, setCancelLoading] = useState(false);
-  const appNavigation = useAppNavigation();
+  const openStakingRoute = useOpenStakingModalRoute();
   const { copyText } = useClipboard();
   const handleUniversalWithdraw = useUniversalWithdraw({
     accountId: protocolInfo?.earnAccount?.accountId || '',
@@ -616,7 +621,7 @@ function BasicEarnActionIcon({
         getEarnProtocol(provider).getCancelWithdrawalRoute() ===
         'withdraw-options'
       ) {
-        appNavigation.pushModal(EModalRoutes.StakingModal, {
+        openStakingRoute({
           screen: EModalStakingRoutes.WithdrawOptions,
           params: {
             accountId: protocolInfo.earnAccount.accountId,
@@ -663,9 +668,9 @@ function BasicEarnActionIcon({
     },
     [
       actionIcon,
-      appNavigation,
       handleUniversalWithdraw,
       onActionSuccess,
+      openStakingRoute,
       protocolInfo,
       token,
       tokenInfo,

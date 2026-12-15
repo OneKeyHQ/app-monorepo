@@ -227,6 +227,11 @@ import { identityLifecycleMutex } from '../ServiceIdentityExit/identityLifecycle
 import { isBotWalletInCurrentKeylessSyncScope } from '../ServicePrimeCloudSync/botWalletCloudSyncUtils';
 import keylessCloudSyncUtils from '../ServicePrimeCloudSync/keylessCloudSyncUtils';
 import {
+  applyLocalSiblingAccountRemoval,
+  prepareLocalSiblingAccountRemoval,
+  syncCreatedPublicAccountsToLocalSiblings,
+} from '../ServicePrimeCloudSync/localSiblingPublicAccountSync';
+import {
   isPublicAccountCreationContext,
   withPublicAccountCreationContext,
 } from '../ServicePrimeCloudSync/publicAccountCreationContext';
@@ -1091,6 +1096,7 @@ class ServiceAccount extends ServiceBase {
     const rs = await decryptRevealableSeed({
       rs: credential,
       password,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     const mnemonic = revealEntropyToMnemonic(rs.entropyWithLangPrefixed);
     return { rs, mnemonic };
@@ -1435,6 +1441,13 @@ class ServiceAccount extends ServiceBase {
       applyRestoreSyncPolicy,
       publicAccountCreationContext,
       publicAccountIndexedNames: indexedAccountNames,
+    });
+    await syncCreatedPublicAccountsToLocalSiblings({
+      backgroundApi: this.backgroundApi,
+      walletId,
+      accounts: [dbAccount],
+      skipEventEmit,
+      applyRestoreSyncPolicy,
     });
   }
 
@@ -2510,6 +2523,9 @@ class ServiceAccount extends ServiceBase {
           mainName: name || 'Account',
           nextAccountId,
         }),
+    });
+    await this.backgroundApi.serviceDappSide.clearExternalAccountsDisconnected({
+      accountIds: accounts.map((item) => item.id),
     });
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
 
@@ -3881,11 +3897,13 @@ class ServiceAccount extends ServiceBase {
     walletId,
     skipDeviceCancel,
     hideCheckingDeviceLoading,
+    deriveCardano,
   }: {
     walletId: string;
     skipDeviceCancel?: boolean;
     hideCheckingDeviceLoading?: boolean;
     isAttachPinMode?: boolean;
+    deriveCardano?: boolean;
   }) {
     const wallet = await this.getWallet({ walletId });
     if (wallet.deprecated) {
@@ -3976,6 +3994,7 @@ class ServiceAccount extends ServiceBase {
           vendor: dbDevice.vendor,
           connectId: compatibleConnectId,
           dbDevice: seededDbDevice,
+          ...(deriveCardano ? { deriveCardano: true } : {}),
           serviceHardware: this.backgroundApi.serviceHardware,
           serviceThirdPartyHardware:
             this.backgroundApi.serviceThirdPartyHardware,
@@ -4621,12 +4640,20 @@ class ServiceAccount extends ServiceBase {
 
       let rs: IBip39RevealableSeedEncryptHex | undefined;
       try {
-        rs = await revealableSeedFromTonMnemonic(realMnemonic, password);
+        rs = await revealableSeedFromTonMnemonic(
+          realMnemonic,
+          password,
+          getPbkdf2KdfParamsForNonDbTx(),
+        );
       } catch {
         throw new InvalidMnemonic();
       }
 
-      const tonMnemonicFromRs = await tonMnemonicFromEntropy(rs, password);
+      const tonMnemonicFromRs = await tonMnemonicFromEntropy(
+        rs,
+        password,
+        getPbkdf2KdfParamsForNonDbTx(),
+      );
       if (realMnemonic !== tonMnemonicFromRs) {
         throw new InvalidMnemonic();
       }
@@ -4660,12 +4687,20 @@ class ServiceAccount extends ServiceBase {
     }
     let rs: IBip39RevealableSeedEncryptHex | undefined;
     try {
-      rs = await revealableSeedFromTonMnemonic(realMnemonic, password);
+      rs = await revealableSeedFromTonMnemonic(
+        realMnemonic,
+        password,
+        getPbkdf2KdfParamsForNonDbTx(),
+      );
     } catch {
       throw new InvalidMnemonic();
     }
 
-    const tonMnemonicFromRs = await tonMnemonicFromEntropy(rs, password);
+    const tonMnemonicFromRs = await tonMnemonicFromEntropy(
+      rs,
+      password,
+      getPbkdf2KdfParamsForNonDbTx(),
+    );
     if (realMnemonic !== tonMnemonicFromRs) {
       throw new InvalidMnemonic();
     }
@@ -5376,6 +5411,7 @@ class ServiceAccount extends ServiceBase {
       parentMnemonic = await mnemonicFromEntropy(
         parentCredential.credential,
         password,
+        getPbkdf2KdfParamsForNonDbTx(),
       );
       realMnemonic = deriveBotMnemonic(parentMnemonic, index);
 
@@ -5385,7 +5421,12 @@ class ServiceAccount extends ServiceBase {
 
       let rs: IBip39RevealableSeedEncryptHex;
       try {
-        rs = await revealableSeedFromMnemonic(realMnemonic, password);
+        rs = await revealableSeedFromMnemonic(
+          realMnemonic,
+          password,
+          undefined,
+          getPbkdf2KdfParamsForNonDbTx(),
+        );
       } catch {
         throw new InvalidMnemonic();
       }
@@ -5741,6 +5782,12 @@ class ServiceAccount extends ServiceBase {
     //   walletId,
     // });
     //  OK-26980 remove account without password
+    const siblingRemovalPlan = await prepareLocalSiblingAccountRemoval({
+      backgroundApi: this.backgroundApi,
+      walletId,
+      account,
+      indexedAccount,
+    });
     if (account) {
       const accountId = account.id;
       await localDb.removeAccount({ accountId, walletId });
@@ -5757,6 +5804,10 @@ class ServiceAccount extends ServiceBase {
         { indexedAccountId: indexedAccount.id },
       );
     }
+    await applyLocalSiblingAccountRemoval({
+      backgroundApi: this.backgroundApi,
+      plan: siblingRemovalPlan,
+    });
 
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
     appEventBus.emit(EAppEventBusNames.AccountRemove, {
@@ -5778,6 +5829,7 @@ class ServiceAccount extends ServiceBase {
     ) {
       await this.backgroundApi.serviceDappSide.disconnectExternalWallet({
         account,
+        skipRemoveAccount: true,
       });
     }
 
@@ -6535,6 +6587,7 @@ class ServiceAccount extends ServiceBase {
       const mnemonicRaw = await mnemonicFromEntropy(
         credential.credential,
         password,
+        getPbkdf2KdfParamsForNonDbTxNoCache(),
       );
       const mnemonic =
         await this.backgroundApi.servicePassword.encodeSensitiveText({
@@ -6582,6 +6635,7 @@ class ServiceAccount extends ServiceBase {
     const mnemonicRaw = await mnemonicFromEntropy(
       credential.credential,
       password,
+      getPbkdf2KdfParamsForNonDbTxNoCache(),
     );
     const mnemonic =
       await this.backgroundApi.servicePassword.encodeSensitiveText({
@@ -6610,6 +6664,7 @@ class ServiceAccount extends ServiceBase {
     const mnemonicRaw = await tonMnemonicFromEntropy(
       credential.credential,
       password,
+      getPbkdf2KdfParamsForNonDbTxNoCache(),
     );
     const mnemonic =
       await this.backgroundApi.servicePassword.encodeSensitiveText({

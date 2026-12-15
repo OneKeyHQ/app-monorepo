@@ -15,6 +15,7 @@ import {
 import {
   buildPublicAccountSnapshot,
   getPublicAccountSnapshotId,
+  normalizePublicAccountSnapshot,
   publicAccountIdentityEqual,
   publicAccountSnapshotToAccount,
 } from './publicAccountSnapshot';
@@ -213,7 +214,11 @@ function harness(wallets: IDBWallet[], configuredNetworkIds: string[] = []) {
 
 afterEach(() => jest.restoreAllMocks());
 
-test.each(PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS)(
+test.each(
+  PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS.filter(
+    (impl) => impl !== 'lightning' && impl !== 'tlightning',
+  ),
+)(
   '%s traverses the production importer without secrets or hardware',
   async (impl) => {
     const fixtures = await publicAccountAllChainFixtures();
@@ -343,14 +348,102 @@ test.each([77, 0])(
   },
 );
 
+test.each(['lightning', 'tlightning'] as const)(
+  '%s legacy remote snapshots are skipped without creating or deleting local accounts',
+  async (impl) => {
+    const fixtures = await publicAccountAllChainFixtures();
+    const fixture = fixtures.find((item) => item.impl === impl);
+    if (!fixture) throw new OneKeyLocalError('Missing chain fixture');
+    const wallet = publicAccountAllChainWallet(fixture.kind);
+    expect(
+      buildPublicAccountSnapshot({ wallet, account: fixture.account }),
+    ).toBeUndefined();
+    const legacySnapshot = normalizePublicAccountSnapshot({
+      schema: 'onekey-public-account',
+      version: 2,
+      capabilities: ['account-copy-v2'],
+      wallet: {
+        kind: fixture.kind,
+        xfp: wallet.xfp,
+        hidden: false,
+      },
+      account: {
+        impl: fixture.account.impl,
+        type: fixture.account.type,
+        networkId: fixture.networkId,
+        coinType: fixture.account.coinType,
+        path: fixture.account.path,
+        pathIndex: fixture.account.pathIndex,
+        template: fixture.account.template,
+        name: fixture.account.name,
+        address: fixture.account.address,
+        pub: fixture.account.pub || '',
+        relPath: fixture.account.relPath,
+        addresses:
+          'addresses' in fixture.account
+            ? fixture.account.addresses
+            : undefined,
+        networks: fixture.account.networks,
+        createAtNetwork: fixture.account.createAtNetwork,
+      },
+    });
+    const h = harness(
+      [
+        {
+          ...publicAccountAllChainWallet('hardware'),
+          id: 'hw-local',
+          associatedDevice: 'local-device',
+        },
+      ],
+      [fixture.networkId],
+    );
+    const snapshotId = getPublicAccountSnapshotId(legacySnapshot);
+    const copied = await importPublicAccountSnapshots({
+      backgroundApi: h.api,
+      snapshots: [legacySnapshot],
+      isCurrent: () => true,
+    });
+    expect(copied).toMatchObject({
+      added: 0,
+      deleted: 0,
+      pending: 0,
+      rejected: 0,
+      conflicts: 0,
+      skippedSnapshotIds: [snapshotId],
+    });
+    const deleted = await importPublicAccountSnapshots({
+      backgroundApi: h.api,
+      snapshots: [legacySnapshot],
+      action: 'delete',
+      isCurrent: () => true,
+    });
+    expect(deleted).toMatchObject({
+      added: 0,
+      deleted: 0,
+      pending: 0,
+      rejected: 0,
+      conflicts: 0,
+      skippedSnapshotIds: [snapshotId],
+    });
+    expect(h.stored.size).toBe(0);
+    expect(h.getVault).not.toHaveBeenCalled();
+    expect(h.write).not.toHaveBeenCalled();
+    expect(h.forbidden).not.toHaveBeenCalled();
+  },
+);
+
 test('unmatched wallets stop before public validation or writes', async () => {
   const fixtures = await publicAccountAllChainFixtures();
-  const snapshots = fixtures.map((fixture) =>
-    buildPublicAccountSnapshot({
-      wallet: publicAccountAllChainWallet(fixture.kind),
-      account: fixture.account,
-    }),
-  );
+  const snapshots = fixtures
+    .map((fixture) =>
+      buildPublicAccountSnapshot({
+        wallet: publicAccountAllChainWallet(fixture.kind),
+        account: fixture.account,
+      }),
+    )
+    .filter((snapshot): snapshot is NonNullable<typeof snapshot> =>
+      Boolean(snapshot),
+    );
   const h = harness([]);
   const missing = await importPublicAccountSnapshots({
     backgroundApi: h.api,

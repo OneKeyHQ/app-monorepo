@@ -867,25 +867,105 @@ describe('buildBasicOptions', () => {
       ).toBeNull();
     });
 
-    test('filters known extension view transition cancellations only', () => {
+    describe('extension view transition cancellations', () => {
       const wasExtension = platformEnv.isExtension;
-      try {
+      const skippedTransition = 'AbortError: Transition was skipped';
+      const transitionCancellation =
+        'InvalidStateError: Transition was aborted because of invalid state. Document hidden';
+
+      beforeEach(() => {
         platformEnv.isExtension = true;
-        const type = 'Error';
-        const value =
-          'InvalidStateError: Transition was aborted because of invalid state. Document hidden';
-        expect(isFilterErrorAndSkipSentry({ type, value })).toBe(true);
-        expect(
-          isFilterErrorAndSkipSentry({
-            type,
-            value: 'AbortError: The connection was closed.',
-          }),
-        ).toBe(false);
-        platformEnv.isExtension = false;
-        expect(isFilterErrorAndSkipSentry({ type, value })).toBe(false);
-      } finally {
+      });
+
+      afterEach(() => {
         platformEnv.isExtension = wasExtension;
-      }
+      });
+
+      const makeEvent = (...values: { type: string; value: string }[]) => ({
+        type: undefined,
+        exception: { values },
+      });
+
+      test.each([
+        skippedTransition,
+        'AbortError: Transition was skipped. New ViewTransition started',
+        'InvalidStateError: Transition was aborted because of invalid state',
+        transitionCancellation,
+      ])('drops the known primary cancellation %s', (value) => {
+        const onError = jest.fn();
+        const options = buildBasicOptions({ onError });
+        const event = makeEvent({ type: 'Error', value });
+        expect(options.beforeSend?.(event, {})).toBeNull();
+        expect(onError.mock.calls).toEqual([[value, undefined]]);
+      });
+
+      test.each([
+        { isExtension: false, type: 'Error', value: transitionCancellation },
+        { isExtension: true, type: 'AbortError', value: skippedTransition },
+        {
+          isExtension: true,
+          type: 'Error',
+          value: 'AbortError: The connection was closed.',
+        },
+        {
+          isExtension: true,
+          type: 'Error',
+          value: `${skippedTransition} during initialization`,
+        },
+      ])(
+        'keeps $type with message $value (extension: $isExtension)',
+        (input) => {
+          const { isExtension, type, value } = input;
+          platformEnv.isExtension = isExtension;
+          const onError = jest.fn();
+          const options = buildBasicOptions({ onError });
+          const event = makeEvent({ type, value });
+          expect(options.beforeSend?.(event, {})).toBe(event);
+          expect(onError.mock.calls).toEqual([[value, undefined]]);
+        },
+      );
+
+      test.each([
+        { primaryCancellation: false, withHint: false },
+        { primaryCancellation: false, withHint: true },
+        { primaryCancellation: true, withHint: false },
+        { primaryCancellation: true, withHint: true },
+      ])(
+        'logs the sanitized chain (primary cancellation: $primaryCancellation, hint: $withHint)',
+        ({ primaryCancellation, withHint }) => {
+          const onError = jest.fn();
+          const options = buildBasicOptions({ onError });
+          const failure = 'Failed to initialize wallet token=fixture';
+          const values = primaryCancellation
+            ? [failure, skippedTransition]
+            : [skippedTransition, failure];
+          const exceptions = values.map((value) => ({
+            type: 'Error',
+            value,
+            stacktrace: { frames: [{ vars: { value: 'token=fixture' } }] },
+          }));
+          const event = { type: undefined, exception: { values: exceptions } };
+          const hint = withHint
+            ? {
+                originalException: new Error(values[1], {
+                  cause: new Error(values[0]),
+                }),
+              }
+            : {};
+          expect(options.beforeSend?.(event, hint)).toBe(
+            primaryCancellation ? null : event,
+          );
+          expect(exceptions.map(({ value }) => value)).toEqual(
+            values.map((value) => value.replace('token=fixture', 'token=****')),
+          );
+          expect(
+            exceptions.map(({ stacktrace }) => stacktrace.frames[0].vars.value),
+          ).toEqual(['token=****', 'token=****']);
+          expect(onError.mock.calls).toEqual(
+            exceptions.map(({ value, stacktrace }) => [value, stacktrace]),
+          );
+        },
+      );
     });
 
     test('keeps a local log for the SDK polling stop and drops its Sentry event', () => {

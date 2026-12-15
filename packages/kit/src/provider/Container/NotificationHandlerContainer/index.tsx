@@ -14,6 +14,7 @@ import {
   ETabRoutes,
   type IWebViewPageParams,
 } from '@onekeyhq/shared/src/routes';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { getCurrentVisibilityState } from '@onekeyhq/shared/src/utils/appVisibility';
 import {
   type INotificationPageNavigationEvent,
@@ -96,11 +97,14 @@ function BaseNotificationHandlerContainer() {
       EAppEventBusNames.ShowFallbackUpdateDialog,
       handleShowFallbackUpdateDialog,
     );
-    const handleShowNotificationPageNavigation = async ({
-      payload: payloadObj,
-      extras,
-      navigationAction,
-    }: INotificationPageNavigationEvent) => {
+    const handleShowNotificationPageNavigation = async (
+      {
+        payload: payloadObj,
+        extras,
+        navigationAction,
+      }: INotificationPageNavigationEvent,
+      isForegroundDelivery = false,
+    ) => {
       try {
         const isPerpNavigation =
           payloadObj.screen === 'main' &&
@@ -113,10 +117,24 @@ function BaseNotificationHandlerContainer() {
           isPerpNavigation &&
           (!target?.screen || target.screen === ETabRoutes.Perp)
         ) {
-          const token =
-            target?.token?.trim() ||
-            target?.params?.token?.trim() ||
-            extras?.params?.coin?.trim();
+          const tokenCandidates: unknown[] = [
+            target?.token,
+            target?.params?.token,
+            extras?.params?.coin,
+          ];
+          let token: string | undefined;
+          for (const candidate of tokenCandidates) {
+            if (candidate !== null && candidate !== undefined) {
+              if (typeof candidate !== 'string') {
+                showFallbackUpdateDialog(null);
+                return false;
+              }
+              token = candidate.trim() || undefined;
+              if (token) {
+                break;
+              }
+            }
+          }
           // The shared entry prepares the cold target before mounting the tab.
           // Warm subscriptions only when unlocked, concurrently with navigation.
           if (token) {
@@ -160,6 +178,9 @@ function BaseNotificationHandlerContainer() {
           });
         }
       } catch (error) {
+        if (isForegroundDelivery) {
+          throw error;
+        }
         console.error(error);
         showFallbackUpdateDialog(null);
       }
@@ -173,6 +194,9 @@ function BaseNotificationHandlerContainer() {
       Dialog.show({
         ...rest,
         onConfirm: async () => {
+          if (!onConfirm) {
+            return;
+          }
           const { actionType, payload } = onConfirm;
           switch (actionType) {
             case ENotificationViewDialogActionType.navigate: {
@@ -219,17 +243,6 @@ function BaseNotificationHandlerContainer() {
     ) => {
       openWebView(params);
     };
-    // Pull the BG-owned legacy intent after the UI processor registers. The
-    // event wake may have arrived before main installed its SharedRPC observer.
-    const unregisterPageNavigationProcessor =
-      registerNotificationPageNavigationProcessor(
-        handleShowNotificationPageNavigation,
-        platformEnv.isNativeMainThread &&
-          platformEnv.enableNativeBackgroundThread
-          ? () =>
-              backgroundApiProxy.serviceNotification.consumePendingLegacyNavigation()
-          : undefined,
-      );
     appEventBus.on(
       EAppEventBusNames.ShowNotificationInDappPage,
       handleShowNotificationDappNavigation,
@@ -239,29 +252,63 @@ function BaseNotificationHandlerContainer() {
       handleShowNotificationInWebViewOverlay,
     );
 
-    const handleExecuteCommand = async ({
-      action,
-      data,
-    }: {
-      action: string;
-      data?: Record<string, unknown>;
-    }) => {
-      try {
-        const success = await executeNotificationCommand(
-          action,
-          {
-            toInviteRewardPage,
-            openHardwareSalesOrderDetail,
-          },
-          data,
-        );
-        if (!success) {
+    const processCommand = async (
+      { action, data }: { action: string; data?: Record<string, unknown> },
+      isForegroundDelivery?: boolean,
+    ) => {
+      const result = await executeNotificationCommand(
+        action,
+        { toInviteRewardPage, openHardwareSalesOrderDetail },
+        data,
+        isForegroundDelivery,
+      );
+      if (result === 'unsupported') {
+        try {
           showFallbackUpdateDialog(null);
+        } catch (error) {
+          if (!isForegroundDelivery) {
+            throw error;
+          }
+          defaultLogger.app.error.log(
+            'Failed to show notification update dialog',
+          );
         }
+      }
+      return result === 'handled';
+    };
+    const handleExecuteCommand = async (
+      command: Parameters<typeof processCommand>[0],
+    ) => {
+      try {
+        await processCommand(command);
       } catch (error) {
         errorToastUtils.showToastOfError(error);
       }
     };
+    // Pull the BG-owned legacy intent after registration because main can
+    // miss its wake. Confirmed iOS delivery calls these processors directly.
+    const unregisterPageNavigationProcessor =
+      registerNotificationPageNavigationProcessor(
+        handleShowNotificationPageNavigation,
+        platformEnv.isNativeMainThread &&
+          platformEnv.enableNativeBackgroundThread
+          ? async () => {
+              if (!travelModeManager.isMaskingDataSync()) {
+                return backgroundApiProxy.serviceNotification.consumePendingLegacyNavigation();
+              }
+            }
+          : undefined,
+        {
+          [EAppEventBusNames.ShowNotificationViewDialog]:
+            handleShowNotificationViewDialog,
+          [EAppEventBusNames.ShowNotificationInWebViewOverlay]:
+            handleShowNotificationInWebViewOverlay,
+          [EAppEventBusNames.ShowNotificationInDappPage]: (url) =>
+            handleShowNotificationDappNavigation(url, true),
+          [EAppEventBusNames.ExecuteNotificationCommand]: (command) =>
+            processCommand(command, true),
+        },
+      );
     appEventBus.on(
       EAppEventBusNames.ExecuteNotificationCommand,
       handleExecuteCommand,

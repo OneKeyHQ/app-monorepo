@@ -23,6 +23,7 @@ import {
   aesGcmDecrypt,
   aesGcmEncrypt,
 } from '@onekeyhq/shared/src/appCrypto/modules/aesGcm';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import type { IBackgroundMethodWithDevOnlyPassword } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   backgroundClass,
@@ -1040,6 +1041,7 @@ class ServiceE2E extends ServiceBase {
     const credential = await encryptRevealableSeed({
       password,
       rs: revealableSeed,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     const wrappedCredential =
       await localDb.wrapNewCredentialWithLocalSecretEnvelopeIfNeeded({
@@ -1080,6 +1082,7 @@ class ServiceE2E extends ServiceBase {
     const decrypted = await decryptRevealableSeedWithMetadata({
       password,
       rs: innerCredential.credential,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     assertLocalSecretEnvelopeE2E(
       decrypted.plaintext.seed === revealableSeed.seed &&
@@ -1119,6 +1122,7 @@ class ServiceE2E extends ServiceBase {
       const credential = await encryptRevealableSeed({
         password,
         rs: revealableSeed,
+        ...getPbkdf2KdfParamsForNonDbTx(),
       });
       const wrappedCredential = await wrapLocalSecretEnvelopeV1({
         dataType: 'credential',
@@ -1183,6 +1187,7 @@ class ServiceE2E extends ServiceBase {
       const decrypted = await decryptRevealableSeedWithMetadata({
         password,
         rs: innerCredential.credential,
+        ...getPbkdf2KdfParamsForNonDbTx(),
       });
       reporter.check(
         group,
@@ -1334,6 +1339,7 @@ class ServiceE2E extends ServiceBase {
         const portableCredential = await encryptImportedCredential({
           password,
           credential: importedCredential,
+          ...getPbkdf2KdfParamsForNonDbTx(),
         });
         const wrappedCredential = await wrapLocalSecretEnvelopeV1({
           dataType: 'credential',
@@ -1402,6 +1408,7 @@ class ServiceE2E extends ServiceBase {
           {
             password,
             credential: innerCredentialValue,
+            ...getPbkdf2KdfParamsForNonDbTx(),
           },
         );
         reporter.check(
@@ -2119,7 +2126,10 @@ class ServiceE2E extends ServiceBase {
 
       // Legacy verify-string LSE compatibility round trip.
       try {
-        const verifyStringInner = await encryptVerifyString({ password });
+        const verifyStringInner = await encryptVerifyString({
+          password,
+          ...getPbkdf2KdfParamsForNonDbTx(),
+        });
         const wrappedVerifyString = await wrapLocalSecretEnvelopeV1({
           dataType: 'verify-string',
           layerAdapters: config.layerAdapters,
@@ -2159,6 +2169,7 @@ class ServiceE2E extends ServiceBase {
         const decryptedVerifyString = await decryptVerifyStringWithMetadata({
           password,
           verifyString: innerVerifyString,
+          ...getPbkdf2KdfParamsForNonDbTx(),
         });
         reporter.check(
           'Legacy verify string',
@@ -2369,6 +2380,7 @@ class ServiceE2E extends ServiceBase {
       const decryptedVerifyString = await decryptVerifyStringWithMetadata({
         password,
         verifyString: innerVerifyString,
+        ...getPbkdf2KdfParamsForNonDbTx(),
       });
       assertLocalSecretEnvelopeE2E(
         decryptedVerifyString.plaintext === DEFAULT_VERIFY_STRING &&

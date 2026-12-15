@@ -1,5 +1,7 @@
 import { EDesktopIpcChannel } from '@onekeyhq/shared/src/consts/desktopIpcChannels';
 
+export const WALLET_SHELL_PRELOAD_ARGUMENT = '--onekey-wallet-shell';
+
 export const cspRules = [
   "default-src 'self'",
   "script-src 'self'",
@@ -34,7 +36,6 @@ export const ipcMessageKeys = {
 
   // Updater
   UPDATE_AVAILABLE: 'update/available',
-  UPDATE_DOWNLOAD_FILE_INFO: 'update/download-file-info',
   UPDATE_NOT_AVAILABLE: 'update/not-available',
   UPDATE_ERROR: 'update/error',
   UPDATE_DOWNLOADING: 'update/downloading',
@@ -61,6 +62,8 @@ export const ipcMessageKeys = {
   APP_LOCK_NOW: 'app/lockNow',
   APP_TEST_CRASH: 'app/testCrash',
   APP_IS_FOCUSED: 'app/isFocused',
+  EDIT_SELECT_ALL: 'edit/selectAll',
+  EDIT_SELECT_ALL_IN_CHILD_FRAME: 'edit/selectAllInChildFrame',
 
   // Theme
   THEME_UPDATE: 'theme/update',

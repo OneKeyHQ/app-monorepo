@@ -4,6 +4,10 @@ import type { ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 
 import type {
+  ILocalWalletPool,
+  useLocalWalletPool,
+} from '@onekeyhq/kit/src/hooks/useLocalWalletPool';
+import type {
   IHomeMoneroEnableRequest,
   IHomePrivacyTokenStatus,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountOverview';
@@ -14,10 +18,6 @@ import { HomeTestIDs } from '../testIDs';
 import { HomePrivacyActions } from './HomePrivacyActions';
 
 import type { IHomePrivacyActionsPresentation } from './HomePrivacyActions';
-import type {
-  ILocalWalletPool,
-  useLocalWalletPool,
-} from '../../AssetDetails/pages/TokenDetails/useLocalWalletPool';
 
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('react-intl', () => ({
@@ -76,37 +76,34 @@ const mockPool = jest.fn<
   ILocalWalletPool,
   [Parameters<typeof useLocalWalletPool>[0]]
 >();
-jest.mock('../../AssetDetails/pages/TokenDetails/useLocalWalletPool', () => ({
+jest.mock('@onekeyhq/kit/src/hooks/useLocalWalletPool', () => ({
   ...jest.requireActual<
-    typeof import('../../AssetDetails/pages/TokenDetails/useLocalWalletPool')
-  >('../../AssetDetails/pages/TokenDetails/useLocalWalletPool'),
+    typeof import('@onekeyhq/kit/src/hooks/useLocalWalletPool')
+  >('@onekeyhq/kit/src/hooks/useLocalWalletPool'),
   useLocalWalletPool: (params: Parameters<typeof useLocalWalletPool>[0]) =>
     mockPool(params),
 }));
-jest.mock(
-  '../../AssetDetails/pages/TokenDetails/LocalWalletPoolStatus',
-  () => ({
-    LocalWalletPoolStatus: ({
-      accountId,
-      renderEnableTrigger,
-    }: {
-      accountId: string;
-      renderEnableTrigger: (props: {
-        onPress: () => Promise<void>;
-        loading: boolean;
-        disabled: boolean;
-      }) => ReactNode;
-    }) => (
-      <div data-testid="privacy-enable" data-owner={accountId}>
-        {renderEnableTrigger({
-          onPress: () => mockOpenEnableSetup(),
-          loading: false,
-          disabled: false,
-        })}
-      </div>
-    ),
-  }),
-);
+jest.mock('@onekeyhq/kit/src/components/LocalWalletPoolStatus', () => ({
+  LocalWalletPoolStatus: ({
+    accountId,
+    renderEnableTrigger,
+  }: {
+    accountId: string;
+    renderEnableTrigger: (props: {
+      onPress: () => Promise<void>;
+      loading: boolean;
+      disabled: boolean;
+    }) => ReactNode;
+  }) => (
+    <div data-testid="privacy-enable" data-owner={accountId}>
+      {renderEnableTrigger({
+        onPress: () => mockOpenEnableSetup(),
+        loading: false,
+        disabled: false,
+      })}
+    </div>
+  ),
+}));
 jest.mock('./WalletActions/WalletActionMore', () => ({
   WalletActionMore: () => null,
 }));

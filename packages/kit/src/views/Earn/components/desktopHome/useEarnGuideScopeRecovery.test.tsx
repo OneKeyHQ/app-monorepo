@@ -13,8 +13,8 @@ import {
   selectedAccountsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 
-import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope.desktop';
-import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard.desktop';
+import { useEarnDesktopGuideScope } from './useEarnDesktopGuideScope';
+import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
 
 const mockResolveAccount = jest.fn();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({

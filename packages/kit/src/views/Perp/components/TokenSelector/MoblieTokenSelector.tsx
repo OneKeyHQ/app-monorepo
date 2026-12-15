@@ -25,6 +25,7 @@ import {
   XStack,
   YStack,
   usePageMounted,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
@@ -374,6 +375,7 @@ function MobileTokenSelectorModal({
   onLoadingChange: (isLoading: boolean) => void;
 }) {
   usePerpTokenSelectorOpenAnalytics();
+  const { bottom } = useSafeAreaInsets();
   const tradingUiMode = usePerpsTradingUiMode();
   const [account] = usePerpsActiveAccountAtom();
   const intl = useIntl();
@@ -1320,7 +1322,7 @@ function MobileTokenSelectorModal({
   }
 
   return (
-    <Page>
+    <Page safeAreaEnabled={false}>
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.global_search_asset })}
         headerSearchBarOptions={{
@@ -1454,7 +1456,7 @@ function MobileTokenSelectorModal({
               nestedScrollEnabled={platformEnv.isNativeAndroid}
               {...tokenSelectorScrollBehaviorProps}
               contentContainerStyle={{
-                paddingBottom: 10,
+                paddingBottom: Math.max(bottom, 10),
               }}
               data={displayedListData}
               renderItem={renderItem}

@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import {
-  OverlayView,
-  overlayStore,
-} from '@onekeyfe/react-native-native-overlay';
+import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 import { Platform, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useSafeAreaFrame, useSafeAreaInsets } from '../../hooks/useLayout';
 import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { useTheme } from '../../hooks/useStyle';
+import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import { ScrollView } from '../../layouts/ScrollView';
 import { ThemeableStack } from '../../primitives';
+import { HostedOverlayView as OverlayView } from '../../shared/HostedOverlayView';
 
+import { DIALOG_CARD_MAX_HEIGHT_PERCENT } from './boundedDialogLayout';
 import { DialogSheetPresentationContext } from './context';
 
 import type { IDialogSheetLayout } from './context';
@@ -32,6 +33,12 @@ const SHEET_CORNER_RADIUS = 24;
 const CENTER_SIDE_GUTTER = 20;
 const CENTER_THEME_DARK = { outlineColor: '$neutral5' } as const;
 const CENTER_CARD_STYLE = { outlineStyle: 'solid' } as const;
+// Another window of the page, e.g. a floating one, has a size of its own and
+// is small: the card may fill it.
+const HOSTED_CENTER_CARD_PROPS = {
+  maxWidth: '100%',
+  maxHeight: '100%',
+} as const;
 const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
 // The overlay's default sheet cap, passed explicitly so content can fit it.
 const NATIVE_SHEET_MAX_HEIGHT_RATIO = 0.92;
@@ -130,7 +137,17 @@ export function OverlayDialogPresentation({
   }, [open, onVisible, page, notifyVisible]);
 
   const theme = useTheme();
+  const hostDocument = useHostDocument();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const modalPageWidth = useIPadModalPageWidth();
+  // A page-scoped card starts at the iPad modal's origin, not the window's.
+  const centerContentSize = useMemo(
+    () =>
+      page && !isSheet && modalPageWidth && modalPageWidth < windowWidth
+        ? { width: modalPageWidth, height: windowHeight }
+        : undefined,
+    [isSheet, modalPageWidth, page, windowHeight, windowWidth],
+  );
   const { width: contentWidth } = useSafeAreaFrame();
   const { bottom: safeAreaBottom } = useSafeAreaInsets();
   // iOS lays sheet content out at the width UIKit gives the sheet (the
@@ -231,8 +248,14 @@ export function OverlayDialogPresentation({
   const centerContent = platformEnv.isNative ? (
     // Yoga measures the card in AtMost mode, so `flex: 1` children
     // collapse; a ScrollView measures its content unconstrained, as
-    // the Tamagui dialog did.
-    <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
+    // the Tamagui dialog did. It must not grow: React Native keeps Yoga's
+    // legacy stretch, which grows it to the card's max height when the card
+    // has no fixed width (the color picker's `width: 'auto'`).
+    <ScrollView
+      bounces={false}
+      keyboardShouldPersistTaps="handled"
+      flexGrow={0}
+    >
       {children}
     </ScrollView>
   ) : (
@@ -247,6 +270,7 @@ export function OverlayDialogPresentation({
       hostKey={page?.hostKey}
       ownerKey={page?.ownerKey}
       presentation={isSheet ? 'sheet' : 'center'}
+      contentSize={centerContentSize}
       sheet={isSheet ? sheet : undefined}
       backdrop={backdrop}
       dismissOnBackPress={platformEnv.isNative ? dismissOnBackPress : false}
@@ -286,8 +310,10 @@ export function OverlayDialogPresentation({
           mt="auto"
           mb="auto"
           width={MAX_CONTENT_WIDTH}
-          maxWidth={windowWidth - CENTER_SIDE_GUTTER * 2}
-          maxHeight="90%"
+          maxWidth={
+            (centerContentSize?.width ?? windowWidth) - CENTER_SIDE_GUTTER * 2
+          }
+          maxHeight={`${DIALOG_CARD_MAX_HEIGHT_PERCENT}%`}
           bg={bg ?? '$bg'}
           borderRadius="$4"
           borderCurve="continuous"
@@ -299,6 +325,7 @@ export function OverlayDialogPresentation({
           $theme-dark={CENTER_THEME_DARK}
           style={CENTER_CARD_STYLE}
           {...cardProps}
+          {...(hostDocument ? HOSTED_CENTER_CARD_PROPS : undefined)}
         >
           {needsGestureRoot ? (
             <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>

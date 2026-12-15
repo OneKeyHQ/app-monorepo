@@ -99,6 +99,7 @@ jest.mock('@onekeyhq/components', () => {
   });
   return {
     Page,
+    YStack: Container,
     SectionList: {
       SectionHeader: ({ title }: { title: string }) => <p>{title}</p>,
     },

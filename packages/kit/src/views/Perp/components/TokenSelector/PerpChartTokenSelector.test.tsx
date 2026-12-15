@@ -2,8 +2,17 @@
 
 import type { ReactNode, Ref } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from '@testing-library/react';
 
+import type { ITradingViewNativeCompareSymbolCandidate } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/compare/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { toAssetId } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 import type {
   IPerpsAssetCtx,
@@ -11,9 +20,12 @@ import type {
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
 
+import { usePerpsChartCompareSymbolProvider } from '../../hooks/usePerpsChartCompareSymbolProvider';
+
 import {
   PerpChartTokenSelector,
   getPerpChartTokenItems,
+  loadPerpChartTokenUniverse,
 } from './PerpChartTokenSelector';
 
 import type { IPerpChartTokenUniverse } from './PerpChartTokenSelector';
@@ -42,6 +54,25 @@ const mockPickerUniverse = {
 const mockPickerCtxs = [
   Array.from({ length: 60 }, (_, index) => ({ dayNtlVlm: String(60 - index) })),
 ];
+// The volumes the page holds, and newer ones the background fetches.
+const mockCachedSpotCtxs = { '@1': { markPx: '1', dayNtlVlm: '10' } };
+const mockGetRecentSpotAssetCtxsMap = jest.fn(
+  async (
+    _params: unknown,
+  ): Promise<IPerpChartTokenUniverse['spotAssetCtxs']> => ({
+    '@1': { markPx: '1', dayNtlVlm: '1500' },
+  }),
+);
+const mockGetSpotMeta = jest.fn(async () => ({
+  tokens: [],
+  universes: [] as ISpotUniverse[],
+}));
+const mockGetTradingUniverse = jest.fn(async () => ({
+  universesByDex: [] as IPerpsUniverse[][],
+}));
+const mockGetTokenSearchAliases = jest.fn(
+  async (): Promise<IPerpChartTokenUniverse['aliases']> => undefined,
+);
 
 jest.mock('@onekeyhq/components', () => {
   const { useImperativeHandle } =
@@ -112,9 +143,21 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: {},
+  default: {
+    serviceHyperliquid: {
+      getTradingUniverse: () => mockGetTradingUniverse(),
+      getSpotMeta: () => mockGetSpotMeta(),
+      getTokenSearchAliases: () => mockGetTokenSearchAliases(),
+      getRecentSpotAssetCtxsMap: (params: unknown) =>
+        mockGetRecentSpotAssetCtxsMap(params),
+    },
+  },
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
+  getTradingViewNativeSourceKey: ({ coin }: { coin: string }) =>
+    `hyperliquid:mainnet:${coin}`,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
   __esModule: true,
   default: () => undefined,
@@ -129,6 +172,7 @@ jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
   PerpDexBadge: () => null,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  spotAssetCtxsMapAtom: { get: async () => mockCachedSpotCtxs },
   usePerpTokenFavoritesPersistAtom: () => [{ favorites: [] }],
   useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
   usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
@@ -364,6 +408,151 @@ it('carries the size decimals that set the price precision', () => {
   ]);
 });
 
+it('reads the spot volumes the page holds, or ones at most a given age', async () => {
+  // The split-view picker.
+  await expect(loadPerpChartTokenUniverse()).resolves.toMatchObject({
+    spotAssetCtxs: mockCachedSpotCtxs,
+  });
+  expect(mockGetRecentSpotAssetCtxsMap).not.toHaveBeenCalled();
+  // The compare dialog.
+  await expect(
+    loadPerpChartTokenUniverse({ spotVolumeMaxAgeMs: 60_000 }),
+  ).resolves.toMatchObject({
+    spotAssetCtxs: { '@1': { dayNtlVlm: '1500' } },
+  });
+  expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledWith({
+    maxAgeMs: 60_000,
+  });
+});
+
+describe('compare dialog', () => {
+  const perps = [
+    'BTCUSDC',
+    'ETHUSDC',
+    'SOLUSDC',
+    'SOPHUSDC',
+    'THEUSDC',
+    'SOXLUSDC',
+    'NVDAUSDC',
+  ];
+  let logError: jest.SpyInstance;
+
+  beforeEach(() => {
+    // The catalog the Perps page has cached. In the volumes the background
+    // answers with by default, @1 trades enough to be listed.
+    mockGetTradingUniverse.mockResolvedValue({
+      universesByDex: universe.perpsByDex,
+    });
+    mockGetTokenSearchAliases.mockResolvedValue(universe.aliases);
+    mockGetSpotMeta
+      .mockClear()
+      .mockResolvedValue({ tokens: [], universes: universe.spot });
+    mockGetRecentSpotAssetCtxsMap.mockClear();
+    logError = jest.spyOn(defaultLogger.app.error, 'log').mockImplementation();
+  });
+
+  afterEach(() => {
+    logError.mockRestore();
+  });
+
+  function openDialog() {
+    const { result } = renderHook(() =>
+      usePerpsChartCompareSymbolProvider(true),
+    );
+    if (!result.current) {
+      throw new OneKeyLocalError('The compare provider is off');
+    }
+    return result.current;
+  }
+
+  // Once everything already settled has been handled.
+  function nextTask() {
+    return new Promise<void>((resolve) => {
+      setTimeout(resolve);
+    });
+  }
+
+  // The rows of a list, or `loading` while the dialog still shows its spinner.
+  async function shown(
+    list: Promise<ITradingViewNativeCompareSymbolCandidate[]>,
+  ) {
+    const rows = await Promise.race([
+      list,
+      nextTask().then(() => 'loading' as const),
+    ]);
+    return rows === 'loading' ? rows : rows.map((row) => row.symbol);
+  }
+
+  it('lists the perps while the spot volumes are still being fetched', async () => {
+    // A fetch that never answers.
+    mockGetRecentSpotAssetCtxsMap.mockReturnValueOnce(
+      Promise.withResolvers<IPerpChartTokenUniverse['spotAssetCtxs']>().promise,
+    );
+    const provider = openDialog();
+    expect(await shown(provider.getDefaultSymbols('perp'))).toEqual(perps);
+    // By a server alias too.
+    expect(await shown(provider.searchSymbols('bitcoin', 'perp'))).toEqual([
+      'BTCUSDC',
+    ]);
+    // The spot pairs are read after the volumes, which bring new pairs along.
+    expect(mockGetSpotMeta).not.toHaveBeenCalled();
+  });
+
+  it('lists a query typed on the Perp tab by the volumes the opening fetches on All and Spot', async () => {
+    const refresh =
+      Promise.withResolvers<IPerpChartTokenUniverse['spotAssetCtxs']>();
+    mockGetRecentSpotAssetCtxsMap.mockReturnValueOnce(refresh.promise);
+    const provider = openDialog();
+    const opening = provider.getDefaultSymbols('perp');
+    const perpTab = provider.searchSymbols('so', 'perp');
+    // The other tabs wait for the fetch the opening started.
+    const spotTab = provider.searchSymbols('so', 'spot');
+    const allTab = provider.searchSymbols('so');
+    expect(await shown(spotTab)).toBe('loading');
+    expect(await shown(allTab)).toBe('loading');
+    // @1 trades enough as of this fetch, PURR no longer.
+    refresh.resolve({
+      '@1': { markPx: '1', dayNtlVlm: '1500' },
+      'PURR/USDC': { markPx: '1', dayNtlVlm: '20' },
+    });
+    const soPerps = ['SOLUSDC', 'SOPHUSDC', 'SOXLUSDC'];
+    expect(await shown(opening)).toEqual(perps);
+    expect(await shown(perpTab)).toEqual(soPerps);
+    expect(await shown(spotTab)).toEqual(['SOLV/USDC']);
+    expect(await shown(allTab)).toEqual([...soPerps, 'SOLV/USDC']);
+    expect(await shown(provider.searchSymbols('purr', 'spot'))).toEqual([]);
+    expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledTimes(1);
+    expect(mockGetSpotMeta).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['volumes', mockGetRecentSpotAssetCtxsMap],
+    ['pairs', mockGetSpotMeta],
+  ])(
+    'lists the perps when the spot %s fail to load, and loads again for the next spot query',
+    async (_step, read) => {
+      read.mockRejectedValueOnce(new OneKeyLocalError('Catalog unavailable'));
+      const provider = openDialog();
+      // Nothing on the Perp tab waits for the spot part, which fails unseen.
+      const lists = await Promise.all([
+        shown(provider.getDefaultSymbols('perp')),
+        shown(provider.searchSymbols('so', 'perp')),
+      ]);
+      expect(lists).toEqual([perps, ['SOLUSDC', 'SOPHUSDC', 'SOXLUSDC']]);
+      await nextTask();
+      const failure =
+        'Compare catalog failed to load: {"className":"OneKeyLocalError","code":-99999,"name":"OneKeyLocalError"}';
+      expect(logError.mock.calls).toEqual([[failure]]);
+      // The failed load is not kept: the Spot tab loads again.
+      expect(await shown(provider.searchSymbols('so', 'spot'))).toEqual([
+        'SOLV/USDC',
+      ]);
+      expect(mockGetRecentSpotAssetCtxsMap).toHaveBeenCalledTimes(2);
+      expect(logError.mock.calls).toEqual([[failure]]);
+    },
+  );
+});
+
 describe('picker', () => {
   // The panel is on T30, far down the default list.
   function openPicker() {
@@ -429,9 +618,65 @@ describe('picker', () => {
     search('t1');
     expect(activeRow()).toBe(0);
   });
+
+  // The split view of the floating window renders into another window of the
+  // page, with its own classes and size.
+  describe('in another window of the page', () => {
+    let frame: HTMLIFrameElement;
+    let frameWindow: Window & typeof globalThis;
+    let frameScrollIntoView: jest.Mock;
+
+    beforeEach(() => {
+      frame = document.createElement('iframe');
+      document.body.append(frame);
+      frameWindow = frame.contentWindow as Window & typeof globalThis;
+      frameScrollIntoView = jest.fn();
+      frameWindow.Element.prototype.scrollIntoView = frameScrollIntoView;
+      // Far shorter than the page.
+      Object.defineProperty(frameWindow, 'innerHeight', { value: 200 });
+    });
+
+    afterEach(() => {
+      frame.remove();
+    });
+
+    function openPickerInFrame() {
+      const container = frameWindow.document.createElement('div');
+      frameWindow.document.body.append(container);
+      const view = render(
+        <PerpChartTokenSelector
+          coin="T30"
+          display={{ label: 'T30USDC', tokenImageUris: [] }}
+          onSelectToken={mockSelectToken}
+          testID="picker"
+        />,
+        { container },
+      );
+      act(() => mockPopover?.onOpenChange(true));
+      return view;
+    }
+
+    it("fits the list into that window's height", () => {
+      openPickerInFrame();
+      // 157 px of list below the field, not the page's 296, around row 30.
+      expect(mockScrollTo).toHaveBeenLastCalledWith({
+        y: 901.5,
+        animated: false,
+      });
+    });
+
+    it('scrolls the row the keyboard moves to into view', () => {
+      const view = openPickerInFrame();
+      fireEvent.keyDown(view.getByTestId('search'), { key: 'ArrowDown' });
+
+      expect(frameScrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    });
+  });
 });
 
-it('includes long-tail perps and low-volume spot pairs in the complete compare catalog and search', () => {
+it('lists every perp but only the spot pairs the token selector offers in the compare catalog and search', () => {
+  // @1 and @2 trade under the selector's minimum, but @2 is a favorite;
+  // PURR trades above it.
   const catalog = {
     ...universe,
     perpsByDex: [
@@ -440,25 +685,39 @@ it('includes long-tail perps and low-volume spot pairs in the complete compare c
         perp('OLD', 65, true),
       ],
     ],
-    spotAssetCtxs: {
-      '@1': { markPx: '1', dayNtlVlm: '10' },
-      'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
-    },
+    spot: [...universe.spot, spot('@2', 'HFUN')],
   };
-  const list = (query: string, onlyMode?: 'spot' | 'perp') =>
+  const spotAssetCtxs = {
+    '@1': { markPx: '1', dayNtlVlm: '10' },
+    'PURR/USDC': { markPx: '1', dayNtlVlm: '2000' },
+    '@2': { markPx: '1', dayNtlVlm: '5' },
+  };
+  const list = (
+    query: string,
+    onlyMode?: 'spot' | 'perp',
+    ctxs: IPerpChartTokenUniverse['spotAssetCtxs'] = spotAssetCtxs,
+  ) =>
     getPerpChartTokenItems({
-      universe: catalog,
+      universe: { ...catalog, spotAssetCtxs: ctxs },
       query,
       onlyMode,
       fullCatalog: true,
       assetCtxsByDex: [],
       perpFavorites: ['T64'],
-      spotFavorites: ['PURR/USDC'],
+      spotFavorites: ['@2'],
       favoritesOrder: [],
     }).map((item) => item.coin);
+  // The 65 listed perps, PURR and the favorite @2, past the picker's 50 rows.
   expect(new Set(list('')).size).toBe(67);
   expect(list('')).toHaveLength(67);
   expect(list('')).not.toContain('OLD');
+  expect(list('')).not.toContain('@1');
+  expect(list('', 'spot')).toEqual(['@2', 'PURR/USDC']);
   expect(list('usdc')).toHaveLength(67);
-  expect(list('solv', 'spot')).toEqual(['@1']);
+  expect(list('usdc')).not.toContain('@1');
+  expect(list('solv', 'spot')).toEqual([]);
+  expect(list('hfun', 'spot')).toEqual(['@2']);
+  // Every pair while no spot volume has arrived, as in the selector.
+  expect(list('', 'spot', {})).toEqual(['@2', '@1', 'PURR/USDC']);
+  expect(list('solv', 'spot', {})).toEqual(['@1']);
 });

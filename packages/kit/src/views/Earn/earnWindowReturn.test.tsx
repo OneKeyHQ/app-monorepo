@@ -2,6 +2,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EModalRoutes,
   EModalStakingRoutes,
@@ -13,6 +14,7 @@ import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import {
   captureEarnWindowReturnOnSend,
   leaveEarnWindowFor,
+  matchesEarnWindowScope,
   useEarnWindowReturn,
   useEarnWindowScope,
 } from './earnWindowReturn';
@@ -35,9 +37,25 @@ const mockGuard = {
 jest.mock('./externalEarnReturnGuard', () => ({
   createExternalEarnReturnGuard: () => mockGuard,
 }));
+// What the owner hook reports for a wallet with no external owner to verify
+const unverifiedOwner = {
+  isReady: true,
+  ownerToken: undefined,
+  sharedRevision: '',
+  isCurrent: () => true,
+};
+let mockOwner: {
+  isReady: boolean;
+  ownerToken?: string;
+  sharedRevision: string;
+  isCurrent: () => boolean;
+} = unverifiedOwner;
+jest.mock('./hooks/useVerifiedExternalWalletOwner', () => ({
+  useVerifiedExternalWalletOwner: () => mockOwner,
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false },
 }));
 const mockGetRootState = jest.fn<
   { routes: { key: string }[]; index: number },
@@ -80,6 +98,8 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 
 const walletA = { accountId: 'wallet-a', networkId: 'evm--1' };
 const walletB = { accountId: 'wallet-b', networkId: 'evm--1' };
+const externalAccountId = 'external--wc--return-test--0';
+const externalWallet = { accountId: externalAccountId, networkId: 'evm--1' };
 const modal = {
   screen: EModalStakingRoutes.EarnLoanRouter,
   params: { collateral: 'ETH', borrow: 'USDC', collateralAmount: '0.5' },
@@ -95,6 +115,8 @@ function removePage(type: string, count?: number) {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  platformEnv.isNative = false;
+  mockOwner = unverifiedOwner;
   mockNavigate.mockClear();
   mockGetRootState.mockReturnValue({ routes: [home, page], index: 1 });
   mockStorageInitialized = true;
@@ -253,4 +275,85 @@ it('disposes an unclaimed external ticket after its claim window', () => {
   leaveEarnWindowFor(page.name, modal, external);
   act(() => jest.advanceTimersByTime(5000));
   expect(mockGuard.dispose).toHaveBeenCalledTimes(1);
+});
+
+it('keeps no way back for an external wallet without a verified owner on web', () => {
+  expect(matchesEarnWindowScope(externalWallet, externalWallet)).toBe(false);
+  leaveEarnWindowFor(page.name, modal, externalWallet);
+  renderHook(() => useEarnWindowReturn(externalWallet));
+  removePage('GO_BACK');
+  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(mockGuard.verify).not.toHaveBeenCalled();
+});
+
+it('scopes an external wallet by its verified owner on web', () => {
+  mockSelectedAccount = {
+    walletId: 'external',
+    othersWalletAccountId: externalAccountId,
+  };
+  mockOwner = {
+    isReady: false,
+    ownerToken: undefined,
+    sharedRevision: '1|0',
+    isCurrent: () => false,
+  };
+  const { result, rerender } = renderHook(() =>
+    useEarnWindowScope({
+      accountId: externalAccountId,
+      networkId: externalWallet.networkId,
+    }),
+  );
+  expect(result.current).toBeUndefined();
+  mockOwner = {
+    isReady: true,
+    ownerToken: 'owner-a',
+    sharedRevision: '1|0',
+    isCurrent: () => true,
+  };
+  rerender();
+  expect(result.current).toEqual({
+    ...externalWallet,
+    ownerToken: 'owner-a',
+    ownerRevision: '1|0',
+  });
+});
+
+it('restores an external wallet on native, which has no owner guard yet', () => {
+  platformEnv.isNative = true;
+  mockSelectedAccount = {
+    walletId: 'external',
+    othersWalletAccountId: externalAccountId,
+  };
+  const { result } = renderHook(() =>
+    useEarnWindowScope({
+      accountId: externalAccountId,
+      networkId: externalWallet.networkId,
+    }),
+  );
+  expect(result.current).toEqual(externalWallet);
+  expect(matchesEarnWindowScope(externalWallet, externalWallet)).toBe(true);
+
+  leaveEarnWindowFor(page.name, modal, externalWallet);
+  renderHook(() => useEarnWindowReturn(externalWallet));
+  removePage('GO_BACK');
+  expect(mockGuard.verify).not.toHaveBeenCalled();
+  expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Modal, {
+    screen: EModalRoutes.StakingModal,
+    params: modal,
+  });
+});
+
+it('reports the window it holds the way back to while the ticket is held', () => {
+  const { result } = renderHook(() => useEarnWindowReturn(walletA));
+  expect(result.current).toBeUndefined();
+  act(() => {
+    leaveEarnWindowFor(page.name, modal, walletA);
+  });
+  const { result: claimed } = renderHook(() => useEarnWindowReturn(walletA));
+  expect(claimed.current).toBe(EModalStakingRoutes.EarnLoanRouter);
+  // A loan going out from a window over the page spends the way back
+  act(() => {
+    captureEarnWindowReturnOnSend(EEarnLabels.Borrow, walletA)();
+  });
+  expect(claimed.current).toBeUndefined();
 });

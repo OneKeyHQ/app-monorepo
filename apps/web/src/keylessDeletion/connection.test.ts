@@ -21,6 +21,24 @@ jest.mock('@onekeyhq/shared/src/locale/getDefaultLocale', () => ({
   getDefaultLocale: () => 'zh-CN',
 }));
 
+jest.mock('@onekeyhq/shared/src/platformEnv', () => {
+  type IPlatformEnvModule = typeof import('@onekeyhq/shared/src/platformEnv');
+  const actual = jest.requireActual<IPlatformEnvModule>(
+    '@onekeyhq/shared/src/platformEnv',
+  );
+  return {
+    ...actual,
+    __esModule: true,
+    default: {
+      ...actual.default,
+      appPlatform: 'web',
+      appChannel: undefined,
+      version: '6.9.0',
+      buildNumber: '2026120704',
+    },
+  };
+});
+
 const local = new URL('http://127.0.0.1:3003/keyless-deletion');
 const testSite = new URL('https://app.onekeytest.com/keyless-deletion');
 const prodSite = new URL('https://app.onekey.so/keyless-deletion');
@@ -165,12 +183,27 @@ it('uses the current saved App locale on all four requests without recreating th
     ['idempotency-key'],
     ['x-onekey-keyless-result'],
   ];
+  const requestIds = new Set<string>();
   for (const [index, request] of captured.entries()) {
+    const requestId = request.headers.get('x-onekey-request-id') ?? '';
+    expect(requestId).toMatch(
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+    );
+    requestIds.add(requestId);
+    expect(request.headers.get('x-onekey-request-version')).toBe('6.9.0');
+    expect(request.headers.get('x-onekey-request-build-number')).toBe(
+      '2026120704',
+    );
+    expect(request.headers.get('x-onekey-request-platform')).toBe('web');
     expect([...request.headers.keys()].toSorted()).toEqual(
       [
         'accept',
         'content-type',
         'x-onekey-request-locale',
+        'x-onekey-request-id',
+        'x-onekey-request-version',
+        'x-onekey-request-build-number',
+        'x-onekey-request-platform',
         ...individualHeaders[index],
       ].toSorted(),
     );
@@ -179,6 +212,7 @@ it('uses the current saved App locale on all four requests without recreating th
     expect(request.referrerPolicy).toBe('no-referrer');
     expect(request.cache).toBe('no-store');
   }
+  expect(requestIds.size).toBe(4);
   expect(captured[2].headers.get('idempotency-key')).toBe(
     'fixture-idempotency',
   );

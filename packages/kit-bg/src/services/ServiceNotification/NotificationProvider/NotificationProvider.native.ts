@@ -76,16 +76,23 @@ export default class NotificationProvider extends NotificationProviderBase {
     //   console.log('Notifications dropped');
     // });
 
-    // iOS: not working when jpush enabled, use JPush.addLocalNotificationListener instead
-    // Android: working
+    // Keep expo-notifications' response listener active on both Android and iOS.
+    // On iOS, Expo's EXAppDelegatesLoader installs NotificationCenterManager as
+    // UNUserNotificationCenter.delegate during +load before AppDelegate runs,
+    // and @onekeyfe/react-native-jpush preserves an existing delegate when
+    // registered with entity.types = 0. As a result, Expo can be the sole click
+    // callback for WebSocket-scheduled local notifications on iOS; when dual
+    // delivery occurs (e.g. chained Expo + JPush delegates or cold-start launch
+    // options + JPush queue replay), ServiceNotification correlates the channels.
     addNotificationResponseReceivedListener(async (event) => {
       const data = event?.notification?.request?.content?.data as
         | IJPushNotificationLocalEvent
         | undefined;
       defaultLogger.notification.common.consoleLog(
         'native addNotificationResponseReceivedListener',
-        event.actionIdentifier, // TODO notification_closed
-        data?.extras,
+        event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER
+          ? DEFAULT_ACTION_IDENTIFIER
+          : 'otherAction',
       );
       if (data && event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) {
         const notificationId =
@@ -106,10 +113,11 @@ export default class NotificationProvider extends NotificationProviderBase {
           notificationId,
           params: showParams,
           eventSource: 'notificationClick',
+          nativeSource: 'expo',
         });
-        await this.removeNotification({
-          notificationId,
-        });
+        if (!platformEnv.isNativeIOS) {
+          await this.removeNotification({ notificationId });
+        }
       }
     });
     setNotificationHandler({
@@ -220,7 +228,9 @@ export default class NotificationProvider extends NotificationProviderBase {
       // icon, // icon is not supported on native
     };
 
-    console.log('showNotification native scheduleNotificationAsync', content);
+    defaultLogger.notification.common.consoleLog(
+      'native scheduleNotificationAsync',
+    );
     // JPush.addLocalNotification
     // Use { seconds: 1 } instead of null to ensure proper notification metadata initialization
     // This fixes crash: "notification and action should not be null" in NotificationForwarderActivity
@@ -261,20 +271,29 @@ export default class NotificationProvider extends NotificationProviderBase {
   ): Promise<void> {
     const { notificationId } = params;
     if (notificationId) {
+      let failed = false;
       try {
         await cancelScheduledNotificationAsync(notificationId);
-      } catch (_error) {
-        // ignore
+      } catch {
+        failed = true;
+        defaultLogger.notification.common.notificationCleanupFailed(
+          'cancelScheduled',
+        );
       }
       try {
         await dismissNotificationAsync(notificationId);
-      } catch (_error) {
-        // ignore
+      } catch {
+        failed = true;
+        defaultLogger.notification.common.notificationCleanupFailed(
+          'dismissPresented',
+        );
       }
-      defaultLogger.notification.common.removeNotification({
-        platform: 'native',
-        notificationId,
-      });
+      if (!failed) {
+        defaultLogger.notification.common.removeNotification({
+          platform: 'native',
+          notificationId,
+        });
+      }
     }
   }
 

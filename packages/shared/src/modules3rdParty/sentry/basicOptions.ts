@@ -1,8 +1,8 @@
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import wordLists from 'bip39/src/wordlists/english.json';
 
+import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/consts/primeRouteConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/routes/tabHome';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';
@@ -446,9 +446,7 @@ const isFilterErrorAndSkipSentry = (error?: {
   if (
     error.type === 'Error' &&
     error.value &&
-    (FILTER_ERROR_VALUES.has(error.value) ||
-      (platformEnv.isExtension &&
-        EXTENSION_VIEW_TRANSITION_CANCELLATIONS.has(error.value)))
+    FILTER_ERROR_VALUES.has(error.value)
   ) {
     return true;
   }
@@ -468,15 +466,22 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   // WebEmbed forwards errors to its host in onError.
   if (expectedCancellation && platformEnv.isWebEmbed) return null;
 
+  // Sentry prepends causes and keeps the primary exception last.
   const primary = event.exception?.values?.at(-1);
   const expectedTrayRejection =
     platformEnv.isDesktop &&
     primary?.type === 'Error' &&
     typeof primary.value === 'string' &&
     TRAY_IPC_REJECTION.test(primary.value);
+  const expectedExtensionTransitionCancellation =
+    platformEnv.isExtension &&
+    primary?.type === 'Error' &&
+    typeof primary.value === 'string' &&
+    EXTENSION_VIEW_TRANSITION_CANCELLATIONS.has(primary.value);
   const shouldSkipSentry =
     expectedCancellation ||
     expectedTrayRejection ||
+    expectedExtensionTransitionCancellation ||
     isFilteredOriginalException(hint?.originalException);
   if (Array.isArray(event.exception?.values)) {
     for (let index = 0; index < event.exception.values.length; index += 1) {

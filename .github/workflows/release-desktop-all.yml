@@ -274,8 +274,19 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+        shell: bash
         run: |
-          yarn install --immutable
+          for attempt in 1 2 3; do
+            if yarn install --immutable --check-cache; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((15 * attempt))
+            echo "::warning::Checked yarn install failed on attempt ${attempt}/3; retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       - name: Download Renderer Artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -840,8 +851,19 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+        shell: bash
         run: |
-          yarn install --immutable
+          for attempt in 1 2 3; do
+            if yarn install --immutable --check-cache; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((15 * attempt))
+            echo "::warning::Checked yarn install failed on attempt ${attempt}/3; retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       - name: Download Renderer Artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -910,9 +932,6 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ steps.phase1_aws.outputs.aws-secret-access-key }}
           AWS_SESSION_TOKEN: ${{ steps.phase1_aws.outputs.aws-session-token }}
           NODE_OPTIONS: '--max_old_space_size=8192'
-          APPLEID: ${{ secrets.APPLEID }}
-          APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-          ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
@@ -1050,9 +1069,6 @@ jobs:
         if: always() && steps.phase2_main.outcome == 'success' && (env.WIN_HSM_SIGNING_ENABLED != 'true' || steps.phase2_manifest.outcome == 'success')
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
-          APPLEID: ${{ secrets.APPLEID }}
-          APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-          ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DESK_CHANNEL: ms-store
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -1344,8 +1360,19 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: '--max_old_space_size=8192'
+        shell: bash
         run: |
-          yarn install --immutable
+          for attempt in 1 2 3; do
+            if yarn install --immutable --check-cache; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((15 * attempt))
+            echo "::warning::Checked yarn install failed on attempt ${attempt}/3; retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       - name: Download Renderer Artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

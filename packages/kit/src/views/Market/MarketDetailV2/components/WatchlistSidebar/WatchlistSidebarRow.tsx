@@ -19,7 +19,7 @@ import { CommunityRecognizedBadge } from '../../../components/CommunityRecognize
 import { LeverageBadge, PerpDexBadge } from '../../../components/PerpsBadges';
 import {
   getMarketWatchlistRowKind,
-  getStockListingName,
+  getStockListingLines,
 } from '../../../MarketHomeV2/components/MarketTokenList/utils/marketWatchlistRowKind';
 import { MarketTestIDs } from '../../../testIDs';
 import { prewarmMarketTokenImages } from '../../utils/marketDetailImagePreload';
@@ -57,9 +57,9 @@ function MissingValue({
 
 // A stock listing bundles several tokenized variants, so instead of a volume
 // it reads like the token selector's Favorites row: market badges (US / HK)
-// before the company name.
+// before the ticker, under the company name.
 function StockListingSubtitle({ item }: { item: IMarketToken }) {
-  const name = getStockListingName(item);
+  const ticker = getStockListingLines(item)?.subtitle;
   return (
     <XStack height={16} alignItems="center" gap="$1.5" minWidth={0}>
       {item.stockTags?.filter(Boolean).map((tag) => (
@@ -76,14 +76,14 @@ function StockListingSubtitle({ item }: { item: IMarketToken }) {
           </Badge.Text>
         </Badge>
       ))}
-      {name ? (
+      {ticker ? (
         <SizableText
           size="$bodySm"
           color="$textSubdued"
           numberOfLines={1}
           flexShrink={1}
         >
-          {name}
+          {ticker}
         </SizableText>
       ) : null}
     </XStack>
@@ -197,7 +197,7 @@ function BasicWatchlistSidebarRow({
       <YStack flex={1} minWidth={0} gap="$1" justifyContent="center">
         <XStack alignItems="center" gap="$1" minWidth={0}>
           <SizableText size="$headingSm" numberOfLines={1} flexShrink={1}>
-            {item.symbol}
+            {getStockListingLines(item)?.title ?? item.symbol}
           </SizableText>
           {/* Tells perps apart from spot, as the Market Favorites list does. */}
           {item.maxLeverage ? (

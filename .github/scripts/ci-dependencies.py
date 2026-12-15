@@ -32,7 +32,17 @@ def dependency_inputs(root, ref=None, legacy=False):
         '.github/scripts/ci-dependencies.py', '.github/actions/install-dependencies',
     ]
     if not legacy:
-        patterns.append(':(glob)**/patches/**')
+        patterns.extend([
+            ':(glob)**/patches/**',
+            'lavamoat/supply-chain/platform-binaries.json',
+            'apps/desktop/app/.yarnrc.yml', 'apps/desktop/app/yarn.lock',
+            'apps/desktop/app/lavamoat/supply-chain/install-scripts.json',
+            'development/lavamoat/supply-chain.cjs',
+            'development/lavamoat/supply-chain-plugin.cjs',
+            'development/lavamoat/error.cjs',
+            'lavamoat/supply-chain/install-scripts.json',
+            'lavamoat/supply-chain/vendor',
+        ])
     if ref is None:
         names = subprocess.check_output(
             ['git', 'ls-files', '-z', '--', *patterns], cwd=root,
@@ -51,6 +61,44 @@ def dependency_inputs(root, ref=None, legacy=False):
         yield name, data
 
 
+NON_INSTALL_MANIFEST_FIELDS = frozenset({
+    'description', 'keywords', 'author', 'contributors',
+    'homepage', 'repository', 'bugs', 'license', 'lint-staged',
+})
+INSTALL_SCRIPT_KEYS = frozenset({
+    'preinstall', 'install', 'postinstall', 'prepare',
+    'preprepare', 'postprepare', 'prepack', 'postpack',
+    'prepublish', 'prepublishOnly', 'dependencies',
+    'setup:dependencies', 'setup:env', 'copy:inject', 'fonts:sync',
+})
+
+
+def normalize_package_manifest(data, *, compatible=False):
+    try:
+        manifest = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(manifest, dict):
+        return data
+    for field in NON_INSTALL_MANIFEST_FIELDS:
+        manifest.pop(field, None)
+    scripts = manifest.get('scripts')
+    if isinstance(scripts, dict):
+        install_scripts = {
+            key: value for key, value in scripts.items()
+            if key in INSTALL_SCRIPT_KEYS or key.startswith('postinstall')
+        }
+        if install_scripts:
+            manifest['scripts'] = install_scripts
+        else:
+            manifest.pop('scripts', None)
+    if compatible:
+        for field in ['dependencies', 'devDependencies', 'optionalDependencies',
+                      'peerDependencies', 'resolutions']:
+            manifest.pop(field, None)
+    return json.dumps(manifest, sort_keys=True).encode()
+
+
 def fingerprint(root, runtime, compatible=False, ref=None, legacy=False):
     # Source-dependent postinstall outputs are regenerated on every checkout.
     digest = hashlib.sha256(json.dumps(runtime, sort_keys=True).encode())
@@ -64,7 +112,9 @@ def fingerprint(root, runtime, compatible=False, ref=None, legacy=False):
                            or name == '.github/scripts/ci-dependencies.py'
                            or name.startswith('.github/actions/install-dependencies/')):
             continue
-        if compatible and Path(name).name == 'package.json':
+        if not legacy and Path(name).name == 'package.json':
+            data = normalize_package_manifest(data, compatible=compatible)
+        elif compatible and Path(name).name == 'package.json':
             manifest = json.loads(data)
             for field in ['dependencies', 'devDependencies', 'optionalDependencies',
                           'peerDependencies', 'resolutions']:
@@ -153,6 +203,32 @@ def validate_roots(root, roots):
 def mounted(path):
     # Unlike os.path.ismount, mountpoint also detects same-filesystem bind mounts.
     return subprocess.run(['mountpoint', '-q', '--', str(path)]).returncode == 0
+
+
+def run_yarn_install(root, *, check_cache=False, max_attempts=3, retry_delay=15):
+    yarn_bin = shutil.which('yarn') if os.name == 'nt' else None
+    command = [yarn_bin or 'yarn', 'install', '--immutable']
+    if check_cache:
+        command.append('--check-cache')
+    for attempt in range(1, max_attempts + 1):
+        try:
+            subprocess.run(command, cwd=root, check=True)
+            return attempt
+        except subprocess.CalledProcessError as error:
+            if attempt >= max_attempts:
+                raise
+            wait_seconds = retry_delay * attempt
+            label = 'Checked yarn install' if check_cache else 'Immutable yarn install'
+            print(
+                f'::warning::{label} failed on attempt {attempt}/{max_attempts} '
+                f'(exit {error.returncode}); retrying in {wait_seconds}s.',
+                flush=True,
+            )
+            time.sleep(wait_seconds)
+
+
+def run_checked_install(root, max_attempts=3, retry_delay=15):
+    return run_yarn_install(root, check_cache=True, max_attempts=max_attempts, retry_delay=retry_delay)
 
 
 class Snapshot:
@@ -300,6 +376,34 @@ class Snapshot:
         if self.state_path.exists():
             self.save_state()
 
+    def install_from_archives(self):
+        # A lockfile checksum verifies the archive, not an already-linked copy
+        # that may run approved hooks or their transitive tools. Do not hand
+        # Yarn a restored installation tree or its incremental install state.
+        install_state = self.root / '.yarn/install-state.gz'
+        if dependency_roots(self.root) or install_state.exists() or install_state.is_symlink():
+            raise RuntimeError('Archive-only dependency installation requires a clean checkout')
+        start = time.monotonic()
+        check_cache = os.environ.get('CI_DEPENDENCY_CHECK_CACHE') == 'true'
+        # Design intent (do not blindly re-enable --check-cache here):
+        # Yarn --check-cache refetches all ~4,400 packages (~1.34 GB) from remote
+        # registries even on a 100% cache hit, adding ~2+ min per job and risking
+        # 429/5xx flakes. All checksum-less npm packages in yarn.lock (including
+        # @rspack/binding-*, @oxlint/*, @esbuild/*, @swc/core-*, @sentry/cli-*)
+        # are verified offline via lavamoat/supply-chain/platform-binaries.json in
+        # supply-chain-plugin.cjs afterAllInstalled. Remote re-checks remain opt-in
+        # via CI_DEPENDENCY_CHECK_CACHE=true (Cache Refresh & supply-chain CI).
+        run_yarn_install(self.root, check_cache=check_cache)
+        mode_note = (
+            'Verified Yarn package archives against their sources; no installed snapshot reused.'
+            if check_cache
+            else 'Installed from Yarn package archives with offline LavaMoat platform-binary verification; no installed snapshot reused.'
+        )
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+            summary.write('### Dependencies\n\n'
+                          f'- {mode_note}\n'
+                          f'- Immutable install and postinstall: {time.monotonic() - start:.1f}s\n')
+
     def install(self):
         start = time.monotonic()
         restored = False
@@ -388,6 +492,12 @@ class Snapshot:
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['prepare', 'x_fallback', 'install', 'build', 'cleanup'])
+    parser.add_argument(
+        'command',
+        choices=['prepare', 'x_fallback', 'install', 'install_from_archives', 'install_checked', 'build', 'cleanup'],
+    )
     args = parser.parse_args()
-    getattr(Snapshot(), args.command)()
+    if args.command == 'install_checked':
+        run_checked_install(Path(os.environ.get('GITHUB_WORKSPACE', '.')).resolve())
+    else:
+        getattr(Snapshot(), args.command)()

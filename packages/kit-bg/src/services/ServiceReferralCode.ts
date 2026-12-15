@@ -61,6 +61,9 @@ import type {
   IHardwareSalesRecord,
   IInviteCodeItem,
   IInviteCodeListResponse,
+  IInviteCodeLookupResult,
+  IInviteCodeProfile,
+  IInviteCodeValidity,
   IInviteHistory,
   IInviteLevelDetail,
   IInvitePaidHistory,
@@ -88,6 +91,7 @@ import type {
   ISwapRecordsParams,
   ISwapRecordsResponse,
   IUpdateInviteCodeNoteResponse,
+  IValidateInviteCodeResponse,
   IWalletCreationRecordItem,
   IWalletDevUnbindParams,
   IWalletDevUnbindResponse,
@@ -108,6 +112,10 @@ import ServiceBase from './ServiceBase';
 
 import type { IDBWallet } from '../dbs/local/types';
 import type { IWalletReferralCode } from '../dbs/simple/entity/SimpleDbEntityReferralCode';
+
+// The invite dialog waits for these before showing who invited the user, so
+// keep the wait short; past it the dialog falls back to the code alone.
+const INVITE_CODE_LOOKUP_TIMEOUT_MS = 3000;
 
 type ISwapInvitesRequestParams = ISwapInvitesParams & {
   disableAutoToast?: boolean;
@@ -992,11 +1000,11 @@ class ServiceReferralCode extends ServiceBase {
   }
 
   @backgroundMethod()
-  async fetchPostConfig() {
+  async fetchPostConfig({ timeout }: { timeout?: number } = {}) {
     const client = await this.getClient(EServiceEndpointEnum.Rebate);
     const response = await client.get<{
       data: IInvitePostConfig;
-    }>('/rebate/v1/invite/post-config');
+    }>('/rebate/v1/invite/post-config', timeout ? { timeout } : undefined);
     const postConfig = response.data.data;
     await this.backgroundApi.simpleDb.referralCode.updatePostConfig(postConfig);
     // Completes `getPostConfig`'s stale-while-revalidate: a background refresh
@@ -1026,6 +1034,24 @@ class ServiceReferralCode extends ServiceBase {
     }
   }
 
+  /**
+   * The server's current invite config for the accept-invite dialog, which
+   * must not promise a cached rate the server may have paused. Bounded like
+   * the other invite reads by default; a failure resolves `undefined` (no
+   * rate shown) instead of rejecting across the bridge, where it would raise
+   * a toast.
+   */
+  @backgroundMethod()
+  async fetchLatestPostConfigQuietly({
+    timeout = INVITE_CODE_LOOKUP_TIMEOUT_MS,
+  }: { timeout?: number } = {}): Promise<IInvitePostConfig | undefined> {
+    try {
+      return await this.fetchPostConfig({ timeout });
+    } catch {
+      return undefined;
+    }
+  }
+
   @backgroundMethod()
   async getPostConfig() {
     const postConfig =
@@ -1039,6 +1065,45 @@ class ServiceReferralCode extends ServiceBase {
       return postConfig;
     }
     return this.fetchPostConfig();
+  }
+
+  /**
+   * Checks an invite code from a link before the user is asked to bind it,
+   * and reads the inviter's public profile if they chose to show one. Both
+   * endpoints are anonymous. Neither result blocks binding: a failed or slow
+   * check is `unknown`, and the bind request still validates the code.
+   */
+  @backgroundMethod()
+  async lookupInviteCode({
+    code,
+  }: {
+    code: string;
+  }): Promise<IInviteCodeLookupResult> {
+    const client = await this.getClient(EServiceEndpointEnum.Rebate);
+    const [validity, profile] = await Promise.all([
+      client
+        .get<{ data: IValidateInviteCodeResponse }>(
+          '/rebate/v1/invite-codes/validate',
+          { params: { code }, timeout: INVITE_CODE_LOOKUP_TIMEOUT_MS },
+        )
+        .then((response): IInviteCodeValidity => {
+          // Only an explicit answer decides; a malformed body binds as usual.
+          const { valid } = response.data.data ?? {};
+          if (valid === true) {
+            return 'valid';
+          }
+          return valid === false ? 'invalid' : 'unknown';
+        })
+        .catch((): IInviteCodeValidity => 'unknown'),
+      client
+        .get<{ data: { profile: IInviteCodeProfile | null } }>(
+          '/rebate/v1/invite-codes/profile',
+          { params: { code }, timeout: INVITE_CODE_LOOKUP_TIMEOUT_MS },
+        )
+        .then((response) => response.data.data.profile ?? null)
+        .catch(() => null),
+    ]);
+    return { validity, profile };
   }
 
   @backgroundMethod()

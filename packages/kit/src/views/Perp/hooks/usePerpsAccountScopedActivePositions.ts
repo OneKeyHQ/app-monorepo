@@ -2,7 +2,10 @@ import { useMemo } from 'react';
 
 import { usePerpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 
-import { getPerpsAccountScopedListData } from '../utils/accountScopedData';
+import {
+  getPerpsAccountScopedListData,
+  isPerpsAccountAddressMatched,
+} from '../utils/accountScopedData';
 
 import { usePerpsAccountScopedCacheAddress } from './usePerpsAccountScopedCacheAddress';
 
@@ -12,7 +15,12 @@ export function usePerpsAccountScopedPositionsState() {
 
   return useMemo(
     () => ({
-      accountAddress: positionsState.accountAddress,
+      accountAddress: isPerpsAccountAddressMatched({
+        activeAccountAddress: accountScopedAddress,
+        dataAccountAddress: positionsState.accountAddress,
+      })
+        ? positionsState.accountAddress
+        : undefined,
       activePositions: getPerpsAccountScopedListData({
         activeAccountAddress: accountScopedAddress,
         dataAccountAddress: positionsState.accountAddress,

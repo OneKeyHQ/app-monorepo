@@ -1,5 +1,6 @@
 import {
   EParseTxComponentType,
+  ETransferDirection,
   type IDisplayComponentAddress,
   type IDisplayComponentInternalAssets,
 } from '../../types/signatureConfirm';
@@ -73,6 +74,26 @@ describe('txActionUtils', () => {
     appLocale.setLocale(defaultLocal, defaultMessages);
   });
 
+  it('uses the verified self-transfer amount in the existing outgoing transfer layout', () => {
+    const decodedTx = buildDecodedTx([
+      {
+        ...buildTransfer('0xsender'),
+        amount: '0',
+        selfTransferDisplayAmount: '0.0001',
+      },
+    ]);
+    const components =
+      convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+        decodedTx,
+        unsignedTx: { encodedTx: '' },
+      });
+    expect(components).toMatchObject([
+      { amountParsed: '0.0001', transferDirection: ETransferDirection.Out },
+      { label: 'To', address: '0xsender' },
+    ]);
+    expect(decodedTx.actions[0].assetTransfer?.sends[0].amount).toBe('0');
+  });
+
   it('renders each outgoing recipient as an address component', () => {
     const components =
       convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
@@ -97,6 +118,21 @@ describe('txActionUtils', () => {
       '0xrecipient1',
       '0xrecipient2',
     ]);
+  });
+
+  it('names the asset each line moves as the decoder read it', () => {
+    const components =
+      convertDecodedTxActionsToSignatureConfirmTxDisplayComponents({
+        decodedTx: buildDecodedTx([buildTransfer('0xrecipient1')]),
+        unsignedTx: {} as never,
+      });
+
+    expect(
+      components.find(
+        (component): component is IDisplayComponentInternalAssets =>
+          component.type === EParseTxComponentType.InternalAssets,
+      ),
+    ).toMatchObject({ tokenIdOnNetwork: '0x2::sui::SUI', isNative: true });
   });
 
   it('deduplicates repeated outgoing recipients', () => {

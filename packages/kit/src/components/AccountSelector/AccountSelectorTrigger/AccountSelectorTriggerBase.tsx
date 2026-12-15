@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import type { IXStackProps } from '@onekeyhq/components';
 import {
+  Badge,
   Button,
   DebugRenderTracker,
   Icon,
@@ -11,6 +12,7 @@ import {
   Stack,
   XStack,
 } from '@onekeyhq/components';
+import { useExternalWalletDisconnectedAccountIdsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IAccountSelectorRouteParamsExtraConfig } from '@onekeyhq/shared/src/routes';
@@ -48,6 +50,41 @@ export const DESKTOP_HEADER_TRIGGER_PROPS: IXStackProps = {
     outlineWidth: 2,
     outlineColor: '$focusRing',
     outlineStyle: 'solid',
+  },
+};
+
+// Phone home header: the search and network triggers are the round pill
+// itself, so the whole pill presses. Without Liquid Glass the trigger draws
+// the 40 gray pill and its press tint; in a glass capsule it fills the 44
+// capsule edge to edge and leaves the look and the press to the glass.
+export type IHomeHeaderPill = 'plain' | 'glass';
+export const HOME_HEADER_PILL_SIZE: Record<IHomeHeaderPill, number> = {
+  plain: 40,
+  glass: 44,
+};
+const HOME_HEADER_PILL_SHAPE: IXStackProps = {
+  p: 0,
+  px: '$2',
+  m: 0,
+  justifyContent: 'center',
+  borderRadius: '$full',
+};
+export const HOME_HEADER_PILL_TRIGGER_PROPS: Record<
+  IHomeHeaderPill,
+  IXStackProps
+> = {
+  plain: {
+    ...HOME_HEADER_PILL_SHAPE,
+    h: HOME_HEADER_PILL_SIZE.plain,
+    minWidth: HOME_HEADER_PILL_SIZE.plain,
+    bg: '$bgStrong',
+    hoverStyle: { bg: '$bgStrongHover' },
+    pressStyle: { bg: '$bgStrongActive' },
+  },
+  glass: {
+    ...HOME_HEADER_PILL_SHAPE,
+    h: HOME_HEADER_PILL_SIZE.glass,
+    minWidth: HOME_HEADER_PILL_SIZE.glass,
   },
 };
 
@@ -116,6 +153,19 @@ export function AccountSelectorTriggerBase({
     ...others,
   });
   const intl = useIntl();
+  const [disconnectedExternalAccountIds] =
+    useExternalWalletDisconnectedAccountIdsAtom();
+  const isDisconnectedExternalAccount = Boolean(
+    !platformEnv.isWebDappMode &&
+    account?.id &&
+    accountUtils.isExternalAccount({ accountId: account.id }) &&
+    disconnectedExternalAccountIds[account.id],
+  );
+  const disconnectedLabel = isDisconnectedExternalAccount
+    ? intl.formatMessage({
+        id: ETranslations.browser_dapp_not_connected__title,
+      })
+    : undefined;
   const walletName =
     wallet?.name || intl.formatMessage({ id: ETranslations.global_no_wallet });
   const displayAccountName =
@@ -142,6 +192,11 @@ export function AccountSelectorTriggerBase({
   }, [isTriggerDisabled, showAccountSelector]);
 
   const contentView = useMemo(() => {
+    const disconnectedBadge = disconnectedLabel ? (
+      <Badge badgeSize="sm" badgeType="warning" flexShrink={0}>
+        {disconnectedLabel}
+      </Badge>
+    ) : null;
     if (isWebDappModeWithNoWallet) {
       return (
         <Button
@@ -166,30 +221,35 @@ export function AccountSelectorTriggerBase({
     }
 
     if (tertiaryButton) {
-      // The fill's overhang (9 left, 3 right) sits on this box, not on the
-      // button: in a box sized to its content, a button carrying those margins
-      // gets a 100% max width 12 short of itself, and its centered name slips
-      // 6 to the left.
+      // The fill's overhang (9 left, 3 right) sits on this box, which takes no
+      // max width: in a box sized to its content, a box carrying those margins
+      // and a 100% max width comes out 12 short of itself, and the centered
+      // name slips 6 to the left. The name and its badge share the row inside,
+      // whose width comes from this box.
       return (
         <Stack ml={-9} mr={-3}>
-          <Button
-            testID={AccountSelectorTestIDs.trigger}
-            variant="tertiary"
-            iconAfter={
-              isTriggerDisabled ? undefined : 'ChevronDownSmallOutline'
-            }
-            iconAfterProps={TERTIARY_TRIGGER_CHEVRON_PROPS}
-            disabled={isTriggerDisabled}
-            textEllipsis
-            alignSelf="flex-start"
-            maxWidth="100%"
-            mx={0}
-            pr="$0.5"
-            hitSlop={TERTIARY_TRIGGER_HIT_SLOP}
-            onPress={handleAccountSelectorPress}
-          >
-            {displayLabel}
-          </Button>
+          <XStack alignItems="center" gap="$1.5">
+            <Button
+              testID={AccountSelectorTestIDs.trigger}
+              variant="tertiary"
+              iconAfter={
+                isTriggerDisabled ? undefined : 'ChevronDownSmallOutline'
+              }
+              iconAfterProps={TERTIARY_TRIGGER_CHEVRON_PROPS}
+              disabled={isTriggerDisabled}
+              textEllipsis
+              alignSelf="flex-start"
+              flexShrink={1}
+              maxWidth="100%"
+              mx={0}
+              pr="$0.5"
+              hitSlop={TERTIARY_TRIGGER_HIT_SLOP}
+              onPress={handleAccountSelectorPress}
+            >
+              {displayLabel}
+            </Button>
+            {disconnectedBadge}
+          </XStack>
         </Stack>
       );
     }
@@ -245,24 +305,27 @@ export function AccountSelectorTriggerBase({
           flex={alignChevronToEnd || !platformEnv.isNative ? 1 : undefined}
         >
           {horizontalLayout ? (
-            <SizableText
-              size={showWalletName ? '$bodyMdMedium' : '$bodyLgMedium'}
-              $gtMd={{
-                size: '$bodyMdMedium',
-              }}
-              color="$text"
-              $gtXl={{
-                maxWidth: '$56',
-              }}
-              numberOfLines={1}
-              flexShrink={1}
-              maxWidth="$40"
-              testID={AccountSelectorTestIDs.triggerAccountName}
-            >
-              {showWalletName
-                ? `${walletName} / ${displayLabel}`
-                : displayLabel}
-            </SizableText>
+            <XStack alignItems="center" gap="$1.5" flexShrink={1} minWidth={0}>
+              <SizableText
+                size={showWalletName ? '$bodyMdMedium' : '$bodyLgMedium'}
+                $gtMd={{
+                  size: '$bodyMdMedium',
+                }}
+                color="$text"
+                $gtXl={{
+                  maxWidth: '$56',
+                }}
+                numberOfLines={1}
+                flexShrink={1}
+                maxWidth="$40"
+                testID={AccountSelectorTestIDs.triggerAccountName}
+              >
+                {showWalletName
+                  ? `${walletName} / ${displayLabel}`
+                  : displayLabel}
+              </SizableText>
+              {disconnectedBadge}
+            </XStack>
           ) : (
             <>
               <SizableText
@@ -273,14 +336,22 @@ export function AccountSelectorTriggerBase({
               >
                 {walletName}
               </SizableText>
-              <SizableText
-                size="$bodyMd"
-                numberOfLines={horizontalLayout ? undefined : 1}
+              <XStack
+                alignItems="center"
+                gap="$1.5"
                 flexShrink={1}
-                testID={AccountSelectorTestIDs.triggerAccountName}
+                minWidth={0}
               >
-                {displayLabel}
-              </SizableText>
+                <SizableText
+                  size="$bodyMd"
+                  numberOfLines={horizontalLayout ? undefined : 1}
+                  flexShrink={1}
+                  testID={AccountSelectorTestIDs.triggerAccountName}
+                >
+                  {displayLabel}
+                </SizableText>
+                {disconnectedBadge}
+              </XStack>
             </>
           )}
         </Stack>
@@ -295,6 +366,7 @@ export function AccountSelectorTriggerBase({
     containerProps,
     dbAccount,
     desktopHeader,
+    disconnectedLabel,
     displayLabel,
     handleAccountSelectorPress,
     horizontalLayout,
