@@ -49,6 +49,10 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useTokenApproveAllowance', () => ({
   useTokenApproveAllowance: () => ({}),
 }));
+// The wallet's balance comes with the request here, so nothing is fetched.
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: () => ({ isLoading: false }),
+}));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: { serviceSend: { updateUnsignedTx: jest.fn() } },
@@ -58,12 +62,14 @@ jest.mock('../SignatureConfirmPage/SignatureConfirmMenu', () => ({}));
 jest.mock('../SignatureConfirmPage/SignatureConfirmRow', () => ({
   SignatureConfirmChoice: ({
     label,
+    isSelected,
     onPress,
   }: {
     label: string;
+    isSelected: boolean;
     onPress: () => void;
   }) => (
-    <button type="button" onClick={onPress}>
+    <button type="button" aria-pressed={isSelected} onClick={onPress}>
       {label}
     </button>
   ),
@@ -150,6 +156,95 @@ it('takes one amount at a time', async () => {
   expect(service.updateUnsignedTx.mock.calls).toHaveLength(1);
   await act(async () => pending.resolve(edited));
   expect(store.get(unsignedTxsAtom())).toEqual([edited]);
+});
+
+describe('wallet balance', () => {
+  const BALANCE = ETranslations.global_wallet_balance;
+  const open = (
+    overrides: Partial<IDisplayComponentApprove>,
+    swapNeed?: string,
+  ) => {
+    const store = createStore();
+    store.set(unsignedTxsAtom(), [asked]);
+    store.set(decodedTxsInitAtom(), true);
+    store.set(tokenApproveInfoAtom(), {
+      originalAllowance: '1',
+      originalIsUnlimited: false,
+    });
+    const onClose = jest.fn();
+    render(
+      <ProviderJotaiContextSignatureConfirm store={store}>
+        <ApprovalAmountChoices
+          accountId="test"
+          networkId="evm--1"
+          approval={{ ...approval, ...overrides }}
+          swapNeed={swapNeed}
+          onClose={onClose}
+          onOpenCustom={jest.fn()}
+        />
+      </ProviderJotaiContextSignatureConfirm>,
+    );
+    return { onClose };
+  };
+
+  it('is one more amount to pick, setting what the wallet holds', () => {
+    service.updateUnsignedTx.mockReturnValueOnce(new Promise(() => {}));
+    const { onClose } = open({ balanceParsed: '3' });
+
+    fireEvent.click(screen.getByText(BALANCE));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(service.updateUnsignedTx.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          tokenApproveInfo: {
+            allowance: '3',
+            isUnlimited: false,
+            approveType: EApproveType.Approve,
+          },
+        }),
+      ],
+    ]);
+  });
+
+  it('is the one picked while the request carries the balance', () => {
+    open({ balanceParsed: '3', amountParsed: '3' });
+    expect(screen.getByText(BALANCE).getAttribute('aria-pressed')).toBe('true');
+    expect(
+      screen
+        .getByText(ETranslations.content__custom)
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+  });
+
+  it.each([
+    ['nothing is held', { balanceParsed: '0' }],
+    ['the site asked for that amount', { balanceParsed: '1' }],
+    ['the hold would turn unlimited', { balanceParsed: '10000000000000' }],
+    [
+      'an increase adds rather than sets',
+      { balanceParsed: '3', approveType: EApproveType.IncreaseAllowance },
+    ],
+  ])('is left out when %s', (_, overrides) => {
+    open(overrides);
+    expect(screen.queryByText(BALANCE)).toBeNull();
+  });
+
+  it('comes after a swap’s own amounts, ahead of Custom', () => {
+    open({ balanceParsed: '6' }, '4');
+    expect(screen.getAllByRole('button').map((row) => row.textContent)).toEqual(
+      [
+        ETranslations.swap_page_provider_approve_amount_un_limit,
+        ETranslations.tx_confirm_approval_this_swap_only__title,
+        BALANCE,
+        ETranslations.content__custom,
+      ],
+    );
+  });
+
+  it('is left out below what a swap uses', () => {
+    open({ balanceParsed: '3' }, '4');
+    expect(screen.queryByText(BALANCE)).toBeNull();
+  });
 });
 
 describe('the custom amount', () => {
