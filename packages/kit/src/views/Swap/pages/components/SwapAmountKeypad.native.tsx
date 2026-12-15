@@ -18,7 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
-import { YStack } from '@onekeyhq/components';
+import { XStack, YStack } from '@onekeyhq/components';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
@@ -38,8 +38,14 @@ import {
   useSwapAmountKeypadSelector,
   useSwapAmountKeypadStore,
 } from './SwapAmountKeypadContext';
+import {
+  SWAP_TWO_PANE_GAP,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from './SwapTwoPane';
 
 import type { ISwapAmountKeypadProps } from './SwapAmountKeypad';
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { KeyboardEvent } from 'react-native';
 
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
@@ -97,9 +103,7 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   slotAction: ReactNode;
   bottomInset: number;
   pane?: { x: number; width: number };
-  // Where the moved button sits in the slot: over the form's column beside
-  // a second pane, else across the page with its padding
-  slotColumn?: { x: number; width: number };
+  slotPane?: ISwapFormPane;
 };
 
 function SwapAmountKeypadPanel({
@@ -116,7 +120,7 @@ function SwapAmountKeypadPanel({
   slotAction,
   bottomInset,
   pane,
-  slotColumn,
+  slotPane,
 }: ISwapAmountKeypadPanelProps) {
   const reduceMotion = useReducedMotion();
   const panelHeight = useSharedValue(0);
@@ -185,13 +189,11 @@ function SwapAmountKeypadPanel({
               compact
               showAction={Boolean(slotAction)}
               action={
-                slotColumn ? (
-                  <YStack ml={slotColumn.x} width={slotColumn.width}>
-                    {slotAction}
-                  </YStack>
-                ) : (
-                  <YStack px="$5">{slotAction}</YStack>
-                )
+                // Laid out like the page's own row, to end where the form does
+                <XStack px="$5" columnGap={SWAP_TWO_PANE_GAP}>
+                  <SwapTwoPaneForm>{slotAction}</SwapTwoPaneForm>
+                  {slotPane ? <SwapTwoPaneSide pane={slotPane} /> : null}
+                </XStack>
               }
               shortcuts={QUICK_STAGES.map((stage) => (
                 <AmountKeypadShortcut
@@ -321,7 +323,7 @@ export function SwapAmountKeypad({
   );
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
-  const { paneX, paneWidth, slotX, slotWidth } = fit;
+  const { paneX, paneWidth, slotPane } = fit;
   // Asked again as the keypad rises and as the page's column moves (an iPad
   // turning), so the offset matches the sheet as it is now
   useEffect(() => {
@@ -344,7 +346,7 @@ export function SwapAmountKeypad({
         slotAction={slotAction}
         bottomInset={bottomInset}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
-        slotColumn={slotWidth ? { x: slotX ?? 0, width: slotWidth } : undefined}
+        slotPane={slotPane}
       />,
     );
   }, [
@@ -358,8 +360,7 @@ export function SwapAmountKeypad({
     paneWindowX,
     rowHeight,
     slotAction,
-    slotWidth,
-    slotX,
+    slotPane,
     stagesDisabled,
     tokenSymbol,
     value,

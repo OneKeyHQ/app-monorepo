@@ -29,7 +29,6 @@ import SwapOrderTypeSelect from '../../components/SwapOrderTypeSelect';
 import SwapProviderListPanel from '../../components/SwapProviderListPanel';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
-import { isProviderListBesideForm } from '../../utils/swapTradePaneLayout';
 
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
@@ -44,34 +43,17 @@ import SwapQuoteInput from './SwapQuoteInput';
 import SwapQuoteResult from './SwapQuoteResult';
 import { SwapQuoteStockMarketStatusAlert } from './SwapQuoteStockMarketStatusAlert';
 import SwapTipsContainer from './SwapTipsContainer';
+import {
+  SWAP_TWO_PANE_GAP,
+  SWAP_TWO_PANE_MIN_ROW_WIDTH,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from './SwapTwoPane';
 
 import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { LayoutChangeEvent } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
-
-// Width of the form beside the provider panel. It equals the form's width on
-// a foldable iPhone's folded screen (466pt screen, 84pt tab bar, 20pt page
-// padding on each side), so the form keeps its size when the device unfolds
-// and nothing inside it shifts.
-export const SWAP_TWO_PANE_FORM_WIDTH = 342;
-// The $5 gap between the form and the panel, in points.
-export const SWAP_TWO_PANE_GAP = 20;
-// Narrowest width the panel is shown at. A row without room for it beside the
-// form hides it.
-export const SWAP_TWO_PANE_MIN_PANEL_WIDTH = 340;
-// Share of a row's free space the form and the panel take. Beside the panel
-// the form's share rounds to nothing, so it keeps its width; alone on its
-// line it takes the whole line, as it does on a phone.
-export const SWAP_TWO_PANE_FORM_GROW = 1;
-export const SWAP_TWO_PANE_PANEL_GROW = 100_000;
-// Width of a hidden pane: wider than any row, so it wraps onto a line of its
-// own under the form and leaves the form the whole row.
-// A pane that hides and shows on rotation sets its size with `width`, not
-// `flexBasis`: Yoga keeps the flex basis it computed for a laid out node and
-// Fabric does not clear it when only the flexBasis value changes, so the pane
-// would keep its old place after the window rotates. A `width` is read again
-// on every layout.
-export const SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH = 100_000;
 
 interface ISwapSwapMbContainerProps {
   pageType: EPageType;
@@ -111,19 +93,10 @@ interface ISwapSwapMbContainerProps {
   isWrapped?: boolean;
   /** A swap opened for one job has no Limit to switch to. */
   hideOrderTypeSelect?: boolean;
-  // Devices whose screen can become wide (a foldable): when the row is wide
-  // enough, the quote providers sit beside the form instead of behind a modal
-  // and the positions list spans the page below both.
-  providerPanelCapable?: boolean;
-  // The panel stays mounted but wraps under the form with no height, so the
-  // form fills the row (an upright iPad, wide enough for both).
-  providerPanelHidden?: boolean;
-  // The form and the panel share the row evenly (iPad) instead of the form
-  // keeping its folded-screen width.
-  evenPanes?: boolean;
-  // The header sits above the form only, this tall, so the panel starts at
-  // the top of the page (an iPad in landscape).
-  formTopInset?: number;
+  // Devices whose screen can become wide (a foldable, an iPad): when the row is
+  // wide enough, the quote providers sit beside the form instead of behind a
+  // modal and the positions list spans the page below both.
+  pane?: ISwapFormPane;
   autoFocusFromInput?: boolean;
 }
 
@@ -155,10 +128,7 @@ const SwapSwapMbContainer = ({
   showThirdPartyNotice,
   isWrapped,
   hideOrderTypeSelect,
-  providerPanelCapable,
-  providerPanelHidden,
-  evenPanes,
-  formTopInset,
+  pane,
   autoFocusFromInput,
 }: ISwapSwapMbContainerProps) => {
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -169,23 +139,13 @@ const SwapSwapMbContainer = ({
   const [panelBeside, setPanelBeside] = useState(false);
   const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
     setPanelBeside(
-      event.nativeEvent.layout.width >=
-        SWAP_TWO_PANE_FORM_WIDTH +
-          SWAP_TWO_PANE_GAP +
-          SWAP_TWO_PANE_MIN_PANEL_WIDTH,
+      event.nativeEvent.layout.width >= SWAP_TWO_PANE_MIN_ROW_WIDTH,
     );
   }, []);
-  const panelVisible = panelBeside && !providerPanelHidden;
-  const showProviderPanel = !!providerPanelCapable && panelVisible;
+  const showPane = !!pane && !pane.isHidden && panelBeside;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
-  // The pay amount's keypad spans this page's column; beside the panel on an
-  // iPad, a button that moves over the keys keeps to the form's
-  const {
-    pageRef: paneRef,
-    formRef,
-    measurePane,
-  } = useSwapAmountKeypadPane(!!evenPanes && panelVisible);
+  const { pageRef: paneRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -206,6 +166,7 @@ const SwapSwapMbContainer = ({
     },
     [onTokenPress],
   );
+  const tips = <SwapTipsContainer pageType={swapTipsPageType} />;
   const formContent = (
     <>
       {hideOrderTypeSelect ? null : <SwapOrderTypeSelect pageType={pageType} />}
@@ -227,14 +188,10 @@ const SwapSwapMbContainer = ({
       <SwapQuoteResult
         hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
-        // The panel beside the form already lists the providers.
+        // The panel beside the form already lists the providers. Beside Limit
+        // it shows the orders instead.
         onOpenProviderList={
-          isProviderListBesideForm({
-            panelShown: showProviderPanel,
-            swapTypeSwitch,
-          })
-            ? undefined
-            : onOpenProviderList
+          showPane && !isLimitMode ? undefined : onOpenProviderList
         }
         quoteResult={quoteResult}
       />
@@ -272,7 +229,7 @@ const SwapSwapMbContainer = ({
       contentContainerStyle={{ paddingBottom: tabBarHeight }}
       bottomOffset={bottomOffset}
     >
-      {formTopInset ? null : <SwapTipsContainer pageType={swapTipsPageType} />}
+      {pane?.topInset ? null : tips}
       <YStack
         pt="$2.5"
         px="$5"
@@ -284,7 +241,7 @@ const SwapSwapMbContainer = ({
         }}
         pb="$5"
       >
-        {providerPanelCapable ? (
+        {pane ? (
           // One wrapping row decides the layout, so it is right in the very
           // frame the screen changes. The form and the panel ask for more
           // than a narrow row has, so there the panel wraps onto a line of
@@ -297,38 +254,15 @@ const SwapSwapMbContainer = ({
             columnGap={SWAP_TWO_PANE_GAP}
             onLayout={handleRowLayout}
           >
-            <YStack
-              ref={formRef}
-              onLayout={measurePane}
-              flexGrow={SWAP_TWO_PANE_FORM_GROW}
-              flexShrink={1}
-              flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
-              minWidth={0}
-              pt={formTopInset ?? 0}
-              gap="$5"
-            >
-              {formTopInset ? (
-                <SwapTipsContainer pageType={swapTipsPageType} />
-              ) : null}
+            <SwapTwoPaneForm pt={pane.topInset} gap="$5">
+              {pane.topInset ? tips : null}
               {formContent}
-            </YStack>
+            </SwapTwoPaneForm>
             {/* The slot has no height of its own, so the form alone sets
                 the line height and the panel matches it and scrolls inside.
                 The panel stays mounted while hidden, so unfolding fades it
                 in without a mount delay. */}
-            <YStack
-              flexGrow={
-                evenPanes ? SWAP_TWO_PANE_FORM_GROW : SWAP_TWO_PANE_PANEL_GROW
-              }
-              flexShrink={1}
-              width={
-                providerPanelHidden
-                  ? SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH
-                  : SWAP_TWO_PANE_MIN_PANEL_WIDTH
-              }
-              minWidth={0}
-              overflow="hidden"
-            >
+            <SwapTwoPaneSide pane={pane} overflow="hidden">
               <YStack
                 collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 position="absolute"
@@ -336,33 +270,33 @@ const SwapSwapMbContainer = ({
                 bottom={0}
                 left={0}
                 right={0}
-                opacity={panelVisible ? 1 : 0}
-                pointerEvents={panelVisible ? 'auto' : 'none'}
+                opacity={showPane ? 1 : 0}
+                pointerEvents={showPane ? 'auto' : 'none'}
                 transition="quick"
                 animateOnly={ANIMATE_ONLY_OPACITY}
               >
                 {isLimitMode ? (
                   <LimitDesktopOrderPanel
                     onOpenOrdersClick={onOpenOrdersClick}
-                    borderless={!!formTopInset}
+                    borderless={!!pane.topInset}
                   />
                 ) : (
                   <SwapProviderListPanel
                     compact
-                    borderless={!!formTopInset}
+                    borderless={!!pane.topInset}
                     refreshAction={refreshAction}
                     hasXmrQuoteAddresses={hasXmrQuoteAddresses}
                   />
                 )}
               </YStack>
-            </YStack>
+            </SwapTwoPaneSide>
           </XStack>
         ) : (
           formContent
         )}
         {/* Phones hide the positions list once an amount is entered. Foldable
             phones keep it in both postures, so folding does not drop it. */}
-        {platformEnv.isNative && (providerPanelCapable || !fromTokenAmountValue)
+        {platformEnv.isNative && (pane || !fromTokenAmountValue)
           ? proTabList
           : null}
       </YStack>

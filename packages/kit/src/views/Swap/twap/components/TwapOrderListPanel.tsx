@@ -23,8 +23,8 @@ import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import {
+  SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
-  SWAP_PANE_CARD_SHADOW_NATIVE_STYLE,
 } from '../../utils/swapDesktopCardShadow';
 import {
   formatTwapAtomAmount,
@@ -412,7 +412,6 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   warningsByOrderId,
   onOrderPress,
   defaultTab = 'open',
-  fillHeight,
   borderless,
 }: {
   openOrders: ISwapTwapLocalOrder[];
@@ -420,11 +419,9 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   defaultTab?: ITwapOrderPanelTab;
-  // Take the height of the slot it sits in (beside the form on a landscape
-  // iPad) instead of sizing to its own bounds.
-  fillHeight?: boolean;
-  // No border or padding: the tabs and orders line up with the page's
-  // columns and the tabs sit level with the page's own (an iPad in landscape).
+  // Beside the form on a landscape iPad. No border or padding: the tabs and
+  // orders line up with the page's columns and the tabs sit level with the
+  // page's own. It takes the height of its slot instead of its own bounds.
   borderless?: boolean;
 }) {
   const intl = useIntl();
@@ -458,12 +455,12 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
       borderRadius="$5"
       borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
-      flex={fillHeight ? 1 : undefined}
+      flex={borderless ? 1 : undefined}
       minHeight={362}
-      maxHeight={fillHeight ? undefined : 654}
+      maxHeight={borderless ? undefined : 654}
       elevationAndroid="$1"
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
-      style={SWAP_PANE_CARD_SHADOW_NATIVE_STYLE}
+      style={borderless ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
     >
       <XStack gap="$1" alignItems="center">
         <TabPill

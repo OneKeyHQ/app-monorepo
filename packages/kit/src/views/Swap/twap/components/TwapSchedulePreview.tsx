@@ -15,8 +15,8 @@ import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
-  SWAP_PANE_CARD_SHADOW_NATIVE_STYLE,
 } from '../../utils/swapDesktopCardShadow';
 import {
   buildTwapSchedulePreviewRows,
@@ -135,7 +135,9 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
       overflow="hidden"
       elevationAndroid="$1"
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
-      style={SWAP_PANE_CARD_SHADOW_NATIVE_STYLE}
+      style={
+        props.borderless ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE
+      }
     >
       <XStack
         px={props.borderless ? '$0' : '$5'}

@@ -28324,6 +28324,7 @@
     "packages/kit/src/views/Swap/pages/components/SwapSwapMbContainer.tsx": 13088,
     "packages/kit/src/views/Swap/pages/components/SwapTipsContainer.tsx": 9132,
     "packages/kit/src/views/Swap/pages/components/SwapTipsContainer.utils.ts": 17985,
+    "packages/kit/src/views/Swap/pages/components/SwapTwoPane.tsx": 19919,
     "packages/kit/src/views/Swap/pages/components/SwapXmrPrivacyNotice.tsx": 21980,
     "packages/kit/src/views/Swap/pages/components/swapHeaderMarketDetail.ts": 15542,
     "packages/kit/src/views/Swap/pages/components/useStockEstimatedReceiveModel.ts": 9245,

@@ -1,118 +1,79 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
-export type ISwapTradePaneLayout = {
-  // The page keeps one wrapper in every posture, so turning or folding the
-  // device never remounts the form.
-  usesFoldableWrapper: boolean;
-  // Provider list (Swap, Bridge) or limit orders (Limit) beside the form.
-  providerPane: boolean;
-  // Price chart beside the Stocks ticket.
-  chartPane: boolean;
-  // Schedule preview or orders beside the TWAP form.
-  twapPane: boolean;
-  // The pane above stays mounted but is hidden and the form fills the page,
-  // as on an upright iPad, so turning it never swaps the form's parent.
-  hideSecondPane: boolean;
-  // With no pane beside it the form is capped and centered (foldable
-  // iPhones only).
-  capSinglePane: boolean;
-  // The form and its pane share the row evenly (iPad). A foldable iPhone's
-  // form keeps its folded-screen width instead, so unfolding never resizes it.
-  evenPanes: boolean;
+// The detail a trade tab shows beside its form: the providers (Swap, Bridge),
+// the orders (Limit), the price chart (Stocks), or the schedule preview or
+// orders (TWAP).
+export type ISwapFormPane = {
+  // Stays mounted but wraps under the form with no height, so the form fills
+  // the row and turning an iPad upright never swaps the form's parent.
+  isHidden: boolean;
+  // Shares the row evenly with the form (iPad). A foldable iPhone's form keeps
+  // its folded-screen width instead, so unfolding never resizes it.
+  isEven: boolean;
+  // The page's header sits above the form only, this tall, so the pane starts
+  // at the top of the page, level with the tabs (an iPad in landscape).
+  topInset: number;
 };
 
-const NO_PANES: ISwapTradePaneLayout = {
-  usesFoldableWrapper: false,
-  providerPane: false,
-  chartPane: false,
-  twapPane: false,
-  hideSecondPane: false,
-  capSinglePane: false,
-  evenPanes: false,
+export const SWAP_HEADER_ROW_HEIGHT = 56;
+// The page's $2 gap between the header and the content, in points.
+const SWAP_HEADER_CONTENT_GAP = 8;
+
+// Constants, so a container given one does not render again for it.
+const FOLDABLE_PANE = { isHidden: false, isEven: false, topInset: 0 };
+const IPAD_PANE = {
+  isHidden: false,
+  isEven: true,
+  topInset: SWAP_HEADER_ROW_HEIGHT + SWAP_HEADER_CONTENT_GAP,
 };
+// Pro mode has no pane for the header to make room for.
+const IPAD_PRO_PANE = { ...IPAD_PANE, topInset: 0 };
+export const HIDDEN_PANE = { ...IPAD_PRO_PANE, isHidden: true };
+
+const FOLDABLE_PANE_TABS = new Set([
+  ESwapTabSwitchType.SWAP,
+  ESwapTabSwitchType.BRIDGE,
+  ESwapTabSwitchType.STOCK,
+]);
+
+function getSwapFormPane({
+  isTwoColumnWindow,
+  swapTypeSwitch,
+  focusSwapPro,
+}: {
+  isTwoColumnWindow: boolean;
+  swapTypeSwitch: ESwapTabSwitchType;
+  focusSwapPro: boolean;
+}): ISwapFormPane | undefined {
+  if (platformEnv.isNativeIOSPad) {
+    if (!isTwoColumnWindow) return HIDDEN_PANE;
+    return focusSwapPro ? IPAD_PRO_PANE : IPAD_PANE;
+  }
+  return FOLDABLE_PANE_TABS.has(swapTypeSwitch) ? FOLDABLE_PANE : undefined;
+}
 
 export function getSwapTradePaneLayout({
   isFoldableIPhone,
-  isIPad,
-  isTwoColumnWindow,
   isStandalonePage,
-  swapTypeSwitch,
   foldablePhoneWidth,
-}: {
+  ...page
+}: Parameters<typeof getSwapFormPane>[0] & {
   isFoldableIPhone: boolean;
-  isIPad: boolean;
-  isTwoColumnWindow: boolean;
   // Not a modal, not a panel embedded in a Market detail page.
   isStandalonePage: boolean;
-  swapTypeSwitch: ESwapTabSwitchType;
   // A foldable turned upright: wider than the cap, too narrow for two panes.
   foldablePhoneWidth: boolean;
-}): ISwapTradePaneLayout {
-  if (!isStandalonePage) {
-    return NO_PANES;
-  }
-  if (isIPad) {
-    return {
-      usesFoldableWrapper: true,
-      providerPane:
-        swapTypeSwitch === ESwapTabSwitchType.SWAP ||
-        swapTypeSwitch === ESwapTabSwitchType.BRIDGE ||
-        swapTypeSwitch === ESwapTabSwitchType.LIMIT,
-      chartPane: swapTypeSwitch === ESwapTabSwitchType.STOCK,
-      twapPane: swapTypeSwitch === ESwapTabSwitchType.TWAP,
-      hideSecondPane: !isTwoColumnWindow,
-      capSinglePane: false,
-      evenPanes: true,
-    };
-  }
-  if (isFoldableIPhone) {
-    const providerPane =
-      swapTypeSwitch === ESwapTabSwitchType.SWAP ||
-      swapTypeSwitch === ESwapTabSwitchType.BRIDGE;
-    const chartPane = swapTypeSwitch === ESwapTabSwitchType.STOCK;
-    return {
-      usesFoldableWrapper: true,
-      providerPane,
-      chartPane,
-      twapPane: false,
-      hideSecondPane: false,
-      capSinglePane: !providerPane && !chartPane && !foldablePhoneWidth,
-      evenPanes: false,
-    };
-  }
-  return NO_PANES;
-}
-
-// Limit shows its orders in the panel beside the form, not the providers, so
-// only Swap and Bridge can drop the quote row's own provider list.
-export function isProviderListBesideForm({
-  panelShown,
-  swapTypeSwitch,
-}: {
-  panelShown: boolean;
-  swapTypeSwitch: ESwapTabSwitchType;
-}): boolean {
-  return (
-    panelShown &&
-    (swapTypeSwitch === ESwapTabSwitchType.SWAP ||
-      swapTypeSwitch === ESwapTabSwitchType.BRIDGE)
-  );
-}
-
-// On an iPad in landscape the tab row keeps to the form's column, so the pane
-// beside the form starts at the top of the page, level with the tabs. Pro mode
-// has no pane, and a hidden pane leaves the form the whole page.
-export function isSwapHeaderBesidePane({
-  layout,
-  focusSwapPro,
-}: {
-  layout: ISwapTradePaneLayout;
-  focusSwapPro: boolean;
-}): boolean {
-  return (
-    layout.evenPanes &&
-    !layout.hideSecondPane &&
-    !focusSwapPro &&
-    (layout.providerPane || layout.chartPane || layout.twapPane)
-  );
+}) {
+  // The page keeps one wrapper in every posture, so turning or folding the
+  // device never remounts the form.
+  const usesPaneWrapper =
+    isStandalonePage && (!!platformEnv.isNativeIOSPad || isFoldableIPhone);
+  const pane = usesPaneWrapper ? getSwapFormPane(page) : undefined;
+  return {
+    usesPaneWrapper,
+    pane,
+    // With no pane beside it the form is capped and centered.
+    capSinglePane: usesPaneWrapper && !pane && !foldablePhoneWidth,
+  };
 }

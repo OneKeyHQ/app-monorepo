@@ -53,15 +53,12 @@ import SwapHeaderRightActionContainer from '../pages/components/SwapHeaderRightA
 import { useSwapHistoryScrollToTop } from '../pages/components/SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from '../pages/components/SwapProTabListContainer';
 import SwapQuoteInput from '../pages/components/SwapQuoteInput';
-import {
-  SWAP_TWO_PANE_FORM_GROW,
-  SWAP_TWO_PANE_FORM_WIDTH,
-  SWAP_TWO_PANE_GAP,
-  SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH,
-  SWAP_TWO_PANE_MIN_PANEL_WIDTH,
-  SWAP_TWO_PANE_PANEL_GROW,
-} from '../pages/components/SwapSwapMbContainer';
 import SwapTipsContainer from '../pages/components/SwapTipsContainer';
+import {
+  SWAP_TWO_PANE_GAP,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from '../pages/components/SwapTwoPane';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
@@ -81,6 +78,7 @@ import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
 import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
 import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
 
+import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
 import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -105,15 +103,7 @@ interface ISwapTwapContainerProps {
   showThirdPartyNotice?: boolean;
   // A landscape iPad shows the schedule preview or the orders beside the
   // form, as desktop does, laid out like the swap form's provider panel.
-  twoPaneCapable?: boolean;
-  // The side pane wraps under the form with no content, so the form fills
-  // the page (an upright iPad). The form keeps its parent either way.
-  twoPaneHidden?: boolean;
-  // The form and the side pane share the row evenly (iPad).
-  evenPanes?: boolean;
-  // The header sits above the form only, this tall, so the side pane starts
-  // at the top of the page (an iPad in landscape).
-  formTopInset?: number;
+  pane?: ISwapFormPane;
 }
 
 const SwapTwapContainer = memo(function SwapTwapContainer({
@@ -133,10 +123,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   hideSwapTips,
   autoFocusFromInput,
   showThirdPartyNotice,
-  twoPaneCapable,
-  twoPaneHidden,
-  evenPanes,
-  formTopInset,
+  pane,
 }: ISwapTwapContainerProps) {
   const intl = useIntl();
   const { gtLg } = useMedia();
@@ -146,16 +133,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const desktopScrollViewRef = useRef<ScrollViewInstance>(null);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const tabBarOffset = useScrollContentTabBarOffset();
-  // The pay amount's keypad spans this page's column; beside the side pane on
-  // an iPad, a button that moves over the keys keeps to the form's
-  const {
-    hasKeypad,
-    pageRef: keypadPageRef,
-    formRef: keypadFormRef,
-    measurePane,
-  } = useSwapAmountKeypadPane(
-    !!evenPanes && !!twoPaneCapable && !twoPaneHidden,
-  );
+  const { hasKeypad, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [forceOrdersPanel, setForceOrdersPanel] = useState(false);
@@ -504,8 +482,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     );
   }
 
-  const twoPaneShown = !!twoPaneCapable && !twoPaneHidden;
-  const mobileFormControls = renderFormControls(!twoPaneShown);
+  const isBesidePane = !!pane && !pane.isHidden;
+  const mobileFormControls = renderFormControls(!isBesidePane);
+  const tips = hideSwapTips ? null : <SwapTipsContainer pageType={pageType} />;
 
   const page = (
     <Keyboard.AwareScrollView
@@ -514,9 +493,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       ref={scrollViewRef}
       bottomOffset={bottomOffset}
     >
-      {hideSwapTips || formTopInset ? null : (
-        <SwapTipsContainer pageType={pageType} />
-      )}
+      {pane?.topInset ? null : tips}
       {headerContent && !hasExternalHeader ? (
         <YStack pt="$8" pb="$4">
           {headerContent}
@@ -529,7 +506,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         pb={platformEnv.isNative ? tabBarOffset : '$5'}
         gap="$4"
         width="100%"
-        maxWidth={twoPaneCapable ? undefined : 520}
+        maxWidth={pane ? undefined : 520}
         alignSelf="center"
       >
         {pageType === EPageType.modal && !platformEnv.isNative ? (
@@ -547,39 +524,17 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           </XStack>
         ) : null}
 
-        {twoPaneCapable ? (
+        {pane ? (
           <XStack flexWrap="wrap" columnGap={SWAP_TWO_PANE_GAP}>
-            <YStack
-              ref={keypadFormRef}
-              onLayout={measurePane}
-              flexGrow={SWAP_TWO_PANE_FORM_GROW}
-              flexShrink={1}
-              flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
-              minWidth={0}
-              pt={formTopInset ?? 0}
-              gap="$4"
-            >
-              {formTopInset && !hideSwapTips ? (
-                <SwapTipsContainer pageType={pageType} />
-              ) : null}
+            <SwapTwoPaneForm pt={pane.topInset} gap="$4">
+              {pane.topInset ? tips : null}
               {mobileFormControls}
               {thirdPartyNotice}
-            </YStack>
-            <YStack
-              flexGrow={
-                evenPanes ? SWAP_TWO_PANE_FORM_GROW : SWAP_TWO_PANE_PANEL_GROW
-              }
-              flexShrink={1}
-              width={
-                twoPaneHidden
-                  ? SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH
-                  : SWAP_TWO_PANE_MIN_PANEL_WIDTH
-              }
-              minWidth={0}
-            >
-              {twoPaneShown && hasPositiveAmount ? (
+            </SwapTwoPaneForm>
+            <SwapTwoPaneSide pane={pane}>
+              {isBesidePane && hasPositiveAmount ? (
                 <TwapSchedulePreviewCard
-                  borderless={!!formTopInset}
+                  borderless
                   fromToken={fromToken}
                   toToken={toToken}
                   fromAmount={fromAmount}
@@ -592,7 +547,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
               ) : null}
               {/* The orders panel matches the form's height and scrolls
                   inside, as the swap form's provider panel does. */}
-              {twoPaneShown && !hasPositiveAmount ? (
+              {isBesidePane && !hasPositiveAmount ? (
                 <YStack
                   position="absolute"
                   top={0}
@@ -605,18 +560,17 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                     historyOrders={historyOrders}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
-                    fillHeight
-                    borderless={!!formTopInset}
+                    borderless
                   />
                 </YStack>
               ) : null}
-            </YStack>
+            </SwapTwoPaneSide>
           </XStack>
         ) : (
           mobileFormControls
         )}
 
-        {platformEnv.isNative && !hasPositiveAmount && !twoPaneShown ? (
+        {platformEnv.isNative && !hasPositiveAmount && !isBesidePane ? (
           <YStack pt="$2">
             <SwapProTabListContainer
               onTokenPress={onTokenPress}
@@ -645,13 +599,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           </YStack>
         ) : null}
 
-        {twoPaneCapable ? null : thirdPartyNotice}
+        {pane ? null : thirdPartyNotice}
       </YStack>
     </Keyboard.AwareScrollView>
   );
   if (!hasKeypad) return page;
   return (
-    <YStack flex={1} ref={keypadPageRef} onLayout={measurePane}>
+    <YStack flex={1} ref={pageRef} onLayout={measurePane}>
       {page}
     </YStack>
   );

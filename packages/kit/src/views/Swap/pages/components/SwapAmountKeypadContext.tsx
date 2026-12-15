@@ -14,6 +14,7 @@ import type { IElement } from '@onekeyhq/components';
 import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { GestureResponderEvent } from 'react-native';
 
 // What the page's parts tell the pay amount's in-app keypad
@@ -24,10 +25,9 @@ export type ISwapAmountKeypadState = {
   // The page's column on screen, which the keypad spans
   paneX?: number;
   paneWidth?: number;
-  // Beside a second pane (an iPad in landscape), where in the keypad's slot
-  // the button sits when it has to move there: over the form's column
-  slotX?: number;
-  slotWidth?: number;
+  // The pane beside the form (an iPad in landscape): a button that has to move
+  // over the keys stays over the form's column
+  slotPane?: ISwapFormPane;
   slotAction: ReactNode;
   // The button has something to say: an amount is typed, or it acts
   // (Deposit to Trade) rather than asking for one
@@ -116,55 +116,24 @@ export function useSwapAmountKeypadStore() {
   return useContext(SwapAmountKeypadContext);
 }
 
-// Where the form's column sits within the page the keypad spans.
-export function toSwapAmountKeypadSlotColumn({
-  form,
-  page,
-}: {
-  form: { x: number; width: number };
-  page: { x: number };
-}): Pick<ISwapAmountKeypadState, 'slotX' | 'slotWidth'> {
-  return {
-    slotX: Math.round(form.x - page.x),
-    slotWidth: Math.round(form.width),
-  };
-}
-
-// Tells the keypad the page's column, which its keys span. Beside a second
-// pane (an iPad in landscape) it also tells the form's column, so a button
-// that has to move over the keys stays over the form instead of the pane.
-export function useSwapAmountKeypadPane(besideSecondPane: boolean) {
+// Tells the keypad the page's column, which its keys span, and the pane beside
+// the form.
+export function useSwapAmountKeypadPane(pane: ISwapFormPane | undefined) {
   const store = useSwapAmountKeypadStore();
   const pageRef = useRef<IElement | null>(null);
-  const formRef = useRef<IElement | null>(null);
   const measurePane = useCallback(() => {
-    pageRef.current?.measureInWindow((pageX, _pageY, pageWidth) => {
-      const pane = {
-        paneX: Math.round(pageX),
-        paneWidth: Math.round(pageWidth),
-      };
-      const form = besideSecondPane ? formRef.current : null;
-      if (!form) {
-        store?.setState({ ...pane, slotX: undefined, slotWidth: undefined });
-        return;
-      }
-      form.measureInWindow((formX, _formY, formWidth) => {
-        store?.setState({
-          ...pane,
-          ...toSwapAmountKeypadSlotColumn({
-            form: { x: formX, width: formWidth },
-            page: { x: pageX },
-          }),
-        });
+    pageRef.current?.measureInWindow((x, _y, width) => {
+      store?.setState({
+        paneX: Math.round(x),
+        paneWidth: Math.round(width),
       });
     });
-  }, [besideSecondPane, store]);
-  // The form's column changes without a layout of the page when a pane comes
-  // or goes beside an unchanged form
+  }, [store]);
+  const slotPane = pane?.topInset ? pane : undefined;
   useEffect(() => {
-    measurePane();
-  }, [measurePane]);
-  return { hasKeypad: Boolean(store), pageRef, formRef, measurePane };
+    store?.setState({ slotPane });
+  }, [slotPane, store]);
+  return { hasKeypad: Boolean(store), pageRef, measurePane };
 }
 
 // Swap & Bridge types the pay amount on the in-app keypad; Limit keeps the

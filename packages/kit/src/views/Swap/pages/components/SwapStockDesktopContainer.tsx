@@ -164,14 +164,16 @@ import {
   SwapStockTradeProvider,
   useSwapStockTradeContext,
 } from './SwapStockTradeProvider';
-import {
-  SWAP_TWO_PANE_FORM_WIDTH,
-  SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH,
-} from './SwapSwapMbContainer';
 import SwapTipsContainer from './SwapTipsContainer';
+import {
+  SWAP_TWO_PANE_GAP,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from './SwapTwoPane';
 import { useStockEstimatedReceiveModel } from './useStockEstimatedReceiveModel';
 
 import type { ISwapReviewTokens } from '../../utils/buildSwapReviewState';
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { LayoutChangeEvent, ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -209,23 +211,10 @@ interface ISwapStockDesktopContainerProps {
   stockTradeHeader?: ReactNode;
   stockTradeIdentityLoading?: boolean;
   stockTradeToken?: ISwapToken;
-  // Devices whose screen can become wide (a foldable): when the row is wide
-  // enough, the price chart sits beside the trade ticket, as on desktop, and
-  // the positions span the page below both.
-  chartPanelCapable?: boolean;
-  // The chart column stays mounted but wraps under the ticket with no
-  // height, so the ticket fills the row (an upright iPad, wide enough for
-  // both).
-  chartPanelHidden?: boolean;
-  // The ticket takes the first column, as the swap form does on an iPad, so
-  // switching trade tabs never moves the form.
-  ticketFirst?: boolean;
-  // The ticket and the chart share the row evenly (iPad) instead of the
-  // ticket keeping its folded-screen width.
-  evenPanes?: boolean;
-  // The header sits above the ticket only, this tall, so the chart starts at
-  // the top of the page (an iPad in landscape).
-  formTopInset?: number;
+  // Devices whose screen can become wide (a foldable, an iPad): when the row is
+  // wide enough, the price chart sits beside the trade ticket, as on desktop,
+  // and the positions span the page below both.
+  pane?: ISwapFormPane;
 }
 
 type ISwapStockMobileContainerProps = ISwapStockDesktopContainerProps & {
@@ -240,27 +229,12 @@ const STOCK_ESTIMATED_RECEIVE_CONTENT_HEIGHT =
 const STOCK_TRADE_SIDE_SWITCH_WIDTH = 176;
 const STOCK_DESKTOP_CONTENT_MAX_WIDTH = 1364;
 const STOCK_RECENT_TOKEN_PAIR_SWAP_TYPES = [ESwapTabSwitchType.STOCK] as const;
-// The $5 gap between the chart and the ticket, in points.
-const STOCK_TWO_PANE_GAP = 20;
-// Narrowest width the chart is shown at. A row without room for it beside the
-// ticket leaves the chart out.
-const STOCK_TWO_PANE_MIN_CHART_WIDTH = 340;
-// Share of a row's free space the chart column and the ticket take. Beside
-// the chart the ticket's share rounds to nothing, so it keeps its width;
-// alone on its line it takes the whole line, as it does on a phone.
-const STOCK_TWO_PANE_CHART_GROW = 100_000;
-const STOCK_TWO_PANE_TICKET_GROW = 1;
 // Height the chart pane is laid out at while it has no room and is clipped
 // away, so the chart inside never has to draw into an empty box. About the
 // height the pane has beside an idle ticket, so the chart is redrawn as little
 // as possible when it comes into view. In view the pane takes the height it
 // is given: a shorter ticket must not push the chart's toolbar out of sight.
 const STOCK_TWO_PANE_HIDDEN_CHART_HEIGHT = 380;
-// Narrowest row the chart and the ticket fit side by side in.
-export const SWAP_STOCK_TWO_PANE_MIN_ROW_WIDTH =
-  SWAP_TWO_PANE_FORM_WIDTH +
-  STOCK_TWO_PANE_GAP +
-  STOCK_TWO_PANE_MIN_CHART_WIDTH;
 
 function StockTradeSideSwitch({
   value,
@@ -1740,23 +1714,11 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     stockTradeConfig,
     stockTradeHeader,
     showThirdPartyNotice,
-    chartPanelCapable,
-    chartPanelHidden,
-    ticketFirst,
-    evenPanes,
-    formTopInset,
+    pane,
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
   const amountKeypadStore = useSwapAmountKeypadStore();
-  // The pay amount's keypad spans this page's column; beside the chart on an
-  // iPad, a button that moves over the keys keeps to the ticket's
-  const {
-    pageRef: paneRef,
-    formRef: ticketColumnRef,
-    measurePane,
-  } = useSwapAmountKeypadPane(
-    !!evenPanes && !!chartPanelCapable && !chartPanelHidden && !embedded,
-  );
+  const { pageRef: paneRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -1826,20 +1788,16 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     />
   );
 
-  const stockTicketColumn = (
-    <YStack
-      ref={ticketColumnRef}
-      onLayout={measurePane}
-      flexGrow={STOCK_TWO_PANE_TICKET_GROW}
-      flexShrink={1}
-      flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
-      minWidth={0}
-      pt={formTopInset ?? 0}
-    >
-      {formTopInset ? <SwapTipsContainer pageType={pageType} /> : null}
+  const tips = <SwapTipsContainer pageType={pageType} />;
+  // An iPad has the ticket first, where the other trade tabs have their form, so
+  // switching tabs never moves the form.
+  const isTicketFirst = !!pane?.isEven;
+  const ticketColumn = pane ? (
+    <SwapTwoPaneForm pt={pane.topInset}>
+      {pane.topInset ? tips : null}
       {stockTradeTicket}
-    </YStack>
-  );
+    </SwapTwoPaneForm>
+  ) : null;
 
   let tradeModalSettings: ReactNode;
   if (marketStockTrade) {
@@ -1869,9 +1827,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       // puts away
       onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
     >
-      {embedded || formTopInset ? null : (
-        <SwapTipsContainer pageType={pageType} />
-      )}
+      {embedded || pane?.topInset ? null : tips}
       <YStack
         testID={SwapTestIDs.stockMobileContainer}
         // pt $1 + the header pill's py $1 puts the stock symbol at the same
@@ -1883,76 +1839,61 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
         gap="$2"
         flex={1}
       >
-        {chartPanelCapable && !embedded ? (
-          <>
-            {/* With the ticket first the header sits above the chart, and
-                goes back above the ticket while the chart is hidden. */}
-            {ticketFirst && chartPanelHidden ? (
-              <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
-            ) : null}
-            {/* One wrapping row decides the layout, so it is right in the
-                very frame the screen changes: a state read back from
-                onLayout lands several frames late and the ticket would jump.
-                The two columns ask for more than a narrow row has, so there
-                the ticket wraps under the header and fills the row like on a
-                phone. In a wide row they share a line: the ticket keeps the
-                width it has on the folded screen and the chart column takes
-                the rest. A hidden chart column asks for the whole row, so it
-                always wraps. */}
-            <XStack
-              flexWrap="wrap"
-              columnGap={STOCK_TWO_PANE_GAP}
-              rowGap={chartPanelHidden ? 0 : '$3'}
+        {/* With the ticket first the header sits above the chart, and goes back
+            above the ticket while the chart is hidden. */}
+        {pane?.isHidden ? (
+          <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
+        ) : null}
+        {pane && !embedded ? (
+          // One wrapping row decides the layout, so it is right in the very
+          // frame the screen changes: a state read back from onLayout lands
+          // several frames late and the ticket would jump. The two columns
+          // ask for more than a narrow row has, so there the ticket wraps
+          // under the header and fills the row like on a phone. In a wide row
+          // they share a line: the ticket keeps the width it has on the folded
+          // screen at the row's end and the first column takes the rest.
+          <XStack
+            flexWrap="wrap"
+            columnGap={SWAP_TWO_PANE_GAP}
+            rowGap={pane.isHidden ? 0 : '$3'}
+          >
+            {isTicketFirst ? ticketColumn : null}
+            <SwapTwoPaneSide
+              pane={pane}
+              // Level with the page's tabs when it starts at the top
+              pt={pane.topInset ? '$1' : '$0'}
             >
-              {ticketFirst ? stockTicketColumn : null}
+              {pane.isHidden ? null : (
+                <SwapStockMobileHeader statusBesideTicker />
+              )}
+              {/* The chart takes the height the ticket leaves under the
+                  header, which is none when the ticket has wrapped under it.
+                  It stays mounted there, clipped and at a real size, so
+                  unfolding shows a drawn chart instead of loading one. */}
               <YStack
-                flexGrow={
-                  evenPanes
-                    ? STOCK_TWO_PANE_TICKET_GROW
-                    : STOCK_TWO_PANE_CHART_GROW
-                }
-                flexShrink={1}
-                width={
-                  chartPanelHidden
-                    ? SWAP_TWO_PANE_HIDDEN_PANEL_WIDTH
-                    : STOCK_TWO_PANE_MIN_CHART_WIDTH
-                }
-                minWidth={0}
-                // Level with the page's tabs when it starts at the top
-                pt={formTopInset ? '$1' : '$0'}
+                flex={1}
+                minHeight={0}
+                overflow="hidden"
+                onLayout={handleChartSlotLayout}
               >
-                {ticketFirst && chartPanelHidden ? null : (
-                  <SwapStockMobileHeader statusBesideTicker />
-                )}
-                {/* The chart takes the height the ticket leaves under the
-                    header, which is none when the ticket has wrapped under
-                    it. It stays mounted there, clipped and at a real size,
-                    so unfolding shows a drawn chart instead of loading one. */}
                 <YStack
-                  flex={1}
-                  minHeight={0}
-                  overflow="hidden"
-                  onLayout={handleChartSlotLayout}
+                  position="absolute"
+                  top={0}
+                  bottom={0}
+                  left={0}
+                  right={0}
+                  minHeight={
+                    chartSlotInView
+                      ? undefined
+                      : STOCK_TWO_PANE_HIDDEN_CHART_HEIGHT
+                  }
                 >
-                  <YStack
-                    position="absolute"
-                    top={0}
-                    bottom={0}
-                    left={0}
-                    right={0}
-                    minHeight={
-                      chartSlotInView
-                        ? undefined
-                        : STOCK_TWO_PANE_HIDDEN_CHART_HEIGHT
-                    }
-                  >
-                    <SwapStockMarketPanel chartPane />
-                  </YStack>
+                  <SwapStockMarketPanel chartPane />
                 </YStack>
               </YStack>
-              {ticketFirst ? null : stockTicketColumn}
-            </XStack>
-          </>
+            </SwapTwoPaneSide>
+            {isTicketFirst ? null : ticketColumn}
+          </XStack>
         ) : (
           <>
             {embedded ? null : (

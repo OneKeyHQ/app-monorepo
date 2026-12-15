@@ -1,12 +1,21 @@
+/** @jest-environment jsdom */
+
 // The page's keypad store: a touch on the page puts the keypad away only
 // while it is up and only when the touch didn't start on the pay card, and a
 // drag of the page does the same; the button is measured by whichever
 // measurer registered last.
+import { createElement } from 'react';
+import type { ReactNode } from 'react';
+
+import { act, renderHook } from '@testing-library/react';
+
 import {
+  SwapAmountKeypadContext,
   createSwapAmountKeypadStore,
-  toSwapAmountKeypadSlotColumn,
+  useSwapAmountKeypadPane,
 } from './SwapAmountKeypadContext';
 
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { GestureResponderEvent } from 'react-native';
 
 const mockDismiss = jest.fn();
@@ -106,25 +115,50 @@ it('the slot button puts the raised keypad away as it acts, and leaves a lowered
   expect(dismiss).toHaveBeenCalledTimes(1);
 });
 
-describe('toSwapAmountKeypadSlotColumn', () => {
+describe('useSwapAmountKeypadPane', () => {
+  function renderPane(pane: ISwapFormPane | undefined) {
+    const store = createSwapAmountKeypadStore();
+    const { result, rerender } = renderHook(
+      (props: { pane?: ISwapFormPane }) => useSwapAmountKeypadPane(props.pane),
+      {
+        initialProps: { pane },
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(
+            SwapAmountKeypadContext.Provider,
+            { value: store },
+            children,
+          ),
+      },
+    );
+    return { store, result, rerender };
+  }
+  const landscapePane = { isHidden: false, isEven: true, topInset: 64 };
+
   // iPad landscape: the keys span the page, and a button that can't stay in
   // the form moves over them in the form's own column, not across the pane
-  // beside it.
-  it('puts the moved button over the form column', () => {
-    expect(
-      toSwapAmountKeypadSlotColumn({
-        form: { x: 20, width: 646.4 },
-        page: { x: 0 },
-      }),
-    ).toEqual({ slotX: 20, slotWidth: 646 });
+  // beside it. The slot lays out the page's own row, so it needs no position.
+  it('puts the moved button over the form column beside a pane only', () => {
+    const { store, rerender } = renderPane(landscapePane);
+    expect(store.getState().slotPane).toBe(landscapePane);
+
+    rerender({ pane: { isHidden: true, isEven: true, topInset: 0 } });
+    expect(store.getState().slotPane).toBeUndefined();
+
+    // A foldable iPhone's button spans the keys.
+    rerender({ pane: { isHidden: false, isEven: false, topInset: 0 } });
+    expect(store.getState().slotPane).toBeUndefined();
   });
 
-  it('measures from the page, which a windowed app can move off the edge', () => {
-    expect(
-      toSwapAmountKeypadSlotColumn({
-        form: { x: 120, width: 500 },
-        page: { x: 100 },
-      }),
-    ).toEqual({ slotX: 20, slotWidth: 500 });
+  it('spans the page, which a windowed app can move off the edge', () => {
+    const { store, result } = renderPane(undefined);
+    result.current.pageRef.current = {
+      measureInWindow: (
+        report: (x: number, y: number, width: number, height: number) => void,
+      ) => report(100.2, 0, 899.6, 700),
+    } as unknown as typeof result.current.pageRef.current;
+
+    act(() => result.current.measurePane());
+
+    expect(store.getState()).toMatchObject({ paneX: 100, paneWidth: 900 });
   });
 });
