@@ -209,15 +209,22 @@ export const marketSelectedRowKeyStore = {
   },
 };
 
+// For a detail that was not opened by tapping its row. Stock rows are keyed by
+// stock id, so the stock's row is highlighted; token rows are keyed per list,
+// so the row of the detail shown before is only cleared.
+export function highlightRowOfDetail(detailParams?: { stockId?: unknown }) {
+  const stockId = detailParams?.stockId;
+  marketSelectedRowKeyStore.set(
+    typeof stockId === 'string' ? stockId : undefined,
+  );
+}
+
 // A detail opened from outside the tab (a search, another tab, a link) and a
 // stock tapped in the wide table arrive through the Market tab's own params,
-// which the navigator drops again once it has used them. Stock rows are keyed
-// by stock id, so the stock's row is highlighted; token rows are keyed per
-// list, so the row of the detail shown before is only cleared.
+// which the navigator drops again once it has used them.
 export function highlightRowOpenedByTab(tabParams: unknown) {
   if (!tabParams) return;
-  const { params } = tabParams as { params?: { stockId?: unknown } };
-  marketSelectedRowKeyStore.set(
-    typeof params?.stockId === 'string' ? params.stockId : undefined,
+  highlightRowOfDetail(
+    (tabParams as { params?: { stockId?: unknown } }).params,
   );
 }

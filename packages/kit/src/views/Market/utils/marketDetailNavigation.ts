@@ -27,6 +27,7 @@ import {
 import {
   MARKET_TWO_COLUMN_OPTIONS,
   getMarketTwoColumnLayout,
+  highlightRowOfDetail,
 } from '../MarketTabLayout/marketTabLayoutState';
 
 import type {
@@ -678,6 +679,7 @@ export function openOrReplaceMarketDetailRoute({
     return false;
   }
 
+  highlightRowOfDetail(params);
   const nextParams = buildReplacedMarketDetailParams(params);
   const current = stack.routes[stack.index ?? stack.routes.length - 1];
   if (canUpdateCurrentDetailInPlace(stack, routeName) && current?.key) {
@@ -724,6 +726,7 @@ export function replaceFocusedMarketDetailRoute({
     });
     return true;
   }
+  highlightRowOfDetail(params);
   if (canReuseMarketDetailRoute(current?.name, routeName)) {
     navigation.dispatch({
       ...CommonActions.setParams(nextParams),

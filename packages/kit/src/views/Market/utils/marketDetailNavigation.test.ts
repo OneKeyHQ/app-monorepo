@@ -11,6 +11,8 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { isTabBarHiddenByRequest } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import { marketSelectedRowKeyStore } from '../MarketTabLayout/marketTabLayoutState';
+
 import {
   buildReplacedMarketDetailParams,
   dismissDiscoveryMarketDetailForTrade,
@@ -1060,6 +1062,47 @@ describe('marketDetailNavigation', () => {
         marketTokenPreviewId: 'preview-2',
       }).marketTokenPreviewId,
     ).toBe('preview-2');
+  });
+
+  describe('the highlighted row of the iPad list beside the detail', () => {
+    const token = {
+      routeName: 'MarketDetailV2',
+      params: { tokenAddress: '0xabc', network: 'eth' },
+    };
+    const stock = {
+      routeName: 'MarketStockDetail',
+      params: { stockId: 'TSLA' },
+    };
+
+    beforeEach(() => marketSelectedRowKeyStore.set('AAPL'));
+    afterEach(() => marketSelectedRowKeyStore.set(undefined));
+
+    it.each([
+      { name: 'moves to the stock', target: stock, expected: 'TSLA' },
+      { name: 'is cleared for a token', target: token, expected: undefined },
+    ])('$name that replaces the open detail', ({ target, expected }) => {
+      getRootStateMock.mockReturnValue(bannerThenTokenState);
+      expect(openOrReplaceMarketDetailRoute(target)).toBe(true);
+      expect(marketSelectedRowKeyStore.get()).toBe(expected);
+    });
+
+    it.each([
+      { name: 'moves to the stock', target: stock, expected: 'TSLA' },
+      { name: 'is cleared for a token', target: token, expected: undefined },
+    ])('$name that replaces the focused detail', ({ target, expected }) => {
+      getCurrentRouteMock.mockReturnValue({
+        name: 'MarketDetailV2',
+        key: 'detail-1',
+      });
+      expect(replaceFocusedMarketDetailRoute(target)).toBe(true);
+      expect(marketSelectedRowKeyStore.get()).toBe(expected);
+    });
+
+    it('stays when no detail was replaced', () => {
+      expect(openOrReplaceMarketDetailRoute(stock)).toBe(false);
+      expect(replaceFocusedMarketDetailRoute(stock)).toBe(false);
+      expect(marketSelectedRowKeyStore.get()).toBe('AAPL');
+    });
   });
 
   it('resets stacked details to a single current detail', () => {
