@@ -233,12 +233,18 @@ describe('topic pages in the left column', () => {
     expect(openMarketListPage(opened ?? [], topic)).toBeUndefined();
   });
 
-  it('closes without the detail beside it', () => {
+  it('takes the detail beside it along when it closes', () => {
     expect(closeMarketListPage([home, banner, detail], banner.key)).toEqual([
       home,
-      detail,
     ]);
     expect(closeMarketListPage([home, banner], banner.key)).toEqual([home]);
+  });
+
+  it('leads to the topic page below it', () => {
+    const front = { ...banner, key: 'front' };
+    expect(
+      closeMarketListPage([home, banner, front, detail], front.key),
+    ).toEqual([home, banner]);
   });
 
   it('leads to the market home when that was never shown', () => {

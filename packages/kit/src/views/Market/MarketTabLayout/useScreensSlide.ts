@@ -10,6 +10,7 @@ import {
 import { useSteppedMotion } from '../../../components/InPageTwoColumn/useSteppedMotion';
 
 import type { View } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 
 // The tab's screens lie over the market home. A detail slides in beside the
 // list from the right edge of the window, with the list making room for it,
@@ -23,6 +24,7 @@ export function useScreensSlide({
   hasColumns,
   detailWidth,
   windowWidth,
+  left,
 }: {
   // The page over the home, if any.
   pageKey: string | undefined;
@@ -33,6 +35,9 @@ export function useScreensSlide({
   hasColumns: boolean;
   detailWidth: number;
   windowWidth: number;
+  // How far the list page beside the detail has left the window, with the
+  // detail (see useListPageSlide).
+  left: SharedValue<number>;
 }) {
   const hasPage = pageKey !== undefined;
   const isReducedMotion = useReducedMotion();
@@ -92,15 +97,31 @@ export function useScreensSlide({
     [hasPage, isReducedMotion, moveTo],
   );
 
+  // For a detail that has left with the list page beside it.
+  const hideScreens = useCallback(() => moveTo(0, false), [moveTo]);
+
   const listStyle = useAnimatedStyle(
     () => ({ width: windowWidth - shown.value * columnWidth }),
     [columnWidth, windowWidth],
   );
   const slideWidth = hasColumns ? detailWidth : windowWidth;
   const screensStyle = useAnimatedStyle(
-    () => ({ transform: [{ translateX: (1 - shown.value) * slideWidth }] }),
-    [slideWidth],
+    () => ({
+      transform: [
+        {
+          translateX: (1 - shown.value) * slideWidth + left.value * windowWidth,
+        },
+      ],
+    }),
+    [left, slideWidth, windowWidth],
   );
 
-  return { isClosing, closePage, listRef, listStyle, screensStyle };
+  return {
+    isClosing,
+    closePage,
+    hideScreens,
+    listRef,
+    listStyle,
+    screensStyle,
+  };
 }

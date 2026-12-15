@@ -4,6 +4,8 @@ import { act, renderHook } from '@testing-library/react';
 
 import { useScreensSlide } from './useScreensSlide';
 
+import type { SharedValue } from 'react-native-reanimated';
+
 type IFrame = { timeSincePreviousFrame: number | null };
 
 const mockShared: { value: unknown }[] = [];
@@ -44,6 +46,9 @@ jest.mock('react-native-reanimated', () => {
 const WINDOW_WIDTH = 1200;
 const COLUMN_WIDTH = 600;
 
+// How far the list page on the left has moved off the window.
+const mockLeft = { value: 0 } as SharedValue<number>;
+
 type IProps = Parameters<typeof useScreensSlide>[0];
 
 const landscapeHome: IProps = {
@@ -52,6 +57,7 @@ const landscapeHome: IProps = {
   hasColumns: false,
   detailWidth: COLUMN_WIDTH,
   windowWidth: WINDOW_WIDTH,
+  left: mockLeft,
 };
 const landscapeDetail: IProps = {
   ...landscapeHome,
@@ -65,6 +71,7 @@ const portraitHome: IProps = {
   hasColumns: false,
   detailWidth: 0,
   windowWidth: 800,
+  left: mockLeft,
 };
 const portraitDetail: IProps = { ...portraitHome, pageKey: 'detail' };
 
@@ -96,6 +103,7 @@ beforeEach(() => {
   mockReducedMotion = false;
   mockIsRunning = false;
   mockListOnScreen = null;
+  mockLeft.value = 0;
 });
 
 describe('useScreensSlide', () => {
@@ -175,6 +183,22 @@ describe('useScreensSlide', () => {
     expect(leave).toHaveBeenCalledTimes(1);
     expect(getOffset()).toBe(width);
     expect(getListWidth()).toBe(page.windowWidth);
+  });
+
+  it('moves off the window with the list page beside the detail', () => {
+    const { result, rerender, getListWidth, getOffset } =
+      setup(landscapeDetail);
+    mockLeft.value = 0.5;
+    expect(getOffset()).toBe(WINDOW_WIDTH / 2);
+    // The list keeps its place: the page in it moves by itself.
+    expect(getListWidth()).toBe(COLUMN_WIDTH);
+    mockLeft.value = 1;
+    act(() => result.current.hideScreens());
+    rerender(landscapeHome);
+    expect(getListWidth()).toBe(WINDOW_WIDTH);
+    expect(mockIsRunning).toBe(false);
+    mockLeft.value = 0;
+    expect(getOffset()).toBe(WINDOW_WIDTH);
   });
 
   it('closes once for a second tap on the back button', () => {

@@ -37,11 +37,14 @@ type IMotion = {
 // `getOnScreen` is a worklet that tells the value the views are drawn at.
 export function useSteppedMotion({
   initial = 0,
+  value: sharedValue,
   getOnScreen,
   settling,
   onEnd,
 }: {
   initial?: IMotionTarget;
+  // Moves this value, which others may set as well, instead of one of its own.
+  value?: SharedValue<number>;
   getOnScreen?: () => number | undefined;
   settling?: { at: number; onSettling: () => void };
   onEnd?: (at: IMotionTarget) => void;
@@ -50,7 +53,8 @@ export function useSteppedMotion({
   moveTo: (to: IMotionTarget, isAnimated: boolean) => void;
   getTarget: () => IMotionTarget;
 } {
-  const value = useSharedValue<number>(initial);
+  const ownValue = useSharedValue<number>(initial);
+  const value = sharedValue ?? ownValue;
   const motion = useSharedValue<IMotion | undefined>(undefined);
   const motionIdRef = useRef(0);
   const targetRef = useRef<IMotionTarget>(initial);

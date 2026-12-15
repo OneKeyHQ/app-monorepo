@@ -110,11 +110,15 @@ export function openMarketListPage(
     : [...routes.slice(0, -1), page, ...routes.slice(-1)];
 }
 
+// The detail beside a page belongs to it, and closes with it.
 export function closeMarketListPage(
   routes: IMarketStackRoute[],
   key: string,
 ): IMarketStackRoute[] {
-  const kept = routes.filter((route) => route.key !== key);
+  const kept = routes.slice(
+    0,
+    routes.findIndex((route) => route.key === key),
+  );
   return kept.length ? kept : [{ name: ETabMarketRoutes.TabMarket }];
 }
 

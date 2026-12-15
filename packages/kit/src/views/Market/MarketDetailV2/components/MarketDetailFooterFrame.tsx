@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
 
 import Animated, {
@@ -19,11 +19,6 @@ import {
   IPAD_ACTION_BAR_MAX_WIDTH,
   getIPadActionBarWidthProps,
 } from '@onekeyhq/kit/src/utils/iPadActionBarWidth';
-import {
-  createHideTabBarOwnerId,
-  releaseHideTabBar,
-  requestHideTabBar,
-} from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
 import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
 
@@ -35,31 +30,16 @@ const MIN_BOTTOM_INSET = 16;
 const TAB_BAR_GAP = 12;
 
 // Moves the footer down as a page opens in the left column, where it hides the
-// tab bar, and up again as that page closes. 0: above the tab bar. 1: down.
-function useFooterDrop() {
-  const { isListPageOpen } = useMarketTwoColumn();
+// tab bar until it closes with the detail. 0: above the tab bar. 1: down.
+function useFooterDrop(isListPageOpen: boolean) {
   const isReducedMotion = useReducedMotion();
-  const [isDown, setIsDown] = useState(isListPageOpen);
   const { value, moveTo } = useSteppedMotion({
     initial: isListPageOpen ? 1 : 0,
-    onEnd: (at) => {
-      if (at === 0) setIsDown(false);
-    },
   });
   useLayoutEffect(() => {
     moveTo(isListPageOpen ? 1 : 0, !isReducedMotion);
-    if (isListPageOpen) setIsDown(true);
-    else if (isReducedMotion) setIsDown(false);
   }, [isListPageOpen, isReducedMotion, moveTo]);
-  // The tab bar comes up faster than the footer, and would cover the buttons.
-  const isGoingUp = isDown && !isListPageOpen;
-  useEffect(() => {
-    if (!isGoingUp) return;
-    const ownerId = createHideTabBarOwnerId('market-detail-footer');
-    requestHideTabBar(ownerId);
-    return () => releaseHideTabBar(ownerId);
-  }, [isGoingUp]);
-  return { dropped: value, isDown };
+  return value;
 }
 
 // The position line and the trade buttons are always laid out where they sit
@@ -74,8 +54,8 @@ function TwoColumnFooter({
   motion: IMarketDetailMotion;
   children: ReactNode;
 }) {
-  const { isListShown } = useMarketTwoColumn();
-  const { dropped, isDown } = useFooterDrop();
+  const { isListShown, isListPageOpen } = useMarketTwoColumn();
+  const dropped = useFooterDrop(isListPageOpen);
   const { bottom } = useSafeAreaInsets();
   const bottomInset = useInPageTabBarSpace(true) + TAB_BAR_GAP;
   const drop = bottomInset - (bottom || MIN_BOTTOM_INSET);
@@ -105,7 +85,7 @@ function TwoColumnFooter({
   return (
     <YStack
       testID="market-detail-footer"
-      mt={isListShown && !isDown ? 0 : -drop}
+      mt={isListShown && !isListPageOpen ? 0 : -drop}
     >
       <Animated.View testID="market-detail-footer-moved" style={[movedStyle]}>
         <YStack bg="$bgApp">

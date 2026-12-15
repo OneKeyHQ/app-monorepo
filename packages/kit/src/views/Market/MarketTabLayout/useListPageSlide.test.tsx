@@ -4,19 +4,18 @@ import { act, renderHook } from '@testing-library/react';
 
 import { useListPageSlide } from './useListPageSlide';
 
+import type { SharedValue } from 'react-native-reanimated';
+
 type IFrame = { timeSincePreviousFrame: number | null };
 
 let mockReducedMotion = false;
-let mockFrame: (frame: IFrame) => void = () => undefined;
-let mockIsRunning = false;
+// One for the way in, one for the way out.
+const mockFrames: { run: (frame: IFrame) => void; isRunning: boolean }[] = [];
 // What the release of a swipe animates to, run by hand.
 let mockFinishTiming: (() => void) | undefined;
 
 jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
-  const setActive = (isActive: boolean) => {
-    mockIsRunning = isActive;
-  };
   return {
     Easing: {
       bezierFn: () => (progress: number) => progress,
@@ -28,8 +27,18 @@ jest.mock('react-native-reanimated', () => {
     useAnimatedRef: () => ({ current: null }),
     useAnimatedStyle: (style: () => unknown) => style,
     useFrameCallback: (callback: (frame: IFrame) => void) => {
-      mockFrame = callback;
-      return { setActive };
+      const ref = useRef<(typeof mockFrames)[number] | undefined>(undefined);
+      if (!ref.current) {
+        ref.current = { run: callback, isRunning: false };
+        mockFrames.push(ref.current);
+      }
+      const frame = ref.current;
+      frame.run = callback;
+      return {
+        setActive: (isActive: boolean) => {
+          frame.isRunning = isActive;
+        },
+      };
     },
     useReducedMotion: () => mockReducedMotion,
     useSharedValue: (initial: unknown) => {
@@ -48,23 +57,38 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
-const isRunning = () => mockIsRunning;
 const WIDTH = 400;
+const WINDOW_WIDTH = 800;
 
-function setup() {
-  const onCloseStart = jest.fn();
+function setup({ isCovered = false } = {}) {
+  const onLeaveStart = jest.fn();
+  const onLeaveCancel = jest.fn();
   const onClose = jest.fn();
+  // Shared with the detail beside the page.
+  const left = { value: 0 } as SharedValue<number>;
   const hook = renderHook(() =>
-    useListPageSlide({ width: WIDTH, onCloseStart, onClose }),
+    useListPageSlide({
+      width: WIDTH,
+      windowWidth: WINDOW_WIDTH,
+      left,
+      isCovered,
+      onLeaveStart,
+      onLeaveCancel,
+      onClose,
+    }),
   );
   return {
     ...hook,
-    onCloseStart,
+    left,
+    onLeaveStart,
+    onLeaveCancel,
     onClose,
     runToEnd: () =>
       act(() => {
-        for (let i = 0; i < 100 && isRunning(); i += 1) {
-          mockFrame({ timeSincePreviousFrame: 16 });
+        for (let i = 0; i < 100; i += 1) {
+          mockFrames
+            .filter(({ isRunning }) => isRunning)
+            .forEach(({ run }) => run({ timeSincePreviousFrame: 16 }));
         }
       }),
     getOffset: () =>
@@ -78,73 +102,88 @@ function setup() {
 
 beforeEach(() => {
   mockReducedMotion = false;
-  mockIsRunning = false;
+  mockFrames.length = 0;
   mockFinishTiming = undefined;
 });
 
 describe('useListPageSlide', () => {
-  it('slides the page in over the list', () => {
-    const { runToEnd, getOffset } = setup();
+  it('slides the page in over the list, with the detail staying', () => {
+    const { left, runToEnd, getOffset } = setup();
     expect(getOffset()).toBe(WIDTH);
     runToEnd();
     expect(getOffset()).toBe(0);
+    expect(left.value).toBe(0);
   });
 
-  it('slides the page out before it is closed, once', () => {
-    const { result, onCloseStart, onClose, runToEnd, getOffset } = setup();
+  it('slides the page and the detail off the window before it is closed, once', () => {
+    const { result, left, onLeaveStart, onClose, runToEnd, getOffset } =
+      setup();
     runToEnd();
-    expect(onCloseStart).not.toHaveBeenCalled();
+    expect(onLeaveStart).not.toHaveBeenCalled();
     act(() => result.current.closePage());
     act(() => result.current.closePage());
     expect(result.current.isClosing).toBe(true);
-    expect(onCloseStart).toHaveBeenCalledTimes(1);
+    expect(onLeaveStart).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     runToEnd();
-    expect(getOffset()).toBe(WIDTH);
+    expect(left.value).toBe(1);
+    expect(getOffset()).toBe(WINDOW_WIDTH);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('follows the finger of an edge swipe', () => {
-    const { result, runToEnd, getOffset } = setup();
+    const { result, left, onLeaveStart, runToEnd, getOffset } = setup();
     runToEnd();
+    act(() => result.current.handleSwipeStart());
+    expect(onLeaveStart).toHaveBeenCalledTimes(1);
     result.current.handleSwipe(100);
     expect(getOffset()).toBe(100);
+    expect(left.value).toBe(100 / WINDOW_WIDTH);
     result.current.handleSwipe(-30);
     expect(getOffset()).toBe(0);
   });
 
   it.each([
-    { name: 'past the middle', x: 250, velocityX: 0 },
+    { name: 'past the middle of the page', x: 250, velocityX: 0 },
     { name: 'with a flick', x: 60, velocityX: 900 },
   ])('closes the page when it is let go $name', ({ x, velocityX }) => {
-    const { result, onCloseStart, onClose, runToEnd, getOffset } = setup();
+    const { result, onClose, runToEnd, getOffset } = setup();
     runToEnd();
+    act(() => result.current.handleSwipeStart());
     result.current.handleSwipe(x);
     act(() => result.current.handleSwipeEnd(x, velocityX));
     expect(result.current.isClosing).toBe(true);
-    expect(onCloseStart).toHaveBeenCalledTimes(1);
-    expect(getOffset()).toBe(WIDTH);
+    expect(getOffset()).toBe(WINDOW_WIDTH);
     act(() => mockFinishTiming?.());
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it.each([
-    { name: 'before the middle', x: 120, velocityX: 0 },
+    { name: 'before the middle of the page', x: 120, velocityX: 0 },
     { name: 'flicked back', x: 250, velocityX: -900 },
   ])('puts the page back when it is let go $name', ({ x, velocityX }) => {
-    const { result, onCloseStart, onClose, runToEnd, getOffset } = setup();
+    const { result, onLeaveCancel, onClose, runToEnd, getOffset } = setup();
     runToEnd();
+    act(() => result.current.handleSwipeStart());
     result.current.handleSwipe(x);
     act(() => result.current.handleSwipeEnd(x, velocityX));
+    expect(onLeaveCancel).not.toHaveBeenCalled();
     act(() => mockFinishTiming?.());
+    expect(onLeaveCancel).toHaveBeenCalledTimes(1);
     expect(getOffset()).toBe(0);
     expect(result.current.isClosing).toBe(false);
-    expect(onCloseStart).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     // The back button still works after that.
     act(() => result.current.closePage());
     runToEnd();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays in place while the page over it leaves', () => {
+    const { left, runToEnd, getOffset } = setup({ isCovered: true });
+    runToEnd();
+    left.value = 0.5;
+    expect(getOffset()).toBe(0);
   });
 
   it('opens and closes at once with reduced motion', () => {

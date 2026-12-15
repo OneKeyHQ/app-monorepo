@@ -36,33 +36,28 @@ const styles = StyleSheet.create({
 // A banner page over the market home (see MarketTabNavigatorLayout).
 export function MarketListPageLayer({
   params,
-  width,
-  isCovered,
-  onCloseStart,
-  onClose,
+  ...slide
 }: {
   params: IMarketListPage['params'];
-  width: number;
-  // Another list page is in front of it.
-  isCovered: boolean;
-  onCloseStart: () => void;
-  onClose: () => void;
-}) {
+} & Parameters<typeof useListPageSlide>[0]) {
+  const { isCovered } = slide;
   const {
     isClosing,
     closePage,
     pageRef,
     pageStyle,
+    handleSwipeStart,
     handleSwipe,
     handleSwipeEnd,
-  } = useListPageSlide({ width, onCloseStart, onClose });
+  } = useListPageSlide(slide);
   const edgeSwipe = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(!isClosing)
+        .enabled(!isClosing && !isCovered)
         .hitSlop(EDGE_SWIPE_HIT_SLOP)
         .activeOffsetX(10)
         .failOffsetY([-10, 10])
+        .onStart(handleSwipeStart)
         .onUpdate(({ translationX }) => {
           'worklet';
 
@@ -73,7 +68,7 @@ export function MarketListPageLayer({
 
           handleSwipeEnd(translationX, velocityX);
         }),
-    [handleSwipe, handleSwipeEnd, isClosing],
+    [handleSwipe, handleSwipeEnd, handleSwipeStart, isClosing, isCovered],
   );
 
   return (
@@ -82,8 +77,6 @@ export function MarketListPageLayer({
         ref={pageRef}
         collapsable={false}
         style={[styles.page, pageStyle]}
-        pointerEvents={isClosing ? 'none' : 'auto'}
-        accessibilityElementsHidden={isCovered}
       >
         <MarketBannerDetailInTabLayout
           params={params}

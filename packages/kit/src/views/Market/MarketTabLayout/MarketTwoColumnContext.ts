@@ -17,7 +17,7 @@ export type IMarketTwoColumnContext = {
   // its chart covers the window, and until the list has slid back in.
   isListShown: boolean;
   // A page opened from the market home has its place in the left column. It
-  // hides the tab bar, until it starts to slide out.
+  // hides the tab bar, and leaves together with the detail.
   isListPageOpen: boolean;
   isFullscreen: boolean;
   toggleFullscreen: () => void;

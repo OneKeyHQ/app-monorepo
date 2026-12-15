@@ -8,7 +8,7 @@ import {
   useRoute,
 } from '@react-navigation/native';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { useSharedValue } from 'react-native-reanimated';
 
 import { YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
@@ -65,6 +65,7 @@ const MarketHomeInTabLayout = LazyLoadPage(
 const styles = StyleSheet.create({
   columns: { flex: 1 },
   list: { position: 'absolute', top: 0, bottom: 0, left: 0 },
+  listPage: { position: 'absolute', top: 0, bottom: 0, left: 0 },
   screens: { position: 'absolute', top: 0, bottom: 0 },
 });
 
@@ -100,7 +101,8 @@ function useIsLeavingMarketColumns(
 // it) lie below the tab's native screens, where their own screens are empty.
 // So each list stays through everything that opens over it or beside it, and
 // through a rotation. A token detail opened from a full-width list slides in
-// beside it, and can take the whole width. A window too narrow for two phones
+// beside it, and can take the whole width. It belongs to that list: closing a
+// banner page closes the detail beside it. A window too narrow for two phones
 // shows one page at a time.
 export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,
@@ -190,15 +192,24 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const listWidth = getMarketSideListWidth(windowWidth);
   const detailWidth = isTwoColumn ? windowWidth - listWidth : 0;
   const rowKey = marketSelectedRowKeyStore.useKey();
-  const { isClosing, closePage, listRef, listStyle, screensStyle } =
-    useScreensSlide({
-      pageKey: isOnListPage ? undefined : topKey,
-      rowKey,
-      isTwoColumn,
-      hasColumns: isTwoColumnDetail,
-      detailWidth,
-      windowWidth,
-    });
+  // How far the banner page in front, with the detail beside it, has left.
+  const left = useSharedValue(0);
+  const {
+    isClosing,
+    closePage,
+    hideScreens,
+    listRef,
+    listStyle,
+    screensStyle,
+  } = useScreensSlide({
+    pageKey: isOnListPage ? undefined : topKey,
+    rowKey,
+    isTwoColumn,
+    hasColumns: isTwoColumnDetail,
+    detailWidth,
+    windowWidth,
+    left,
+  });
   const leavePage = useCallback(
     (leave: () => void) => {
       // It is off the window by the time the stack closes it.
@@ -227,9 +238,13 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     (route) => route.name === ETabMarketRoutes.MarketBannerDetail,
   );
   const frontRoute = bannerRoutes[bannerRoutes.length - 1];
-  const [closingPageKey, setClosingPageKey] = useState<string>();
-  const isListPageOpen =
-    Boolean(frontRoute) && frontRoute.key !== closingPageKey;
+  const isListPageOpen = Boolean(frontRoute);
+  const frontPageKey = frontRoute?.key;
+  const [leavingPageKey, setLeavingPageKey] = useState<string>();
+  const isPageLeaving = isListPageOpen && frontPageKey === leavingPageKey;
+  useEffect(() => {
+    left.value = 0;
+  }, [frontPageKey, left]);
   const twoColumnContext = useMemo(
     () => ({
       canFullscreen: isTwoColumnDetail,
@@ -265,20 +280,36 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     : { left: 0, width: windowWidth };
 
   // The list in front navigates as the detail beside it, so opening a token
-  // there replaces that detail. The ones it covers are out of focus.
-  const renderListPage = (route: typeof topRoute, page: ReactNode) => {
+  // there replaces that detail. The ones it covers are out of focus, and show
+  // across the window as soon as it starts to leave with the detail.
+  const renderListPage = (
+    route: typeof topRoute,
+    isInFront: boolean,
+    page: ReactNode,
+  ) => {
+    const isUncovered = isTwoColumnDetail && !isInFront && isPageLeaving;
+    const isBesideDetail = isTwoColumnDetail && !isUncovered;
     const { navigation, route: contextRoute } =
-      descriptors[
-        isTwoColumnDetail && (route === frontRoute || !frontRoute)
-          ? topKey
-          : route.key
-      ];
+      descriptors[isTwoColumnDetail && isInFront ? topKey : route.key];
     return (
-      <NavigationContext.Provider value={navigation}>
-        <NavigationRouteContext.Provider value={contextRoute}>
-          {page}
-        </NavigationRouteContext.Provider>
-      </NavigationContext.Provider>
+      <View
+        style={[styles.listPage, { width: isUncovered ? windowWidth : '100%' }]}
+        accessibilityElementsHidden={!isInFront}
+      >
+        <MarketSideListContext.Provider
+          value={isBesideDetail ? sideListContext : undefined}
+        >
+          <MarketListWidthContext.Provider
+            value={isBesideDetail && !isClosing ? listWidth : windowWidth}
+          >
+            <NavigationContext.Provider value={navigation}>
+              <NavigationRouteContext.Provider value={contextRoute}>
+                {page}
+              </NavigationRouteContext.Provider>
+            </NavigationContext.Provider>
+          </MarketListWidthContext.Provider>
+        </MarketSideListContext.Provider>
+      </View>
     );
   };
 
@@ -289,46 +320,44 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
           ref={listRef}
           collapsable={false}
           style={[styles.list, listStyle]}
-          pointerEvents={isClosing ? 'none' : 'auto'}
+          pointerEvents={isClosing || isPageLeaving ? 'none' : 'auto'}
           accessibilityElementsHidden={!showList && !isOnListPage}
         >
-          <MarketSideListContext.Provider
-            value={isTwoColumnDetail ? sideListContext : undefined}
-          >
-            <MarketListWidthContext.Provider
-              value={isTwoColumnDetail && !isClosing ? listWidth : windowWidth}
-            >
-              <View
-                style={styles.columns}
-                accessibilityElementsHidden={Boolean(frontRoute)}
-              >
-                {renderListPage(state.routes[0], <MarketHomeInTabLayout />)}
-              </View>
-              {bannerRoutes.map((route) => (
-                <Fragment key={route.key}>
-                  {renderListPage(
-                    route,
-                    <MarketListPageLayer
-                      params={route.params as IMarketListPage['params']}
-                      width={isTwoColumnDetail ? listWidth : windowWidth}
-                      isCovered={route !== frontRoute}
-                      onCloseStart={() => setClosingPageKey(route.key)}
-                      onClose={() =>
-                        setRoutes((routes) =>
-                          closeMarketListPage(routes, route.key),
-                        )
-                      }
-                    />,
-                  )}
-                </Fragment>
-              ))}
-            </MarketListWidthContext.Provider>
-          </MarketSideListContext.Provider>
+          {renderListPage(
+            state.routes[0],
+            !frontRoute,
+            <MarketHomeInTabLayout />,
+          )}
+          {bannerRoutes.map((route) => (
+            <Fragment key={route.key}>
+              {renderListPage(
+                route,
+                route === frontRoute,
+                <MarketListPageLayer
+                  params={route.params as IMarketListPage['params']}
+                  width={isTwoColumnDetail ? listWidth : windowWidth}
+                  windowWidth={windowWidth}
+                  left={left}
+                  isCovered={route !== frontRoute}
+                  onLeaveStart={() => setLeavingPageKey(route.key)}
+                  onLeaveCancel={() => setLeavingPageKey(undefined)}
+                  onClose={() => {
+                    hideScreens();
+                    setRoutes((routes) =>
+                      closeMarketListPage(routes, route.key),
+                    );
+                  }}
+                />,
+              )}
+            </Fragment>
+          ))}
         </Animated.View>
         <Animated.View
           collapsable={false}
           style={[styles.screens, screensFrame, screensStyle]}
-          pointerEvents={isOnListPage || isClosing ? 'none' : 'auto'}
+          pointerEvents={
+            isOnListPage || isClosing || isPageLeaving ? 'none' : 'auto'
+          }
           onLayout={handleRightLayout}
         >
           <YStack

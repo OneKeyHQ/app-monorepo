@@ -4,11 +4,6 @@ import type { ComponentProps, PropsWithChildren } from 'react';
 
 import { act, render, renderHook, screen } from '@testing-library/react';
 
-import {
-  clearHideTabBarRequests,
-  isTabBarHiddenByRequest,
-} from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
-
 import { MarketTwoColumnContext } from '../../MarketTabLayout/MarketTwoColumnContext';
 
 import {
@@ -71,13 +66,7 @@ jest.mock(
   () => {
     const { useRef } = jest.requireActual<typeof import('react')>('react');
     return {
-      useSteppedMotion: ({
-        initial,
-        onEnd,
-      }: {
-        initial: 0 | 1;
-        onEnd: (at: 0 | 1) => void;
-      }) => {
+      useSteppedMotion: ({ initial }: { initial: 0 | 1 }) => {
         const value = useRef({ value: initial }).current;
         const target = useRef(initial);
         const moveTo = useRef((to: 0 | 1, isAnimated: boolean) => {
@@ -87,10 +76,7 @@ jest.mock(
             value.value = to;
           };
           if (!isAnimated) end();
-          mockEndMove = () => {
-            end();
-            onEnd(to);
-          };
+          mockEndMove = end;
         }).current;
         return { value, moveTo };
       },
@@ -174,7 +160,6 @@ const motionAt = (value: number) => ({
 beforeEach(() => {
   mockPlatformEnv.isNativeIOSPad = true;
   mockIsTabBarVisible = true;
-  clearHideTabBarRequests();
 });
 
 it('fills the half beside the list, clear of the tab bar', () => {
@@ -242,7 +227,7 @@ it('stays at the bottom while a detail beside such a page goes full screen', () 
   expect(readButtons().bottom).toBe(SAFE_AREA_BOTTOM);
 });
 
-it('moves with the tab bar as the page beside it opens and closes', () => {
+it('moves down with the tab bar as a page opens beside it', () => {
   const footer = (isListPageOpen: boolean) => (
     <MarketTwoColumnContext.Provider
       // oxlint-disable-next-line react/jsx-no-constructed-context-values
@@ -262,18 +247,6 @@ it('moves with the tab bar as the page beside it opens and closes', () => {
   act(() => mockEndMove?.());
   rerender(footer(true));
   expect(readButtons().bottom).toBe(SAFE_AREA_BOTTOM);
-
-  // The page beside it closes and lets go of the tab bar, which would cover the
-  // buttons on their way up. The page above keeps its room until they are there.
-  expect(isTabBarHiddenByRequest()).toBe(false);
-  rerender(footer(false));
-  expect(isTabBarHiddenByRequest()).toBe(true);
-  expect(readButtons().bottom).toBe(SAFE_AREA_BOTTOM);
-  expect(readProps('market-detail-footer').mt).toBeLessThan(0);
-  act(() => mockEndMove?.());
-  expect(isTabBarHiddenByRequest()).toBe(false);
-  expect(readButtons().bottom).toBe(up);
-  expect(readProps('market-detail-footer').mt).toBe(0);
 });
 
 it('keeps the plain footer in one column, at a readable width on an iPad', () => {
