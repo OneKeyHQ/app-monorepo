@@ -3,6 +3,8 @@ export class ControlledWalletConnectSocket {
 
   static behavior: 'hang' | 'fail' | 'open' = 'hang';
 
+  static constructionError?: (url: string) => Error | undefined;
+
   readyState = 0;
 
   closeCalls = 0;
@@ -16,6 +18,8 @@ export class ControlledWalletConnectSocket {
   onmessage?: (event: { data: string }) => void;
 
   constructor(readonly url: string) {
+    const error = ControlledWalletConnectSocket.constructionError?.(url);
+    if (error) throw error;
     ControlledWalletConnectSocket.instances.push(this);
     const behavior = ControlledWalletConnectSocket.behavior;
     if (behavior !== 'hang') {
