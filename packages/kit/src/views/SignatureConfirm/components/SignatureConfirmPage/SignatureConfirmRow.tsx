@@ -605,8 +605,12 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   // An error's red is the library's own; a warning's amber is this row's.
   const edgeColor = !hasError && alert ? '$borderCaution' : undefined;
   const column = useContext(LabelColumnContext);
-  // The label stands level with the field's text, the words under it (the current nonce) hanging below, however far
-  // the words under the field run (OK-69307).
+  // In the desktop modal the words about the field (the current nonce) stand at its right, level with its middle, and a
+  // field without a unit starts its digits where the page's values start; on a phone they hang under the label and the
+  // digits sit at the field's right (OK-69307).
+  const isDescriptionBeside = Boolean(column && description);
+  const isValueAtStart = Boolean(column && !unit);
+  // The label stands level with the field's text, however far the words under the field run (OK-69307).
   const labelNode = (
     <YStack
       flexShrink={1}
@@ -627,7 +631,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
           {label}
         </SizableText>
       )}
-      {description ? (
+      {description && !isDescriptionBeside ? (
         <SizableText
           size="$bodySm"
           color="$textSubdued"
@@ -637,6 +641,46 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
         </SizableText>
       ) : null}
     </YStack>
+  );
+  const fieldNode = (
+    <Input
+      ref={(element: IInputRef | null) => {
+        inputRef.current = element;
+        field.ref(element);
+      }}
+      // On a phone, the library's medium field: 36 pt, its text at 16 (smaller, a phone's browser zooms in on it), the
+      // whole row what a finger has to hit. Under a pointer in the desktop modal, its small one.
+      size={fieldSize}
+      error={hasError}
+      aria-invalid={hasError}
+      // Its digits keep one width as they are typed, so the value doesn't shuffle against its unit.
+      fontVariant={FIELD_TABULAR_NUMS}
+      testID={testID}
+      aria-label={label}
+      value={String(field.value ?? '')}
+      placeholder={placeholder}
+      onChangeText={field.onChange}
+      onFocus={() => onFocus?.()}
+      onBlur={field.onBlur}
+      // Enter saves on the web, as in any form; a phone's keypad key only puts the keyboard away.
+      onSubmitEditing={platformEnv.isNative ? undefined : onSubmit}
+      autoFocus={autoFocus}
+      keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
+      // A number of the fee's own: nothing to fill in or correct.
+      autoComplete="off"
+      autoCorrect={false}
+      spellCheck={false}
+      // Where the page's values start, the digits start (OK-69307); otherwise they sit at the field's right, by the unit
+      // rather than a field's padding away from it.
+      textAlign={isValueAtStart ? 'left' : 'right'}
+      {...(unit ? { pr: '$1' } : null)}
+      containerProps={{
+        width,
+        // The library's field has no look for a warning of its own.
+        ...(edgeColor ? { borderColor: edgeColor } : null),
+      }}
+      addOns={unit ? [{ label: unit }] : undefined}
+    />
   );
   return (
     // A tap anywhere on the row reaches its field, the unit inside it and the words under it included. Not an element of
@@ -662,51 +706,28 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
         minWidth={width}
         alignItems={column ? 'flex-start' : 'flex-end'}
       >
-        <Input
-          ref={(element: IInputRef | null) => {
-            inputRef.current = element;
-            field.ref(element);
-          }}
-          // On a phone, the library's medium field: 36 pt, its text at 16 (smaller, a phone's browser zooms in on it), the
-          // whole row what a finger has to hit. Under a pointer in the desktop modal, its small one.
-          size={fieldSize}
-          error={hasError}
-          aria-invalid={hasError}
-          // Its digits keep one width as they are typed, so the value doesn't shuffle against its unit.
-          fontVariant={FIELD_TABULAR_NUMS}
-          testID={testID}
-          aria-label={label}
-          value={String(field.value ?? '')}
-          placeholder={placeholder}
-          onChangeText={field.onChange}
-          onFocus={() => onFocus?.()}
-          onBlur={field.onBlur}
-          // Enter saves on the web, as in any form; a phone's keypad key only puts the keyboard away.
-          onSubmitEditing={platformEnv.isNative ? undefined : onSubmit}
-          autoFocus={autoFocus}
-          keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
-          // A number of the fee's own: nothing to fill in or correct.
-          autoComplete="off"
-          autoCorrect={false}
-          spellCheck={false}
-          textAlign="right"
-          // The value sits by its unit rather than a field's padding away from it.
-          {...(unit ? { pr: '$1' } : null)}
-          containerProps={{
-            width,
-            // The library's field has no look for a warning of its own.
-            ...(edgeColor ? { borderColor: edgeColor } : null),
-          }}
-          addOns={unit ? [{ label: unit }] : undefined}
-        />
+        {isDescriptionBeside ? (
+          <XStack alignItems="center" gap="$3" maxWidth="100%">
+            {fieldNode}
+            <SizableText
+              flexShrink={1}
+              size="$bodyMd"
+              color="$textSubdued"
+              fontVariant={FIELD_TABULAR_NUMS}
+            >
+              {description}
+            </SizableText>
+          </XStack>
+        ) : (
+          fieldNode
+        )}
         {errorMessage || alert ? (
-          // Behind a mark, so it isn't told by color alone.
+          // Behind a mark, so it isn't told by color alone. A 16 mark on the words' 16 line stands level with the first.
           <XStack gap="$1" alignItems="flex-start">
             <Icon
               name="ErrorOutline"
               size="$4"
               color={errorMessage ? '$iconCritical' : '$iconCaution'}
-              mt="$0.5"
             />
             <SizableText
               flexShrink={1}

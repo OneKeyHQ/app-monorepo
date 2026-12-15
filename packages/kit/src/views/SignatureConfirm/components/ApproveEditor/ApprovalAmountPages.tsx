@@ -670,15 +670,11 @@ export function ApprovalAmountCustom({
       {minimumText ? (
         <YStack gap="$2">
           {field}
-          {/* What is allowed; short of it, the same words turn red behind a mark, so it isn't told by color alone. */}
+          {/* What is allowed; short of it, the same words turn red behind a mark, so it isn't told by color alone. The 16
+          mark on the words' 16 line stands level with the first. */}
           <XStack gap="$1" alignItems="flex-start">
             {isTooLow ? (
-              <Icon
-                name="ErrorOutline"
-                size="$4"
-                color="$iconCritical"
-                mt="$0.5"
-              />
+              <Icon name="ErrorOutline" size="$4" color="$iconCritical" />
             ) : null}
             <SizableText
               flexShrink={1}
