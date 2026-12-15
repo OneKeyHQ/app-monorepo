@@ -2,9 +2,11 @@ import {
   CONTROLLED_PAGER_FLICK_VELOCITY,
   clampPageIndex,
   getDragProgress,
+  getTrackRange,
   getUndampedProgress,
   isPageMounted,
   resolveSwipeTarget,
+  resolveWheelStep,
 } from './controlledPagerUtils';
 
 const WIDTH = 400;
@@ -181,5 +183,58 @@ describe('isPageMounted', () => {
   it('keeps pages on screen mounted while the track catches up', () => {
     // Index jumped to 8 by quick arrow presses; the track is still at 5.4.
     expect(mounted(8, [5, 6])).toEqual([5, 6, 7, 8, 9]);
+  });
+});
+
+describe('getTrackRange', () => {
+  it('covers the pages between the track and its destination', () => {
+    expect(getTrackRange(0, 8)).toEqual([0, 8]);
+    expect(getTrackRange(3.4, 8)).toEqual([3, 8]);
+    expect(getTrackRange(7.2, 2)).toEqual([2, 8]);
+    expect(getTrackRange(5, 5)).toEqual([5, 5]);
+  });
+});
+
+describe('resolveWheelStep', () => {
+  it('turns one page per gesture and ignores vertical or pinch wheels', () => {
+    const state = { distance: 0, lockedDirection: 0 };
+    expect(resolveWheelStep(state, { deltaX: 20, deltaY: 0 })).toEqual({
+      step: 0,
+      handled: true,
+    });
+    expect(resolveWheelStep(state, { deltaX: 25, deltaY: 0 }).step).toBe(1);
+    // Momentum of the same swipe.
+    expect(resolveWheelStep(state, { deltaX: 90, deltaY: 0 })).toEqual({
+      step: 0,
+      handled: true,
+    });
+    expect(resolveWheelStep(state, { deltaX: 5, deltaY: 30 }).handled).toBe(
+      false,
+    );
+    expect(
+      resolveWheelStep(state, { deltaX: 90, deltaY: 0, ctrlKey: true }).handled,
+    ).toBe(false);
+  });
+
+  it('takes a swipe back during momentum as a new swipe', () => {
+    const state = { distance: 0, lockedDirection: 0 };
+    expect(resolveWheelStep(state, { deltaX: 50, deltaY: 0 }).step).toBe(1);
+    expect(resolveWheelStep(state, { deltaX: 30, deltaY: 0 }).step).toBe(0);
+    expect(resolveWheelStep(state, { deltaX: -50, deltaY: 0 }).step).toBe(-1);
+  });
+
+  it('does not turn another page after a stray reverse event in momentum', () => {
+    const state = { distance: 0, lockedDirection: 0 };
+    const steps = [50, -1, 20, 20, 20].map(
+      (deltaX) => resolveWheelStep(state, { deltaX, deltaY: 0 }).step,
+    );
+    expect(steps).toEqual([1, 0, 0, 0, 0]);
+  });
+
+  it('starts over when the direction changes', () => {
+    const state = { distance: 0, lockedDirection: 0 };
+    resolveWheelStep(state, { deltaX: 30, deltaY: 0 });
+    expect(resolveWheelStep(state, { deltaX: -30, deltaY: 0 }).step).toBe(0);
+    expect(resolveWheelStep(state, { deltaX: -15, deltaY: 0 }).step).toBe(-1);
   });
 });

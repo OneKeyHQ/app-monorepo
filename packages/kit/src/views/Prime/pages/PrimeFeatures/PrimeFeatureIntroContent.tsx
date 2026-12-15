@@ -982,6 +982,9 @@ export function PrimeFeatureIntroContent({
               onIndexChange={goToFeatureIndex}
               keyExtractor={featureKeyExtractor}
               renderItem={renderMedia}
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.prime_gift_benefits__title,
+              })}
               getPageAccessibilityLabel={getFeatureAccessibilityLabel}
               // Pages hold only a video; keep its labels out of the pager's.
               hidePagesFromAccessibility

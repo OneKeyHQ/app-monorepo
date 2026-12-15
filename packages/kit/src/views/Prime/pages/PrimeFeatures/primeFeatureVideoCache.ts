@@ -140,13 +140,15 @@ async function downloadToCache(remoteUri: string) {
   try {
     const result = await downloadWithStallTimeout(remoteUri, temporaryUri);
     const downloaded = await getInfoAsync(temporaryUri);
+    // Without a Content-Length a cut-short response cannot be told from a
+    // complete one, so it is not published (the CDN always sends it).
     const expectedSize = getContentLength(result.headers);
     if (
       result.status !== 200 ||
       !downloaded.exists ||
       downloaded.isDirectory ||
-      downloaded.size <= 0 ||
-      (expectedSize !== undefined && downloaded.size !== expectedSize)
+      expectedSize === undefined ||
+      downloaded.size !== expectedSize
     ) {
       throw new OneKeyLocalError('Prime feature video download is incomplete');
     }

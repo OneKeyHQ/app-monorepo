@@ -4,6 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { PrimeFeatureVideo } from './PrimeFeatureVideo';
 import { isVideoFullyBuffered } from './PrimeFeatureVideoPlayer';
+import { isPlaybackFullyBuffered } from './primeFeatureVideoTypes';
 
 import type { PrimeFeatureVideoPlayer } from './PrimeFeatureVideoPlayer';
 import type { IPrimeFeatureVideoPlayerProps } from './primeFeatureVideoTypes';
@@ -253,6 +254,24 @@ describe('PrimeFeatureVideoPlayer (web)', () => {
     expect(onReady).not.toHaveBeenCalled();
   });
 
+  it('keeps the poster after an error even if playback carries on', () => {
+    const { onReady, onFailed, state, fire } = renderPlayer();
+    state.duration = 10;
+    state.buffered = [[0, 10]];
+    state.readyState = 4;
+    fire('progress');
+    state.paused = false;
+    fire('playing');
+    expect(onReady).toHaveBeenCalledTimes(1);
+
+    fire('error');
+    expect(onFailed).toHaveBeenCalledTimes(1);
+    // A late timeupdate from the failed element must not hide the poster.
+    fire('timeupdate');
+    fire('playing');
+    expect(onReady).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a paused video loading when the browser suspends it early', () => {
     const { onReady, state, fire } = renderPlayer();
     state.duration = 14.33;
@@ -291,5 +310,26 @@ describe('PrimeFeatureVideoPlayer (web)', () => {
     expect(isVideoFullyBuffered(video)).toBe(false);
     state.duration = Number.POSITIVE_INFINITY;
     expect(isVideoFullyBuffered(video)).toBe(false);
+  });
+});
+
+describe('isPlaybackFullyBuffered (Android stream)', () => {
+  it('waits until the player has buffered to the end', () => {
+    expect(isPlaybackFullyBuffered({})).toBe(false);
+    expect(
+      isPlaybackFullyBuffered({
+        playableDuration: 3,
+        seekableDuration: Number.NaN,
+      }),
+    ).toBe(false);
+    expect(
+      isPlaybackFullyBuffered({ playableDuration: 6, seekableDuration: 14.33 }),
+    ).toBe(false);
+    expect(
+      isPlaybackFullyBuffered({
+        playableDuration: 14.3,
+        seekableDuration: 14.33,
+      }),
+    ).toBe(true);
   });
 });

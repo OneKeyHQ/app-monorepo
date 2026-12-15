@@ -101,6 +101,18 @@ describe('primeFeatureVideoCache', () => {
     expect(mockFiles.size).toBe(0);
   });
 
+  it('rejects a download it cannot verify without Content-Length', async () => {
+    mockDownloadAsync.mockImplementation(async (_url, fileUri) => {
+      mockFiles.set(fileUri, 100);
+      return { status: 200, headers: {} };
+    });
+    const cache = loadCache();
+
+    await expect(cache.download(REMOTE_URI)).rejects.toThrow('incomplete');
+    expect(cache.getDownloadedUri(REMOTE_URI)).toBeUndefined();
+    expect(mockFiles.size).toBe(0);
+  });
+
   it('rejects when offline and retries on the next request', async () => {
     mockDownloadAsync.mockRejectedValueOnce(new Error('offline'));
     const cache = loadCache();
@@ -108,7 +120,7 @@ describe('primeFeatureVideoCache', () => {
     await expect(cache.download(REMOTE_URI)).rejects.toThrow('offline');
     mockDownloadAsync.mockImplementation(async (_url, fileUri) => {
       mockFiles.set(fileUri, 100);
-      return { status: 200, headers: {} };
+      return { status: 200, headers: { 'Content-Length': '100' } };
     });
     await expect(cache.download(REMOTE_URI)).resolves.toBe(CACHED_URI);
     expect(mockDownloadAsync).toHaveBeenCalledTimes(2);
@@ -132,7 +144,7 @@ describe('primeFeatureVideoCache', () => {
     jest.useRealTimers();
     mockDownloadAsync.mockImplementation(async (_url, fileUri) => {
       mockFiles.set(fileUri, 100);
-      return { status: 200, headers: {} };
+      return { status: 200, headers: { 'Content-Length': '100' } };
     });
     await expect(cache.download(REMOTE_URI)).resolves.toBe(CACHED_URI);
     expect(mockDownloadAsync).toHaveBeenCalledTimes(2);
@@ -155,7 +167,7 @@ describe('primeFeatureVideoCache', () => {
   it('downloads again after a local copy is forgotten', async () => {
     mockDownloadAsync.mockImplementation(async (_url, fileUri) => {
       mockFiles.set(fileUri, 100);
-      return { status: 200, headers: {} };
+      return { status: 200, headers: { 'Content-Length': '100' } };
     });
     const cache = loadCache();
 

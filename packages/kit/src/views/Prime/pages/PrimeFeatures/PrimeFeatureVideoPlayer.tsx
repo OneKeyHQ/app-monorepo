@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 
-import { PRIME_FEATURE_VIDEO_END_PAUSE_MS } from './primeFeatureVideoTypes';
+import {
+  PRIME_FEATURE_VIDEO_BUFFER_END_TOLERANCE_SECONDS as BUFFER_END_TOLERANCE_SECONDS,
+  PRIME_FEATURE_VIDEO_END_PAUSE_MS,
+} from './primeFeatureVideoTypes';
 
 import type { IPrimeFeatureVideoPlayerProps } from './primeFeatureVideoTypes';
-
-// Tolerance for container timestamps that end a few frames short.
-const BUFFER_END_TOLERANCE_SECONDS = 0.1;
 
 const videoStyle: CSSProperties = {
   position: 'absolute',
@@ -60,6 +60,8 @@ export function PrimeFeatureVideoPlayer({
     }
     let isComplete = false;
     let isRevealed = false;
+    // An error is final until the page mounts the player again.
+    let hasFailed = false;
     let endTimer: ReturnType<typeof setTimeout> | undefined;
     const play = () => {
       void video.play().catch(() => {
@@ -68,7 +70,7 @@ export function PrimeFeatureVideoPlayer({
     };
 
     const checkComplete = () => {
-      if (isComplete || !isVideoFullyBuffered(video)) {
+      if (hasFailed || isComplete || !isVideoFullyBuffered(video)) {
         return;
       }
       isComplete = true;
@@ -78,7 +80,13 @@ export function PrimeFeatureVideoPlayer({
       play();
     };
     const reveal = () => {
-      if (isComplete && !isRevealed && !video.paused) {
+      if (
+        !hasFailed &&
+        !video.error &&
+        isComplete &&
+        !isRevealed &&
+        !video.paused
+      ) {
         isRevealed = true;
         callbacksRef.current.onReady();
       }
@@ -87,11 +95,14 @@ export function PrimeFeatureVideoPlayer({
       checkComplete();
       // Some browsers stop buffering a paused video early. Play it muted under
       // the poster to keep it loading; it is revealed only once complete.
-      if (!isComplete && !video.error && video.paused) {
+      if (!hasFailed && !isComplete && !video.error && video.paused) {
         play();
       }
     };
     const handleEnded = () => {
+      if (hasFailed) {
+        return;
+      }
       if (!isComplete) {
         // A hidden pre-play can reach the end before `progress` reports the
         // last range; starting over from here reveals it.
@@ -106,7 +117,9 @@ export function PrimeFeatureVideoPlayer({
     };
     const handleError = () => {
       clearTimeout(endTimer);
+      hasFailed = true;
       isRevealed = false;
+      video.pause();
       callbacksRef.current.onFailed();
     };
 

@@ -26,6 +26,11 @@ const mockAccessibilityAction: {
     | ((event: { nativeEvent: { actionName: string } }) => void)
     | undefined;
 } = { current: undefined };
+const mockIsRTL = { current: false };
+// When set, runOnJS calls wait here (as they would behind a busy JS thread).
+const mockDeferredRunOnJS: { current: (() => void)[] | undefined } = {
+  current: undefined,
+};
 
 jest.mock('react-native', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -63,7 +68,7 @@ jest.mock('react-native', () => {
       const flat = Object.assign(
         {},
         ...(Array.isArray(style) ? style : [style]).filter(Boolean),
-      ) as { left?: number };
+      ) as { left?: number; direction?: string };
       if (onAccessibilityAction) {
         mockAccessibilityAction.current = onAccessibilityAction;
       }
@@ -74,6 +79,7 @@ jest.mock('react-native', () => {
           ref,
           'data-testid': testID,
           'data-left': flat.left,
+          'data-direction': flat.direction,
           'data-accessibility-role': accessibilityRole,
         },
         children,
@@ -83,6 +89,11 @@ jest.mock('react-native', () => {
   View.displayName = 'MockView';
   return {
     View,
+    I18nManager: {
+      get isRTL() {
+        return mockIsRTL.current;
+      },
+    },
     StyleSheet: {
       create: <T,>(styles: T) => styles,
       absoluteFillObject: {},
@@ -118,8 +129,13 @@ jest.mock('react-native-reanimated', () => {
     cancelAnimation: () => undefined,
     runOnJS:
       (fn: (...args: unknown[]) => void) =>
-      (...args: unknown[]) =>
-        fn(...args),
+      (...args: unknown[]) => {
+        if (mockDeferredRunOnJS.current) {
+          mockDeferredRunOnJS.current.push(() => fn(...args));
+        } else {
+          fn(...args);
+        }
+      },
     useAnimatedReaction: () => undefined,
     useAnimatedStyle: (factory: () => unknown) => factory,
     useSharedValue: <T,>(initial: T) =>
@@ -236,6 +252,14 @@ function activePage() {
   );
 }
 
+function flushRunOnJS() {
+  const queued = mockDeferredRunOnJS.current ?? [];
+  mockDeferredRunOnJS.current = undefined;
+  act(() => {
+    queued.forEach((call) => call());
+  });
+}
+
 function swipe(translationX: number, velocityX = 0, success = true) {
   const pan = mockGesture.current as IMockPan;
   expect(pan).toBeDefined();
@@ -249,6 +273,7 @@ function swipe(translationX: number, velocityX = 0, success = true) {
 describe('ControlledPager', () => {
   beforeEach(() => {
     mockAccessibilityAction.current = undefined;
+    mockDeferredRunOnJS.current = undefined;
   });
 
   it('opens on the initial page with its neighbours mounted', () => {
@@ -311,6 +336,57 @@ describe('ControlledPager', () => {
     }
     expect(visited).toEqual([5, 4, 3]);
     expect(activePage()).toBe('page-3');
+  });
+
+  it('drops a drag that the caller overtook mid-gesture', () => {
+    const { onIndexChange, rerender } = renderPager(0);
+    const pan = mockGesture.current as IMockPan;
+    act(() => {
+      pan.start();
+    });
+    // An indicator press while the finger is down.
+    rerender(8);
+    act(() => {
+      pan.update({ translationX: -PAGE_WIDTH * 0.6, velocityX: -900 });
+      pan.end({ translationX: -PAGE_WIDTH * 0.6, velocityX: -900 }, true);
+    });
+    expect(onIndexChange).not.toHaveBeenCalled();
+    expect(trackX()).toBe(-8 * PAGE_WIDTH);
+  });
+
+  it('drops a swipe result that arrives after the caller moved on', () => {
+    const { onIndexChange, rerender } = renderPager(0);
+    mockDeferredRunOnJS.current = [];
+    swipe(-PAGE_WIDTH * 0.6, -900);
+    // The caller jumps to 8 before the swipe's result reaches JS.
+    rerender(8);
+    flushRunOnJS();
+    expect(onIndexChange).not.toHaveBeenCalled();
+    expect(activePage()).toBe('page-8');
+    expect(trackX()).toBe(-8 * PAGE_WIDTH);
+  });
+
+  it('mounts every page a long jump slides past before it moves', () => {
+    const { rerender } = renderPager(0);
+    rerender(8);
+    expect(mountedPages()).toEqual(PAGES.slice(0, 10));
+  });
+
+  it('lays pages out left to right in RTL, keeping RTL page content', () => {
+    mockIsRTL.current = true;
+    try {
+      renderPager(0);
+      expect(screen.getByTestId('pager').getAttribute('data-direction')).toBe(
+        'ltr',
+      );
+      expect(
+        screen
+          .getByTestId('page-0')
+          .parentElement?.getAttribute('data-direction'),
+      ).toBe('rtl');
+    } finally {
+      mockIsRTL.current = false;
+    }
   });
 
   it('disables swiping for a single page', () => {
@@ -453,6 +529,47 @@ describe('ControlledPager', () => {
       rerender(PAGES.length - 1);
       press(pager, 'ArrowRight');
       expect(onIndexChange).not.toHaveBeenCalled();
+    });
+
+    it('turns one page per horizontal touchpad swipe', () => {
+      jest.useFakeTimers();
+      try {
+        let index = 5;
+        const visited: number[] = [];
+        const onIndexChange = jest.fn((next: number) => {
+          visited.push(next);
+          index = next;
+        });
+        const { rerender } = renderPager(index, onIndexChange);
+        const pager = screen.getByTestId('pager');
+        const wheel = (init: WheelEventInit) => {
+          const event = new WheelEvent('wheel', { cancelable: true, ...init });
+          act(() => {
+            pager.dispatchEvent(event);
+          });
+          rerender(index);
+          return event;
+        };
+        // One swipe with its momentum tail: one page.
+        const first = wheel({ deltaX: 25 });
+        expect(first.defaultPrevented).toBe(true);
+        [30, 60, 40, 20, 8, 3].forEach((deltaX) => wheel({ deltaX }));
+        expect(visited).toEqual([6]);
+        // Vertical scrolling and pinch zoom are left alone.
+        expect(wheel({ deltaX: 2, deltaY: 50 }).defaultPrevented).toBe(false);
+        expect(wheel({ deltaX: 80, ctrlKey: true }).defaultPrevented).toBe(
+          false,
+        );
+        act(() => {
+          jest.advanceTimersByTime(250);
+        });
+        // The next swipe, backwards.
+        wheel({ deltaX: -50 });
+        wheel({ deltaX: -50 });
+        expect(visited).toEqual([6, 5]);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

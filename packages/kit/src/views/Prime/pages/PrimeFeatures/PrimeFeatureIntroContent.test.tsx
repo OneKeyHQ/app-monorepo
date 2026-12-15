@@ -32,6 +32,9 @@ let mockIsNative = true;
 const mockPager: {
   index?: number;
   onIndexChange?: (index: number) => void;
+  accessibilityLabel?: string;
+  getPageAccessibilityLabel?: (item: unknown, index: number) => string;
+  hidePagesFromAccessibility?: boolean;
 } = {};
 let messages: Awaited<ReturnType<typeof loadLocaleMessages>>;
 
@@ -109,12 +112,21 @@ jest.mock('@onekeyhq/components', () => {
     ControlledPager: ({
       index,
       onIndexChange,
+      accessibilityLabel,
+      getPageAccessibilityLabel,
+      hidePagesFromAccessibility,
     }: {
       index: number;
       onIndexChange: (index: number) => void;
+      accessibilityLabel?: string;
+      getPageAccessibilityLabel?: (item: unknown, index: number) => string;
+      hidePagesFromAccessibility?: boolean;
     }) => {
       mockPager.index = index;
       mockPager.onIndexChange = onIndexChange;
+      mockPager.accessibilityLabel = accessibilityLabel;
+      mockPager.getPageAccessibilityLabel = getPageAccessibilityLabel;
+      mockPager.hidePagesFromAccessibility = hidePagesFromAccessibility;
       return null;
     },
     Icon: () => null,
@@ -438,6 +450,17 @@ describe('Prime feature intro paging', () => {
     });
     expect(mockPager.index).toBe(5);
     expect(screen.getByText(featureTitle(5))).toBeTruthy();
+  });
+
+  it('names the pager and its pages for screen readers', () => {
+    renderIntro('dialog');
+    expect(mockPager.accessibilityLabel).toBe(
+      enMessages[ETranslations.prime_gift_benefits__title],
+    );
+    expect(mockPager.getPageAccessibilityLabel?.(mockFeatures[3], 3)).toBe(
+      featureTitle(3),
+    );
+    expect(mockPager.hidePagesFromAccessibility).toBe(true);
   });
 
   it('hides the arrows at either end', () => {

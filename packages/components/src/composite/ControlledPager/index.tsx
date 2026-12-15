@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentRef, ReactNode } from 'react';
 
-import { StyleSheet, View } from 'react-native';
+import { I18nManager, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -16,13 +16,17 @@ import Animated, {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
+  CONTROLLED_PAGER_WHEEL_IDLE_MS,
   clampPageIndex,
   getDragProgress,
+  getTrackRange,
   getUndampedProgress,
   isPageMounted,
   resolveSwipeTarget,
+  resolveWheelStep,
 } from './controlledPagerUtils';
 
+import type { IControlledPagerWheelState } from './controlledPagerUtils';
 import type {
   AccessibilityActionEvent,
   LayoutChangeEvent,
@@ -49,6 +53,9 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     overflow: 'hidden',
+    // Pages are placed with physical offsets and the track moves physically;
+    // in RTL `left` would flip to the right and leave the viewport blank.
+    direction: 'ltr',
     ...(platformEnv.isNative ? null : { userSelect: 'none' as const }),
   },
   track: {
@@ -66,6 +73,11 @@ const styles = StyleSheet.create({
   unmeasuredPage: {
     left: 0,
     width: '100%',
+  },
+  // Pages are laid out LTR (above); their content keeps the app direction.
+  pageContent: {
+    flex: 1,
+    direction: 'rtl',
   },
 });
 
@@ -153,10 +165,26 @@ export function ControlledPager<T>({
   const dragBasePage = useSharedValue(index);
   // JS-side mirror of `target`, so render code never reads a shared value.
   const targetRef = useRef(index);
+  // Bumped whenever the caller moves the index by itself (indicator, arrow,
+  // screen reader). A gesture that started before such a change is stale: it
+  // must not report its page or move the track away from the new index.
+  const indexVersion = useSharedValue(0);
+  const indexVersionRef = useRef(0);
+  const gestureVersion = useSharedValue(0);
   const [visibleRange, setVisibleRange] = useState<[number, number]>([
     index,
     index,
   ]);
+  // Mount every page between the old and the new index in the same render
+  // that moves the index, before the track starts sliding past them.
+  const [renderedIndex, setRenderedIndex] = useState(index);
+  if (renderedIndex !== index) {
+    setRenderedIndex(index);
+    setVisibleRange(([start, end]) => [
+      Math.min(start, renderedIndex, index),
+      Math.max(end, renderedIndex, index),
+    ]);
+  }
   // Bumped after every swipe so the sync effect below runs even when the
   // caller declines the swipe and `index` stays the same.
   const [swipeSettleCount, setSwipeSettleCount] = useState(0);
@@ -166,12 +194,18 @@ export function ControlledPager<T>({
       return;
     }
     targetRef.current = index;
+    indexVersionRef.current += 1;
+    indexVersion.value = indexVersionRef.current;
     target.value = index;
     progress.value = withTiming(index, PAGE_ANIMATION);
-  }, [index, progress, swipeSettleCount, target]);
+  }, [index, indexVersion, progress, swipeSettleCount, target]);
 
   const handleSwipeSettled = useCallback(
-    (nextPage: number, basePage: number) => {
+    (nextPage: number, basePage: number, version: number) => {
+      if (version !== indexVersionRef.current) {
+        // The caller moved on while this result was on its way.
+        return;
+      }
       targetRef.current = nextPage;
       if (nextPage !== basePage) {
         onIndexChange(nextPage);
@@ -188,7 +222,7 @@ export function ControlledPager<T>({
   }, []);
 
   useAnimatedReaction(
-    () => [Math.floor(progress.value), Math.ceil(progress.value)] as const,
+    () => getTrackRange(progress.value, target.value),
     (range, prev) => {
       if (!prev || range[0] !== prev[0] || range[1] !== prev[1]) {
         runOnJS(updateVisibleRange)(range[0], range[1]);
@@ -208,6 +242,7 @@ export function ControlledPager<T>({
           cancelAnimation(progress);
           dragStartProgress.value = getUndampedProgress(progress.value, count);
           dragBasePage.value = target.value;
+          gestureVersion.value = indexVersion.value;
         })
         .onUpdate((event) => {
           'worklet';
@@ -222,6 +257,11 @@ export function ControlledPager<T>({
         .onEnd((event, success) => {
           'worklet';
 
+          if (gestureVersion.value !== indexVersion.value) {
+            // The index changed during the drag: follow it, report nothing.
+            progress.value = withTiming(target.value, PAGE_ANIMATION);
+            return;
+          }
           const basePage = dragBasePage.value;
           const nextPage = resolveSwipeTarget({
             basePage,
@@ -233,13 +273,15 @@ export function ControlledPager<T>({
           });
           target.value = nextPage;
           progress.value = withTiming(nextPage, PAGE_ANIMATION);
-          runOnJS(handleSwipeSettled)(nextPage, basePage);
+          runOnJS(handleSwipeSettled)(nextPage, basePage, gestureVersion.value);
         }),
     [
       count,
       dragBasePage,
       dragStartProgress,
+      gestureVersion,
       handleSwipeSettled,
+      indexVersion,
       pageWidth,
       progress,
       swipeEnabled,
@@ -324,6 +366,56 @@ export function ControlledPager<T>({
     return () => node.removeEventListener('keydown', handleKeyDown);
   }, [stepPage]);
 
+  // Web: a horizontal touchpad swipe (wheel events) turns one page, like the
+  // scrollable list this pager replaced. Momentum events of the same swipe
+  // are absorbed until the wheel goes quiet.
+  const wheelStateRef = useRef<IControlledPagerWheelState>({
+    distance: 0,
+    lockedDirection: 0,
+  });
+  const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(
+    () => () => {
+      clearTimeout(wheelIdleTimerRef.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (platformEnv.isNative || !swipeEnabled || count <= 1) {
+      return undefined;
+    }
+    const node = viewportRef.current as unknown as HTMLElement | null;
+    if (!node || typeof node.addEventListener !== 'function') {
+      return undefined;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      // Lines or pages (deltaMode 1 / 2) are rare for horizontal wheels;
+      // treat them as one clear step.
+      const scale = event.deltaMode === 0 ? 1 : 100;
+      const { step, handled } = resolveWheelStep(wheelStateRef.current, {
+        deltaX: event.deltaX * scale,
+        deltaY: event.deltaY * scale,
+        ctrlKey: event.ctrlKey,
+      });
+      if (!handled) {
+        return;
+      }
+      // Keep the browser from scrolling or swiping back in history.
+      event.preventDefault();
+      clearTimeout(wheelIdleTimerRef.current);
+      wheelIdleTimerRef.current = setTimeout(() => {
+        wheelStateRef.current = { distance: 0, lockedDirection: 0 };
+      }, CONTROLLED_PAGER_WHEEL_IDLE_MS);
+      if (step !== 0) {
+        stepPage(step);
+      }
+    };
+    node.addEventListener('wheel', handleWheel, { passive: false });
+    return () => node.removeEventListener('wheel', handleWheel);
+  }, [count, stepPage, swipeEnabled]);
+
   // Native: `accessibilityRole="adjustable"` is what sets the iOS Adjustable
   // trait (VoiceOver swipe up / down) and Android's SeekBar class; `role` has
   // no trait mapping for "slider" on iOS. Web: an ARIA slider with focus.
@@ -374,13 +466,22 @@ export function ControlledPager<T>({
     if (!isMounted) {
       return;
     }
+    const content = renderItem({
+      item,
+      index: pageIndex,
+      isActive: pageIndex === index,
+    });
     pages.push(
       <View
         key={keyExtractor(item, pageIndex)}
         style={pageStyles[pageIndex]}
         aria-hidden={pageIndex !== index}
       >
-        {renderItem({ item, index: pageIndex, isActive: pageIndex === index })}
+        {I18nManager.isRTL ? (
+          <View style={styles.pageContent}>{content}</View>
+        ) : (
+          content
+        )}
       </View>,
     );
   });
