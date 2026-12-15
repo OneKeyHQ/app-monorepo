@@ -196,6 +196,26 @@ describe('usePerpLiquidationMapLiveData', () => {
     expect(mockFetchIndex).toHaveBeenCalledTimes(3);
   });
 
+  it('reads again within 15 minutes when this clock is behind the provider’s', async () => {
+    // The provider's clock is a day ahead: its next snapshot looks a day away.
+    const DAY_MS = 24 * 60 * 60_000;
+    const index = makeIndex(0);
+    currentIndex = {
+      ...index,
+      asOf: index.asOf + DAY_MS,
+      nextAtEstimate: index.nextAtEstimate + DAY_MS,
+    };
+    renderLive();
+    await settle();
+    expect(mockFetchIndex).toHaveBeenCalledTimes(1);
+
+    // No longer than the client reuses an index read.
+    await advance(15 * 60_000 - 1);
+    expect(mockFetchIndex).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mockFetchIndex).toHaveBeenCalledTimes(2);
+  });
+
   it('adds the map of the snapshot it saw before, when asked to', async () => {
     const { result } = renderLive({ withPrevious: true });
     await settle();

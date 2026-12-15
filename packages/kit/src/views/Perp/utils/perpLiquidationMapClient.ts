@@ -18,9 +18,10 @@ const MAP_CACHE_SIZE = 8;
 // can ask again.
 const REQUEST_TIMEOUT_MS = 20_000;
 // An index read serves every chart until the next snapshot is due, and for at
-// least and at most this long.
+// least and at most this long. A chart reads it again at most this long after
+// its last read, too.
 const INDEX_REUSE_MIN_MS = 5000;
-const INDEX_REUSE_MAX_MS = 15 * 60_000;
+export const PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS = 15 * 60_000;
 
 export type IPerpLiquidationMapClientErrorReason =
   /** The provider does not know the key. */
@@ -325,7 +326,10 @@ export function fetchPerpLiquidationMapSnapshotIndex(
       read.index = index;
       read.freshUntil = Math.max(
         readAt + INDEX_REUSE_MIN_MS,
-        Math.min(index.nextAtEstimate, readAt + INDEX_REUSE_MAX_MS),
+        Math.min(
+          index.nextAtEstimate,
+          readAt + PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS,
+        ),
       );
     },
     () => {

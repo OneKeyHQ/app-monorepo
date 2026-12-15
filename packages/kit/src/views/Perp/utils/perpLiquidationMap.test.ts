@@ -185,6 +185,42 @@ describe('getPerpLiquidationMapBucketGroups', () => {
     }
   });
 
+  it('splits a range both sides share at the mark price, longs below it', () => {
+    const side = (levels: number[]) => ({
+      k: levels,
+      t0: levels.map(() => '1000'),
+      count: levels.map(() => 1),
+      iso: levels.map(() => '0'),
+      max: levels.map(() => '1000'),
+    });
+    // 2.5% ranges: the one from 59,710 to 61,221 holds the mark, 60,513.
+    const rangesOf = (long: number[], short: number[]) =>
+      (
+        getPerpLiquidationMapBucketGroups({
+          ...BTC_SAMPLE,
+          grid: { levelWidth: '0.0005', groupSizes: [50] },
+          tiers: ['0'],
+          groups: { '50': { long: side(long), short: side(short) } },
+        })[0]?.buckets ?? []
+      ).map((bucket) => [
+        bucket.side,
+        Math.round(bucket.priceLow),
+        Math.round(bucket.priceHigh),
+      ]);
+
+    expect(rangesOf([21_950, 22_000], [22_000, 22_050])).toEqual([
+      ['long', 58_236, 59_710],
+      ['long', 59_710, 60_513],
+      ['short', 60_513, 61_221],
+      ['short', 61_221, 62_770],
+    ]);
+    // A range only one side holds stays whole.
+    expect(rangesOf([22_000], [22_050])).toEqual([
+      ['long', 59_710, 61_221],
+      ['short', 61_221, 62_770],
+    ]);
+  });
+
   it('adjoins neighboring levels without a gap', () => {
     const [fine] = getPerpLiquidationMapBucketGroups(BTC_SAMPLE);
     const [first, second] = fine?.buckets ?? [];

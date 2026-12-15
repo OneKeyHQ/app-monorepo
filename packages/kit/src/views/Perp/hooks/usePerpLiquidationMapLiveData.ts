@@ -5,6 +5,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import {
+  PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS,
   PerpLiquidationMapClientError,
   fetchPerpLiquidationMap,
   fetchPerpLiquidationMapSnapshotIndex,
@@ -196,8 +197,12 @@ export function usePerpLiquidationMapLiveData({
         loggedFailures.map = undefined;
         const isNewSnapshot = lastSnapshotId !== index.snapshotId;
         lastSnapshotId = index.snapshotId;
-        const untilNext =
-          index.nextAtEstimate - Date.now() + NEXT_SNAPSHOT_GRACE_MS;
+        // No longer than the client reuses an index: with this device's
+        // clock behind the provider's, the wait would grow by the difference.
+        const untilNext = Math.min(
+          index.nextAtEstimate - Date.now() + NEXT_SNAPSHOT_GRACE_MS,
+          PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS,
+        );
         // A snapshot that is late is asked for at a slower pace.
         loadAgainIn(
           isNewSnapshot && untilNext > 0

@@ -398,6 +398,29 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     );
   });
 
+  it('measures the what-if line from the latest price whenever it is turned on', () => {
+    mockSettings = { whatIf: false };
+    const { result, rerender } = renderMap(BTC);
+    const title = () =>
+      findWhatIfLine(result.current.chartComponents)?.props.title ?? '';
+    // The snapshot is taken at 60,000; the price rises 2% with the line off.
+    reportPrice(result, 60_000);
+    reportPrice(result, 61_200);
+
+    mockSettings = { whatIf: true };
+    rerender(BTC);
+    // 1% above the snapshot's price is under the latest one.
+    expect(title()).toMatch(/^60,600 \(-1\.0%\) → .* longs liquidated/);
+
+    // Off, down to 59,400, and on again.
+    mockSettings = { whatIf: false };
+    rerender(BTC);
+    reportPrice(result, 59_400);
+    mockSettings = { whatIf: true };
+    rerender(BTC);
+    expect(title()).toMatch(/^60,600 \(\+2\.0%\) → .* shorts liquidated/);
+  });
+
   it('shows no what-if line while it is off', () => {
     const { result } = renderMap(BTC);
     reportPrice(result, 60_000);

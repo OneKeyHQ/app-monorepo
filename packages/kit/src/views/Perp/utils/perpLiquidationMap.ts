@@ -106,6 +106,30 @@ export interface IPerpLiquidationMapBucketGroup extends ITradingViewNativeLiquid
 }
 
 /**
+ * A coarse group can hold longs and shorts in the one range across the
+ * snapshot's mark. Longs are liquidated below the mark and shorts above it,
+ * so there each side keeps its own part: drawn whole, the two bars would
+ * cover each other and the pointer could reach only one of them.
+ */
+function splitSharedRangeAtMark(
+  buckets: ITradingViewNativeLiquidationMapBucket[],
+  markPrice: number,
+): ITradingViewNativeLiquidationMapBucket[] {
+  const isAcrossMark = (bucket: ITradingViewNativeLiquidationMapBucket) =>
+    bucket.priceLow < markPrice && markPrice < bucket.priceHigh;
+  const sidesAcrossMark = new Set(
+    buckets.filter(isAcrossMark).map((bucket) => bucket.side),
+  );
+  if (sidesAcrossMark.size < 2) return buckets;
+  return buckets.map((bucket) => {
+    if (!isAcrossMark(bucket)) return bucket;
+    return bucket.side === 'long'
+      ? { ...bucket, priceHigh: markPrice }
+      : { ...bucket, priceLow: markPrice };
+  });
+}
+
+/**
  * The map at every group size, finest first, as price ranges the chart draws.
  * With the previous snapshot's map, each range also carries what it held then.
  */
@@ -116,6 +140,7 @@ export function getPerpLiquidationMapBucketGroups(
   const levelWidth = Number(map.grid.levelWidth);
   if (!Number.isFinite(levelWidth) || levelWidth <= 0) return [];
   const step = Math.log1p(levelWidth);
+  const markPrice = Number(map.markAtSnapshot);
   // Levels only line up on the same grid.
   const previousLevels =
     previousMap && previousMap.grid.levelWidth === map.grid.levelWidth
@@ -126,7 +151,7 @@ export function getPerpLiquidationMapBucketGroups(
     .flatMap((groupSize) => {
       const group = map.groups[String(groupSize)];
       if (!group || !Number.isInteger(groupSize) || groupSize <= 0) return [];
-      const buckets = (['long', 'short'] as const).flatMap((side) => {
+      const levelBuckets = (['long', 'short'] as const).flatMap((side) => {
         const levels = group[side];
         return levels.k.flatMap((level, index) => {
           const tierNotionalUsd = getLevelTierNotionalUsd(
@@ -159,6 +184,7 @@ export function getPerpLiquidationMapBucketGroups(
             : [];
         });
       });
+      const buckets = splitSharedRangeAtMark(levelBuckets, markPrice);
       return buckets.length > 0
         ? [
             {

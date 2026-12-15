@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -230,6 +237,16 @@ export function usePerpsNativeChartLiquidationMap(
   }, [intl, isEnabled, isLive, liveSnapshot]);
 
   const isWhatIfShown = isEnabled && settings.whatIf;
+  // The reference follows the price only while the line shows, and the chart
+  // reports a price only as it changes: shown, the line measures from the
+  // latest price at once, or from the snapshot's mark before the first one.
+  // Before paint, so no label measures from an old price.
+  useLayoutEffect(() => {
+    if (isWhatIfShown) {
+      const latestPrice = latestPriceRef.current;
+      setWhatIfReference(latestPrice?.coin === coin ? latestPrice : undefined);
+    }
+  }, [coin, isWhatIfShown]);
   const handlePriceUpdate = useCallback(
     ({ price }: ITradingViewNativePriceUpdateData) => {
       if (!Number.isFinite(price) || price <= 0) return;
