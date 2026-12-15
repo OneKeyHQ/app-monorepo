@@ -34,7 +34,6 @@ import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { preloadEarnLoanRouter } from '../../../Staking/router';
 import { EarnNavigation } from '../../earnUtils';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { EARN_ASSET_CLASS_ORDER } from '../../pages/EarnAssetSelect/earnAssetSelect.utils';
 import { NetworkFilterControl } from '../NetworkFilterControl';
@@ -1116,7 +1115,7 @@ function ReserveBorrowTab(props: IBorrowTabProps) {
 
 function BasicEarnDesktopBorrowTab(props: IBorrowTabProps) {
   const isDesktopDesign = useIsEarnDesktopDesign();
-  return isEarnDesktopApiEnabled(isDesktopDesign) ? (
+  return isDesktopDesign ? (
     <DirectoryBorrowTab {...props} />
   ) : (
     <ReserveBorrowTab {...props} />

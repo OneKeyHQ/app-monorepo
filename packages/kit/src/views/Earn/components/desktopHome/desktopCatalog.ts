@@ -13,14 +13,12 @@ import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
+import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
-
-import { findPositionDeposit } from './earnDesktopHome.utils';
 
 import type {
   IEarnDesktopHoldOffer,
   IEarnDesktopHoldRow,
-  IEarnDesktopPortfolioDeposits,
   IEarnDesktopTokenOffer,
 } from './earnDesktopHome.utils';
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
@@ -32,6 +30,10 @@ export type IDesktopCatalogRow = {
   asset: IEarnAvailableAsset;
   offers: IEarnDesktopHoldOffer[];
 };
+
+export function catalogRateValue(rate?: IEarnCatalogOffer['rate']) {
+  return rate?.kind === 'points' ? '0' : rate?.value;
+}
 
 export function compareCatalogValues(
   a: string | undefined | null,
@@ -150,6 +152,15 @@ function asDesktopOffer(
       logoURI: offer.logoURI,
       vault: offer.vault,
       vaultName: offer.vaultName,
+      badges: offer.bonusLabel
+        ? [
+            {
+              tagKey: 'earn_bonus',
+              tag: offer.bonusLabel,
+              badgeType: 'success',
+            },
+          ]
+        : undefined,
       category: fixed ? 'fixedRate' : 'simpleEarn',
       group: available
         ? EStakeProtocolGroupEnum.Available
@@ -282,19 +293,20 @@ export function getCatalogSupplyDeposit(
   );
   if (!supply) return 0;
   const value = Number(supply.suppliedAmount.fiatValue ?? Number.NaN);
-  return Number.isFinite(value) ? value : undefined;
+  if (hasPositiveBorrowBalance(supply.suppliedAmount) && !(value > 0))
+    return undefined;
+  return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 export function getCatalogDeposits(
   item: IEarnCatalogItem,
-  deposits: IEarnDesktopPortfolioDeposits,
   markets: IEarnDesktopAccountMarket[],
   getReadState?: (
     provider: string,
     networkId: string,
     symbol: string,
     vault?: string,
-  ) => 'loaded' | 'pending' | 'failed',
+  ) => number | 'pending' | 'failed',
 ) {
   const byOffer = new Map<string, number>();
   const counted = new Set<string>();
@@ -318,14 +330,14 @@ export function getCatalogDeposits(
       key = JSON.stringify([marketKey, address]);
     } else {
       key = JSON.stringify([
-        provider,
+        provider.toLowerCase(),
         networkId,
-        ref.symbol,
-        normalizeTaskAccountAddress(networkId, ref.vault),
+        ref.symbol.toLowerCase(),
+        normalizeTaskAccountAddress(networkId, ref.vault) ?? '',
       ]);
       const state = getReadState?.(provider, networkId, ref.symbol, ref.vault);
-      if (state && state !== 'loaded') return;
-      value = findPositionDeposit(deposits, ref) ?? 0;
+      if (typeof state !== 'number') return;
+      value = state;
     }
     if (!Number.isFinite(value)) return;
     byOffer.set(offer.offerId, value);

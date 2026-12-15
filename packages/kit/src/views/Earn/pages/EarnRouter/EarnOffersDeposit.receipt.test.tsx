@@ -810,12 +810,12 @@ it('limits cached candidates to networks supported by this wallet, even before t
   expect(screen.queryByTestId('offer-card-b')).toBeNull();
 });
 
-it('ignores a cached desktop recommendation in a wide web window', () => {
+it('uses the cached recommendation in a wide web or extension window', () => {
   platformEnv.isDesktop = false;
   mockHoldingFrame = [{ ...mockOffers[0], catalogOffer: { disable: false } }];
   render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" offerKey="a" />);
-  expect(mockCurrentForm.catalogProtocol).toBeUndefined();
-  expect(screen.getByTestId('offer-card-b')).toBeTruthy();
+  expect(mockCurrentForm.catalogProtocol).toBe(mockOffers[0].item);
+  expect(screen.queryByTestId('offer-card-b')).toBeNull();
 });
 
 it('asks for an explicit first choice when the linked desktop offer is missing', () => {

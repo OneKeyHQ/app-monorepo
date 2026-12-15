@@ -12,6 +12,10 @@ const claim = z.object({
 });
 const item = z.object({
   id: z.string().min(1),
+  fiatValue: z
+    .string()
+    .regex(/^\d+(?:\.\d+)?$/)
+    .optional(),
   title: text,
   description: text.optional(),
   token: z.object({

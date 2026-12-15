@@ -9,6 +9,7 @@ import {
 import { lendingRewardsOf } from './earnLendingPositions';
 import {
   findPortfolioBorrowRewards,
+  sumBorrowRewardSources,
   usePortfolioBorrowRewards,
 } from './usePortfolioBorrowRewards';
 
@@ -72,6 +73,43 @@ const partial = parseBorrowRewardsBatch({
   items: [successful],
   errors: [{ ...identity, code: 70_018, part: 'season5' }],
 });
+it('totals a multi-market source once, including distinct tokens sharing an id', () => {
+  const source = {
+    ...successful,
+    rewards: {
+      ...successful.rewards,
+      button: {
+        ...button,
+        data: {
+          rewardsDetail: {
+            claimable: [
+              {
+                items: [
+                  { ...reward, fiatValue: '4.23' },
+                  {
+                    ...reward,
+                    token: { ...reward.token, symbol: 'SOL' },
+                    fiatValue: '0.01',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const { items } = parseBorrowRewardsBatch({
+    items: [
+      source,
+      { ...source, marketAddresses: ['Other'] },
+      { ...source, accountAddress: 'owner' },
+    ],
+    errors: [],
+  });
+  expect(sumBorrowRewardSources(items)).toBe('8.48');
+});
+
 const config = {
   enabled: true,
   isFocused: true,
@@ -141,6 +179,7 @@ it('keeps an external-only reward viewable without enabling a transaction', () =
     ],
     errors: [],
   });
+  expect(sumBorrowRewardSources(items)).toBe('0');
   expect(lendingRewardsOf(items[0].rewards)).toBeUndefined();
   expect(lendingRewardsOf(items[0].rewards, true)).toMatchObject({
     viewOnly: true,
@@ -148,8 +187,28 @@ it('keeps an external-only reward viewable without enabling a transaction', () =
   });
 });
 
+it.each(['partial', 'failed'])(
+  'rechecks a %s batch on refocus without polling',
+  async (status) => {
+    if (status === 'partial') mockRead.mockResolvedValueOnce(partial);
+    else mockRead.mockRejectedValueOnce(new Error('offline'));
+    mockRead.mockResolvedValue({ ...partial, errors: [] });
+    const { result, rerender } = renderHook(usePortfolioBorrowRewards, {
+      initialProps: config,
+    });
+    await waitFor(() => expect(result.current?.hasError).toBe(true));
+    if (status === 'partial')
+      expect(result.current?.get(market)).toEqual(partial.items[0]);
+    expect(mockRead).toHaveBeenCalledTimes(1);
+    rerender({ ...config, isFocused: false });
+    rerender(config);
+    await waitFor(() => expect(result.current?.hasError).toBe(false));
+    expect(mockRead).toHaveBeenCalledTimes(2);
+  },
+);
+
 it('defers hidden settlement refreshes and reads once on return', async () => {
-  mockRead.mockResolvedValue(partial);
+  mockRead.mockResolvedValue({ ...partial, errors: [] });
   const { result, rerender } = renderHook(usePortfolioBorrowRewards, {
     initialProps: config,
   });

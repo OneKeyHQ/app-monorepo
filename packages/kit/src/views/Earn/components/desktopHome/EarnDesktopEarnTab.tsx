@@ -84,6 +84,7 @@ import {
 } from '../phoneHome/earnHomeRequestStore';
 
 import {
+  catalogRateValue,
   compareCatalogValues,
   getCatalogDepositRoute,
   getCatalogDeposits,
@@ -799,7 +800,7 @@ function TokenOffers({
     if (row.catalog) {
       const value = (offer: IEarnDesktopTokenOffer) =>
         offerSort.key === 'apr'
-          ? offer.catalogOffer?.rate?.value
+          ? catalogRateValue(offer.catalogOffer?.rate)
           : offer.catalogOffer?.tvlFiatValue;
       return offers.toSorted((a, b) =>
         compareCatalogValues(
@@ -1130,7 +1131,7 @@ function TokenOffers({
               <SizableText color="$textSubdued">—</SizableText>
             ) : null;
           const depositCell =
-            deposited > 0 ? (
+            deposited > 0 || (row.catalog && depositByKey.has(offer.key)) ? (
               <DepositedValue value={deposited} />
             ) : (
               missingDeposit
@@ -1773,7 +1774,7 @@ function BasicEarnDesktopEarnTab({
   refreshGeneration?: number;
   catalogRows?: IDesktopCatalogRow[];
   accountEntries?: IEarnDesktopAccountMarket[];
-  positionReadState?: Parameters<typeof getCatalogDeposits>[3];
+  positionReadState?: Parameters<typeof getCatalogDeposits>[2];
   trendingAssets: IEarnAvailableAsset[];
   fixedRateAssets: IEarnAvailableAsset[];
   catalogStates: IEarnTableCatalogStates;
@@ -1831,7 +1832,6 @@ function BasicEarnDesktopEarnTab({
         const isFixedRate = item.productType === 'fixed';
         const amounts = getCatalogDeposits(
           item,
-          deposits,
           accountEntries ?? [],
           positionReadState,
         );
@@ -1854,7 +1854,7 @@ function BasicEarnDesktopEarnTab({
       });
       return accountRankReady ? sortEarnRowsByDefault(result) : result;
     },
-    [accountEntries, accountRankReady, deposits, positionReadState],
+    [accountEntries, accountRankReady, positionReadState],
   );
   // Every protocol's offers for each token, before a row is opened: the
   // token's TVL, its rates on picked networks and its open list's length

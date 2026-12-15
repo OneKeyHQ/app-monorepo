@@ -1,7 +1,5 @@
 import { useMemo } from 'react';
 
-import BigNumber from 'bignumber.js';
-
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioPositionsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
@@ -9,14 +7,13 @@ import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import type { IEarnPositionManageTarget } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
-import { getCatalogSupplyDeposit } from '../../components/desktopHome/desktopCatalog';
-import { useRememberedAccountMarket } from '../../components/desktopHome/useEarnDesktopHomeData';
 import {
-  getPositionPrincipal,
-  homePositionReadState,
-} from '../../hooks/earnHomePositions';
+  getCatalogSupplyDeposit,
+  getDepositRoute,
+} from '../../components/desktopHome/desktopCatalog';
+import { useRememberedAccountMarket } from '../../components/desktopHome/useEarnDesktopHomeData';
+import { homePositionReadState } from '../../hooks/earnHomePositions';
 import { useEarnAccountKey } from '../../hooks/useEarnAccountKey';
-import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
 import type { IDesktopCatalogRow } from '../../components/desktopHome/desktopCatalog';
@@ -37,35 +34,8 @@ function readProtocolDeposit(
     failures,
     isLoading: !requestedScopes,
   });
-  if (
-    !requestedScopes ||
-    readState(provider, networkId, symbol, vault) !== 'loaded'
-  )
-    return undefined;
-  const target = normalizeTaskAccountAddress(networkId, vault) ?? '';
-  const matching = requestedScopes
-    .filter(
-      (scope) =>
-        scope.networkId === networkId &&
-        scope.provider.toLowerCase() === provider.toLowerCase(),
-    )
-    .flatMap(({ key }) => scopes[key].positions[networkId] ?? [])
-    .filter(
-      ({ earn: { manage } }) =>
-        manage.networkId === networkId &&
-        manage.provider.toLowerCase() === provider.toLowerCase() &&
-        manage.symbol.toLowerCase() === symbol.toLowerCase() &&
-        (normalizeTaskAccountAddress(networkId, manage.vault) ?? '') === target,
-    );
-  let value = new BigNumber(0);
-  for (const position of matching) {
-    const principal = getPositionPrincipal(position);
-    if (principal && !principal.isWithdrawal) {
-      if (principal.unpriced) return undefined;
-      value = value.plus(principal.value);
-    }
-  }
-  return value.toNumber();
+  const value = readState(provider, networkId, symbol, vault);
+  return typeof value === 'number' ? value : undefined;
 }
 
 function getPositionRef(
@@ -86,14 +56,12 @@ function getPositionRef(
         row.currency.toLowerCase() === currency.toLowerCase() &&
         row.item.assetId === offer.catalogAsset?.assetId,
     )
-    .flatMap((row) => row.item.offers)
+    .flatMap((row) => row.offers)
     .find(
       (candidate) =>
-        candidate.offerId === entry.offerId &&
-        candidate.networkId === entry.networkId &&
-        candidate.provider === entry.provider &&
-        candidate.kind === entry.kind,
-    );
+        candidate.catalogOffer?.offerId === entry.offerId &&
+        getDepositRoute(candidate) === getDepositRoute(offer),
+    )?.catalogOffer;
   return match?.positionRef ?? match;
 }
 

@@ -25,7 +25,6 @@ import {
   useEarnDesktopMarkets,
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
@@ -175,7 +174,7 @@ export function useEarnNetworkAssets({
   networkId?: string;
   enabled?: boolean;
 }): IEarnNetworkAssets {
-  const desktop = isEarnDesktopApiEnabled(useIsEarnDesktopDesign());
+  const desktop = useIsEarnDesktopDesign();
   const legacyEnabled = enabled && !desktop;
   const {
     rows,

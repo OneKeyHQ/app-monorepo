@@ -116,7 +116,6 @@ import {
 } from '../../components/EarnWaysRow';
 import { useEarnWaysNeed } from '../../components/EarnWaysRow/useEarnWaysNeed';
 import { useIsEarnPhoneSheet } from '../../earnPhoneRollout';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
@@ -2472,19 +2471,15 @@ export function EarnRouterSwapDepositForm({
   // provider's rate. With nothing typed the rows keep their places with a
   // dash
   const stakingSummary = depositSummary.staking;
-  const desktopPreview = isEarnDesktopApiEnabled(isWide);
   const activePreview =
-    desktopPreview &&
-    !isDisabled &&
-    !depositSummary.isStakingFailed &&
-    isSummaryCurrent
+    isWide && !isDisabled && !depositSummary.isStakingFailed && isSummaryCurrent
       ? stakingSummary
       : undefined;
   usePublishEarnOfferPreview(activePreview);
   const isPendle = summaryRequest?.kind === 'pendle';
   // The tokens a vault's rewards come in, a line each from the first frame
   const offerRewardTokens = useEarnRewardTokens({
-    preview: desktopPreview ? (activePreview ?? null) : undefined,
+    preview: isWide ? (activePreview ?? null) : undefined,
     networkId,
     providerName: summaryRequest?.provider ?? '',
     symbol: summaryRequest?.kind === 'staking' ? summaryRequest.symbol : '',

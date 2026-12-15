@@ -30,12 +30,12 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { EarnNavigation } from '../../earnUtils';
 import { useEarnAllProtocols } from '../../hooks/useEarnAllProtocols';
+import { compareCatalogOfferRates } from '../../pages/EarnRouter/earnCatalogAssets';
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { EarnGuidePulse } from '../phoneGuide/EarnGuidePulse';
 import { EarnGuideEntryCard } from '../phoneGuide/EarnPhoneGuideCard';
 
 import {
-  compareCatalogValues,
   getCatalogDepositRoute,
   isCatalogEntryAvailable,
 } from './desktopCatalog';
@@ -360,14 +360,6 @@ function TileSkeleton() {
 
 // ---------- Offers for empty tiles ----------
 
-function compareOffers(a: IEarnDesktopHoldOffer, b: IEarnDesktopHoldOffer) {
-  return compareCatalogValues(
-    a.catalogOffer?.rate?.value,
-    b.catalogOffer?.rate?.value,
-    true,
-  );
-}
-
 // Both preview cards show a single network on each row. Keep the selected
 // offer's identity, including the vault or lending reserve, for the modal.
 function getCatalogPreviews(
@@ -400,7 +392,7 @@ function getCatalogPreviews(
       }
     });
     for (const row of byNetwork.values()) {
-      row.offers.sort(compareOffers);
+      row.offers.sort(compareCatalogOfferRates);
       (item.productType === 'fixed' ? fixed : trending).push(row);
     }
   }
@@ -411,7 +403,7 @@ function getCatalogPreviews(
       findPinnedKey: hasGuideEntry ? findGuideEntryRowKey : undefined,
     }),
     fixed: fixed
-      .toSorted((a, b) => compareOffers(a.offers[0], b.offers[0]))
+      .toSorted((a, b) => compareCatalogOfferRates(a.offers[0], b.offers[0]))
       .slice(0, ROW_LIMIT),
   };
 }

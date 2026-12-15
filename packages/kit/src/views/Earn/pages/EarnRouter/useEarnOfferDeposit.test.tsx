@@ -216,6 +216,15 @@ it('keeps case-sensitive vault addresses separate and never treats unpriced prin
 
 it('uses the directory for a holding candidate and drops the amount immediately on owner, wallet or currency changes', () => {
   const candidate = { ...offer, catalogOffer: { ...entry, disable: false } };
+  const other = row({
+    ...entry,
+    kind: 'protocol',
+    symbol: 'WETH',
+    vault: '0xC',
+    positionRef: ref,
+  });
+  const mismatch = renderHook(() => useEarnOfferDeposit(candidate, [other]));
+  expect(mismatch.result.current).toBeUndefined();
   const { result, rerender } = renderHook(
     (loaded: boolean) =>
       useEarnOfferDeposit(candidate, loaded ? [catalog] : []),

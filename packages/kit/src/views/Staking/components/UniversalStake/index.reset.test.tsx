@@ -5021,11 +5021,11 @@ describe('EtherFi USDT approval reset', () => {
           target: { value: '2' },
         });
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).toHaveBeenCalledTimes(desktop && wide ? 0 : 1);
+        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 0 : 1);
         mockAllowanceState.value = '3';
         screen.rerender(<UniversalStake {...pendleProps} />);
         await act(async () => jest.advanceTimersByTimeAsync(351));
-        expect(mockConfirmation).toHaveBeenCalledTimes(desktop && wide ? 1 : 2);
+        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 1 : 2);
       } finally {
         jest.useRealTimers();
       }

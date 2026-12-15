@@ -329,6 +329,27 @@ function reportedInMarket(
   });
 }
 
+export function filterHomeLendingSupplies(
+  positions: IEarnPortfolioPosition[],
+  entries: IEarnDesktopAccountMarket[],
+) {
+  return entries.map((entry) => {
+    const { market, accountAddress, reserves } = entry;
+    if (!reserves?.supplied) return entry;
+    const reported = reportedInMarket(positions, market, accountAddress);
+    return {
+      ...entry,
+      reserves: {
+        ...reserves,
+        supplied: {
+          ...reserves.supplied,
+          assets: unreportedSupplies(reported, reserves),
+        },
+      },
+    };
+  });
+}
+
 function unreportedSupplies(
   positions: IEarnPortfolioPosition[],
   reserves?: IBorrowReserveItem,

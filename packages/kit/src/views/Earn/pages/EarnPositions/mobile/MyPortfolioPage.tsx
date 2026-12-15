@@ -329,6 +329,7 @@ export function MyPortfolioPage({
   const sharedCurrency = desktopReads ? currencyId : undefined;
   const {
     response: loadedResponse,
+    hasIncompletePrincipal,
     requests: positionRequests,
     positionAssets,
     readOnlyPositions,
@@ -824,11 +825,17 @@ export function MyPortfolioPage({
         ledgerRewardsFiatValue: rewardsError
           ? undefined
           : rewardsTotals?.rewards,
+        borrowRewardsValue: batchRewards?.claimableFiat,
         positionRewardsValue:
           sumEarnClaimableRewards(view.protocols) +
           sumEarnPendingRewards(view.protocols),
       }),
-    [rewardsTotals?.rewards, rewardsError, view.protocols],
+    [
+      rewardsTotals?.rewards,
+      rewardsError,
+      view.protocols,
+      batchRewards?.claimableFiat,
+    ],
   );
 
   // The card's header line opens the position's own detail page, landing on
@@ -1118,6 +1125,7 @@ export function MyPortfolioPage({
   const totalsUnavailable =
     settledError ||
     hasRetainedPrincipal ||
+    hasIncompletePrincipal ||
     view.principalValue.hasUnavailableValue;
   const hasPartialValue =
     totalsUnavailable && view.principalValue.hasAvailableValue;

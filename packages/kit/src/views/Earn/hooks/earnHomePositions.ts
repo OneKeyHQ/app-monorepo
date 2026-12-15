@@ -179,6 +179,9 @@ export function projectHomePositions(
   const earnings = getPortfolioEarnings24h(response, [], readOnlyPositions);
   return {
     investments,
+    reportedPositions: Object.values(response.positions)
+      .flat()
+      .filter((position) => !readOnlyPositions.has(position)),
     positionClaims: positionClaims.toSorted(
       (a, b) => b.fiatValue - a.fiatValue,
     ),
@@ -206,6 +209,8 @@ export function homePositionReadState({
         request.provider.toLowerCase() === provider.toLowerCase(),
     );
     if (!scopes?.length) return isLoading ? 'pending' : 'failed';
+    const target = normalizeTaskAccountAddress(networkId, vault) ?? '';
+    let value = new BigNumber(0);
     for (const { key } of scopes) {
       if (failures?.scopes.includes(key)) return 'failed';
       const result = results[key];
@@ -221,7 +226,23 @@ export function homePositionReadState({
         )
       )
         return 'failed';
+      for (const position of result.positions[networkId] ?? []) {
+        const { manage } = position.earn;
+        if (
+          manage.networkId === networkId &&
+          manage.provider.toLowerCase() === provider.toLowerCase() &&
+          manage.symbol.toLowerCase() === symbol.toLowerCase() &&
+          (normalizeTaskAccountAddress(networkId, manage.vault) ?? '') ===
+            target
+        ) {
+          const principal = getPositionPrincipal(position);
+          if (principal && !principal.isWithdrawal) {
+            if (principal.unpriced) return 'failed';
+            value = value.plus(principal.value);
+          }
+        }
+      }
     }
-    return 'loaded';
+    return value.toNumber();
   };
 }

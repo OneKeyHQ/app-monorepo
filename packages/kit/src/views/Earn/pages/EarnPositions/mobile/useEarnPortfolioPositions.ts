@@ -28,6 +28,7 @@ import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/ear
 
 import { useEarnAccountKey } from '../../../hooks/useEarnAccountKey';
 import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
+import { normalizeTaskAccountAddress } from '../../../tasks/taskAddress';
 import { earnPortfolioAccountScope } from '../../../utils/portfolioAccountScope';
 
 import {
@@ -277,14 +278,24 @@ export function useEarnPortfolioPositions({
     bucket?.accountScope === accountKey ? bucket.scopes : EMPTY_CACHE;
   const cachedFailures =
     bucket?.accountScope === accountKey ? bucket.failures : undefined;
+  // A sibling can publish one scope while others are still in flight.
+  const pendingSeed =
+    Object.keys(cached).length === 0 ||
+    Boolean(
+      shared &&
+      bucket?.accountScope === accountKey &&
+      bucket.requestedScopes?.some(({ key }) => !cached[key]),
+    );
   // Read by the account-switch effect only; the cache must not re-run it.
   const cachedRef = useRef(cached);
+  const pendingSeedRef = useRef(pendingSeed);
   const cachedFailuresRef = useRef(cachedFailures);
   useLayoutEffect(() => {
     cacheRef.current = cache;
     cachedRef.current = cached;
+    pendingSeedRef.current = pendingSeed;
     cachedFailuresRef.current = cachedFailures;
-  }, [cache, cached, cachedFailures]);
+  }, [cache, cached, cachedFailures, pendingSeed]);
 
   const resultsRef = useRef(
     new Map<string, IEarnPortfolioPositionsResponse>(Object.entries(cached)),
@@ -303,14 +314,10 @@ export function useEarnPortfolioPositions({
     accountKey: string;
     results: Record<string, IEarnPortfolioPositionsResponse>;
   }>(() => ({ accountKey, results: cached }));
-  const [isLoadingState, setIsLoadingState] = useState(
-    Object.keys(cached).length === 0,
-  );
+  const [isLoadingState, setIsLoadingState] = useState(pendingSeed);
   const isSeeded = resultsState.accountKey === accountKey;
   const results = isSeeded ? resultsState.results : cached;
-  const isLoading = isSeeded
-    ? isLoadingState
-    : Object.keys(cached).length === 0;
+  const isLoading = isSeeded ? isLoadingState : pendingSeed;
   const hasError =
     failureState.accountKey === accountKey
       ? failureState.hasError
@@ -519,7 +526,14 @@ export function useEarnPortfolioPositions({
           includeAirdrops: shared,
         });
         if (!isPartial && discoverySeq >= membershipRef.current.seq) {
-          if (shared) setDiscovered({ accountKey, requests, assets });
+          if (shared) {
+            setDiscovered({ accountKey, requests, assets });
+            if (
+              fullRead &&
+              requests.some(({ key }) => !resultsRef.current.has(key))
+            )
+              setIsLoadingState(true);
+          }
           const previous = membershipRef.current;
           const wanted = new Map(
             requests.map(
@@ -747,7 +761,7 @@ export function useEarnPortfolioPositions({
     membershipRef.current = { seq: 0, since: new Map() };
     hasCompleteRead.current = false;
     setResultsState({ accountKey, results: seed });
-    setIsLoadingState(Object.keys(seed).length === 0);
+    setIsLoadingState(pendingSeedRef.current);
   }, [accountKey, isActive, shared, publishFailures]);
   const passiveConnectedRef = useRef(false);
   const lastPassiveRefreshRef = useRef<typeof refreshAutomatically | undefined>(
@@ -811,8 +825,31 @@ export function useEarnPortfolioPositions({
 
   const discovery =
     discovered?.accountKey === accountKey ? discovered : undefined;
+  const hasIncompletePrincipal = useMemo(
+    () =>
+      Boolean(
+        shared &&
+        discovery?.requests.some(({ key, provider, networkId }) =>
+          results[key]?.errors.some((error) =>
+            discovery.assets.some(
+              (asset) =>
+                asset.type === 'normal' &&
+                asset.networkId === networkId &&
+                asset.provider.toLowerCase() === provider.toLowerCase() &&
+                asset.symbol?.toLowerCase() === error.symbol.toLowerCase() &&
+                (!asset.vault ||
+                  !error.vault ||
+                  normalizeTaskAccountAddress(networkId, asset.vault) ===
+                    normalizeTaskAccountAddress(networkId, error.vault)),
+            ),
+          ),
+        ),
+      ),
+    [shared, discovery, results],
+  );
   return {
     response,
+    hasIncompletePrincipal,
     readOnlyPositions,
     isLoading,
     hasError,

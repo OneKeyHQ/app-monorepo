@@ -152,12 +152,19 @@ it('requires a successful source before reporting zero deposited and isolates a 
   expect(homePositionReadState(read)(...args)).toBe('pending');
   expect(
     homePositionReadState({ ...read, results: { a: empty } })(...args),
-  ).toBe('loaded');
+  ).toBe(0);
+  const unpriced = position({ ...base, assets: [{ ...principal, value: 0 }] });
+  const readUnpriced = homePositionReadState({
+    ...read,
+    results: { a: { ...empty, positions: { [networkId]: [unpriced] } } },
+  });
+  expect(readUnpriced(...args)).toBe('failed');
+  expect(readUnpriced('Morpho', networkId, 'USDC', '0xB')).toBe(0);
   const errors = [{ symbol: 'USDC', vault: '0xA', errorCode: 'unavailable' }];
   const state = homePositionReadState({
     ...read,
     results: { a: { ...empty, errors } },
   });
   expect(state(...args)).toBe('failed');
-  expect(state('Morpho', networkId, 'USDC', '0xB')).toBe('loaded');
+  expect(state('Morpho', networkId, 'USDC', '0xB')).toBe(0);
 });

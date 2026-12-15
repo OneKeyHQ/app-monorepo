@@ -13,7 +13,6 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { useEarnPortfolioPositions } from '../pages/EarnPositions/mobile/useEarnPortfolioPositions';
 
-import { isEarnDesktopApiEnabled } from './earnDesktopApi';
 import {
   homePositionReadState,
   projectHomePositions,
@@ -30,7 +29,7 @@ export function useEarnHomePortfolio({
 }: {
   isActive: boolean;
 }): IUseEarnPortfolioReturn {
-  const wide = isEarnDesktopApiEnabled(useIsEarnDesktopDesign());
+  const wide = useIsEarnDesktopDesign();
   const { id: currencyId } = useCurrency();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const legacy = useEarnPortfolio({
@@ -44,6 +43,7 @@ export function useEarnHomePortfolio({
     readOnlyPositions,
     isLoading,
     hasError,
+    hasIncompletePrincipal,
     refresh,
     requests,
     positionAssets,
@@ -103,6 +103,7 @@ export function useEarnHomePortfolio({
   const settledRead = hasError ? 'failed' : 'complete';
   return {
     ...projection,
+    hasIncompletePrincipal,
     retryFailedPositions: () => refresh({ failedOnly: true }),
     positionNetworks,
     positionAssets,

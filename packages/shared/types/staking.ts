@@ -1004,6 +1004,7 @@ export interface IEarnRewardTokenSummary {
 
 export interface IEarnRewardClaimItem {
   id: string;
+  fiatValue?: string;
   title: IEarnText;
   description?: IEarnText;
   token: IEarnRewardTokenSummary;

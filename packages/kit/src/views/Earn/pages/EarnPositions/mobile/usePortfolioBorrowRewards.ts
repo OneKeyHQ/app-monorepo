@@ -7,6 +7,8 @@ import {
   useState,
 } from 'react';
 
+import BigNumber from 'bignumber.js';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import type { IBorrowRewardsBatch } from '@onekeyhq/shared/types/earn/borrowRewardsBatch';
@@ -16,6 +18,31 @@ import { normalizeTaskAccountAddress } from '../../../tasks/taskAddress';
 import type { IEarnLendingMarketRef } from './earnLendingPositions';
 
 type ISource = IBorrowRewardsBatch['items'][number];
+
+// One source can back several market cards. Its reward IDs can also be
+// shared by different tokens, so count the source once and all its tokens.
+export function sumBorrowRewardSources(items: ISource[]) {
+  const seen = new Set<string>();
+  let total = new BigNumber(0);
+  items.forEach(({ networkId, provider, accountAddress, rewards }) => {
+    const key = JSON.stringify([
+      networkId,
+      provider.toLowerCase(),
+      normalizeTaskAccountAddress(networkId, accountAddress),
+    ]);
+    const { button } = rewards;
+    const detail = button.data.rewardsDetail;
+    if (seen.has(key) || button.disabled || detail.button?.disabled) return;
+    seen.add(key);
+    for (const group of detail.claimable ?? []) {
+      for (const reward of group.items) {
+        if (reward.fiatValue && !reward.button?.disabled)
+          total = total.plus(reward.fiatValue);
+      }
+    }
+  });
+  return total.toFixed();
+}
 
 export function findPortfolioBorrowRewards(
   items: ISource[],
@@ -83,9 +110,13 @@ export function usePortfolioBorrowRewards({
           accountId: accountId ?? '',
           indexedAccountId,
         });
-      if (current()) setRead({ scope, data });
+      if (!current()) return;
+      if (data.errors.length) lastStarted.current = undefined;
+      setRead({ scope, data });
     } catch {
-      if (current()) setRead({ scope });
+      if (!current()) return;
+      lastStarted.current = undefined;
+      setRead({ scope });
     }
   }, [accountId, enabled, indexedAccountId, scope]);
   useEffect(() => {
@@ -98,6 +129,7 @@ export function usePortfolioBorrowRewards({
         ? {
             refresh,
             invalidate: scope.invalidate,
+            claimableFiat: sumBorrowRewardSources(current?.data?.items ?? []),
             hasError:
               !!current && (!current.data || current.data.errors.length > 0),
             get: (market: IEarnLendingMarketRef) =>

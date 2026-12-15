@@ -61,7 +61,6 @@ import {
 import { useEarnPhonePhase } from './earnPhoneRollout';
 import { EarnProviderMirror } from './EarnProviderMirror';
 import { EarnNavigation } from './earnUtils';
-import { isEarnDesktopApiEnabled } from './hooks/earnDesktopApi';
 import { useBlockRegion } from './hooks/useBlockRegion';
 import { useEarnHomePortfolio } from './hooks/useEarnHomePortfolio';
 import {
@@ -374,7 +373,7 @@ function BasicEarnHome({
 
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const prefetchEarnAvailableAssets = useCallback(async () => {
-    if (isEarnDesktopApiEnabled(isEarnDesktopDesign)) return;
+    if (isEarnDesktopDesign) return;
     const types = [
       EAvailableAssetsTypeEnum.SimpleEarn,
       EAvailableAssetsTypeEnum.FixedRate,
@@ -647,12 +646,14 @@ function BasicEarnHome({
   const handleListenTabFocusState = useCallback(
     (isFocus: boolean, isHideByModal: boolean) => {
       const wasDataActive = wasDataActiveRef.current;
+      const keepDataActiveWhileCovered =
+        (isEarnDesktopDesign || platformEnv.isDesktop) && wasDataActive;
       const { isVisibleFocus, isDataActive } = getEarnFocusState({
         isFocus,
         isHideByModal,
         // The focus gates pause automatic reads under a modal. Keep the
         // selected tab's data dependencies stable so they don't restart on close.
-        keepDataActiveWhileCovered: platformEnv.isDesktop && wasDataActive,
+        keepDataActiveWhileCovered,
       });
       const wasFocused = wasFocusedRef.current;
       const wasHiddenByModal = wasHiddenByModalRef.current;
@@ -667,7 +668,7 @@ function BasicEarnHome({
       setIsEarnDataActive(isDataActive);
       if (
         !isVisibleFocus ||
-        (platformEnv.isDesktop && wasHiddenByModal && wasDataActive) ||
+        (keepDataActiveWhileCovered && wasHiddenByModal) ||
         showContent === false ||
         defaultModeRef.current !== 'earn'
       ) {
@@ -700,7 +701,13 @@ function BasicEarnHome({
         actions.current.triggerRefresh();
       }
     },
-    [actions, prefetchEarnAvailableAssets, refetchFAQ, showContent],
+    [
+      actions,
+      isEarnDesktopDesign,
+      prefetchEarnAvailableAssets,
+      refetchFAQ,
+      showContent,
+    ],
   );
 
   useListenTabFocusState(earnFocusTabRoutes, handleListenTabFocusState);

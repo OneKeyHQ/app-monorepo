@@ -1,6 +1,8 @@
 import type { IEarnCatalogItem } from '@onekeyhq/shared/types/earn/desktopCatalog';
+import type { IEarnAssetSelectToken } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 
 import {
+  catalogRateValue,
   compareCatalogValues,
   isCatalogEntryAvailable,
 } from '../../components/desktopHome/desktopCatalog';
@@ -58,8 +60,8 @@ export function compareCatalogOfferRates(
   b: IEarnDesktopHoldOffer,
 ) {
   return compareCatalogValues(
-    a.catalogOffer?.rate?.value,
-    b.catalogOffer?.rate?.value,
+    catalogRateValue(a.catalogOffer?.rate),
+    catalogRateValue(b.catalogOffer?.rate),
     true,
   );
 }
@@ -91,4 +93,37 @@ export function groupCatalogDeposits(
     group.offers = group.offers.toSorted(compareCatalogOfferRates);
   });
   return groups;
+}
+
+// A paused network still belongs in the holding's menu. It must not become
+// a selectable deposit in the general token picker or category comparison.
+export function holdingMenuTokens(
+  tokens: IEarnAssetSelectToken[],
+  offers: IEarnDesktopHoldOffer[] | undefined,
+  accountNetworks: ReadonlySet<string>,
+) {
+  if (!offers?.length) return tokens;
+  return tokens.map((token) => {
+    const networks = new Map(
+      token.networks.map((network) => [network.id, network]),
+    );
+    offers.forEach(({ catalogAsset, catalogOffer }) => {
+      if (
+        !catalogOffer?.disable ||
+        !token.assetId ||
+        token.assetId !== catalogAsset?.assetId
+      )
+        return;
+      const { networkId: id, networkName, networkLogoURI } = catalogOffer;
+      if (!accountNetworks.has(id) || networks.has(id)) return;
+      networks.set(id, {
+        id,
+        name: networkName || id,
+        logoURI: networkLogoURI || '',
+      });
+    });
+    return networks.size === token.networks.length
+      ? token
+      : { ...token, networks: [...networks.values()] };
+  });
 }

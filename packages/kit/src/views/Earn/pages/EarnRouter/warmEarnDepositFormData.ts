@@ -9,7 +9,6 @@ import {
   warmManagePageData,
 } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
 import { resolveStakeTokenAddress } from '../../../Staking/utils/utils';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 import { isEarnWideDesktopDesign } from '../../hooks/useEarnLayout';
 
@@ -40,7 +39,7 @@ type IWarmFormParams = {
 export function warmEarnDepositFormData(params: IWarmFormParams) {
   // On desktop the catalog already describes the candidates. Only the
   // selected form knows its owner, allowance and current preview amount.
-  if (isEarnDesktopApiEnabled(isEarnWideDesktopDesign())) return;
+  if (isEarnWideDesktopDesign()) return;
   const { networkId, symbol, provider: providerName, vault, type } = params;
   const { accountId, marketAddress, reserveAddress } = params;
   const canWarmAccountData = !isEarnOwnerGuardedAccount(accountId);
@@ -89,7 +88,7 @@ export function warmEarnDepositFormData(params: IWarmFormParams) {
   }).then((data) => {
     const accountAddress = data?.earnAccount?.accountAddress;
     if (
-      isEarnDesktopApiEnabled(isEarnWideDesktopDesign()) ||
+      isEarnWideDesktopDesign() ||
       !accountAddress ||
       (type && type !== EManagePositionType.Staking) ||
       !earnUtils.supportsEmptyStakeConfirmation(providerName)

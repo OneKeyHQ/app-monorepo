@@ -11,7 +11,6 @@ import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 import { getEarnHomeLayout } from '../../EarnHome.utils';
 import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnNavigation } from '../../earnUtils';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { EarnHomeBanner } from '../EarnHomeBanner';
 import { EarnEarningsPeriodProvider } from '../EarnTotalEarned/EarnEarningsPeriodContext';
@@ -261,9 +260,8 @@ export function EarnDesktopHome({
   const isPhoneLayout =
     getEarnHomeLayout({ isDesktopDesign: isWideDesktop, isPhoneHome }) ===
     'phone';
-  const desktopCatalog = isEarnDesktopApiEnabled(isWideDesktop);
   const model = useEarnHomeModel({
-    desktopCatalog,
+    desktopCatalog: isWideDesktop,
     portfolioData,
     displayTotalFiatValue,
     displayEarnings24h,
@@ -341,7 +339,7 @@ export function EarnDesktopHome({
   useEffect(() => {
     if (
       !isActive ||
-      (!desktopCatalog && !isMarketsLoaded) ||
+      (!isWideDesktop && !isMarketsLoaded) ||
       isLoansMounted ||
       typeof requestIdleCallback !== 'function'
     ) {
@@ -349,7 +347,7 @@ export function EarnDesktopHome({
     }
     const idleId = requestIdleCallback(() => setIsLoansMounted(true));
     return () => cancelIdleCallback(idleId);
-  }, [isActive, desktopCatalog, isLoansMounted, isMarketsLoaded]);
+  }, [isActive, isWideDesktop, isLoansMounted, isMarketsLoaded]);
   const handlePreloadTab = useCallback((value: IHomeTab) => {
     if (value === 'loans') {
       setIsLoansMounted(true);
@@ -518,7 +516,7 @@ export function EarnDesktopHome({
     hasAssetError || hasHoldError ? (
       <EarnAccountMarketsError
         testID="earn-assets-retry"
-        details={desktopCatalog ? undefined : hold.failedSymbols?.join(', ')}
+        details={isWideDesktop ? undefined : hold.failedSymbols?.join(', ')}
         onRetry={async () => {
           await Promise.all([
             ...(hasAssetError ? [retryAssets()] : []),
@@ -753,34 +751,30 @@ export function EarnDesktopHome({
             {homeReadError}
             {assetError}
 
-            {desktopCatalog || isEmptyPortfolio || !hideUnavailableHoldings ? (
-              <EarnDesktopTiles
-                markets={markets}
-                isMarketsLoaded={isMarketsLoaded}
-                isActive={isActive}
-                refreshGeneration={model.refreshGeneration}
-                catalogRows={catalogRows}
-                holdRows={!desktopCatalog && isEmptyPortfolio ? [] : hold.rows}
-                hasPositions={hasPositions}
-                isLoading={
-                  (desktopCatalog || !isEmptyPortfolio) &&
-                  !hasNoWallet &&
-                  (!(desktopCatalog ? hold.isLoaded : hold.isDisplayReady) ||
-                    (!hold.rows.length && !arePositionsSettled))
-                }
-                trendingAssets={trendingAssets}
-                fixedRateAssets={fixedRateAssets}
-                isTrendingLoading={isAssetsLoading}
-                isFixedRateLoading={isFixedRateLoading}
-                lendingOffers={lendingOffers}
-                onOpenLoans={handleOpenLoansTab}
-                onOpenTokens={handleOpenTokens}
-                onOpenFixedIncome={handleOpenFixedIncome}
-                onOpenHoldRow={handleOpenHoldRow}
-                onOpenLoanPair={handleOpenLoanPair}
-                guide={guideHome}
-              />
-            ) : null}
+            <EarnDesktopTiles
+              markets={markets}
+              isMarketsLoaded={isMarketsLoaded}
+              isActive={isActive}
+              refreshGeneration={model.refreshGeneration}
+              catalogRows={catalogRows}
+              holdRows={hold.rows}
+              hasPositions={hasPositions}
+              isLoading={
+                !hasNoWallet &&
+                (!hold.isLoaded || (!hold.rows.length && !arePositionsSettled))
+              }
+              trendingAssets={trendingAssets}
+              fixedRateAssets={fixedRateAssets}
+              isTrendingLoading={isAssetsLoading}
+              isFixedRateLoading={isFixedRateLoading}
+              lendingOffers={lendingOffers}
+              onOpenLoans={handleOpenLoansTab}
+              onOpenTokens={handleOpenTokens}
+              onOpenFixedIncome={handleOpenFixedIncome}
+              onOpenHoldRow={handleOpenHoldRow}
+              onOpenLoanPair={handleOpenLoanPair}
+              guide={guideHome}
+            />
           </YStack>
           {/* 28 px, plus the room under the "N more" line and over the tab
             labels in their boxes, makes the same 48 px */}

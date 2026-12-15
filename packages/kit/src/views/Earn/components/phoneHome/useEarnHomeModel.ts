@@ -7,6 +7,7 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
+import { filterHomeLendingSupplies } from '../../pages/EarnPositions/mobile/earnLendingPositions';
 import {
   buildProtocolShares,
   collectTileRows,
@@ -186,14 +187,24 @@ export function useEarnHomeModel({
   );
   const visibleLending = useMemo(
     () =>
-      useVerifiedMarketEntries || portfolioData.availableInvestments
+      portfolioData.reportedPositions ||
+      useVerifiedMarketEntries ||
+      portfolioData.availableInvestments
         ? deriveLendingSupply({
-            entries: currentMarkets,
-            investments: visibleInvestments,
+            entries: portfolioData.reportedPositions
+              ? filterHomeLendingSupplies(
+                  portfolioData.reportedPositions,
+                  currentMarkets,
+                )
+              : currentMarkets,
+            investments: portfolioData.reportedPositions
+              ? []
+              : visibleInvestments,
           })
         : lending,
     [
       useVerifiedMarketEntries,
+      portfolioData.reportedPositions,
       portfolioData.availableInvestments,
       currentMarkets,
       visibleInvestments,
@@ -312,6 +323,7 @@ export function useEarnHomeModel({
     hasUnpricedLending ||
     airdropPrincipal.hasMissingPrice ||
     portfolioData.hasRetainedPrincipal ||
+    portfolioData.hasIncompletePrincipal ||
     portfolioData.hasUnpricedPrincipal ||
     hasPrincipalError ||
     accountMarkets.hasError;
@@ -341,6 +353,7 @@ export function useEarnHomeModel({
   const isEmptyPortfolio =
     hasCurrentDesktopOwner &&
     !hasPositions &&
+    !portfolioData.hasIncompletePrincipal &&
     (hasNoWallet ||
       (isPortfolioSettled &&
         isPrincipalVerified &&

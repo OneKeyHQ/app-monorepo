@@ -25,7 +25,6 @@ import {
 import { useEarnPageAvailableAssets } from '../../components/desktopHome/useEarnPageAvailableAssets';
 import { EarnListEmptyState } from '../../components/EarnListEmptyState';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { useEarnPortfolio } from '../../hooks/useEarnPortfolio';
 
@@ -39,7 +38,7 @@ function EarnHoldingsContent() {
   const intl = useIntl();
   const tabBarHeight = useScrollContentTabBarOffset();
   const isActive = useRouteIsFocused();
-  const desktopCatalog = isEarnDesktopApiEnabled(useIsEarnDesktopDesign());
+  const desktopCatalog = useIsEarnDesktopDesign();
   const portfolio = useEarnPortfolio({
     isActive: isActive && !desktopCatalog,
     syncOverview: !desktopCatalog,

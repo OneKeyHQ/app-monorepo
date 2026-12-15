@@ -58,12 +58,15 @@ import type { IPortfolioClaimSourceCandidate } from '../../../utils/portfolioCla
 export function sumRewardsHeaderFiat({
   ledgerRewardsFiatValue,
   positionRewardsValue,
+  borrowRewardsValue,
 }: {
   ledgerRewardsFiatValue: string | undefined;
   positionRewardsValue: number;
+  borrowRewardsValue?: string;
 }): string {
   return new BigNumber(ledgerRewardsFiatValue || '0')
     .plus(positionRewardsValue)
+    .plus(borrowRewardsValue ?? 0)
     .toFixed();
 }
 

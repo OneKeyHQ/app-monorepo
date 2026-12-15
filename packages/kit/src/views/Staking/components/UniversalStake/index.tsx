@@ -135,7 +135,6 @@ import {
 } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
-import { isEarnDesktopApiEnabled } from '../../../Earn/hooks/earnDesktopApi';
 import { getWrappedTaskInterruption } from '../../earnDepositTask/interruption';
 import { createPermitStakeWorkflow } from '../../earnDepositTask/permitStakeWorkflow';
 import {
@@ -1099,9 +1098,8 @@ export function UniversalStake({
   const isPreparationStep = isWrapStake || confirmationAction === 'approve';
   // A permit is consumed by the deposit, but signing it is still a setup
   // step. Keep the preview gate separate from fee and submission actions.
-  const desktopPreview = isEarnDesktopApiEnabled(isEarnDesktopDesign);
   const awaitingApproval =
-    desktopPreview &&
+    isEarnDesktopDesign &&
     useApprove &&
     (shouldApprove ||
       approving ||
@@ -1292,7 +1290,7 @@ export function UniversalStake({
   const debouncedFetchTransactionConfirmation = useDebouncedCallback(
     async (amount?: string) => {
       if (
-        desktopPreview &&
+        isEarnDesktopDesign &&
         transactionConfirmationScopeRef.current.isPreparationQuoteDeferred
       )
         return;
@@ -5879,7 +5877,7 @@ export function UniversalStake({
     failedQuote?.fetchConfirmation === fetchTransactionConfirmation &&
     failedQuote.amount === amountValue;
   const activePreview =
-    desktopPreview &&
+    isEarnDesktopDesign &&
     !hideYieldPreview &&
     !hasFailedCurrentQuote &&
     shownQuoteScope?.amount === amountValue
@@ -5921,7 +5919,7 @@ export function UniversalStake({
     providerName: providerName ?? '',
     symbol: actionSymbol,
     vault: protocolInfo?.vault,
-    preview: desktopPreview ? (activePreview ?? null) : undefined,
+    preview: isEarnDesktopDesign ? (activePreview ?? null) : undefined,
     enabled: !isPendleLikeLayout && !hideYieldPreview,
   });
   const outcome = hideYieldPreview

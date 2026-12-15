@@ -74,7 +74,6 @@ import { EarnGuideFooterSlotContext } from '../../components/phoneGuide/earnGuid
 import { EarnPhoneGuideCard } from '../../components/phoneGuide/EarnPhoneGuideCard';
 import { useEarnPhonePhase, useIsEarnPhoneSheet } from '../../earnPhoneRollout';
 import { EarnNavigation } from '../../earnUtils';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 import { useEarnAccountKey } from '../../hooks/useEarnAccountKey';
 import {
@@ -739,7 +738,7 @@ function EarnOffersDepositContent({
   const intl = useIntl();
   // The phone design's panel (P410): one offer card opening the Offers page,
   // the offer's strip under the form, its pages pushed in the panel
-  const desktopCatalog = isEarnDesktopApiEnabled(useIsEarnDesktopDesign());
+  const desktopCatalog = useIsEarnDesktopDesign();
   const isPhoneSheet = useIsEarnPhoneSheet();
   const isPhoneHome = useEarnPhonePhase('home');
   // A form here running a deposit or a swap holds the window still until

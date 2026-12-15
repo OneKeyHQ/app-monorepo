@@ -32,7 +32,6 @@ import {
 import { useDesktopCatalog } from '../../components/desktopHome/useDesktopCatalog';
 import { useEarnDesktopMarkets } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { EarnAprSuffixText } from '../../components/EarnAprSuffixText';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
@@ -63,7 +62,7 @@ export function useEarnRouterOffers({
   networkId: string;
   enabled?: boolean;
 }) {
-  const desktop = isEarnDesktopApiEnabled(useIsEarnDesktopDesign());
+  const desktop = useIsEarnDesktopDesign();
   const legacyEnabled = enabled && !desktop;
   const { rows, isLoading, failed, retry } = useDesktopCatalog({
     enabled: desktop && enabled,
@@ -164,7 +163,11 @@ export const getOfferSubtitle = (
   intl: IntlShape,
 ) => {
   if (offer.kind === 'lending') {
-    return undefined;
+    return offer.catalogOffer?.kind === 'lending' &&
+      offer.catalogOffer.providerName &&
+      offer.catalogOffer.marketName !== offer.catalogOffer.providerName
+      ? offer.catalogOffer.marketName
+      : undefined;
   }
   if (!offer.isFixedRate) {
     return offer.item.provider.vaultName;
@@ -201,7 +204,7 @@ export function getOfferTvl(offer: IEarnDesktopHoldOffer, intl: IntlShape) {
   if (offer.catalogOffer) {
     const { tvlFiatValue } = offer.catalogOffer;
     const currency = offer.catalogCurrency?.toUpperCase();
-    if (tvlFiatValue === null || !currency) return undefined;
+    if (tvlFiatValue === null || !currency) return '—';
     const compact = intl.formatNumber(Number(tvlFiatValue), {
       notation: 'compact',
       maximumFractionDigits: 2,

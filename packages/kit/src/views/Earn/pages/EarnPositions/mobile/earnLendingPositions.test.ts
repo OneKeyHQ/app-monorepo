@@ -13,6 +13,7 @@ import type {
 
 import {
   buildLendingMarketSummary,
+  filterHomeLendingSupplies,
   getPortfolioEarnings24h,
   isLendingPendingHistoryAvailable,
   lendingPendingAccountTargets,
@@ -327,6 +328,15 @@ describe('withLendingMarketPositions', () => {
         response: api,
         entries: [loan, { ...loan, market: AAVE_PRIME }],
       });
+      const supplies = filterHomeLendingSupplies(
+        [reportedCore],
+        [loan, { ...loan, market: AAVE_PRIME }],
+      );
+      expect(
+        supplies.map((entry) =>
+          entry.reserves?.supplied?.assets.map((asset) => asset.token.symbol),
+        ),
+      ).toEqual([['DAI'], ['ETH', 'DAI']]);
       const [, core, prime] = merged.positions['evm--1'];
       expect(symbols(core.assets)).toEqual(['DAI']);
       expect(core.debts).toEqual([]);

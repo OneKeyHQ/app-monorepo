@@ -146,6 +146,20 @@ describe('Aave native reserve wrapped funding', () => {
     };
     expect(buildLoanRoutesForPicks(picks)).toEqual([]);
     expect(
+      buildLoanSelectTokens({
+        ...picks,
+        side: 'borrow',
+        directoryRouteKey,
+      }).map((option) => option.symbol),
+    ).toContain('USDC');
+    expect(
+      pickLoanBorrowPick({
+        ...picks,
+        current: picks.borrow,
+        directoryRouteKey,
+      }),
+    ).toEqual(picks.borrow);
+    expect(
       buildLoanRoutesForPicks({ ...picks, directoryRouteKey }),
     ).toMatchObject([
       { key: directoryRouteKey, collateral: { reserveAddress: address } },

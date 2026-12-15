@@ -13,7 +13,6 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { ScopedEarnWindowReturn } from '../../components/ScopedEarnWindowReturn';
 import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
 import { MyPortfolioPage } from './mobile/MyPortfolioPage';
@@ -65,7 +64,7 @@ export default function EarnPositions() {
         ) : null}
         <MyPortfolioPage
           tableLayout={tableLayout}
-          desktopReads={isEarnDesktopApiEnabled(isEarnDesktopDesign)}
+          desktopReads={isEarnDesktopDesign}
           focusRequest={focusRequest}
           marketRequest={marketRequest}
           tabRequest={tabRequest}

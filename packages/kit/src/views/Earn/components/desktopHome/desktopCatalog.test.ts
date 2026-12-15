@@ -123,26 +123,19 @@ it('uses the same underlying deposit once without changing either action route',
       },
     ],
   });
-  const deposits = {
-    byToken: new Map<string, number>(),
-    byPosition: new Map([['etherfi:evm--1:eth:0xabc', 13]]),
-    byProtocolToken: new Map<
-      string,
-      { fiatValue: number; vaults: Set<string> }
-    >(),
-  };
-  const amounts = getCatalogDeposits(item, deposits, [], () => 'loaded');
+  const read = jest.fn(() => 13);
+  const amounts = getCatalogDeposits(item, [], read);
   expect(amounts.total).toBe(13);
   expect([...amounts.byOffer.values()]).toEqual([13, 13]);
   expect(projectCatalog(item, new Map(), 'eur').offers[1]).toMatchObject({
     key: 'wrapped',
     item: { symbol: 'WETH', provider: { vault: '0xdef' } },
   });
-  const failed = getCatalogDeposits(item, deposits, [], () => 'failed');
+  const failed = getCatalogDeposits(item, [], () => 'failed');
   expect(failed.complete).toBe(false);
   expect(failed.byOffer.size).toBe(0);
-  deposits.byPosition.clear();
-  expect(
-    getCatalogDeposits(item, deposits, [], () => 'loaded').byOffer.get('entry'),
-  ).toBe(0);
+  expect(read).toHaveBeenCalledWith('etherfi', 'evm--1', 'ETH', '0xabc');
+  expect(getCatalogDeposits(item, []).byOffer.size).toBe(0);
+  read.mockReturnValue(0);
+  expect(getCatalogDeposits(item, [], read).byOffer.get('entry')).toBe(0);
 });

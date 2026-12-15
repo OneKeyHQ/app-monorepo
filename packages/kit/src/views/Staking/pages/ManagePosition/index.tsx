@@ -54,7 +54,6 @@ import {
   leaveEarnWindowFor,
   useEarnWindowScope,
 } from '../../../Earn/earnWindowReturn';
-import { isEarnDesktopApiEnabled } from '../../../Earn/hooks/earnDesktopApi';
 import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
@@ -63,7 +62,12 @@ import {
 import { useEarnSelectorRevision } from '../../../Earn/hooks/useEarnSelectorRevision';
 import { EarnAssetPickTrigger } from '../../../Earn/pages/EarnAssetSelect/EarnAssetPickTrigger';
 import { useDeferredAssetSelect } from '../../../Earn/pages/EarnAssetSelect/useDeferredAssetSelect';
+import { holdingMenuTokens } from '../../../Earn/pages/EarnRouter/earnCatalogAssets';
 import { EarnDepositDone } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
+import {
+  catalogFrameKey,
+  readFirstFrame,
+} from '../../../Earn/pages/EarnRouter/earnFirstFrameCache';
 import { EarnOfferPreviewProvider } from '../../../Earn/pages/EarnRouter/EarnOfferPreview';
 import {
   EarnOfferRow,
@@ -89,6 +93,7 @@ import {
   matchesOfferAssetPick,
   useEarnNetworkAssets,
 } from '../../../Earn/pages/EarnRouter/useEarnNetworkAssets';
+import { earnPortfolioAccountScope } from '../../../Earn/utils/portfolioAccountScope';
 import { EarnFormLeavingContext } from '../../components/EarnFooterFade';
 import { EarnFormActionPlacementContext } from '../../components/EarnFormFooter';
 import { EarnOutcomeCarryContext } from '../../components/UniversalStake/EarnFormSummary';
@@ -116,6 +121,7 @@ import { useWithdrawContinuation } from './useWithdrawContinuation';
 
 import type { IHeaderRightViewProps } from './components/HeaderRight';
 import type { IWithdrawSuccessInfo } from './components/WithdrawSection';
+import type { IEarnDesktopHoldOffer } from '../../../Earn/components/desktopHome/earnDesktopHome.utils';
 import type { IEarnDepositDoneInfo } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
 import type { IEarnOutcome } from '../../components/UniversalStake/EarnFormSummary';
 
@@ -852,8 +858,7 @@ const ManagePositionPage = () => {
   );
 
   const loadSwitchProtocols =
-    enableProtocolSwitch &&
-    !(isEarnDesktopApiEnabled(isEarnDesktopDesign) && offersEntry);
+    enableProtocolSwitch && !(isEarnDesktopDesign && offersEntry);
   const { result: protocols, isLoading: isProtocolListLoading } =
     usePromiseResult(
       async () => {
@@ -924,6 +929,29 @@ const ManagePositionPage = () => {
     selectedProtocol,
   ]);
 
+  const frameOwner = earnPortfolioAccountScope({
+    account: activeAccount.account,
+    indexedAccountId: activeAccount.indexedAccount?.id,
+  });
+  const menuTokens = useMemo(() => {
+    const { tokens, catalogAccountNetworks } = networkAssets;
+    const offerKey = offersEntry?.offerKey;
+    if (!isEarnDesktopDesign || !catalogAccountNetworks || !offerKey)
+      return tokens;
+    return holdingMenuTokens(
+      tokens,
+      readFirstFrame<IEarnDesktopHoldOffer[]>(
+        catalogFrameKey(frameOwner, symbol, offerKey),
+      ),
+      catalogAccountNetworks,
+    );
+  }, [
+    frameOwner,
+    isEarnDesktopDesign,
+    networkAssets,
+    offersEntry?.offerKey,
+    symbol,
+  ]);
   const renderPick = useCallback(
     (
       variant: 'pill' | 'header' | 'headerNetwork',
@@ -936,7 +964,9 @@ const ManagePositionPage = () => {
           lead={lead}
           isLeading={isLeading}
           pick={assetPick}
-          tokens={networkAssets.tokens}
+          tokens={
+            variant === 'headerNetwork' ? menuTokens : networkAssets.tokens
+          }
           networks={networkAssets.networks}
           purpose="earn"
           fallbackLogoURI={offersEntry.tokenImageUri ?? tokenImageUri}
@@ -970,6 +1000,7 @@ const ManagePositionPage = () => {
       handlePickAsset,
       isRouter,
       networkAssets.networks,
+      menuTokens,
       networkAssets.tokens,
       offersEntry,
       pickNetwork?.logoURI,

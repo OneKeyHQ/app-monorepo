@@ -23,6 +23,7 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
 import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import { earnTestnetNetworkIds } from '@onekeyhq/shared/types/earn/earnProvider.constants';
+import type { IEarnPortfolioPosition } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import type {
   IEarnAirdropInvestmentItemV2,
   IEarnInvestmentItemV2,
@@ -546,16 +547,18 @@ function useRequestController(scope: string, syncOverview: boolean) {
 export interface IUseEarnPortfolioReturn {
   retryFailedPositions?: () => Promise<void>;
   positionClaims?: IEarnDesktopTileRow[];
+  reportedPositions?: IEarnPortfolioPosition[];
   positionNetworks?: string[];
   positionAssets?: IEarnAvailableAssetV2[];
   hasUnavailableEarnings?: boolean;
   hasRetainedPrincipal?: boolean;
+  hasIncompletePrincipal?: boolean;
   positionReadState?: (
     provider: string,
     networkId: string,
     symbol: string,
     vault?: string,
-  ) => 'loaded' | 'pending' | 'failed';
+  ) => number | 'pending' | 'failed';
   hasUnpricedPrincipal: boolean;
   /** Current sources only after a partial read. The full list retains same-account rows for browsing. */
   availableInvestments?: IEarnPortfolioInvestment[];

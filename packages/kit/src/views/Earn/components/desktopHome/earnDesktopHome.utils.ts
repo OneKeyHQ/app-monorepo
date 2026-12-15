@@ -26,6 +26,7 @@ import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
+import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import {
   isEarnDepositOffer,
   parseAprPercentValue,
@@ -1333,13 +1334,25 @@ export const isSameLoanAsset = (a: string, b: string) =>
 
 // Aave lists ETH beside WETH, one reserve twice; the wallet holds ETH, so it
 // stands for both
-export const dropWrappedTwins = <T extends { token: { symbol: string } }>(
+export const dropWrappedTwins = <
+  T extends { token: { symbol: string }; reserveAddress?: string },
+>(
   assets: T[],
+  selectedReserve?: string,
+  networkId?: string,
 ) => {
   const symbols = new Set(
     assets.map((asset) => asset.token.symbol.toUpperCase()),
   );
   return assets.filter((asset) => {
+    if (
+      networkId &&
+      selectedReserve &&
+      asset.reserveAddress &&
+      normalizeTaskAccountAddress(networkId, asset.reserveAddress) ===
+        selectedReserve
+    )
+      return true;
     const unwrapped = ONE_TO_ONE_WRAPPED.get(asset.token.symbol.toUpperCase());
     return !(unwrapped && symbols.has(unwrapped));
   });

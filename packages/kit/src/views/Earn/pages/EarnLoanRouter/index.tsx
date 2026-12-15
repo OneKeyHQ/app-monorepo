@@ -126,7 +126,6 @@ import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
 import { EarnNavigation } from '../../earnUtils';
 import { leaveEarnWindowFor, useEarnWindowScope } from '../../earnWindowReturn';
-import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 import {
   isEarnDesktopDesignPlatform,
@@ -1184,15 +1183,17 @@ function EarnLoanRouterPage() {
     });
     return byToken;
   }, [wallet.networkGroups]);
+  const directoryRouteKey = isEarnDesktopDesign ? routeKey : undefined;
   const supplyTokens = useMemo(
     () =>
       buildLoanSelectTokens({
         markets,
+        directoryRouteKey,
         side: 'supply',
         stableSymbols,
         holdings,
       }),
-    [holdings, markets, stableSymbols],
+    [directoryRouteKey, holdings, markets, stableSymbols],
   );
   // What is lent against the collateral on any network: the selector's
   // network column narrows it
@@ -1200,11 +1201,12 @@ function EarnLoanRouterPage() {
     () =>
       buildLoanSelectTokens({
         markets,
+        directoryRouteKey,
         side: 'borrow',
         collateral: collateralPick,
         stableSymbols,
       }),
-    [collateralPick, markets, stableSymbols],
+    [collateralPick, directoryRouteKey, markets, stableSymbols],
   );
   // Each side's network column, in one order: where the wallet holds the
   // most collateral first, then by name
@@ -1239,18 +1241,9 @@ function EarnLoanRouterPage() {
         collateral: collateralScoped,
         borrow: borrowScoped,
         stableSymbols,
-        directoryRouteKey: isEarnDesktopApiEnabled(isEarnDesktopDesign)
-          ? routeKey
-          : undefined,
+        directoryRouteKey,
       }),
-    [
-      borrowScoped,
-      collateralScoped,
-      isEarnDesktopDesign,
-      markets,
-      routeKey,
-      stableSymbols,
-    ],
+    [borrowScoped, collateralScoped, directoryRouteKey, markets, stableSymbols],
   );
   const {
     byRoute,
@@ -2117,6 +2110,7 @@ function EarnLoanRouterPage() {
       const current = changeLoanPickNetwork(borrowPick, pick.networkId);
       const nextBorrow = pickLoanBorrowPick({
         markets,
+        directoryRouteKey,
         collateral: pick,
         current,
         stableSymbols,
@@ -2127,6 +2121,7 @@ function EarnLoanRouterPage() {
     [
       borrowPick,
       clearActiveHandoff,
+      directoryRouteKey,
       markets,
       payWith,
       resetLoan,
@@ -2188,6 +2183,7 @@ function EarnLoanRouterPage() {
       const nextBorrow = scopeLoanPick(
         pickLoanBorrowPick({
           markets,
+          directoryRouteKey,
           collateral: nextCollateral,
           current,
           stableSymbols,
@@ -2206,6 +2202,7 @@ function EarnLoanRouterPage() {
       borrowPick,
       clearActiveHandoff,
       collateralPick,
+      directoryRouteKey,
       markets,
       pickedKey,
       resetLoan,
