@@ -794,6 +794,15 @@ const { softRestartRenderer, isSoftRestarting } = createSoftRestartRenderer({
   getProcessMas: () => process.mas,
 });
 
+function setRecoveryAsMainWindow(recoveryWindow: BrowserWindow) {
+  setMainWindow(recoveryWindow);
+  recoveryWindow.once('closed', () => {
+    if (getMainWindow() === recoveryWindow) {
+      setMainWindow(null);
+    }
+  });
+}
+
 async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   await trezorBleWindowCleanup;
   if (bleQuitStarted) return null;
@@ -829,17 +838,13 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     logger,
     appVersion: currentAppVersion,
     bootFailCount,
-    createRecoveryWindow,
+    createRecoveryWindow: () =>
+      createRecoveryWindow({ reason: 'boot-threshold' }),
   });
   bootFailCount = bootFailRecovery.bootFailCount;
   const recoveryWin = bootFailRecovery.recoveryWindow;
   if (recoveryWin) {
-    setMainWindow(recoveryWin);
-    recoveryWin.on('closed', () => {
-      if (getMainWindow() === recoveryWin) {
-        setMainWindow(null);
-      }
-    });
+    setRecoveryAsMainWindow(recoveryWin);
     return recoveryWin;
   }
 
@@ -1113,6 +1118,19 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       isSoftRestarting,
       setAppReady: (ready) => {
         isAppReady = ready;
+      },
+      onReloadLimitReached: (crashedWindow) => {
+        if (getMainWindow() !== crashedWindow) return;
+        const recoveryWindow = createRecoveryWindow({
+          reason: 'renderer-crash',
+          selectedOta:
+            !isLocalUnpacked && !isDev && !isPerfCiMode && bundleIndexHtmlPath
+              ? bundleData
+              : undefined,
+        });
+        setRecoveryAsMainWindow(recoveryWindow);
+        crashedWindow.destroy();
+        showMainWindow();
       },
     }),
   );
