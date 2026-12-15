@@ -12,8 +12,6 @@ import {
   isSwapGasAccountCandidate,
   isSwapGasAccountSponsored,
   isSwapGasCoveredBySponsor,
-  isSwapGasSponsored,
-  isSwapMegafuelSponsored,
   markSwapGasAccountSequenceFunding,
   shouldRequestSwapGasAccount,
 } from './swapGasUtils';
@@ -114,15 +112,13 @@ describe('applyEvmThorSwapGasLimit (OK-64754)', () => {
     expect(apply({ gasInfo: { payer: 'user' } })).toEqual({ payer: 'user' });
   });
 
-  it.each<ISwapGasInfo>([
-    { payer: 'megafuel' },
-    {
+  it('preserves sponsored estimates', () => {
+    const sponsored: ISwapGasInfo = {
+      ...gasInfo,
       gasAccountEligible: true,
       payer: 'gasAccount',
       gasAccountQuote: { quoteId: 'quote', maxFee: '1', expiresAt: '1' },
-    },
-  ])('preserves sponsored estimates', (sponsorship) => {
-    const sponsored = { ...gasInfo, ...sponsorship };
+    };
     expect(apply({ gasInfo: sponsored })).toBe(sponsored);
   });
 
@@ -138,43 +134,8 @@ describe('applyEvmThorSwapGasLimit (OK-64754)', () => {
   });
 });
 
-describe('isSwapGasSponsored', () => {
-  it('recognizes final estimate-fee sponsorship signals', () => {
-    expect(
-      isSwapGasSponsored({
-        gasAccountEligible: true,
-        payer: 'gasAccount',
-        gasAccountQuote: {
-          quoteId: 'quote-id',
-          maxFee: '1',
-          expiresAt: String(Date.now() + 60_000),
-        },
-      }),
-    ).toBe(true);
-    expect(
-      isSwapGasSponsored({
-        megafuelEligible: { sponsorable: true, sponsorName: 'OneKey' },
-      }),
-    ).toBe(true);
-    expect(isSwapGasSponsored({ payer: 'megafuel' })).toBe(true);
-  });
-
-  it('does not mark a user-paid fee as sponsored', () => {
-    expect(isSwapGasSponsored({ gasAccountEligible: true })).toBe(false);
-    expect(
-      isSwapGasSponsored({
-        gasAccountEligible: true,
-        payer: 'gasAccount',
-      }),
-    ).toBe(false);
-    expect(isSwapGasSponsored({ payer: 'user' })).toBe(false);
-    expect(isSwapGasSponsored()).toBe(false);
-  });
-
-  it('separates MegaFuel sponsorship from Gas Account sponsorship', () => {
-    expect(isSwapMegafuelSponsored({ gasAccountEligible: true })).toBe(false);
-    expect(isSwapMegafuelSponsored({ payer: 'megafuel' })).toBe(true);
-    expect(isSwapGasAccountSponsored({ gasAccountEligible: true })).toBe(false);
+describe('isSwapGasAccountSponsored', () => {
+  it('recognizes the final estimate-fee sponsorship signal', () => {
     expect(
       isSwapGasAccountSponsored({
         gasAccountEligible: true,
@@ -186,6 +147,18 @@ describe('isSwapGasSponsored', () => {
         },
       }),
     ).toBe(true);
+  });
+
+  it('does not mark a user-paid fee as sponsored', () => {
+    expect(isSwapGasAccountSponsored({ gasAccountEligible: true })).toBe(false);
+    expect(
+      isSwapGasAccountSponsored({
+        gasAccountEligible: true,
+        payer: 'gasAccount',
+      }),
+    ).toBe(false);
+    expect(isSwapGasAccountSponsored({ payer: 'user' })).toBe(false);
+    expect(isSwapGasAccountSponsored()).toBe(false);
   });
 });
 
@@ -437,15 +410,6 @@ describe('canReuseSwapReviewGasInfo (OK-62562)', () => {
       }),
     ).toBe(false);
   });
-
-  it('keeps reusing a MegaFuel review gas, which needs no fresh quote', () => {
-    expect(
-      canReuseSwapReviewGasInfo({
-        cachedGasInfo: { payer: 'megafuel' },
-        isGasAccountEnabled: false,
-      }),
-    ).toBe(true);
-  });
 });
 
 describe('markSwapGasAccountSequenceFunding (OK-68612)', () => {
@@ -481,7 +445,6 @@ describe('markSwapGasAccountSequenceFunding (OK-68612)', () => {
     // The swap leg is broadcast without a quoteId, so it must not read as a
     // Gas Account send of its own.
     expect(isSwapGasAccountSponsored(swap)).toBe(false);
-    expect(isSwapGasSponsored(swap)).toBe(false);
     expect(isSwapGasCoveredBySponsor(swap)).toBe(true);
     expect(isSwapGasCoveredBySponsor(approve)).toBe(true);
   });
@@ -514,7 +477,7 @@ describe('markSwapGasAccountSequenceFunding (OK-68612)', () => {
       ]);
 
       expect(approve.gasAccountQuote).toBeUndefined();
-      expect(isSwapGasSponsored(approve)).toBe(false);
+      expect(isSwapGasAccountSponsored(approve)).toBe(false);
       expect(swap.gasAccountSequenceFunded).toBeUndefined();
       expect(isSwapGasCoveredBySponsor(swap)).toBe(false);
     },
