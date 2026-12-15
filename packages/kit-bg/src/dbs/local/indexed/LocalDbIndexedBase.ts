@@ -31,6 +31,7 @@ import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import {
   hasCurrentAccountData,
   initializeDesktopWalletStorage,
+  validateDesktopBackupRestoreLayout,
 } from '../../../migrations/indexedToBucketsMigration/desktopLegacyMigration';
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import {
@@ -38,6 +39,7 @@ import {
   ownsDesktopAppResetLock,
   prepareDesktopWalletBucketErasure,
   readAppResetMarker,
+  readDesktopWalletLayoutCompleted,
   recordDesktopWalletErasure,
   runWithDesktopWalletErasureLock,
 } from '../../../services/appResetState';
@@ -67,11 +69,6 @@ import type {
   ILocalDBAgent,
   ILocalDBResetOptions,
 } from '../types';
-
-const localBackupBuckets = [
-  EIndexedDBBucketNames.account,
-  EIndexedDBBucketNames.backupAccount,
-] as const;
 
 const singletonWalletIds = [
   WALLET_TYPE_IMPORTED,
@@ -235,7 +232,26 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     ) {
       throw new OneKeyLocalError('Desktop backup recovery is unavailable');
     }
-    return this.openWalletBuckets(localBackupBuckets, false);
+    if (
+      !this.getWalletBucketSchema().migrationStore ||
+      !(await readDesktopWalletLayoutCompleted())
+    ) {
+      return this.openWalletBuckets(
+        [EIndexedDBBucketNames.account, EIndexedDBBucketNames.backupAccount],
+        false,
+      );
+    }
+    const buckets = await this.openWalletBuckets(
+      Object.values(EIndexedDBBucketNames),
+      false,
+    );
+    try {
+      await validateDesktopBackupRestoreLayout(buckets);
+      return buckets;
+    } catch (error) {
+      Object.values(buckets).forEach((bucket) => bucket.close());
+      throw error;
+    }
   }
 
   private getDesktopInitialRecords() {

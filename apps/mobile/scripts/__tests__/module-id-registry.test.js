@@ -1,5 +1,8 @@
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
+
+const { getDefaultConfig } = require('metro-config');
+const { transform } = require('metro-transform-worker');
 
 const {
   ALLOCATION_VERSION,
@@ -21,6 +24,9 @@ const {
   updateRegistry,
   updateRegistryFromModulePaths,
 } = require('../module-id-registry');
+
+const repoRoot = path.resolve(__dirname, '../../../..');
+const { transformer } = getDefaultConfig.getDefaultValues(repoRoot);
 
 function createRegistry({ modules = {}, tombstones = {} } = {}) {
   return {
@@ -52,14 +58,50 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/localBackupRestoreCopy.ts',
     'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/reloadProfile.ts',
     'packages/kit/src/provider/desktopRecoveryLocale.ts',
+    'packages/kit-bg/src/dbs/local/indexed/desktopBackupRestore.ts',
     'packages/shared/src/IndexedDBPromised/desktopIndexedDbFaults.ts',
   ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
-    expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(
-      true,
-    );
+    expect(existsSync(path.resolve(repoRoot, filename))).toBe(true);
     expect(map.get(filename)).toEqual(expect.any(Number));
   });
+  it.each(['ios', 'android'])(
+    'keeps desktop storage out of Metro startup dependencies on %s',
+    async (platform) => {
+      for (const filename of [
+        'packages/kit-bg/src/states/jotai/jotaiStorage.ts',
+        'packages/shared/src/storage/appStorage.ts',
+      ]) {
+        const { dependencies } = await transform(
+          {
+            ...transformer,
+            babelTransformerPath:
+              require.resolve('@expo/metro-config/babel-transformer'),
+            enableBabelRCLookup: false,
+          },
+          repoRoot,
+          filename,
+          readFileSync(path.join(repoRoot, filename)),
+          {
+            dev: false,
+            inlinePlatform: true,
+            inlineRequires: false,
+            minify: false,
+            platform,
+            type: 'module',
+            unstable_transformProfile: 'default',
+          },
+        );
+        expect(dependencies.map(({ name }) => name)).not.toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(
+              /\/(?:WebStorage(?:Legacy)?|webStorageInstance|readExistingIndexedDb)(?:\.[jt]s)?$/u,
+            ),
+          ]),
+        );
+      }
+    },
+  );
   it('resolves the legacy favorite hook in strict mobile builds', () => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
     expect(

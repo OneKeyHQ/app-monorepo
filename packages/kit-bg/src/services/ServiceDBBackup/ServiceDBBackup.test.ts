@@ -93,6 +93,7 @@ import {
   DB_MAIN_CONTEXT_ID,
   DEFAULT_VERIFY_STRING,
 } from '@onekeyhq/shared/src/consts/dbConsts';
+import { setDesktopIndexedDbFaultReporter } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -296,6 +297,7 @@ function createService({
   };
   const primaryBucketDb = {
     close: jest.fn(),
+    objectStoreNames: { contains: jest.fn(() => false) },
     getAll: jest.fn(
       async (_name: ELocalDBStoreNames): Promise<ICredentialRow[]> => [],
     ),
@@ -446,6 +448,7 @@ describe('ServiceDBBackup', () => {
   });
 
   afterEach(() => {
+    setDesktopIndexedDbFaultReporter(undefined);
     platformEnv.isExtension = originalPlatformFlags.isExtension;
     platformEnv.isDesktop = originalPlatformFlags.isDesktop;
     platformEnv.isWeb = originalPlatformFlags.isWeb;
@@ -819,17 +822,64 @@ describe('ServiceDBBackup', () => {
         backupContext: { verifyString: 'fixture-verifier' },
       });
       const sync = jest.mocked(syncDesktopRestoredPasswordState);
+      const report = jest.fn();
+      setDesktopIndexedDbFaultReporter(report);
+      report.mockClear();
+      const lastError = new DOMException(
+        'fixture private timeout',
+        'TimeoutError',
+      );
       sync
-        .mockRejectedValueOnce(new Error('first failure'))
-        .mockRejectedValueOnce(new Error('second failure'));
-      await expect(service.forceRestoreFromLocalBackup()).rejects.toThrow(
-        'second failure',
+        .mockRejectedValueOnce(
+          new DOMException('fixture private abort', 'AbortError'),
+        )
+        .mockRejectedValueOnce(lastError);
+      await expect(service.forceRestoreFromLocalBackup()).rejects.toBe(
+        lastError,
+      );
+      expect(report).toHaveBeenCalledWith({
+        database: 'OneKeyGlobalStates',
+        store: 'other',
+        phase: 'backup-password-sync-retry',
+        category: 'aborted-or-invalid-state',
+        channel: 'other',
+      });
+      expect(mockedLoggerAppErrorLog).toHaveBeenCalledWith(
+        'ServiceDBBackup forceRestoreFromLocalBackup failed: {"stage":"post_commit_cleanup","committed":true,"category":"timeout"}',
       );
       expect(serviceApp.restartApp).not.toHaveBeenCalled();
       await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(true);
       expect(sync).toHaveBeenCalledTimes(3);
       expect(backupBucketDb.transactionAsync).toHaveBeenCalledTimes(1);
       expect(mockedMigrateAccountBucketRecords).toHaveBeenCalledTimes(1);
+      expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports the first password sync error when startup recovery retries successfully', async () => {
+      const { service, serviceApp } = createService({
+        startupRecovery: true,
+        backupContext: { verifyString: 'fixture-verifier' },
+      });
+      const report = jest.fn();
+      setDesktopIndexedDbFaultReporter(report);
+      report.mockClear();
+      jest
+        .mocked(syncDesktopRestoredPasswordState)
+        .mockRejectedValueOnce(
+          new DOMException('fixture private read error', 'NotReadableError'),
+        );
+      await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(true);
+      expect(report.mock.calls).toEqual([
+        [
+          {
+            database: 'OneKeyGlobalStates',
+            store: 'other',
+            phase: 'backup-password-sync-retry',
+            category: 'unreadable',
+            channel: 'other',
+          },
+        ],
+      ]);
       expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
     });
 

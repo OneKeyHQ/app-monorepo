@@ -304,7 +304,7 @@ it('allows explicit restore after a provisional timeout and keeps later wrapper 
   expect(view.getByRole('button', { name: 'Retry' })).toBeTruthy();
 });
 
-it.each(['success', 'failure', 'unmounted'] as const)(
+it.each(['early unmount', 'success', 'failure', 'unmounted'] as const)(
   'offers a profile reload while one backup confirmation is still pending (%s)',
   async (outcome) => {
     jest.useFakeTimers();
@@ -312,12 +312,6 @@ it.each(['success', 'failure', 'unmounted'] as const)(
     const restore = jest
       .spyOn(backgroundApiProxy.serviceDBBackup, 'forceRestoreFromLocalBackup')
       .mockReturnValueOnce(request.promise);
-    jest.mocked(reloadDesktopProfile).mockImplementationOnce(() => {
-      throw new DOMException(
-        'fixture reload bridge failure',
-        'InvalidStateError',
-      );
-    });
     act(() => {
       reportDesktopIndexedDbStartupFault(
         'OneKeyV5-backup-account',
@@ -337,7 +331,36 @@ it.each(['success', 'failure', 'unmounted'] as const)(
     }) as HTMLButtonElement;
     fireEvent.click(confirm);
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+    const report = jest.fn();
+    if (outcome === 'early unmount' || outcome === 'success') {
+      setDesktopIndexedDbFaultReporter(report);
+      report.mockClear();
+    }
+    if (outcome === 'early unmount') {
+      view.unmount();
+      await act(async () => jest.advanceTimersByTimeAsync(5000));
+      await act(async () => request.resolve(true));
+      expect(report).not.toHaveBeenCalled();
+      expect(restore).toHaveBeenCalledTimes(1);
+      return;
+    }
     await act(async () => jest.advanceTimersByTimeAsync(5000));
+    if (outcome === 'success') {
+      expect(report.mock.calls).toEqual([
+        [
+          {
+            database: 'desktop-profile',
+            store: 'other',
+            phase: 'backup-restore-request',
+            category: 'timeout',
+            channel: 'other',
+          },
+        ],
+      ]);
+      expect(getDesktopIndexedDbRecoveryFault()?.category).toBe(
+        'backup-confirmation',
+      );
+    }
     expect(confirm.disabled).toBe(true);
     fireEvent(
       view.getByRole('dialog'),
@@ -345,6 +368,12 @@ it.each(['success', 'failure', 'unmounted'] as const)(
     );
     fireEvent.click(confirm);
     expect(restore).toHaveBeenCalledTimes(1);
+    jest.mocked(reloadDesktopProfile).mockImplementationOnce(() => {
+      throw new DOMException(
+        'fixture reload bridge failure',
+        'InvalidStateError',
+      );
+    });
     fireEvent.click(view.getByRole('button', { name: 'Retry' }));
     expect(reloadDesktopProfile).toHaveBeenCalledTimes(1);
     expect(view.getByRole('dialog')).toBeTruthy();

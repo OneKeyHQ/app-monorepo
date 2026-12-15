@@ -55,6 +55,7 @@ export type IAppResetMarker = {
   walletConnectRuntimeRestarted?: true;
   desktopWalletErasure?: {
     preparedBuckets?: string[];
+    unmarkedBuckets?: string[];
     unreadableMarkerBuckets?: string[];
     clearedBuckets: string[];
   };
@@ -179,7 +180,7 @@ export async function writeAppResetMarker(
 async function updateDesktopWalletErasure(
   operationId: string,
   bucket?: string,
-  phase?: 'prepared' | 'prepared-unreadable' | 'cleared',
+  phase?: 'marked' | 'unmarked' | 'unreadable' | 'cleared',
 ) {
   return withResetControl(async (db) => {
     const tx = db.transaction(STORE, 'readwrite', { durability: 'strict' });
@@ -191,31 +192,26 @@ async function updateDesktopWalletErasure(
     }
     const erasure = marker.desktopWalletErasure ?? { clearedBuckets: [] };
     const preparedBuckets = new Set(erasure.preparedBuckets);
+    const unmarkedBuckets = new Set(erasure.unmarkedBuckets);
     const unreadableMarkerBuckets = new Set(erasure.unreadableMarkerBuckets);
     const clearedBuckets = new Set(erasure.clearedBuckets);
-    if (bucket && phase === 'prepared' && !clearedBuckets.has(bucket)) {
-      preparedBuckets.add(bucket);
-    }
-    if (
-      bucket &&
-      phase === 'prepared-unreadable' &&
-      !clearedBuckets.has(bucket)
-    ) {
-      preparedBuckets.delete(bucket);
-      unreadableMarkerBuckets.add(bucket);
-    }
-    if (bucket && phase === 'cleared') {
+    if (bucket && !clearedBuckets.has(bucket)) {
       if (
+        phase === 'cleared' &&
         !preparedBuckets.has(bucket) &&
-        !unreadableMarkerBuckets.has(bucket) &&
-        !clearedBuckets.has(bucket)
+        !unmarkedBuckets.has(bucket) &&
+        !unreadableMarkerBuckets.has(bucket)
       ) {
         await tx.done;
         return false;
       }
       preparedBuckets.delete(bucket);
+      unmarkedBuckets.delete(bucket);
       unreadableMarkerBuckets.delete(bucket);
-      clearedBuckets.add(bucket);
+      if (phase === 'marked') preparedBuckets.add(bucket);
+      if (phase === 'unmarked') unmarkedBuckets.add(bucket);
+      if (phase === 'unreadable') unreadableMarkerBuckets.add(bucket);
+      if (phase === 'cleared') clearedBuckets.add(bucket);
     }
     await Promise.all([
       tx.store.put(
@@ -223,6 +219,9 @@ async function updateDesktopWalletErasure(
           ...marker,
           desktopWalletErasure: {
             preparedBuckets: [...preparedBuckets],
+            ...(unmarkedBuckets.size
+              ? { unmarkedBuckets: [...unmarkedBuckets] }
+              : undefined),
             ...(unreadableMarkerBuckets.size > 0
               ? { unreadableMarkerBuckets: [...unreadableMarkerBuckets] }
               : undefined),
@@ -252,7 +251,7 @@ const unreadableWalletBucketMarker = new DOMException(
 async function inspectWalletBucketForErasure(
   bucket: EIndexedDBBucketNames,
   storageBuckets: IStorageBucketManager | undefined,
-  mode: 'marker' | 'verify' | 'count-only',
+  countOnly = false,
 ): Promise<'marked' | 'unmarked' | 'empty'> {
   if (storageBuckets && !(await storageBuckets.keys()).includes(bucket)) {
     return 'empty';
@@ -268,10 +267,7 @@ async function inspectWalletBucketForErasure(
       if (!stores.length) return 'empty';
       const tx = db.transaction(stores);
       const inspect = async () => {
-        if (
-          mode !== 'count-only' &&
-          stores.includes(DESKTOP_LEGACY_MIGRATION_STORE)
-        ) {
+        if (!countOnly && stores.includes(DESKTOP_LEGACY_MIGRATION_STORE)) {
           let marker: { id?: unknown; state?: unknown } | undefined;
           try {
             marker = (await tx
@@ -292,7 +288,6 @@ async function inspectWalletBucketForErasure(
             throw unreadableWalletBucketMarker;
           }
         }
-        if (mode === 'marker') return 'unmarked';
         const counts = await Promise.all(
           stores.map((store) => tx.objectStore(store).count()),
         );
@@ -325,44 +320,41 @@ export async function prepareDesktopWalletBucketErasure(
   }
   const erasure = pending.desktopWalletErasure;
   const alreadyPrepared = erasure?.preparedBuckets?.includes(name);
+  const unmarkedPrepared = erasure?.unmarkedBuckets?.includes(name);
   const unreadablePrepared = erasure?.unreadableMarkerBuckets?.includes(name);
+  const prepared = alreadyPrepared || unmarkedPrepared || unreadablePrepared;
   const explicitRetry =
     allowUnreadableMarker &&
     desktopWalletErasureInProgress &&
     ownsDesktopAppResetLock();
-  let mode: Parameters<typeof inspectWalletBucketForErasure>[2] = 'marker';
-  if (unreadablePrepared && explicitRetry) mode = 'count-only';
-  else if (alreadyPrepared) mode = 'verify';
   const state = await inspectWalletBucketForErasure(
     bucket,
     storageBuckets,
-    mode,
-  ).catch((error: unknown) => {
+  ).catch(async (error: unknown) => {
     if (explicitRetry && error === unreadableWalletBucketMarker) {
+      if (
+        prepared &&
+        (await inspectWalletBucketForErasure(bucket, storageBuckets, true)) ===
+          'empty'
+      ) {
+        return 'empty' as const;
+      }
       return 'unreadable' as const;
     }
     throw error;
   });
-  if (state === 'empty' && (alreadyPrepared || unreadablePrepared)) {
-    if (!(await recordDesktopWalletErasure(operationId, name))) {
+  if (state === 'empty') {
+    if (prepared && !(await recordDesktopWalletErasure(operationId, name))) {
       throw new OneKeyLocalError('The pending app reset has changed.');
     }
     return false;
   }
-  if (
-    state !== 'marked' &&
-    state !== 'unreadable' &&
-    !(unreadablePrepared && explicitRetry)
-  ) {
-    if (alreadyPrepared || unreadablePrepared) {
-      throw new OneKeyLocalError('Unable to verify wallet bucket erasure.');
-    }
-    return false;
+  if (state === 'unmarked' && (alreadyPrepared || unreadablePrepared)) {
+    throw new OneKeyLocalError('Unable to verify wallet bucket erasure.');
   }
   // Persist the journal before erasure. An unreadable marker can only be
   // authorized by explicit continuation of this reset while holding both locks.
-  const phase = state === 'marked' ? 'prepared' : 'prepared-unreadable';
-  if (!(await updateDesktopWalletErasure(operationId, name, phase))) {
+  if (!(await updateDesktopWalletErasure(operationId, name, state))) {
     throw new OneKeyLocalError('The pending app reset has changed.');
   }
   return true;
@@ -373,8 +365,10 @@ async function reconcileDesktopWalletErasure(marker: IAppResetMarker) {
   if (!erasure) return undefined;
   const cleared = new Set(erasure.clearedBuckets);
   const unreadable = new Set(erasure.unreadableMarkerBuckets);
+  const unmarked = new Set(erasure.unmarkedBuckets);
   for (const name of new Set([
     ...(erasure.preparedBuckets ?? []),
+    ...unmarked,
     ...unreadable,
   ])) {
     const bucket = desktopWalletBuckets.find(
@@ -390,10 +384,14 @@ async function reconcileDesktopWalletErasure(marker: IAppResetMarker) {
     const state = await inspectWalletBucketForErasure(
       bucket,
       storageBuckets,
-      unreadable.has(name) ? 'count-only' : 'verify',
-    );
+    ).catch((error: unknown) => {
+      if (unreadable.has(name) && error === unreadableWalletBucketMarker) {
+        return inspectWalletBucketForErasure(bucket, storageBuckets, true);
+      }
+      throw error;
+    });
     if (state === 'empty') cleared.add(name);
-    else if (state !== 'marked') {
+    else if (state !== 'marked' && !unmarked.has(name)) {
       throw new OneKeyLocalError('Unable to verify wallet bucket erasure.');
     }
   }

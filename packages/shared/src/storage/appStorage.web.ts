@@ -1,6 +1,7 @@
 import { buildAppStorageFactory } from './appStorageBuildFactory';
 import mockStorageInstance from './instance/mockStorageInstance';
 import {
+  readExistingGlobalStatesItem,
   webStorage,
   webStorageGlobalStates,
   webStorageLegacy,
@@ -25,4 +26,5 @@ export const storageHub: IAppStorageHub = {
   _webStorageLegacy: buildAppStorageFactory(webStorageLegacy),
   $webStorageSimpleDB: buildAppStorageFactory(webStorageSimpleDB),
   $webStorageGlobalStates: buildAppStorageFactory(webStorageGlobalStates),
+  readExistingGlobalStatesItem,
 };

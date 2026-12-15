@@ -6,6 +6,7 @@ import { createMMKV } from 'react-native-mmkv';
 import { ELockDuration } from '@onekeyhq/shared/src/consts/appAutoLockConsts';
 import { DEFAULT_VERIFY_STRING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { classifyStorageError } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { RuntimeEnvironment } from '@onekeyhq/shared/src/travelMode/runtimeEnvironment';
 import { getTravelModeRuntimeProfile } from '@onekeyhq/shared/src/travelMode/runtimeProfile';
@@ -473,6 +474,13 @@ describe('Desktop standard Jotai startup', () => {
   it('skips legacy preferences while a reset is pending and reads them without migrating afterward', async () =>
     desktopStartup({
       test: async ({ storage }) => {
+        const { storageHub } =
+          await import('@onekeyhq/shared/src/storage/appStorage');
+        storageHub.readExistingGlobalStatesItem = jest.requireActual<
+          typeof import('@onekeyhq/shared/src/storage/appStorage')
+        >(
+          '@onekeyhq/shared/src/storage/appStorage',
+        ).storageHub.readExistingGlobalStatesItem;
         const factory = new IDBFactory();
         const descriptor = Object.getOwnPropertyDescriptor(
           globalThis,
@@ -513,6 +521,73 @@ describe('Desktop standard Jotai startup', () => {
         }
       },
     }));
+
+  it.each([
+    [
+      'NotReadableError',
+      'Data lost due to missing file. Affected record should be considered irrecoverable',
+      'missing-record-file',
+    ],
+    ['NotReadableError', 'Fixture unreadable', 'unreadable'],
+    ['AbortError', 'Fixture abort', 'aborted-or-invalid-state'],
+    ['SecurityError', 'Fixture access denial', 'access-denied'],
+  ])(
+    'preserves an erased wallet password read error (%s, %s)',
+    async (name, message, category) =>
+      desktopStartup({
+        test: async ({ storage }) => {
+          const { storageHub } =
+            await import('@onekeyhq/shared/src/storage/appStorage');
+          const failure = new DOMException(message, name);
+          jest
+            .mocked(storageHub.appStorage.getItem)
+            .mockRejectedValueOnce(failure);
+          await expect(
+            storage.syncDesktopErasedWalletPasswordState(),
+          ).rejects.toBe(failure);
+          expect(classifyStorageError(failure)).toBe(category);
+          expect(storageHub.appStorage.patchObjectItem).not.toHaveBeenCalled();
+        },
+      }),
+  );
+
+  it.each([
+    '{malformed',
+    '{"isPasswordSet":"true"}',
+    null,
+    '{"isPasswordSet":true}',
+  ])(
+    'only repairs a valid persisted password flag after erasure (%j)',
+    async (persisted) =>
+      desktopStartup({
+        test: async ({ storage }) => {
+          const { storageHub } =
+            await import('@onekeyhq/shared/src/storage/appStorage');
+          jest
+            .mocked(storageHub.appStorage.getItem)
+            .mockResolvedValueOnce(persisted);
+          const sync = storage.syncDesktopErasedWalletPasswordState();
+          if (persisted === null || persisted === '{"isPasswordSet":true}') {
+            await expect(sync).resolves.toBeUndefined();
+          } else {
+            await expect(sync).rejects.toMatchObject({
+              name: 'InvalidPersistedPasswordState',
+            });
+          }
+          if (persisted === '{"isPasswordSet":true}') {
+            expect(storageHub.appStorage.patchObjectItem).toHaveBeenCalledWith(
+              password,
+              { isPasswordSet: false },
+              expect.objectContaining({ durability: 'strict' }),
+            );
+          } else {
+            expect(
+              storageHub.appStorage.patchObjectItem,
+            ).not.toHaveBeenCalled();
+          }
+        },
+      }),
+  );
 
   it.each([mockLockMainSession, mockClearWalletSession])(
     'does not publish password state when either session invalidation fails (%#)',

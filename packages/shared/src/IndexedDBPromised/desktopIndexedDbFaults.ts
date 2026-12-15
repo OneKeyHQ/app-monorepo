@@ -117,6 +117,8 @@ type IIndexedDbPhase =
   | 'migration-marker'
   | 'migration-copy'
   | 'boot-success-marker'
+  | 'backup-password-sync-retry'
+  | 'backup-restore-request'
   | 'reload';
 export type IDesktopIndexedDbFault = {
   database: string;

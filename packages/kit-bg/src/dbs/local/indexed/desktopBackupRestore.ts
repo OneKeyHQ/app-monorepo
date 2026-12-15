@@ -4,6 +4,10 @@ import {
   DEFAULT_VERIFY_STRING,
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
+import {
+  reportDesktopIndexedDbFault,
+  reportDesktopIndexedDbStartupFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
@@ -15,25 +19,33 @@ import {
   invalidateDesktopUnlockSession,
   syncDesktopRestoredPasswordState,
 } from '../../../states/jotai/jotaiStorage';
-import { desktopPrimaryWalletStores } from '../consts';
+import {
+  DESKTOP_LEGACY_MIGRATION_STORE,
+  LEGACY_INDEXED_DB_NAME,
+  desktopPrimaryWalletStores,
+} from '../consts';
 import { ELocalDBStoreNames } from '../localDBStoreNames';
 
-import type { IDBContext, IIndexedDBSchemaMap } from '../types';
-import type { IDBPTransaction } from 'idb';
+import type {
+  IDBContext,
+  IDesktopLegacyMigrationMarker,
+  IIndexedDBSchemaMap,
+} from '../types';
+import type { IDBPTransaction, StoreNames } from 'idb';
 
 type IAccountBucket = IndexedDBPromised<IIndexedDBSchemaMap>;
-type IAccountTx<Mode extends 'readonly' | 'readwrite'> = IDBPTransaction<
-  IIndexedDBSchemaMap,
-  ELocalDBStoreNames[],
-  Mode
->;
+type IRestoreStore = StoreNames<IIndexedDBSchemaMap>;
+type IAccountTx<
+  Mode extends 'readonly' | 'readwrite',
+  Stores extends IRestoreStore[] = ELocalDBStoreNames[],
+> = IDBPTransaction<IIndexedDBSchemaMap, Stores, Mode>;
 
 export function withoutDesktopBackupRestoreReceipt(context: IDBContext) {
   const { desktopBackupRestoreReceipt: _receipt, ...walletContext } = context;
   return walletContext;
 }
 
-export function getDesktopWalletHasPassword(verifyString: unknown): boolean {
+function getDesktopWalletHasPassword(verifyString: unknown): boolean {
   if (typeof verifyString !== 'string' || !verifyString) {
     throw new DOMException(
       'Invalid wallet password verification state',
@@ -41,6 +53,39 @@ export function getDesktopWalletHasPassword(verifyString: unknown): boolean {
     );
   }
   return verifyString !== DEFAULT_VERIFY_STRING;
+}
+
+export function validateDesktopBackupPasswordVerification(
+  context: IDBContext | undefined,
+  credentialCount: number,
+) {
+  if (context || credentialCount > 0) {
+    getDesktopWalletHasPassword(context?.verifyString);
+  }
+}
+
+export function validateDesktopWalletBucketMarker(
+  bucket: IAccountBucket,
+  marker: IDesktopLegacyMigrationMarker | undefined,
+) {
+  if (
+    marker !== undefined &&
+    (marker?.id !== LEGACY_INDEXED_DB_NAME ||
+      (marker.state !== 'kept' && marker.state !== 'copied'))
+  ) {
+    const error = new DOMException(
+      'Invalid wallet bucket marker',
+      'LegacyMigrationMarkerInvalid',
+    );
+    reportDesktopIndexedDbStartupFault(
+      bucket.name,
+      'migration-marker',
+      error,
+      DESKTOP_LEGACY_MIGRATION_STORE,
+    );
+    throw error;
+  }
+  return marker;
 }
 
 export function lockDesktopBackupRestoreSession() {
@@ -51,7 +96,9 @@ export function lockDesktopBackupRestoreSession() {
   });
 }
 
-async function fingerprintPrimary(tx: IAccountTx<'readonly' | 'readwrite'>) {
+async function fingerprintPrimary<Stores extends IRestoreStore[]>(
+  tx: IAccountTx<'readonly' | 'readwrite', Stores>,
+) {
   const rows = await Promise.all(
     desktopPrimaryWalletStores.map(async (store) => {
       const values = await tx.objectStore(store).getAll();
@@ -67,8 +114,10 @@ async function fingerprintPrimary(tx: IAccountTx<'readonly' | 'readwrite'>) {
   );
 }
 
-export async function writeDesktopBackupRestoreReceipt(
-  tx: IAccountTx<'readwrite'>,
+export async function writeDesktopBackupRestoreReceipt<
+  Stores extends IRestoreStore[],
+>(
+  tx: IAccountTx<'readwrite', Stores>,
   id: string,
   buildInitialContext: () => IDBContext,
 ) {
@@ -134,7 +183,12 @@ export async function resumeDesktopBackupRestore(
   if (!sessionAlreadyLocked) await lockDesktopBackupRestoreSession();
   try {
     await syncDesktopRestoredPasswordState(isPasswordSet);
-  } catch {
+  } catch (error) {
+    reportDesktopIndexedDbFault(
+      'OneKeyGlobalStates',
+      'backup-password-sync-retry',
+      error,
+    );
     await syncDesktopRestoredPasswordState(isPasswordSet);
   }
   await clearWalletMigrationBlock();

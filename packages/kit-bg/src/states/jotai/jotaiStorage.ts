@@ -174,9 +174,7 @@ export async function getDesktopStartupLocalePreference(
   const readLocale = async () => {
     if (isUnavailable() || (await hasExistingAppResetMarker()))
       return undefined;
-    const { readExistingGlobalStatesItem } =
-      await import('@onekeyhq/shared/src/storage/instance/webStorageInstance');
-    const raw = await readExistingGlobalStatesItem(
+    const raw = await storageHub.readExistingGlobalStatesItem?.(
       SETTINGS_CONTROL_STORAGE_KEY,
       signal,
     );
@@ -311,11 +309,7 @@ export function syncDesktopRestoredPasswordState(isPasswordSet: boolean) {
 
 export function syncDesktopErasedWalletPasswordState() {
   return withDesktopPasswordStorage(async () => {
-    const current = await appStorage
-      .getItem(PASSWORD_CONTROL_STORAGE_KEY)
-      .catch(() => {
-        throw invalidDesktopPasswordState();
-      });
+    const current = await appStorage.getItem(PASSWORD_CONTROL_STORAGE_KEY);
     if (current === null || current === undefined) return;
     const { password } = validateDesktopPasswordRecords(
       parseDesktopPasswordRecord(current),

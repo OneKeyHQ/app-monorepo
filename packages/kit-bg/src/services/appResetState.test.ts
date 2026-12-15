@@ -1,13 +1,26 @@
 import { IDBFactory } from 'fake-indexeddb';
 import 'fake-indexeddb/auto';
+import { wrap } from 'idb';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
+  DESKTOP_LEGACY_MIGRATION_STORE,
+  INDEXED_DB_NAME,
+  LEGACY_INDEXED_DB_NAME,
+} from '../dbs/local/consts';
+import { ELocalDBStoreNames } from '../dbs/local/localDBStoreNames';
+import { EIndexedDBBucketNames } from '../dbs/local/types';
+
+import {
   finishAppResetMarker,
+  prepareDesktopWalletBucketErasure,
   readAppResetMarker,
+  readCancelledDesktopWalletErasure,
   recordDesktopWalletErasure,
+  runWithAppResetLock,
+  runWithDesktopWalletErasureLock,
   writeAppResetMarker,
 } from './appResetState';
 
@@ -109,3 +122,98 @@ it('keeps the reset pending if the previous cancellation journal cannot be read'
   spy.mockRestore();
   await expect(readAppResetMarker()).resolves.toEqual(pending);
 });
+
+it.each([false, true])(
+  'checks the marker again when cancelling an authorized retry (named bucket: %s)',
+  async (named) => {
+    const bucketName = EIndexedDBBucketNames.account;
+    const dbName = INDEXED_DB_NAME(bucketName);
+    const factory = named ? new IDBFactory() : globalThis.indexedDB;
+    const storageBuckets = named
+      ? {
+          keys: async () => [bucketName],
+          open: async () => ({ indexedDB: factory }),
+          delete: jest.fn(),
+        }
+      : undefined;
+    const descriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      'storageBuckets',
+    );
+    if (named) {
+      Object.defineProperty(navigator, 'storageBuckets', {
+        configurable: true,
+        value: storageBuckets,
+      });
+    }
+    const restore = () => {
+      if (descriptor)
+        Object.defineProperty(navigator, 'storageBuckets', descriptor);
+      else Reflect.deleteProperty(navigator, 'storageBuckets');
+    };
+    try {
+      const nativeDb = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = factory.open(dbName, 22);
+        request.onupgradeneeded = () => {
+          request.result.createObjectStore(DESKTOP_LEGACY_MIGRATION_STORE, {
+            keyPath: 'id',
+          });
+          request.result.createObjectStore(ELocalDBStoreNames.Wallet, {
+            keyPath: 'id',
+          });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const db = wrap(nativeDb);
+      await db.put(DESKTOP_LEGACY_MIGRATION_STORE, {
+        id: LEGACY_INDEXED_DB_NAME,
+        state: 'kept',
+      });
+      await db.put(ELocalDBStoreNames.Wallet, { id: 'fixture-wallet' });
+      db.close();
+      const read = jest.spyOn(IDBObjectStore.prototype, 'get');
+      const get = read.getMockImplementation();
+      if (!get) throw new OneKeyLocalError('Missing fixture store reader');
+      read.mockImplementation(function (this: IDBObjectStore, key) {
+        if (this.name === DESKTOP_LEGACY_MIGRATION_STORE) {
+          throw new DOMException(
+            'Unreadable fixture marker',
+            'NotReadableError',
+          );
+        }
+        return get.call(this, key);
+      });
+      const prepare = () =>
+        prepareDesktopWalletBucketErasure(
+          marker.operationId,
+          bucketName,
+          storageBuckets,
+          true,
+        );
+      await expect(prepare()).rejects.toMatchObject({
+        name: 'UnreadableWalletBucketMarker',
+      });
+      await runWithAppResetLock(async () => {
+        await expect(runWithDesktopWalletErasureLock(prepare)).resolves.toBe(
+          true,
+        );
+        await expect(
+          finishAppResetMarker(marker.operationId, 'cancelled'),
+        ).rejects.toThrow('Unable to verify wallet bucket erasure');
+        await expect(readAppResetMarker()).resolves.toMatchObject({
+          operationId: marker.operationId,
+        });
+        read.mockRestore();
+        await expect(
+          finishAppResetMarker(marker.operationId, 'cancelled'),
+        ).resolves.toBeUndefined();
+      });
+      await expect(readCancelledDesktopWalletErasure()).resolves.toEqual({
+        clearedBuckets: [],
+      });
+    } finally {
+      restore();
+    }
+  },
+);

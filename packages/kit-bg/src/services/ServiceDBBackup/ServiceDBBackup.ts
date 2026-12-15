@@ -8,7 +8,10 @@ import {
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
-import { classifyStorageError } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import {
+  classifyStorageError,
+  reportDesktopIndexedDbFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -20,13 +23,16 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { type IInstanceMetaBackup } from '@onekeyhq/shared/types/desktop';
 
 import {
+  DESKTOP_LEGACY_MIGRATION_STORE,
   INDEXED_DB_BUCKET_PRESET_STORE_NAMES,
+  LEGACY_INDEXED_DB_NAME,
   desktopPrimaryWalletStores,
 } from '../../dbs/local/consts';
 import {
-  getDesktopWalletHasPassword,
   lockDesktopBackupRestoreSession,
   resumeDesktopBackupRestore,
+  validateDesktopBackupPasswordVerification,
+  validateDesktopWalletBucketMarker,
   withoutDesktopBackupRestoreReceipt,
   writeDesktopBackupRestoreReceipt,
 } from '../../dbs/local/indexed/desktopBackupRestore';
@@ -60,7 +66,9 @@ import type {
   IIndexedDBSchemaMap,
 } from '../../dbs/local/types';
 import type { ISimpleDBAppStatus } from '../../dbs/simple/entity/SimpleDbEntityAppStatus';
-import type { IDBPTransaction } from 'idb';
+import type { IDBPTransaction, StoreNames } from 'idb';
+
+type IRestoreStore = StoreNames<IIndexedDBSchemaMap>;
 
 type IBackupAccountSnapshot = {
   cloudSyncItem: IDBCloudSyncItem[];
@@ -247,8 +255,8 @@ function hasValidWalletDataInBucket(
   });
 }
 
-function hasValidWalletDataInTx(
-  tx: IDBPTransaction<IIndexedDBSchemaMap, ELocalDBStoreNames[], 'readwrite'>,
+function hasValidWalletDataInTx<Stores extends IRestoreStore[]>(
+  tx: IDBPTransaction<IIndexedDBSchemaMap, Stores, 'readwrite'>,
 ): Promise<boolean> {
   return hasValidWalletData({
     count: (store) => tx.objectStore(store).count(),
@@ -830,9 +838,10 @@ class ServiceDBBackup extends ServiceBase {
           (item) => item.id === DB_MAIN_CONTEXT_ID,
         );
         if (temporaryBuckets) {
-          if (backupMainContext || backupSnapshot.credential.length > 0) {
-            getDesktopWalletHasPassword(backupMainContext?.verifyString);
-          }
+          validateDesktopBackupPasswordVerification(
+            backupMainContext,
+            backupSnapshot.credential.length,
+          );
           await preflightDesktopBackupPasswordState();
         }
         const backupHasPassword = Boolean(
@@ -869,13 +878,18 @@ class ServiceDBBackup extends ServiceBase {
         const restoreId = temporaryBuckets
           ? stringUtils.generateUUID()
           : undefined;
+        const writeMigrationMarker =
+          temporaryBuckets &&
+          accountBucket.objectStoreNames.contains(
+            DESKTOP_LEGACY_MIGRATION_STORE,
+          );
+        const stores: IRestoreStore[] = temporaryBuckets
+          ? [...desktopPrimaryWalletStores]
+          : INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
+        if (writeMigrationMarker) stores.push(DESKTOP_LEGACY_MIGRATION_STORE);
         if (restoreId) await authorizeDesktopBackupRestore(restoreId);
         const tx = await accountBucket.transactionAsync(
-          temporaryBuckets
-            ? desktopPrimaryWalletStores
-            : INDEXED_DB_BUCKET_PRESET_STORE_NAMES[
-                EIndexedDBBucketNames.account
-              ],
+          stores,
           'readwrite',
           platformEnv.isDesktop ? { durability: 'strict' } : undefined,
         );
@@ -919,13 +933,23 @@ class ServiceDBBackup extends ServiceBase {
               buildInitialContext,
             );
           }
+          if (writeMigrationMarker) {
+            const progress = tx.objectStore(DESKTOP_LEGACY_MIGRATION_STORE);
+            const existing = validateDesktopWalletBucketMarker(
+              accountBucket,
+              await progress.get(LEGACY_INDEXED_DB_NAME),
+            );
+            if (!existing) {
+              await progress.add({ id: LEGACY_INDEXED_DB_NAME, state: 'kept' });
+            }
+          }
         } catch (writeError) {
           try {
             tx.abort();
           } catch {
             // Transaction may already be aborted or inactive.
           }
-          void tx.done.catch(() => undefined);
+          await tx.done.catch(() => undefined);
           throw writeError;
         }
         await tx.done;
@@ -958,7 +982,12 @@ class ServiceDBBackup extends ServiceBase {
           this.backgroundApi.servicePassword.checkPasswordSet();
         try {
           await syncPassword();
-        } catch {
+        } catch (firstError) {
+          reportDesktopIndexedDbFault(
+            'desktop-profile',
+            'backup-password-sync-retry',
+            firstError,
+          );
           try {
             await syncPassword();
           } catch (error) {

@@ -82,4 +82,8 @@ export type IAppStorageHub = {
   _webStorageLegacy: IAppStorage | undefined;
   $webStorageSimpleDB: IAppStorage | undefined;
   $webStorageGlobalStates: IAppStorage | undefined;
+  readExistingGlobalStatesItem?: (
+    key: string,
+    signal?: AbortSignal,
+  ) => Promise<unknown>;
 };

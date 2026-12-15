@@ -21872,6 +21872,7 @@
     "packages/kit-bg/src/dbs/local/cloudSyncItemStorageScope.ts": 2487,
     "packages/kit-bg/src/dbs/local/consts.ts": 14621,
     "packages/kit-bg/src/dbs/local/hyperLiquidAgentSecret.ts": 8383,
+    "packages/kit-bg/src/dbs/local/indexed/desktopBackupRestore.ts": 9172,
     "packages/kit-bg/src/dbs/local/indexed/indexedDBUtils.ts": 6704,
     "packages/kit-bg/src/dbs/local/keystoneAccountKeys.ts": 11589,
     "packages/kit-bg/src/dbs/local/localDBStoreNames.ts": 9928,

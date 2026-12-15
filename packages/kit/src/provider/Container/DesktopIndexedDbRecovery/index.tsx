@@ -133,10 +133,17 @@ function RecoveryDialog({
     setRestoring(true);
     setRestoreFailed(false);
     setRestoreTimedOut(false);
-    restoreTimer.current = setTimeout(
-      () => setRestoreTimedOut(true),
-      RELOAD_TIMEOUT_MS,
-    );
+    restoreTimer.current = setTimeout(() => {
+      reportDesktopIndexedDbFault(
+        'desktop-profile',
+        'backup-restore-request',
+        new DOMException(
+          'Desktop backup restore is still pending',
+          'TimeoutError',
+        ),
+      );
+      setRestoreTimedOut(true);
+    }, RELOAD_TIMEOUT_MS);
     let restored = false;
     try {
       restored =
