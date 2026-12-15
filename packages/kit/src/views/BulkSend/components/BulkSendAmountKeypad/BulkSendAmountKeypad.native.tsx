@@ -35,7 +35,7 @@ import {
 } from './bulkSendAmountKeypadStore';
 
 import type {
-  IBulkSendAmountKeypadActiveField,
+  IBulkSendAmountKeypadField,
   IBulkSendAmountKeypadScopeProps,
   IBulkSendAmountKeypadStore,
 } from './bulkSendAmountKeypadStore';
@@ -67,13 +67,15 @@ type IKeypadTokenProps = Omit<IBulkSendAmountKeypadScopeProps, 'children'>;
 function BulkSendAmountKeypadPanel({
   motion,
   field,
+  session,
   onChange,
   visible,
   maxDecimals,
   tokenSymbol,
 }: IKeypadTokenProps & {
   motion: IKeypadMotion;
-  field: IBulkSendAmountKeypadActiveField | undefined;
+  field: IBulkSendAmountKeypadField | undefined;
+  session: number;
   onChange: ((value: string) => void) | undefined;
   visible: boolean;
 }) {
@@ -117,6 +119,9 @@ function BulkSendAmountKeypadPanel({
         >
           <YStack bg="$bgApp" px="$5" pt="$2" pb={WINDOW_BOTTOM_INSET}>
             <AmountKeypad
+              // Fresh keys for each focus session: a key turned away from the amount before can't linger in the keys'
+              // own amount that hasn't been shown back yet
+              key={session}
               testID={BulkSendTestIDs.amountKeypad}
               value={value}
               onChange={onChange}
@@ -146,6 +151,7 @@ function BulkSendAmountKeypadHost({
   const isRouteFocused = useRouteIsFocused();
   useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion);
   const field = store.getActiveField();
+  const session = store.getSession();
   const visible = Boolean(field) && isRouteFocused;
   const reduceMotion = useReducedMotion();
 
@@ -184,8 +190,9 @@ function BulkSendAmountKeypadHost({
       <BulkSendAmountKeypadPanel
         motion={motion}
         field={field}
+        session={session}
         onChange={
-          field ? (value: string) => store.edit(field.id, value) : undefined
+          field ? (value: string) => store.edit(session, value) : undefined
         }
         visible={visible}
         maxDecimals={maxDecimals}

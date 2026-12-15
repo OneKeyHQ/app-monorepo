@@ -15,10 +15,6 @@ export type IBulkSendAmountKeypadField = {
   maxDecimals?: number;
 };
 
-export type IBulkSendAmountKeypadActiveField = IBulkSendAmountKeypadField & {
-  id: string;
-};
-
 type IMeasurableNode = {
   measureInWindow?: (
     callback: (x: number, y: number, width: number, height: number) => void,
@@ -39,9 +35,12 @@ const REVEAL_GAP = 16;
 // Bulk Send's amounts on the in-app keypad, as Swap's pay amount (OK-69357): an amount's focus raises the keys and
 // they type into it; a touch anywhere else on the page, or a drag, puts them away. One per page.
 export function createBulkSendAmountKeypadStore() {
-  const fields = new Map<string, IBulkSendAmountKeypadActiveField>();
+  const fields = new Map<string, IBulkSendAmountKeypadField>();
   const listeners = new Set<() => void>();
   let activeId: string | undefined;
+  // Every change of the amount holding the keys starts a session: the keys are drawn for one, and a key from an earlier
+  // one is turned away
+  let session = 0;
   // The focused input itself: putting the keys away blurs it directly, as React Native's own focus record can miss a
   // switch between two inputs (and Keyboard.dismiss with it)
   let activeNode: IMeasurableNode | undefined;
@@ -51,13 +50,15 @@ export function createBulkSendAmountKeypadStore() {
     version += 1;
     listeners.forEach((listener) => listener());
   };
+  const setActive = (id: string | undefined) => {
+    activeId = id;
+    session += 1;
+    emit();
+  };
   const dismiss = () => {
     const node = activeNode;
     activeNode = undefined;
-    if (activeId !== undefined) {
-      activeId = undefined;
-      emit();
-    }
+    if (activeId !== undefined) setActive(undefined);
     node?.blur?.();
     Keyboard.dismiss();
   };
@@ -70,37 +71,35 @@ export function createBulkSendAmountKeypadStore() {
     },
     getVersion: () => version,
     getActiveField: () => (activeId ? fields.get(activeId) : undefined),
+    getSession: () => session,
     isActive: (id: string) => activeId === id,
     register: (id: string, field: IBulkSendAmountKeypadField) => {
-      fields.set(id, { ...field, id });
+      fields.set(id, field);
       if (id === activeId) emit();
     },
     unregister: (id: string) => {
       fields.delete(id);
       if (id === activeId) {
-        activeId = undefined;
         activeNode = undefined;
-        emit();
+        setActive(undefined);
       }
     },
     focus: (id: string, node?: IMeasurableNode) => {
       activeNode = node;
       if (activeId === id) return;
-      activeId = id;
-      emit();
+      setActive(id);
     },
     // A blur that arrives after another amount took the focus leaves the keys with that one
     blur: (id: string) => {
       if (activeId !== id) return;
-      activeId = undefined;
       activeNode = undefined;
-      emit();
+      setActive(undefined);
     },
-    // A key goes to the amount the keys were drawn for, and only while it still holds them: the keys reach a newly focused
-    // amount a render after the focus moves, and a key pressed in between must not change the amount before.
-    edit: (id: string, value: string) => {
-      if (activeId !== id) return;
-      fields.get(id)?.onChange(value);
+    // A key goes to the amount holding the keys only if they were drawn in its session: the keys reach a newly focused
+    // amount a render after the focus moves, and a key pressed in between must change neither amount.
+    edit: (forSession: number, value: string) => {
+      if (forSession !== session || activeId === undefined) return;
+      fields.get(activeId)?.onChange(value);
     },
     dismiss,
     // Touches that keep the keys up: on an amount, and on the footer's controls riding on them (its button, Max), which

@@ -63,29 +63,48 @@ it('stays with the amount that took the focus when the previous one’s blur com
   expect(store.getActiveField()).toBeUndefined();
 });
 
-it('applies a key only while the amount the keys were drawn for still holds them', () => {
+it('applies a key only in the focus session the keys were drawn for', () => {
   const store = createBulkSendAmountKeypadStore();
   const first = field('0.1');
   const second = field('0.2');
   store.register('recipient-1', first);
   store.register('recipient-2', second);
   store.focus('recipient-1', input());
-  const drawnFor = store.getActiveField();
-  expect(drawnFor?.id).toBe('recipient-1');
+  const drawnFor = store.getSession();
 
   // The focus moves on before the keys are drawn again: a key pressed in between changes neither amount
   store.focus('recipient-2', input());
-  store.edit('recipient-1', '0.15');
+  store.edit(drawnFor, '0.15');
   expect(first.onChange).not.toHaveBeenCalled();
   expect(second.onChange).not.toHaveBeenCalled();
 
-  store.edit('recipient-2', '0.25');
+  store.edit(store.getSession(), '0.25');
   expect(second.onChange.mock.calls).toEqual([['0.25']]);
 
   // Nothing holds them once they're put away
   store.dismiss();
-  store.edit('recipient-2', '0.3');
+  store.edit(store.getSession(), '0.3');
   expect(second.onChange).toHaveBeenCalledTimes(1);
+});
+
+it('turns away a key from an earlier session even when the focus came back to the same amount', () => {
+  const store = createBulkSendAmountKeypadStore();
+  const first = field('0.1');
+  store.register('recipient-1', first);
+  store.register('recipient-2', field('0.1'));
+  store.focus('recipient-1', input());
+  const drawnFor = store.getSession();
+  store.focus('recipient-2', input());
+  store.focus('recipient-1', input());
+
+  store.edit(drawnFor, '0.15');
+  expect(first.onChange).not.toHaveBeenCalled();
+  // A focus on the amount already holding the keys keeps the session: typing goes on
+  const session = store.getSession();
+  store.focus('recipient-1', input());
+  expect(store.getSession()).toBe(session);
+  store.edit(session, '0.12');
+  expect(first.onChange.mock.calls).toEqual([['0.12']]);
 });
 
 it('lets go of an amount that leaves the page, and reads one as it is now', () => {
