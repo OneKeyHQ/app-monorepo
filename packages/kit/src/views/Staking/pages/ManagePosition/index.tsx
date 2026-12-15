@@ -40,6 +40,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
+import { getCatalogDepositRoute } from '../../../Earn/components/desktopHome/desktopCatalog';
 import { EarnAccountMarketsError } from '../../../Earn/components/desktopHome/EarnAccountMarketsError';
 import { getEarnDoneReturn } from '../../../Earn/components/desktopHome/earnGuide.utils';
 import {
@@ -299,6 +300,7 @@ const ManagePositionPage = () => {
   const [offersEntry, setOffersEntry] = useState<
     | {
         offerKey?: string;
+        depositRoute?: string;
         amount?: string;
         offerOnly?: boolean;
         wide?: boolean;
@@ -558,6 +560,7 @@ const ManagePositionPage = () => {
         | ETabEarnRoutes.EarnProtocolDetails,
       left: {
         offerKey: string;
+        depositRoute?: string;
         networkId: string;
         amount?: string;
         payKey?: string;
@@ -599,6 +602,7 @@ const ManagePositionPage = () => {
             earnOffers: {
               ...routeOffers,
               offerKey: left.offerKey,
+              depositRoute: left.depositRoute,
               amount: left.amount,
               payKey: left.payKey,
               draftOwner:
@@ -655,6 +659,7 @@ const ManagePositionPage = () => {
         }
         setOffersEntry({
           offerKey: receipt.offer.key,
+          depositRoute: getCatalogDepositRoute(receipt.offer),
           amount: receipt.amount,
           tokenImageUri: receipt.tokenImageUri,
         });
@@ -1005,6 +1010,7 @@ const ManagePositionPage = () => {
         networkId={selectedProtocol.networkId}
         logoURI={offersEntry.tokenImageUri ?? tokenImageUri}
         offerKey={offersEntry.offerKey}
+        depositRoute={offersEntry.depositRoute}
         vaultPageOfferKey={
           offersEntry.fromVaultPage ? offersEntry.offerKey : undefined
         }

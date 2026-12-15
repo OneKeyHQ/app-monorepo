@@ -36,6 +36,7 @@ import { EarnGuideEntryCard } from '../phoneGuide/EarnPhoneGuideCard';
 
 import {
   compareCatalogValues,
+  getCatalogDepositRoute,
   isCatalogEntryAvailable,
 } from './desktopCatalog';
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
@@ -805,6 +806,7 @@ function BasicEarnDesktopTiles({
           logoURI: row.asset.logoURI,
           assetId: row.offers[0]?.catalogAsset?.assetId,
           offerKey: row.offers[0]?.key,
+          depositRoute: getCatalogDepositRoute(row.offers[0]),
           allNetworks: true,
         }),
       onWarmOfferRow: (row) => {

@@ -12,6 +12,7 @@ import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
+import { getCatalogDepositRoute } from './desktopCatalog';
 import {
   collectLendingOffers,
   deriveLendingSupply,
@@ -227,6 +228,9 @@ export function useEarnDesktopOpenHoldRow(
   return useCallback(
     (row: IEarnDesktopHoldRow) => {
       const { networkId, offerKey } = getHoldRowTarget(row);
+      const depositRoute = getCatalogDepositRoute(
+        row.offers.find((offer) => offer.key === offerKey),
+      );
       const getCurrentRow = () => {
         if (!holdRef.current.isLoaded) return undefined;
         const latest = holdRef.current.rows.find(
@@ -246,7 +250,11 @@ export function useEarnDesktopOpenHoldRow(
         )
           return undefined;
         const target = getHoldRowTarget(latest);
-        return target.networkId === networkId && target.offerKey === offerKey
+        return target.networkId === networkId &&
+          target.offerKey === offerKey &&
+          getCatalogDepositRoute(
+            latest.offers.find((offer) => offer.key === offerKey),
+          ) === depositRoute
           ? latest
           : undefined;
       };
@@ -264,6 +272,7 @@ export function useEarnDesktopOpenHoldRow(
           );
         EarnNavigation.pushToEarnOffersDeposit(navigation, {
           assetId: current.recommendation?.item.assetId,
+          depositRoute,
           symbol: current.asset.symbol,
           networkId,
           logoURI: current.asset.logoURI || current.token.logoURI,

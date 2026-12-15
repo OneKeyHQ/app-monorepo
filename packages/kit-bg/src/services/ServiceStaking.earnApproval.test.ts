@@ -91,6 +91,17 @@ function harness(provider = 'Unitas', target = vault) {
   return { service, get, getProtocolList, page, protocol };
 }
 
+function mockStakeBuild(service: ServiceStaking) {
+  jest.spyOn(vaultFactory, 'getVault').mockResolvedValue({
+    getAccount: async () => ({ address: account }),
+  } as unknown as Awaited<ReturnType<typeof vaultFactory.getVault>>);
+  jest
+    .spyOn(service, 'getStakingConfigs')
+    .mockResolvedValue({ enabled: true } as Awaited<
+      ReturnType<ServiceStaking['getStakingConfigs']>
+    >);
+}
+
 describe('Earn approval boundary', () => {
   const previous = globalThis.$onekeyIsInBackground;
   beforeAll(() => {
@@ -453,16 +464,60 @@ describe('Earn approval boundary', () => {
       service.assertEarnApproval({ ...request, vault }),
     ).rejects.toThrow();
   });
+  it.each([
+    { provider: 'Babylon', networkId: 'btc--0', symbol: 'BTC' },
+    { provider: 'Lido', networkId: 'evm--1', symbol: 'ETH' },
+  ])(
+    'rejects withdraw-only $provider catalog approvals and stake builds',
+    async ({ provider, networkId, symbol }) => {
+      const { service, getProtocolList, protocol, get } = harness(provider);
+      const selection = {
+        accountId: query.accountId,
+        provider,
+        networkId,
+        symbol,
+        fromDepositCatalog: true,
+      };
+      getProtocolList.mockResolvedValue([
+        {
+          ...protocol,
+          network: { ...protocol.network, networkId },
+          provider: {
+            ...protocol.provider,
+            vault: undefined,
+            group: EStakeProtocolGroupEnum.WithdrawOnly,
+          },
+        },
+      ]);
+      mockStakeBuild(service);
+      await expect(
+        service.assertEarnApproval({
+          ...approval,
+          ...selection,
+          vault: undefined,
+        }),
+      ).rejects.toThrow('Earn protocol is unavailable');
+      await expect(
+        service.buildStakeTransaction({ ...selection, amount: '1' }),
+      ).rejects.toThrow('Earn protocol is unavailable');
+      expect(getProtocolList).toHaveBeenCalledTimes(2);
+      expect(getProtocolList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol,
+          accountId: query.accountId,
+          networkId,
+          filterNetworkId: networkId,
+          includeWithdrawOnly: true,
+          throwOnReadError: true,
+        }),
+      );
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
   it('also rejects an unknown vault when building an already-approved deposit', async () => {
     const { service } = harness();
-    jest.spyOn(vaultFactory, 'getVault').mockResolvedValue({
-      getAccount: async () => ({ address: account }),
-    } as unknown as Awaited<ReturnType<typeof vaultFactory.getVault>>);
-    jest
-      .spyOn(service, 'getStakingConfigs')
-      .mockResolvedValue({ enabled: true } as Awaited<
-        ReturnType<ServiceStaking['getStakingConfigs']>
-      >);
+    mockStakeBuild(service);
     await expect(
       service.buildStakeTransaction({
         ...query,

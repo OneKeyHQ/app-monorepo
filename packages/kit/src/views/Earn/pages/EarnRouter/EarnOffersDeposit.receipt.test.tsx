@@ -103,9 +103,28 @@ const mockOffers = [
   },
 ];
 
-let mockVisibleOffers = mockOffers;
+let mockVisibleOffers:
+  | typeof mockOffers
+  | NonNullable<typeof mockHoldingFrame> = mockOffers;
 let mockHoldingFrame:
-  | ((typeof mockOffers)[number] & {
+  | ((
+      | (typeof mockOffers)[number]
+      | {
+          kind: 'lending';
+          key: string;
+          apr: number;
+          isFixedRate: false;
+          offer: {
+            symbol: string;
+            reserveAddress: string;
+            market: {
+              networkId: string;
+              provider: string;
+              marketAddress: string;
+            };
+          };
+        }
+    ) & {
       catalogOffer: { disable: boolean };
       catalogAsset?: { assetId: string };
     })[]
@@ -216,6 +235,9 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
 jest.mock('@onekeyhq/shared/src/utils/earnUtils', () => ({
   __esModule: true,
   default: {
+    normalizeBorrowAddress: jest.requireActual<
+      typeof import('@onekeyhq/shared/src/utils/earnUtils')
+    >('@onekeyhq/shared/src/utils/earnUtils').default.normalizeBorrowAddress,
     isPendleProvider: () => false,
     isUSDaiProvider: jest.requireActual<
       typeof import('@onekeyhq/shared/src/utils/earnUtils')
@@ -488,6 +510,111 @@ it('keeps a recommended second offer and blocks an unavailable candidate even on
   expect(onOfferChange.mock.calls).toEqual([['b']]);
 });
 
+it('does not adopt a different catalog vault on first read without an explicit selection', () => {
+  platformEnv.isDesktop = true;
+  const [first] = mockOffers;
+  const replacement = {
+    ...first.item,
+    provider: { ...first.item.provider, vault: '0xc' },
+  };
+  mockHoldingFrame = [
+    {
+      ...first,
+      catalogOffer: { disable: false },
+      catalogAsset: { assetId: 'usdc' },
+      item: replacement,
+    },
+  ];
+  const onOfferChange = jest.fn();
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey={first.key}
+      depositRoute={JSON.stringify(['protocol', 'evm--1', 'usdc', 'a', '0xa'])}
+      assetPick={{ kind: 'token', symbol: 'USDC', assetId: 'usdc' }}
+      onOfferChange={onOfferChange}
+    />,
+  );
+  expect(screen.getByTestId('earn-offer-first-choice')).toBeDefined();
+  expect(onOfferChange).not.toHaveBeenCalled();
+  expect(mockCurrentForm.onAmountChange).toBeUndefined();
+  fireEvent.click(screen.getByRole('button', { name: first.key }));
+  expect(mockCurrentForm.catalogProtocol).toBe(replacement);
+});
+
+it.each(['vault', 'reserve', 'market'])(
+  'disables the open form if the same catalog ID moves to a different %s',
+  (field) => {
+    platformEnv.isDesktop = true;
+    const [first] = mockOffers;
+    const frame = (
+      replacement: boolean,
+    ): NonNullable<typeof mockHoldingFrame> => {
+      const base = {
+        key: first.key,
+        apr: 5,
+        catalogOffer: { disable: false },
+        catalogAsset: { assetId: 'usdc' },
+      };
+      return field === 'vault'
+        ? [
+            {
+              ...first,
+              ...base,
+              item: {
+                ...first.item,
+                provider: {
+                  ...first.item.provider,
+                  vault: replacement ? '0xc' : '0xa',
+                },
+              },
+            },
+          ]
+        : [
+            {
+              ...base,
+              kind: 'lending',
+              isFixedRate: false,
+              offer: {
+                symbol: 'USDC',
+                reserveAddress:
+                  replacement && field === 'reserve' ? '0x99' : '0x12',
+                market: {
+                  networkId: 'evm--1',
+                  provider: 'aave',
+                  marketAddress:
+                    replacement && field === 'market' ? '0x99' : '0x34',
+                },
+              },
+            },
+          ];
+    };
+    mockVisibleOffers = frame(false);
+    const draw = () => (
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey={first.key}
+        routesBeside
+      />
+    );
+    const view = render(draw());
+    const original = mockCurrentForm.catalogProtocol;
+    expect(screen.getByTestId('offer-card-a')).toBeTruthy();
+    expect(mockCurrentForm.onAmountChange).toBeDefined();
+    expect(mockCurrentForm.footerActionOverride).toBeUndefined();
+    mockVisibleOffers = frame(true);
+    view.rerender(draw());
+    expect(mockCurrentForm.footerActionOverride?.disabled).toBe(true);
+    expect(mockCurrentForm.catalogProtocol).toBe(original);
+    expect(screen.queryByTestId('offer-card-a')).toBeNull();
+    mockVisibleOffers = frame(false);
+    view.rerender(draw());
+    expect(mockCurrentForm.footerActionOverride).toBeUndefined();
+  },
+);
+
 it.each([false, true])(
   'switches sources on resize without changing the selected vault or a running deposit (offerOnly=%s)',
   (offerOnly) => {
@@ -587,6 +714,7 @@ it('does not reuse a holding recommendation after switching between namesakes', 
       symbol="USDC"
       networkId="evm--1"
       offerKey={preferred.key}
+      depositRoute={JSON.stringify(['protocol', 'evm--1', 'usdc', 'a', '0xa'])}
       assetPick={{ kind: 'token', symbol: 'USDC', assetId }}
     />
   );

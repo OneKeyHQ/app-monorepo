@@ -291,6 +291,13 @@ it('uses only actionable directory offers, preserving the best offer on each net
     networkId: 'evm--8453',
     assetId: 'usdc',
     offerKey: 'base-second',
+    depositRoute: JSON.stringify([
+      'protocol',
+      'evm--8453',
+      'usdc',
+      'spark',
+      '',
+    ]),
     allNetworks: true,
   });
   fireEvent.click(screen.getByTestId('earn-desktop-offer-evm--1-USDC'));

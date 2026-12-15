@@ -1852,6 +1852,7 @@ const StakeSectionContent = ({
       : undefined;
 
   const handleStake = useUniversalStake({
+    fromDepositCatalog: protocolInfo?.fromDepositCatalog,
     accountId,
     networkId,
     scopeKey: [

@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnCatalogItem,
@@ -20,6 +21,7 @@ import type {
   IEarnDesktopHoldOffer,
   IEarnDesktopHoldRow,
   IEarnDesktopPortfolioDeposits,
+  IEarnDesktopTokenOffer,
 } from './earnDesktopHome.utils';
 import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
 
@@ -39,6 +41,45 @@ export function compareCatalogValues(
   if (typeof a !== 'string' || typeof b !== 'string')
     return Number(typeof a !== 'string') - Number(typeof b !== 'string');
   return (new BigNumber(a).comparedTo(b) ?? 0) * (descending ? -1 : 1);
+}
+
+// Directory IDs may be reused. Pin the actual target independently of the
+// rate, display metadata and key format used by the current layout.
+export function getDepositRoute(
+  offer: IEarnDesktopHoldOffer | IEarnDesktopTokenOffer,
+) {
+  const networkId =
+    offer.kind === 'protocol'
+      ? offer.item.network.networkId
+      : offer.offer.market.networkId;
+  const normalize = (address?: string) =>
+    normalizeTokenContractAddress({
+      networkId,
+      contractAddress: address ?? '',
+    });
+  return JSON.stringify(
+    offer.kind === 'protocol'
+      ? [
+          offer.kind,
+          networkId,
+          offer.item.symbol?.toLowerCase() ?? '',
+          offer.item.provider.name.toLowerCase(),
+          normalize(offer.item.provider.vault),
+        ]
+      : [
+          offer.kind,
+          networkId,
+          offer.offer.symbol.toLowerCase(),
+          buildBorrowMarketKey(offer.offer.market),
+          normalize(offer.offer.reserveAddress),
+        ],
+  );
+}
+
+export function getCatalogDepositRoute(
+  offer?: IEarnDesktopHoldOffer | IEarnDesktopTokenOffer,
+) {
+  return offer?.catalogOffer ? getDepositRoute(offer) : undefined;
 }
 
 export function isCatalogEntryAvailable(offer: IEarnCatalogOffer) {

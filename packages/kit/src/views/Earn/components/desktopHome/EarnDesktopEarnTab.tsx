@@ -85,6 +85,7 @@ import {
 
 import {
   compareCatalogValues,
+  getCatalogDepositRoute,
   getCatalogDeposits,
   getCatalogMaturity,
   isCatalogEntryAvailable,
@@ -888,6 +889,7 @@ function TokenOffers({
         networkId: getTokenOfferNetworkId(offer),
         logoURI: asset.logoURI,
         assetId: row.catalog?.item.assetId,
+        depositRoute: getCatalogDepositRoute(offer),
         offerKey: offer.key,
         allNetworks: true,
       });

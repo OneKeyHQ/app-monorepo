@@ -219,6 +219,27 @@ describe('EarnNavigation.pushToEarnOffersDeposit', () => {
     expect(route.params.onStakeWithdrawSuccess).toBe(onSuccess);
   });
 
+  it('passes the selected catalog route through to the deposit window', () => {
+    platformEnv.isExtensionUiPopup = false;
+    const depositRoute = JSON.stringify([
+      'protocol',
+      'evm--1',
+      'usdc',
+      'morpho',
+      '0xabcd',
+    ]);
+    openOffers({ assetId: 'usdc', offerKey: 'offer-1', depositRoute });
+    expect(mockPushModal.mock.lastCall?.[1]).toMatchObject({
+      params: {
+        earnOffers: {
+          offerKey: 'offer-1',
+          depositRoute,
+          assetPick: { assetId: 'usdc' },
+        },
+      },
+    });
+  });
+
   // VAULT-ORIGIN: the window knows its offer's vault page opened it, so
   // Details on that offer goes back there
   it('tells the window a vault page opened it on its offer', () => {

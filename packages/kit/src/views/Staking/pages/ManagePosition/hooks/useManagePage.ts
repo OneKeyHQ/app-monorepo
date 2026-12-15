@@ -388,7 +388,7 @@ export const useManagePage = ({
                 ? earnAccount.account.pub
                 : undefined,
             }),
-            fromDepositCatalog
+            fromDepositCatalog && needsVerifiedProtocol
               ? undefined
               : backgroundApiProxy.serviceStaking.getProtocolList({
                   symbol,
@@ -397,6 +397,7 @@ export const useManagePage = ({
                   filterNetworkId: networkId,
                   includeWithdrawOnly: true,
                   skipStakingConfigFilter: needsVerifiedProtocol,
+                  ...(fromDepositCatalog && { throwOnReadError: true }),
                 }),
             // Its failure fails the read, which offers Retry, rather than
             // closing deposits without a word (G2.4)
@@ -412,21 +413,22 @@ export const useManagePage = ({
 
         // A catalog form can only deposit. A separate withdrawal form
         // resolves its own receipt approval and matured positions.
-        const { withdrawApprove, withdrawApprovalUnavailable } = !protocolList
-          ? {
-              withdrawApprove: managePageData.withdrawApprove,
-              withdrawApprovalUnavailable: true,
-            }
-          : await resolveProviderWithdrawApproval({
-              provider,
-              networkId,
-              symbol,
-              vault,
-              locale,
-              currencyId,
-              managePageData,
-              protocolList,
-            });
+        const { withdrawApprove, withdrawApprovalUnavailable } =
+          fromDepositCatalog || !protocolList
+            ? {
+                withdrawApprove: managePageData.withdrawApprove,
+                withdrawApprovalUnavailable: true,
+              }
+            : await resolveProviderWithdrawApproval({
+                provider,
+                networkId,
+                symbol,
+                vault,
+                locale,
+                currencyId,
+                managePageData,
+                protocolList,
+              });
 
         if (isExternal && !ownerCurrent?.()) return undefined;
         if (isExternal && !(await verifyOwner?.())) {
@@ -510,8 +512,10 @@ export const useManagePage = ({
   );
   const protocolList = isCurrentResult ? result.protocolList : undefined;
   const earnAccount = isCurrentResult ? result.earnAccount : undefined;
+  // Catalog entries synthesize Available. Non-vault providers still need
+  // the account's registered group, even when the manage page allows deposits.
   const matchingProtocol =
-    matchedOffer ??
+    (needsVerifiedProtocol ? matchedOffer : undefined) ??
     earnUtils.findEarnProtocol({
       protocols: protocolList ?? [],
       networkId,
@@ -640,6 +644,7 @@ export const useManagePage = ({
     return {
       symbol,
       provider,
+      ...(fromDepositCatalog && { fromDepositCatalog }),
       vault: resolvedProtocolVault,
       networkId,
       earnAccount,
@@ -692,6 +697,7 @@ export const useManagePage = ({
     } as IProtocolInfo;
   }, [
     managePageData,
+    fromDepositCatalog,
     matchingProtocol,
     symbol,
     provider,
@@ -704,6 +710,7 @@ export const useManagePage = ({
 
   // Closed whatever the account holds
   const depositClosed = useMemo(() => {
+    if (fromDepositCatalog && !matchingProtocol) return true;
     if (isExternal && (!ownerReady || !isCurrentResult || !managePageData)) {
       return true;
     }
@@ -719,6 +726,7 @@ export const useManagePage = ({
     );
   }, [
     managePageData,
+    fromDepositCatalog,
     needsVerifiedProtocol,
     depositsEnabled,
     matchingProtocol,
@@ -842,8 +850,19 @@ export const useManagePage = ({
     [managePageData?.ongoingValidator],
   );
 
+  // The ADA form reads its delegate action directly instead of the deposit tab.
+  const formData = useMemo(() => {
+    if (!fromDepositCatalog || !depositClosed || !managePageData?.delegate) {
+      return managePageData;
+    }
+    return {
+      ...managePageData,
+      delegate: { ...managePageData.delegate, disabled: true },
+    };
+  }, [depositClosed, fromDepositCatalog, managePageData]);
+
   return {
-    managePageData,
+    managePageData: formData,
     isLoading:
       isLoading ||
       (isExternal && (!ownerReady || !isCurrentResult) && !ownerError),

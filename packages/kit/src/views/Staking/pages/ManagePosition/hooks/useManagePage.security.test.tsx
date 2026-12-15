@@ -212,6 +212,108 @@ it('loads a disabled position from the registered catalog and disables only depo
   expect(result.current.withdrawDisabled).toBe(false);
 });
 
+const catalogProtocol = {
+  network: { networkId: params.networkId, name: 'BNB Chain', logoURI: '' },
+  symbol: params.symbol,
+  isEarning: false,
+  provider: {
+    name: params.provider,
+    vault,
+    group: EStakeProtocolGroupEnum.Available,
+    logoURI: '',
+    website: '',
+    rewardUnit: 'APY',
+    poolFee: '0',
+    totalStaked: '0',
+    totalStakedFiatValue: '0',
+    totalFiatValue: '0',
+    minStakeAmount: '0',
+    maxStakeAmount: '0',
+    buttonStake: true,
+    buttonUnstake: true,
+    alerts: [],
+  },
+} satisfies Awaited<
+  ReturnType<typeof backgroundApiProxy.serviceStaking.getProtocolList>
+>[number];
+
+it.each(['available', 'withdrawOnly', 'missing', 'ambiguous'] as const)(
+  'checks the registered non-vault catalog protocol before allowing a deposit (%s)',
+  async (status) => {
+    const staking = jest.mocked(backgroundApiProxy.serviceStaking);
+    const selection = {
+      ...params,
+      provider: 'Stakefish',
+      vault: undefined,
+      symbol: 'ADA' as const,
+      networkId: 'ada--0',
+    };
+    const advertised = {
+      ...catalogProtocol,
+      symbol: selection.symbol,
+      network: { ...catalogProtocol.network, networkId: selection.networkId },
+      provider: {
+        ...catalogProtocol.provider,
+        vault: undefined,
+        name: selection.provider,
+      },
+    };
+    const closed = {
+      ...advertised,
+      provider: {
+        ...advertised.provider,
+        group: EStakeProtocolGroupEnum.WithdrawOnly,
+      },
+    };
+    const registered = {
+      available: [advertised],
+      withdrawOnly: [closed],
+      missing: [],
+      ambiguous: [advertised, closed],
+    };
+    staking.getProtocolList.mockResolvedValue(registered[status]);
+    staking.getEarnAccount.mockResolvedValue({
+      accountId: 'resolved-account',
+      accountAddress: vault,
+    } as NonNullable<Awaited<ReturnType<typeof staking.getEarnAccount>>>);
+    staking.getManagePage.mockResolvedValue({
+      deposit: { disabled: false },
+      withdraw: { disabled: false },
+      delegate: {
+        type: 'delegate',
+        disabled: false,
+        text: { text: 'Delegate' },
+      },
+    } as Awaited<ReturnType<typeof staking.getManagePage>>);
+    const hook = jest.mocked(usePromiseResult);
+    hook.mockReturnValue(response());
+    const { result, rerender } = renderHook(() =>
+      useManagePage({ ...selection, catalogProtocol: advertised }),
+    );
+    const call = hook.mock.lastCall;
+    if (!call)
+      throw new OneKeyLocalError('Manage-page loader was not registered');
+    const fetched = await call[0]();
+    hook.mockReturnValue({ ...response(), result: fetched });
+    rerender({});
+    expect(result.current.protocolInfo?.fromDepositCatalog).toBe(true);
+    expect(result.current.depositDisabled).toBe(status !== 'available');
+    expect(result.current.managePageData?.delegate?.disabled).toBe(
+      status !== 'available',
+    );
+    expect(staking.getProtocolList.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({
+        accountId: 'resolved-account',
+        networkId: selection.networkId,
+        filterNetworkId: selection.networkId,
+        symbol: selection.symbol,
+        includeWithdrawOnly: true,
+        throwOnReadError: true,
+      }),
+    );
+  },
+);
+
 it('uses a matching catalog offer only for deposit display while loading the live account and staking config', async () => {
   const staking = jest.mocked(backgroundApiProxy.serviceStaking);
   staking.getProtocolList.mockClear();
@@ -227,28 +329,6 @@ it('uses a matching catalog offer only for deposit display while loading the liv
   staking.getStakingConfigs.mockResolvedValue({ enabled: true } as NonNullable<
     Awaited<ReturnType<typeof staking.getStakingConfigs>>
   >);
-  const catalogProtocol = {
-    network: { networkId: params.networkId, name: 'BNB Chain', logoURI: '' },
-    symbol: params.symbol,
-    isEarning: false,
-    provider: {
-      name: params.provider,
-      vault,
-      group: EStakeProtocolGroupEnum.Available,
-      logoURI: '',
-      website: '',
-      rewardUnit: 'APY',
-      poolFee: '0',
-      totalStaked: '0',
-      totalStakedFiatValue: '0',
-      totalFiatValue: '0',
-      minStakeAmount: '0',
-      maxStakeAmount: '0',
-      buttonStake: true,
-      buttonUnstake: true,
-      alerts: [],
-    },
-  } satisfies Awaited<ReturnType<typeof staking.getProtocolList>>[number];
   const hook = jest.mocked(usePromiseResult);
   hook.mockReturnValue(response());
   const { result, rerender } = renderHook(() =>

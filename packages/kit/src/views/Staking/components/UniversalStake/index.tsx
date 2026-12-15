@@ -2728,6 +2728,7 @@ export function UniversalStake({
           ? actionSymbol
           : (protocolInfo?.symbol ?? actionSymbol),
         vault: protocolInfo?.vault,
+        ...(protocolInfo?.fromDepositCatalog && { fromDepositCatalog: true }),
         action: 'stake',
         tokenAddress: target.token.address,
         spenderAddress: target.spenderAddress,
@@ -2752,6 +2753,7 @@ export function UniversalStake({
       approveTarget.networkId,
       networkId,
       protocolInfo?.symbol,
+      protocolInfo?.fromDepositCatalog,
       protocolInfo?.vault,
       providerName,
       taskAccountAddress,

@@ -1415,6 +1415,7 @@ class ServiceStaking extends ServiceBase {
       message,
       effectiveApy,
       validatorPublicKey,
+      fromDepositCatalog,
       expectedAccountAddress,
       ...rest
     } = params;
@@ -1440,7 +1441,14 @@ class ServiceStaking extends ServiceBase {
       providerName: provider,
     });
     const registeredProtocol = await this._getValidatedEarnProtocol(
-      { networkId, accountId, provider, symbol, vault: protocolVault },
+      {
+        networkId,
+        accountId,
+        provider,
+        symbol,
+        vault: protocolVault,
+        fromDepositCatalog,
+      },
       'deposit',
     );
 
@@ -1833,13 +1841,16 @@ class ServiceStaking extends ServiceBase {
       vault?: string;
       accountId?: string;
       indexedAccountId?: string;
+      fromDepositCatalog?: boolean;
     },
     intent: 'position' | 'deposit',
   ) {
-    if (
-      !earnUtils.shouldSendEarnProtocolVault({ providerName: params.provider })
-    )
-      return undefined;
+    const usesVault = earnUtils.shouldSendEarnProtocolVault({
+      providerName: params.provider,
+    });
+    const verifyGroup =
+      !usesVault && intent === 'deposit' && params.fromDepositCatalog;
+    if (!usesVault && !verifyGroup) return undefined;
     const protocols = await this.getProtocolList({
       symbol: params.symbol,
       accountId: params.accountId,
@@ -1848,6 +1859,7 @@ class ServiceStaking extends ServiceBase {
       filterNetworkId: params.networkId,
       includeWithdrawOnly: true,
       skipStakingConfigFilter: intent === 'position',
+      ...(verifyGroup && { throwOnReadError: true }),
     });
     const protocol = earnUtils.findEarnProtocol({
       protocols,
@@ -1862,12 +1874,14 @@ class ServiceStaking extends ServiceBase {
     ) {
       throw new OneKeyLocalError('Earn protocol is unavailable');
     }
-    return protocol;
+    // A non-vault registration only verifies eligibility. Never adopt its vault.
+    return usesVault ? protocol : undefined;
   }
 
   /** Re-read authoritative approval metadata at the Earn signing boundary. */
   @backgroundMethod()
   async assertEarnApproval(params: {
+    fromDepositCatalog?: boolean;
     networkId: string;
     accountId: string;
     provider: string;

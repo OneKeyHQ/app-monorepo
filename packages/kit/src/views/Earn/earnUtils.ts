@@ -767,6 +767,7 @@ export const EarnNavigation = {
       networkId: string;
       logoURI?: string;
       assetId?: string;
+      depositRoute?: string;
       // The offer to start on; the best rate otherwise
       offerKey?: string;
       // Initial Pay-with token key (e.g. Arbitrum USDC from Other strategy entry)
@@ -837,6 +838,7 @@ export const EarnNavigation = {
               }
             : {}),
           offerKey: params.offerKey,
+          ...(params.depositRoute && { depositRoute: params.depositRoute }),
           payKey: params.payKey,
           amount: params.amount,
           offerOnly: params.offerOnly,
