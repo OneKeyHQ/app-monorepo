@@ -107,6 +107,13 @@ export interface IControlledPagerProps<T> {
    * screen reader says where each step landed.
    */
   getPageAccessibilityLabel?: (item: T, index: number) => string;
+  /**
+   * Hides the pages' content from screen readers, so the pager is read only
+   * by its label and value. Defaults to false: pages that hold buttons or
+   * text must stay reachable. Turn it on when the pages are decorative
+   * (media only) and would otherwise be read into the pager's label.
+   */
+  hidePagesFromAccessibility?: boolean;
   testID?: string;
 }
 
@@ -128,6 +135,7 @@ export function ControlledPager<T>({
   swipeEnabled = true,
   accessibilityLabel,
   getPageAccessibilityLabel,
+  hidePagesFromAccessibility = false,
   testID,
 }: IControlledPagerProps<T>) {
   const count = data.length;
@@ -383,9 +391,10 @@ export function ControlledPager<T>({
         style={styles.viewport}
         {...accessibilityProps}
       >
-        {/* The pager speaks for its pages (label and value); their own
-            content would otherwise be read into its label. */}
-        <Animated.View style={trackStyles} aria-hidden={count > 1}>
+        <Animated.View
+          style={trackStyles}
+          aria-hidden={hidePagesFromAccessibility ? count > 1 : undefined}
+        >
           {pages}
         </Animated.View>
       </View>

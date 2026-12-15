@@ -95,15 +95,21 @@ jest.mock('react-native-reanimated', () => {
   const AnimatedView = ({
     children,
     style,
+    'aria-hidden': ariaHidden,
   }: {
     children?: ReactNode;
     style?: unknown[];
+    'aria-hidden'?: boolean;
   }) => {
     const animated = (style ?? []).find(
       (item) => typeof item === 'function',
     ) as (() => { transform: [{ translateX: number }] }) | undefined;
     mockTrackStyle.current = () => animated?.().transform[0].translateX ?? 0;
-    return React.createElement('div', { 'data-testid': 'track' }, children);
+    return React.createElement(
+      'div',
+      { 'data-testid': 'track', 'aria-hidden': ariaHidden },
+      children,
+    );
   };
   return {
     __esModule: true,
@@ -338,6 +344,28 @@ describe('ControlledPager', () => {
     rerender(7);
     expect(pager.getAttribute('aria-valuenow')).toBe('8');
     expect(pager.getAttribute('aria-valuetext')).toBe('Title page-7, 8 / 12');
+  });
+
+  it('keeps page content readable unless the caller hides it', () => {
+    const element = (data: string[], hide?: boolean) => (
+      <ControlledPager
+        data={data}
+        index={0}
+        onIndexChange={jest.fn()}
+        keyExtractor={keyExtractor}
+        renderItem={renderPage}
+        hidePagesFromAccessibility={hide}
+      />
+    );
+    const view = render(element(PAGES));
+    const track = () => screen.getByTestId('track');
+    // Default: buttons or text a caller puts in a page stay reachable.
+    expect(track().getAttribute('aria-hidden')).toBeNull();
+    view.rerender(element(PAGES, true));
+    expect(track().getAttribute('aria-hidden')).toBe('true');
+    // A single page is not a slider, so its content is never hidden.
+    view.rerender(element(SINGLE_PAGE, true));
+    expect(track().getAttribute('aria-hidden')).not.toBe('true');
   });
 
   it('steps one page per screen reader increment / decrement', () => {

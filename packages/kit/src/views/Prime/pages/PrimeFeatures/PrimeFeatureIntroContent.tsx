@@ -983,6 +983,8 @@ export function PrimeFeatureIntroContent({
               keyExtractor={featureKeyExtractor}
               renderItem={renderMedia}
               getPageAccessibilityLabel={getFeatureAccessibilityLabel}
+              // Pages hold only a video; keep its labels out of the pager's.
+              hidePagesFromAccessibility
             />
             {showOverlayPaginationButton ? (
               <Stack
