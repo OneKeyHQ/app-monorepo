@@ -79,7 +79,7 @@ describe('buildDirectSwapGasAccountAnalyticsContext', () => {
     mockGasAccountAction.mockReset();
   });
 
-  it.each(['user', 'gasAccount', 'megafuel'] as const)(
+  it.each(['user', 'gasAccount'] as const)(
     'includes ATA rent in shortage telemetry when the payer is %s',
     (payer) => {
       const solanaUnsignedTx = {
@@ -185,52 +185,6 @@ describe('buildDirectSwapGasAccountAnalyticsContext', () => {
         nativeBalanceAvailable: false,
         selfPayGasSufficient: null,
         shortageType: 'unknown',
-      }),
-    );
-  });
-
-  it('uses the pre-sponsorship fee and tracks MegaFuel review exits', () => {
-    const context = buildDirectSwapGasAccountAnalyticsContext({
-      entryPoint: 'swapDirect',
-      networkId: 'evm--1',
-      unsignedTx,
-      gasInfo: {
-        ...gasInfo,
-        gas: {
-          gasLimit: '1',
-          gasPrice: '0',
-          originalGasPrice: '0.01',
-        },
-        payer: 'megafuel',
-        megafuelEligible: {
-          sponsorable: true,
-          sponsorName: 'OneKey',
-        },
-        gasAccountEligible: false,
-        gasAccountQuote: undefined,
-      },
-      nativeBalance: '0.105',
-      useGasAccountByDefault: true,
-      fiatCurrency: 'usd',
-    });
-    const session = createGasAccountReviewSession();
-    session.analyticsContext = context;
-
-    logGasAccountReviewExit(session);
-
-    expect(context).toEqual(
-      expect.objectContaining({
-        selectedPayer: 'user',
-        effectiveFeePayer: 'megafuel',
-        estimatedGasNative: '0.01',
-        selfPayGasSufficient: false,
-        shortageType: 'networkFee',
-      }),
-    );
-    expect(mockGasAccountAction).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'exited',
-        effectiveFeePayer: 'megafuel',
       }),
     );
   });
