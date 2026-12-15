@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">クローズ</string>
     <string name="market_widget_stock_chart">チャート</string>
     <string name="market_widget_asset">資産</string>
+    <string name="market_widget_refresh">更新</string>
 </resources>

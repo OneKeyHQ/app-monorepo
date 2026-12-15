@@ -12,6 +12,7 @@ import type {
   ITradingViewNativeMultiChartPanel,
   ITradingViewNativeMultiChartProps,
   ITradingViewNativeProps,
+  ITradingViewNativeReferenceLineAction,
   ITradingViewNativeSource,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 // Imported from its own module, not the chart's index: pages that only use
@@ -53,6 +54,7 @@ import { useActivePerpsChartInstrument } from '../hooks/usePerpsChartInstrument'
 import { usePerpsChartOrderMenu } from '../hooks/usePerpsChartOrderMenu';
 import { usePerpsChartPanelInstrument } from '../hooks/usePerpsChartPanelInstrument';
 import { usePerpsNativeChartLines } from '../hooks/usePerpsNativeChartLines';
+import { usePerpsNativeChartLiquidationMap } from '../hooks/usePerpsNativeChartLiquidationMap';
 import { usePerpsNativeChartMarks } from '../hooks/usePerpsNativeChartMarks';
 import { usePerpsNativeChartMetadata } from '../hooks/usePerpsNativeChartMetadata';
 import { PerpTestIDs } from '../testIDs';
@@ -63,6 +65,8 @@ import {
   getStablePriceMinWidth,
 } from './FavoritesBar/FavoriteTokenItem';
 import { PerpFloatingChartButton } from './FloatingChart/PerpFloatingChartButton';
+import { PerpLiquidationMapCard } from './PerpLiquidationMapCard';
+import { usePerpLiquidationMapSettingsSections } from './PerpLiquidationMapSettings';
 import { PerpChartTokenSelector } from './TokenSelector/PerpChartTokenSelector';
 
 import type { IPerpTokenSelection } from './TokenSelector/PerpTokenSelector';
@@ -121,6 +125,24 @@ export function PerpNativeCandles({
   );
 }
 
+/** The trade instrument as a split-view panel's token picker shows it. */
+export function usePerpsActiveChartDisplay(): IPerpsChartInstrumentDisplay {
+  const { baseName, coin, displayName, mode } = useActiveTradeDisplay();
+  return useMemo<IPerpsChartInstrumentDisplay>(
+    () =>
+      mode === 'spot'
+        ? {
+            label: displayName,
+            tokenImageUri: getHyperliquidTokenImageUrl(baseName),
+          }
+        : {
+            label: `${displayName}USDC`,
+            tokenImageUris: getHyperliquidTokenImageUris(coin),
+          },
+    [baseName, coin, displayName, mode],
+  );
+}
+
 // Names the saved split view, so grids mounted one after another share the
 // writes still on their way.
 const PERPS_MULTI_CHART_LAYOUT_KEY = 'perps';
@@ -153,7 +175,7 @@ async function getPerpsChartSourceLabel(source: ITradingViewNativeSource) {
     : source.coin;
 }
 
-const getDefaultPanelSource: ITradingViewNativeMultiChartProps['getDefaultPanelSource'] =
+export const getPerpsChartDefaultPanelSource: ITradingViewNativeMultiChartProps['getDefaultPanelSource'] =
   ({ usedSources }) => {
     const usedCoins = new Set(
       usedSources.flatMap((source) =>
@@ -168,9 +190,17 @@ const getDefaultPanelSource: ITradingViewNativeMultiChartProps['getDefaultPanelS
 
 // The token's latest trade, priced and colored like the page header's latest
 // price, which follows the same trade feed.
-function PerpChartPanelLatestPrice({ coin }: { coin: string }) {
+function PerpChartPanelLatestPrice({
+  coin,
+  followsPage,
+}: {
+  coin: string;
+  followsPage: boolean;
+}) {
   const foreground = usePerpMarketForeground();
-  const { trade } = usePerpLatestTrade(coin, foreground);
+  // Another window of the page, e.g. the floating one, shows it while the
+  // page is elsewhere.
+  const { trade } = usePerpLatestTrade(coin, foreground || !followsPage);
   let color: '$text' | '$green11' | '$red11' = '$text';
   if (trade) color = trade.side === 'B' ? '$green11' : '$red11';
   return (
@@ -192,11 +222,14 @@ function PerpChartPanelLatestPrice({ coin }: { coin: string }) {
 function PerpChartPanelQuote({
   assetId,
   coin,
+  followsPage,
   isLive,
   mode,
 }: {
   assetId?: number;
   coin: string;
+  /** Streams only while the page is on screen and focused, too. */
+  followsPage: boolean;
   /** The quote is on screen, so it has to stream. */
   isLive: boolean;
   mode: 'perp' | 'spot';
@@ -218,7 +251,7 @@ function PerpChartPanelQuote({
     <>
       {/* The trade feed needs only the token, so the price does not wait for
           the panel's metadata, which can still be loading or have failed. */}
-      <PerpChartPanelLatestPrice coin={coin} />
+      <PerpChartPanelLatestPrice coin={coin} followsPage={followsPage} />
       {assetId === undefined ? null : (
         <CtxPriceDisplay
           key={`${mode}:${coin}:${assetId}`}
@@ -247,10 +280,11 @@ function PerpChartPanelQuote({
  * The interval is the chart's own picker, so a pick there changes only its
  * panel's interval, or every panel's while the intervals are synced.
  */
-function PerpNativeSplitPanel({
+export function PerpNativeSplitPanel({
   activeDisplay,
   enableTradingUi,
   hostProps,
+  isInFloatingWindow = false,
   isVisible,
   panel,
   switchingCoin,
@@ -258,6 +292,11 @@ function PerpNativeSplitPanel({
   activeDisplay: IPerpsChartInstrumentDisplay;
   enableTradingUi: boolean;
   hostProps: Omit<ITradingViewNativeProps, 'source'>;
+  /**
+   * The panel is in the floating window: it offers no floating window of its
+   * own, and its quote streams while `isVisible`, wherever the page is.
+   */
+  isInFloatingWindow?: boolean;
   isVisible: boolean;
   panel: ITradingViewNativeMultiChartPanel;
   /** The token of a panel switch still on its way. */
@@ -307,9 +346,31 @@ function PerpNativeSplitPanel({
   const { chartComponents: lines, onReferenceLineAction } =
     usePerpsNativeChartLines(canTrade, instrument);
   const marks = usePerpsNativeChartMarks(isVisible, instrument);
+  // Only this desktop-layout chart draws the liquidation map; the mobile chart
+  // above leaves it out.
+  const liquidationMap = usePerpsNativeChartLiquidationMap(instrument);
+  const liquidationMapSettingsSections = usePerpLiquidationMapSettingsSections(
+    instrument.mode === 'perp',
+  );
   const metadata = usePerpsNativeChartMetadata(instrument);
   const orderMenu = usePerpsChartOrderMenu(canTrade);
-  const chartComponents = useMemo(() => [...lines, ...marks], [lines, marks]);
+  const chartComponents = useMemo(
+    () => [...liquidationMap.chartComponents, ...lines, ...marks],
+    [liquidationMap.chartComponents, lines, marks],
+  );
+  // The map's what-if line drags like an order line; the rest are orders.
+  const { onWhatIfLineAction, whatIfLineId } = liquidationMap;
+  const orderLineAction = canTrade ? onReferenceLineAction : undefined;
+  const handleReferenceLineAction = useMemo(() => {
+    if (!whatIfLineId) return orderLineAction;
+    return async (action: ITradingViewNativeReferenceLineAction) => {
+      if (action.id === whatIfLineId) {
+        await onWhatIfLineAction(action);
+        return;
+      }
+      await orderLineAction?.(action);
+    };
+  }, [onWhatIfLineAction, orderLineAction, whatIfLineId]);
   const isActiveToken = coin === activeInstrument.coin;
   const tokenDisplay = isActiveToken ? activeDisplay : display;
   // A spot pair gets its name with the spot markets. Until they load its label
@@ -360,6 +421,7 @@ function PerpNativeSplitPanel({
               mode={instrument.mode}
               assetId={instrument.assetId}
               isLive={isVisible}
+              followsPage={!isInFloatingWindow}
             />
           </XStack>
           {/* Leaves with the chart, e.g. for another workspace view, so its
@@ -377,14 +439,18 @@ function PerpNativeSplitPanel({
         priceDecimalPlaces={metadata.priceDecimalPlaces}
         isPricePrecisionLoading={metadata.priceDecimalPlaces === undefined}
         chartComponents={chartComponents}
-        onReferenceLineAction={canTrade ? onReferenceLineAction : undefined}
+        onReferenceLineAction={handleReferenceLineAction}
+        onPriceUpdate={liquidationMap.onPriceUpdate ?? pageProps.onPriceUpdate}
+        onLiquidationMapHover={liquidationMap.onLiquidationMapHover}
+        nativeChartSettingsExtraSections={liquidationMapSettingsSections}
         nativeControlsTrailing={
           <>
-            <PerpFloatingChartButton />
+            {isInFloatingWindow ? null : <PerpFloatingChartButton />}
             {layoutControl}
           </>
         }
       />
+      <PerpLiquidationMapCard {...liquidationMap.card} />
     </YStack>
   );
 }
@@ -411,20 +477,7 @@ export function PerpNativeSplitCandles({
   // this page's.
   const [selectedPanelId, setSelectedPanelId] = useChartSelectedPanelIdAtom();
   const [indicatorSettings] = usePerpsTradingViewIndicatorSettingsPersistAtom();
-  const { baseName, coin, displayName, mode } = useActiveTradeDisplay();
-  const activeDisplay = useMemo<IPerpsChartInstrumentDisplay>(
-    () =>
-      mode === 'spot'
-        ? {
-            label: displayName,
-            tokenImageUri: getHyperliquidTokenImageUrl(baseName),
-          }
-        : {
-            label: `${displayName}USDC`,
-            tokenImageUris: getHyperliquidTokenImageUris(coin),
-          },
-    [baseName, coin, displayName, mode],
-  );
+  const activeDisplay = usePerpsActiveChartDisplay();
   // The panel switch on its way, whose chart stays read-only until it lands.
   const [switchingCoin, setSwitchingCoin] = useState<string>();
   const switchSeq = useRef(0);
@@ -536,7 +589,7 @@ export function PerpNativeSplitCandles({
         onSelectedPanelIdChange={setSelectedPanelId}
         onSelectPanel={handleSelectPanel}
         defaultIndicatorSettings={indicatorSettings}
-        getDefaultPanelSource={getDefaultPanelSource}
+        getDefaultPanelSource={getPerpsChartDefaultPanelSource}
         renderPanel={renderPanel}
       />
     </TradingViewNativeLayoutsProvider>

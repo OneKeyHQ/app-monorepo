@@ -77,6 +77,21 @@ test('classifyChangedFiles scopes ios Podfile changes to iosDevShell only', () =
   });
 });
 
+test('classifyChangedFiles scopes native dependency resolver changes to both dev shells', () => {
+  for (const file of [
+    'apps/mobile/plugins/nativeShellYarnLock.js',
+    '.github/scripts/resolve-mobile-dev-shell.js',
+  ]) {
+    assert.deepEqual(classifyChangedFiles([file]), {
+      webEmbed: false,
+      metroPrebundle: false,
+      androidDevShell: true,
+      iosDevShell: true,
+      anyMatch: true,
+    });
+  }
+});
+
 test('classifyChangedFiles matches all 4 targets on yarn.lock changes', () => {
   assert.deepEqual(classifyChangedFiles(['yarn.lock']), {
     webEmbed: true,

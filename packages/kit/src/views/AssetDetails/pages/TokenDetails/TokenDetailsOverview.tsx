@@ -721,7 +721,8 @@ function TokenDetailsOverview(props: IProps) {
         nativeRows.push({
           key,
           type: 'identity',
-          height: tokenDetail ? 60 : 48,
+          // Reserve the two-line height while missing balances are backfilled.
+          height: 60,
           // Explicit heights pair with unscaled style metrics, so they must not
           // take Android's legacy sub-400dp 0.9 row scale (OK-66072).
           heightRounding: 'nearest',

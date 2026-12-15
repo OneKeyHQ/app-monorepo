@@ -30,6 +30,10 @@ import type {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
+import {
+  getOwnerWindow,
+  isHTMLElement,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/web/ownerWindow';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { usePerpsAllAssetCtxsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
@@ -41,7 +45,9 @@ import {
   useSpotTokenFavoritesPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { ISpotAssetCtxsMap } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import {
   getKeyboardEventKey,
@@ -59,6 +65,7 @@ import {
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IPerpsAssetCtx,
   IPerpsUniverse,
@@ -91,6 +98,12 @@ const MIN_LIST_HEIGHT = ROW_HEIGHT * 3 + LIST_PADDING * 2;
 const VIEWPORT_PADDING = 8;
 // A query narrows the list quickly; past this it would only be scrolled.
 const MAX_ITEMS = 50;
+// How old the spot volumes that decide which pairs are offered may be. Nothing
+// streams them while no spot market is in view, so older ones are fetched
+// again as the compare dialog or the picker's search opens.
+export const SPOT_VOLUME_MAX_AGE_MS = timerUtils.getTimeDurationMs({
+  minute: 1,
+});
 
 export type IPerpChartTokenItem = IPerpTokenSelection & {
   label: string;
@@ -242,6 +255,30 @@ export function getPerpChartTokenItems({
 }
 
 /**
+ * The rows of a list that newer spot volumes reach while it is on screen.
+ * Every row keeps its place, so none moves under the pointer or changes what
+ * Enter picks: the pairs the newer volumes add go under the last row, up to
+ * the row limit, and the pairs they no longer list stay. The next edit of the
+ * query ranks all of them again.
+ */
+export function addLatePerpChartSpotItems({
+  shown,
+  refreshed,
+}: {
+  /** The rows on screen. */
+  shown: IPerpChartTokenItem[];
+  /** The same list by the newer volumes. */
+  refreshed: IPerpChartTokenItem[];
+}): IPerpChartTokenItem[] {
+  const isSpot = (item: IPerpChartTokenItem) => item.mode === 'spot';
+  const shownPairs = new Set(shown.filter(isSpot).map((item) => item.coin));
+  const late = refreshed
+    .filter((item) => isSpot(item) && !shownPairs.has(item.coin))
+    .slice(0, Math.max(0, MAX_ITEMS - shown.length));
+  return late.length ? [...shown, ...late] : shown;
+}
+
+/**
  * Already cached by the Perps page, so both resolve at once, unless the spot
  * volumes must be at most `spotVolumeMaxAgeMs` old and are not: they and the
  * spot pairs are fetched again first. Only `universe` waits for that; `perps`
@@ -283,6 +320,29 @@ export async function loadPerpChartTokenUniverse(options?: {
   spotVolumeMaxAgeMs?: number;
 }): Promise<IPerpChartTokenUniverse> {
   return startPerpChartTokenUniverseLoad(options).universe;
+}
+
+/**
+ * The catalog by spot volumes at most a minute old, for a list that already
+ * shows the cached one. That list stays as it is when this fails, so the
+ * failure is only logged, once per opening.
+ */
+async function loadRecentPerpChartTokenUniverse() {
+  try {
+    return await loadPerpChartTokenUniverse({
+      spotVolumeMaxAgeMs: SPOT_VOLUME_MAX_AGE_MS,
+    });
+  } catch (error) {
+    const { className, code, name } = toPlainErrorObject(error);
+    defaultLogger.app.error.log(
+      `Chart token search failed to refresh its catalog: ${JSON.stringify({
+        className,
+        code,
+        name,
+      })}`,
+    );
+    return undefined;
+  }
 }
 
 const PerpChartTokenRow = memo(
@@ -368,46 +428,69 @@ function PerpChartTokenSearch({
 }) {
   const intl = useIntl();
   const [query, setQuery] = useState('');
-  const { result: universe } = usePromiseResult(
-    loadPerpChartTokenUniverse,
+  // The list opens at once, by the spot volumes the page holds. Those can be
+  // as old as the page, so each opening also asks for ones at most a minute
+  // old, which arrive later when they must be fetched.
+  const { result: cached } = usePromiseResult(loadPerpChartTokenUniverse, [], {
+    checkIsFocused: false,
+  });
+  const { result: recent } = usePromiseResult(
+    loadRecentPerpChartTokenUniverse,
     [],
     { checkIsFocused: false },
   );
+  // The catalog the rows on screen are ranked by: the cached one as the list
+  // opens, then the newest as of each edit of the query.
+  const [edited, setEdited] = useState<IPerpChartTokenUniverse>();
+  const universe = edited ?? cached;
   const [perpFavorites] = usePerpTokenFavoritesPersistAtom();
   const [spotFavorites] = useSpotTokenFavoritesPersistAtom();
   const [favoritesOrder] = usePerpsFavoritesOrderPersistAtom();
   const [{ assetCtxsByDex }] = usePerpsAllAssetCtxsAtom();
   // The volumes the list opened with, so its rows hold still as they tick.
   const [rankingCtxs] = useState(assetCtxsByDex);
-  const items = useMemo(
-    () =>
-      universe
-        ? getPerpChartTokenItems({
-            universe,
-            assetCtxsByDex: rankingCtxs,
-            query,
-            perpFavorites: perpFavorites.favorites,
-            spotFavorites: spotFavorites.favorites,
-            favoritesOrder: favoritesOrder.sequence,
-          })
-        : undefined,
+  const listBy = useCallback(
+    (catalog: IPerpChartTokenUniverse) =>
+      getPerpChartTokenItems({
+        universe: catalog,
+        assetCtxsByDex: rankingCtxs,
+        query,
+        perpFavorites: perpFavorites.favorites,
+        spotFavorites: spotFavorites.favorites,
+        favoritesOrder: favoritesOrder.sequence,
+      }),
     [
       favoritesOrder.sequence,
       perpFavorites.favorites,
       query,
       rankingCtxs,
       spotFavorites.favorites,
-      universe,
     ],
+  );
+  const shown = useMemo(
+    () => (universe ? listBy(universe) : undefined),
+    [listBy, universe],
+  );
+  // Newer volumes that arrive under a list on screen do not rank it again.
+  const items = useMemo(
+    () =>
+      shown && recent && recent !== universe
+        ? addLatePerpChartSpotItems({ shown, refreshed: listBy(recent) })
+        : shown,
+    [listBy, recent, shown, universe],
   );
   // The row the keyboard and the pointer act on. A move sets it; every edit
   // of the query clears it, back to the first result or, without a query,
   // the panel's own token.
   const [cursor, setCursor] = useState<number>();
-  const handleQueryChange = useCallback((text: string) => {
-    setQuery(text);
-    setCursor(undefined);
-  }, []);
+  const handleQueryChange = useCallback(
+    (text: string) => {
+      setQuery(text);
+      setCursor(undefined);
+      setEdited(recent ?? cached);
+    },
+    [cached, recent],
+  );
   const activeIndex =
     cursor ??
     (query ? 0 : (items?.findIndex((item) => item.coin === coin) ?? -1));
@@ -427,7 +510,8 @@ function PerpChartTokenSearch({
   }, [activeIndex, items, listMaxHeight, query]);
   const rows = useRef(new Map<number, HTMLElement>());
   const registerRow = useCallback((index: number, node: unknown) => {
-    if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) {
+    // The row can be in a floating window, another window of the page.
+    if (isHTMLElement(node)) {
       rows.current.set(index, node);
     } else {
       rows.current.delete(index);
@@ -473,12 +557,16 @@ function PerpChartTokenSearch({
     ],
     [coin],
   );
+  // A list that opens upwards grows at its top, which would move its rows:
+  // it keeps the height of the rows it showed, and the pairs added under them
+  // are scrolled to.
+  const rowCount = openUp && shown?.length ? shown.length : items?.length;
   // The default list keeps its height while it loads; results fit the query.
   const listHeight =
     query && items
       ? Math.min(
           listMaxHeight,
-          Math.max(1, items.length) * ROW_HEIGHT + LIST_PADDING * 2,
+          Math.max(1, rowCount ?? 0) * ROW_HEIGHT + LIST_PADDING * 2,
         )
       : listMaxHeight;
   let list = (
@@ -570,7 +658,8 @@ export const PerpChartTokenSelector = memo(
         const rect = trigger?.getBoundingClientRect();
         const fieldTop = (rect?.top ?? 0) + SEARCH_FIELD_TOP;
         const chrome = SEARCH_ROW_HEIGHT + VIEWPORT_PADDING;
-        const below = window.innerHeight - fieldTop - chrome;
+        // The window that shows the trigger, e.g. a floating one.
+        const below = getOwnerWindow(trigger).innerHeight - fieldTop - chrome;
         const above = fieldTop + SEARCH_FIELD_HEIGHT - chrome;
         const openUp = below < MIN_LIST_HEIGHT && above > below;
         setLayout({

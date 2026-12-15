@@ -1,6 +1,6 @@
 ---
 name: 1k-auditing-pre-release-security
-description: Audits security and supply-chain risk between two git refs with Codex cross-validation. 预发布安全审计（含 Codex 交叉验证）。Use when performing pre-release security audits, supply-chain reviews, or comparing two git refs for security regressions. Triggers on “预发布审计”, “security audit”, “release audit”, “安全预审”.
+description: Audit security and supply-chain risk between two git refs with Codex cross-validation (预发布审计 / 安全预审).
 ---
 
 # Pre-Release Security Audit (Between Any Two Git Refs)

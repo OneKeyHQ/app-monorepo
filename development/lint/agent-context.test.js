@@ -361,4 +361,212 @@ describe('agent context lint', () => {
       '.skillshare/skills/broken-reference-skill/SKILL.md: missing relative link: references/missing.md',
     );
   });
+
+  it('validates heading anchors across files and ignores inline or fenced link examples', () => {
+    const skillDir = writeSkill(rootDir, 'anchor-skill', {
+      body: [
+        '# Skill',
+        '',
+        '## Setup',
+        '## Setup',
+        '',
+        '- [Good local](#setup-1)',
+        '- [Good ref](references/guide.md#step-1-build-check)',
+        '- [Missing local](#does-not-exist)',
+        '- [Missing ref](references/guide.md#wrong-heading)',
+        '- Format: `• [#number title](url)`',
+        '',
+        '```markdown',
+        '[Ignored fenced link](references/does-not-exist.md#nope)',
+        '```',
+      ].join('\n'),
+    });
+    fs.mkdirSync(path.join(skillDir, 'references'), { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, 'references', 'guide.md'),
+      '# Guide\n\n## Step 1: Build (check)\n',
+    );
+
+    const result = auditAgentContext({
+      config: createConfig({ maxSkillBodyLines: 50 }),
+      rootDir,
+    });
+
+    expect(result.errors).toEqual([
+      '.skillshare/skills/anchor-skill/SKILL.md: missing heading anchor: #does-not-exist',
+      '.skillshare/skills/anchor-skill/SKILL.md: missing heading anchor: references/guide.md#wrong-heading',
+    ]);
+  });
+
+  it('rejects relative links that escape the repository root', () => {
+    writeSkill(rootDir, 'escaping-link-skill', {
+      body: '[Escape](../../../../outside.md)',
+    });
+
+    const result = auditAgentContext({
+      config: createConfig(),
+      rootDir,
+    });
+
+    expect(result.errors).toContain(
+      '.skillshare/skills/escaping-link-skill/SKILL.md: relative link escapes repository root: ../../../../outside.md',
+    );
+  });
+
+  it('validates links across project instructions, cursor rules, and claude commands without double-reporting symlinks', () => {
+    fs.writeFileSync(
+      path.join(rootDir, 'CLAUDE.md'),
+      '# Instructions\n\nSee [Missing](missing.md).\n',
+    );
+    fs.symlinkSync('CLAUDE.md', path.join(rootDir, 'AGENTS.md'));
+
+    fs.mkdirSync(path.join(rootDir, 'apps/cli'), { recursive: true });
+    fs.writeFileSync(
+      path.join(rootDir, 'apps/cli/AGENTS.md'),
+      '# CLI\n\nSee [Broken](nope.md).\n',
+    );
+
+    fs.mkdirSync(path.join(rootDir, '.cursor/rules'), { recursive: true });
+    fs.writeFileSync(
+      path.join(rootDir, '.cursor/rules/sample.mdc'),
+      '---\ndescription: Sample\n---\n\nSee [Bad Anchor](../../CLAUDE.md#no-such-section).\n',
+    );
+
+    fs.mkdirSync(path.join(rootDir, '.claude/commands'), { recursive: true });
+    fs.writeFileSync(
+      path.join(rootDir, '.claude/commands/sample.md'),
+      '# Command\n\nFormat: `• [#123 title](url)`\nSee [Missing](missing-cmd.md).\n',
+    );
+
+    const result = auditAgentContext({
+      config: createConfig({ maxProjectInstructionBytes: 500 }),
+      rootDir,
+    });
+
+    expect(result.errors).toEqual([
+      'CLAUDE.md: missing relative link: missing.md',
+      'apps/cli/AGENTS.md: missing relative link: nope.md',
+      '.cursor/rules/sample.mdc: missing heading anchor: ../../CLAUDE.md#no-such-section',
+      '.claude/commands/sample.md: missing relative link: missing-cmd.md',
+    ]);
+  });
+
+  it('validates explicit repository file paths in inline code while skipping placeholders and build outputs', () => {
+    fs.mkdirSync(path.join(rootDir, 'packages/kit/src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(rootDir, 'packages/kit/src/existing.ts'),
+      'export {};\n',
+    );
+
+    writeSkill(rootDir, 'repo-paths-skill', {
+      body: [
+        '# Paths',
+        '',
+        '- Valid: `packages/kit/src/existing.ts`',
+        '- Missing: `packages/kit/src/missing.ts`',
+        '- Ellipsis: `packages/kit/.../File.ts`',
+        '- Template: `packages/kit/src/{category}/Item.tsx`',
+        '- Build output: `apps/desktop/dist/index.js`',
+        '- Example directory: `packages/core/src/chains/mychain/`',
+      ].join('\n'),
+    });
+
+    const result = auditAgentContext({
+      config: createConfig({ maxSkillBodyLines: 50 }),
+      rootDir,
+    });
+
+    expect(result.errors).toEqual([
+      '.skillshare/skills/repo-paths-skill/SKILL.md: missing referenced repo path: packages/kit/src/missing.ts',
+    ]);
+  });
+
+  it('validates colon-namespaced yarn scripts against root package.json', () => {
+    fs.writeFileSync(
+      path.join(rootDir, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          'agent:check': 'node check.js',
+          'app:web': 'webpack',
+        },
+      }),
+    );
+
+    writeSkill(rootDir, 'scripts-skill', {
+      body: [
+        '# Scripts',
+        '',
+        '- Valid inline: `yarn app:web` and `yarn agent:check --profile commit`',
+        '- Wildcard: `yarn i18n:*`',
+        '- Workspace: `yarn --cwd apps/cli app:other`',
+        '- Invalid inline: `yarn app:nonexistent`',
+        '',
+        '```bash',
+        '# yarn agent:commented-out',
+        'yarn agent:typo --flag',
+        '```',
+      ].join('\n'),
+    });
+
+    const result = auditAgentContext({
+      config: createConfig({ maxSkillBodyLines: 50 }),
+      rootDir,
+    });
+
+    expect(result.errors).toEqual([
+      '.skillshare/skills/scripts-skill/SKILL.md: unknown package.json script: yarn app:nonexistent',
+      '.skillshare/skills/scripts-skill/SKILL.md: unknown package.json script: yarn agent:typo',
+    ]);
+  });
+
+  it('enforces git safety redlines while allowing explicit negative examples and scratch repos', () => {
+    writeSkill(rootDir, 'safe-examples-skill', {
+      body: [
+        '# Safe examples',
+        '',
+        'Never use `git add -A` or `git add .` when staging.',
+        'Do not bypass hooks with',
+        '`--no-verify` in commits.',
+        '',
+        '```bash',
+        '# ✅ Correct',
+        'git add -- path/to/file.ts',
+        '',
+        '# ❌ NEVER do this',
+        'git add -A',
+        'git add .',
+        'git commit --no-verify -m "bad"',
+        '```',
+        '',
+        '```bash',
+        'REPO=$(mktemp -d); (cd "$REPO" && git init -q && git add -A && git commit -qm base)',
+        '```',
+      ].join('\n'),
+    });
+
+    writeSkill(rootDir, 'unsafe-skill', {
+      body: [
+        '# Unsafe workflow',
+        '',
+        'Run `git add .` to automatically stage all changes.',
+        '',
+        '```bash',
+        'git add --all',
+        'git commit --no-verify -m "wip"',
+        '```',
+      ].join('\n'),
+    });
+
+    const result = auditAgentContext({
+      config: createConfig({ maxSkillBodyLines: 50 }),
+      rootDir,
+    });
+
+    expect(result.errors).toEqual([
+      '.skillshare/skills/unsafe-skill/SKILL.md: forbidden git safety pattern: git add --all',
+      '.skillshare/skills/unsafe-skill/SKILL.md: forbidden git safety pattern: --no-verify',
+      '.skillshare/skills/unsafe-skill/SKILL.md: forbidden git safety pattern: git add .',
+      '.skillshare/skills/unsafe-skill/SKILL.md: forbidden git safety pattern: automatically stage all',
+    ]);
+  });
 });

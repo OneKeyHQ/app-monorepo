@@ -1257,6 +1257,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     from: string;
     to: string;
     transfers: IDecodedTxTransferInfo[];
+    directionAccountAddress?: string;
     data?: string;
     application?: {
       name: string;
@@ -1272,6 +1273,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from,
       to,
       transfers,
+      directionAccountAddress,
       data,
       application,
       isInternalSwap,
@@ -1284,6 +1286,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       this.getAccountAddress(),
       this.getNetwork(),
     ]);
+    const effectiveDirectionAddress = directionAccountAddress ?? accountAddress;
 
     let sendNativeTokenAmountBN = new BigNumber(0);
 
@@ -1305,7 +1308,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
         buildTxActionDirection({
           from: transfer.from,
           to: transfer.to,
-          accountAddress,
+          accountAddress: effectiveDirectionAddress,
         }) === EDecodedTxDirection.OUT
       ) {
         assetTransfer.sends.push(transfer);

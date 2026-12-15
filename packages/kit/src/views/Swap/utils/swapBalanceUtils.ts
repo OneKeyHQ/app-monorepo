@@ -17,7 +17,7 @@ import type {
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
-import { isSwapGasSponsored } from './swapGasUtils';
+import { isSwapGasCoveredBySponsor } from './swapGasUtils';
 
 type ISwapLatestBalanceCheckParams = {
   token: ISwapToken;
@@ -376,8 +376,9 @@ export function getSwapRequiredNativeBalanceAmount({
     // Sponsored tx: OneKey pays this tx's network fee, so it must not count
     // toward the user's required native balance. estimate-fee only sets these
     // flags when sponsorship is actually available, so the original
-    // insufficient-gas block still applies whenever sponsorship is off.
-    if (isSwapGasSponsored(item.gasInfo)) {
+    // insufficient-gas block still applies whenever sponsorship is off. The
+    // later legs of a sponsored sequence are covered by the same funding.
+    if (isSwapGasCoveredBySponsor(item.gasInfo)) {
       return acc;
     }
 

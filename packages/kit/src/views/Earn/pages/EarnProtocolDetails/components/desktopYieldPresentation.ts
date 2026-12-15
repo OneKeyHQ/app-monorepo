@@ -6,10 +6,15 @@ export function getDesktopYieldPresentation({
   parts,
   description,
   title,
+  fixedRateLabel,
 }: {
   parts: IHeadlineApyParts | undefined;
   description: IEarnText | undefined;
   title: IEarnText | undefined;
+  // A market with a maturity: its figure is its fixed rate, said as the list
+  // says it ("Fixed Rate"). The server's own title there is "Rewards (%)", a
+  // column head of the old page (QA 081)
+  fixedRateLabel?: string;
 }): {
   label: string | undefined;
   description: IEarnText | undefined;
@@ -17,7 +22,7 @@ export function getDesktopYieldPresentation({
 } {
   if (parts) {
     return {
-      label: parts.unit || title?.text,
+      label: parts.unit || fixedRateLabel || title?.text,
       description,
       omitPartsUnit: Boolean(parts.unit),
     };
@@ -28,7 +33,11 @@ export function getDesktopYieldPresentation({
     /^\s*(<?[+-]?\d+(?:[.,]\d+)?%)\s*(APY|APR)\s*$/i,
   );
   if (!match || !description) {
-    return { label: title?.text, description, omitPartsUnit: false };
+    return {
+      label: fixedRateLabel || title?.text,
+      description,
+      omitPartsUnit: false,
+    };
   }
   return {
     label: match[2].toUpperCase(),

@@ -54,14 +54,17 @@ export class WalletHyperliquidProxy implements IAbstractEthersV6Signer {
 
   private readonly userAddress: string;
 
-  constructor({
-    agentAddress,
-    agentName,
-    userAddress,
-  }: Pick<
-    IHyperLiquidAgentCredentialInfo,
-    'agentAddress' | 'agentName' | 'userAddress'
-  >) {
+  constructor(
+    {
+      agentAddress,
+      agentName,
+      userAddress,
+    }: Pick<
+      IHyperLiquidAgentCredentialInfo,
+      'agentAddress' | 'agentName' | 'userAddress'
+    >,
+    private readonly assertBeforeSign?: (signerAddress: string) => void,
+  ) {
     this.agentAddress = agentAddress;
     this.agentName = agentName;
     this.userAddress = userAddress;
@@ -104,7 +107,10 @@ export class WalletHyperliquidProxy implements IAbstractEthersV6Signer {
         'HyperLiquid agent credential does not match the active agent address; re-enable trading',
       );
     }
-    return wallet._signTypedData(domain, types, value);
+    this.assertBeforeSign?.(this.agentAddress);
+    const signature = await wallet._signTypedData(domain, types, value);
+    this.assertBeforeSign?.(this.agentAddress);
+    return signature;
   }
 
   async getAddress(): Promise<IHex> {
@@ -130,6 +136,7 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
     backgroundApi: IBackgroundApi,
     readonly expectedUserAddress?: string,
     private readonly assertBeforeSign?: (signerAddress: string) => void,
+    private readonly verifyAgentApproval?: (name: string) => Promise<void>,
   ) {
     this.accountId = accountId;
     this.backgroundApi = backgroundApi;
@@ -204,11 +211,19 @@ export class WalletHyperliquidOnekey implements IAbstractEthersV6Signer {
       });
     }
 
-    this._tempSignature = {
-      value,
-      signatureHex: result,
-      signerAddress: address,
-    };
+    // A hardware prompt may outlive the selected account or signing mode.
+    this.assertBeforeSign?.(address);
+    if (
+      primaryType === 'HyperliquidTransaction:ApproveAgent' &&
+      this.verifyAgentApproval
+    ) {
+      await this.verifyAgentApproval(String(value.agentName ?? ''));
+      this.assertBeforeSign?.(address);
+    }
+    this._tempSignature =
+      primaryType === 'HyperliquidTransaction:ApproveAgent'
+        ? { value, signatureHex: result, signerAddress: address }
+        : undefined;
     return result;
   }
 
@@ -240,6 +255,7 @@ export default class ServiceHyperliquidWallet extends ServiceBase {
 
   @backgroundMethod()
   async getProxyWallet(params: {
+    assertBeforeSign?: (address: string) => void;
     agentCredential?: IHyperLiquidAgentCredentialInfo;
   }): Promise<{
     address: IHex;
@@ -250,11 +266,14 @@ export default class ServiceHyperliquidWallet extends ServiceBase {
         message: `Failed to get agent credential`,
       });
     }
-    const wallet = new WalletHyperliquidProxy({
-      agentAddress: params.agentCredential.agentAddress,
-      agentName: params.agentCredential.agentName,
-      userAddress: params.agentCredential.userAddress,
-    });
+    const wallet = new WalletHyperliquidProxy(
+      {
+        agentAddress: params.agentCredential.agentAddress,
+        agentName: params.agentCredential.agentName,
+        userAddress: params.agentCredential.userAddress,
+      },
+      params.assertBeforeSign,
+    );
     const address = await wallet.getAddress();
     return {
       address,
@@ -267,14 +286,16 @@ export default class ServiceHyperliquidWallet extends ServiceBase {
     userAccountId: string;
     expectedUserAddress?: string;
     assertBeforeSign?: (signerAddress: string) => void;
+    verifyAgentApproval?: (name: string) => Promise<void>;
   }): Promise<WalletHyperliquidOnekey> {
     const expectedUserAddress = params.expectedUserAddress?.toLowerCase();
-    if (params.assertBeforeSign) {
+    if (params.assertBeforeSign || params.verifyAgentApproval) {
       return new WalletHyperliquidOnekey(
         params.userAccountId,
         this.backgroundApi,
         expectedUserAddress,
         params.assertBeforeSign,
+        params.verifyAgentApproval,
       );
     }
     let wallet = this.onekeyWalletCache.get(params.userAccountId);

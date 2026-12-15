@@ -118,6 +118,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   const ordersById = new Map(initialOrders.map((item) => [item.id, item]));
   const client = axios.create();
   const post = jest.spyOn(client, 'post');
+  const getDelegationCode = jest.fn().mockResolvedValue('0x');
   const getOrders = jest.fn(async () => Array.from(ordersById.values()));
   const patchOrder = jest.fn(
     async (
@@ -142,10 +143,11 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
       serviceAccount: {
         getAccountDeviceSafe: jest.fn().mockResolvedValue(undefined),
       },
-      serviceApproval: {
-        getDelegationCode: jest
+      serviceApproval: { getDelegationCode },
+      serviceAccountProfile: {
+        _getWalletTypeHeader: jest
           .fn()
-          .mockResolvedValue('0xef01001111111111111111111111111111111111'),
+          .mockResolvedValue({ 'X-OneKey-Wallet-Type': 'hd' }),
       },
       simpleDb: {
         swapTwapOrders: {
@@ -163,7 +165,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     },
   });
   jest.spyOn(service, 'getClient').mockResolvedValue(client);
-  return { service, post, patchOrder, ordersById };
+  return { service, post, patchOrder, ordersById, getDelegationCode };
 }
 
 describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
@@ -474,11 +476,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     });
   });
 
-  it('rejects plain undelegated EOA create and keeps one registration across post-broadcast persistence retries', async () => {
-    const { defaultAbiCoder } = await import('@ethersproject/abi');
-    const fullIface = new Interface([
-      'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
-    ]);
+  function buildRegistrationParams() {
     const orderTemplate = buildOrder();
     const cowTwap = {
       numberOfParts: 2,
@@ -489,14 +487,66 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       appDataHash: `0x${'cd'.repeat(32)}`,
       fullAppData: '{}',
     };
+    return {
+      sessionId: 'session-1',
+      quote: {
+        provider: SWAP_TWAP_PROVIDER,
+        fromTokenInfo: orderTemplate.fromToken,
+        toTokenInfo: orderTemplate.toToken,
+        fromAmount: '3',
+        toAmount: '0.002',
+        quoteResultCtx: { cowTwap },
+        raw: { quoteResultCtx: { cowTwap } },
+      },
+      fromToken: orderTemplate.fromToken,
+      toToken: orderTemplate.toToken,
+      fromTokenAmount: '3',
+      numberOfParts: cowTwap.numberOfParts,
+      timeBetweenParts: cowTwap.timeBetweenParts,
+      priceProtectionPercent: 5,
+      userAddress: USER_ADDRESS,
+    };
+  }
+
+  it('passes account eligibility to build-tx and propagates a rejection without creating a draft', async () => {
+    const { service, post, ordersById, getDelegationCode } = createService();
+    const apiError = new OneKeyServerApiError({
+      code: 422,
+      message: 'Account not supported',
+    });
+    post.mockRejectedValueOnce(apiError);
+
+    await expect(
+      service.prepareTwapCreateRegistration(buildRegistrationParams()),
+    ).rejects.toBe(apiError);
+    expect(post).toHaveBeenCalledWith(
+      '/swap/v1/build-tx',
+      expect.objectContaining({
+        userAddress: USER_ADDRESS,
+        fromNetworkId: 'evm--1',
+        provider: SWAP_TWAP_PROVIDER,
+      }),
+      { headers: { 'X-OneKey-Wallet-Type': 'hd' } },
+    );
+    expect(getDelegationCode).not.toHaveBeenCalled();
+    expect(ordersById.size).toBe(0);
+  });
+
+  it('accepts a verified server build without a delegation lookup and reuses it on persistence retry', async () => {
+    const { defaultAbiCoder } = await import('@ethersproject/abi');
+    const fullIface = new Interface([
+      'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
+    ]);
+    const params = buildRegistrationParams();
+    const { cowTwap } = params.quote.quoteResultCtx;
     const staticInput = defaultAbiCoder.encode(
       [
         'tuple(address sellToken, address buyToken, address receiver, uint256 partSellAmount, uint256 minPartLimit, uint256 t0, uint256 n, uint256 t, uint256 span, bytes32 appData)',
       ],
       [
         {
-          sellToken: orderTemplate.fromToken.contractAddress,
-          buyToken: orderTemplate.toToken.contractAddress,
+          sellToken: params.fromToken.contractAddress,
+          buyToken: params.toToken.contractAddress,
           receiver: USER_ADDRESS,
           partSellAmount: cowTwap.partSellAmount,
           minPartLimit: cowTwap.minPartLimit,
@@ -520,43 +570,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         true,
       ]),
     };
-    const quote = {
-      provider: SWAP_TWAP_PROVIDER,
-      fromTokenInfo: orderTemplate.fromToken,
-      toTokenInfo: orderTemplate.toToken,
-      fromAmount: '3',
-      toAmount: '0.002',
-      quoteResultCtx: { cowTwap },
-      raw: { quoteResultCtx: { cowTwap } },
-    };
-
-    const { service, post, ordersById } = createService();
-    jest
-      .spyOn(
-        service as unknown as {
-          prepareSwapBuildTxContext: () => Promise<any>;
-        },
-        'prepareSwapBuildTxContext',
-      )
-      .mockResolvedValue({ referralBuildTxParams: {}, walletTypeHeader: {} });
-
-    // Plain EOA (`0x`) is rejected before signing.
-    (
-      service.backgroundApi.serviceApproval.getDelegationCode as jest.Mock
-    ).mockResolvedValueOnce('0x');
-    await expect(
-      service.buildTwapCreateTx({
-        quote,
-        fromToken: orderTemplate.fromToken,
-        toToken: orderTemplate.toToken,
-        fromTokenAmount: '3',
-        numberOfParts: 2,
-        timeBetweenParts: 3600,
-        userAddress: USER_ADDRESS,
-      }),
-    ).rejects.toThrow(/ERC-1271|delegated/i);
-
-    // Delegated/smart account builds once, pre-writes draft, and survives post-broadcast retry without rebuilding.
+    const { service, post, ordersById, getDelegationCode } = createService();
     post.mockResolvedValueOnce({
       data: {
         code: 0,
@@ -566,17 +580,8 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         },
       },
     });
-    const prep1 = await service.prepareTwapCreateRegistration({
-      sessionId: 'session-1',
-      quote,
-      fromToken: orderTemplate.fromToken,
-      toToken: orderTemplate.toToken,
-      fromTokenAmount: '3',
-      numberOfParts: 2,
-      timeBetweenParts: 3600,
-      priceProtectionPercent: 5,
-      userAddress: USER_ADDRESS,
-    });
+    const prep1 = await service.prepareTwapCreateRegistration(params);
+    expect(getDelegationCode).not.toHaveBeenCalled();
     expect(prep1.order.id).toContain(`evm--1:${USER_ADDRESS.toLowerCase()}:`);
     expect(prep1.order.isBroadcasted).toBe(false);
 
@@ -592,23 +597,13 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).rejects.toThrow('sqlite busy');
 
     // Retry reuses the same session & alreadyBroadcastTxId without calling /build-tx again.
-    const prepRetry = await service.prepareTwapCreateRegistration({
-      sessionId: 'session-1',
-      quote,
-      fromToken: orderTemplate.fromToken,
-      toToken: orderTemplate.toToken,
-      fromTokenAmount: '3',
-      numberOfParts: 2,
-      timeBetweenParts: 3600,
-      priceProtectionPercent: 5,
-      userAddress: USER_ADDRESS,
-    });
+    const prepRetry = await service.prepareTwapCreateRegistration(params);
     expect(post).toHaveBeenCalledTimes(1);
     expect(prepRetry.alreadyBroadcastTxId).toBe(CREATE_TX_ID);
 
     const finalized = await service.recordTwapCreateBroadcast({
       sessionId: 'session-1',
-      createTxId: prepRetry.alreadyBroadcastTxId!,
+      createTxId: CREATE_TX_ID,
     });
     expect(finalized.isBroadcasted).toBe(true);
     expect(finalized.createTxId).toBe(CREATE_TX_ID);
