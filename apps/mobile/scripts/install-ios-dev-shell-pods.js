@@ -1,7 +1,7 @@
 /* cspell:words COCOAPODS podspec podspecs */
 /* eslint-disable onekey/no-raw-error */
 
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { createHash } = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -77,11 +77,28 @@ function hasMissingSpecRepoPod(iosDirectory, output) {
   return missingPods.some((name) => specRepoPods.has(name));
 }
 
-function lstatIfPresent(filePath) {
+function canonicalTrunkPath(trunk) {
   try {
-    return fs.lstatSync(filePath);
+    // CocoaPods homes may be aliases, but the trunk entry itself must be a
+    // real directory. The helper opens the canonical path without following links.
+    return path.join(fs.realpathSync(path.dirname(trunk)), 'trunk');
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (!['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) throw error;
+    return undefined;
+  }
+}
+
+function runTrunkSpecHelper(...args) {
+  try {
+    return JSON.parse(
+      execFileSync(
+        '/usr/bin/python3',
+        ['-I', '-S', path.join(__dirname, 'repair-ios-trunk-spec.py'), ...args],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      ),
+    );
+  } catch {
+    // The cache can only be repaired with descriptor-relative operations.
     return undefined;
   }
 }
@@ -128,13 +145,13 @@ function findCorruptTrunkSpec(iosDirectory, output, runPod) {
     return undefined;
   }
 
-  const trunkStat = lstatIfPresent(trunk);
-  if (!trunkStat?.isDirectory()) return undefined;
-  const metadataPath = path.join(trunk, 'CocoaPods-version.yml');
-  if (!lstatIfPresent(metadataPath)?.isFile()) return undefined;
-  const prefixes = yaml.parse(
-    fs.readFileSync(metadataPath, 'utf8'),
-  )?.prefix_lengths;
+  if (!reportedPath.startsWith(`${path.join(trunk, 'Specs')}${path.sep}`))
+    return undefined;
+  const canonicalTrunk = canonicalTrunkPath(trunk);
+  if (!canonicalTrunk) return undefined;
+  const metadata = runTrunkSpecHelper('inspect', canonicalTrunk);
+  if (!metadata) return undefined;
+  const prefixes = yaml.parse(metadata.contents)?.prefix_lengths;
   if (
     !Array.isArray(prefixes) ||
     !prefixes.every((length) => /^\d+$/u.test(length) && Number(length) > 0) ||
@@ -155,58 +172,21 @@ function findCorruptTrunkSpec(iosDirectory, output, runPod) {
   if (reportedPath !== path.join(trunk, ...directories, specFile))
     return undefined;
 
-  let parent = fs.realpathSync(trunk);
-  for (const directory of directories) {
-    parent = path.join(parent, directory);
-    if (!lstatIfPresent(parent)?.isDirectory()) return undefined;
-  }
-  return path.join(parent, specFile);
-}
-
-function readTrunkSpecState(specPath) {
-  const stat = lstatIfPresent(specPath);
-  if (!stat) return 'missing';
-  if (!stat.isFile()) return 'ineligible';
-  // Do not follow a link or block on a pipe if the entry is replaced before open.
-  let fd;
-  try {
-    fd = fs.openSync(
-      specPath,
-      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
-    );
-  } catch (error) {
-    if (error.code === 'ENOENT') return 'missing';
-    if (error.code === 'ELOOP') return 'ineligible';
-    throw error;
-  }
-  try {
-    const opened = fs.fstatSync(fd);
-    if (
-      !opened.isFile() ||
-      opened.ino !== stat.ino ||
-      opened.dev !== stat.dev
-    ) {
-      return 'ineligible';
-    }
-    const bytes = fs.readFileSync(fd);
-    try {
-      JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-      return 'valid';
-    } catch {
-      return 'corrupt';
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
+  return {
+    trunk,
+    canonicalTrunk,
+    directories,
+    specFile,
+    snapshot: metadata.snapshot,
+  };
 }
 
 async function retryCorruptTrunkSpec(iosDirectory, output, runPod, install) {
-  const specPath = findCorruptTrunkSpec(iosDirectory, output, runPod);
-  if (!specPath) return undefined;
-  // Another installer may have repaired the spec while we looked up its repo.
-  if (readTrunkSpecState(specPath) === 'ineligible') return undefined;
-
-  const versionDirectory = path.dirname(specPath);
+  const candidate = findCorruptTrunkSpec(iosDirectory, output, runPod);
+  if (!candidate) return undefined;
+  const { trunk, canonicalTrunk, directories, specFile, snapshot } = candidate;
+  const versionDirectory = path.join(canonicalTrunk, ...directories);
+  const specPath = path.join(versionDirectory, specFile);
   const lockKey = createHash('sha256').update(specPath).digest('hex');
   // withCacheLock makes its parent private. Keep that directory in OneKey's
   // per-user cache, since CocoaPods' version directory may be group-shared.
@@ -217,38 +197,21 @@ async function retryCorruptTrunkSpec(iosDirectory, output, runPod, install) {
   );
   const { withCacheLock } = require('./metro-dev-prebundle');
   return withCacheLock(lockDirectory, () => {
-    const directoryStat = lstatIfPresent(versionDirectory);
-    if (
-      !directoryStat?.isDirectory() ||
-      fs.realpathSync(versionDirectory) !== versionDirectory
-    ) {
-      return undefined;
-    }
-    if (
-      typeof process.getuid === 'function' &&
-      directoryStat.uid !== process.getuid()
-    ) {
+    if (canonicalTrunkPath(trunk) !== canonicalTrunk) return undefined;
+    const result = runTrunkSpecHelper(
+      'repair',
+      canonicalTrunk,
+      JSON.stringify(snapshot),
+      specFile,
+      ...directories,
+    );
+    if (result === 'foreign-owner') {
       throw new Error(
         `[buildMobileDevShell] CocoaPods spec directory is owned by another user: ${versionDirectory}.`,
       );
     }
-    const state = readTrunkSpecState(specPath);
-    const etagPath = `${specPath}.etag`;
-    const etag = lstatIfPresent(etagPath);
-    if (state === 'ineligible' || (etag && !etag.isFile())) return undefined;
-    if (state === 'corrupt') {
-      const quarantine = fs.mkdtempSync(
-        path.join(versionDirectory, '.corrupt-'),
-      );
-      try {
-        // Clear the validator before removing the spec. A concurrent download
-        // can then populate the original paths without racing ETag cleanup.
-        if (etag) fs.rmSync(etagPath, { force: true });
-        fs.renameSync(specPath, path.join(quarantine, path.basename(specPath)));
-      } finally {
-        fs.rmSync(quarantine, { recursive: true, force: true });
-      }
-    }
+    if (result !== 'retry' || canonicalTrunkPath(trunk) !== canonicalTrunk)
+      return undefined;
     console.log(
       '[buildMobileDevShell] Retrying deployment install after a trunk spec parse failure.',
     );

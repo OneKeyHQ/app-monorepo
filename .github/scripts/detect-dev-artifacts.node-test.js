@@ -81,6 +81,7 @@ test('classifyChangedFiles routes split shell build inputs to their consumers', 
   for (const file of [
     'apps/mobile/scripts/build-ios-dev-shell.js',
     'apps/mobile/scripts/install-ios-dev-shell-pods.js',
+    'apps/mobile/scripts/repair-ios-trunk-spec.py',
   ]) {
     assert.deepEqual(classifyChangedFiles([file]), {
       webEmbed: false,

@@ -125,6 +125,7 @@ describe('local shell artifact cache', () => {
   it.each([
     ['apps/mobile/scripts/build-ios-dev-shell.js', false],
     ['apps/mobile/scripts/install-ios-dev-shell-pods.js', false],
+    ['apps/mobile/scripts/repair-ios-trunk-spec.py', false],
     ['apps/mobile/scripts/build-mobile-dev-shell.js', true],
     ['apps/mobile/scripts/mobile-dev-shell-build-utils.js', true],
   ])(

@@ -1,11 +1,12 @@
 /* cspell:words COCOAPODS EMAS podspec podspecs */
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 jest.mock('child_process', () => ({
   ...jest.requireActual('child_process'),
+  execFileSync: jest.fn(),
   spawnSync: jest.fn(),
 }));
 
@@ -32,6 +33,9 @@ describe('build-mobile-dev-shell', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    execFileSync.mockImplementation(
+      jest.requireActual('child_process').execFileSync,
+    );
     spawnSync.mockReturnValue({ status: 0, stdout: '' });
   });
 
@@ -847,6 +851,20 @@ SPEC CHECKSUMS:
       stdout: `\ntrunk\n- Type: CDN\n- URL:  https://cdn.cocoapods.org/\n- Path: ${trunk}\n\n1 repo\n`,
     });
 
+    it('guards descriptor-relative repair against cache entry changes', () => {
+      const result = execFileSync(
+        '/usr/bin/python3',
+        [
+          '-I',
+          '-S',
+          '-B',
+          path.join(__dirname, 'repair-ios-trunk-spec-test.py'),
+        ],
+        { encoding: 'utf8', stdio: 'pipe' },
+      );
+      expect(result).toBe('');
+    });
+
     it.each([
       { retryFails: false, mode: 0o750 },
       { retryFails: true, mode: 0o770 },
@@ -1033,18 +1051,43 @@ SPEC CHECKSUMS:
 
     it('preserves a trunk spec and ETag in a version directory owned by another user', async () => {
       const { spec, trunk } = writeTrunkSpec();
-      const versionDirectory = fs.realpathSync(path.dirname(spec));
-      const lstatSync = fs.lstatSync;
-      jest.spyOn(fs, 'lstatSync').mockImplementation((file) => {
-        const stat = lstatSync(file);
-        if (file === versionDirectory) stat.uid += 1;
-        return stat;
-      });
+      execFileSync
+        .mockImplementationOnce(
+          jest.requireActual('child_process').execFileSync,
+        )
+        .mockReturnValueOnce('"foreign-owner"');
       spawnSync
         .mockReturnValueOnce(parseFailure(spec))
         .mockReturnValueOnce(repoList(trunk));
       await expect(installIosPods(directory)).rejects.toThrow(
         'owned by another user',
+      );
+      expect(podArgs()).toEqual([
+        ['install', '--deployment'],
+        ['repo', 'list', '--no-ansi'],
+      ]);
+      expect(fs.readFileSync(spec, 'utf8')).toBe('{"name":');
+      expect(fs.readFileSync(`${spec}.etag`, 'utf8')).toBe('old validator');
+      expect(fs.readdirSync(repairLocks)).toEqual([]);
+    });
+
+    it('preserves cache entries when descriptor-relative repair is unavailable', async () => {
+      const { spec, trunk } = writeTrunkSpec();
+      spawnSync
+        .mockReturnValueOnce(parseFailure(spec))
+        .mockReturnValueOnce(repoList(trunk));
+      execFileSync
+        .mockImplementationOnce(
+          jest.requireActual('child_process').execFileSync,
+        )
+        .mockImplementationOnce(() =>
+          jest
+            .requireActual('child_process')
+            .execFileSync(path.join(directory, 'missing-python3')),
+        );
+
+      await expect(installIosPods(directory)).rejects.toThrow(
+        'Command failed: pod install',
       );
       expect(podArgs()).toEqual([
         ['install', '--deployment'],

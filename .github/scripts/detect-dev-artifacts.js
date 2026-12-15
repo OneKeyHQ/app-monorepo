@@ -168,6 +168,7 @@ const TARGET_PATHS = {
     'apps/mobile/scripts/mobile-dev-shell-resource.js',
     'apps/mobile/scripts/native-dev-shell.js',
     'apps/mobile/scripts/oci-concurrent-download.js',
+    'apps/mobile/scripts/repair-ios-trunk-spec.py',
     'development/onekey-icons/**',
     'development/scripts/copy-injected.js',
     'development/scripts/font-file-utils.js',

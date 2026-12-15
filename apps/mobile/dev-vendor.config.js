@@ -327,6 +327,7 @@ const shellInputFiles = {
     'apps/mobile/scripts/inject-sentry-native-config.sh',
     'apps/mobile/scripts/install-ios-dev-shell-pods.js',
     'apps/mobile/scripts/ios-simulator-signing.js',
+    'apps/mobile/scripts/repair-ios-trunk-spec.py',
     'packages/components/src/hocs/Provider/fonts/GeistMono-Medium.ttf',
     'packages/components/src/hocs/Provider/fonts/GeistMono-Regular.ttf',
   ],
