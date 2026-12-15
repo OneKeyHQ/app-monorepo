@@ -14,6 +14,7 @@ import { useIntl } from 'react-intl';
 
 import { SizableText, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { getSwapTwapTotalDurationSeconds } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 
 import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
 
@@ -1007,9 +1008,10 @@ export function TwapChartIntro({
   const partTexts = usePartTexts(intervalSeconds);
   const texts = useStageTexts(intervalSeconds, priceProtectionPercent);
   const intervalText = formatTwapDuration(intl, intervalSeconds);
+  // The same total as the form's schedule line and the review.
   const totalText = formatTwapDuration(
     intl,
-    intervalSeconds * Math.max(0, numberOfParts - 1),
+    getSwapTwapTotalDurationSeconds({ numberOfParts, intervalSeconds }),
   );
   const count = Math.max(1, Math.min(numberOfParts, MAX_DEMO_PARTS));
 
