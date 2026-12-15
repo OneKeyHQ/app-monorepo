@@ -24,9 +24,12 @@ const SWIPE_FLICK_VELOCITY = 500;
 // empty, and lies below the detail's.
 export function useListPageSlide({
   width,
+  onCloseStart,
   onClose,
 }: {
   width: number;
+  // The page starts to slide out.
+  onCloseStart: () => void;
   onClose: () => void;
 }) {
   const isReducedMotion = useReducedMotion();
@@ -34,10 +37,13 @@ export function useListPageSlide({
   const isClosingRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onCloseStartRef = useRef(onCloseStart);
+  onCloseStartRef.current = onCloseStart;
   const finishClose = useCallback(() => onCloseRef.current(), []);
   const startClose = useCallback(() => {
     isClosingRef.current = true;
     setIsClosing(true);
+    onCloseStartRef.current();
   }, []);
 
   const pageRef = useAnimatedRef<View>();

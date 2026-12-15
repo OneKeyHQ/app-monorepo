@@ -16,6 +16,9 @@ export type IMarketTwoColumnContext = {
   // The detail sits at half width beside the list. False while the detail or
   // its chart covers the window, and until the list has slid back in.
   isListShown: boolean;
+  // A page opened from the market home has its place in the left column. It
+  // hides the tab bar, until it starts to slide out.
+  isListPageOpen: boolean;
   isFullscreen: boolean;
   toggleFullscreen: () => void;
   setChartFullscreen: (value: boolean) => void;
@@ -31,6 +34,7 @@ const noop = () => {};
 export const MarketTwoColumnContext = createContext<IMarketTwoColumnContext>({
   canFullscreen: false,
   isListShown: false,
+  isListPageOpen: false,
   isFullscreen: false,
   toggleFullscreen: noop,
   setChartFullscreen: noop,

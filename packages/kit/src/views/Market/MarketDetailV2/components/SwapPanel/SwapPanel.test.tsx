@@ -92,6 +92,10 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 jest.mock('react-native-reanimated', () => ({}));
+jest.mock(
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useSteppedMotion',
+  () => ({}),
+);
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));

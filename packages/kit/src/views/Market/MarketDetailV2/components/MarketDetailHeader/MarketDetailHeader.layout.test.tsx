@@ -18,6 +18,7 @@ import type { ShareButton } from '../TokenDetailHeader/ShareButton';
 const uprightBesideList = {
   canFullscreen: true,
   isListShown: true,
+  isListPageOpen: false,
   isFullscreen: false,
   toggleFullscreen: jest.fn(),
   setChartFullscreen: jest.fn(),
@@ -30,6 +31,7 @@ const uprightBesideList = {
 const uprightFullscreen = {
   ...uprightBesideList,
   isListShown: false,
+  isListPageOpen: false,
   isFullscreen: true,
 };
 

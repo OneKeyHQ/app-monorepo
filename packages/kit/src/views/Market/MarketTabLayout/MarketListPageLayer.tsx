@@ -37,15 +37,15 @@ const styles = StyleSheet.create({
 export function MarketListPageLayer({
   params,
   width,
-  hidesTabBar,
   isCovered,
+  onCloseStart,
   onClose,
 }: {
   params: IMarketListPage['params'];
   width: number;
-  hidesTabBar: boolean;
   // Another list page is in front of it.
   isCovered: boolean;
+  onCloseStart: () => void;
   onClose: () => void;
 }) {
   const {
@@ -55,7 +55,7 @@ export function MarketListPageLayer({
     pageStyle,
     handleSwipe,
     handleSwipeEnd,
-  } = useListPageSlide({ width, onClose });
+  } = useListPageSlide({ width, onCloseStart, onClose });
   const edgeSwipe = useMemo(
     () =>
       Gesture.Pan()
@@ -87,7 +87,7 @@ export function MarketListPageLayer({
       >
         <MarketBannerDetailInTabLayout
           params={params}
-          hidesTabBar={hidesTabBar}
+          hidesTabBar={!isClosing}
           onBack={closePage}
         />
         <View style={styles.edge} pointerEvents="none">

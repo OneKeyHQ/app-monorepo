@@ -52,10 +52,14 @@ const isRunning = () => mockIsRunning;
 const WIDTH = 400;
 
 function setup() {
+  const onCloseStart = jest.fn();
   const onClose = jest.fn();
-  const hook = renderHook(() => useListPageSlide({ width: WIDTH, onClose }));
+  const hook = renderHook(() =>
+    useListPageSlide({ width: WIDTH, onCloseStart, onClose }),
+  );
   return {
     ...hook,
+    onCloseStart,
     onClose,
     runToEnd: () =>
       act(() => {
@@ -87,11 +91,13 @@ describe('useListPageSlide', () => {
   });
 
   it('slides the page out before it is closed, once', () => {
-    const { result, onClose, runToEnd, getOffset } = setup();
+    const { result, onCloseStart, onClose, runToEnd, getOffset } = setup();
     runToEnd();
+    expect(onCloseStart).not.toHaveBeenCalled();
     act(() => result.current.closePage());
     act(() => result.current.closePage());
     expect(result.current.isClosing).toBe(true);
+    expect(onCloseStart).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     runToEnd();
     expect(getOffset()).toBe(WIDTH);
@@ -111,11 +117,12 @@ describe('useListPageSlide', () => {
     { name: 'past the middle', x: 250, velocityX: 0 },
     { name: 'with a flick', x: 60, velocityX: 900 },
   ])('closes the page when it is let go $name', ({ x, velocityX }) => {
-    const { result, onClose, runToEnd, getOffset } = setup();
+    const { result, onCloseStart, onClose, runToEnd, getOffset } = setup();
     runToEnd();
     result.current.handleSwipe(x);
     act(() => result.current.handleSwipeEnd(x, velocityX));
     expect(result.current.isClosing).toBe(true);
+    expect(onCloseStart).toHaveBeenCalledTimes(1);
     expect(getOffset()).toBe(WIDTH);
     act(() => mockFinishTiming?.());
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -125,13 +132,14 @@ describe('useListPageSlide', () => {
     { name: 'before the middle', x: 120, velocityX: 0 },
     { name: 'flicked back', x: 250, velocityX: -900 },
   ])('puts the page back when it is let go $name', ({ x, velocityX }) => {
-    const { result, onClose, runToEnd, getOffset } = setup();
+    const { result, onCloseStart, onClose, runToEnd, getOffset } = setup();
     runToEnd();
     result.current.handleSwipe(x);
     act(() => result.current.handleSwipeEnd(x, velocityX));
     act(() => mockFinishTiming?.());
     expect(getOffset()).toBe(0);
     expect(result.current.isClosing).toBe(false);
+    expect(onCloseStart).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     // The back button still works after that.
     act(() => result.current.closePage());

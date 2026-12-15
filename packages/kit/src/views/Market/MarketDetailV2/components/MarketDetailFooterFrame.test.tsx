@@ -2,7 +2,12 @@
 import { useMemo } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import { render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
+
+import {
+  clearHideTabBarRequests,
+  isTabBarHiddenByRequest,
+} from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
 import { MarketTwoColumnContext } from '../../MarketTabLayout/MarketTwoColumnContext';
 
@@ -57,7 +62,41 @@ jest.mock('react-native-reanimated', () => ({
     ),
   },
   useAnimatedStyle: (style: () => unknown) => style(),
+  useReducedMotion: () => false,
 }));
+// Moves stop where they start until the test ends them by hand.
+let mockEndMove: (() => void) | undefined;
+jest.mock(
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useSteppedMotion',
+  () => {
+    const { useRef } = jest.requireActual<typeof import('react')>('react');
+    return {
+      useSteppedMotion: ({
+        initial,
+        onEnd,
+      }: {
+        initial: 0 | 1;
+        onEnd: (at: 0 | 1) => void;
+      }) => {
+        const value = useRef({ value: initial }).current;
+        const target = useRef(initial);
+        const moveTo = useRef((to: 0 | 1, isAnimated: boolean) => {
+          if (to === target.current) return;
+          target.current = to;
+          const end = () => {
+            value.value = to;
+          };
+          if (!isAnimated) end();
+          mockEndMove = () => {
+            end();
+            onEnd(to);
+          };
+        }).current;
+        return { value, moveTo };
+      },
+    };
+  },
+);
 const mockPlatformEnv = { isNativeIOSPad: true };
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -83,6 +122,7 @@ function readProps(testID: string) {
 const besideList: IContext = {
   canFullscreen: true,
   isListShown: true,
+  isListPageOpen: false,
   isFullscreen: false,
   toggleFullscreen: noop,
   setChartFullscreen: noop,
@@ -134,6 +174,7 @@ const motionAt = (value: number) => ({
 beforeEach(() => {
   mockPlatformEnv.isNativeIOSPad = true;
   mockIsTabBarVisible = true;
+  clearHideTabBarRequests();
 });
 
 it('fills the half beside the list, clear of the tab bar', () => {
@@ -180,6 +221,61 @@ it('moves the buttons evenly between the two places', () => {
   expect(places[1].bottom).toBe((places[0].bottom + places[2].bottom) / 2);
 });
 
+it('sits at the bottom of the window beside a page that hides the tab bar', () => {
+  renderFooter({ isListPageOpen: true, detailMotion: motionAt(0) });
+  const buttons = readButtons();
+  expect(buttons.left).toBe(PADDING);
+  expect(buttons.bottom).toBe(SAFE_AREA_BOTTOM);
+  // The page above ends where the footer now starts.
+  const { mt = 0 } = readProps('market-detail-footer');
+  const moved = readProps('market-detail-footer-moved');
+  expect(mt).toBeLessThan(0);
+  expect(moved.transform?.[0]?.translateY).toBe(-mt);
+});
+
+it('stays at the bottom while a detail beside such a page goes full screen', () => {
+  renderFooter({
+    isListPageOpen: true,
+    isListShown: false,
+    detailMotion: motionAt(0.5),
+  });
+  expect(readButtons().bottom).toBe(SAFE_AREA_BOTTOM);
+});
+
+it('moves with the tab bar as the page beside it opens and closes', () => {
+  const footer = (isListPageOpen: boolean) => (
+    <MarketTwoColumnContext.Provider
+      // oxlint-disable-next-line react/jsx-no-constructed-context-values
+      value={{ ...besideList, isListPageOpen, detailMotion: motionAt(0) }}
+    >
+      <MarketDetailFooterFrame>
+        <span>buttons</span>
+      </MarketDetailFooterFrame>
+    </MarketTwoColumnContext.Provider>
+  );
+  const { rerender } = render(footer(false));
+  const up = readButtons().bottom;
+
+  rerender(footer(true));
+  expect(readButtons().bottom).toBe(up);
+  expect(readProps('market-detail-footer').mt).toBeLessThan(0);
+  act(() => mockEndMove?.());
+  rerender(footer(true));
+  expect(readButtons().bottom).toBe(SAFE_AREA_BOTTOM);
+
+  // The page beside it closes and lets go of the tab bar, which would cover the
+  // buttons on their way up. The page above keeps its room until they are there.
+  expect(isTabBarHiddenByRequest()).toBe(false);
+  rerender(footer(false));
+  expect(isTabBarHiddenByRequest()).toBe(true);
+  expect(readButtons().bottom).toBe(SAFE_AREA_BOTTOM);
+  expect(readProps('market-detail-footer').mt).toBeLessThan(0);
+  act(() => mockEndMove?.());
+  expect(isTabBarHiddenByRequest()).toBe(false);
+  expect(readButtons().bottom).toBe(up);
+  expect(readProps('market-detail-footer').mt).toBe(0);
+});
+
 it('keeps the plain footer in one column, at a readable width on an iPad', () => {
   const { unmount } = renderFooter(oneColumn);
   expect(screen.queryByTestId('market-detail-footer-moved')).toBeNull();
@@ -215,5 +311,6 @@ it('leaves room for the tab bar under a detail without a footer', () => {
     }).result.current;
   expect(read({})).toBe(TAB_BAR_HEIGHT);
   expect(read({ isListShown: false })).toBe(0);
+  expect(read({ isListPageOpen: true })).toBe(0);
   expect(read(oneColumn)).toBe(0);
 });

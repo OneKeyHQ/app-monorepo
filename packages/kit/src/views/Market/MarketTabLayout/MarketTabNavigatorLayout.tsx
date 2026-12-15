@@ -223,10 +223,18 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     leftWidth: listWidth,
     windowWidth,
   });
+  const bannerRoutes = state.routes.filter(
+    (route) => route.name === ETabMarketRoutes.MarketBannerDetail,
+  );
+  const frontRoute = bannerRoutes[bannerRoutes.length - 1];
+  const [closingPageKey, setClosingPageKey] = useState<string>();
+  const isListPageOpen =
+    Boolean(frontRoute) && frontRoute.key !== closingPageKey;
   const twoColumnContext = useMemo(
     () => ({
       canFullscreen: isTwoColumnDetail,
       isListShown: isTwoColumnDetail && !isDetailWide,
+      isListPageOpen,
       isFullscreen,
       toggleFullscreen: marketDetailFullscreenStore.toggleFullscreen,
       setChartFullscreen: marketChartFullscreenStore.setFullscreen,
@@ -244,6 +252,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
       detailWidth,
       isDetailWide,
       isFullscreen,
+      isListPageOpen,
       isTwoColumnDetail,
       leavePage,
       rightProgress,
@@ -255,10 +264,6 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     ? { left: listWidth, width: isDetailWide ? windowWidth : detailWidth }
     : { left: 0, width: windowWidth };
 
-  const bannerRoutes = state.routes.filter(
-    (route) => route.name === ETabMarketRoutes.MarketBannerDetail,
-  );
-  const frontRoute = bannerRoutes[bannerRoutes.length - 1];
   // The list in front navigates as the detail beside it, so opening a token
   // there replaces that detail. The ones it covers are out of focus.
   const renderListPage = (route: typeof topRoute, page: ReactNode) => {
@@ -306,8 +311,8 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
                     <MarketListPageLayer
                       params={route.params as IMarketListPage['params']}
                       width={isTwoColumnDetail ? listWidth : windowWidth}
-                      hidesTabBar={!isTwoColumn}
                       isCovered={route !== frontRoute}
+                      onCloseStart={() => setClosingPageKey(route.key)}
                       onClose={() =>
                         setRoutes((routes) =>
                           closeMarketListPage(routes, route.key),

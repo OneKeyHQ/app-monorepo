@@ -32,6 +32,10 @@ jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
   return { useSharedValue: <T,>(value: T) => useRef({ value }).current };
 });
+jest.mock(
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useSteppedMotion',
+  () => ({}),
+);
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Stack = ({

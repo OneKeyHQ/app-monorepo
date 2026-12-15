@@ -94,6 +94,7 @@ it('keeps the bar while the market list is beside the detail', () => {
       value={{
         canFullscreen: true,
         isListShown,
+        isListPageOpen: false,
         isFullscreen: !isListShown,
         toggleFullscreen: () => {},
         setChartFullscreen: () => {},
