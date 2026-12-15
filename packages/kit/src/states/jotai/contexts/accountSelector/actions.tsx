@@ -234,6 +234,27 @@ const STORAGE_SIDE_EFFECT_STALE_OUTCOMES = new Set([
   'stale-before-event',
 ]);
 
+// Rejections raised because the background refused a write whose selection
+// intent had been replaced. Kept by identity so that every caller awaiting the
+// same save, joined or not, can tell this outcome from a real storage failure.
+const staleSelectionIntentErrors = new WeakSet<object>();
+
+function createStaleSelectionIntentError() {
+  const error = new OneKeyLocalError(
+    'Account selector selection intent is stale',
+  );
+  staleSelectionIntentErrors.add(error);
+  return error;
+}
+
+function isStaleSelectionIntentError(error: unknown) {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    staleSelectionIntentErrors.has(error)
+  );
+}
+
 // Declares whether a raw selection write also advances updateMeta.updatedAt.
 // 'bumped'    — the caller advances the revision alongside the write, so the
 //               staleness guards downstream can see that the selection moved.
@@ -3451,14 +3472,19 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         }
         return true;
       } catch (error) {
-        // A newer selection owns the outcome now, including when this one
-        // failed because that newer intent voided its write. Its failure is
-        // not the user's failure: resolve false like every other superseded
-        // path instead of making the caller report an error for a pick the
-        // newer request is about to save (OK-69471).
+        // A newer selection voided this write and is still running, so it
+        // owns the outcome: resolve false like every other superseded path
+        // instead of making the caller report an error for a pick the newer
+        // request is about to save (OK-69471). Both conditions are required.
+        // A missing id only means a later request ended, possibly rejected
+        // during validation without taking the selection over, and any other
+        // error is a real failure of the selection that is still in memory.
+        const latestRequestId =
+          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey);
         const supersededByNewerRequest =
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId;
+          latestRequestId !== undefined &&
+          latestRequestId !== confirmRequestId &&
+          isStaleSelectionIntentError(error);
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace('accountSelectResult', {
             accountKind: indexedAccount ? 'indexed' : 'others',
@@ -5564,7 +5590,8 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       // joining it would hand the newer caller the older caller's stale
       // rejection and nothing would persist the selection (OK-69471). Run a
       // save of its own instead; mutexSaveToStorage queues it behind the older
-      // one. Automated saves carry no epoch and keep joining either way.
+      // one. Automated saves carry no epoch and keep joining either way; an
+      // explicit save that joins one is handled below.
       const inflightIntentSuperseded =
         existingInflight?.selectionIntentEpoch !== undefined &&
         payload.selectionIntentEpoch !== undefined &&
@@ -5583,7 +5610,27 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             },
           );
         }
-        return existingInflight.promise;
+        if (
+          payload.selectionIntentEpoch === undefined ||
+          existingInflight.selectionIntentEpoch !== undefined
+        ) {
+          return existingInflight.promise;
+        }
+        // An explicit selection is joining an automated save. That save has no
+        // epoch of its own: the background stamps the write when it arrives,
+        // and the intent this caller has just recorded is newer and voids it.
+        // Its stale rejection says nothing about this selection, so run a save
+        // with the caller's own epoch instead of failing the confirm. Joining
+        // stays the default because the automated write normally lands, and a
+        // second write queued behind it would carry an epoch that the
+        // automated write has already moved past.
+        try {
+          return await existingInflight.promise;
+        } catch (error) {
+          if (!isStaleSelectionIntentError(error)) {
+            throw error;
+          }
+        }
       }
       const requestedAt = perfEnabled ? getAccountSelectorPerfTimestamp() : 0;
       const operationId = perfEnabled
@@ -6055,9 +6102,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             throw error;
           });
         if (selectionIntentRejected) {
-          throw new OneKeyLocalError(
-            'Account selector selection intent is stale',
-          );
+          throw createStaleSelectionIntentError();
         }
         return storageOutcome;
       })();
