@@ -5970,6 +5970,74 @@ describe('useAccountSelectorActions', () => {
     );
   });
 
+  it('captures the Home write epoch before waiting on a joined automated Swap save', async () => {
+    // An explicit Swap save that joins an automated one retries on its own
+    // when the automated write is voided. The Home epoch that authorizes the
+    // Swap to Home sync must still be the one from the moment the explicit
+    // save was requested, or a Home choice made during the wait would be
+    // overwritten by the older Swap account.
+    const selectedAccount = createHdSelectedAccount('hd-1--0');
+    const homeSelectedAccount = createHdSelectedAccount('hd-1--1');
+    const automatedSaveGate = createDeferred<void>();
+    let homeWriteIntentEpoch = 7;
+    mockShouldSyncWithHomeSource.mockResolvedValue(true);
+    mockGetSelectedAccountWriteIntentEpoch.mockImplementation(
+      async () => homeWriteIntentEpoch,
+    );
+    mockGetSelectedAccount.mockImplementation(async ({ sceneName }) =>
+      sceneName === EAccountSelectorSceneName.home
+        ? homeSelectedAccount
+        : undefined,
+    );
+    mockSaveSelectedAccount.mockImplementationOnce(async () => {
+      await automatedSaveGate.promise;
+      return { persisted: false, staleSelectionIntent: true };
+    });
+
+    const { store, Wrapper } = createWrapper(EAccountSelectorSceneName.swap);
+    store.set(selectedAccountsAtom(), { 0: selectedAccount });
+    const { result } = renderHook(() => useAccountSelectorActions().current, {
+      wrapper: Wrapper,
+    });
+
+    const automatedSave = result.current.saveToStorage({
+      selectedAccount,
+      sceneName: EAccountSelectorSceneName.swap,
+      num: 0,
+      selectedAccountUpdatedAt: 2000,
+      trigger: 'selection-effect',
+    });
+    await waitFor(() => {
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+    });
+    const explicitSave = result.current.saveToStorage({
+      selectedAccount,
+      sceneName: EAccountSelectorSceneName.swap,
+      num: 0,
+      selectedAccountUpdatedAt: 2000,
+      selectionIntentEpoch: 3,
+      trigger: 'confirm-explicit',
+    });
+    await Promise.resolve();
+    // A Home choice lands while the explicit save waits on the automated one.
+    homeWriteIntentEpoch = 8;
+    automatedSaveGate.resolve(undefined);
+    await expect(automatedSave).rejects.toThrow(/selection intent/i);
+    await explicitSave;
+
+    expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(2);
+    expect(mockSaveSelectedAccountIfWriteIntentCurrent).toHaveBeenCalledTimes(
+      1,
+    );
+    expect(mockSaveSelectedAccountIfWriteIntentCurrent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedWriteIntentEpoch: 7,
+        sceneName: EAccountSelectorSceneName.home,
+        num: 0,
+      }),
+    );
+  });
+
   it('captures the Home write epoch lazily for a newly enabled sync source', async () => {
     const selectedAccount = createHdSelectedAccount('hd-1--0');
     const homeSelectedAccount = createHdSelectedAccount('hd-1--1');

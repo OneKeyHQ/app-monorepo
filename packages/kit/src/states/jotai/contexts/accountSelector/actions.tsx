@@ -5596,6 +5596,25 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         existingInflight?.selectionIntentEpoch !== undefined &&
         payload.selectionIntentEpoch !== undefined &&
         existingInflight.selectionIntentEpoch !== payload.selectionIntentEpoch;
+      // The canonical home-sync source policy currently contains Home/0 and
+      // Swap/0. Home never enters the sync branch below, so only Swap/0 needs
+      // an eager epoch capture. Keeping this off every other selector save
+      // avoids adding a background round-trip to Discover and modal scenes.
+      const maySyncToHome =
+        payload.sceneName === EAccountSelectorSceneName.swap &&
+        payload.num === 0;
+      const captureHomeWriteIntentEpoch = (): Promise<number | undefined> =>
+        maySyncToHome
+          ? backgroundApiProxy.simpleDb.accountSelector.getSelectedAccountWriteIntentEpoch(
+              {
+                sceneName: EAccountSelectorSceneName.home,
+                num: 0,
+              },
+            )
+          : Promise.resolve(undefined);
+      let capturedHomeWriteIntentEpochPromise:
+        | Promise<number | undefined>
+        | undefined;
       if (existingInflight && !inflightIntentSuperseded) {
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace(
@@ -5624,6 +5643,14 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         // stays the default because the automated write normally lands, and a
         // second write queued behind it would carry an epoch that the
         // automated write has already moved past.
+        //
+        // The Home epoch that authorizes a Swap to Home sync belongs to the
+        // moment this save was requested. Capture it before waiting, so a Home
+        // choice made while the joined save is pending still wins over the
+        // retry. The no-op handler only keeps an unused capture from
+        // surfacing as an unhandled rejection when the joined save succeeds.
+        capturedHomeWriteIntentEpochPromise = captureHomeWriteIntentEpoch();
+        void capturedHomeWriteIntentEpochPromise.catch(() => undefined);
         try {
           return await existingInflight.promise;
         } catch (error) {
@@ -5636,21 +5663,8 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       const operationId = perfEnabled
         ? getNextAccountSelectorPerfOperationId()
         : undefined;
-      // The canonical home-sync source policy currently contains Home/0 and
-      // Swap/0. Home never enters the sync branch below, so only Swap/0 needs
-      // an eager epoch capture. Keeping this off every other selector save
-      // avoids adding a background round-trip to Discover and modal scenes.
-      const maySyncToHome =
-        payload.sceneName === EAccountSelectorSceneName.swap &&
-        payload.num === 0;
-      const homeWriteIntentEpochPromise = maySyncToHome
-        ? backgroundApiProxy.simpleDb.accountSelector.getSelectedAccountWriteIntentEpoch(
-            {
-              sceneName: EAccountSelectorSceneName.home,
-              num: 0,
-            },
-          )
-        : Promise.resolve(undefined);
+      const homeWriteIntentEpochPromise =
+        capturedHomeWriteIntentEpochPromise ?? captureHomeWriteIntentEpoch();
       let storageRevisionHandled = false;
       const saveTask = (async () => {
         const homeWriteIntentEpoch = await homeWriteIntentEpochPromise;
