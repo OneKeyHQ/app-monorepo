@@ -12,12 +12,12 @@ import type {
   ISwapTwapLocalOrder,
   ISwapTwapOrderState,
 } from '@onekeyhq/shared/types/swap/twapTypes';
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import ServiceSwap from './ServiceSwap';
 import {
   COMPOSABLE_COW_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
+  buildSwapTwapOrderId,
   computeComposableCowOrderHash,
 } from './swapTwap/swapTwapContract';
 
@@ -114,6 +114,25 @@ function buildServerState(
   };
 }
 
+function buildRemoteOrder(
+  order: ISwapTwapLocalOrder,
+  twapState: ISwapTwapOrderState,
+) {
+  return {
+    cowTwapHash: twapState.singleOrderHash,
+    cowTwapSalt: order.twapSalt,
+    cowTwapStaticInput: order.twapStaticInput,
+    userAddress: order.userAddress,
+    networkId: order.networkId,
+    fromToken: order.fromToken,
+    toToken: order.toToken,
+    fromAmount: order.fromTokenAmount,
+    createdAt: order.createdAt,
+    txId: order.createTxId,
+    twapState,
+  };
+}
+
 function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   const ordersById = new Map(initialOrders.map((item) => [item.id, item]));
   const client = axios.create();
@@ -183,7 +202,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     jest.restoreAllMocks();
   });
 
-  it('sends the verified tuple order hash to /swap/v1/cancel-limit-orders and supports silent fee estimation', async () => {
+  it('sends the list hash to /swap/v1/cancel-twap-orders and supports silent fee estimation', async () => {
     const expectedHash = computeComposableCowOrderHash({
       twapSalt: TWAP_SALT,
       twapStaticInput: '0xdeadbeef',
@@ -209,13 +228,11 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       autoHandleError: false,
     });
     expect(tx).toEqual(validRemoveTx);
-    expect(post).toHaveBeenCalledWith('/swap/v1/cancel-limit-orders', {
+    expect(post).toHaveBeenCalledWith('/swap/v1/cancel-twap-orders', {
       networkId: 'evm--1',
       userAddress: USER_ADDRESS,
       provider: SWAP_TWAP_PROVIDER,
-      orderIds: expectedHash,
-      twapSalt: TWAP_SALT,
-      twapStaticInput: '0xdeadbeef',
+      cowTwapHash: expectedHash,
     });
 
     const apiError = new OneKeyServerApiError({
@@ -230,21 +247,31 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(apiError).toMatchObject({ autoToast: false });
   });
 
-  it('keeps a newly created TWAP order OPEN while its create tx is still pending in mempool', async () => {
-    const order = buildOrder({ createTxStatus: ESwapTxHistoryStatus.PENDING });
+  it('loads TWAP orders from the list and uses each item state', async () => {
+    const state = buildServerState({
+      status: ESwapTwapOrderStatus.OPEN,
+      active: true,
+      parts: buildServerState().parts.map((part) => ({
+        ...part,
+        status: ESwapTwapPartStatus.PENDING,
+      })),
+    });
+    const order = buildOrder({ cowTwapHash: state.singleOrderHash });
     const { service, post } = createService([order]);
     post.mockResolvedValueOnce({
-      data: { code: 0, data: buildServerState() },
+      data: { code: 0, data: [buildRemoteOrder(order, state)] },
     });
-    jest
-      .spyOn(service, 'fetchTxState')
-      .mockResolvedValueOnce({ state: ESwapTxHistoryStatus.PENDING });
 
     const [refreshed] = await service.refreshTwapOrders({
       userAddress: USER_ADDRESS,
     });
 
-    expect(refreshed?.createTxStatus).toBe(ESwapTxHistoryStatus.PENDING);
+    expect(post).toHaveBeenCalledWith('/swap/v1/twap-orders', {
+      userAddress: USER_ADDRESS,
+      networkId: undefined,
+      provider: SWAP_TWAP_PROVIDER,
+    });
+    expect(refreshed?.cowTwapHash).toBe(state.singleOrderHash);
     expect(refreshed?.lastState?.status).toBe(ESwapTwapOrderStatus.OPEN);
     expect(refreshed?.lastState?.parts.map((part) => part.status)).toEqual([
       ESwapTwapPartStatus.PENDING,
@@ -252,14 +279,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ]);
   });
 
-  it('self-heals an order that was falsely saved as cancelled before its create tx mined on-chain', async () => {
-    const poisonedOrder = buildOrder({
-      lastState: buildServerState({
-        active: false,
-        status: ESwapTwapOrderStatus.CANCELLED,
-      }),
-    });
-    const { service, post } = createService([poisonedOrder]);
+  it('uses the active status returned on the list item', async () => {
     const activeState = buildServerState({
       active: true,
       status: ESwapTwapOrderStatus.OPEN,
@@ -269,8 +289,10 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
           idx === 0 ? ESwapTwapPartStatus.OPEN : ESwapTwapPartStatus.PENDING,
       })),
     });
+    const order = buildOrder({ cowTwapHash: activeState.singleOrderHash });
+    const { service, post } = createService([order]);
     post.mockResolvedValueOnce({
-      data: { code: 0, data: activeState },
+      data: { code: 0, data: [buildRemoteOrder(order, activeState)] },
     });
 
     const [recovered] = await service.refreshTwapOrders({
@@ -279,39 +301,55 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
 
     expect(post).toHaveBeenCalledTimes(1);
     expect(recovered?.everActiveOnChain).toBe(true);
-    expect(recovered?.createTxStatus).toBe(ESwapTxHistoryStatus.SUCCESS);
     expect(recovered?.lastState?.status).toBe(ESwapTwapOrderStatus.OPEN);
   });
 
-  it('preserves cancelled status when the user explicitly sent cancelTxId or createTx failed on-chain', async () => {
-    const userCancelledOrder = buildOrder({
-      cancelTxId: CANCEL_TX_ID,
-      everActiveOnChain: true,
+  it('returns cancelled status from the list for every order', async () => {
+    const firstState = buildServerState();
+    const secondState = buildServerState({
+      singleOrderHash: `0x${'99'.repeat(32)}`,
     });
-    const revertedCreateOrder = buildOrder({
+    const firstOrder = buildOrder({
+      id: buildSwapTwapOrderId({
+        networkId: 'evm--1',
+        userAddress: USER_ADDRESS,
+        singleOrderHash: firstState.singleOrderHash,
+      }),
+      cancelTxId: CANCEL_TX_ID,
+      cowTwapHash: firstState.singleOrderHash,
+    });
+    const secondOrder = buildOrder({
       id: `0x${'99'.repeat(32)}`,
       twapSalt: `0x${'99'.repeat(32)}`,
+      cowTwapHash: secondState.singleOrderHash,
     });
-    const { service, post } = createService([
-      userCancelledOrder,
-      revertedCreateOrder,
-    ]);
+    const { service, post } = createService([firstOrder, secondOrder]);
     post.mockResolvedValue({
-      data: { code: 0, data: buildServerState() },
+      data: {
+        code: 0,
+        data: [
+          buildRemoteOrder(firstOrder, firstState),
+          buildRemoteOrder(secondOrder, secondState),
+        ],
+      },
     });
-    jest
-      .spyOn(service, 'fetchTxState')
-      .mockResolvedValueOnce({ state: ESwapTxHistoryStatus.FAILED });
 
     const refreshed = await service.refreshTwapOrders({
       userAddress: USER_ADDRESS,
     });
 
-    const first = refreshed.find((item) => item.id === userCancelledOrder.id);
-    const second = refreshed.find((item) => item.id === revertedCreateOrder.id);
-    expect(first?.lastState?.status).toBe(ESwapTwapOrderStatus.CANCELLED);
-    expect(second?.createTxStatus).toBe(ESwapTxHistoryStatus.FAILED);
-    expect(second?.lastState?.status).toBe(ESwapTwapOrderStatus.CANCELLED);
+    expect(
+      refreshed.find((item) => item.cowTwapHash === firstState.singleOrderHash)
+        ?.lastState?.status,
+    ).toBe(ESwapTwapOrderStatus.CANCELLED);
+    expect(
+      refreshed.find((item) => item.cowTwapHash === secondState.singleOrderHash)
+        ?.lastState?.status,
+    ).toBe(ESwapTwapOrderStatus.CANCELLED);
+    expect(
+      refreshed.find((item) => item.cowTwapHash === firstState.singleOrderHash)
+        ?.cancelTxId,
+    ).toBe(CANCEL_TX_ID);
   });
 
   it('rejects remove calldata whose decoded hash does not match the selected order tuple hash', async () => {
@@ -416,7 +454,19 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   });
 
   it('does not overwrite a newly written cancelTxId when an earlier refresh finishes', async () => {
-    const order = buildOrder({ cancelTxId: undefined });
+    const state = buildServerState({
+      active: true,
+      status: ESwapTwapOrderStatus.OPEN,
+    });
+    const orderId = buildSwapTwapOrderId({
+      networkId: 'evm--1',
+      userAddress: USER_ADDRESS,
+      singleOrderHash: state.singleOrderHash,
+    });
+    const order = buildOrder({
+      id: orderId,
+      cowTwapHash: state.singleOrderHash,
+    });
     const { service, post, ordersById } = createService([order]);
     let resolveState!: (value: unknown) => void;
     post.mockImplementationOnce(
@@ -431,30 +481,24 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     });
     await Promise.resolve();
 
-    // User cancels order while refresh is still waiting on HTTP.
     await service.markTwapOrderCancelSent({
-      orderId: order.id,
+      orderId,
       cancelTxId: CANCEL_TX_ID,
     });
-    jest
-      .spyOn(service, 'fetchTxState')
-      .mockResolvedValue({ state: ESwapTxHistoryStatus.PENDING });
 
     resolveState({
       data: {
         code: 0,
-        data: buildServerState({
-          active: true,
-          status: ESwapTwapOrderStatus.OPEN,
-        }),
+        data: [buildRemoteOrder(order, state)],
       },
     });
-    await refreshPromise;
+    const refreshed = await refreshPromise;
 
-    expect(ordersById.get(order.id)?.cancelTxId).toBe(CANCEL_TX_ID);
+    expect(ordersById.get(orderId)?.cancelTxId).toBe(CANCEL_TX_ID);
+    expect(refreshed[0]?.cancelTxId).toBe(CANCEL_TX_ID);
   });
 
-  it('includes committed allowance of other open TWAP orders and pins spender to CoW VaultRelayer', async () => {
+  it('includes committed allowance of other open TWAP orders and uses the Poller spender', async () => {
     const existingOpenOrder = buildOrder({
       id: 'evm--1:user:order1',
       fromTokenAmount: '100',
@@ -470,7 +514,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     });
 
     expect(res).toEqual({
-      spender: '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110',
+      spender: '0xd8088f0d57dB91AC6404FB3a9723A890100a6bB3',
       retainedAmount: '100',
       requiredAmount: '200',
     });

@@ -183,6 +183,29 @@ export function isSwapTwapOrderEnded(status?: ESwapTwapOrderStatus) {
   return Boolean(status && status !== ESwapTwapOrderStatus.OPEN);
 }
 
+// A local record CoW never indexed, after every window has passed. It was
+// never posted, so it does not belong in the open list or the history.
+export function shouldListSwapTwapOrder(order: ISwapTwapLocalOrder) {
+  const state = order.lastState;
+  if (!state || order.everActiveOnChain || state.active === true) {
+    return true;
+  }
+  if (state.filledParts > 0) {
+    return true;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!state.endTime || nowSec < state.endTime) {
+    return true;
+  }
+  return state.parts.some(
+    (part) =>
+      Boolean(part.orderUid) ||
+      part.status === ESwapTwapPartStatus.OPEN ||
+      part.status === ESwapTwapPartStatus.FILLED ||
+      part.status === ESwapTwapPartStatus.PENDING,
+  );
+}
+
 export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
   const skippedParts = state.parts.filter(
     (part) => part.status === ESwapTwapPartStatus.SKIPPED,

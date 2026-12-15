@@ -4,6 +4,11 @@ import type { ESwapTxHistoryStatus, IQuoteTip, ISwapToken } from './types';
 export const SWAP_TWAP_PROVIDER = 'TwapCow';
 export const COW_VAULT_RELAYER_ADDRESS =
   '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110';
+// Same CREATE2 address on every chain. The EOA approves this contract;
+// the derived CoW Shed approves the Vault Relayer.
+// https://github.com/cowprotocol/composable-cow#deployed-contracts
+export const COMPOSABLE_COW_POLLER_ADDRESS =
+  '0xd8088f0d57dB91AC6404FB3a9723A890100a6bB3';
 
 // The server rejects schedules outside these bounds (ExchangeQuoteDTO).
 export const SWAP_TWAP_MIN_PARTS = 2;
@@ -126,7 +131,7 @@ export interface ISwapTwapOrderTokenInfo {
   logoURI?: string;
 }
 
-// `/swap/v1/twap-order-state` part item (amounts in atoms, times in seconds).
+// Part item on a `/swap/v1/twap-orders` list row (amounts in atoms, times in seconds).
 export interface ISwapTwapOrderPart {
   index: number;
   validFrom: number;
@@ -162,9 +167,8 @@ export interface ISwapTwapOrderState {
   parts: ISwapTwapOrderPart[];
 }
 
-// Locally persisted TWAP order. The server has no order list endpoint, so the
-// salt and static input returned by build-tx are the only way to query or
-// remove the order later.
+// Locally persisted TWAP order. The server list is the cross-device source.
+// cowTwapHash is the conditional order hash used to cancel.
 export interface ISwapTwapLocalOrder {
   id: string;
   networkId: string;
@@ -172,6 +176,7 @@ export interface ISwapTwapLocalOrder {
   accountId?: string;
   twapSalt: string;
   twapStaticInput: string;
+  cowTwapHash?: string;
   createTxId: string;
   createdAt: number;
   fromToken: ISwapToken;

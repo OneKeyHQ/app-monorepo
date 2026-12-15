@@ -33,7 +33,7 @@ import {
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
-import { COW_VAULT_RELAYER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapEvmTx,
   ISwapTwapLocalOrder,
@@ -106,7 +106,7 @@ function TwapCancelDialogContent({
     () => resolveTwapEffectiveOrderState(order),
     [order],
   );
-  const spenderAddress = COW_VAULT_RELAYER_ADDRESS;
+  const spenderAddress = order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
   const providerLogoUri = order.providerLogo || COW_SWAP_DEFAULT_LOGO_URI;
   const progress = useMemo(
     () => getSwapTwapOrderProgress(effectiveState),

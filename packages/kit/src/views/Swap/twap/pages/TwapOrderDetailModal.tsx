@@ -47,7 +47,7 @@ import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import {
-  COW_VAULT_RELAYER_ADDRESS,
+  COMPOSABLE_COW_POLLER_ADDRESS,
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
 } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -208,7 +208,8 @@ function TwapOrderDetailContent({
             : backgroundApiProxy.serviceSwap.fetchApproveAllowanceForDisplay({
                 networkId: currentOrder.networkId,
                 tokenAddress: currentOrder.fromToken.contractAddress,
-                spenderAddress: COW_VAULT_RELAYER_ADDRESS,
+                spenderAddress:
+                  currentOrder.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS,
                 walletAddress: currentOrder.userAddress,
                 accountId: resolvedAccountId || undefined,
                 amount: '0',

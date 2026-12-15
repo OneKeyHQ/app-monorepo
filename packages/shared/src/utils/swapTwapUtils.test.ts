@@ -15,10 +15,14 @@ import {
   getSwapTwapTradeAgainPrefill,
   isSwapTwapOrderEnded,
   parseSwapTwapQuote,
+  shouldListSwapTwapOrder,
   validateSwapTwapForm,
 } from './swapTwapUtils';
 
-import type { ISwapTwapOrderState } from '../../types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
+} from '../../types/swap/twapTypes';
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -405,5 +409,42 @@ describe('swapTwapUtils', () => {
       fromTokenAmount: '120000',
       numberOfParts: 6,
     });
+  });
+
+  test('hides a finished order CoW never indexed', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const order = {
+      everActiveOnChain: false,
+      lastState: {
+        active: null,
+        status: ESwapTwapOrderStatus.OPEN,
+        filledParts: 0,
+        endTime: now - 60,
+        parts: [
+          {
+            orderUid: '',
+            status: ESwapTwapPartStatus.SKIPPED,
+            reason: ESwapTwapPartSkipReason.NOT_POSTED,
+          },
+        ],
+      },
+    } as ISwapTwapLocalOrder;
+    expect(shouldListSwapTwapOrder(order)).toBe(false);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        lastState: {
+          ...order.lastState,
+          endTime: now + 3600,
+          parts: [{ orderUid: '', status: ESwapTwapPartStatus.PENDING }],
+        },
+      } as ISwapTwapLocalOrder),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        everActiveOnChain: true,
+      }),
+    ).toBe(true);
   });
 });

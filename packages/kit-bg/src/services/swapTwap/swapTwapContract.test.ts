@@ -1,7 +1,12 @@
 import { Interface, defaultAbiCoder } from '@ethersproject/abi';
+import { MaxUint256 } from '@ethersproject/constants';
+
+import { COW_VAULT_RELAYER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import {
   COMPOSABLE_COW_ADDRESS,
+  COMPOSABLE_COW_POLLER_ADDRESS,
+  COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
   EVM_NATIVE_TOKEN_ADDRESS,
   assertTwapCreateTxMatchesQuote,
@@ -16,6 +21,19 @@ import {
 const iface = new Interface([
   'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
   'function remove(bytes32 singleOrderHash)',
+]);
+const shedIface = new Interface([
+  'function executeOwnHooks((address target, uint256 value, bytes callData, bool allowFailure, bool isDelegateCall)[] calls)',
+  'function trustedExecuteHooks((address target, uint256 value, bytes callData, bool allowFailure, bool isDelegateCall)[] calls)',
+]);
+const registerIface = new Interface([
+  'function registerFromShed((address handler, uint96 authEpoch, address funder, address owner, bytes32 salt, bytes staticInput) schedule) returns (bytes32)',
+]);
+const revokeIface = new Interface([
+  'function revokeFromShed(address handler, address funder, address owner, bytes32 salt, uint96 authEpoch) returns (bytes32)',
+]);
+const approveIface = new Interface([
+  'function approve(address spender, uint256 amount) returns (bool)',
 ]);
 
 const SELL = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
@@ -103,6 +121,69 @@ describe('swapTwapContract', () => {
     ).not.toThrow();
   });
 
+  test('accepts a shed bundle whose inner create matches the quote', () => {
+    const staticInput = encodeStaticInput();
+    const calls = [
+      {
+        target: COMPOSABLE_COW_POLLER_ADDRESS,
+        value: 0,
+        callData: registerIface.encodeFunctionData('registerFromShed', [
+          {
+            handler: COW_TWAP_HANDLER_ADDRESS,
+            authEpoch: 0,
+            funder: USER,
+            owner: '0x3333333333333333333333333333333333333333',
+            salt: SALT,
+            staticInput,
+          },
+        ]),
+        allowFailure: false,
+        isDelegateCall: false,
+      },
+      {
+        target: SELL,
+        value: 0,
+        callData: approveIface.encodeFunctionData('approve', [
+          COW_VAULT_RELAYER_ADDRESS,
+          0,
+        ]),
+        allowFailure: false,
+        isDelegateCall: false,
+      },
+      {
+        target: SELL,
+        value: 0,
+        callData: approveIface.encodeFunctionData('approve', [
+          COW_VAULT_RELAYER_ADDRESS,
+          MaxUint256,
+        ]),
+        allowFailure: false,
+        isDelegateCall: false,
+      },
+      {
+        target: COMPOSABLE_COW_ADDRESS,
+        value: 0,
+        callData: iface.encodeFunctionData('create', [
+          { handler: COW_TWAP_HANDLER_ADDRESS, salt: SALT, staticInput },
+          true,
+        ]),
+        allowFailure: false,
+        isDelegateCall: false,
+      },
+    ];
+    expect(() =>
+      assertTwapCreateTxMatchesQuote({
+        ...baseParams,
+        twapStaticInput: staticInput,
+        tx: {
+          to: COW_SHED_FACTORY_ADDRESS,
+          value: '0',
+          data: shedIface.encodeFunctionData('executeOwnHooks', [calls]),
+        },
+      }),
+    ).not.toThrow();
+  });
+
   test('accepts native buy token encoded as EVM native sentinel', () => {
     const staticInput = encodeStaticInput({
       buyToken: EVM_NATIVE_TOKEN_ADDRESS,
@@ -187,6 +268,60 @@ describe('swapTwapContract', () => {
       ),
     ).toThrow('order hash mismatch');
     expect(() =>
+      assertTwapRemoveTx(
+        {
+          to: '0x3333333333333333333333333333333333333333',
+          value: '0',
+          data: shedIface.encodeFunctionData('trustedExecuteHooks', [
+            [
+              {
+                target: COMPOSABLE_COW_ADDRESS,
+                value: 0,
+                callData: data,
+                allowFailure: false,
+                isDelegateCall: false,
+              },
+            ],
+          ]),
+        },
+        expectedHash,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertTwapRemoveTx(
+        {
+          to: '0x3333333333333333333333333333333333333333',
+          value: '0',
+          data: shedIface.encodeFunctionData('trustedExecuteHooks', [
+            [
+              {
+                target: COMPOSABLE_COW_POLLER_ADDRESS,
+                value: 0,
+                callData: revokeIface.encodeFunctionData('revokeFromShed', [
+                  COW_TWAP_HANDLER_ADDRESS,
+                  USER,
+                  '0x3333333333333333333333333333333333333333',
+                  SALT,
+                  0,
+                ]),
+                allowFailure: false,
+                isDelegateCall: false,
+              },
+              {
+                target: COMPOSABLE_COW_ADDRESS,
+                value: 0,
+                callData: data,
+                allowFailure: false,
+                isDelegateCall: false,
+              },
+            ],
+          ]),
+        },
+        expectedHash,
+        { funder: USER, salt: SALT },
+      ),
+    ).not.toThrow();
+    expect(() =>
       assertTwapRemoveTx({ to: USER, value: '0', data }, expectedHash),
     ).toThrow('unexpected contract');
     expect(() =>
@@ -203,8 +338,20 @@ describe('swapTwapContract', () => {
 
   test('validates verified spender, native wrapper, sell total, and full order id', () => {
     expect(resolveVerifiedTwapSpender('evm--1')).toBe(
-      '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110',
+      '0xd8088f0d57dB91AC6404FB3a9723A890100a6bB3',
     );
+    expect(
+      resolveVerifiedTwapSpender(
+        'evm--1',
+        '0xd8088f0d57db91ac6404fb3a9723a890100a6bb3',
+      ),
+    ).toBe('0xd8088f0d57dB91AC6404FB3a9723A890100a6bB3');
+    expect(
+      resolveVerifiedTwapSpender(
+        'evm--1',
+        '0xC92E8bdf79f0507f65a392b0ab4667716BFE0110',
+      ),
+    ).toBe('0xC92E8bdf79f0507f65a392b0ab4667716BFE0110');
     expect(() => resolveVerifiedTwapSpender('evm--1', USER)).toThrow(
       'unexpected spender',
     );
