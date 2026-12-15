@@ -550,6 +550,7 @@ function PerpPositionsList({
         singleLineHeaders
         listViewDebugRenderTrackerProps={listViewDebugRenderTrackerProps}
         disableListScroll={disableListScroll}
+        inlineBatch={{ key: accountScopedAddress, rowHeight: 247 }}
         currentListPage={currentListPage}
         setCurrentListPage={setCurrentListPage}
         enablePagination={!isMobile}
