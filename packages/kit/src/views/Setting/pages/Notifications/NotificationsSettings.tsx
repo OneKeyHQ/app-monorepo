@@ -45,22 +45,33 @@ import {
   NotificationHelperCtaButton,
   useNotificationHelperCta,
 } from '../../components/NotificationsTestButton';
+import { logSettingValueChanged } from '../Tab/settingsAnalytics';
 import { SETTINGS_PAGE_BODY_INSET_X } from '../Tab/settingsSurface';
 
 import { NotificationSwitchRow } from './NotificationSettingRows';
-import {
-  formatDraftCopy,
-  useNotificationSettingsDraftCopy,
-} from './notificationSettingsDraftCopy';
 import { useNotificationPushSettings } from './useNotificationPushSettings';
 
 type ICategorySwitchKey = Exclude<INotificationPushToggleKey, 'pushEnabled'>;
+
+// `settingValueChanged` item ids, kebab-case like the rest of Settings.
+const SWITCH_ANALYTICS_IDS: Record<INotificationPushToggleKey, string> = {
+  pushEnabled: 'notifications-master',
+  accountActivityPushEnabled: 'notifications-wallet-activity',
+  perpsEnabled: 'notifications-perps',
+  referralEnabled: 'notifications-referral',
+  serviceNotificationEnabled: 'notifications-service',
+  priceAlertsEnabled: 'notifications-price-alerts',
+  announcementEnabled: 'notifications-announcements',
+  marketUpdatesEnabled: 'notifications-market-updates',
+  campaignsEnabled: 'notifications-campaigns',
+  dailyUpdateEnabled: 'notifications-marketing',
+};
 
 function NotificationGroupHeader({ title }: { title: string }) {
   return <SectionList.SectionHeader title={title} bg="transparent" />;
 }
 
-function NotificationsSettingsHelper({ description }: { description: string }) {
+function NotificationsSettingsHelper() {
   const intl = useIntl();
   const cta = useNotificationHelperCta();
   let titleId = ETranslations.notifications_settings_helper_title;
@@ -83,10 +94,9 @@ function NotificationsSettingsHelper({ description }: { description: string }) {
       </XStack>
       <Stack gap="$1.5">
         <SizableText maxWidth="$96" size="$bodyMd" color="$textSubdued">
-          {description ||
-            intl.formatMessage({
-              id: ETranslations.notifications_test_message_desc,
-            })}
+          {intl.formatMessage({
+            id: ETranslations.notifications_test_message_desc,
+          })}
         </SizableText>
         <NotificationsHelpCenterInstruction size="$bodySm" />
       </Stack>
@@ -97,7 +107,6 @@ function NotificationsSettingsHelper({ description }: { description: string }) {
 export default function NotificationsSettings() {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const copy = useNotificationSettingsDraftCopy();
   const { settings, updateSettings, isPrimeActive, isOneKeyIdLoggedIn } =
     useNotificationPushSettings();
   const [devAppSettings] = useDevSettingsPersistAtom();
@@ -127,13 +136,21 @@ export default function NotificationsSettings() {
   const isMasterOn = !!shownSettings?.pushEnabled;
   const isCategoryDisabled = !isLoading && !isMasterOn;
 
-  const isOn = (key: ICategorySwitchKey) => !!shownSettings?.[key];
+  const isOn = (key: INotificationPushToggleKey) => !!shownSettings?.[key];
+  const setSwitch = (key: INotificationPushToggleKey, checked: boolean) => {
+    logSettingValueChanged({
+      itemId: SWITCH_ANALYTICS_IDS[key],
+      from: String(isOn(key)),
+      to: String(checked),
+    });
+    updateSettings({ [key]: checked });
+  };
   const switchRowProps = (key: ICategorySwitchKey) => ({
     testID: `notifications-${key}-switch`,
     isLoading,
     disabled: isCategoryDisabled,
     value: isOn(key),
-    onChange: (checked: boolean) => updateSettings({ [key]: checked }),
+    onChange: (checked: boolean) => setSwitch(key, checked),
   });
 
   const accountLimit =
@@ -143,10 +160,13 @@ export default function NotificationsSettings() {
   const notificationAccountsDesc =
     !isPrimeActive &&
     accountLimit < NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT
-      ? formatDraftCopy(copy.notificationAccountsPrimeHint, {
-          primeCount: NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT,
-        })
-      : copy.notificationAccountsDesc;
+      ? intl.formatMessage(
+          { id: ETranslations.notification_settings_accounts_prime__desc },
+          { count: NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT },
+        )
+      : intl.formatMessage({
+          id: ETranslations.notification_settings_accounts__desc,
+        });
   // Manual pushes (announcements, marketing) are not sent to the extension.
   const showBroadcasts = !platformEnv.isExtension;
 
@@ -161,11 +181,13 @@ export default function NotificationsSettings() {
           title={intl.formatMessage({
             id: ETranslations.notifications_notifications_switch_label,
           })}
-          description={copy.masterDesc}
+          description={intl.formatMessage({
+            id: ETranslations.notification_settings_master__desc,
+          })}
           isLoading={isLoading}
           value={isMasterOn}
           onChange={async (checked) => {
-            updateSettings({ pushEnabled: checked });
+            setSwitch('pushEnabled', checked);
             if (checked) {
               const permission =
                 await backgroundApiProxy.serviceNotification.getPermission();
@@ -200,10 +222,14 @@ export default function NotificationsSettings() {
         />
         <NotificationSwitchRow
           {...switchRowProps('accountActivityPushEnabled')}
-          title={copy.walletActivity}
+          title={intl.formatMessage({
+            id: ETranslations.notification_settings_wallet_activity__title,
+          })}
           description={
             isCategoryServer
-              ? copy.walletActivityDesc
+              ? intl.formatMessage({
+                  id: ETranslations.notification_settings_wallet_activity__desc,
+                })
               : intl.formatMessage({
                   id: ETranslations.notifications_notifications_account_activity_desc,
                 })
@@ -212,7 +238,9 @@ export default function NotificationsSettings() {
         {isLoading || isOn('accountActivityPushEnabled') ? (
           <ListItem
             testID="notifications-manage-accounts"
-            title={copy.notificationAccounts}
+            title={intl.formatMessage({
+              id: ETranslations.notification_accounts__action,
+            })}
             subtitle={notificationAccountsDesc}
             subtitleProps={{ maxWidth: '$96' }}
             drillIn
@@ -223,10 +251,7 @@ export default function NotificationsSettings() {
           >
             {enabledAccountCount === undefined ? null : (
               <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
-                {formatDraftCopy(copy.accountCount, {
-                  enabled: enabledAccountCount,
-                  max: accountLimit,
-                })}
+                {`${enabledAccountCount}/${accountLimit}`}
               </SizableText>
             )}
           </ListItem>
@@ -234,33 +259,49 @@ export default function NotificationsSettings() {
         <NotificationSwitchRow
           {...switchRowProps('perpsEnabled')}
           title={intl.formatMessage({ id: ETranslations.global_perps_trading })}
-          description={copy.perpsDesc}
+          description={intl.formatMessage({
+            id: ETranslations.notification_settings_perps__desc,
+          })}
         />
         {/* Referral rewards follow the OneKey ID, so there is nothing to
             receive before signing in. */}
         {isCategoryServer && isOneKeyIdLoggedIn ? (
           <NotificationSwitchRow
             {...switchRowProps('referralEnabled')}
-            title={copy.referral}
-            description={copy.referralDesc}
+            title={intl.formatMessage({
+              id: ETranslations.notification_settings_referral__title,
+            })}
+            description={intl.formatMessage({
+              id: ETranslations.notification_settings_referral__desc,
+            })}
           />
         ) : null}
         {isCategoryServer ? (
           <NotificationSwitchRow
             {...switchRowProps('serviceNotificationEnabled')}
-            title={copy.service}
-            description={copy.serviceDesc}
+            title={intl.formatMessage({
+              id: ETranslations.notification_settings_service__title,
+            })}
+            description={intl.formatMessage({
+              id: ETranslations.notification_settings_service__desc,
+            })}
           />
         ) : null}
 
         <Divider m="$5" />
 
         {/* Market and OneKey broadcasts; matches the Alerts & updates tab */}
-        <NotificationGroupHeader title={copy.alertsGroup} />
+        <NotificationGroupHeader
+          title={intl.formatMessage({
+            id: ETranslations.alerts_and_updates__action,
+          })}
+        />
         <NotificationSwitchRow
           {...switchRowProps('priceAlertsEnabled')}
           title={intl.formatMessage({ id: ETranslations.global_price_alerts })}
-          description={copy.priceAlertsDesc}
+          description={intl.formatMessage({
+            id: ETranslations.notification_settings_price_alerts__desc,
+          })}
         />
         {showBroadcasts ? (
           <NotificationSwitchRow
@@ -268,35 +309,49 @@ export default function NotificationsSettings() {
             title={intl.formatMessage({
               id: ETranslations.global_important_announcement,
             })}
-            description={copy.announcementsDesc}
+            description={intl.formatMessage({
+              id: ETranslations.notification_settings_announcements__desc,
+            })}
           />
         ) : null}
         {showBroadcasts && isCategoryServer ? (
           <>
             <NotificationSwitchRow
               {...switchRowProps('marketUpdatesEnabled')}
-              title={copy.marketUpdates}
-              description={copy.marketUpdatesDesc}
+              title={intl.formatMessage({
+                id: ETranslations.notification_settings_market_updates__title,
+              })}
+              description={intl.formatMessage({
+                id: ETranslations.notification_settings_market_updates__desc,
+              })}
             />
             <NotificationSwitchRow
               {...switchRowProps('campaignsEnabled')}
-              title={copy.campaigns}
-              description={copy.campaignsDesc}
+              title={intl.formatMessage({
+                id: ETranslations.notification_settings_campaigns__title,
+              })}
+              description={intl.formatMessage({
+                id: ETranslations.notification_settings_campaigns__desc,
+              })}
             />
           </>
         ) : null}
         {showBroadcasts && !isCategoryServer ? (
           <NotificationSwitchRow
             {...switchRowProps('dailyUpdateEnabled')}
-            title={copy.marketingLegacy}
-            description={copy.marketingLegacyDesc}
+            title={intl.formatMessage({
+              id: ETranslations.notification_settings_marketing__title,
+            })}
+            description={intl.formatMessage({
+              id: ETranslations.notification_settings_marketing__desc,
+            })}
           />
         ) : null}
 
         {isMasterOn ? (
           <>
             <Divider m="$5" />
-            <NotificationsSettingsHelper description={copy.previewDesc} />
+            <NotificationsSettingsHelper />
           </>
         ) : null}
 

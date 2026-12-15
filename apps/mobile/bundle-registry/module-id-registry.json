@@ -27768,7 +27768,6 @@
     "packages/kit/src/views/Setting/pages/Notifications/ManageAccountActivity.tsx": 10451,
     "packages/kit/src/views/Setting/pages/Notifications/NotificationSettingRows.tsx": 12512,
     "packages/kit/src/views/Setting/pages/Notifications/NotificationsSettings.tsx": 21544,
-    "packages/kit/src/views/Setting/pages/Notifications/notificationSettingsDraftCopy.ts": 13684,
     "packages/kit/src/views/Setting/pages/Notifications/useNotificationPushSettings.ts": 4442,
     "packages/kit/src/views/Setting/pages/OfficialChannels/index.tsx": 24423,
     "packages/kit/src/views/Setting/pages/OneKeyId/KeylessWalletPage.tsx": 23518,

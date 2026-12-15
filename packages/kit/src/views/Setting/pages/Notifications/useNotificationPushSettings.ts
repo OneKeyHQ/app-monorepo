@@ -38,6 +38,9 @@ let pendingPatch: INotificationPushSettingsPatch | undefined;
 let pendingWhole: INotificationPushSettings | undefined;
 let isSaving = false;
 let mutationVersion = 0;
+// Bumped on every identity change, so a save or reload started for an earlier
+// session of the same identity cannot touch the current one.
+let identityEpoch = 0;
 
 function setState(next: INotificationSettingsState) {
   state = next;
@@ -64,11 +67,23 @@ function applyServerSettings(
   setState({ identityKey, settings: next });
 }
 
+// What the page shows while edits are still queued: the confirmed settings
+// plus those edits.
+function withPendingEdits(settings: INotificationPushSettings) {
+  if (pendingWhole) {
+    return pendingWhole;
+  }
+  return pendingPatch
+    ? buildNextNotificationSettings(settings, pendingPatch)
+    : settings;
+}
+
 async function saveSettings() {
   const { identityKey } = state;
   if (!identityKey || isSaving || !hasPendingSave()) {
     return;
   }
+  const epoch = identityEpoch;
   isSaving = true;
   const patchToSave = pendingPatch;
   const wholeToSave = pendingWhole;
@@ -88,20 +103,30 @@ async function saveSettings() {
         );
     }
     isSaving = false;
+    if (epoch !== identityEpoch) {
+      return;
+    }
     if (hasPendingSave()) {
+      // Keep the saved result as the rollback point for the queued edits.
+      if (updated) {
+        confirmedSettings = updated;
+      }
       void saveSettings();
     } else {
       applyServerSettings(identityKey, updated);
     }
-  } catch (e) {
+  } catch {
+    // The service already shows the error toast.
     isSaving = false;
-    if (state.identityKey === identityKey && confirmedSettings) {
-      setState({ identityKey, settings: confirmedSettings });
+    if (epoch !== identityEpoch) {
+      return;
+    }
+    if (confirmedSettings) {
+      setState({ identityKey, settings: withPendingEdits(confirmedSettings) });
     }
     if (hasPendingSave()) {
       void saveSettings();
     }
-    throw e;
   }
 }
 
@@ -115,8 +140,14 @@ const scheduleSave = debounce(
 
 async function reloadSettings(identityKey: string) {
   const requestVersion = mutationVersion;
-  const settings =
-    await backgroundApiProxy.serviceNotification.fetchServerNotificationSettings();
+  let settings: INotificationPushSettings | undefined;
+  try {
+    settings =
+      await backgroundApiProxy.serviceNotification.fetchServerNotificationSettings();
+  } catch {
+    // The service already shows the error toast.
+    return;
+  }
   if (requestVersion !== mutationVersion) {
     return;
   }
@@ -131,6 +162,7 @@ function activateIdentity(identityKey: string | undefined) {
     pendingWhole = undefined;
     confirmedSettings = undefined;
     mutationVersion += 1;
+    identityEpoch += 1;
     setState({ identityKey, settings: undefined });
   } else if (hasPendingSave() || isSaving) {
     return;
@@ -194,11 +226,16 @@ export function useNotificationPushSettings() {
     primePersistAtom.primeSubscription?.isActive,
   ]);
 
+  const isOneKeyIdLoggedIn = Boolean(
+    primePersistAtom.isLoggedIn && primePersistAtom.isLoggedInOnServer,
+  );
   return {
     settings:
       snapshot.identityKey === identityKey ? snapshot.settings : undefined,
     updateSettings,
-    isPrimeActive: !!primePersistAtom.primeSubscription?.isActive,
-    isOneKeyIdLoggedIn: !!primePersistAtom.isLoggedIn,
+    isPrimeActive: Boolean(
+      isOneKeyIdLoggedIn && primePersistAtom.primeSubscription?.isActive,
+    ),
+    isOneKeyIdLoggedIn,
   };
 }
