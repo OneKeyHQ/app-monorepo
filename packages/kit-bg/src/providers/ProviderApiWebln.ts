@@ -1,6 +1,7 @@
 import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
 import BigNumber from 'bignumber.js';
+import { pick } from 'lodash';
 
 import {
   backgroundClass,
@@ -115,16 +116,12 @@ class ProviderApiWebln extends ProviderApiBase {
     request: IJsBridgeMessagePayload,
   ): IJsBridgeMessagePayload {
     const data = request.data as { method?: unknown; id?: unknown } | undefined;
-    const sanitizedData =
-      data && typeof data === 'object'
-        ? {
-            method: data.method,
-            ...(data.id !== undefined ? { id: data.id } : {}),
-          }
-        : undefined;
     return {
       ...request,
-      data: sanitizedData,
+      data:
+        data && typeof data === 'object'
+          ? pick(data, ['method', 'id'])
+          : undefined,
     };
   }
 
@@ -136,8 +133,18 @@ class ProviderApiWebln extends ProviderApiBase {
       await this._getAccountsInfo(request)
     )[0];
     try {
-      const params = (request.data as IJsonRpcRequest)
-        ?.params as IRequestInvoiceArgs;
+      const params = pick(
+        (request.data as IJsonRpcRequest)?.params as
+          | IRequestInvoiceArgs
+          | undefined,
+        [
+          'amount',
+          'defaultAmount',
+          'minimumAmount',
+          'maximumAmount',
+          'defaultMemo',
+        ],
+      );
       const { paymentRequest, paymentHash } =
         (await this.backgroundApi.serviceDApp.openModal({
           request: sanitizedRequest,
@@ -145,11 +152,7 @@ class ProviderApiWebln extends ProviderApiBase {
             EModalRoutes.DAppConnectionModal,
             EDAppConnectionModal.MakeInvoice,
           ],
-          params: {
-            ...params,
-            accountId,
-            networkId,
-          },
+          params: { ...params, accountId, networkId },
         })) as IRequestInvoiceResponse;
       return { paymentRequest, paymentHash, rHash: paymentHash };
     } catch (e) {

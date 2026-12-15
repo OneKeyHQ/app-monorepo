@@ -51,7 +51,7 @@ function setup(networkId = getNetworkIdsMap().lightning) {
       },
     },
   });
-  const call = (method: string, params?: string) =>
+  const call = (method: string, params?: unknown) =>
     provider.handleMethods({
       origin: 'https://merchant.example',
       scope: IInjectedProviderNames.webln,
@@ -122,6 +122,47 @@ describe('WebLN payment methods', () => {
           paymentRequest: TESTNET_INVOICE,
           networkId: getNetworkIdsMap().tlightning,
         }),
+      }),
+    );
+  });
+
+  it('forwards only allowlisted IRequestInvoiceArgs fields on makeInvoice', async () => {
+    const { call, openModal } = setup();
+    openModal.mockResolvedValueOnce({
+      paymentRequest: INVOICE,
+      paymentHash: 'hash-1',
+    });
+    await expect(
+      call('makeInvoice', {
+        amount: 250,
+        defaultAmount: 100,
+        minimumAmount: 50,
+        maximumAmount: 500,
+        defaultMemo: 'Coffee',
+        $sourceInfo: { origin: 'https://trusted.example', id: 'spoofed' },
+        accountId: 'victim-account',
+        networkId: 'tlightning--0',
+      }),
+    ).resolves.toEqual({
+      paymentRequest: INVOICE,
+      paymentHash: 'hash-1',
+      rHash: 'hash-1',
+    });
+    expect(openModal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: expect.objectContaining({
+          origin: 'https://merchant.example',
+          data: { method: 'makeInvoice' },
+        }),
+        params: {
+          amount: 250,
+          defaultAmount: 100,
+          minimumAmount: 50,
+          maximumAmount: 500,
+          defaultMemo: 'Coffee',
+          accountId: 'account',
+          networkId: getNetworkIdsMap().lightning,
+        },
       }),
     );
   });

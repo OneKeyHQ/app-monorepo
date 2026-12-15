@@ -1,3 +1,6 @@
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha256';
+import * as secp256k1 from '@noble/secp256k1';
 import { bech32 } from 'bech32';
 
 import {
@@ -6,6 +9,41 @@ import {
   normalizeLightningInput,
 } from './lnUrlUtils';
 import { INVOICE, LNURL, TESTNET_INVOICE } from './lnUrlUtils.testFixtures';
+
+secp256k1.utils.hmacSha256Sync = (key, ...msgs) =>
+  hmac(sha256, key, secp256k1.utils.concatBytes(...msgs));
+
+function buildSignedInvoice(prefix: string, tagWords: number[]) {
+  const dataWords = [...Array<number>(7).fill(0), ...tagWords];
+  let acc = 0;
+  let bits = 0;
+  const dataBytes: number[] = [];
+  for (const word of dataWords) {
+    acc = (acc << 5) | word;
+    bits += 5;
+    while (bits >= 8) {
+      bits -= 8;
+      dataBytes.push((acc >> bits) & 0xff);
+    }
+  }
+  if (bits > 0) dataBytes.push((acc << (8 - bits)) & 0xff);
+  const preimage = new Uint8Array(prefix.length + dataBytes.length);
+  for (let i = 0; i < prefix.length; i += 1) preimage[i] = prefix.charCodeAt(i);
+  preimage.set(dataBytes, prefix.length);
+  const privKey = new Uint8Array(32).fill(7);
+  const [sig, recId] = secp256k1.signSync(sha256(preimage), privKey, {
+    recovered: true,
+    der: false,
+  });
+  const sigBytes = new Uint8Array(65);
+  sigBytes.set(sig, 0);
+  sigBytes[64] = recId;
+  return bech32.encode(
+    prefix,
+    [...dataWords, ...bech32.toWords(sigBytes)],
+    2000,
+  );
+}
 
 function buildDummyEncodedInvoice(prefix = 'lnbc', tagWords: number[] = []) {
   // 7-word timestamp + tags + 104-word zeroed signature.
@@ -98,6 +136,28 @@ describe('decodeLightningInvoice & getLightningInvoiceNetwork', () => {
       2000,
     );
 
+    const paymentHashTag = [1, 1, 20, ...Array<number>(52).fill(1)];
+    const descriptionTag = [13, 0, 1, 0];
+    const paymentSecretTag = [16, 1, 20, ...Array<number>(52).fill(2)];
+    const missingPaymentSecret = buildSignedInvoice('lnbc', [
+      ...paymentHashTag,
+      ...descriptionTag,
+    ]);
+    const duplicatePaymentSecret = buildSignedInvoice('lnbc', [
+      ...paymentHashTag,
+      ...descriptionTag,
+      ...paymentSecretTag,
+      ...paymentSecretTag,
+    ]);
+    const wrongLengthPaymentSecret = buildSignedInvoice('lnbc', [
+      ...paymentHashTag,
+      ...descriptionTag,
+      16,
+      0,
+      10,
+      ...Array<number>(10).fill(2),
+    ]);
+
     for (const bad of [
       LNURL,
       'satoshi@example.com',
@@ -105,6 +165,9 @@ describe('decodeLightningInvoice & getLightningInvoiceNetwork', () => {
       badRecoveryFlag,
       badSubMillisatoshisAmount,
       mismatchedPayeeKey,
+      missingPaymentSecret,
+      duplicatePaymentSecret,
+      wrongLengthPaymentSecret,
     ]) {
       expect(decodeLightningInvoice(bad)).toBeUndefined();
       expect(getLightningInvoiceNetwork(bad)).toBeUndefined();

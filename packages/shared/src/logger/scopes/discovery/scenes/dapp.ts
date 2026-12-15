@@ -10,19 +10,14 @@ import type { IJsBridgeMessagePayload } from '@onekeyfe/cross-inpage-provider-ty
 const WEBLN_PAYMENT_METHODS = new Set(['sendPayment', 'makeInvoice']);
 const WEBLN_PAYMENT_SCREENS = new Set(['WeblnSendPayment', 'MakeInvoice']);
 
-function getDappRpcMethod(
-  request?: IJsBridgeMessagePayload,
-): string | undefined {
-  const data = request?.data as { method?: unknown } | undefined;
-  return typeof data?.method === 'string' ? data.method : undefined;
-}
+const getDappRpcMethod = (request?: IJsBridgeMessagePayload) => {
+  const method = (request?.data as { method?: unknown } | undefined)?.method;
+  return typeof method === 'string' ? method : undefined;
+};
 
-function isWeblnPaymentRequest(request?: IJsBridgeMessagePayload): boolean {
-  return (
-    request?.scope === IInjectedProviderNames.webln &&
-    WEBLN_PAYMENT_METHODS.has(getDappRpcMethod(request) ?? '')
-  );
-}
+const isWeblnPaymentRequest = (request?: IJsBridgeMessagePayload) =>
+  request?.scope === IInjectedProviderNames.webln &&
+  WEBLN_PAYMENT_METHODS.has(getDappRpcMethod(request) ?? '');
 
 export enum EEnterMethod {
   banner = 'banner',
@@ -67,31 +62,28 @@ export class DappScene extends BaseScene {
     screens: any[];
     params?: any;
   }) {
-    if (
+    const isWebln =
       isWeblnPaymentRequest(params.request) ||
       params.screens.some(
-        (screen) =>
-          typeof screen === 'string' && WEBLN_PAYMENT_SCREENS.has(screen),
-      )
-    ) {
-      return {
-        scope: params.request?.scope,
-        method: getDappRpcMethod(params.request),
-        screens: params.screens,
-      };
-    }
-    return params;
+        (s) => typeof s === 'string' && WEBLN_PAYMENT_SCREENS.has(s),
+      );
+    return isWebln
+      ? {
+          scope: params.request?.scope,
+          method: getDappRpcMethod(params.request),
+          screens: params.screens,
+        }
+      : params;
   }
 
   @LogToLocal({ level: 'info' })
   public dappRequest(params: { request: IJsBridgeMessagePayload }) {
-    if (isWeblnPaymentRequest(params.request)) {
-      return {
-        scope: params.request.scope,
-        method: getDappRpcMethod(params.request),
-      };
-    }
-    return params;
+    return isWeblnPaymentRequest(params.request)
+      ? {
+          scope: params.request.scope,
+          method: getDappRpcMethod(params.request),
+        }
+      : params;
   }
 
   @LogToLocal({ level: 'info' })

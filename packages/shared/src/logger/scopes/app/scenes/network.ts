@@ -7,14 +7,12 @@ export { isEnableLogNetwork } from './networkFilter';
 
 const LIGHTNING_INVOICE_DECODE_PATH_RE = /(\/invoices\/decode\/)[^/?#]+/i;
 
-function sanitizeLightningDecodePath(path: string): string | undefined {
-  if (!LIGHTNING_INVOICE_DECODE_PATH_RE.test(path)) {
-    return undefined;
-  }
-  return path
-    .replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '$1:invoice')
-    .replace(/[?#].*$/, '');
-}
+const sanitizeLightningDecodePath = (path: string) =>
+  LIGHTNING_INVOICE_DECODE_PATH_RE.test(path)
+    ? path
+        .replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '$1:invoice')
+        .replace(/[?#].*$/, '')
+    : undefined;
 
 export class NetworkScene extends BaseScene {
   /**
@@ -60,9 +58,7 @@ export class NetworkScene extends BaseScene {
     requestId?: string,
   ) {
     const redactedPath = sanitizeLightningDecodePath(path);
-    if (redactedPath) {
-      return `${requestType}:${method}:${redactedPath}`;
-    }
+    if (redactedPath) return `${requestType}:${method}:${redactedPath}`;
     return `${requestType}:${method}:${path}, requestId: ${requestId || ''}`;
   }
 
@@ -85,9 +81,8 @@ export class NetworkScene extends BaseScene {
     responseErrorMessage?: string;
   }) {
     const redactedPath = sanitizeLightningDecodePath(path);
-    if (redactedPath) {
+    if (redactedPath)
       return `${requestType}:${method}:${redactedPath}:${statusCode}`;
-    }
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
     }, responseCode: ${responseCode}, errorMessage: ${
@@ -114,9 +109,8 @@ export class NetworkScene extends BaseScene {
     errorMessage?: string;
   }) {
     const redactedPath = sanitizeLightningDecodePath(path);
-    if (redactedPath) {
+    if (redactedPath)
       return `${requestType}:${method}:${redactedPath}:${statusCode}`;
-    }
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
     }, responseCode: ${responseCode}, errorMessage: ${errorMessage || ''}`;

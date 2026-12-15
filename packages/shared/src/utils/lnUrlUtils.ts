@@ -106,7 +106,7 @@ const BOLT11_SIGNATURE_WORDS = 104;
 const BOLT11_TIMESTAMP_WORDS = 7;
 const BOLT11_MAX_MILLISATOSHIS = BigInt('2100000000000000000');
 const BOLT11_HRP_PATTERN = /^ln(bc|tb)(?:([1-9]\d*)([munp]?))?$/;
-const BOLT11_MULTIPLIER_MILLISATOSHIS: Record<string, bigint> = {
+const BOLT11_MULTIPLIERS: Record<string, bigint> = {
   '': BigInt('100000000000'),
   m: BigInt('100000000'),
   u: BigInt('100000'),
@@ -129,22 +129,17 @@ function wordsToBytes(words: number[], trim: boolean): Uint8Array {
   return Uint8Array.from(bytes);
 }
 
-function parseBolt11AmountMillisatoshis(
-  digits?: string,
-  multiplier?: string,
-): string | null | undefined {
+function parseBolt11Amount(digits?: string, multiplier?: string) {
   if (!digits) return null;
   const value = BigInt(digits);
   if (multiplier === 'p' && value % BigInt(10) !== BigInt(0)) return undefined;
-  const millisatoshis =
+  const amount =
     multiplier === 'p'
       ? value / BigInt(10)
-      : value *
-        (BOLT11_MULTIPLIER_MILLISATOSHIS[multiplier ?? ''] ?? BigInt(0));
-  if (millisatoshis <= BigInt(0) || millisatoshis > BOLT11_MAX_MILLISATOSHIS) {
-    return undefined;
-  }
-  return millisatoshis.toString();
+      : value * (BOLT11_MULTIPLIERS[multiplier ?? ''] ?? BigInt(0));
+  return amount > BigInt(0) && amount <= BOLT11_MAX_MILLISATOSHIS
+    ? amount.toString()
+    : undefined;
 }
 
 export function decodeLightningInvoice(
@@ -152,30 +147,32 @@ export function decodeLightningInvoice(
 ): ILightningInvoiceLocalDecoded | undefined {
   if (!/^ln(?:bc|tb)[0-9a-z]+$/i.test(address)) return undefined;
   const decoded = bech32.decodeUnsafe(address, address.length);
+  const hrp = decoded ? BOLT11_HRP_PATTERN.exec(decoded.prefix) : null;
   if (
     !decoded ||
+    !hrp ||
     decoded.words.length < BOLT11_TIMESTAMP_WORDS + BOLT11_SIGNATURE_WORDS
   ) {
     return undefined;
   }
-  const hrpMatch = BOLT11_HRP_PATTERN.exec(decoded.prefix);
-  if (!hrpMatch) return undefined;
-  const millisatoshis = parseBolt11AmountMillisatoshis(
-    hrpMatch[2],
-    hrpMatch[3],
-  );
-  if (millisatoshis === undefined) return undefined;
-
+  const millisatoshis = parseBolt11Amount(hrp[2], hrp[3]);
   const dataWords = decoded.words.slice(0, -BOLT11_SIGNATURE_WORDS);
   const sigBytes = wordsToBytes(
     decoded.words.slice(-BOLT11_SIGNATURE_WORDS),
     true,
   );
-  if (sigBytes.length !== 65 || sigBytes[64] > 3) return undefined;
+  if (
+    millisatoshis === undefined ||
+    sigBytes.length !== 65 ||
+    sigBytes[64] > 3
+  ) {
+    return undefined;
+  }
 
   let paymentHash: string | undefined;
   let explicitPayeeNodeKey: string | undefined;
   let descriptionTags = 0;
+  let paymentSecretTags = 0;
 
   for (let offset = BOLT11_TIMESTAMP_WORDS; offset < dataWords.length;) {
     if (offset + 3 > dataWords.length) return undefined;
@@ -189,6 +186,9 @@ export function decodeLightningInvoice(
     if (tagCode === 1) {
       if (tagLength !== 52 || paymentHash !== undefined) return undefined;
       paymentHash = bytesToHex(wordsToBytes(tagWords, true));
+    } else if (tagCode === 16) {
+      if (tagLength !== 52 || paymentSecretTags > 0) return undefined;
+      paymentSecretTags += 1;
     } else if (tagCode === 19) {
       if (tagLength !== 53 || explicitPayeeNodeKey !== undefined) {
         return undefined;
@@ -201,7 +201,9 @@ export function decodeLightningInvoice(
       descriptionTags += 1;
     }
   }
-  if (!paymentHash || descriptionTags !== 1) return undefined;
+  if (!paymentHash || paymentSecretTags !== 1 || descriptionTags !== 1) {
+    return undefined;
+  }
 
   const dataBytes = wordsToBytes(dataWords, false);
   const preimage = new Uint8Array(decoded.prefix.length + dataBytes.length);
@@ -229,14 +231,12 @@ export function decodeLightningInvoice(
   ) {
     return undefined;
   }
-
   const payeeNodeKey = bytesToHex(recoveredPubKey);
   if (explicitPayeeNodeKey && explicitPayeeNodeKey !== payeeNodeKey) {
     return undefined;
   }
-
   return {
-    network: hrpMatch[1] === 'tb' ? 'testnet' : 'mainnet',
+    network: hrp[1] === 'tb' ? 'testnet' : 'mainnet',
     paymentRequest: address.toLowerCase(),
     paymentHash,
     payeeNodeKey,
