@@ -18,7 +18,7 @@ import {
 
 import type { IPrimeFeatureVideoPlayerProps } from './primeFeatureVideoTypes';
 
-// The default buffers 10 s ahead and drops played data; the clips are 6-23 s.
+// Default: 10 s ahead, played data dropped. Clips are 6-23 s.
 const ANDROID_BUFFER_CONFIG = {
   minBufferMs: 60_000,
   maxBufferMs: 60_000,
@@ -39,15 +39,11 @@ const styles = StyleSheet.create({
 });
 
 /**
- * iOS and Android: download the whole file first. Nothing is mounted until
- * the download completes, so an unfinished, offline or truncated download
- * never reaches the player and the poster stays.
- *
- * iOS plays the local copy. Android plays the remote file once the complete
- * download proves it is reachable: react-native-video 7.0.0-beta.11 on Android
- * often renders a local file black (progress runs, no frames), while the same
- * file streamed renders reliably. That stream is a second request, so it waits
- * paused under the poster until it is buffered to the end, then starts.
+ * Mounted only after the whole file is downloaded, so an unfinished, offline
+ * or truncated download keeps the poster. iOS plays the local copy. Android
+ * streams the remote file (react-native-video 7.0.0-beta.11 often renders a
+ * local file black there) and, as that is a second request, waits paused until
+ * it is buffered to the end and ready to show.
  */
 export function PrimeFeatureVideoPlayer({
   uri,
@@ -58,7 +54,12 @@ export function PrimeFeatureVideoPlayer({
     primeFeatureVideoCache.getDownloadedUri(uri),
   );
   const [hasFailed, setHasFailed] = useState(false);
-  const [isBuffered, setIsBuffered] = useState(!platformEnv.isNativeAndroid);
+  // Written synchronously: an event queued behind an error must not reveal.
+  const revealRef = useRef({
+    isBuffered: !platformEnv.isNativeAndroid,
+    isDisplayReady: false,
+    isSettled: false,
+  });
   const videoRef = useRef<IVideoRef>(null);
   const endTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -100,17 +101,32 @@ export function PrimeFeatureVideoPlayer({
     }, PRIME_FEATURE_VIDEO_END_PAUSE_MS);
   }, [clearEndTimer]);
 
-  const handleProgress = useCallback(
-    (data: IVideoProgressData) => {
-      if (!isBuffered && isPlaybackFullyBuffered(data)) {
-        setIsBuffered(true);
+  const revealWhen = useCallback(
+    (update: { isBuffered?: boolean; isDisplayReady?: boolean }) => {
+      const state = Object.assign(revealRef.current, update);
+      if (!state.isSettled && state.isBuffered && state.isDisplayReady) {
+        state.isSettled = true;
+        videoRef.current?.resume();
         onReady();
       }
     },
-    [isBuffered, onReady],
+    [onReady],
+  );
+  const handleDisplayReady = useCallback(
+    () => revealWhen({ isDisplayReady: true }),
+    [revealWhen],
+  );
+  const handleProgress = useCallback(
+    (data: IVideoProgressData) => {
+      if (isPlaybackFullyBuffered(data)) {
+        revealWhen({ isBuffered: true });
+      }
+    },
+    [revealWhen],
   );
 
   const handleError = useCallback(() => {
+    revealRef.current.isSettled = true;
     // A file that fails to play is dropped and downloaded again on the next
     // activation; until then the poster stays.
     primeFeatureVideoCache.forget(uri);
@@ -135,8 +151,8 @@ export function PrimeFeatureVideoPlayer({
       resizeMode={EVideoResizeMode.COVER}
       muted
       repeat={false}
-      paused={!isBuffered}
-      onReadyForDisplay={platformEnv.isNativeAndroid ? undefined : onReady}
+      paused={platformEnv.isNativeAndroid}
+      onReadyForDisplay={handleDisplayReady}
       onProgress={platformEnv.isNativeAndroid ? handleProgress : undefined}
       onError={handleError}
       onEnd={handleEnd}
