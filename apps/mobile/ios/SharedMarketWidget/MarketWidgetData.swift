@@ -194,7 +194,8 @@ struct MarketWidgetQuote: Codable {
     }
     // The stock list feed provides ordered samples without timestamps. Use sample
     // positions only for drawing, never fabricate an intraday time range.
-    return withFreshChart().stockSparkline?.enumerated().map {
+    // App-synced stock curves can carry up to 96 samples; draw them within the same cap.
+    return withFreshChart().stockSparkline.map { Self.cappedPlotPoints($0) }?.enumerated().map {
       MarketWidgetChartPoint(timestamp: Double($0.offset), value: $0.element)
     }
   }

@@ -394,6 +394,12 @@ struct MarketWidgetDataTests {
       "Stock curves are bounded while preserving their endpoints")
     expect(quote.withFreshChart(at: now).plotPoints?.count == 24,
       "A freshly fetched weekend curve does not require eighteen hours of candles")
+    var appSynced = quote
+    appSynced.stockSparkline = (0..<96).map { 200 + Double($0) }
+    let appSyncedPoints = appSynced.withFreshChart(at: now).plotPoints
+    expect(appSyncedPoints?.count == MarketWidgetQuote.maxPlotPoints
+      && appSyncedPoints?.first?.value == 200 && appSyncedPoints?.last?.value == 295,
+      "An App-synced 96-sample stock curve is drawn within the cap with both ends")
     expect(quote.withFreshChart(at: now.addingTimeInterval(3601)).stockSparkline == nil,
       "A stock curve still expires when the client stops receiving updates")
     var wrong = payload
