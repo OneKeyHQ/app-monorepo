@@ -1,16 +1,32 @@
 #!/usr/bin/env node
 
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PATCHES_DIR = 'patches';
-const YARN_LOCK_PATH = 'yarn.lock';
+const PATCH_PROJECTS = ['.', 'apps/desktop/app'];
 const ONEKEY_SCOPE = '@onekeyfe/';
 const APP_MODULES_REPO_URL = 'https://github.com/OneKeyHQ/app-modules';
 
-// Allowlist rather than a native extension denylist: C/C++ sources, Gradle and
-// CocoaPods specs, and Nitro generated bindings are native code as well.
-const PATCHABLE_FILE_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
+const PATCHABLE_FILE_RE = /\.[jt]sx?$/u;
+const RELEASE_BRANCH_RE = /^release\/.+/u;
+
+// PR checkouts use a synthetic merge ref. Only the target can grant the
+// hot-update exception, including when a release is merged back into x.
+function getTargetBranch(env, rootDir) {
+  if (env.GITHUB_BASE_REF) return env.GITHUB_BASE_REF;
+  if (env.GITHUB_REF || env.GITHUB_ACTIONS) {
+    return env.GITHUB_REF?.startsWith('refs/heads/')
+      ? env.GITHUB_REF.slice('refs/heads/'.length)
+      : '';
+  }
+  return (
+    spawnSync('git', ['branch', '--show-current'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+    }).stdout?.trim() ?? ''
+  );
+}
 
 const DIFF_HEADER_RE = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/gmu;
 
@@ -83,16 +99,15 @@ function getInstalledPackageName(filePath) {
 
 // patch-package names patches `<scope>+<name>+<version>[+<seq>+<desc>]`,
 // joining nested packages with `++`.
-function getPatchedVersion(patchFileName, packageName) {
+function getPatchTarget(patchFileName) {
   const lastSegment = patchFileName
     .replace(/(?:\.dev)?\.patch$/u, '')
     .split('++')
     .at(-1);
-  const prefix = `${packageName.replace('/', '+')}+`;
-  if (!lastSegment.startsWith(prefix)) {
-    return null;
-  }
-  return lastSegment.slice(prefix.length).split('+')[0];
+  const [first, second, third] = lastSegment.split('+');
+  return first.startsWith('@')
+    ? { name: `${first}/${second}`, version: third }
+    : { name: first, version: second };
 }
 
 function resolveOneKeyPackageName(packageName, version, lockfileIndex) {
@@ -117,26 +132,34 @@ function getPatchedFilePaths(patchSource) {
     filePaths.add(fromPath);
     filePaths.add(toPath);
   }
+  // patch-package also accepts unified diffs without a diff --git line.
+  for (const [, filePath] of patchSource.matchAll(
+    /^(?:(?:---|\+\+\+) "?[ab]\/|rename (?:from|to) "?)([^\t\r\n]+?)"?(?:\t.*)?$/gmu,
+  )) {
+    filePaths.add(filePath);
+  }
   return [...filePaths];
 }
 
-function findOneKeyNativePatchViolations({ lockfileSource, patches }) {
+function findOneKeyPatchViolations({ lockfileSource, patches, targetBranch }) {
+  const isRelease = RELEASE_BRANCH_RE.test(targetBranch);
   const lockfileIndex = indexLockfilePackages(lockfileSource);
 
   return patches.flatMap(({ fileName, source }) => {
     const violationsByPackage = new Map();
 
-    for (const filePath of getPatchedFilePaths(source)) {
-      const installedName = getInstalledPackageName(filePath);
-      const packageName =
-        installedName && !PATCHABLE_FILE_RE.test(filePath)
-          ? resolveOneKeyPackageName(
-              installedName,
-              getPatchedVersion(fileName, installedName),
-              lockfileIndex,
-            )
-          : null;
+    const target = getPatchTarget(fileName);
+    const paths = getPatchedFilePaths(source);
+    const filePaths = isRelease
+      ? paths.filter((filePath) => !PATCHABLE_FILE_RE.test(filePath))
+      : paths;
 
+    function checkPackage(installedName, filePath) {
+      const packageName = resolveOneKeyPackageName(
+        installedName,
+        installedName === target.name ? target.version : null,
+        lockfileIndex,
+      );
       if (packageName) {
         const violation = violationsByPackage.get(installedName) ?? {
           filePaths: [],
@@ -144,11 +167,20 @@ function findOneKeyNativePatchViolations({ lockfileSource, patches }) {
           packageName,
           patchFileName: fileName,
         };
-        violation.filePaths.push(filePath);
+        if (filePath) violation.filePaths.push(filePath);
         violationsByPackage.set(installedName, violation);
       }
     }
 
+    // Check both the declared package and the actual paths. An unreadable
+    // target cannot qualify for a JS-only release exception.
+    if (!isRelease || paths.length === 0 || filePaths.length > 0) {
+      checkPackage(target.name);
+    }
+    for (const filePath of filePaths) {
+      const installedName = getInstalledPackageName(filePath);
+      if (installedName) checkPackage(installedName, filePath);
+    }
     return [...violationsByPackage.values()];
   });
 }
@@ -164,22 +196,13 @@ function formatViolation({
       ? packageName
       : `${installedName} -> ${packageName}`;
   return [
-    `- ${PATCHES_DIR}/${patchFileName} (${packageLabel})`,
+    `- ${patchFileName} (${packageLabel})`,
     ...filePaths.map((filePath) => `    ${filePath}`),
   ].join('\n');
 }
 
-function formatViolationReport(violations) {
-  return [
-    `[onekeyfe-patches] failed: ${ONEKEY_SCOPE}* patches may only change .js/.jsx/.ts/.tsx files. Open a PR in ${APP_MODULES_REPO_URL} and publish a new release for these changes instead:`,
-    ...violations.map(formatViolation),
-    `[onekeyfe-patches] Native code (Objective-C, Swift, Java, Kotlin, C/C++) and build files ship only from ${APP_MODULES_REPO_URL} releases. Once released, upgrade the dependency here and remove these changes from the patch.`,
-  ].join('\n');
-}
-
-function main() {
-  const rootDir = path.resolve(__dirname, '../..');
-  const patchesDir = path.join(rootDir, PATCHES_DIR);
+function checkProject(rootDir, project, targetBranch) {
+  const patchesDir = path.join(rootDir, project, 'patches');
   const patches = fs
     .readdirSync(patchesDir)
     .filter((fileName) => fileName.endsWith('.patch'))
@@ -188,19 +211,46 @@ function main() {
       fileName,
       source: fs.readFileSync(path.join(patchesDir, fileName), 'utf8'),
     }));
-
-  const violations = findOneKeyNativePatchViolations({
-    lockfileSource: fs.readFileSync(path.join(rootDir, YARN_LOCK_PATH), 'utf8'),
+  const violations = findOneKeyPatchViolations({
+    lockfileSource: fs.readFileSync(
+      path.join(rootDir, project, 'yarn.lock'),
+      'utf8',
+    ),
     patches,
+    targetBranch,
   });
+  return violations.map((violation) =>
+    formatViolation({
+      ...violation,
+      patchFileName: path.posix.join(
+        project,
+        'patches',
+        violation.patchFileName,
+      ),
+    }),
+  );
+}
 
+function main() {
+  const rootDir = path.resolve(__dirname, '../..');
+  const targetBranch = getTargetBranch(process.env, rootDir);
+  const label = targetBranch || 'unknown branch';
+  const violations = PATCH_PROJECTS.flatMap((project) =>
+    checkProject(rootDir, project, targetBranch),
+  );
   if (violations.length > 0) {
-    console.error(formatViolationReport(violations));
+    console.error(
+      [
+        `[onekeyfe-patches] failed (${label}). ${ONEKEY_SCOPE}* patches are forbidden outside release/*.`,
+        'Only .js, .jsx, .ts and .tsx files are allowed on release/* for hot updates.',
+        ...violations,
+        `Move changes to ${APP_MODULES_REPO_URL}, publish a release and upgrade the dependency here.`,
+      ].join('\n'),
+    );
     process.exitCode = 1;
     return;
   }
-
-  console.log(`[onekeyfe-patches] passed (${patches.length} patches)`);
+  console.log(`[onekeyfe-patches] passed (${label})`);
 }
 
 if (require.main === module) {
@@ -208,6 +258,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  findOneKeyNativePatchViolations,
+  findOneKeyPatchViolations,
+  getTargetBranch,
   indexLockfilePackages,
 };

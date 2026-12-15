@@ -2392,7 +2392,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-native-list (6.9.0-7):
+  - react-native-native-list (6.9.0-8):
     - hermes-engine
     - NitroModules
     - OneKeyImage
@@ -2439,7 +2439,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-pager-view (6.9.0-2):
+  - react-native-pager-view (6.9.0-8):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -4874,9 +4874,9 @@ SPEC CHECKSUMS:
   react-native-compat: 3daa09b83589170412693b46ff289f868ac9bd8e
   react-native-document-picker: 58a3a5797bb334a2c4dad0583416057657a0c44f
   react-native-keyboard-controller: 8e4aaae6b15664bda1cf867ab1720213cbf52492
-  react-native-native-list: f3282dac517c4a53353e241cc1d773ce076b1612
+  react-native-native-list: 8e47487bfcec0402f371abd29d0cc515aa32d2fb
   react-native-netinfo: aac21e38ce217d5625187e3388fba2ff22a422d1
-  react-native-pager-view: 6f6e95c059bdda5fcf28aa3714e309b092a30d0d
+  react-native-pager-view: f0e171aca3b374885a8792fa0c971a775b35611a
   react-native-quick-base64: 3f24d3c28843c94ac266b2d7b3afb3c32e86196f
   react-native-safe-area-context: ec6954aaf61fa1985272c71b5ca32ebc3e87c3a6
   react-native-skia: 6276d26c85494e87642b7f6e0c693de1736277a0

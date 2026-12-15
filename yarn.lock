@@ -10398,16 +10398,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-list@npm:6.9.0-7":
-  version: 6.9.0-7
-  resolution: "@onekeyfe/react-native-native-list@npm:6.9.0-7"
+"@onekeyfe/react-native-native-list@npm:6.9.0-8":
+  version: 6.9.0-8
+  resolution: "@onekeyfe/react-native-native-list@npm:6.9.0-8"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/14c727b27d314887481b9cb2a6226b062e9275b433df0cb95395c901086ab53fae47110ffe075f4cf8df8337cc9d6062ff75a6cb485d75ebf53fefc524a4494c
+  checksum: 10/84193c86047af9c6ef836870112996217bea241d21e555b9a16cc4011384a94d298e0b9cff19691bc6d569cb1546a19c2816445d69c51fe75b0d9da96104019b
   languageName: node
   linkType: hard
 
@@ -10422,9 +10422,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-native-overlay@npm:6.9.0-2":
-  version: 6.9.0-2
-  resolution: "@onekeyfe/react-native-native-overlay@npm:6.9.0-2"
+"@onekeyfe/react-native-native-overlay@npm:6.9.0-8":
+  version: 6.9.0-8
+  resolution: "@onekeyfe/react-native-native-overlay@npm:6.9.0-8"
   peerDependencies:
     react: "*"
     react-dom: "*"
@@ -10432,7 +10432,7 @@ __metadata:
   peerDependenciesMeta:
     react-dom:
       optional: true
-  checksum: 10/60f3ddfdba72a7c0af89fb2856acb180ba75cda3105717dd754db6ed8d99c82e27115c0d0aff0c1e21978ec07c617c2034dba05a2438d1b5b922ee74d72f3537
+  checksum: 10/e2308fc9a297fe2a0e77c4d8fa43b1db3ad5efa895c8a9885c27dc9da9fbc85f719053f765abd5c98e2c0f0187fa9063fef1013411cd4e1656011809ff274a9e
   languageName: node
   linkType: hard
 
@@ -10957,7 +10957,7 @@ __metadata:
     "@floating-ui/dom": "npm:^1.8.0"
     "@onekeyfe/react-native-bottom-tabs": "npm:6.9.0-2"
     "@onekeyfe/react-native-image": "npm:6.9.0-2"
-    "@onekeyfe/react-native-native-overlay": "npm:6.9.0-2"
+    "@onekeyfe/react-native-native-overlay": "npm:6.9.0-8"
     "@onekeyfe/react-native-scroll-guard": "npm:6.9.0-2"
     "@onekeyfe/react-native-segment-slider": "npm:6.9.0-2"
     "@react-native-masked-view/masked-view": "npm:0.3.2"
@@ -11118,7 +11118,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/kit@workspace:packages/kit"
   dependencies:
-    "@onekeyfe/react-native-native-list": "npm:6.9.0-7"
+    "@onekeyfe/react-native-native-list": "npm:6.9.0-8"
     "@onekeyfe/react-native-qr-scanner": "npm:6.9.0-2"
     "@onekeyfe/react-native-text": "npm:6.9.0-2"
     "@onekeyhq/components": "npm:*"
@@ -11169,9 +11169,9 @@ __metadata:
     "@onekeyfe/react-native-image-crop-picker": "npm:6.9.0-2"
     "@onekeyfe/react-native-keychain-module": "npm:6.9.0-2"
     "@onekeyfe/react-native-lite-card": "npm:6.9.0-2"
-    "@onekeyfe/react-native-native-list": "npm:6.9.0-7"
+    "@onekeyfe/react-native-native-list": "npm:6.9.0-8"
     "@onekeyfe/react-native-native-logger": "npm:6.9.0-2"
-    "@onekeyfe/react-native-native-overlay": "npm:6.9.0-2"
+    "@onekeyfe/react-native-native-overlay": "npm:6.9.0-8"
     "@onekeyfe/react-native-network-throttle": "npm:6.9.0-2"
     "@onekeyfe/react-native-perf-memory": "npm:6.9.0-2"
     "@onekeyfe/react-native-perf-stats": "npm:6.9.0-2"
@@ -11266,7 +11266,7 @@ __metadata:
     react-native-network-info: "npm:@onekeyfe/react-native-network-info@6.9.0-2"
     react-native-network-logger: "npm:2.0.1"
     react-native-nitro-modules: "npm:0.37.0"
-    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.9.0-2"
+    react-native-pager-view: "npm:@onekeyfe/react-native-pager-view@6.9.0-8"
     react-native-passkeys: "npm:0.3.3"
     react-native-permissions: "npm:5.4.4"
     react-native-ping: "npm:@onekeyfe/react-native-ping@6.9.0-2"
@@ -11299,7 +11299,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@onekeyhq/playground@workspace:apps/playground"
   dependencies:
-    "@onekeyfe/react-native-native-overlay": "npm:6.9.0-2"
+    "@onekeyfe/react-native-native-overlay": "npm:6.9.0-8"
     "@onekeyhq/components": "npm:*"
     "@onekeyhq/shared": "npm:*"
     "@originjs/vite-plugin-commonjs": "npm:^1.0.3"
@@ -44092,15 +44092,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.9.0-2":
-  version: 6.9.0-2
-  resolution: "@onekeyfe/react-native-pager-view@npm:6.9.0-2"
+"react-native-pager-view@npm:@onekeyfe/react-native-pager-view@6.9.0-8":
+  version: 6.9.0-8
+  resolution: "@onekeyfe/react-native-pager-view@npm:6.9.0-8"
   peerDependencies:
     "@onekeyfe/react-native-image": "*"
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
-  checksum: 10/7cadc9e3d5d5c196c318050c3135fb0ea0934b0e3f821261dd333e4d242631c2da21004c89c21b49fa22394d8043503013c6dea5bc5aea1606358b27a8d38343
+  checksum: 10/66940fdb9c410c763abbefb64a94dca9484f0faf2e418cab66ce2b79f07ccd9c68e45a4cb4d0d291f20fac442980ccc8bfe690bde1b045b41715e9bbad370fef
   languageName: node
   linkType: hard
 

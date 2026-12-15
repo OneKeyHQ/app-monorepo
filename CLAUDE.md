@@ -5,6 +5,8 @@
 Preserve unrelated behavior and scope platform fixes to affected targets.
 Sync generated translations through [i18n](.skillshare/skills/1k-i18n/SKILL.md).
 Use the [patch workflow](.skillshare/skills/1k-patch-package-workflow/SKILL.md) for third-party dependencies.
+Keep `@onekeyfe/*` changes (including npm aliases) in app-modules. Only
+`release/*` hot updates may patch `.js`, `.jsx`, `.ts` or `.tsx` files.
 
 ## Runtime and storage
 

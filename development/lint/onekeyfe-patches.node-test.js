@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {
-  findOneKeyNativePatchViolations,
+  findOneKeyPatchViolations,
+  getTargetBranch,
   indexLockfilePackages,
 } = require('./onekeyfe-patches');
 
@@ -58,8 +59,9 @@ index 565d4ab..9503f4b 100644
     .join('');
 }
 
-function findViolations(patches) {
-  return findOneKeyNativePatchViolations({
+function findViolations(patches, targetBranch = 'release/v6.9.0') {
+  return findOneKeyPatchViolations({
+    targetBranch,
     lockfileSource: LOCKFILE_SOURCE,
     patches: Object.entries(patches).map(([fileName, source]) => ({
       fileName,
@@ -81,15 +83,13 @@ test('indexes npm aliases and multi-descriptor lockfile entries', () => {
   assert.equal(index.has('__metadata'), false);
 });
 
-test('allows JS and TS changes in @onekeyfe packages', () => {
+test('allows JS and TS changes in @onekeyfe packages on release branches', () => {
   const root = 'node_modules/@onekeyfe/react-native-tab-view';
 
   assert.deepEqual(
     findViolations({
       '@onekeyfe+react-native-tab-view+3.0.140.patch': createPatch(
         `${root}/lib/commonjs/index.js`,
-        `${root}/lib/module/index.mjs`,
-        `${root}/lib/module/legacy.cjs`,
         `${root}/lib/typescript/src/index.d.ts`,
         `${root}/src/TabView.tsx`,
         `${root}/src/TabViewItem.jsx`,
@@ -103,6 +103,11 @@ test('allows JS and TS changes in @onekeyfe packages', () => {
 test('rejects native code and native build files in @onekeyfe packages', () => {
   const root = 'node_modules/@onekeyfe/react-native-tab-view';
   const nativeFiles = [
+    `${root}/lib/module/index.mjs`,
+    `${root}/lib/module/legacy.cjs`,
+    `${root}/lib/index.mts`,
+    `${root}/lib/index.cts`,
+    `${root}/package.json`,
     `${root}/android/build.gradle`,
     `${root}/android/src/main/cpp/cpp-adapter.cpp`,
     `${root}/android/src/main/java/com/tabview/TabView.java`,
@@ -223,4 +228,68 @@ rename to ${root}/src/TabView.ts
     }).map(({ filePaths }) => filePaths),
     [[`${root}/ios/TabView.swift`]],
   );
+});
+
+test('only the PR base grants the release exception, never a source branch or tag', () => {
+  assert.equal(
+    getTargetBranch({
+      GITHUB_BASE_REF: 'x',
+      GITHUB_REF: 'refs/heads/release/v6',
+    }),
+    'x',
+  );
+  assert.equal(
+    getTargetBranch({
+      GITHUB_BASE_REF: 'release/v6',
+      GITHUB_REF: 'refs/pull/123/merge',
+    }),
+    'release/v6',
+  );
+  assert.equal(
+    getTargetBranch({ GITHUB_REF: 'refs/heads/release/v6' }),
+    'release/v6',
+  );
+  assert.equal(getTargetBranch({ GITHUB_REF: 'refs/tags/release/v6' }), '');
+  assert.equal(getTargetBranch({ GITHUB_ACTIONS: 'true' }), '');
+});
+
+test('forbids direct and aliased JS patches by default, including merges back to x', () => {
+  const patches = {
+    '@onekeyfe+react-native-tab-view+3.0.140.patch': createPatch(
+      'node_modules/@onekeyfe/react-native-tab-view/src/index.tsx',
+    ),
+    'react-native-pager-view+3.0.140.patch': createPatch(
+      'node_modules/react-native-pager-view/index.js',
+    ),
+    'bitcoinjs-lib+6.1.7.patch': createPatch(
+      'node_modules/bitcoinjs-lib/index.js',
+    ),
+  };
+  for (const branch of ['x', '', 'release/', 'hotfix/6', 'fix/release/v6']) {
+    assert.deepEqual(
+      findViolations(patches, branch).map((v) => v.packageName),
+      ['@onekeyfe/react-native-tab-view', '@onekeyfe/react-native-pager-view'],
+    );
+  }
+  assert.deepEqual(findViolations(patches, 'release/v6'), []);
+});
+
+test('checks unified diff paths even without a git header', () => {
+  const file = 'node_modules/react-native-pager-view/ios/View.mm';
+  const patches = {
+    'react-native-pager-view+3.0.140.patch': `--- a/${file}\n+++ b/${file}\n`,
+  };
+  assert.deepEqual(findViolations(patches)[0].filePaths, [file]);
+});
+
+test('checks the declared package and actual target independently', () => {
+  const patches = {
+    '@onekeyfe+react-native-tab-view+3.0.140.patch': '',
+    'some-parent++react-native-pager-view+3.0.140.dev.patch': '',
+    'another+1.0.0.patch': createPatch(
+      'node_modules/@onekeyfe/react-native-tab-view/index.js',
+    ),
+  };
+  assert.equal(findViolations(patches, 'x').length, 3);
+  assert.equal(findViolations(patches, 'release/v6').length, 2);
 });
