@@ -4,7 +4,7 @@ import { useRoute } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Page, Toast } from '@onekeyhq/components';
+import { Page } from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
@@ -166,8 +166,10 @@ function LnurlPayRequestModal() {
           accountId,
         });
         if (!isValidInvoice) {
-          Toast.error({
-            title: intl.formatMessage({
+          // The callback's invoice differs from the amount or metadata the user approved, so it must never reach the
+          // confirmation; the catch below rejects the request and shows this message.
+          throw new OneKeyError({
+            message: intl.formatMessage({
               id: ETranslations.dapp_connect_msg_invalid_lightning_payment_request,
             }),
           });
