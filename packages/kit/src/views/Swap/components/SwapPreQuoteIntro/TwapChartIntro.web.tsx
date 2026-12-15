@@ -461,7 +461,9 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
 }
 
 // A small label over the stage. With a ref the frame loop fades it, so it
-// starts hidden.
+// starts hidden. Like the chart under it, it is kept from screen readers,
+// which only fading would not do: the caption under the stage says what the
+// moment shows.
 function StageNote({
   noteRef,
   x,
@@ -484,6 +486,7 @@ function StageNote({
   return (
     <div
       ref={noteRef}
+      aria-hidden
       style={{
         position: 'absolute',
         left: x,
@@ -533,7 +536,8 @@ function LegendItem({
   children: ReactNode;
 }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+    // Kept from screen readers, as the chart marks it names are.
+    <div aria-hidden style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
       <svg width={14} height={10} aria-hidden>
         {mark === 'dot' ? (
           <circle cx={7} cy={5} r={3.5} style={{ fill: color }} />
