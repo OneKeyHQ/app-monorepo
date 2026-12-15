@@ -28389,6 +28389,7 @@
     "packages/kit/src/views/Swap/hooks/useSwapReviewActions.ts": 2710,
     "packages/kit/src/views/Swap/hooks/useSwapReviewQuoteExpiry.ts": 11278,
     "packages/kit/src/views/Swap/hooks/useSwapReviewRebuildStateMachine.ts": 8664,
+    "packages/kit/src/views/Swap/hooks/useSwapSelectorAssetNetworks.ts": 11937,
     "packages/kit/src/views/Swap/hooks/useSwapSlippageActions.tsx": 2191,
     "packages/kit/src/views/Swap/hooks/useSwapState.ts": 16259,
     "packages/kit/src/views/Swap/hooks/useSwapStockChannel.ts": 10714,
