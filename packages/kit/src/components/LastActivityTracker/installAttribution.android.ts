@@ -70,7 +70,7 @@ export function prefetchInstallInviteCode(): Promise<void> {
 
 export async function reportInstallAttribution(
   _utilityEndpoint?: string,
-  _installationId?: string,
+  installationId?: string,
 ): Promise<void> {
   if (!isGooglePlayMainRuntime()) {
     return;
@@ -84,7 +84,7 @@ export async function reportInstallAttribution(
   // they settle side by side; the capture is usually already in flight from
   // the startup prefetch and is joined rather than started again.
   const [attributionResult] = await Promise.allSettled([
-    googlePlay.reportGooglePlayInstallAttribution(source),
+    googlePlay.reportGooglePlayInstallAttribution(source, installationId),
     prefetchInstallInviteCode(),
   ]);
 

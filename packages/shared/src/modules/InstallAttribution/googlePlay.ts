@@ -314,12 +314,14 @@ export async function readGooglePlayInviteCodeAttribution(
 
 export async function reportGooglePlayInstallAttribution(
   source: IInstallAttributionSource = createInstallAttributionSource(),
+  installationId?: string,
 ): Promise<void> {
   if (await appStorage.getItem(REPORTED_STORAGE_KEY)) {
     return;
   }
 
-  if (!isRecentInstall(await source.getInstallationTime())) {
+  const installationTime = await source.getInstallationTime();
+  if (!isRecentInstall(installationTime)) {
     await markAttributionHandled();
     return;
   }
@@ -330,15 +332,26 @@ export async function reportGooglePlayInstallAttribution(
   }
 
   const referrer = parseGooglePlayInstallReferrer(rawReferrer);
-  if (
-    !referrer.utmSource &&
-    !referrer.gclid &&
-    !referrer.gbraid &&
-    !referrer.wbraid
-  ) {
+  const hasGoogleClickId = googleClickIds.some((key) => referrer[key]);
+  if (!referrer.utmSource && !hasGoogleClickId) {
     return;
   }
 
-  await defaultLogger.app.install.reportGooglePlayInstallAttribution(referrer);
+  if (hasGoogleClickId) {
+    if (!installationId) {
+      return;
+    }
+    // A lost acknowledgement or failed marker write can replay this install.
+    const installedAt = installationTime.getTime();
+    await defaultLogger.app.install.reportGooglePlayInstallAttribution({
+      ...referrer,
+      $insertId: `google_ads_install_attr:${installationId}:${installedAt}`,
+      $timestamp: installedAt,
+    });
+  } else {
+    await defaultLogger.app.install.reportGooglePlayInstallAttribution(
+      referrer,
+    );
+  }
   await markAttributionHandled();
 }

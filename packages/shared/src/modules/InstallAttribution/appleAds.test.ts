@@ -190,6 +190,48 @@ describe('Apple Ads install attribution', () => {
     expect(markReportedMock).not.toHaveBeenCalled();
   });
 
+  it('refreshes a rejected token on the next attempt and keeps the installation identity', async () => {
+    getAttributionTokenMock
+      .mockResolvedValueOnce('first')
+      .mockResolvedValueOnce('fresh');
+    postMock.mockResolvedValueOnce({ data: { code: 30_012, data: null } });
+    const report = () =>
+      reportAppleAdsInstallAttribution('https://utility.onekey.so', 'inst-1');
+
+    await expect(report()).resolves.toBe('retry');
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(markReportedMock).not.toHaveBeenCalled();
+
+    await report();
+    await report();
+    expect(getAttributionTokenMock).toHaveBeenCalledTimes(2);
+    expect(postMock).toHaveBeenCalledTimes(2);
+    expect(postMock).toHaveBeenNthCalledWith(
+      2,
+      '/utility/v1/install-attribution/apple-ads',
+      { attributionToken: 'fresh', installedAt: installationTimeMs },
+      { headers: { 'x-onekey-instance-id': 'inst-1' } },
+    );
+    expect(markReportedMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops after a second token rejection until the next session', async () => {
+    postMock.mockResolvedValue({ data: { code: 30_012, data: null } });
+    const report = () =>
+      reportAppleAdsInstallAttribution('https://utility.onekey.so', 'inst-1');
+
+    await expect(report()).resolves.toBe('retry');
+    await expect(report()).resolves.toBeUndefined();
+    await report();
+    expect(postMock).toHaveBeenCalledTimes(2);
+    expect(getAttributionTokenMock).toHaveBeenCalledTimes(2);
+    expect(markReportedMock).not.toHaveBeenCalled();
+
+    resetAppleAdsAttributionSessionForTest();
+    await expect(report()).resolves.toBe('retry');
+    expect(postMock).toHaveBeenCalledTimes(3);
+  });
+
   it('stops retrying in-session on a permanent 400 response without persisting handled', async () => {
     postMock.mockResolvedValueOnce({
       data: {

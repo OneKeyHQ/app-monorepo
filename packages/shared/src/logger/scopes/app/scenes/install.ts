@@ -13,6 +13,8 @@ export type IInstallAttributionParams = {
 };
 
 type IGooglePlayInstallAttributionParams = IInstallAttributionParams & {
+  $insertId?: string;
+  $timestamp?: number;
   gadSource?: string;
   gbraid?: string;
   gclid?: string;
@@ -48,6 +50,8 @@ export class InstallScene extends BaseScene {
     ) {
       // Split only ad-tagged installs so click IDs never reach local diagnostics.
       const {
+        $insertId: _insertId,
+        $timestamp: _timestamp,
         gclid: _gclid,
         gbraid: _gbraid,
         wbraid: _wbraid,

@@ -68,20 +68,21 @@ const LastActivityTracker = () => {
         enableAnalyticsInDev:
           devSettings.enabled && devSettings.settings?.enableAnalyticsRequest,
       });
-      if (!isCancelled && platformEnv.isNativeIOSStore) {
+      const appleAdsEndpoint =
+        !isCancelled && platformEnv.isNativeIOSStore
+          ? utilityEndpointInfo.endpoint
+          : undefined;
+      if (appleAdsEndpoint) {
         retryAppleAdsRef.current = () => {
           void retryAppleAdsInstallAttribution(
-            utilityEndpointInfo.endpoint,
+            appleAdsEndpoint,
             instanceId,
           ).catch(logInstallAttributionError);
         };
-        void reportInstallAttribution(
-          utilityEndpointInfo.endpoint,
-          instanceId,
-        ).catch(logInstallAttributionError);
-      } else {
-        void reportInstallAttribution().catch(logInstallAttributionError);
       }
+      void reportInstallAttribution(appleAdsEndpoint, instanceId).catch(
+        logInstallAttributionError,
+      );
       initPosthog({
         enableTestEndpoint:
           devSettings.enabled && devSettings.settings?.enableTestEndpoint,

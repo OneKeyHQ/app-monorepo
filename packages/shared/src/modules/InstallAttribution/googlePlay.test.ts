@@ -234,9 +234,11 @@ describe('Google Play install attribution', () => {
       'gclid=EAIaIQobChMI123&gbraid=0AAAAAD&wbraid=ClIKCA&gad_source=1',
     );
 
-    await reportGooglePlayInstallAttribution();
+    await reportGooglePlayInstallAttribution(undefined, 'install-1');
 
     expect(logAttributionMock).toHaveBeenCalledWith({
+      $insertId: expect.any(String),
+      $timestamp: expect.any(Number),
       gadSource: '1',
       gbraid: '0AAAAAD',
       gclid: 'EAIaIQobChMI123',
@@ -250,11 +252,54 @@ describe('Google Play install attribution', () => {
     async (key) => {
       const id = `${'a'.repeat(128)}b`;
       getInstallReferrerMock.mockResolvedValue(`${key}=${id}`);
-      await reportGooglePlayInstallAttribution();
-      expect(logAttributionMock).toHaveBeenCalledWith({ [key]: id });
+      await reportGooglePlayInstallAttribution(undefined, 'install-1');
+      expect(logAttributionMock).toHaveBeenCalledWith({
+        [key]: id,
+        $insertId: expect.any(String),
+        $timestamp: expect.any(Number),
+      });
       expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
     },
   );
+
+  it.each(['gclid=click', 'gbraid=click&utm_source=google', 'wbraid=click'])(
+    'reuses the event identity after a failed marker write for %s',
+    async (referrer) => {
+      const installedAt = Date.now() - 60_000;
+      getInstallationTimeMock.mockResolvedValue(new Date(installedAt));
+      getInstallReferrerMock.mockResolvedValue(referrer);
+      markReportedMock.mockRejectedValueOnce(new Error('write failed'));
+      const report = (id: string) =>
+        reportGooglePlayInstallAttribution(undefined, id);
+
+      await expect(report('install-1')).rejects.toThrow('write failed');
+      await report('install-1');
+      const metadata = {
+        $insertId: `google_ads_install_attr:install-1:${installedAt}`,
+        $timestamp: installedAt,
+      };
+      for (const attempt of [1, 2]) {
+        expect(logAttributionMock).toHaveBeenNthCalledWith(
+          attempt,
+          expect.objectContaining(metadata),
+        );
+      }
+      await report('install-2');
+      expect(logAttributionMock).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          $insertId: `google_ads_install_attr:install-2:${installedAt}`,
+        }),
+      );
+    },
+  );
+
+  it('leaves an ad install pending when the instance ID is unavailable', async () => {
+    getInstallReferrerMock.mockResolvedValue('gclid=click');
+    await reportGooglePlayInstallAttribution();
+    expect(logAttributionMock).not.toHaveBeenCalled();
+    expect(markReportedMock).not.toHaveBeenCalled();
+  });
 
   it('keeps complete IDs up to the limit and discards truncated values', () => {
     const id = 'a'.repeat(2048 - 'gclid='.length);
