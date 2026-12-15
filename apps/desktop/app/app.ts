@@ -723,7 +723,8 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
     logger,
     appVersion: currentAppVersion,
     bootFailCount,
-    createRecoveryWindow,
+    createRecoveryWindow: () =>
+      createRecoveryWindow({ reason: 'boot-threshold' }),
   });
   bootFailCount = bootFailRecovery.bootFailCount;
   const recoveryWin = bootFailRecovery.recoveryWindow;
@@ -1004,7 +1005,13 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
       },
       onReloadLimitReached: (crashedWindow) => {
         if (getMainWindow() !== crashedWindow) return;
-        const recoveryWindow = createRecoveryWindow();
+        const recoveryWindow = createRecoveryWindow({
+          reason: 'renderer-crash',
+          selectedOta:
+            !isLocalUnpacked && !isDev && !isPerfCiMode && bundleIndexHtmlPath
+              ? bundleData
+              : undefined,
+        });
         setRecoveryAsMainWindow(recoveryWindow);
         crashedWindow.destroy();
         showMainWindow();

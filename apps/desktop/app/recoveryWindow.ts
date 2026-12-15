@@ -7,11 +7,14 @@ import electronIsDev from 'electron-is-dev';
 import logger from 'electron-log/main';
 
 import { ipcMessageKeys } from './config';
+import { prepareRecoveryRetry } from './libs/bootFailRecovery';
 import { PROTOCOL, clearProtocolHandlerIfNeeded } from './libs/protocol';
+import { createRecoveryRetryHandler } from './libs/recoveryRestart';
 import { registerInfoHandlers } from './libs/registerInfoHandlers';
 import * as store from './libs/store';
 import { getAppStaticResourcesPath } from './resoucePath';
 
+import type { IRecoveryBootSource } from './libs/bootFailRecovery';
 import type { IpcMainInvokeEvent } from 'electron';
 
 const isDev = !app?.isPackaged && electronIsDev;
@@ -23,7 +26,9 @@ const isLinux = process.platform === 'linux';
 /**
  * Create a standalone recovery window with its own file handler and IPC.
  */
-export function createRecoveryWindow(): BrowserWindow {
+export function createRecoveryWindow(
+  source: IRecoveryBootSource,
+): BrowserWindow {
   const { screen } = require('electron');
   // eslint-disable-next-line @typescript-eslint/no-unsafe-call
   const display = screen.getPrimaryDisplay();
@@ -136,15 +141,16 @@ export function createRecoveryWindow(): BrowserWindow {
   });
 
   ipcMain.removeHandler(ipcMessageKeys.RECOVERY_TRY_AGAIN);
-  ipcMain.handle(ipcMessageKeys.RECOVERY_TRY_AGAIN, async (event) => {
-    if (!isRecoverySender(event)) return { error: 'Invalid recovery sender' };
-    store.resetConsecutiveBootFailCount();
-    if (process.mas) {
-      return { needsManualRestart: true };
-    }
-    app.relaunch();
-    app.exit(0);
-  });
+  ipcMain.handle(
+    ipcMessageKeys.RECOVERY_TRY_AGAIN,
+    createRecoveryRetryHandler({
+      app,
+      platform: process.platform,
+      isMas: !!process.mas,
+      isRecoverySender,
+      prepareRetry: () => prepareRecoveryRetry(store, source),
+    }),
+  );
 
   ipcMain.removeHandler(ipcMessageKeys.RECOVERY_AUTO_REPAIR);
   ipcMain.handle(ipcMessageKeys.RECOVERY_AUTO_REPAIR, async (event) => {

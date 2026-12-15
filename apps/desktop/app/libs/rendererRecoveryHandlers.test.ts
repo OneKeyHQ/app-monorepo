@@ -1,10 +1,16 @@
+import { createBeforeQuitHandler } from './appQuitHandlers';
+import {
+  prepareRecoveryRetry,
+  resetBootFailCountOnGracefulQuit,
+} from './bootFailRecovery';
+import { createRecoveryRetryHandler } from './recoveryRestart';
 import {
   MAIN_RENDERER_RELOAD_WINDOW_MS,
   createMainRendererRecoveryState,
   createRenderProcessGoneHandler,
 } from './rendererRecoveryHandlers';
 
-import type { BrowserWindow } from 'electron';
+import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 
 jest.mock('electron-log/main', () => ({
   error: jest.fn(),
@@ -102,3 +108,131 @@ describe('main renderer crash recovery', () => {
     expect(onReloadLimitReached).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ['darwin', 'quit'],
+  ['linux', 'exit'],
+  ['win32', 'exit'],
+] as const)(
+  'restarts %s once through %s after preparing the retry',
+  (platform, quitMethod) => {
+    const calls: string[] = [];
+    const app = {
+      relaunch: jest.fn(() => calls.push('relaunch')),
+      quit: jest.fn(() => calls.push('quit')),
+      exit: jest.fn<void, [code?: number]>(() => {
+        calls.push('exit');
+      }),
+    };
+    const requestRetry = createRecoveryRetryHandler({
+      app,
+      platform,
+      isMas: false,
+      isRecoverySender: () => true,
+      prepareRetry: () => calls.push('prepare'),
+    });
+
+    const event = {} as IpcMainInvokeEvent;
+    requestRetry(event);
+    requestRetry(event);
+
+    expect(calls).toEqual(['prepare', 'relaunch', quitMethod]);
+    if (quitMethod === 'exit') expect(app.exit).toHaveBeenCalledWith(0);
+  },
+);
+
+it.each(['active', 'unused', 'timed out'])(
+  'finishes %s BLE shutdown before quitting from recovery',
+  async (ble) => {
+    jest.useFakeTimers();
+    try {
+      const events: string[] = [];
+      const window = { removeAllListeners: jest.fn(), close: jest.fn() };
+      const selectedOta = { appVersion: '6.7.0', bundleVersion: '2' };
+      const store = {
+        getUpdateBundleData: () => selectedOta,
+        getConsecutiveBootFailCount: () => 2,
+        resetConsecutiveBootFailCount: jest.fn(),
+      };
+      let bleQuitStarted = false;
+      let bleQuitReady = false;
+      const app = {
+        relaunch: jest.fn(() => events.push('relaunch')),
+        exit: jest.fn(),
+        quit: jest.fn<void, []>(),
+      };
+      const beforeQuit = createBeforeQuitHandler({
+        app,
+        isMac: true,
+        logger: {
+          info: jest.fn(),
+          warn: () => events.push('dispose-timeout'),
+          error: jest.fn(),
+        },
+        getDesktopApiAppUpdate: jest.fn(),
+        markAppQuitStarted: jest.fn(),
+        unregisterShortcuts: jest.fn(),
+        getBleQuitStarted: () => bleQuitStarted,
+        setBleQuitStarted: (started) => {
+          bleQuitStarted = started;
+        },
+        getBleQuitReady: () => bleQuitReady,
+        setBleQuitReady: (ready) => {
+          bleQuitReady = ready;
+        },
+        getNobleBleInitialization: () =>
+          ble === 'timed out' ? new Promise(() => {}) : Promise.resolve(),
+        getTrezorBleSupports: () => new Set(),
+        disposeNobleBleSupport: async (release) => {
+          if (ble === 'unused') return;
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          release({ stop: () => events.push('native-stop') });
+        },
+        getSafelyMainWindow: () => window,
+        destroyTrayManager: jest.fn(),
+        resetBootFailCountOnGracefulQuit: () =>
+          resetBootFailCountOnGracefulQuit({
+            store,
+            mainRendererBootFailed: true,
+          }),
+        clearSystemIdleInterval: jest.fn(),
+        disposeContextMenu: jest.fn(),
+      });
+      app.quit.mockImplementation(() => {
+        const preventDefault = jest.fn();
+        beforeQuit({ preventDefault });
+        if (!preventDefault.mock.calls.length) events.push('will-quit');
+      });
+      const requestRetry = createRecoveryRetryHandler({
+        app,
+        platform: 'darwin',
+        isMas: false,
+        isRecoverySender: () => true,
+        prepareRetry: () =>
+          prepareRecoveryRetry(store, {
+            reason: 'renderer-crash',
+            selectedOta,
+          }),
+      });
+      const event = {} as IpcMainInvokeEvent;
+      requestRetry(event);
+      requestRetry(event);
+      expect(events).toEqual(['relaunch']);
+      expect(window.close).not.toHaveBeenCalled();
+
+      await jest.runAllTimersAsync();
+      expect(events).toEqual([
+        'relaunch',
+        ...(ble === 'timed out' ? ['dispose-timeout'] : []),
+        ...(ble === 'unused' ? [] : ['native-stop']),
+        'will-quit',
+      ]);
+      expect(window.removeAllListeners).toHaveBeenCalledWith('close');
+      expect(window.close).toHaveBeenCalledTimes(1);
+      expect(store.resetConsecutiveBootFailCount).not.toHaveBeenCalled();
+      expect(app.exit).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);

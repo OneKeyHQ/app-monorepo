@@ -129,7 +129,10 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   markBootSuccess: () => void;
   setConsecutiveBootFailCount: (count: number) => void;
   recoveryExportLogs: () => Promise<{ error?: string }>;
-  recoveryTryAgain: () => Promise<void>;
+  recoveryTryAgain: () => Promise<{
+    error?: string;
+    needsManualRestart?: true;
+  }>;
   recoveryAutoRepair: () => Promise<{ error?: string }>;
   // macOS menu bar tray — methods exist on all platforms but are no-ops
   // outside macOS (main process only wires ipcMain handlers when isMac).
