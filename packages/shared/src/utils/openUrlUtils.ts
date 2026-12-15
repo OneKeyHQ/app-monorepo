@@ -475,7 +475,11 @@ export function openFiatCryptoUrl(url: string, title?: string): void {
           url,
           title: title ?? '',
           redirectExternalNavigation: true,
+          // The widget URL is signed for a single load (Onramper Signature
+          // V2): reloading it shows "Invalid Link". Keep both user-facing
+          // reload entries (header menu, pull-to-refresh) off.
           hideHeaderRight: true,
+          pullToRefreshEnabled: false,
         },
       },
     });
