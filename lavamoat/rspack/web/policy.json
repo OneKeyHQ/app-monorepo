@@ -1584,7 +1584,6 @@
         "Event": true,
         "File": true,
         "Float32Array": true,
-        "HTMLCanvasElement": true,
         "HTMLElement": true,
         "HTMLInputElement": true,
         "HTMLTextAreaElement": true,
@@ -1592,6 +1591,7 @@
         "ImageData": true,
         "IntersectionObserver": true,
         "Intl.DateTimeFormat": true,
+        "Intl.NumberFormat": true,
         "Intl.Segmenter": true,
         "MediaStream": true,
         "MessageChannel": true,
@@ -1882,7 +1882,7 @@
         "WebSocket.CLOSING": true,
         "WebSocket.CONNECTING": true,
         "WebSocket.OPEN": true,
-        "__ONEKEY_CTX_ATOM_SNAPSHOT__": true,
+        "__ONEKEY_CTX_ATOM_SNAPSHOT__": "write",
         "__ONEKEY_CTX_SNAPSHOT_CLEANUP_SCHEDULED__": "write",
         "__ONEKEY_JOTAI_INIT_STATES__": "write",
         "__ONEKEY_JOTAI_SNAPSHOT_USED__": "write",
@@ -2016,14 +2016,19 @@
         "external:../../node_modules/@benfen/bfc.js/dist/esm/utils/index.js": true,
         "external:../../node_modules/@cityofzion/neon-core/dist/browser.js": true,
         "external:../../node_modules/@glif/filecoin-rpc-client/lib/index.js": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/bcs/type-tag-serializer.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/errors.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/signature.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/jsonRpc/client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/transport.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/keypairs/ed25519/publickey.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/Transaction.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/intents/CoinWithBalance.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/constants.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b58.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true,
         "external:../../node_modules/@nktkas/hyperliquid/esm/api/exchange/client.js": true,
         "external:../../node_modules/@nktkas/hyperliquid/esm/api/info/client.js": true,
         "external:../../node_modules/@nktkas/hyperliquid/esm/api/subscription/client.js": true,
@@ -2053,6 +2058,8 @@
         "external:../../node_modules/@polkadot/util/hex/toNumber.js": true,
         "external:../../node_modules/@polkadot/util/u8a/concat.js": true,
         "external:../../node_modules/@polkadot/util/u8a/toHex.js": true,
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/goog-grpc-status-code.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true,
         "external:../../node_modules/@reown/appkit-core-react-native/lib/module/index.js": true,
         "external:../../node_modules/@reown/walletkit/dist/index.js": true,
         "external:../../node_modules/@substrate/txwrapper-polkadot/lib/index.js": true,
@@ -2368,7 +2375,6 @@
         "@onekeyhq/shared>react-native-uuid": true,
         "@onekeyhq/kit>react-intl>react": true,
         "@onekeyhq/kit>@onekeyfe/react-native-text>react-native>@react-native/community-cli-plugin>@react-native-community/cli>semver": true,
-        "@onekeyhq/shared>ses": true,
         "@onekeyhq/shared>@types/ethereumjs-util>ethereumjs-util>ethereum-cryptography>setimmediate": true,
         "@onekeyhq/shared>stackblur-canvas": true,
         "@onekeyhq/core>tronweb>validator": true,
@@ -13391,9 +13397,9 @@
         "external:../../node_modules/@mysten/bcs/dist/reader.mjs": true,
         "external:../../node_modules/@mysten/bcs/dist/uleb.mjs": true,
         "external:../../node_modules/@mysten/bcs/dist/writer.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true
+        "external:../../node_modules/@mysten/utils/dist/b58.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/hex.mjs": true
       }
     },
     "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": {
@@ -13406,16 +13412,11 @@
         "external:../../node_modules/@mysten/bcs/dist/uleb.mjs": true
       }
     },
-    "external:../../node_modules/@mysten/bcs/dist/reader.mjs": {
-      "packages": {
-        "external:../../node_modules/@mysten/bcs/dist/uleb.mjs": true
-      }
-    },
     "external:../../node_modules/@mysten/bcs/dist/utils.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true
+        "external:../../node_modules/@mysten/utils/dist/b58.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/hex.mjs": true
       }
     },
     "external:../../node_modules/@mysten/bcs/dist/writer.mjs": {
@@ -13424,31 +13425,14 @@
         "external:../../node_modules/@mysten/bcs/dist/utils.mjs": true
       }
     },
-    "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": {
-      "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@scure/base/index.js": true
-      }
-    },
-    "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": {
-      "globals": {
-        "atob": true,
-        "btoa": true
-      }
-    },
-    "external:../../node_modules/@mysten/bcs/node_modules/@scure/base/index.js": {
-      "globals": {
-        "TextDecoder": true,
-        "TextEncoder": true
-      }
-    },
     "external:../../node_modules/@mysten/sui/dist/bcs/bcs.mjs": {
       "packages": {
         "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/type-tag-serializer.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b58.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/hex.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/bcs/effects.mjs": {
@@ -13461,10 +13445,17 @@
       "packages": {
         "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/bcs.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/bcs/effects.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/bcs/effects.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/bcs/transactions.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/bcs/pure.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/bcs/bcs.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/bcs/transactions.mjs": {
       "packages": {
         "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/bcs.mjs": true
@@ -13485,11 +13476,12 @@
       "packages": {
         "external:../../node_modules/@mysten/sui/dist/client/errors.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/Inputs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/resolution-utils.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/serializer.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/coin-reservation.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/constants.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@mysten/utils/dist/chunk.mjs": true
+        "external:../../node_modules/@mysten/utils/dist/chunk.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/client/core.mjs": {
@@ -13502,9 +13494,16 @@
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/type-tag-serializer.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/client/client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/errors.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/client/mvr.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/filter.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/run.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/restricted-move-calls.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/derived-objects.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/dynamic-fields.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/client/mvr.mjs": {
@@ -13512,21 +13511,120 @@
         "fetch": true
       },
       "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/errors.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/move-registry.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/named-packages.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@mysten/utils/dist/chunk.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@mysten/utils/dist/dataloader.mjs": true
+        "external:../../node_modules/@mysten/utils/dist/chunk.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/dataloader.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/query-filters.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/errors.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/filter.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/query-filters.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/follow.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/position.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/abort.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/pager.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/position.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/token.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/plan.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/query-filters.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/pager.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/token.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/position.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/run.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/mvr.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/follow.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/plan.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/session.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/status.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/abort.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/session.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/pager.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/position.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/token.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/abort.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/stream/token.mjs": {
+      "globals": {
+        "TextEncoder": true
+      },
+      "packages": {
+        "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/position.mjs": true,
+        "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/blake2.js": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/transaction-data.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/transaction-resolver.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/owner.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/TransactionData.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/client/transaction-resolver.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/bcs/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/argument.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/input.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/owner.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/client/utils.mjs": {
       "globals": {
-        "Intl.PluralRules": true
+        "Intl.PluralRules": true,
+        "TextEncoder": true,
+        "URL": true
       },
       "packages": {
         "external:../../node_modules/@mysten/sui/dist/bcs/effects.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/transactions/TransactionData.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@mysten/utils/dist/b64.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/utils/constants.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/cryptography/intent.mjs": {
@@ -13537,90 +13635,504 @@
     "external:../../node_modules/@mysten/sui/dist/cryptography/keypair.mjs": {
       "packages": {
         "external:../../node_modules/@mysten/bcs/dist/bcs.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/intent.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/signature-scheme.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/signature.mjs": true,
         "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/blake2.js": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@scure/base/index.js": true
+        "external:../../node_modules/@mysten/sui/node_modules/@scure/base/index.js": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/cryptography/mnemonics.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true,
         "external:../../node_modules/@mysten/sui/node_modules/@scure/bip39/index.js": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/cryptography/publickey.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/intent.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/signature-scheme.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
         "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/blake2.js": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/utils.js": true
+        "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/utils.js": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/cryptography/signature.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/cryptography/signature-scheme.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/cryptography/signature-scheme.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
-    "external:../../node_modules/@mysten/sui/dist/jsonRpc/client.mjs": {
-      "globals": {
-        "AbortSignal.timeout": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/client/client.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/client/mvr.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/jsonRpc/core.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/jsonRpc/http-transport.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/transactions/Transaction.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/coin-reservation.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/move-registry.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/suins.mjs": true
-      }
-    },
-    "external:../../node_modules/@mysten/sui/dist/jsonRpc/core.mjs": {
-      "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/bcs/type-tag-serializer.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/client/core-resolver.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/client/core.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/client/errors.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/client/utils.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/transactions/Transaction.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/transactions/TransactionData.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/constants.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/dynamic-fields.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@mysten/utils/dist/chunk.mjs": true
-      }
-    },
-    "external:../../node_modules/@mysten/sui/dist/jsonRpc/http-transport.mjs": {
-      "globals": {
-        "fetch": true
-      },
-      "packages": {
-        "external:../../node_modules/@mysten/sui/dist/jsonRpc/errors.mjs": true
-      }
-    },
-    "external:../../node_modules/@mysten/sui/dist/keypairs/ed25519/ed25519-hd-key.mjs": {
+    "external:../../node_modules/@mysten/sui/dist/cryptography/slip10.mjs": {
       "globals": {
         "TextEncoder": true
       },
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true,
         "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/hmac.js": true,
         "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/sha2.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/core.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/forking/v1alpha/forking_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/ledger_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/name_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature_verification_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/state_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/subscription_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction_execution_service.client.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/transport.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/core.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/address-balance-transaction-expiration.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/core.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/mvr.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/query-filters.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/transaction-data.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/transaction-resolver.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/utils.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/filters.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/struct.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/effects.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/executed_transaction.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/execution_status.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/query_options.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/state_service.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction_execution_service.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/stream/index.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/constants.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/chunk.mjs": true,
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/goog-grpc-status-code.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/grpc-web-pull.mjs": {
+      "globals": {
+        "AbortController": true,
+        "Headers": true,
+        "fetch": true
+      },
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/utils.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/network-error.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/pull-call.mjs": true,
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/goog-grpc-status-code.js": true,
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/grpc-web-format.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/network-error.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/any.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-format-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-typings.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/duration.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-typings.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/field_mask.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-typings.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/lower-camel-case.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/struct.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-typings.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/timestamp.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-typings.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/rpc/error_details.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/duration.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/rpc/status.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/any.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/forking/v1alpha/forking_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/forking/v1alpha/forking_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/forking/v1alpha/forking_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/argument.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/balance_change.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/checkpoint.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/checkpoint_contents.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/checkpoint_summary.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/executed_transaction.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/checkpoint_contents.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/checkpoint_summary.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/timestamp.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/gas_cost_summary.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/effects.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/execution_status.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/gas_cost_summary.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object_reference.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/owner.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/epoch.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/timestamp.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/protocol_config.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/system_state.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/event.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/struct.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/executed_transaction.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/timestamp.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/balance_change.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/effects.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/event.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/execution_status.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/filter.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/gas_cost_summary.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/input.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/struct.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/jwk.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/ledger_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/ledger_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/ledger_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/field_mask.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/timestamp.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/rpc/status.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/checkpoint.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/epoch.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/event.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/executed_transaction.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/filter.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/query_options.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/name_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/name_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/name_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/timestamp.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/struct.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/move_package.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/owner.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object_reference.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/owner.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/protocol_config.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/struct.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/query_options.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/jwk.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature_scheme.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature_verification_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature_verification_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature_verification_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/state_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/state_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/state_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/field_mask.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/subscription_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/subscription_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/subscription_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/field_mask.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/checkpoint.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/event.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/executed_transaction.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/filter.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/query_options.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/system_state.mjs": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/duration.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/timestamp.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/argument.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/input.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/jwk.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/object_reference.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction_execution_service.client.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction_execution_service.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction_execution_service.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/field_mask.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/protobuf/struct.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/argument.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/bcs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/executed_transaction.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/signature.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/transaction.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/stream/call.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/grpc/pull-call.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/abort.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/stream/families.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/position.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/core.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/ledger_service.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/subscription_service.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/stream/index.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/query-filters.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/filters.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/pull-call.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/stream/call.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/stream/families.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/stream/live.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/stream/page.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/stream/page.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/stream/errors.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/rpc/error_details.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/google/rpc/status.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/proto/sui/rpc/v2/query_options.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/stream/call.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/stream/families.mjs": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/base64.js": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/grpc/transport.mjs": {
+      "globals": {
+        "fetch": true
+      },
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/client/protocol-version.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/utils.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/grpc-web-pull.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/network-error.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/grpc/pull-call.mjs": true,
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/goog-grpc-status-code.js": true,
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/grpc-web-transport.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/keypairs/ed25519/keypair.mjs": {
@@ -13629,53 +14141,58 @@
       },
       "packages": {
         "@onekeyhq/core>starknet>@noble/curves": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/keypair.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/mnemonics.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/keypairs/ed25519/ed25519-hd-key.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/keypairs/ed25519/publickey.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/cryptography/slip10.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/keypairs/ed25519/publickey.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/hex.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/keypairs/ed25519/publickey.mjs": {
       "packages": {
         "@onekeyhq/core>starknet>@noble/curves": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/cryptography/publickey.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/cryptography/signature-scheme.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/cryptography/signature-scheme.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/Commands.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/internal.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true
+        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/Inputs.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/Transaction.mjs": {
       "packages": {
         "external:../../node_modules/@mysten/bcs/dist/bcs-type.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/Commands.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/Inputs.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/TransactionData.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/internal.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/v1.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/v2.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/AllowanceBalance.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/BalanceIntentNames.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/BalanceOptions.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/intents/CoinWithBalance.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/ResolveBalances.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/object.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/plugins/NamedPackagesPlugin.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/pure.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/resolve.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/restricted-move-calls.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/utils.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true
+        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/TransactionData.mjs": {
@@ -13683,14 +14200,14 @@
         "structuredClone": true
       },
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/internal.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/v1.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/hash.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/utils.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true
+        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b58.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/data/internal.mjs": {
@@ -13701,10 +14218,10 @@
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/data/v1.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b64.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/type-tag-serializer.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/internal.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true
+        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b64.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/data/v2.mjs": {
@@ -13718,13 +14235,35 @@
         "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/blake2.js": true
       }
     },
+    "external:../../node_modules/@mysten/sui/dist/transactions/intents/AllowanceBalance.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/client/mvr.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/Commands.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/Inputs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/BalanceIntentNames.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/ResolveBalances.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/resolve.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true
+      }
+    },
     "external:../../node_modules/@mysten/sui/dist/transactions/intents/CoinWithBalance.mjs": {
       "packages": {
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/Commands.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/Inputs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/BalanceIntentNames.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/ResolveBalances.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
         "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/transactions/intents/ResolveBalances.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/AllowanceBalance.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/BalanceIntentNames.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/intents/CoinWithBalance.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/object.mjs": {
@@ -13749,7 +14288,13 @@
       "packages": {
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/client/core-resolver.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/transactions/Inputs.mjs": true
+        "external:../../node_modules/@mysten/sui/dist/transactions/Inputs.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/transactions/resolution-utils.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/transactions/restricted-move-calls.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/transactions/serializer.mjs": {
@@ -13767,52 +14312,54 @@
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
       }
     },
+    "external:../../node_modules/@mysten/sui/dist/utils/abort.mjs": {
+      "globals": {
+        "AbortController": true,
+        "DOMException": true,
+        "clearTimeout": true,
+        "setTimeout": true
+      }
+    },
     "external:../../node_modules/@mysten/sui/dist/utils/coin-reservation.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/type-tag-serializer.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/transactions/data/internal.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/dynamic-fields.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true
+        "external:../../node_modules/@mysten/sui/node_modules/valibot/dist/index.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/b58.mjs": true,
+        "external:../../node_modules/@mysten/utils/dist/hex.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/utils/derived-objects.mjs": {
+      "packages": {
+        "external:../../node_modules/@mysten/sui/dist/bcs/type-tag-serializer.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/dynamic-fields.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/utils/dynamic-fields.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/hex.mjs": true,
         "external:../../node_modules/@mysten/sui/dist/bcs/index.mjs": true,
-        "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/blake2.js": true
+        "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/blake2.js": true,
+        "external:../../node_modules/@mysten/utils/dist/hex.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/utils/move-registry.mjs": {
       "packages": {
-        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/named-packages.mjs": true,
+        "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": true
+      }
+    },
+    "external:../../node_modules/@mysten/sui/dist/utils/named-packages.mjs": {
+      "packages": {
         "external:../../node_modules/@mysten/sui/dist/utils/suins.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/dist/utils/sui-types.mjs": {
       "packages": {
         "external:../../node_modules/@mysten/bcs/dist/utils.mjs": true,
-        "external:../../node_modules/@mysten/bcs/node_modules/@mysten/utils/dist/b58.mjs": true,
-        "external:../../node_modules/@mysten/sui/dist/utils/move-registry.mjs": true
-      }
-    },
-    "external:../../node_modules/@mysten/sui/node_modules/@mysten/utils/dist/b64.mjs": {
-      "globals": {
-        "atob": true,
-        "btoa": true
-      }
-    },
-    "external:../../node_modules/@mysten/sui/node_modules/@mysten/utils/dist/dataloader.mjs": {
-      "globals": {
-        "process": true,
-        "setImmediate": true,
-        "setTimeout": true
-      },
-      "packages": {
-        "@onekeyhq/core>@magiceden-oss/open_creator_protocol>@metaplex-foundation/js>@bundlr-network/client>arbundles>process": true
+        "external:../../node_modules/@mysten/sui/dist/utils/named-packages.mjs": true
       }
     },
     "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/_blake.js": {
@@ -13822,6 +14369,7 @@
     },
     "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/_md.js": {
       "packages": {
+        "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/_u64.js": true,
         "external:../../node_modules/@mysten/sui/node_modules/@noble/hashes/utils.js": true
       }
     },
@@ -13876,6 +14424,22 @@
         "Intl.Segmenter": true,
         "TextEncoder": true,
         "URL": true
+      }
+    },
+    "external:../../node_modules/@mysten/utils/dist/b64.mjs": {
+      "globals": {
+        "atob": true,
+        "btoa": true
+      }
+    },
+    "external:../../node_modules/@mysten/utils/dist/dataloader.mjs": {
+      "globals": {
+        "process": true,
+        "setImmediate": true,
+        "setTimeout": true
+      },
+      "packages": {
+        "@onekeyhq/core>@magiceden-oss/open_creator_protocol>@metaplex-foundation/js>@bundlr-network/client>arbundles>process": true
       }
     },
     "external:../../node_modules/@nktkas/hyperliquid/esm/_base.js": {
@@ -22596,6 +23160,167 @@
     "external:../../node_modules/@polkadot/x-ws/browser.js": {
       "packages": {
         "external:../../node_modules/@polkadot/x-global/index.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/grpc-web-format.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/goog-grpc-status-code.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/base64.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/grpc-web-transport.js": {
+      "globals": {
+        "Headers": true,
+        "fetch": true
+      },
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/goog-grpc-status-code.js": true,
+        "external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/grpc-web-format.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/deferred.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-error.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-options.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-output-stream.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/server-streaming-call.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/unary-call.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/reflection-info.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/lower-camel-case.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-interceptor.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/assert.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-options.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-format-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-format-contract.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/rpc-output-stream.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/deferred.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/assert.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/service-type.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime-rpc/build/es2015/reflection-info.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-reader.js": {
+      "globals": {
+        "TextDecoder": true
+      },
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-format-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/goog-varint.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-writer.js": {
+      "globals": {
+        "TextEncoder": true
+      },
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/assert.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/goog-varint.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-reader.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-writer.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-format-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-typings.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-binary-reader.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-binary-writer.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-create.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-equals.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-json-reader.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-json-writer.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-merge-partial.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-type-check.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/goog-varint.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-binary-reader.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-format-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-long-convert.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-scalar-default.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-binary-writer.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/assert.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/binary-format-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-create.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/message-type-contract.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-scalar-default.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-equals.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/lower-camel-case.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-json-reader.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/assert.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/base64.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/json-typings.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-long-convert.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-json-writer.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/assert.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/base64.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-long-convert.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-scalar-default.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/pb-long.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-long-convert.js": true
+      }
+    },
+    "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-type-check.js": {
+      "packages": {
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/oneof.js": true,
+        "external:../../node_modules/@protobuf-ts/runtime/build/es2015/reflection-info.js": true
       }
     },
     "external:../../node_modules/@react-native-async-storage/async-storage/lib/module/NativeAsyncStorage.web.js": {
@@ -33725,55 +34450,6 @@
         "@onekeyhq/kit>react-intl>react": true
       }
     },
-    "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/createReactDOMStyle.js": {
-      "globals": {
-        "CSS": true
-      },
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/normalizeValueWithProperty.js": true,
-        "external:../../node_modules/react-native-web/dist/cjs/modules/canUseDom/index.js": true
-      }
-    },
-    "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/normalizeColor.js": {
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/processColor/index.js": true,
-        "external:../../node_modules/react-native-web/dist/cjs/modules/isWebColor/index.js": true
-      }
-    },
-    "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/normalizeValueWithProperty.js": {
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/normalizeColor.js": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/unitlessNumbers.js": true
-      }
-    },
-    "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/preprocess.js": {
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/normalizeColor.js": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/normalizeValueWithProperty.js": true,
-        "external:../../node_modules/react-native-web/dist/cjs/modules/warnOnce/index.js": true
-      }
-    },
-    "external:../../node_modules/react-native-web/dist/cjs/exports/processColor/index.js": {
-      "packages": {
-        "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-native-web/node_modules/@react-native/normalize-colors/index.js": true
-      }
-    },
-    "external:../../node_modules/react-native-web/dist/cjs/modules/canUseDom/index.js": {
-      "globals": {
-        "document": true
-      }
-    },
-    "external:../../node_modules/react-native-web/dist/cjs/modules/warnOnce/index.js": {
-      "globals": {
-        "console.warn": true,
-        "process.env.NODE_ENV": true
-      }
-    },
     "external:../../node_modules/react-native-web/dist/exports/AccessibilityInfo/index.js": {
       "globals": {
         "matchMedia": true
@@ -40675,6 +41351,7 @@
       "globals": {
         "AbsoluteOrientationSensor": true,
         "Accelerometer": true,
+        "CSSAnimation": true,
         "Float32Array": true,
         "GravitySensor": true,
         "Gyroscope": true,
@@ -40682,15 +41359,17 @@
         "Magnetometer": true,
         "MutationObserver": true,
         "RNScreensTurboModule": true,
-        "__RUNTIME_KIND": true,
+        "SVGElement": true,
+        "WeakRef": true,
         "__frameTimestamp": true,
         "__mapperRegistry": "write",
         "__mapperRun": "write",
         "__reanimatedLoggerConfig": "write",
         "__requestMapperRunFinalizer": "write",
         "__sensorContainer": "write",
-        "_frameCallbackRegistry": "write",
-        "_getAnimationTimestamp": true,
+        "_getAnimationTimestamp": "write",
+        "cancelAnimationFrame": true,
+        "clearTimeout": true,
         "document.createElement": true,
         "document.getElementById": true,
         "document.head.append": true,
@@ -40702,16 +41381,15 @@
         "navigator.userAgent": true,
         "navigator.vendor": true,
         "opera": true,
+        "performance.now": true,
         "process": true,
         "queueMicrotask": true,
-        "requestAnimationFrame": true,
+        "requestAnimationFrame": "write",
         "setTimeout": true,
         "structuredClone": true
       },
       "packages": {
         "@onekeyhq/kit>date-fns>@babel/runtime": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/compiler/createReactDOMStyle.js": true,
-        "external:../../node_modules/react-native-web/dist/cjs/exports/StyleSheet/preprocess.js": true,
         "external:../../node_modules/react-native-web/dist/exports/FlatList/index.js": true,
         "external:../../node_modules/react-native-web/dist/exports/Image/index.js": true,
         "external:../../node_modules/react-native-web/dist/exports/Platform/index.js": true,
@@ -40722,7 +41400,6 @@
         "external:../../node_modules/react-native-web/dist/exports/View/index.js": true,
         "@onekeyhq/core>@magiceden-oss/open_creator_protocol>@metaplex-foundation/js>@bundlr-network/client>arbundles>process": true,
         "@onekeyhq/components>moti>react-native-reanimated>react-native-is-edge-to-edge": true,
-        "@onekeyhq/components>moti>react-native-reanimated>react-native-worklets": true,
         "@onekeyhq/kit>react-intl>react": true
       }
     },
