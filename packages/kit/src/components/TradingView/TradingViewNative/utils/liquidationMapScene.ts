@@ -698,14 +698,17 @@ export function getTradingViewNativeLiquidationMapScene({
                 radius: NEW_LEVEL_DOT_RADIUS,
               });
             } else if (previousLength < currentLength) {
-              // Grew or appeared: the added length, solid and darkened.
+              // Grew or appeared: the added length, solid and darkened. Faded
+              // with its bar, or a range traded through would read as open.
               const color = bucket.side === 'long' ? longColor : shortColor;
-              const solidPaintId = `${paintIdPrefix}:${bucket.side}:grew`;
-              const darkPaintId = `${paintIdPrefix}:grewShade`;
-              customPaintStyles[solidPaintId] = getPaintStyle(color, 1);
+              const fadeScale = bar.isFaded ? FADED_OPACITY_SCALE : 1;
+              const fadeKey = bar.isFaded ? ':faded' : '';
+              const solidPaintId = `${paintIdPrefix}:${bucket.side}:grew${fadeKey}`;
+              const darkPaintId = `${paintIdPrefix}:grewShade${fadeKey}`;
+              customPaintStyles[solidPaintId] = getPaintStyle(color, fadeScale);
               customPaintStyles[darkPaintId] = getPaintStyle(
                 props.guideColor,
-                CHANGE_SHADE_OPACITY,
+                CHANGE_SHADE_OPACITY * fadeScale,
               );
               const width = currentLength - previousLength;
               const x =

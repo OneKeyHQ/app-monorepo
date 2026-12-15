@@ -765,6 +765,53 @@ describe('TradingViewNative liquidation map scene', () => {
       ]);
     });
 
+    it('fades the length a range gained once the price went through it', () => {
+      // The price went up through the lower range, not the upper one.
+      const { paintOf, scene } = buildScene([
+        createMap(
+          [
+            {
+              priceLow: 180,
+              priceHigh: 190,
+              side: 'short',
+              notionalUsd: 1000,
+              previousNotionalUsd: 500,
+            },
+            {
+              priceLow: 160,
+              priceHigh: 170,
+              side: 'short',
+              notionalUsd: 500,
+              previousNotionalUsd: 250,
+            },
+          ],
+          {
+            guideColor: '#111111',
+            showChanges: true,
+            tradedPriceRange: { high: 171, low: 150 },
+          },
+        ),
+      ]);
+
+      // The bar, then what it gained, solid and darkened.
+      const paintsAt = (price: number) =>
+        scene.plotCommands
+          .filter(
+            (command) => command.kind === 'rect' && command.y === yOf(price),
+          )
+          .map((command) => paintOf(command));
+      expect(paintsAt(190)).toEqual([
+        { color: '#00ff00', opacity: 0.75 },
+        { color: '#00ff00', opacity: 1 },
+        { color: '#111111', opacity: 0.4 },
+      ]);
+      expect(paintsAt(170)).toEqual([
+        { color: '#00ff00', opacity: 0.1875 },
+        { color: '#00ff00', opacity: 0.25 },
+        { color: '#111111', opacity: 0.1 },
+      ]);
+    });
+
     it('outlines the length a range had before it shrank', () => {
       const { paintOf, scene } = drawChange(1000);
 
