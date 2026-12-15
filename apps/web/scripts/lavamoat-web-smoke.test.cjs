@@ -223,6 +223,22 @@ test('Web LavaMoat policy and policy-override are valid and documented', () => {
     summary.policyResourceCount > 0,
     'policy.json must contain generated resource entries',
   );
+
+  const { loadRspackPolicy } = require(
+    path.join(REPO_ROOT, 'development/lavamoat-rspack/policy.cjs'),
+  );
+  const merged = loadRspackPolicy({ policyLocation: POLICY_LOCATION });
+  for (const transportResource of [
+    'external:../../node_modules/@mysten/sui/dist/grpc/grpc-web-pull.mjs',
+    'external:../../node_modules/@mysten/sui/dist/grpc/transport.mjs',
+    'external:../../node_modules/@protobuf-ts/grpcweb-transport/build/es2015/grpc-web-transport.js',
+  ]) {
+    assert.equal(
+      merged.resources?.[transportResource]?.globals?.fetch,
+      false,
+      `Expected ambient fetch grant to be revoked in merged policy for ${transportResource}`,
+    );
+  }
 });
 
 test('Web LavaMoat build artifacts contain SES lockdown, runtime kernel, SRI, and service worker', (t) => {
