@@ -58,6 +58,11 @@ import {
 } from '@onekeyhq/shared/types/bulkSend';
 import type { IToken, ITokenFiat } from '@onekeyhq/shared/types/token';
 
+import {
+  BulkSendAmountKeypadFooterLift,
+  BulkSendAmountKeypadScope,
+} from '../../components/BulkSendAmountKeypad/BulkSendAmountKeypad';
+import { useBulkSendAmountKeypadStore } from '../../components/BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 import BulkSendBar from '../../components/BulkSendBar';
 import BulkSendContentWrapper from '../../components/BulkSendContentWrapper';
 import BulkSendHeader from '../../components/BulkSendHeader';
@@ -845,8 +850,18 @@ function BaseBulkSendAmountsInput({
     minTransferDisplayAmount,
   ]);
 
+  // On phones the amounts type on the in-app keys, which a drag puts away as it does the system keyboard
+  const amountKeypad = useBulkSendAmountKeypadStore();
+  const pageScrollProps = useMemo(
+    () =>
+      amountKeypad
+        ? { onScrollBeginDrag: amountKeypad.handleScrollBeginDrag }
+        : undefined,
+    [amountKeypad],
+  );
+
   return (
-    <Page scrollEnabled>
+    <Page scrollEnabled scrollProps={pageScrollProps}>
       {media.gtMd ? null : (
         <Page.Header
           headerTitle={intl.formatMessage({
@@ -865,88 +880,91 @@ function BaseBulkSendAmountsInput({
         </BulkSendContentWrapper>
       </Page.Body>
       <Page.Footer borderTopWidth={1} borderColor="$borderDefault">
-        <BulkSendContentWrapper
-          $gtMd={{
-            mt: '$0',
-            px: '$0',
-            mx: 'auto',
-            maxWidth: '$180',
-          }}
-        >
-          <Page.FooterActions
-            px="$0"
-            onConfirmText={confirmButtonText}
-            confirmButtonProps={{
-              onPress: handleSubmit,
-              disabled: isSubmitDisabled,
-              loading: isBuilding,
+        <BulkSendAmountKeypadFooterLift>
+          <BulkSendContentWrapper
+            $gtMd={{
+              mt: '$0',
+              px: '$0',
+              mx: 'auto',
+              maxWidth: '$180',
             }}
           >
-            {media.gtMd ? (
-              <YStack gap="$1" h="$10" justifyContent="center">
-                <SizableText size="$bodySm" color="$textSubdued">
-                  {intl.formatMessage({
-                    id: ETranslations.wallet_bulk_send_total_amount,
-                  })}
-                </SizableText>
-                <XStack alignItems="center" gap="$1">
-                  <NumberSizeableText
-                    size="$bodyLgMedium"
-                    formatter="balance"
-                    formatterOptions={{ tokenSymbol: tokenInfo?.symbol }}
-                  >
-                    {totalTokenAmount}
-                  </NumberSizeableText>
-                  <SizableText size="$bodyMd" color="$textSubdued">
-                    (
-                    <NumberSizeableText
-                      size="$bodyMd"
-                      formatter="value"
-                      formatterOptions={{
-                        currency: settings.currencyInfo.symbol,
-                      }}
-                    >
-                      {totalFiatAmount}
-                    </NumberSizeableText>
-                    )
+            <Page.FooterActions
+              px="$0"
+              onConfirmText={confirmButtonText}
+              confirmButtonProps={{
+                onPress: handleSubmit,
+                disabled: isSubmitDisabled,
+                loading: isBuilding,
+              }}
+            >
+              {media.gtMd ? (
+                <YStack gap="$1" h="$10" justifyContent="center">
+                  <SizableText size="$bodySm" color="$textSubdued">
+                    {intl.formatMessage({
+                      id: ETranslations.wallet_bulk_send_total_amount,
+                    })}
                   </SizableText>
-                </XStack>
-              </YStack>
-            ) : (
-              <AmountPreview
-                containerProps={{
-                  mb: '$4',
-                }}
-                amountInputValues={amountInputValues}
-                amountInputMode={amountInputMode}
-                amountInputErrors={amountInputErrors}
-                tokenDetails={tokenDetails}
-                transfersInfo={
-                  amountInputMode === EAmountInputMode.Custom
-                    ? currentModeData.transfersInfo
-                    : transfersInfo
-                }
-                isInPreviewMode={isInPreviewMode}
-                previewTotalTokenAmount={currentModeData.totalTokenAmount}
-                previewTotalFiatAmount={currentModeData.totalFiatAmount}
-                rangePreviewAmounts={previewState.rangePreviewAmounts}
-                onMaxPress={
-                  amountInputMode === EAmountInputMode.Specified &&
-                  shouldShowMaxMode
-                    ? handleMaxPress
-                    : undefined
-                }
-                isInsufficientBalance={
-                  amountInputMode === EAmountInputMode.Custom || isInPreviewMode
-                    ? currentModeData.isInsufficientBalance
-                    : false
-                }
-                isMaxMode={isMaxMode}
-                hideBalance={!isOneToMany}
-              />
-            )}
-          </Page.FooterActions>
-        </BulkSendContentWrapper>
+                  <XStack alignItems="center" gap="$1">
+                    <NumberSizeableText
+                      size="$bodyLgMedium"
+                      formatter="balance"
+                      formatterOptions={{ tokenSymbol: tokenInfo?.symbol }}
+                    >
+                      {totalTokenAmount}
+                    </NumberSizeableText>
+                    <SizableText size="$bodyMd" color="$textSubdued">
+                      (
+                      <NumberSizeableText
+                        size="$bodyMd"
+                        formatter="value"
+                        formatterOptions={{
+                          currency: settings.currencyInfo.symbol,
+                        }}
+                      >
+                        {totalFiatAmount}
+                      </NumberSizeableText>
+                      )
+                    </SizableText>
+                  </XStack>
+                </YStack>
+              ) : (
+                <AmountPreview
+                  containerProps={{
+                    mb: '$4',
+                  }}
+                  amountInputValues={amountInputValues}
+                  amountInputMode={amountInputMode}
+                  amountInputErrors={amountInputErrors}
+                  tokenDetails={tokenDetails}
+                  transfersInfo={
+                    amountInputMode === EAmountInputMode.Custom
+                      ? currentModeData.transfersInfo
+                      : transfersInfo
+                  }
+                  isInPreviewMode={isInPreviewMode}
+                  previewTotalTokenAmount={currentModeData.totalTokenAmount}
+                  previewTotalFiatAmount={currentModeData.totalFiatAmount}
+                  rangePreviewAmounts={previewState.rangePreviewAmounts}
+                  onMaxPress={
+                    amountInputMode === EAmountInputMode.Specified &&
+                    shouldShowMaxMode
+                      ? handleMaxPress
+                      : undefined
+                  }
+                  isInsufficientBalance={
+                    amountInputMode === EAmountInputMode.Custom ||
+                    isInPreviewMode
+                      ? currentModeData.isInsufficientBalance
+                      : false
+                  }
+                  isMaxMode={isMaxMode}
+                  hideBalance={!isOneToMany}
+                />
+              )}
+            </Page.FooterActions>
+          </BulkSendContentWrapper>
+        </BulkSendAmountKeypadFooterLift>
       </Page.Footer>
     </Page>
   );
@@ -2056,10 +2074,15 @@ function BulkSendAmountsInputContent({
 
   return (
     <BulkSendAmountsInputContext.Provider value={context}>
-      <BaseBulkSendAmountsInput
-        isInModal={isInModal}
-        entitlementSource={entitlementSource}
-      />
+      <BulkSendAmountKeypadScope
+        maxDecimals={tokenInfo?.decimals}
+        tokenSymbol={tokenInfo?.symbol}
+      >
+        <BaseBulkSendAmountsInput
+          isInModal={isInModal}
+          entitlementSource={entitlementSource}
+        />
+      </BulkSendAmountKeypadScope>
     </BulkSendAmountsInputContext.Provider>
   );
 }
