@@ -117,7 +117,7 @@ describe('useScreensSlide', () => {
     const { rerender, runFrame, runToEnd, getListWidth, getOffset } =
       setup(landscapeHome);
     rerender(landscapeDetail);
-    expect(getOffset()).toBe(COLUMN_WIDTH);
+    expect(getOffset()).toBe(WINDOW_WIDTH);
     runFrame();
     expect(getOffset()).toBeLessThan(COLUMN_WIDTH);
     expect(getOffset()).toBeGreaterThan(0);
@@ -168,10 +168,10 @@ describe('useScreensSlide', () => {
   });
 
   it.each([
-    { name: 'the detail', page: landscapeDetail, width: COLUMN_WIDTH },
-    { name: 'a topic page', page: landscapeTopic, width: WINDOW_WIDTH },
-    { name: 'a portrait page', page: portraitDetail, width: 800 },
-  ])('slides $name out before it is closed', ({ page, width }) => {
+    { name: 'the detail', page: landscapeDetail },
+    { name: 'a topic page', page: landscapeTopic },
+    { name: 'a portrait page', page: portraitDetail },
+  ])('slides $name out before it is closed', ({ page }) => {
     const { result, runFrame, runToEnd, getListWidth, getOffset } = setup(page);
     const leave = jest.fn();
     act(() => result.current.closePage(leave));
@@ -181,7 +181,9 @@ describe('useScreensSlide', () => {
     expect(leave).not.toHaveBeenCalled();
     runToEnd();
     expect(leave).toHaveBeenCalledTimes(1);
-    expect(getOffset()).toBe(width);
+    // Off the window wherever the screens are laid out next: closing the
+    // detail moves them back over the list before the offset follows.
+    expect(getOffset()).toBe(page.windowWidth);
     expect(getListWidth()).toBe(page.windowWidth);
   });
 

@@ -105,11 +105,18 @@ export function useScreensSlide({
     [columnWidth, windowWidth],
   );
   const slideWidth = hasColumns ? detailWidth : windowWidth;
+  // Closing a detail lays the screens out across the window again, and the
+  // offset may follow a few frames later. So once they are off the window,
+  // they are off it by its whole width: the column's would leave the closed
+  // detail showing beside the list for those frames.
   const screensStyle = useAnimatedStyle(
     () => ({
       transform: [
         {
-          translateX: (1 - shown.value) * slideWidth + left.value * windowWidth,
+          translateX:
+            shown.value === 0
+              ? windowWidth
+              : (1 - shown.value) * slideWidth + left.value * windowWidth,
         },
       ],
     }),
