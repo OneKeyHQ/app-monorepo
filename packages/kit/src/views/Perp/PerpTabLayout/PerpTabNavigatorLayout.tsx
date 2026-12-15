@@ -12,6 +12,8 @@ import {
   useSafeAreaInsets,
 } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
+import { ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import {
   createHideTabBarOwnerId,
   releaseHideTabBar,
@@ -24,17 +26,28 @@ import { useColumnPush } from '../../../components/InPageTwoColumn/useColumnPush
 import { useInPageTabBarSpace } from '../../../components/InPageTwoColumn/useInPageTabBarSpace';
 import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
 
-import {
-  getPerpTwoColumnLayout,
-  isPerpTabBarHidden,
-  perpChartFullscreenStore,
-} from './perpTabLayoutState';
+import { perpChartFullscreenStore } from './perpTabLayoutState';
 
 import type {
   NavigationProp,
   ParamListBase,
   RouteProp,
 } from '@react-navigation/native';
+
+// Pushed onto the Perps tab (opened in iPad landscape) these pages own the
+// screen like a market detail: the tab bar would cover their bottom buttons.
+const ROUTES_WITHOUT_TAB_BAR = new Set<string>([
+  EModalPerpRoutes.MobilePerpSimpleMarket,
+  EModalPerpRoutes.MobilePerpSimpleOrder,
+]);
+
+// Pages that trade the pair the chart shows. Any other page pushed onto the
+// Perps tab (portfolio, guide, …) takes the whole width and the chart waits
+// behind it, mounted.
+const ROUTES_BESIDE_CHART = new Set<string>([
+  ETabRoutes.Perp,
+  ...ROUTES_WITHOUT_TAB_BAR,
+]);
 
 const styles = StyleSheet.create({
   columns: { flex: 1, flexDirection: 'row' },
@@ -91,11 +104,10 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
-  const { mountChart, showChart } = getPerpTwoColumnLayout({
-    isTwoColumn,
-    hasVisitedTab,
-    topRouteName: topRoute.name,
-  });
+  // The Perps tab is rendered at launch; its chart only loads once the user
+  // has opened the tab.
+  const mountChart = isTwoColumn && hasVisitedTab;
+  const showChart = mountChart && ROUTES_BESIDE_CHART.has(topRoute.name);
 
   const { width: windowWidth } = useWindowDimensions();
   const { leftWidth, rightWidth } = getInPageColumnWidths(windowWidth);
@@ -113,11 +125,9 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const chartWidth = isChartWide ? windowWidth : rightWidth;
 
-  const hideTabBar = isPerpTabBarHidden({
-    isTabFocused,
-    topRouteName: topRoute.name,
-    isChartWide: showChart && isChartWide,
-  });
+  const hideTabBar =
+    isTabFocused &&
+    ((showChart && isChartWide) || ROUTES_WITHOUT_TAB_BAR.has(topRoute.name));
 
   useEffect(() => {
     if (!hideTabBar) return;

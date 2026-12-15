@@ -12,7 +12,6 @@ import {
   XStack,
   YStack,
   useInPagePane,
-  useIsInPageTwoColumn,
   useIsSplitMainActive,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -81,9 +80,7 @@ function PerpTopChartButtonMobile({
 function PerpCandleChartButtonMobile() {
   const navigation = useAppNavigation();
   const isSplitMainActive = useIsSplitMainActive();
-  const inPagePane = useInPagePane();
-  const isTwoColumn = useIsInPageTwoColumn();
-  const isBesideChart = inPagePane === 'primary' && isTwoColumn;
+  const isBesideChart = useInPagePane() === 'primary';
 
   const onPressCandleChart = useCallback(() => {
     // iPad landscape: the chart is already beside the form, so the button

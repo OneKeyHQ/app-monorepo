@@ -1,8 +1,12 @@
+/** @jest-environment jsdom */
+
+import { renderHook } from '@testing-library/react';
+
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   getIsInPageTwoColumn,
-  isInPageTwoColumnWindow,
+  useIsInPageTwoColumn,
 } from './useInPageTwoColumn';
 
 let mockWindow = { width: 0, height: 0 };
@@ -15,7 +19,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNativeIOSPad: false },
 }));
 
-describe('isInPageTwoColumnWindow', () => {
+type IWindow = { isIPad: boolean; width: number; height: number };
+const setWindow = ({ isIPad, ...window }: IWindow) => {
+  platformEnv.isNativeIOSPad = isIPad;
+  mockWindow = window;
+};
+
+describe('useIsInPageTwoColumn', () => {
   it.each([
     [{ isIPad: true, width: 1158, height: 756 }, true], // iPad mini landscape
     [{ isIPad: true, width: 756, height: 1158 }, false], // iPad mini portrait
@@ -24,7 +34,10 @@ describe('isInPageTwoColumnWindow', () => {
     [{ isIPad: true, width: 999, height: 700 }, false], // narrow Stage Manager window
     [{ isIPad: false, width: 1200, height: 800 }, false], // Android tablet / foldable
   ])('%o → %s', (args, expected) => {
-    expect(isInPageTwoColumnWindow(args)).toBe(expected);
+    setWindow(args);
+    expect(renderHook(() => useIsInPageTwoColumn()).result.current).toBe(
+      expected,
+    );
   });
 
   it.each([
@@ -35,9 +48,11 @@ describe('isInPageTwoColumnWindow', () => {
     [{ isIPad: true, width: 743, height: 600 }, false],
     [{ isIPad: false, width: 800, height: 1200 }, false], // Android tablet
   ])('with phone-wide columns %o → %s', (args, expected) => {
-    expect(
-      isInPageTwoColumnWindow({ ...args, allowPhoneWideColumns: true }),
-    ).toBe(expected);
+    setWindow(args);
+    const { result } = renderHook(() =>
+      useIsInPageTwoColumn({ allowPhoneWideColumns: true }),
+    );
+    expect(result.current).toBe(expected);
   });
 });
 

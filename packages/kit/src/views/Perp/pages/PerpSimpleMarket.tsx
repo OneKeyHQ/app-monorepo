@@ -28,7 +28,6 @@ import {
   XStack,
   YStack,
   useInPagePane,
-  useIsInPageTwoColumn,
   useIsModalPage,
   useTheme,
 } from '@onekeyhq/components';
@@ -575,9 +574,7 @@ function SimpleMarketQuotes({
   const intl = useIntl();
   // iPad landscape shows this pair's full chart in the next column. The small
   // chart is hidden rather than unmounted so rotating back is instant.
-  const inPagePane = useInPagePane();
-  const isTwoColumn = useIsInPageTwoColumn();
-  const isBesideChart = inPagePane === 'primary' && isTwoColumn;
+  const isBesideChart = useInPagePane() === 'primary';
   const [chartPerformance, setChartPerformance] = useState<
     ISimpleChartPerformance | undefined
   >({
