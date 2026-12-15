@@ -17,11 +17,6 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import perfUtils from '@onekeyhq/shared/src/utils/debug/perfUtils';
 import extUtils from '@onekeyhq/shared/src/utils/extUtils';
-import {
-  applyLegacyNotificationSettingsWrite,
-  applyNotificationSettingsV2Patch,
-  toLegacyNotificationSettings,
-} from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import notificationsUtils, {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
   getSupportConversationFromNotification,
@@ -47,11 +42,11 @@ import type {
   INotificationPushMessageListItem,
   INotificationPushRegisterParams,
   INotificationPushSettings,
+  INotificationPushSettingsPatch,
+  INotificationPushSettingsUpdateBody,
   INotificationPushSyncAccount,
   INotificationRemoveParams,
   INotificationSetBadgeParams,
-  INotificationSettingsV2,
-  INotificationSettingsV2Patch,
   INotificationShowParams,
   INotificationShowResult,
 } from '@onekeyhq/shared/types/notification';
@@ -82,9 +77,8 @@ import {
 } from './notificationPermissionRecovery';
 import NotificationProvider from './NotificationProvider/NotificationProvider';
 import {
-  applyMockLegacyNotificationSettingsUpdate,
-  buildMockLegacyNotificationSettings,
-  buildMockNotificationSettingsV2,
+  applyMockNotificationSettingsUpdate,
+  buildMockNotificationSettings,
 } from './notificationSettingsMock';
 
 import type NotificationProviderBase from './NotificationProvider/NotificationProviderBase';
@@ -1791,8 +1785,10 @@ export default class ServiceNotification extends ServiceBase {
   );
 
   private mockServerSettings:
-    | { mode: 'legacy'; settings: INotificationPushSettings }
-    | { mode: 'v2'; settings: INotificationSettingsV2 }
+    | {
+        mode: INotificationsMockServerConfig;
+        settings: INotificationPushSettings;
+      }
     | undefined;
 
   private async getMockServerConfigMode(): Promise<
@@ -1805,21 +1801,11 @@ export default class ServiceNotification extends ServiceBase {
     return devSettings.enabled ? mockServerConfig : undefined;
   }
 
-  private getMockLegacySettings() {
-    if (this.mockServerSettings?.mode !== 'legacy') {
+  private getMockSettings(mode: INotificationsMockServerConfig) {
+    if (this.mockServerSettings?.mode !== mode) {
       this.mockServerSettings = {
-        mode: 'legacy',
-        settings: buildMockLegacyNotificationSettings(),
-      };
-    }
-    return this.mockServerSettings.settings;
-  }
-
-  private getMockSettingsV2() {
-    if (this.mockServerSettings?.mode !== 'v2') {
-      this.mockServerSettings = {
-        mode: 'v2',
-        settings: buildMockNotificationSettingsV2(),
+        mode,
+        settings: buildMockNotificationSettings(mode),
       };
     }
     return this.mockServerSettings.settings;
@@ -1843,42 +1829,10 @@ export default class ServiceNotification extends ServiceBase {
     await this.afterMockSettingsChanged();
   }
 
-  // Undefined until the server ships /notification/v2/settings; the settings
-  // page then keeps the current v1 layout.
-  @backgroundMethod()
-  async fetchNotificationSettingsV2(): Promise<
-    INotificationSettingsV2 | undefined
-  > {
-    if ((await this.getMockServerConfigMode()) === 'v2') {
-      return cloneDeep(this.getMockSettingsV2());
-    }
-    return undefined;
-  }
-
-  @backgroundMethod()
-  @toastIfError()
-  async patchNotificationSettingsV2(
-    patch: INotificationSettingsV2Patch,
-  ): Promise<INotificationSettingsV2> {
-    if ((await this.getMockServerConfigMode()) !== 'v2') {
-      throw new OneKeyLocalError('Notification settings v2 is not available');
-    }
-    const settings = applyNotificationSettingsV2Patch(
-      this.getMockSettingsV2(),
-      patch,
-    );
-    this.mockServerSettings = { mode: 'v2', settings };
-    await this.afterMockSettingsChanged();
-    return cloneDeep(settings);
-  }
-
   private async fetchServerNotificationSettingsWithoutToast() {
     const mockMode = await this.getMockServerConfigMode();
-    if (mockMode === 'legacy') {
-      return { ...this.getMockLegacySettings() };
-    }
-    if (mockMode === 'v2') {
-      return toLegacyNotificationSettings(this.getMockSettingsV2());
+    if (mockMode) {
+      return { ...this.getMockSettings(mockMode) };
     }
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
@@ -1901,38 +1855,51 @@ export default class ServiceNotification extends ServiceBase {
 
   updateNotificationSettingsAbortController: AbortController | undefined;
 
+  // The whole config, for a server without `switchesVersion` 2: it replaces
+  // the stored config with the posted object.
   @backgroundMethod()
   @toastIfError()
   async updateServerNotificationSettings(params: INotificationPushSettings) {
+    return this.postServerNotificationSettings(params);
+  }
+
+  // Only the changed switches, for a `switchesVersion` 2+ server. Without
+  // `partialUpdate` it would ignore the split switches as for older clients.
+  @backgroundMethod()
+  @toastIfError()
+  async patchServerNotificationSettings(patch: INotificationPushSettingsPatch) {
+    return this.postServerNotificationSettings({
+      ...patch,
+      partialUpdate: true,
+    });
+  }
+
+  private async postServerNotificationSettings(
+    body: INotificationPushSettingsUpdateBody,
+  ): Promise<INotificationPushSettings | undefined> {
     const mockMode = await this.getMockServerConfigMode();
-    if (mockMode === 'legacy') {
-      const settings = applyMockLegacyNotificationSettingsUpdate({
-        current: this.getMockLegacySettings(),
-        params,
+    if (mockMode) {
+      const settings = applyMockNotificationSettingsUpdate({
+        mode: mockMode,
+        current: this.getMockSettings(mockMode),
+        body,
       });
-      this.mockServerSettings = { mode: 'legacy', settings };
+      this.mockServerSettings = { mode: mockMode, settings };
       await this.afterMockSettingsChanged();
       return { ...settings };
     }
-    if (mockMode === 'v2') {
-      // An older client writing through the v1 compatibility layer.
-      const settings = applyLegacyNotificationSettingsWrite(
-        this.getMockSettingsV2(),
-        params,
-      );
-      this.mockServerSettings = { mode: 'v2', settings };
-      await this.afterMockSettingsChanged();
-      return toLegacyNotificationSettings(settings);
+    // A newer whole-config write supersedes an older one. A partial write
+    // carries only its own change, so it must not be cancelled.
+    let signal: AbortSignal | undefined;
+    if (!body.partialUpdate) {
+      this.updateNotificationSettingsAbortController?.abort();
+      this.updateNotificationSettingsAbortController = new AbortController();
+      signal = this.updateNotificationSettingsAbortController.signal;
     }
-    this.updateNotificationSettingsAbortController?.abort();
-
-    this.updateNotificationSettingsAbortController = new AbortController();
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
-    >('/notification/v1/config/update', params, {
-      signal: this.updateNotificationSettingsAbortController.signal,
-    });
+    >('/notification/v1/config/update', body, { signal });
     if (result?.data?.data?.pushEnabled) {
       void this.registerClientWithOverrideAllAccounts();
     }

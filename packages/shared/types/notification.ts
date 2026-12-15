@@ -191,12 +191,20 @@ export type INotificationPushRegisterParams = {
 // /notification/v1/config/update
 // /notification/v1/config/query
 export type INotificationPushSettings = {
+  // 2+: the server has the split category switches below and accepts
+  // `partialUpdate` writes.
+  switchesVersion?: number;
   pushEnabled?: boolean;
   accountActivityPushEnabled?: boolean;
   priceAlertsEnabled?: boolean;
   perpsEnabled?: boolean;
   announcementEnabled?: boolean;
+  // Derived by a switchesVersion 2 server as marketUpdates || campaigns.
   dailyUpdateEnabled?: boolean;
+  referralEnabled?: boolean;
+  serviceNotificationEnabled?: boolean;
+  marketUpdatesEnabled?: boolean;
+  campaignsEnabled?: boolean;
   maxAccount?: number;
   supportedNetworks?: {
     networkId: string;
@@ -204,32 +212,24 @@ export type INotificationPushSettings = {
     chainId: string;
   }[];
 };
-// Category switches of the v2 settings API. Each push carries a category that
-// the server maps to exactly one of these; adding a switch adds a key here.
-export enum ENotificationSwitchId {
-  walletActivity = 'walletActivity',
-  perps = 'perps',
-  referral = 'referral',
-  service = 'service',
-  priceAlerts = 'priceAlerts',
-  announcements = 'announcements',
-  marketUpdates = 'marketUpdates',
-  campaigns = 'campaigns',
-}
-export type INotificationSwitches = Partial<
-  Record<ENotificationSwitchId, boolean>
+export type INotificationPushToggleKey =
+  | 'pushEnabled'
+  | 'accountActivityPushEnabled'
+  | 'priceAlertsEnabled'
+  | 'perpsEnabled'
+  | 'announcementEnabled'
+  | 'dailyUpdateEnabled'
+  | 'referralEnabled'
+  | 'serviceNotificationEnabled'
+  | 'marketUpdatesEnabled'
+  | 'campaignsEnabled';
+// /notification/v1/config/update with `partialUpdate: true` (switchesVersion
+// 2+): only the switches that changed.
+export type INotificationPushSettingsPatch = Partial<
+  Record<Exclude<INotificationPushToggleKey, 'dailyUpdateEnabled'>, boolean>
 >;
-// GET /notification/v2/settings
-export type INotificationSettingsV2 = {
-  schemaVersion: number;
-  pushEnabled: boolean;
-  switches: INotificationSwitches;
-  maxAccount?: number;
-};
-// PATCH /notification/v2/settings: only the fields the user changed.
-export type INotificationSettingsV2Patch = {
-  pushEnabled?: boolean;
-  switches?: INotificationSwitches;
+export type INotificationPushSettingsUpdateBody = INotificationPushSettings & {
+  partialUpdate?: boolean;
 };
 export type INotificationPushTopic =
   | {

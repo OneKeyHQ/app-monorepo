@@ -74,7 +74,7 @@ const permissionRecoveryScenarioOptions = [
 const mockServerConfigOptions = [
   { label: 'Real server', value: 'off' },
   { label: 'Mock: current server', value: 'legacy' },
-  { label: 'Mock: v2 categories server', value: 'v2' },
+  { label: 'Mock: switchesVersion 2 server', value: 'v2' },
 ];
 
 function NotificationMockServerConfigSelect() {

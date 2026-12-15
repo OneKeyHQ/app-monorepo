@@ -1,15 +1,28 @@
-import { NOTIFICATION_SWITCH_IDS } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
+import { omit, pick } from 'lodash';
+
+import { buildNextNotificationSettings } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import type {
   INotificationPushSettings,
-  INotificationSettingsV2,
+  INotificationPushSettingsUpdateBody,
 } from '@onekeyhq/shared/types/notification';
 
-// Dev-only stand-ins for the notification settings API, so the settings page
-// can be checked against the current server and the proposed v2 one before
-// either ships. The v2 mock also answers v1 calls through the compatibility
-// layer the server is expected to keep for older clients.
-export function buildMockLegacyNotificationSettings(): INotificationPushSettings {
-  return {
+import type { INotificationsMockServerConfig } from '../../states/jotai/atoms/devSettings';
+
+const LEGACY_FIELDS = [
+  'pushEnabled',
+  'accountActivityPushEnabled',
+  'priceAlertsEnabled',
+  'perpsEnabled',
+  'announcementEnabled',
+  'dailyUpdateEnabled',
+] as const;
+
+// Dev-only stand-ins for /notification/v1/config/*, so the settings page can
+// be checked against a server with and without the split category switches.
+export function buildMockNotificationSettings(
+  mode: INotificationsMockServerConfig,
+): INotificationPushSettings {
+  const legacy: INotificationPushSettings = {
     maxAccount: 20,
     pushEnabled: true,
     accountActivityPushEnabled: true,
@@ -18,26 +31,43 @@ export function buildMockLegacyNotificationSettings(): INotificationPushSettings
     announcementEnabled: true,
     dailyUpdateEnabled: true,
   };
-}
-
-export function buildMockNotificationSettingsV2(): INotificationSettingsV2 {
+  if (mode === 'legacy') {
+    return legacy;
+  }
   return {
-    schemaVersion: 2,
-    pushEnabled: true,
-    switches: Object.fromEntries(
-      NOTIFICATION_SWITCH_IDS.map((id) => [id, true]),
-    ),
-    maxAccount: 20,
+    ...legacy,
+    switchesVersion: 2,
+    referralEnabled: true,
+    serviceNotificationEnabled: true,
+    marketUpdatesEnabled: true,
+    campaignsEnabled: true,
   };
 }
 
-export function applyMockLegacyNotificationSettingsUpdate({
+export function applyMockNotificationSettingsUpdate({
+  mode,
   current,
-  params,
+  body,
 }: {
+  mode: INotificationsMockServerConfig;
   current: INotificationPushSettings;
-  params: INotificationPushSettings;
+  body: INotificationPushSettingsUpdateBody;
 }): INotificationPushSettings {
-  // The v1 endpoint replaces the stored config with the posted object.
-  return { ...params, maxAccount: current.maxAccount };
+  if (mode === 'legacy') {
+    // The current server replaces the stored config with the posted object.
+    return { ...omit(body, 'partialUpdate'), maxAccount: current.maxAccount };
+  }
+  if (!body.partialUpdate) {
+    // Older clients: the split switches are ignored. The server's mapping of
+    // the old fields onto them is left out; this client never relies on it.
+    return { ...current, ...pick(body, LEGACY_FIELDS) };
+  }
+  const next = buildNextNotificationSettings(
+    current,
+    omit(body, 'partialUpdate', 'dailyUpdateEnabled'),
+  );
+  return {
+    ...next,
+    dailyUpdateEnabled: !!(next.marketUpdatesEnabled || next.campaignsEnabled),
+  };
 }

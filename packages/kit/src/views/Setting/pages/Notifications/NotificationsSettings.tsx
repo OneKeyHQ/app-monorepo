@@ -30,18 +30,15 @@ import { EModalRoutes, EModalSettingRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
 import {
   buildNextNotificationSettings,
-  isNotificationSwitchOn,
+  isNotificationCategorySettings,
 } from '@onekeyhq/shared/src/utils/notificationSettingsUtils';
 import {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
   NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT,
 } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import type { INotificationPushSettings } from '@onekeyhq/shared/types/notification';
-import {
-  ENotificationPermission,
-  ENotificationSwitchId,
-} from '@onekeyhq/shared/types/notification';
+import { ENotificationPermission } from '@onekeyhq/shared/types/notification';
+import type { INotificationPushToggleKey } from '@onekeyhq/shared/types/notification';
 
 import NotificationsHelpCenterInstruction from '../../components/NotificationsHelpCenterInstruction';
 import {
@@ -57,15 +54,7 @@ import {
 } from './notificationSettingsDraftCopy';
 import { useNotificationPushSettings } from './useNotificationPushSettings';
 
-// v1 fields behind the switches the current server already has.
-const LEGACY_SWITCH_FIELDS: Partial<
-  Record<ENotificationSwitchId, keyof INotificationPushSettings>
-> = {
-  [ENotificationSwitchId.walletActivity]: 'accountActivityPushEnabled',
-  [ENotificationSwitchId.perps]: 'perpsEnabled',
-  [ENotificationSwitchId.priceAlerts]: 'priceAlertsEnabled',
-  [ENotificationSwitchId.announcements]: 'announcementEnabled',
-};
+type ICategorySwitchKey = Exclude<INotificationPushToggleKey, 'pushEnabled'>;
 
 function NotificationGroupHeader({ title }: { title: string }) {
   return <SectionList.SectionHeader title={title} bg="transparent" />;
@@ -109,13 +98,8 @@ export default function NotificationsSettings() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const copy = useNotificationSettingsDraftCopy();
-  const {
-    data,
-    updateLegacySettings,
-    updateSettingsV2,
-    isPrimeActive,
-    isOneKeyIdLoggedIn,
-  } = useNotificationPushSettings();
+  const { settings, updateSettings, isPrimeActive, isOneKeyIdLoggedIn } =
+    useNotificationPushSettings();
   const [devAppSettings] = useDevSettingsPersistAtom();
   const [appSettings] = useSettingsPersistAtom();
   const [{ maxAccountCount, lastSettingsUpdateTime }, setNotificationsData] =
@@ -131,53 +115,29 @@ export default function NotificationsSettings() {
     return backgroundApiProxy.simpleDb.notificationSettings.getEnabledAccountCount();
   }, [lastSettingsUpdateTime]);
 
-  const isLoading = data === undefined;
-  const isV2 = data?.kind === 'v2';
-  // An unregistered v1 client gets a config without switches; show the
-  // defaults that the first write will send.
-  const legacySettings =
-    data?.kind === 'legacy'
-      ? buildNextNotificationSettings(data.settings, {})
-      : undefined;
-  const isMasterOn = isV2
-    ? data.settings.pushEnabled
-    : !!legacySettings?.pushEnabled;
+  const isLoading = settings === undefined;
+  // The split category switches need a switchesVersion 2 server; an older
+  // one keeps the combined Marketing switch.
+  const isCategoryServer = isNotificationCategorySettings(settings);
+  // An unregistered client gets a config without switches; show the
+  // defaults the server starts it with.
+  const shownSettings = settings
+    ? buildNextNotificationSettings(settings, {})
+    : undefined;
+  const isMasterOn = !!shownSettings?.pushEnabled;
   const isCategoryDisabled = !isLoading && !isMasterOn;
 
-  const isOn = (id: ENotificationSwitchId) => {
-    if (isV2) {
-      return isNotificationSwitchOn(data.settings.switches, id);
-    }
-    const field = LEGACY_SWITCH_FIELDS[id];
-    return field ? !!legacySettings?.[field] : false;
-  };
-  const setSwitch = (id: ENotificationSwitchId, checked: boolean) => {
-    if (isV2) {
-      updateSettingsV2({ switches: { [id]: checked } });
-      return;
-    }
-    const field = LEGACY_SWITCH_FIELDS[id];
-    if (field) {
-      updateLegacySettings({ [field]: checked });
-    }
-  };
-  const setMaster = (checked: boolean) => {
-    if (isV2) {
-      updateSettingsV2({ pushEnabled: checked });
-    } else {
-      updateLegacySettings({ pushEnabled: checked });
-    }
-  };
-  const switchRowProps = (id: ENotificationSwitchId) => ({
-    testID: `notifications-${id}-switch`,
+  const isOn = (key: ICategorySwitchKey) => !!shownSettings?.[key];
+  const switchRowProps = (key: ICategorySwitchKey) => ({
+    testID: `notifications-${key}-switch`,
     isLoading,
     disabled: isCategoryDisabled,
-    value: isOn(id),
-    onChange: (checked: boolean) => setSwitch(id, checked),
+    value: isOn(key),
+    onChange: (checked: boolean) => updateSettings({ [key]: checked }),
   });
 
   const accountLimit =
-    (isV2 ? data.settings.maxAccount : legacySettings?.maxAccount) ??
+    shownSettings?.maxAccount ??
     maxAccountCount ??
     NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT;
   const notificationAccountsDesc =
@@ -187,10 +147,8 @@ export default function NotificationsSettings() {
           primeCount: NOTIFICATION_ACCOUNT_ACTIVITY_PRIME_MAX_ACCOUNT_COUNT,
         })
       : copy.notificationAccountsDesc;
-  // The current server does not send manual pushes to the extension; v2
-  // sends announcements there but still keeps marketing out.
-  const showAnnouncements = isV2 || !platformEnv.isExtension;
-  const showMarketing = !platformEnv.isExtension;
+  // Manual pushes (announcements, marketing) are not sent to the extension.
+  const showBroadcasts = !platformEnv.isExtension;
 
   return (
     <Page scrollEnabled>
@@ -207,7 +165,7 @@ export default function NotificationsSettings() {
           isLoading={isLoading}
           value={isMasterOn}
           onChange={async (checked) => {
-            setMaster(checked);
+            updateSettings({ pushEnabled: checked });
             if (checked) {
               const permission =
                 await backgroundApiProxy.serviceNotification.getPermission();
@@ -241,17 +199,17 @@ export default function NotificationsSettings() {
           })}
         />
         <NotificationSwitchRow
-          {...switchRowProps(ENotificationSwitchId.walletActivity)}
+          {...switchRowProps('accountActivityPushEnabled')}
           title={copy.walletActivity}
           description={
-            isV2
+            isCategoryServer
               ? copy.walletActivityDesc
               : intl.formatMessage({
                   id: ETranslations.notifications_notifications_account_activity_desc,
                 })
           }
         />
-        {isLoading || isOn(ENotificationSwitchId.walletActivity) ? (
+        {isLoading || isOn('accountActivityPushEnabled') ? (
           <ListItem
             testID="notifications-manage-accounts"
             title={copy.notificationAccounts}
@@ -274,22 +232,22 @@ export default function NotificationsSettings() {
           </ListItem>
         ) : null}
         <NotificationSwitchRow
-          {...switchRowProps(ENotificationSwitchId.perps)}
+          {...switchRowProps('perpsEnabled')}
           title={intl.formatMessage({ id: ETranslations.global_perps_trading })}
           description={copy.perpsDesc}
         />
         {/* Referral rewards follow the OneKey ID, so there is nothing to
             receive before signing in. */}
-        {isV2 && isOneKeyIdLoggedIn ? (
+        {isCategoryServer && isOneKeyIdLoggedIn ? (
           <NotificationSwitchRow
-            {...switchRowProps(ENotificationSwitchId.referral)}
+            {...switchRowProps('referralEnabled')}
             title={copy.referral}
             description={copy.referralDesc}
           />
         ) : null}
-        {isV2 ? (
+        {isCategoryServer ? (
           <NotificationSwitchRow
-            {...switchRowProps(ENotificationSwitchId.service)}
+            {...switchRowProps('serviceNotificationEnabled')}
             title={copy.service}
             description={copy.serviceDesc}
           />
@@ -300,44 +258,38 @@ export default function NotificationsSettings() {
         {/* Market and OneKey broadcasts; matches the Alerts & updates tab */}
         <NotificationGroupHeader title={copy.alertsGroup} />
         <NotificationSwitchRow
-          {...switchRowProps(ENotificationSwitchId.priceAlerts)}
+          {...switchRowProps('priceAlertsEnabled')}
           title={intl.formatMessage({ id: ETranslations.global_price_alerts })}
           description={copy.priceAlertsDesc}
         />
-        {showAnnouncements ? (
+        {showBroadcasts ? (
           <NotificationSwitchRow
-            {...switchRowProps(ENotificationSwitchId.announcements)}
+            {...switchRowProps('announcementEnabled')}
             title={intl.formatMessage({
               id: ETranslations.global_important_announcement,
             })}
             description={copy.announcementsDesc}
           />
         ) : null}
-        {showMarketing && isV2 ? (
+        {showBroadcasts && isCategoryServer ? (
           <>
             <NotificationSwitchRow
-              {...switchRowProps(ENotificationSwitchId.marketUpdates)}
+              {...switchRowProps('marketUpdatesEnabled')}
               title={copy.marketUpdates}
               description={copy.marketUpdatesDesc}
             />
             <NotificationSwitchRow
-              {...switchRowProps(ENotificationSwitchId.campaigns)}
+              {...switchRowProps('campaignsEnabled')}
               title={copy.campaigns}
               description={copy.campaignsDesc}
             />
           </>
         ) : null}
-        {showMarketing && !isV2 ? (
+        {showBroadcasts && !isCategoryServer ? (
           <NotificationSwitchRow
-            testID="notifications-marketing-switch"
+            {...switchRowProps('dailyUpdateEnabled')}
             title={copy.marketingLegacy}
             description={copy.marketingLegacyDesc}
-            isLoading={isLoading}
-            disabled={isCategoryDisabled}
-            value={!!legacySettings?.dailyUpdateEnabled}
-            onChange={(checked) => {
-              updateLegacySettings({ dailyUpdateEnabled: checked });
-            }}
           />
         ) : null}
 

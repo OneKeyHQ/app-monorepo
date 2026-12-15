@@ -23,6 +23,10 @@ const mockUpdateServerNotificationSettings: jest.Mock<
   Promise<unknown>,
   unknown[]
 > = jest.fn();
+const mockPatchServerNotificationSettings: jest.Mock<
+  Promise<unknown>,
+  unknown[]
+> = jest.fn();
 const mockGetPermission: jest.Mock<Promise<unknown>, unknown[]> = jest.fn();
 const mockGetPermissionWithoutLog: jest.Mock<
   Promise<unknown>,
@@ -104,6 +108,8 @@ jest.mock('../background/instance/backgroundApiProxy', () => ({
         mockFetchServerNotificationSettingsWithCache(...args),
       updateServerNotificationSettings: (...args: unknown[]) =>
         mockUpdateServerNotificationSettings(...args),
+      patchServerNotificationSettings: (...args: unknown[]) =>
+        mockPatchServerNotificationSettings(...args),
       getPermission: (...args: unknown[]) => mockGetPermission(...args),
       getPermissionWithoutLog: (...args: unknown[]) =>
         mockGetPermissionWithoutLog(...args),
@@ -566,6 +572,36 @@ describe('notification setup on the Prime gift success page', () => {
     expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
     expect(mockRequestPermission).not.toHaveBeenCalled();
     expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('sends only the master switch to a switchesVersion 2 server, even before registration', async () => {
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      switchesVersion: 2,
+      maxAccount: 20,
+    });
+    await enableNotificationsBestEffort({
+      navigation,
+      stayOnCurrentPage: true,
+    });
+    expect(mockPatchServerNotificationSettings).toHaveBeenCalledWith({
+      pushEnabled: true,
+    });
+    expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
+    expect(mockRequestPermission).toHaveBeenCalledTimes(1);
+    expect(pushModal).not.toHaveBeenCalled();
+  });
+
+  it('leaves a switchesVersion 2 server alone when push is already on', async () => {
+    mockFetchServerNotificationSettingsWithCache.mockResolvedValue({
+      switchesVersion: 2,
+      pushEnabled: true,
+    });
+    await enableNotificationsBestEffort({
+      navigation,
+      stayOnCurrentPage: true,
+    });
+    expect(mockPatchServerNotificationSettings).not.toHaveBeenCalled();
+    expect(mockUpdateServerNotificationSettings).not.toHaveBeenCalled();
   });
 
   it('abandons notification setup when the recipient is no longer current', async () => {
