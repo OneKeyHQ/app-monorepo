@@ -574,12 +574,16 @@ function MarketHomeProviders({ children }: { children: ReactNode }) {
   );
 }
 
-export function MarketHomeV2() {
+function useMarketHomeRenderMarks() {
   markMarketPerf('market-home-render');
   useMarketRenderCommitProbe('MarketHomeV2');
   if (process.env.NODE_ENV !== 'production') {
     debugLandingLog('MarketHomeV2 render');
   }
+}
+
+export function MarketHomeV2() {
+  useMarketHomeRenderMarks();
   return (
     <TabletHomeContainer>
       <MarketHomeProviders>
@@ -664,6 +668,7 @@ export function MarketHomeWithProvider({
 // The market home on iPad. The Market tab's layout renders it below the tab's
 // screens, so the same list stays when a detail opens beside it.
 export function MarketTabLayoutHome() {
+  useMarketHomeRenderMarks();
   return (
     <MarketHomeProviders>
       <BaseMarketHome isInTabLayout />
