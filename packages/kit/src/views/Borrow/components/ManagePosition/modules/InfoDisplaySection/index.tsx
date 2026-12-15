@@ -223,6 +223,9 @@ export function InfoDisplaySection({
         transactionConfirmationLoading={
           actionResult.transactionConfirmationLoading
         }
+        // A window says nothing of an amount that is not there (QA 048, 055);
+        // compact forms do so by themselves
+        hidesEmptyFigures={state.isInModalContext ? true : undefined}
       />
     );
   }

@@ -2,13 +2,19 @@ export {
   EarnFeeShortReason,
   EarnWaysFundingValue,
   EarnWaysRow,
+  getEarnWaysSecondaryAction,
   useEarnFeeShortReason,
 } from './EarnWaysRow';
-export type { IEarnWaysRowProps } from './EarnWaysRow';
+export type {
+  IEarnFormSecondaryAction,
+  IEarnWaysRowProps,
+} from './EarnWaysRow';
 export { showEarnErrorToast } from './earnErrorToast';
 export {
   EARN_WAYS_MARGIN,
   buildEarnBalanceNeed,
+  buildEarnTransferNeed,
+  buildEarnTransferWays,
   buildEarnWays,
   ceilEarnWayAmount,
   computeEarnFeeShortfall,
@@ -17,6 +23,7 @@ export {
   isEarnWayShort,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
+  showsEarnFeeRow,
 } from './earnWays.utils';
 export type { IEarnFeeRowState, IEarnWaysSupport } from './earnWays.utils';
 export type {
@@ -38,6 +45,7 @@ export type {
   IEarnFeeShortfall,
   IUseEarnFeeShortfallParams,
 } from './useEarnFeeShortfall';
+export { isEarnTransferSent } from './earnSentTransfers';
 export { useEarnWays } from './useEarnWays';
 export { useEarnWaysNeed } from './useEarnWaysNeed';
-export type { IUseEarnWaysParams } from './useEarnWays';
+export type { IEarnWaysSendTransfer, IUseEarnWaysParams } from './useEarnWays';

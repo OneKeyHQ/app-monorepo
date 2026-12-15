@@ -70,9 +70,12 @@ type IConfirmArgs = {
     wasSettled?: boolean,
   ) => Promise<boolean>;
   onLateBroadcastAccepted: (txid: string) => Promise<boolean>;
+  // The confirmation is over: the user closed it
   onCancelled: () => void;
+  // The confirmation never opened
   onFailed: () => void;
-  onSafePreSendFailed: () => void;
+  // An attempt failed on the open confirmation, which stays for another
+  onSendBlocked: () => void;
   onCompleted: () => void;
   onCallbackFailed: () => void;
   recordRepay: (
@@ -331,31 +334,24 @@ export function createBorrowCollateralRepayTask<TIntent>({
               prepared,
               signal,
               onBeforeSend,
+              onSendBlocked,
               onSubmitted,
               onConfirmationCancelled,
               onConfirmationFailed,
               onLateBroadcastAccepted,
               attemptId,
             }) => {
-              let sendObserved = false;
               let recorded = false;
               const args: IConfirmArgs = {
                 built: prepared,
                 signal,
                 onBeforeSend: async () => {
                   await owner.verify();
-                  if (!sendObserved) {
-                    onBeforeSend();
-                    sendObserved = true;
-                  }
+                  onBeforeSend();
                 },
-                onCancelled: () =>
-                  onConfirmationCancelled(
-                    sendObserved ? 'unknown' : 'beforeSend',
-                  ),
-                onFailed: () =>
-                  onConfirmationFailed(sendObserved ? 'unknown' : 'beforeSend'),
-                onSafePreSendFailed: () => onConfirmationFailed('beforeSend'),
+                onCancelled: onConfirmationCancelled,
+                onFailed: onConfirmationFailed,
+                onSendBlocked,
                 onCompleted: () => {
                   if (step.id === 'repay')
                     writeFact(step.id, attemptId, {
@@ -476,16 +472,11 @@ export function createBorrowCollateralRepayTask<TIntent>({
               !setup ||
               setup.status.type !== 'handedOff' ||
               propagation?.status.type !== 'completed' ||
+              // Only a repay still open or on its way holds the next one
               (priorRepay &&
-                [
-                  'awaitingUser',
-                  'sending',
-                  'confirming',
-                  'verifying',
-                  'unknown',
-                ].includes(priorRepay.status.type)) ||
-              (priorRepay?.status.type === 'handedOff' &&
-                predecessor?.getTask().facts?.repayCallback !== 'completed') ||
+                ['awaitingUser', 'sending', 'confirming', 'verifying'].includes(
+                  priorRepay.status.type,
+                )) ||
               (recording !== 'saved' &&
                 recording !== 'remoteUnknown' &&
                 recording !== 'notTracked') ||
@@ -606,8 +597,7 @@ export function createBorrowCollateralRepayTask<TIntent>({
             step &&
             step.attemptId === recovery.attemptId &&
             'txid' in step.status &&
-            step.status.txid === recovery.txid &&
-            !('txidConflict' in step.status && step.status.txidConflict),
+            step.status.txid === recovery.txid,
           );
         };
         if (!matches()) return false;

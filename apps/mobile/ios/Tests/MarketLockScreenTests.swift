@@ -408,7 +408,7 @@ struct MarketLockScreenTests {
         throw URLError(.badURL)
       }
       let points = (0..<24).map { index in
-        ["t": end - Double(23 - index) * 3600, "c": 70000 + Double(index)]
+        ["t": end - Double(23 - index) * 3600 - 300, "c": 70000 + Double(index)]
       }
       return try JSONSerialization.data(withJSONObject: ["code": 0, "data": ["points": points]])
     }

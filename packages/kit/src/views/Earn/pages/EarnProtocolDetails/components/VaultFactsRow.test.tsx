@@ -130,6 +130,37 @@ describe('buildVaultFacts', () => {
     ]);
   });
 
+  // QA 059, 063: "ether.fi" stood beside "ether.fi Management"
+  it('leaves out a manager that is the protocol itself, however its name is written', () => {
+    const facts = buildVaultFacts({
+      providerDetail: { name: 'ether.fi', logoURI: '' },
+      managers: {
+        items: [
+          {
+            title: { text: 'EtherFi' },
+            description: { text: 'Management' },
+            logoURI: '',
+          },
+          {
+            title: { text: 'Curator' },
+            description: { text: 'Ether.Fi' },
+            logoURI: '',
+          },
+          {
+            title: { text: 'Curator' },
+            description: { text: 'Gauntlet' },
+            logoURI: '',
+          },
+        ],
+      },
+      protocolLabel: 'Protocol',
+    });
+    expect(facts.map((fact) => fact.value.text)).toEqual([
+      'ether.fi',
+      'Gauntlet',
+    ]);
+  });
+
   it('uses the server facts alone when it sends them (B10)', () => {
     expect(
       buildVaultFacts({

@@ -80,6 +80,7 @@ export type IMarketWidgetEditorState = {
   searchAssets?: IMarketWidgetAsset[];
   searchResults?: IMarketWidgetAsset[];
   searchIncomplete?: boolean;
+  unboundCounts?: Partial<Record<IMarketWidgetKind, number>>;
   privacyMasked: boolean;
 };
 
