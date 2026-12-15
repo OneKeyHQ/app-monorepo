@@ -19,6 +19,7 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   getMarketWatchlistKey,
+  getMarketWatchlistListKey,
   isLegacyNativeFavorite,
 } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -198,10 +199,9 @@ function watchlistMountCacheCoversSources(
   const needsListing = items.some(isWatchlistListingItem);
   const needsPerps = items.some(isWatchlistPerpsItem);
   // An empty successful response still covers the same unresolved favorites.
-  const spotRequestKey = items
-    .filter(isWatchlistSpotItem)
-    .map(getMarketWatchlistKey)
-    .join('\n');
+  const spotRequestKey = getMarketWatchlistListKey(
+    items.filter(isWatchlistSpotItem),
+  );
   if (
     needsSpot &&
     !cache.spot?.list?.length &&
@@ -303,7 +303,7 @@ export function useMarketWatchlistTokenList({
   );
   const listingItemsRef = useRef(listingItems);
   listingItemsRef.current = listingItems;
-  const listingRequestKey = listingItems.map(getMarketWatchlistKey).join('\n');
+  const listingRequestKey = getMarketWatchlistListKey(listingItems);
   const {
     result: listingQuotes,
     isLoading: listingLoading,
@@ -421,7 +421,7 @@ export function useMarketWatchlistTokenList({
   // Identifies the spot items a result was fetched for. A failed request
   // keeps the previous result in `usePromiseResult`, so a result counts as
   // loaded only when it answers the current items.
-  const spotRequestKey = spotItems.map(getMarketWatchlistKey).join('\n');
+  const spotRequestKey = getMarketWatchlistListKey(spotItems);
   const isEmptyWatchlist = watchlist.length === 0;
   const activeSpotItems = spotItems.length === 0 ? undefined : spotItems;
   // Keep an empty watchlist on stable deps so fresh `[]` references do not
@@ -515,7 +515,7 @@ export function useMarketWatchlistTokenList({
     {
       pollingInterval: timerUtils.getTimeDurationMs({ seconds: 30 }),
       watchLoading: true,
-      revalidateOnReconnect: platformEnv.isNative,
+      revalidateOnReconnect: platformEnv.isNative && perpsItems.length > 0,
       overrideIsFocused: (isFocused) => isFocused && pageIndex === 0,
       checkIsFocused: true,
     },
@@ -864,9 +864,7 @@ export function useMarketWatchlistTokenList({
     });
   }, [transformedData, sortBy, sortType]);
 
-  const watchlistGeneration = watchlist
-    .map((item) => getMarketWatchlistKey(item))
-    .join('\n');
+  const watchlistGeneration = getMarketWatchlistListKey(watchlist);
   if (watchlistGenerationRef.current !== watchlistGeneration) {
     const isInitialGeneration = watchlistGenerationRef.current === null;
     watchlistGenerationRef.current = watchlistGeneration;
