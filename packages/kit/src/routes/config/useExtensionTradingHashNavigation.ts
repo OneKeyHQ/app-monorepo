@@ -28,6 +28,23 @@ function readExpandedTabCandidate() {
   if (!navigation?.isReady()) return trading ? 'trading' : undefined;
 
   const root = navigation.getRootState();
+  const main = root?.routes[0];
+  const mainState = main?.state;
+  if (atRoot && main?.name === ERootRoutes.Main && mainState) {
+    const route = findFocusedRoute(mainState);
+    if (route && !Object.keys(route.params ?? {}).length) {
+      switch (route.name) {
+        case ETabHomeRoutes.TabHomeApprovalList:
+          return 'approval-list';
+        case ETabHomeRoutes.TabHomeBulkSendAddressesInput:
+          return 'bulk-send-addresses';
+        case ETabHomeRoutes.TabHomeDustSweep:
+          return 'dust-sweep';
+        default:
+          break;
+      }
+    }
+  }
   if (root?.routes.length !== 1 || root.routes[0]?.name !== ERootRoutes.Main) {
     return undefined;
   }

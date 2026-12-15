@@ -2,10 +2,6 @@
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-import {
-  registerExpandedTabCandidate,
-  setupExpandedTabLookup,
-} from './extensionExpandTabLookup';
 import extUtils from './extUtils';
 
 const mockFallback = jest.fn();
@@ -54,6 +50,52 @@ jest.mock('./routeUtils', () => ({ buildModalRouteParams: jest.fn() }));
 
 const chromeDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'chrome');
 const locksDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+
+type ILookup = typeof import('./extensionExpandTabLookup');
+type ILookupListener = Parameters<
+  typeof chrome.runtime.onMessage.addListener
+>[0];
+type IConnectListener = Parameters<
+  typeof chrome.runtime.onConnect.addListener
+>[0];
+
+function loadRendererLookup() {
+  let lookup!: ILookup;
+  jest.isolateModules(() => {
+    lookup = jest.requireActual<ILookup>('./extensionExpandTabLookup');
+  });
+  return lookup;
+}
+
+function connectLookupRenderers(listeners: IConnectListener[]) {
+  const workerMessage = jest.fn<void, [unknown]>();
+  const peers = listeners.map((listen) => {
+    const received = jest.fn<void, [(message: unknown) => void]>();
+    const disconnected = jest.fn<void, [() => void]>();
+    listen({
+      name: 'ONEKEY_EXPANDED_TAB_LOOKUP',
+      sender: { id: 'onekey' },
+      onMessage: { addListener: received },
+      onDisconnect: { addListener: disconnected },
+      postMessage: workerMessage,
+    } as unknown as chrome.runtime.Port);
+    return { received, disconnected };
+  });
+  return {
+    onMessage: {
+      addListener: (receive: (message: unknown) => void) => {
+        workerMessage.mockImplementation(receive);
+      },
+    },
+    onDisconnect: { addListener: jest.fn() },
+    postMessage: (message: unknown) => {
+      peers.forEach(({ received }) => received.mock.lastCall?.[0](message));
+    },
+    disconnect: () => {
+      peers.forEach(({ disconnected }) => disconnected.mock.lastCall?.[0]());
+    },
+  };
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -134,7 +176,7 @@ it('retries after session storage becomes available again', async () => {
 
 describe('expand tab trading navigation', () => {
   type ITabCallback = (
-    tab?: Pick<chrome.tabs.Tab, 'id' | 'windowId' | 'url'>,
+    tab?: Pick<chrome.tabs.Tab, 'id' | 'windowId' | 'url' | 'pendingUrl'>,
   ) => void;
   const origin = 'chrome-extension://onekey';
   const windowId = 12;
@@ -145,7 +187,7 @@ describe('expand tab trading navigation', () => {
     void,
     [
       id: number,
-      options: { url: string; active: boolean },
+      options: { url?: string; active: boolean },
       callback: ITabCallback,
     ]
   >();
@@ -159,6 +201,7 @@ describe('expand tab trading navigation', () => {
   >();
   const updateWindow = jest.fn();
   const lookup = 'ONEKEY_EXPANDED_TAB_LOOKUP';
+  const walletReservationKey = 'onekeyWalletExpandTabId';
   const expandPage = `${origin}/ui-expand-tab.html`;
   const idleTab = { tabId: 23, documentUrl: expandPage };
   const selectedTab = { id: 23, windowId };
@@ -184,6 +227,14 @@ describe('expand tab trading navigation', () => {
         getURL: (path: string) => origin + path,
         getContexts,
         sendMessage,
+        connect: () => ({
+          onDisconnect: { addListener: jest.fn() },
+          onMessage: { addListener: jest.fn() },
+          postMessage: () => {
+            throw new OneKeyLocalError('No receiver');
+          },
+          disconnect: jest.fn(),
+        }),
       },
       tabs: {
         get: getTab,
@@ -427,6 +478,371 @@ describe('expand tab trading navigation', () => {
       { url: `${origin}/ui-expand-tab.html#/approval-list` },
       expect.any(Function),
     );
+    expect(mockFallback).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['contexts', 'transient'],
+    ['legacy', 'transient'],
+    ['contexts', 'persistent'],
+    ['legacy', 'persistent'],
+  ] as const)(
+    'leaves an idle wallet alone when the reservation read fails (%s, %s)',
+    async (api, failure) => {
+      if (api === 'legacy')
+        Object.assign(chrome.runtime, { getContexts: undefined });
+      const tradingTab = { id: 24, windowId };
+      const tradingContext = { tabId: tradingTab.id, documentUrl: expandPage };
+      const storageError = new OneKeyLocalError('Private storage detail');
+      mockValues[walletReservationKey] = idleTab.tabId;
+      mockGet.mockRejectedValueOnce(storageError);
+      if (failure === 'persistent') {
+        const throwRead = () => {
+          throw storageError;
+        };
+        mockGet
+          .mockImplementationOnce(throwRead)
+          .mockImplementationOnce(throwRead);
+      }
+      let tradingOpen = false;
+      getContexts.mockImplementation(async () =>
+        tradingOpen ? [idleTab, tradingContext] : [idleTab],
+      );
+      sendMessage.mockImplementation(
+        async ({ candidate }: { candidate: string }) => {
+          if (candidate === 'idle') return idleTab.tabId;
+          return tradingOpen ? tradingTab.id : undefined;
+        },
+      );
+      createTab.mockImplementationOnce((_options, callback) => {
+        tradingOpen = true;
+        callback(tradingTab);
+      });
+      updateTab.mockImplementation((_id, _options, callback) =>
+        callback(tradingTab),
+      );
+      try {
+        await expect(openExpandTab({ path: '/market' })).resolves.toBe(
+          tradingTab,
+        );
+        await expect(
+          Promise.all([
+            openExpandTab({ path: '/perps' }),
+            openExpandTab({ path: '/market' }),
+          ]),
+        ).resolves.toEqual([tradingTab, tradingTab]);
+
+        expect(createTab).toHaveBeenCalledTimes(1);
+        expect(updateTab.mock.calls.map(([id]) => id)).toEqual([24, 24]);
+        const tradingCandidates = failure === 'persistent' ? [23, 24] : [24];
+        expect(sendMessage.mock.calls).toEqual([
+          [
+            {
+              type: lookup,
+              candidate: 'trading',
+              tabIds: api === 'contexts' ? [23] : undefined,
+              walletTabId: undefined,
+            },
+          ],
+          ...Array.from({ length: 2 }, () => [
+            {
+              type: lookup,
+              candidate: 'trading',
+              tabIds: api === 'contexts' ? tradingCandidates : undefined,
+              walletTabId: failure === 'persistent' ? undefined : 23,
+            },
+          ]),
+        ]);
+        expect(mockGet.mock.calls).toEqual(
+          Array.from({ length: failure === 'persistent' ? 3 : 2 }, () => [
+            walletReservationKey,
+          ]),
+        );
+        expect(mockFallback.mock.calls).toEqual(
+          Array.from({ length: failure === 'persistent' ? 3 : 1 }, () => [
+            { step: 'wallet-reservation', reason: 'session-read-failed' },
+          ]),
+        );
+      } finally {
+        [getContexts, sendMessage, updateTab].forEach((mock) =>
+          mock.mockReset(),
+        );
+      }
+    },
+  );
+
+  it.each(['rejected', 'synchronous'])(
+    'keeps a wallet reservation after a %s session write and retries',
+    async (failure) => {
+      const walletTab = {
+        id: 23,
+        windowId,
+        url: `${expandPage}#/approval-list`,
+      };
+      const tradingTab = { id: 24, windowId };
+      const error = new OneKeyLocalError('Private write detail');
+      if (failure === 'rejected') mockSet.mockRejectedValueOnce(error);
+      else
+        mockSet.mockImplementationOnce(() => {
+          throw error;
+        });
+      createTab
+        .mockImplementationOnce((_options, callback) => callback(walletTab))
+        .mockImplementationOnce((_options, callback) => callback(tradingTab));
+      getContexts.mockResolvedValueOnce([idleTab]);
+      getTab.mockImplementationOnce((_id, callback) => callback(walletTab));
+      updateTab.mockImplementationOnce((_id, _options, callback) =>
+        callback(walletTab),
+      );
+
+      await expect(openExpandTab({ path: '/approval-list' })).resolves.toBe(
+        walletTab,
+      );
+      expect(mockValues[walletReservationKey]).toBeUndefined();
+      await expect(openExpandTab({ path: '/market' })).resolves.toBe(
+        tradingTab,
+      );
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(updateTab).not.toHaveBeenCalled();
+      await expect(openExpandTab({ path: '/approval-list' })).resolves.toBe(
+        walletTab,
+      );
+
+      expect(mockGet.mock.calls).toEqual([[walletReservationKey]]);
+      expect(mockValues[walletReservationKey]).toBe(walletTab.id);
+      expect(createTab).toHaveBeenCalledTimes(2);
+      expect(mockFallback.mock.calls).toEqual([
+        [{ step: 'wallet-reservation', reason: 'session-write-failed' }],
+      ]);
+    },
+  );
+
+  it.each([
+    [false, '/approval-list', '/bulk-send-addresses'],
+    [true, '/approval-list', '/bulk-send-addresses'],
+    [false, '/bulk-send-addresses', '/approval-list'],
+    [true, '/bulk-send-addresses', '/approval-list'],
+    [false, '/approval-list', '/approval-list'],
+    [true, '/bulk-send-addresses', '/bulk-send-addresses'],
+  ] as const)(
+    'opens a fresh document for a different wallet target (restart: %s, %s to %s)',
+    async (restart, firstPath, secondPath) => {
+      const firstUrl = `${expandPage}#${firstPath}?accountId=account-one`;
+      const secondUrl = `${expandPage}#${secondPath}?accountId=account-two`;
+      const first = { id: 23, windowId, url: firstUrl };
+      const second = { id: 24, windowId, url: secondUrl };
+      createTab
+        .mockImplementationOnce((_options, callback) => callback(first))
+        .mockImplementationOnce((_options, callback) => callback(second));
+      getTab.mockImplementationOnce((_id, callback) => callback(first));
+
+      await expect(
+        openExpandTab({
+          path: firstPath,
+          params: { accountId: 'account-one' },
+        }),
+      ).resolves.toBe(first);
+      if (restart) restartWorker();
+      await expect(
+        openExpandTab({
+          path: secondPath,
+          params: { accountId: 'account-two' },
+        }),
+      ).resolves.toBe(second);
+
+      expect(getTab.mock.calls.map(([id]) => id)).toEqual([first.id]);
+      expect(createTab.mock.calls.map(([options]) => options.url)).toEqual([
+        firstUrl,
+        secondUrl,
+      ]);
+      expect(updateTab).not.toHaveBeenCalled();
+      expect(getWindow).not.toHaveBeenCalled();
+      expect(first.url).toBe(firstUrl);
+      expect(mockValues[walletReservationKey]).toBe(second.id);
+    },
+  );
+
+  it.each([
+    'same target',
+    'closed during update',
+    'changed document',
+    'pending navigation',
+    'missing tab',
+  ])('validates a recovered wallet tab once (%s)', async (state) => {
+    const url = `${expandPage}#/approval-list?networkId=evm--1`;
+    const wallet = { id: 23, windowId, url };
+    const replacement = { id: 24, windowId, url };
+    mockValues[walletReservationKey] = wallet.id;
+    getTab.mockImplementationOnce((_id, callback) =>
+      callback(
+        state === 'missing tab'
+          ? undefined
+          : {
+              ...wallet,
+              url:
+                state === 'changed document' ? 'https://other.example/' : url,
+              pendingUrl:
+                state === 'pending navigation' ? `${expandPage}#/` : undefined,
+            },
+      ),
+    );
+    if (state === 'same target') {
+      updateTab.mockImplementationOnce((_id, _options, callback) =>
+        callback(wallet),
+      );
+    } else {
+      createTab.mockImplementationOnce((_options, callback) =>
+        callback(replacement),
+      );
+    }
+    if (state === 'closed during update') {
+      updateTab.mockImplementationOnce((_id, _options, callback) => {
+        Object.assign(chrome.runtime, {
+          lastError: { message: 'No tab with id: 23.' },
+        });
+        callback();
+        Reflect.deleteProperty(chrome.runtime, 'lastError');
+      });
+    }
+
+    const reused = state === 'same target';
+    await expect(
+      openExpandTab({
+        path: '/approval-list',
+        params: { networkId: 'evm--1' },
+      }),
+    ).resolves.toBe(reused ? wallet : replacement);
+
+    expect(getTab.mock.calls.map(([id]) => id)).toEqual([wallet.id]);
+    if (reused || state === 'closed during update') {
+      expect(updateTab).toHaveBeenCalledWith(
+        wallet.id,
+        { active: true },
+        expect.any(Function),
+      );
+    } else {
+      expect(updateTab).not.toHaveBeenCalled();
+    }
+    expect(createTab).toHaveBeenCalledTimes(reused ? 0 : 1);
+    expect(mockValues[walletReservationKey]).toBe(
+      reused ? wallet.id : replacement.id,
+    );
+    expect(mockFallback.mock.calls).toEqual(
+      state === 'closed during update'
+        ? [[{ step: 'activate', reason: 'tab-closed' }]]
+        : [],
+    );
+  });
+
+  it.each(['minimized', 'normal', 'query failed', 'update rejected'] as const)(
+    'focuses the actual window of a recovered wallet tab (%s)',
+    async (state) => {
+      const url = `${expandPage}#/approval-list`;
+      const existing = { id: 23, windowId: 11, url };
+      const activated = { ...existing, windowId };
+      mockValues[walletReservationKey] = existing.id;
+      restartWorker();
+      getTab.mockImplementationOnce((_id, callback) => callback(existing));
+      updateTab.mockImplementationOnce((_id, _options, callback) =>
+        callback(activated),
+      );
+      getWindow.mockImplementationOnce((_id, callback) =>
+        callback(
+          state === 'query failed'
+            ? undefined
+            : { state: state === 'minimized' ? 'minimized' : 'normal' },
+        ),
+      );
+      if (state === 'update rejected') {
+        updateWindow.mockRejectedValueOnce(
+          new OneKeyLocalError('Private window detail'),
+        );
+      }
+
+      await expect(openExpandTab({ path: '/approval-list' })).resolves.toBe(
+        activated,
+      );
+
+      expect(getTab).toHaveBeenCalledTimes(1);
+      expect(getWindow.mock.calls.map(([id]) => id)).toEqual([
+        activated.windowId,
+      ]);
+      expect(updateWindow.mock.calls).toEqual(
+        state === 'query failed'
+          ? []
+          : [
+              [
+                activated.windowId,
+                {
+                  focused: true,
+                  state: state === 'minimized' ? 'normal' : undefined,
+                },
+              ],
+            ],
+      );
+      expect(createTab).not.toHaveBeenCalled();
+      expect(mockValues[walletReservationKey]).toBe(existing.id);
+      const failure = {
+        'query failed': 'window-query-failed',
+        'update rejected': 'window-update-failed',
+        minimized: undefined,
+        normal: undefined,
+      }[state];
+      expect(mockFallback.mock.calls).toEqual(
+        failure ? [[{ step: 'focus', reason: failure }]] : [],
+      );
+    },
+  );
+
+  it.each([
+    { oneKeyIdAuthFlow: 'login' },
+    { prime_subscription: '1' },
+    { prime_card_checkout: 'P1M' },
+  ])('preserves the dedicated hash handoff for %j', async (params) => {
+    const url = `${expandPage}#/?${new URLSearchParams(Object.entries(params))}`;
+    const wallet = { id: 23, windowId, url: expandPage };
+    mockValues[walletReservationKey] = wallet.id;
+    getTab.mockImplementationOnce((_id, callback) => callback(wallet));
+    updateTab.mockImplementationOnce((_id, _options, callback) =>
+      callback({ ...wallet, url }),
+    );
+
+    await expect(openExpandTab({ path: '/', params })).resolves.toMatchObject({
+      id: wallet.id,
+      url,
+    });
+    expect(updateTab).toHaveBeenCalledWith(
+      wallet.id,
+      { url, active: true },
+      expect.any(Function),
+    );
+    expect(createTab).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dedicated market-detail handoff on a market-detail page', async () => {
+    const path = '/market/stock/example-stock';
+    const url = `${expandPage}#${path}`;
+    const wallet = {
+      id: 23,
+      windowId,
+      url: `${expandPage}#/market/token/evm--1/0xabc`,
+    };
+    mockValues[walletReservationKey] = wallet.id;
+    getTab.mockImplementationOnce((_id, callback) => callback(wallet));
+    updateTab.mockImplementationOnce((_id, _options, callback) =>
+      callback({ ...wallet, url }),
+    );
+
+    await expect(openExpandTab({ path })).resolves.toMatchObject({
+      id: wallet.id,
+      url,
+    });
+    expect(updateTab).toHaveBeenCalledWith(
+      wallet.id,
+      { url, active: true },
+      expect.any(Function),
+    );
+    expect(createTab).not.toHaveBeenCalled();
   });
   it.each(['closed', 'empty', 'update rejected'])(
     'keeps the activated tab after window failure (%s)',
@@ -496,15 +912,12 @@ describe('expand tab trading navigation', () => {
   ] as const)(
     'keeps wallet and trading handoffs on separate tabs across worker restarts (%s, wallet first: %s)',
     async (api, walletFirst) => {
-      type IListener = Parameters<
-        typeof chrome.runtime.onMessage.addListener
-      >[0];
       type ITab = {
         id: number;
         windowId: number;
         url: string;
-        candidate?: 'trading' | 'idle';
-        listener?: IListener;
+        candidate?: 'trading' | 'idle' | 'approval-list';
+        listener?: ILookupListener;
       };
 
       const approvalUrl = `${expandPage}#/approval-list`;
@@ -518,10 +931,11 @@ describe('expand tab trading navigation', () => {
       }
       Object.assign(chrome.runtime, {
         onMessage: {
-          addListener: (listener: IListener) => {
+          addListener: (listener: ILookupListener) => {
             if (startingRenderer) startingRenderer.listener = listener;
           },
         },
+        onConnect: { addListener: jest.fn() },
       });
       Object.assign(chrome.tabs, {
         getCurrent: async () => startingRenderer,
@@ -539,13 +953,9 @@ describe('expand tab trading navigation', () => {
           .toReversed()
           .map((tab) => {
             let answer: unknown;
-            const unregister = registerExpandedTabCandidate(
-              () => tab.candidate,
-            );
             tab.listener?.(message, { id: 'onekey' }, (id: unknown) => {
               answer = id;
             });
-            unregister();
             return answer;
           })
           .find((answer) => answer !== undefined);
@@ -557,17 +967,19 @@ describe('expand tab trading navigation', () => {
             id: nextTabId,
             windowId,
             url,
-            candidate: url === approvalUrl ? undefined : 'trading',
+            candidate: url === approvalUrl ? 'approval-list' : 'trading',
           };
           nextTabId += 1;
           tabs.set(tab.id, tab);
           startingRenderer = tab;
-          void setupExpandedTabLookup().then(() => callback(tab));
+          const renderer = loadRendererLookup();
+          renderer.registerExpandedTabCandidate(() => tab.candidate);
+          void renderer.setupExpandedTabLookup().then(() => callback(tab));
         },
       );
       updateTab.mockImplementation((id, { url }, callback) => {
         const tab = tabs.get(id);
-        if (tab) tab.url = url;
+        if (tab && url) tab.url = url;
         callback(tab);
       });
 
@@ -575,6 +987,7 @@ describe('expand tab trading navigation', () => {
       const openTrading = (path: string) => openExpandTab({ path });
       try {
         for (const path of ['/market', '/perps', '/market']) {
+          const expectedWalletUrl = tabs.get(walletId)?.url ?? approvalUrl;
           const [first, second] = await Promise.all(
             walletFirst
               ? [openWallet(), openTrading(path)]
@@ -582,13 +995,18 @@ describe('expand tab trading navigation', () => {
           );
           expect(first?.id).toBe(walletFirst ? walletId : tradingId);
           expect(second?.id).toBe(walletFirst ? tradingId : walletId);
-          expect(tabs.get(walletId)?.url).toBe(approvalUrl);
+          expect(tabs.get(walletId)?.url).toBe(expectedWalletUrl);
+          expect(tabs.get(walletId)?.candidate).toBe('approval-list');
           // The approvals modal can be active even when linking shows the root.
           const approvalTab = tabs.get(walletId);
           if (approvalTab) approvalTab.url = expandPage;
           restartWorker();
         }
         expect(createTab).toHaveBeenCalledTimes(2);
+        expect(getTab.mock.calls.map(([id]) => id)).toEqual([
+          walletId,
+          walletId,
+        ]);
         expect(mockFallback).not.toHaveBeenCalled();
       } finally {
         [getContexts, sendMessage, getTab, createTab, updateTab].forEach(
@@ -599,7 +1017,11 @@ describe('expand tab trading navigation', () => {
   );
 
   it('logs a failed renderer tab query once and falls back to creating a tab', async () => {
-    Object.assign(chrome.runtime, { getContexts: undefined });
+    Object.assign(chrome.runtime, {
+      getContexts: undefined,
+      onMessage: { addListener: jest.fn() },
+      onConnect: { addListener: jest.fn() },
+    });
     Object.assign(chrome.tabs, {
       getCurrent: jest
         .fn()
@@ -609,7 +1031,7 @@ describe('expand tab trading navigation', () => {
     const tab = { id: 24, windowId };
     createTab.mockImplementationOnce((_options, callback) => callback(tab));
     try {
-      await setupExpandedTabLookup();
+      await loadRendererLookup().setupExpandedTabLookup();
       await expect(openExpandTab({ path: '/market' })).resolves.toBe(tab);
       expect(mockFallback.mock.calls).toEqual([
         [{ step: 'lookup', reason: 'renderer-tab-query-failed' }],
@@ -618,22 +1040,152 @@ describe('expand tab trading navigation', () => {
       sendMessage.mockReset();
     }
   });
+
+  it.each(['contexts', 'legacy'])(
+    'rediscovers an existing renderer after its initial tab query failed (%s)',
+    async (api) => {
+      if (api === 'legacy')
+        Object.assign(chrome.runtime, { getContexts: undefined });
+      const getCurrent = jest
+        .fn<Promise<{ id: number }>, []>()
+        .mockRejectedValueOnce(new OneKeyLocalError('Private query detail'))
+        .mockResolvedValue({ id: 23 });
+      const connectListeners = jest.fn<void, [IConnectListener]>();
+      const messageListeners = jest.fn<void, [ILookupListener]>();
+      Object.assign(chrome.tabs, { getCurrent });
+      Object.assign(chrome.runtime, {
+        onMessage: { addListener: messageListeners },
+        onConnect: { addListener: connectListeners },
+        connect: () =>
+          connectLookupRenderers(connectListeners.mock.calls.flat()),
+      });
+      getContexts
+        .mockResolvedValueOnce([idleTab])
+        .mockResolvedValueOnce([idleTab]);
+      sendMessage
+        .mockImplementationOnce(async () => undefined)
+        .mockImplementationOnce(async (request: unknown) => {
+          let answer: unknown;
+          messageListeners.mock.lastCall?.[0](
+            request,
+            { id: 'onekey' },
+            (id: unknown) => {
+              answer = id;
+            },
+          );
+          return answer;
+        });
+      updateTab
+        .mockImplementationOnce((_id, _options, callback) =>
+          callback(selectedTab),
+        )
+        .mockImplementationOnce((_id, _options, callback) =>
+          callback(selectedTab),
+        );
+      const renderer = loadRendererLookup();
+      renderer.registerExpandedTabCandidate(() => 'trading');
+      await renderer.setupExpandedTabLookup();
+
+      await expect(openExpandTab({ path: '/market' })).resolves.toBe(
+        selectedTab,
+      );
+      restartWorker();
+      await expect(openExpandTab({ path: '/perps' })).resolves.toBe(
+        selectedTab,
+      );
+
+      expect(getCurrent).toHaveBeenCalledTimes(2);
+      expect(messageListeners).toHaveBeenCalledTimes(1);
+      expect(connectListeners).toHaveBeenCalledTimes(1);
+      expect(updateTab.mock.calls.map(([id]) => id)).toEqual([23, 23]);
+      expect(createTab).not.toHaveBeenCalled();
+      expect(mockFallback.mock.calls).toEqual([
+        [{ step: 'lookup', reason: 'renderer-tab-query-failed' }],
+      ]);
+    },
+  );
 });
 
 describe('expanded tab lookup responder', () => {
+  it.each([
+    ['synchronous failure', 'renderer-tab-query-failed'],
+    ['missing ID', 'renderer-tab-id-invalid'],
+    ['negative ID', 'renderer-tab-id-invalid'],
+  ] as const)(
+    'retries %s once for concurrent lookups and filters the resolved tab',
+    async (failure, reason) => {
+      const addMessageListener = jest.fn<void, [ILookupListener]>();
+      const addConnectListener = jest.fn<void, [IConnectListener]>();
+      const query = Promise.withResolvers<{ id: number }>();
+      const getCurrent = jest
+        .fn<Promise<{ id?: number }>, []>()
+        .mockImplementationOnce(() => {
+          if (failure === 'synchronous failure')
+            throw new OneKeyLocalError('Private detail');
+          return Promise.resolve(failure === 'negative ID' ? { id: -1 } : {});
+        })
+        .mockReturnValueOnce(query.promise);
+      Object.assign(chrome, {
+        runtime: {
+          id: 'onekey',
+          onMessage: { addListener: addMessageListener },
+          onConnect: { addListener: addConnectListener },
+        },
+        tabs: { getCurrent },
+      });
+      const renderer = loadRendererLookup();
+      let candidate: 'trading' | 'idle' = 'trading';
+      renderer.registerExpandedTabCandidate(() => candidate);
+      await renderer.setupExpandedTabLookup();
+      await renderer.setupExpandedTabLookup();
+      const peers = addConnectListener.mock.calls.flat();
+      const request = {
+        type: 'ONEKEY_EXPANDED_TAB_LOOKUP',
+        candidate: 'trading',
+      };
+      const valid = connectLookupRenderers(peers);
+      const reserved = connectLookupRenderers(peers);
+      const excluded = connectLookupRenderers(peers);
+      const changed = connectLookupRenderers(peers);
+      const validAnswer = jest.fn();
+      const otherAnswers = jest.fn();
+      valid.onMessage.addListener(validAnswer);
+      [reserved, excluded, changed].forEach((port) =>
+        port.onMessage.addListener(otherAnswers),
+      );
+      changed.postMessage(request);
+      candidate = 'idle';
+      valid.postMessage({ ...request, candidate: 'idle', tabIds: [23] });
+      reserved.postMessage({ ...request, candidate: 'idle', walletTabId: 23 });
+      excluded.postMessage({ ...request, candidate: 'idle', tabIds: [24] });
+      query.resolve({ id: 23 });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(validAnswer.mock.calls).toEqual([[23]]);
+      expect(otherAnswers).not.toHaveBeenCalled();
+      expect(getCurrent).toHaveBeenCalledTimes(2);
+      expect(addMessageListener).toHaveBeenCalledTimes(1);
+      expect(addConnectListener).toHaveBeenCalledTimes(1);
+      expect(mockFallback.mock.calls).toEqual([[{ step: 'lookup', reason }]]);
+    },
+  );
   it('only lets the eligible renderer answer a matching internal request', async () => {
-    type Listener = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
-    const addListener = jest.fn<void, [Listener]>();
+    const addListener = jest.fn<void, [ILookupListener]>();
     const getCurrent = jest.fn(async () => ({ id: 23 }));
     Object.assign(chrome, {
-      runtime: { id: 'onekey', onMessage: { addListener } },
+      runtime: {
+        id: 'onekey',
+        onMessage: { addListener },
+        onConnect: { addListener: jest.fn() },
+      },
       tabs: { getCurrent },
     });
     let candidate: 'trading' | 'idle' | undefined = 'idle';
-    const unregister = registerExpandedTabCandidate(() => candidate);
+    const lookup = loadRendererLookup();
+    const unregister = lookup.registerExpandedTabCandidate(() => candidate);
     const request = { type: 'ONEKEY_EXPANDED_TAB_LOOKUP', candidate: 'idle' };
     try {
-      await setupExpandedTabLookup();
+      await lookup.setupExpandedTabLookup();
       const listen = addListener.mock.lastCall?.[0];
       if (!listen) throw new OneKeyLocalError('Missing lookup listener');
 

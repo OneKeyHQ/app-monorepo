@@ -13,6 +13,7 @@ import {
   createNavigatorFactory,
   useIsFocused,
   useNavigationBuilder,
+  useRoute,
 } from '@react-navigation/native';
 import { act, render, screen } from '@testing-library/react';
 
@@ -83,6 +84,11 @@ jest.mock('../router', () => {
               rewrite: '/approval-list',
               exact: true,
             },
+            {
+              name: HomeRoutes.TabHomeBulkSendAddressesInput,
+              rewrite: '/bulk-send-addresses',
+              exact: true,
+            },
           ],
         },
         {
@@ -135,6 +141,13 @@ function Home() {
 function Approvals() {
   return useIsFocused() ? <div>Approvals list</div> : null;
 }
+function BulkSend() {
+  const route = useRoute();
+  const params = route.params as { accountId?: string } | undefined;
+  return useIsFocused() ? (
+    <div>Bulk send addresses {params?.accountId}</div>
+  ) : null;
+}
 function ApprovalModal() {
   return <input aria-label="Approval selection" defaultValue="selected" />;
 }
@@ -152,6 +165,10 @@ function HomeTab() {
       <HomeStack.Screen
         name={ETabHomeRoutes.TabHomeApprovalList}
         component={Approvals}
+      />
+      <HomeStack.Screen
+        name={ETabHomeRoutes.TabHomeBulkSendAddressesInput}
+        component={BulkSend}
       />
     </HomeStack.Navigator>
   );
@@ -359,13 +376,40 @@ it('checks when the linking config arrives and after remount', async () => {
   expect(mockDispatch).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ['/approval-list', ETabHomeRoutes.TabHomeApprovalList, 'Approvals list'],
+  [
+    '/bulk-send-addresses',
+    ETabHomeRoutes.TabHomeBulkSendAddressesInput,
+    'Bulk send addresses selected-account',
+  ],
+] as const)(
+  'renders %s and receives the requested account on a fresh load',
+  async (path, route, content) => {
+    writeHash(`${path}?accountId=selected-account`);
+    await act(async () => {
+      render(<TestApp />);
+    });
+
+    expect(mockNavigation.getCurrentRoute()).toMatchObject({
+      name: route,
+      params: { accountId: 'selected-account' },
+    });
+    expect(screen.getByText(content)).toBeTruthy();
+  },
+);
+
 it('does not offer an approval modal as idle even when the URL is the root', async () => {
   const originalChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome');
   const addListener = jest.fn<void, [ILookupListener]>();
   Object.defineProperty(globalThis, 'chrome', {
     configurable: true,
     value: {
-      runtime: { id: 'onekey', onMessage: { addListener } },
+      runtime: {
+        id: 'onekey',
+        onMessage: { addListener },
+        onConnect: { addListener: jest.fn() },
+      },
       tabs: { getCurrent: async () => ({ id: 23 }) },
     },
   });
@@ -375,6 +419,12 @@ it('does not offer an approval modal as idle even when the URL is the root', asy
     expect(listener).toBeDefined();
     const request = { type: 'ONEKEY_EXPANDED_TAB_LOOKUP', candidate: 'idle' };
     const respond = jest.fn();
+    const approvalRequest = {
+      ...request,
+      candidate: 'approval-list',
+      tabIds: [23],
+    };
+    const respondToApproval = jest.fn();
     writeHash('/approval-list');
     await act(async () => {
       render(<TestApp />);
@@ -387,6 +437,8 @@ it('does not offer an approval modal as idle even when the URL is the root', asy
     writeHash('/');
     listener?.(request, { id: 'onekey' }, respond);
     expect(respond).not.toHaveBeenCalled();
+    listener?.(approvalRequest, { id: 'onekey' }, respondToApproval);
+    expect(respondToApproval.mock.calls).toEqual([[23]]);
     await act(async () => {
       changeHash('/market');
     });
@@ -418,7 +470,41 @@ it('does not offer an approval modal as idle even when the URL is the root', asy
     writeHash('/');
     listener?.(request, { id: 'onekey' }, respond);
     expect(respond.mock.calls).toEqual([[23]]);
+    listener?.(approvalRequest, { id: 'onekey' }, respondToApproval);
+    expect(respondToApproval.mock.calls).toEqual([[23]]);
     expect(screen.getByText('Wallet home')).toBeTruthy();
+
+    const bulkSendRequest = {
+      ...approvalRequest,
+      candidate: 'bulk-send-addresses',
+    };
+    const respondToBulkSend = jest.fn();
+    await act(async () => {
+      mockNavigation.dispatch(
+        CommonActions.navigate(ERootRoutes.Main, {
+          screen: ETabRoutes.Home,
+          params: { screen: ETabHomeRoutes.TabHomeBulkSendAddressesInput },
+        }),
+      );
+    });
+    writeHash('/');
+    listener?.(bulkSendRequest, { id: 'onekey' }, respondToBulkSend);
+    listener?.(approvalRequest, { id: 'onekey' }, respondToApproval);
+    expect(respondToBulkSend.mock.calls).toEqual([[23]]);
+    expect(respondToApproval.mock.calls).toEqual([[23]]);
+    expect(screen.getByText('Bulk send addresses')).toBeTruthy();
+
+    await act(async () => {
+      mockNavigation.dispatch(
+        CommonActions.setParams({ accountId: 'selected-account' }),
+      );
+    });
+    writeHash('/');
+    listener?.(bulkSendRequest, { id: 'onekey' }, respondToBulkSend);
+    expect(respondToBulkSend.mock.calls).toEqual([[23]]);
+    expect(
+      screen.getByText('Bulk send addresses selected-account'),
+    ).toBeTruthy();
   } finally {
     if (originalChrome) {
       Object.defineProperty(globalThis, 'chrome', originalChrome);
