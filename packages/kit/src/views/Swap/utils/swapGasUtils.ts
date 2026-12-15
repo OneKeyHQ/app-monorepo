@@ -11,12 +11,6 @@ import type {
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
-export function isSwapMegafuelSponsored(gasInfo?: ISwapGasInfo) {
-  return Boolean(
-    gasInfo?.megafuelEligible?.sponsorable || gasInfo?.payer === 'megafuel',
-  );
-}
-
 // The batch owner handles a definitive first-leg rejection. Retrying a
 // single transaction without its quote could silently charge the user.
 export class SwapSequenceReviewRequired extends Error {
@@ -35,12 +29,6 @@ export function isSwapGasAccountSponsored(gasInfo?: ISwapGasAccountDecision) {
     gasInfo?.gasAccountEligible === true &&
     gasInfo.payer === 'gasAccount' &&
     gasInfo.gasAccountQuote?.quoteId,
-  );
-}
-
-export function isSwapGasSponsored(gasInfo?: ISwapGasInfo) {
-  return Boolean(
-    isSwapGasAccountSponsored(gasInfo) || isSwapMegafuelSponsored(gasInfo),
   );
 }
 
@@ -102,7 +90,7 @@ export function markSwapGasAccountSequenceFunding<T extends ISwapGasInfo>(
  */
 export function isSwapGasCoveredBySponsor(gasInfo?: ISwapGasInfo) {
   return Boolean(
-    isSwapGasSponsored(gasInfo) || gasInfo?.gasAccountSequenceFunded,
+    isSwapGasAccountSponsored(gasInfo) || gasInfo?.gasAccountSequenceFunded,
   );
 }
 
@@ -133,7 +121,7 @@ export function applyEvmThorSwapGasLimit<T extends ISwapGasInfo>({
   networkId,
   buildTx,
   gasInfo,
-  isSponsored = isSwapGasSponsored(gasInfo),
+  isSponsored = isSwapGasAccountSponsored(gasInfo),
 }: {
   networkId: string;
   buildTx?: IFetchBuildTxResponse;

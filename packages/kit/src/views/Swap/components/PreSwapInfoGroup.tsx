@@ -29,7 +29,7 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapStepNetFeeLevelAtom } from '../../../states/jotai/contexts/swap';
-import { isSwapGasSponsored } from '../utils/swapGasUtils';
+import { isSwapGasAccountSponsored } from '../utils/swapGasUtils';
 import {
   NATIVE_BTC_MIN_SLIPPAGE_PERCENTAGE,
   shouldShowNativeBtcLowSlippageWarning,
@@ -226,19 +226,7 @@ const PreSwapInfoGroup = ({
   const isGasSponsored = useMemo(
     () =>
       !!preSwapData.netWorkFee?.gasInfos?.some(({ gasInfo }) =>
-        isSwapGasSponsored(gasInfo),
-      ),
-    [preSwapData.netWorkFee?.gasInfos],
-  );
-
-  // External-wallet accounts pay the fee estimated by the connected wallet
-  // itself, so sponsorship never applies; the estimate source strips the
-  // sponsor state for them and keeps only this raw eligibility flag, which
-  // surfaces as the "zero fee with OneKey wallet" promo hint (OK-61254).
-  const showExternalSponsorPromo = useMemo(
-    () =>
-      !!preSwapData.netWorkFee?.gasInfos?.some(
-        ({ gasInfo }) => gasInfo.externalSponsorPromoEligible,
+        isSwapGasAccountSponsored(gasInfo),
       ),
     [preSwapData.netWorkFee?.gasInfos],
   );
@@ -300,25 +288,12 @@ const PreSwapInfoGroup = ({
         )}
       </XStack>
     );
-    if (showExternalSponsorPromo) {
-      return (
-        <YStack alignItems="flex-end" gap="$0.5">
-          {feeLevelSelect}
-          <SizableText size="$bodySm" color="$textInteractive">
-            {intl.formatMessage({
-              id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
-            })}
-          </SizableText>
-        </YStack>
-      );
-    }
     return feeLevelSelect;
   }, [
     intl,
     isXmrSource,
     xmrFee,
     isGasSponsored,
-    showExternalSponsorPromo,
     activeNetworkFeeSelectValue,
     networkFeeLevelArray,
     networkFeeLevelLabel,
