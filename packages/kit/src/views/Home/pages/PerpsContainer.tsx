@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useNavigation } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
@@ -1544,7 +1544,9 @@ function PerpsPositionPnl({
   );
 }
 
-function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
+const PerpsPositionCard = memo(function PerpsPositionCard(
+  position: IPerpsHomePosition,
+) {
   const intl = useIntl();
   const media = useMedia();
   const openPerp = useOpenPerpAsset();
@@ -1769,7 +1771,7 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
       </Button>
     </YStack>
   );
-}
+});
 
 export function PerpsContainer() {
   const intl = useIntl();
@@ -1887,7 +1889,7 @@ export function PerpsContainer() {
                   {view.positions.map((position) => (
                     <PerpsPositionCard
                       key={`${position.coin}-${position.side}`}
-                      position={position}
+                      {...position}
                     />
                   ))}
                 </YStack>
