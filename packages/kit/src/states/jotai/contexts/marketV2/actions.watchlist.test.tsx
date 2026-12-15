@@ -385,5 +385,28 @@ describe('marketV2 watchlist actions', () => {
     });
     expect(result.current.watchList.data).not.toBe(populatedRef);
     expect(result.current.watchList.data).toEqual([btc, eth]);
+
+    const zeroAddrWithoutFlag: IMarketWatchListItemV2 = {
+      chainId: 'evm--1',
+      contractAddress: '0x0000000000000000000000000000000000000000',
+      sortIndex: 0,
+    };
+    const zeroAddrNonNative: IMarketWatchListItemV2 = {
+      ...zeroAddrWithoutFlag,
+      isNative: false,
+    };
+    mockGetWatchList.mockResolvedValueOnce({ data: [zeroAddrWithoutFlag] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    const missingFlagRef = result.current.watchList.data;
+    expect(missingFlagRef).toEqual([zeroAddrWithoutFlag]);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [zeroAddrNonNative] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).not.toBe(missingFlagRef);
+    expect(result.current.watchList.data).toEqual([zeroAddrNonNative]);
   });
 });

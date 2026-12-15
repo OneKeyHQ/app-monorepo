@@ -71,7 +71,7 @@ function isSameWatchListV2(
       a.assetId !== b.assetId ||
       a.stockId !== b.stockId ||
       a.perpsCoin !== b.perpsCoin ||
-      Boolean(a.isNative) !== Boolean(b.isNative) ||
+      a.isNative !== b.isNative ||
       a.sortIndex !== b.sortIndex
     ) {
       return false;
