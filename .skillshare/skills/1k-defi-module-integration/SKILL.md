@@ -1,6 +1,6 @@
 ---
 name: 1k-defi-module-integration
-description: Implement and debug OneKey Earn, Borrow, Staking, and DeFi Portfolio flows, including protocol actions, approval, positions, settlement, and refresh.
+description: "Earn, Borrow, Staking, DeFi Portfolio: protocol actions, approval, positions, settlement, refresh."
 ---
 
 # Earn / DeFi

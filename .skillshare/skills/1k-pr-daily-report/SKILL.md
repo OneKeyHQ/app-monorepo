@@ -1,6 +1,6 @@
 ---
 name: 1k-pr-daily-report
-description: Generate a 24-hour PR activity report grouped by module with Chinese summaries. Use when the user asks for PR statistics, daily report, PR summary, or mentions "PR 统计", "每日报告", "PR 汇总", "日报".
+description: Generate a 24-hour PR activity report grouped by module with Chinese summaries (PR 统计 / 日报 / daily report).
 disable-model-invocation: true
 ---
 

@@ -11,26 +11,23 @@ export type ISupportConversationIdSource =
 
 export type ISupportOpenBranch = 'rn-conversation' | 'rn-messages' | 'rn-home';
 
-// OK-66809: temporary support-reply notification diagnostics. Every argument is
-// an auditable routing value (ids, branch names, booleans); payload content is
-// never passed here. Remove this scene and its call sites after the QA build
-// confirms where the conversation id is lost.
+// OK-66809: temporary support-reply routing diagnostics for the QA build.
 export class SupportScene extends BaseScene {
   @LogToLocal({ level: 'info' })
   supportReplyReceived({
-    mode,
-    action,
     conversationId,
     conversationIdSource,
     msgId,
   }: {
-    mode: string | number | undefined;
-    action: string | undefined;
     conversationId: string | undefined;
     conversationIdSource: ISupportConversationIdSource;
     msgId: string | undefined;
   }) {
-    return { mode, action, conversationId, conversationIdSource, msgId };
+    return {
+      hasConversationId: !!conversationId,
+      conversationIdSource,
+      hasMessageId: !!msgId,
+    };
   }
 
   // Fires for every notification click before mode routing, so a payload that
@@ -59,7 +56,11 @@ export class SupportScene extends BaseScene {
     hasSourceNodeId: boolean;
     opensExpandTab: boolean;
   }) {
-    return { conversationId, hasSourceNodeId, opensExpandTab };
+    return {
+      hasConversationId: !!conversationId,
+      hasSourceNodeId,
+      opensExpandTab,
+    };
   }
 
   @LogToLocal({ level: 'info' })
@@ -70,7 +71,7 @@ export class SupportScene extends BaseScene {
     conversationId: string | undefined;
     hasPending: boolean;
   }) {
-    return { conversationId, hasPending };
+    return { hasConversationId: !!conversationId, hasPending };
   }
 
   @LogToLocal({ level: 'info' })
@@ -81,7 +82,7 @@ export class SupportScene extends BaseScene {
     conversationId: string | undefined;
     selectedBranch: ISupportOpenBranch;
   }) {
-    return { conversationId, selectedBranch };
+    return { hasConversationId: !!conversationId, selectedBranch };
   }
   // OK-67112: temporary unread-dot diagnostics. Counts and states only:
   // no message, conversation or user identifiers, and no error text.

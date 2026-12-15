@@ -457,6 +457,20 @@ it('aborts in-flight requests on lock and rejects late responses', async () => {
   await expect(pending).rejects.toThrow('Support session changed');
   expect(subject.getIntercomUnreadCount()).toBe(0);
 });
+it('lets a notification retry after support navigation becomes ready', async () => {
+  mockPresent.mockReturnValueOnce(false);
+  await expect(subject.openIntercomFromNotification('42')).rejects.toThrow(
+    'Support navigation is not ready',
+  );
+  expect(mockNotify).not.toHaveBeenCalled();
+
+  await expect(subject.openIntercomFromNotification('42')).resolves.toBe(true);
+  expect(mockPresent).toHaveBeenCalledTimes(2);
+  expect(mockPresent).toHaveBeenLastCalledWith(
+    expect.objectContaining({ conversationId: '42' }),
+  );
+});
+
 it('does not present while locked and reports a navigator that is not ready', async () => {
   await setLock(true);
   await subject.showIntercom();

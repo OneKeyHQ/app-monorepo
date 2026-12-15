@@ -55,6 +55,26 @@ index 658eb2c..7a02d1b 100644
  }
  //# sourceMappingURL=OverlayView.web.js.map
 \ No newline at end of file
+diff --git a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/animateTransition.js b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/animateTransition.js
+index 75bdec2..49cad46 100644
+--- a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/animateTransition.js
++++ b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/animateTransition.js
+@@ -119,7 +119,14 @@ export function animateTransition(element, contentRoot, transition, direction, i
+   // The React Native root wraps the positioned panel. Animate that panel so its
+   // offset parent stays unscaled; multi-child roots retain their shared motion.
+   const anchoredContent = effective.origin === 'anchor' && contentRoot.childElementCount === 1 ? contentRoot.firstElementChild : undefined;
+-  const target = anchoredContent instanceof HTMLElement ? anchoredContent : element;
++  // OneKey patch: a panel in another document of the page, e.g. a floating
++  // window, is an instance of that window's HTMLElement, not the page's. The
++  // page's check left the scale to the content wrapper, the offset parent the
++  // panel is positioned in, so the panel slid while it entered and jumped back
++  // as it settled.
++  // const target = anchoredContent instanceof HTMLElement ? anchoredContent : element;
++  const view = element.ownerDocument?.defaultView ?? window;
++  const target = anchoredContent instanceof view.HTMLElement ? anchoredContent : element;
+   const targetRect = target === element ? undefined : target.getBoundingClientRect();
+   const anchorOrigin = target === element ? undefined : getAnchoredTransformOrigin(target.dataset.placement);
+   target.style.transformOrigin = anchorOrigin ?? `${(extent.left + extent.right) / 2 - (targetRect?.left ?? 0)}px ${(extent.top + extent.bottom) / 2 - (targetRect?.top ?? 0)}px`;
 diff --git a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js b/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js
 index 539b75c..ebe1adb 100644
 --- a/node_modules/@onekeyfe/react-native-native-overlay/lib/module/web/overlayLayers.js

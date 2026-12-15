@@ -1,6 +1,6 @@
 ---
 name: 1k-trade-swap-market
-description: Implement and debug OneKey Swap, Bridge, Limit, and Stock/Market trades, including quotes, review, execution, fees, and history. Excludes Perps and chart communication.
+description: "Swap, Bridge, Limit, Stock/Market trades: quotes, review, execution, fees, history. Excludes Perps/charts."
 ---
 
 # Trade / Swap / Market
