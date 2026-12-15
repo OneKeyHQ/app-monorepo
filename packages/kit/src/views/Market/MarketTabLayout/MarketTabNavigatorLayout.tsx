@@ -148,6 +148,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const {
     isRightWide: isDetailWide,
     pushStyle,
+    rightProgress,
     handleRightLayout,
   } = useColumnPush({
     isTwoColumn: isTwoColumnDetail,
@@ -163,8 +164,22 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
       isFullscreen,
       toggleFullscreen: marketDetailFullscreenStore.toggleFullscreen,
       setChartFullscreen: marketChartFullscreenStore.setFullscreen,
+      detailMotion: isTwoColumnDetail
+        ? {
+            progress: rightProgress,
+            besideListWidth: windowWidth - listWidth,
+            fullWidth: windowWidth,
+          }
+        : undefined,
     }),
-    [isDetailWide, isFullscreen, isTwoColumnDetail],
+    [
+      isDetailWide,
+      isFullscreen,
+      isTwoColumnDetail,
+      listWidth,
+      rightProgress,
+      windowWidth,
+    ],
   );
 
   let detailWidth: number | '100%' = '100%';

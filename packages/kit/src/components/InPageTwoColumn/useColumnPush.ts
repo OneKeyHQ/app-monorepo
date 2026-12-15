@@ -4,6 +4,7 @@ import {
   Easing,
   runOnJS,
   useAnimatedStyle,
+  useDerivedValue,
   useFrameCallback,
   useReducedMotion,
   useSharedValue,
@@ -160,9 +161,17 @@ export function useColumnPush({
     [leftWidth],
   );
 
+  // For what sits elsewhere in the wide right column, such as its buttons.
+  // 0 from the moment the column is laid out at half width again, so they can
+  // be laid out for either width and be in the same place.
+  const rightProgress = useDerivedValue(() =>
+    Math.max(0, (pushed.value - SETTLING_AT) / (1 - SETTLING_AT)),
+  );
+
   return {
     isRightWide: isLeftHidden || isHeldWide,
     pushStyle,
+    rightProgress,
     handleRightLayout,
   };
 }

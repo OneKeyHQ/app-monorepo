@@ -76,10 +76,6 @@ import { LazyMobileMarketTradingView } from '../components/MarketTradingView/Laz
 import { PerpetualTradingBanner } from '../components/PerpetualTradingBanner/PerpetualTradingBanner';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
-import {
-  useMarketDetailFooterSkeletonInset,
-  useMarketDetailTabBarSpace,
-} from '../hooks/useMarketDetailFooterInset';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 import { useMarketNativeChartLayout } from '../hooks/useMarketNativeChartLayout';
 import { useMarketNativeChartPriceUpdate } from '../hooks/useMarketNativeChartPriceUpdate';
@@ -151,7 +147,7 @@ function ChartControlsSkeleton() {
 // height while the token detail (and the panel module) load.
 function SwapPanelFooterSkeleton() {
   const intl = useIntl();
-  const bottomInset = useMarketDetailFooterSkeletonInset();
+  const { bottom } = useSafeAreaInsets();
   return (
     <YStack testID="market-detail-swap-panel-skeleton">
       <Divider />
@@ -163,7 +159,7 @@ function SwapPanelFooterSkeleton() {
         </SizableText>
         <Skeleton.BodySm w={40} />
       </XStack>
-      <XStack px="$5" pb={bottomInset || '$4'} pt="$2.5" gap="$2.5">
+      <XStack px="$5" pb={bottom || '$4'} pt="$2.5" gap="$2.5">
         <Stack flex={1}>
           <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
         </Stack>
@@ -1195,13 +1191,10 @@ export function MobileLayout({
     }
   };
 
-  const tabBarSpace = useMarketDetailTabBarSpace();
   // The footer keeps its place from the first frame: the buttons never move,
   // they only go from disabled to enabled once the detail confirms both that
   // this is the token on screen and that Swap has the decimals it needs.
-  const swapPanelFooter: ReactNode = disableTrade ? (
-    <Stack h={tabBarSpace} />
-  ) : (
+  const swapPanelFooter: ReactNode = disableTrade ? null : (
     <LazySwapPanel
       swapToken={toSwapPanelToken}
       portfolioData={portfolioData}

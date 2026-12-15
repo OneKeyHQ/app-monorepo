@@ -6,14 +6,12 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
-  Divider,
   SizableText,
   Skeleton,
   Spinner,
   Stack,
   View,
   XStack,
-  YStack,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
@@ -40,14 +38,11 @@ import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 import { MarketTestIDs } from '../../../testIDs';
 import {
-  useMarketDetailFooterInset,
-  useMarketDetailFooterWidthProps,
-} from '../../hooks/useMarketDetailFooterInset';
-import {
   type IMarketDetailFooterMode,
   type IMarketMobileDetailKind,
   resolveMarketMobileTradeDestination,
 } from '../../utils/marketMobileDetailKind';
+import { MarketDetailFooterFrame } from '../MarketDetailFooterFrame';
 
 import {
   ESpeedSwapConfigScope,
@@ -169,8 +164,6 @@ export function SwapPanel({
   mobileLayout?: boolean;
 }) {
   const intl = useIntl();
-  const bottomInset = useMarketDetailFooterInset();
-  const footerWidthProps = useMarketDetailFooterWidthProps();
   const navigation = useAppNavigation();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const myPositionInfo = useMemo(() => {
@@ -375,71 +368,66 @@ export function SwapPanel({
     }
 
     return (
-      <YStack>
-        <Divider />
-        <YStack px="$5">
-          <YStack {...footerWidthProps}>
-            <XStack
-              // 10pt footer padding plus the row's own 4pt.
-              pt="$3.5"
-              pb="$1"
-              justifyContent="space-between"
-              alignItems="center"
-            >
-              <XStack gap="$1" alignItems="center">
-                <SizableText size="$bodyMd" color="$textSubdued">
-                  {intl.formatMessage({
-                    id: ETranslations.dexmarket_details_myposition,
-                  })}
-                </SizableText>
-                {positionValue}
+      <MarketDetailFooterFrame>
+        <XStack
+          // 10pt footer padding plus the row's own 4pt.
+          pt="$3.5"
+          pb="$1"
+          justifyContent="space-between"
+          alignItems="center"
+        >
+          <XStack gap="$1" alignItems="center">
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {intl.formatMessage({
+                id: ETranslations.dexmarket_details_myposition,
+              })}
+            </SizableText>
+            {positionValue}
+          </XStack>
+          {hasPnl ? (
+            <XStack gap="$1" alignItems="center">
+              <XStack alignItems="center">
+                {pnlPrefix ? (
+                  <SizableText size="$bodyMdMedium" color={pnlColor}>
+                    {pnlPrefix}
+                  </SizableText>
+                ) : null}
+                <Currency
+                  size="$bodyMdMedium"
+                  color={pnlColor}
+                  formatter="value"
+                  sourceCurrency={USD_CURRENCY_ID}
+                >
+                  {unrealizedBN.abs().toFixed()}
+                </Currency>
               </XStack>
-              {hasPnl ? (
-                <XStack gap="$1" alignItems="center">
-                  <XStack alignItems="center">
-                    {pnlPrefix ? (
-                      <SizableText size="$bodyMdMedium" color={pnlColor}>
-                        {pnlPrefix}
-                      </SizableText>
-                    ) : null}
-                    <Currency
-                      size="$bodyMdMedium"
-                      color={pnlColor}
-                      formatter="value"
-                      sourceCurrency={USD_CURRENCY_ID}
-                    >
-                      {unrealizedBN.abs().toFixed()}
-                    </Currency>
-                  </XStack>
-                  {pnl?.unrealizedPnlPercent !== undefined ? (
-                    <SizableText size="$bodyMd" color={pnlColor}>
-                      {`(${pnl.unrealizedPnlPercent}%)`}
-                    </SizableText>
-                  ) : null}
-                </XStack>
+              {pnl?.unrealizedPnlPercent !== undefined ? (
+                <SizableText size="$bodyMd" color={pnlColor}>
+                  {`(${pnl.unrealizedPnlPercent}%)`}
+                </SizableText>
               ) : null}
             </XStack>
-            <Stack pb={bottomInset || '$4'} pt="$2.5">
-              {platformEnv.isWeb ? (
-                <AccountSelectorProviderMirror
-                  config={{
-                    sceneName: EAccountSelectorSceneName.home,
-                    sceneUrl: '',
-                  }}
-                  enabledNum={[0]}
-                >
-                  <MobileWebTradeActions
-                    {...footerButtonProps}
-                    executionReady={executionReady}
-                  />
-                </AccountSelectorProviderMirror>
-              ) : (
-                <SwapPanelFooterButtons {...footerButtonProps} />
-              )}
-            </Stack>
-          </YStack>
-        </YStack>
-      </YStack>
+          ) : null}
+        </XStack>
+        <Stack pt="$2.5">
+          {platformEnv.isWeb ? (
+            <AccountSelectorProviderMirror
+              config={{
+                sceneName: EAccountSelectorSceneName.home,
+                sceneUrl: '',
+              }}
+              enabledNum={[0]}
+            >
+              <MobileWebTradeActions
+                {...footerButtonProps}
+                executionReady={executionReady}
+              />
+            </AccountSelectorProviderMirror>
+          ) : (
+            <SwapPanelFooterButtons {...footerButtonProps} />
+          )}
+        </Stack>
+      </MarketDetailFooterFrame>
     );
   }
 

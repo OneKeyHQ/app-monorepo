@@ -17,7 +17,6 @@ import type { IDialogInstance } from '@onekeyhq/components';
 import {
   Button,
   DelayedFreeze,
-  Divider,
   EInPageDialogType,
   HeaderScrollGestureContext,
   IconButton,
@@ -81,15 +80,14 @@ import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics
 import { InformationPanel } from '../components/InformationPanel/InformationPanel';
 import { STOCK_MOBILE_PRICE_HEADER_HEIGHT } from '../components/InformationPanel/StockMobilePriceHeader';
 import { MobileInformationTabs } from '../components/InformationTabs/layout/MobileInformationTabs';
+import {
+  MarketDetailFooterFrame,
+  useMarketDetailTabBarSpace,
+} from '../components/MarketDetailFooterFrame';
 import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHeader/marketDetailHeaderIdentity';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
 import { useStockDetail } from '../hooks/StockDetailContext';
 import { useMarketDetailDisplayData } from '../hooks/useMarketDetailDisplayData';
-import {
-  useMarketDetailFooterSkeletonInset,
-  useMarketDetailFooterWidthProps,
-  useMarketDetailTabBarSpace,
-} from '../hooks/useMarketDetailFooterInset';
 import { useMarketDetailPortfolioData } from '../hooks/useMarketDetailPortfolioData';
 import { useMarketKlineLivePrice } from '../hooks/useMarketKlineLivePrice';
 import { useMarketNativeChartLayout } from '../hooks/useMarketNativeChartLayout';
@@ -174,31 +172,26 @@ function ChartControlsSkeleton() {
 // height while the token detail (and the panel module) load.
 function SwapPanelFooterSkeleton() {
   const intl = useIntl();
-  const bottomInset = useMarketDetailFooterSkeletonInset();
-  const footerWidthProps = useMarketDetailFooterWidthProps();
   return (
     <YStack testID="market-detail-swap-panel-skeleton">
-      <Divider />
-      <YStack px="$5">
-        <YStack {...footerWidthProps}>
-          <XStack pt="$3.5" pb="$1" gap="$1" alignItems="center">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage({
-                id: ETranslations.dexmarket_details_myposition,
-              })}
-            </SizableText>
-            <Skeleton.BodyMd w={40} />
-          </XStack>
-          <XStack pb={bottomInset || '$4'} pt="$2.5" gap="$2.5">
-            <Stack flex={1}>
-              <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
-            </Stack>
-            <Stack flex={1}>
-              <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
-            </Stack>
-          </XStack>
-        </YStack>
-      </YStack>
+      <MarketDetailFooterFrame isPlaceholder>
+        <XStack pt="$3.5" pb="$1" gap="$1" alignItems="center">
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {intl.formatMessage({
+              id: ETranslations.dexmarket_details_myposition,
+            })}
+          </SizableText>
+          <Skeleton.BodyMd w={40} />
+        </XStack>
+        <XStack pt="$2.5" gap="$2.5">
+          <Stack flex={1}>
+            <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
+          </Stack>
+          <Stack flex={1}>
+            <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
+          </Stack>
+        </XStack>
+      </MarketDetailFooterFrame>
     </YStack>
   );
 }

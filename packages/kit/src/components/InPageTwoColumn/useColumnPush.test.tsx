@@ -22,6 +22,11 @@ jest.mock('react-native-reanimated', () => {
     Easing: { bezierFn: () => (progress: number) => progress },
     runOnJS: (callback: (...args: unknown[]) => void) => callback,
     useAnimatedStyle: (style: () => unknown) => style(),
+    useDerivedValue: (derive: () => unknown) => ({
+      get value() {
+        return derive();
+      },
+    }),
     useFrameCallback: (callback: (frame: IFrame) => void) => {
       mockFrame = callback;
       return { setActive };
@@ -126,6 +131,23 @@ describe('useColumnPush', () => {
     runToEnd();
     expect(result.current.isRightWide).toBe(false);
     expect(pushed.value).toBe(0);
+  });
+
+  it('has the right column contents back in place by the time it narrows', () => {
+    const { result, rerender, pushed, layOutRight, runFrame, runToEnd } =
+      setup();
+    expect(result.current.rightProgress.value).toBe(0);
+    rerender(fullscreen);
+    layOutRight(WINDOW_WIDTH);
+    runToEnd();
+    expect(result.current.rightProgress.value).toBe(1);
+    rerender(split);
+    while (pushed.value > 0.5) runFrame(16);
+    expect(result.current.rightProgress.value).toBeGreaterThan(0);
+    expect(result.current.rightProgress.value).toBeLessThan(0.5);
+    while (result.current.isRightWide) runFrame(16);
+    expect(pushed.value).toBeGreaterThan(0);
+    expect(result.current.rightProgress.value).toBe(0);
   });
 
   it('goes straight back when full screen is left before the push began', () => {

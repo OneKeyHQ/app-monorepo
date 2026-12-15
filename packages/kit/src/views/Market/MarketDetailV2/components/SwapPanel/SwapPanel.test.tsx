@@ -91,6 +91,7 @@ jest.mock('@onekeyhq/components', () => {
     useScrollContentTabBarOffset: () => undefined,
   };
 });
+jest.mock('react-native-reanimated', () => ({}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));

@@ -1,5 +1,14 @@
 import { createContext, useContext } from 'react';
 
+import type { SharedValue } from 'react-native-reanimated';
+
+export type IMarketDetailMotion = {
+  // 0: laid out beside the list. 1: across the window.
+  progress: SharedValue<number>;
+  besideListWidth: number;
+  fullWidth: number;
+};
+
 export type IMarketTwoColumnContext = {
   // The detail sits beside the market list and can take the whole width.
   canFullscreen: boolean;
@@ -9,6 +18,8 @@ export type IMarketTwoColumnContext = {
   isFullscreen: boolean;
   toggleFullscreen: () => void;
   setChartFullscreen: (value: boolean) => void;
+  // Set while the detail can go full screen: lets its footer move with it.
+  detailMotion?: IMarketDetailMotion;
 };
 
 const noop = () => {};
