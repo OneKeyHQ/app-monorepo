@@ -101,6 +101,27 @@ test('PR lint checks all pages against the actual PR head, excluding the test me
 });
 
 const invalidData = 'private fixture response';
+
+test('PR lint rejects missing verification and hides unknown reasons', (t) => {
+  const { base, commit, run } = fixture(t);
+  const first = commit([base], true);
+  const head = commit([first], true);
+  const result = run(commit([base, head], false), [
+    {
+      total: 2,
+      commits: [
+        { sha: first },
+        { sha: head, verified: false, reason: invalidData },
+      ],
+    },
+  ]);
+  assert.equal(result.status, 1);
+  for (const sha of [first, head]) {
+    assert.ok(result.stderr.includes(`${sha.slice(0, 12)} (unverified)`));
+  }
+  assert.ok(!result.stderr.includes(invalidData));
+});
+
 const page = (total, ...shas) => ({
   total,
   commits: shas.map((sha) => ({ sha, verified: true })),
