@@ -199,3 +199,26 @@ it.each([false, true])(
     ).toBe(isNative ? 'on-drag' : 'none');
   },
 );
+
+it('preserves user recommendation selection across equivalent config refreshes', () => {
+  const { rerender } = render(<SelectorWatchlistRecommendations />);
+  fireEvent.click(screen.getByRole('button', { name: 'T1' }));
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+  mockRecommendedTokens = mockTokens.map((token) => ({ ...token }));
+  rerender(<SelectorWatchlistRecommendations />);
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+  mockRecommendedTokens = [
+    ...mockTokens.slice(0, 7),
+    {
+      chainId: 'evm--1',
+      contractAddress: '0x99',
+      isNative: false,
+      name: 'Token 99',
+      symbol: 'T99',
+    },
+  ];
+  rerender(<SelectorWatchlistRecommendations />);
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(8);
+});

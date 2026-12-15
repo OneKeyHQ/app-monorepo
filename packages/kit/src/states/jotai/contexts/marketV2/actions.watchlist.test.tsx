@@ -352,4 +352,38 @@ describe('marketV2 watchlist actions', () => {
       await mutation;
     });
   });
+
+  it('keeps the watchlist atom reference stable when refresh returns an unchanged snapshot', async () => {
+    mockGetWatchList.mockResolvedValue({ data: [] });
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(useWatchListTestHook, { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.watchList.isMounted).toBe(true));
+
+    const initialEmptyRef = result.current.watchList.data;
+    mockGetWatchList.mockResolvedValueOnce({ data: [] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).toBe(initialEmptyRef);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [btc] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    const populatedRef = result.current.watchList.data;
+    expect(populatedRef).toEqual([btc]);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [{ ...btc }] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).toBe(populatedRef);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [{ ...btc }, eth] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).not.toBe(populatedRef);
+    expect(result.current.watchList.data).toEqual([btc, eth]);
+  });
 });

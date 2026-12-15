@@ -65,6 +65,12 @@ export function MarketRecommendList({
     () => uniqueTokens.slice(0, maxSize),
     [uniqueTokens, maxSize],
   );
+  const defaultTokensKey = useMemo(
+    () => defaultTokens.map(getTokenKey).join('\n'),
+    [defaultTokens],
+  );
+  const defaultTokensRef = useRef(defaultTokens);
+  defaultTokensRef.current = defaultTokens;
 
   const [selectedTokens, setSelectedTokens] = useState<
     IMarketBasicConfigToken[]
@@ -72,9 +78,19 @@ export function MarketRecommendList({
   const [isAdding, setIsAdding] = useState(false);
   const isAddingRef = useRef(false);
 
+  // Preserve the user's current selection across background config refreshes
+  // when the recommended token identities have not changed.
+  const lastResetSignatureRef = useRef(
+    `${enableSelection}:${defaultTokensKey}`,
+  );
   useEffect(() => {
-    setSelectedTokens(enableSelection ? defaultTokens : []);
-  }, [enableSelection, defaultTokens]);
+    const signature = `${enableSelection}:${defaultTokensKey}`;
+    if (lastResetSignatureRef.current === signature) {
+      return;
+    }
+    lastResetSignatureRef.current = signature;
+    setSelectedTokens(enableSelection ? defaultTokensRef.current : []);
+  }, [enableSelection, defaultTokensKey]);
 
   const handleRecommendItemChange = useCallback(
     (checked: boolean, tokenKey: string) => {

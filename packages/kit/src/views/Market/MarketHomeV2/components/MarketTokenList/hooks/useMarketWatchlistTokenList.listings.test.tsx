@@ -72,10 +72,18 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
   },
 }));
+const mockPromiseOptionsHistory: Record<string, unknown>[] = [];
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
-    usePromiseResult: (method: () => Promise<unknown>, deps: unknown[]) => {
+    usePromiseResult: (
+      method: () => Promise<unknown>,
+      deps: unknown[],
+      options?: Record<string, unknown>,
+    ) => {
+      if (options) {
+        mockPromiseOptionsHistory.push(options);
+      }
       const [result, setResult] = React.useState<unknown>();
       const [isLoading, setLoading] = React.useState(true);
       const methodRef = React.useRef(method);
@@ -125,6 +133,7 @@ const stockItem = (
 });
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPromiseOptionsHistory.length = 0;
   platformEnv.isNative = false;
   mockStockBatch.mockResolvedValue([]);
   mockPerps.mockResolvedValue({ tokens: [], updatedAt: 0 });
@@ -1172,4 +1181,28 @@ it('does not migrate legacy native favorites when batch request fails on native'
   );
   await waitFor(() => expect(result.current.isError).toBe(true));
   expect(mockMigrateLegacyNative).not.toHaveBeenCalled();
+});
+
+it('keeps an empty watchlist idle across fresh empty array references and skips focus revalidation', async () => {
+  const { result, rerender } = renderHook(
+    ({ watchlist }: { watchlist: IMarketWatchListItemV2[] }) =>
+      useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+    { initialProps: { watchlist: [] as IMarketWatchListItemV2[] } },
+  );
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  expect(result.current.showsEmptyState).toBe(true);
+
+  mockPromiseOptionsHistory.length = 0;
+  rerender({ watchlist: [] });
+  expect(result.current.isLoading).toBe(false);
+  expect(result.current.showsEmptyState).toBe(true);
+  expect(
+    mockPromiseOptionsHistory.every(
+      (options) =>
+        options.revalidateOnFocus !== true &&
+        options.revalidateOnReconnect !== true,
+    ),
+  ).toBe(true);
+  expect(mockBatch).not.toHaveBeenCalled();
+  expect(mockStockBatch).not.toHaveBeenCalled();
 });
