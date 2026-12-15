@@ -4,7 +4,7 @@
 // second, earns a medal and links through to the result, which shows only
 // once the link lands. The bars carry no amounts: they show how quotes are
 // compared, not what a quote will be.
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -746,7 +746,14 @@ export function SwapFlowIntro() {
   const settledQuote = useSettledValue(pointedQuote, 90);
   // A quote pointed at while the demo plays counts once the run has ended.
   const hoveredQuote = playing ? undefined : settledQuote;
-  const [selected, setSelected] = useState<number | undefined>();
+  // A quote picked after a run counts for that run only: a replay starts from
+  // the best quote again.
+  const [pick, setPick] = useState<{ run: number; quote: number }>();
+  const selected = pick?.run === replay ? pick.quote : undefined;
+  const selectQuote = useCallback(
+    (quote: number) => setPick({ run: replay, quote }),
+    [replay],
+  );
   const [phase, setPhase] = useState(0);
   const steps = useSwapIntroSteps();
   const features = useSwapFeatures();
@@ -777,7 +784,7 @@ export function SwapFlowIntro() {
           hoveredQuote={hoveredQuote}
           selected={selected}
           onHoverQuote={setPointedQuote}
-          onSelectQuote={playing ? undefined : setSelected}
+          onSelectQuote={playing ? undefined : selectQuote}
           onPhase={setPhase}
           onRunEnd={onRunEnd}
           replay={replay}
