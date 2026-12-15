@@ -306,6 +306,7 @@ export function ReversePositionContent({
         }
       };
       assertScope();
+      const expectedSigner = actions.current.captureOrderSigner();
       await ensureTradingEnabled();
       if (!mountedRef.current) return;
       assertScope();
@@ -343,7 +344,10 @@ export function ReversePositionContent({
         return;
       }
       try {
-        await actions.current.placeOrderByCoin(order.params);
+        await actions.current.placeOrderByCoin({
+          ...order.params,
+          expectedSigner,
+        });
         submitted = true;
       } catch {
         // The shared order action already reports exchange failures.
