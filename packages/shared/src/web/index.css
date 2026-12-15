@@ -162,6 +162,26 @@ body {
   background: var(--bgApp);
 }
 
+/* A long message on the confirm page scrolls in its card with the bar the page's findings card has: 4px, inside the
+   card's padding, kept off its rounded corners. */
+[data-testid='sig-confirm-msg-message'] {
+  scrollbar-gutter: stable;
+}
+
+[data-testid='sig-confirm-msg-message'][data-onekey-scroll-view-scrollbar='visible']::-webkit-scrollbar {
+  width: 4px;
+}
+
+[data-testid='sig-confirm-msg-message']::-webkit-scrollbar-track {
+  margin: 12px 0;
+  background: transparent;
+}
+
+[data-testid='sig-confirm-msg-message']::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: var(--borderStrong);
+}
+
 .show-scrollbar ::-webkit-scrollbar {
   width: 8px;
   height: unset;

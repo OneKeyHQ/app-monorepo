@@ -49,21 +49,37 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useTokenApproveAllowance', () => ({
   useTokenApproveAllowance: () => ({}),
 }));
+// The wallet's balance as the chain reads it, set per test; the read itself is kept to call.
+let mockChainBalance: string | undefined;
+let mockReadChainBalance: (() => Promise<unknown>) | undefined;
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: (read: () => Promise<unknown>) => {
+    mockReadChainBalance = read;
+    return { isLoading: false, result: mockChainBalance };
+  },
+}));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: { serviceSend: { updateUnsignedTx: jest.fn() } },
+  default: {
+    serviceSend: {
+      updateUnsignedTx: jest.fn(),
+      getTokenApproveBalanceOnChain: jest.fn(),
+    },
+  },
 }));
 jest.mock('../ConfirmSheet/ConfirmModalSize', () => ({}));
 jest.mock('../SignatureConfirmPage/SignatureConfirmMenu', () => ({}));
 jest.mock('../SignatureConfirmPage/SignatureConfirmRow', () => ({
   SignatureConfirmChoice: ({
     label,
+    isSelected,
     onPress,
   }: {
     label: string;
+    isSelected: boolean;
     onPress: () => void;
   }) => (
-    <button type="button" onClick={onPress}>
+    <button type="button" aria-pressed={isSelected} onClick={onPress}>
       {label}
     </button>
   ),
@@ -111,6 +127,7 @@ function openChoices() {
 
 beforeEach(() => {
   service.updateUnsignedTx.mockReset();
+  mockChainBalance = undefined;
 });
 
 it('goes back at once, with nothing to send until the amount is in the request', async () => {
@@ -150,6 +167,114 @@ it('takes one amount at a time', async () => {
   expect(service.updateUnsignedTx.mock.calls).toHaveLength(1);
   await act(async () => pending.resolve(edited));
   expect(store.get(unsignedTxsAtom())).toEqual([edited]);
+});
+
+describe('wallet balance', () => {
+  const BALANCE = ETranslations.global_wallet_balance;
+  const open = (
+    chainBalance: string | undefined,
+    overrides: Partial<IDisplayComponentApprove> = {},
+    swapNeed?: string,
+  ) => {
+    mockChainBalance = chainBalance;
+    const store = createStore();
+    store.set(unsignedTxsAtom(), [asked]);
+    store.set(decodedTxsInitAtom(), true);
+    store.set(tokenApproveInfoAtom(), {
+      originalAllowance: '1',
+      originalIsUnlimited: false,
+    });
+    const onClose = jest.fn();
+    render(
+      <ProviderJotaiContextSignatureConfirm store={store}>
+        <ApprovalAmountChoices
+          accountId="test"
+          networkId="evm--1"
+          approval={{ ...approval, ...overrides }}
+          swapNeed={swapNeed}
+          onClose={onClose}
+          onOpenCustom={jest.fn()}
+        />
+      </ProviderJotaiContextSignatureConfirm>,
+    );
+    return { onClose };
+  };
+
+  it('is one more amount to pick, setting what the wallet holds', () => {
+    service.updateUnsignedTx.mockReturnValueOnce(new Promise(() => {}));
+    const { onClose } = open('3');
+
+    fireEvent.click(screen.getByText(BALANCE));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(service.updateUnsignedTx.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          tokenApproveInfo: {
+            allowance: '3',
+            isUnlimited: false,
+            approveType: EApproveType.Approve,
+          },
+        }),
+      ],
+    ]);
+  });
+
+  it('is the one picked while the request carries the balance', () => {
+    open('3', { amountParsed: '3' });
+    expect(screen.getByText(BALANCE).getAttribute('aria-pressed')).toBe('true');
+    expect(
+      screen
+        .getByText(ETranslations.content__custom)
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+  });
+
+  it.each<[string, string | undefined, Partial<IDisplayComponentApprove>]>([
+    ['nothing is held', '0', {}],
+    ['the site asked for that amount', '1', {}],
+    ['the hold would turn unlimited', '10000000000000', {}],
+    [
+      'an increase adds rather than sets',
+      '3',
+      { approveType: EApproveType.IncreaseAllowance },
+    ],
+    ['the chain can’t be read', undefined, {}],
+  ])('is left out when %s', (_, chainBalance, overrides) => {
+    open(chainBalance, overrides);
+    expect(screen.queryByText(BALANCE)).toBeNull();
+  });
+
+  it('is read from the chain for the request being approved', async () => {
+    open('3');
+    await act(async () => {
+      await mockReadChainBalance?.();
+    });
+    expect(service.getTokenApproveBalanceOnChain.mock.calls).toEqual([
+      [{ accountId: 'test', networkId: 'evm--1', unsignedTx: asked }],
+    ]);
+  });
+
+  it('never takes the request’s own figure', () => {
+    open(undefined, { balanceParsed: '3' });
+    expect(screen.queryByText(BALANCE)).toBeNull();
+  });
+
+  it('comes after a swap’s own amounts, ahead of Custom', () => {
+    open('6', {}, '4');
+    expect(screen.getAllByRole('button').map((row) => row.textContent)).toEqual(
+      [
+        ETranslations.swap_page_provider_approve_amount_un_limit,
+        ETranslations.tx_confirm_approval_this_swap_only__title,
+        BALANCE,
+        ETranslations.content__custom,
+      ],
+    );
+  });
+
+  it('is left out below what a swap uses', () => {
+    open('3', {}, '4');
+    expect(screen.queryByText(BALANCE)).toBeNull();
+  });
 });
 
 describe('the custom amount', () => {
