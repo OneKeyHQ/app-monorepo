@@ -74,7 +74,7 @@ export const PRIME_FEATURE_INTROS: IPrimeFeatureIntro[] = [
       type: 'video',
       getSource: () =>
         getPrimeFeatureVideoSource(
-          'prime-feature-transaction-security-check-20260910.mp4',
+          'prime-feature-transaction-security-check-20261214.mp4',
         ),
       getPosterSource: () =>
         require('@onekeyhq/kit/assets/prime/transaction_security_check_poster.png') as ImageSourcePropType,
