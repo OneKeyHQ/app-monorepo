@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-/* cspell:words podspec podspecs */
+/* cspell:words actool COCOAPODS podspec podspecs */
 /* eslint-disable onekey/no-raw-error */
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { isDeepStrictEqual } = require('util');
 
@@ -19,6 +20,10 @@ const {
 
 const MOBILE_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(MOBILE_ROOT, '../..');
+const IOS_BUILD_ROOT = path.join(
+  os.homedir(),
+  'Library/Caches/OneKey/ios-dev-shell',
+);
 const WEB_EMBED_BUILD = path.join(REPO_ROOT, 'apps/web-embed/web-build');
 const IOS_PRODUCTION_INFO_PLIST = path.join(
   MOBILE_ROOT,
@@ -171,6 +176,33 @@ function injectIosDevShellInfoPlist({ appDirectory, nativeContractKey }) {
   }
   runChecked('/usr/bin/plutil', ['-lint', infoPlistPath]);
   return infoPlistPath;
+}
+
+function getIosCompilationCacheSettings(env = process.env) {
+  if (env.CI || env.ONEKEY_IOS_CAS === '0') return [];
+  const version = runForOutput('xcodebuild', ['-version']);
+  const major = version.match(/^Xcode (\d+)/mu)?.[1];
+  if (!major || Number(major) < 27) return [];
+
+  // Also map the repo root beyond the project directory
+  // so React Native sources outside ios/ share cache keys across checkouts.
+  const cachePath = env.ONEKEY_IOS_CAS_DIR
+    ? path.resolve(env.ONEKEY_IOS_CAS_DIR)
+    : path.join(IOS_BUILD_ROOT, 'CompilationCache.noindex');
+  return [
+    'COMPILATION_CACHE_ENABLE_CACHING=YES',
+    `COMPILATION_CACHE_CAS_PATH=${cachePath}`,
+    'COMPILER_INDEX_STORE_ENABLE=NO',
+    'INDEX_ENABLE_DATA_STORE=NO',
+    ...['CLANG', 'SWIFT'].flatMap((compiler) => [
+      `${compiler}_ENABLE_PREFIX_MAPPING=YES`,
+      `${compiler}_ENABLE_PROJECT_PREFIX_MAPPING=YES`,
+      `${compiler}_OTHER_PREFIX_MAPPINGS="${REPO_ROOT}=/^onekey"`,
+    ]),
+    ...(env.ONEKEY_IOS_CAS_DIAGNOSTICS === '1'
+      ? ['COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES']
+      : []),
+  ];
 }
 
 function getIosBuildSettings() {
@@ -373,6 +405,13 @@ function installIosPods(
       [...podArgs, ...baseInstallArgs, ...extraArgs],
       {
         cwd: iosDirectory,
+        // A cold CDN index fetches every published version of each pod.
+        // CocoaPods' default 200 concurrent requests can time out in bursts.
+        env: {
+          ...process.env,
+          COCOAPODS_CDN_MAX_CONCURRENCY:
+            process.env.COCOAPODS_CDN_MAX_CONCURRENCY || '12',
+        },
         encoding: 'utf8',
         maxBuffer: 256 * 1024 * 1024,
       },
@@ -407,6 +446,30 @@ function installIosPods(
   restoreUnchangedPlistFiles(snapshots);
 }
 
+function withIosDerivedData(
+  build,
+  { env = process.env, buildRoot = IOS_BUILD_ROOT, repoRoot = REPO_ROOT } = {},
+) {
+  const iosDirectory = path.join(repoRoot, 'apps/mobile/ios');
+  // On removable volumes actool can read the project but fail to write asset symbols.
+  if (
+    env.CI ||
+    fs.statSync(iosDirectory).dev === fs.statSync(os.homedir()).dev
+  ) {
+    return build(path.join(iosDirectory, 'outputs'));
+  }
+
+  const root = path.join(buildRoot, 'DerivedData');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(root, 'simulator-'));
+  try {
+    return build(directory);
+  } finally {
+    // Only this build owns the scratch directory. Keep the shared CAS and packaged shell.
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 function buildIosSimulator({ artifactPath, nativeContractKey }) {
   if (process.platform !== 'darwin') {
     throw new Error(
@@ -415,33 +478,36 @@ function buildIosSimulator({ artifactPath, nativeContractKey }) {
   }
   const iosDirectory = path.join(MOBILE_ROOT, 'ios');
   assertIosProductionInfoPlistIsolated();
-  runChecked(
-    'xcodebuild',
-    [
-      '-workspace',
-      'OneKeyWallet.xcworkspace',
-      '-configuration',
-      'Debug',
-      '-scheme',
-      'OneKeyWallet',
-      '-destination',
-      'generic/platform=iOS Simulator',
-      '-derivedDataPath',
-      './outputs',
-      'ARCHS=arm64',
-      'ONLY_ACTIVE_ARCH=YES',
-      ...getIosBuildSettings(),
-    ],
-    {
-      cwd: iosDirectory,
-      env: getNativeBuildEnvironment(),
-    },
-  );
-  const appDirectory = path.join(
-    iosDirectory,
-    'outputs/Build/Products/Debug-iphonesimulator/OneKeyWallet.app',
-  );
-  packageIosSimulatorApp({ appDirectory, artifactPath, nativeContractKey });
+  withIosDerivedData((derivedDataPath) => {
+    runChecked(
+      'xcodebuild',
+      [
+        '-workspace',
+        'OneKeyWallet.xcworkspace',
+        '-configuration',
+        'Debug',
+        '-scheme',
+        'OneKeyWallet',
+        '-destination',
+        'generic/platform=iOS Simulator',
+        '-derivedDataPath',
+        derivedDataPath,
+        'ARCHS=arm64',
+        'ONLY_ACTIVE_ARCH=YES',
+        ...getIosBuildSettings(),
+        ...getIosCompilationCacheSettings(),
+      ],
+      {
+        cwd: iosDirectory,
+        env: getNativeBuildEnvironment(),
+      },
+    );
+    const appDirectory = path.join(
+      derivedDataPath,
+      'Build/Products/Debug-iphonesimulator/OneKeyWallet.app',
+    );
+    packageIosSimulatorApp({ appDirectory, artifactPath, nativeContractKey });
+  });
 }
 
 function packageIosSimulatorApp({
@@ -593,6 +659,7 @@ module.exports = {
   assertIosProductionInfoPlistIsolated,
   buildMobileDevShell,
   getIosBuildSettings,
+  getIosCompilationCacheSettings,
   getIosDevShellInfoPlistEntries,
   getNativeBuildEnvironment,
   injectIosDevShellInfoPlist,
@@ -601,4 +668,5 @@ module.exports = {
   parseArgs,
   refreshStaleIosPodspecs,
   syncWebEmbedAssets,
+  withIosDerivedData,
 };

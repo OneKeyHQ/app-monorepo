@@ -1,4 +1,4 @@
-/* cspell:words podspec podspecs */
+/* cspell:words COCOAPODS EMAS podspec podspecs */
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -15,6 +15,7 @@ const devVendorConfig = require('../../dev-vendor.config');
 const {
   assertIosProductionInfoPlistIsolated,
   getIosBuildSettings,
+  getIosCompilationCacheSettings,
   getIosDevShellInfoPlistEntries,
   getNativeBuildEnvironment,
   injectIosDevShellInfoPlist,
@@ -22,6 +23,7 @@ const {
   packageIosSimulatorApp,
   parseArgs,
   refreshStaleIosPodspecs,
+  withIosDerivedData,
 } = require('../build-mobile-dev-shell');
 
 describe('build-mobile-dev-shell', () => {
@@ -30,6 +32,105 @@ describe('build-mobile-dev-shell', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     spawnSync.mockReturnValue({ status: 0, stdout: '' });
+  });
+
+  describe('simulator DerivedData', () => {
+    const iosDirectory = path.join(repoRoot, 'apps/mobile/ios');
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('keeps CI and same-volume builds in the worktree', () => {
+      const stat = jest.spyOn(fs, 'statSync');
+      const build = jest.fn();
+      withIosDerivedData(build, { env: { CI: 'true' } });
+      expect(stat).not.toHaveBeenCalled();
+      stat.mockReturnValueOnce({ dev: 1 }).mockReturnValueOnce({ dev: 1 });
+      withIosDerivedData(build, { env: {} });
+      expect(build).toHaveBeenCalledTimes(2);
+      for (const [directory] of build.mock.calls) {
+        expect(directory).toBe(path.join(iosDirectory, 'outputs'));
+      }
+    });
+
+    it('isolates overlapping external builds and removes only their own output, even on failure', () => {
+      const buildRoot = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'onekey-derived-'),
+      );
+      const options = { buildRoot, env: {} };
+      const stat = jest.spyOn(fs, 'statSync');
+      const external = () =>
+        stat.mockReturnValueOnce({ dev: 2 }).mockReturnValueOnce({ dev: 1 });
+      try {
+        external();
+        withIosDerivedData((outer) => {
+          expect(path.dirname(outer)).toBe(path.join(buildRoot, 'DerivedData'));
+          external();
+          expect(() =>
+            withIosDerivedData((inner) => {
+              expect(inner).not.toBe(outer);
+              fs.writeFileSync(path.join(inner, 'partial'), 'incomplete');
+              fs.readFileSync(path.join(inner, 'missing.app'));
+            }, options),
+          ).toThrow('ENOENT');
+          expect(fs.readdirSync(path.dirname(outer))).toEqual([
+            path.basename(outer),
+          ]);
+        }, options);
+        expect(fs.readdirSync(path.join(buildRoot, 'DerivedData'))).toEqual([]);
+      } finally {
+        fs.rmSync(buildRoot, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('local iOS compiler cache', () => {
+    it.each([{ CI: 'true' }, { ONEKEY_IOS_CAS: '0' }])(
+      'leaves CI and opted-out builds unchanged (%p)',
+      (env) => {
+        expect(getIosCompilationCacheSettings(env)).toEqual([]);
+        expect(spawnSync).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['Xcode 26.6', 'unknown'])(
+      'skips unsupported versions (%s)',
+      (stdout) => {
+        spawnSync.mockReturnValueOnce({ status: 0, stdout });
+        expect(getIosCompilationCacheSettings({})).toEqual([]);
+      },
+    );
+
+    it('shares only compiler outputs and maps sources above the iOS project', () => {
+      spawnSync.mockReturnValue({
+        status: 0,
+        stdout: 'Xcode 27.2\nBuild version 27B52',
+      });
+      const settings = getIosCompilationCacheSettings({
+        ONEKEY_IOS_CAS_DIR: '/Volumes/Build Cache/OneKey',
+        ONEKEY_IOS_CAS_DIAGNOSTICS: '1',
+      });
+      expect(settings).toContain(
+        'COMPILATION_CACHE_CAS_PATH=/Volumes/Build Cache/OneKey',
+      );
+      expect(settings).toContain('COMPILATION_CACHE_ENABLE_CACHING=YES');
+      expect(settings).toContain(
+        'COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES',
+      );
+      for (const compiler of ['SWIFT', 'CLANG']) {
+        expect(settings).toContain(
+          `${compiler}_ENABLE_PROJECT_PREFIX_MAPPING=YES`,
+        );
+        expect(settings).toContain(`${compiler}_ENABLE_PREFIX_MAPPING=YES`);
+        expect(settings).toContain(
+          `${compiler}_OTHER_PREFIX_MAPPINGS="${repoRoot}=/^onekey"`,
+        );
+      }
+      expect(getIosCompilationCacheSettings({})).not.toContain(
+        'COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES',
+      );
+    });
   });
 
   it.each([false, true])(
@@ -606,6 +707,30 @@ SPEC CHECKSUMS:
     expect(action).not.toContain('push_shell_manifest "$exact_reference"');
   });
 
+  it('resolves public specs from trunk without restoring a full Git index', () => {
+    const ios = path.join(repoRoot, 'apps/mobile/ios');
+    const podfile = fs.readFileSync(path.join(ios, 'Podfile'), 'utf8');
+    const lock = yaml.parse(
+      fs.readFileSync(path.join(ios, 'Podfile.lock'), 'utf8'),
+    );
+    expect(podfile.match(/^source .+$/gmu)).toEqual([
+      "source 'https://cdn.cocoapods.org/'",
+    ]);
+    expect(Object.keys(lock['SPEC REPOS'])).toEqual(['trunk']);
+    const sdk = lock['CHECKOUT OPTIONS'].EMASCurl;
+    expect(sdk[':commit']).toMatch(/^[a-f0-9]{40}$/u);
+    expect(lock['EXTERNAL SOURCES'].EMASCurl).toEqual(sdk);
+    const workflow = fs.readFileSync(
+      path.join(
+        repoRoot,
+        '.github/workflows/mobile-dev-shell-ios-simulator.yml',
+      ),
+      'utf8',
+    );
+    expect(workflow).toContain('path: ~/.cocoapods/repos/trunk');
+    expect(workflow).not.toContain('path: ~/.cocoapods/repos\n');
+  });
+
   describe('installIosPods', () => {
     const checksumChange =
       '[!] There were changes to the lockfile in deployment mode:\nSPEC CHECKSUMS:\n  AppAuth:\n    New Lockfile: new\n    Old Lockfile: old\n';
@@ -629,7 +754,7 @@ SPEC CHECKSUMS:
       fs.writeFileSync(
         path.join(directory, 'Podfile.lock'),
         `SPEC REPOS:
-  https://github.com/CocoaPods/Specs.git:
+  trunk:
     - AppAuth
 EXTERNAL SOURCES:
   AesCrypto:
@@ -654,6 +779,9 @@ SPEC CHECKSUMS:
     it('installs once when the lockfile matches', () => {
       installIosPods(directory);
       expect(podArgs()).toEqual([['install', '--deployment']]);
+      expect(spawnSync.mock.calls[0][2].env.COCOAPODS_CDN_MAX_CONCURRENCY).toBe(
+        process.env.COCOAPODS_CDN_MAX_CONCURRENCY || '12',
+      );
     });
 
     it.each([false, true])(
