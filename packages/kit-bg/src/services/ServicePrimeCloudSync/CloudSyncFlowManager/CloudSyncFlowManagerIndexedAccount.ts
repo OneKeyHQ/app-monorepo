@@ -36,6 +36,59 @@ export class CloudSyncFlowManagerIndexedAccount extends CloudSyncFlowManagerBase
 
   override removeSyncItemIfServerDeleted = true;
 
+  override async buildSyncItem(
+    params: Parameters<
+      CloudSyncFlowManagerBase<
+        EPrimeCloudSyncDataType.IndexedAccount,
+        IDBIndexedAccount
+      >['buildSyncItem']
+    >[0],
+  ): Promise<IDBCloudSyncItem | undefined> {
+    // All IndexedAccount mutations converge into the owning wallet's
+    // wallet-accounts-v4 aggregate bundle; never double-write scattered
+    // IndexedAccount records (OK-69412).
+    const accountManager =
+      this.backgroundApi?.servicePrimeCloudSync?.syncManagers?.account;
+    if (
+      typeof accountManager?.buildWalletAccountsV4ItemForIndexedAccountMutation !==
+      'function'
+    ) {
+      return undefined;
+    }
+    const wallet =
+      params.target.wallet ??
+      (params.target.indexedAccount.walletId
+        ? await this.backgroundApi.localDb.getWalletSafe({
+            walletId: params.target.indexedAccount.walletId,
+          })
+        : undefined);
+    if (!wallet) return undefined;
+    return accountManager.buildWalletAccountsV4ItemForIndexedAccountMutation({
+      indexedAccount: params.target.indexedAccount,
+      wallet,
+      isDeleted: Boolean(params.isDeleted),
+      syncCredential: params.syncCredential,
+      dataTime: params.dataTime,
+      allowHistoricalTime: params.allowHistoricalTime,
+      existingDataTime: params.existingDataTime,
+      preserveUndefinedDataTime: params.preserveUndefinedDataTime,
+      dataTimeScope: params.dataTimeScope,
+    });
+  }
+
+  override async buildInitSyncDBItems(
+    _params?: Parameters<
+      CloudSyncFlowManagerBase<
+        EPrimeCloudSyncDataType.IndexedAccount,
+        IDBIndexedAccount
+      >['buildInitSyncDBItems']
+    >[0],
+  ): Promise<IDBCloudSyncItem[]> {
+    // IndexedAccount records are packed into wallet-accounts-v4 by
+    // CloudSyncFlowManagerAccount.buildInitSyncDBItems.
+    return [];
+  }
+
   override async isSupportSync(
     target: ICloudSyncTargetIndexedAccount,
   ): Promise<boolean> {

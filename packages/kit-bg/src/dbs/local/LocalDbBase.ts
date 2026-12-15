@@ -6979,6 +6979,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         })
         .catch(() => logTransaction('post_commit_sync_failed'));
     }
+    void this.backgroundApi?.servicePrimeCloudSync?.syncWalletAccountsV4ForNewWallet?.(
+      {
+        walletId,
+      },
+    );
     const result = await this.buildCreateHDAndHWWalletResult({
       walletId,
       addedHdAccountIndex,
@@ -8419,6 +8424,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         })
         .catch((error) => errorUtils.autoPrintErrorIgnore(error));
     }
+    void this.backgroundApi?.servicePrimeCloudSync?.syncWalletAccountsV4ForNewWallet?.(
+      {
+        walletId: dbWalletId,
+      },
+    );
 
     return this.buildCreateHDAndHWWalletResult({
       walletId: dbWalletId,
@@ -9976,6 +9986,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (passphraseState) {
       this.tempWallets[dbWalletId] = true;
     }
+    void this.backgroundApi?.servicePrimeCloudSync?.syncWalletAccountsV4ForNewWallet?.(
+      {
+        walletId: dbWalletId,
+      },
+    );
 
     return this.buildCreateHDAndHWWalletResult({
       walletId: dbWalletId,

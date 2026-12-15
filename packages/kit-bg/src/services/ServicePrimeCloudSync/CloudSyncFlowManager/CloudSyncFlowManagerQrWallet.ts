@@ -21,7 +21,6 @@ import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import {
   extractQrWalletAirGapAccounts,
   isCustomQrWalletAvatar,
-  isEligibleSyncedQrWallet,
   mergeQrWalletAirGapAccounts,
   parseQrDeviceFeaturesJson,
   parseWalletAvatarJson,
@@ -72,13 +71,11 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   private readonly scopedSceneContext?: IQrWalletSceneSyncContext;
 
   override async isSupportSync(
-    target: ICloudSyncTargetQrWallet,
+    _target: ICloudSyncTargetQrWallet,
   ): Promise<boolean> {
-    return isEligibleSyncedQrWallet({
-      wallet: target.wallet,
-      dbDevice: target.dbDevice,
-      requireDevice: true,
-    });
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
+    // Local QR wallets still sync name/avatar via Wallet and accounts via wallet-accounts-v4.
+    return false;
   }
 
   override async buildSyncRawKey({
@@ -214,14 +211,14 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
   }
 
   override async syncToScene({
-    syncCredential,
-    items,
-    forceSync,
-    isCurrent,
-    localOnly,
-    onWalletNameHistoryDeferred,
-    onQrWalletsMaterialized,
-    onQrWalletsChanged,
+    syncCredential: _syncCredential,
+    items: _items,
+    forceSync: _forceSync,
+    isCurrent: _isCurrent,
+    localOnly: _localOnly,
+    onWalletNameHistoryDeferred: _onWalletNameHistoryDeferred,
+    onQrWalletsMaterialized: _onQrWalletsMaterialized,
+    onQrWalletsChanged: _onQrWalletsChanged,
   }: {
     syncCredential: ICloudSyncCredential | undefined;
     items: IDBCloudSyncItem[];
@@ -232,25 +229,7 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     onQrWalletsMaterialized?: (walletIds: string[]) => void;
     onQrWalletsChanged?: () => void;
   }) {
-    const scopedManager = Object.assign(
-      Object.create(this) as CloudSyncFlowManagerQrWallet,
-      {
-        scopedSceneContext: {
-          syncCredential,
-          localOnly,
-          onQrWalletsMaterialized,
-          onQrWalletsChanged,
-        },
-      },
-    );
-    await super.syncToScene.call(scopedManager, {
-      syncCredential,
-      items,
-      forceSync,
-      isCurrent,
-      localOnly,
-      onWalletNameHistoryDeferred,
-    });
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
   }
 
   override async syncToSceneEachItem(params: {
@@ -514,56 +493,14 @@ export class CloudSyncFlowManagerQrWallet extends CloudSyncFlowManagerBase<
     };
   }
 
-  override async buildInitSyncDBItems({
-    dbRecords,
-    allDevices,
-    initDataTime,
-    syncCredential,
-    requiredSyncItems,
-  }: {
+  override async buildInitSyncDBItems(_params: {
     dbRecords: ICloudSyncDBRecords;
     allDevices?: IDBDevice[];
     initDataTime: number | undefined;
     syncCredential: ICloudSyncCredential;
     requiredSyncItems?: ReadonlyMap<string, string | undefined>;
   }): Promise<IDBCloudSyncItem[]> {
-    const wallets = (dbRecords as IDBWallet[]).filter(
-      (w) =>
-        accountUtils.isQrWallet({ walletId: w.id }) && !w.isMocked && !w.isTemp,
-    );
-    if (!wallets.length) {
-      return [];
-    }
-    const eligible: IDBWallet[] = [];
-    for (const wallet of wallets) {
-      const target = await this.buildSyncTargetByDBQuery({
-        dbRecord: wallet,
-        allDevices,
-      });
-      const keyInfo = await this.buildSyncKeyInfo({ target });
-      if (!keyInfo?.key) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      const existing = await this.backgroundApi.localDb.getSyncItemSafe({
-        id: keyInfo.key,
-      });
-      // Preserve sticky tombstones and pending offline deletions during full init.
-      if (existing?.isDeleted || existing?.pendingPublicAccountDeletionAt) {
-        // eslint-disable-next-line no-continue
-        continue;
-      }
-      eligible.push(wallet);
-    }
-    if (!eligible.length) {
-      return [];
-    }
-    return this._buildInitSyncDBItems({
-      dbRecords: eligible,
-      allDevices,
-      initDataTime,
-      syncCredential,
-      requiredSyncItems,
-    });
+    // QrWallet cross-device wallet creation sync is retired (OK-69412).
+    return [];
   }
 }

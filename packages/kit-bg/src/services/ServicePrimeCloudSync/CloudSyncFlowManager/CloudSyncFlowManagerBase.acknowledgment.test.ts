@@ -7,6 +7,7 @@ import type {
 
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 
+import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 import { CloudSyncFlowManagerIndexedAccount } from './CloudSyncFlowManagerIndexedAccount';
 
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
@@ -326,23 +327,25 @@ describe('CloudSyncFlowManagerBase scene acknowledgments', () => {
       getCloudSyncDataTime: jest.fn(async () => 1_750_000_000_123),
     } as unknown as IBackgroundApi['servicePrimeCloudSync'];
 
-    const encryptedDeletion = await h.manager.buildSyncItem({
-      target,
-      dataTime: undefined,
-      syncCredential: credential,
-      isDeleted: true,
-    });
+    const encryptedDeletion =
+      await CloudSyncFlowManagerBase.prototype.buildSyncItem.call(h.manager, {
+        target,
+        dataTime: undefined,
+        syncCredential: credential,
+        isDeleted: true,
+      });
     expect(encryptedDeletion?.data).toBeTruthy();
     expect(encryptedDeletion?.isDeleted).toBe(true);
     expect(encryptedDeletion?.localSceneUpdated).toBe(true);
     expect(encryptedDeletion?.rawData).toBe('');
 
-    const offlineDeletion = await h.manager.buildSyncItem({
-      target,
-      dataTime: undefined,
-      syncCredential: undefined,
-      isDeleted: true,
-    });
+    const offlineDeletion =
+      await CloudSyncFlowManagerBase.prototype.buildSyncItem.call(h.manager, {
+        target,
+        dataTime: undefined,
+        syncCredential: undefined,
+        isDeleted: true,
+      });
     expect(offlineDeletion?.data).toBeUndefined();
     expect(offlineDeletion?.isDeleted).toBe(true);
     expect(offlineDeletion?.rawData).toBeTruthy();

@@ -11,6 +11,12 @@ import {
   type ICloudSyncCustomToken,
 } from '@onekeyhq/shared/types/token';
 
+import {
+  buildMinimalCustomTokenTombstone,
+  isUnsanitizedCloudSyncLogoUrl,
+  sanitizeCustomTokenForCloudSync,
+} from '../cloudSyncPayloadSanitizer';
+
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
 import type { IDBCloudSyncItem, IDBDevice } from '../../../dbs/local/types';
@@ -42,13 +48,20 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
   override async buildSyncPayload({
     target,
     _callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetCustomToken;
     _callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadCustomToken> {
     const { customToken } = target;
+    if (isDeleted) {
+      return Promise.resolve({
+        customToken: buildMinimalCustomTokenTombstone(customToken),
+      });
+    }
     return Promise.resolve({
-      customToken: cloneDeep(customToken),
+      customToken: sanitizeCustomTokenForCloudSync(cloneDeep(customToken)),
     });
   }
 
@@ -70,7 +83,12 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
   }): Promise<boolean> {
     const { payload, item } = params;
 
-    const { customToken } = cloneDeep(payload);
+    const needsLogoSanitize =
+      !item.isDeleted &&
+      isUnsanitizedCloudSyncLogoUrl(payload.customToken?.logoURI);
+    const customToken = sanitizeCustomTokenForCloudSync(
+      cloneDeep(payload.customToken),
+    );
     if (item.isDeleted) {
       //  do nothing
     } else {
@@ -88,6 +106,16 @@ export class CloudSyncFlowManagerCustomToken extends CloudSyncFlowManagerBase<
           // avoid infinite loop sync
           skipSaveLocalSyncItem: true,
           skipEventEmit: true,
+        });
+      }
+      if (needsLogoSanitize) {
+        this.scheduleSanitizedRewrite({
+          target: {
+            targetId: '',
+            dataType: EPrimeCloudSyncDataType.CustomToken,
+            customToken,
+          },
+          sourceItem: item,
         });
       }
     }

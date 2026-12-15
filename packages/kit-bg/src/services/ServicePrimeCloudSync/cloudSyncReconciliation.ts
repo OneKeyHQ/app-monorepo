@@ -32,10 +32,16 @@ import {
 } from './cloudSyncCheckUtils';
 import cloudSyncItemBuilder from './cloudSyncItemBuilder';
 import {
+  PUBLIC_ACCOUNT_SNAPSHOT_PREFIX,
   getLocalPublicAccountWalletMatchKey,
   getPublicAccountWalletMatchKey,
   normalizePublicAccountSnapshotRecord,
 } from './publicAccountSnapshot';
+import {
+  WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  isWalletAccountsV4Payload,
+  parseWalletAccountsV4Record,
+} from './walletAccountsV4';
 
 import type { IWalletTieState } from './publicAccountSnapshotWriteGuard';
 import type ServicePrimeCloudSync from './ServicePrimeCloudSync';
@@ -180,6 +186,7 @@ export function classifyManualReconciliationTransport(
   const failure = error as {
     code?: string;
     className?: string;
+    message?: string;
     httpStatusCode?: number;
     response?: { status?: number };
   };
@@ -188,7 +195,9 @@ export function classifyManualReconciliationTransport(
   if (
     failure?.className === EOneKeyErrorClassNames.AxiosNetworkError ||
     failure?.code === 'ERR_NETWORK' ||
-    failure?.code === 'ETIMEDOUT'
+    failure?.code === 'ETIMEDOUT' ||
+    failure?.code === 'ECONNABORTED' ||
+    failure?.message === 'Cloud reconciliation request timed out'
   )
     return 'network-unavailable';
   if (status === 401) return 'session-unavailable';
@@ -510,10 +519,15 @@ async function findOpaqueAccountsWithoutLocalWallet({
               },
               syncCredential,
             });
-            const { rawKey, snapshot } =
-              normalizePublicAccountSnapshotRecord(rawDataJson);
-            if (sha512ProSync({ data: rawKey }) === wire.key)
-              walletKey = getPublicAccountWalletMatchKey(snapshot.wallet);
+            if (isWalletAccountsV4Payload(rawDataJson?.payload)) {
+              const { keyInfo } = parseWalletAccountsV4Record(rawDataJson);
+              if (keyInfo.key === wire.key) walletKey = keyInfo.walletMatchKey;
+            } else {
+              const { rawKey, snapshot } =
+                normalizePublicAccountSnapshotRecord(rawDataJson);
+              if (sha512ProSync({ data: rawKey }) === wire.key)
+                walletKey = getPublicAccountWalletMatchKey(snapshot.wallet);
+            }
           } catch {
             // Only verified records can clear previously recorded issues.
           }
@@ -541,8 +555,8 @@ async function findOpaqueAccountsWithoutLocalWallet({
 export const CLOUD_SYNC_RECONCILIATION_DEFAULT_LIMITS: ICloudSyncReconciliationLimits =
   {
     maxRequests: 8,
-    maxDurationMs: 20_000,
-    requestTimeoutMs: 10_000,
+    maxDurationMs: 60_000,
+    requestTimeoutMs: 30_000,
     maxItems: 500,
     maxResponseBytes: 1024 * 1024,
     maxSummaryBytes: 8 * 1024 * 1024,
@@ -1148,7 +1162,8 @@ export async function runReconciliationApply({
     | 'saveServerSyncItemsToLocal'
     | 'saveServerDeletedItemsToLocal'
     | 'getSyncManager'
-  >;
+  > &
+    Partial<Pick<ServicePrimeCloudSync, 'replayReconciledItemsToScene'>>;
   walletCheckOrigin: () => string | undefined;
   readIssues: () => Promise<
     | { spaceId: string; issues: Readonly<Record<string, string>> }
@@ -1187,13 +1202,17 @@ export async function runReconciliationApply({
     checkRequestItems,
     () => !endpointChanged() && operationIsCurrent(),
   );
+  const useTwoStagePipeline = Boolean(service.replayReconciledItemsToScene);
+  const stageForeignAccountsByWireId = new Map<string, IDBCloudSyncItem>();
+  const stageCollisionCandidates: IDBCloudSyncItem[] = [];
   for (const serverItems of [diff, updated]) {
     if (!isCurrent() || signal.aborted)
       throw new OneKeyLocalError('Cloud sync was cancelled');
     if (serverItems.length)
       await service.saveServerSyncItemsToLocal({
         serverItems,
-        shouldSyncToScene: true,
+        // Stage 1: persist all ciphertexts to local sync store before scene replay.
+        shouldSyncToScene: !useTwoStagePipeline,
         syncCredential: credential,
         serverPwdHash: response.pwdHash,
         isCurrent: operationIsCurrent,
@@ -1201,6 +1220,19 @@ export async function runReconciliationApply({
         tieState,
         tieOrigin: walletCheckOrigin(),
         onTiming,
+        ...(useTwoStagePipeline
+          ? {
+              onHandoffDetected: ({
+                foreignAccountsByWireId,
+                collisionCandidates,
+              }) => {
+                for (const [key, value] of foreignAccountsByWireId) {
+                  stageForeignAccountsByWireId.set(key, value);
+                }
+                stageCollisionCandidates.push(...collisionCandidates);
+              },
+            }
+          : {}),
       });
   }
   if (!isCurrent() || signal.aborted)
@@ -1216,13 +1248,35 @@ export async function runReconciliationApply({
     await service.saveServerDeletedItemsToLocal({
       deletedItemIds: bareDeletes,
       requestItems: checkRequestItems,
-      shouldSyncToScene: true,
+      shouldSyncToScene: !useTwoStagePipeline,
       syncCredential: credential,
       serverPwdHash: response.pwdHash,
       isCurrent: operationIsCurrent,
       tieState,
       onTiming,
     });
+  // Stage 2: slice-yield async scene materialization after ciphertexts are durable.
+  if (
+    useTwoStagePipeline &&
+    (ids.length || stageCollisionCandidates.length) &&
+    isCurrent() &&
+    !signal.aborted
+  ) {
+    await service.replayReconciledItemsToScene?.({
+      ids,
+      syncCredential: credential,
+      isCurrent: operationIsCurrent,
+      onWalletNameHistoryDeferred,
+      tieState,
+      ...(stageForeignAccountsByWireId.size
+        ? { foreignAccountsByWireId: stageForeignAccountsByWireId }
+        : {}),
+      ...(stageCollisionCandidates.length
+        ? { collisionCandidates: stageCollisionCandidates }
+        : {}),
+      onTiming,
+    });
+  }
   const accountIssues = await readIssues();
   const issues =
     accountIssues?.spaceId === spaceId ? accountIssues.issues : undefined;
@@ -1267,16 +1321,30 @@ export async function readReconciliationFullSummary({
   if (!isCurrent() || signal.aborted)
     throw new OneKeyLocalError('Cloud sync was cancelled');
   const all = await read();
-  // An Account or QrWallet without ciphertext cannot satisfy a matching Cloud version.
-  const items = all.items.filter(
-    (item) =>
-      item.pwdHash === spaceId &&
-      !item.pendingPublicAccountDeletionAt &&
-      ((item.dataType !== EPrimeCloudSyncDataType.Account &&
-        item.dataType !== EPrimeCloudSyncDataType.QrWallet) ||
-        item.isDeleted ||
-        !!item.data),
-  );
+  // Exclude retired QrWallet records and legacy scattered v1/v2/v3 public
+  // account snapshots from full check summaries; only wallet-accounts-v4 and
+  // watching/imported Account items participate.
+  const legacyScatteredPrefix = `${EPrimeCloudSyncDataType.Account} >> ${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}`;
+  const items = all.items.filter((item) => {
+    if (
+      item.pwdHash !== spaceId ||
+      item.pendingPublicAccountDeletionAt ||
+      item.dataType === EPrimeCloudSyncDataType.QrWallet ||
+      item.dataType === EPrimeCloudSyncDataType.IndexedAccount
+    ) {
+      return false;
+    }
+    if (item.dataType === EPrimeCloudSyncDataType.Account) {
+      if (!item.isDeleted && !item.data) return false;
+      if (
+        item.rawKey?.startsWith(legacyScatteredPrefix) &&
+        !item.rawKey.startsWith(WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
   onItems(items);
   return items.map((item) => ({
     key: item.id,
@@ -1447,6 +1515,7 @@ export async function runReconciliationObsoletedUpload({
   assertCredential,
   mutex,
   filter,
+  mergeV4BeforeUpload,
   upload,
   onWithheld,
   onFailure,
@@ -1466,6 +1535,12 @@ export async function runReconciliationObsoletedUpload({
     isCurrent: () => boolean;
     onTimeout: (items: IDBCloudSyncItem[]) => void;
     onReadFailure: (item: IDBCloudSyncItem) => void;
+  }) => Promise<IDBCloudSyncItem[]>;
+  mergeV4BeforeUpload?: (input: {
+    items: IDBCloudSyncItem[];
+    syncCredential: ICloudSyncCredential;
+    signal: AbortSignal;
+    isCurrent: () => boolean;
   }) => Promise<IDBCloudSyncItem[]>;
   upload: ServicePrimeCloudSync['_callApiUploadItems'];
   onWithheld: () => void;
@@ -1505,15 +1580,24 @@ export async function runReconciliationObsoletedUpload({
     skipped = withheld - deferredVerification.size;
     if (withheld > 0) onWithheld();
     if (withheld > 0 && !outgoing.length) return undefined;
+    const finalOutgoing =
+      outgoing.length && mergeV4BeforeUpload
+        ? await mergeV4BeforeUpload({
+            items: outgoing,
+            syncCredential: credential,
+            signal,
+            isCurrent,
+          })
+        : outgoing;
     try {
       return await upload({
-        localItems: outgoing,
+        localItems: finalOutgoing,
         isFlush: false,
         lockItem: undefined,
         pwdHash: spaceId,
         setUndefinedTimeToNow: true,
         skipLastSyncTime: true,
-        requestOptions: { signal, timeout: 10_000 },
+        requestOptions: { signal, timeout: 30_000 },
       });
     } catch (error) {
       onFailure(classifyManualReconciliationTransport(error));
