@@ -29,6 +29,7 @@ import {
   InfiniReplacementUnavailableError,
   InvoiceExpiredError,
   JsonRPCResponseError,
+  NotImplemented,
   OneKeyInternalError,
   OneKeyLocalError,
   PendingQueueTooLong,
@@ -1386,10 +1387,14 @@ class ServiceSend extends ServiceBase {
         encodedTx: unsignedTx.encodedTx,
       });
     } catch (error) {
-      defaultLogger.transaction.send.tokenApproveBalanceReadFailed({
-        network: networkId,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      // A chain without the read has nothing to report. A failed read is logged with a reason of our own, never the
+      // node's words, which can carry the account's address.
+      if (!(error instanceof NotImplemented)) {
+        defaultLogger.transaction.send.tokenApproveBalanceReadFailed({
+          network: networkId,
+          reason: 'rpcReadFailed',
+        });
+      }
       return undefined;
     }
   }
