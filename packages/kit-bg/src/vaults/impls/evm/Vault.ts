@@ -2034,7 +2034,6 @@ export default class Vault extends VaultBase {
     const selfPaidQuote = {
       ...quote,
       payer: 'user' as const,
-      megafuelEligible: undefined,
       gasAccountEligible: false,
       gasAccountQuote: undefined,
       gasAccountScenarioReason: undefined,

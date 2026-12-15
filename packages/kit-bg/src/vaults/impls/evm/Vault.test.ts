@@ -104,8 +104,7 @@ describe('EIP-7702 revocation', () => {
         data: {
           data: {
             ...quote('46000').data.data,
-            payer: 'megafuel',
-            megafuelEligible: { sponsorable: true, sponsorName: 'Sponsor' },
+            payer: 'gasAccount',
             gasAccountEligible: true,
             gasAccountQuote: { quoteId: 'unused' },
           },
@@ -117,7 +116,6 @@ describe('EIP-7702 revocation', () => {
         data: {
           ...quote('46000').data.data,
           payer: 'user',
-          megafuelEligible: undefined,
           gasAccountEligible: false,
           gasAccountQuote: undefined,
         },

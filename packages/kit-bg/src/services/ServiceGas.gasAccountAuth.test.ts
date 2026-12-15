@@ -179,6 +179,88 @@ describe('ServiceGas estimateFee member-dimension passthrough', () => {
   });
 });
 
+// MegaFuel sponsorship is retired and the client no longer restores the real
+// gas price of a zeroed estimate, so such a response must fail before any
+// review page or signer can use it.
+describe('ServiceGas rejects a retired MegaFuel estimate', () => {
+  const feeBase = {
+    isEIP1559: false,
+    feeDecimals: 9,
+    feeSymbol: 'Gwei',
+    nativeDecimals: 18,
+    nativeSymbol: 'BNB',
+  };
+  const zeroedGas = [
+    { gasPrice: '0', gasLimit: '51774', originalGasPrice: '0.05' },
+  ];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (settingsPersistAtom.get as unknown as jest.Mock).mockResolvedValue({});
+  });
+
+  const estimateWith = (data: Record<string, unknown>) => {
+    const { service } = createService({});
+    (vaultFactory.getVault as unknown as jest.Mock).mockResolvedValue({
+      estimateFee: jest.fn(async () => ({
+        data: { data: { ...feeBase, ...data } },
+      })),
+    });
+    return service.estimateFee({
+      accountId,
+      networkId: 'evm--56',
+      accountAddress: '0xaccount',
+      encodedTx: {},
+    });
+  };
+
+  it.each([
+    ['the original price alone, without a payer', { gas: zeroedGas }],
+    ['the MegaFuel payer', { gas: zeroedGas, payer: 'megafuel' }],
+    [
+      'the legacy eligibility block',
+      { gas: zeroedGas, megafuelEligible: { sponsorable: true } },
+    ],
+  ])('throws on a single estimate carrying %s', async (_name, data) => {
+    await expect(estimateWith(data)).rejects.toThrow(
+      'Unsupported sponsored fee estimate',
+    );
+  });
+
+  it('still returns an ordinary self-paid estimate', async () => {
+    const result = await estimateWith({
+      payer: 'user',
+      gas: [{ gasPrice: '0.05', gasLimit: '51774' }],
+    });
+
+    expect(result.gas).toEqual([{ gasPrice: '0.05', gasLimit: '51774' }]);
+    expect(result.payer).toBe('user');
+  });
+
+  it('throws when any leg of a batch estimate is a retired response', async () => {
+    const { service, post } = createService({});
+    post.mockResolvedValueOnce({
+      data: {
+        data: {
+          ...feeBase,
+          result: [
+            { gas: [{ gasPrice: '0.05', gasLimit: '51774' }], gasEIP1559: [] },
+            { gas: zeroedGas, gasEIP1559: [] },
+          ],
+        },
+      },
+    } as never);
+
+    await expect(
+      service.batchEstimateFee({
+        accountId,
+        networkId: 'evm--56',
+        encodedTxs: [{}, {}] as unknown as IEncodedTx[],
+      }),
+    ).rejects.toThrow('Unsupported sponsored fee estimate');
+  });
+});
+
 describe('ServiceGas batchEstimateFee Gas Account sequence request (OK-68612)', () => {
   const accountAddress = '0xaccount';
   const approveTx = { from: accountAddress, to: '0xtoken', nonce: '0x14b' };
