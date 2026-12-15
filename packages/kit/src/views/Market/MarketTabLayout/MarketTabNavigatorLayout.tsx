@@ -1,4 +1,12 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import {
@@ -23,11 +31,13 @@ import { MarketListPageLayer } from './MarketListPageLayer';
 import {
   MARKET_TWO_COLUMN_OPTIONS,
   arrangeMarketColumns,
+  closeMarketDetail,
   closeMarketListPage,
   getMarketSideListWidth,
   getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
   isLeavingMarketColumns,
+  isMarketListReplaced,
   isMarketListRoute,
   isOpenOverMarketList,
   marketChartFullscreenStore,
@@ -43,6 +53,7 @@ import { useScreensSlide } from './useScreensSlide';
 
 import type {
   IMarketListPage,
+  IMarketShownColumns,
   IMarketShownScreen,
   IMarketStackRoute,
 } from './marketTabLayoutState';
@@ -97,13 +108,29 @@ function useIsLeavingMarketColumns(
   return isLeaving;
 }
 
+function useOnMarketListReplaced(
+  { detailKey, listPageKey }: IMarketShownColumns,
+  onReplaced: () => void,
+) {
+  const shownRef = useRef<IMarketShownColumns>({ detailKey, listPageKey });
+  const onReplacedRef = useRef(onReplaced);
+  onReplacedRef.current = onReplaced;
+  // In the commit that starts the new page's slide, so both move as one.
+  useLayoutEffect(() => {
+    const next = { detailKey, listPageKey };
+    const isReplaced = isMarketListReplaced(shownRef.current, next);
+    shownRef.current = next;
+    if (isReplaced) onReplacedRef.current();
+  }, [detailKey, listPageKey]);
+}
+
 // iPad only. The list pages (the market home and the banner pages opened from
 // it) lie below the tab's native screens, where their own screens are empty.
 // So each list stays through everything that opens over it or beside it, and
 // through a rotation. A token detail opened from a full-width list slides in
-// beside it, and can take the whole width. It belongs to that list: closing a
-// banner page closes the detail beside it. A window too narrow for two phones
-// shows one page at a time.
+// beside it, and can take the whole width. It belongs to that list: opening a
+// banner page over the list, or closing one, closes the detail beside it. A
+// window too narrow for two phones shows one page at a time.
 export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,
   descriptors,
@@ -151,7 +178,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   );
   // A detail opened from outside the list (a search, a link) replaces the one
   // in the right column, as tapping the list does, instead of stacking on it.
-  // A banner page opened that way takes the left one.
+  // A banner page opened that way closes it.
   const isToArrange =
     isTwoColumn && arrangeMarketColumns(state.routes) !== undefined;
   useEffect(() => {
@@ -240,6 +267,13 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const frontRoute = bannerRoutes[bannerRoutes.length - 1];
   const isListPageOpen = Boolean(frontRoute);
   const frontPageKey = frontRoute?.key;
+  useOnMarketListReplaced(
+    {
+      detailKey: isTwoColumnDetail ? topKey : undefined,
+      listPageKey: frontPageKey,
+    },
+    () => leavePage(() => setRoutes(closeMarketDetail)),
+  );
   const [leavingPageKey, setLeavingPageKey] = useState<string>();
   const isPageLeaving = isListPageOpen && frontPageKey === leavingPageKey;
   useEffect(() => {

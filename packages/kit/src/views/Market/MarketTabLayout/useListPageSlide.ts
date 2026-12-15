@@ -20,7 +20,8 @@ const SWIPE_FLICK_VELOCITY = 500;
 
 // A banner page lies over the market home in the left column, or across the
 // window while no detail is open. It slides in from the right, over the home
-// only. It slides out before its route is removed, by its back button or a
+// only: a detail beside that slides out meanwhile, and makes room for the page.
+// It slides out before its route is removed, by its back button or a
 // swipe from its left edge, and takes the detail beside it along: the two cross
 // the window as one page. The native stack cannot do any of this: its own
 // screen for the page is empty, and lies below the detail's.

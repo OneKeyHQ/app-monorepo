@@ -68,24 +68,17 @@ export function getMarketTwoColumnLayout({
   };
 }
 
-// The right column holds one detail, kept on top of the stack. The pages of the
-// left column lie below it. Returns the stack in that order, or undefined when
-// it is already.
+// The right column holds one detail, on top of the stack. The pages of the left
+// column lie below it. A detail under a list page belonged to the list before
+// that one. Returns the stack in that order, or undefined when it is already.
 export function arrangeMarketColumns<T extends { name: string }>(
   routes: T[],
 ): T[] | undefined {
-  const detail = routes.filter(({ name }) => DETAIL_ROUTES.has(name)).pop();
-  if (!detail || !routes.every(({ name }) => isColumnRoute(name))) {
-    return undefined;
-  }
-  const arranged = [
-    ...routes.filter(({ name }) => LIST_ROUTES.has(name)),
-    detail,
-  ];
-  return arranged.length === routes.length &&
-    routes[routes.length - 1] === detail
-    ? undefined
-    : arranged;
+  if (!routes.every(({ name }) => isColumnRoute(name))) return undefined;
+  const arranged = routes.filter(
+    ({ name }, index) => LIST_ROUTES.has(name) || index === routes.length - 1,
+  );
+  return arranged.length === routes.length ? undefined : arranged;
 }
 
 export type IMarketListPage = {
@@ -93,9 +86,15 @@ export type IMarketListPage = {
   params: ITabMarketParamList[ETabMarketRoutes.MarketBannerDetail];
 };
 export type IMarketStackRoute = { name: string; key?: string; params?: object };
+export type IMarketShownColumns = {
+  // The detail in the right column, if any.
+  detailKey: string | undefined;
+  // The page over the market home in the left one, if any.
+  listPageKey: string | undefined;
+};
 
-// Opens a page in the left column, with the detail staying beside it. Returns
-// undefined when the page is there already.
+// Opens a page in the left column, below the detail, which then leaves (see
+// isMarketListReplaced). Returns undefined when the page is there already.
 export function openMarketListPage(
   routes: IMarketStackRoute[],
   page: IMarketListPage,
@@ -110,7 +109,26 @@ export function openMarketListPage(
     : [...routes.slice(0, -1), page, ...routes.slice(-1)];
 }
 
-// The detail beside a page belongs to it, and closes with it.
+// The detail beside a list belongs to it: another list page in the left column
+// closes the detail.
+export function isMarketListReplaced(
+  shown: IMarketShownColumns,
+  next: IMarketShownColumns,
+): boolean {
+  return (
+    next.detailKey !== undefined &&
+    next.detailKey === shown.detailKey &&
+    next.listPageKey !== shown.listPageKey
+  );
+}
+
+export function closeMarketDetail(
+  routes: IMarketStackRoute[],
+): IMarketStackRoute[] {
+  return routes.filter(({ name }) => LIST_ROUTES.has(name));
+}
+
+// Closing a list page closes the detail beside it as well.
 export function closeMarketListPage(
   routes: IMarketStackRoute[],
   key: string,

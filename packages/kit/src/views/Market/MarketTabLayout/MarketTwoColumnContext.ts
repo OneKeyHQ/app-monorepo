@@ -43,7 +43,7 @@ export const MarketTwoColumnContext = createContext<IMarketTwoColumnContext>({
 export const useMarketTwoColumn = () => useContext(MarketTwoColumnContext);
 
 export type IMarketSideListContext = {
-  // Opens a page over the list, with the detail staying beside it.
+  // Opens a page over the list, and closes the detail beside it.
   openListPage: (page: IMarketListPage) => void;
 };
 

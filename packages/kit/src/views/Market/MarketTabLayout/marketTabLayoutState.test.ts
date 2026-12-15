@@ -4,12 +4,14 @@ import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
   arrangeMarketColumns,
+  closeMarketDetail,
   closeMarketListPage,
   getMarketDetailScreenOptions,
   getMarketSideListWidth,
   getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
   isLeavingMarketColumns,
+  isMarketListReplaced,
   isOpenOverMarketList,
   marketSelectedRowKeyStore,
   openMarketListPage,
@@ -191,12 +193,9 @@ describe('arrangeMarketColumns', () => {
     expect(arrangeMarketColumns([apple, btc])).toEqual([btc]);
   });
 
-  it('keeps the detail on the right when a link opens a topic page', () => {
-    expect(arrangeMarketColumns([home, btc, banner])).toEqual([
-      home,
-      banner,
-      btc,
-    ]);
+  it('drops the detail when a link opens a topic page over it', () => {
+    expect(arrangeMarketColumns([home, btc, banner])).toEqual([home, banner]);
+    expect(arrangeMarketColumns([btc, banner])).toEqual([banner]);
   });
 
   it.each([
@@ -220,12 +219,10 @@ describe('topic pages in the left column', () => {
     params: { tokenListId: 'robinhood', title: 'Robinhood' },
   };
 
-  it('opens below the detail, which stays on top', () => {
-    expect(openMarketListPage([home, detail], topic)).toEqual([
-      home,
-      topic,
-      detail,
-    ]);
+  it('opens below the detail, which is on top until it has slid out', () => {
+    const opened = openMarketListPage([home, detail], topic);
+    expect(opened).toEqual([home, topic, detail]);
+    expect(closeMarketDetail(opened ?? [])).toEqual([home, topic]);
   });
 
   it('opens once for a second tap on the same card', () => {
@@ -251,6 +248,37 @@ describe('topic pages in the left column', () => {
     expect(closeMarketListPage([banner], banner.key)).toEqual([
       { name: ETabMarketRoutes.TabMarket },
     ]);
+  });
+});
+
+describe('isMarketListReplaced', () => {
+  const beside = { detailKey: detail.key, listPageKey: undefined };
+
+  it('is true when a topic page opens beside the detail', () => {
+    expect(
+      isMarketListReplaced(beside, { ...beside, listPageKey: banner.key }),
+    ).toBe(true);
+  });
+
+  it.each([
+    { name: 'nothing changed', next: beside },
+    {
+      name: 'another detail opened beside the same list',
+      next: { ...beside, detailKey: other.key },
+    },
+    {
+      name: 'no detail is open',
+      next: { detailKey: undefined, listPageKey: banner.key },
+    },
+  ])('is false when $name', ({ next }) => {
+    expect(isMarketListReplaced(beside, next)).toBe(false);
+  });
+
+  it('is false for a detail opened from a topic page', () => {
+    const topicOnly = { detailKey: undefined, listPageKey: banner.key };
+    expect(
+      isMarketListReplaced(topicOnly, { ...topicOnly, detailKey: detail.key }),
+    ).toBe(false);
   });
 });
 
