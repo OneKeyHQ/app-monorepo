@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import {
+  measure,
+  useAnimatedRef,
   useAnimatedStyle,
   useDerivedValue,
   useReducedMotion,
@@ -8,7 +10,7 @@ import {
 
 import { useSteppedMotion } from './useSteppedMotion';
 
-import type { LayoutChangeEvent } from 'react-native';
+import type { LayoutChangeEvent, View } from 'react-native';
 
 // The share of the left column still off the window when the right one takes
 // its half width again: late enough for no gap to show on its right, early
@@ -39,6 +41,13 @@ export function useColumnPush({
   const [isHeldWide, setIsHeldWide] = useState(false);
   const isReducedMotion = useReducedMotion();
   const isLeftHidden = isFullscreen || isChartFullscreen;
+  const pushRef = useAnimatedRef<View>();
+  const getOnScreen = useCallback(() => {
+    'worklet';
+
+    const columns = measure(pushRef);
+    return columns ? -columns.pageX / leftWidth : undefined;
+  }, [leftWidth, pushRef]);
 
   // 0: the left column is beside the right one. 1: it is off the window.
   const {
@@ -46,6 +55,7 @@ export function useColumnPush({
     moveTo,
     getTarget,
   } = useSteppedMotion({
+    getOnScreen,
     settling: { at: SETTLING_AT, onSettling: () => setIsHeldWide(false) },
     // A push that turned around right away never came back past SETTLING_AT.
     onEnd: (at) => {
@@ -106,6 +116,7 @@ export function useColumnPush({
 
   return {
     isRightWide: isLeftHidden || isHeldWide,
+    pushRef,
     pushStyle,
     rightProgress,
     handleRightLayout,

@@ -117,6 +117,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const leftWidth = Math.floor(windowWidth / 2);
   const {
     isRightWide: isChartWide,
+    pushRef,
     pushStyle,
     handleRightLayout,
   } = useColumnPush({
@@ -150,7 +151,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   return (
     <YStack flex={1} overflow="hidden">
-      <Animated.View style={[styles.columns, pushStyle]}>
+      <Animated.View ref={pushRef} style={[styles.columns, pushStyle]}>
         <YStack
           width={showChart ? leftWidth : '100%'}
           flexShrink={0}

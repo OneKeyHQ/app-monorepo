@@ -191,6 +191,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const canClosePage = isOpenOverMarketHome(routeNames, state.index);
   const {
     isRightWide: isDetailWide,
+    pushRef,
     pushStyle,
     rightProgress,
     handleRightLayout,
@@ -238,7 +239,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   return (
     <YStack flex={1} overflow="hidden">
-      <Animated.View style={[styles.columns, pushStyle]}>
+      <Animated.View ref={pushRef} style={[styles.columns, pushStyle]}>
         <Animated.View
           ref={listRef}
           collapsable={false}

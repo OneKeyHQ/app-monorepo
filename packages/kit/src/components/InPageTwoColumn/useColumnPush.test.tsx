@@ -12,6 +12,8 @@ const mockShared: { value: unknown }[] = [];
 let mockReducedMotion = false;
 let mockFrame: (frame: IFrame) => void = () => undefined;
 let mockIsRunning = false;
+// Where the columns are on screen. Null until their view is there.
+let mockColumnsOnScreen: { pageX: number } | null = null;
 
 jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
@@ -20,7 +22,9 @@ jest.mock('react-native-reanimated', () => {
   };
   return {
     Easing: { bezierFn: () => (progress: number) => progress },
+    measure: () => mockColumnsOnScreen,
     runOnJS: (callback: (...args: unknown[]) => void) => callback,
+    useAnimatedRef: () => ({ current: null }),
     useAnimatedStyle: (style: () => unknown) => style(),
     useDerivedValue: (derive: () => unknown) => ({
       get value() {
@@ -84,6 +88,7 @@ beforeEach(() => {
   mockShared.length = 0;
   mockReducedMotion = false;
   mockIsRunning = false;
+  mockColumnsOnScreen = null;
 });
 
 describe('useColumnPush', () => {
@@ -117,6 +122,20 @@ describe('useColumnPush', () => {
     expect(oneFrame).toBeGreaterThan(0);
     runFrame(300);
     expect(pushed.value - oneFrame).toBeLessThan(oneFrame * 1.5);
+  });
+
+  it('waits for the columns to be drawn where they were sent', () => {
+    const { rerender, pushed, layOutRight, runFrame } = setup();
+    rerender(fullscreen);
+    layOutRight(WINDOW_WIDTH);
+    for (let i = 0; i < 5; i += 1) runFrame(16);
+    const sent = pushed.value;
+    mockColumnsOnScreen = { pageX: 0 };
+    for (let i = 0; i < 5; i += 1) runFrame(16);
+    expect(pushed.value).toBe(sent);
+    mockColumnsOnScreen = { pageX: -sent * split.leftWidth };
+    runFrame(16);
+    expect(pushed.value).toBeGreaterThan(sent);
   });
 
   it('keeps the right column at full width until the left one is nearly back', () => {
