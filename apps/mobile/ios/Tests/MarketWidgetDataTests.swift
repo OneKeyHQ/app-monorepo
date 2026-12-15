@@ -873,6 +873,16 @@ struct MarketWidgetDataTests {
     expect(dailyQuote.plotPoints?.first?.value == 60_870.50
       && dailyQuote.plotPoints?.last?.value == 61_222.40,
       "A capped five-minute response keeps the App's day series visible and pins the live price")
+    expect(dailyQuote.plotPoints?.count == MarketWidgetQuote.maxPlotPoints,
+      "Appending the live price keeps the drawn curve within the point cap")
+    let cachedRows = (0..<96).map { index in
+      MarketWidgetChartPoint(timestamp: Double(nowSeconds - (96 - index) * 300 - 300), value: index == 0 ? 60_870.50 : 61_000)
+    }
+    let cachedQuote = MarketWidgetQuote(asset: bitcoin, price: "61222.40", change24h: "2.55402",
+      fetchedAt: now, chart: cachedRows, chartFetchedAt: now, chartUsesSimpleDay: true)
+    expect(cachedQuote.plotPoints?.count == MarketWidgetQuote.maxPlotPoints
+      && cachedQuote.plotPoints?.first?.value == 60_870.50 && cachedQuote.plotPoints?.last?.value == 61_222.40,
+      "A cached 96-point curve is drawn within the cap with its opening and live prices")
     let nativeBtc = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "btc--0",
       contractAddress: "", isNative: true, symbol: "BTC", name: "Bitcoin")
     let nativeRows = (0..<199).map { "{\"t\":\(nowSeconds - 15 - (199 - $0) * 300),\"c\":\($0 == 198 ? 47_887.9 : 47_800)}" }

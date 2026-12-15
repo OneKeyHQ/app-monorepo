@@ -203,8 +203,10 @@ enum MarketLockScreenFormatting {
     if scientific {
       formatter.maximumFractionDigits = compact ? 2 : 3
     } else if number >= 1 || number == 0 {
+      // Two fixed decimals like the App's `formatPrice`; only the compact lock-screen styles
+      // drop to one decimal from five integer digits.
       let singleDecimal = !fixedDecimals && number >= 10_000
-      formatter.minimumFractionDigits = singleDecimal ? 1 : (fixedDecimals ? 2 : 0)
+      formatter.minimumFractionDigits = singleDecimal ? 1 : 2
       formatter.maximumFractionDigits = singleDecimal ? 1 : 2
     } else {
       // Below 1, match the App's `formatPrice`: leading zero decimals plus four significant

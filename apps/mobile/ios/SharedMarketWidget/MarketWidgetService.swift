@@ -482,10 +482,8 @@ actor MarketWidgetService {
       return .init(timestamp: point.t, value: number)
     }.sorted { $0.timestamp < $1.timestamp }
     guard points.count >= 2 else { throw MarketWidgetError.invalidResponse }
-    let limit = MarketWidgetQuote.maxPlotPoints
-    guard points.count > limit else { return points }
     // Keep both ends, including the exact opening price used for the day change.
-    return (0..<limit).map { points[$0 * (points.count - 1) / (limit - 1)] }
+    return MarketWidgetQuote.cappedPlotPoints(points)
   }
 
   static func decodeTrending(_ data: Data, fetchedAt: Date) throws -> MarketWidgetCatalog {

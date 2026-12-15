@@ -34,6 +34,12 @@ struct MarketLockScreenViewTests {
     }
     expect(MarketLockScreenFormatting.price("0", locale: locale, currency: true, fixedDecimals: true) == "$0.00",
            "A real zero keeps the large-price decimal format")
+    for compact in [false, true] {
+      expect(MarketLockScreenFormatting.price("123.5", locale: locale, compact: compact) == "123.50"
+        && MarketLockScreenFormatting.price("1", locale: locale, compact: compact) == "1.00"
+        && MarketLockScreenFormatting.price("9999.99", locale: locale, compact: compact) == "9,999.99",
+        "Prices from 1 up to the compact threshold keep two fixed decimals like the App")
+    }
     expect(MarketLockScreenFormatting.price("77447.7", locale: locale) == "77,447.7",
            "The watchlist price omits the currency symbol while retaining numeric precision")
     expect(MarketLockScreenFormatting.price("77447.7", locale: locale, currency: true) == "$77,447.7",
@@ -45,7 +51,7 @@ struct MarketLockScreenViewTests {
       for (input, expected) in [
         ("9999.99", "9,999.99"),
         ("9999.994", "9,999.99"),
-        ("9999.99999999999999999999", "10,000"),
+        ("9999.99999999999999999999", "10,000.00"),
         ("10000", "10,000.0"),
         ("10000.04", "10,000.0"),
         ("10000.05", "10,000.0"),
