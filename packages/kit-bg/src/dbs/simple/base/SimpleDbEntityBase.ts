@@ -4,6 +4,10 @@ import { isFunction, isNil, isString } from 'lodash';
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  recordPerpsCensus,
+  startPerpsCensusTimer,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { storageHub } from '@onekeyhq/shared/src/storage/appStorage';
 import type { ITravelModeAwareAsyncStorage } from '@onekeyhq/shared/src/storage/appStorageTypes';
@@ -340,12 +344,25 @@ abstract class SimpleDbEntityBase<T> {
           this.readGeneration += 1;
           this.pendingWrites += 1;
           try {
-            await this.appStorage.setItem(
-              this.entityKey,
+            const stopSerializeTimer = startPerpsCensusTimer(
+              `bg.simpledb.${this.entityName}.serializeMs`,
+            );
+            const serialized =
               appStorageUtils.canSaveAsObject() && !isString(savedData)
                 ? (savedData as any)
-                : JSON.stringify(savedData),
+                : JSON.stringify(savedData);
+            stopSerializeTimer();
+            if (typeof serialized === 'string') {
+              recordPerpsCensus(
+                `bg.simpledb.${this.entityName}.writeChars`,
+                serialized.length,
+              );
+            }
+            const stopWriteTimer = startPerpsCensusTimer(
+              `bg.simpledb.${this.entityName}.setItemMs`,
             );
+            await this.appStorage.setItem(this.entityKey, serialized);
+            stopWriteTimer();
           } finally {
             this.pendingWrites -= 1;
           }
@@ -524,6 +541,10 @@ abstract class SimpleDbEntityBase<T> {
     });
   }
 
+  // Entities that keep data outside their record clear it here, under the
+  // same mutex as the record removal, so no in-flight write can restore it.
+  protected onClearRawDataLocked(): void {}
+
   @backgroundMethod()
   async clearRawData(): Promise<void> {
     // Share the entity mutex with setRawData so a "Clear cache" can't interleave
@@ -542,6 +563,7 @@ abstract class SimpleDbEntityBase<T> {
           if (this.enableCache) {
             this.clearRawDataCache();
           }
+          this.onClearRawDataLocked();
           return this.appStorage.removeItem(this.entityKey);
         }),
       onBlocked: () => undefined,

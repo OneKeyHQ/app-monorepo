@@ -48,7 +48,6 @@ import {
   useGasAccountUiStateAtom,
   useIsGasAccountSubmitResultUnknown,
   useIsSinglePresetAtom,
-  useMegafuelEligibleAtom,
   useNativeTokenInfoAtom,
   useNativeTokenTransferAmountToUpdateAtom,
   usePayWithTokenInfoAtom,
@@ -257,7 +256,6 @@ function TxFeeInfo(props: IProps) {
   const [tronResourceRentalInfo] = useTronResourceRentalInfoAtom();
   const [payWithTokenInfo] = usePayWithTokenInfoAtom();
   const [tokenTransferAmount] = useTokenTransferAmountAtom();
-  const [megafuelEligible] = useMegafuelEligibleAtom();
   const [effectiveFeePayer] = useEffectiveFeePayerAtom();
   const [gasAccountTemporarilyDisabled] =
     useGasAccountTemporarilyDisabledAtom();
@@ -301,8 +299,6 @@ function TxFeeInfo(props: IProps) {
     resetTronResourceRentalInfo,
     updatePayWithTokenInfo,
     resetPayWithTokenInfo,
-    updateMegafuelEligible,
-    resetMegafuelEligible,
     updateEffectiveFeePayer,
     resetGasAccountTemporarilyDisabled,
     updateGasAccountTemporarilyDisabled,
@@ -382,12 +378,11 @@ function TxFeeInfo(props: IProps) {
   // External-wallet accounts sign and broadcast through the connected wallet,
   // which estimates and charges its own network fee, so OneKey sponsorship
   // never actually applies. The estimate handler strips the sponsor state at
-  // the source for them (payer forced to 'user', eligibility reset, zeroed
-  // megafuel gas price restored from `originalGasPrice`), so every downstream
-  // consumer — fee display, balance precheck, confirm button, history flags —
-  // behaves like a regular user-paid tx; the component-level `!isExternalAccount`
-  // gates below are defense-in-depth for transient pre-estimate state
-  // (OK-61254).
+  // the source for them (payer forced to 'user', eligibility reset), so every
+  // downstream consumer — fee display, balance precheck, confirm button,
+  // history flags — behaves like a regular user-paid tx; the component-level
+  // `!isExternalAccount` gates below are defense-in-depth for transient
+  // pre-estimate state (OK-61254).
   const isExternalAccount = useMemo(
     () => accountUtils.isExternalAccount({ accountId }),
     [accountId],
@@ -400,18 +395,8 @@ function TxFeeInfo(props: IProps) {
     !isExternalAccount &&
     isGasAccountEligible &&
     gasAccountUiState.selectedPayer === 'gasAccount';
-  const isMegafuelSponsored =
-    !isExternalAccount &&
-    (effectiveFeePayer === 'megafuel' || megafuelEligible.sponsorable);
   const isGasAccountSponsored =
     !isExternalAccount && effectiveFeePayer === 'gasAccount';
-  const isPayerManagedByService = isMegafuelSponsored || isGasAccountSponsored;
-  // The sponsor atoms are reset for external accounts, so remember the raw
-  // server eligibility separately to drive the promo hint next to the fee.
-  const [externalSponsorPromoEligible, setExternalSponsorPromoEligible] =
-    useState(false);
-  const showExternalSponsorPromoHint =
-    isExternalAccount && externalSponsorPromoEligible;
   const isDarkMode = /dark/.test(themeName);
   const gasSponsoredAccentColor = theme.bgAccent.val;
   const sponsoredCouponBgColor = theme.brand3.val;
@@ -519,7 +504,6 @@ function TxFeeInfo(props: IProps) {
 
           updateEffectiveFeePayer('user');
           resetGasAccountUiState();
-          resetMegafuelEligible();
           updateGasAccountUiState({ payer: 'user' });
           updateSendFeeStatus({
             status: ESendFeeStatus.Success,
@@ -747,7 +731,7 @@ function TxFeeInfo(props: IProps) {
         }
 
         const customRpcInfo =
-          r.megafuelEligible || r.gasAccountEligible || r.payer === 'gasAccount'
+          r.gasAccountEligible || r.payer === 'gasAccount'
             ? await backgroundApiProxy.serviceCustomRpc.getCustomRpcForNetwork(
                 networkId,
               )
@@ -761,23 +745,16 @@ function TxFeeInfo(props: IProps) {
         );
         // Multi-tx flows fall through to this single-tx estimate path when
         // `batchEstimateFee` is unavailable or fails. The single-tx estimate
-        // can return sponsor eligibility (gasAccount / megafuel) for the
-        // first tx, but `ServiceSend.batchSignAndSendTransaction` strips
-        // `gasAccountUiState` for any batch (a quote is bound to one user tx
-        // via payloadHash + locked nonce). Surfacing sponsor UI here would
-        // show "0 network fee" / sponsor badge while the actual broadcast
-        // falls back to user-paid.
+        // can return Gas Account eligibility for the first tx, but
+        // `ServiceSend.batchSignAndSendTransaction` strips `gasAccountUiState`
+        // for any batch (a quote is bound to one user tx via payloadHash +
+        // locked nonce). Surfacing sponsor UI here would show "0 network fee"
+        // / sponsor badge while the actual broadcast falls back to user-paid.
         const sponsorDisabledForBatch = isMultiTxs;
         // Private Send is treated exactly like a normal send for sponsorship:
         // its deposit tx is an ordinary transfer broadcast through the same
-        // send-transaction endpoint, so both megafuel (eligibility returned
-        // by the estimate for this very tx) and Gas Account (admitted by the
-        // backend via scenario='privateSend', OK-59993) apply as-is.
-        //
-        // `gasAccountTemporarilyDisabled` narrows only the gas-account path.
-        // Megafuel is an independent sponsor mechanism and should still be
-        // honored when the server indicates `payer='megafuel'`, even when a
-        // frontend scenario disables Gas Account.
+        // send-transaction endpoint, so Gas Account (admitted by the backend
+        // via scenario='privateSend', OK-59993) applies as-is.
         //
         // Display payer and submit wiring are derived together from the
         // post-filtered sponsor state so they cannot drift.
@@ -787,7 +764,6 @@ function TxFeeInfo(props: IProps) {
           selectedPayer: nextSelectedPayer,
         } = resolveSponsorPayerState({
           serverPayer,
-          megafuelSponsorable: !!r.megafuelEligible?.sponsorable,
           gasAccountQuoteEligible: isGasAccountQuoteEligible({
             gasAccountEligible: r.gasAccountEligible,
             gasAccountQuote: r.gasAccountQuote,
@@ -799,44 +775,6 @@ function TxFeeInfo(props: IProps) {
           gasAccountTemporarilyDisabled,
         });
         updateEffectiveFeePayer(nextEffectiveFeePayer);
-
-        // The sponsor state below is stripped for external accounts, so keep
-        // the raw eligibility around for the promo hint before it is cleared.
-        setExternalSponsorPromoEligible(
-          isExternalAccount && !!r.megafuelEligible?.sponsorable,
-        );
-        if (
-          r.megafuelEligible &&
-          !sponsorDisabledForBatch &&
-          !isExternalAccount
-        ) {
-          // if custom rpc is enabled, disable megafuel eligible
-          if (isCustomRpcEnabled) {
-            r.megafuelEligible = undefined;
-            r.gas = r.gas?.map((gas) => ({
-              ...gas,
-              gasPrice: gas.originalGasPrice ?? gas.gasPrice,
-            }));
-            updateMegafuelEligible({
-              sponsorable: false,
-              sponsorName: '',
-            });
-          } else {
-            updateMegafuelEligible(r.megafuelEligible);
-          }
-        } else {
-          if (sponsorDisabledForBatch || isExternalAccount) {
-            // Megafuel zeroes `gasPrice` in the estimate (real price kept in
-            // `originalGasPrice`); restore it so the regular fee UI and the
-            // native-balance precheck operate on the real fee.
-            r.megafuelEligible = undefined;
-            r.gas = r.gas?.map((gas) => ({
-              ...gas,
-              gasPrice: gas.originalGasPrice ?? gas.gasPrice,
-            }));
-          }
-          resetMegafuelEligible();
-        }
 
         if (
           isCustomRpcEnabled ||
@@ -1020,7 +958,6 @@ function TxFeeInfo(props: IProps) {
           updateGasAccountTemporarilyDisabled(true);
           resetGasAccountUiState();
           updateGasAccountUiState({ payer: 'user' });
-          resetMegafuelEligible();
           updateTxFeeInfoInit(false);
           updateSendFeeStatus({
             status: ESendFeeStatus.Loading,
@@ -1052,7 +989,6 @@ function TxFeeInfo(props: IProps) {
             (e as IOneKeyError).autoToast = false;
           }
           resetGasAccountUiState();
-          resetMegafuelEligible();
           updateTxFeeInfoInit(false);
           updateSendFeeStatus({
             status: ESendFeeStatus.Loading,
@@ -1115,14 +1051,12 @@ function TxFeeInfo(props: IProps) {
             (e as Error).message ??
             e,
         });
-        // The previous estimate may have populated sponsor state (badge, quote)
-        // or the external-account promo hint. Clear them together with the
-        // payer so a stale "free" UI never survives a failed re-estimate and
-        // misleads the user or leaks an expired quote into submit.
+        // The previous estimate may have populated sponsor state (badge,
+        // quote). Clear it together with the payer so a stale "free" UI never
+        // survives a failed re-estimate and misleads the user or leaks an
+        // expired quote into submit.
         updateEffectiveFeePayer('user');
         resetGasAccountUiState();
-        resetMegafuelEligible();
-        setExternalSponsorPromoEligible(false);
       }
     },
     [
@@ -1142,12 +1076,10 @@ function TxFeeInfo(props: IProps) {
       resetGasAccountTemporarilyDisabled,
       updateGasAccountTemporarilyDisabled,
       resetGasAccountUiState,
-      resetMegafuelEligible,
       resetPayWithTokenInfo,
       resetTronResourceRentalInfo,
       updateEffectiveFeePayer,
       updateGasAccountUiState,
-      updateMegafuelEligible,
       updatePayWithTokenInfo,
       updateSendFeeStatus,
       updateTronResourceRentalInfo,
@@ -1233,7 +1165,7 @@ function TxFeeInfo(props: IProps) {
     : getEvmThorSwapGasLimit({
         networkId,
         buildTx: unsignedTxs[0]?.swapInfo?.swapBuildResData,
-        isSponsored: isPayerManagedByService,
+        isSponsored: isGasAccountSponsored,
       });
 
   const feeSelectorItems: IFeeSelectorItem[] = useMemo(() => {
@@ -1672,7 +1604,7 @@ function TxFeeInfo(props: IProps) {
               networkId,
               buildTx: unsignedTxs[0]?.swapInfo?.swapBuildResData,
               gasInfo: item.feeInfo,
-              isSponsored: isPayerManagedByService,
+              isSponsored: isGasAccountSponsored,
             }),
           }));
     }
@@ -1685,7 +1617,7 @@ function TxFeeInfo(props: IProps) {
     feeInfoEditable,
     isMultiTxs,
     networkId,
-    isPayerManagedByService,
+    isGasAccountSponsored,
     useFeeInTx,
     network,
     intl,
@@ -1771,8 +1703,6 @@ function TxFeeInfo(props: IProps) {
         totalFiatForDisplay: string;
         totalNativeMinForDisplay: string;
         totalFiatMinForDisplay: string;
-        originalTotalNative?: string;
-        originalTotalFiat?: string;
       }[] = [];
 
       let baseGasLimit =
@@ -1789,8 +1719,6 @@ function TxFeeInfo(props: IProps) {
       let totalNativeMinForDisplay = new BigNumber(0);
       let totalFiatForDisplay = new BigNumber(0);
       let totalFiatMinForDisplay = new BigNumber(0);
-      let originalTotalNative: BigNumber | undefined;
-      let originalTotalFiat: BigNumber | undefined;
 
       for (let i = 0; i < unsignedTxs.length; i += 1) {
         const selectedFeeInfo = selectedFeeInfos[i];
@@ -1873,7 +1801,7 @@ function TxFeeInfo(props: IProps) {
             networkId,
             buildTx: unsignedTx.swapInfo?.swapBuildResData,
             gasInfo: txFeeInfo,
-            isSponsored: isPayerManagedByService,
+            isSponsored: isGasAccountSponsored,
           });
         }
 
@@ -1903,18 +1831,6 @@ function TxFeeInfo(props: IProps) {
           feeResult.totalFiatMinForDisplay,
         );
 
-        if (!isNil(feeResult.originalTotalNative)) {
-          originalTotalNative = (originalTotalNative ?? new BigNumber(0)).plus(
-            feeResult.originalTotalNative,
-          );
-        }
-
-        if (!isNil(feeResult.originalTotalFiat)) {
-          originalTotalFiat = (originalTotalFiat ?? new BigNumber(0)).plus(
-            feeResult.originalTotalFiat,
-          );
-        }
-
         feeInfos.push({
           feeInfo: txFeeInfo,
           total: feeResult.total,
@@ -1927,8 +1843,6 @@ function TxFeeInfo(props: IProps) {
           totalFiatMinForDisplay: feeResult.totalFiatMinForDisplay,
           totalNativeForDisplay: feeResult.totalNativeForDisplay,
           totalFiatForDisplay: feeResult.totalFiatForDisplay,
-          originalTotalNative: feeResult.originalTotalNative,
-          originalTotalFiat: feeResult.originalTotalFiat,
         });
       }
 
@@ -1960,15 +1874,13 @@ function TxFeeInfo(props: IProps) {
         totalNativeMinForDisplay: totalNativeMinForDisplay.toFixed(),
         totalFiatForDisplay: totalFiatForDisplay.toFixed(),
         totalFiatMinForDisplay: totalFiatMinForDisplay.toFixed(),
-        originalTotalNative: originalTotalNative?.toFixed(),
-        originalTotalFiat: originalTotalFiat?.toFixed(),
       };
     },
     [
       estimateFeeParams,
       isLastSwapTxWithFeeInfo,
       isMultiTxs,
-      isPayerManagedByService,
+      isGasAccountSponsored,
       isSecondApproveTxWithFeeInfo,
       multiTxsFeeSelectorItems,
       networkId,
@@ -2322,7 +2234,6 @@ function TxFeeInfo(props: IProps) {
     valueSize,
   ]);
 
-  const shouldShowFreeBadge = isMegafuelSponsored || isGasAccountSponsored;
   const sponsoredInfoTitle = intl.formatMessage({
     id: ETranslations.wallet_fee_sponsorship__title,
   });
@@ -2345,8 +2256,7 @@ function TxFeeInfo(props: IProps) {
     id: ETranslations.wallet_onekey_sponsored__title,
   });
   const sponsoredSavedFeeFiatValue = useMemo(() => {
-    const savedFeeFiat =
-      selectedFee?.originalTotalFiat ?? selectedFee?.totalFiatMinForDisplay;
+    const savedFeeFiat = selectedFee?.totalFiatMinForDisplay;
 
     if (!savedFeeFiat || new BigNumber(savedFeeFiat).lt(0.01)) {
       return '';
@@ -2358,11 +2268,7 @@ function TxFeeInfo(props: IProps) {
         currency: settings.currencyInfo.symbol,
       },
     });
-  }, [
-    selectedFee?.originalTotalFiat,
-    selectedFee?.totalFiatMinForDisplay,
-    settings.currencyInfo.symbol,
-  ]);
+  }, [selectedFee?.totalFiatMinForDisplay, settings.currencyInfo.symbol]);
   const sponsoredSummaryDescription = intl.formatMessage(
     {
       id: sponsoredSavedFeeFiatValue
@@ -2628,7 +2534,7 @@ function TxFeeInfo(props: IProps) {
   const showFeeEditor =
     vaultSettings?.editFeeEnabled &&
     feeInfoEditable &&
-    !isPayerManagedByService &&
+    !isGasAccountSponsored &&
     !(isMultiTxs && vaultSettings.impl === IMPL_STARKNET);
 
   const renderFeeEditor = useCallback(() => {
@@ -2716,7 +2622,7 @@ function TxFeeInfo(props: IProps) {
     : selectedFee?.totalFiatMinForDisplay;
 
   const renderTotalNative = useCallback(() => {
-    if (isPayerManagedByService) {
+    if (isGasAccountSponsored) {
       return null;
     }
 
@@ -2756,7 +2662,7 @@ function TxFeeInfo(props: IProps) {
       </NumberSizeableText>
     );
   }, [
-    isPayerManagedByService,
+    isGasAccountSponsored,
     isResourceRentalEnabled,
     isResourceRentalNeeded,
     isSwapTrxEnabled,
@@ -2767,7 +2673,7 @@ function TxFeeInfo(props: IProps) {
   ]);
 
   const renderTotalFiat = useCallback(() => {
-    if (isPayerManagedByService) {
+    if (isGasAccountSponsored) {
       return null;
     }
 
@@ -2817,7 +2723,7 @@ function TxFeeInfo(props: IProps) {
       </SizableText>
     );
   }, [
-    isPayerManagedByService,
+    isGasAccountSponsored,
     displayedTotalFiat,
     isResourceRentalNeeded,
     isResourceRentalEnabled,
@@ -2828,28 +2734,22 @@ function TxFeeInfo(props: IProps) {
   ]);
 
   const renderOriginalFeeInfo = useCallback(() => {
-    if (shouldShowFreeBadge) {
+    if (isGasAccountSponsored) {
       return null;
     }
 
     if (
       (!isResourceRentalNeeded || !isResourceRentalEnabled) &&
-      !transferPayload?.isTronResourceAutoClaimed &&
-      !isPayerManagedByService
+      !transferPayload?.isTronResourceAutoClaimed
     ) {
       return null;
     }
 
     const textColor = '$textSubdued';
 
-    let totalNative = isPayerManagedByService
-      ? (selectedFee?.originalTotalNative ??
-        selectedFee?.totalNativeMinForDisplay)
-      : selectedFee?.totalNativeMinForDisplay;
+    let totalNative = selectedFee?.totalNativeMinForDisplay;
 
-    let totalFiat = isPayerManagedByService
-      ? (selectedFee?.originalTotalFiat ?? selectedFee?.totalFiatMinForDisplay)
-      : selectedFee?.totalFiatMinForDisplay;
+    let totalFiat = selectedFee?.totalFiatMinForDisplay;
 
     if (
       transferPayload?.isTronResourceAutoClaimed &&
@@ -2907,7 +2807,7 @@ function TxFeeInfo(props: IProps) {
         </SizableText>
         {sendFeeStatus.discountPercent &&
         sendFeeStatus.discountPercent > 0 &&
-        !shouldShowFreeBadge ? (
+        !isGasAccountSponsored ? (
           <Badge badgeSize="sm" badgeType="success">
             <Badge.Text>
               {sendFeeStatus.discountPercent === 100
@@ -2931,15 +2831,12 @@ function TxFeeInfo(props: IProps) {
     isResourceRentalEnabled,
     transferPayload?.isTronResourceAutoClaimed,
     transferPayload?.txOriginalFee,
-    isPayerManagedByService,
-    selectedFee?.originalTotalNative,
     selectedFee?.totalNativeMinForDisplay,
-    selectedFee?.originalTotalFiat,
     selectedFee?.totalFiatMinForDisplay,
     txFeeCommon?.nativeSymbol,
     settings.currencyInfo.symbol,
     intl,
-    shouldShowFreeBadge,
+    isGasAccountSponsored,
     sendFeeStatus.discountPercent,
   ]);
 
@@ -2977,7 +2874,7 @@ function TxFeeInfo(props: IProps) {
         .toFixed();
     }
 
-    if (isPayerManagedByService) {
+    if (isGasAccountSponsored) {
       totalFiat = '0';
     }
 
@@ -3005,7 +2902,7 @@ function TxFeeInfo(props: IProps) {
   }, [
     isResourceRentalEnabled,
     isResourceRentalNeeded,
-    isPayerManagedByService,
+    isGasAccountSponsored,
     isSwapTrxEnabled,
     payTokenInfo,
     payType,
@@ -3016,7 +2913,7 @@ function TxFeeInfo(props: IProps) {
   ]);
 
   const renderFeeSummary = useCallback(() => {
-    if (shouldShowFreeBadge) {
+    if (isGasAccountSponsored) {
       return null;
     }
 
@@ -3042,20 +2939,17 @@ function TxFeeInfo(props: IProps) {
     renderTotalFiat,
     renderTotalNative,
     displayedTotalFiat,
-    shouldShowFreeBadge,
+    isGasAccountSponsored,
     txFeeInfoInit,
   ]);
 
   // The new page's fee row puts the money first, as its choices do, on one line: the coin follows it in brackets.
   const renderRowFeeSummary = useCallback(() => {
-    if (shouldShowFreeBadge) {
+    if (isGasAccountSponsored) {
       return null;
     }
     if (isGasAccountSelected) {
       return renderGasAccountSummary();
-    }
-    if (isPayerManagedByService) {
-      return null;
     }
     let native = displayedTotalNative;
     let symbol = txFeeCommon?.nativeSymbol;
@@ -3105,7 +2999,7 @@ function TxFeeInfo(props: IProps) {
     );
   }, [
     isGasAccountSelected,
-    isPayerManagedByService,
+    isGasAccountSponsored,
     isResourceRentalEnabled,
     isResourceRentalNeeded,
     isSwapTrxEnabled,
@@ -3115,7 +3009,6 @@ function TxFeeInfo(props: IProps) {
     displayedTotalFiat,
     displayedTotalNative,
     settings.currencyInfo.symbol,
-    shouldShowFreeBadge,
     txFeeCommon?.nativeSymbol,
     valueSize,
   ]);
@@ -3304,20 +3197,20 @@ function TxFeeInfo(props: IProps) {
   // A sponsored fee that refreshes keeps its two lines while it does (T3.6).
   const [wasSponsored, setWasSponsored] = useState(false);
   useEffect(() => {
-    if (shouldShowFreeBadge) {
+    if (isGasAccountSponsored) {
       setWasSponsored(true);
     } else if (txFeeInfoInit) {
       setWasSponsored(false);
     }
-  }, [shouldShowFreeBadge, txFeeInfoInit]);
+  }, [isGasAccountSponsored, txFeeInfoInit]);
   // Sponsored again, the reason it was paid no longer stands.
   useEffect(() => {
-    if (shouldShowFreeBadge && sendTxStatus.sponsorFallbackReason) {
+    if (isGasAccountSponsored && sendTxStatus.sponsorFallbackReason) {
       updateSendTxStatus({ sponsorFallbackReason: '' });
     }
   }, [
     sendTxStatus.sponsorFallbackReason,
-    shouldShowFreeBadge,
+    isGasAccountSponsored,
     updateSendTxStatus,
   ]);
   const topUpFeeToken = useFeeTokenTopUp({
@@ -3364,11 +3257,10 @@ function TxFeeInfo(props: IProps) {
           }}
         />
       );
-    } else if (shouldShowFreeBadge) {
+    } else if (isGasAccountSponsored) {
       // Sponsored: the fee it would have been (in money, as the row writes fees), struck through, Free, and who pays
       // (T3.5).
-      const sponsoredFiat =
-        selectedFee?.originalTotalFiat ?? selectedFee?.totalFiatMinForDisplay;
+      const sponsoredFiat = selectedFee?.totalFiatMinForDisplay;
       value = (
         <YStack alignItems={valueAlign.items} gap="$0.5">
           <XStack alignItems="baseline" gap="$1.5">
@@ -3388,9 +3280,7 @@ function TxFeeInfo(props: IProps) {
                     keepLeadingZero: true,
                   }}
                 >
-                  {selectedFee?.originalTotalNative ??
-                    selectedFee?.totalNativeMinForDisplay ??
-                    '0'}
+                  {selectedFee?.totalNativeMinForDisplay ?? '0'}
                 </NumberSizeableText>
               ) : (
                 <NumberSizeableText
@@ -3433,14 +3323,14 @@ function TxFeeInfo(props: IProps) {
       const isClaimedEnergySpent =
         isClaimedCut &&
         !isRentalCut &&
-        !isPayerManagedByService &&
+        !isGasAccountSponsored &&
         !new BigNumber(selectedFee?.totalNativeMinForDisplay ?? 0).lt(
           transferPayload?.txOriginalFee?.totalNative ?? 0,
         );
       let feeCut: JSX.Element | null = null;
       if (isRentPaidInToken || isClaimedEnergySpent) {
         feeCut = renderRowFeeSummary();
-      } else if ((isRentalCut || isClaimedCut) && !isPayerManagedByService) {
+      } else if ((isRentalCut || isClaimedCut) && !isGasAccountSponsored) {
         const originalFiat = isClaimedCut
           ? transferPayload?.txOriginalFee?.totalFiat
           : selectedFee?.totalFiatMinForDisplay;
@@ -3590,7 +3480,7 @@ function TxFeeInfo(props: IProps) {
       // OAuth opens another tab and destroys an extension action popup.
       !platformEnv.isExtensionUiPopup &&
       !stickyFeeError &&
-      !shouldShowFreeBadge &&
+      !isGasAccountSponsored &&
       !gasAccountSubmitResultUnknown &&
       !isCustomFeeSelected &&
       !isSingleTxWithFeesInfo &&
@@ -3613,9 +3503,8 @@ function TxFeeInfo(props: IProps) {
     const activationNote =
       !isRowEditable &&
       !stickyFeeError &&
-      !shouldShowFreeBadge &&
+      !isGasAccountSponsored &&
       !isGasAccountSelected &&
-      !isPayerManagedByService &&
       !(isResourceRentalNeeded && isResourceRentalEnabled) &&
       decodedTxs.length === 1 &&
       (decodedTxs[0]?.extraInfo as IDecodedTxExtraTron | null | undefined)
@@ -3634,7 +3523,7 @@ function TxFeeInfo(props: IProps) {
     // A sponsored fee has no choices: its row opens what today's page opens from it, who pays the fee and why it may
     // confirm later.
     const openSponsoredInfo =
-      shouldShowFreeBadge && !isRowEditable && !stickyFeeError
+      isGasAccountSponsored && !isRowEditable && !stickyFeeError
         ? handleShowSponsoredInfo
         : undefined;
     // In the desktop modal, the fee's choices drop down under its value; elsewhere they are pushed in place.
@@ -3666,17 +3555,6 @@ function TxFeeInfo(props: IProps) {
         alignTop
       >
         {value}
-        {showExternalSponsorPromoHint ? (
-          <SizableText
-            size="$bodySm"
-            color="$textInteractive"
-            textAlign={valueAlign.text}
-          >
-            {intl.formatMessage({
-              id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
-            })}
-          </SizableText>
-        ) : null}
       </SignatureConfirmRow>
     );
     return (
@@ -3713,7 +3591,7 @@ function TxFeeInfo(props: IProps) {
 
   return (
     <Stack {...feeInfoWrapperProps}>
-      {shouldShowFreeBadge ? (
+      {isGasAccountSponsored ? (
         renderSponsoredSummary()
       ) : (
         <>
@@ -3730,13 +3608,6 @@ function TxFeeInfo(props: IProps) {
           </XStack>
           {renderOriginalFeeInfo()}
           {renderFeeSummary()}
-          {showExternalSponsorPromoHint ? (
-            <SizableText size="$bodyMd" color="$textInteractive" pt="$1">
-              {intl.formatMessage({
-                id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
-              })}
-            </SizableText>
-          ) : null}
         </>
       )}
     </Stack>

@@ -70,6 +70,7 @@ export const TOKEN_ROW_STYLE: MarketRowStyle = {
   lineGap: 4,
   titleBadgeGap: 4,
   titleBadgeLayout: 'inline',
+  contentTrailingGap: 8,
   trailingGap: 8,
   image: {
     width: 32,

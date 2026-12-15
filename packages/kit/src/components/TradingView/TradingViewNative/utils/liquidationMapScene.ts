@@ -1,9 +1,6 @@
 import { TRADING_VIEW_NATIVE_CHART_TOP_PADDING } from '../chartConstants';
 
-import {
-  getTradingViewNativePriceAtY,
-  getTradingViewNativePriceY,
-} from './chartLayout';
+import { getTradingViewNativePriceY } from './chartLayout';
 
 import type {
   ITradingViewNativeChartSceneCommand,
@@ -24,7 +21,7 @@ import type {
 export const TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RAIL_WIDTH = 64;
 
 const DEFAULT_MAX_WIDTH_RATIO = 0.28;
-const RIBBON_WIDTH = 11;
+export const TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH = 11;
 // Opacity of each position size tier, smallest positions first.
 const TIER_OPACITIES = [0.35, 0.55, 0.75, 0.95];
 const SINGLE_TIER_OPACITY = 0.75;
@@ -59,16 +56,7 @@ const TOTAL_LABEL_FONT: ITradingViewNativeChartSceneFont =
   'liquidationMapLabel';
 const TOTAL_LABEL_BASELINE_OFFSET = 3.5;
 const RAIL_SEPARATOR_OPACITY = 0.35;
-const HOVERED_ROW_OPACITY = 0.1;
-const MIRROR_SHADE_OPACITY = 0.07;
 const GUIDE_OPACITY = 0.7;
-const GUIDE_DASHED_OPACITY = 0.4;
-const GUIDE_DASH: [number, number] = [3, 3];
-// The arrow runs this far inside the docked edge.
-const GUIDE_INSET = 5;
-const ARROW_LENGTH = 5;
-const ARROW_HALF_WIDTH = 3;
-const GUIDE_DOT_RADIUS = 1.6;
 const WHAT_IF_OPACITY = 0.08;
 
 type ILiquidationMapProps = ITradingViewNativeLiquidationMapComponent['props'];
@@ -98,6 +86,8 @@ interface ILiquidationMapColumn {
 export interface ITradingViewNativeLiquidationMapScene {
   /** Drawn under the price axis labels. */
   axisCommands: ITradingViewNativeChartSceneCommand[];
+  /** Cumulative fills below the plot grid and the liquidation bars. */
+  plotBackgroundCommands: ITradingViewNativeChartSceneCommand[];
   /** Drawn inside the plot, before the candles. */
   plotCommands: ITradingViewNativeChartSceneCommand[];
   /** Drawn last, over everything else. */
@@ -109,7 +99,6 @@ export interface ITradingViewNativeLiquidationMapScene {
   coveredRects: ITradingViewNativeChartSceneRect[];
   /** A grid line through a bar reads as two bars, so the map hides them. */
   hidesHorizontalGrid: boolean;
-  /** The price range under the pointer, with the pointer in chart coordinates. */
   hover?: ITradingViewNativeLiquidationMapHover;
 }
 
@@ -277,7 +266,7 @@ function getColumn({
   }
   const width =
     layout === 'ribbons'
-      ? Math.min(RIBBON_WIDTH, plotWidth)
+      ? Math.min(TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH, plotWidth)
       : plotWidth *
         Math.min(
           1,
@@ -324,10 +313,6 @@ export function getTradingViewNativeLiquidationMapScene({
   minPrice: number;
   plotLeft: number;
   plotWidth: number;
-  /**
-   * The pointer. While it is in a map's column, the price row under it is
-   * highlighted and reported.
-   */
   pointer?: { x: number; y: number };
   priceAxisX: number;
   priceChartHeight: number;
@@ -342,6 +327,7 @@ export function getTradingViewNativeLiquidationMapScene({
     coveredRects: [],
     hidesHorizontalGrid: false,
     overlayCommands: [],
+    plotBackgroundCommands: [],
     plotCommands: [],
   };
   if (plotWidth <= 0 || priceChartHeight <= 0) {
@@ -508,6 +494,10 @@ export function getTradingViewNativeLiquidationMapScene({
             y: paneTop,
           });
         }
+        // A rail needs its fill above the rail background but below its bars.
+        const areaCommands =
+          column.target === 'plot' ? scene.plotBackgroundCommands : commands;
+        let areaIndex = areaCommands.length;
         if (column.isRail && props.guideColor) {
           const separatorPaintId = `${paintIdPrefix}:railSeparator`;
           customPaintStyles[separatorPaintId] = getPaintStyle(
@@ -856,11 +846,11 @@ export function getTradingViewNativeLiquidationMapScene({
               }));
               if (cumulative.style === 'area') {
                 const areaPaintId = `${paintIdPrefix}:${path.side}:cumulativeArea`;
-                customPaintStyles[areaPaintId] = getPaintStyle(
-                  path.color,
-                  CUMULATIVE_AREA_OPACITY,
-                );
-                commands.push({
+                const fill = cumulative.areaColors?.[path.side];
+                customPaintStyles[areaPaintId] = fill
+                  ? getPaintStyle(fill, 1)
+                  : getPaintStyle(path.color, CUMULATIVE_AREA_OPACITY);
+                areaCommands.splice(areaIndex, 0, {
                   customPaintId: areaPaintId,
                   kind: 'polygon',
                   paint: 'line',
@@ -870,6 +860,7 @@ export function getTradingViewNativeLiquidationMapScene({
                     { x: column.edgeX, y: points[points.length - 1].y },
                   ],
                 });
+                areaIndex += 1;
               }
               const linePaintId = `${paintIdPrefix}:${path.side}:cumulative`;
               customPaintStyles[linePaintId] = getPaintStyle(path.color, 1, {
@@ -955,219 +946,67 @@ export function getTradingViewNativeLiquidationMapScene({
           }
         }
 
-        // The pointer selects the price row under it anywhere in the map's
-        // column, not only on a bar.
-        const pointer =
-          pointerPosition &&
-          pointerPosition.x >= column.left &&
-          pointerPosition.x <= column.left + column.width &&
-          pointerPosition.y >= paneTop &&
-          pointerPosition.y < paneBottom
-            ? pointerPosition
-            : undefined;
-        if (pointer && !scene.hover) {
-          let hoveredBar: ILiquidationMapBar | undefined;
-          for (const bar of bars) {
-            if (pointer.y >= bar.y && pointer.y < bar.y + bar.slotHeight) {
-              hoveredBar = bar;
-            }
-          }
-          let range:
-            | Pick<
-                ITradingViewNativeLiquidationMapHover,
-                'bucket' | 'priceHigh' | 'priceLow'
-              >
-            | undefined;
-          let rowTop = 0;
-          let rowHeight = 0;
-          if (hoveredBar) {
-            range = {
-              bucket: hoveredBar.bucket,
-              priceHigh: hoveredBar.bucket.priceHigh,
-              priceLow: hoveredBar.bucket.priceLow,
-            };
-            rowTop = hoveredBar.y;
-            rowHeight = hoveredBar.slotHeight;
-          } else {
-            // No bucket here: name the cell of the grid the pointer is in.
-            const { priceRatio } = activeGroup;
-            const pointerPrice = getTradingViewNativePriceAtY({
-              ...priceLayout,
-              y: pointer.y,
-            });
-            if (
-              priceRatio !== undefined &&
-              Number.isFinite(priceRatio) &&
-              priceRatio > 1 &&
-              pointerPrice !== null &&
-              pointerPrice > 0
-            ) {
-              const step = Math.log(priceRatio);
-              const priceLow = Math.exp(
-                Math.floor(Math.log(pointerPrice) / step) * step,
-              );
-              range = { priceHigh: priceLow * priceRatio, priceLow };
-              rowTop = clampY(
-                getTradingViewNativePriceY(range.priceHigh, priceLayout),
-              );
-              rowHeight =
-                clampY(getTradingViewNativePriceY(priceLow, priceLayout)) -
-                rowTop;
-            }
-          }
-
-          if (range) {
-            const { guideColor } = props;
-            if (guideColor) {
-              const rowPaintId = `${paintIdPrefix}:hoveredRow`;
-              customPaintStyles[rowPaintId] = getPaintStyle(
-                guideColor,
-                HOVERED_ROW_OPACITY,
-              );
-              if (hoveredBar && layout !== 'ribbons') {
-                // Drawn again over itself, with an outline.
-                let barLength = 0;
-                for (const segment of getBarSegments(hoveredBar)) {
-                  commands.push({
-                    customPaintId: segment.paintId,
-                    height: hoveredBar.height,
-                    kind: 'rect',
-                    paint: 'line',
-                    width: segment.width,
-                    x: segment.x,
-                    y: hoveredBar.y,
-                  });
-                  barLength += segment.width;
-                }
-                const outlinePaintId = `${paintIdPrefix}:hoveredOutline`;
-                customPaintStyles[outlinePaintId] = getPaintStyle(
-                  guideColor,
-                  1,
-                  { drawStyle: 'stroke', strokeWidth: 1 },
-                );
-                commands.push({
-                  customPaintId: outlinePaintId,
-                  height: hoveredBar.height + 1,
-                  kind: 'rect',
-                  paint: 'line',
-                  width: barLength + 1,
-                  x:
-                    (column.direction === 1
-                      ? column.edgeX
-                      : column.edgeX - barLength) - 0.5,
-                  y: hoveredBar.y - 0.5,
-                });
+        if (pointerPosition && !scene.hover) {
+          const { x, y: pointerY } = pointerPosition;
+          let selected: ILiquidationMapBar | undefined;
+          const distance = (x - column.edgeX) * column.direction;
+          if (
+            distance >= 0 &&
+            distance <= column.width &&
+            pointerY >= paneTop &&
+            pointerY < paneBottom
+          ) {
+            for (const bar of bars) {
+              if (
+                pointerY >= bar.y &&
+                pointerY < bar.y + bar.slotHeight &&
+                distance <= (barLengths.get(bar) ?? 0)
+              ) {
+                selected = bar;
               }
+            }
+          }
+          if (selected) {
+            const { bucket, y, height } = selected;
+            const length = barLengths.get(selected) ?? 0;
+            const tip = column.edgeX + column.direction * length;
+            if (props.guideColor) {
+              const outline = `${paintIdPrefix}:hoveredOutline`;
+              customPaintStyles[outline] = getPaintStyle(
+                bucket.side === 'long' ? longColor : shortColor,
+                1,
+                { drawStyle: 'stroke', strokeWidth: 1 },
+              );
               commands.push({
-                customPaintId: rowPaintId,
-                height: Math.max(ROW_HEIGHT, rowHeight),
+                customPaintId: outline,
+                height: height + 1,
                 kind: 'rect',
-                paint: 'background',
-                width: column.width,
-                x: column.left,
-                y: rowTop,
+                paint: 'line',
+                width: length + 1,
+                x: Math.min(column.edgeX, tip) - 0.5,
+                y: y - 0.5,
               });
-              if (hasReferencePrice) {
-                const rowCenterY = rowTop + rowHeight / 2;
-                const guideX = column.edgeX + column.direction * GUIDE_INSET;
-                const guidePaintId = `${paintIdPrefix}:guide`;
-                customPaintStyles[guidePaintId] = getPaintStyle(
-                  guideColor,
-                  GUIDE_OPACITY,
-                );
-                const pointsDown = rowCenterY > referenceY;
-                const arrowBaseY = pointsDown
-                  ? rowCenterY - ARROW_LENGTH
-                  : rowCenterY + ARROW_LENGTH;
-                commands.push(
-                  {
-                    customPaintId: guidePaintId,
-                    kind: 'line',
-                    paint: 'line',
-                    x1: guideX,
-                    x2: guideX,
-                    y1: referenceY,
-                    y2: rowCenterY,
-                  },
-                  {
-                    customPaintId: guidePaintId,
-                    kind: 'polygon',
-                    paint: 'line',
-                    points: [
-                      { x: guideX, y: rowCenterY },
-                      { x: guideX - ARROW_HALF_WIDTH, y: arrowBaseY },
-                      { x: guideX + ARROW_HALF_WIDTH, y: arrowBaseY },
-                    ],
-                  },
-                  {
-                    customPaintId: guidePaintId,
-                    cx: guideX,
-                    cy: referenceY,
-                    kind: 'circle',
-                    paint: 'line',
-                    radius: GUIDE_DOT_RADIUS,
-                  },
-                );
-                // The same distance on the other side of the price.
-                const mirrorPrice =
-                  2 * referencePrice - (range.priceLow + range.priceHigh) / 2;
-                const mirrorY =
-                  mirrorPrice > 0
-                    ? getTradingViewNativePriceY(mirrorPrice, priceLayout)
-                    : paneBottom;
-                const shadeTop = clampY(Math.min(mirrorY, referenceY));
-                const shadeBottom = clampY(Math.max(mirrorY, referenceY));
-                if (shadeBottom > shadeTop) {
-                  const shadePaintId = `${paintIdPrefix}:mirrorShade`;
-                  customPaintStyles[shadePaintId] = getPaintStyle(
-                    guideColor,
-                    MIRROR_SHADE_OPACITY,
-                  );
-                  commands.push({
-                    customPaintId: shadePaintId,
-                    height: shadeBottom - shadeTop,
-                    kind: 'rect',
-                    paint: 'background',
-                    width: column.width,
-                    x: column.left,
-                    y: shadeTop,
-                  });
-                }
-                const dashedPaintId = `${paintIdPrefix}:guideDashed`;
-                customPaintStyles[dashedPaintId] = getPaintStyle(
-                  guideColor,
-                  GUIDE_DASHED_OPACITY,
-                  { dash: GUIDE_DASH },
-                );
-                commands.push({
-                  customPaintId: dashedPaintId,
-                  kind: 'line',
-                  paint: 'line',
-                  x1: guideX,
-                  x2: guideX,
-                  y1: referenceY,
-                  y2: clampY(mirrorY),
-                });
-                if (mirrorY >= paneTop && mirrorY <= paneBottom) {
-                  commands.push({
-                    customPaintId: dashedPaintId,
-                    kind: 'line',
-                    paint: 'line',
-                    x1: column.left,
-                    x2: column.left + column.width,
-                    y1: mirrorY,
-                    y2: mirrorY,
-                  });
-                }
-              }
             }
             scene.hover = {
-              ...range,
-              anchor: { x: pointer.x, y: pointer.y },
+              // Stable across rows even when adjacent bars have different lengths.
+              anchor: {
+                x: column.edgeX + column.direction * column.width,
+                y: y + height / 2,
+              },
+              bucket,
               componentId: map.id,
               groupIndex: activeGroupIndex,
+              priceLow: bucket.priceLow,
+              priceHigh: bucket.priceHigh,
               referencePrice,
               side,
+              pane: {
+                top: paneTop,
+                bottom: paneBottom,
+                left: plotLeft,
+                right: plotLeft + plotWidth,
+                priceY: hasReferencePrice ? referenceY : undefined,
+              },
             };
           }
         }

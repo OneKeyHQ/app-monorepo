@@ -438,10 +438,10 @@ function HistoryHero({
   }, []);
   const isSingle = hero.rows.length === 1;
   if (!hero.rows.length) {
-    // Nothing it moved could be read, as on the confirm page (result card 4).
+    // Nothing it moved could be read, said as quietly as on the confirm page (result card 4).
     return (
       <YStack pb={heroPb}>
-        <SizableText size="$heading2xl">
+        <SizableText size="$bodyLg" color="$textSubdued">
           {intl.formatMessage({
             id: ETranslations.tx_confirm_no_asset_changes__title,
           })}

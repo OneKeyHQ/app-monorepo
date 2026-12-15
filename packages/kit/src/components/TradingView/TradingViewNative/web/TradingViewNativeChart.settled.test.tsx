@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 
 import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -42,10 +42,12 @@ jest.mock('@onekeyhq/components', () => ({
 jest.mock('./drawTradingViewNativeCanvasChart', () => ({
   drawTradingViewNativeCanvasChart: ({
     chartDrawings,
+    liquidationMapPointer,
     points,
     subIndicatorPanes,
   }: {
     chartDrawings?: { id: string }[];
+    liquidationMapPointer: { x: number; y: number } | null;
     points: unknown[];
     subIndicatorPanes: IPanes;
   }) => {
@@ -53,6 +55,19 @@ jest.mock('./drawTradingViewNativeCanvasChart', () => ({
       candles: points.length,
       drawings: chartDrawings?.map(({ id }) => id),
       panes: subIndicatorPanes.map(({ instanceId }) => instanceId),
+    };
+    return {
+      liquidationMapHover: liquidationMapPointer
+        ? { anchor: liquidationMapPointer, componentId: 'map' }
+        : undefined,
+      referenceLineHitRegions: [
+        {
+          id: 'order',
+          action: 'cancel',
+          price: 100,
+          rect: { x: 10, y: 10, width: 20, height: 20 },
+        },
+      ],
     };
   },
 }));
@@ -70,9 +85,6 @@ jest.mock('./TradingViewNativeNavigationControls', () => ({
 }));
 jest.mock('./TradingViewNativePriceScaleControls', () => ({
   TradingViewNativePriceScaleControls: () => null,
-}));
-jest.mock('./TradingViewNativeSubIndicatorPriceAxis', () => ({
-  TradingViewNativeSubIndicatorPriceAxis: () => null,
 }));
 jest.mock('./useOneKeyWatermarkImage', () => ({
   useOneKeyWatermarkImage: () => null,
@@ -193,6 +205,72 @@ describe('when the web chart is settled', () => {
     jest.restoreAllMocks();
     globalThis.ResizeObserver = ResizeObserver;
   });
+
+  it.each(['time axis', 'indicator axis', 'reference line'])(
+    'clears the liquidation hover when the pointer moves to the %s',
+    async (control) => {
+      jest.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      jest
+        .spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect')
+        .mockReturnValue({
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          width: 800,
+          right: 800,
+          height: 600,
+          bottom: 600,
+          toJSON: () => ({}),
+        });
+      const onHover = jest.fn();
+      const { getByTestId } = await renderChart({
+        testID: 'chart',
+        chartComponents: [
+          {
+            id: 'map',
+            type: 'liquidationMap',
+            props: { groups: [], longColor: 'red', shortColor: 'green' },
+          },
+        ],
+        onLiquidationMapHover: onHover,
+        onReferenceLineAction: jest.fn(),
+      });
+      const canvas = getByTestId('chart');
+      const move = (x: number, y: number) =>
+        fireEvent(
+          canvas,
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            clientX: x,
+            clientY: y,
+          }),
+        );
+      move(600, 100);
+      act(() => jest.advanceTimersByTime(32));
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ componentId: 'map' }),
+      );
+      if (control === 'reference line') {
+        move(20, 20);
+      } else {
+        fireEvent.pointerOver(
+          getByTestId(
+            control === 'time axis'
+              ? 'chart-time-axis-interaction'
+              : 'chart-indicator-price-axis-macd',
+          ),
+        );
+      }
+      act(() => jest.advanceTimersByTime(32));
+      expect(onHover).toHaveBeenLastCalledWith(null);
+      move(600, 100);
+      act(() => jest.advanceTimersByTime(32));
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ componentId: 'map' }),
+      );
+    },
+  );
 
   it.each([
     ['drawings', [SAVED_PANES, SAVED_DRAWINGS]],

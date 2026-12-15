@@ -1,5 +1,5 @@
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
-index 12b21d4..605326a 100644
+index a80476e..12ac19d 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/validation.js
 @@ -180,7 +180,11 @@ const TEXT_STYLE_KEYS_BY_ROW_TYPE = {
@@ -26,7 +26,7 @@ index 12b21d4..605326a 100644
    }
    if (row.type === 'sectionHeader') {
      const sectionStyle = style;
-@@ -725,9 +733,11 @@ function assertTrailingAccessories(accessories, path) {
+@@ -740,9 +748,11 @@ function assertTrailingAccessories(accessories, path) {
    accessories?.forEach((accessory, index) => {
      const accessoryPath = `${path}[${index}]`;
      if (accessory.kind === 'button') {
@@ -39,7 +39,7 @@ index 12b21d4..605326a 100644
        if (accessory.disabled !== undefined && typeof accessory.disabled !== 'boolean') fail(`${accessoryPath}.disabled`, 'must be boolean');
        for (const field of ['textColor', 'backgroundColor', 'pressedBackgroundColor', 'hoverBackgroundColor', 'focusRingColor']) {
          const value = accessory[field];
-@@ -876,6 +886,22 @@ function assertIdentityExtras(row, path) {
+@@ -900,6 +910,22 @@ function assertIdentityExtras(row, path) {
      if (titleIcon.accessibilityLabel !== undefined && typeof titleIcon.accessibilityLabel !== 'string') fail(`${iconPath}.accessibilityLabel`, 'must be a string');
      if (titleIcon.hoverActionKey !== undefined) assertKey(titleIcon.hoverActionKey, `${iconPath}.hoverActionKey`);
    }
@@ -62,7 +62,7 @@ index 12b21d4..605326a 100644
    if (row.titleImage !== undefined) {
      const imagePath = `${path}.titleImage`;
      const descriptor = protocolObject(row.titleImage, imagePath);
-@@ -1402,7 +1428,7 @@ function assertSnapshotContract(snapshot) {
+@@ -1426,7 +1452,7 @@ function assertSnapshotContract(snapshot) {
  const COMMON_ROW_FIELDS = ['height', 'heightRounding', 'testID', 'opacity', 'backgroundColor', 'backgroundFullWidth', 'pressDisabled', 'key', 'revision', 'sectionKey', 'groupId', 'groupPosition', 'size', 'density', 'disabled', 'selected', 'accessibilityLabel', 'separator', 'type', 'style'];
  const CONTENT_ROW_FIELDS = [...COMMON_ROW_FIELDS, 'contextMenu'];
  const ROW_FIELDS = {
@@ -71,7 +71,7 @@ index 12b21d4..605326a 100644
    walletGroup: [...COMMON_ROW_FIELDS, 'parent', 'children', 'draggable'],
    rail: [...CONTENT_ROW_FIELDS, 'visual', 'title', 'status', 'badge', 'draggable'],
    activity: [...CONTENT_ROW_FIELDS, 'leading', 'hideLeading', 'secondaryLeading', 'title', 'description', 'status', 'primaryAmount', 'secondaryAmount', 'amounts', 'badges', 'presentation', 'fee', 'descriptionActionKey', 'descriptionActionStart', 'footerActions'],
-@@ -1639,12 +1665,15 @@ function isAllowedImageUri(value) {
+@@ -1663,12 +1689,15 @@ function isAllowedImageUri(value) {
  }
  const IMAGE_FIELDS = ['uri', 'width', 'height', 'headers', 'contentFit', 'cachePolicy', 'autoplay', 'optimizeTos', 'overscan', 'loadingStrategy', 'fallbackUri', 'fallbackUris', 'retryTimes'];
  const ICON_FIELDS = ['name', 'tintColor', 'backgroundColor', 'size', 'accessibilityLabel', 'hoverActionKey'];
@@ -89,7 +89,7 @@ index 12b21d4..605326a 100644
    icon: ['kind', 'name', 'tintColor', 'buttonStyle', 'disabled', 'actionKey', 'testID', 'hoverActionKey', 'accessibilityLabel'],
    checkbox: ['kind', 'state', 'disabled', 'loading', 'target', 'actionKey'],
    radio: ['kind', 'checked', 'disabled', 'actionKey'],
-@@ -1873,7 +1902,9 @@ function sanitizeDecoration(value, field) {
+@@ -1898,7 +1927,9 @@ function sanitizeDecoration(value, field) {
    if (['leading', 'visual', 'secondaryLeading'].includes(field)) {
      if (next.kind === 'image' && !next.image) return {
        kind: 'token',
@@ -101,7 +101,7 @@ index 12b21d4..605326a 100644
      if (next.kind === 'stackedImages' && (!Array.isArray(next.images) || next.images.length < 2)) return {
        kind: 'token'
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
-index e68848d..6f42867 100644
+index 6891581..c261ee4 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/module/web/NativeListWebEngine.js
 @@ -432,7 +432,9 @@ export function webMarketImageBindDeltaForPatches(patches) {
@@ -115,7 +115,7 @@ index e68848d..6f42867 100644
  
  [data-native-list-selector="walletSidebar"] .ok-native-list-title{max-width:100%;min-width:0}
  .ok-native-list-root{--nl-bg:#f7f7f7;--nl-row:#fff;--nl-selected:#eaf2ff;--nl-pressed:#e8e8e8;--nl-hover:#e8e8e8;--nl-subdued:#f9f9f9;--nl-strong:#0000000f;--nl-primary:#111;--nl-secondary:#6b7280;--nl-disabled:#8d8d8d;--nl-icon:#111;--nl-icon-subdued:#8d8d8d;--nl-separator:#e5e7eb;--nl-accent:#2f6bff;--nl-positive:#15803d;--nl-negative:#dc2626;--nl-critical:#feecec;--nl-inverse:#202020;--nl-inverse-text:#fcfcfc;--nl-info:#0d74ce;position:absolute;inset:0;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--nl-bg);color:var(--nl-primary);font-synthesis:none;font-family:var(--nl-font-regular)}
-@@ -875,6 +877,12 @@ function createVisual(context, visual, selectorPresentation) {
+@@ -885,6 +887,12 @@ function createVisual(context, visual, selectorPresentation) {
        frame.querySelector('.ok-native-list-visual-fallback:not(.ok-native-list-visual-corner)')?.remove();
        const fallback = createElement(context.document, 'span', 'ok-native-list-visual-fallback', fallbackIcon ? undefined : 'fallbackText' in visual ? visual.fallbackText ?? '' : '');
        if ('fallbackTextColor' in visual && visual.fallbackTextColor && !fallbackIcon) fallback.style.color = visual.fallbackTextColor;
@@ -128,7 +128,7 @@ index e68848d..6f42867 100644
        if (fallbackIcon) {
          applySelectorIcon(fallback, fallbackIcon.name);
          if (fallbackIcon.tintColor) fallback.style.color = fallbackIcon.tintColor;
-@@ -888,7 +896,10 @@ function createVisual(context, visual, selectorPresentation) {
+@@ -898,7 +906,10 @@ function createVisual(context, visual, selectorPresentation) {
            }
          }
        }
@@ -140,7 +140,7 @@ index e68848d..6f42867 100644
        frame.prepend(fallback);
      };
      if (image) image.addEventListener('error', showFallback, {
-@@ -1048,6 +1059,8 @@ function createAccessory(context, rowKey, accessory, slot, rowDisabled) {
+@@ -1058,6 +1069,8 @@ function createAccessory(context, rowKey, accessory, slot, rowDisabled) {
      setData(element, 'testid', accessory.testID);
      setData(element, 'nativeListAction', accessory.actionKey);
      markActionAnchorSource(element, 'trailingAccessory', slot);
@@ -149,7 +149,7 @@ index e68848d..6f42867 100644
      if (accessory.textColor) element.style.setProperty('--nl-button-text', accessory.textColor);
      if (accessory.backgroundColor) element.style.setProperty('--nl-button-bg', accessory.backgroundColor);
      if (accessory.pressedBackgroundColor) element.style.setProperty('--nl-button-pressed', accessory.pressedBackgroundColor);
-@@ -1725,6 +1738,68 @@ export class NativeListWebEngine {
+@@ -1741,6 +1754,68 @@ export class NativeListWebEngine {
        };
        this.applyStructuralFooterVisual(0);
      }
@@ -218,7 +218,7 @@ index e68848d..6f42867 100644
      this.setSnapshot(next);
      const newHeight = this.layout.contentHeight;
      this.structuralTargetHeight = newHeight;
-@@ -1800,15 +1875,160 @@ export class NativeListWebEngine {
+@@ -1816,15 +1891,160 @@ export class NativeListWebEngine {
        if (previousTop === undefined || typeof element.animate !== 'function') return;
        const offset = previousTop - element.getBoundingClientRect().top;
        if (Math.abs(offset) < 0.5) return;
@@ -387,7 +387,7 @@ index e68848d..6f42867 100644
      const startedAt = this.document.defaultView?.performance.now() ?? Date.now();
      const revision = this.structuralRevision;
      const finish = () => {
-@@ -3998,4 +4218,77 @@ export class NativeListWebEngine {
+@@ -4018,4 +4238,77 @@ export class NativeListWebEngine {
  export function applyRowStyle(body, row) {
    applyRowContainerStyle(body, row);
  }
@@ -600,7 +600,7 @@ index 3a11bd5..30a2b60 100644
      const targets = body.querySelectorAll(':scope > .ok-native-list-flex');
      targets.forEach(column => {
 diff --git a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
-index 5ac1c62..82f5971 100644
+index 4389bb1..34a8170 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/lib/typescript/src/models.d.ts
 @@ -116,6 +116,10 @@ type TemplateBoxStyle<T extends keyof typeof ROW_BOX_STYLE_KEYS_BY_TYPE> = Pick<
@@ -614,7 +614,7 @@ index 5ac1c62..82f5971 100644
      title?: NativeListTextStyle;
      subtitle?: NativeListTextStyle;
      tertiary?: NativeListTextStyle;
-@@ -266,6 +270,10 @@ type VisualWithImage = Readonly<{
+@@ -270,6 +274,10 @@ type VisualWithImage = Readonly<{
      image?: ImageSource;
      fallbackText?: string;
      fallbackTextColor?: string;
@@ -625,7 +625,7 @@ index 5ac1c62..82f5971 100644
      backgroundColor?: string;
      shape?: 'circle' | 'rounded' | 'square';
      cornerIcon?: Readonly<{
-@@ -328,6 +336,8 @@ export type TrailingAccessory = Readonly<{
+@@ -332,6 +340,8 @@ export type TrailingAccessory = Readonly<{
      label: string;
      actionKey: string;
      disabled?: boolean;
@@ -634,7 +634,7 @@ index 5ac1c62..82f5971 100644
      testID?: string;
      accessibilityLabel?: string;
      textColor?: string;
-@@ -498,6 +508,11 @@ export type IdentityRow = ContentRowBase & Readonly<{
+@@ -509,6 +519,11 @@ export type IdentityRow = ContentRowBase & Readonly<{
          hoverActionKey?: string;
      }>;
      subtitle?: string;
@@ -647,7 +647,7 @@ index 5ac1c62..82f5971 100644
      tertiaryTone?: 'secondary' | 'info';
      titleLines?: 1 | 2;
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/models.ts b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
-index a88a789..f0453b2 100644
+index 5c9d3c0..119f32a 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/models.ts
 @@ -212,6 +212,10 @@ export type IdentityRowStyle = TemplateBoxStyle<'identity'> &
@@ -661,7 +661,7 @@ index a88a789..f0453b2 100644
      title?: NativeListTextStyle;
      subtitle?: NativeListTextStyle;
      tertiary?: NativeListTextStyle;
-@@ -386,6 +390,10 @@ type VisualWithImage = Readonly<{
+@@ -390,6 +394,10 @@ type VisualWithImage = Readonly<{
    image?: ImageSource;
    fallbackText?: string;
    fallbackTextColor?: string;
@@ -672,7 +672,7 @@ index a88a789..f0453b2 100644
    backgroundColor?: string;
    shape?: 'circle' | 'rounded' | 'square';
    cornerIcon?: Readonly<{
-@@ -449,6 +457,9 @@ export type TrailingAccessory =
+@@ -453,6 +461,9 @@ export type TrailingAccessory =
        label: string;
        actionKey: string;
        disabled?: boolean;
@@ -682,7 +682,7 @@ index a88a789..f0453b2 100644
        testID?: string;
        accessibilityLabel?: string;
        textColor?: string;
-@@ -621,6 +632,11 @@ export type IdentityRow = ContentRowBase &
+@@ -632,6 +643,11 @@ export type IdentityRow = ContentRowBase &
        hoverActionKey?: string;
      }>;
      subtitle?: string;
@@ -695,10 +695,10 @@ index a88a789..f0453b2 100644
      tertiaryTone?: 'secondary' | 'info';
      titleLines?: 1 | 2;
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-index b8f90e6..a90d592 100644
+index 7e329e3..ff114f5 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/validation.ts
-@@ -282,7 +282,14 @@ const TEXT_STYLE_KEYS_BY_ROW_TYPE: Readonly<
+@@ -283,7 +283,14 @@ const TEXT_STYLE_KEYS_BY_ROW_TYPE: Readonly<
  const EXTRA_STYLE_KEYS_BY_ROW_TYPE: Readonly<
    Partial<Record<RowModel['type'], readonly string[]>>
  > = {
@@ -714,7 +714,7 @@ index b8f90e6..a90d592 100644
    market: [
      'titleBadgeLayout',
      'contentTrailingGap',
-@@ -581,6 +588,20 @@ function assertRowStyle(row: RowModel, path: string): void {
+@@ -582,6 +589,20 @@ function assertRowStyle(row: RowModel, path: string): void {
        trailingDirection !== 'vertical'
      )
        fail(`${path}.style.trailingDirection`, 'must be horizontal or vertical');
@@ -735,7 +735,7 @@ index b8f90e6..a90d592 100644
    }
    if (row.type === 'sectionHeader') {
      const sectionStyle = style as Extract<
-@@ -1429,6 +1450,8 @@ function assertTrailingAccessories(
+@@ -1470,6 +1491,8 @@ function assertTrailingAccessories(
            'label',
            'actionKey',
            'disabled',
@@ -744,7 +744,7 @@ index b8f90e6..a90d592 100644
            'testID',
            'accessibilityLabel',
            'textColor',
-@@ -1443,6 +1466,8 @@ function assertTrailingAccessories(
+@@ -1484,6 +1507,8 @@ function assertTrailingAccessories(
        if (typeof accessory.label !== 'string' || !accessory.label.trim())
          fail(`${accessoryPath}.label`, 'must be non-blank');
        assertKey(accessory.actionKey, `${accessoryPath}.actionKey`);
@@ -753,7 +753,7 @@ index b8f90e6..a90d592 100644
        if (
          accessory.disabled !== undefined &&
          typeof accessory.disabled !== 'boolean'
-@@ -1749,6 +1774,22 @@ function assertIdentityExtras(
+@@ -1809,6 +1834,22 @@ function assertIdentityExtras(
      if (titleIcon.hoverActionKey !== undefined)
        assertKey(titleIcon.hoverActionKey, `${iconPath}.hoverActionKey`);
    }
@@ -776,7 +776,7 @@ index b8f90e6..a90d592 100644
    if (row.titleImage !== undefined) {
      const imagePath = `${path}.titleImage`;
      const descriptor = protocolObject(row.titleImage, imagePath);
-@@ -2813,6 +2854,7 @@ const ROW_FIELDS: Readonly<Record<string, readonly string[]>> = {
+@@ -2873,6 +2914,7 @@ const ROW_FIELDS: Readonly<Record<string, readonly string[]>> = {
      'titleActionKey',
      'titleActionOnHover',
      'subtitleSegments',
@@ -784,7 +784,7 @@ index b8f90e6..a90d592 100644
      'presentation',
      'leading',
      'leadingAction',
-@@ -3677,6 +3719,9 @@ const VISUAL_FIELDS = [
+@@ -3737,6 +3779,9 @@ const VISUAL_FIELDS = [
    'fallbackIcon',
    'fallbackText',
    'fallbackTextColor',
@@ -794,7 +794,7 @@ index b8f90e6..a90d592 100644
    'overlays',
    'borderStyle',
    'borderColor',
-@@ -3715,6 +3760,8 @@ const ACCESSORY_FIELDS: Readonly<Record<string, readonly string[]>> = {
+@@ -3775,6 +3820,8 @@ const ACCESSORY_FIELDS: Readonly<Record<string, readonly string[]>> = {
      'label',
      'actionKey',
      'disabled',
@@ -803,7 +803,7 @@ index b8f90e6..a90d592 100644
      'testID',
      'accessibilityLabel',
      'textColor',
-@@ -4345,6 +4392,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
+@@ -4408,6 +4455,9 @@ function sanitizeDecoration(value: unknown, field: string): unknown {
            'fallbackIcon',
            'fallbackText',
            'fallbackTextColor',
@@ -814,7 +814,7 @@ index b8f90e6..a90d592 100644
        };
      if (
 diff --git a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
-index e3f3b27..0f86aac 100644
+index d0e6a5e..5da5949 100644
 --- a/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 +++ b/node_modules/@onekeyfe/react-native-native-list/src/web/NativeListWebEngine.ts
 @@ -839,7 +839,9 @@ export function webMarketImageBindDeltaForPatches(
@@ -828,7 +828,7 @@ index e3f3b27..0f86aac 100644
  
  [data-native-list-selector="walletSidebar"] .ok-native-list-title{max-width:100%;min-width:0}
  .ok-native-list-root{--nl-bg:#f7f7f7;--nl-row:#fff;--nl-selected:#eaf2ff;--nl-pressed:#e8e8e8;--nl-hover:#e8e8e8;--nl-subdued:#f9f9f9;--nl-strong:#0000000f;--nl-primary:#111;--nl-secondary:#6b7280;--nl-disabled:#8d8d8d;--nl-icon:#111;--nl-icon-subdued:#8d8d8d;--nl-separator:#e5e7eb;--nl-accent:#2f6bff;--nl-positive:#15803d;--nl-negative:#dc2626;--nl-critical:#feecec;--nl-inverse:#202020;--nl-inverse-text:#fcfcfc;--nl-info:#0d74ce;position:absolute;inset:0;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--nl-bg);color:var(--nl-primary);font-synthesis:none;font-family:var(--nl-font-regular)}
-@@ -1447,6 +1449,16 @@ function createVisual(
+@@ -1457,6 +1459,16 @@ function createVisual(
          !fallbackIcon
        )
          fallback.style.color = visual.fallbackTextColor;
@@ -845,7 +845,7 @@ index e3f3b27..0f86aac 100644
        if (fallbackIcon) {
          applySelectorIcon(fallback, fallbackIcon.name);
          if (fallbackIcon.tintColor)
-@@ -1461,10 +1473,15 @@ function createVisual(
+@@ -1471,10 +1483,15 @@ function createVisual(
            }
          }
        }
@@ -861,7 +861,7 @@ index e3f3b27..0f86aac 100644
            'var(--nl-image-fallback-background, transparent)';
        frame.prepend(fallback);
      };
-@@ -1767,6 +1784,9 @@ function createAccessory(
+@@ -1777,6 +1794,9 @@ function createAccessory(
      setData(element, 'testid', accessory.testID);
      setData(element, 'nativeListAction', accessory.actionKey);
      markActionAnchorSource(element, 'trailingAccessory', slot);
@@ -871,7 +871,7 @@ index e3f3b27..0f86aac 100644
      if (accessory.textColor)
        element.style.setProperty('--nl-button-text', accessory.textColor);
      if (accessory.backgroundColor)
-@@ -2866,6 +2886,68 @@ export class NativeListWebEngine {
+@@ -2883,6 +2903,68 @@ export class NativeListWebEngine {
        };
        this.applyStructuralFooterVisual(0);
      }
@@ -940,7 +940,7 @@ index e3f3b27..0f86aac 100644
      this.setSnapshot(next);
      const newHeight = this.layout.contentHeight;
      this.structuralTargetHeight = newHeight;
-@@ -2986,16 +3068,164 @@ export class NativeListWebEngine {
+@@ -3003,16 +3085,164 @@ export class NativeListWebEngine {
          return;
        const offset = previousTop - element.getBoundingClientRect().top;
        if (Math.abs(offset) < 0.5) return;
@@ -1108,7 +1108,7 @@ index e3f3b27..0f86aac 100644
      const startedAt =
        this.document.defaultView?.performance.now() ?? Date.now();
      const revision = this.structuralRevision;
-@@ -6338,3 +6568,92 @@ export class NativeListWebEngine {
+@@ -6367,3 +6597,92 @@ export class NativeListWebEngine {
  export function applyRowStyle(body: HTMLElement, row: RowModel): void {
    applyRowContainerStyle(body, row);
  }
