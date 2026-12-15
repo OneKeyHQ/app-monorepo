@@ -12,11 +12,16 @@ on:
       skip_non_default_branch:
         type: boolean
         default: false
+      allow_mobile_upgrade_test:
+        type: boolean
+        default: false
     outputs:
       sha:
         value: ${{ jobs.resolve.outputs.sha }}
       branch:
         value: ${{ jobs.resolve.outputs.branch }}
+      upgrade_test_build_number:
+        value: ${{ jobs.resolve.outputs.upgrade_test_build_number }}
 
 permissions:
   contents: read
@@ -35,6 +40,7 @@ jobs:
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       branch: ${{ steps.resolve.outputs.branch }}
+      upgrade_test_build_number: ${{ steps.resolve.outputs.upgrade_test_build_number }}
     steps:
       - name: Resolve release source
         id: resolve
@@ -44,12 +50,14 @@ jobs:
           INPUT_COMMIT: ${{ inputs.commit }}
           INPUT_BRANCH: ${{ inputs.branch || github.ref_name }}
           SKIP_NON_DEFAULT_BRANCH: ${{ inputs.skip_non_default_branch }}
+          ALLOW_MOBILE_UPGRADE_TEST: ${{ inputs.allow_mobile_upgrade_test }}
         with:
           script: |
             const { eventName, payload, ref, sha, repo } = context;
             const isFullSha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/u.test(value);
             let checkoutSha = process.env.INPUT_CHECKOUT_REF || sha;
             let branch = process.env.INPUT_BRANCH;
+            let upgradeTestBuildNumber;
 
             if (eventName === 'workflow_run') {
               const upstream = payload.workflow_run;
@@ -62,20 +70,35 @@ jobs:
               // Actions expressions compare strings case-insensitively, unlike Git refs.
               const isDefaultBranch = typeof defaultBranch === 'string' &&
                 defaultBranch && upstream.head_branch === defaultBranch;
-              if (!isDefaultBranch && process.env.SKIP_NON_DEFAULT_BRANCH === 'true') return;
-              if (!isDefaultBranch || ref !== `refs/heads/${defaultBranch}`) {
+              const upgradeBranch = !isDefaultBranch &&
+                process.env.ALLOW_MOBILE_UPGRADE_TEST === 'true' &&
+                upstream.event === 'workflow_dispatch' && typeof upstream.head_branch === 'string' &&
+                /^v9906\.17\.2-(20[0-9]{6}(?:0[1-9]|[1-9][0-9]))$/u.exec(upstream.head_branch);
+              if (!isDefaultBranch && !upgradeBranch && process.env.SKIP_NON_DEFAULT_BRANCH === 'true') return;
+              if ((!isDefaultBranch && !upgradeBranch) || typeof defaultBranch !== 'string' ||
+                  !defaultBranch || ref !== `refs/heads/${defaultBranch}`) {
                 throw new Error('Release requires a daily-build run from the default branch.');
               }
-              checkoutSha = upstream.head_sha;
               branch = upstream.head_branch;
-              if (!isFullSha(checkoutSha)) {
+              if (!isFullSha(upstream.head_sha)) {
                 throw new Error('Invalid daily-build head SHA.');
               }
               if (!isFullSha(sha)) {
                 throw new Error('Invalid workflow event SHA.');
               }
 
-              // Use the event SHA as the trust anchor, including on reruns.
+              if (upgradeBranch) {
+                upgradeTestBuildNumber = upgradeBranch[1];
+                const runDate = typeof upstream.created_at === 'string' &&
+                  upstream.created_at.slice(0, 10).replaceAll('-', '');
+                if (runDate !== upgradeTestBuildNumber.slice(0, 8)) {
+                  throw new Error('Mobile upgrade test build number date must match the upstream run UTC date.');
+                }
+              }
+
+              // Upgrade test branches supply a build number only. Build the event commit.
+              // Default-branch releases pin the upstream SHA and check its ancestry.
+              checkoutSha = upgradeBranch ? sha : upstream.head_sha;
               if (checkoutSha !== sha) {
                 let status;
                 try {
@@ -111,3 +134,4 @@ jobs:
             }
             core.setOutput('sha', checkoutSha);
             core.setOutput('branch', branch);
+            if (upgradeTestBuildNumber) core.setOutput('upgrade_test_build_number', upgradeTestBuildNumber);

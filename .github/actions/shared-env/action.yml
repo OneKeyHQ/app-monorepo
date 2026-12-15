@@ -18,6 +18,10 @@ inputs:
     required: false
     default: ''
     description: "Build number from upstream CI (e.g. daily-build). Overrides default 1 when provided."
+  upgrade_test_build_number:
+    required: false
+    default: ''
+    description: "Expected upstream build number for a verified mobile upgrade test."
   build_bundle_version:
     required: false
     default: ''
@@ -157,6 +161,24 @@ runs:
             echo '__WORKFLOW_REF__'
           } >> "$GITHUB_ENV"
         fi
+
+    - name: Prepare mobile upgrade test version
+      if: inputs.upgrade_test_build_number != ''
+      shell: bash
+      env:
+        EXPECTED_BUILD_NUMBER: ${{ inputs.upgrade_test_build_number }}
+      run: |
+        set -euo pipefail
+        if [[ "${WORKFLOW_BUILD_NUMBER:-}" != "$EXPECTED_BUILD_NUMBER" ]]; then
+          echo "::error::Mobile upgrade test branch must match the upstream build number."
+          exit 1
+        fi
+        if [[ "${ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:-false}" != false ]]; then
+          echo "::error::Mobile upgrade tests require GPG verification."
+          exit 1
+        fi
+        awk '!/^VERSION=/ { print } END { print "VERSION=9906.17.2" }' .env.version > .env.version.tmp
+        mv .env.version.tmp .env.version
 
     - name: Dotenv Action
       id: dotenv

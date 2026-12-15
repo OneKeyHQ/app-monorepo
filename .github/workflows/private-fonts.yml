@@ -72,6 +72,8 @@ jobs:
         id: download
         if: steps.config.outcome == 'success' && steps.config.outputs.enabled == 'true'
         continue-on-error: ${{ inputs.daily_staging }}
+        # Four downloads, each with up to 90s of retries plus one final 30s transfer.
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -88,7 +90,8 @@ jobs:
             sha="$(jq -r --arg s "$slot" '.files[$s].sha256' "$LOCK")"
             # Only font files under fonts/ may be read from the private repo.
             [[ "$file" =~ ^fonts/[A-Za-z0-9._-]+\.ttf$ && "$file" != *..* ]] || { echo "::error::invalid font path for $slot"; exit 1; }
-            curl -fsSL --retry 3 --retry-all-errors -H "Authorization: Bearer ${GH_TOKEN}" \
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 30 --retry-max-time 90 \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github.raw+json" -o "$dir/$slot.ttf" \
               "https://api.github.com/repos/OneKeyHQ/app-private-fonts/contents/${file}?ref=${commit}"
             actual="$(sha256sum "$dir/$slot.ttf" | cut -d' ' -f1)"

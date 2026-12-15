@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
+const { createDecipheriv } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -45,6 +46,8 @@ const dailySha = 'd'.repeat(40);
 const branch = 'feature/$USER`value`;quote"';
 const repo = { owner: 'OneKeyHQ', repo: 'app-monorepo' };
 const dailyRunId = 456;
+const upgradeBuildNumber = '2026110904';
+const upgradeBranch = `v9906.17.2-${upgradeBuildNumber}`;
 const dailyEvent = {
   eventName: 'workflow_run',
   repo,
@@ -63,6 +66,17 @@ const dailyEvent = {
     },
   },
 };
+
+function upgradeEvent(overrides = {}) {
+  const context = structuredClone(dailyEvent);
+  Object.assign(context.payload.workflow_run, {
+    event: 'workflow_dispatch',
+    created_at: '2026-11-09T11:00:00Z',
+    head_branch: upgradeBranch,
+    ...overrides,
+  });
+  return context;
+}
 
 function condition(job, context) {
   const value = job.if?.replace(/^\$\{\{\s*|\s*\}\}$/gu, '') ?? 'true';
@@ -288,6 +302,7 @@ function resolveSource(
     inputBranch = branch,
     status = 'ahead',
     skipNonDefault = false,
+    allowMobileUpgradeTest = false,
   } = {},
 ) {
   const sourceJob = sourceWorkflow.jobs.resolve;
@@ -316,6 +331,7 @@ function resolveSource(
           INPUT_COMMIT: commit,
           INPUT_BRANCH: inputBranch,
           SKIP_NON_DEFAULT_BRANCH: String(skipNonDefault),
+          ALLOW_MOBILE_UPGRADE_TEST: String(allowMobileUpgradeTest),
         },
       },
     },
@@ -418,7 +434,12 @@ test('Web jobs consume one verified checkout SHA and omit the deprecated Shared 
     INPUT_COMMIT: expression('inputs.commit'),
     INPUT_BRANCH: expression('inputs.branch || github.ref_name'),
     SKIP_NON_DEFAULT_BRANCH: expression('inputs.skip_non_default_branch'),
+    ALLOW_MOBILE_UPGRADE_TEST: expression('inputs.allow_mobile_upgrade_test'),
   });
+  assert.equal(
+    sourceWorkflow.on.workflow_call.inputs.allow_mobile_upgrade_test.default,
+    false,
+  );
   assert.equal(
     sourceJob.if.replace(/\s+/gu, ' '),
     expression(
@@ -511,6 +532,20 @@ test('only daily font staging tolerates step failures and only a successful uplo
   const config = step(fetchFonts, 'Check configuration');
   const download = step(fetchFonts, 'Download and encrypt private fonts');
   const upload = step(fetchFonts, 'Upload encrypted fonts');
+  const curl = download.run.split('curl -fsSL')[1];
+  const flag = (name) =>
+    Number(curl.match(new RegExp(`--${name} (\\d+)`, 'u'))?.[1]);
+  assert.equal(flag('retry'), 3);
+  assert.match(curl, /--retry-all-errors/u);
+  const connect = flag('connect-timeout');
+  const transfer = flag('max-time');
+  const retry = flag('retry-max-time');
+  const stepBudget = download['timeout-minutes'] * 60;
+  assert.ok(connect > 0 && connect < transfer && transfer < retry);
+  assert.ok(fontSlots.length * (retry + transfer) < stepBudget);
+  assert.ok(
+    download['timeout-minutes'] < (fetchFonts['timeout-minutes'] ?? 360),
+  );
   for (const operation of [checkout, config, download, upload]) {
     assert.equal(
       operation['continue-on-error'],
@@ -588,6 +623,11 @@ for (const name of mobileWorkflows) {
     assert.ok(release.on.workflow_run.workflows.includes('daily-build-dev'));
     assert.ok(Object.hasOwn(release.on, 'workflow_dispatch'));
     assert.deepEqual(build.needs, ['source', 'fonts', 'private-fonts']);
+    assert.equal(source.with.allow_mobile_upgrade_test, true);
+    assert.equal(
+      step(build, 'Run Shared Env Setup').with.upgrade_test_build_number,
+      expression('needs.source.outputs.upgrade_test_build_number'),
+    );
     assert.equal(local.uses, './.github/workflows/private-fonts.yml');
     assert.equal(local.with, undefined);
 
@@ -595,8 +635,16 @@ for (const name of mobileWorkflows) {
     const upstream = event.workflow_run;
     for (const [eventName, overrides, useSource, useLocal] of [
       ['workflow_run', {}, true, false],
+      ['workflow_run', upgradeEvent().payload.workflow_run, true, false],
+      [
+        'workflow_run',
+        { head_branch: upgradeBranch, event: 'push' },
+        false,
+        false,
+      ],
       ['workflow_run', { head_branch: 'feature' }, false, false],
       ['workflow_run', { conclusion: 'failure' }, false, false],
+      ['workflow_run', { conclusion: 'cancelled' }, false, false],
       [
         'workflow_run',
         { head_repository: { full_name: 'fork/app-monorepo' } },
@@ -631,7 +679,12 @@ for (const name of mobileWorkflows) {
             ? { ...event, workflow_run: { ...upstream, ...overrides } }
             : {},
       };
-      assert.equal(Boolean(condition(source, { github })), useSource);
+      const startsWith = (value, prefix) =>
+        value.toLowerCase().startsWith(prefix.toLowerCase());
+      assert.equal(
+        Boolean(condition(source, { github, startsWith })),
+        useSource,
+      );
       assert.equal(Boolean(condition(local, { github })), useLocal);
     }
 
@@ -672,9 +725,11 @@ for (const name of mobileWorkflows) {
 
 for (const [operation, exitCode] of [
   ['curl', 22],
+  ['curl', 28],
   ['node', 42],
+  [null, 0],
 ]) {
-  test(`private font staging produces no artifact after ${operation} fails`, (t) => {
+  test(`private font download ${operation ? `fails closed after ${operation} exits ${exitCode}` : 'encrypts and exports a complete artifact'}`, (t) => {
     const mocks = `
       jq() {
         if [[ "$*" == *commit* ]]; then
@@ -687,21 +742,58 @@ for (const [operation, exitCode] of [
           return 2
         fi
       }
-      curl() { printf 'font fixture' > "\${@: -2:1}"; }
+      curl() {
+        printf 'font fixture' > "\${@: -2:1}"
+        return ${operation === 'curl' ? exitCode : 0}
+      }
       sha256sum() { echo '${'a'.repeat(64)}'; }
-      ${operation}() { return ${exitCode}; }
+      ${operation === 'node' ? `node() { return ${exitCode}; }` : ''}
     `;
+    const cwd = fixture(t);
     const result = run(
-      fixture(t),
+      cwd,
       mocks + step(fetchFonts, 'Download and encrypt private fonts').run,
       {
         FONTS_KEY: '0'.repeat(64),
         GH_TOKEN: 'fixture-token',
         LOCK: fontLockPath,
+        GITHUB_RUN_ID: String(dailyRunId),
+        GITHUB_RUN_ATTEMPT: '1',
       },
     );
     assert.equal(result.status, exitCode, result.log);
-    assert.equal(result.output, '');
+    const artifact = path.join(cwd, 'private-fonts.enc');
+    if (operation) {
+      assert.equal(result.output, '');
+      assert.equal(fs.existsSync(artifact), false);
+    } else {
+      assert.match(
+        result.output,
+        /^artifact=private-fonts-456-1-[a-f0-9]{12}\n$/u,
+      );
+      const blob = fs.readFileSync(artifact);
+      const decrypt = createDecipheriv(
+        'aes-256-gcm',
+        Buffer.alloc(32),
+        blob.subarray(0, 12),
+      );
+      decrypt.setAuthTag(blob.subarray(12, 28));
+      const fonts = JSON.parse(
+        Buffer.concat([
+          decrypt.update(blob.subarray(28)),
+          decrypt.final(),
+        ]).toString(),
+      );
+      const encoded = Buffer.from('font fixture').toString('base64');
+      assert.deepEqual(
+        fonts,
+        Object.fromEntries(fontSlots.map((slot) => [`${slot}.ttf`, encoded])),
+      );
+      assert.equal(
+        fs.existsSync(path.join(cwd, 'onekey-private-fonts')),
+        false,
+      );
+    }
   });
 }
 
@@ -783,6 +875,13 @@ test('all release builds use the shared font selection and keep the private toke
       'PRIVATE_FONTS_ARTIFACT_KEY',
       'PRIVATE_FONTS_TOKEN',
     ]);
+  }
+  for (const { source } of [
+    standaloneWeb,
+    webBundle.jobs,
+    ...bundleWorkflows.map((name) => workflow(name).jobs),
+  ]) {
+    assert.equal(source.with?.allow_mobile_upgrade_test, undefined);
   }
   const builds = [
     {
@@ -1009,7 +1108,9 @@ test('daily source stays pinned when the event commit is newer, identical or a r
   for (const runAttempt of [1, 2]) {
     const context = structuredClone(dailyEvent);
     context.payload.workflow_run.run_attempt = runAttempt;
-    const { task, output, compare } = resolveSource(context);
+    const { task, output, compare } = resolveSource(context, {
+      allowMobileUpgradeTest: true,
+    });
     await task;
     assert.deepEqual(output, { sha: dailySha, branch: 'x' });
     assert.deepEqual(compare, [
@@ -1039,6 +1140,214 @@ test('standalone entry skips a case-only branch mismatch and strict source resol
   const strict = resolveSource(context);
   await assert.rejects(strict.task, /default branch/u);
   assert.deepEqual(strict.output, {});
+});
+
+test('mobile upgrade tests use the event commit and its fonts with no comparison to the test commit', async () => {
+  const context = upgradeEvent();
+  const result = resolveSource(context, { allowMobileUpgradeTest: true });
+  await result.task;
+  assert.deepEqual(result.compare, []);
+  assert.deepEqual(result.output, {
+    sha,
+    branch: upgradeBranch,
+    upgrade_test_build_number: upgradeBuildNumber,
+  });
+  assert.equal(
+    condition(fontPreparation.jobs['daily-fonts'], {
+      github: { event_name: 'workflow_run', sha },
+      inputs: { source_sha: result.output.sha },
+    }),
+    false,
+  );
+  const strict = resolveSource(context);
+  await assert.rejects(strict.task, /default branch/u);
+  const skipped = resolveSource(context, { skipNonDefault: true });
+  await skipped.task;
+  assert.deepEqual(skipped.output, {});
+});
+
+test('mobile upgrade source rejects spoofed or invalid daily runs', async () => {
+  for (const overrides of [
+    { head_branch: 'feature' },
+    { head_branch: upgradeBranch.toUpperCase() },
+    { head_branch: `${upgradeBranch}-extra` },
+    { head_branch: `${upgradeBranch}\n` },
+    { head_branch: `${upgradeBranch.slice(0, -2)}00` },
+    { head_branch: [upgradeBranch] },
+    { event: 'schedule' },
+  ]) {
+    const result = resolveSource(upgradeEvent(overrides), {
+      allowMobileUpgradeTest: true,
+      skipNonDefault: true,
+    });
+    await result.task;
+    assert.deepEqual(result.output, {}, JSON.stringify(overrides));
+    assert.deepEqual(result.compare, []);
+  }
+  for (const [context, diagnostic] of [
+    [
+      upgradeEvent({ created_at: '2026-11-10T00:00:00Z' }),
+      /build number date/u,
+    ],
+    [upgradeEvent({ created_at: undefined }), /build number date/u],
+    [upgradeEvent({ head_sha: 'invalid' }), /head SHA/u],
+    [upgradeEvent({ conclusion: 'failure' }), /successful same-repository/u],
+    [upgradeEvent({ conclusion: 'cancelled' }), /successful same-repository/u],
+    [
+      upgradeEvent({ head_repository: { full_name: 'fork/app-monorepo' } }),
+      /successful same-repository/u,
+    ],
+    [
+      upgradeEvent({ path: '.github/workflows/daily-build-dev.yml' }),
+      /successful same-repository/u,
+    ],
+    [{ ...upgradeEvent(), ref: 'refs/heads/other' }, /default branch/u],
+    [{ ...upgradeEvent(), sha: '' }, /event SHA/u],
+  ]) {
+    const result = resolveSource(context, { allowMobileUpgradeTest: true });
+    await assert.rejects(result.task, diagnostic);
+    assert.deepEqual(result.output, {});
+    assert.deepEqual(result.compare, []);
+  }
+});
+
+test('mobile upgrade version reaches Expo and native configuration only with matching upstream parameters', (t) => {
+  const shared = YAML.parse(
+    fs.readFileSync(
+      path.join(__dirname, '../actions/shared-env/action.yml'),
+      'utf8',
+    ),
+  ).runs;
+  const prepareUpgrade = step(shared, 'Prepare mobile upgrade test version');
+  const dotenv = step(shared, 'Dotenv Action');
+  assert.ok(
+    shared.steps.indexOf(prepareUpgrade) < shared.steps.indexOf(dotenv),
+  );
+  const loadParams = step(shared, 'Load workflow parameters');
+  assert.ok(
+    shared.steps.indexOf(loadParams) < shared.steps.indexOf(prepareUpgrade),
+  );
+  assert.equal(
+    condition(prepareUpgrade, { inputs: { upgrade_test_build_number: '' } }),
+    false,
+  );
+  assert.equal(
+    condition(prepareUpgrade, {
+      inputs: { upgrade_test_build_number: upgradeBuildNumber },
+    }),
+    true,
+  );
+  const cwd = fixture(t);
+  const envFile = path.join(cwd, dotenv.with.path);
+  const versionFile = 'VERSION=6.9.0\nBUNDLE_VERSION=1\n';
+  fs.writeFileSync(envFile, versionFile);
+  const expected = { EXPECTED_BUILD_NUMBER: upgradeBuildNumber };
+  const upstreamEnv = (params) => {
+    write(cwd, 'workflow-params/params.env', params);
+    return assignments(
+      success(
+        cwd,
+        loadParams.run
+          .replaceAll(expression('runner.temp'), cwd)
+          .replaceAll(
+            expression('github.event.workflow_run.id'),
+            String(dailyRunId),
+          ),
+      ).env,
+    );
+  };
+  for (const [params, diagnostic] of [
+    ['', /match the upstream build number/u],
+    ['WORKFLOW_BUILD_NUMBER=2026110905\n', /match the upstream build number/u],
+    [
+      `WORKFLOW_BUILD_NUMBER=${upgradeBuildNumber}\nONEKEY_ALLOW_SKIP_GPG_VERIFICATION=true\n`,
+      /require GPG verification/u,
+    ],
+  ]) {
+    const result = run(cwd, prepareUpgrade.run, {
+      ...expected,
+      ...upstreamEnv(params),
+    });
+    assert.equal(result.status, 1, result.log);
+    assert.match(result.log, diagnostic);
+    assert.equal(fs.readFileSync(envFile, 'utf8'), versionFile);
+  }
+
+  const params = upstreamEnv(
+    `WORKFLOW_BUILD_NUMBER=${upgradeBuildNumber}\nWORKFLOW_BUNDLE_VERSION=123456\nONEKEY_ALLOW_SKIP_GPG_VERIFICATION=false\n`,
+  );
+  success(cwd, prepareUpgrade.run, { ...expected, ...params });
+  assert.equal(
+    fs.readFileSync(envFile, 'utf8'),
+    'BUNDLE_VERSION=1\nVERSION=9906.17.2\n',
+  );
+  const setupEnv = step(shared, 'Setup ENV');
+  const sourceEnv = assignments(
+    success(
+      cwd,
+      setupEnv.run
+        .replaceAll(
+          expression('steps.dotenv.outputs.version'),
+          assignments(fs.readFileSync(envFile, 'utf8')).VERSION,
+        )
+        .replaceAll(expression('github.sha'), sha)
+        .replaceAll(expression('github.ref'), 'refs/heads/x'),
+      {
+        ...params,
+        SOURCE_SHA: sha,
+        SOURCE_REF_NAME: upgradeBranch,
+      },
+    ).env,
+  );
+  const buildNumber = step(shared, 'Setup ENV BUILD_NUMBER by workflow_run');
+  const buildEnv = assignments(
+    success(
+      cwd,
+      buildNumber.run
+        .replaceAll(expression('github.event.action'), 'completed')
+        .replaceAll(expression('github.event_name'), 'workflow_run'),
+      params,
+    ).env,
+  );
+  assert.equal(buildEnv.BUILD_NUMBER, upgradeBuildNumber);
+  const expo = path.join(cwd, '.env.expo');
+  success(cwd, step(shared, 'Inject Environment Variables').run, {
+    ...buildEnv,
+    ...sourceEnv,
+    TARGET_ENV_FILE: expo,
+  });
+  const expoEnv = assignments(fs.readFileSync(expo, 'utf8'));
+  assert.equal(expoEnv.CI_BUILD_APP_VERSION, '9906.17.2');
+  assert.equal(expoEnv.CI_BUILD_NUMBER, upgradeBuildNumber);
+  assert.equal(expoEnv.GITHUB_SHA, sha);
+  assert.equal(expoEnv.GITHUB_TAG, upgradeBranch);
+  assert.equal(expoEnv.BUNDLE_VERSION, '123456');
+  for (const name of mobileWorkflows) {
+    const job = workflow(name).jobs[name];
+    const native = job.steps.filter((entry) =>
+      entry.name?.startsWith('Modify '),
+    );
+    assert.ok(native.length > 0, name);
+    for (const entry of native) {
+      assert.equal(
+        entry.with.buildNumber ?? entry.with.versionCode,
+        expression('env.BUILD_NUMBER'),
+      );
+      assert.equal(entry.with.versionName, expression('env.BUILD_APP_VERSION'));
+    }
+    const writeVersion = step(job, 'Write .env.version');
+    success(
+      cwd,
+      writeVersion.run.replaceAll(
+        expression('env.BUILD_NUMBER'),
+        upgradeBuildNumber,
+      ),
+    );
+    assert.equal(
+      assignments(fs.readFileSync(envFile, 'utf8')).BUILD_NUMBER,
+      upgradeBuildNumber,
+    );
+  }
 });
 
 test('source resolution rejects a missing default branch, wrong event ref or invalid event SHA', async () => {

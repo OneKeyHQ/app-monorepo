@@ -144,6 +144,11 @@ const releaseCases = [
     ['production-store'],
   ],
   [
+    'upgrade test store workflow',
+    { IS_WORKFLOW_RUN: 'true', WORKFLOW_BUILD_NUMBER: '2026110904' },
+    ['production-store'],
+  ],
+  [
     'QA store workflow',
     { IS_WORKFLOW_RUN: 'true', ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true' },
     ['qa-internal-store'],

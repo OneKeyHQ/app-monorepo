@@ -43,11 +43,14 @@ jobs:
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.repository.default_branch != '' &&
-        github.event.workflow_run.head_branch == github.event.repository.default_branch
+        (github.event.workflow_run.head_branch == github.event.repository.default_branch ||
+          (github.event.workflow_run.event == 'workflow_dispatch' &&
+            startsWith(github.event.workflow_run.head_branch, 'v9906.17.2-')))
       }}
     uses: ./.github/workflows/release-build-source.yml
     with:
       skip_non_default_branch: true
+      allow_mobile_upgrade_test: true
 
   fonts:
     needs: source
@@ -145,6 +148,7 @@ jobs:
         with:
           source_sha: ${{ needs.source.outputs.sha }}
           source_ref_name: ${{ needs.source.outputs.branch }}
+          upgrade_test_build_number: ${{ needs.source.outputs.upgrade_test_build_number }}
           additional_env: |
             NO_FLIPPER=1
             SENTRY_DISABLE_AUTO_UPLOAD=false
