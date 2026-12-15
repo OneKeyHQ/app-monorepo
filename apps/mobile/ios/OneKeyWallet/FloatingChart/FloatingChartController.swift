@@ -37,7 +37,8 @@ final class FloatingChartController: NSObject {
   private final class Session {
     let hostView: UIView
     let stream: FloatingChartStream
-    let picture: AVPictureInPictureController
+    /// Made once the stream's first frame is in the layer.
+    var picture: AVPictureInPictureController?
     var config: FloatingChartConfig
     /// The system took a start up and has yet to say how it went.
     var isStarting = false
@@ -49,11 +50,10 @@ final class FloatingChartController: NSObject {
     var completions: [(Error?) -> Void]
     var closeCompletions: [() -> Void] = []
 
-    init(hostView: UIView, stream: FloatingChartStream, picture: AVPictureInPictureController,
-         config: FloatingChartConfig, completion: @escaping (Error?) -> Void) {
+    init(hostView: UIView, stream: FloatingChartStream, config: FloatingChartConfig,
+         completion: @escaping (Error?) -> Void) {
       self.hostView = hostView
       self.stream = stream
-      self.picture = picture
       self.config = config
       completions = [completion]
     }
@@ -88,21 +88,29 @@ final class FloatingChartController: NSObject {
     layer.videoGravity = .resizeAspect
     let hostView = Self.makeHostView(layer, in: window)
     let stream = FloatingChartStream(layer: layer, config: config)
-    let picture = AVPictureInPictureController(
-      contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
-    picture.delegate = self
-    // A live chart has nothing to skip to.
-    picture.requiresLinearPlayback = true
-    let session = Session(hostView: hostView, stream: stream, picture: picture, config: config, completion: completion)
+    let session = Session(hostView: hostView, stream: stream, config: config, completion: completion)
     self.session = session
-    requestStart(session)
+    // With a frame in the layer, the picture knows its size when it is made,
+    // before the system calls it possible. A session closed or replaced in the
+    // meantime gets no picture.
+    stream.start { [weak self, weak session] in
+      guard let self, let session, self.session === session else { return }
+      let picture = AVPictureInPictureController(
+        contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
+      picture.delegate = self
+      // A live chart has nothing to skip to.
+      picture.requiresLinearPlayback = true
+      session.picture = picture
+      self.requestStart(session)
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout) { [weak self, weak session] in
       guard let self, let session, self.session === session, !session.isActive else { return }
       // `starting` tells a start the system never finished from one it never
       // took up.
+      let possible = session.picture.map { "\($0.isPictureInPicturePossible)" } ?? "no first frame yet"
       FloatingChartLog.warn(
         "start timed out after \(session.startRequests) requests, "
-          + "possible: \(session.picture.isPictureInPicturePossible), starting: \(session.isStarting), "
+          + "possible: \(possible), starting: \(session.isStarting), "
           + "last error: \(session.startError.map(FloatingChartLog.describe) ?? "none")")
       self.end(session, error: session.startError ?? FloatingChartError.failed)
     }
@@ -114,10 +122,11 @@ final class FloatingChartController: NSObject {
   /// system does agree. The start timeout ends the asking.
   private func requestStart(_ session: Session, after delay: TimeInterval = 0) {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak session] in
-      guard let self, let session, self.session === session, !session.isActive else { return }
-      if !session.isStarting, session.picture.isPictureInPicturePossible {
+      guard let self, let session, self.session === session, !session.isActive, let picture = session.picture
+      else { return }
+      if !session.isStarting, picture.isPictureInPicturePossible {
         session.startRequests += 1
-        session.picture.startPictureInPicture()
+        picture.startPictureInPicture()
       }
       self.requestStart(session, after: Self.startRetryInterval)
     }
@@ -139,7 +148,7 @@ final class FloatingChartController: NSObject {
     session.closeCompletions.append(completion)
     FloatingChartLog.info("close")
     if session.isActive {
-      session.picture.stopPictureInPicture()
+      session.picture?.stopPictureInPicture()
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.stopTimeout) { [weak self, weak session] in
         guard let self, let session, self.session === session else { return }
         FloatingChartLog.warn("stop timed out")
@@ -154,14 +163,14 @@ final class FloatingChartController: NSObject {
   /// is being replaced.
   func closeImmediately() {
     guard let session else { return }
-    session.picture.stopPictureInPicture()
+    session.picture?.stopPictureInPicture()
     end(session, error: FloatingChartError.cancelled)
   }
 
   private func end(_ session: Session, error: Error? = nil) {
     guard self.session === session else { return }
     self.session = nil
-    session.picture.delegate = nil
+    session.picture?.delegate = nil
     session.stream.stop()
     session.hostView.removeFromSuperview()
     FloatingChartAudio.end()
