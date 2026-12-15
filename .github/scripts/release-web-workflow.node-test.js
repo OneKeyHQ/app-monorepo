@@ -27,7 +27,12 @@ function step(job, name) {
 const web = workflow('release-web-build');
 const preview = web.jobs['test-web'];
 const production = web.jobs['build-production'];
-const pages = workflow('release-web').jobs['deploy-pages'];
+const standaloneWeb = workflow('release-web').jobs;
+const pages = standaloneWeb['deploy-pages'];
+const webBundle = workflow('release-web-bundle');
+const sourceWorkflow = workflow('release-build-source');
+const fontPreparation = workflow('release-build-fonts');
+const bundleWorkflows = ['release-native-bundle', 'release-desktop-bundle'];
 const bundles = workflow('release-app-bundles').jobs;
 const daily = workflow('daily-build').jobs;
 const fontWorkflow = workflow('private-fonts');
@@ -57,6 +62,159 @@ const dailyEvent = {
     },
   },
 };
+
+function condition(job, context) {
+  const value = job.if?.replace(/^\$\{\{\s*|\s*\}\}$/gu, '') ?? 'true';
+  return vm.runInNewContext(value, context, { timeout: 1000 });
+}
+
+test('standalone Web skips failed, fork, feature and missing-default-branch daily runs', () => {
+  for (const [
+    eventName,
+    defaultBranch,
+    headBranch,
+    repository,
+    conclusion,
+    expected,
+  ] of [
+    ['workflow_run', 'x', 'x', 'OneKeyHQ/app-monorepo', 'success', true],
+    ['workflow_run', 'x', 'feature', 'OneKeyHQ/app-monorepo', 'success', false],
+    ['workflow_run', '', '', 'OneKeyHQ/app-monorepo', 'success', false],
+    ['workflow_run', 'x', 'x', 'fork/app-monorepo', 'success', false],
+    ['workflow_run', 'x', 'x', 'OneKeyHQ/app-monorepo', 'failure', false],
+    ['workflow_dispatch', '', '', '', '', true],
+  ]) {
+    const github = {
+      event_name: eventName,
+      repository: 'OneKeyHQ/app-monorepo',
+      event: {
+        repository: { default_branch: defaultBranch },
+        workflow_run: {
+          head_branch: headBranch,
+          head_repository: { full_name: repository },
+          conclusion,
+        },
+      },
+    };
+    assert.equal(condition(standaloneWeb.source, { github }), expected);
+  }
+  assert.equal(standaloneWeb.source.with.skip_non_default_branch, true);
+  assert.equal(standaloneWeb.fonts.needs, 'source');
+  for (const target of ['preview', 'production']) {
+    const job = standaloneWeb[target];
+    assert.deepEqual(job.needs, ['source', 'fonts']);
+    assert.equal(job.with.target, target);
+    assert.equal(job.with.source_sha, expression('needs.source.outputs.sha'));
+    assert.equal(
+      job.with.font_artifact,
+      expression('needs.fonts.outputs.artifact'),
+    );
+    assert.equal(
+      job.with.font_upstream_run_id,
+      expression('needs.fonts.outputs.upstream_run_id'),
+    );
+  }
+});
+
+test('only preview runs inside the Pages prerequisite and Pages ignores production and Slack status', () => {
+  assert.equal(pages.needs, 'preview');
+  for (const [target, expectedJobs] of [
+    ['preview', ['test-web']],
+    ['production', ['build-production']],
+    ['both', ['test-web', 'build-production']],
+    ['notify', ['notify']],
+  ]) {
+    const inputs = { target };
+    const selected = Object.entries(web.jobs).filter(([, job]) =>
+      condition(job, { inputs }),
+    );
+    assert.deepEqual(
+      selected.map(([name]) => name),
+      expectedJobs,
+    );
+    assert.ok(selected.every(([, job]) => job.needs === undefined));
+  }
+  assert.deepEqual(standaloneWeb.notify.needs, [
+    'source',
+    'preview',
+    'production',
+  ]);
+  assert.equal(
+    standaloneWeb.notify.with.source_sha,
+    standaloneWeb.preview.with.source_sha,
+  );
+  const notifyContext = {
+    always: () => true,
+    needs: { source: { result: 'success', outputs: { sha: dailySha } } },
+  };
+  for (const eventName of ['workflow_run', 'workflow_dispatch']) {
+    assert.equal(
+      condition(standaloneWeb.notify, {
+        ...notifyContext,
+        github: { event_name: eventName },
+      }),
+      eventName === 'workflow_run',
+    );
+  }
+  assert.ok(
+    condition(webBundle.jobs.notify, {
+      ...notifyContext,
+      github: { event: {} },
+      inputs: { build_number: '42' },
+    }),
+  );
+  const artifactName = `app-monorepo-test-${dailySha}-42`;
+  for (const [
+    previewResult,
+    productionResult,
+    notifyResult,
+    name,
+    cancelled,
+    expected,
+  ] of [
+    ['success', 'running', 'queued', artifactName, false, true],
+    ['success', 'failure', 'running', artifactName, false, true],
+    ['success', 'success', 'failure', artifactName, false, true],
+    ['success', 'running', 'queued', artifactName, true, false],
+    ['running', 'success', 'queued', '', false, false],
+    ['failure', 'success', 'running', '', false, false],
+    ['skipped', 'skipped', 'skipped', '', false, false],
+  ]) {
+    const needs = {
+      preview: { result: previewResult, outputs: { test_artifact_name: name } },
+      production: { result: productionResult },
+      notify: { result: notifyResult },
+    };
+    const dependencies = [pages.needs].map((job) => needs[job].result);
+    const ready = dependencies.every(
+      (result) => result !== 'running' && result !== 'queued',
+    );
+    assert.equal(
+      ready &&
+        condition(pages, {
+          needs,
+          always: () => true,
+          cancelled: () => cancelled,
+        }),
+      expected,
+    );
+  }
+  assert.deepEqual(pages.permissions, { actions: 'read', contents: 'write' });
+  assert.equal(workflow('release-web').permissions.contents, 'read');
+  assert.equal(web.permissions.contents, 'read');
+  assert.equal(webBundle.permissions.contents, 'read');
+  assert.ok(
+    !pages.steps.some(({ uses }) => uses?.startsWith('actions/checkout@')),
+  );
+  assert.match(
+    step(pages, 'Download preview artifact').uses,
+    /^actions\/download-artifact@[a-f0-9]{40}$/u,
+  );
+  assert.equal(webBundle.jobs.build.with.target, 'both');
+  assert.equal(webBundle.jobs.notify.with.target, 'notify');
+  assert.ok(!Object.hasOwn(webBundle.jobs, 'deploy-pages'));
+  assert.ok(!Object.hasOwn(bundles, 'deploy-pages'));
+});
 
 function fixture(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-web-release-'));
@@ -123,11 +281,16 @@ function write(cwd, name, contents) {
 
 function resolveSource(
   context,
-  { checkoutRef = '', commit = '', status = 'ahead' } = {},
+  {
+    checkoutRef = '',
+    commit = '',
+    inputBranch = branch,
+    status = 'ahead',
+    skipNonDefault = false,
+  } = {},
 ) {
-  const sourceJob = web.jobs.source;
-  assert.ok(sourceJob, 'Missing source job');
-  const resolver = step(sourceJob, 'Resolve Web source');
+  const sourceJob = sourceWorkflow.jobs.resolve;
+  const resolver = step(sourceJob, 'Resolve release source');
   const output = {};
   const compare = [];
   const task = vm.runInNewContext(
@@ -147,7 +310,12 @@ function resolveSource(
         },
       },
       process: {
-        env: { INPUT_CHECKOUT_REF: checkoutRef, INPUT_COMMIT: commit },
+        env: {
+          INPUT_CHECKOUT_REF: checkoutRef,
+          INPUT_COMMIT: commit,
+          INPUT_BRANCH: inputBranch,
+          SKIP_NON_DEFAULT_BRANCH: String(skipNonDefault),
+        },
       },
     },
   );
@@ -197,7 +365,7 @@ function resolveDailyFonts(
   } = {},
 ) {
   const resolver = step(
-    web.jobs['daily-fonts'],
+    fontPreparation.jobs['daily-fonts'],
     'Resolve daily-build font artifact',
   );
   const output = {};
@@ -239,15 +407,16 @@ function resolveDailyFonts(
 }
 
 test('Web jobs consume one verified checkout SHA and omit the deprecated Shared Env input', () => {
-  const sourceJob = web.jobs.source;
-  assert.ok(sourceJob, 'Missing source job');
-  const resolver = step(sourceJob, 'Resolve Web source');
+  const sourceJob = sourceWorkflow.jobs.resolve;
+  const resolver = step(sourceJob, 'Resolve release source');
   assert.deepEqual(sourceJob.steps, [resolver]);
   assert.deepEqual(sourceJob.permissions, { contents: 'read' });
   assert.equal(sourceJob.outputs.sha, expression('steps.resolve.outputs.sha'));
   assert.deepEqual(resolver.env, {
     INPUT_CHECKOUT_REF: expression('inputs.checkout_ref'),
     INPUT_COMMIT: expression('inputs.commit'),
+    INPUT_BRANCH: expression('inputs.branch || github.ref_name'),
+    SKIP_NON_DEFAULT_BRANCH: expression('inputs.skip_non_default_branch'),
   });
   assert.equal(
     sourceJob.if.replace(/\s+/gu, ' '),
@@ -258,16 +427,15 @@ test('Web jobs consume one verified checkout SHA and omit the deprecated Shared 
     ),
   );
   assert.match(
-    web.jobs.notify.if,
+    webBundle.jobs.notify.if,
     /always\(\).*needs\.source\.result == 'success'/su,
   );
   for (const job of [preview, production, web.jobs.notify]) {
-    assert.ok(job.needs.includes('source'));
     const exportSource = step(job, 'Resolve branch and commit');
     const checkout = step(job, 'Checkout Source Code');
     const sharedEnv = step(job, 'Run Shared Env Setup');
     assert.match(checkout.uses, /^actions\/checkout@/u);
-    assert.equal(checkout.with.ref, expression('needs.source.outputs.sha'));
+    assert.equal(checkout.with.ref, expression('inputs.source_sha'));
     assert.ok(job.steps.indexOf(exportSource) < job.steps.indexOf(checkout));
     assert.ok(job.steps.indexOf(checkout) < job.steps.indexOf(sharedEnv));
     assert.ok(!Object.hasOwn(sharedEnv.with, 'checkout_ref'));
@@ -397,7 +565,11 @@ test('daily releases retain their success trigger and use strict font fetching',
     assert.ok(release.on.workflow_run.workflows.includes('daily-build'), name);
     assert.ok(release.on.workflow_run.types.includes('completed'), name);
     const entry =
-      release.jobs[name === 'release-web' ? 'build' : 'private-fonts'];
+      release.jobs[
+        [...bundleWorkflows, 'release-web'].includes(name)
+          ? 'source'
+          : 'private-fonts'
+      ];
     assert.match(
       entry.if,
       /github\.event\.workflow_run\.conclusion == 'success'/u,
@@ -473,50 +645,81 @@ test('daily font retention covers the same Web retry window as the workflow para
   }
 });
 
-test('only verified daily Web sources can select upstream fonts, with the token isolated from builds', () => {
-  const upstream = web.jobs['daily-fonts'];
-  assert.equal(upstream.needs, 'source');
+test('all release builds use the shared font selection and keep the private token out of build jobs', () => {
+  const upstream = fontPreparation.jobs['daily-fonts'];
   assert.equal(
     upstream.if,
-    "github.event_name == 'workflow_run' && needs.source.outputs.sha != github.sha",
+    "github.event_name == 'workflow_run' && inputs.source_sha != github.sha",
   );
   assert.deepEqual(upstream.permissions, { actions: 'read', contents: 'read' });
   assert.equal(upstream.secrets, undefined);
   assert.deepEqual(step(upstream, 'Resolve daily-build font artifact').env, {
-    SOURCE_SHA: expression('needs.source.outputs.sha'),
+    SOURCE_SHA: expression('inputs.source_sha'),
   });
-  const local = web.jobs['private-fonts'];
-  assert.deepEqual(local.needs, ['source', 'daily-fonts']);
+  const local = fontPreparation.jobs['private-fonts'];
+  assert.equal(local.needs, 'daily-fonts');
   assert.match(
     local.if,
     /!failure\(\).*needs\.daily-fonts\.outputs\.artifact == ''/u,
   );
   assert.equal(local.uses, './.github/workflows/private-fonts.yml');
   assert.equal(local.with, undefined);
-  for (const job of [preview, production]) {
-    assert.deepEqual(job.needs, ['source', 'daily-fonts', 'private-fonts']);
-    assert.match(job.if, /!failure\(\).*needs\.source\.result == 'success'/u);
-    assert.doesNotMatch(JSON.stringify(job), /PRIVATE_FONTS_TOKEN/u);
-    const restore = step(job, 'Restore private fonts');
-    const decrypt = step(job, 'Decrypt private fonts');
-    assert.equal(
-      restore.with.name,
-      expression(
-        'needs.daily-fonts.outputs.artifact || needs.private-fonts.outputs.artifact',
-      ),
-    );
-    assert.equal(
-      restore.with['run-id'],
-      expression('needs.daily-fonts.outputs.run_id || github.run_id'),
-    );
-    assert.equal(
-      restore.with['github-token'],
-      expression(
-        "needs.daily-fonts.outputs.artifact != '' && github.token || ''",
-      ),
-    );
-    assert.equal(restore.if, decrypt.if);
-    assert.ok(job.steps.indexOf(restore) < job.steps.indexOf(decrypt));
+  assert.equal(
+    fontPreparation.on.workflow_call.outputs.artifact.value,
+    expression(
+      'jobs.daily-fonts.outputs.artifact || jobs.private-fonts.outputs.artifact',
+    ),
+  );
+  assert.equal(
+    fontPreparation.on.workflow_call.outputs.upstream_run_id.value,
+    expression('jobs.daily-fonts.outputs.run_id'),
+  );
+  const releaseJobs = [
+    standaloneWeb,
+    webBundle.jobs,
+    ...bundleWorkflows.map((name) => workflow(name).jobs),
+  ];
+  for (const { source, fonts } of releaseJobs) {
+    assert.equal(source.uses, './.github/workflows/release-build-source.yml');
+    assert.equal(source.secrets, undefined);
+    assert.equal(fonts.needs, 'source');
+    assert.equal(fonts.if, "needs.source.outputs.sha != ''");
+    assert.equal(fonts.uses, './.github/workflows/release-build-fonts.yml');
+    assert.equal(fonts.with.source_sha, expression('needs.source.outputs.sha'));
+    assert.deepEqual(Object.keys(fonts.secrets).toSorted(), [
+      'PRIVATE_FONTS_ARTIFACT_KEY',
+      'PRIVATE_FONTS_TOKEN',
+    ]);
+  }
+  const builds = [
+    {
+      jobs: [preview, production],
+      artifact: 'inputs.font_artifact',
+      runId: 'inputs.font_upstream_run_id',
+    },
+    {
+      jobs: bundleWorkflows.map((name) => workflow(name).jobs[name]),
+      artifact: 'needs.fonts.outputs.artifact',
+      runId: 'needs.fonts.outputs.upstream_run_id',
+    },
+  ];
+  for (const { jobs, artifact, runId } of builds) {
+    for (const job of jobs) {
+      assert.doesNotMatch(JSON.stringify(job), /PRIVATE_FONTS_TOKEN/u);
+      const restore = step(job, 'Restore private fonts');
+      const decrypt = step(job, 'Decrypt private fonts');
+      assert.equal(restore.with.name, expression(artifact));
+      assert.equal(
+        restore.with['run-id'],
+        expression(`${runId} || github.run_id`),
+      );
+      assert.equal(
+        restore.with['github-token'],
+        expression(`${runId} != '' && github.token || ''`),
+      );
+      assert.equal(restore.if, decrypt.if);
+      assert.ok(job.steps.indexOf(restore) < job.steps.indexOf(decrypt));
+    }
   }
 });
 
@@ -654,7 +857,7 @@ test('daily Web source stays pinned when the event commit is newer or a run is r
     context.payload.workflow_run.run_attempt = runAttempt;
     const { task, output, compare } = resolveSource(context);
     await task;
-    assert.deepEqual(output, { sha: dailySha });
+    assert.deepEqual(output, { sha: dailySha, branch: 'x' });
     assert.deepEqual(compare, [
       {
         route: `GET /repos/{owner}/{repo}/compare/${dailySha}...${sha}`,
@@ -668,9 +871,189 @@ test('daily Web source stays pinned when the event commit is newer or a run is r
     sha: dailySha,
   });
   await task;
-  assert.deepEqual(output, { sha: dailySha });
+  assert.deepEqual(output, { sha: dailySha, branch: 'x' });
   assert.deepEqual(compare, []);
 });
+
+test('standalone entry skips a case-only branch mismatch and strict source resolution rejects it', async () => {
+  const context = structuredClone(dailyEvent);
+  context.payload.workflow_run.head_branch = 'X';
+  const skipped = resolveSource(context, { skipNonDefault: true });
+  await skipped.task;
+  assert.deepEqual(skipped.output, {});
+  assert.deepEqual(skipped.compare, []);
+  const strict = resolveSource(context);
+  await assert.rejects(strict.task, /default branch/u);
+  assert.deepEqual(strict.output, {});
+});
+
+test('source resolution rejects a missing default branch, wrong event ref or invalid event SHA', async () => {
+  const noDefault = structuredClone(dailyEvent);
+  delete noDefault.payload.repository.default_branch;
+  for (const [context, diagnostic] of [
+    [noDefault, /default branch/u],
+    [{ ...dailyEvent, ref: 'refs/heads/other' }, /default branch/u],
+    [{ ...dailyEvent, sha: '' }, /Invalid workflow event SHA/u],
+    [{ ...dailyEvent, sha: [sha] }, /Invalid workflow event SHA/u],
+  ]) {
+    const { task, output, compare } = resolveSource(context);
+    await assert.rejects(task, diagnostic);
+    assert.deepEqual(output, {});
+    assert.deepEqual(compare, []);
+  }
+});
+
+test('protected Bundle dispatches and direct manual dispatches retain their source rules', async () => {
+  const job = sourceWorkflow.jobs.resolve;
+  const github = {
+    event_name: 'workflow_dispatch',
+    sha,
+    repository: 'OneKeyHQ/app-monorepo',
+    ref_protected: true,
+    workflow_ref:
+      'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/x',
+  };
+  const startsWith = (value, prefix) => value.startsWith(prefix);
+  for (const [overrides, checkoutRef, expected] of [
+    [{}, dailySha, true],
+    [{ ref_protected: false }, dailySha, false],
+    [{ repository: 'fork/app-monorepo' }, dailySha, false],
+    [
+      {
+        workflow_ref:
+          'OneKeyHQ/app-monorepo/.github/workflows/release-web.yml@refs/heads/x',
+      },
+      dailySha,
+      false,
+    ],
+    [{ event_name: 'workflow_run' }, dailySha, false],
+    [{ ref_protected: false }, sha, true],
+    [{ ref_protected: false }, '', true],
+  ]) {
+    assert.equal(
+      Boolean(
+        condition(job, {
+          github: { ...github, ...overrides },
+          inputs: { checkout_ref: checkoutRef },
+          startsWith,
+        }),
+      ),
+      expected,
+    );
+  }
+  const context = { eventName: 'workflow_dispatch', repo, sha };
+  for (const [checkoutRef, inputBranch, expectedSha] of [
+    ['', branch, sha],
+    [dailySha, `pr/${branch}`, dailySha],
+  ]) {
+    const { task, output, compare } = resolveSource(context, {
+      checkoutRef,
+      commit: checkoutRef,
+      inputBranch,
+    });
+    await task;
+    assert.deepEqual(output, { sha: expectedSha, branch: inputBranch });
+    assert.deepEqual(compare, []);
+  }
+  for (const name of bundleWorkflows) {
+    const jobs = workflow(name).jobs;
+    assert.deepEqual(jobs.source.with, {
+      branch: expression('inputs.branch'),
+      commit: expression('inputs.commit'),
+      checkout_ref: expression('inputs.checkout_ref'),
+      skip_non_default_branch: true,
+    });
+    assert.equal(jobs['qa-upload'].needs, name);
+  }
+  const nativeJobs = workflow('release-native-bundle').jobs;
+  assert.equal(nativeJobs['prepare-bundle-version'].needs, 'source');
+  assert.equal(
+    nativeJobs['prepare-bundle-version'].if,
+    "needs.source.outputs.sha != ''",
+  );
+  assert.equal(
+    nativeJobs['release-native-bundle'].strategy['fail-fast'],
+    false,
+  );
+  assert.match(
+    nativeJobs['release-native-bundle'].strategy.matrix.platform,
+    /fromJSON\('\["ios","android"\]'\)/u,
+  );
+});
+
+for (const name of bundleWorkflows) {
+  test(`${name} uses the pinned source in the build, QA artifact and Slack`, async (t) => {
+    const jobs = workflow(name).jobs;
+    const build = jobs[name];
+    assert.ok(build.needs.includes('source'));
+    const metadata = step(build, 'Resolve branch and commit');
+    assert.deepEqual(metadata.env, {
+      BRANCH: expression('needs.source.outputs.branch'),
+      COMMIT: expression('needs.source.outputs.sha'),
+    });
+    assert.equal(
+      step(build, 'Checkout Source Code').with.ref,
+      metadata.env.COMMIT,
+    );
+    assert.ok(
+      !Object.hasOwn(step(build, 'Run Shared Env Setup').with, 'checkout_ref'),
+    );
+    const { task, output } = resolveSource(dailyEvent);
+    await task;
+    const cwd = fixture(t);
+    const title = 'Daily release fixture';
+    const env = {
+      BRANCH: output.branch,
+      COMMIT: output.sha,
+      FIXTURE_TITLE: title,
+    };
+    write(cwd, '.env', `GITHUB_SHA=${sha}\n`);
+    const result = success(
+      cwd,
+      `git() { [[ "$*" == "log -1 --pretty=%s $COMMIT" ]] && printf '%s\\n' "$FIXTURE_TITLE"; }\n${metadata.run}`,
+      env,
+    );
+    assert.deepEqual(assignments(result.env), {
+      GITHUB_SHA: dailySha,
+      WORKFLOW_GITHUB_SHA: dailySha,
+    });
+    assert.equal(
+      fs.readFileSync(path.join(cwd, '.env'), 'utf8'),
+      `GITHUB_SHA=${dailySha}\nWORKFLOW_GITHUB_SHA=${dailySha}\n`,
+    );
+    for (const [key, value] of [
+      ['BRANCH', 'x'],
+      ['COMMIT', dailySha],
+      ['COMMIT_MESSAGE', title],
+    ]) {
+      assert.match(
+        result.env,
+        new RegExp(`^${key}<<([^\n]+)\n${value}\n\\1$`, 'mu'),
+      );
+    }
+    const stash = step(build, 'Stash QA upload metadata').run.replace(
+      expression('matrix.platform'),
+      'ios',
+    );
+    success(cwd, stash, {
+      ...env,
+      COMMIT_MESSAGE: title,
+      BUILD_APP_VERSION: '1.2.3',
+      BUILD_NUMBER: '42',
+      BUILD_BUNDLE_VERSION: '23',
+    });
+    const read = step(jobs['qa-upload'], 'Read metadata');
+    assert.equal(assignments(success(cwd, read.run).output).commit, dailySha);
+    assert.equal(
+      step(jobs['qa-upload'], 'Upload QA Bundles').with['commit-hash'],
+      expression('steps.meta.outputs.commit'),
+    );
+    assert.equal(
+      step(build, 'Notify to Slack').with['artifact-commit'],
+      expression('env.COMMIT'),
+    );
+  });
+}
 
 for (const [label, upstream, status, diagnostic] of [
   [
@@ -682,6 +1065,12 @@ for (const [label, upstream, status, diagnostic] of [
   [
     'abbreviated SHA',
     { head_sha: dailySha.slice(0, 7) },
+    'ahead',
+    /Invalid daily-build head SHA/u,
+  ],
+  [
+    'non-string SHA',
+    { head_sha: [dailySha] },
     'ahead',
     /Invalid daily-build head SHA/u,
   ],
@@ -929,12 +1318,18 @@ test('both preview artifact consumers use only the uploaded name', (t) => {
 
   const pagesGuard = step(pages, 'Validate preview artifact name');
   assert.equal(
-    pages.if.replace(/\s+/gu, ' '),
+    pages.if,
     expression(
-      "always() && !cancelled() && needs.build.outputs.test_artifact_name != '' && " +
-        "(github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && " +
-        'github.event.workflow_run.head_repository.full_name == github.repository))',
+      "always() && !cancelled() && needs.preview.outputs.test_artifact_name != ''",
     ),
+  );
+  assert.equal(
+    webBundle.on.workflow_call.outputs.test_artifact_name.value,
+    expression('jobs.build.outputs.test_artifact_name'),
+  );
+  assert.equal(
+    bundles['web-bundle'].uses,
+    './.github/workflows/release-web-bundle.yml',
   );
   assert.equal(
     step(pages, 'Download preview artifact').with.name,
@@ -961,6 +1356,10 @@ test('both preview artifact consumers use only the uploaded name', (t) => {
     assert.equal(run(cwd, guard.run, { ARTIFACT_NAME: '' }).status, 1);
     assert.equal(run(cwd, guard.run, { ARTIFACT_NAME: name }).status, 0);
   }
+  assert.equal(
+    run(cwd, pagesGuard.run, { ARTIFACT_NAME: 'private-fonts-123' }).status,
+    1,
+  );
 });
 
 for (const { missing, env, diagnostic } of [
@@ -1033,10 +1432,8 @@ test('manual, daily and bundle builds use validated versions and the resolved so
   assert.deepEqual(step(web.jobs.notify, source.name), source);
   assert.deepEqual(step(production, metadata.name), metadata);
   assert.deepEqual(source.env, {
-    SOURCE_BRANCH: expression(
-      'github.event.workflow_run.head_branch || inputs.branch || github.ref_name',
-    ),
-    SOURCE_SHA: expression('needs.source.outputs.sha'),
+    SOURCE_BRANCH: expression('inputs.source_branch'),
+    SOURCE_SHA: expression('inputs.source_sha'),
   });
 
   write(cwd, '.env.version', 'BUILD_NUMBER=\n');
@@ -1146,11 +1543,15 @@ test('manual, daily and bundle builds use validated versions and the resolved so
       {
         checkoutRef,
         commit: checkoutRef,
+        inputBranch: ref,
       },
     );
     await resolution.task;
-    assert.equal(resolution.output.sha, commit, label);
-    const sourceEnv = { SOURCE_BRANCH: ref, SOURCE_SHA: resolution.output.sha };
+    assert.deepEqual(resolution.output, { sha: commit, branch: ref }, label);
+    const sourceEnv = {
+      SOURCE_BRANCH: resolution.output.branch,
+      SOURCE_SHA: resolution.output.sha,
+    };
     const resolved = success(cwd, source.run, sourceEnv);
     const delimiter = resolved.env.split('\n')[0].slice('BRANCH<<'.length);
     assert.equal(

@@ -1,0 +1,113 @@
+name: Resolve release build source
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        type: string
+      commit:
+        type: string
+      checkout_ref:
+        type: string
+      skip_non_default_branch:
+        type: boolean
+        default: false
+    outputs:
+      sha:
+        value: ${{ jobs.resolve.outputs.sha }}
+      branch:
+        value: ${{ jobs.resolve.outputs.branch }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    if: >-
+      ${{
+        !inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/'))))
+      }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      branch: ${{ steps.resolve.outputs.branch }}
+    steps:
+      - name: Resolve release source
+        id: resolve
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          INPUT_CHECKOUT_REF: ${{ inputs.checkout_ref }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+          INPUT_BRANCH: ${{ inputs.branch || github.ref_name }}
+          SKIP_NON_DEFAULT_BRANCH: ${{ inputs.skip_non_default_branch }}
+        with:
+          script: |
+            const { eventName, payload, ref, sha, repo } = context;
+            const isFullSha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/u.test(value);
+            let checkoutSha = process.env.INPUT_CHECKOUT_REF || sha;
+            let branch = process.env.INPUT_BRANCH;
+
+            if (eventName === 'workflow_run') {
+              const upstream = payload.workflow_run;
+              const defaultBranch = payload.repository?.default_branch;
+              if (upstream?.path !== '.github/workflows/daily-build.yml' ||
+                  upstream.conclusion !== 'success' ||
+                  upstream.head_repository?.full_name !== `${repo.owner}/${repo.repo}`) {
+                throw new Error('Release requires a successful same-repository daily-build run.');
+              }
+              // Actions expressions compare strings case-insensitively, unlike Git refs.
+              const isDefaultBranch = typeof defaultBranch === 'string' &&
+                defaultBranch && upstream.head_branch === defaultBranch;
+              if (!isDefaultBranch && process.env.SKIP_NON_DEFAULT_BRANCH === 'true') return;
+              if (!isDefaultBranch || ref !== `refs/heads/${defaultBranch}`) {
+                throw new Error('Release requires a daily-build run from the default branch.');
+              }
+              checkoutSha = upstream.head_sha;
+              branch = upstream.head_branch;
+              if (!isFullSha(checkoutSha)) {
+                throw new Error('Invalid daily-build head SHA.');
+              }
+              if (!isFullSha(sha)) {
+                throw new Error('Invalid workflow event SHA.');
+              }
+
+              // Use the event SHA as the trust anchor, including on reruns.
+              if (checkoutSha !== sha) {
+                let status;
+                try {
+                  const { data } = await github.request(
+                    `GET /repos/{owner}/{repo}/compare/${checkoutSha}...${sha}`,
+                    { ...repo, per_page: 1 },
+                  );
+                  status = data.status;
+                } catch (error) {
+                  const networkCodes = [
+                    'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+                    'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+                    'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
+                  ];
+                  const networkCode = [error?.code, error?.cause?.code, error?.cause?.cause?.code]
+                    .find((code) => networkCodes.includes(code));
+                  const httpStatus = error?.response?.status ?? (networkCode ? undefined : error?.status);
+                  const diagnostic = Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
+                    ? `HTTP ${httpStatus}` : networkCode || 'unknown error';
+                  throw new Error(`Failed to compare daily-build commit ${checkoutSha} with event commit ${sha} (${diagnostic}).`);
+                }
+                if (status !== 'ahead' && status !== 'identical') {
+                  throw new Error(`Daily-build commit ${checkoutSha} is not an ancestor of event commit ${sha}.`);
+                }
+              }
+            }
+
+            if (!isFullSha(checkoutSha)) {
+              throw new Error('Release checkout requires a full commit SHA.');
+            }
+            if (process.env.INPUT_COMMIT && process.env.INPUT_COMMIT !== checkoutSha) {
+              throw new Error('Release commit must match the checkout SHA.');
+            }
+            core.setOutput('sha', checkoutSha);
+            core.setOutput('branch', branch);

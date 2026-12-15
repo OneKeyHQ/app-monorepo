@@ -3,6 +3,21 @@ name: release-web-build
 on:
   workflow_call:
     inputs:
+      target:
+        description: Select preview, production, both builds, or notify.
+        type: string
+        required: true
+      source_sha:
+        description: Commit verified by release-build-source.yml before calling this workflow.
+        type: string
+        required: true
+      source_branch:
+        type: string
+        required: true
+      font_artifact:
+        type: string
+      font_upstream_run_id:
+        type: string
       build_number:
         type: string
         required: false
@@ -15,15 +30,6 @@ on:
         type: string
         required: false
         default: 'daily-build'
-      branch:
-        type: string
-        required: false
-      commit:
-        type: string
-        required: false
-      checkout_ref:
-        type: string
-        required: false
       test_endpoint:
         type: string
         required: false
@@ -33,8 +39,6 @@ on:
         description: Artifact name produced by test-web for standalone GitHub Pages deployment
         value: ${{ jobs.test-web.outputs.artifact_name }}
     secrets:
-      PRIVATE_FONTS_TOKEN:
-        required: false
       PRIVATE_FONTS_ARTIFACT_KEY:
         required: false
       COVALENT_KEY:
@@ -75,189 +79,8 @@ env:
   YARN_ENABLE_GLOBAL_CACHE: true
 
 jobs:
-  source:
-    if: >-
-      ${{
-        !inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
-          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
-            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/'))))
-      }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
-    steps:
-      - name: Resolve Web source
-        id: resolve
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
-        env:
-          INPUT_CHECKOUT_REF: ${{ inputs.checkout_ref }}
-          INPUT_COMMIT: ${{ inputs.commit }}
-        with:
-          script: |
-            const { eventName, payload, ref, sha, repo } = context;
-            const fullSha = /^[0-9a-f]{40}$/u;
-            let checkoutSha = process.env.INPUT_CHECKOUT_REF || sha;
-
-            if (eventName === 'workflow_run') {
-              const upstream = payload.workflow_run;
-              const defaultBranch = payload.repository?.default_branch;
-              if (upstream?.path !== '.github/workflows/daily-build.yml' ||
-                  upstream.conclusion !== 'success' ||
-                  upstream.head_repository?.full_name !== `${repo.owner}/${repo.repo}`) {
-                throw new Error('Web release requires a successful same-repository daily-build run.');
-              }
-              if (!defaultBranch || ref !== `refs/heads/${defaultBranch}` || upstream.head_branch !== defaultBranch) {
-                throw new Error('Web release requires a daily-build run from the default branch.');
-              }
-              checkoutSha = upstream.head_sha;
-              if (!fullSha.test(checkoutSha)) {
-                throw new Error('Invalid daily-build head SHA.');
-              }
-              if (!fullSha.test(sha)) {
-                throw new Error('Invalid workflow event SHA.');
-              }
-
-              // Use the event SHA as the trust anchor, including on reruns.
-              if (checkoutSha !== sha) {
-                let status;
-                try {
-                  const { data } = await github.request(
-                    `GET /repos/{owner}/{repo}/compare/${checkoutSha}...${sha}`,
-                    { ...repo, per_page: 1 },
-                  );
-                  status = data.status;
-                } catch (error) {
-                  const networkCodes = [
-                    'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
-                    'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
-                    'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
-                  ];
-                  const networkCode = [error?.code, error?.cause?.code, error?.cause?.cause?.code]
-                    .find((code) => networkCodes.includes(code));
-                  const httpStatus = error?.response?.status ?? (networkCode ? undefined : error?.status);
-                  const diagnostic = Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
-                    ? `HTTP ${httpStatus}` : networkCode || 'unknown error';
-                  throw new Error(`Failed to compare daily-build commit ${checkoutSha} with event commit ${sha} (${diagnostic}).`);
-                }
-                if (status !== 'ahead' && status !== 'identical') {
-                  throw new Error(`Daily-build commit ${checkoutSha} is not an ancestor of event commit ${sha}.`);
-                }
-              }
-            }
-
-            if (!fullSha.test(checkoutSha)) {
-              throw new Error('Web checkout requires a full commit SHA.');
-            }
-            if (process.env.INPUT_COMMIT && process.env.INPUT_COMMIT !== checkoutSha) {
-              throw new Error('Web commit must match the checkout SHA.');
-            }
-            core.setOutput('sha', checkoutSha);
-
-  daily-fonts:
-    needs: source
-    if: github.event_name == 'workflow_run' && needs.source.outputs.sha != github.sha
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      artifact: ${{ steps.resolve.outputs.artifact }}
-      run_id: ${{ steps.resolve.outputs.run_id }}
-    steps:
-      - name: Resolve daily-build font artifact
-        id: resolve
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
-        env:
-          SOURCE_SHA: ${{ needs.source.outputs.sha }}
-        with:
-          script: |
-            const { payload, repo, sha } = context;
-            const { SOURCE_SHA: sourceSha } = process.env;
-            const path = 'packages/components/src/hocs/Provider/fonts/brand.lock.json';
-            const slots = ['regular', 'medium', 'semibold', 'bold'];
-
-            function requestDiagnostic(error) {
-              const networkCodes = [
-                'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
-                'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
-                'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
-              ];
-              const networkCode = [error?.code, error?.cause?.code, error?.cause?.cause?.code]
-                .find((code) => networkCodes.includes(code));
-              const httpStatus = error?.response?.status ?? (networkCode ? undefined : error?.status);
-              return Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
-                ? `HTTP ${httpStatus}` : networkCode || 'unknown error';
-            }
-
-            async function readDigests(ref) {
-              const diagnostic = `Unable to read brand font digests at commit ${ref}`;
-              const response = await github.request(
-                'GET /repos/{owner}/{repo}/contents/{path}', { ...repo, path, ref },
-              ).catch((error) => {
-                throw new Error(`${diagnostic} (lock request failed: ${requestDiagnostic(error)}).`);
-              });
-              const data = response?.data;
-              if (data?.type !== 'file' || data.encoding !== 'base64' || typeof data.content !== 'string') {
-                throw new Error(`${diagnostic} (invalid lock response).`);
-              }
-              let lock;
-              try {
-                lock = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
-              } catch {
-                throw new Error(`${diagnostic} (invalid lock JSON).`);
-              }
-              const digests = slots.map((slot) => lock?.files?.[slot]?.sha256);
-              if (!digests.every((digest) => typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest))) {
-                throw new Error(`${diagnostic} (invalid lock digests).`);
-              }
-              return digests;
-            }
-            // Matching fonts can still be fetched when the upstream artifact has expired.
-            const [sourceDigests, eventDigests] = await Promise.all([readDigests(sourceSha), readDigests(sha)]);
-            if (sourceDigests.every((digest, index) => digest === eventDigests[index])) return;
-
-            const { id, run_attempt: attempt } = payload.workflow_run;
-            if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(attempt) || attempt < 1) {
-              throw new Error('Invalid daily-build run ID or attempt.');
-            }
-            const name = new RegExp(`^private-fonts-${id}-${attempt}-[0-9a-f]{12}$`, 'u');
-            const artifacts = await github.paginate(
-              'GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts',
-              { ...repo, run_id: id, per_page: 100 },
-            ).catch((error) => {
-              throw new Error(`Unable to list artifacts for daily-build run ${id}, attempt ${attempt} (${requestDiagnostic(error)}).`);
-            });
-            const diagnostic = `Unable to select encrypted font artifact for daily-build run ${id}, attempt ${attempt}`;
-            if (!Array.isArray(artifacts) || artifacts.some((artifact) =>
-              typeof artifact?.name !== 'string' || typeof artifact.expired !== 'boolean')) {
-              throw new Error(`${diagnostic} (invalid artifact response).`);
-            }
-            const matches = artifacts.filter((artifact) => name.test(artifact.name));
-            const active = matches.filter((artifact) => !artifact.expired);
-            if (active.length === 0) {
-              throw new Error(`${diagnostic} (${matches.length ? 'expired' : 'missing'}).`);
-            }
-            if (active.length > 1) {
-              throw new Error(`${diagnostic} (multiple active matches).`);
-            }
-            core.setOutput('artifact', active[0].name);
-            core.setOutput('run_id', id);
-
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
-  private-fonts:
-    needs: [source, daily-fonts]
-    if: ${{ !cancelled() && !failure() && needs.source.result == 'success' && needs.daily-fonts.outputs.artifact == '' }}
-    uses: ./.github/workflows/private-fonts.yml
-    secrets:
-      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
-      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
-
   test-web:
-    needs: [source, daily-fonts, private-fonts]
-    if: &build-with-fonts ${{ !cancelled() && !failure() && needs.source.result == 'success' }}
+    if: inputs.target == 'preview' || inputs.target == 'both'
     runs-on: ubuntu-24.04
     outputs:
       artifact_name: ${{ steps.test-artifact-meta.outputs.artifact_name }}
@@ -272,8 +95,8 @@ jobs:
       - &resolve-source
         name: Resolve branch and commit
         env:
-          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch || inputs.branch || github.ref_name }}
-          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           # An empty checkout ref would fall back to the event commit.
           if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -290,22 +113,22 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ needs.source.outputs.sha }}
+          ref: ${{ inputs.source_sha }}
 
       # fonts:sync verifies decrypted fonts against this checkout's brand.lock.json.
       - &restore-private-fonts
         name: Restore private fonts
-        if: needs.daily-fonts.outputs.artifact != '' || needs.private-fonts.outputs.artifact != ''
+        if: inputs.font_artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.daily-fonts.outputs.artifact || needs.private-fonts.outputs.artifact }}
-          github-token: ${{ needs.daily-fonts.outputs.artifact != '' && github.token || '' }}
-          run-id: ${{ needs.daily-fonts.outputs.run_id || github.run_id }}
+          name: ${{ inputs.font_artifact }}
+          github-token: ${{ inputs.font_upstream_run_id != '' && github.token || '' }}
+          run-id: ${{ inputs.font_upstream_run_id || github.run_id }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - &decrypt-private-fonts
         name: Decrypt private fonts
-        if: needs.daily-fonts.outputs.artifact != '' || needs.private-fonts.outputs.artifact != ''
+        if: inputs.font_artifact != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -387,7 +210,7 @@ jobs:
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
           INPUT_BUILD_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
         run: |
-          # Shared Env runs from checkout_ref, which can be an older revision.
+          # Shared Env comes from the pinned source, which can be an older revision.
           build_number=${INPUT_BUILD_NUMBER:-$BUILD_NUMBER}
           bundle_version=${INPUT_BUILD_BUNDLE_VERSION:-$BUILD_BUNDLE_VERSION}
           if [[ ! "$build_number" =~ ^[0-9]+$ || ! "$bundle_version" =~ ^[0-9]+$ ]]; then
@@ -580,8 +403,7 @@ jobs:
         run: python3 .github/scripts/ci-dependencies.py cleanup
 
   build-production:
-    needs: [source, daily-fonts, private-fonts]
-    if: *build-with-fonts
+    if: inputs.target == 'production' || inputs.target == 'both'
     runs-on: ubuntu-24.04
 
     steps:
@@ -591,7 +413,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ needs.source.outputs.sha }}
+          ref: ${{ inputs.source_sha }}
 
       - *restore-private-fonts
       - *decrypt-private-fonts
@@ -789,18 +611,14 @@ jobs:
 
   notify:
     runs-on: ubuntu-24.04
-    needs: [source, test-web, build-production]
-    if: >-
-      ${{
-        always() && (github.event.workflow_run || inputs.build_number) && needs.source.result == 'success'
-      }}
+    if: inputs.target == 'notify'
     steps:
       - *resolve-source
 
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.source.outputs.sha }}
+          ref: ${{ inputs.source_sha }}
 
       - name: Run Shared Env Setup
         uses: ./.github/actions/shared-env

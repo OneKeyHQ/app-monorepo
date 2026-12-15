@@ -14,19 +14,41 @@ permissions:
   packages: read
 
 jobs:
-  build:
+  source:
     if: >-
       ${{
-        github.event_name != 'workflow_run' ||
+        github.event_name == 'workflow_dispatch' ||
         (github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.head_repository.full_name == github.repository)
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.repository.default_branch != '' &&
+          github.event.workflow_run.head_branch == github.event.repository.default_branch)
       }}
-    uses: ./.github/workflows/release-web-build.yml
+    uses: ./.github/workflows/release-build-source.yml
+    with:
+      skip_non_default_branch: true
+
+  fonts:
+    needs: source
+    if: needs.source.outputs.sha != ''
+    uses: ./.github/workflows/release-build-fonts.yml
+    with:
+      source_sha: ${{ needs.source.outputs.sha }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
+
+  preview:
+    needs: [source, fonts]
+    uses: ./.github/workflows/release-web-build.yml
+    with:
+      target: preview
+      source_sha: ${{ needs.source.outputs.sha }}
+      source_branch: ${{ needs.source.outputs.branch }}
+      font_artifact: ${{ needs.fonts.outputs.artifact }}
+      font_upstream_run_id: ${{ needs.fonts.outputs.upstream_run_id }}
+    secrets:
+      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
       COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
-      ONEKEY_AUTOMATION_TOKEN: ${{ secrets.ONEKEY_AUTOMATION_TOKEN }}
       SENTRY_TOKEN: ${{ secrets.SENTRY_TOKEN }}
       SENTRY_DSN_REACT_NATIVE: ${{ secrets.SENTRY_DSN_REACT_NATIVE }}
       SENTRY_DSN_WEB: ${{ secrets.SENTRY_DSN_WEB }}
@@ -35,21 +57,34 @@ jobs:
       SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
       SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
       SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
-      SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
-      ACTION_SIGN_SECERT_KEY: ${{ secrets.ACTION_SIGN_SECERT_KEY }}
+
+  production:
+    needs: [source, fonts]
+    uses: ./.github/workflows/release-web-build.yml
+    with:
+      target: production
+      source_sha: ${{ needs.source.outputs.sha }}
+      source_branch: ${{ needs.source.outputs.branch }}
+      font_artifact: ${{ needs.fonts.outputs.artifact }}
+      font_upstream_run_id: ${{ needs.fonts.outputs.upstream_run_id }}
+    secrets:
+      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
+      ONEKEY_AUTOMATION_TOKEN: ${{ secrets.ONEKEY_AUTOMATION_TOKEN }}
+      COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
+      SENTRY_TOKEN: ${{ secrets.SENTRY_TOKEN }}
+      SENTRY_DSN_REACT_NATIVE: ${{ secrets.SENTRY_DSN_REACT_NATIVE }}
+      SENTRY_DSN_WEB: ${{ secrets.SENTRY_DSN_WEB }}
+      SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+      SENTRY_DSN_MAS: ${{ secrets.SENTRY_DSN_MAS }}
+      SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
+      SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
+      SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}
 
   # Isolated deployment job: never checks out or executes repository code,
   # and only runs on standalone release-web triggers (never PR bundle builds).
   deploy-pages:
-    needs: build
-    if: >-
-      ${{
-        always() && !cancelled() &&
-        needs.build.outputs.test_artifact_name != '' &&
-        (github.event_name != 'workflow_run' ||
-          (github.event.workflow_run.conclusion == 'success' &&
-            github.event.workflow_run.head_repository.full_name == github.repository))
-      }}
+    needs: preview
+    if: ${{ always() && !cancelled() && needs.preview.outputs.test_artifact_name != '' }}
     permissions:
       actions: read
       contents: write
@@ -57,7 +92,7 @@ jobs:
     steps:
       - name: Validate preview artifact name
         env:
-          ARTIFACT_NAME: ${{ needs.build.outputs.test_artifact_name }}
+          ARTIFACT_NAME: ${{ needs.preview.outputs.test_artifact_name }}
         run: |
           if [[ ! "$ARTIFACT_NAME" =~ ^app-monorepo-test-[0-9a-f]{7,40}-[0-9]+$ ]]; then
             echo "::error::Unexpected preview artifact name: $ARTIFACT_NAME"
@@ -67,7 +102,7 @@ jobs:
       - name: Download preview artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.build.outputs.test_artifact_name }}
+          name: ${{ needs.preview.outputs.test_artifact_name }}
           path: ./web-build
 
       - name: Deploy Github Pages
@@ -77,3 +112,24 @@ jobs:
           publish_dir: ./web-build
           cname: app.onekeytest.com
           force_orphan: true
+
+  notify:
+    needs: [source, preview, production]
+    if: ${{ always() && github.event_name == 'workflow_run' && needs.source.result == 'success' && needs.source.outputs.sha != '' }}
+    uses: ./.github/workflows/release-web-build.yml
+    with:
+      target: notify
+      source_sha: ${{ needs.source.outputs.sha }}
+      source_branch: ${{ needs.source.outputs.branch }}
+    secrets:
+      SLACK_NOTIFICATION_WEBHOOK: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
+      ACTION_SIGN_SECERT_KEY: ${{ secrets.ACTION_SIGN_SECERT_KEY }}
+      COVALENT_KEY: ${{ secrets.COVALENT_KEY }}
+      SENTRY_TOKEN: ${{ secrets.SENTRY_TOKEN }}
+      SENTRY_DSN_REACT_NATIVE: ${{ secrets.SENTRY_DSN_REACT_NATIVE }}
+      SENTRY_DSN_WEB: ${{ secrets.SENTRY_DSN_WEB }}
+      SENTRY_DSN_DESKTOP: ${{ secrets.SENTRY_DSN_DESKTOP }}
+      SENTRY_DSN_MAS: ${{ secrets.SENTRY_DSN_MAS }}
+      SENTRY_DSN_SNAP: ${{ secrets.SENTRY_DSN_SNAP }}
+      SENTRY_DSN_WINMS: ${{ secrets.SENTRY_DSN_WINMS }}
+      SENTRY_DSN_EXT: ${{ secrets.SENTRY_DSN_EXT }}

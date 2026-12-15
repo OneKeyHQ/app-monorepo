@@ -597,7 +597,7 @@ jobs:
   web-bundle:
     needs: prepare-params
     if: ${{ !cancelled() && !failure() }}
-    uses: ./.github/workflows/release-web-build.yml
+    uses: ./.github/workflows/release-web-bundle.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
