@@ -183,6 +183,7 @@ jobs:
         if: steps.lint-scope.outputs.run_app_update_formal == 'true'
         run: bash packages/shared/src/appUpdate/formal/verify-tla.sh
 
+      # Keep signature feedback in lint. commit-signatures.yml runs the trusted gate.
       # A depth-2 checkout has only the two parents of the synthetic merge.
       # Pin both SHAs and paginate the comparison, including merge commits.
       - name: Read PR commit signatures
@@ -232,6 +233,7 @@ jobs:
         if: steps.lint-scope.outputs.run_dev_script_tests == 'true'
         run: >-
           node --test
+          .github/scripts/commit-signatures-workflow.node-test.js
           development/scripts/command-batches.node-test.js
           development/scripts/fonts-sync.node-test.js
           development/scripts/review-score-gate.node-test.js
