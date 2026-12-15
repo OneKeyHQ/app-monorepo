@@ -2,6 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { selectAtom } from 'jotai/utils';
+import { groupBy } from 'lodash';
 
 import { createJotaiContext } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import { perpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -36,6 +37,8 @@ import {
   type IScaleOrderSizeDistribution,
   type IScaleOrderTif,
 } from '@onekeyhq/shared/types/hyperliquid/types';
+
+import { isPerpOpenOrder } from './utils/coldStartMergeUtils';
 
 import type {
   IPerpsBboWithLocalReceivedAt,
@@ -715,6 +718,16 @@ export const {
     coldStartCache: true,
     coldStartCacheKey:
       CONTEXT_ATOM_COLD_START_CACHE_KEYS.perpsActiveOpenOrdersAtom,
+    coldStartCacheTransform: (snapshot) => {
+      const { openOrders = [] } = snapshot;
+      if (openOrders.every(isPerpOpenOrder)) return snapshot;
+      const perpOrders = openOrders.filter(isPerpOpenOrder);
+      return {
+        ...snapshot,
+        openOrders: perpOrders,
+        openOrdersByCoin: groupBy(perpOrders, (order) => order.coin),
+      };
+    },
   },
 );
 

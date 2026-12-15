@@ -3,6 +3,7 @@ import type { IPerpsFrontendOrder } from '@onekeyhq/shared/types/hyperliquid/sdk
 import {
   filterCanceledOpenOrders,
   getScopedOpenOrdersByCoin,
+  isPerpOpenOrder,
   shouldResetOpenOrdersForAccount,
 } from './coldStartMergeUtils';
 
@@ -15,6 +16,11 @@ function order(coin: string, oid: number): IPerpsFrontendOrder {
 }
 
 describe('coldStartMergeUtils', () => {
+  it('keeps main and DEX perps but excludes prediction and spot orders (OK-68919)', () => {
+    const orders = ['BTC', '#12', 'xyz:XYZ', '@107', 'PURR/USDC'].map(order);
+    expect(orders.filter(isPerpOpenOrder)).toEqual([orders[0], orders[2]]);
+  });
+
   it('filters canceled ids after open-order cache merges', () => {
     expect(
       filterCanceledOpenOrders(
