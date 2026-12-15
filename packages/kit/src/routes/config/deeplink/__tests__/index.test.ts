@@ -10,6 +10,7 @@ import { openWebView as openWebViewOverlay } from '@onekeyhq/kit/src/views/WebVi
 import { perpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import { EOneKeyDeepLinkPath } from '@onekeyhq/shared/src/consts/deeplinkConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EMarketHomeEntrySource,
@@ -26,7 +27,12 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
 
-import { handleDeepLinkUrl, isSupportedColdStartDeepLinkUrl } from '..';
+import {
+  handleDeepLinkUrl,
+  isSupportedColdStartDeepLinkUrl,
+  registerDeepLinking,
+} from '..';
+import { registerHandler } from '../handler';
 import { handleMarketWidgetLink } from '../marketWidgetLink';
 import {
   handleReferralLandingUrl,
@@ -54,6 +60,8 @@ jest.mock('@onekeyhq/shared/src/utils/cacheUtils', () => ({
 jest.mock('../marketWidgetLink', () => ({
   handleMarketWidgetLink: jest.fn(async () => undefined),
 }));
+
+jest.mock('../handler', () => ({ registerHandler: jest.fn() }));
 
 jest.mock(
   '../../../../components/WalletConnect/connectWalletConnectToDapp',
@@ -162,6 +170,84 @@ async function flushAsyncTasks() {
   await Promise.resolve();
   await Promise.resolve();
 }
+
+function deliverDesktopDeepLink(url: string) {
+  registerDeepLinking();
+  const handle = jest.mocked(registerHandler).mock.lastCall?.[0];
+  if (!handle)
+    throw new OneKeyLocalError('Desktop deep link handler is unavailable');
+  return handle({ url });
+}
+
+describe('desktop route completion', () => {
+  const originalDesktop = platformEnv.isDesktop;
+  const originalNavigation = appGlobals.$rootAppNavigation;
+  const originalNavigationRef = appGlobals.$navigationRef;
+  const isReady = jest.fn(() => false);
+  beforeEach(() => {
+    platformEnv.isDesktop = true;
+    appGlobals.$rootAppNavigation = undefined;
+    isReady.mockReturnValue(false);
+    appGlobals.$navigationRef = {
+      current: { isReady },
+    } as unknown as typeof appGlobals.$navigationRef;
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    platformEnv.isDesktop = originalDesktop;
+    appGlobals.$rootAppNavigation = originalNavigation;
+    appGlobals.$navigationRef = originalNavigationRef;
+  });
+
+  it.each([
+    'https://app.onekey.so/market',
+    `onekey-wallet://${EOneKeyDeepLinkPath.prime_dashboard}`,
+  ])(
+    'keeps %s pending while desktop navigation is unavailable',
+    async (url) => {
+      const navigate = jest.fn();
+      const pushModal = jest.fn();
+      const done = jest.fn();
+      const routing = Promise.resolve(deliverDesktopDeepLink(url)).then(done);
+      appGlobals.$rootAppNavigation = {
+        navigate,
+        pushModal,
+      } as unknown as typeof appGlobals.$rootAppNavigation;
+      await jest.advanceTimersByTimeAsync(1499);
+      expect(done).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(pushModal).not.toHaveBeenCalled();
+      isReady.mockReturnValue(true);
+      await jest.advanceTimersByTimeAsync(1);
+      await routing;
+      expect(navigate.mock.calls.length + pushModal.mock.calls.length).toBe(1);
+      expect(done).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('reports exhausted navigation retries as a retryable routing failure', async () => {
+    const routing = deliverDesktopDeepLink('https://app.onekey.so/market');
+    await Promise.all([
+      expect(routing).rejects.toThrow('Deep link navigation is unavailable'),
+      jest.advanceTimersByTimeAsync(16_500),
+    ]);
+  });
+
+  it('handles routing failures for desktop callers outside the delivery bridge', async () => {
+    const log = jest
+      .spyOn(defaultLogger.app.error, 'log')
+      .mockReturnValue({ errorMessage: '', stacktrace: '' });
+    try {
+      const url = 'https://app.onekey.so/market';
+      expect(handleDeepLinkUrl({ url })).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(16_500);
+      expect(log.mock.calls).toEqual([['Deep link processing failed']]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
 
 describe('handleDeepLinkUrl', () => {
   beforeEach(() => {
@@ -1173,6 +1259,30 @@ describe('walletconnect pay deep links', () => {
       isOpen: true,
       paymentLink: payUrl,
     });
+  });
+
+  it('keeps desktop payment delivery pending until the unlocked dialog opens', async () => {
+    const originalDesktop = platformEnv.isDesktop;
+    const unlock = Promise.withResolvers<void>();
+    mockedWhenAppUnlocked.mockReturnValue(unlock.promise);
+    platformEnv.isDesktop = true;
+    try {
+      const completed = jest.fn();
+      const routing = Promise.resolve(deliverDesktopDeepLink(payUrl)).then(
+        completed,
+      );
+      await flushDeepAsyncTasks();
+      expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(1);
+      expect(completed).not.toHaveBeenCalled();
+      expect(getWcPayDialogState().isOpen).toBe(false);
+
+      unlock.resolve();
+      await routing;
+      expect(getWcPayDialogState().isOpen).toBe(true);
+      expect(completed).toHaveBeenCalledTimes(1);
+    } finally {
+      platformEnv.isDesktop = originalDesktop;
+    }
   });
 
   it('refuses a second pay link while the flow is entry-guarded', async () => {

@@ -143,12 +143,11 @@ describe('Earn pages where the extension shows no tab bar', () => {
       params: { vault: '0xvault' },
     });
 
-    EarnNavigation.pushToEarnProtocolDetailsShare(navigation, {
+    await EarnNavigation.pushToEarnProtocolDetailsShare(navigation, {
       network: 'base',
       symbol: 'USDC',
       provider: 'morpho',
     });
-    await Promise.resolve();
     expect(lastExpandTabRoute().path).toBe('/earn/base/USDC/morpho');
 
     EarnNavigation.pushToEarnProtocols(navigation, {

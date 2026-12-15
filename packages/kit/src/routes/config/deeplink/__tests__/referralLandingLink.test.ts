@@ -104,6 +104,7 @@ describe('parseReferralLandingUrl', () => {
 
 describe('navigateToReferralLanding', () => {
   const originalRootAppNavigation = appGlobals.$rootAppNavigation;
+  const originalNavigationRef = appGlobals.$navigationRef;
 
   beforeEach(() => {
     appGlobals.$rootAppNavigation = undefined;
@@ -113,6 +114,7 @@ describe('navigateToReferralLanding', () => {
 
   afterEach(() => {
     appGlobals.$rootAppNavigation = originalRootAppNavigation;
+    appGlobals.$navigationRef = originalNavigationRef;
     jest.restoreAllMocks();
     jest.useRealTimers();
   });
@@ -164,6 +166,42 @@ describe('navigateToReferralLanding', () => {
 
     expect(navigation.switchTab).not.toHaveBeenCalled();
     expect(navigation.push).not.toHaveBeenCalled();
+    expectReferralLandingRouteNavigation(navigation, {
+      code: 'R7EKUT',
+      page: 'perps',
+      fromDeepLink: true,
+    });
+  });
+
+  it('keeps a desktop referral pending until navigation and the overlay action finish', async () => {
+    const wait = jest.mocked(timerUtils.wait);
+    const retry = Promise.withResolvers<void>();
+    wait.mockReturnValueOnce(retry.promise);
+    const navigation = createNavigation();
+    mockShowReferralBlockingOverlayToast.mockReturnValue(true);
+    const completed = jest.fn();
+    const delivery = navigateToReferralLanding({
+      code: 'R7EKUT',
+      page: 'perps',
+      waitForNavigation: true,
+    }).then(completed);
+    await flushAsyncTasks();
+    expect(completed).not.toHaveBeenCalled();
+    expect(mockShowReferralBlockingOverlayToast).not.toHaveBeenCalled();
+
+    appGlobals.$rootAppNavigation = asReferralLandingNavigation(navigation);
+    appGlobals.$navigationRef = {
+      current: { isReady: () => true },
+    } as unknown as typeof appGlobals.$navigationRef;
+    retry.resolve();
+    await flushAsyncTasks();
+    const guard = mockShowReferralBlockingOverlayToast.mock.calls[0]?.[0];
+    expect(guard).toBeDefined();
+    expect(completed).not.toHaveBeenCalled();
+    await guard?.onContinue({ shouldContinue: () => true });
+    guard?.onComplete?.();
+    await delivery;
+    expect(completed).toHaveBeenCalledWith(true);
     expectReferralLandingRouteNavigation(navigation, {
       code: 'R7EKUT',
       page: 'perps',

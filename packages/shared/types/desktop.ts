@@ -204,6 +204,7 @@ export enum EDesktopStoreKeys {
   // Boot Recovery
   ConsecutiveBootFailCount = 'consecutiveBootFailCount',
   BootFailAppVersion = 'bootFailAppVersion',
+  BootAttempt = 'bootAttempt',
   NetworkThrottle = 'networkThrottle',
 }
 
@@ -256,7 +257,15 @@ export type IDesktopStoreMap = {
   // Boot Recovery
   [EDesktopStoreKeys.ConsecutiveBootFailCount]: number;
   [EDesktopStoreKeys.BootFailAppVersion]: string;
+  [EDesktopStoreKeys.BootAttempt]: IDesktopBootAttempt;
   [EDesktopStoreKeys.NetworkThrottle]: IDesktopStoreNetworkThrottle;
+};
+
+export type IDesktopBootAttempt = {
+  appVersion: string;
+  buildNumber: string;
+  bundleVersion: string | null;
+  count: number;
 };
 
 export type IMenuItemType = 'normal' | 'separator' | 'submenu';

@@ -9,6 +9,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 
@@ -26,12 +27,12 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
       try {
         globalThis.localStorage.clear();
       } catch {
-        console.error('window.localStorage.clear() error');
+        defaultLogger.app.error.log('Extension localStorage.clear() failed');
       }
       try {
         globalThis.sessionStorage.clear();
       } catch {
-        console.error('window.sessionStorage.clear() error');
+        defaultLogger.app.error.log('Extension sessionStorage.clear() failed');
       }
     };
     appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, clearStorage);

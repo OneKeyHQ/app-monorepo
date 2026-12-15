@@ -1,6 +1,8 @@
 import { Toast } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
@@ -17,31 +19,19 @@ export type IWalletConnectPayLinkResult = {
 // drained at desktop cold start — before the dialog container has mounted —
 // is not lost: the container reads the current state on mount. No
 // navigation-retry loop needed anymore.
-function openWalletConnectPayModal({ paymentLink }: { paymentLink: string }) {
-  // Unlock gate: a payment never opens over a locked app, so the link waits
-  // for unlock. The payment's absolute deadline keeps ticking meanwhile; an
-  // expired link lands on the expired terminal, which is the correct outcome.
-  void whenAppUnlocked()
-    .then(() => {
-      const { opened } = openWcPayDialog({ paymentLink });
-      if (!opened) {
-        // an in-flight payment is non-dismissible; a second link must not
-        // silently replace it (see wcPayDialogStore.openWcPayDialog)
-        Toast.error({
-          // deep links are handled outside any React tree; the toast fires at
-          // event time, long after the locale is initialized
-          // eslint-disable-next-line onekey/no-app-locale-main-thread
-          title: appLocale.intl.formatMessage({
-            id: ETranslations.wc_pay_payment_in_progress__msg,
-          }),
-        });
-      }
-    })
-    .catch((error) => {
-      // whenAppUnlocked itself never rejects; this surfaces a throw from the
-      // store listeners or the toast instead of leaving it unhandled
-      console.error('openWalletConnectPayModal ERROR: ', error);
+async function openWalletConnectPayModal(paymentLink: string) {
+  // The payment's deadline keeps ticking while the app is locked.
+  await whenAppUnlocked();
+  const { opened } = openWcPayDialog({ paymentLink });
+  if (!opened) {
+    // An in-flight payment is non-dismissible.
+    Toast.error({
+      // eslint-disable-next-line onekey/no-app-locale-main-thread
+      title: appLocale.intl.formatMessage({
+        id: ETranslations.wc_pay_payment_in_progress__msg,
+      }),
     });
+  }
 }
 
 /**
@@ -83,6 +73,13 @@ export async function handleWalletConnectPayLink({
     });
     return { type: 'walletConnectPay', url, urlExtracted: payLinkCandidate };
   }
-  openWalletConnectPayModal({ paymentLink: payLinkCandidate });
+  const opening = openWalletConnectPayModal(payLinkCandidate);
+  if (platformEnv.isDesktop) {
+    await opening;
+  } else {
+    void opening.catch(() => {
+      defaultLogger.app.error.log('WalletConnect Pay deep link dialog failed');
+    });
+  }
   return { type: 'walletConnectPay', url, urlExtracted: payLinkCandidate };
 }

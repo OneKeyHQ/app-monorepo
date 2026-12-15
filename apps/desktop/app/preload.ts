@@ -685,4 +685,8 @@ if (isWalletShell) {
   exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_GETTER', deepLinks.peek);
   exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_CLEAR', deepLinks.clear);
   exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_ACK', deepLinks.acknowledge);
+  exposeToMainWorld(
+    'ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE',
+    deepLinks.subscribeForCompletion,
+  );
 }

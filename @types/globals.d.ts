@@ -140,6 +140,9 @@ declare global {
   var ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => IDesktopDeepLinkDelivery[];
   var ONEKEY_DESKTOP_DEEP_LINKS_CLEAR: () => void;
   var ONEKEY_DESKTOP_DEEP_LINKS_ACK: ((id: number) => void) | undefined;
+  var ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE:
+    | ((listener: (data: IDesktopDeepLinkDelivery) => void) => () => void)
+    | undefined;
 
   // Ext internal (ui,background,contentScript)
   var extJsBridgeUiToBg: JsBridgeBase;

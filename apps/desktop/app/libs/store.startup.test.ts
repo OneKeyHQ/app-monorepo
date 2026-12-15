@@ -13,17 +13,14 @@ import type {
 
 import { ipcMessageKeys } from '../config';
 
-import {
-  applyBootFailThresholds,
-  getBootFailOtaPointer,
-  resetBootFailCountOnGracefulQuit,
-} from './bootFailRecovery';
+import { resetBootFailCountOnGracefulQuit } from './bootFailRecovery';
 import { createFetchStreamIpcHandler } from './fetchStreamRelay';
 import { createMainWindowSenderTrustPredicate } from './mainWindowShellTrust';
 import {
   createDidFailLoadHandler,
   createMainRendererRecoveryState,
   createRenderProcessGoneHandler,
+  isNativeRendererFailure,
 } from './rendererRecoveryHandlers';
 
 import type { IRecoveryBootSource } from './bootFailRecovery';
@@ -175,26 +172,22 @@ function createProductionFetchStreamFixture() {
   };
 }
 
-function runProductionBootThresholds(store: IStoreModule) {
+async function runProductionBootThresholds(
+  store: IStoreModule,
+  options?: Partial<Parameters<IOtaStartupModule['selectDesktopBoot']>[0]>,
+) {
+  const { selectDesktopBoot } = require('./otaStartup') as IOtaStartupModule;
   const recoveryWindowMock = { on: jest.fn() };
   const createRecoveryWindow = jest.fn(() => recoveryWindowMock);
-  const pointer = getBootFailOtaPointer(
-    store.readOtaStartupState(),
-    mockAppVersion,
-    store.isFailedOtaBundle,
-  );
-  const result = applyBootFailThresholds({
-    store: { ...store, getUpdateBundleData: () => pointer.active },
-    retainFailedOtaForFallback: true,
-    hasOtaPointer: pointer.hasOtaPointer,
-    logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
-    appVersion: mockAppVersion,
-    bootFailCount: store.incrementConsecutiveBootFailCount(),
-    createRecoveryWindow,
+  const { ota, bootFailCount } = await selectDesktopBoot({
+    useOta: true,
+    ...options,
   });
+  store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, bootFailCount);
   return {
-    bootFailCount: result.bootFailCount,
-    recoveryWindow: result.recoveryWindow,
+    ota,
+    bootFailCount,
+    recoveryWindow: bootFailCount >= 3 ? createRecoveryWindow() : undefined,
     recoveryWindowMock,
     createRecoveryWindow,
   };
@@ -435,13 +428,13 @@ describe('desktop startup with persisted state', () => {
     expect(store.getConsecutiveBootFailCount()).toBe(3);
   });
 
-  it('keeps the active OTA after its second unsuccessful boot', () => {
+  it('keeps the active OTA after its second unsuccessful boot', async () => {
     seedUpdateState();
     const { store } = loadStartup();
-    store.setConsecutiveBootFailCount(1);
+    store.recordBootAttempt(activeBundle.bundleVersion, 1);
 
     const { bootFailCount, recoveryWindow, createRecoveryWindow } =
-      runProductionBootThresholds(store);
+      await runProductionBootThresholds(store);
 
     expect(bootFailCount).toBe(2);
     expect(store.getConsecutiveBootFailCount()).toBe(2);
@@ -472,10 +465,10 @@ describe('desktop startup with persisted state', () => {
       onekey_pending_install_task: JSON.stringify(task),
     });
     const { store, selectDesktopOta } = loadStartup();
-    store.setConsecutiveBootFailCount(2);
+    store.recordBootAttempt(activeBundle.bundleVersion, 2);
 
     const { bootFailCount, recoveryWindow, createRecoveryWindow } =
-      runProductionBootThresholds(store);
+      await runProductionBootThresholds(store);
 
     expect(bootFailCount).toBe(1);
     expect(store.getConsecutiveBootFailCount()).toBe(1);
@@ -526,7 +519,9 @@ describe('desktop startup with persisted state', () => {
       for (const count of [1, 2]) {
         jest.resetModules();
         const { store, selectDesktopOta } = loadStartup();
-        expect(runProductionBootThresholds(store).bootFailCount).toBe(count);
+        expect((await runProductionBootThresholds(store)).bootFailCount).toBe(
+          count,
+        );
         await expect(selectDesktopOta()).resolves.toMatchObject({
           bundle: activeBundle,
         });
@@ -551,7 +546,7 @@ describe('desktop startup with persisted state', () => {
       jest.resetModules();
       const { store, selectDesktopOta } = loadStartup();
       const { bootFailCount, recoveryWindow, createRecoveryWindow } =
-        runProductionBootThresholds(store);
+        await runProductionBootThresholds(store);
 
       expect(bootFailCount).toBe(1);
       expect(store.getConsecutiveBootFailCount()).toBe(1);
@@ -597,7 +592,7 @@ describe('desktop startup with persisted state', () => {
         jest.resetModules();
         const { store, selectDesktopOta } = loadStartup();
         expect(
-          runProductionBootThresholds(store).recoveryWindow,
+          (await runProductionBootThresholds(store)).recoveryWindow,
         ).toBeUndefined();
         await expect(selectDesktopOta()).resolves.toMatchObject({
           bundle: activeBundle,
@@ -616,7 +611,7 @@ describe('desktop startup with persisted state', () => {
 
       jest.resetModules();
       const { store, selectDesktopOta } = loadStartup();
-      const result = runProductionBootThresholds(store);
+      const result = await runProductionBootThresholds(store);
       expect(result.recoveryWindow).toBeUndefined();
       await expect(selectDesktopOta()).resolves.toMatchObject({
         bundle: activeBundle,
@@ -746,10 +741,10 @@ describe('desktop startup with persisted state', () => {
     const fallback = { ...activeBundle, bundleVersion: '4' };
     writeOtaFixture(fallback.bundleVersion);
     store.setFallbackUpdateBundleData([fallback]);
-    store.setConsecutiveBootFailCount(2);
+    store.recordBootAttempt(activeBundle.bundleVersion, 2);
 
     const { bootFailCount, recoveryWindow } =
-      runProductionBootThresholds(store);
+      await runProductionBootThresholds(store);
 
     expect(bootFailCount).toBe(1);
     await expect(
@@ -771,16 +766,16 @@ describe('desktop startup with persisted state', () => {
     });
   });
 
-  it('opens recovery on the third failed boot without an active OTA', () => {
+  it('opens recovery on the third failed boot without an active OTA', async () => {
     const { store } = loadStartup();
-    store.setConsecutiveBootFailCount(2);
+    store.recordBootAttempt(null, 2);
 
     const {
       bootFailCount,
       recoveryWindow,
       recoveryWindowMock,
       createRecoveryWindow,
-    } = runProductionBootThresholds(store);
+    } = await runProductionBootThresholds(store);
 
     expect(bootFailCount).toBe(3);
     expect(store.getConsecutiveBootFailCount()).toBe(3);
@@ -836,6 +831,74 @@ describe('desktop startup with persisted state', () => {
     expect(run('file:///market/stock/JNJ', -6)).toBe(false);
     expect(run(shellUrl, -6, false)).toBe(false);
   });
+
+  it.each(['launch-failed', 'integrity-failure'])(
+    'preserves a built-in shell load failure after %s and tallies it toward recovery',
+    async (reason) => {
+      const { store } = loadStartup();
+      const shellUrl = 'file:///index.html';
+      const state = createMainRendererRecoveryState();
+      const loadURL = jest.fn().mockResolvedValue(undefined);
+      const browserWindow = { loadURL } as unknown as BrowserWindow;
+      const getSafelyBrowserWindow = () => browserWindow;
+      const getAppShellUrl = () => shellUrl;
+      const isAppQuitStarted = () => false;
+      let nativeRetry = false;
+      const handleGone = createRenderProcessGoneHandler({
+        state,
+        getSafelyBrowserWindow,
+        getAppShellUrl,
+        isAppQuitStarted,
+        isBleQuitStarted: () => false,
+        isSoftRestarting: () => false,
+        setAppReady: jest.fn(),
+        onRendererGone: ({ reason: exitReason }) => {
+          nativeRetry = isNativeRendererFailure(exitReason);
+          return false;
+        },
+        onReloadLimitReached: jest.fn(),
+      });
+      const handleBuiltinLoad = createDidFailLoadHandler({
+        state,
+        getSafelyBrowserWindow,
+        getAppShellUrl,
+        isAppQuitStarted,
+      });
+      const recoverOta = jest.fn(() => true);
+      const handleOtaLoad = createDidFailLoadHandler({
+        state,
+        getSafelyBrowserWindow,
+        getAppShellUrl,
+        isAppQuitStarted,
+        ota: { isRetryingRenderer: () => nativeRetry, recover: recoverOta },
+      });
+      for (const count of [1, 2]) {
+        expect((await runProductionBootThresholds(store)).bootFailCount).toBe(
+          count,
+        );
+        state.bootFailed = false;
+        handleGone(undefined, { reason, exitCode: 1 });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(loadURL).toHaveBeenCalledWith(shellUrl);
+        handleOtaLoad(undefined, -6, '', shellUrl, true);
+        handleBuiltinLoad(undefined, -3, '', shellUrl, true);
+        handleBuiltinLoad(undefined, -6, '', shellUrl, false);
+        handleBuiltinLoad(undefined, -6, '', 'file:///market/stock/JNJ', true);
+        expect(recoverOta).not.toHaveBeenCalled();
+        expect(state.bootFailed).toBe(false);
+        handleBuiltinLoad(undefined, -6, '', shellUrl, true);
+        expect(state.bootFailed).toBe(true);
+        resetBootFailCountOnGracefulQuit({
+          store,
+          mainRendererBootFailed: state.bootFailed,
+        });
+        expect(store.getBootAttempt()?.count).toBe(count);
+      }
+      expect(
+        (await runProductionBootThresholds(store)).recoveryWindow,
+      ).toBeDefined();
+    },
+  );
 
   it.each(['native-version', 'native-build'])(
     'invalidates active bundles after a %s change',
@@ -1355,6 +1418,7 @@ describe('desktop startup with persisted state', () => {
 
   it.each([
     'missing root',
+    'missing downgrade root',
     'missing active root',
     'missing metadata',
     'malformed metadata',
@@ -1367,13 +1431,17 @@ describe('desktop startup with persisted state', () => {
     async (condition) => {
       const target = {
         ...activeBundle,
-        bundleVersion: '3',
+        bundleVersion: condition === 'missing downgrade root' ? '1' : '3',
         signature:
           condition === 'nonzero placeholder'
             ? 'dev-no-signature'
             : activeBundle.signature,
       };
-      const root = path.join(mockProfileDir, 'onekey-bundle', '6.7.0-3');
+      const root = path.join(
+        mockProfileDir,
+        'onekey-bundle',
+        `6.7.0-${target.bundleVersion}`,
+      );
       const pendingPath = path.join(
         mockProfileDir,
         'mmkv-onekey-app-setting.json',
@@ -1451,10 +1519,13 @@ describe('desktop startup with persisted state', () => {
           'nonzero placeholder',
         ].includes(condition);
         expect(store.isFailedOtaBundle(target)).toBe(failed);
-        if (condition === 'missing root') {
+        if (
+          condition === 'missing root' ||
+          condition === 'missing downgrade root'
+        ) {
           expect(readTask()).toBe(before);
           expect(metadata).not.toHaveBeenCalledWith(
-            expect.objectContaining({ bundleVersion: '3' }),
+            expect.objectContaining({ bundleVersion: target.bundleVersion }),
           );
         } else if (condition === 'busy root') {
           expect(readTask()).toContain('nextRetryAt');
@@ -1474,6 +1545,69 @@ describe('desktop startup with persisted state', () => {
       } finally {
         metadata.mockRestore();
         rootStat.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { skipPending: false, withFallback: false, missingDirectory: true },
+    { skipPending: false, withFallback: true, missingDirectory: true },
+    { skipPending: true, withFallback: false, missingDirectory: true },
+    { skipPending: true, withFallback: false, missingDirectory: false },
+  ])(
+    'classifies a downgrade target in history when the active OTA is unreadable (skipPending: $skipPending, fallback: $withFallback, missing directory: $missingDirectory)',
+    async ({ skipPending, withFallback, missingDirectory }) => {
+      const active = { ...activeBundle, bundleVersion: '3' };
+      const target = activeBundle;
+      const fallback = { ...activeBundle, bundleVersion: '1' };
+      if (withFallback) writeOtaFixture(fallback.bundleVersion);
+      const history = withFallback ? [fallback, target] : [target];
+      writeProfile('OneKey-update-state', {
+        nativeVersion: active.appVersion,
+        nativeBuildNumber: '100',
+        updateBundleData: active,
+        fallbackUpdateBundleData: history,
+      });
+      seedPendingTask(active.appVersion, active.bundleVersion, target);
+      const targetDir = path.join(mockProfileDir, 'onekey-bundle', '6.7.0-2');
+      if (missingDirectory) fs.rmSync(targetDir, { recursive: true });
+      else fs.unlinkSync(path.join(targetDir, 'metadata.json'));
+      const pendingPath = path.join(
+        mockProfileDir,
+        'mmkv-onekey-app-setting.json',
+      );
+      const originalTask = fs.readFileSync(pendingPath, 'utf8');
+      const { store, selectDesktopOta } = loadStartup();
+      const bundle = require('../bundle') as typeof import('../bundle');
+      const read = bundle.getMetadata;
+      const busy = new bundle.BundleVerificationError('busy fixture', 'io');
+      const metadata = jest
+        .spyOn(bundle, 'getMetadata')
+        .mockImplementation((params) =>
+          params.bundleVersion === active.bundleVersion
+            ? Promise.reject(busy)
+            : read(params),
+        );
+      const { dialog } =
+        jest.requireMock<ReturnType<typeof mockCreateElectron>>('electron');
+      try {
+        const selected = await selectDesktopOta({ skipPending });
+        if (withFallback) expect(selected?.bundle).toEqual(fallback);
+        else expect(selected).toBeUndefined();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(store.getUpdateBundleData()).toEqual(active);
+        expect(store.getFallbackUpdateBundleData()).toEqual(history);
+        expect(store.isFailedOtaBundle(target)).toBe(!missingDirectory);
+        const persisted = fs.readFileSync(pendingPath, 'utf8');
+        if (missingDirectory) {
+          expect(persisted).toBe(originalTask);
+          expect(dialog.showMessageBox).not.toHaveBeenCalled();
+        } else {
+          expect(persisted).not.toContain('onekey_pending_install_task');
+          expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        metadata.mockRestore();
       }
     },
   );
@@ -1735,7 +1869,7 @@ describe('desktop startup with persisted state', () => {
           await expect(selectDesktopOta()).resolves.toBeUndefined();
         expect(store.isFailedOtaBundle(activeBundle)).toBe(true);
         expect(store.getUpdateBundleData()).toEqual(activeBundle);
-        const result = runProductionBootThresholds(store);
+        const result = await runProductionBootThresholds(store);
         expect(result.bootFailCount).toBe(launch);
         expect(result.createRecoveryWindow).toHaveBeenCalledTimes(
           launch === 3 ? 1 : 0,
@@ -1744,6 +1878,200 @@ describe('desktop startup with persisted state', () => {
         locked.mockRestore();
       }
     }
+  });
+
+  it.each([
+    ['invalid pointer', {}, '100'],
+    ['incompatible build', activeBundle, '99'],
+  ])(
+    'counts built-in attempts with a locked %s',
+    async (_scenario, updateBundleData, nativeBuildNumber) => {
+      writeProfile('OneKey-update-state', {
+        nativeVersion: mockAppVersion,
+        nativeBuildNumber,
+        updateBundleData,
+      });
+      for (const count of [1, 2, 3]) {
+        jest.resetModules();
+        const { store } = loadStartup();
+        const locked = jest
+          .spyOn(
+            store.getStoreForKey(EDesktopStoreKeys.UpdateBundleData),
+            'store',
+            'set',
+          )
+          .mockImplementation(() => {
+            throw new OneKeyLocalError('locked update-state');
+          });
+        try {
+          const boot = await runProductionBootThresholds(store);
+          expect(boot.ota).toBeUndefined();
+          expect(store.getBootAttempt()).toMatchObject({
+            bundleVersion: null,
+            count,
+          });
+          expect(boot.createRecoveryWindow).toHaveBeenCalledTimes(
+            count === 3 ? 1 : 0,
+          );
+          expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
+        } finally {
+          locked.mockRestore();
+        }
+      }
+    },
+  );
+
+  it('starts a fresh streak when replacing a failed window with history and preserves it for same-launch retries', async () => {
+    seedUpdateState();
+    const fallback = { ...activeBundle, bundleVersion: '4' };
+    writeOtaFixture(fallback.bundleVersion);
+    const { store } = loadStartup();
+    const startup = require('./otaStartup') as IOtaStartupModule;
+    store.setFallbackUpdateBundleData([fallback]);
+    store.recordBootAttempt(activeBundle.bundleVersion, 2);
+    const recovery = startup.createOtaRecoveryState();
+    recovery.temporarilySkipped.add(activeBundle.bundleVersion);
+    const options = { recovery, sameLaunch: true, skipPending: true };
+    for (let replacement = 0; replacement < 2; replacement += 1) {
+      const boot = await runProductionBootThresholds(store, options);
+      expect(boot.ota?.bundle).toEqual(fallback);
+      expect(boot.bootFailCount).toBe(1);
+    }
+    expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
+    expect(store.isFailedOtaBundle(fallback)).toBe(false);
+
+    store.resetConsecutiveBootFailCount();
+    expect(store.getBootAttempt()).toMatchObject({
+      bundleVersion: fallback.bundleVersion,
+      count: 0,
+    });
+    expect(
+      (await runProductionBootThresholds(store, { recovery })).bootFailCount,
+    ).toBe(1);
+    resetBootFailCountOnGracefulQuit({ store, mainRendererBootFailed: false });
+    expect(store.getBootAttempt()?.count).toBe(0);
+  });
+
+  it.each([false, true])(
+    'attributes repeated startup failures while active is temporarily unreadable (use history: %s)',
+    async (useHistory) => {
+      seedUpdateState();
+      const fallback = { ...activeBundle, bundleVersion: '4' };
+      seedPendingTask('6.7.0', '1');
+      const pendingPath = path.join(
+        mockProfileDir,
+        'mmkv-onekey-app-setting.json',
+      );
+      const pendingBefore = fs.readFileSync(pendingPath, 'utf8');
+      if (useHistory) {
+        writeOtaFixture(fallback.bundleVersion);
+        loadStartup().store.setFallbackUpdateBundleData([fallback]);
+      }
+      for (const launch of [1, 2, 3]) {
+        jest.resetModules();
+        const { store } = loadStartup();
+        const bundle = require('../bundle') as typeof import('../bundle');
+        const getMetadata = bundle.getMetadata;
+        const metadata = jest
+          .spyOn(bundle, 'getMetadata')
+          .mockImplementation(async (params) => {
+            if (params.bundleVersion === activeBundle.bundleVersion) {
+              throw new bundle.BundleVerificationError(
+                'temporarily unavailable',
+                'io',
+              );
+            }
+            return getMetadata(params);
+          });
+        const locked = jest
+          .spyOn(
+            store.getStoreForKey(EDesktopStoreKeys.UpdateBundleData),
+            'store',
+            'set',
+          )
+          .mockImplementation(() => {
+            throw new OneKeyLocalError('locked update-state');
+          });
+        try {
+          const result = await runProductionBootThresholds(store);
+          const expected = useHistory && launch < 3 ? fallback : undefined;
+          expect(result.ota?.bundle).toEqual(expected);
+          expect(result.bootFailCount).toBe(
+            useHistory && launch === 3 ? 1 : launch,
+          );
+          expect(store.getBootAttempt()?.bundleVersion).toBe(
+            expected?.bundleVersion ?? null,
+          );
+          expect(result.createRecoveryWindow).toHaveBeenCalledTimes(
+            !useHistory && launch === 3 ? 1 : 0,
+          );
+          expect(store.getUpdateBundleData()).toEqual(activeBundle);
+          expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
+          expect(store.isFailedOtaBundle(fallback)).toBe(
+            useHistory && launch === 3,
+          );
+          const before = JSON.parse(pendingBefore) as Record<string, unknown>;
+          const after = JSON.parse(
+            fs.readFileSync(pendingPath, 'utf8'),
+          ) as Record<string, unknown>;
+          expect(after.onekey_pending_install_task).toBe(
+            before.onekey_pending_install_task,
+          );
+        } finally {
+          metadata.mockRestore();
+          locked.mockRestore();
+        }
+      }
+    },
+  );
+
+  it.each([
+    ['legacy counter', undefined],
+    [
+      'malformed record',
+      {
+        appVersion: '6.7.0',
+        buildNumber: '100',
+        bundleVersion: '2',
+        count: '2',
+      },
+    ],
+    [
+      'different native version',
+      { appVersion: '6.6.1', buildNumber: '100', bundleVersion: '2', count: 2 },
+    ],
+    [
+      'different native build',
+      { appVersion: '6.7.0', buildNumber: '99', bundleVersion: '2', count: 2 },
+    ],
+    [
+      'different source',
+      {
+        appVersion: '6.7.0',
+        buildNumber: '100',
+        bundleVersion: null,
+        count: 2,
+      },
+    ],
+  ])('starts a new streak with a %s', async (_scenario, bootAttempt) => {
+    seedUpdateState();
+    if (bootAttempt === undefined) seedPendingTask();
+    writeProfile('OneKey-runtime-state', {
+      bootAttempt,
+      bootFailAppVersion: '6.7.0',
+      consecutiveBootFailCount: 2,
+    });
+    const { store } = loadStartup();
+    const result = await runProductionBootThresholds(store);
+    expect(result.ota?.bundle).toEqual(activeBundle);
+    expect(result.bootFailCount).toBe(1);
+    expect(store.getBootAttempt()).toEqual({
+      appVersion: '6.7.0',
+      buildNumber: '100',
+      bundleVersion: activeBundle.bundleVersion,
+      count: 1,
+    });
+    expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
   });
 
   it.each([

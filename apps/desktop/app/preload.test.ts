@@ -119,11 +119,15 @@ it.each([
     const clear = deepLinkExports.get(
       'ONEKEY_DESKTOP_DEEP_LINKS_CLEAR',
     ) as typeof globalThis.ONEKEY_DESKTOP_DEEP_LINKS_CLEAR;
+    const subscribe = deepLinkExports.get(
+      'ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE',
+    ) as typeof globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE;
     assert.ok(
       typeof receive === 'function' &&
         typeof getLinks === 'function' &&
         typeof acknowledge === 'function' &&
-        typeof clear === 'function',
+        typeof clear === 'function' &&
+        typeof subscribe === 'function',
       'Wallet preload is missing the deep-link IPC bridge',
     );
     const api = mockExposeInMainWorld.mock.calls.find(
@@ -179,6 +183,29 @@ it.each([
     expect(mockSend).toHaveBeenLastCalledWith(
       ipcMessageKeys.ACK_DEEP_LINK_URL,
       legacyLink.deliveryId,
+    );
+
+    mockSend.mockClear();
+    const completedByRoute = jest.fn();
+    const unsubscribe = subscribe(completedByRoute);
+    const liveLink = { ...link, deliveryId: 3 };
+    receive({}, liveLink);
+    expect(completedByRoute).toHaveBeenCalledWith(liveLink);
+    expect(getLinks()).toEqual([liveLink]);
+    expect(mockSend).not.toHaveBeenCalled();
+    acknowledge(liveLink.deliveryId);
+    expect(getLinks()).toEqual([]);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    const oldRoute = jest.fn();
+    api.addIpcEventListener(ipcMessageKeys.EVENT_OPEN_URL, oldRoute);
+    const legacyLiveLink = { ...link, deliveryId: 4 };
+    receive({}, legacyLiveLink);
+    expect(oldRoute).toHaveBeenCalledWith(legacyLiveLink);
+    expect(mockSend).toHaveBeenLastCalledWith(
+      ipcMessageKeys.ACK_DEEP_LINK_URL,
+      legacyLiveLink.deliveryId,
     );
   },
 );

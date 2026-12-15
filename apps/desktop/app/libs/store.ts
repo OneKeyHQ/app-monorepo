@@ -15,6 +15,7 @@ import {
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 import { EDesktopStoreKeys } from '@onekeyhq/shared/types/desktop';
 import type {
+  IDesktopBootAttempt,
   IDesktopFailedOtaBundles,
   IDesktopStoreFallbackUpdateBundleData,
   IDesktopStoreMap,
@@ -73,6 +74,7 @@ const storeByKey = {
   [EDesktopStoreKeys.LastGPUCrashTime]: runtimeStateStore,
   [EDesktopStoreKeys.ConsecutiveBootFailCount]: runtimeStateStore,
   [EDesktopStoreKeys.BootFailAppVersion]: runtimeStateStore,
+  [EDesktopStoreKeys.BootAttempt]: runtimeStateStore,
 } satisfies Record<EDesktopStoreKeys, Store<IDesktopStoreMap>>;
 
 export const getStoreForKey = (key: keyof IDesktopStoreMap) => storeByKey[key];
@@ -341,26 +343,77 @@ export const clearGPUCrashStats = () => {
 };
 
 // ==================== Boot Recovery ====================
-export const getConsecutiveBootFailCount = () =>
-  runtimeStateStore.get(EDesktopStoreKeys.ConsecutiveBootFailCount, 0);
+function isBootFailCount(count: unknown): count is number {
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
+}
 
-export const incrementConsecutiveBootFailCount = () => {
-  const newCount = getConsecutiveBootFailCount() + 1;
-  runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, newCount);
-  return newCount;
-};
+export function getBootAttempt(): IDesktopBootAttempt | undefined {
+  const attempt = runtimeStateStore.get(EDesktopStoreKeys.BootAttempt);
+  if (
+    attempt?.appVersion !== app.getVersion() ||
+    attempt.buildNumber !== (process.env.BUILD_NUMBER ?? '') ||
+    !isBootFailCount(attempt.count)
+  ) {
+    return undefined;
+  }
+  if (attempt.bundleVersion !== null) {
+    try {
+      assertSafeBundleVersion(attempt.bundleVersion);
+    } catch {
+      return undefined;
+    }
+  }
+  return attempt;
+}
 
-export const resetConsecutiveBootFailCount = () =>
-  runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, 0);
+export function recordBootAttempt(bundleVersion: string | null, count: number) {
+  runtimeStateStore.set(EDesktopStoreKeys.BootAttempt, {
+    appVersion: app.getVersion(),
+    buildNumber: process.env.BUILD_NUMBER ?? '',
+    bundleVersion,
+    count,
+  });
+}
 
-export const setConsecutiveBootFailCount = (count: number) =>
-  runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, count);
+function getLegacyBootFailCount() {
+  if (runtimeStateStore.get(EDesktopStoreKeys.BootAttempt) !== undefined)
+    return 0;
+  const count = runtimeStateStore.get(
+    EDesktopStoreKeys.ConsecutiveBootFailCount,
+  );
+  return isBootFailCount(count) ? count : 0;
+}
 
 export const getBootFailAppVersion = () =>
   runtimeStateStore.get(EDesktopStoreKeys.BootFailAppVersion, '');
 
 export const setBootFailAppVersion = (version: string) =>
   runtimeStateStore.set(EDesktopStoreKeys.BootFailAppVersion, version);
+
+export const getConsecutiveBootFailCount = () =>
+  getBootAttempt()?.count ?? getLegacyBootFailCount();
+
+export function setConsecutiveBootFailCount(count: number) {
+  if (!isBootFailCount(count)) return;
+  const attempt = getBootAttempt();
+  if (attempt) {
+    runtimeStateStore.set(EDesktopStoreKeys.BootAttempt, { ...attempt, count });
+  } else {
+    runtimeStateStore.set(EDesktopStoreKeys.ConsecutiveBootFailCount, count);
+  }
+}
+
+export const resetConsecutiveBootFailCount = () =>
+  setConsecutiveBootFailCount(0);
+
+export const incrementConsecutiveBootFailCount = () => {
+  const count = Math.min(
+    Number.MAX_SAFE_INTEGER,
+    getConsecutiveBootFailCount() + 1,
+  );
+  setConsecutiveBootFailCount(count);
+  return count;
+};
 
 // ==================== MMKV Persistent Store ====================
 const OTA_FILE_RETRY_DELAY_MS = 30_000;
@@ -569,6 +622,28 @@ export const isFailedOtaBundle = (
   bundle.appVersion === app.getVersion() &&
   readFailedOtaBundles().has(bundle.bundleVersion);
 
+export function shouldRepairPendingOtaOnly(previous?: IDesktopBootAttempt) {
+  if (previous) return previous.count > 0;
+  // A legacy count can restrict prelaunch work on a compatible active OTA.
+  // It cannot prove which bundle the renderer actually ran.
+  if (
+    getBootFailAppVersion() !== app.getVersion() ||
+    getLegacyBootFailCount() === 0
+  ) {
+    return false;
+  }
+  try {
+    const { active, compatible } = readOtaStartupState();
+    return (
+      compatible &&
+      active?.appVersion === app.getVersion() &&
+      !isFailedOtaBundle(active)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const recordFailedOtaBundle = (
   appVersion: string,
   bundleVersion: string,
@@ -739,7 +814,6 @@ export const processPreLaunchPendingTask = async (
       active?.appVersion === bundle.appVersion &&
       active.bundleVersion === bundle.bundleVersion &&
       active.signature === bundle.signature;
-    let allowMissingDirectory = false;
     if (!alreadyActive) {
       if (repairOnly) return false;
       let origin = process.env.BUNDLE_VERSION ?? '';
@@ -755,12 +829,6 @@ export const processPreLaunchPendingTask = async (
       ) {
         return false;
       }
-      const sourceVersion = Number(origin);
-      const targetVersion = Number(bundle.bundleVersion);
-      allowMissingDirectory =
-        Number.isFinite(sourceVersion) &&
-        Number.isFinite(targetVersion) &&
-        targetVersion > sourceVersion;
     }
 
     const isCurrent = () => {
@@ -777,8 +845,8 @@ export const processPreLaunchPendingTask = async (
       );
     };
     try {
-      // An uninstalled upgrade can be downloaded again by the task engine.
-      if ((await verify(bundle, allowMissingDirectory)) === false) return false;
+      // The task engine handles uninstalled targets, including downgrade fallback.
+      if ((await verify(bundle, !alreadyActive)) === false) return false;
     } catch (error) {
       if (isCurrent()) onVerificationFailure?.(bundle, error);
       throw error;

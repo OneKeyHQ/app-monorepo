@@ -70,8 +70,7 @@ import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { ElectronTranslations, i18nText, initLocale } from './i18n';
 import { createBeforeQuitHandler } from './libs/appQuitHandlers';
 import {
-  applyBootFailThresholds,
-  getBootFailOtaPointer,
+  DESKTOP_BOOT_FAIL_THRESHOLD,
   resetBootFailCountOnGracefulQuit,
 } from './libs/bootFailRecovery';
 import {
@@ -99,7 +98,6 @@ import {
 import {
   DESKTOP_API_ALLOWED_MODULES,
   isDesktopApiMethodAllowed,
-  isTrustedMainWindowUrl,
 } from './libs/desktopApiModuleAllowlist';
 import { createFetchStreamRelay } from './libs/fetchStreamRelay';
 import {
@@ -137,7 +135,7 @@ import {
   createOtaRecoveryState,
   handleOtaVerificationFailure,
   rejectOtaBundle,
-  selectDesktopOta,
+  selectDesktopBoot,
   shouldRecoverOtaAssetFailure,
 } from './libs/otaStartup';
 import { createPrimeStripeRequestMonitor } from './libs/primeStripeRequestMonitor';
@@ -156,7 +154,6 @@ import {
   createMainRendererRecoveryState,
   createRenderProcessGoneHandler,
   isNativeRendererFailure,
-  isOtaShellLoadFailure,
   isOtaStartupRendererFailure,
 } from './libs/rendererRecoveryHandlers';
 import { registerShortcuts, unregisterShortcuts } from './libs/shortcuts';
@@ -808,74 +805,24 @@ async function createMainWindowImpl(opts?: {
   const isSoftRestart = opts?.isSoftRestart ?? false;
   const otaRecoveryCount = opts?.otaRecoveryCount ?? 0;
   const otaRecovery = opts?.otaRecovery ?? createOtaRecoveryState();
-  // === Boot Recovery Check (must be first) ===
-  // Runs for BOTH cold boots AND MAS soft restarts: a soft restart is a real
-  // attempt to bring up the (newly installed) bundle, so it MUST count toward
-  // crash detection — otherwise a bundle that crashes the renderer on init
-  // would, on MAS (no app.relaunch()), leave a dead white window with no path
-  // to the recovery page / auto-rollback. softRestartRenderer resets the
-  // counter to 0 right before calling this (the bundle-version analog of the
-  // app-version-change reset below — a new bundle deserves a fresh budget), so
-  // a soft restart starts the new bundle at count 1: repeated SUCCESSFUL soft
-  // restarts can't accumulate (each resets, then markBootSuccess clears it),
-  // while a new bundle that keeps crashing accumulates across subsequent
-  // launches and reaches the recovery page at 3, exactly like a cold boot.
-  const currentAppVersion = app.getVersion();
-  const storedFailVersion = store.getBootFailAppVersion();
-  if (storedFailVersion && storedFailVersion !== currentAppVersion) {
-    store.resetConsecutiveBootFailCount();
-    logger.info(
-      'Boot fail counter reset due to version change',
-      storedFailVersion,
-      '→',
-      currentAppVersion,
-    );
-  }
-  store.setBootFailAppVersion(currentAppVersion);
-  let bootFailCount = otaRecoveryCount
-    ? store.getConsecutiveBootFailCount()
-    : store.incrementConsecutiveBootFailCount();
-  logger.info('Boot fail count:', bootFailCount, { isSoftRestart });
-  const repairPendingOnly = bootFailCount > 1;
-  let otaStartupState: ReturnType<typeof store.readOtaStartupState> | undefined;
-  try {
-    otaStartupState = store.readOtaStartupState();
-  } catch (error) {
-    logger.warn('[OTA startup] could not read boot pointer:', error);
-  }
-  const bootPointer = getBootFailOtaPointer(
-    otaStartupState,
-    currentAppVersion,
-    store.isFailedOtaBundle,
-  );
-  const bootFailRecovery = applyBootFailThresholds<BrowserWindow>({
-    store: { ...store, getUpdateBundleData: () => bootPointer.active },
-    retainFailedOtaForFallback: true,
-    hasOtaPointer: bootPointer.hasOtaPointer,
-    logger,
-    appVersion: currentAppVersion,
-    bootFailCount,
-    createRecoveryWindow: () =>
-      createRecoveryWindow({ reason: 'boot-threshold' }),
+  desktopOta = undefined;
+  const { ota, bootFailCount } = await selectDesktopBoot({
+    useOta: !isLocalUnpacked && !isDev && !isPerfCiMode,
+    skipPending: otaRecoveryCount > 0,
+    sameLaunch: otaRecoveryCount > 0,
+    recovery: otaRecovery,
+    forceBuiltin: otaRecoveryCount > store.MAX_OTA_HISTORY,
   });
-  bootFailCount = bootFailRecovery.bootFailCount;
-  const recoveryWin = bootFailRecovery.recoveryWindow;
-  if (recoveryWin) {
+  if (bleQuitStarted || appQuitStarted) return null;
+
+  logger.info('Boot fail count:', bootFailCount, { isSoftRestart });
+  if (bootFailCount >= DESKTOP_BOOT_FAIL_THRESHOLD) {
+    store.recordBootAttempt(null, bootFailCount);
+    logger.error('Recovery page triggered', { crashCount: bootFailCount });
+    const recoveryWin = createRecoveryWindow({ reason: 'boot-threshold' });
     setRecoveryAsMainWindow(recoveryWin);
     return recoveryWin;
   }
-
-  desktopOta = undefined;
-  const ota =
-    !isLocalUnpacked && !isDev && !isPerfCiMode
-      ? await selectDesktopOta({
-          skipPending: otaRecoveryCount > 0,
-          repairPendingOnly,
-          recovery: otaRecovery,
-          forceBuiltin: otaRecoveryCount > store.MAX_OTA_HISTORY,
-        })
-      : undefined;
-  if (bleQuitStarted || appQuitStarted) return null;
 
   // https://github.com/electron/electron/issues/16168
   const { screen } = require('electron');
@@ -1057,11 +1004,14 @@ async function createMainWindowImpl(opts?: {
   /* eslint-enable no-nested-ternary */
 
   let otaWindowRetiring = false;
-  let reloadingAfterNativeFailure = false;
+  let rendererExitReason: string | undefined;
   const otaBoot = createOtaBootWatchdog({
     enabled: Boolean(ota),
     onTimeout: () => {
-      if (reloadingAfterNativeFailure) {
+      if (
+        rendererExitReason === 'clean-exit' ||
+        (rendererExitReason && isNativeRendererFailure(rendererExitReason))
+      ) {
         openRendererRecovery(browserWindow, {
           reason: 'native-renderer-failure',
         });
@@ -1152,6 +1102,9 @@ async function createMainWindowImpl(opts?: {
     if (otaWindowRetiring || getMainWindow() !== browserWindow) return;
     isAppReady = false;
     deepLinks.resetWindowDocument(walletContentsId);
+    if (otaBoot.hasSucceeded()) {
+      store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, 1);
+    }
     otaBoot.beginDocument();
   };
   const stopOtaBoot = () => otaBoot.stop();
@@ -1159,7 +1112,10 @@ async function createMainWindowImpl(opts?: {
   browserWindow.once('closed', () => {
     app.removeListener('before-quit', stopOtaBoot);
     stopOtaBoot();
-    deepLinks.retireWindow(walletContentsId, otaWindowRetiring);
+    deepLinks.retireWindow(
+      walletContentsId,
+      otaWindowRetiring || isSoftRestarting(),
+    );
   });
 
   if (isMac) {
@@ -1278,23 +1234,26 @@ async function createMainWindowImpl(opts?: {
     setAppReady: (ready) => {
       isAppReady = ready;
     },
-    onBeforeReload: (reason) => {
-      reloadingAfterNativeFailure = isNativeRendererFailure(reason);
-      beginMainDocument();
+    onRendererGone: ({ reason }) => {
+      rendererExitReason = reason;
+      otaBoot.invalidateDocument();
+      return (
+        !otaBoot.hasSucceeded() &&
+        isOtaStartupRendererFailure(reason) &&
+        recoverOta(`renderer gone: ${reason}`)
+      );
     },
+    shouldReloadAfterCleanExit: () => Boolean(ota) && !otaBoot.hasSucceeded(),
+    onBeforeReload: beginMainDocument,
     onReloadLimitReached: openRendererRecovery,
   });
   browserWindow.webContents.on('render-process-gone', (event, details) => {
     if (getMainWindow() !== browserWindow || otaWindowRetiring) return;
-    const bootSucceeded = otaBoot.hasSucceeded();
-    otaBoot.stop();
     shellTrustState.selectedShellDocumentCommitted = false;
     isAppReady = false;
-    if (
-      !bootSucceeded &&
-      isOtaStartupRendererFailure(details.reason) &&
-      recoverOta(`renderer gone: ${details.reason}`)
-    ) {
+    deepLinks.resetWindowDocument(walletContentsId);
+    if (appQuitStarted || bleQuitStarted || isSoftRestarting()) {
+      otaBoot.stop();
       return;
     }
     handleRenderProcessGone(event, details);
@@ -1364,12 +1323,10 @@ async function createMainWindowImpl(opts?: {
       )
     )
       return;
-    reloadingAfterNativeFailure = false;
-    frame.send(
-      ipcMessageKeys.BOOT_DOCUMENT_READY,
-      otaBoot.connectDocument(),
-      Boolean(ota),
-    );
+    const documentId = otaBoot.connectDocument();
+    if (documentId === undefined) return;
+    rendererExitReason = undefined;
+    frame.send(ipcMessageKeys.BOOT_DOCUMENT_READY, documentId, Boolean(ota));
     logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
     isAppReady = true;
     deepLinks.deliver();
@@ -2114,38 +2071,26 @@ async function createMainWindowImpl(opts?: {
       state: mainRendererRecoveryState,
       getSafelyBrowserWindow,
       getAppShellUrl: () => src,
-      isAppQuitStarted: () => appQuitStarted,
-    });
-    browserWindow.webContents.on(
-      'did-fail-load',
-      (event, errorCode, description, validatedURL, isMainFrame) => {
-        if (
-          getMainWindow() !== browserWindow ||
-          otaWindowRetiring ||
-          browserWindow.webContents.isCrashed()
-        )
-          return;
-        if (isMainFrame && isTrustedMainWindowUrl(src, validatedURL)) {
-          if (reloadingAfterNativeFailure || (ota && errorCode === -2)) {
-            return;
-          }
-          if (
-            isOtaShellLoadFailure(errorCode) &&
-            recoverOta(`shell load failed: ${errorCode}`)
-          )
-            return;
-        }
-        handleDidFailLoad(
-          event,
-          errorCode,
-          description,
-          validatedURL,
-          isMainFrame,
-        );
+      isAppQuitStarted: () => appQuitStarted || bleQuitStarted,
+      shouldIgnoreEvent: () =>
+        getMainWindow() !== browserWindow ||
+        otaWindowRetiring ||
+        browserWindow.webContents.isCrashed(),
+      ota: ota && {
+        isRetryingRenderer: () =>
+          rendererExitReason !== undefined &&
+          isNativeRendererFailure(rendererExitReason),
+        recover: recoverOta,
       },
-    );
+    });
+    browserWindow.webContents.on('did-fail-load', handleDidFailLoad);
   }
 
+  if (appQuitStarted || bleQuitStarted || getMainWindow() !== browserWindow) {
+    return null;
+  }
+  mainRendererRecoveryState.bootFailed = false;
+  store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, bootFailCount);
   beginMainDocument();
   void browserWindow.loadURL(src).catch((error) => {
     logger.warn('Main renderer loadURL rejected:', error);
@@ -2303,9 +2248,7 @@ if (!singleInstance && !process.mas) {
     initMenu();
 
     // In recovery mode, skip heavy app initialization.
-    // createMainWindow() increments bootFailCount; if >= 3 it returned
-    // a standalone recovery window that doesn't need these services.
-    if (store.getConsecutiveBootFailCount() >= 3) {
+    if (mainRecoveryWindow && getSafelyMainWindow() === mainRecoveryWindow) {
       return;
     }
 

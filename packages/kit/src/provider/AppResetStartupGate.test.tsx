@@ -4,13 +4,19 @@ import type { ReactNode } from 'react';
 
 import { fireEvent, render, waitFor } from '@testing-library/react';
 
+import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
+
 import { AppResetStartupGate } from './AppResetStartupGate';
 
 const mockRead = jest.fn<Promise<string | undefined>, []>();
 const mockContinue = jest.fn<Promise<boolean>, [string]>();
 const mockCancel = jest.fn<Promise<boolean>, [string]>();
 const mockReportWaiting = jest.fn<void, [boolean]>();
+const mockOn = jest.fn<void, [EAppEventBusNames, () => void]>();
+const mockOff = jest.fn<void, [EAppEventBusNames, () => void]>();
+const mockLogError = jest.fn<void, [string]>();
 let mockIsDesktop = true;
+let mockIsExtension = false;
 
 jest.mock('@onekeyhq/components', () => ({
   Button: ({
@@ -43,12 +49,38 @@ jest.mock('react-intl', () => ({
     formatMessage: ({ id }: { id: string }) => id,
   }),
 }));
-jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({}));
+jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
+  ...jest.requireActual<
+    typeof import('@onekeyhq/shared/src/eventBus/appEventBusNames')
+  >('@onekeyhq/shared/src/eventBus/appEventBusNames'),
+  appEventBus: {
+    get on() {
+      return mockOn;
+    },
+    get off() {
+      return mockOff;
+    },
+  },
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: {
+      error: {
+        get log() {
+          return mockLogError;
+        },
+      },
+    },
+  },
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: {
     get isDesktop() {
       return mockIsDesktop;
+    },
+    get isExtension() {
+      return mockIsExtension;
     },
   },
 }));
@@ -70,12 +102,14 @@ const previousApi = globalThis.desktopApi;
 beforeEach(() => {
   jest.resetAllMocks();
   mockIsDesktop = true;
+  mockIsExtension = false;
   globalThis.desktopApi = {
     ...previousApi,
     setBootResetPromptWaiting: mockReportWaiting,
   };
 });
 afterEach(() => {
+  jest.restoreAllMocks();
   globalThis.desktopApi = previousApi;
 });
 
@@ -138,4 +172,68 @@ it('does not report the waiting prompt from other platforms', async () => {
     expect(view.getByTestId('interrupted-reset-continue')).toBeTruthy(),
   );
   expect(mockReportWaiting).not.toHaveBeenCalled();
+  expect(mockOn).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['both succeed', false, false, []],
+  [
+    'localStorage fails',
+    true,
+    false,
+    [['Extension localStorage.clear() failed']],
+  ],
+  [
+    'sessionStorage fails',
+    false,
+    true,
+    [['Extension sessionStorage.clear() failed']],
+  ],
+  [
+    'both fail',
+    true,
+    true,
+    [
+      ['Extension localStorage.clear() failed'],
+      ['Extension sessionStorage.clear() failed'],
+    ],
+  ],
+])(
+  'clears extension page storage and logs failures when %s',
+  async (_scenario, localFails, sessionFails, expectedLogs) => {
+    mockIsDesktop = false;
+    mockIsExtension = true;
+    mockRead.mockResolvedValue(undefined);
+
+    const { localStorage, sessionStorage } = globalThis;
+    const clearLocalStorage = localStorage.clear.bind(localStorage);
+    const clearSessionStorage = sessionStorage.clear.bind(sessionStorage);
+    const fail = () => {
+      throw new DOMException('storage failure fixture', 'SecurityError');
+    };
+    const clear = jest
+      .spyOn(Storage.prototype, 'clear')
+      .mockImplementationOnce(localFails ? fail : clearLocalStorage)
+      .mockImplementationOnce(sessionFails ? fail : clearSessionStorage);
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    const view = renderGate();
+    expect(await view.findByText('App content')).toBeTruthy();
+    expect(mockOn.mock.calls).toEqual([
+      [EAppEventBusNames.ClearStorageOnExtension, expect.any(Function)],
+    ]);
+    const [[event, clearStorage]] = mockOn.mock.calls;
+    clearStorage();
+
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(clear.mock.contexts[0]).toBe(localStorage);
+    expect(clear.mock.contexts[1]).toBe(sessionStorage);
+    expect(mockLogError.mock.calls).toEqual(expectedLogs);
+    expect(consoleError).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(mockOff.mock.calls).toEqual([[event, clearStorage]]);
+  },
+);

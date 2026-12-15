@@ -17,6 +17,7 @@ import {
   verifyBundleDirectoryStructure,
 } from '../bundle';
 
+import { DESKTOP_BOOT_FAIL_THRESHOLD } from './bootFailRecovery';
 import { getBundleCacheRoot, resolveBundleExtractDir } from './bundlePaths';
 import { PROTOCOL } from './protocol';
 import * as store from './store';
@@ -74,9 +75,15 @@ function readOtaMetadata(
 
 async function verifyOtaBundle(
   bundle: IDesktopStoreUpdateBundleData,
-  expectedBuildNumber?: string,
-  extractDir = requireOtaExtractDir(bundle),
-): Promise<IVerifiedDesktopOta> {
+  {
+    expectedBuildNumber,
+    allowMissingDirectory = false,
+  }: { expectedBuildNumber?: string; allowMissingDirectory?: boolean } = {},
+): Promise<IVerifiedDesktopOta | undefined> {
+  const extractDir = allowMissingDirectory
+    ? findOtaExtractDir(bundle)
+    : requireOtaExtractDir(bundle);
+  if (!extractDir) return undefined;
   const bundleDirPath = path.join(extractDir, 'build');
   const indexHtmlPath = path.join(bundleDirPath, 'index.html');
   const metadata = await getMetadata({
@@ -305,11 +312,8 @@ export async function selectDesktopOta({
               'io',
             );
           }
-          const extractDir = allowMissingDirectory
-            ? findOtaExtractDir(bundle)
-            : undefined;
-          if (allowMissingDirectory && !extractDir) return false;
-          pendingOta = await verifyOtaBundle(bundle, undefined, extractDir);
+          pendingOta = await verifyOtaBundle(bundle, { allowMissingDirectory });
+          if (!pendingOta) return false;
         },
         {
           repairOnly: repairPendingOnly,
@@ -385,10 +389,24 @@ export async function selectDesktopOta({
       } else if (key !== rejectedPendingRecord) {
         attempted.add(key);
         try {
+          // A pending install and its historical records share one directory.
+          // Check the current task even when prelaunch processing was skipped.
+          const pending =
+            !legacyBuild &&
+            active?.appVersion === candidate.appVersion &&
+            active.bundleVersion !== version
+              ? store.getUnexpiredPendingOtaSwitch(active.bundleVersion)
+              : undefined;
           verified =
             pendingOta && signedRecordKey(pendingOta.bundle) === key
               ? pendingOta
-              : await verifyOtaBundle(candidate, legacyBuild);
+              : await verifyOtaBundle(candidate, {
+                  expectedBuildNumber: legacyBuild,
+                  allowMissingDirectory:
+                    pending?.appVersion === candidate.appVersion &&
+                    pending.bundleVersion === version,
+                });
+          if (!verified) unavailableVersions.add(version);
         } catch (error) {
           logger.warn('[OTA startup] rejected candidate', {
             bundleVersion: version,
@@ -460,4 +478,46 @@ export async function selectDesktopOta({
     logger.warn('[OTA startup] could not select a verified bundle:', error);
   }
   return undefined;
+}
+
+export async function selectDesktopBoot({
+  useOta,
+  skipPending,
+  sameLaunch = false,
+  recovery = createOtaRecoveryState(),
+  forceBuiltin,
+}: {
+  useOta: boolean;
+  skipPending?: boolean;
+  sameLaunch?: boolean;
+  recovery?: IOtaRecoveryState;
+  forceBuiltin?: boolean;
+}) {
+  const previous = store.getBootAttempt();
+  const options = {
+    skipPending,
+    recovery,
+    forceBuiltin,
+    repairPendingOnly: store.shouldRepairPendingOtaOnly(previous),
+  };
+  let ota = useOta ? await selectDesktopOta(options) : undefined;
+  const sameSource =
+    previous?.bundleVersion === (ota?.bundle.bundleVersion ?? null);
+  // Keep the existing cutoff before another launch of the same bundle.
+  let bootFailCount =
+    previous && sameSource
+      ? Math.min(
+          Math.max(1, previous.count + (sameLaunch ? 0 : 1)),
+          DESKTOP_BOOT_FAIL_THRESHOLD,
+        )
+      : 1;
+  if (ota && bootFailCount >= DESKTOP_BOOT_FAIL_THRESHOLD) {
+    logger.warn('[OTA startup] consecutive boot failures on selected bundle', {
+      bundleVersion: ota.bundle.bundleVersion,
+    });
+    rejectOtaBundle(ota.bundle);
+    ota = await selectDesktopOta({ ...options, skipPending: true });
+    bootFailCount = 1;
+  }
+  return { ota, bootFailCount };
 }

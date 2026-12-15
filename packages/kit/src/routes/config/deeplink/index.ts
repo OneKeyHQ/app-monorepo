@@ -2,7 +2,7 @@
 import * as Linking from 'expo-linking';
 import { isString } from 'lodash';
 
-import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/app';
+import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 import { perpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import type { IEOneKeyDeepLinkParams } from '@onekeyhq/shared/src/consts/deeplinkConsts';
@@ -188,6 +188,7 @@ async function handleReferralLandingAppDeepLink({
     code,
     page: page ?? '',
     fromDeepLink: true,
+    waitForNavigation: platformEnv.isDesktop,
   });
   return true;
 }
@@ -350,6 +351,7 @@ async function getPerpsAppLinkTabRoute() {
 async function processOneKeyAppUniversalLink(
   params: IProcessDeepLinkParams,
   times = 0,
+  waitForDelivery = false,
 ): Promise<boolean> {
   const target = parseOneKeyAppLinkTarget(params.parsedUrl);
   if (!target) {
@@ -366,7 +368,9 @@ async function processOneKeyAppUniversalLink(
   if (times > 10) {
     return true;
   }
-  const navigation = appGlobals.$rootAppNavigation;
+  const navigation = waitForDelivery
+    ? await waitForDeepLinkNavigation()
+    : appGlobals.$rootAppNavigation;
   if (!navigation) {
     setTimeout(() => {
       void processOneKeyAppUniversalLink(params, times + 1);
@@ -415,7 +419,7 @@ async function processOneKeyAppUniversalLink(
     // Reuse the safe Earn navigation: it handles the native Discovery
     // sub-tab switch, earn-mode switch, and stack push; if the protocol does
     // not exist, the detail page has its own error-state fallback
-    EarnNavigation.pushToEarnProtocolDetailsShare(navigation, {
+    await EarnNavigation.pushToEarnProtocolDetailsShare(navigation, {
       network: target.network,
       symbol: target.symbol,
       provider: target.provider,
@@ -449,23 +453,33 @@ async function processAppClipHandoff(
   ) {
     return true;
   }
+  let parsedUrl: Linking.ParsedURL;
   try {
-    const parsedUrl = Linking.parse(canonicalUrl);
-    const normalizedPath = normalizeAppLinkPath(parsedUrl.path);
-    if (normalizedPath !== 'clip/market') {
-      return true;
-    }
-    if (!parseOneKeyAppLinkTarget(parsedUrl)) {
-      return true;
-    }
-    await processOneKeyAppUniversalLink({
-      url: canonicalUrl,
-      parsedUrl,
-    });
-    return true;
+    parsedUrl = Linking.parse(canonicalUrl);
   } catch {
     return true;
   }
+  if (normalizeAppLinkPath(parsedUrl.path) === 'clip/market') {
+    const processing = processOneKeyAppUniversalLink(
+      { url: canonicalUrl, parsedUrl },
+      0,
+      platformEnv.isDesktop,
+    );
+    await (platformEnv.isDesktop ? processing : processing.catch(() => false));
+  }
+  return true;
+}
+
+// Bounded retries keep the link pending in main when navigation cannot start.
+async function waitForDeepLinkNavigation() {
+  for (let attempt = 0; attempt <= 10; attempt += 1) {
+    const navigation = appGlobals.$rootAppNavigation;
+    if (navigation && appGlobals.$navigationRef?.current?.isReady()) {
+      return navigation;
+    }
+    await timerUtils.wait(1500);
+  }
+  throw new OneKeyLocalError('Deep link navigation is unavailable');
 }
 
 async function processDeepLinkUrlAccount(
@@ -482,14 +496,24 @@ async function processDeepLinkUrlAccount(
       scheme === ONEKEY_APP_DEEP_LINK ||
       scheme === ONEKEY_APP_DEEP_LINK_NAME
     ) {
-      const navigation = appGlobals.$rootAppNavigation;
+      const path = getOneKeyDeepLinkPath(parsedUrl);
+      if (
+        platformEnv.isDesktop &&
+        (path === WALLET_CONNECT_DEEP_LINK_NAME ||
+          !isSupportedOneKeyDeepLink(parsedUrl))
+      ) {
+        return;
+      }
+      const navigation = platformEnv.isDesktop
+        ? await waitForDeepLinkNavigation()
+        : appGlobals.$rootAppNavigation;
       if (!navigation) {
         setTimeout(() => {
           void processDeepLinkUrlAccount(params, times + 1);
         }, 1500);
         return;
       }
-      switch (getOneKeyDeepLinkPath(parsedUrl)) {
+      switch (path) {
         case EOneKeyDeepLinkPath.swap_activity: {
           if (platformEnv.isDev && queryParams?.mockPanel === '1') {
             await whenAppUnlocked();
@@ -610,8 +634,8 @@ async function processDeepLinkUrlAccount(
           break;
       }
     }
-  } catch (_error) {
-    //
+  } catch (error) {
+    if (platformEnv.isDesktop) throw error;
   }
 }
 
@@ -681,8 +705,8 @@ async function processDeepLinkWalletConnect({
     ) {
       // V1
       if (queryParams?.bridge && queryParams?.key) {
-        // wcUri = url;
-        throw new OneKeyLocalError('WalletConnect V1 is not supported');
+        defaultLogger.app.error.log('WalletConnect V1 is not supported');
+        return;
       }
       // V2
 
@@ -736,7 +760,8 @@ async function processDeepLinkWalletConnect({
       };
     }
   } catch (error) {
-    console.error('connectToWalletConnectByDeepLink ERROR: ', error);
+    if (platformEnv.isDesktop) throw error;
+    defaultLogger.app.error.log('WalletConnect deep link processing failed');
   }
 }
 
@@ -764,11 +789,21 @@ const processDeepLinkUrl = memoizee(
       if (!url.toLowerCase().startsWith(`${WALLET_CONNECT_DEEP_LINK_NAME}:`)) {
         captureAndReportLoggerUtmParamsFromUrl(url);
       }
-      if (await handleReferralLandingUrl({ url })) {
+      if (
+        await handleReferralLandingUrl({
+          url,
+          waitForNavigation: platformEnv.isDesktop,
+        })
+      ) {
         return;
       }
 
-      const parsedUrl = Linking.parse(url);
+      let parsedUrl: Linking.ParsedURL;
+      try {
+        parsedUrl = Linking.parse(url);
+      } catch {
+        return;
+      }
       if (await handleReferralLandingAppDeepLink({ url, parsedUrl })) {
         return;
       }
@@ -778,18 +813,26 @@ const processDeepLinkUrl = memoizee(
       ) {
         return;
       }
-      if (await processOneKeyAppUniversalLink({ url, parsedUrl })) {
+      if (
+        await processOneKeyAppUniversalLink(
+          { url, parsedUrl },
+          0,
+          platformEnv.isDesktop,
+        )
+      ) {
         return;
       }
       await processDeepLinkUrlAccount({ url, parsedUrl });
       await processDeepLinkWalletConnect({ url, parsedUrl });
-    } catch (e) {
-      console.error('processDeepLinkUrl ERROR: ', e);
+    } catch (error) {
+      if (platformEnv.isDesktop) throw error;
+      defaultLogger.app.error.log('Deep link processing failed');
     }
   },
   {
     primitive: true,
     max: 20,
+    promise: platformEnv.isDesktop,
     maxAge: 600,
   },
 );
@@ -926,7 +969,7 @@ export function isSupportedColdStartDeepLinkUrl(url: string): boolean {
   return false;
 }
 
-export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
+async function processDeepLinkDelivery(data: IDesktopOpenUrlEventData) {
   // Prefer the validated `data.url` from the main process; only fall back to
   // `data.argv` if `data.url` is absent, and deduplicate to avoid double execution.
   const candidates = data.url ? [data.url] : (data.argv ?? []);
@@ -941,7 +984,7 @@ export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
       ),
     ),
   );
-  urls.forEach((url) => {
+  const processing = urls.map(async (url) => {
     // A Binance deposit return carries a one-time nonce: drop it before it is
     // logged or forwarded, whatever fed it in here.
     if (isBinanceConnectDeepLink(url)) {
@@ -954,7 +997,7 @@ export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
       if (widgetLink.matches) {
         const { target } = widgetLink;
         if (target) {
-          void import('./marketWidgetLink')
+          await import('./marketWidgetLink')
             .then(({ handleMarketWidgetLink }) =>
               handleMarketWidgetLink({
                 target,
@@ -970,9 +1013,16 @@ export const handleDeepLinkUrl = (data: IDesktopOpenUrlEventData) => {
         return;
       }
     }
-    void processDeepLinkUrl(url);
+    await processDeepLinkUrl(url);
   });
-};
+  await Promise.all(processing);
+}
+
+export function handleDeepLinkUrl(data: IDesktopOpenUrlEventData): void {
+  void processDeepLinkDelivery(data).catch(() => {
+    defaultLogger.app.error.log('Deep link processing failed');
+  });
+}
 
 if (process.env.NODE_ENV !== 'production') {
   // @ts-ignore
@@ -986,5 +1036,7 @@ export function registerDeepLinking() {
     if (nativeDeepLinkingRegistered) return;
     nativeDeepLinkingRegistered = true;
   }
-  return registerHandler(handleDeepLinkUrl);
+  return registerHandler(
+    platformEnv.isDesktop ? processDeepLinkDelivery : handleDeepLinkUrl,
+  );
 }

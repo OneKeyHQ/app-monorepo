@@ -755,6 +755,32 @@ describe('servicePendingInstallTask', () => {
     },
   );
 
+  test.each([false, true])(
+    'handles an uninstalled downgrade through built-in fallback (already built-in: %s)',
+    async (alreadyBuiltin) => {
+      const service = createService();
+      const platform = require('@onekeyhq/shared/src/platformEnv').default;
+      const {
+        BundleUpdate,
+      } = require('@onekeyhq/shared/src/modules3rdParty/auto-update');
+      platform.bundleVersion = '3';
+      pendingTaskValue = makeSwitchTask({ scheduledEnvBundleVersion: '3' });
+      BundleUpdate.isBundleExists.mockResolvedValueOnce(false);
+      BundleUpdate.getBuiltinBundleVersion.mockResolvedValueOnce(
+        alreadyBuiltin ? '3' : '1',
+      );
+
+      await service.processPendingInstallTask();
+
+      expect(pendingTaskValue).toBeUndefined();
+      expect(BundleUpdate.resetToBuiltInBundle).toHaveBeenCalledTimes(1);
+      expect(BundleUpdate.restart).toHaveBeenCalledTimes(
+        alreadyBuiltin ? 0 : 1,
+      );
+      expect(BundleUpdate.switchBundle).not.toHaveBeenCalled();
+    },
+  );
+
   test('builtin fallback restart failure is retried instead of discarded', async () => {
     const service = createService();
     const {

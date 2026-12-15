@@ -5,6 +5,7 @@ import {
   ONEKEY_URL,
   WEB_APP_URL_SHORT,
 } from '@onekeyhq/shared/src/config/appConfig';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   ERootRoutes,
   ETabHomeRoutes,
@@ -124,6 +125,7 @@ export async function navigateToReferralLanding({
   skipOverlayGuard,
   shouldContinue,
   referralRequestId,
+  waitForNavigation = false,
 }: IReferralLandingLinkParams & {
   navigation?: IAppNavigation;
   fromDeepLink?: boolean;
@@ -131,6 +133,7 @@ export async function navigateToReferralLanding({
   skipOverlayGuard?: boolean;
   shouldContinue?: () => boolean;
   referralRequestId?: number;
+  waitForNavigation?: boolean;
 }): Promise<boolean> {
   const {
     requestId: currentReferralRequestId,
@@ -141,16 +144,24 @@ export async function navigateToReferralLanding({
   });
 
   if (times > 10) {
+    if (waitForNavigation && isCurrentReferralRequest()) {
+      throw new OneKeyLocalError(
+        'Referral deep link navigation is unavailable',
+      );
+    }
     return false;
   }
 
   const appNavigation = navigation ?? appGlobals.$rootAppNavigation;
-  if (!appNavigation) {
+  if (
+    !appNavigation ||
+    (waitForNavigation && !appGlobals.$navigationRef?.current?.isReady())
+  ) {
     if (!isCurrentReferralRequest()) {
       return false;
     }
-    setTimeout(() => {
-      void navigateToReferralLanding({
+    const retry = () =>
+      navigateToReferralLanding({
         code,
         page,
         fromDeepLink,
@@ -158,7 +169,14 @@ export async function navigateToReferralLanding({
         skipOverlayGuard,
         shouldContinue,
         referralRequestId: currentReferralRequestId,
+        waitForNavigation,
       });
+    if (waitForNavigation) {
+      await timerUtils.wait(1500);
+      return retry();
+    }
+    setTimeout(() => {
+      void retry();
     }, 1500);
     return true;
   }
@@ -173,9 +191,14 @@ export async function navigateToReferralLanding({
     if (!isCurrentReferralRequest()) {
       return false;
     }
+    const completion = waitForNavigation
+      ? Promise.withResolvers<void>()
+      : undefined;
     if (
       showReferralBlockingOverlayToast({
         shouldContinue: isCurrentReferralRequest,
+        onComplete: completion?.resolve,
+        onFailure: completion?.reject,
         onContinue: async ({ shouldContinue: shouldContinueAfterToast }) => {
           await navigateToReferralLanding({
             code,
@@ -183,6 +206,7 @@ export async function navigateToReferralLanding({
             navigation: appGlobals.$rootAppNavigation ?? appNavigation,
             fromDeepLink,
             skipOverlayGuard: true,
+            waitForNavigation,
             shouldContinue: () =>
               isCurrentReferralRequest() && shouldContinueAfterToast(),
             referralRequestId: currentReferralRequestId,
@@ -190,6 +214,7 @@ export async function navigateToReferralLanding({
         },
       })
     ) {
+      if (completion) await completion.promise;
       return true;
     }
   }
@@ -214,19 +239,23 @@ export async function handleReferralLandingUrl({
   url,
   navigation,
   fromDeepLink,
+  waitForNavigation,
 }: {
   url: string;
   navigation?: IAppNavigation;
   fromDeepLink?: boolean;
+  waitForNavigation?: boolean;
 }): Promise<boolean> {
   const params = parseReferralLandingUrl(url);
   if (!params) {
     return false;
   }
 
-  return navigateToReferralLanding({
+  const handled = await navigateToReferralLanding({
     ...params,
     navigation,
     fromDeepLink,
+    waitForNavigation,
   });
+  return waitForNavigation || handled;
 }

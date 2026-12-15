@@ -30,7 +30,6 @@ describe('OTA document boot watchdog', () => {
     jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS);
     expect(onTimeout).not.toHaveBeenCalled();
 
-    boot.stop();
     boot.beginDocument();
     const replacement = boot.connectDocument();
     expect(replacement).not.toBe(initial);
@@ -42,15 +41,51 @@ describe('OTA document boot watchdog', () => {
     expect(onTimeout).toHaveBeenCalledTimes(1);
   });
 
-  it('cancels the old timer when the current document is replaced or stopped', () => {
+  it('counts time across repeated reloads and duplicate navigation starts', () => {
     const onTimeout = jest.fn();
     const boot = createOtaBootWatchdog({ enabled: true, onTimeout });
     boot.beginDocument();
-    jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS - 1);
-    boot.beginDocument();
-    jest.advanceTimersByTime(1);
+    for (let reload = 0; reload < 3; reload += 1) {
+      jest.advanceTimersByTime(30_000);
+      boot.invalidateDocument();
+      boot.beginDocument();
+      boot.beginDocument();
+    }
+    jest.advanceTimersByTime(29_999);
     expect(onTimeout).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+    boot.beginDocument();
+    jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumes the remaining budget when a paused document is replaced', () => {
+    const onTimeout = jest.fn();
+    const boot = createOtaBootWatchdog({ enabled: true, onTimeout });
+    boot.beginDocument();
+    const first = boot.connectDocument();
+    jest.advanceTimersByTime(20_000);
+    boot.setResetPromptWaiting(first, true);
+    jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS);
+    boot.beginDocument();
+    expect(boot.connectDocument()).not.toBe(first);
+    boot.setResetPromptWaiting(first, true);
+    expect(boot.markSucceeded(first)).toBe(false);
+    jest.advanceTimersByTime(99_999);
+    expect(onTimeout).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a pending boot when its window is retired', () => {
+    const onTimeout = jest.fn();
+    const boot = createOtaBootWatchdog({ enabled: true, onTimeout });
+    boot.beginDocument();
+    const first = boot.connectDocument();
     boot.stop();
+    boot.beginDocument();
+    expect(boot.markSucceeded(first)).toBe(false);
     jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS);
     expect(onTimeout).not.toHaveBeenCalled();
   });

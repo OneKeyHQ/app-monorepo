@@ -58,6 +58,8 @@ export function createRenderProcessGoneHandler(params: {
   isBleQuitStarted: () => boolean;
   isSoftRestarting: () => boolean;
   setAppReady: (ready: boolean) => void;
+  onRendererGone?: (details: IRenderProcessGoneDetails) => boolean;
+  shouldReloadAfterCleanExit?: () => boolean;
   onBeforeReload?: (reason: string) => void;
   onReloadLimitReached: (
     browserWindow: BrowserWindow,
@@ -66,16 +68,22 @@ export function createRenderProcessGoneHandler(params: {
 }): (event: unknown, details: IRenderProcessGoneDetails) => void {
   return (_event, details) => {
     if (
-      details.reason === 'clean-exit' ||
       params.isAppQuitStarted() ||
       params.isBleQuitStarted() ||
       params.isSoftRestarting()
     ) {
       return;
     }
+    const cleanExit = details.reason === 'clean-exit';
+    if (
+      params.onRendererGone?.(details) ||
+      (cleanExit && !params.shouldReloadAfterCleanExit?.())
+    ) {
+      return;
+    }
     // Native launch failures still consume the reload budget. Preserve any
     // earlier crash or shell-load failure recorded for the current boot.
-    if (!isNativeRendererFailure(details.reason)) {
+    if (!cleanExit && !isNativeRendererFailure(details.reason)) {
       params.state.bootFailed = true;
     }
     const now = Date.now();
@@ -139,6 +147,11 @@ export function createDidFailLoadHandler(params: {
   getSafelyBrowserWindow: () => BrowserWindow | undefined;
   getAppShellUrl: () => string;
   isAppQuitStarted: () => boolean;
+  shouldIgnoreEvent?: () => boolean;
+  ota?: {
+    isRetryingRenderer: () => boolean;
+    recover: (reason: string) => boolean;
+  };
 }): (
   event: unknown,
   errorCode: number,
@@ -147,12 +160,19 @@ export function createDidFailLoadHandler(params: {
   isMainFrame: boolean,
 ) => void {
   return (_event, errorCode, _description, validatedURL, isMainFrame) => {
-    if (
-      !params.isAppQuitStarted() &&
-      isMainFrame &&
-      errorCode !== -3 &&
-      isTrustedMainWindowUrl(params.getAppShellUrl(), validatedURL)
-    ) {
+    if (params.isAppQuitStarted() || params.shouldIgnoreEvent?.()) return;
+    const appShellUrl = params.getAppShellUrl();
+    if (isMainFrame && isTrustedMainWindowUrl(appShellUrl, validatedURL)) {
+      if (errorCode === -3) return;
+      if (params.ota) {
+        if (
+          params.ota.isRetryingRenderer() ||
+          !isOtaShellLoadFailure(errorCode) ||
+          params.ota.recover(`shell load failed: ${errorCode}`)
+        ) {
+          return;
+        }
+      }
       params.state.bootFailed = true;
     }
     if (
@@ -160,7 +180,7 @@ export function createDidFailLoadHandler(params: {
         validatedURL,
         isMainFrame,
         errorCode,
-        appShellUrl: params.getAppShellUrl(),
+        appShellUrl,
       })
     ) {
       return;
@@ -169,6 +189,6 @@ export function createDidFailLoadHandler(params: {
       errorCode,
     });
     const w = params.getSafelyBrowserWindow();
-    void w?.loadURL(params.getAppShellUrl());
+    void w?.loadURL(appShellUrl);
   };
 }

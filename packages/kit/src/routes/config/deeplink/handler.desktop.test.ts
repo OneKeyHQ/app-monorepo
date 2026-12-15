@@ -1,4 +1,15 @@
+import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
+import { createDeepLinkInbox } from '@onekeyhq/desktop/app/libs/deepLinkInbox';
+
 import { registerHandler } from './handler.desktop';
+
+const mockErrorLog = jest.fn<void, unknown[]>();
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: (...args: unknown[]) => mockErrorLog(...args) } },
+  },
+}));
 
 describe('desktop route deep-link delivery', () => {
   const saved = {
@@ -7,64 +18,102 @@ describe('desktop route deep-link delivery', () => {
       globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER,
     ONEKEY_DESKTOP_DEEP_LINKS_CLEAR: globalThis.ONEKEY_DESKTOP_DEEP_LINKS_CLEAR,
     ONEKEY_DESKTOP_DEEP_LINKS_ACK: globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK,
+    ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE:
+      globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE,
     ONEKEY_DESKTOP_DEEP_LINKS: globalThis.ONEKEY_DESKTOP_DEEP_LINKS,
   };
   afterEach(() => {
     Object.assign(globalThis, saved);
+    jest.clearAllMocks();
   });
 
-  it('hands off each retained link before acknowledging it and drains it once', () => {
-    const first = {
-      deliveryId: 10,
-      url: 'onekey-wallet://search/list?q=first',
-    };
-    const second = {
-      deliveryId: 11,
-      url: 'onekey-wallet://search/list?q=second',
-    };
-    let pending = [first, second];
-    const handle = jest.fn();
-    const unsubscribe = jest.fn();
-    Object.assign(globalThis, {
-      desktopApi: { addIpcEventListener: jest.fn(() => unsubscribe) },
-      ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => pending,
-      ONEKEY_DESKTOP_DEEP_LINKS_ACK: (id: number) => {
-        expect(handle).toHaveBeenCalledWith(
-          pending.find((link) => link.deliveryId === id),
-        );
-        pending = pending.filter((link) => link.deliveryId !== id);
-      },
-    });
-    registerHandler(handle);
-    registerHandler(handle);
-    expect(handle.mock.calls).toEqual([[first], [second]]);
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
-    expect(pending).toEqual([]);
-  });
-
-  it('dispatches a replay only through the replacement document inbox', () => {
-    const url = 'onekey-wallet://search/list?q=unread';
-    const oldDocument = [{ deliveryId: 10, url }];
-    const newDocument = [{ deliveryId: 11, url }];
-    const oldHandler = jest.fn();
-    const newHandler = jest.fn();
+  function installInbox() {
     const acknowledge = jest.fn();
+    const inbox = createDeepLinkInbox(acknowledge);
     Object.assign(globalThis, {
-      desktopApi: { addIpcEventListener: jest.fn(() => jest.fn()) },
-      ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => oldDocument,
-      ONEKEY_DESKTOP_DEEP_LINKS_ACK: () => {},
+      ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
+      ONEKEY_DESKTOP_DEEP_LINKS_ACK: inbox.acknowledge,
+      ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE: inbox.subscribeForCompletion,
     });
-    registerHandler(oldHandler);
+    return { inbox, acknowledge };
+  }
+
+  it.each([false, true])(
+    'acknowledges each delivery after routing finishes (cached: %s)',
+    async (cached) => {
+      const { inbox, acknowledge } = installInbox();
+      let finish = () => {};
+      const routing = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const handle = jest.fn(() => routing);
+      const link = { deliveryId: 10, url: 'onekey-wallet://search/list' };
+
+      if (cached) inbox.receive(link);
+      registerHandler(handle);
+      if (!cached) inbox.receive(link);
+      registerHandler(handle);
+
+      expect(handle).toHaveBeenCalledTimes(1);
+      expect(handle).toHaveBeenCalledWith(link);
+      expect(inbox.peek()).toEqual([link]);
+      expect(acknowledge).not.toHaveBeenCalled();
+
+      finish();
+      await routing;
+      registerHandler(handle);
+      expect(acknowledge.mock.calls).toEqual([[10]]);
+      expect(handle).toHaveBeenCalledTimes(1);
+      expect(inbox.peek()).toEqual([]);
+    },
+  );
+
+  it('retains rejected deliveries and can retry them without logging their URL', async () => {
+    const { inbox, acknowledge } = installInbox();
+    const link = {
+      deliveryId: 11,
+      url: 'onekey-wallet://search/list?q=fixture',
+    };
+    const handle = jest
+      .fn<Promise<void>, [IDesktopOpenUrlEventData]>()
+      .mockRejectedValueOnce(new Error(link.url))
+      .mockResolvedValueOnce(undefined);
+    inbox.receive(link);
+    registerHandler(handle);
+    await Promise.resolve();
+    expect(mockErrorLog).toHaveBeenCalledWith(
+      'Desktop deep link processing failed',
+    );
+    expect(acknowledge).not.toHaveBeenCalled();
+    expect(inbox.peek()).toEqual([link]);
+
+    registerHandler(handle);
+    await Promise.resolve();
+    expect(acknowledge.mock.calls).toEqual([[11]]);
+    expect(handle.mock.calls).toEqual([[link], [link]]);
+  });
+
+  it('supports cached and live links from an older preload without explicit acknowledgements', async () => {
+    const cached = { url: 'onekey-wallet://search/list?q=cached' };
+    const live = { url: 'onekey-wallet://search/list?q=live' };
+    const clear = jest.fn();
+    const addIpcEventListener = jest.fn<
+      () => void,
+      [string, (data: IDesktopOpenUrlEventData) => void]
+    >(() => jest.fn());
+    const handle = jest.fn();
     Object.assign(globalThis, {
-      ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => newDocument.splice(0),
-      ONEKEY_DESKTOP_DEEP_LINKS_ACK: acknowledge,
+      desktopApi: { addIpcEventListener },
+      ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => [cached],
+      ONEKEY_DESKTOP_DEEP_LINKS_ACK: undefined,
+      ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE: undefined,
+      ONEKEY_DESKTOP_DEEP_LINKS_CLEAR: clear,
     });
-    registerHandler(newHandler);
-    registerHandler(newHandler);
-    expect(oldHandler).toHaveBeenCalledWith({ deliveryId: 10, url });
-    expect(newHandler).toHaveBeenCalledTimes(1);
-    expect(newHandler).toHaveBeenCalledWith({ deliveryId: 11, url });
-    expect(acknowledge).toHaveBeenCalledTimes(1);
-    expect(acknowledge).toHaveBeenCalledWith(11);
+    registerHandler(handle);
+    const [, listener] = addIpcEventListener.mock.calls[0];
+    listener(live);
+    await Promise.resolve();
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(handle.mock.calls).toEqual([[cached], [live]]);
   });
 });

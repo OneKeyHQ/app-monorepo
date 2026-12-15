@@ -20,7 +20,6 @@ type IStoreLike = {
         bundleVersion?: string;
       }
     | undefined;
-  resetConsecutiveBootFailCount: () => void;
 };
 
 export interface ISoftRestartRendererDeps {
@@ -74,14 +73,6 @@ export function createSoftRestartRenderer(
       hadTrayWindow: !!deps.getTrayWindow(),
     });
     try {
-      // Give the newly installed bundle a fresh boot-fail budget (the bundle-level
-      // analog of createMainWindow's app-version-change reset). createMainWindow
-      // then increments to 1 — the soft restart still COUNTS, so a new bundle that
-      // crashes on boot accumulates toward the recovery page just like a cold boot,
-      // while repeated SUCCESSFUL soft restarts can't trip recovery (each resets
-      // here, then markBootSuccess clears it). This keeps the crash self-heal /
-      // auto-rollback path alive on MAS where app.relaunch() is unavailable.
-      deps.store.resetConsecutiveBootFailCount();
       // destroy() force-terminates the old renderer process (same as today's hard
       // restart), giving the recreated window a clean customElements registry and
       // killing any in-flight JS in the old renderer so it cannot re-trigger.

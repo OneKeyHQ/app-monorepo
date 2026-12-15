@@ -25,7 +25,11 @@ jest.mock('electron-log/main', () => ({
   warn: jest.fn(),
 }));
 
-function setup(onBeforeReload?: (reason: string) => void) {
+function setup(
+  onBeforeReload?: (reason: string) => void,
+  onRendererGone?: (details: { reason: string }) => boolean,
+  shouldReloadAfterCleanExit?: () => boolean,
+) {
   const loadURL = jest.fn().mockResolvedValue(undefined);
   const browserWindow = { loadURL } as unknown as BrowserWindow;
   const onReloadLimitReached = jest.fn();
@@ -44,6 +48,8 @@ function setup(onBeforeReload?: (reason: string) => void) {
     setAppReady: jest.fn(),
     onReloadLimitReached,
     onBeforeReload,
+    onRendererGone,
+    shouldReloadAfterCleanExit,
   });
   const crash = (reason = 'crashed') => handleGone({}, { reason, exitCode: 5 });
   const finishDispatch = () => jest.runOnlyPendingTimers();
@@ -93,18 +99,29 @@ describe('main renderer crash recovery', () => {
     (reason) => {
       const onTimeout = jest.fn();
       const boot = createOtaBootWatchdog({ enabled: true, onTimeout });
-      const { browserWindow, loadURL, onReloadLimitReached, state, crash } =
-        setup((reloadReason) => {
-          expect(isNativeRendererFailure(reloadReason)).toBe(true);
-          boot.beginDocument();
-        });
       const rejectOta = jest.fn();
+      const { browserWindow, loadURL, onReloadLimitReached, state, crash } =
+        setup(
+          (reloadReason) => {
+            expect(isNativeRendererFailure(reloadReason)).toBe(true);
+            boot.beginDocument();
+          },
+          ({ reason: goneReason }) => {
+            boot.invalidateDocument();
+            if (
+              boot.hasSucceeded() ||
+              !isOtaStartupRendererFailure(goneReason)
+            ) {
+              return false;
+            }
+            rejectOta();
+            return true;
+          },
+        );
+      onReloadLimitReached.mockImplementation(() => boot.stop());
       boot.beginDocument();
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const wasHealthy = boot.hasSucceeded();
-        boot.stop();
-        if (!wasHealthy && isOtaStartupRendererFailure(reason)) rejectOta();
-        else crash(reason);
+        crash(reason);
         jest.advanceTimersByTime(1);
       }
       expect(rejectOta).not.toHaveBeenCalled();
@@ -174,6 +191,67 @@ describe('main renderer crash recovery', () => {
     crash('killed');
     finishDispatch();
     expect(loadURL).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['starting', 1],
+    ['paused', 1],
+    ['healthy', 0],
+    ['quitting', 0],
+  ] as const)('handles a clean renderer exit while %s', (phase, timeouts) => {
+    const onTimeout = jest.fn();
+    const boot = createOtaBootWatchdog({ enabled: true, onTimeout });
+    const { crash, isAppQuitStarted, loadURL, onReloadLimitReached, state } =
+      setup(
+        () => boot.beginDocument(),
+        ({ reason }) => {
+          boot.invalidateDocument();
+          return isOtaStartupRendererFailure(reason);
+        },
+        () => !boot.hasSucceeded(),
+      );
+    boot.beginDocument();
+    const id = boot.connectDocument();
+    jest.advanceTimersByTime(20_000);
+    if (phase === 'paused') {
+      boot.setResetPromptWaiting(id, true);
+      jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS);
+    } else if (phase === 'healthy') {
+      expect(boot.markSucceeded(id)).toBe(true);
+    } else if (phase === 'quitting') {
+      isAppQuitStarted.mockReturnValue(true);
+      boot.stop();
+    }
+    crash('clean-exit');
+    expect(boot.markSucceeded(id)).toBe(false);
+    jest.advanceTimersByTime(99_999);
+    expect(onTimeout).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    jest.advanceTimersByTime(OTA_BOOT_TIMEOUT_MS);
+    expect(onTimeout).toHaveBeenCalledTimes(timeouts);
+    expect(loadURL).toHaveBeenCalledTimes(timeouts);
+    expect(state.bootFailed).toBe(false);
+    expect(onReloadLimitReached).not.toHaveBeenCalled();
+  });
+
+  it('opens recovery after repeated clean exits during OTA startup', () => {
+    const {
+      browserWindow,
+      crash,
+      finishDispatch,
+      loadURL,
+      onReloadLimitReached,
+      state,
+    } = setup(undefined, undefined, () => true);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      crash('clean-exit');
+      finishDispatch();
+    }
+    expect(loadURL).toHaveBeenCalledTimes(3);
+    expect(onReloadLimitReached.mock.calls).toEqual([
+      [browserWindow, { reason: 'native-renderer-failure' }],
+    ]);
+    expect(state.bootFailed).toBe(false);
   });
 
   it('lets old reload attempts expire', () => {
@@ -293,7 +371,11 @@ it.each(['active', 'unused', 'timed out'])(
       const window = { removeAllListeners: jest.fn(), close: jest.fn() };
       const selectedOta = { appVersion: '6.7.0', bundleVersion: '2' };
       const store = {
-        getUpdateBundleData: () => selectedOta,
+        getBootAttempt: () => ({
+          ...selectedOta,
+          buildNumber: '100',
+          count: 2,
+        }),
         getConsecutiveBootFailCount: () => 2,
         resetConsecutiveBootFailCount: jest.fn(),
       };

@@ -361,7 +361,7 @@ describe('desktop deep link arguments', () => {
     expect(connect(50).peek()).toEqual([]);
   });
 
-  test('replays unacknowledged links in order after a main-document replacement in the same window', () => {
+  test('replays links still routing when the main document is replaced in the same window', async () => {
     const id = 10;
     const state = createShellDocumentTrustState();
     const url = 'file:///opt/onekey/index.html';
@@ -406,8 +406,15 @@ describe('desktop deep link arguments', () => {
 
     const first = startDocument();
     links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=done');
-    links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=unread');
     first.acknowledge(first.peek()[0].deliveryId);
+    let finishRouting = () => {};
+    const routing = new Promise<void>((resolve) => {
+      finishRouting = resolve;
+    });
+    first.subscribeForCompletion(({ deliveryId }) => {
+      void routing.then(() => first.acknowledge(deliveryId));
+    });
+    links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=unread');
     const [unread] = first.peek();
     const navigate = (isMainFrame: boolean, isSameDocument: boolean) =>
       webContents.emit('did-start-navigation', {
@@ -434,7 +441,8 @@ describe('desktop deep link arguments', () => {
     expect(replayed[0].deliveryId).not.toBe(unread.deliveryId);
 
     // A late acknowledgement from the old document must leave both links pending.
-    first.acknowledge(unread.deliveryId);
+    finishRouting();
+    await routing;
     navigate(true, false);
     const third = startDocument();
     expect(third.peek().map((entry) => entry.url)).toEqual(

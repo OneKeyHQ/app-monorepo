@@ -11,6 +11,7 @@ export function createOtaBootWatchdog({
   let deadline = 0;
   let remaining = OTA_BOOT_TIMEOUT_MS;
   let succeeded = false;
+  let finished = false;
   let waiting = false;
   let nextDocumentId = 0;
   let documentId: number | undefined;
@@ -19,26 +20,44 @@ export function createOtaBootWatchdog({
     timer = undefined;
   };
   const arm = () => {
-    clearTimer();
     if (enabled) {
-      deadline = Date.now() + remaining;
-      timer = setTimeout(onTimeout, remaining);
+      deadline = performance.now() + remaining;
+      timer = setTimeout(() => {
+        timer = undefined;
+        finished = true;
+        documentId = undefined;
+        onTimeout();
+      }, remaining);
+    }
+  };
+  const invalidateDocument = () => {
+    documentId = undefined;
+    if (waiting) {
+      waiting = false;
+      arm();
     }
   };
 
   return {
     beginDocument() {
-      documentId = undefined;
-      succeeded = false;
-      waiting = false;
-      remaining = OTA_BOOT_TIMEOUT_MS;
-      arm();
+      if (finished) return;
+      invalidateDocument();
+      if (succeeded) {
+        succeeded = false;
+        remaining = OTA_BOOT_TIMEOUT_MS;
+      }
+      if (timer === undefined) arm();
+    },
+    invalidateDocument() {
+      if (!finished) invalidateDocument();
     },
     stop() {
+      finished = true;
       documentId = undefined;
       clearTimer();
     },
     connectDocument() {
+      if (finished) return undefined;
       if (documentId === undefined) {
         nextDocumentId += 1;
         documentId = nextDocumentId;
@@ -57,14 +76,15 @@ export function createOtaBootWatchdog({
       }
       waiting = nextWaiting;
       if (waiting) {
-        remaining = Math.max(0, deadline - Date.now());
+        remaining = Math.max(0, deadline - performance.now());
         clearTimer();
       } else {
         arm();
       }
     },
     markSucceeded(id: unknown) {
-      if (documentId === undefined || id !== documentId) return false;
+      if (documentId === undefined || id !== documentId || succeeded)
+        return false;
       succeeded = true;
       clearTimer();
       return true;

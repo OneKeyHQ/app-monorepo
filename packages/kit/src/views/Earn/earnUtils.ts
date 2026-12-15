@@ -1034,7 +1034,7 @@ export const EarnNavigation = {
       vault?: string;
     },
   ) {
-    void safePushToEarnRoute(
+    return safePushToEarnRoute(
       navigation,
       ETabEarnRoutes.EarnProtocolDetailsShare,
       params,

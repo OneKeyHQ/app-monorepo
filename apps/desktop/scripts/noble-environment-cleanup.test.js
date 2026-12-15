@@ -102,7 +102,7 @@ describeMac('Noble SDK process cleanup', () => {
       const selectedOta = { appVersion: '6.7.0', bundleVersion: '2' };
       let count = 2;
       const store = {
-        getUpdateBundleData: () => selectedOta,
+        getBootAttempt: () => ({ ...selectedOta, buildNumber: '100', count }),
         getConsecutiveBootFailCount: () => count,
         resetConsecutiveBootFailCount: () => { count = 0; },
       };
