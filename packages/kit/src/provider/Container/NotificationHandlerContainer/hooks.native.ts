@@ -1,16 +1,18 @@
 import { useEffect } from 'react';
 
+import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import launchOptionsManager from '@onekeyhq/shared/src/modules/LaunchOptionsManager';
+import { notifyIntercomOpenFailed } from '@onekeyhq/shared/src/modules3rdParty/intercom/openFailure';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { onVisibilityStateChange } from '@onekeyhq/shared/src/utils/appVisibility';
 import notificationsUtils, {
-  isSupportReplyPushMessage,
+  type INavigateToNotificationDetailParams,
   normalizeNotificationMode,
 } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -101,11 +103,13 @@ function navigateNotificationClick({
   notificationId,
   isForegroundDelivery,
   recordClick,
+  openSupportConversation,
 }: {
   message: INotificationPushMessageInfo | undefined;
   notificationId: string;
   isForegroundDelivery?: boolean;
   recordClick?: boolean;
+  openSupportConversation?: INavigateToNotificationDetailParams['openSupportConversation'];
 }) {
   return notificationsUtils.navigateToNotificationDetail({
     message,
@@ -116,9 +120,7 @@ function navigateNotificationClick({
     payload: message?.extras?.payload,
     isForegroundDelivery,
     ...(recordClick === undefined ? {} : { recordClick }),
-    ...(isForegroundDelivery
-      ? { openSupportConversation: openIntercomFromNotification }
-      : {}),
+    openSupportConversation,
   });
 }
 
@@ -223,6 +225,7 @@ async function applyForegroundClick(
 ): Promise<IForegroundResult | undefined> {
   const { message } = click;
   let handled: boolean | undefined;
+  let supportOpenFailure: { autoToast: boolean } | undefined;
   const completed = await retryNotificationDelivery(
     'foreground',
     async () => {
@@ -244,6 +247,19 @@ async function applyForegroundClick(
           ...click,
           isForegroundDelivery: true,
           recordClick,
+          openSupportConversation: async (conversationId) => {
+            try {
+              return await openIntercomFromNotification(conversationId);
+            } catch (error) {
+              // Keep toast deduplication without retaining the original error for logging.
+              supportOpenFailure = {
+                autoToast:
+                  supportOpenFailure?.autoToast ||
+                  Boolean((error as IOneKeyError | undefined)?.autoToast),
+              };
+              throw error;
+            }
+          },
         });
       }
     },
@@ -255,10 +271,14 @@ async function applyForegroundClick(
   if (completed) {
     return { handled: handled === true };
   }
-  if (
+  if (supportOpenFailure) {
+    notifyIntercomOpenFailed({
+      message: 'Support notification could not be opened',
+      autoToast: supportOpenFailure.autoToast,
+    });
+  } else if (
     normalizeNotificationMode(message?.extras?.mode) ===
-      ENotificationPushMessageMode.page ||
-    (message && isSupportReplyPushMessage(message))
+    ENotificationPushMessageMode.page
   ) {
     appEventBus.emit(EAppEventBusNames.ShowFallbackUpdateDialog, {
       version: null,

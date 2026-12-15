@@ -19,6 +19,8 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -567,14 +569,31 @@ function clickWithMode(
   notificationId: string,
   mode: ENotificationPushMessageMode,
   payload: unknown,
+  miniBundlerVersion?: string,
 ): IPendingNotificationClick {
   return {
     notificationId,
     deliveryId: `delivery-${notificationId}`,
     message: {
-      extras: { mode, payload },
+      extras: { mode, payload, miniBundlerVersion },
     } as IPendingNotificationClick['message'],
   };
+}
+
+function supportClick(
+  notificationId: string,
+  conversationId: unknown,
+  miniBundlerVersion?: string,
+) {
+  return clickWithMode(
+    notificationId,
+    ENotificationPushMessageMode.command,
+    JSON.stringify({
+      action: ENotificationCommand.openSupportConversation,
+      conversationId,
+    }),
+    miniBundlerVersion,
+  );
 }
 
 function useRealNotificationRouter() {
@@ -598,16 +617,22 @@ function useRealNotificationRouter() {
   });
 }
 
+function observeNotificationFeedback() {
+  const emit = jest.spyOn(appEventBus, 'emit');
+  const payloads = (name: EAppEventBusNames) =>
+    emit.mock.calls
+      .filter(([event]) => event === name)
+      .map(([, payload]): unknown => payload);
+  return {
+    toasts: () => payloads(EAppEventBusNames.ShowToast),
+    updatePrompts: () => payloads(EAppEventBusNames.ShowFallbackUpdateDialog),
+  };
+}
+
 it('waits for support to open, retries a failure, and records one click', async () => {
   useRealNotificationRouter();
-  const click = clickWithMode(
-    'support',
-    ENotificationPushMessageMode.command,
-    JSON.stringify({
-      action: ENotificationCommand.openSupportConversation,
-      conversationId: '42',
-    }),
-  );
+  const feedback = observeNotificationFeedback();
+  const click = supportClick('support', '42');
   queueClicks(click);
   const firstAttempt = Promise.withResolvers<boolean>();
   const open = jest.fn();
@@ -637,6 +662,162 @@ it('waits for support to open, retries a failure, and records one click', async 
     handled: true,
   });
   expect(mockNotificationItemClicked).toHaveBeenCalledTimes(1);
+  expect(feedback.toasts()).toEqual([]);
+  expect(feedback.updatePrompts()).toEqual([]);
+});
+
+it.each([false, true])(
+  'reports exhausted support opens once across a failed confirmation and remount (autoToast=%s)',
+  async (autoToast) => {
+    useRealNotificationRouter();
+    const feedback = observeNotificationFeedback();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const formatMessage = jest
+      .spyOn(appLocale.intl, 'formatMessage')
+      .mockReturnValue('Try again');
+    const failed = supportClick('exhausted-support', '42');
+    const next = supportClick('next-support', '43');
+    const message = 'Synthetic open failure for conversation 42';
+    mockOpenSupportConversation
+      .mockRejectedValueOnce(new OneKeyLocalError({ message, autoToast }))
+      .mockImplementation(async (id) => {
+        if (id === '42') {
+          throw new OneKeyLocalError(message);
+        }
+        return true;
+      });
+    queueClicks(failed, next);
+    mockConfirm.mockRejectedValueOnce(
+      new Error('Synthetic confirmation failure'),
+    );
+
+    const { unmount } = renderHook(useInitialNotification);
+    await advance(350 + 250 + 1000);
+    expect(mockOpenSupportConversation).toHaveBeenCalledTimes(3);
+    expect(warn).not.toHaveBeenCalled();
+    expect(feedback.toasts()).toEqual([]);
+    expect(mockConfirm).not.toHaveBeenCalled();
+
+    await advance(3000);
+    const failedConfirmation = {
+      deliveryId: failed.deliveryId,
+      handled: false,
+      failed: true,
+    };
+    expect(mockConfirm.mock.calls).toEqual([[failedConfirmation]]);
+    const toastsAtExhaustion = feedback.toasts();
+
+    unmount();
+    renderHook(useInitialNotification);
+    await advance(1000);
+    expect(mockOpenSupportConversation.mock.calls).toEqual([
+      ['42'],
+      ['42'],
+      ['42'],
+      ['42'],
+      ['43'],
+    ]);
+    expect(mockConfirm.mock.calls).toEqual([
+      [failedConfirmation],
+      [failedConfirmation],
+      [{ deliveryId: next.deliveryId, handled: true }],
+    ]);
+    expect(feedback.updatePrompts()).toEqual([]);
+    expect(warn.mock.calls).toEqual([
+      [
+        'Failed to open Intercom',
+        {
+          message: 'Support notification could not be opened',
+          autoToast,
+        },
+      ],
+    ]);
+    expect(toastsAtExhaustion).toEqual(
+      autoToast ? [] : [{ method: 'error', title: 'Try again' }],
+    );
+    expect(feedback.toasts()).toEqual(toastsAtExhaustion);
+    expect(formatMessage.mock.calls).toEqual(
+      autoToast
+        ? []
+        : [[{ id: ETranslations.global_unknown_error_retry_message }]],
+    );
+    expect(mockNotificationItemClicked.mock.calls.map(([id]) => id)).toEqual([
+      failed.notificationId,
+      next.notificationId,
+    ]);
+  },
+);
+
+it.each(['travel mode', 'unmount'])(
+  'suppresses late support failure feedback after %s',
+  async (cancellation) => {
+    useRealNotificationRouter();
+    const feedback = observeNotificationFeedback();
+    const finalAttempt = Promise.withResolvers<boolean>();
+    const openError = new Error('Synthetic open failure');
+    mockOpenSupportConversation
+      .mockRejectedValueOnce(openError)
+      .mockRejectedValueOnce(openError)
+      .mockRejectedValueOnce(openError)
+      .mockReturnValueOnce(finalAttempt.promise);
+    queueClicks(supportClick(`cancelled-support-${cancellation}`, '42'));
+
+    const { unmount } = renderHook(useInitialNotification);
+    await advance(4600);
+    expect(mockOpenSupportConversation).toHaveBeenCalledTimes(4);
+    if (cancellation === 'travel mode') {
+      mockIsMaskingDataSync.mockReturnValue(true);
+    } else {
+      unmount();
+    }
+    await act(async () =>
+      finalAttempt.reject(new Error('Synthetic late open failure')),
+    );
+    await advance(4250);
+
+    expect(mockOpenSupportConversation).toHaveBeenCalledTimes(4);
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(feedback.toasts()).toEqual([]);
+    expect(feedback.updatePrompts()).toEqual([]);
+  },
+);
+
+it('keeps the router update fallback for an invalid support conversation ID', async () => {
+  useRealNotificationRouter();
+  const feedback = observeNotificationFeedback();
+  const click = supportClick('invalid-support', { invalid: true }, '1.0.0');
+  queueClicks(click);
+
+  renderHook(useInitialNotification);
+  await advance(4600);
+
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+  expect(mockOpenSupportConversation).not.toHaveBeenCalled();
+  expect(mockConfirm.mock.calls).toEqual([
+    [{ deliveryId: click.deliveryId, handled: false }],
+  ]);
+  expect(feedback.updatePrompts()).toEqual([{ version: '1.0.0' }]);
+  expect(feedback.toasts()).toEqual([]);
+});
+
+it('leaves incompatible support notifications to the version guard', async () => {
+  useRealNotificationRouter();
+  const feedback = observeNotificationFeedback();
+  const click = supportClick('incompatible-support', '42', '99.0.0');
+  mockIsVersionCompatible.mockReturnValue(false);
+  queueClicks(click);
+
+  renderHook(useInitialNotification);
+  await advance(4600);
+
+  expect(mockIsVersionCompatible.mock.calls).toEqual([['99.0.0']]);
+  expect(mockWhenAppUnlocked).not.toHaveBeenCalled();
+  expect(mockNavigate).not.toHaveBeenCalled();
+  expect(mockOpenSupportConversation).not.toHaveBeenCalled();
+  expect(mockConfirm.mock.calls).toEqual([
+    [{ deliveryId: click.deliveryId, handled: false }],
+  ]);
+  expect(feedback.toasts()).toEqual([]);
 });
 
 it.each([
@@ -699,6 +880,7 @@ it.each([
 
 it('discards an invalid URL payload without retrying and releases an exhausted route without acknowledging it', async () => {
   useRealNotificationRouter();
+  const feedback = observeNotificationFeedback();
   const invalid = clickWithMode(
     'invalid-url',
     ENotificationPushMessageMode.openInBrowser,
@@ -735,6 +917,8 @@ it('discards an invalid URL payload without retrying and releases an exhausted r
 
     await advance(4250);
     expect(processPage).toHaveBeenCalledTimes(4);
+    expect(feedback.updatePrompts()).toEqual([{ version: null }]);
+    expect(feedback.toasts()).toEqual([]);
     expect(
       mockNotificationItemClicked.mock.calls.filter(
         ([notificationId]) => notificationId === failing.notificationId,
