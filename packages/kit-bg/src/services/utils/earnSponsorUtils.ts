@@ -4,7 +4,7 @@ import type {
   IEarnSponsorInfo,
 } from '@onekeyhq/shared/types/staking';
 
-const GAS_PAYERS: IGasPayer[] = ['user', 'megafuel', 'gasAccount'];
+const GAS_PAYERS: IGasPayer[] = ['user', 'gasAccount'];
 
 /** An eligibility read is kept at most this long, whatever its expiresAt */
 export const EARN_SPONSOR_ELIGIBILITY_MAX_AGE_MS = 5 * 60 * 1000;

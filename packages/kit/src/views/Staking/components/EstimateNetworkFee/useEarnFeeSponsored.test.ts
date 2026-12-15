@@ -13,7 +13,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: jest.fn(),
 }));
 
-const sponsor: IEarnSponsorInfo = { sponsored: true, payer: 'megafuel' };
+const sponsor: IEarnSponsorInfo = { sponsored: true, payer: 'gasAccount' };
 const shown = {
   sponsor,
   needsApproval: false,
@@ -37,13 +37,7 @@ describe('a form fee row shown as sponsored (G1.4)', () => {
     ['a watching account', { isWatchingAccount: true }],
     ['a custom RPC', { isCustomRpcEnabled: true }],
     ['an RPC setting still being read', { isCustomRpcEnabled: undefined }],
-    [
-      'Gas Account turned off',
-      {
-        sponsor: { ...sponsor, payer: 'gasAccount' as const },
-        useGasAccountByDefault: false,
-      },
-    ],
+    ['Gas Account turned off', { useGasAccountByDefault: false }],
   ])('shows the fee for %s', (_case, change) => {
     expect(isEarnFeeShownAsSponsored({ ...shown, ...change })).toBe(false);
   });
@@ -53,13 +47,7 @@ describe('a form fee row shown as sponsored (G1.4)', () => {
       'an approval it covers',
       { needsApproval: true, sponsor: { ...sponsor, coversApproval: true } },
     ],
-    [
-      'Gas Account on by default',
-      {
-        sponsor: { ...sponsor, payer: 'gasAccount' as const },
-        useGasAccountByDefault: true,
-      },
-    ],
+    ['Gas Account on by default', { useGasAccountByDefault: true }],
   ])('says sponsored for %s', (_case, change) => {
     expect(isEarnFeeShownAsSponsored({ ...shown, ...change })).toBe(true);
   });
