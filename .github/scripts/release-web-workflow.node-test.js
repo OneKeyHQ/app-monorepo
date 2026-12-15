@@ -33,6 +33,7 @@ const webBundle = workflow('release-web-bundle');
 const sourceWorkflow = workflow('release-build-source');
 const fontPreparation = workflow('release-build-fonts');
 const bundleWorkflows = ['release-native-bundle', 'release-desktop-bundle'];
+const mobileWorkflows = ['release-ios', 'release-android'];
 const bundles = workflow('release-app-bundles').jobs;
 const daily = workflow('daily-build').jobs;
 const fontWorkflow = workflow('private-fonts');
@@ -547,7 +548,7 @@ test('only daily font staging tolerates step failures and only a successful uplo
   const result = success(fixture(t), warning.run);
   assert.equal(
     result.log,
-    '::warning::Daily private font staging failed. Web releases with different font digests require an available artifact from this run attempt.\n',
+    '::warning::Daily private font staging failed. Releases with different font digests require an available artifact from this run attempt.\n',
   );
   assert.equal(result.output, '');
 });
@@ -566,7 +567,7 @@ test('daily releases retain their success trigger and use strict font fetching',
     assert.ok(release.on.workflow_run.types.includes('completed'), name);
     const entry =
       release.jobs[
-        [...bundleWorkflows, 'release-web'].includes(name)
+        [...bundleWorkflows, ...mobileWorkflows, 'release-web'].includes(name)
           ? 'source'
           : 'private-fonts'
       ];
@@ -578,6 +579,96 @@ test('daily releases retain their success trigger and use strict font fetching',
     assert.equal(entry.with?.daily_staging, undefined, name);
   }
 });
+
+for (const name of mobileWorkflows) {
+  test(`${name} keeps daily-build separate from dev and manual builds`, () => {
+    const release = workflow(name);
+    const { source, fonts, 'private-fonts': local } = release.jobs;
+    const build = release.jobs[name];
+    assert.ok(release.on.workflow_run.workflows.includes('daily-build-dev'));
+    assert.ok(Object.hasOwn(release.on, 'workflow_dispatch'));
+    assert.deepEqual(build.needs, ['source', 'fonts', 'private-fonts']);
+    assert.equal(local.uses, './.github/workflows/private-fonts.yml');
+    assert.equal(local.with, undefined);
+
+    const event = dailyEvent.payload;
+    const upstream = event.workflow_run;
+    for (const [eventName, overrides, useSource, useLocal] of [
+      ['workflow_run', {}, true, false],
+      ['workflow_run', { head_branch: 'feature' }, false, false],
+      ['workflow_run', { conclusion: 'failure' }, false, false],
+      [
+        'workflow_run',
+        { head_repository: { full_name: 'fork/app-monorepo' } },
+        false,
+        false,
+      ],
+      [
+        'workflow_run',
+        {
+          path: '.github/workflows/daily-build-dev.yml',
+          head_branch: 'feature',
+        },
+        false,
+        true,
+      ],
+      [
+        'workflow_run',
+        {
+          path: '.github/workflows/daily-build-dev.yml',
+          conclusion: 'failure',
+        },
+        false,
+        false,
+      ],
+      ['workflow_dispatch', {}, false, true],
+    ]) {
+      const github = {
+        event_name: eventName,
+        repository: `${repo.owner}/${repo.repo}`,
+        event:
+          eventName === 'workflow_run'
+            ? { ...event, workflow_run: { ...upstream, ...overrides } }
+            : {},
+      };
+      assert.equal(Boolean(condition(source, { github })), useSource);
+      assert.equal(Boolean(condition(local, { github })), useLocal);
+    }
+
+    for (const [
+      sourceResult,
+      sourceSha,
+      fontsResult,
+      localResult,
+      expected,
+    ] of [
+      ['success', dailySha, 'success', 'skipped', true],
+      ['success', dailySha, 'failure', 'skipped', false],
+      ['success', '', 'skipped', 'skipped', false],
+      ['failure', '', 'skipped', 'skipped', false],
+      ['skipped', '', 'skipped', 'skipped', false],
+      ['skipped', '', 'skipped', 'success', true],
+      ['skipped', '', 'skipped', 'failure', false],
+    ]) {
+      const needs = {
+        source: { result: sourceResult, outputs: { sha: sourceSha } },
+        fonts: { result: fontsResult },
+        'private-fonts': { result: localResult },
+      };
+      const failure = () =>
+        [sourceResult, fontsResult, localResult].includes('failure');
+      assert.equal(condition(fonts, { needs }), sourceSha !== '');
+      assert.equal(
+        condition(build, { needs, cancelled: () => false, failure }),
+        expected,
+      );
+      assert.equal(
+        condition(build, { needs, cancelled: () => true, failure }),
+        false,
+      );
+    }
+  });
+}
 
 for (const [operation, exitCode] of [
   ['curl', 22],
@@ -677,7 +768,9 @@ test('all release builds use the shared font selection and keep the private toke
   const releaseJobs = [
     standaloneWeb,
     webBundle.jobs,
-    ...bundleWorkflows.map((name) => workflow(name).jobs),
+    ...[...bundleWorkflows, ...mobileWorkflows].map(
+      (name) => workflow(name).jobs,
+    ),
   ];
   for (const { source, fonts } of releaseJobs) {
     assert.equal(source.uses, './.github/workflows/release-build-source.yml');
@@ -719,6 +812,43 @@ test('all release builds use the shared font selection and keep the private toke
       );
       assert.equal(restore.if, decrypt.if);
       assert.ok(job.steps.indexOf(restore) < job.steps.indexOf(decrypt));
+    }
+  }
+
+  for (const name of mobileWorkflows) {
+    const job = workflow(name).jobs[name];
+    assert.doesNotMatch(JSON.stringify(job), /PRIVATE_FONTS_TOKEN/u);
+    const restore = step(job, 'Restore private fonts');
+    const decrypt = step(job, 'Decrypt private fonts');
+    const stage = step(job, 'Stage private fonts for EAS');
+    assert.equal(restore.if, decrypt.if);
+    assert.ok(job.steps.indexOf(restore) < job.steps.indexOf(decrypt));
+    assert.ok(job.steps.indexOf(decrypt) < job.steps.indexOf(stage));
+    assert.match(stage.run, /fonts-sync\.js --stage-eas$/u);
+
+    for (const [selected, upstreamRunId, localArtifact, expectedName] of [
+      ['upstream-fonts', dailyRunId, '', 'upstream-fonts'],
+      ['fresh-fonts', '', '', 'fresh-fonts'],
+      ['', '', 'legacy-fonts', 'legacy-fonts'],
+    ]) {
+      const github = { token: 'fixture-token', run_id: 123 };
+      const context = {
+        github,
+        needs: {
+          fonts: {
+            outputs: { artifact: selected, upstream_run_id: upstreamRunId },
+          },
+          'private-fonts': { outputs: { artifact: localArtifact } },
+        },
+      };
+      assert.ok(condition(restore, context));
+      for (const [input, expected] of [
+        ['name', expectedName],
+        ['run-id', upstreamRunId || github.run_id],
+        ['github-token', upstreamRunId ? github.token : ''],
+      ]) {
+        assert.equal(condition({ if: restore.with[input] }, context), expected);
+      }
     }
   }
 });
@@ -851,7 +981,31 @@ for (const [label, lockResponse, reason] of [
   });
 }
 
-test('daily Web source stays pinned when the event commit is newer or a run is retried', async () => {
+test('daily source stays pinned when the event commit is newer, identical or a run is retried', async () => {
+  const checkoutRef = (name) =>
+    step(workflow(name).jobs[name], 'Checkout Source Code').with.ref;
+  const otaRef = checkoutRef('release-native-bundle');
+  for (const name of mobileWorkflows) {
+    const jobs = workflow(name).jobs;
+    const sharedEnv = step(jobs[name], 'Run Shared Env Setup').with;
+    assert.equal(checkoutRef(name), otaRef, name);
+    assert.equal(sharedEnv.source_sha, otaRef, name);
+    assert.equal(
+      sharedEnv.source_ref_name,
+      expression('needs.source.outputs.branch'),
+    );
+    assert.equal(jobs.source.with.skip_non_default_branch, true);
+    assert.equal(
+      condition(
+        { if: checkoutRef(name) },
+        {
+          needs: { source: { outputs: { sha: '' } } },
+        },
+      ),
+      '',
+      `${name} keeps the default checkout for dev and manual builds`,
+    );
+  }
   for (const runAttempt of [1, 2]) {
     const context = structuredClone(dailyEvent);
     context.payload.workflow_run.run_attempt = runAttempt;

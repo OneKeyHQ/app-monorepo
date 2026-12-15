@@ -22,7 +22,7 @@ on:
   workflow_call:
     inputs:
       daily_staging:
-        description: Stage fonts for daily Web reruns without blocking other releases on failure.
+        description: Stage fonts for daily releases without blocking daily-build on failure.
         type: boolean
         default: false
     secrets:
@@ -121,10 +121,10 @@ jobs:
         with:
           name: ${{ steps.download.outputs.artifact }}
           path: ${{ runner.temp }}/private-fonts.enc
-          # Match the retention of the daily workflow parameters for Web reruns.
+          # Match the retention of the daily workflow parameters for release reruns.
           retention-days: ${{ inputs.daily_staging && 7 || 1 }}
           if-no-files-found: error
 
       - name: Warn about daily font staging failure
         if: ${{ !cancelled() && inputs.daily_staging && contains(steps.*.outcome, 'failure') }}
-        run: echo '::warning::Daily private font staging failed. Web releases with different font digests require an available artifact from this run attempt.'
+        run: echo '::warning::Daily private font staging failed. Releases with different font digests require an available artifact from this run attempt.'

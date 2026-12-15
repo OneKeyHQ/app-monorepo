@@ -35,19 +35,53 @@ env:
   ENABLE_STARTUP_PROFILE: ${{ github.event.inputs.ENABLE_STARTUP_PROFILE || 'false' }}
 
 jobs:
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
+  source:
+    if: >-
+      ${{
+        github.event_name == 'workflow_run' &&
+        github.event.workflow_run.path == '.github/workflows/daily-build.yml' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.repository.default_branch != '' &&
+        github.event.workflow_run.head_branch == github.event.repository.default_branch
+      }}
+    uses: ./.github/workflows/release-build-source.yml
+    with:
+      skip_non_default_branch: true
+
+  fonts:
+    needs: source
+    if: needs.source.outputs.sha != ''
+    uses: ./.github/workflows/release-build-fonts.yml
+    with:
+      source_sha: ${{ needs.source.outputs.sha }}
+    secrets:
+      PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
+      PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
+
+  # Dev and manual builds use the event checkout and fetch its fonts directly.
   private-fonts:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.path == '.github/workflows/daily-build-dev.yml' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)
+      }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
 
   release-ios:
-    needs: private-fonts
+    needs: [source, fonts, private-fonts]
     runs-on: ubuntu-24.04
-    if: ${{ !github.event.workflow_run || (github.event.workflow_run && github.event.workflow_run.conclusion == 'success') }}
+    # Exactly one font job is eligible. A skipped daily source leaves both skipped.
+    if: >-
+      ${{
+        !cancelled() && !failure() &&
+        (needs.fonts.result == 'success' || needs['private-fonts'].result == 'success')
+      }}
     steps:
       - name: Show executed time
         run: |
@@ -55,8 +89,10 @@ jobs:
 
       - name: Validate workflow_run source
         if: github.event_name == 'workflow_run'
+        env:
+          WORKFLOW_RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
         run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
+          if [ "$WORKFLOW_RUN_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
             echo "::error::Rejecting workflow_run from fork repository"
             exit 1
           fi
@@ -65,19 +101,20 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
+          ref: ${{ needs.source.outputs.sha }}
 
-      # Restore the private brand font fetched by the trusted `private-fonts` job
-      # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
+      # fonts:sync verifies decrypted fonts against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != '' || needs['private-fonts'].outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ needs.fonts.outputs.artifact || needs['private-fonts'].outputs.artifact }}
+          github-token: ${{ needs.fonts.outputs.upstream_run_id != '' && github.token || '' }}
+          run-id: ${{ needs.fonts.outputs.upstream_run_id || github.run_id }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != '' || needs['private-fonts'].outputs.artifact != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -106,6 +143,8 @@ jobs:
       - name: Run Shared Env Setup
         uses: ./.github/actions/shared-env
         with:
+          source_sha: ${{ needs.source.outputs.sha }}
+          source_ref_name: ${{ needs.source.outputs.branch }}
           additional_env: |
             NO_FLIPPER=1
             SENTRY_DISABLE_AUTO_UPLOAD=false
