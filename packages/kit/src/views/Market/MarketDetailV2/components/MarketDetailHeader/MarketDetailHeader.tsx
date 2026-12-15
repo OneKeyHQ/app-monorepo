@@ -296,16 +296,13 @@ export function MarketDetailHeader({
   const customHeaderLeft = useMemo(
     () => (
       <XStack gap="$3" ai="center">
-        <LeaveButton
-          onPress={handleBackPress}
-          accessibilityLabel={leaveLabel}
-        />
+        <NavBackButton onPress={handleBackPress} />
         {platformEnv.isWeb || platformEnv.isExtensionUiExpandTab ? null : (
           <AccountSelectorTriggerHome num={0} />
         )}
       </XStack>
     ),
-    [LeaveButton, handleBackPress, leaveLabel],
+    [handleBackPress],
   );
 
   const customHeaderRight = useMemo(() => null, []);

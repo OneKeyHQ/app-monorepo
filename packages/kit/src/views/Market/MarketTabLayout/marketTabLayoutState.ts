@@ -1,3 +1,4 @@
+import { getIsInPageTwoColumn } from '@onekeyhq/components';
 import type {
   IInPageTwoColumnOptions,
   IStackNavigationOptions,
@@ -47,8 +48,8 @@ export const marketSelectedRowKeyStore = createInPageStore<string | undefined>(
 // the list page it was opened from beside it, or the market home when that was
 // never shown.
 export function isMarketDetailBesideList(
-  isTwoColumn: boolean,
   routeNames: string[],
+  isTwoColumn = getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
 ): boolean {
   return (
     isTwoColumn &&
@@ -75,15 +76,9 @@ export type IMarketListPage = {
   params: ITabMarketParamList[ETabMarketRoutes.MarketBannerDetail];
 };
 export type IMarketStackRoute = { name: string; key?: string; params?: object };
-export type IMarketShownColumns = {
-  // The detail in the right column, if any.
-  detailKey: string | undefined;
-  // The page over the market home in the left one, if any.
-  listPageKey: string | undefined;
-};
 
-// Opens a page in the left column, below the detail, which then leaves (see
-// isMarketListReplaced). Returns undefined when the page is there already.
+// Opens a page in the left column, below the detail, which the layout then
+// closes. Returns undefined when the page is there already.
 export function openMarketListPage(
   routes: IMarketStackRoute[],
   page: IMarketListPage,
@@ -96,19 +91,6 @@ export function openMarketListPage(
   return isOpen
     ? undefined
     : [...routes.slice(0, -1), page, ...routes.slice(-1)];
-}
-
-// The detail beside a list belongs to it: another list page in the left column
-// closes the detail.
-export function isMarketListReplaced(
-  shown: IMarketShownColumns,
-  next: IMarketShownColumns,
-): boolean {
-  return (
-    next.detailKey !== undefined &&
-    next.detailKey === shown.detailKey &&
-    next.listPageKey !== shown.listPageKey
-  );
 }
 
 export function closeMarketDetail(
@@ -131,20 +113,21 @@ export function closeMarketListPage(
 
 // A detail beside the list comes in and goes out with its column (see
 // useScreensSlide), and one that replaces it there shows at once.
+// Read whenever the stack renders, so it follows the window and the screens
+// below at that moment.
 export function getMarketDetailScreenOptions({
-  isTwoColumn,
-  routes,
-  routeKey,
+  route,
+  navigation,
 }: {
-  isTwoColumn: boolean;
-  routes: { key: string; name: string }[];
-  routeKey: string;
+  route: { key: string };
+  navigation: {
+    getState: () => { routes: { key: string; name: string }[] };
+  };
 }): IStackNavigationOptions {
-  const index = routes.findIndex((route) => route.key === routeKey);
+  const { routes } = navigation.getState();
+  const index = routes.findIndex(({ key }) => key === route.key);
   const routeNames = routes.slice(0, index + 1).map(({ name }) => name);
-  return isMarketDetailBesideList(isTwoColumn, routeNames)
-    ? { animation: 'none' }
-    : {};
+  return isMarketDetailBesideList(routeNames) ? { animation: 'none' } : {};
 }
 
 // Whether closing the last of these screens shows a list page: one is the

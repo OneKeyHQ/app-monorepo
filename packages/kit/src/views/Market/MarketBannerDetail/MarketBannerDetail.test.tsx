@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/MarketListWidthContext';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isTabBarHiddenByRequest } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 import { EMarketBannerType } from '@onekeyhq/shared/types/marketV2';
@@ -17,7 +18,7 @@ import {
 } from './BannerDetailListColumnHeader';
 import {
   MarketBannerDetail,
-  MarketBannerDetailInTabLayout,
+  MarketBannerDetailPage,
 } from './MarketBannerDetail';
 import { useMarketBannerDetail } from './useMarketBannerDetail';
 
@@ -260,9 +261,13 @@ jest.mock(
   '../MarketHomeV2/components/MarketTokenList/components/TokenListSkeleton',
   () => ({ TokenListSkeleton: () => <div data-testid="banner-skeleton" /> }),
 );
+jest.mock(
+  '../MarketHomeV2/components/MarketNativeList/marketNativeListRows',
+  () => ({}),
+);
+jest.mock('../MarketDetailV2/utils/marketDetailImagePreload', () => ({}));
 jest.mock('./BannerDetailNativeList', () => ({
-  BannerDetailTokenNativeList: () => <div data-testid="native-token-list" />,
-  BannerDetailStockNativeList: ({
+  BannerDetailNativeList: ({
     items,
     onItemPress,
   }: {
@@ -723,7 +728,7 @@ it.each([
   }
 });
 
-describe('MarketBannerDetailInTabLayout', () => {
+describe('MarketBannerDetailPage in the tab layout', () => {
   const params = {
     title: 'Robinhood',
     type: EMarketBannerType.Stock,
@@ -737,15 +742,24 @@ describe('MarketBannerDetailInTabLayout', () => {
     mockStockTokens = true;
   });
 
+  function renderInTabLayout({
+    hidesTabBar = false,
+    onBack = jest.fn(),
+  }: { hidesTabBar?: boolean; onBack?: () => void } = {}) {
+    render(
+      <MarketListWidthContext.Provider value={370}>
+        <MarketBannerDetailPage
+          params={params}
+          hidesTabBar={hidesTabBar}
+          onBack={onBack}
+        />
+      </MarketListWidthContext.Provider>,
+    );
+  }
+
   it('shows the banner it is given under its own title and back button', () => {
     const onBack = jest.fn();
-    render(
-      <MarketBannerDetailInTabLayout
-        params={params}
-        hidesTabBar={false}
-        onBack={onBack}
-      />,
-    );
+    renderInTabLayout({ onBack });
     expect(screen.getByText('Robinhood')).toBeTruthy();
     expect(useMarketBannerDetail).toHaveBeenLastCalledWith(
       expect.objectContaining({ tokenListId: 'robinhood', isStock: true }),
@@ -757,26 +771,29 @@ describe('MarketBannerDetailInTabLayout', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])(
+    'leaves the title and the top inset to its own header (iOS 26: %s)',
+    (isIOS26Plus) => {
+      mockIsNativeIOS26Plus = isIOS26Plus;
+      mockSafeAreaTop = 24;
+      mockWide = true;
+      renderInTabLayout();
+      expect(screen.getAllByText('Robinhood')).toHaveLength(1);
+      expect(screen.getAllByText('back')).toHaveLength(1);
+      expect(
+        screen.getByTestId('market-banner-detail-body').getAttribute('data-pt'),
+      ).toBe('0');
+    },
+  );
+
   it('highlights the row it opens', () => {
-    render(
-      <MarketBannerDetailInTabLayout
-        params={params}
-        hidesTabBar={false}
-        onBack={jest.fn()}
-      />,
-    );
+    renderInTabLayout();
     fireEvent.click(screen.getByTestId('native-stock-list'));
     expect(marketSelectedRowKeyStore.get()).toBe('AAPL');
   });
 
   it.each([true, false])('hides the tab bar only when told (%s)', (hides) => {
-    render(
-      <MarketBannerDetailInTabLayout
-        params={params}
-        hidesTabBar={hides}
-        onBack={jest.fn()}
-      />,
-    );
+    renderInTabLayout({ hidesTabBar: hides });
     expect(isTabBarHiddenByRequest()).toBe(hides);
   });
 });

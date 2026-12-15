@@ -7,13 +7,17 @@ import {
   getMarketDetailScreenOptions,
   highlightRowOpenedByTab,
   isMarketDetailBesideList,
-  isMarketListReplaced,
   isOpenOverMarketList,
   marketSelectedRowKeyStore,
   openMarketListPage,
 } from './marketTabLayoutState';
 
 import type { IMarketListPage } from './marketTabLayoutState';
+
+let mockIsTwoColumn = true;
+jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => mockIsTwoColumn,
+}));
 
 describe('isMarketDetailBesideList', () => {
   it.each([
@@ -30,8 +34,8 @@ describe('isMarketDetailBesideList', () => {
       [detailRoute],
       [ETabMarketRoutes.MarketDetailV2, detailRoute],
     ].forEach((routeNames) => {
-      expect(isMarketDetailBesideList(true, routeNames)).toBe(true);
-      expect(isMarketDetailBesideList(false, routeNames)).toBe(false);
+      expect(isMarketDetailBesideList(routeNames, true)).toBe(true);
+      expect(isMarketDetailBesideList(routeNames, false)).toBe(false);
     });
   });
 
@@ -49,7 +53,7 @@ describe('isMarketDetailBesideList', () => {
       routeNames: [ETabMarketRoutes.TabMarket, ETabMarketRoutes.MarketDetail],
     },
   ])('keeps $page on its own', ({ routeNames }) => {
-    expect(isMarketDetailBesideList(true, routeNames)).toBe(false);
+    expect(isMarketDetailBesideList(routeNames, true)).toBe(false);
   });
 });
 
@@ -65,21 +69,21 @@ describe('getMarketDetailScreenOptions', () => {
     { from: 'another tab', routes: [detail] },
     { from: 'another detail', routes: [home, other, detail] },
   ])('leaves the motion to the columns from $from', ({ routes }) => {
+    mockIsTwoColumn = true;
     expect(
       getMarketDetailScreenOptions({
-        isTwoColumn: true,
-        routes,
-        routeKey: detail.key,
+        route: detail,
+        navigation: { getState: () => ({ routes }) },
       }),
     ).toEqual({ animation: 'none' });
   });
 
   it('keeps the push slide in one column', () => {
+    mockIsTwoColumn = false;
     expect(
       getMarketDetailScreenOptions({
-        isTwoColumn: false,
-        routes: [home, detail],
-        routeKey: detail.key,
+        route: detail,
+        navigation: { getState: () => ({ routes: [home, detail] }) },
       }),
     ).toEqual({});
   });
@@ -174,37 +178,6 @@ describe('topic pages in the left column', () => {
     expect(closeMarketListPage([banner], banner.key)).toEqual([
       { name: ETabMarketRoutes.TabMarket },
     ]);
-  });
-});
-
-describe('isMarketListReplaced', () => {
-  const beside = { detailKey: detail.key, listPageKey: undefined };
-
-  it('is true when a topic page opens beside the detail', () => {
-    expect(
-      isMarketListReplaced(beside, { ...beside, listPageKey: banner.key }),
-    ).toBe(true);
-  });
-
-  it.each([
-    { name: 'nothing changed', next: beside },
-    {
-      name: 'another detail opened beside the same list',
-      next: { ...beside, detailKey: other.key },
-    },
-    {
-      name: 'no detail is open',
-      next: { detailKey: undefined, listPageKey: banner.key },
-    },
-  ])('is false when $name', ({ next }) => {
-    expect(isMarketListReplaced(beside, next)).toBe(false);
-  });
-
-  it('is false for a detail opened from a topic page', () => {
-    const topicOnly = { detailKey: undefined, listPageKey: banner.key };
-    expect(
-      isMarketListReplaced(topicOnly, { ...topicOnly, detailKey: detail.key }),
-    ).toBe(false);
   });
 });
 

@@ -49,12 +49,16 @@ export type IMarketSideListContext = {
   openListPage: (page: IMarketListPage) => void;
 };
 
-// Set inside the list page beside a detail: opening a token there replaces the
-// detail instead of stacking another one.
+// Set inside the list page beside a detail.
 export const MarketSideListContext = createContext<
   IMarketSideListContext | undefined
 >(undefined);
 
 export const useMarketSideList = () => useContext(MarketSideListContext);
 
-export const useIsInMarketSideList = () => Boolean(useMarketSideList());
+// Opening a token in the list beside a detail replaces that detail instead of
+// stacking another one.
+export function useMarketSideListOptions<T extends object>(options?: T) {
+  const isInSideList = Boolean(useMarketSideList());
+  return isInSideList ? { ...options, replaceCurrentDetail: true } : options;
+}

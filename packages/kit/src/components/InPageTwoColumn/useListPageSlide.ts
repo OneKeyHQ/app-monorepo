@@ -1,5 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { Gesture } from 'react-native-gesture-handler';
 import {
   Easing,
   measure,
@@ -15,6 +16,7 @@ import { useSteppedMotion } from './useSteppedMotion';
 import type { View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 
+const EDGE_SWIPE_WIDTH = 24;
 const SWIPE_RELEASE_MS = 220;
 const SWIPE_FLICK_VELOCITY = 500;
 
@@ -94,44 +96,50 @@ export function useListPageSlide({
     if (isReducedMotion) finishClose();
   }, [finishClose, isReducedMotion, setLeaving, slideOut, startClose]);
 
-  const handleSwipeStart = useCallback(() => {
-    'worklet';
+  const edgeSwipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!isClosing && !isCovered)
+        .hitSlop({ left: 0, width: EDGE_SWIPE_WIDTH })
+        .activeOffsetX(10)
+        .failOffsetY([-10, 10])
+        .onStart(() => {
+          'worklet';
 
-    runOnJS(setLeaving)(true);
-  }, [setLeaving]);
-  const handleSwipe = useCallback(
-    ({ translationX }: { translationX: number }) => {
-      'worklet';
+          runOnJS(setLeaving)(true);
+        })
+        .onUpdate(({ translationX }) => {
+          'worklet';
 
-      left.value = Math.max(0, translationX) / windowWidth;
-    },
-    [left, windowWidth],
-  );
-  const handleSwipeEnd = useCallback(
-    ({
-      translationX,
-      velocityX,
-    }: {
-      translationX: number;
-      velocityX: number;
-    }) => {
-      'worklet';
+          left.value = Math.max(0, translationX) / windowWidth;
+        })
+        .onEnd(({ translationX, velocityX }) => {
+          'worklet';
 
-      const isLeaving =
-        velocityX > SWIPE_FLICK_VELOCITY ||
-        (velocityX > -SWIPE_FLICK_VELOCITY && translationX > width / 2);
-      if (isLeaving) runOnJS(startClose)();
-      left.value = withTiming(
-        isLeaving ? 1 : 0,
-        { duration: SWIPE_RELEASE_MS, easing: Easing.out(Easing.cubic) },
-        (isFinished) => {
-          if (!isFinished) return;
-          if (isLeaving) runOnJS(finishClose)();
-          else runOnJS(setLeaving)(false);
-        },
-      );
-    },
-    [finishClose, left, setLeaving, startClose, width],
+          const isLeaving =
+            velocityX > SWIPE_FLICK_VELOCITY ||
+            (velocityX > -SWIPE_FLICK_VELOCITY && translationX > width / 2);
+          if (isLeaving) runOnJS(startClose)();
+          left.value = withTiming(
+            isLeaving ? 1 : 0,
+            { duration: SWIPE_RELEASE_MS, easing: Easing.out(Easing.cubic) },
+            (isFinished) => {
+              if (!isFinished) return;
+              if (isLeaving) runOnJS(finishClose)();
+              else runOnJS(setLeaving)(false);
+            },
+          );
+        }),
+    [
+      finishClose,
+      isClosing,
+      isCovered,
+      left,
+      setLeaving,
+      startClose,
+      width,
+      windowWidth,
+    ],
   );
 
   const pageStyle = useAnimatedStyle(
@@ -147,13 +155,5 @@ export function useListPageSlide({
     [isCovered, left, width, windowWidth],
   );
 
-  return {
-    isClosing,
-    closePage,
-    pageRef,
-    pageStyle,
-    handleSwipeStart,
-    handleSwipe,
-    handleSwipeEnd,
-  };
+  return { isClosing, closePage, pageRef, pageStyle, edgeSwipe };
 }

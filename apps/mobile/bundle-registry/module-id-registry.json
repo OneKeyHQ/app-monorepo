@@ -25905,6 +25905,7 @@
     "packages/kit/src/views/ManualBackup/testIDs.ts": 16655,
     "packages/kit/src/views/Market/LegacyMarketDetailRoute.tsx": 24417,
     "packages/kit/src/views/Market/MarketBannerDetail/BannerDetailListColumnHeader.tsx": 18539,
+    "packages/kit/src/views/Market/MarketBannerDetail/BannerDetailMobileList.tsx": 12529,
     "packages/kit/src/views/Market/MarketBannerDetail/BannerDetailNativeList.tsx": 15462,
     "packages/kit/src/views/Market/MarketBannerDetail/BannerDetailStockFlatList.tsx": 16225,
     "packages/kit/src/views/Market/MarketBannerDetail/BannerDetailStockTable.tsx": 16988,

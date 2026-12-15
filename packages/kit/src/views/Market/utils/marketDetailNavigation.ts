@@ -5,7 +5,7 @@ import {
 } from '@react-navigation/native';
 import { isEqual, omit } from 'lodash';
 
-import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
+import { rootNavigationRef } from '@onekeyhq/components';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -26,7 +26,6 @@ import {
 
 import {
   MARKET_DETAIL_V2_ROUTE_NAMES,
-  MARKET_TWO_COLUMN_OPTIONS,
   highlightRowOfDetail,
   isMarketDetailBesideList,
 } from '../MarketTabLayout/marketTabLayoutState';
@@ -419,7 +418,6 @@ export function dismissDiscoveryMarketDetailForTrade(
     return 'ready';
   }
   const isBesideList = isMarketDetailBesideList(
-    getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
     routes.slice(0, index + 1).map(({ name }) => name ?? ''),
   );
   if (isBesideList) return 'ready';

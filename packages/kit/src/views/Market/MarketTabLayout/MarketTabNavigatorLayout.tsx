@@ -34,7 +34,6 @@ import {
   closeMarketListPage,
   highlightRowOpenedByTab,
   isMarketDetailBesideList,
-  isMarketListReplaced,
   isMarketListRoute,
   isOpenOverMarketList,
   marketChartFullscreenStore,
@@ -49,7 +48,6 @@ import {
 
 import type {
   IMarketListPage,
-  IMarketShownColumns,
   IMarketStackRoute,
 } from './marketTabLayoutState';
 
@@ -67,22 +65,6 @@ const styles = StyleSheet.create({
   list: { position: 'absolute', top: 0, bottom: 0, left: 0 },
   screens: { position: 'absolute', top: 0, bottom: 0 },
 });
-
-function useOnMarketListReplaced(
-  { detailKey, listPageKey }: IMarketShownColumns,
-  onReplaced: () => void,
-) {
-  const shownRef = useRef<IMarketShownColumns>({ detailKey, listPageKey });
-  const onReplacedRef = useRef(onReplaced);
-  onReplacedRef.current = onReplaced;
-  // In the commit that starts the new page's slide, so both move as one.
-  useLayoutEffect(() => {
-    const next = { detailKey, listPageKey };
-    const isReplaced = isMarketListReplaced(shownRef.current, next);
-    shownRef.current = next;
-    if (isReplaced) onReplacedRef.current();
-  }, [detailKey, listPageKey]);
-}
 
 // iPad only. The list pages (the market home and the banner pages opened from
 // it) lie below the tab's native screens, where their own screens are empty.
@@ -105,7 +87,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const isFullscreen = marketDetailFullscreenStore.useIsFullscreen();
   const isChartFullscreen = marketChartFullscreenStore.useIsFullscreen();
-  const isTwoColumnDetail = isMarketDetailBesideList(isTwoColumn, routeNames);
+  const isTwoColumnDetail = isMarketDetailBesideList(routeNames, isTwoColumn);
 
   useEffect(() => {
     if (!isTwoColumnDetail) marketDetailFullscreenStore.setFullscreen(false);
@@ -219,13 +201,19 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const frontRoute = bannerRoutes[bannerRoutes.length - 1];
   const isListPageOpen = Boolean(frontRoute);
   const frontPageKey = frontRoute?.key;
-  useOnMarketListReplaced(
-    {
-      detailKey: isTwoColumnDetail ? topKey : undefined,
-      listPageKey: frontPageKey,
-    },
-    () => leavePage(() => setRoutes(closeMarketDetail)),
-  );
+  const detailKey = isTwoColumnDetail ? topKey : undefined;
+  const shownRef = useRef({ detailKey, frontPageKey });
+  // The detail beside a list belongs to it, so another list page closes it: in
+  // the commit that starts that page's slide, so both move as one.
+  useLayoutEffect(() => {
+    const shown = shownRef.current;
+    shownRef.current = { detailKey, frontPageKey };
+    const isListReplaced =
+      shown.detailKey === detailKey && shown.frontPageKey !== frontPageKey;
+    if (detailKey && isListReplaced) {
+      leavePage(() => setRoutes(closeMarketDetail));
+    }
+  }, [detailKey, frontPageKey, leavePage, setRoutes]);
   const [leavingPageKey, setLeavingPageKey] = useState<string>();
   const isPageLeaving = isListPageOpen && frontPageKey === leavingPageKey;
   useEffect(() => {

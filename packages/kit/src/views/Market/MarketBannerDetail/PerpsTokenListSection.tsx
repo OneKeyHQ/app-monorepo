@@ -1,11 +1,11 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
-import { FlatList } from 'react-native';
 
 import { SizableText, Stack, Table, useMedia } from '@onekeyhq/components';
 import { useTabBarHeight } from '@onekeyhq/components/src/layouts/Page/hooks';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { buildPerpsMarketRow } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
@@ -27,19 +27,24 @@ import {
 } from '../MarketHomeV2/components/MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { usePerpsColumns } from '../MarketHomeV2/components/MarketPerpsList/hooks/usePerpsColumns';
 import { MarketPerpsTokenListItem } from '../MarketHomeV2/components/MarketPerpsList/MarketPerpsTokenListItem';
-import { TokenListSkeleton } from '../MarketHomeV2/components/MarketTokenList/components/TokenListSkeleton';
-import { sortMarketTokenListData } from '../MarketHomeV2/components/MarketTokenList/utils/tokenListHelpers';
 import { useMarketDesktopResponsiveColumns } from '../MarketHomeV2/components/useMarketDesktopResponsiveColumns';
 
-import {
-  BannerDetailListColumnHeader,
-  resolveBannerDetailColumnMode,
-} from './BannerDetailListColumnHeader';
-import { BannerDetailPerpsNativeList } from './BannerDetailNativeList';
+import { BannerDetailMobileList } from './BannerDetailMobileList';
 import { useBannerDetailTableSort } from './useBannerDetailTableSort';
 
 import type { IBannerDetailSortType } from './BannerDetailListColumnHeader';
-import type { FlatListProps, LayoutChangeEvent } from 'react-native';
+import type { IBannerDetailMobileListKind } from './BannerDetailMobileList';
+
+// The mobile Perps tab's rows.
+const PERPS_LIST: IBannerDetailMobileListKind<IMarketPerpsToken> = {
+  changeField: 'change24hPercent',
+  keyExtractor: (item) => item.name,
+  renderRow: ({ onPress, ...props }) => (
+    <MarketPerpsTokenListItem {...props} onPress={() => onPress(props.item)} />
+  ),
+  buildRow: buildPerpsMarketRow,
+  getBadgeInfo: ({ dexLabel }) => ({ dexLabel }),
+};
 
 export function PerpsTokenListSection({
   tokenListId,
@@ -47,14 +52,12 @@ export function PerpsTokenListSection({
   changeSortType,
   change24hColumnTitle,
   onChangeSortPress,
-  isInTabLayout,
 }: {
   tokenListId: string;
   isActive?: boolean;
   changeSortType?: IBannerDetailSortType;
   change24hColumnTitle: string;
   onChangeSortPress: () => void;
-  isInTabLayout?: boolean;
 }) {
   const { navigateToPerps } = usePerpsNavigation(
     EPerpPageEnterSource.MarketBanner,
@@ -72,11 +75,6 @@ export function PerpsTokenListSection({
   });
   const tabBarHeight = useTabBarHeight();
   const intl = useIntl();
-  const [listWidth, setListWidth] = useState(0);
-  const columnMode = resolveBannerDetailColumnMode(listWidth);
-  const onListLayout = useCallback((event: LayoutChangeEvent) => {
-    setListWidth(event.nativeEvent.layout.width);
-  }, []);
 
   const { result: perpsResult, isLoading } = usePromiseResult(
     async () => {
@@ -126,78 +124,22 @@ export function PerpsTokenListSection({
     );
   }, [isListLoading, intl]);
 
-  // The mobile Perps tab's rows under the banner's sortable column header.
-  const renderMobileItem: FlatListProps<IMarketPerpsToken>['renderItem'] =
-    useCallback(
-      ({ item }) => (
-        <MarketPerpsTokenListItem
-          item={item}
-          onPress={() => navigateToPerps(item.name)}
-          bannerColumnMode={columnMode}
-        />
-      ),
-      [columnMode, navigateToPerps],
-    );
-  const mobileSortedTokens = useMemo(
-    () =>
-      sortMarketTokenListData({
-        data: tokens,
-        field: changeSortType ? 'change24hPercent' : undefined,
-        order: changeSortType,
-      }),
-    [changeSortType, tokens],
-  );
-
   const handleItemPress = useCallback(
     (item: IMarketPerpsToken) => navigateToPerps(item.name),
     [navigateToPerps],
   );
 
-  if (isInTabLayout) {
+  if (isMobileList) {
     return (
-      <BannerDetailPerpsNativeList
-        items={mobileSortedTokens}
+      <BannerDetailMobileList
+        kind={PERPS_LIST}
+        items={tokens}
         isLoading={isListLoading}
         changeSortType={changeSortType}
         change24hColumnTitle={change24hColumnTitle}
         onChangeSortPress={onChangeSortPress}
         onItemPress={handleItemPress}
       />
-    );
-  }
-
-  if (isMobileList) {
-    return (
-      <Stack flex={1} onLayout={onListLayout}>
-        <BannerDetailListColumnHeader
-          // Same label as the mobile home lists: the row's second line is the
-          // contract's volume.
-          primaryColumnTitle={`${intl.formatMessage({
-            id: ETranslations.global_name,
-          })} / ${intl.formatMessage({
-            id: ETranslations.market_stock_volume__title,
-          })}`}
-          changeSortType={changeSortType}
-          change24hColumnTitle={change24hColumnTitle}
-          onChangeSortPress={onChangeSortPress}
-          columnMode={columnMode}
-        />
-        {showSkeleton ? (
-          <TokenListSkeleton count={15} bannerColumnMode={columnMode} />
-        ) : (
-          <FlatList<IMarketPerpsToken>
-            style={{ flex: 1 }}
-            data={mobileSortedTokens}
-            renderItem={renderMobileItem}
-            keyExtractor={(item) => item.name}
-            showsVerticalScrollIndicator={false}
-            initialNumToRender={15}
-            maxToRenderPerBatch={20}
-            contentContainerStyle={{ paddingBottom: tabBarHeight }}
-            ListEmptyComponent={TableEmptyComponent ?? undefined}
-          />
-        )}
-      </Stack>
     );
   }
 

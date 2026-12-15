@@ -14,6 +14,44 @@ const mockFrames: { run: (frame: IFrame) => void; isRunning: boolean }[] = [];
 // What the release of a swipe animates to, run by hand.
 let mockFinishTiming: (() => void) | undefined;
 
+type ISwipe = { translationX: number; velocityX?: number };
+type ISwipeHandlers = {
+  onStart?: () => void;
+  onUpdate?: (event: ISwipe) => void;
+  onEnd?: (event: ISwipe) => void;
+  isEnabled?: boolean;
+};
+
+jest.mock('react-native-gesture-handler', () => ({
+  Gesture: {
+    Pan: () => {
+      const handlers: ISwipeHandlers = {};
+      const pan = {
+        handlers,
+        enabled: (isEnabled: boolean) => {
+          handlers.isEnabled = isEnabled;
+          return pan;
+        },
+        hitSlop: () => pan,
+        activeOffsetX: () => pan,
+        failOffsetY: () => pan,
+        onStart: (handler: ISwipeHandlers['onStart']) => {
+          handlers.onStart = handler;
+          return pan;
+        },
+        onUpdate: (handler: ISwipeHandlers['onUpdate']) => {
+          handlers.onUpdate = handler;
+          return pan;
+        },
+        onEnd: (handler: ISwipeHandlers['onEnd']) => {
+          handlers.onEnd = handler;
+          return pan;
+        },
+      };
+      return pan;
+    },
+  },
+}));
 jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
   return {
@@ -80,6 +118,9 @@ function setup({ isCovered = false } = {}) {
     left,
     onLeavingChange,
     onClose,
+    getSwipe: () =>
+      (hook.result.current.edgeSwipe as unknown as { handlers: ISwipeHandlers })
+        .handlers,
     runToEnd: () =>
       act(() => {
         for (let i = 0; i < 100; i += 1) {
@@ -113,13 +154,21 @@ describe('useListPageSlide', () => {
   });
 
   it('slides the page and the detail off the window before it is closed, once', () => {
-    const { result, left, onLeavingChange, onClose, runToEnd, getOffset } =
-      setup();
+    const {
+      result,
+      getSwipe,
+      left,
+      onLeavingChange,
+      onClose,
+      runToEnd,
+      getOffset,
+    } = setup();
     runToEnd();
     expect(onLeavingChange).not.toHaveBeenCalled();
     act(() => result.current.closePage());
     act(() => result.current.closePage());
     expect(result.current.isClosing).toBe(true);
+    expect(getSwipe().isEnabled).toBe(false);
     expect(onLeavingChange.mock.calls).toEqual([[true]]);
     expect(onClose).not.toHaveBeenCalled();
     runToEnd();
@@ -129,14 +178,14 @@ describe('useListPageSlide', () => {
   });
 
   it('follows the finger of an edge swipe', () => {
-    const { result, left, onLeavingChange, runToEnd, getOffset } = setup();
+    const { getSwipe, left, onLeavingChange, runToEnd, getOffset } = setup();
     runToEnd();
-    act(() => result.current.handleSwipeStart());
+    act(() => getSwipe().onStart?.());
     expect(onLeavingChange.mock.calls).toEqual([[true]]);
-    result.current.handleSwipe({ translationX: 100 });
+    getSwipe().onUpdate?.({ translationX: 100 });
     expect(getOffset()).toBe(100);
     expect(left.value).toBe(100 / WINDOW_WIDTH);
-    result.current.handleSwipe({ translationX: -30 });
+    getSwipe().onUpdate?.({ translationX: -30 });
     expect(getOffset()).toBe(0);
   });
 
@@ -144,11 +193,11 @@ describe('useListPageSlide', () => {
     { name: 'past the middle of the page', x: 250, velocityX: 0 },
     { name: 'with a flick', x: 60, velocityX: 900 },
   ])('closes the page when it is let go $name', ({ x, velocityX }) => {
-    const { result, onClose, runToEnd, getOffset } = setup();
+    const { result, getSwipe, onClose, runToEnd, getOffset } = setup();
     runToEnd();
-    act(() => result.current.handleSwipeStart());
-    result.current.handleSwipe({ translationX: x });
-    act(() => result.current.handleSwipeEnd({ translationX: x, velocityX }));
+    act(() => getSwipe().onStart?.());
+    getSwipe().onUpdate?.({ translationX: x });
+    act(() => getSwipe().onEnd?.({ translationX: x, velocityX }));
     expect(result.current.isClosing).toBe(true);
     expect(getOffset()).toBe(WINDOW_WIDTH);
     act(() => mockFinishTiming?.());
@@ -159,11 +208,12 @@ describe('useListPageSlide', () => {
     { name: 'before the middle of the page', x: 120, velocityX: 0 },
     { name: 'flicked back', x: 250, velocityX: -900 },
   ])('puts the page back when it is let go $name', ({ x, velocityX }) => {
-    const { result, onLeavingChange, onClose, runToEnd, getOffset } = setup();
+    const { result, getSwipe, onLeavingChange, onClose, runToEnd, getOffset } =
+      setup();
     runToEnd();
-    act(() => result.current.handleSwipeStart());
-    result.current.handleSwipe({ translationX: x });
-    act(() => result.current.handleSwipeEnd({ translationX: x, velocityX }));
+    act(() => getSwipe().onStart?.());
+    getSwipe().onUpdate?.({ translationX: x });
+    act(() => getSwipe().onEnd?.({ translationX: x, velocityX }));
     expect(onLeavingChange).toHaveBeenLastCalledWith(true);
     act(() => mockFinishTiming?.());
     expect(onLeavingChange).toHaveBeenLastCalledWith(false);

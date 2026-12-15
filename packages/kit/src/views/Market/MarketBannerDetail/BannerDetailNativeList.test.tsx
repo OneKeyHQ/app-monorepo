@@ -9,7 +9,7 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { MarketSideListContext } from '../MarketTabLayout/MarketTwoColumnContext';
 
-import { BannerDetailStockNativeList } from './BannerDetailNativeList';
+import { BannerDetailStockFlatList } from './BannerDetailStockFlatList';
 
 import type { BannerDetailListColumnHeader } from './BannerDetailListColumnHeader';
 
@@ -19,6 +19,15 @@ let mockHeader: ComponentProps<typeof BannerDetailListColumnHeader> | undefined;
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+jest.mock('react-native', () => ({ FlatList: () => null }));
+jest.mock(
+  '../MarketHomeV2/components/MarketStockList/MobileMarketStockListItem',
+  () => ({ MobileMarketStockListItem: () => null }),
+);
+jest.mock(
+  '../MarketHomeV2/components/MarketTokenList/components/TokenListSkeleton',
+  () => ({ TokenListSkeleton: () => null }),
+);
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({ children }: import('react').PropsWithChildren) => children,
   useTheme: () => ({ bgActive: { val: 'active' } }),
@@ -73,14 +82,14 @@ const items = [
 function setup({
   width = 370,
   ...props
-}: Partial<ComponentProps<typeof BannerDetailStockNativeList>> & {
+}: Partial<ComponentProps<typeof BannerDetailStockFlatList>> & {
   width?: number;
 } = {}) {
   const onItemPress = jest.fn();
   render(
     <MarketSideListContext.Provider value={sideList}>
       <MarketListWidthContext.Provider value={width}>
-        <BannerDetailStockNativeList
+        <BannerDetailStockFlatList
           items={items}
           onChangeSortPress={jest.fn()}
           onItemPress={onItemPress}

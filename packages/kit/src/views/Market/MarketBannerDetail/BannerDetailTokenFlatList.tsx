@@ -1,118 +1,37 @@
-import { useCallback, useMemo, useState } from 'react';
-
-import { useIntl } from 'react-intl';
-import { FlatList } from 'react-native';
-
-import { SizableText, Stack } from '@onekeyhq/components';
-import { useTabBarHeight } from '@onekeyhq/components/src/layouts/Page/hooks';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
-
+import { prewarmMarketTokenImages } from '../MarketDetailV2/utils/marketDetailImagePreload';
+import { resolveMarketStockId } from '../MarketDetailV2/utils/resolveIsStockToken';
+import { buildTokenMarketRow } from '../MarketHomeV2/components/MarketNativeList/marketNativeListRows';
 import { TokenListItem } from '../MarketHomeV2/components/MarketTokenList/components/TokenListItem';
-import { TokenListSkeleton } from '../MarketHomeV2/components/MarketTokenList/components/TokenListSkeleton';
-import { sortMarketTokenListData } from '../MarketHomeV2/components/MarketTokenList/utils/tokenListHelpers';
 
-import {
-  BannerDetailListColumnHeader,
-  resolveBannerDetailColumnMode,
-} from './BannerDetailListColumnHeader';
+import { BannerDetailMobileList } from './BannerDetailMobileList';
+import { preloadBannerItemDetail } from './BannerDetailNativeList';
 
-import type { IBannerDetailSortType } from './BannerDetailListColumnHeader';
+import type {
+  IBannerDetailMobileListKind,
+  IBannerDetailMobileListProps,
+} from './BannerDetailMobileList';
 import type { IMarketToken } from '../MarketHomeV2/components/MarketTokenList/MarketTokenData';
-import type { FlatListProps, LayoutChangeEvent } from 'react-native';
 
-type IBannerDetailTokenFlatListProps = {
-  data: IMarketToken[];
-  isLoading?: boolean;
-  changeSortType?: IBannerDetailSortType;
-  change24hColumnTitle: string;
-  onChangeSortPress: () => void;
-  onItemPress: (item: IMarketToken) => void;
+const TOKEN_LIST: IBannerDetailMobileListKind<IMarketToken> = {
+  changeField: 'change24h',
+  keyExtractor: (item) => item.id,
+  renderRow: ({ onPress, ...props }) => (
+    <TokenListItem {...props} onPress={() => onPress(props.item)} />
+  ),
+  buildRow: buildTokenMarketRow,
+  getBadgeInfo: (token) => ({ token }),
+  onItemPressIn: (item) => {
+    preloadBannerItemDetail(Boolean(resolveMarketStockId(item)));
+    prewarmMarketTokenImages(item);
+  },
 };
 
-// The mobile list for token banners: the mobile Trending tab's rows under the
-// banner's sortable column header.
+// The mobile list for token banners: the mobile Trending tab's rows.
 export function BannerDetailTokenFlatList({
   data,
-  isLoading,
-  changeSortType,
-  change24hColumnTitle,
-  onChangeSortPress,
-  onItemPress,
-}: IBannerDetailTokenFlatListProps) {
-  const intl = useIntl();
-  const tabBarHeight = useTabBarHeight();
-  const [listWidth, setListWidth] = useState(0);
-  const columnMode = resolveBannerDetailColumnMode(listWidth);
-  const onListLayout = useCallback((event: LayoutChangeEvent) => {
-    setListWidth(event.nativeEvent.layout.width);
-  }, []);
-
-  const sortedData = useMemo(
-    () =>
-      sortMarketTokenListData({
-        data,
-        field: changeSortType ? 'change24h' : undefined,
-        order: changeSortType,
-      }),
-    [changeSortType, data],
-  );
-
-  const renderItem: FlatListProps<IMarketToken>['renderItem'] = useCallback(
-    ({ item }) => (
-      <TokenListItem
-        item={item}
-        onPress={() => onItemPress(item)}
-        bannerColumnMode={columnMode}
-      />
-    ),
-    [columnMode, onItemPress],
-  );
-
-  const keyExtractor = useCallback((item: IMarketToken) => item.id, []);
-
-  const emptyComponent = useMemo(() => {
-    if (isLoading) {
-      return null;
-    }
-    return (
-      <Stack flex={1} alignItems="center" justifyContent="center" p="$8">
-        <SizableText size="$bodyLg" color="$textSubdued">
-          {intl.formatMessage({ id: ETranslations.global_no_data })}
-        </SizableText>
-      </Stack>
-    );
-  }, [intl, isLoading]);
-
-  return (
-    <Stack flex={1} onLayout={onListLayout}>
-      <BannerDetailListColumnHeader
-        // Same label as the mobile home lists: the row's second line is the
-        // token's volume.
-        primaryColumnTitle={`${intl.formatMessage({
-          id: ETranslations.global_name,
-        })} / ${intl.formatMessage({
-          id: ETranslations.market_stock_volume__title,
-        })}`}
-        changeSortType={changeSortType}
-        change24hColumnTitle={change24hColumnTitle}
-        onChangeSortPress={onChangeSortPress}
-        columnMode={columnMode}
-      />
-      {isLoading && sortedData.length === 0 ? (
-        <TokenListSkeleton count={15} bannerColumnMode={columnMode} />
-      ) : (
-        <FlatList<IMarketToken>
-          style={{ flex: 1 }}
-          data={sortedData}
-          renderItem={renderItem}
-          keyExtractor={keyExtractor}
-          showsVerticalScrollIndicator={false}
-          initialNumToRender={15}
-          maxToRenderPerBatch={20}
-          contentContainerStyle={{ paddingBottom: tabBarHeight }}
-          ListEmptyComponent={emptyComponent ?? undefined}
-        />
-      )}
-    </Stack>
-  );
+  ...props
+}: Omit<IBannerDetailMobileListProps<IMarketToken>, 'items'> & {
+  data: IMarketToken[];
+}) {
+  return <BannerDetailMobileList {...props} items={data} kind={TOKEN_LIST} />;
 }
