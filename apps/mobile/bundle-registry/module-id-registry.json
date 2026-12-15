@@ -26737,6 +26737,7 @@
     "packages/kit/src/views/Perp/PerpsAccountSelectorProviderMirror.tsx": 17229,
     "packages/kit/src/views/Perp/PerpsProvider.tsx": 19428,
     "packages/kit/src/views/Perp/PerpsProviderMirror.tsx": 813,
+    "packages/kit/src/views/Perp/components/BatchedPerpRows.tsx": 3671,
     "packages/kit/src/views/Perp/components/FavoritesBar/FavoriteTokenItem.tsx": 8657,
     "packages/kit/src/views/Perp/components/FavoritesBar/FavoritesBar.web.tsx": 4203,
     "packages/kit/src/views/Perp/components/FloatingChart/PerpFloatingChartButton.tsx": 873,
