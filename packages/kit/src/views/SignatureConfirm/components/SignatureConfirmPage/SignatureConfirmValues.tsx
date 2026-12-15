@@ -264,6 +264,12 @@ const TAG_BADGE: Record<ISignatureConfirmPageTag['tone'], IBadgeType> = {
   caution: 'warning',
   neutral: 'default',
 };
+// A tag's mark in its words' color, as tall as their line.
+const TAG_ICON_COLOR = {
+  risk: '$iconCritical',
+  caution: '$iconCaution',
+  neutral: '$iconSubdued',
+} as const;
 
 // What the wallet itself knows an address by: its name in the address book, or the wallet account it belongs to. Read
 // from the device only, as today's page reads it.
@@ -334,7 +340,19 @@ export function SignatureConfirmTags({
       ))}
       {tags.map((tag) => (
         <Badge key={tag.text} badgeType={TAG_BADGE[tag.tone]}>
-          {tag.text}
+          {tag.icon ? (
+            <XStack gap="$1" alignItems="center" minWidth={0}>
+              <Icon
+                name={tag.icon}
+                size="$4"
+                color={TAG_ICON_COLOR[tag.tone]}
+                flexShrink={0}
+              />
+              <Badge.Text flexShrink={1}>{tag.text}</Badge.Text>
+            </XStack>
+          ) : (
+            tag.text
+          )}
         </Badge>
       ))}
     </XStack>

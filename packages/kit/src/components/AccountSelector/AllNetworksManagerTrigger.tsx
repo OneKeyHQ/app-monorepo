@@ -36,11 +36,14 @@ import {
   DESKTOP_HEADER_TRIGGER_PROPS,
   DESKTOP_HEADER_TRIGGER_SHAPE,
   DesktopHeaderHitArea,
+  HOME_HEADER_PILL_TRIGGER_PROPS,
   handleDesktopHeaderKeyDown,
 } from './AccountSelectorTrigger/AccountSelectorTriggerBase';
 import { useUnifiedNetworkSelectorTrigger } from './hooks/useUnifiedNetworkSelectorTrigger';
 import { NetworkChipFrame } from './NetworkChipFrame';
 import { AccountSelectorTestIDs } from './testIDs';
+
+import type { IHomeHeaderPill } from './AccountSelectorTrigger/AccountSelectorTriggerBase';
 
 const MAX_DISPLAY_NETWORKS = 2;
 
@@ -99,6 +102,7 @@ function AllNetworksManagerTrigger({
   desktopHeader = false,
   hideChevron = false,
   hidePressStyle = false,
+  homeHeaderPill,
 }: {
   num: number;
   containerProps?: ComponentProps<typeof Stack>;
@@ -109,6 +113,8 @@ function AllNetworksManagerTrigger({
   hideChevron?: boolean;
   // For a host whose glass already reacts to the press.
   hidePressStyle?: boolean;
+  // Be the phone home header's pill itself, so the whole pill presses.
+  homeHeaderPill?: IHomeHeaderPill;
 }) {
   const intl = useIntl();
   const navigation = useAppNavigation();
@@ -281,7 +287,11 @@ function AllNetworksManagerTrigger({
     // which an empty slot would leave blank.
     if (hideChevron) {
       return (
-        <XStack alignItems="center">
+        <XStack
+          alignItems="center"
+          {...(homeHeaderPill &&
+            HOME_HEADER_PILL_TRIGGER_PROPS[homeHeaderPill])}
+        >
           <NetworkChipsSkeleton />
         </XStack>
       );
@@ -333,6 +343,7 @@ function AllNetworksManagerTrigger({
         userSelect="none"
         onPress={handleOnPress}
         alignItems="center"
+        {...(homeHeaderPill && HOME_HEADER_PILL_TRIGGER_PROPS[homeHeaderPill])}
         {...desktopTriggerProps}
         {...webKeyboardProps}
         aria-label={intl.formatMessage({
@@ -399,6 +410,7 @@ function AllNetworksManagerTrigger({
       userSelect="none"
       onPress={handleOnPress}
       alignItems="center"
+      {...(homeHeaderPill && HOME_HEADER_PILL_TRIGGER_PROPS[homeHeaderPill])}
       {...desktopTriggerProps}
       {...webKeyboardProps}
       // The chips are only logos; this names the trigger everywhere.

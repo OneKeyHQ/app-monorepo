@@ -439,6 +439,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
     throw new NotImplemented();
   }
 
+  // What the account holds of the token an approval sets an allowance for, read from the token's own contract on chain, in
+  // the units the allowance is written in. Chains without that read have none.
+  async getTokenApproveBalanceOnChain(params: {
+    encodedTx: IEncodedTx;
+  }): Promise<string | undefined> {
+    throw new NotImplemented();
+  }
+
   /**
    * Bulk send fetches sender balances through the search-batch endpoint, keyed
    * by address rather than by this vault's account. Only address-agnostic

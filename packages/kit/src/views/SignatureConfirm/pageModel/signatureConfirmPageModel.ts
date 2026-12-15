@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import type {
   ITransferInfo,
   ITransferPayload,
@@ -64,6 +65,8 @@ export type ISignatureConfirmPageAsset =
 export type ISignatureConfirmPageTag = {
   text: string;
   tone: 'risk' | 'caution' | 'neutral';
+  // The server's mark for what the address is (a contract's), before its name as today's page shows it.
+  icon?: IKeyOfIcons;
 };
 
 export type ISignatureConfirmPageHero =
@@ -349,7 +352,11 @@ function toTags(
       } else if (tag.isRiskReason) {
         tone = 'caution';
       }
-      return { text: tag.value, tone };
+      return {
+        text: tag.value,
+        tone,
+        ...(tag.icon ? { icon: tag.icon } : null),
+      };
     });
 }
 

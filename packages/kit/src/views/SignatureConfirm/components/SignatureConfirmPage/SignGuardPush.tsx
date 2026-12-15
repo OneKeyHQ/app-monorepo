@@ -29,9 +29,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { SIGNATURE_CONFIRM_TITLE_ALIGN } from './SignatureConfirmHeaderTitle';
 import { setInertOnWeb } from './SignatureConfirmRow';
+import { SignGuardFooterSettledContext } from './signGuardCard';
 import { SIGN_GUARD_EASE_OUT, SIGN_GUARD_MOTION } from './SignGuardWords';
 
-import type { LayoutChangeEvent, ViewStyle } from 'react-native';
+import type { HostInstance, LayoutChangeEvent, ViewStyle } from 'react-native';
 import type { WithTimingConfig } from 'react-native-reanimated';
 
 // A page goes in and out of the same sheet without moving sideways (as in Family's sheets): pushed in, it rises 16 pt into
@@ -615,11 +616,13 @@ function HeaderButtonLayer({
     opacity: opacity.value,
     transform: [{ scale: scale.value }],
   }));
-  // The one that doesn't show is out of Tab's reach too.
-  const ref = useCallback(
-    (element: unknown) => setInertOnWeb(element, !isShown),
-    [isShown],
-  );
+  // The one that doesn't show is out of Tab's reach too, set each time it changes: Animated.View hands its element to a
+  // ref only as it mounts, so a ref remade with each change would keep the button as it first came (a ✕ that came
+  // hidden, when a page first opened in place, would stay out of reach once the page is back).
+  const ref = useRef<HostInstance>(null);
+  useLayoutEffect(() => {
+    setInertOnWeb(ref.current, !isShown);
+  }, [isShown]);
   return (
     <Animated.View
       ref={ref}
@@ -695,6 +698,8 @@ function PushFooterSlot({
   );
   // Its width in the footer, kept once it leaves and no longer takes any room there.
   const [width, setWidth] = useState<number>();
+  // Once it has come all the way in: a slot shown from the start already has.
+  const [isSettled, setIsSettled] = useState(role === 'shown');
   useEffect(() => {
     if (role === 'leaving') {
       const duration = reduceMotion
@@ -714,6 +719,8 @@ function PushFooterSlot({
       };
       opacity.value = withTiming(1, config);
       shift.value = withTiming(0, config);
+      const timer = setTimeout(() => setIsSettled(true), config.duration);
+      return () => clearTimeout(timer);
     }
     return undefined;
   }, [id, onGone, opacity, reduceMotion, role, shift]);
@@ -752,7 +759,9 @@ function PushFooterSlot({
         role === 'shown' ? 'auto' : 'no-hide-descendants'
       }
     >
-      {children}
+      <SignGuardFooterSettledContext.Provider value={isSettled}>
+        {children}
+      </SignGuardFooterSettledContext.Provider>
     </Animated.View>
   );
 }

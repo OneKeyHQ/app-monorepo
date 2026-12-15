@@ -1044,6 +1044,45 @@ describe('buildSignatureConfirmPageModel', () => {
     ).toContain('recipient 0x7099… [Suspicious address?, Initial Transfer]');
   });
 
+  it('keeps the mark the server gives a contract before its name (OK-69388)', () => {
+    const model = buildSignatureConfirmPageModel({
+      kind: 'transaction',
+      display: {
+        title: 'Swap',
+        components: [
+          addressComponent(CONTRACT, {
+            tags: [
+              {
+                value: 'Uniswap V3: Router',
+                displayType: 'default',
+                icon: 'CodeBracketsOutline',
+              },
+              { value: 'Verified', displayType: 'success' },
+            ],
+          }),
+        ],
+        alerts: [],
+      },
+      parseType: 'unknown',
+      networkId: 'evm--1',
+      accountAddress: OWN,
+      origin: 'https://app.example.org',
+      toAddress: CONTRACT,
+      hasTxData: true,
+    });
+    const tags = model.rows.flatMap((row) =>
+      row.kind === 'address' ? row.tags : [],
+    );
+    expect(tags).toEqual([
+      {
+        text: 'Uniswap V3: Router',
+        tone: 'neutral',
+        icon: 'CodeBracketsOutline',
+      },
+      { text: 'Verified', tone: 'neutral' },
+    ]);
+  });
+
   it('keeps a contract flagged amber on the page too', () => {
     expect(
       page([
