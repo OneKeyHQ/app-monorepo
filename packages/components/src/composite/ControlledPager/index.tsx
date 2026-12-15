@@ -108,10 +108,13 @@ export interface IControlledPagerProps<T> {
    */
   getPageAccessibilityLabel?: (item: T, index: number) => string;
   /**
-   * Hides the pages' content from screen readers, so the pager is read only
-   * by its label and value. Defaults to false: pages that hold buttons or
-   * text must stay reachable. Turn it on when the pages are decorative
-   * (media only) and would otherwise be read into the pager's label.
+   * Hides the pages' content from screen readers. Defaults to false.
+   *
+   * With more than one page the pager is a single adjustable element, so
+   * screen readers do not step into its pages either way; without a static
+   * `accessibilityLabel`, iOS builds the pager's label from the pages'
+   * content. Turn this on when pages are decorative (media only) so their
+   * labels stay out of the pager's announcement.
    */
   hidePagesFromAccessibility?: boolean;
   testID?: string;
