@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -21,16 +22,18 @@ import {
   Button,
   Divider,
   Icon,
+  NavBackButton,
+  NavCloseButton,
   Page,
   ScrollView,
   SizableText,
   Skeleton,
   XStack,
   YStack,
-  useInPagePane,
   useIsModalPage,
   useTheme,
 } from '@onekeyhq/components';
+import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -78,6 +81,7 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 
@@ -326,6 +330,9 @@ const SimpleMarketInfo = memo(function SimpleMarketInfo({
   );
 });
 
+// Keeps the buttons from touching the tab bar that floats under them.
+const TAB_BAR_GAP = 12;
+
 const SimpleMarketFooter = memo(function SimpleMarketFooter({
   coin,
   currentPosition,
@@ -350,6 +357,10 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
       positionAccountAddress.toLowerCase()
       ? positionAccountAddress
       : undefined;
+  const isBesideList = useContext(PerpSimplePairContext)?.isBesideList;
+  // The order page hides the tab bar while it slides in over this one, whose
+  // buttons stay where they are.
+  const tabBarSpace = useInPageTabBarSpace(true);
   const positionPending =
     !currentPosition && Boolean(activeAccount.accountAddress) && !owner;
   const order = (targetCoin: string, side: 'long' | 'short') =>
@@ -358,7 +369,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
       side,
     });
   return (
-    <Page.Footer>
+    <Page.Footer safeAreaBottomMode={isBesideList ? 'content' : 'container'}>
       <YStack bg={simplePageBackground}>
         <Divider />
         {currentPosition ? (
@@ -371,7 +382,12 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
             <SimpleMarketPositionStatus position={currentPosition.position} />
           </YStack>
         ) : null}
-        <XStack px="$5" pb="$5" pt={currentPosition ? '$2.5' : '$5'} gap="$3">
+        <XStack
+          px="$5"
+          pb={isBesideList ? tabBarSpace + TAB_BAR_GAP : '$5'}
+          pt={currentPosition ? '$2.5' : '$5'}
+          gap="$3"
+        >
           {positionPending ? (
             <>
               <Skeleton flex={1} height={48} borderRadius="$full" />
@@ -572,9 +588,6 @@ function SimpleMarketQuotes({
   onSectionLayout: (event: LayoutChangeEvent) => void;
 }) {
   const intl = useIntl();
-  // iPad landscape shows this pair's full chart in the next column. The small
-  // chart is hidden rather than unmounted so rotating back is instant.
-  const isBesideChart = useInPagePane() === 'primary';
   const [chartPerformance, setChartPerformance] = useState<
     ISimpleChartPerformance | undefined
   >({
@@ -689,7 +702,6 @@ function SimpleMarketQuotes({
         coin={coin}
         active={focused}
         assetId={valid ? assetId : undefined}
-        hidden={isBesideChart}
         onPerformanceChange={setChartPerformance}
         onScrubChange={handleScrubChange}
       />
@@ -718,6 +730,8 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     [headerBackgroundColor],
   );
   const navigation = useAppNavigation();
+  const { isBesideList, close: closePair } =
+    useContext(PerpSimplePairContext) ?? {};
   const focused = useIsFocused();
   const { width } = useWindowDimensions();
   const [instrument] = useActiveTradeInstrumentAtom();
@@ -818,6 +832,15 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     () => <FavoriteButton coin={route.params.coin} iconSize="$6" />,
     [route.params.coin],
   );
+  const renderHeaderLeft = useCallback(
+    () =>
+      isBesideList ? (
+        <NavCloseButton onPress={closePair} />
+      ) : (
+        <NavBackButton onPress={closePair} />
+      ),
+    [closePair, isBesideList],
+  );
   const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
   useEffect(() => {
     if (!focused || isSimpleMode) return;
@@ -842,6 +865,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
         title={parseDexCoin(route.params.coin).displayName}
         headerTitle={renderHeaderTitle}
         headerRight={renderHeaderRight}
+        {...(closePair ? { headerLeft: renderHeaderLeft } : undefined)}
       />
       <Page.Body mt={headerInset}>
         <ScrollView

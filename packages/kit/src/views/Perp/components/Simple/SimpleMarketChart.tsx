@@ -432,13 +432,7 @@ type IMobileMarketChartProps = {
   ) => void;
 };
 
-export function SimpleMarketChart({
-  hidden,
-  ...props
-}: IMobileMarketChartProps & {
-  // Hidden but kept mounted, so showing it again needs no reload.
-  hidden?: boolean;
-}) {
+export function SimpleMarketChart(props: IMobileMarketChartProps) {
   const [fullscreen, setFullscreen] = useState(false);
   const theme = useTheme();
   const themeVariant = useThemeVariant();
@@ -456,7 +450,7 @@ export function SimpleMarketChart({
     : BASE_CHART_HEIGHT;
 
   return (
-    <Stack height={height} mx="$-5" my="$-4" display={hidden ? 'none' : 'flex'}>
+    <Stack height={height} mx="$-5" my="$-4">
       <PerpsMobileMarketChart
         {...props}
         defaultBackgroundColor={

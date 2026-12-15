@@ -25,6 +25,7 @@ import {
   Spinner,
   XStack,
   YStack,
+  getIsInPageTwoColumn,
   useIsSplitMainActive,
   useTheme,
 } from '@onekeyhq/components';
@@ -82,6 +83,7 @@ import {
 } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
+import { openPerpPairBesideList } from '../PerpTabLayout/perpTabLayoutState';
 import { getPerpsAccountScopedListData } from '../utils/accountScopedData';
 import { loadPerpsCachedData } from '../utils/perpsCachedData';
 import { simpleUsd } from '../utils/simpleDisplay';
@@ -493,7 +495,9 @@ function PerpSimpleLayoutContent() {
         // The focused destination owns market loading and cancellation. Opening
         // its shell must not wait for background metadata or subscription work.
         const params = { coin, initialPortfolioTab };
-        if (splitMain) {
+        if (getIsInPageTwoColumn()) {
+          openPerpPairBesideList(params);
+        } else if (splitMain) {
           navigation.push(EModalPerpRoutes.MobilePerpSimpleMarket, params);
         } else {
           navigation.pushModal(EModalRoutes.PerpModal, {

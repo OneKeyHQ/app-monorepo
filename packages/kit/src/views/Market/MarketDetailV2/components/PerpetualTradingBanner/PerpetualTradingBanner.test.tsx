@@ -41,6 +41,7 @@ const mockSwitchTab = jest.fn();
 const mockPushModal = jest.fn();
 const mockNavigate = jest.fn<void, unknown[]>();
 let mockSplitVisible = false;
+let mockIsTwoColumn = false;
 const mockCaptureGuard = jest.fn(() => () => true);
 const mockPreloadModal = jest
   .fn<Promise<unknown>, []>()
@@ -191,6 +192,7 @@ jest.mock('@onekeyhq/components', () => ({
   switchTabAsync: (...args: unknown[]) => mockSwitchTabAsync(...args),
   useMedia: () => ({ gtMd: false }),
   useIsSplitView: () => mockSplitVisible,
+  getIsInPageTwoColumn: () => mockIsTwoColumn,
   tabletMainViewNavigationRef: { current: {} },
   rootNavigationRef: {
     current: {
@@ -499,28 +501,37 @@ it.each([true, false])(
   },
 );
 
-it('opens Easy on the Perp stack in the visible detail pane without preparing Pro actions', async () => {
-  jest.useFakeTimers();
-  mockSimpleMode.mockResolvedValueOnce(true);
-  mockSplitVisible = true;
-  mockTicker = 'BTC';
-  mockRouteKey = 'market-detail';
-  render(<PerpetualTradingBanner />);
-  await act(async () => {
-    mockPress?.();
-    await jest.advanceTimersByTimeAsync(80);
-  });
-  expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
-    screen: ETabRoutes.Perp,
-    params: {
-      initial: false,
-      screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-      params: { coin: 'BTC' },
-    },
-  });
-  expect(mockPushModal).not.toHaveBeenCalled();
-  expect(mockCaptureGuard).not.toHaveBeenCalled();
-});
+it.each([
+  ['the visible detail pane', true, false],
+  ['iPad landscape', false, true],
+])(
+  'opens Easy on the Perp stack in %s without preparing Pro actions',
+  async (_, isSplit, isTwoColumn) => {
+    jest.useFakeTimers();
+    mockSimpleMode.mockResolvedValueOnce(true);
+    mockSplitVisible = isSplit;
+    mockIsTwoColumn = isTwoColumn;
+    mockTicker = 'BTC';
+    mockRouteKey = 'market-detail';
+    render(<PerpetualTradingBanner />);
+    await act(async () => {
+      mockPress?.();
+      await jest.advanceTimersByTimeAsync(80);
+    });
+    expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+      screen: ETabRoutes.Perp,
+      params: {
+        initial: false,
+        pop: true,
+        screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+        params: { coin: 'BTC' },
+      },
+    });
+    mockIsTwoColumn = false;
+    expect(mockPushModal).not.toHaveBeenCalled();
+    expect(mockCaptureGuard).not.toHaveBeenCalled();
+  },
+);
 
 it('does not switch tabs when the detail exit is cancelled', async () => {
   jest.useFakeTimers();

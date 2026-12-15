@@ -22,6 +22,7 @@ import {
   useNativeFavoriteMenu,
   withContextMenu,
 } from './useNativeFavoriteMenu';
+import { useSelectedMarketRow } from './useSelectedMarketRow';
 
 import type {
   IPerpsMarketRowItem,
@@ -61,6 +62,7 @@ export function NativePerpsMarketList({
   testID,
   backgroundColor,
   pendingQuoteText,
+  selectedCoin,
 }: ISharedListProps & {
   favorites: INativeFavoriteState;
   tokens: IPerpsMarketRowItem[];
@@ -75,6 +77,7 @@ export function NativePerpsMarketList({
   testID?: string;
   backgroundColor?: string;
   pendingQuoteText?: string;
+  selectedCoin?: string;
 }) {
   const intl = useIntl();
   const listRef = useRef<NativeListRef>(null);
@@ -112,6 +115,7 @@ export function NativePerpsMarketList({
       ),
     [buildRow, getContextMenu, onMoveFavoriteToTop, tokens],
   );
+  const listRows = useSelectedMarketRow(rows, selectedCoin);
   const itemsByKey = useMemo(
     () =>
       new Map<string, IPerpsMarketRowItem>(
@@ -175,7 +179,7 @@ export function NativePerpsMarketList({
       <NativeMarketList
         listRef={listRef}
         onColumnModeChange={onColumnModeChange}
-        rows={rows}
+        rows={listRows}
         loading={Boolean(isLoading) && tokens.length === 0}
         errorMessage={
           isError

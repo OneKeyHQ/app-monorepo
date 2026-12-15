@@ -31,6 +31,7 @@ import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebvi
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpsAssetCtx } from '@onekeyhq/shared/types/hyperliquid';
@@ -53,6 +54,8 @@ const loadingQuote = ETranslations.tray_loading_title;
 const pushModal = jest.fn();
 const push = jest.fn();
 const useIsSplitMainActive = jest.fn(() => false);
+const getIsInPageTwoColumn = jest.fn(() => false);
+const navigateRoot = jest.fn();
 const navigation = { push, pushModal, isFocused: () => true };
 const actions = {
   current: {
@@ -226,6 +229,8 @@ const mocks = {
   },
   '@onekeyhq/components': {
     useIsSplitMainActive,
+    getIsInPageTwoColumn,
+    rootNavigationRef: { current: { navigate: navigateRoot } },
     useDeferredPromise: jest.requireActual<
       typeof import('../../../../../components/src/hooks/useDeferredPromise')
     >('../../../../../components/src/hooks/useDeferredPromise')
@@ -1001,6 +1006,34 @@ it('opens successive contracts in the split detail stack without a modal', () =>
     expect(pushModal).not.toHaveBeenCalled();
   } finally {
     useIsSplitMainActive.mockReturnValue(false);
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('opens a contract beside the list on iPad landscape', () => {
+  useIsSplitMainActive.mockReturnValue(true);
+  getIsInPageTwoColumn.mockReturnValue(true);
+  mockMarketList(['SOL']);
+  pushModal.mockClear();
+  push.mockClear();
+  try {
+    const view = render(<PerpSimpleLayout />);
+    fireEvent.click(view.getByTestId('perps-simple-market-SOL'));
+    expect(navigateRoot).toHaveBeenCalledWith(
+      ERootRoutes.Main,
+      expect.objectContaining({
+        screen: ETabRoutes.Perp,
+        params: expect.objectContaining({
+          screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+          params: expect.objectContaining({ coin: 'SOL' }),
+        }),
+      }),
+    );
+    expect(push).not.toHaveBeenCalled();
+    expect(pushModal).not.toHaveBeenCalled();
+  } finally {
+    useIsSplitMainActive.mockReturnValue(false);
+    getIsInPageTwoColumn.mockReturnValue(false);
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });

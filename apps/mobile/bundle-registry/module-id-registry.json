@@ -23320,6 +23320,7 @@
     "packages/kit/src/components/NativePerpsMarketList/marketNativeListRows.ts": 17471,
     "packages/kit/src/components/NativePerpsMarketList/marketRowKey.ts": 6274,
     "packages/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu.tsx": 19495,
+    "packages/kit/src/components/NativePerpsMarketList/useSelectedMarketRow.ts": 14028,
     "packages/kit/src/components/NetworkAlert.tsx": 5252,
     "packages/kit/src/components/NetworkAvatar/NetworkAvatar.tsx": 21287,
     "packages/kit/src/components/NetworkAvatar/index.tsx": 17873,

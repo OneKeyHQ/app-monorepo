@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+/* oxlint-disable react/jsx-no-constructed-context-values */
 
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
@@ -153,8 +154,14 @@ const mocks = {
   },
   '@onekeyhq/components': {
     useIsModalPage: () => modalPage,
-    useInPagePane: () => undefined,
-    useIsInPageTwoColumn: () => false,
+    useSafeAreaInsets: () => ({ bottom: 20 }),
+    useScrollContentTabBarOffset: () => 70,
+    NavCloseButton: ({ onPress }: { onPress: () => void }) => (
+      <button type="button" aria-label="close" onClick={onPress} />
+    ),
+    NavBackButton: ({ onPress }: { onPress: () => void }) => (
+      <button type="button" aria-label="back" onClick={onPress} />
+    ),
     Toast: { success: jest.fn(), error: jest.fn() },
     DebugRenderTracker: Box,
     DashText: Box,
@@ -177,7 +184,8 @@ const mocks = {
       },
     },
     Page: Object.assign(Box, {
-      Header: Empty,
+      Header: ({ headerLeft }: { headerLeft?: () => ReactNode }) =>
+        headerLeft?.() ?? null,
       Body: Box,
       Footer: Box,
     }),
@@ -369,6 +377,9 @@ const mocks = {
   },
 };
 Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
+const { PerpSimplePairContext } = jest.requireActual<
+  typeof import('../PerpTabLayout/perpTabLayoutState')
+>('../PerpTabLayout/perpTabLayoutState');
 const { default: PerpSimpleMarket } =
   require('./PerpSimpleMarket') as typeof import('./PerpSimpleMarket');
 
@@ -430,6 +441,28 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([
+  ['close', true],
+  ['back', false],
+])(
+  'leaves the Perps tab through its layout with a %s button',
+  (name, isBesideList) => {
+    const close = jest.fn();
+    const view = render(
+      <PerpSimplePairContext.Provider value={{ isBesideList, close }}>
+        <PerpSimpleMarket />
+      </PerpSimplePairContext.Provider>,
+    );
+    fireEvent.click(view.getByRole('button', { name }));
+    expect(close).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('keeps the header button of the modal', () => {
+  const view = render(<PerpSimpleMarket />);
+  expect(view.queryByRole('button', { name: /close|back/ })).toBeNull();
+});
 
 it('shows the new chart at the top when the split pane reuses the detail route', () => {
   const view = render(<PerpSimpleMarket />);

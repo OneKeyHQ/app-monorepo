@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Toast,
+  getIsInPageTwoColumn,
   rootNavigationRef,
   tabletMainViewNavigationRef,
   useIsSplitView,
@@ -81,7 +82,8 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
           isCurrentNavigation,
           navigation,
           isSplitView: () =>
-            splitVisibleRef.current && !!tabletMainViewNavigationRef.current,
+            getIsInPageTwoColumn() ||
+            (splitVisibleRef.current && !!tabletMainViewNavigationRef.current),
           source,
           perpTabShowWeb,
           intl,

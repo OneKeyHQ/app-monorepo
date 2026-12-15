@@ -1,0 +1,71 @@
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
+
+import {
+  getPerpPairScreenOptions,
+  openPerpPairBesideList,
+  openPerpPairFromModal,
+} from './perpTabLayoutState';
+
+let mockIsTwoColumn = true;
+const mockCalls: unknown[][] = [];
+
+jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => mockIsTwoColumn,
+  rootNavigationRef: {
+    current: {
+      navigate: (...args: unknown[]) => mockCalls.push(['navigate', ...args]),
+    },
+  },
+}));
+
+const modal = {
+  popStack: () => mockCalls.push(['popStack']),
+  replace: (...args: unknown[]) => mockCalls.push(['replace', ...args]),
+};
+const openedBesideList = [
+  'navigate',
+  ERootRoutes.Main,
+  {
+    screen: ETabRoutes.Perp,
+    params: {
+      screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+      params: { coin: 'ETH' },
+      initial: false,
+      pop: true,
+    },
+  },
+];
+
+beforeEach(() => {
+  mockIsTwoColumn = true;
+  mockCalls.length = 0;
+});
+
+it('opens a pair in the Perps tab, in place of the one there', () => {
+  openPerpPairBesideList({ coin: 'ETH' });
+  expect(mockCalls).toEqual([openedBesideList]);
+});
+
+it('closes a modal before the pair it picked opens beside the list', () => {
+  openPerpPairFromModal(modal, { coin: 'ETH' });
+  expect(mockCalls).toEqual([['popStack'], openedBesideList]);
+});
+
+it('keeps the pair in the modal in one column', () => {
+  mockIsTwoColumn = false;
+  openPerpPairFromModal(modal, { coin: 'ETH' });
+  expect(mockCalls).toEqual([
+    ['replace', EModalPerpRoutes.MobilePerpSimpleMarket, { coin: 'ETH' }],
+  ]);
+});
+
+it('leaves the motion of a pair beside the list to its column', () => {
+  expect(getPerpPairScreenOptions()).toEqual({
+    animation: 'none',
+    gestureEnabled: false,
+    headerBackVisible: false,
+  });
+  mockIsTwoColumn = false;
+  expect(getPerpPairScreenOptions()).toEqual({});
+});

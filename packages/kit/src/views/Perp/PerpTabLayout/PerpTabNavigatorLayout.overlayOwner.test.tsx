@@ -76,6 +76,8 @@ jest.mock('@react-navigation/native', () => {
     NavigationContext: React.createContext(undefined),
     NavigationRouteContext: React.createContext(undefined),
     useIsFocused: () => true,
+    useNavigation: () => ({}),
+    useRoute: () => ({ key: 'tab', name: 'Perp' }),
   };
 });
 jest.mock('@onekeyhq/components', () => {
@@ -87,6 +89,7 @@ jest.mock('@onekeyhq/components', () => {
     useIsInPageTwoColumn: () => mockIsTwoColumn,
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useScrollContentTabBarOffset: () => 0,
+    rootNavigationRef: { current: undefined },
   };
 });
 jest.mock('react-native', () => ({
@@ -98,10 +101,18 @@ jest.mock('react-native-reanimated', () => ({
   default: {
     View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   },
+  useSharedValue: (value: unknown) => ({ value }),
 }));
 jest.mock('../../../components/InPageTwoColumn/useColumnPush', () => ({
   useColumnPush: () => ({ isRightWide: false }),
 }));
+jest.mock('../../../components/InPageTwoColumn/useScreensSlide', () => ({
+  useScreensSlide: () => ({ isClosing: false }),
+}));
+jest.mock('../hooks/usePerpsTradingUiMode', () => ({
+  usePerpsSavedTradingUiMode: () => 'pro',
+}));
+jest.mock('../router', () => ({ PagePerp: () => null }));
 // The chart page renders a <Page>, which brings in a page-overlay owner.
 jest.mock('../pages/MobilePerpMarketRoute', () => ({
   MobilePerpMarketRoute: () => {

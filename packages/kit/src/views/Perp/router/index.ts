@@ -2,8 +2,10 @@ import { createElement } from 'react';
 
 import type {
   IModalFlowNavigatorConfig,
+  IStackNavigationOptions,
   ITabSubNavigatorConfig,
 } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
@@ -13,7 +15,9 @@ import {
   LazyLoadRootTabPage,
 } from '../../../components/LazyLoadPage';
 import { RootTabLoadingFallback } from '../../../routes/Tab/RootTabLoadingFallback';
+import { usePerpsSavedTradingUiMode } from '../hooks/usePerpsTradingUiMode';
 import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
+import { getPerpPairScreenOptions } from '../PerpTabLayout/perpTabLayoutState';
 import {
   getLoadedPerpsDepositSelectTokenModal,
   loadPerpsDepositSelectTokenModal,
@@ -37,10 +41,24 @@ const PerpTradeHistoryDetails = LazyLoadPage(
   () => import('../components/OrderInfoPanel/PerpTradeHistoryDetails'),
 );
 
-const PagePerp = LazyLoadRootTabPage(
+export const PagePerp = LazyLoadRootTabPage(
   () => import('../pages/Perp'),
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Perp }),
 );
+
+// On iPad the tab's layout shows the simple mode's home below these screens
+// (see PerpTabNavigatorLayout), so its own screen stays empty.
+function PadPerpScreen() {
+  return usePerpsSavedTradingUiMode() === 'simple'
+    ? null
+    : createElement(PagePerp);
+}
+const homeScreenOptions: IStackNavigationOptions | undefined =
+  platformEnv.isNativeIOSPad
+    ? { contentStyle: { backgroundColor: 'transparent' } }
+    : undefined;
+// As in the modal stack below.
+const orderScreenOptions: IStackNavigationOptions = { gestureEnabled: false };
 
 const MobileTokenSelectorLazyPage = LazyLoadPage(
   loadPerpsMobileTokenSelectorPage,
@@ -98,15 +116,19 @@ export const perpRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     rewrite: '/',
     name: ETabRoutes.Perp,
-    component: PagePerp,
+    component: platformEnv.isNativeIOSPad ? PadPerpScreen : PagePerp,
+    headerShown: !platformEnv.isNativeIOSPad,
+    options: homeScreenOptions,
   },
   {
     name: EModalPerpRoutes.MobilePerpSimpleMarket,
     component: MobilePerpSimpleMarketPage,
+    options: getPerpPairScreenOptions,
   },
   {
     name: EModalPerpRoutes.MobilePerpSimpleOrder,
     component: MobilePerpSimpleOrderPage,
+    options: orderScreenOptions,
   },
   {
     name: EModalPerpRoutes.MobilePerpMarket,

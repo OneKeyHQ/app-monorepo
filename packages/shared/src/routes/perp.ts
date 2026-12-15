@@ -85,6 +85,8 @@ export type IModalPerpParamList = {
   [EModalPerpRoutes.MobilePerpSimpleMarket]: {
     coin: string;
     initialPortfolioTab?: IPerpSimplePortfolioTab;
+    // Opened beside the list on iPad landscape without the user asking for it.
+    isDefault?: boolean;
   };
   [EModalPerpRoutes.MobilePerpSimpleOrder]: {
     coin: string;

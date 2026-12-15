@@ -29,6 +29,7 @@ const mockAccountChange = jest
   .fn<Promise<{ accountAddress: string } | undefined>, []>()
   .mockResolvedValue(undefined);
 let mockSplitMain = false;
+let mockIsTwoColumn = false;
 const mockSettings = {
   currencyInfo: { id: 'cny', symbol: '¥' },
 };
@@ -94,6 +95,7 @@ jest.mock('@onekeyhq/components', () => {
       },
     },
     useIsSplitMainActive: () => mockSplitMain,
+    getIsInPageTwoColumn: () => mockIsTwoColumn,
     useMedia: () => mockMedia,
     useScrollContentTabBarOffset: () => 0,
   };
@@ -433,6 +435,29 @@ describe('PerpsContainer asset values and positions', () => {
       expect(screen.getByText('N/A')).toBeTruthy();
     });
 
+    it('opens a Home position beside the Easy list on iPad landscape', async () => {
+      mockNavigate.mockClear();
+      mockPushModal.mockClear();
+      mockSplitMain = false;
+      mockIsTwoColumn = true;
+      mockMedia.gtMd = true;
+      mockActiveAccount.account = { id: 'account' };
+      mockAccountChange.mockResolvedValueOnce({ accountAddress: '0xabc' });
+      mockPortfolioView = buildView({});
+      render(<PerpsContainer />);
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole('button', { name: /BTC/ }), {
+          key: 'Enter',
+        });
+      });
+      mockIsTwoColumn = false;
+      expect(mockNavigate).toHaveBeenCalledWith(
+        ERootRoutes.Main,
+        expect.objectContaining({ screen: ETabRoutes.Perp }),
+      );
+      expect(mockPushModal).not.toHaveBeenCalled();
+    });
+
     it.each([
       [true, true],
       [false, true],
@@ -464,7 +489,7 @@ describe('PerpsContainer asset values and positions', () => {
         if (atOpen) {
           expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
             screen: ETabRoutes.Perp,
-            params: { ...detail, initial: false },
+            params: { ...detail, initial: false, pop: true },
           });
           expect(mockPushModal).not.toHaveBeenCalled();
         } else {
