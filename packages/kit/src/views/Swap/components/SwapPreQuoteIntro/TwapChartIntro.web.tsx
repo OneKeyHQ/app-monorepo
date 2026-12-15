@@ -287,6 +287,7 @@ interface IChartScene {
   timeline: IChartTimeline;
   count: number;
   hoveredPart: number | undefined;
+  reduced: boolean;
 }
 
 // With many parts only the first two and the last are labelled.
@@ -412,9 +413,12 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
     weighted += weight * parts[i].y;
   }
   // The average of what has filled, eased so it settles rather than jumps.
+  // With reduced motion it moves straight there, as the clock does.
   const target = weightSum > 0 ? weighted / weightSum : parts[0].y;
   const previous = amounts.averageY ?? target;
-  const averageY = previous + (target - previous) * 0.16;
+  const averageY = scene.reduced
+    ? target
+    : previous + (target - previous) * 0.16;
   amounts.averageY = averageY;
   const averageIn = progress(t, tl.hit(0), 300);
   writeAttr(nodes.average, 'y1', fmt(averageY));
@@ -655,7 +659,7 @@ function ChartStage({
   useStageLoop<IChartScene>(
     {
       scene: layout
-        ? { nodes, layout, timeline, count, hoveredPart }
+        ? { nodes, layout, timeline, count, hoveredPart, reduced }
         : undefined,
       host,
       pinTarget,
