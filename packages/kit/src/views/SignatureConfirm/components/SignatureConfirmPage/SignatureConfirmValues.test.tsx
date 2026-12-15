@@ -212,6 +212,7 @@ describe('NetworkRouteValue', () => {
 });
 
 describe('shortenLightningInvoice', () => {
+  // oxlint-disable-next-line @cspell/spellchecker
   const invoice = `lnbc10n1${'q'.repeat(268)}kvxh`;
 
   it('shows an invoice by its two ends, the whole of it left to be copied', () => {
@@ -241,6 +242,17 @@ describe('shortenLightningInvoice', () => {
     ).toBeUndefined();
     expect(
       shortenLightningInvoice({ address: invoice, networkId: 'btc--0' }),
+    ).toBeUndefined();
+  });
+
+  it('never takes a Lightning address for an invoice, however long it runs', () => {
+    const longAddress = `${'a'.repeat(70)}@pay.example-wallet.com`;
+    expect(longAddress.length).toBeGreaterThan(80);
+    expect(
+      shortenLightningInvoice({
+        address: longAddress,
+        networkId: 'lightning--0',
+      }),
     ).toBeUndefined();
   });
 });
