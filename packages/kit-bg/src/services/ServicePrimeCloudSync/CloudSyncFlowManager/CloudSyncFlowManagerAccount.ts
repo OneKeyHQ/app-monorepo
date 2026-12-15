@@ -256,12 +256,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     indexedAccountIds,
     entryTime,
     legacyDeletedSnapshotTimes,
+    legacyDeletedAccountTimes,
   }: {
     wallet: IDBWallet;
     accounts?: IDBAccount[];
     indexedAccountIds?: ReadonlySet<string>;
     entryTime: number;
     legacyDeletedSnapshotTimes?: ReadonlyMap<string, number>;
+    legacyDeletedAccountTimes?: ReadonlyMap<string, number>;
   }): Promise<IWalletAccountsV4Bundle | undefined> {
     const walletDesc = buildWalletAccountsV4WalletDescriptor(wallet);
     if (!walletDesc) return undefined;
@@ -328,6 +330,16 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         }
       }
     }
+    if (legacyDeletedAccountTimes?.size) {
+      for (const [accountKey, deletedTime] of legacyDeletedAccountTimes) {
+        if (!Object.prototype.hasOwnProperty.call(bundle.a, accountKey)) {
+          bundle.a[accountKey] = {
+            t: Math.max(entryTime, deletedTime),
+            d: 1,
+          };
+        }
+      }
+    }
     return bundle;
   }
 
@@ -340,6 +352,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     initDataTime,
     skipIfExistsForPwdHash = true,
     legacyDeletedSnapshotTimes,
+    legacyDeletedAccountTimes,
   }: {
     wallet: IDBWallet;
     allDevices?: IDBDevice[];
@@ -349,6 +362,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     initDataTime: number | undefined;
     skipIfExistsForPwdHash?: boolean;
     legacyDeletedSnapshotTimes?: ReadonlyMap<string, number>;
+    legacyDeletedAccountTimes?: ReadonlyMap<string, number>;
   }): Promise<IDBCloudSyncItem | undefined> {
     const byDevice = allDevices
       ? new Map(allDevices.map((d) => [d.id, d]))
@@ -381,10 +395,18 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       indexedAccountIds,
       entryTime,
       legacyDeletedSnapshotTimes,
+      legacyDeletedAccountTimes,
     });
     if (!bundle) return undefined;
 
-    const { rawDataJson } = buildWalletAccountsV4Record(bundle);
+    let rawDataJson: ReturnType<
+      typeof buildWalletAccountsV4Record
+    >['rawDataJson'];
+    try {
+      ({ rawDataJson } = buildWalletAccountsV4Record(bundle));
+    } catch {
+      return undefined;
+    }
     const item = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
       key: keyInfo.key,
       rawDataJson,
@@ -441,6 +463,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       return undefined;
     }
 
+    const isHistoricalNonDelete =
+      !isDeleted &&
+      Boolean(allowHistoricalTime) &&
+      typeof dataTime === 'number';
     const finalDataTime =
       preserveUndefinedDataTime && dataTime === undefined
         ? undefined
@@ -452,8 +478,12 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
               existing?.dataTime ?? 0,
               existingDataTime ?? 0,
             ),
-            explicitHistoricalTime: dataTime,
-            allowHistoricalTime,
+            explicitHistoricalTime: isHistoricalNonDelete
+              ? undefined
+              : dataTime,
+            allowHistoricalTime: isHistoricalNonDelete
+              ? false
+              : allowHistoricalTime,
           });
     if (
       isDeleted &&
@@ -465,10 +495,14 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     ) {
       return undefined;
     }
-    const mutationTime =
-      typeof finalDataTime === 'number' && finalDataTime > 0
-        ? finalDataTime
-        : Date.now();
+    let mutationTime: number;
+    if (isHistoricalNonDelete) {
+      mutationTime = dataTime;
+    } else if (typeof finalDataTime === 'number' && finalDataTime > 0) {
+      mutationTime = finalDataTime;
+    } else {
+      mutationTime = Date.now();
+    }
 
     let bundle = existingBundle;
     if (!bundle) {
@@ -488,7 +522,15 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     }
 
     const nextBundle = mutate(bundle, mutationTime);
-    const { rawDataJson } = buildWalletAccountsV4Record(nextBundle);
+    let rawDataJson: ReturnType<
+      typeof buildWalletAccountsV4Record
+    >['rawDataJson'];
+    try {
+      ({ rawDataJson } = buildWalletAccountsV4Record(nextBundle));
+    } catch {
+      // Never let bundle payload capacity errors escape and block local writes.
+      return undefined;
+    }
     const built = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
       key: keyInfo.key,
       rawDataJson,
@@ -620,6 +662,15 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           mutationTime,
         );
         const prevEntry = bundle.a[accountKey];
+        if (
+          !isDeleted &&
+          allowHistoricalTime &&
+          prevEntry &&
+          !isWalletAccountsV4Tombstone(prevEntry) &&
+          prevEntry.t > mutationTime
+        ) {
+          return bundle;
+        }
         const nextEntryTime = Math.max(
           nextWalletAccountsV4EntryTime(mutationTime, prevEntry?.t),
           minEntryTime ?? 0,
@@ -1385,9 +1436,19 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           v4Item: IDBCloudSyncItem,
           snaps: ICloudPublicAccountSnapshot[],
           action: 'copy' | 'delete',
-        ): Promise<{ pending: number; cancelled: boolean }> => {
+        ): Promise<{
+          pending: number;
+          conflicts: number;
+          rejected: number;
+          cancelled: boolean;
+        }> => {
           if (!snaps.length || !isCurrent()) {
-            return { pending: 0, cancelled: !isCurrent() };
+            return {
+              pending: 0,
+              conflicts: 0,
+              rejected: 0,
+              cancelled: !isCurrent(),
+            };
           }
           const appliedV4 = await importPublicAccountSnapshots({
             backgroundApi: this.backgroundApi,
@@ -1418,6 +1479,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
           skippedAccountCount += appliedV4.skippedSnapshotIds.length;
           return {
             pending: appliedV4.pending,
+            conflicts: appliedV4.conflicts,
+            rejected: appliedV4.rejected,
             cancelled: appliedV4.cancelled,
           };
         };
@@ -1434,6 +1497,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
             const deleteSnapshots: ICloudPublicAccountSnapshot[] = [];
             const v4TombstoneKeys = new Set<string>();
 
+            let v4RejectedCount = 0;
             for (const [accountKey, entry] of Object.entries(bundle.a)) {
               if (isWalletAccountsV4Tombstone(entry)) {
                 if (parseWalletAccountsV4AccountKey(accountKey)) {
@@ -1445,6 +1509,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                   copySnapshots.push(snap);
                 } catch {
                   rejected += 1;
+                  v4RejectedCount += 1;
                 }
               }
             }
@@ -1471,6 +1536,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
             }
 
             let v4PendingCount = 0;
+            let v4ConflictCount = 0;
             let v4Cancelled = false;
             if (copySnapshots.length) {
               const copyOutcome = await runV4Import(
@@ -1479,6 +1545,8 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                 'copy',
               );
               v4PendingCount += copyOutcome.pending;
+              v4ConflictCount += copyOutcome.conflicts;
+              v4RejectedCount += copyOutcome.rejected;
               v4Cancelled ||= copyOutcome.cancelled;
             }
             if (deleteSnapshots.length) {
@@ -1488,9 +1556,23 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                 'delete',
               );
               v4PendingCount += deleteOutcome.pending;
+              v4ConflictCount += deleteOutcome.conflicts;
+              v4RejectedCount += deleteOutcome.rejected;
               v4Cancelled ||= deleteOutcome.cancelled;
             }
-            const v4Incomplete = v4PendingCount > 0 || v4Cancelled;
+            const v4Incomplete =
+              v4PendingCount > 0 ||
+              v4Cancelled ||
+              v4ConflictCount > 0 ||
+              v4RejectedCount > 0;
+            let v4Issue: 'pending' | 'conflicts' | 'rejected' | undefined;
+            if (v4PendingCount > 0 || v4Cancelled) {
+              v4Issue = 'pending';
+            } else if (v4ConflictCount > 0) {
+              v4Issue = 'conflicts';
+            } else if (v4RejectedCount > 0) {
+              v4Issue = 'rejected';
+            }
 
             // Replay IndexedAccount names/tombstones bundled inside wallet-accounts-v4.
             if (bundle.ia && isCurrent()) {
@@ -1600,37 +1682,48 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
               const extraLocalIaEntries: NonNullable<
                 IWalletAccountsV4Bundle['ia']
               > = {};
-              const migrationTime = Math.max(
-                Date.now(),
-                (v4Item.dataTime ?? 0) + 1,
-              );
+              const migrationTime =
+                await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime(
+                  {
+                    syncItemKey: keyInfo.key,
+                    existingDataTime: v4Item.dataTime,
+                  },
+                );
               const allLocalIndexedAccounts =
                 (await this.backgroundApi.localDb.getAllIndexedAccounts?.())
                   ?.indexedAccounts ?? [];
+              const activeLocalIndexedIds = new Set(
+                allLocalIndexedAccounts.map((ia) => ia.id),
+              );
               for (const w of matchedWallets) {
                 const wAccounts = accountsByWalletId.get(w.id) ?? [];
                 for (const acc of wAccounts) {
-                  const accKey =
-                    buildWalletAccountsV4AccountKeyFromAccount(acc);
                   if (
-                    accKey &&
-                    !Object.prototype.hasOwnProperty.call(bundle.a, accKey)
+                    !acc.indexedAccountId ||
+                    activeLocalIndexedIds.has(acc.indexedAccountId)
                   ) {
-                    try {
-                      const snap = buildPublicAccountSnapshot({
-                        wallet: w,
-                        account: acc,
-                      });
-                      if (snap) {
-                        const converted = snapshotToWalletAccountsV4Entry(
-                          snap,
-                          migrationTime,
-                        );
-                        extraLocalEntries[converted.accountKey] =
-                          converted.entry;
+                    const accKey =
+                      buildWalletAccountsV4AccountKeyFromAccount(acc);
+                    if (
+                      accKey &&
+                      !Object.prototype.hasOwnProperty.call(bundle.a, accKey)
+                    ) {
+                      try {
+                        const snap = buildPublicAccountSnapshot({
+                          wallet: w,
+                          account: acc,
+                        });
+                        if (snap) {
+                          const converted = snapshotToWalletAccountsV4Entry(
+                            snap,
+                            migrationTime,
+                          );
+                          extraLocalEntries[converted.accountKey] =
+                            converted.entry;
+                        }
+                      } catch {
+                        // Ignore unsupported local accounts.
                       }
-                    } catch {
-                      // Ignore unsupported local accounts.
                     }
                   }
                 }
@@ -1674,33 +1767,43 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
                   },
                   ...(mergedIa ? { ia: mergedIa } : {}),
                 };
-                const { rawDataJson } =
-                  buildWalletAccountsV4Record(mergedBundle);
-                const mergedItem =
-                  await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
-                    key: keyInfo.key,
-                    rawDataJson,
-                    syncCredential,
-                    dataTime: migrationTime,
-                  });
-                mergedItem.localSceneUpdated = !v4Incomplete;
-                mergedItem.serverUploaded = false;
-                mergedItem.isDeleted = false;
-                if (mergedItem.data) {
-                  mergedItem.rawData = '';
+                let rawDataJson:
+                  | ReturnType<
+                      typeof buildWalletAccountsV4Record
+                    >['rawDataJson']
+                  | undefined;
+                try {
+                  ({ rawDataJson } = buildWalletAccountsV4Record(mergedBundle));
+                } catch {
+                  rawDataJson = undefined;
                 }
-                await this.backgroundApi.localDb.addAndUpdateSyncItems({
-                  items: [mergedItem],
-                  skipUploadToServer: false,
-                });
-                issues.set(v4Item.id, v4Incomplete ? 'pending' : undefined);
-                migratedLocalAccounts = true;
+                if (rawDataJson) {
+                  const mergedItem =
+                    await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+                      key: keyInfo.key,
+                      rawDataJson,
+                      syncCredential,
+                      dataTime: migrationTime,
+                    });
+                  mergedItem.localSceneUpdated = !v4Incomplete;
+                  mergedItem.serverUploaded = false;
+                  mergedItem.isDeleted = false;
+                  if (mergedItem.data) {
+                    mergedItem.rawData = '';
+                  }
+                  await this.backgroundApi.localDb.addAndUpdateSyncItems({
+                    items: [mergedItem],
+                    skipUploadToServer: false,
+                  });
+                  issues.set(v4Item.id, v4Issue);
+                  migratedLocalAccounts = true;
+                }
               }
             }
 
             if (!migratedLocalAccounts) {
               if (v4Incomplete) {
-                issues.set(v4Item.id, 'pending');
+                issues.set(v4Item.id, v4Issue);
               } else {
                 issues.set(v4Item.id, undefined);
                 if (!foreignAccountsByWireId?.has(v4Item.id)) {

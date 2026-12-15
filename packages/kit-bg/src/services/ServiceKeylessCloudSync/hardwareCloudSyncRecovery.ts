@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/shared/src/hardware/hardwareCloudSyncError';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isSameServiceBaseURL } from '@onekeyhq/shared/src/request/helpers/serviceRequestUrl';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils, {
   resolveBeforeTimeout,
 } from '@onekeyhq/shared/src/utils/timerUtils';
@@ -48,6 +49,7 @@ import {
 import {
   type IParsedAccountSnapshotOrV4Record,
   WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  buildWalletAccountsV4AccountKeyFromAccount,
   isWalletAccountsV4Tombstone,
   parseAccountSnapshotOrV4Record,
   walletAccountsV4EntryToSnapshot,
@@ -72,6 +74,7 @@ import type {
 import type ServiceKeylessCloudSync from './ServiceKeylessCloudSync';
 import type { RealmSchemaCloudSyncItem } from '../../dbs/local/realm/schemas/RealmSchemaCloudSyncItem';
 import type {
+  IDBAccount,
   IDBCloudSyncItem,
   IDBDevice,
   IDBSetWalletNameAndAvatarParams,
@@ -920,9 +923,62 @@ async function commitVerifiedAccountRotations(
           const liveEntries = Object.values(parsed.bundle.a).filter(
             (entry) => !isWalletAccountsV4Tombstone(entry),
           );
+          const tombstoneKeys = new Set(
+            Object.entries(parsed.bundle.a)
+              .filter(([, entry]) => isWalletAccountsV4Tombstone(entry))
+              .map(([key]) => key),
+          );
+          let allTxAccounts: (IDBAccount | undefined)[] | undefined;
+          if (tombstoneKeys.size) {
+            const { records } = await localDb.txGetAllRecords({
+              tx,
+              name: ELocalDBStoreNames.Account,
+            });
+            allTxAccounts = records;
+          }
           for (const wallet of matchingWallets) {
             if (!(await verifyWalletOwnership(wallet, parsed.bundle.w.kind)))
               return;
+            if (tombstoneKeys.size && allTxAccounts) {
+              for (const acc of allTxAccounts) {
+                if (
+                  acc &&
+                  accountUtils.getWalletIdFromAccountId({
+                    accountId: acc.id,
+                  }) === wallet.id
+                ) {
+                  const accKey =
+                    buildWalletAccountsV4AccountKeyFromAccount(acc);
+                  if (accKey && tombstoneKeys.has(accKey)) return;
+                }
+              }
+            }
+            if (parsed.bundle.ia) {
+              for (const [idxStr, iaEntry] of Object.entries(
+                parsed.bundle.ia,
+              )) {
+                current();
+                const index = Number(idxStr);
+                if (Number.isSafeInteger(index) && index >= 0) {
+                  const indexedId = accountUtils.buildIndexedAccountId({
+                    walletId: wallet.id,
+                    index,
+                  });
+                  const {
+                    records: [indexed],
+                  } = await localDb.txGetRecordsByIds({
+                    tx,
+                    name: ELocalDBStoreNames.IndexedAccount,
+                    ids: [indexedId],
+                  });
+                  if (isWalletAccountsV4Tombstone(iaEntry)) {
+                    if (indexed) return;
+                  } else if (!indexed || indexed.name !== iaEntry.n) {
+                    return;
+                  }
+                }
+              }
+            }
             for (const entry of liveEntries) {
               current();
               let expected: ReturnType<typeof publicAccountSnapshotToAccount>;

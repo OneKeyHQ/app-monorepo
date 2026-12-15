@@ -44,6 +44,9 @@ export const WALLET_ACCOUNTS_V4_RAW_KEY_PREFIX = 'wallet-accounts-v4 >> ';
 export const WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX = `${EPrimeCloudSyncDataType.Account} >> ${WALLET_ACCOUNTS_V4_RAW_KEY_PREFIX}`;
 export const WALLET_ACCOUNTS_V4_ACCOUNT_ID_PREFIX = `${PUBLIC_ACCOUNT_SNAPSHOT_PREFIX}v4:`;
 export const WALLET_ACCOUNTS_V4_MAX_COMPRESSED_B64_CHARS = 512 * 1024;
+// AES-GCM hex encoding doubles byte size; cap outgoing compressed Base64 so
+// the encrypted envelope stays safely below CLOUD_SYNC_UPLOAD_MAX_BYTES (256 KiB).
+export const WALLET_ACCOUNTS_V4_MAX_WRITE_COMPRESSED_B64_CHARS = 112 * 1024;
 export const WALLET_ACCOUNTS_V4_MAX_INFLATED_BYTES = 2 * 1024 * 1024;
 export const WALLET_ACCOUNTS_V4_MAX_ENTRIES = 2000;
 
@@ -382,18 +385,16 @@ export function isWalletAccountsV4EntryTimeFuturePoisoned(
   if (typeof now === 'number') {
     return entryTime > now + CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS;
   }
-  return (
-    systemTimeUtils.isCloudSyncDataTimeFuturePoisoned({
-      dataTime: entryTime,
-      tolerance: CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS,
-    }) || entryTime > Date.now() + CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS
-  );
+  return systemTimeUtils.isCloudSyncDataTimeFuturePoisoned({
+    dataTime: entryTime,
+    tolerance: CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS,
+  });
 }
 
 export function nextWalletAccountsV4EntryTime(
   mutationTime: number,
   prevTime?: number,
-  now = Date.now(),
+  now?: number,
 ): number {
   const safeMutationTime =
     typeof mutationTime === 'number' &&
@@ -401,7 +402,7 @@ export function nextWalletAccountsV4EntryTime(
     mutationTime >= 0 &&
     !isWalletAccountsV4EntryTimeFuturePoisoned(mutationTime, now)
       ? mutationTime
-      : Math.max(1, Math.floor(now));
+      : Math.max(1, Math.floor(now ?? Date.now()));
   if (
     typeof prevTime !== 'number' ||
     !Number.isSafeInteger(prevTime) ||
@@ -417,7 +418,7 @@ export function nextWalletAccountsV4EntryTime(
 function compareWalletAccountsV4EntryTimes(
   localTime: number,
   remoteTime: number,
-  now: number,
+  now?: number,
 ): number {
   const localPoisoned = isWalletAccountsV4EntryTimeFuturePoisoned(
     localTime,
@@ -512,7 +513,7 @@ export function encodeWalletAccountsV4Bundle(
   }
   const compressed = deflateSync(rawBytes, { level: 6 });
   const encoded = Buffer.from(compressed).toString('base64');
-  if (encoded.length > WALLET_ACCOUNTS_V4_MAX_COMPRESSED_B64_CHARS) {
+  if (encoded.length > WALLET_ACCOUNTS_V4_MAX_WRITE_COMPRESSED_B64_CHARS) {
     throw new OneKeyLocalError(
       'wallet-accounts-v4 compressed payload exceeds limit',
     );
@@ -731,6 +732,7 @@ export function parseWalletAccountsV4Record(value: unknown): {
 export function mergeWalletAccountsV4Bundles(
   local: IWalletAccountsV4Bundle,
   remote: IWalletAccountsV4Bundle,
+  now?: number,
 ): {
   merged: IWalletAccountsV4Bundle;
   changedFromLocal: boolean;
@@ -744,7 +746,6 @@ export function mergeWalletAccountsV4Bundles(
       'Cannot merge wallet-accounts-v4 bundles for different wallets',
     );
   }
-  const now = Date.now();
   const allKeys = new Set([...Object.keys(local.a), ...Object.keys(remote.a)]);
   const mergedAccounts: Record<string, IWalletAccountsV4Entry> = {};
   let changedFromLocal = false;
@@ -1067,6 +1068,7 @@ export async function coalesceWalletAccountsV4Items({
       let allLocalSceneUpdated = true;
       let allServerUploaded = true;
       let matchedKeyInfo: IWalletAccountsV4KeyInfo | undefined;
+      let allReadable = true;
 
       for (const idx of indices) {
         const candidate = items[idx];
@@ -1084,15 +1086,17 @@ export async function coalesceWalletAccountsV4Items({
           syncCredential,
           decryptSyncItem,
         });
-        if (parsed) {
-          matchedKeyInfo = parsed.keyInfo;
-          mergedBundle = mergedBundle
-            ? mergeWalletAccountsV4Bundles(mergedBundle, parsed.bundle).merged
-            : parsed.bundle;
+        if (!parsed) {
+          allReadable = false;
+          break;
         }
+        matchedKeyInfo = parsed.keyInfo;
+        mergedBundle = mergedBundle
+          ? mergeWalletAccountsV4Bundles(mergedBundle, parsed.bundle).merged
+          : parsed.bundle;
       }
 
-      if (mergedBundle && matchedKeyInfo) {
+      if (allReadable && mergedBundle && matchedKeyInfo) {
         const { rawDataJson } = buildWalletAccountsV4Record(mergedBundle);
         const rebuilt = await buildSyncItemFromRawDataJson({
           key: matchedKeyInfo.key,

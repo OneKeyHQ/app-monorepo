@@ -1,6 +1,7 @@
 import { deflateSync } from 'fflate';
 
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
+import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
 import {
@@ -11,9 +12,11 @@ import {
   type IWalletAccountsV4Bundle,
   WALLET_ACCOUNTS_V4_ACCOUNT_ID_PREFIX,
   WALLET_ACCOUNTS_V4_FULL_RAW_KEY_PREFIX,
+  WALLET_ACCOUNTS_V4_MAX_WRITE_COMPRESSED_B64_CHARS,
   buildWalletAccountsV4AccountKey,
   buildWalletAccountsV4KeyInfo,
   buildWalletAccountsV4Record,
+  coalesceWalletAccountsV4Items,
   decodeWalletAccountsV4Bundle,
   encodeWalletAccountsV4Bundle,
   getWalletAccountsV4KeyInfoForWallet,
@@ -358,8 +361,85 @@ describe('walletAccountsV4', () => {
       },
       ia: { '0': { t: now - 1000, n: 'Recovered Index' } },
     };
-    const { merged } = mergeWalletAccountsV4Bundles(poisoned, valid);
+    const { merged } = mergeWalletAccountsV4Bundles(poisoned, valid, now);
     expect(isWalletAccountsV4Tombstone(merged.a[key])).toBe(false);
     expect(merged.ia?.['0']).toEqual({ t: now - 1000, n: 'Recovered Index' });
+  });
+
+  it('respects corrected systemTimeUtils clock on slow-clock devices during merge', () => {
+    const rawNow = Date.now();
+    // Simulate a device clock 30 minutes behind real/server time.
+    const validServerDeletionTime = rawNow + 30 * 60 * 1000;
+    const spy = jest
+      .spyOn(systemTimeUtils, 'isCloudSyncDataTimeFuturePoisoned')
+      .mockReturnValue(false);
+    try {
+      expect(
+        isWalletAccountsV4EntryTimeFuturePoisoned(validServerDeletionTime),
+      ).toBe(false);
+      const key = "evm:0:m/44'/60'/0'/0/0:";
+      const local: IWalletAccountsV4Bundle = {
+        v: 4,
+        w: { kind: 'hd', xfp: TEST_XFP, hidden: false },
+        a: {
+          [key]: {
+            t: rawNow,
+            i: 'evm',
+            n: 'Old Live',
+            nid: 'evm--1',
+            tpl: "m/44'/60'/0'/0/$$INDEX$$",
+            pi: 0,
+            addr: '0x1111111111111111111111111111111111111111',
+          },
+        },
+      };
+      const remote: IWalletAccountsV4Bundle = {
+        v: 4,
+        w: { kind: 'hd', xfp: TEST_XFP, hidden: false },
+        a: { [key]: { t: validServerDeletionTime, d: 1 } },
+      };
+      const { merged } = mergeWalletAccountsV4Bundles(local, remote);
+      expect(isWalletAccountsV4Tombstone(merged.a[key])).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps unreadable duplicate v4 items intact instead of dropping them during coalesce', async () => {
+    const keyInfo = buildWalletAccountsV4KeyInfo(`hd:${TEST_XFP}:0`);
+    const readable = {
+      id: keyInfo.key,
+      rawKey: keyInfo.rawKey,
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawData: JSON.stringify(
+        buildWalletAccountsV4Record({
+          v: 4,
+          w: { kind: 'hd', xfp: TEST_XFP, hidden: false },
+          a: {},
+        }).rawDataJson,
+      ),
+      data: '',
+      dataTime: 100,
+      isDeleted: false,
+      pwdHash: 'pwd',
+      localSceneUpdated: true,
+      serverUploaded: false,
+    };
+    const unreadable = {
+      ...readable,
+      rawData: '',
+      data: 'encrypted-hex-blob',
+      dataTime: 200,
+    };
+    const result = await coalesceWalletAccountsV4Items({
+      items: [readable, unreadable],
+      syncCredential: undefined,
+      decryptSyncItem: jest.fn(),
+      buildSyncItemFromRawDataJson: jest.fn(),
+    });
+    expect(result).toHaveLength(2);
+    expect(
+      WALLET_ACCOUNTS_V4_MAX_WRITE_COMPRESSED_B64_CHARS,
+    ).toBeLessThanOrEqual(128 * 1024);
   });
 });

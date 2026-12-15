@@ -39,17 +39,18 @@ describe('cloudSyncPayloadSanitizer', () => {
     expect(sanitizeCloudSyncLogoUrl(undefined)).toBeUndefined();
   });
 
-  it('sanitizes browser bookmark logo and oversized title', () => {
+  it('sanitizes browser bookmark logo while preserving full title', () => {
+    const longTitle = 'U'.repeat(CLOUD_SYNC_MAX_BOOKMARK_TITLE_LENGTH + 50);
     const bookmark: IBrowserBookmark = {
       url: 'https://app.uniswap.org',
-      title: 'U'.repeat(CLOUD_SYNC_MAX_BOOKMARK_TITLE_LENGTH + 50),
+      title: longTitle,
       logo: 'data:image/png;base64,AAAA',
       sortIndex: 1,
     };
     const sanitized = sanitizeBrowserBookmarkForCloudSync(bookmark);
     expect(sanitized.url).toBe('https://app.uniswap.org');
     expect(sanitized.logo).toBeUndefined();
-    expect(sanitized.title.length).toBe(CLOUD_SYNC_MAX_BOOKMARK_TITLE_LENGTH);
+    expect(sanitized.title).toBe(longTitle);
     expect(sanitized.sortIndex).toBe(1);
   });
 

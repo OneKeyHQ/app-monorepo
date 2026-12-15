@@ -38,14 +38,8 @@ export function sanitizeBrowserBookmarkForCloudSync(
   bookmark: IBrowserBookmark,
 ): IBrowserBookmark {
   const sanitizedLogo = sanitizeCloudSyncLogoUrl(bookmark.logo);
-  const title =
-    typeof bookmark.title === 'string' &&
-    bookmark.title.length > CLOUD_SYNC_MAX_BOOKMARK_TITLE_LENGTH
-      ? bookmark.title.slice(0, CLOUD_SYNC_MAX_BOOKMARK_TITLE_LENGTH)
-      : bookmark.title;
   return {
     ...bookmark,
-    title,
     logo: sanitizedLogo,
   };
 }

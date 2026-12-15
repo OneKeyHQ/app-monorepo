@@ -294,11 +294,13 @@ describe('CloudSyncFlowManagerBase scene acknowledgments', () => {
       });
       await h.replay();
 
-      expect(h.syncEachItem).toHaveBeenCalledWith({
-        item: expect.objectContaining({ isDeleted: true }),
-        target,
-        payload,
-      });
+      expect(h.syncEachItem).toHaveBeenCalledWith(
+        expect.objectContaining({
+          item: expect.objectContaining({ isDeleted: true }),
+          target,
+          payload,
+        }),
+      );
       expect(h.updateSyncItem).toHaveBeenCalledTimes(localSceneUpdated ? 0 : 1);
       expect(h.pool.get(h.item.id)).toMatchObject({
         localSceneUpdated: true,

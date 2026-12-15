@@ -5196,6 +5196,34 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       });
     }
 
+    if (
+      syncItemsInfo &&
+      (syncItemsInfo.newSyncItems.length > 1 ||
+        syncItemsInfo.existingSyncItems.length > 1)
+    ) {
+      const syncCredential = await syncManager
+        .getSyncCredential()
+        .catch(() => undefined);
+      if (syncItemsInfo.newSyncItems.length > 1) {
+        syncItemsInfo.newSyncItems = await coalesceWalletAccountsV4Items({
+          items: syncItemsInfo.newSyncItems,
+          syncCredential,
+          decryptSyncItem: (p) => cloudSyncItemBuilder.decryptSyncItem(p),
+          buildSyncItemFromRawDataJson: (p) =>
+            cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
+        });
+      }
+      if (syncItemsInfo.existingSyncItems.length > 1) {
+        syncItemsInfo.existingSyncItems = await coalesceWalletAccountsV4Items({
+          items: syncItemsInfo.existingSyncItems,
+          syncCredential,
+          decryptSyncItem: (p) => cloudSyncItemBuilder.decryptSyncItem(p),
+          buildSyncItemFromRawDataJson: (p) =>
+            cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
+        });
+      }
+    }
+
     // Map each indexedAccountId to its deterministic cloud sync item id. The key
     // derives only from walletXfp + index (not name), so it is stable across the
     // name fix-up above. Used to drop sync items for accounts removed by the

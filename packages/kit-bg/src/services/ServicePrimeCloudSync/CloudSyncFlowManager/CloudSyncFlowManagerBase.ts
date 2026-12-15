@@ -170,13 +170,6 @@ export abstract class CloudSyncFlowManagerBase<
 
   private inFlightSanitizedRewrites = new Set<string>();
 
-  private activeSyncSceneContext:
-    | {
-        localOnly?: boolean;
-        syncCredential?: ICloudSyncCredential;
-      }
-    | undefined;
-
   protected scheduleSanitizedRewrite({
     target,
     sourceItem,
@@ -190,12 +183,8 @@ export abstract class CloudSyncFlowManagerBase<
     syncCredential?: ICloudSyncCredential;
     isCurrent?: () => boolean;
   }) {
-    const effectiveLocalOnly =
-      localOnly ?? this.activeSyncSceneContext?.localOnly;
-    const effectiveExpectedCredential =
-      expectedCredential ?? this.activeSyncSceneContext?.syncCredential;
     if (
-      effectiveLocalOnly ||
+      localOnly ||
       sourceItem.isDeleted ||
       !sourceItem.serverUploaded ||
       !sourceItem.pwdHash
@@ -212,7 +201,7 @@ export abstract class CloudSyncFlowManagerBase<
       try {
         if (isCurrent && !isCurrent()) return;
         const activeCredential = await this.getSyncCredential();
-        const credential = effectiveExpectedCredential ?? activeCredential;
+        const credential = expectedCredential ?? activeCredential;
         if (!credential || !activeCredential) return;
         const activePwdHash = cloudSyncItemBuilder.getPwdHash(activeCredential);
         const expectedPwdHash = cloudSyncItemBuilder.getPwdHash(credential);
@@ -1035,23 +1024,15 @@ export abstract class CloudSyncFlowManagerBase<
                 if (isCurrent && !isCurrent()) return;
                 // recheck the key
                 if (keyInfo.key === item.id) {
-                  const previousSceneContext = this.activeSyncSceneContext;
-                  this.activeSyncSceneContext = {
+                  const isSuccess = await this.syncToSceneEachItemByMutex({
+                    item: source,
+                    isCurrent,
                     localOnly,
                     syncCredential,
-                  };
-                  let isSuccess = false;
-                  try {
-                    isSuccess = await this.syncToSceneEachItemByMutex({
-                      item: source,
-                      isCurrent,
-                      onWalletNameHistoryDeferred,
-                      target,
-                      payload: payload as any,
-                    });
-                  } finally {
-                    this.activeSyncSceneContext = previousSceneContext;
-                  }
+                    onWalletNameHistoryDeferred,
+                    target,
+                    payload: payload as any,
+                  });
                   if (isCurrent && !isCurrent()) return;
                   const nextRawData =
                     source.isDeleted && source.data
