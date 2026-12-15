@@ -196,45 +196,73 @@ describe('getTrackRange', () => {
 });
 
 describe('resolveWheelStep', () => {
-  it('turns one page per gesture and ignores vertical or pinch wheels', () => {
-    const state = { distance: 0, lockedDirection: 0 };
-    expect(resolveWheelStep(state, { deltaX: 20, deltaY: 0 })).toEqual({
-      step: 0,
-      handled: true,
-    });
-    expect(resolveWheelStep(state, { deltaX: 25, deltaY: 0 }).step).toBe(1);
-    // Momentum of the same swipe.
-    expect(resolveWheelStep(state, { deltaX: 90, deltaY: 0 })).toEqual({
-      step: 0,
-      handled: true,
-    });
-    expect(resolveWheelStep(state, { deltaX: 5, deltaY: 30 }).handled).toBe(
-      false,
+  const newState = () => ({ distance: 0, lockedDirection: 0, lastEventAt: 0 });
+  const steps = (
+    state: ReturnType<typeof newState>,
+    events: [deltaX: number, now: number][],
+  ) =>
+    events.map(
+      ([deltaX, now]) =>
+        resolveWheelStep(state, { deltaX, deltaY: 0, now }).step,
     );
+
+  it('turns one page per swipe and absorbs its momentum', () => {
+    const state = newState();
     expect(
-      resolveWheelStep(state, { deltaX: 90, deltaY: 0, ctrlKey: true }).handled,
+      steps(state, [
+        [20, 1000],
+        [25, 1016],
+        [90, 1032],
+        [40, 1100],
+      ]),
+    ).toEqual([0, 1, 0, 0]);
+    // The next swipe after the wheel went quiet.
+    expect(steps(state, [[45, 1400]])).toEqual([1]);
+  });
+
+  it('leaves vertical and pinch wheels to the browser', () => {
+    const state = newState();
+    expect(
+      resolveWheelStep(state, { deltaX: 5, deltaY: 30, now: 1000 }).handled,
+    ).toBe(false);
+    expect(
+      resolveWheelStep(state, { deltaX: 90, deltaY: 0, ctrlKey: true, now: 1 })
+        .handled,
     ).toBe(false);
   });
 
   it('takes a swipe back during momentum as a new swipe', () => {
-    const state = { distance: 0, lockedDirection: 0 };
-    expect(resolveWheelStep(state, { deltaX: 50, deltaY: 0 }).step).toBe(1);
-    expect(resolveWheelStep(state, { deltaX: 30, deltaY: 0 }).step).toBe(0);
-    expect(resolveWheelStep(state, { deltaX: -50, deltaY: 0 }).step).toBe(-1);
+    const state = newState();
+    expect(
+      steps(state, [
+        [50, 1000],
+        [30, 1016],
+        [-50, 1032],
+      ]),
+    ).toEqual([1, 0, -1]);
   });
 
   it('does not turn another page after a stray reverse event in momentum', () => {
-    const state = { distance: 0, lockedDirection: 0 };
-    const steps = [50, -1, 20, 20, 20].map(
-      (deltaX) => resolveWheelStep(state, { deltaX, deltaY: 0 }).step,
-    );
-    expect(steps).toEqual([1, 0, 0, 0, 0]);
+    const state = newState();
+    expect(
+      steps(state, [
+        [50, 1000],
+        [-1, 1016],
+        [20, 1032],
+        [20, 1048],
+        [20, 1064],
+      ]),
+    ).toEqual([1, 0, 0, 0, 0]);
   });
 
   it('starts over when the direction changes', () => {
-    const state = { distance: 0, lockedDirection: 0 };
-    resolveWheelStep(state, { deltaX: 30, deltaY: 0 });
-    expect(resolveWheelStep(state, { deltaX: -30, deltaY: 0 }).step).toBe(0);
-    expect(resolveWheelStep(state, { deltaX: -15, deltaY: 0 }).step).toBe(-1);
+    const state = newState();
+    expect(
+      steps(state, [
+        [30, 1000],
+        [-30, 1016],
+        [-15, 1032],
+      ]),
+    ).toEqual([0, 0, -1]);
   });
 });

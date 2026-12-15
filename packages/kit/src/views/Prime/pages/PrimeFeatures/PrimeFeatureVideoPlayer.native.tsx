@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { StyleSheet } from 'react-native';
 
@@ -18,16 +18,10 @@ import {
 
 import type { IPrimeFeatureVideoPlayerProps } from './primeFeatureVideoTypes';
 
-// Android stream: buffer the whole clip (all are well under a minute) and keep
-// what was played, so the reveal gate below can be met and the restart from the
-// first frame is served from memory. react-native-video's default buffers only
-// 10 s ahead and drops everything already played. `Video` hands `source`
-// to `useVideoPlayer` as is, which reads `bufferConfig` from it.
-const ANDROID_FULL_CLIP_BUFFER = {
+// The default buffers 10 s ahead and drops played data; the clips are 6-23 s.
+const ANDROID_BUFFER_CONFIG = {
   minBufferMs: 60_000,
   maxBufferMs: 60_000,
-  bufferForPlaybackMs: 1000,
-  bufferForPlaybackAfterRebufferMs: 2000,
   backBufferDurationMs: 60_000,
 };
 
@@ -52,9 +46,8 @@ const styles = StyleSheet.create({
  * iOS plays the local copy. Android plays the remote file once the complete
  * download proves it is reachable: react-native-video 7.0.0-beta.11 on Android
  * often renders a local file black (progress runs, no frames), while the same
- * file streamed renders reliably. That stream is a second request, so on
- * Android the poster stays until the player itself has buffered the whole
- * file; it then starts over from the first frame.
+ * file streamed renders reliably. That stream is a second request, so it waits
+ * paused under the poster until it is buffered to the end, then starts.
  */
 export function PrimeFeatureVideoPlayer({
   uri,
@@ -65,22 +58,9 @@ export function PrimeFeatureVideoPlayer({
     primeFeatureVideoCache.getDownloadedUri(uri),
   );
   const [hasFailed, setHasFailed] = useState(false);
-  const androidSource = useMemo(
-    () =>
-      ({
-        uri,
-        bufferConfig: ANDROID_FULL_CLIP_BUFFER,
-      }) as unknown as IVideoSource,
-    [uri],
-  );
+  const [isBuffered, setIsBuffered] = useState(!platformEnv.isNativeAndroid);
   const videoRef = useRef<IVideoRef>(null);
   const endTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Android reveal gate: frames on screen and the whole stream buffered.
-  const revealRef = useRef({
-    isDisplayReady: false,
-    isFullyBuffered: false,
-    isRevealed: false,
-  });
 
   useEffect(() => {
     if (fileUri) {
@@ -120,37 +100,14 @@ export function PrimeFeatureVideoPlayer({
     }, PRIME_FEATURE_VIDEO_END_PAUSE_MS);
   }, [clearEndTimer]);
 
-  const revealWhenComplete = useCallback(() => {
-    const state = revealRef.current;
-    if (state.isRevealed || !state.isDisplayReady || !state.isFullyBuffered) {
-      return;
-    }
-    state.isRevealed = true;
-    // It played hidden while buffering; show it from the start (kept in the
-    // back buffer, no new request).
-    videoRef.current?.seek(0);
-    onReady();
-  }, [onReady]);
-
-  const handleReadyForDisplay = useCallback(() => {
-    if (!platformEnv.isNativeAndroid) {
-      // iOS plays the verified local file.
-      onReady();
-      return;
-    }
-    revealRef.current.isDisplayReady = true;
-    revealWhenComplete();
-  }, [onReady, revealWhenComplete]);
-
   const handleProgress = useCallback(
     (data: IVideoProgressData) => {
-      if (revealRef.current.isFullyBuffered || !isPlaybackFullyBuffered(data)) {
-        return;
+      if (!isBuffered && isPlaybackFullyBuffered(data)) {
+        setIsBuffered(true);
+        onReady();
       }
-      revealRef.current.isFullyBuffered = true;
-      revealWhenComplete();
     },
-    [revealWhenComplete],
+    [isBuffered, onReady],
   );
 
   const handleError = useCallback(() => {
@@ -169,13 +126,17 @@ export function PrimeFeatureVideoPlayer({
   return (
     <Video
       ref={videoRef}
-      source={platformEnv.isNativeAndroid ? androidSource : { uri: fileUri }}
+      source={
+        platformEnv.isNativeAndroid
+          ? ({ uri, bufferConfig: ANDROID_BUFFER_CONFIG } as IVideoSource)
+          : { uri: fileUri }
+      }
       style={styles.fill}
       resizeMode={EVideoResizeMode.COVER}
       muted
       repeat={false}
-      paused={false}
-      onReadyForDisplay={handleReadyForDisplay}
+      paused={!isBuffered}
+      onReadyForDisplay={platformEnv.isNativeAndroid ? undefined : onReady}
       onProgress={platformEnv.isNativeAndroid ? handleProgress : undefined}
       onError={handleError}
       onEnd={handleEnd}

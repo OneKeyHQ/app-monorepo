@@ -72,7 +72,7 @@ export default {
     'packages/kit/src/views/Onboarding/pages/ImportWallet/hooks/useImportAddressForm\\.test\\.tsx',
     'packages/kit/src/views/Onboardingv2/pages/ConfirmPinPage\\.test\\.tsx',
     'packages/kit/src/views/Prime/hooks/usePrimePaymentMethods\\.web-embed\\.test\\.ts$',
-    'packages/kit/src/views/Prime/pages/PrimeFeatures/PrimeFeatureVideo\\.test\\.tsx',
+    'packages/kit/src/views/Prime/pages/PrimeFeatures/PrimeFeatureVideo(?:Player\\.native)?\\.test\\.tsx',
     // Needs jest.isolateModules to give each case a fresh cache singleton.
     'packages/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureVideoCache\\.test\\.ts',
     'packages/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode/useFetchWalletsWithBoundStatus\\.test\\.tsx',

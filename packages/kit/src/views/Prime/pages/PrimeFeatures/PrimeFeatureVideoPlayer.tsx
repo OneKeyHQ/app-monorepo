@@ -58,10 +58,11 @@ export function PrimeFeatureVideoPlayer({
     if (!video) {
       return undefined;
     }
+    // Aborting removes every listener: on unmount, and on an error, which is
+    // final until the page mounts the player again.
+    const listening = new AbortController();
     let isComplete = false;
     let isRevealed = false;
-    // An error is final until the page mounts the player again.
-    let hasFailed = false;
     let endTimer: ReturnType<typeof setTimeout> | undefined;
     const play = () => {
       void video.play().catch(() => {
@@ -70,7 +71,7 @@ export function PrimeFeatureVideoPlayer({
     };
 
     const checkComplete = () => {
-      if (hasFailed || isComplete || !isVideoFullyBuffered(video)) {
+      if (isComplete || !isVideoFullyBuffered(video)) {
         return;
       }
       isComplete = true;
@@ -80,13 +81,7 @@ export function PrimeFeatureVideoPlayer({
       play();
     };
     const reveal = () => {
-      if (
-        !hasFailed &&
-        !video.error &&
-        isComplete &&
-        !isRevealed &&
-        !video.paused
-      ) {
+      if (isComplete && !isRevealed && !video.paused) {
         isRevealed = true;
         callbacksRef.current.onReady();
       }
@@ -95,14 +90,11 @@ export function PrimeFeatureVideoPlayer({
       checkComplete();
       // Some browsers stop buffering a paused video early. Play it muted under
       // the poster to keep it loading; it is revealed only once complete.
-      if (!hasFailed && !isComplete && !video.error && video.paused) {
+      if (!isComplete && !video.error && video.paused) {
         play();
       }
     };
     const handleEnded = () => {
-      if (hasFailed) {
-        return;
-      }
       if (!isComplete) {
         // A hidden pre-play can reach the end before `progress` reports the
         // last range; starting over from here reveals it.
@@ -117,8 +109,7 @@ export function PrimeFeatureVideoPlayer({
     };
     const handleError = () => {
       clearTimeout(endTimer);
-      hasFailed = true;
-      isRevealed = false;
+      listening.abort();
       video.pause();
       callbacksRef.current.onFailed();
     };
@@ -134,16 +125,14 @@ export function PrimeFeatureVideoPlayer({
       ['error', handleError],
     ];
     listeners.forEach(([event, listener]) =>
-      video.addEventListener(event, listener),
+      video.addEventListener(event, listener, { signal: listening.signal }),
     );
     video.muted = true;
     video.src = uri;
 
     return () => {
       clearTimeout(endTimer);
-      listeners.forEach(([event, listener]) =>
-        video.removeEventListener(event, listener),
-      );
+      listening.abort();
       // Release the decoder and abort the download right away.
       video.pause();
       video.removeAttribute('src');

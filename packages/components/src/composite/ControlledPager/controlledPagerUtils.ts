@@ -113,11 +113,7 @@ export function resolveSwipeTarget({
   return clampPageIndex(base + step, count);
 }
 
-/**
- * Pages the track covers from where it is now to where it is heading, so a
- * long jump (0 → 8) keeps every page it slides past mounted. The trailing side
- * shrinks as the track moves on.
- */
+/** Pages between the track's position and its destination (kept mounted). */
 export function getTrackRange(
   progress: number,
   target: number,
@@ -132,45 +128,44 @@ export function getTrackRange(
 
 export interface IControlledPagerWheelState {
   distance: number;
-  // Direction of the page turned in this gesture (0: none yet). Events in
-  // the same direction (momentum) are absorbed until the wheel goes quiet;
-  // the other direction is a new swipe.
+  // Direction of the page this swipe turned (0: none yet).
   lockedDirection: number;
+  lastEventAt: number;
 }
 
 /**
- * One page per horizontal wheel / touchpad gesture. Vertical and pinch
- * (ctrl) wheels are not paging. Returns the step (-1, 0, 1) and whether the
- * event belongs to paging (so the caller can stop the browser from using it).
+ * One page per horizontal wheel / touchpad swipe. Momentum in the turned
+ * direction is absorbed until the wheel has been quiet for
+ * CONTROLLED_PAGER_WHEEL_IDLE_MS; vertical and pinch (ctrl) wheels are not
+ * paging (`handled: false`).
  */
 export function resolveWheelStep(
   state: IControlledPagerWheelState,
-  {
-    deltaX,
-    deltaY,
-    ctrlKey,
-  }: { deltaX: number; deltaY: number; ctrlKey?: boolean },
+  event: { deltaX: number; deltaY: number; ctrlKey?: boolean; now: number },
 ): { step: number; handled: boolean } {
+  const { deltaX, deltaY, ctrlKey, now } = event;
   if (ctrlKey || Math.abs(deltaX) <= Math.abs(deltaY)) {
     return { step: 0, handled: false };
   }
-  if (Math.sign(deltaX) === state.lockedDirection) {
-    // Momentum of the page just turned; it also cancels stray reverse travel.
+  if (now - state.lastEventAt > CONTROLLED_PAGER_WHEEL_IDLE_MS) {
+    state.lockedDirection = 0;
+    state.distance = 0;
+  }
+  state.lastEventAt = now;
+  const direction = Math.sign(deltaX);
+  if (direction === state.lockedDirection) {
     state.distance = 0;
     return { step: 0, handled: true };
   }
   // A change of direction starts over.
-  if (state.distance !== 0 && Math.sign(state.distance) !== Math.sign(deltaX)) {
-    state.distance = 0;
-  }
-  state.distance += deltaX;
+  state.distance =
+    Math.sign(state.distance) === -direction ? deltaX : state.distance + deltaX;
   if (Math.abs(state.distance) < CONTROLLED_PAGER_WHEEL_STEP_DISTANCE) {
     return { step: 0, handled: true };
   }
-  const step = state.distance > 0 ? 1 : -1;
   state.distance = 0;
-  state.lockedDirection = step;
-  return { step, handled: true };
+  state.lockedDirection = direction;
+  return { step: direction, handled: true };
 }
 
 /**
