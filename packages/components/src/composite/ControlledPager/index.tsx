@@ -23,11 +23,26 @@ import {
   resolveSwipeTarget,
 } from './controlledPagerUtils';
 
-import type { LayoutChangeEvent, StyleProp, ViewStyle } from 'react-native';
+import type {
+  AccessibilityActionEvent,
+  LayoutChangeEvent,
+  StyleProp,
+  ViewProps,
+  ViewStyle,
+} from 'react-native';
 
 const PAGE_ANIMATION = { duration: 280, easing: Easing.out(Easing.cubic) };
 const PAN_ACTIVE_OFFSET_X: [number, number] = [-10, 10];
 const PAN_FAIL_OFFSET_Y: [number, number] = [-15, 15];
+const ACCESSIBILITY_ACTIONS = [
+  { name: 'increment' as const },
+  { name: 'decrement' as const },
+];
+// Horizontal paging only: Up / Down stay with page scrolling.
+const WEB_KEY_STEPS: Record<string, number> = {
+  ArrowRight: 1,
+  ArrowLeft: -1,
+};
 
 const styles = StyleSheet.create({
   viewport: {
@@ -69,8 +84,10 @@ export interface IControlledPagerProps<T> {
    */
   index: number;
   /**
-   * A swipe settled on another page. Update `index` to accept it; a caller
-   * that keeps the old `index` sends the pager back to it.
+   * The user asked for another page: a swipe settled on it, or a screen
+   * reader (increment / decrement) or the arrow keys on web stepped to it.
+   * Update `index` to accept it; a caller that keeps the old `index` sends
+   * the pager back to it.
    */
   onIndexChange: (index: number) => void;
   renderItem: (info: IControlledPagerRenderItemInfo<T>) => ReactNode;
@@ -79,6 +96,17 @@ export interface IControlledPagerProps<T> {
   windowSize?: number;
   /** Defaults to true. Programmatic `index` changes still animate when off. */
   swipeEnabled?: boolean;
+  /**
+   * Screen readers see the pager as one adjustable element (a slider on web)
+   * and step one page per increment / decrement (VoiceOver swipe up / down,
+   * TalkBack adjust, Left / Right arrow keys on web).
+   */
+  accessibilityLabel?: string;
+  /**
+   * Names the current page in the announced value ("<name>, 3 / 11"), so a
+   * screen reader says where each step landed.
+   */
+  getPageAccessibilityLabel?: (item: T, index: number) => string;
   testID?: string;
 }
 
@@ -98,6 +126,8 @@ export function ControlledPager<T>({
   keyExtractor,
   windowSize = 1,
   swipeEnabled = true,
+  accessibilityLabel,
+  getPageAccessibilityLabel,
   testID,
 }: IControlledPagerProps<T>) {
   const count = data.length;
@@ -212,6 +242,27 @@ export function ControlledPager<T>({
     ],
   }));
 
+  // Screen reader and keyboard paging: one page from the caller's index.
+  const stepPage = useCallback(
+    (delta: number) => {
+      const next = clampPageIndex(index + delta, count);
+      if (next !== index) {
+        onIndexChange(next);
+      }
+    },
+    [count, index, onIndexChange],
+  );
+  const handleAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === 'increment') {
+        stepPage(1);
+      } else if (event.nativeEvent.actionName === 'decrement') {
+        stepPage(-1);
+      }
+    },
+    [stepPage],
+  );
+
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const { width } = event.nativeEvent.layout;
     setPageWidth((prev) => (prev === width ? prev : width));
@@ -231,6 +282,61 @@ export function ControlledPager<T>({
     node.addEventListener('dragstart', preventDrag);
     return () => node.removeEventListener('dragstart', preventDrag);
   }, []);
+
+  // Web: arrow keys step pages while the pager (an ARIA slider) has focus.
+  useEffect(() => {
+    if (platformEnv.isNative) {
+      return undefined;
+    }
+    const node = viewportRef.current as unknown as HTMLElement | null;
+    if (!node || typeof node.addEventListener !== 'function') {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.target !== event.currentTarget ||
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      const delta = WEB_KEY_STEPS[event.key] ?? 0;
+      if (delta !== 0) {
+        event.preventDefault();
+        stepPage(delta);
+      }
+    };
+    node.addEventListener('keydown', handleKeyDown);
+    return () => node.removeEventListener('keydown', handleKeyDown);
+  }, [stepPage]);
+
+  // Native: `accessibilityRole="adjustable"` is what sets the iOS Adjustable
+  // trait (VoiceOver swipe up / down) and Android's SeekBar class; `role` has
+  // no trait mapping for "slider" on iOS. Web: an ARIA slider with focus.
+  // A single page is not adjustable.
+  let accessibilityProps: ViewProps = {};
+  if (count > 1) {
+    const position = `${index + 1} / ${count}`;
+    const pageLabel = getPageAccessibilityLabel?.(data[index], index);
+    accessibilityProps = {
+      'aria-label': accessibilityLabel,
+      'aria-valuemin': 1,
+      'aria-valuemax': count,
+      'aria-valuenow': index + 1,
+      'aria-valuetext': pageLabel ? `${pageLabel}, ${position}` : position,
+      ...(platformEnv.isNative
+        ? {
+            accessible: true,
+            accessibilityRole: 'adjustable',
+            accessibilityActions: ACCESSIBILITY_ACTIONS,
+            onAccessibilityAction: handleAccessibilityAction,
+          }
+        : { role: 'slider', tabIndex: 0 }),
+    };
+  }
 
   const trackStyles = useMemo<StyleProp<ViewStyle>>(
     () => [styles.track, trackStyle as ViewStyle],
@@ -275,8 +381,13 @@ export function ControlledPager<T>({
         testID={testID}
         onLayout={handleLayout}
         style={styles.viewport}
+        {...accessibilityProps}
       >
-        <Animated.View style={trackStyles}>{pages}</Animated.View>
+        {/* The pager speaks for its pages (label and value); their own
+            content would otherwise be read into its label. */}
+        <Animated.View style={trackStyles} aria-hidden={count > 1}>
+          {pages}
+        </Animated.View>
       </View>
     </GestureDetector>
   );

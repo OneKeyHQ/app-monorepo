@@ -21,6 +21,11 @@ const mockGesture: { current: IMockPan | undefined } = { current: undefined };
 const mockTrackStyle: { current: (() => number) | undefined } = {
   current: undefined,
 };
+const mockAccessibilityAction: {
+  current:
+    | ((event: { nativeEvent: { actionName: string } }) => void)
+    | undefined;
+} = { current: undefined };
 
 jest.mock('react-native', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -31,6 +36,11 @@ jest.mock('react-native', () => {
         testID,
         style,
         onLayout,
+        onAccessibilityAction,
+        accessible: _accessible,
+        accessibilityActions: _accessibilityActions,
+        accessibilityRole,
+        ...domProps
       }: {
         children?: ReactNode;
         testID?: string;
@@ -38,6 +48,11 @@ jest.mock('react-native', () => {
         onLayout?: (event: {
           nativeEvent: { layout: { width: number } };
         }) => void;
+        onAccessibilityAction?: (typeof mockAccessibilityAction)['current'];
+        accessible?: boolean;
+        accessibilityActions?: unknown;
+        accessibilityRole?: string;
+        [key: string]: unknown;
       },
       ref: React.Ref<HTMLDivElement>,
     ) => {
@@ -49,9 +64,18 @@ jest.mock('react-native', () => {
         {},
         ...(Array.isArray(style) ? style : [style]).filter(Boolean),
       ) as { left?: number };
+      if (onAccessibilityAction) {
+        mockAccessibilityAction.current = onAccessibilityAction;
+      }
       return React.createElement(
         'div',
-        { ref, 'data-testid': testID, 'data-left': flat.left },
+        {
+          ...domProps,
+          ref,
+          'data-testid': testID,
+          'data-left': flat.left,
+          'data-accessibility-role': accessibilityRole,
+        },
         children,
       );
     },
@@ -144,6 +168,10 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNative: true },
 }));
 
+const mockPlatformEnv = jest.requireMock<{
+  default: { isNative: boolean };
+}>('@onekeyhq/shared/src/platformEnv').default;
+
 const PAGES = Array.from({ length: 12 }, (_, i) => `page-${i}`);
 const SINGLE_PAGE = ['only'];
 
@@ -155,9 +183,24 @@ function renderPage({ item, isActive }: { item: string; isActive: boolean }) {
   return <span data-testid={item} data-active={String(isActive)} />;
 }
 
+function pageTitle(item: string) {
+  return `Title ${item}`;
+}
+
+function accessibilityAction(actionName: string) {
+  const handler = mockAccessibilityAction.current;
+  expect(handler).toBeDefined();
+  act(() => {
+    handler?.({ nativeEvent: { actionName } });
+  });
+}
+
 function renderPager(index: number, onIndexChange = jest.fn()) {
   const element = (value: number) => (
     <ControlledPager
+      testID="pager"
+      accessibilityLabel="Features"
+      getPageAccessibilityLabel={pageTitle}
       data={PAGES}
       index={value}
       onIndexChange={onIndexChange}
@@ -198,6 +241,10 @@ function swipe(translationX: number, velocityX = 0, success = true) {
 }
 
 describe('ControlledPager', () => {
+  beforeEach(() => {
+    mockAccessibilityAction.current = undefined;
+  });
+
   it('opens on the initial page with its neighbours mounted', () => {
     renderPager(6);
     expect(mountedPages()).toEqual(['page-5', 'page-6', 'page-7']);
@@ -272,5 +319,112 @@ describe('ControlledPager', () => {
       />,
     );
     expect(mockGesture.current?.isEnabled).toBe(false);
+    // Nothing to adjust: no slider and no screen reader actions.
+    expect(mockAccessibilityAction.current).toBeUndefined();
+  });
+
+  it('exposes the page position to screen readers', () => {
+    const { rerender } = renderPager(6);
+    const pager = screen.getByTestId('pager');
+    // iOS sets the Adjustable trait only for accessibilityRole="adjustable".
+    expect(pager.getAttribute('data-accessibility-role')).toBe('adjustable');
+    expect(pager.getAttribute('role')).toBeNull();
+    expect(pager.getAttribute('aria-label')).toBe('Features');
+    expect(pager.getAttribute('aria-valuemin')).toBe('1');
+    expect(pager.getAttribute('aria-valuemax')).toBe('12');
+    expect(pager.getAttribute('aria-valuenow')).toBe('7');
+    // The value names the page, so each step announces where it landed.
+    expect(pager.getAttribute('aria-valuetext')).toBe('Title page-6, 7 / 12');
+    rerender(7);
+    expect(pager.getAttribute('aria-valuenow')).toBe('8');
+    expect(pager.getAttribute('aria-valuetext')).toBe('Title page-7, 8 / 12');
+  });
+
+  it('steps one page per screen reader increment / decrement', () => {
+    let index = 6;
+    const visited: number[] = [];
+    const onIndexChange = jest.fn((next: number) => {
+      visited.push(next);
+      index = next;
+    });
+    const { rerender } = renderPager(index, onIndexChange);
+    const act11y = (actionName: string) => {
+      accessibilityAction(actionName);
+      rerender(index);
+    };
+    act11y('decrement');
+    act11y('decrement');
+    act11y('decrement');
+    act11y('increment');
+    act11y('activate');
+    expect(visited).toEqual([5, 4, 3, 4]);
+    expect(activePage()).toBe('page-4');
+  });
+
+  it('does not report a step past either end', () => {
+    const onIndexChange = jest.fn();
+    const { rerender } = renderPager(0, onIndexChange);
+    accessibilityAction('decrement');
+    rerender(PAGES.length - 1);
+    accessibilityAction('increment');
+    expect(onIndexChange).not.toHaveBeenCalled();
+  });
+
+  describe('on web', () => {
+    beforeEach(() => {
+      mockPlatformEnv.isNative = false;
+    });
+    afterEach(() => {
+      mockPlatformEnv.isNative = true;
+    });
+
+    it('is focusable and steps with the arrow keys', () => {
+      let index = 6;
+      const visited: number[] = [];
+      const onIndexChange = jest.fn((next: number) => {
+        visited.push(next);
+        index = next;
+      });
+      const { rerender } = renderPager(index, onIndexChange);
+      const pager = screen.getByTestId('pager');
+      expect(pager.getAttribute('role')).toBe('slider');
+      expect(pager.getAttribute('tabindex')).toBe('0');
+      const press = (key: string, init: KeyboardEventInit = {}) => {
+        act(() => {
+          pager.dispatchEvent(
+            new KeyboardEvent('keydown', { key, bubbles: true, ...init }),
+          );
+        });
+        rerender(index);
+      };
+      press('ArrowLeft');
+      press('ArrowLeft');
+      press('ArrowRight');
+      press('ArrowRight', { metaKey: true });
+      press('Enter');
+      // Up / Down are left to page scrolling.
+      press('ArrowUp');
+      press('ArrowDown');
+      expect(visited).toEqual([5, 4, 5]);
+      expect(activePage()).toBe('page-5');
+    });
+
+    it('ignores keys from inside a page and past either end', () => {
+      const onIndexChange = jest.fn();
+      const { rerender } = renderPager(0, onIndexChange);
+      const pager = screen.getByTestId('pager');
+      const press = (target: Element, key: string) => {
+        act(() => {
+          target.dispatchEvent(
+            new KeyboardEvent('keydown', { key, bubbles: true }),
+          );
+        });
+      };
+      press(screen.getByTestId('page-0'), 'ArrowRight');
+      press(pager, 'ArrowLeft');
+      rerender(PAGES.length - 1);
+      press(pager, 'ArrowRight');
+      expect(onIndexChange).not.toHaveBeenCalled();
+    });
   });
 });

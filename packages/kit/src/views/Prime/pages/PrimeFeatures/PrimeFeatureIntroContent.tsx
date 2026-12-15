@@ -668,6 +668,10 @@ export function PrimeFeatureIntroContent({
     (item: IPrimeFeatureIntro) => item.id,
     [],
   );
+  const getFeatureAccessibilityLabel = useCallback(
+    (item: IPrimeFeatureIntro) => intl.formatMessage({ id: item.title }),
+    [intl],
+  );
 
   const showOverlayPaginationButton =
     features.length > 1 &&
@@ -978,6 +982,7 @@ export function PrimeFeatureIntroContent({
               onIndexChange={goToFeatureIndex}
               keyExtractor={featureKeyExtractor}
               renderItem={renderMedia}
+              getPageAccessibilityLabel={getFeatureAccessibilityLabel}
             />
             {showOverlayPaginationButton ? (
               <Stack
