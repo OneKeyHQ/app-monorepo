@@ -1043,11 +1043,17 @@ export function useSwapTokenList(
     () => buildServerAuthoritativeSearchResults(contractLookup.tokens),
     [contractLookup.tokens],
   );
+  let listedTokens = currentTokens;
+  if (contractKeyword) {
+    // As with the remote results above, a contract's matches leave the list
+    // while the next search text settles.
+    listedTokens = isSearchPending ? EMPTY_SWAP_TOKEN_LIST : contractTokens;
+  }
 
   return {
     fetchLoading,
     lpTokenRequestLoading: Boolean(lpToken && fetchLoading),
-    currentTokens: contractKeyword ? contractTokens : currentTokens,
+    currentTokens: listedTokens,
     // Differs from the selected network when an address search was widened.
     // A contract is looked for on every network.
     searchNetworkId: contractKeyword

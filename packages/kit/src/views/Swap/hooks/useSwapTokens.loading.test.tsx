@@ -1875,6 +1875,41 @@ describe('useSwapTokenList search text that is 32-byte hex', () => {
     unmount();
   });
 
+  it('hides the match of a contract while the next search text settles', async () => {
+    const held = {
+      ...aptosToken,
+      contractAddress: `0x${'ab'.repeat(32)}`,
+      balanceParsed: '3',
+    };
+    cacheAllNetworks([held]);
+    mockNetworks = [allNetwork, network, aptosNetwork];
+    mockSelectedNetwork = network;
+    // The selector passes the settled text: while other text settles, the
+    // contract is still the requested one, with a new round pending.
+    const { result, rerender, unmount } = renderHook(
+      ({ round, pending }: { round: number; pending: boolean }) =>
+        useSwapTokenList(
+          ESwapDirectionType.FROM,
+          network.networkId,
+          held.contractAddress,
+          ESwapTabSwitchType.SWAP,
+          false,
+          undefined,
+          undefined,
+          round,
+          pending,
+        ),
+      { initialProps: { round: 1, pending: false } },
+    );
+    await settle();
+    expect(getDisplayedTokens(result.current)).toEqual([held]);
+
+    rerender({ round: 2, pending: true });
+    await settle();
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    unmount();
+  });
+
   it('shows a token of the list on screen with that contract', async () => {
     mockNetworks = [allNetwork, network, aptosNetwork];
     cacheScopedTokens(
