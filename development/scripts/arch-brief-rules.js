@@ -43,6 +43,39 @@ function filesMatching(files, regex) {
   return files.filter((file) => regex.test(file));
 }
 
+const TEST_FILE_RE =
+  /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
+
+// OBS-02 is a client logging policy. Build and release tools have their own output contracts.
+function isClientRuntimeFile(file) {
+  if (
+    typeof file !== 'string' ||
+    TEST_FILE_RE.test(file) ||
+    /\/(?:__fixtures__|__test-utils__|@tests)\//.test(file)
+  )
+    return false;
+  if (file === 'background.js') return true;
+  const [root, project, entry, child] = file.split('/');
+  if (root === 'packages') return entry === 'src' || entry === 'colors';
+  if (root !== 'apps' || project === 'cli' || project === 'playground')
+    return false;
+  if (!child)
+    return /^(?:App|index|background|startWalletApp|sentry|jsReady)\.[jt]sx?$/.test(
+      entry,
+    );
+  if (entry === 'android') return child !== 'build-logic';
+  return [
+    'src',
+    'app',
+    'pages',
+    'utils',
+    'rendererPreload',
+    'native-modules',
+    'shims',
+    'ios',
+  ].includes(entry);
+}
+
 const ARCH_BRIEF_RULES = [
   // =========================================================================
   // A. Intent, Root Cause & State-Machine Resilience (ROOT-*)
@@ -556,7 +589,7 @@ const ARCH_BRIEF_RULES = [
       const files = uniq([
         ...facts.signals.rawConsoleFiles,
         ...filesMatching(
-          facts.changedFiles,
+          facts.changedFiles.filter(isClientRuntimeFile),
           /(?:logger|electron-log|OneKeyLog|src-electron\/|ios\/|android\/)/i,
         ),
       ]);
@@ -725,5 +758,7 @@ function selectTriggeredRules(facts) {
 module.exports = {
   DIMENSIONS,
   ARCH_BRIEF_RULES,
+  TEST_FILE_RE,
+  isClientRuntimeFile,
   selectTriggeredRules,
 };

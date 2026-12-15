@@ -3,7 +3,7 @@
 import React from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
-import { createStore, atom as mockAtom } from 'jotai';
+import { createStore } from 'jotai';
 
 import { Dialog, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -13,6 +13,7 @@ import {
   perpsActiveOpenOrdersAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import type { IPerpsBboWithLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
+import { atom as mockAtom } from '@onekeyhq/kit/src/states/jotai/utils/createJotaiContext';
 import type ServiceHyperliquidExchange from '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/ServiceHyperliquidExchange';
 import { PERPS_L2_BOOK_INTERACTIVE_MAX_AGE_MS } from '@onekeyhq/shared/src/consts/perpCache';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';

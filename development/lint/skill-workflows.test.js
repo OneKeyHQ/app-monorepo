@@ -1559,6 +1559,9 @@ fi
     ],
     ['missing recorded commit despite remote tag', 'unresolved', true, false],
     ['recorded commit outside branch history', 'diverged', true, false],
+    ['verified release cut', 'cut', false, true],
+    ['unverified sibling', 'sibling', false, false],
+    ['changed cut tip', 'moved', false, false],
   ])(
     'selects the publish baseline for %s',
     (scenario, record, remoteTag, passed) => {
@@ -1583,6 +1586,29 @@ fi
         }
         if (record === 'unresolved')
           records = JSON.stringify([{ seq: 1, commit: '1'.repeat(40) }]);
+        if (['cut', 'sibling', 'moved'].includes(record)) {
+          const cut = `${release}-${base.slice(0, 7)}`;
+          const build = gitIn(remote, [
+            'commit-tree',
+            `${base}^{tree}`,
+            '-p',
+            base,
+            '-m',
+            'Cut build',
+          ])
+            .toString()
+            .trim();
+          if (record !== 'sibling') {
+            gitIn(remote, [
+              'update-ref',
+              `refs/heads/${cut}`,
+              record === 'cut' ? build : base,
+            ]);
+          }
+          records = JSON.stringify([{ seq: 1, commit: build }]);
+          sequence = 2;
+          baseline = build;
+        }
         if (record === 'diverged') {
           const tree = git(['rev-parse', `${base}^{tree}`])
             .toString()

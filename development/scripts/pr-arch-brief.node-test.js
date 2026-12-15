@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -337,7 +337,7 @@ test('gates JS/TS, native, and security line detectors by file type without doc/
 });
 
 test('checks only executable inline HTML scripts and reports their original lines', () => {
-  const file = 'apps/ext/page.html';
+  const file = 'apps/ext/src/page.html';
   const source = [
     '<p>console.info("body"); catch {}</p>',
     '<!-- <script>console.warn("comment"); catch {}</script>',
@@ -380,15 +380,20 @@ test('checks only executable inline HTML scripts and reports their original line
 
 function commitScanFixture(t, file, source, consumers = {}) {
   const repoRoot = createFixtureRepo(t);
+  const headSha = commitScanSources(repoRoot, { ...consumers, [file]: source });
+  return { repoRoot, headSha };
+}
+
+function commitScanSources(repoRoot, sources) {
   const git = (args) =>
     execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
-  const sources = { ...consumers, [file]: source };
   for (const [name, lines] of Object.entries(sources)) {
+    fs.mkdirSync(path.dirname(path.join(repoRoot, name)), { recursive: true });
     fs.writeFileSync(path.join(repoRoot, name), `${lines.join('\n')}\n`);
   }
   git(['add', '--', ...Object.keys(sources)]);
   git(['commit', '-qm', 'Add scanner fixture']);
-  return { repoRoot, headSha: git(['rev-parse', 'HEAD']).trim() };
+  return git(['rev-parse', 'HEAD']).trim();
 }
 
 function scanLineDiff(file, source, lines) {
@@ -401,8 +406,111 @@ function scanLineDiff(file, source, lines) {
   ].join('\n');
 }
 
+test('limits OBS-02 to OneKey runtime code even in a mixed diff', async () => {
+  const tools = [
+    '.skillshare/skills/1k-bundle-release/scripts/check-branch-push.cjs',
+    '.github/scripts/logger.js',
+    'development/scripts/logger.js',
+    'tools/logger.ts',
+    'apps/mobile/build-bundle.js',
+    'apps/desktop/scripts/logger.js',
+    'apps/cli/src/cli.ts',
+    'packages/kit/scripts/logger.ts',
+    'packages/kit/src/logger.test.ts',
+  ];
+  const cliDiff = tools.map((file) =>
+    scanLineDiff(file, ['console.error(error.message);'], [1]),
+  );
+  cliDiff.push(
+    scanLineDiff(
+      '.skillshare/skills/example/scripts/logger.mjs',
+      ['console.warn({ mnemonic });', 'try { run(); } catch {}'],
+      [1, 2],
+    ),
+  );
+  const facts = extractArchFacts({ diffText: cliDiff.join('\n') });
+  assert.deepEqual(facts.signals.rawConsoleHits, []);
+  assert.deepEqual(facts.signals.sensitiveLogFiles, [
+    '.skillshare/skills/example/scripts/logger.mjs',
+  ]);
+  assert.deepEqual(
+    facts.signals.silentCatchFiles,
+    facts.signals.sensitiveLogFiles,
+  );
+  assert.ok(!selectTriggeredRules(facts).some(({ id }) => id === 'OBS-02'));
+
+  const runtime = 'packages/kit/src/scripts/example.ts';
+  const native = 'apps/mobile/ios/OneKeyWallet/Logger.swift';
+  const mixed = extractArchFacts({
+    diffText: [
+      ...cliDiff,
+      scanLineDiff(runtime, ['console.error(error.message);'], [1]),
+      scanLineDiff(native, ['log(message)'], [1]),
+    ].join('\n'),
+  });
+  assert.deepEqual(mixed.signals.rawConsoleFiles, [runtime]);
+  const rules = selectTriggeredRules(mixed);
+  assert.deepEqual(rules.find(({ id }) => id === 'OBS-02')?.files, [
+    runtime,
+    native,
+  ]);
+  const brief = await analyzeArchWithModel(mixed, rules, {
+    layerAOnly: true,
+    apiKey: '',
+  });
+  const item = brief.items.find(({ ruleId }) => ruleId === 'OBS-02');
+  assert.equal(item.status, 'FAIL');
+  assert.equal(item.diffAnchor.path, runtime);
+});
+
+test('rejects a model OBS-02 anchored to a release tool in a client logging diff', async () => {
+  const tool = 'tools/logger.cjs';
+  const quote = 'console.error(error.message);';
+  const facts = extractArchFacts({
+    diffText: [
+      scanLineDiff(tool, [quote], [1]),
+      scanLineDiff(
+        'packages/components/src/logger.ts',
+        ['report(error);'],
+        [1],
+      ),
+    ].join('\n'),
+  });
+  const rules = selectTriggeredRules(facts);
+  assert.ok(rules.some(({ id }) => id === 'OBS-02'));
+  const result = {
+    summary: { oneLineIntent: 'fixture', overallRisk: 'LOW' },
+    items: [
+      {
+        ruleId: 'OBS-02',
+        status: 'FAIL',
+        files: [tool],
+        diffAnchor: { path: tool, line: 1, side: 'RIGHT', quote },
+        changeEvidence: quote,
+        directive: 'Use a logger',
+      },
+    ],
+  };
+  const brief = await analyzeArchWithModel(facts, rules, {
+    apiKey: 'fixture',
+    fetchImpl: async () =>
+      Response.json({
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: JSON.stringify(result) }],
+          },
+        ],
+      }),
+  });
+  assert.ok(['full_llm', 'partial_llm'].includes(brief.mode));
+  assert.ok(!brief.items.some(({ ruleId }) => ruleId === 'OBS-02'));
+});
+
 test('checks WebView builder templates across hunks and preserves interpolation and line anchors', async (t) => {
-  const file = 'Pay.native.tsx';
+  const file = 'packages/kit/src/Pay.native.tsx';
   const source = [
     'function buildBridge(nonce: string): string {',
     '  return `',
@@ -555,7 +663,7 @@ for (const [name, calls] of [
   ],
 ]) {
   test(name, () => {
-    const file = 'Injected.tsx';
+    const file = 'packages/kit/src/Injected.tsx';
     const source = ['const script = `console.warn({ address });`;', ...calls];
     const facts = extractArchFacts({
       diffText: scanLineDiff(
@@ -571,8 +679,33 @@ for (const [name, calls] of [
   });
 }
 
+test('shares reconverging WebView returns and preserves argument provenance', (t) => {
+  const file = 'packages/kit/src/bridge.ts';
+  const source = [
+    'const injected = `console.info("injected");`;',
+    'const unused = `console.info("unused");`;',
+    'function build0(value) { function read() { return value; } return read(); }',
+    ...Array.from(
+      { length: 24 },
+      (_, n) =>
+        `function build${n + 1}(value) { if (flag) return build${n}(value); return build${n}(value); }`,
+    ),
+    'const docs = build24(unused);',
+    'webview.executeJavaScript(build24(injected));',
+  ];
+  const { repoRoot, headSha } = commitScanFixture(t, file, source);
+  const facts = extractArchFacts(
+    { headSha, diffText: scanLineDiff(file, source, [1, 2]) },
+    { repoRoot },
+  );
+  assert.deepEqual(
+    facts.signals.rawConsoleHits.map(({ line }) => line),
+    [1],
+  );
+});
+
 test('traces separate calls through nested returns and a committed imported wrapper', async (t) => {
-  const file = 'Injected.tsx';
+  const file = 'packages/kit/src/Injected.tsx';
   const source = [
     "import { forward as wrapper } from './wrapper';",
     'const first = `console.warn({ address });`;',
@@ -591,7 +724,7 @@ test('traces separate calls through nested returns and a committed imported wrap
     'view.injectJavaScript(second);',
   ];
   const { repoRoot, headSha } = commitScanFixture(t, file, source, {
-    'wrapper.ts': [
+    'packages/kit/src/wrapper.ts': [
       'export const forward = (script: string) => pass(script);',
       'function pass(value: string) { return value; }',
     ],
@@ -620,7 +753,7 @@ test('traces separate calls through nested returns and a committed imported wrap
     assert.equal(anchor?.line, 2);
   }
   fs.writeFileSync(
-    path.join(repoRoot, 'wrapper.ts'),
+    path.join(repoRoot, 'packages/kit/src/wrapper.ts'),
     'export function forward(value: string) { return "true"; }\n',
   );
   const git = (...args) =>
@@ -664,7 +797,7 @@ for (const [name, consumer] of [
   ],
 ]) {
   test(`follows exported browser scripts through a committed ${name}`, async (t) => {
-    const file = 'bridge.ts';
+    const file = 'packages/kit/src/bridge.ts';
     const source = [
       'const address = lookupAddress();',
       'export const SCRIPT = `',
@@ -675,8 +808,8 @@ for (const [name, consumer] of [
       `export const TEXT = \`console.warn(\${JSON.stringify(address)});\`;`,
     ];
     const { repoRoot, headSha } = commitScanFixture(t, file, source, {
-      'consumer.tsx': consumer,
-      'other.ts': ['export const SCRIPT = "true";'],
+      'packages/kit/src/consumer.tsx': consumer,
+      'packages/kit/src/other.ts': ['export const SCRIPT = "true";'],
     });
     const diffText = scanLineDiff(file, source, [3, 5, 7]);
     const facts = extractArchFacts({ headSha, diffText }, { repoRoot });
@@ -709,18 +842,23 @@ for (const [name, consumer] of [
       }
       const git = (...args) =>
         execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim();
-      fs.writeFileSync(path.join(repoRoot, 'consumer.tsx'), 'export {};\n');
+      fs.writeFileSync(
+        path.join(repoRoot, 'packages/kit/src/consumer.tsx'),
+        'export {};\n',
+      );
       git('commit', '-qam', 'Remove the injection call');
       const unmatched = extractArchFacts(
         { diffText, headSha: git('rev-parse', 'HEAD') },
         { repoRoot },
       );
       assert.deepEqual(unmatched.signals.rawConsoleHits, []);
+      assert.equal(unmatched.scanCoverage.status, 'complete');
       assert.notEqual(
         computeSemanticDigest(facts, []),
         computeSemanticDigest(unmatched, []),
       );
     }
+    assert.deepEqual(facts.scanCoverage, { status: 'complete', reasons: [] });
   });
 }
 
@@ -754,7 +892,7 @@ for (const [extension, parameter] of [
 }
 
 test('uses the committed HTML blob for script context across diff hunks', (t) => {
-  const file = 'page.html';
+  const file = 'packages/kit/src/page.html';
   const source = [
     '<script type="module">',
     'console.log("first change");',
@@ -794,7 +932,7 @@ test('uses the committed HTML blob for script context across diff hunks', (t) =>
 });
 
 test('uses the matching JavaScript blob when a changed template starts before the hunk', (t) => {
-  const file = 'page.ts';
+  const file = 'packages/kit/src/page.ts';
   const source = [
     'const message = `example',
     'console.log("template text"); try { run(); } catch {}',
@@ -814,11 +952,262 @@ test('uses the matching JavaScript blob when a changed template starts before th
     { file, line: 4, snippet: source[3] },
   ]);
   assert.deepEqual(signals.silentCatchHits, [{ file, line: 4 }]);
+  assert.deepEqual(
+    extractArchFacts({ headSha, diffText }).scanCoverage.reasons,
+    [{ reason: 'source_context_unavailable', count: 1 }],
+  );
+});
+
+for (const [name, reason, size] of [
+  ['at the byte limit', null, 1024 * 1024],
+  ['just over the byte limit', 'source_too_large', 1024 * 1024 + 1],
+  ['beyond the Git output buffer', 'source_too_large', 1024 * 1024 + 128],
+  ['binary', 'source_binary'],
+  ['unreadable', 'source_read_failed'],
+  ['mismatched', 'source_diff_mismatch'],
+  ['without a pinned checkout', 'source_context_unavailable'],
+]) {
+  test(`reports committed HTML coverage when source is ${name}`, (t) => {
+    const file = 'packages/kit/src/page.html';
+    const source = ['<script>', 'console.log("fixture");', '</script>'];
+    const diffText = scanLineDiff(file, source, [2]);
+    if (size) {
+      const bytes = Buffer.byteLength(`${source.join('\n')}\n`);
+      source.push(' '.repeat(size - bytes - 1));
+    }
+    if (name === 'binary') source.push('\0');
+    if (name === 'mismatched') source[1] = 'run();';
+    const { repoRoot, headSha } = commitScanFixture(t, file, source);
+    const facts = extractArchFacts(
+      { diffText, headSha: name === 'unreadable' ? '0'.repeat(40) : headSha },
+      { repoRoot: name === 'without a pinned checkout' ? null : repoRoot },
+    );
+    assert.equal(facts.signals.rawConsoleHits.length, reason ? 0 : 1);
+    assert.equal(facts.scanCoverage.status, reason ? 'incomplete' : 'complete');
+    assert.deepEqual(
+      facts.scanCoverage.reasons,
+      reason ? [{ reason, count: 1 }] : [],
+    );
+  });
+}
+
+test('reports failed consumer searches and recovers the injection finding when the object is available', (t) => {
+  const file = 'packages/kit/src/bridge.ts';
+  const consumer = 'packages/kit/src/consumer.ts';
+  const source = ['export const SCRIPT = `', 'console.log("fixture");', '`;'];
+  const { repoRoot, headSha } = commitScanFixture(t, file, source, {
+    [consumer]: [
+      'import { SCRIPT } from "./bridge";',
+      'webview.executeJavaScript(SCRIPT);',
+    ],
+  });
+  const pr = { headSha, diffText: scanLineDiff(file, source, [2]) };
+  const scan = () => extractArchFacts(pr, { repoRoot });
+  const before = scan();
+  assert.equal(before.scanCoverage.status, 'complete');
+  assert.deepEqual(
+    before.signals.rawConsoleHits.map(({ line }) => line),
+    [2],
+  );
+
+  // Keep the temporary tree and the changed blob readable while grep encounters a missing object.
+  const oid = execFileSync('git', ['rev-parse', `HEAD:${consumer}`], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  }).trim();
+  const object = path.join(
+    repoRoot,
+    '.git',
+    'objects',
+    oid.slice(0, 2),
+    oid.slice(2),
+  );
+  const backup = `${object}.fixture`;
+  fs.renameSync(object, backup);
+  const degraded = scan();
+  assert.deepEqual(degraded.signals.rawConsoleHits, []);
+  assert.deepEqual(degraded.scanCoverage.reasons, [
+    { reason: 'consumer_search_failed', count: 1 },
+  ]);
+  assert.ok(degraded.scanAffectedPaths.has(file));
+
+  fs.renameSync(backup, object);
+  const restored = scan();
+  assert.deepEqual(restored.scanCoverage, before.scanCoverage);
+  assert.deepEqual(
+    restored.signals.rawConsoleHits,
+    before.signals.rawConsoleHits,
+  );
+});
+
+test('reports an unavailable import without counting ordinary suffix probes', (t) => {
+  const file = 'packages/kit/src/bridge.ts';
+  const wrapper = 'packages/kit/src/forward.tsx';
+  const source = ['export const SCRIPT = `', 'console.log("fixture");', '`;'];
+  const wrapperSource =
+    'export function forward(script: string) { return script; }';
+  const { repoRoot, headSha } = commitScanFixture(t, file, source, {
+    'packages/kit/src/consumer.ts': [
+      'import { SCRIPT } from "./bridge";',
+      'import { forward } from "./forward";',
+      'webview.executeJavaScript(forward(SCRIPT));',
+    ],
+    [wrapper]: [wrapperSource, ' '.repeat(1024 * 1024)],
+  });
+  const diffText = scanLineDiff(file, source, [2]);
+  const unavailable = extractArchFacts({ headSha, diffText }, { repoRoot });
+  assert.deepEqual(unavailable.signals.rawConsoleHits, []);
+  assert.deepEqual(unavailable.scanCoverage.reasons, [
+    { reason: 'source_too_large', count: 1 },
+  ]);
+  assert.ok(unavailable.scanAffectedPaths.has(file));
+
+  const restoredHead = commitScanSources(repoRoot, {
+    [wrapper]: [wrapperSource],
+  });
+  const restored = extractArchFacts(
+    { headSha: restoredHead, diffText },
+    { repoRoot },
+  );
+  assert.deepEqual(restored.scanCoverage, { status: 'complete', reasons: [] });
+  assert.deepEqual(
+    restored.signals.rawConsoleHits.map(({ line }) => line),
+    [2],
+  );
+});
+
+test('uses conservative diff fallbacks and never exposes paths in coverage diagnostics', (t) => {
+  const repoRoot = createFixtureRepo(t, { initGit: false });
+  const contextPath = path.join(repoRoot, 'context.json');
+  const file = 'packages/kit/src/fixture-private-marker/page.html';
+  const partialDiff = scanLineDiff(file, ['<script>', 'run();'], [2]);
+  const diffText = [
+    partialDiff,
+    ...Array.from({ length: 65 }, (_, index) =>
+      scanLineDiff(`page${index}.html`, ['<script>', 'run();'], [2]),
+    ),
+    `diff --git a/${file} b/${file}`,
+    '@@ -1 +1,3 @@',
+    ' <script>',
+    '+console.log("fixture");',
+    '+</script>',
+  ].join('\n');
+  const facts = extractArchFacts({ diffText });
+  assert.deepEqual(
+    facts.signals.rawConsoleHits.map(({ line }) => line),
+    [2],
+  );
+  assert.deepEqual(facts.scanCoverage.reasons, [
+    { reason: 'source_context_unavailable', count: 64, truncated: true },
+  ]);
+  const duplicateOnly = extractArchFacts({
+    diffText: [partialDiff, partialDiff].join('\n'),
+  });
+  assert.deepEqual(duplicateOnly.scanCoverage.reasons, [
+    { reason: 'source_context_unavailable', count: 1 },
+  ]);
+
+  fs.writeFileSync(contextPath, JSON.stringify({ diffText }));
+  const { stdout, stderr, status } = spawnSync(
+    process.execPath,
+    [
+      path.join(__dirname, 'pr-arch-brief.js'),
+      '--context',
+      contextPath,
+      '--layer-a-only',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(status, 0);
+  assert.equal(
+    stderr,
+    '[pr-arch-brief] Static scan coverage incomplete: source_context_unavailable=64+\n',
+  );
+  assert.match(stdout, /静态扫描覆盖.*不完整.*source_context_unavailable=64\+/);
+  const { health, summary, gateSignals } = parseArchBriefComment(stdout);
+  assert.equal(health.status, 'degraded');
+  assert.equal(health.reason, 'static_scan_incomplete');
+  assert.doesNotMatch(
+    JSON.stringify(health.scanCoverage),
+    /fixture-private-marker/,
+  );
+  assert.equal(summary.scanCoverageStatus, 'incomplete');
+  assert.equal(gateSignals.recommendedAction, 'block_hard_redline');
+});
+
+test('invalidates complete and degraded caches and rechecks deferred findings after recovery', async (t) => {
+  const file = 'packages/kit/src/page.html';
+  const source = ['<script>', 'console.log("fixture");', '</script>'];
+  const { repoRoot, headSha } = commitScanFixture(t, file, source);
+  const analyze = (facts, cache) =>
+    analyzeArchWithModel(facts, selectTriggeredRules(facts), {
+      apiKey: '',
+      layerAOnly: true,
+      cache,
+    });
+  const pr = { headSha, diffText: scanLineDiff(file, source, [2]) };
+  const complete = extractArchFacts(pr, { repoRoot });
+  const incomplete = extractArchFacts(pr);
+  const previous = await analyze(complete);
+  const { findingKey } = previous.ledger.find(
+    ({ ruleId }) => ruleId === 'OBS-02',
+  );
+  assert.equal(previous.health.status, 'skipped');
+  assert.match(renderArchBriefComment(previous), /静态扫描覆盖.*完整/);
+  assert.equal((await analyze(complete, previous)).cacheHitType, 'exact');
+  const unrelated = buildFindingKey('XPLAT-04', 'packages/kit/src/other.ts');
+  previous.ledger.push({
+    findingKey: unrelated,
+    ruleId: 'XPLAT-04',
+    path: 'packages/kit/src/other.ts',
+    state: 'OPEN',
+  });
+
+  const degraded = await analyze(incomplete, previous);
+  assert.notEqual(degraded.cached, true);
+  assert.equal(degraded.fallbackReason, 'layer_a_only_flag');
+  assert.equal(
+    degraded.ledger.find((entry) => entry.findingKey === findingKey).state,
+    'DEFERRED',
+  );
+  assert.equal(
+    degraded.ledger.find((entry) => entry.findingKey === unrelated).state,
+    'FIXED',
+  );
+  assert.ok(!degraded.gateSignals.resolvedFixes.includes('OBS-02'));
+  const degradedAgain = await analyze(incomplete, degraded);
+  assert.notEqual(degradedAgain.cached, true);
+  assert.equal(
+    degradedAgain.ledger.find((entry) => entry.findingKey === findingKey).state,
+    'DEFERRED',
+  );
+
+  const restored = await analyze(complete, degradedAgain);
+  assert.notEqual(restored.cached, true);
+  assert.equal(
+    restored.ledger.find((entry) => entry.findingKey === findingKey).state,
+    'OPEN',
+  );
+  source[1] = 'run();';
+  const fixedPr = {
+    headSha: commitScanSources(repoRoot, { [file]: source }),
+    diffText: scanLineDiff(file, source, [2]),
+  };
+  const fixedFacts = extractArchFacts(fixedPr, { repoRoot });
+  const fixed = await analyze(fixedFacts, degradedAgain);
+  assert.equal(
+    fixed.ledger.find((entry) => entry.findingKey === findingKey).state,
+    'FIXED',
+  );
+  assert.notEqual(
+    fixed.semanticDigest,
+    (await analyze(extractArchFacts(fixedPr))).semanticDigest,
+  );
 });
 
 for (const extension of ['js', 'ts', 'html']) {
   test(`distinguishes JavaScript regex, division and template text in ${extension}`, () => {
-    const file = `apps/ext/page.${extension}`;
+    const file = `apps/ext/src/page.${extension}`;
     const script = [
       String.raw`const url = /https?:\/\//; console.log(url); try { run(); } catch {}`,
       String.raw`if (ready) /[/*]/.test(url); console.info(url); try { run(); } catch {}`,
@@ -850,7 +1239,7 @@ for (const extension of ['js', 'ts', 'html']) {
 
 for (const extension of ['js', 'ts', 'html']) {
   test(`recognizes regex after statement blocks and masks continued strings in ${extension}`, () => {
-    const file = `apps/ext/page.${extension}`;
+    const file = `apps/ext/src/page.${extension}`;
     const script = [
       String.raw`function run() {} /https?:\/\//.test(url); console.info(url); try { run(); } catch {}`,
       String.raw`if (ready) {} /[/*]/.test(value); console.log(value); try { run(); } catch {}`,
@@ -897,7 +1286,7 @@ for (const extension of ['js', 'ts', 'html']) {
 }
 
 test('decodes executable script types and skips classic HTML-style JavaScript comments', () => {
-  const file = 'apps/ext/page.html';
+  const file = 'apps/ext/src/page.html';
   const source = [
     '<script type="text&#47;javascript">',
     '<!-- console.info({ mnemonic }); try { run(); } catch {}',
@@ -930,7 +1319,7 @@ test('decodes executable script types and skips classic HTML-style JavaScript co
 
 for (const extension of ['tsx', 'html']) {
   test(`anchors executable code beside comments at the original lines in ${extension}`, async () => {
-    const file = `apps/ext/page.${extension}`;
+    const file = `apps/ext/src/page.${extension}`;
     const html = extension === 'html';
     const source = [
       html ? '<script>' : 'function run() {}',
@@ -1032,7 +1421,7 @@ test('semantic digest invalidates when extracted signal files change on the same
     computeSemanticDigest(factsLegacy, rules),
   );
 
-  const file = 'apps/ext/page.html';
+  const file = 'apps/ext/src/page.html';
   const diff = [
     `diff --git a/${file} b/${file}`,
     '@@ -0,0 +1,4 @@',
@@ -1296,7 +1685,20 @@ test('createRepoTools allows tracked wallet secret source files while blocking e
 });
 
 test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixer protocol', async (t) => {
-  const repoRoot = createFixtureRepo(t);
+  const { repoRoot, headSha } = commitScanFixture(
+    t,
+    'packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
+    [
+      'export class SimpleDbEntityEarn {}',
+      'export const store = "onekey-app-storage-v1";',
+    ],
+    {
+      'packages/components/src/actions/SegmentControl/index.tsx': [
+        'export function SegmentControl() { return null; }',
+        'export const compact = true;',
+      ],
+    },
+  );
   const diffText = [
     'diff --git a/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts b/packages/kit-bg/src/dbs/simple/entity/SimpleDbEntityEarn.ts',
     '--- /dev/null',
@@ -1315,7 +1717,7 @@ test('Layer B runs tool loop with gpt-6.2-sol and renders round-trip Finder/Fixe
   const facts = extractArchFacts(
     {
       number: 15_075,
-      headRefOid: 'abc123456789',
+      headRefOid: headSha,
       title: 'feat: Earn redesign',
       body: '',
       diffText,
@@ -1543,7 +1945,11 @@ test('falls back cleanly to Layer A brief when API key is missing or rate-limite
     'FAIL',
   );
 
-  const rateLimited = await analyzeArchWithModel(facts, triggered, {
+  const incomplete = extractArchFacts(
+    { headSha: '0'.repeat(40), diffText },
+    { repoRoot },
+  );
+  const rateLimited = await analyzeArchWithModel(incomplete, triggered, {
     repoRoot,
     apiKey: 'mock-key',
     fetchImpl: async () => ({
@@ -1554,6 +1960,10 @@ test('falls back cleanly to Layer A brief when API key is missing or rate-limite
   });
   assert.equal(rateLimited.mode, 'layer_a_only');
   assert.equal(rateLimited.fallbackReason, 'api_rate_limited');
+  assert.equal(rateLimited.health.reason, 'api_rate_limited');
+  assert.deepEqual(rateLimited.health.scanCoverage.reasons, [
+    { reason: 'source_read_failed', count: 1 },
+  ]);
 });
 
 test('git repo tools exclude untracked local credentials, fail closed without git, and support brace globs', async (t) => {
@@ -2139,10 +2549,24 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
   );
 });
 
-test('reuses semantic cache across base merges, relocates shifted diff anchors, and refreshes ledger without LLM calls', async () => {
+test('reuses semantic cache across base merges, relocates shifted diff anchors, and refreshes ledger without LLM calls', async (t) => {
   const filePath = 'packages/components/src/primitives/Button/index.tsx';
   const kitPath =
     'packages/kit/src/views/Send/pages/SendAmountInput/SendAmountInputContainer.tsx';
+  const repoRoot = createFixtureRepo(t);
+  const headAtOffset = (offset) =>
+    commitScanSources(repoRoot, {
+      [filePath]: [
+        ...Array(offset - 1).fill(''),
+        'export function Button() {',
+        '  const haptic = usePressHaptic();',
+        '}',
+      ],
+      [kitPath]: [
+        'export const Panel = () => null;',
+        'export const useKeypad = () => true;',
+      ],
+    });
   const makeDiff = (offset) =>
     [
       `diff --git a/${filePath} b/${filePath}`,
@@ -2159,14 +2583,17 @@ test('reuses semantic cache across base merges, relocates shifted diff anchors, 
       '+export const useKeypad = () => true;',
     ].join('\n');
 
-  const factsV1 = extractArchFacts({
-    number: 15_157,
-    baseRefOid: 'base-1',
-    headRefOid: 'head-1',
-    title: 'feat: button press haptic',
-    body: 'Adds press haptic provider',
-    diffText: makeDiff(10),
-  });
+  const factsV1 = extractArchFacts(
+    {
+      number: 15_157,
+      baseRefOid: 'base-1',
+      headRefOid: headAtOffset(10),
+      title: 'feat: button press haptic',
+      body: 'Adds press haptic provider',
+      diffText: makeDiff(10),
+    },
+    { repoRoot },
+  );
   const rulesV1 = selectTriggeredRules(factsV1);
   let apiCalls = 0;
   const briefV1 = await analyzeArchWithModel(factsV1, rulesV1, {
@@ -2237,14 +2664,17 @@ test('reuses semantic cache across base merges, relocates shifted diff anchors, 
 
   // Simulate `Merge branch 'x'`: baseSha, headSha, and line numbers all shift (+40 lines),
   // while the PR's semantic diff is identical + an OWNER replies `Approve SCOPE-01`.
-  const factsV2 = extractArchFacts({
-    number: 15_157,
-    baseRefOid: 'base-2-after-merge-x',
-    headRefOid: 'head-2-after-merge-x',
-    title: 'feat: button press haptic',
-    body: 'Adds press haptic provider',
-    diffText: makeDiff(50),
-  });
+  const factsV2 = extractArchFacts(
+    {
+      number: 15_157,
+      baseRefOid: 'base-2-after-merge-x',
+      headRefOid: headAtOffset(50),
+      title: 'feat: button press haptic',
+      body: 'Adds press haptic provider',
+      diffText: makeDiff(50),
+    },
+    { repoRoot },
+  );
   const rulesV2 = selectTriggeredRules(factsV2);
   assert.equal(
     computeSemanticDigest(factsV1, rulesV1),
@@ -2276,7 +2706,7 @@ test('reuses semantic cache across base merges, relocates shifted diff anchors, 
   });
   assert.equal(briefV2.cached, true);
   assert.equal(briefV2.cacheHitType, 'semantic');
-  assert.equal(briefV2.headSha, 'head-2-after-merge-x');
+  assert.equal(briefV2.headSha, factsV2.headSha);
   assert.equal(briefV2.items[0].diffAnchor.line, 51);
   assert.equal(briefV2.gateSignals.openDecisions.length, 0);
   assert.equal(briefV2.gateSignals.waived.length, 1);
@@ -2293,8 +2723,9 @@ test('retries with fallbackModel on quota exhaustion and degrades cleanly to Lay
   const filePath = 'packages/components/src/primitives/Button/index.tsx';
   const diffText = [
     `diff --git a/${filePath} b/${filePath}`,
-    '@@ -1 +1,2 @@',
-    ' export const Button = () => null;',
+    '--- /dev/null',
+    '@@ -0,0 +1,2 @@',
+    '+export const Button = () => null;',
     '+export const ButtonPressHapticProvider = () => null;',
   ].join('\n');
   const facts = extractArchFacts({
@@ -2387,8 +2818,9 @@ test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACK
   const filePath = 'packages/kit/src/views/Send/AutoSizeInput.native.tsx';
   const diffText = [
     `diff --git a/${filePath} b/${filePath}`,
-    '@@ -1 +1,2 @@',
-    ' export const a = 1;',
+    '--- /dev/null',
+    '@@ -0,0 +1,2 @@',
+    '+export const a = 1;',
     '+export const b = 2;',
   ].join('\n');
   const facts = extractArchFacts({
@@ -2830,45 +3262,34 @@ test('compacts 24-rule Chinese briefs within embedded byte limit and reconstruct
 });
 
 test('invalidates semantic cache when an inspected non-diff dependency changes across base merge', async (t) => {
-  const repoRoot = createFixtureRepo(t);
   const prFile = 'packages/components/src/primitives/Button/index.tsx';
   const callerFile = 'packages/kit/src/views/Send/caller.ts';
-  fs.mkdirSync(path.join(repoRoot, path.dirname(prFile)), { recursive: true });
-  fs.mkdirSync(path.join(repoRoot, path.dirname(callerFile)), {
-    recursive: true,
+  const source = ['export function Button() {', '  return 1;', '}'];
+  const { repoRoot, headSha } = commitScanFixture(t, prFile, source, {
+    [callerFile]: ['export const useCaller = () => "v1";'],
   });
-  fs.writeFileSync(
-    path.join(repoRoot, prFile),
-    'export function Button() {\n  return 1;\n}\n',
-  );
-  fs.writeFileSync(
-    path.join(repoRoot, callerFile),
-    'export const useCaller = () => "v1";\n',
-  );
-  execFileSync('git', ['add', '.'], { cwd: repoRoot });
-  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoRoot });
-
-  const makeDiff = (offset) =>
-    [
-      `diff --git a/${prFile} b/${prFile}`,
-      `--- a/${prFile}`,
-      `+++ b/${prFile}`,
-      `@@ -${offset},1 +${offset},2 @@`,
-      ' export function Button() {',
-      '+  return 1;',
-    ].join('\n');
-
-  const facts1 = extractArchFacts(
-    {
-      number: 15_210,
-      baseRefOid: 'base-a',
-      headRefOid: 'head-a',
-      title: 'feat: button',
-      body: '',
-      diffText: makeDiff(1),
-    },
-    { repoRoot },
-  );
+  const shiftedHead = commitScanSources(repoRoot, {
+    [prFile]: [...Array(24).fill(''), ...source],
+  });
+  const scan = (head, base, offset) =>
+    extractArchFacts(
+      {
+        number: 15_210,
+        baseRefOid: base,
+        headRefOid: head,
+        title: 'feat: button',
+        diffText: [
+          `diff --git a/${prFile} b/${prFile}`,
+          `--- a/${prFile}`,
+          `+++ b/${prFile}`,
+          `@@ -${offset},1 +${offset},2 @@`,
+          ' export function Button() {',
+          '+  return 1;',
+        ].join('\n'),
+      },
+      { repoRoot },
+    );
+  const facts1 = scan(headSha, 'base-a', 1);
   const rules1 = selectTriggeredRules(facts1);
 
   let llmCalls = 0;
@@ -2942,17 +3363,7 @@ test('invalidates semantic cache when an inspected non-diff dependency changes a
   assert.equal(first.inspectedContext[0].path, callerFile);
 
   // Case A: base merge shifts line numbers only; inspected caller file is unchanged -> cache HIT.
-  const factsShiftOnly = extractArchFacts(
-    {
-      number: 15_210,
-      baseRefOid: 'base-b',
-      headRefOid: 'head-b',
-      title: 'feat: button',
-      body: '',
-      diffText: makeDiff(25),
-    },
-    { repoRoot },
-  );
+  const factsShiftOnly = scan(shiftedHead, 'base-b', 25);
   const reused = await analyzeArchWithModel(
     factsShiftOnly,
     selectTriggeredRules(factsShiftOnly),
@@ -2971,17 +3382,13 @@ test('invalidates semantic cache when an inspected non-diff dependency changes a
   assert.equal(reused.cacheHitType, 'semantic');
 
   // Case B: base merge modifies the non-diff caller file that Layer B inspected -> cache INVALIDATED.
-  fs.writeFileSync(
-    path.join(repoRoot, callerFile),
-    'export const useCaller = () => "v2-breaking";\n',
-  );
-  execFileSync('git', ['add', callerFile], { cwd: repoRoot });
-  execFileSync('git', ['commit', '-m', 'base updates caller'], {
-    cwd: repoRoot,
+  const updatedHead = commitScanSources(repoRoot, {
+    [callerFile]: ['export const useCaller = () => "v2-breaking";'],
   });
+  const factsUpdated = scan(updatedHead, 'base-c', 25);
   const rerun = await analyzeArchWithModel(
-    factsShiftOnly,
-    selectTriggeredRules(factsShiftOnly),
+    factsUpdated,
+    selectTriggeredRules(factsUpdated),
     {
       repoRoot,
       cache: first,

@@ -32,8 +32,11 @@ git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF" &&
 ```
 
 The helper reads `RELEASES.json` at the pinned commit and selects the commit
-from the highest sequence number. It verifies that the baseline is in the
-pinned tip's history. Only a missing record file or a valid empty array uses the
+from the highest sequence number. The baseline must be in the pinned tip's
+history, except for a recorded build from a release cut branch. For that case,
+the verified remote's `release/vX.Y.Z-<first seven digits of the merge base>`
+must still point to the exact recorded commit. Keep that commit as the diff
+baseline. Only a missing record file or a valid empty array uses the
 App Shell tag, fetched from `BASE_REMOTE` and resolved immediately from
 `FETCH_HEAD`. Stop if the branch fetch, record validation or baseline
 verification fails. Cached tags cannot replace the verified remote tag.

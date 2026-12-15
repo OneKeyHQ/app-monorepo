@@ -55,7 +55,14 @@ function releaseBaseline(tip, remote, branch) {
 
   let base;
   if (latest) {
-    base = git('rev-parse', '--verify', `${latest.commit}^{commit}`);
+    const ref = `${latest.commit}^{commit}`;
+    try {
+      base = git('rev-parse', '--verify', ref);
+    } catch {
+      // A release-only checkout can lack the recorded build branch.
+      git('fetch', '--no-tags', '--', remote, latest.commit);
+      base = git('rev-parse', '--verify', ref);
+    }
     if (base !== latest.commit)
       assert.fail('The recorded baseline must be a commit.');
   } else {
@@ -64,8 +71,22 @@ function releaseBaseline(tip, remote, branch) {
     base = git('rev-parse', '--verify', 'FETCH_HEAD^{commit}');
   }
   if (!fullSha.test(base)) assert.fail('Invalid baseline commit.');
-  git('merge-base', '--is-ancestor', base, tip);
-  console.log(`${base} ${latest ? latest.seq + 1 : 1}`);
+  const fork = git('merge-base', base, tip);
+  if (fork !== base) {
+    // Historical bundles were also published from release/vX.Y.Z-<fork SHA>.
+    const cut = `refs/heads/${branch}-${fork.slice(0, 7)}`;
+    if (
+      !latest ||
+      fork === tip ||
+      git('ls-remote', '--exit-code', '--refs', '--', remote, cut) !==
+        `${base}\t${cut}`
+    ) {
+      assert.fail(
+        'The baseline is not a verified release or cut-branch commit.',
+      );
+    }
+  }
+  process.stdout.write(`${base} ${latest ? latest.seq + 1 : 1}\n`);
 }
 
 try {
@@ -75,6 +96,6 @@ try {
     error instanceof SyntaxError
       ? 'Invalid JSON in the pinned release records.'
       : error.message;
-  console.error(`Cannot verify the release baseline. ${reason}`);
+  process.stderr.write(`Cannot verify the release baseline. ${reason}\n`);
   process.exitCode = 1;
 }

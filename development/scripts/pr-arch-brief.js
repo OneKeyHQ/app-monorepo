@@ -15,15 +15,20 @@
  * and downstream PR gate policies (`gateSignals` + `health`).
  */
 
-const { execFileSync, spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { DIMENSIONS, selectTriggeredRules } = require('./arch-brief-rules');
+const {
+  DIMENSIONS,
+  TEST_FILE_RE,
+  isClientRuntimeFile,
+  selectTriggeredRules,
+} = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
-const REVIEW_EVIDENCE_VERSION = 12;
+const REVIEW_EVIDENCE_VERSION = 14;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -58,8 +63,11 @@ const DEFAULT_MAX_OUTPUT_TOKENS = 12_000;
 const MAX_TOOL_TURNS = 8;
 const MAX_TOOL_BYTES = 12_000;
 const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_SCAN_PATHS_PER_REASON = 64;
 const MAX_DIFF_PROMPT_BYTES = 32_000;
 const MAX_EMBEDDED_JSON_BYTES = 28_000;
+const COMPLETE_SCAN_COVERAGE = { status: 'complete', reasons: [] };
+const SCAN_DEFERRED_NOTE = 'Static scan coverage incomplete (not re-evaluated)';
 const VALID_REASONING_EFFORTS = new Set([
   'low',
   'medium',
@@ -74,8 +82,6 @@ const REASONING_MODEL_RE = /^(?:gpt-6|gpt-5|o[134])/i;
 const PRIVATE_PATH_RE =
   /^(?:\.git|node_modules|\.env(?:\..*)?|.*\.env(?:\..*)?|\.(?:ssh|aws|gnupg|kube|npmrc|netrc|pypirc|gitconfig)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|.*\.(?:pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision)|(?:credentials|service[._-]?account(?:[._-].*)?)\.json)$/i;
 
-const TEST_FILE_RE =
-  /(?:^|\/)(?:__tests__|__mocks__|e2e|tests?)\/|\.(?:test|spec|node-test|e2e)\.[cm]?[jt]sx?$/i;
 const JS_SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/i;
 const NATIVE_SOURCE_FILE_RE = /\.(?:swift|kt|java|m|mm|h|c|cc|cpp|hpp)$/i;
 const HTML_SOURCE_FILE_RE = /\.html?$/i;
@@ -253,6 +259,7 @@ function computeSemanticDigest(facts, triggeredRules) {
       triggeredRules: triggeredRules.map((rule) => rule.id).toSorted(),
       signalFiles,
       diffHunks,
+      scanCoverage: facts.scanCoverage || COMPLETE_SCAN_COVERAGE,
     }),
   );
 }
@@ -342,6 +349,7 @@ function buildHealth(
     usedModel = null,
     fallbackAttempted = false,
     priorContext = null,
+    scanCoverage = COMPLETE_SCAN_COVERAGE,
   } = {},
 ) {
   let status = 'ok';
@@ -352,6 +360,11 @@ function buildHealth(
         ? 'skipped'
         : 'degraded';
   }
+  let reason = fallbackReason || null;
+  if (scanCoverage.status === 'incomplete') {
+    if (!reason || status === 'skipped') reason = 'static_scan_incomplete';
+    status = 'degraded';
+  }
   const priorContextWarnings = Array.isArray(priorContext?.warnings)
     ? priorContext.warnings.slice(0, 8)
     : [];
@@ -360,7 +373,8 @@ function buildHealth(
   return {
     status,
     mode,
-    reason: fallbackReason || null,
+    reason,
+    scanCoverage,
     primaryModel: primaryModel || null,
     usedModel: usedModel || null,
     fallbackAttempted: Boolean(fallbackAttempted),
@@ -450,7 +464,13 @@ function isAuthorizedVerificationSettlement(thread) {
 
 function buildFindingLedger(
   items,
-  { cache = null, priorContext = null, skippedRuleIds = null } = {},
+  {
+    cache = null,
+    priorContext = null,
+    skippedRuleIds = null,
+    scanCoverage = COMPLETE_SCAN_COVERAGE,
+    scanAffectedPaths = new Set(),
+  } = {},
 ) {
   const skippedRules =
     skippedRuleIds instanceof Set
@@ -547,10 +567,25 @@ function buildFindingLedger(
     }
   }
 
+  const scanPathsTruncated = scanCoverage.reasons.some(
+    ({ truncated }) => truncated,
+  );
   for (const prev of cache?.ledger || []) {
     if (prev?.findingKey && !activeKeys.has(prev.findingKey)) {
       if (prev.state === 'WAIVED' || prev.state === 'FIXED') {
         ledgerByKey.set(prev.findingKey, prev);
+      } else if (
+        scanCoverage.status === 'incomplete' &&
+        (scanPathsTruncated ||
+          PR_WIDE_RULES.has(prev.ruleId) ||
+          !prev.path ||
+          scanAffectedPaths.has(prev.path))
+      ) {
+        ledgerByKey.set(prev.findingKey, {
+          ...prev,
+          state: 'DEFERRED',
+          resolutionNote: SCAN_DEFERRED_NOTE,
+        });
       } else if (skippedRules.has(prev.ruleId)) {
         // Never mark an un-evaluated/skipped rule (e.g. SCOPE-05 in converging stage) as FIXED.
         ledgerByKey.set(prev.findingKey, {
@@ -558,7 +593,11 @@ function buildFindingLedger(
           state: 'DEFERRED',
           resolutionNote: 'Skipped in current PR stage (not re-evaluated)',
         });
-      } else if (prev.state === 'OPEN' || prev.state === 'ACKNOWLEDGED') {
+      } else if (
+        prev.state === 'OPEN' ||
+        prev.state === 'ACKNOWLEDGED' ||
+        prev.state === 'DEFERRED'
+      ) {
         ledgerByKey.set(prev.findingKey, {
           ...prev,
           state: 'FIXED',
@@ -1202,47 +1241,126 @@ function checkRestrictedImports(filePath, lineText) {
   return rule ? `Import hierarchy violation: ${rule[2]}` : null;
 }
 
-function readCommittedBlob(root, commitRef, relative) {
-  const buf = execFileSync(
-    'git',
-    ['cat-file', 'blob', `${commitRef}:${relative}`],
-    {
-      cwd: root,
-      maxBuffer: MAX_FILE_BYTES + 64,
-      stdio: ['ignore', 'pipe', 'ignore'],
+function createScanCoverage(repoRoot, headSha) {
+  const gaps = new Map();
+
+  return {
+    repoRoot:
+      typeof headSha === 'string' && /^[a-f0-9]{40}$/.test(headSha)
+        ? repoRoot
+        : null,
+    headSha,
+    recordGap(reason, file = null) {
+      if (!gaps.has(reason)) gaps.set(reason, { paths: new Set() });
+      const gap = gaps.get(reason);
+      if (gap.paths.has(file)) return;
+      if (gap.paths.size < MAX_SCAN_PATHS_PER_REASON) {
+        gap.paths.add(file);
+      } else {
+        gap.truncated = true;
+      }
     },
-  );
-  if (buf.length > MAX_FILE_BYTES || buf.includes(0)) {
-    throw new Error('File unavailable');
-  }
-  return buf;
+    finish(scriptSources) {
+      const reasons = [];
+      const scanAffectedPaths = new Set();
+      for (const [reason, { paths, truncated }] of gaps) {
+        reasons.push({
+          reason,
+          count: paths.size,
+          ...(truncated && { truncated }),
+        });
+        for (const file of paths) scanAffectedPaths.add(file);
+      }
+      // A missing consumer or module can affect other files' injected scripts.
+      if (
+        [...scanAffectedPaths].some(
+          (file) => !file || JS_SOURCE_FILE_RE.test(file),
+        )
+      ) {
+        for (const [file, { source }] of scriptSources) {
+          if (source.includes('`')) scanAffectedPaths.add(file);
+        }
+      }
+      return {
+        scanCoverage: {
+          status: reasons.length ? 'incomplete' : 'complete',
+          reasons: reasons.toSorted((a, b) => a.reason.localeCompare(b.reason)),
+        },
+        scanAffectedPaths,
+      };
+    },
+  };
 }
 
-function matchingHeadLines(file, repoRoot, headSha) {
-  if (
-    repoRoot &&
-    /^[a-f0-9]{40}$/.test(headSha) &&
-    validRelativePath(file.path)
-  ) {
-    try {
-      const lines = readCommittedBlob(repoRoot, headSha, file.path)
-        .toString('utf8')
-        .split(/\r?\n/);
-      if (file.addedLines.every(({ line, text }) => lines[line - 1] === text)) {
-        return lines;
-      }
-    } catch {
-      // The diff may be available without its matching Git object.
+function readCommittedBlob(root, commitRef, relative) {
+  let buf;
+  try {
+    buf = execFileSync(
+      'git',
+      ['cat-file', 'blob', `${commitRef}:${relative}`],
+      {
+        cwd: root,
+        maxBuffer: MAX_FILE_BYTES + 64,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    );
+  } catch (error) {
+    return {
+      reason:
+        error.code === 'ENOBUFS' ? 'source_too_large' : 'source_read_failed',
+    };
+  }
+  if (buf.length > MAX_FILE_BYTES) return { reason: 'source_too_large' };
+  if (buf.includes(0)) return { reason: 'source_binary' };
+  return { buf };
+}
+
+function matchingHeadLines(file, scan) {
+  if (!validRelativePath(file.path)) {
+    scan.recordGap('source_path_denied', file.path);
+    return null;
+  }
+  if (!scan.repoRoot) {
+    // A complete new-file patch provides the source even without a checkout.
+    const range = file.hunkLines[0]?.match(/^@@ -0,0 \+1(?:,(\d+))? @@/);
+    if (
+      !file.isNewFile ||
+      !range ||
+      file.addedLines.length !== Number(range[1] ?? 1) ||
+      file.hunkLines.length !== file.addedLines.length + 1
+    ) {
+      scan.recordGap('source_context_unavailable', file.path);
+    }
+    return null;
+  }
+  const { buf, reason } = readCommittedBlob(
+    scan.repoRoot,
+    scan.headSha,
+    file.path,
+  );
+  if (reason) {
+    scan.recordGap(reason, file.path);
+    return null;
+  }
+  const lines = buf.toString('utf8').split(/\r?\n/);
+  for (const segment of diffHeadSegments(file)) {
+    if (
+      !segment.lines.every(
+        (text, index) => lines[segment.line + index - 1] === text,
+      )
+    ) {
+      scan.recordGap('source_diff_mismatch', file.path);
+      return null;
     }
   }
-  return null;
+  return lines;
 }
 
 function* diffHeadSegments(file) {
   let line = 0;
   let lines = [];
   for (const entry of file.hunkLines) {
-    const match = entry.match(/^\[head:(\d+)\] [ +](.*)$/);
+    const match = entry.match(/^\[head:(\d+)\] [ +](.*)$/s);
     if (match) {
       const nextLine = Number(match[1]);
       if (nextLine !== line + lines.length) {
@@ -1588,45 +1706,47 @@ function scriptModule(structure) {
   return { ...structure, pairs, arrows, valueAt };
 }
 
-function committedScriptConsumers(repoRoot, headSha) {
-  if (!repoRoot || !/^[a-f0-9]{40}$/.test(headSha)) return [];
-  try {
-    return execFileSync(
-      'git',
-      [
-        'grep',
-        '-l',
-        '-z',
-        '-E',
-        SCRIPT_SINK,
-        headSha,
-        '--',
-        '*.js',
-        '*.jsx',
-        '*.ts',
-        '*.tsx',
-        '*.mjs',
-        '*.cjs',
-        '*.mts',
-        '*.cts',
-      ],
-      {
-        cwd: repoRoot,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    )
-      .split('\0')
-      .map((entry) => entry.slice(headSha.length + 1))
-      .filter(
-        (file) =>
-          validRelativePath(file) &&
-          !TEST_FILE_RE.test(file) &&
-          !GENERATED_DIFF_RE.test(file),
-      );
-  } catch {
+function committedScriptConsumers(scan) {
+  const { repoRoot, headSha } = scan;
+  if (!repoRoot) {
+    scan.recordGap('consumer_search_unavailable');
     return [];
   }
+  const { error, status, stderr, stdout } = spawnSync(
+    'git',
+    [
+      'grep',
+      '-l',
+      '-z',
+      '-E',
+      SCRIPT_SINK,
+      headSha,
+      '--',
+      '*.js',
+      '*.jsx',
+      '*.ts',
+      '*.tsx',
+      '*.mjs',
+      '*.cjs',
+      '*.mts',
+      '*.cts',
+    ],
+    { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  // Git can report an object error alongside other matches, or exit 1 with an error.
+  if (error || stderr || (status !== 0 && status !== 1)) {
+    scan.recordGap('consumer_search_failed');
+  }
+  if (error || status !== 0) return [];
+  return stdout
+    .split('\0')
+    .map((entry) => entry.slice(headSha.length + 1))
+    .filter(
+      (file) =>
+        validRelativePath(file) &&
+        !TEST_FILE_RE.test(file) &&
+        !GENERATED_DIFF_RE.test(file),
+    );
 }
 
 function* wrapperArguments(module, { declaration, argument }) {
@@ -1667,6 +1787,7 @@ function importedScriptModule(loadModule, importer, specifier) {
 function injectedTemplates(modules, loadModule) {
   const selected = new Map();
   const root = { visited: new Map() };
+  const summaries = new Map();
   const pending = [];
   const follow = (module, offset, context = root) => {
     const { visited } = context;
@@ -1721,32 +1842,34 @@ function injectedTemplates(modules, loadModule) {
       const open = offset + value[0].length - 1;
       const end = pairs.get(open);
       if (end === undefined) return;
-      // A recursive traversal of the same call site adds no new evidence.
-      for (let frame = context; frame.parent; frame = frame.parent) {
-        if (frame.module === module && frame.open === open) return;
+      // Trace each builder once. Replay only the parameters its returns use
+      // when a new call reaches a sink, never arguments from unrelated calls.
+      let summary = summaries.get(declaration);
+      if (!summary) {
+        summary = { visited: new Map(), callers: [], dependencies: [] };
+        summaries.set(declaration, summary);
+        for (const next of declaration.returns) follow(owner, next, summary);
       }
-      const frame = {
-        module,
-        declaration,
-        open,
-        end,
-        args: scriptArguments(code, pairs, open + 1, end),
-        parent: context,
-        visited: new Map(),
+      const args = scriptArguments(code, pairs, open + 1, end);
+      const resolve = (dependency) => {
+        if (dependency.declaration === declaration) {
+          const arg = args[dependency.argument];
+          if (arg !== undefined && arg < end) follow(module, arg, context);
+        } else {
+          // A nested function may close over a parameter of its parent.
+          follow(dependency.module, dependency.offset, context);
+        }
       };
-      for (const next of declaration.returns) follow(owner, next, frame);
+      summary.callers.push(resolve);
+      for (const dependency of summary.dependencies) resolve(dependency);
     } else if (!call && binding?.value !== undefined) {
       follow(owner, binding.value, context);
     } else if (!call && binding?.parameter) {
-      const { declaration, argument } = binding.parameter;
-      for (let frame = context; frame.parent; frame = frame.parent) {
-        if (frame.declaration === declaration) {
-          const arg = frame.args[argument];
-          if (arg !== undefined && arg < frame.end) {
-            follow(frame.module, arg, frame.parent);
-          }
-          return;
-        }
+      if (context !== root) {
+        const dependency = { ...binding.parameter, module, offset };
+        context.dependencies.push(dependency);
+        for (const resolve of context.callers) resolve(dependency);
+        return;
       }
       // The sink can be inside a wrapper itself, with no specific call in
       // the value trace. Only then look for callers of that binding.
@@ -1764,18 +1887,20 @@ function injectedTemplates(modules, loadModule) {
     }
   }
   // Tracing a value can append its dependencies to this queue.
-  for (const [module, offset, context] of pending)
+  while (pending.length) {
+    const [module, offset, context] = pending.pop();
     trace(module, offset, context);
+  }
   return selected;
 }
 
-function scriptTemplateScanner(files, repoRoot, headSha) {
+function scriptTemplateScanner(files, scan) {
   const changed = new Map();
   for (const file of files.filter(
     ({ path: name, addedLines }) =>
       JS_SOURCE_FILE_RE.test(name) && addedLines.length,
   )) {
-    const lines = matchingHeadLines(file, repoRoot, headSha);
+    const lines = matchingHeadLines(file, scan);
     const prefix = lines ? null : diffHeadSegments(file).next().value;
     const source =
       lines?.join('\n') ?? (prefix?.line === 1 ? prefix.lines.join('\n') : '');
@@ -1794,7 +1919,8 @@ function scriptTemplateScanner(files, repoRoot, headSha) {
   }
 
   const missing = new Set();
-  const loadModule = (file) => {
+  let treeIndex;
+  const loadModule = (file, required = false) => {
     if (modules.has(file)) return modules.get(file);
     if (
       missing.has(file) ||
@@ -1804,20 +1930,39 @@ function scriptTemplateScanner(files, repoRoot, headSha) {
       GENERATED_DIFF_RE.test(file)
     )
       return undefined;
-    try {
-      if (!changed.has(file) && (!repoRoot || !/^[a-f0-9]{40}$/.test(headSha)))
+    let source = changed.get(file)?.source;
+    if (source === undefined) {
+      if (!scan.repoRoot) {
+        scan.recordGap('module_context_unavailable');
         return undefined;
-      const source =
-        changed.get(file)?.source ??
-        readCommittedBlob(repoRoot, headSha, file)
-          .toString('utf8')
-          .replaceAll('\r\n', '\n');
+      }
+      const { buf, reason } = readCommittedBlob(
+        scan.repoRoot,
+        scan.headSha,
+        file,
+      );
+      if (reason) {
+        missing.add(file);
+        // Relative imports try multiple suffixes. Check whether an unreadable
+        // candidate is absent from the pinned tree before counting it as a gap.
+        if (!required && reason === 'source_read_failed') {
+          if (treeIndex === undefined) {
+            treeIndex = loadCommittedTreeIndex(scan.repoRoot, scan.headSha);
+          }
+          if (treeIndex && !treeIndex.files.has(file)) return undefined;
+        }
+        scan.recordGap(reason, file);
+        return undefined;
+      }
+      source = buf.toString('utf8').replaceAll('\r\n', '\n');
+    }
+    try {
       const module = scriptModule(scriptStructure(source, file));
       modules.set(file, module);
       return module;
     } catch {
-      // Evidence is limited to available, size-bounded source blobs.
       missing.add(file);
+      scan.recordGap('module_analysis_failed', file);
       return undefined;
     }
   };
@@ -1828,8 +1973,7 @@ function scriptTemplateScanner(files, repoRoot, headSha) {
       templates.length && /\bexport\s+(?:const|function)\b/.test(code),
   );
   if (needsConsumers) {
-    for (const file of committedScriptConsumers(repoRoot, headSha))
-      loadModule(file);
+    for (const file of committedScriptConsumers(scan)) loadModule(file, true);
   }
   return { changed, selected: injectedTemplates(modules, loadModule) };
 }
@@ -1972,14 +2116,14 @@ function nativeSourceSyntax(source, nestedComments) {
     }));
 }
 
-function* executableSegments(file, repoRoot, headSha, scriptSource, templates) {
+function* executableSegments(file, scan, scriptSource, templates) {
+  if (!file.addedLines.length) return;
   if (JS_SOURCE_FILE_RE.test(file.path)) {
-    if (!file.addedLines.length) return;
     // Diff hunks can start inside a template or block comment opened earlier.
     const source = scriptSource?.lines;
     if (source) {
-      const scan = createDiffLexer(/\.[jt]sx$/i.test(file.path));
-      yield { line: 1, lines: source.map(scan) };
+      const scanLine = createDiffLexer(/\.[jt]sx$/i.test(file.path));
+      yield { line: 1, lines: source.map(scanLine) };
     } else {
       for (const { line, lines } of diffHeadSegments(file)) {
         yield {
@@ -1998,14 +2142,14 @@ function* executableSegments(file, repoRoot, headSha, scriptSource, templates) {
       );
     }
   } else if (HTML_SOURCE_FILE_RE.test(file.path)) {
-    const source = matchingHeadLines(file, repoRoot, headSha);
+    const source = matchingHeadLines(file, scan);
     // Without the blob, only a contiguous prefix has a known HTML parsing state.
     const prefix = source ? null : diffHeadSegments(file).next().value;
     yield* inlineScriptSegments(
       source?.join('\n') ?? (prefix?.line === 1 ? prefix.lines.join('\n') : ''),
     );
-  } else if (NATIVE_SOURCE_FILE_RE.test(file.path) && file.addedLines.length) {
-    const source = matchingHeadLines(file, repoRoot, headSha);
+  } else if (NATIVE_SOURCE_FILE_RE.test(file.path)) {
+    const source = matchingHeadLines(file, scan);
     const segments = source
       ? [{ line: 1, lines: source }]
       : diffHeadSegments(file);
@@ -2044,9 +2188,9 @@ function checkExecutableLines(
   file,
   segments,
   { rawConsoleHits, silentCatchHits },
-  isScript,
 ) {
   const addedLines = new Set(file.addedLines.map(({ line }) => line));
+  const clientRuntime = isClientRuntimeFile(file.path);
   const catchLines = new Set();
   const consoleLines = new Map();
   const addedSyntax = new Map();
@@ -2058,7 +2202,7 @@ function checkExecutableLines(
         addedSyntax.get(currentLine).push(syntax);
         if (
           !native &&
-          !isScript &&
+          clientRuntime &&
           RAW_CONSOLE_RE.test(syntax.code) &&
           !consoleLines.has(currentLine)
         ) {
@@ -2167,11 +2311,13 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
   const fileSignals = new Map(
     FILE_SIGNAL_RULES.map(([signal]) => [signal, new Set()]),
   );
-  const headSha = prContext.headRefOid ?? prContext.headSha;
+  const scan = createScanCoverage(
+    repoRoot,
+    prContext.headRefOid ?? prContext.headSha,
+  );
   const { changed: scriptSources, selected } = scriptTemplateScanner(
     productionFiles,
-    repoRoot,
-    headSha,
+    scan,
   );
 
   for (const file of productionFiles) {
@@ -2180,8 +2326,6 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     const isNativeSource = NATIVE_SOURCE_FILE_RE.test(filePath);
     const isHtmlSource = HTML_SOURCE_FILE_RE.test(filePath);
     const isCodeSource = isJsSource || isNativeSource;
-    const isScript =
-      filePath.startsWith('development/') || filePath.startsWith('.github/');
 
     if (
       isJsSource &&
@@ -2202,13 +2346,11 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
         file,
         executableSegments(
           file,
-          repoRoot,
-          headSha,
+          scan,
           scriptSources.get(filePath),
           selected.get(filePath),
         ),
         hits,
-        isScript,
       );
     }
 
@@ -2279,6 +2421,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     boundaries,
     platformMatrix,
     diffFiles,
+    ...scan.finish(scriptSources),
     signals: {
       ...hits,
       ...Object.fromEntries(
@@ -2391,7 +2534,8 @@ function createRepoTools(
   function readCommittedBuffer(relative) {
     const rel = normalizeRepoRelative(relative);
     if (!committedTree.files.has(rel)) throw new Error('Path denied');
-    const buf = readCommittedBlob(root, committedTree.commitRef, rel);
+    const { buf } = readCommittedBlob(root, committedTree.commitRef, rel);
+    if (!buf) throw new Error('File unavailable');
     return { rel, buf };
   }
 
@@ -2973,11 +3117,14 @@ function buildLayerAFallbackBrief(
     usedModel: null,
     fallbackAttempted,
     priorContext,
+    scanCoverage: facts.scanCoverage,
   });
   const ledger = buildFindingLedger(items, {
     cache,
     priorContext,
     skippedRuleIds,
+    scanCoverage: facts.scanCoverage,
+    scanAffectedPaths: facts.scanAffectedPaths,
   });
   const brief = {
     schema: SCHEMA_VERSION,
@@ -2995,6 +3142,7 @@ function buildLayerAFallbackBrief(
     inspectedContext: [],
     summary: {
       oneLineIntent: facts.title || 'Untitled PR',
+      scanCoverageStatus: health.scanCoverage.status,
       rootCauseAssessment: 'unclear',
       rootCauseRationale:
         '仅运行了 Layer A 确定性静态体检，根因深度判断需启用 Layer B 或由 Finder AI 核查。',
@@ -3197,10 +3345,19 @@ async function runSingleModelPass({
         for (const item of parsed.items) {
           if (ruleMap.has(item.ruleId) && !byRuleId.has(item.ruleId)) {
             const rule = ruleMap.get(item.ruleId);
-            byRuleId.set(
-              item.ruleId,
-              normalizeModelItem(item, rule, filesByPath),
-            );
+            const normalized = normalizeModelItem(item, rule, filesByPath);
+            if (item.ruleId === 'OBS-02') {
+              normalized.files = normalized.files.filter(isClientRuntimeFile);
+              if (
+                normalized.files.length &&
+                (!normalized.diffAnchor ||
+                  isClientRuntimeFile(normalized.diffAnchor.path))
+              ) {
+                byRuleId.set(item.ruleId, normalized);
+              }
+            } else {
+              byRuleId.set(item.ruleId, normalized);
+            }
           }
         }
         const staticItems = buildLayerAFallbackBrief(
@@ -3308,6 +3465,8 @@ async function analyzeArchWithModel(
   const cacheReusable =
     cache?.schema === SCHEMA_VERSION &&
     !cache.compactedMinimal &&
+    cache.health?.scanCoverage?.status === 'complete' &&
+    facts.scanCoverage?.status !== 'incomplete' &&
     (cache.mode === 'full_llm' || cache.mode === 'partial_llm' || layerAOnly);
   const exactCacheHit =
     cacheReusable &&
@@ -3355,6 +3514,7 @@ async function analyzeArchWithModel(
       usedModel: cache.health?.usedModel || cache.model,
       fallbackAttempted: cache.health?.fallbackAttempted || false,
       priorContext,
+      scanCoverage: facts.scanCoverage,
     });
     const reused = {
       ...cache,
@@ -3425,6 +3585,7 @@ async function analyzeArchWithModel(
       packages: facts.packages,
       boundaries: facts.boundaries,
       platformMatrix: facts.platformMatrix,
+      scanCoverage: facts.scanCoverage,
       staticSignals: {
         rawConsoleHits: facts.signals.rawConsoleHits.slice(0, 10),
         sensitiveLogHits: facts.signals.sensitiveLogHits.slice(0, 10),
@@ -3507,12 +3668,15 @@ async function analyzeArchWithModel(
     cache,
     priorContext,
     skippedRuleIds,
+    scanCoverage: facts.scanCoverage,
+    scanAffectedPaths: facts.scanAffectedPaths,
   });
   const health = buildHealth(finalResult.mode, finalResult.fallbackReason, {
     primaryModel: model,
     usedModel: finalResult.model,
     fallbackAttempted,
     priorContext,
+    scanCoverage: facts.scanCoverage,
   });
   const brief = {
     schema: SCHEMA_VERSION,
@@ -3528,7 +3692,10 @@ async function analyzeArchWithModel(
     fallbackReason: finalResult.fallbackReason,
     health,
     inspectedContext: tools ? tools.getInspectedContext() : [],
-    summary: finalResult.summary,
+    summary: {
+      ...finalResult.summary,
+      scanCoverageStatus: health.scanCoverage.status,
+    },
     stats: {
       changedFiles: facts.changedFiles.length,
       additions: facts.additions,
@@ -3723,6 +3890,7 @@ function encodeBriefPayload(brief) {
     inspectedContext: (brief.inspectedContext || []).slice(0, 20),
     summary: {
       oneLineIntent: String(brief.summary?.oneLineIntent || '').slice(0, 80),
+      scanCoverageStatus: brief.summary?.scanCoverageStatus,
       rootCauseAssessment: brief.summary?.rootCauseAssessment || 'unclear',
       rootCauseRationale: '',
       overallRisk: brief.summary?.overallRisk || 'MEDIUM',
@@ -3893,6 +4061,15 @@ function renderFiles(files) {
   return shown.join('<br>');
 }
 
+function formatScanReasons(coverage) {
+  return coverage.reasons
+    .map(
+      ({ reason, count, truncated }) =>
+        `${reason}=${count}${truncated ? '+' : ''}`,
+    )
+    .join(', ');
+}
+
 function renderArchBriefComment(brief) {
   const lines = [
     COMMENT_MARKER,
@@ -3952,6 +4129,16 @@ function renderArchBriefComment(brief) {
   if (brief.summary.rootCauseRationale) {
     lines.push(
       `> **根因说明**：${escapeCell(brief.summary.rootCauseRationale)}`,
+      '',
+    );
+  }
+
+  const scanCoverage = brief.health?.scanCoverage;
+  if (scanCoverage?.status === 'complete') {
+    lines.push('- **静态扫描覆盖**：完整', '');
+  } else if (scanCoverage?.status === 'incomplete') {
+    lines.push(
+      `- **静态扫描覆盖**：不完整（\`${escapeInlineCode(formatScanReasons(scanCoverage))}\`）`,
       '',
     );
   }
@@ -4279,6 +4466,11 @@ async function runCli(argv) {
   }
 
   const facts = extractArchFacts(prContext, { repoRoot });
+  if (facts.scanCoverage.status === 'incomplete') {
+    process.stderr.write(
+      `[pr-arch-brief] Static scan coverage incomplete: ${formatScanReasons(facts.scanCoverage)}\n`,
+    );
+  }
   const triggeredRules = selectTriggeredRules(facts);
   const brief = await analyzeArchWithModel(facts, triggeredRules, {
     repoRoot,
