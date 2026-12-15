@@ -16,19 +16,23 @@ import { createMarketDetailV2Route } from '../../../views/Market/MarketDetailV2/
 import { MarketHomeLoadingFallback } from '../../../views/Market/MarketHomeV2/components/MarketHomeLoadingFallback';
 import {
   getMarketCoveringScreenOptions,
-  getMarketScreenOptions,
+  getMarketDetailScreenOptions,
 } from '../../../views/Market/MarketTabLayout/marketTabLayoutState';
 import { RootTabLoadingFallback } from '../RootTabLoadingFallback';
 
 import { MarketDetailV2LoadingFallback } from './MarketDetailV2LoadingFallback';
 
-const MarketHome = LazyLoadRootTabPage(
-  () => import('../../../views/Market/MarketHome'),
-  createElement(RootTabLoadingFallback, {
-    tabRoute: ETabRoutes.Market,
-    mobileContentFallback: createElement(MarketHomeLoadingFallback),
-  }),
-);
+// On iPad the tab's layout shows the market home below these screens (see
+// MarketTabNavigatorLayout), so the home's own screen stays empty.
+const MarketHome = platformEnv.isNativeIOSPad
+  ? () => null
+  : LazyLoadRootTabPage(
+      () => import('../../../views/Market/MarketHome'),
+      createElement(RootTabLoadingFallback, {
+        tabRoute: ETabRoutes.Market,
+        mobileContentFallback: createElement(MarketHomeLoadingFallback),
+      }),
+    );
 
 const MarketDetail = LazyLoadPage(
   () => import('../../../views/Market/LegacyMarketDetailRoute'),
@@ -38,25 +42,28 @@ const MarketDetailV2 = createMarketDetailV2Route(
   createElement(MarketDetailV2LoadingFallback),
 );
 
-// Read when the stack opens a screen, so it follows the window at that moment.
-const marketScreenOptions = ({
-  route,
-}: {
+type IMarketScreenOptionsProps = {
   route: { key: string };
-}): IStackNavigationOptions =>
-  getMarketScreenOptions({
+  navigation: {
+    getState: () => { routes: { key: string; name: string }[] };
+  };
+};
+
+// Read whenever the stack renders, so they follow the window and the screens
+// below at that moment.
+const marketDetailScreenOptions = ({
+  route,
+  navigation,
+}: IMarketScreenOptionsProps): IStackNavigationOptions =>
+  getMarketDetailScreenOptions({
     isTwoColumn: getIsInPageTwoColumn(),
+    routes: navigation.getState().routes,
     routeKey: route.key,
   });
 const marketCoveringScreenOptions = ({
   route,
   navigation,
-}: {
-  route: { key: string };
-  navigation: {
-    getState: () => { routes: { key: string; name: string }[] };
-  };
-}): IStackNavigationOptions =>
+}: IMarketScreenOptionsProps): IStackNavigationOptions =>
   getMarketCoveringScreenOptions({
     isTwoColumn: getIsInPageTwoColumn(),
     routes: navigation.getState().routes,
@@ -67,12 +74,18 @@ const MarketBannerDetail = LazyLoadPage(
   () => import('../../../views/Market/MarketBannerDetail'),
 );
 
+// Empty on iPad, with the market home behind it.
+const marketHomeScreenOptions: IStackNavigationOptions | undefined =
+  platformEnv.isNativeIOSPad
+    ? { animation: 'none', contentStyle: { backgroundColor: 'transparent' } }
+    : undefined;
+
 export const marketRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     rewrite: '/',
     name: ETabMarketRoutes.TabMarket,
     headerShown: !platformEnv.isNative,
-    options: marketScreenOptions,
+    options: marketHomeScreenOptions,
     component: MarketHome,
   },
   {
@@ -84,21 +97,21 @@ export const marketRouters: ITabSubNavigatorConfig<any, any>[] = [
     name: ETabMarketRoutes.MarketDetailV2,
     component: MarketDetailV2,
     headerShown: !platformEnv.isNative,
-    options: marketScreenOptions,
+    options: marketDetailScreenOptions,
     rewrite: '/token/:network/:tokenAddress',
   },
   {
     name: ETabMarketRoutes.MarketStockDetail,
     component: MarketDetailV2,
     headerShown: !platformEnv.isNative,
-    options: marketScreenOptions,
+    options: marketDetailScreenOptions,
     rewrite: '/stock/:stockId',
   },
   {
     name: ETabMarketRoutes.MarketNativeDetail,
     component: MarketDetailV2,
     headerShown: !platformEnv.isNative,
-    options: marketScreenOptions,
+    options: marketDetailScreenOptions,
     rewrite: '/token/:network',
   },
   {

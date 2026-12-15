@@ -16,7 +16,7 @@ const COLUMNS_SETTLE_MS = 300;
 
 // Opening a banner page over a two-column detail, and closing it again, takes
 // the columns apart and puts them back. The native screens keep the last frame
-// on top while that happens (see getMarketScreenOptions), and this decides for
+// on top while that happens (see getMarketDetailScreenOptions), and this decides for
 // how long.
 export function useCoveredMarketDetail({
   detailKey,

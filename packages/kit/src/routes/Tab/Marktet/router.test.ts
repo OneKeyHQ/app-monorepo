@@ -64,50 +64,82 @@ describe('marketRouters MarketBannerDetail headerShown', () => {
   });
 });
 
-// The home too: it replaces a detail opened before the home was ever shown.
-const TWO_COLUMN_ROUTES = [
-  ETabMarketRoutes.TabMarket,
+const DETAIL_ROUTES = [
   ETabMarketRoutes.MarketDetailV2,
   ETabMarketRoutes.MarketStockDetail,
   ETabMarketRoutes.MarketNativeDetail,
 ];
 
-function resolveScreenOptions(isTwoColumn: boolean) {
-  const resolved: Record<string, unknown> = {};
+function resolveDetailOptions(routeName: string, isTwoColumn: boolean) {
+  let resolved: unknown;
   jest.isolateModules(() => {
     jest.doMock('@onekeyhq/components', () => ({
       getIsInPageTwoColumn: () => isTwoColumn,
     }));
     const { marketRouters } = require('./router') as typeof import('./router');
-    for (const routeName of TWO_COLUMN_ROUTES) {
-      const options = marketRouters.find(
-        (route) => route.name === routeName,
-      )?.options;
-      resolved[routeName] =
-        typeof options === 'function'
-          ? options({ route: {} as never, navigation: {} })
-          : options;
-    }
+    const options = marketRouters.find(
+      (route) => route.name === routeName,
+    )?.options;
+    const routes = [
+      { key: 'home', name: ETabMarketRoutes.TabMarket },
+      { key: 'detail', name: routeName },
+    ];
+    resolved =
+      typeof options === 'function'
+        ? options({
+            route: routes[1] as never,
+            navigation: { getState: () => ({ routes }) },
+          })
+        : options;
   });
   return resolved;
 }
 
-describe('marketRouters push animation', () => {
-  it.each(TWO_COLUMN_ROUTES)(
-    'opens %s without the push slide in the two-column window',
+describe('marketRouters detail push animation', () => {
+  it.each(DETAIL_ROUTES)(
+    'leaves sliding %s in beside the list to the tab layout',
     (routeName) => {
-      expect(resolveScreenOptions(true)[routeName]).toEqual({
+      expect(resolveDetailOptions(routeName, true)).toEqual({
         animation: 'none',
       });
     },
   );
 
-  it.each(TWO_COLUMN_ROUTES)(
-    'keeps the push slide for %s in one column',
+  it.each(DETAIL_ROUTES)(
+    'keeps the native push for %s in one column',
     (routeName) => {
-      expect(resolveScreenOptions(false)[routeName]).toEqual({});
+      expect(resolveDetailOptions(routeName, false)).toEqual({});
     },
   );
+});
+
+it.each([
+  {
+    name: 'lets the list below show through on iPad',
+    env: { isNative: true, isNativeIOSPad: true },
+    expected: {
+      animation: 'none',
+      contentStyle: { backgroundColor: 'transparent' },
+    },
+  },
+  {
+    name: 'keeps the default options elsewhere',
+    env: { isNative: true, isNativeIOSPad: false },
+    expected: undefined,
+  },
+])('TabMarket $name', ({ env, expected }) => {
+  let options: unknown;
+  jest.isolateModules(() => {
+    jest.doMock('@onekeyhq/shared/src/platformEnv', () => ({
+      __esModule: true,
+      default: env,
+    }));
+    const { marketRouters } = require('./router') as typeof import('./router');
+    options = marketRouters.find(
+      (route) => route.name === ETabMarketRoutes.TabMarket,
+    )?.options;
+  });
+  expect(options).toEqual(expected);
 });
 
 it.each([

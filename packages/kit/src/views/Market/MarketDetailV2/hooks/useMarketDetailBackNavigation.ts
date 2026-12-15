@@ -13,6 +13,7 @@ import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
+import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
 import {
   isInitialSectionConsumed,
   isSwapStockTripEnded,
@@ -107,8 +108,9 @@ export function useMarketDetailBackNavigation() {
   const route = useRoute();
   const params = route.params as { from?: EEnterWay } | undefined;
   const isTabletDetailView = useSplitSubView();
+  const { closePage } = useMarketTwoColumn();
 
-  const handleBackPress = useCallback(() => {
+  const goBack = useCallback(() => {
     const state = reactNavigation.getState();
     const from =
       params?.from === EEnterWay.SwapStock && isSwapStockTripEnded(route.key)
@@ -161,6 +163,17 @@ export function useMarketDetailBackNavigation() {
       }),
     );
   }, [params, route.key, reactNavigation, navigation, isTabletDetailView]);
+
+  const handleBackPress = useCallback(() => {
+    // Returning to Swap leaves the tab at once, so nothing slides here.
+    const isReturningToSwap =
+      params?.from === EEnterWay.SwapStock && !isSwapStockTripEnded(route.key);
+    if (closePage && !isReturningToSwap) {
+      closePage(goBack);
+      return;
+    }
+    goBack();
+  }, [closePage, goBack, params, route.key]);
 
   return { handleBackPress };
 }

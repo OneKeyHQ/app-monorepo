@@ -20,6 +20,9 @@ export type IMarketTwoColumnContext = {
   setChartFullscreen: (value: boolean) => void;
   // Set while the detail can go full screen: lets its footer move with it.
   detailMotion?: IMarketDetailMotion;
+  // Set while going back leads to the market home: slides the page out, then
+  // has `leave` close it.
+  closePage?: (leave: () => void) => void;
 };
 
 const noop = () => {};

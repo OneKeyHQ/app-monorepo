@@ -60,6 +60,7 @@ import {
   buildMarketStockFullUrlV2,
 } from '../../../marketUtils';
 import { EModalMarketRoutes } from '../../../router/types';
+import { buildMarketHeaderBackItem } from '../../../utils/marketHeaderBackItem';
 import { useStockDetail } from '../../hooks/StockDetailContext';
 import { useMarketDetailBackNavigation } from '../../hooks/useMarketDetailBackNavigation';
 import { useMarketDetailHeaderDisplayData } from '../../hooks/useMarketDetailDisplayData';
@@ -559,20 +560,13 @@ export function MarketDetailHeader({
   // Drive the back button through useMarketDetailBackNavigation so the
   // detail-specific routing (Search → Discovery, single-route stacks
   // resetting to Market home, split-view pop, SwapPro return) keeps
-  // working under iOS 26's native bar. Keep this as a native bar item so
-  // UIKit does not expose a React custom-view frame during pop transitions.
+  // working under iOS 26's native bar.
   const buildNativeHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
-      {
-        type: 'button',
+      buildMarketHeaderBackItem({
         label: intl.formatMessage({ id: ETranslations.global_back }),
-        accessibilityLabel: intl.formatMessage({
-          id: ETranslations.global_back,
-        }),
-        icon: { type: 'sfSymbol', name: 'chevron.backward' },
-        identifier: 'market-detail-back',
         onPress: handleBackPress,
-      },
+      }),
       ...(isTitleInLeftItem
         ? [
             {

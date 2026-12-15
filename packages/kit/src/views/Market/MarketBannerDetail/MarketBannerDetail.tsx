@@ -66,6 +66,7 @@ import {
   COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS,
   MARKET_FIXED_24H_RANGE,
 } from '../MarketHomeV2/utils';
+import { useMarketTwoColumn } from '../MarketTabLayout/MarketTwoColumnContext';
 import { MarketWatchListProviderMirrorV2 } from '../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../testIDs';
 import {
@@ -73,6 +74,7 @@ import {
   isMarketMixedBanner,
   isMarketStockPerpsBanner,
 } from '../utils/marketBannerUtils';
+import { buildMarketHeaderBackItem } from '../utils/marketHeaderBackItem';
 
 import { BannerDetailStockFlatList } from './BannerDetailStockFlatList';
 import { BannerDetailStockTable } from './BannerDetailStockTable';
@@ -149,6 +151,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   const intl = useIntl();
   const toDetailPage = useToDetailPage({ from: EEnterWay.BannerList });
   const { handleBackPress } = useMarketDetailBackNavigation();
+  const { closePage } = useMarketTwoColumn();
   const { top } = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const isModalPage = useIsModalPage();
@@ -198,6 +201,16 @@ function MarketBannerDetailContent({ title }: { title: string }) {
       ? COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS
       : ([...COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS, 'turnover'] as const);
   }, [listResult.data, useStockColumns]);
+
+  const buildNativeHeaderLeftItems = useCallback(
+    () => [
+      buildMarketHeaderBackItem({
+        label: intl.formatMessage({ id: ETranslations.global_back }),
+        onPress: handleBackPress,
+      }),
+    ],
+    [handleBackPress, intl],
+  );
 
   const renderHeaderLeft = useCallback(
     () => <NavBackButton onPress={handleBackPress} />,
@@ -288,7 +301,17 @@ function MarketBannerDetailContent({ title }: { title: string }) {
     // Notification icon is intentionally omitted — it belongs to the
     // tab-level chrome (Market tab home), not to a banner detail page.
     if (platformEnv.isNativeIOS26Plus) {
-      return <Page.Header headerShown headerTitle={renderHeaderTitle} />;
+      return (
+        <Page.Header
+          headerShown
+          headerTitle={renderHeaderTitle}
+          // On iPad the page slides off the market home before it is closed,
+          // which the system back button would do right away.
+          unstable_headerLeftItems={
+            closePage ? buildNativeHeaderLeftItems : undefined
+          }
+        />
+      );
     }
     return <Page.Header headerShown={false} />;
   }, [
@@ -297,6 +320,8 @@ function MarketBannerDetailContent({ title }: { title: string }) {
     renderHeaderLeft,
     renderNotificationButton,
     renderHeaderTitle,
+    closePage,
+    buildNativeHeaderLeftItems,
   ]);
 
   const renderTitleSection = useMemo(() => {

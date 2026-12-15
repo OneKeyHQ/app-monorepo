@@ -4,11 +4,12 @@ import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
   getMarketCoveringScreenOptions,
-  getMarketScreenOptions,
+  getMarketDetailScreenOptions,
   getMarketSideListWidth,
   getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
-  isSwitchingMarketColumns,
+  isLeavingMarketColumns,
+  isOpenOverMarketHome,
   keepTopDetailOnly,
   marketCoveredDetailStore,
   marketSelectedRowKeyStore,
@@ -179,37 +180,64 @@ describe('getMarketTwoColumnLayout', () => {
   });
 });
 
-describe('getMarketScreenOptions', () => {
-  it('opens a detail straight into the right column', () => {
-    expect(getMarketScreenOptions({ isTwoColumn: true })).toEqual({
-      animation: 'none',
-    });
+const home = { key: 'home', name: ETabMarketRoutes.TabMarket };
+const detail = { key: 'detail', name: ETabMarketRoutes.MarketDetailV2 };
+const other = { key: 'other', name: ETabMarketRoutes.MarketDetailV2 };
+const banner = { key: 'banner', name: ETabMarketRoutes.MarketBannerDetail };
+
+describe('getMarketDetailScreenOptions', () => {
+  it.each([
+    { from: 'the market home', routes: [home, detail] },
+    { from: 'another tab', routes: [detail] },
+    { from: 'another detail', routes: [home, other, detail] },
+  ])('leaves the motion to the columns from $from', ({ routes }) => {
+    expect(
+      getMarketDetailScreenOptions({
+        isTwoColumn: true,
+        routes,
+        routeKey: detail.key,
+      }),
+    ).toEqual({ animation: 'none' });
   });
 
-  it('keeps the push animation outside the two-column window', () => {
-    expect(getMarketScreenOptions({ isTwoColumn: false })).toEqual({});
+  it.each([
+    { from: 'the home in one column', isTwoColumn: false, routes: [home] },
+    { from: 'a banner page', isTwoColumn: true, routes: [home, banner] },
+    {
+      from: 'a banner page above the two columns',
+      isTwoColumn: true,
+      routes: [home, other, banner],
+    },
+  ])('keeps the push slide from $from', ({ isTwoColumn, routes }) => {
+    expect(
+      getMarketDetailScreenOptions({
+        isTwoColumn,
+        routes: [...routes, detail],
+        routeKey: detail.key,
+      }),
+    ).toEqual({});
   });
 
   it('keeps the page above on screen until the detail below it is laid out', () => {
-    marketCoveredDetailStore.set('detail');
+    marketCoveredDetailStore.set(detail.key);
     const getOptions = (routeKey: string, isTwoColumn = true) =>
-      getMarketScreenOptions({ isTwoColumn, routeKey });
-    expect(getOptions('detail')).toEqual({
+      getMarketDetailScreenOptions({
+        isTwoColumn,
+        routes: [home, { ...detail, key: routeKey }],
+        routeKey,
+      });
+    expect(getOptions(detail.key)).toEqual({
       animation: 'none',
       contentReady: false,
     });
-    expect(getOptions('other')).toEqual({ animation: 'none' });
-    expect(getOptions('detail', false)).toEqual({});
+    expect(getOptions(other.key)).toEqual({ animation: 'none' });
+    expect(getOptions(detail.key, false)).toEqual({});
     marketCoveredDetailStore.set(undefined);
-    expect(getOptions('detail')).toEqual({ animation: 'none' });
+    expect(getOptions(detail.key)).toEqual({ animation: 'none' });
   });
 });
 
 describe('getMarketCoveringScreenOptions', () => {
-  const home = { key: 'home', name: ETabMarketRoutes.TabMarket };
-  const detail = { key: 'detail', name: ETabMarketRoutes.MarketDetailV2 };
-  const banner = { key: 'banner', name: ETabMarketRoutes.MarketBannerDetail };
-
   it('holds the two columns on screen until the page above them shows', () => {
     expect(
       getMarketCoveringScreenOptions({
@@ -238,49 +266,59 @@ describe('getMarketCoveringScreenOptions', () => {
   });
 });
 
-describe('isSwitchingMarketColumns', () => {
-  const home = {
-    key: 'home',
-    name: ETabMarketRoutes.TabMarket,
-    isTwoColumnDetail: false,
-  };
-  const detail = {
-    key: 'detail',
-    name: ETabMarketRoutes.MarketDetailV2,
-    isTwoColumnDetail: true,
-  };
-
-  it('hides the wide table that a detail is about to replace', () => {
-    expect(isSwitchingMarketColumns(home, detail)).toBe(true);
-  });
-
-  it('hides the detail that the wide table is about to replace', () => {
-    expect(isSwitchingMarketColumns(detail, home)).toBe(true);
-  });
-
-  it('swaps details in the right column without hiding it', () => {
-    expect(isSwitchingMarketColumns(detail, { ...detail, key: 'other' })).toBe(
-      false,
-    );
-  });
-
-  it('stays visible while the device rotates over the same detail', () => {
+describe('isOpenOverMarketHome', () => {
+  it.each([
+    { page: 'a detail', routes: [home, detail] },
+    { page: 'a topic page', routes: [home, banner] },
+    { page: 'a detail opened from another tab', routes: [detail] },
+  ])('goes back to the home from $page', ({ routes }) => {
     expect(
-      isSwitchingMarketColumns({ ...detail, isTwoColumnDetail: false }, detail),
+      isOpenOverMarketHome(
+        routes.map(({ name }) => name),
+        routes.length - 1,
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    { page: 'the home itself', routes: [home] },
+    { page: 'a detail over a topic page', routes: [home, banner, detail] },
+    { page: 'a topic page over a detail', routes: [home, detail, banner] },
+  ])('does not go back to the home from $page', ({ routes }) => {
+    expect(
+      isOpenOverMarketHome(
+        routes.map(({ name }) => name),
+        routes.length - 1,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('isLeavingMarketColumns', () => {
+  const shownHome = { ...home, isTwoColumnDetail: false };
+  const shownDetail = { ...detail, isTwoColumnDetail: true };
+
+  it('hides the closed detail until the home has taken its place', () => {
+    expect(isLeavingMarketColumns(shownDetail, shownHome)).toBe(true);
+  });
+
+  it('shows a detail that slides in beside the list', () => {
+    expect(isLeavingMarketColumns(shownHome, shownDetail)).toBe(false);
+  });
+
+  it('keeps the slide of a one-column detail back to the home', () => {
+    expect(
+      isLeavingMarketColumns(
+        { ...shownDetail, isTwoColumnDetail: false },
+        shownHome,
+      ),
     ).toBe(false);
   });
 
-  it('keeps the slide between the home and a detail in one column', () => {
+  it('keeps the detail below a banner page on screen', () => {
     expect(
-      isSwitchingMarketColumns(home, { ...detail, isTwoColumnDetail: false }),
-    ).toBe(false);
-  });
-
-  it('keeps the slide of a banner page opened over a detail', () => {
-    expect(
-      isSwitchingMarketColumns(detail, {
-        key: 'banner',
-        name: ETabMarketRoutes.MarketBannerDetail,
+      isLeavingMarketColumns(shownDetail, {
+        ...banner,
         isTwoColumnDetail: false,
       }),
     ).toBe(false);
@@ -288,7 +326,6 @@ describe('isSwitchingMarketColumns', () => {
 });
 
 describe('keepTopDetailOnly', () => {
-  const home = { key: 'home', name: ETabMarketRoutes.TabMarket };
   const apple = { key: 'apple', name: ETabMarketRoutes.MarketStockDetail };
   const btc = { key: 'btc', name: ETabMarketRoutes.MarketDetailV2 };
 

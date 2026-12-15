@@ -1,0 +1,247 @@
+/** @jest-environment jsdom */
+
+import { act, renderHook } from '@testing-library/react';
+
+import { useScreensSlide } from './useScreensSlide';
+
+type IFrame = { timeSincePreviousFrame: number | null };
+
+const mockShared: { value: unknown }[] = [];
+let mockReducedMotion = false;
+let mockFrame: (frame: IFrame) => void = () => undefined;
+let mockIsRunning = false;
+// The list's width on screen. Null until the view is there.
+let mockListOnScreen: { width: number } | null = null;
+
+jest.mock('react-native-reanimated', () => {
+  const { useRef } = jest.requireActual<typeof import('react')>('react');
+  const setActive = (isActive: boolean) => {
+    mockIsRunning = isActive;
+  };
+  return {
+    Easing: { bezierFn: () => (progress: number) => progress },
+    measure: () => mockListOnScreen,
+    runOnJS: (callback: (...args: unknown[]) => void) => callback,
+    useAnimatedRef: () => ({ current: null }),
+    // Read at any time, as the UI thread does.
+    useAnimatedStyle: (style: () => unknown) => style,
+    useFrameCallback: (callback: (frame: IFrame) => void) => {
+      mockFrame = callback;
+      return { setActive };
+    },
+    useReducedMotion: () => mockReducedMotion,
+    useSharedValue: (initial: unknown) => {
+      const ref = useRef<{ value: unknown } | undefined>(undefined);
+      if (!ref.current) {
+        ref.current = { value: initial };
+        mockShared.push(ref.current);
+      }
+      return ref.current;
+    },
+  };
+});
+
+const WINDOW_WIDTH = 1200;
+const COLUMN_WIDTH = 600;
+
+type IProps = Parameters<typeof useScreensSlide>[0];
+
+const landscapeHome: IProps = {
+  pageKey: undefined,
+  isTwoColumn: true,
+  hasColumns: false,
+  detailWidth: COLUMN_WIDTH,
+  windowWidth: WINDOW_WIDTH,
+};
+const landscapeDetail: IProps = {
+  ...landscapeHome,
+  pageKey: 'detail',
+  hasColumns: true,
+};
+const landscapeTopic: IProps = { ...landscapeHome, pageKey: 'topic' };
+const portraitHome: IProps = {
+  pageKey: undefined,
+  isTwoColumn: false,
+  hasColumns: false,
+  detailWidth: 0,
+  windowWidth: 800,
+};
+const portraitDetail: IProps = { ...portraitHome, pageKey: 'detail' };
+
+function setup(initialProps: IProps) {
+  const hook = renderHook(useScreensSlide, { initialProps });
+  const runFrame = () =>
+    act(() => {
+      if (mockIsRunning) mockFrame({ timeSincePreviousFrame: 16 });
+    });
+  const read = (style: unknown) =>
+    (style as () => Record<string, unknown>)() as {
+      width: number;
+      transform: { translateX: number }[];
+    };
+  return {
+    ...hook,
+    runFrame,
+    runToEnd: () => {
+      for (let i = 0; i < 100; i += 1) runFrame();
+    },
+    getListWidth: () => read(hook.result.current.listStyle).width,
+    getOffset: () =>
+      read(hook.result.current.screensStyle).transform[0].translateX,
+  };
+}
+
+beforeEach(() => {
+  mockShared.length = 0;
+  mockReducedMotion = false;
+  mockIsRunning = false;
+  mockListOnScreen = null;
+});
+
+describe('useScreensSlide', () => {
+  it('keeps the list full width on the market home', () => {
+    const { getListWidth, getOffset } = setup(landscapeHome);
+    expect(getListWidth()).toBe(WINDOW_WIDTH);
+    expect(getOffset()).toBe(WINDOW_WIDTH);
+  });
+
+  it('slides a detail in beside the list, which gives way with it', () => {
+    const { rerender, runFrame, runToEnd, getListWidth, getOffset } =
+      setup(landscapeHome);
+    rerender(landscapeDetail);
+    expect(getOffset()).toBe(COLUMN_WIDTH);
+    runFrame();
+    expect(getOffset()).toBeLessThan(COLUMN_WIDTH);
+    expect(getOffset()).toBeGreaterThan(0);
+    // The detail's left edge stays on the list's right one.
+    expect(COLUMN_WIDTH + getOffset()).toBe(getListWidth());
+    runToEnd();
+    expect(getOffset()).toBe(0);
+    expect(getListWidth()).toBe(COLUMN_WIDTH);
+  });
+
+  it('waits for the screen to catch up instead of jumping ahead', () => {
+    const { rerender, runFrame, getListWidth } = setup(landscapeHome);
+    mockListOnScreen = { width: WINDOW_WIDTH };
+    rerender(landscapeDetail);
+    runFrame();
+    const firstStep = getListWidth();
+    expect(firstStep).toBeLessThan(WINDOW_WIDTH);
+    for (let i = 0; i < 10; i += 1) runFrame();
+    expect(getListWidth()).toBe(firstStep);
+    mockListOnScreen = { width: firstStep };
+    runFrame();
+    expect(getListWidth()).toBeLessThan(firstStep);
+  });
+
+  it('finishes even if the screen never reports the new width', () => {
+    const { rerender, runFrame, getListWidth } = setup(landscapeHome);
+    mockListOnScreen = { width: WINDOW_WIDTH };
+    rerender(landscapeDetail);
+    for (let i = 0; i < 400; i += 1) runFrame();
+    expect(getListWidth()).toBe(COLUMN_WIDTH);
+  });
+
+  it.each([
+    { name: 'a page in portrait', from: portraitHome, to: portraitDetail },
+    { name: 'a topic page', from: landscapeHome, to: landscapeTopic },
+  ])('leaves opening $name to the native stack', ({ from, to }) => {
+    const { rerender, getListWidth, getOffset } = setup(from);
+    rerender(to);
+    expect(getOffset()).toBe(0);
+    expect(getListWidth()).toBe(from.windowWidth);
+    expect(mockIsRunning).toBe(false);
+  });
+
+  it('starts in place with a detail opened from another tab', () => {
+    const { getListWidth, getOffset } = setup(landscapeDetail);
+    expect(getOffset()).toBe(0);
+    expect(getListWidth()).toBe(COLUMN_WIDTH);
+  });
+
+  it.each([
+    { name: 'the detail', page: landscapeDetail, width: COLUMN_WIDTH },
+    { name: 'a topic page', page: landscapeTopic, width: WINDOW_WIDTH },
+    { name: 'a portrait page', page: portraitDetail, width: 800 },
+  ])('slides $name out before it is closed', ({ page, width }) => {
+    const { result, runFrame, runToEnd, getListWidth, getOffset } = setup(page);
+    const leave = jest.fn();
+    act(() => result.current.closePage(leave));
+    runFrame();
+    expect(result.current.isClosing).toBe(true);
+    expect(getOffset()).toBeGreaterThan(0);
+    expect(leave).not.toHaveBeenCalled();
+    runToEnd();
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(getOffset()).toBe(width);
+    expect(getListWidth()).toBe(page.windowWidth);
+  });
+
+  it('closes once for a second tap on the back button', () => {
+    const { result, runToEnd } = setup(landscapeDetail);
+    const leave = jest.fn();
+    const leaveAgain = jest.fn();
+    act(() => result.current.closePage(leave));
+    act(() => result.current.closePage(leaveAgain));
+    runToEnd();
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(leaveAgain).not.toHaveBeenCalled();
+  });
+
+  it('stays open for another page that arrives on the way out', () => {
+    const { result, rerender, runFrame, runToEnd, getOffset } =
+      setup(landscapeDetail);
+    const leave = jest.fn();
+    act(() => result.current.closePage(leave));
+    runFrame();
+    rerender({ ...landscapeDetail, pageKey: 'other' });
+    expect(result.current.isClosing).toBe(false);
+    runToEnd();
+    expect(leave).not.toHaveBeenCalled();
+    expect(getOffset()).toBe(0);
+  });
+
+  it('comes back for another row tapped on the way out', () => {
+    const { result, rerender, runFrame, runToEnd, getOffset } = setup({
+      ...landscapeDetail,
+      rowKey: 'btc',
+    });
+    const leave = jest.fn();
+    act(() => result.current.closePage(leave));
+    runFrame();
+    // The list reuses the detail's screen, so the page stays the same.
+    rerender({ ...landscapeDetail, rowKey: 'eth' });
+    expect(result.current.isClosing).toBe(false);
+    runToEnd();
+    expect(leave).not.toHaveBeenCalled();
+    expect(getOffset()).toBe(0);
+  });
+
+  it('closes at once when the device is turned on the way out', () => {
+    const { result, rerender, runFrame } = setup(landscapeDetail);
+    const leave = jest.fn();
+    act(() => result.current.closePage(leave));
+    runFrame();
+    rerender(portraitDetail);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a page in place while the device is turned', () => {
+    const { rerender, getListWidth, getOffset } = setup(portraitDetail);
+    rerender(landscapeDetail);
+    expect(getOffset()).toBe(0);
+    expect(getListWidth()).toBe(COLUMN_WIDTH);
+    expect(mockIsRunning).toBe(false);
+  });
+
+  it('opens and closes at once with reduced motion', () => {
+    mockReducedMotion = true;
+    const { result, rerender, getOffset } = setup(landscapeHome);
+    rerender(landscapeDetail);
+    expect(getOffset()).toBe(0);
+    const leave = jest.fn();
+    act(() => result.current.closePage(leave));
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(mockIsRunning).toBe(false);
+  });
+});

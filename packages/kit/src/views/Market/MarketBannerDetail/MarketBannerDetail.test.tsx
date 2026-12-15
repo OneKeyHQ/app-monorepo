@@ -28,6 +28,11 @@ let mockIsOverlayPage = false;
 let mockIsModalPage = false;
 let mockIsNativeIOS26Plus = false;
 let mockIsNativeIOSPad = false;
+let mockClosePage: (() => void) | undefined;
+let mockHeaderProps: {
+  unstable_headerLeftItems?: () => { onPress?: () => void }[];
+} = {};
+const mockHandleBackPress = jest.fn();
 let mockHeaderHeight = 74;
 let mockEstimatedHeaderHeight = 64;
 let mockSafeAreaTop = 0;
@@ -136,7 +141,10 @@ jest.mock('@onekeyhq/components', () => {
         name,
       ),
     Page: Object.assign(Container, {
-      Header: () => null,
+      Header: (props: typeof mockHeaderProps) => {
+        mockHeaderProps = props;
+        return null;
+      },
       Body: ({
         children,
         opacity,
@@ -201,7 +209,12 @@ jest.mock('../../../components/TabPageHeader', () => ({
   TabPageHeader: () => null,
 }));
 jest.mock('../MarketDetailV2/hooks/useMarketDetailBackNavigation', () => ({
-  useMarketDetailBackNavigation: () => ({ handleBackPress: jest.fn() }),
+  useMarketDetailBackNavigation: () => ({
+    handleBackPress: mockHandleBackPress,
+  }),
+}));
+jest.mock('../MarketTabLayout/MarketTwoColumnContext', () => ({
+  useMarketTwoColumn: () => ({ closePage: mockClosePage }),
 }));
 jest.mock(
   '../MarketHomeV2/components/MarketTokenList/hooks/useToMarketDetailPage',
@@ -339,6 +352,9 @@ beforeEach(() => {
   mockIsModalPage = false;
   mockIsNativeIOS26Plus = false;
   mockIsNativeIOSPad = false;
+  mockClosePage = undefined;
+  mockHeaderProps = {};
+  mockHandleBackPress.mockClear();
   mockSetOptions.mockClear();
   mockHeaderHeight = 74;
   mockEstimatedHeaderHeight = 64;
@@ -443,6 +459,19 @@ it.each([
     }
   },
 );
+
+it('takes the iOS 26 back button over only where the page slides out itself', () => {
+  mockIsNative = true;
+  mockIsWeb = false;
+  mockIsNativeIOS26Plus = true;
+  const { rerender } = render(<MarketBannerDetail />);
+  expect(mockHeaderProps.unstable_headerLeftItems).toBeUndefined();
+
+  mockClosePage = jest.fn();
+  rerender(<MarketBannerDetail />);
+  mockHeaderProps.unstable_headerLeftItems?.()[0].onPress?.();
+  expect(mockHandleBackPress).toHaveBeenCalledTimes(1);
+});
 
 it('keeps the safe-area top inset and immediate visibility on non-iOS 26 native', () => {
   mockIsNative = true;

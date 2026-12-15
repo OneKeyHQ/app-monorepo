@@ -6,6 +6,7 @@ import type { CSSProperties, PropsWithChildren, ReactElement } from 'react';
 import { act, render } from '@testing-library/react';
 
 import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/MarketListWidthContext';
 import { useSimpleMarketFavorites } from '@onekeyhq/kit/src/views/Perp/components/Simple/useSimpleMarketFavorites';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -1289,6 +1290,38 @@ describe('native market listing favorites', () => {
     expect(mockNativeListMounts).toBe(mountCount + 1);
     mockStockItems = previousItems;
   });
+});
+
+it('keeps the columns of the width it will settle at while its width moves', () => {
+  const previousItems = mockStockItems;
+  const itemWithVolume = { ...mockStockItems[0], volume24h: '1000' };
+  mockStockItems = [itemWithVolume];
+  const onColumnModeChange = jest.fn();
+  const renderAt = (settledWidth: number) => (
+    <MarketListWidthContext.Provider value={settledWidth}>
+      <MobileMarketNativeStockList
+        selectedCategoryId="all"
+        listContainerProps={{ paddingBottom: 20 }}
+        onColumnModeChange={onColumnModeChange}
+      />
+    </MarketListWidthContext.Provider>
+  );
+  const metricCount = () =>
+    (mockNativeSnapshot?.rows[0] as { metrics?: readonly unknown[] }).metrics
+      ?.length;
+  const { rerender } = render(renderAt(1372));
+  expect(metricCount()).toBe(3);
+  rerender(renderAt(686));
+  [1200, 900, 686].forEach((width) => {
+    act(() => {
+      mockNativeLayout?.({
+        nativeEvent: { layout: { width } },
+      } as LayoutChangeEvent);
+    });
+    expect(metricCount()).toBeUndefined();
+    expect(onColumnModeChange).toHaveBeenLastCalledWith('compact');
+  });
+  mockStockItems = previousItems;
 });
 
 describe('native listing favorite menus', () => {

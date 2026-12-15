@@ -20,6 +20,7 @@ const mockPop = jest.fn();
 const mockDispatch = jest.fn();
 const ROUTE_KEY = 'market-stock-detail-1';
 let mockTabFocusCallback: ((isFocus: boolean) => void) | undefined;
+let mockClosePage: jest.Mock | undefined;
 
 jest.mock('@react-navigation/native', () => ({
   CommonActions: {
@@ -56,6 +57,9 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
     popToTop: jest.fn(),
   }),
 }));
+jest.mock('../../MarketTabLayout/MarketTwoColumnContext', () => ({
+  useMarketTwoColumn: () => ({ closePage: mockClosePage }),
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false },
@@ -79,6 +83,34 @@ describe('useMarketDetailBackNavigation from Swap view full data', () => {
     const { result } = renderHook(() => useMarketDetailBackNavigation());
     result.current.handleBackPress();
     expect(mockSwitchTab).not.toHaveBeenCalledWith(ETabRoutes.Swap);
+  });
+});
+
+describe('useMarketDetailBackNavigation over the iPad market home', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockClosePage = jest.fn();
+    setSwapStockTripEnded(ROUTE_KEY, false);
+  });
+  afterEach(() => {
+    mockClosePage = undefined;
+  });
+
+  it('leaves once the page has slid out', () => {
+    setSwapStockTripEnded(ROUTE_KEY, true);
+    const { result } = renderHook(() => useMarketDetailBackNavigation());
+    result.current.handleBackPress();
+    expect(mockDispatch).not.toHaveBeenCalled();
+    const leave = mockClosePage?.mock.calls[0][0] as () => void;
+    leave();
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns to Swap without sliding', () => {
+    const { result } = renderHook(() => useMarketDetailBackNavigation());
+    result.current.handleBackPress();
+    expect(mockClosePage).not.toHaveBeenCalled();
+    expect(mockSwitchTab).toHaveBeenCalledWith(ETabRoutes.Swap);
   });
 });
 

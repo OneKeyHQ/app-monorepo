@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import type { ReactElement, RefObject } from 'react';
 
 import { NativeList } from '@onekeyfe/react-native-native-list';
@@ -23,6 +23,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 
+import { MarketListWidthContext } from './MarketListWidthContext';
 import {
   buildMarketNativeRowPatches,
   buildMarketNativeSnapshot,
@@ -194,10 +195,11 @@ export function NativeMarketList({
         : basePresentation,
     [backgroundColor, basePresentation],
   );
-  const [listWidth, setListWidth] = useState(0);
+  const settledWidth = useContext(MarketListWidthContext);
+  const [measuredWidth, setMeasuredWidth] = useState(0);
   const hasLeadingAction = rows.some((row) => Boolean(row.leadingAction));
   const columnMode = platformEnv.isNative
-    ? resolveMarketColumnMode(listWidth, hasLeadingAction)
+    ? resolveMarketColumnMode(settledWidth ?? measuredWidth, hasLeadingAction)
     : 'compact';
   const reconfigureQuotes = platformEnv.isNativeIOS && columnMode === 'compact';
   // iOS invalidates the entire list's action anchor when any row reconfigures.
@@ -259,10 +261,12 @@ export function NativeMarketList({
   const onListLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const width = event.nativeEvent.layout.width;
-      setListWidth(width);
-      onColumnModeChange?.(resolveMarketColumnMode(width, hasLeadingAction));
+      if (settledWidth === undefined) setMeasuredWidth(width);
+      onColumnModeChange?.(
+        resolveMarketColumnMode(settledWidth ?? width, hasLeadingAction),
+      );
     },
-    [hasLeadingAction, onColumnModeChange],
+    [hasLeadingAction, onColumnModeChange, settledWidth],
   );
   const structuralIdentity = `${rows.map((row) => row.key).join('|')}:${
     loading && rows.length === 0

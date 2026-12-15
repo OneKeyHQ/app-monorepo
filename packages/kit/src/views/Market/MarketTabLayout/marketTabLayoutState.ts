@@ -80,22 +80,49 @@ export const marketCoveredDetailStore = {
   },
 };
 
-// In the two-column window the market home and a detail replace each other at
-// once. A slide would run over the whole width first, as if the detail opened
-// full screen before taking the right column.
+type IMarketScreenOptionsParams = {
+  isTwoColumn: boolean;
+  routes: { key: string; name: string }[];
+  routeKey: string;
+};
+
+function getTwoColumnDetailIndex({
+  isTwoColumn,
+  routes,
+  index,
+}: {
+  isTwoColumn: boolean;
+  routes: { name: string }[];
+  index: number;
+}) {
+  return getMarketTwoColumnLayout({
+    isTwoColumn,
+    routeNames: routes.map((route) => route.name),
+    index,
+    isFullscreen: false,
+    isChartFullscreen: false,
+  }).detailIndex;
+}
+
+// A detail beside the list comes in and goes out with its column (see
+// useScreensSlide), and one that replaces it there shows at once.
 //
 // `contentReady: false` has the native screen keep the last frame on top from
 // when it appears until the option is lifted. The system back button and the
 // edge swipe close a banner page before JS can lay out the columns below it.
-export function getMarketScreenOptions({
+export function getMarketDetailScreenOptions({
   isTwoColumn,
+  routes,
   routeKey,
-}: {
-  isTwoColumn: boolean;
-  routeKey?: string;
-}): IStackNavigationOptions {
-  if (!isTwoColumn) return {};
-  return routeKey && routeKey === coveredDetailKey
+}: IMarketScreenOptionsParams): IStackNavigationOptions {
+  const index = routes.findIndex((route) => route.key === routeKey);
+  if (
+    index === -1 ||
+    getTwoColumnDetailIndex({ isTwoColumn, routes, index }) !== index
+  ) {
+    return {};
+  }
+  return routeKey === coveredDetailKey
     ? { animation: 'none', contentReady: false }
     : { animation: 'none' };
 }
@@ -107,19 +134,23 @@ export function getMarketCoveringScreenOptions({
   isTwoColumn,
   routes,
   routeKey,
-}: {
-  isTwoColumn: boolean;
-  routes: { key: string; name: string }[];
-  routeKey: string;
-}): IStackNavigationOptions {
-  const { detailIndex } = getMarketTwoColumnLayout({
-    isTwoColumn,
-    routeNames: routes.map((route) => route.name),
-    index: routes.findIndex((route) => route.key === routeKey),
-    isFullscreen: false,
-    isChartFullscreen: false,
-  });
-  return detailIndex === -1 ? {} : { animation: 'none', contentReady: false };
+}: IMarketScreenOptionsParams): IStackNavigationOptions {
+  const index = routes.findIndex((route) => route.key === routeKey);
+  return getTwoColumnDetailIndex({ isTwoColumn, routes, index }) === -1
+    ? {}
+    : { animation: 'none', contentReady: false };
+}
+
+// Whether closing the page on top shows the market home: the home is the
+// screen below it, or takes its place when it was never shown.
+export function isOpenOverMarketHome(
+  routeNames: string[],
+  index: number,
+): boolean {
+  return (
+    routeNames[index] !== ETabMarketRoutes.TabMarket &&
+    (index === 0 || routeNames[index - 1] === ETabMarketRoutes.TabMarket)
+  );
 }
 
 export type IMarketShownScreen = {
@@ -128,18 +159,13 @@ export type IMarketShownScreen = {
   isTwoColumnDetail: boolean;
 };
 
-// Whether the columns already changed for the next screen while the native
-// stack still shows the last one, which would be squeezed into the right
-// column or stretched over the whole width until it is replaced.
-export function isSwitchingMarketColumns(
+// Whether the detail is closed but the native stack still shows it, stretched
+// over the whole width its screens have again.
+export function isLeavingMarketColumns(
   shown: IMarketShownScreen,
   next: IMarketShownScreen,
 ): boolean {
-  return (
-    shown.key !== next.key &&
-    shown.isTwoColumnDetail !== next.isTwoColumnDetail &&
-    [shown.name, next.name].includes(ETabMarketRoutes.TabMarket)
-  );
+  return shown.isTwoColumnDetail && next.name === ETabMarketRoutes.TabMarket;
 }
 
 // The row of the detail on the right, highlighted in the list on the left.

@@ -5,9 +5,12 @@ import { act, isInaccessible, render } from '@testing-library/react';
 
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 import type { IMarketSpotCategory } from '@onekeyhq/shared/types/marketV2';
 
-import { MarketHomeV2 } from './MarketHomeV2';
+import { useMarketHomeViewAnalytics } from '../hooks/useMarketEnterAnalytics';
+
+import { MarketHomeV2, MarketTabLayoutHome } from './MarketHomeV2';
 
 let mockBannerLoading = true;
 let mockCategoryLoading = false;
@@ -18,6 +21,7 @@ let mockIsSplitView = false;
 let mockIsNative = true;
 let mockIsFocused = true;
 let mockRootRoutersLength = 1;
+let mockRouteName: string = ETabMarketRoutes.TabMarket;
 const mockSetSelection = jest.fn();
 const mockActions = { current: { refreshWatchListV2: jest.fn() } };
 let mockWindowControlsOffset = 0;
@@ -31,6 +35,9 @@ let mockLayoutProps:
   | undefined;
 let mockSearchInputProps: Record<string, unknown> | undefined;
 
+jest.mock('@react-navigation/native', () => ({
+  useRoute: () => ({ name: mockRouteName }),
+}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -211,6 +218,7 @@ beforeEach(() => {
   mockIsNative = true;
   mockIsFocused = true;
   mockRootRoutersLength = 1;
+  mockRouteName = ETabMarketRoutes.TabMarket;
   mockIsSplitView = false;
   mockSplitViewType = undefined;
   mockWindowControlsOffset = 0;
@@ -247,6 +255,15 @@ it.each([false, true])(
     expect(isInaccessible(layout)).toBe(false);
   },
 );
+
+it('counts a home view on iPad only while the list is the page itself', () => {
+  mockBannerLoading = false;
+  const { rerender } = render(<MarketTabLayoutHome />);
+  expect(useMarketHomeViewAnalytics).toHaveBeenLastCalledWith(true);
+  mockRouteName = ETabMarketRoutes.MarketDetailV2;
+  rerender(<MarketTabLayoutHome />);
+  expect(useMarketHomeViewAnalytics).toHaveBeenLastCalledWith(false);
+});
 
 it('still freezes desktop Market when navigating away and restores it on return', async () => {
   mockIsNative = false;
