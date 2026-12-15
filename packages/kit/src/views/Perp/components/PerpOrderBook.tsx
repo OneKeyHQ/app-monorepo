@@ -587,7 +587,11 @@ function PerpDepthChartView({
   );
 }
 
-function PerpDepthChartContent({
+/**
+ * The instrument's depth chart, live while mounted: outside the Perps page,
+ * e.g. in its floating window, too.
+ */
+export function PerpDepthChartContent({
   instrument,
   entry,
   visible,
