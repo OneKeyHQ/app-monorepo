@@ -15,3 +15,7 @@ ColdStartByNotification.launchNotification =
 ColdStartByNotification.localLaunchNotification = null as
   | (INotificationPushMessageInfo & { notificationId: string })
   | null;
+
+ColdStartByNotification.initialNotificationTask = undefined as
+  | Promise<boolean>
+  | undefined;

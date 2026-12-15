@@ -120,7 +120,14 @@ export type INotificationClickParams = {
   notificationId: string | undefined;
   params: INotificationShowParams | undefined;
   eventSource?: 'coldStartByNotification' | 'notificationClick';
+  nativeSource?: 'expo' | 'jpush';
   webEvent?: Event;
+};
+
+export type IPendingNotificationClick = {
+  deliveryId: string;
+  notificationId: string;
+  message: INotificationPushMessageInfo | undefined;
 };
 
 export interface IPushProviderEventPayload {

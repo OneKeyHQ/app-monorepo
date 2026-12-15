@@ -22295,6 +22295,7 @@
     "packages/kit-bg/src/services/ServiceNetwork/index.ts": 12409,
     "packages/kit-bg/src/services/ServiceNetworkDoctor.ts": 11857,
     "packages/kit-bg/src/services/ServiceNostr.ts": 18799,
+    "packages/kit-bg/src/services/ServiceNotification/NotificationClickDelivery.ts": 319,
     "packages/kit-bg/src/services/ServiceNotification/NotificationEventEmitter.ts": 3830,
     "packages/kit-bg/src/services/ServiceNotification/NotificationProvider/NotificationProvider.native.ts": 7739,
     "packages/kit-bg/src/services/ServiceNotification/NotificationProvider/NotificationProviderBase.ts": 12398,
