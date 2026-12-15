@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 
+import { useHeaderHeight } from '@react-navigation/elements';
 import { useIntl } from 'react-intl';
 
 import {
@@ -24,8 +25,10 @@ import {
   Stack,
   XStack,
   YStack,
+  useIsModalPage,
   usePageMounted,
   useSafeAreaInsets,
+  useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
@@ -376,6 +379,13 @@ function MobileTokenSelectorModal({
 }) {
   usePerpTokenSelectorOpenAnalytics();
   const { bottom } = useSafeAreaInsets();
+  // On iPad landscape the pair and order pages open this one inside the tab,
+  // under a translucent header and over the tab bar.
+  const isModal = useIsModalPage();
+  const headerHeight = useHeaderHeight();
+  const headerInset =
+    platformEnv.isNativeIOS26Plus && !isModal ? headerHeight : 0;
+  const tabBarOffset = useScrollContentTabBarOffset() ?? 0;
   const tradingUiMode = usePerpsTradingUiMode();
   const [account] = usePerpsActiveAccountAtom();
   const intl = useIntl();
@@ -1323,6 +1333,7 @@ function MobileTokenSelectorModal({
 
   return (
     <Page safeAreaEnabled={false}>
+      <Stack h={headerInset} flexShrink={0} />
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.global_search_asset })}
         headerSearchBarOptions={{
@@ -1456,7 +1467,7 @@ function MobileTokenSelectorModal({
               nestedScrollEnabled={platformEnv.isNativeAndroid}
               {...tokenSelectorScrollBehaviorProps}
               contentContainerStyle={{
-                paddingBottom: Math.max(bottom, 10),
+                paddingBottom: Math.max(bottom, tabBarOffset, 10),
               }}
               data={displayedListData}
               renderItem={renderItem}
