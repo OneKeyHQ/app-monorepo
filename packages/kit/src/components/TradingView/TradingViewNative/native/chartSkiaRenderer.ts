@@ -24,6 +24,7 @@ import {
 import {
   TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_WATERMARK_SVG_HEIGHT as WATERMARK_HEIGHT,
   TRADING_VIEW_NATIVE_WATERMARK_SVG_WIDTH as WATERMARK_WIDTH,
@@ -96,7 +97,7 @@ export function getTradingViewNativeSkiaLegendText({
           (mark) => `${mark.label}${mark.text}…`,
         );
       }
-      if (component.props.label) {
+      if (component.type === 'referenceLine' && component.props.label) {
         return [
           component.props.title,
           component.props.label.quantity?.text ?? '',
@@ -411,6 +412,10 @@ export function createTradingViewNativeSkiaResources({
       legendBadge: Skia.Font(
         legendFont.getTypeface() ?? undefined,
         TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+      ),
+      liquidationMapLabel: Skia.Font(
+        legendFont.getTypeface() ?? undefined,
+        TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE,
       ),
       priceAxis: priceAxisFont,
       referenceLineLabel: Skia.Font(

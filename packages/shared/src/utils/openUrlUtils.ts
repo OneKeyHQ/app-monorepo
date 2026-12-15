@@ -277,6 +277,23 @@ const openUrlInAppBrowserNative = async (
   });
 };
 
+function openViaSystemBrowser(
+  url: string,
+  parsedUrl: ReturnType<typeof parseUrl>,
+) {
+  trackOpenUrl(parsedUrl, 'system');
+  return linkingOpenURL(url);
+}
+
+export async function openUrlInSystemBrowser(url: string) {
+  const trimmedUrl = url.trim();
+  const parsedUrl = parseUrl(trimmedUrl);
+  if (parsedUrl?.urlSchema !== 'http' && parsedUrl?.urlSchema !== 'https') {
+    return false;
+  }
+  return openViaSystemBrowser(trimmedUrl, parsedUrl);
+}
+
 export const openUrlExternal = (
   url: string,
   options?: IOpenUrlExternalOptions,
@@ -292,10 +309,6 @@ export const openUrlExternal = (
     openUrlOutsideNative(trimmedUrl);
     return;
   }
-  const openViaSystemBrowser = () => {
-    trackOpenUrl(parsedUrl, 'system');
-    void linkingOpenURL(trimmedUrl);
-  };
   if (
     !parsedUrl ||
     !isHttpUrl ||
@@ -304,11 +317,11 @@ export const openUrlExternal = (
     // The background JS runtime cannot present a native view controller.
     platformEnv.isNativeBackgroundThread
   ) {
-    openViaSystemBrowser();
+    void openViaSystemBrowser(trimmedUrl, parsedUrl);
     return;
   }
   if (isSystemBrowserOnlyHost(parsedUrl.hostname)) {
-    openViaSystemBrowser();
+    void openViaSystemBrowser(trimmedUrl, parsedUrl);
     return;
   }
   openUrlInAppBrowserNative(trimmedUrl)
@@ -323,7 +336,7 @@ export const openUrlExternal = (
     .catch(() => {
       // e.g. Android NoMatchingActivityException when no installed browser
       // supports Custom Tabs — fall back to the system browser.
-      openViaSystemBrowser();
+      void openViaSystemBrowser(trimmedUrl, parsedUrl);
     });
 };
 

@@ -89,7 +89,12 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
-import { ENotificationPushMessageAckAction } from '@onekeyhq/shared/types/notification';
+import {
+  ENotificationPushMessageAckAction,
+  ENotificationPushTopicTypes,
+  EPushProviderEventNames,
+  type INotificationPushMessageInfo,
+} from '@onekeyhq/shared/types/notification';
 import type { IIdentityExitPlanId } from '@onekeyhq/shared/types/prime/identityExitTypes';
 import type {
   IPrimeConfigChangedInfo,
@@ -97,10 +102,11 @@ import type {
 } from '@onekeyhq/shared/types/socket';
 import { EAppSocketEventNames } from '@onekeyhq/shared/types/socket';
 
+import { NotificationEventEmitter } from '../NotificationEventEmitter';
+
 import { PushProviderWebSocket } from './PushProviderWebSocket';
 
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
-import type { NotificationEventEmitter } from '../NotificationEventEmitter';
 
 type IAckNotificationMessage =
   IBackgroundApi['serviceNotification']['ackNotificationMessage'];
@@ -174,9 +180,7 @@ function createFixture() {
       stageRemoteOneKeyIdLogoutNotification,
     },
   } as unknown as IBackgroundApi;
-  const eventEmitter = {
-    emit: jest.fn(),
-  } as unknown as NotificationEventEmitter;
+  const eventEmitter = new NotificationEventEmitter();
 
   const provider = new PushProviderWebSocket({
     backgroundApi,
@@ -186,6 +190,7 @@ function createFixture() {
 
   return {
     ackNotificationMessage,
+    eventEmitter,
     executeIdentityExit,
     getPendingRemoteOneKeyIdLogoutNotifications,
     markRemoteOneKeyIdLogoutNotificationDelivered,
@@ -239,6 +244,44 @@ beforeEach(() => {
     endpoint: 'wss://notification.example.com',
     name: EServiceEndpointEnum.NotificationWebSocket,
   });
+});
+
+test('dispatches a received notification without logging its contents', async () => {
+  const { eventEmitter } = createFixture();
+  const emit = jest.spyOn(eventEmitter, 'emit');
+  const handler = await getSocketHandler<INotificationPushMessageInfo>(
+    EAppSocketEventNames.notification,
+  );
+  const message: INotificationPushMessageInfo = {
+    title: 'synthetic-title',
+    content: 'synthetic-body',
+    badge: '7',
+    extras: {
+      msgId: 'synthetic-message-id',
+      topic: ENotificationPushTopicTypes.accountActivity,
+      params: {
+        msgId: 'synthetic-message-id',
+        accountAddress: 'synthetic-address',
+        accountId: 'synthetic-account',
+        networkId: 'synthetic-network',
+        transactionHash: 'synthetic-hash',
+      },
+      payload: 'https://example.invalid/?token=synthetic-token',
+    },
+  };
+  mockConsoleLog.mockClear();
+  await handler(message);
+  expect(emit).toHaveBeenCalledWith(
+    EPushProviderEventNames.notification_received,
+    {
+      ...message,
+      pushSource: 'websocket',
+      extras: { ...message.extras, badge: '7' },
+    },
+  );
+  expect(mockConsoleLog.mock.calls).toEqual([
+    ['WebSocket notification arrived'],
+  ]);
 });
 
 test('primeConfigChanged uses the standalone push batch timestamp guard', async () => {
