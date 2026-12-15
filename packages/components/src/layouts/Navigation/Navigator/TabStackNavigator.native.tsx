@@ -285,55 +285,46 @@ export function TabStackNavigator<RouteName extends string>({
       .filter(({ disable }) => !disable)
       .filter(({ hideOnTabBar }) => !hideOnTabBar)
       .filter(({ hiddenIcon }) => !hiddenIcon)
-      .map(
-        ({
-          name,
-          children,
-          nativeTabBarIcon,
-          translationId,
-          trackId,
-          navigatorLayout,
-        }) => {
-          // eslint-disable-next-line react/no-unstable-nested-components
-          const ScreenComponent = () => (
-            <TabSubStackNavigator
-              config={children}
-              applyHorizontalSafeArea
-              navigatorLayout={navigatorLayout}
-            />
-          );
+      .map(({ name, nativeTabBarIcon, translationId, trackId, ...tab }) => {
+        // eslint-disable-next-line react/no-unstable-nested-components
+        const ScreenComponent = () => (
+          <TabSubStackNavigator
+            config={tab.children}
+            applyHorizontalSafeArea
+            navigatorLayout={tab.navigatorLayout}
+          />
+        );
 
-          // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop
-          const options = {
-            // Type assertion needed because our INativeTabBarIcon uses string for sfSymbol
-            // while react-native-bottom-tabs expects SFSymbol type from sf-symbols-typescript
-            tabBarIcon: nativeTabBarIcon as any,
-            tabBarLabel: intl.formatMessage({ id: translationId }),
-            tabBarButtonTestID: `bottom-tab-${name}`,
-          };
+        // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop
+        const options = {
+          // Type assertion needed because our INativeTabBarIcon uses string for sfSymbol
+          // while react-native-bottom-tabs expects SFSymbol type from sf-symbols-typescript
+          tabBarIcon: nativeTabBarIcon as any,
+          tabBarLabel: intl.formatMessage({ id: translationId }),
+          tabBarButtonTestID: `bottom-tab-${name}`,
+        };
 
-          // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop
-          const listeners = {
-            tabPress: () => {
-              handleTabPress(name);
-              if (trackId) {
-                defaultLogger.app.page.tabBarClick(trackId);
-              }
-            },
-          };
+        // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop
+        const listeners = {
+          tabPress: () => {
+            handleTabPress(name);
+            if (trackId) {
+              defaultLogger.app.page.tabBarClick(trackId);
+            }
+          },
+        };
 
-          return (
-            <NativeTab.Screen
-              key={name}
-              name={name}
-              options={options}
-              listeners={listeners}
-            >
-              {ScreenComponent}
-            </NativeTab.Screen>
-          );
-        },
-      );
+        return (
+          <NativeTab.Screen
+            key={name}
+            name={name}
+            options={options}
+            listeners={listeners}
+          >
+            {ScreenComponent}
+          </NativeTab.Screen>
+        );
+      });
 
     // Add extra config screen if exists (but hidden from tab bar)
     if (extraConfig) {
