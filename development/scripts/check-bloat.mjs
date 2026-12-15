@@ -384,7 +384,40 @@ function incompleteReport(snapshot, reason) {
   };
 }
 
-function collectDiffStats(fromRef, toRef, { includeUntracked = false } = {}) {
+function countTextDiffLines(fromRef, toRef, oldPath, newPath) {
+  const rangeArgs = toRef ? [fromRef, toRef] : [fromRef];
+  const patch = runGit([
+    '--no-literal-pathspecs',
+    'diff',
+    '-M',
+    '-U0',
+    '--inter-hunk-context=0',
+    '--text',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    ...rangeArgs,
+    '--',
+    ...(oldPath !== newPath ? [oldPath, newPath] : [newPath]).map(
+      exactFileSelector,
+    ),
+  ]).stdout;
+  let added = 0;
+  let deleted = 0;
+  for (const [, , oldCount, , newCount] of patch.matchAll(
+    /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm,
+  )) {
+    deleted += Number(oldCount ?? 1);
+    added += Number(newCount ?? 1);
+  }
+  return { added, deleted };
+}
+
+export function collectDiffStats(
+  fromRef,
+  toRef,
+  { includeUntracked = false } = {},
+) {
   const rangeArgs = toRef ? [fromRef, toRef] : [fromRef];
   const out = runGit([
     'diff',
@@ -413,13 +446,19 @@ function collectDiffStats(fromRef, toRef, { includeUntracked = false } = {}) {
       ? [rawPath, rawPath]
       : [records[index + 1], records[index + 2]];
     if (!rawPath) index += 2;
-    if (
-      aStr !== '-' &&
-      dStr !== '-' &&
-      (isTargetCodeFile(oldP) || isTargetCodeFile(newP))
-    ) {
-      const a = Number(aStr);
-      const d = Number(dStr);
+    if (isTargetCodeFile(oldP) || isTargetCodeFile(newP)) {
+      let a;
+      let d;
+      if (aStr !== '-' && dStr !== '-') {
+        a = Number(aStr);
+        d = Number(dStr);
+      } else {
+        // PR-controlled .gitattributes (e.g. `*.ts binary` or `-diff`) makes
+        // Git omit line counts (`- -`); force text hunk counting for target source.
+        const counted = countTextDiffLines(fromRef, toRef, oldP, newP);
+        a = counted.added;
+        d = counted.deleted;
+      }
       added += a;
       deleted += d;
       paths.add(oldP);
@@ -824,6 +863,7 @@ function scanFilePatterns(fromRef, toRef, files, oxcParser) {
       '-M',
       '-U0',
       '--inter-hunk-context=0',
+      '--text',
       '--no-ext-diff',
       '--no-textconv',
       '--no-color',
@@ -865,13 +905,17 @@ function scanFilePatterns(fromRef, toRef, files, oxcParser) {
 
 export function evaluateAmplification({
   origNet: rawOrigNet,
+  origAdded = 0,
+  origDeleted = 0,
   fixAdded,
   fixDeleted,
   fixNet,
   thresholds = THRESHOLDS,
 }) {
   const origNet = Math.max(0, rawOrigNet);
-  const amplificationRatio = origNet > 0 ? fixNet / origNet : null;
+  const baselineScale =
+    origNet > 0 ? origNet : Math.max(0, origAdded, origDeleted);
+  const amplificationRatio = baselineScale > 0 ? fixNet / baselineScale : null;
   const deletionRatio = fixAdded > 0 ? fixDeleted / fixAdded : 1;
   const hardCapLimit = thresholds.maxAbsoluteFixNetLines ?? Infinity;
   const hardCapReached = fixNet >= hardCapLimit;
@@ -887,6 +931,7 @@ export function evaluateAmplification({
 
   return {
     origNet,
+    baselineScale,
     fixAdded,
     fixDeleted,
     fixNet,
@@ -1233,6 +1278,8 @@ function main() {
 
   const amp = evaluateAmplification({
     origNet: origStats.net,
+    origAdded: origStats.added,
+    origDeleted: origStats.deleted,
     fixAdded: fixStats.added,
     fixDeleted: fixStats.deleted,
     fixNet: fixStats.net,
