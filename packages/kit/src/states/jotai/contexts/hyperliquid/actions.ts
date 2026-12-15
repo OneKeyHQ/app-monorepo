@@ -151,6 +151,7 @@ import {
 import {
   filterCanceledOpenOrders,
   getActivePerpsPositions,
+  isPerpOpenOrder,
   shouldResetOpenOrdersForAccount,
   sortActivePerpsPositions,
 } from './utils/coldStartMergeUtils';
@@ -892,9 +893,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         const allOrders = data.openOrders.filter(
           (order) => !this.canceledOrderIds.has(order.oid),
         );
-        const perpOrders = allOrders.filter(
-          (order) => !isSpotInstrument(order.coin),
-        );
+        const perpOrders = allOrders.filter(isPerpOpenOrder);
         const spotOrders = allOrders.filter((order) =>
           isSpotInstrument(order.coin),
         );
@@ -1128,9 +1127,7 @@ class ContextJotaiActionsHyperliquid extends ContextJotaiActionsBase {
         this.canceledOrderIds,
       );
 
-      const perpOrders = mergedOrders.filter(
-        (order) => !isSpotInstrument(order.coin),
-      );
+      const perpOrders = mergedOrders.filter(isPerpOpenOrder);
       const spotOrders = mergedOrders.filter((order) =>
         isSpotInstrument(order.coin),
       );
