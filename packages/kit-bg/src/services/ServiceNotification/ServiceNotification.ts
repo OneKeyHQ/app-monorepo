@@ -42,6 +42,7 @@ import type {
   INotificationPushMessageListItem,
   INotificationPushRegisterParams,
   INotificationPushSettings,
+  INotificationPushSettingsPatch,
   INotificationPushSyncAccount,
   INotificationRemoveParams,
   INotificationSetBadgeParams,
@@ -1942,20 +1943,18 @@ export default class ServiceNotification extends ServiceBase {
     return serverSettings;
   }
 
-  updateNotificationSettingsAbortController: AbortController | undefined;
-
+  // Only the switches that changed. Without `partialUpdate` the server treats
+  // the call as an older client and ignores the split category switches. Each
+  // write carries only its own change, so an earlier one is never cancelled.
   @backgroundMethod()
   @toastIfError()
-  async updateServerNotificationSettings(params: INotificationPushSettings) {
-    this.updateNotificationSettingsAbortController?.abort();
-
-    this.updateNotificationSettingsAbortController = new AbortController();
+  async updateServerNotificationSettings(
+    patch: INotificationPushSettingsPatch,
+  ) {
     const client = await this.getClient(EServiceEndpointEnum.Notification);
     const result = await client.post<
       IApiClientResponse<INotificationPushSettings>
-    >('/notification/v1/config/update', params, {
-      signal: this.updateNotificationSettingsAbortController.signal,
-    });
+    >('/notification/v1/config/update', { ...patch, partialUpdate: true });
     if (result?.data?.data?.pushEnabled) {
       void this.registerClientWithOverrideAllAccounts();
     }
