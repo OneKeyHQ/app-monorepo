@@ -11,6 +11,9 @@ const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
 let keysHaveDecimal: boolean | undefined;
+let inputProps:
+  | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
+  | undefined;
 const close = jest.fn();
 const dialogInstance = {
   close,
@@ -68,28 +71,34 @@ const mocks = {
       value,
       onChangeText,
       onSelectionChange,
+      ...rest
     }: {
       value: string;
       onChangeText: (text: string) => void;
       onSelectionChange: (event: {
         nativeEvent: { selection: { start: number; end: number } };
       }) => void;
-    }) => (
-      <input
-        value={value}
-        onChange={(event) => onChangeText(event.currentTarget.value)}
-        onSelect={({ currentTarget }) =>
-          onSelectionChange({
-            nativeEvent: {
-              selection: {
-                start: currentTarget.selectionStart ?? 0,
-                end: currentTarget.selectionEnd ?? 0,
+      showSoftInputOnFocus?: boolean;
+      disableKeyboardShortcuts?: boolean;
+    }) => {
+      inputProps = rest;
+      return (
+        <input
+          value={value}
+          onChange={(event) => onChangeText(event.currentTarget.value)}
+          onSelect={({ currentTarget }) =>
+            onSelectionChange({
+              nativeEvent: {
+                selection: {
+                  start: currentTarget.selectionStart ?? 0,
+                  end: currentTarget.selectionEnd ?? 0,
+                },
               },
-            },
-          })
-        }
-      />
-    ),
+            })
+          }
+        />
+      );
+    },
     SizableText: Box,
     XStack: Box,
     YStack: Box,
@@ -255,6 +264,22 @@ it('edits at the native caret and replaces or deletes the selected range', () =>
   select(0, 2);
   act(() => pressKey('backspace'));
   expect(input.value).toBe('34');
+});
+
+it('raises neither the system keyboard nor the iPad shortcut bar', () => {
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '87' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  expect(inputProps?.showSoftInputOnFocus).toBe(false);
+  expect(inputProps?.disableKeyboardShortcuts).toBe(true);
 });
 
 afterEach(() => {

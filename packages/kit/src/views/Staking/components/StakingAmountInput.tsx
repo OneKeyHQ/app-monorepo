@@ -401,7 +401,11 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
-          ...(inAppKeypad ? { showSoftInputOnFocus: false } : null),
+          // iPadOS's shortcut bar goes too: it is reported as a keyboard the
+          // in-app keypad would have to clear
+          ...(inAppKeypad
+            ? { showSoftInputOnFocus: false, disableKeyboardShortcuts: true }
+            : null),
           inputAccessoryViewID: accessoryViewID,
           autoCorrect: false,
           spellCheck: false,

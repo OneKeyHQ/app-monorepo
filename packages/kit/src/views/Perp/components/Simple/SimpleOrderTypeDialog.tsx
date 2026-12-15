@@ -155,7 +155,10 @@ function OrderTypeContent({
                   autoFocus: true,
                   autoScrollToTop: false,
                   keyboardType: 'decimal-pad' as const,
+                  // The keys below type the price. iPadOS would still show
+                  // its shortcut bar, which it reports as a keyboard.
                   showSoftInputOnFocus: false,
+                  disableKeyboardShortcuts: true,
                   selectTextOnFocus: true,
                   selection,
                   onSelectionChange: ({

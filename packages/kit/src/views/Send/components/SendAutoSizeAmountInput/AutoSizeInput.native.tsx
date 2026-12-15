@@ -100,6 +100,9 @@ function AmountInputBridge({
       // pastes right away and a hardware keyboard types without a tap first
       autoFocus
       showSoftInputOnFocus={false}
+      // iPadOS would still show its shortcut bar, which it reports as a
+      // keyboard the in-app keypad would have to clear
+      disableKeyboardShortcuts
       selectionColor="transparent"
       autoCorrect={false}
       spellCheck={false}
