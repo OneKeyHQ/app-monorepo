@@ -21,6 +21,7 @@ export const SWAP_PRO_POSITIONS_CACHE_VERSION = 1;
 type ISnapshotRecord = Record<string, unknown>;
 type ISelectorAggregateScope = {
   scopeKey: string;
+  value: ISnapshotRecord;
   entries: { ownerKey: string; tokens: readonly unknown[] }[];
 };
 
@@ -419,7 +420,7 @@ export function prepareColdStartSnapshotForWrite(
         }
       }
       if (entries.length > 0) {
-        aggregateScopes.push({ scopeKey, entries });
+        aggregateScopes.push({ scopeKey, value, entries });
         if (Object.keys(baselineOwners).length > 0)
           baselineSnapshot[scopeKey] = baselineOwners;
         return;
@@ -444,11 +445,12 @@ export function prepareColdStartSnapshotForWrite(
   let hasSnapshotValues = baseline.serialized !== '{}';
   // Sidebar membership freezes from its first snapshot. Admit whole wallet
   // projections before chain lists, including a valid empty holdings list.
-  for (const { scopeKey, entries } of aggregateScopes) {
+  for (const { scopeKey, value, entries } of aggregateScopes) {
     const baselineOwners = retainedSnapshot[scopeKey];
     let owners = isRecord(baselineOwners) ? { ...baselineOwners } : undefined;
     let ownerCount = Object.keys(owners ?? {}).length;
-    for (const { ownerKey, tokens } of entries) {
+    // The last used owner comes last and gets room first.
+    for (const { ownerKey, tokens } of entries.toReversed()) {
       const ownerChars =
         JSON.stringify(ownerKey).length +
         1 +
@@ -463,11 +465,18 @@ export function prepareColdStartSnapshotForWrite(
       if (additionalChars <= remainingChars) {
         owners ??= {};
         owners[ownerKey] = tokens;
-        retainedSnapshot[scopeKey] = owners;
         ownerCount += 1;
         hasSnapshotValues = true;
         remainingChars -= additionalChars;
       }
+    }
+    if (owners) {
+      const admitted = owners;
+      // Saved in the order it came in, so the next launch still knows which
+      // owner was used last.
+      retainedSnapshot[scopeKey] = Object.fromEntries(
+        Object.entries(value).filter(([ownerKey]) => ownerKey in admitted),
+      );
     }
   }
   const tokenCatchByScope = new Map<string, Record<string, ISwapTokenCatch>>();

@@ -17,6 +17,10 @@ import {
 } from '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger';
 import { recordInboundFromBackground } from '@onekeyhq/shared/src/performance/collectors/jsBlockCollector';
 import { isAccountSwitchDiagnosticsEnabled } from '@onekeyhq/shared/src/performance/enabled';
+import {
+  isPerpsPerfCensusEnabled,
+  recordPerpsCensus,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type IAsyncStorageWriteArgs,
@@ -1248,12 +1252,47 @@ function handleBackgroundThreadResponse(
   pendingCall.reject(error);
 }
 
+function recordPerpsAppEventCensus(
+  eventPayload: unknown,
+  value: string | number | boolean,
+  parseStartedAt: number,
+) {
+  const subType =
+    (eventPayload as { subType?: string } | undefined)?.subType ?? 'unknown';
+  recordPerpsCensus(
+    `main.parseMs.${subType}`,
+    performance.now() - parseStartedAt,
+  );
+  recordPerpsCensus(
+    `main.inboundChars.${subType}`,
+    typeof value === 'string' ? value.length : 0,
+  );
+}
+
+function recordPerpsAtomCensus(name: string, chars: number) {
+  if (!isPerpsPerfCensusEnabled()) {
+    return;
+  }
+  recordPerpsCensus(`main.atomChars.${name}`, chars);
+}
+
 function handleBackgroundThreadJotaiStateUpdate(
   value: string | number | boolean,
 ) {
+  const parseStartedAt = performance.now();
   const payload = parseBackgroundThreadJotaiStateBroadcastPayload(value);
   if (!payload) {
     return;
+  }
+  recordPerpsAtomCensus(
+    payload.name,
+    typeof value === 'string' ? value.length : 0,
+  );
+  if (isPerpsPerfCensusEnabled()) {
+    recordPerpsCensus(
+      `main.atomParseMs.${payload.name}`,
+      performance.now() - parseStartedAt,
+    );
   }
   if (isAccountSwitchDiagnosticsEnabled()) {
     recordInboundFromBackground({
@@ -1263,10 +1302,17 @@ function handleBackgroundThreadJotaiStateUpdate(
     });
   }
 
+  const applyStartedAt = performance.now();
   applyOrQueueJotaiStateBroadcast({
     name: payload.name,
     payload: payload.payload,
   });
+  if (isPerpsPerfCensusEnabled()) {
+    recordPerpsCensus(
+      `main.atomApplyMs.${payload.name}`,
+      performance.now() - applyStartedAt,
+    );
+  }
 }
 
 /**
@@ -1279,9 +1325,16 @@ function handleBackgroundThreadJotaiStateUpdate(
 function handleBackgroundThreadJotaiStateBatchUpdate(
   value: string | number | boolean,
 ) {
+  const parseStartedAt = performance.now();
   const payload = parseBackgroundThreadJotaiStateBroadcastBatchPayload(value);
   if (!payload) {
     return;
+  }
+  if (isPerpsPerfCensusEnabled()) {
+    recordPerpsCensus(
+      'main.atomParseMs.batch',
+      performance.now() - parseStartedAt,
+    );
   }
   // One slot carries the whole batch, so split its size across the atoms in
   // it rather than charging each one for the batch.
@@ -1299,11 +1352,29 @@ function handleBackgroundThreadJotaiStateBatchUpdate(
     }
   }
 
+  if (isPerpsPerfCensusEnabled()) {
+    // An even split hides which atom made a batch large, so measure each
+    // item's own payload (diagnostic-only cost).
+    for (const item of payload.items) {
+      recordPerpsAtomCensus(
+        item.name,
+        JSON.stringify(item.payload ?? null).length,
+      );
+    }
+  }
+
   for (const item of payload.items) {
+    const applyStartedAt = performance.now();
     applyOrQueueJotaiStateBroadcast({
       name: item.name,
       payload: item.payload,
     });
+    if (isPerpsPerfCensusEnabled()) {
+      recordPerpsCensus(
+        `main.atomApplyMs.${item.name}`,
+        performance.now() - applyStartedAt,
+      );
+    }
   }
 }
 
@@ -1331,9 +1402,17 @@ function drainNativeStorageContractViolationsFromSharedStore() {
 function handleBackgroundThreadAppEventUpdate(
   value: string | number | boolean,
 ) {
+  const censusEnabled = isPerpsPerfCensusEnabled();
+  const parseStartedAt = censusEnabled ? performance.now() : 0;
   const payload = parseBackgroundThreadAppEventBroadcastPayload(value);
   if (!payload) {
     return;
+  }
+  if (
+    censusEnabled &&
+    payload.eventName === EAppEventBusNames.HyperliquidDataUpdate
+  ) {
+    recordPerpsAppEventCensus(payload.payload, value, parseStartedAt);
   }
   if (isAccountSwitchDiagnosticsEnabled()) {
     recordInboundFromBackground({
