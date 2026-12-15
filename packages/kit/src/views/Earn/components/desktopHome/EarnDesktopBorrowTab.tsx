@@ -34,6 +34,7 @@ import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { preloadEarnLoanRouter } from '../../../Staking/router';
 import { EarnNavigation } from '../../earnUtils';
+import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { EARN_ASSET_CLASS_ORDER } from '../../pages/EarnAssetSelect/earnAssetSelect.utils';
 import { NetworkFilterControl } from '../NetworkFilterControl';
@@ -63,6 +64,7 @@ import { EarnDesktopSearchField } from './EarnDesktopSearchField';
 import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { EarnDesktopYourLoans } from './EarnDesktopYourLoans';
 import { useStableItems } from './useContentStable';
+import { useEarnLoanDirectory } from './useEarnLoanDirectory';
 import { useEarnStableAssetList } from './useEarnPageAvailableAssets';
 
 import type {
@@ -533,7 +535,7 @@ export function useEarnDesktopOpenLoanPair() {
       EarnNavigation.pushToEarnLoanRouter(navigation, {
         collateral: pair.collateral.symbol,
         borrow: pair.borrow.symbol,
-        routeKey: pair.key,
+        routeKey: pair.routeKey ?? pair.key,
         wide: isWide,
       });
     },
@@ -546,8 +548,11 @@ export function useEarnDesktopOpenLoanPair() {
  * side counts as stable once the stable token list is in; until then the
  * pairs are not ready to filter by it
  */
-export function useEarnDesktopLoanPairs(markets: IEarnDesktopMarketReserves[]) {
-  const { stableSymbols, ...stableList } = useEarnStableAssetList();
+export function useEarnDesktopLoanPairs(
+  markets: IEarnDesktopMarketReserves[],
+  enabled = true,
+) {
+  const { stableSymbols, ...stableList } = useEarnStableAssetList({ enabled });
   const builtPairs = useMemo(
     () => buildLoanPairs({ markets, stableSymbols }),
     [markets, stableSymbols],
@@ -1005,39 +1010,7 @@ export function useEarnLoanPairList({
   const shown = rows.slice(0, shownCount);
   const moreCount = Math.min(PAGE_SIZE, rows.length - shown.length);
 
-  // The tab reads its first rows' logos ahead: a logo never shown waits for
-  // the page to scroll it into view, unless it was read ahead, and then paints
-  // in its first frame
-  const areLogosWarmRef = useRef(false);
-  const shownLogosKey = Array.from(
-    new Set(
-      shown.flatMap((pair) => [
-        pair.collateral.logoURI,
-        pair.borrow.logoURI,
-        pair.market.logoURI,
-      ]),
-    ),
-  )
-    .filter(Boolean)
-    .join('\n');
-  useEffect(() => {
-    if (areLogosWarmRef.current || !shownLogosKey) {
-      return undefined;
-    }
-    let isCancelled = false;
-    void preloadImages(
-      shownLogosKey
-        .split('\n')
-        .map((uri) => getTokenImagePrewarmSource({ uri })),
-    ).finally(() => {
-      if (!isCancelled) {
-        areLogosWarmRef.current = true;
-      }
-    });
-    return () => {
-      isCancelled = true;
-    };
-  }, [shownLogosKey]);
+  useWarmPairLogos(shown);
 
   return {
     failedMarkets,
@@ -1076,25 +1049,45 @@ export function useEarnLoanPairList({
   };
 }
 
-/**
- * Loans as ways to borrow: a row per collateral and asset to borrow in one
- * market, with what the collateral earns, what the loan costs and the two
- * together. The filters ask what to put up and what to borrow, a Borrow
- * Router's first questions. A row opens its market.
- */
-function BasicEarnDesktopBorrowTab({
-  markets,
-  isLoaded,
-  walletNetworkGroups,
-  isWalletLoaded = true,
-  hasWalletError,
-  retryWallet,
-  onOpenPair,
-  yourLoans,
-  hasListError,
-  retryList,
-  retryFailedReserves,
-}: {
+function useWarmPairLogos(shown: IEarnDesktopLoanPair[]) {
+  // The tab reads its first rows' logos ahead: a logo never shown waits for
+  // the page to scroll it into view, unless it was read ahead, and then paints
+  // in its first frame
+  const areLogosWarmRef = useRef(false);
+  const shownLogosKey = Array.from(
+    new Set(
+      shown.flatMap((pair) => [
+        pair.collateral.logoURI,
+        pair.borrow.logoURI,
+        pair.market.logoURI,
+      ]),
+    ),
+  )
+    .filter(Boolean)
+    .join('\n');
+  useEffect(() => {
+    if (areLogosWarmRef.current || !shownLogosKey) {
+      return undefined;
+    }
+    let isCancelled = false;
+    void preloadImages(
+      shownLogosKey
+        .split('\n')
+        .map((uri) => getTokenImagePrewarmSource({ uri })),
+    ).finally(() => {
+      if (!isCancelled) {
+        areLogosWarmRef.current = true;
+      }
+    });
+    return () => {
+      isCancelled = true;
+    };
+  }, [shownLogosKey]);
+}
+
+type IBorrowTabProps = {
+  isActive?: boolean;
+  refreshGeneration?: number;
   markets: IEarnDesktopMarketReserves[];
   isLoaded: boolean;
   walletNetworkGroups: IEarnDesktopWalletNetworkGroup[];
@@ -1108,6 +1101,40 @@ function BasicEarnDesktopBorrowTab({
   hasListError?: boolean;
   retryList?: () => Promise<void>;
   retryFailedReserves?: () => Promise<void>;
+};
+
+function DirectoryBorrowTab(props: IBorrowTabProps) {
+  const list = useEarnLoanDirectory(props);
+  useWarmPairLogos(list.shown);
+  return <BorrowTable {...props} list={list} />;
+}
+
+function ReserveBorrowTab(props: IBorrowTabProps) {
+  const list = useEarnLoanPairList(props);
+  return <BorrowTable {...props} list={list} />;
+}
+
+function BasicEarnDesktopBorrowTab(props: IBorrowTabProps) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
+  return isEarnDesktopApiEnabled(isDesktopDesign) ? (
+    <DirectoryBorrowTab {...props} />
+  ) : (
+    <ReserveBorrowTab {...props} />
+  );
+}
+
+function BorrowTable({
+  list,
+  retryWallet,
+  onOpenPair,
+  yourLoans,
+  hasListError: hasMarketListError,
+  retryList: retryMarkets,
+  retryFailedReserves,
+}: IBorrowTabProps & {
+  list:
+    | ReturnType<typeof useEarnLoanDirectory>
+    | ReturnType<typeof useEarnLoanPairList>;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -1116,15 +1143,14 @@ function BasicEarnDesktopBorrowTab({
   const isWide = media.gtMd;
   const isDesktopDesign = useIsEarnDesktopDesign();
 
+  const directory = 'retry' in list ? list : undefined;
+  const legacy = 'failedMarkets' in list ? list : undefined;
+  const hasListError = directory ? directory.hasError : hasMarketListError;
+  const retryList = directory ? directory.retry : retryMarkets;
   const {
-    failedMarkets,
-    pairs,
-    hasStableListError,
-    retryStableList,
     collateralFilter,
     borrowFilter,
     walletFilterFailed,
-    needsStableList,
     hasMarketError,
     searchText,
     sort,
@@ -1148,15 +1174,7 @@ function BasicEarnDesktopBorrowTab({
     changeSearch,
     clearSearch,
     showMore,
-  } = useEarnLoanPairList({
-    markets,
-    isLoaded,
-    walletNetworkGroups,
-    isWalletLoaded,
-    hasWalletError,
-    retryWallet,
-    hasListError,
-  });
+  } = list;
   const collateralLabel = intl.formatMessage({
     id: ETranslations.defi_supply,
   });
@@ -1174,13 +1192,13 @@ function BasicEarnDesktopBorrowTab({
 
   // Each source that failed keeps a Retry of its own, inside the table
   const errors: ReactNode[] = [];
-  if (needsStableList && hasStableListError) {
+  if (legacy?.needsStableList && legacy.hasStableListError) {
     errors.push(
       <EarnAccountMarketsError
         key="stable"
         testID="earn-loans-stable-retry"
         title={earnCopy.loadFailed}
-        onRetry={retryStableList}
+        onRetry={legacy.retryStableList}
       />,
     );
   }
@@ -1207,8 +1225,8 @@ function BasicEarnDesktopBorrowTab({
   // A market that failed keeps a row of its own that names it, the rows
   // that loaded under it
   const failedRows =
-    !hasListError && retryFailedReserves
-      ? failedMarkets.map((market) => (
+    legacy && !hasListError && retryFailedReserves
+      ? legacy.failedMarkets.map((market) => (
           <FailedMarketRow
             key={buildBorrowMarketKey(market)}
             market={market}
@@ -1268,7 +1286,7 @@ function BasicEarnDesktopBorrowTab({
         <SizableText size="$headingMd" textAlign="center">
           {intl.formatMessage({
             id:
-              isFiltered && pairs.length > 0
+              isFiltered && (legacy ? legacy.pairs.length > 0 : canReset)
                 ? ETranslations.global_search_no_results_title
                 : ETranslations.global_no_data,
           })}
@@ -1325,7 +1343,9 @@ function BasicEarnDesktopBorrowTab({
     <YStack>
       <EarnDesktopYourLoans
         {...yourLoans}
-        onRetry={hasListError && retryList ? undefined : yourLoans.onRetry}
+        onRetry={
+          legacy && hasListError && retryList ? undefined : yourLoans.onRetry
+        }
       />
       <YStack gap="$4">
         <XStack ai="center" jc="space-between" gap="$4" flexWrap="wrap">

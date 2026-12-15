@@ -19,6 +19,7 @@ import {
   toLoanPositionNetApy,
   toLtvFraction,
 } from '../../components/desktopHome/earnDesktopHome.utils';
+import { getDirectoryLoanRouteKey } from '../../components/desktopHome/earnDesktopLoans.utils';
 import {
   EARN_ASSET_CLASS_ORDER,
   isInAssetPick,
@@ -169,20 +170,23 @@ function addOption({
 }
 
 // A market's collateral and what it lends, as the Loans list reads them
-function getMarketAssets({ market, reserves }: IEarnDesktopMarketReserves) {
+function getMarketAssets(
+  { market, reserves }: IEarnDesktopMarketReserves,
+  keepWrappedSupply = false,
+) {
   if (!reserves) {
     return { collateral: [], borrow: [] };
   }
-  const collateral = dropWrappedTwins(
-    filterUnsupportedAaveNativeReserveAssets({
-      assets: reserves.supply?.assets,
-      networkId: market.networkId,
-      providerName: market.provider,
-    }).filter(
-      (asset) =>
-        asset.canBeCollateral && toLtvFraction(asset.liquidationLtv) > 0,
-    ),
+  const available = filterUnsupportedAaveNativeReserveAssets({
+    assets: reserves.supply?.assets,
+    networkId: market.networkId,
+    providerName: market.provider,
+  }).filter(
+    (asset) => asset.canBeCollateral && toLtvFraction(asset.liquidationLtv) > 0,
   );
+  const collateral = keepWrappedSupply
+    ? available
+    : dropWrappedTwins(available);
   const borrow = dropWrappedTwins(
     filterUnsupportedAaveNativeReserveAssets({
       assets: reserves.borrow?.assets,
@@ -284,15 +288,22 @@ export function buildLoanRoutesForPicks({
   collateral,
   borrow,
   stableSymbols,
+  directoryRouteKey,
 }: {
   markets: IEarnDesktopMarketReserves[];
+  directoryRouteKey?: string;
   collateral: IEarnAssetPick;
   borrow: IEarnAssetPick;
   stableSymbols: Set<string>;
 }): ILoanRoute[] {
   const routes: ILoanRoute[] = [];
   markets.forEach((entry) => {
-    const assets = getMarketAssets(entry);
+    // The public directory lists WETH separately even where ETH is also
+    // available. Keep that route when the user explicitly picked its row.
+    const targetMarket =
+      collateral.kind === 'token' &&
+      directoryRouteKey?.startsWith(`${buildBorrowMarketKey(entry.market)}|`);
+    const assets = getMarketAssets(entry, targetMarket);
     const { networkId } = entry.market;
     const supplied = assets.collateral.filter((asset) =>
       isInAssetPick({
@@ -321,7 +332,19 @@ export function buildLoanRoutesForPicks({
         ) {
           return;
         }
-        routes.push(toRoute(entry.market, supply, loan));
+        const route = toRoute(entry.market, supply, loan);
+        if (
+          targetMarket &&
+          directoryRouteKey &&
+          getDirectoryLoanRouteKey(
+            route.market,
+            route.collateral,
+            route.borrow,
+          ) === directoryRouteKey
+        ) {
+          route.key = directoryRouteKey;
+        }
+        routes.push(route);
       });
     });
   });

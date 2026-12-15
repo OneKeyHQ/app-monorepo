@@ -259,6 +259,13 @@ jest.mock(
   () => ({ warmManagePageData: async () => undefined }),
 );
 
+const emptyDiscovery = {
+  failures: undefined,
+  results: {},
+  requests: undefined,
+  positionAssets: undefined,
+};
+
 // The page keeps an account's sent deposits for the runtime (PORT-08)
 beforeEach(() => {
   resetSentDepositsForTest();
@@ -268,6 +275,7 @@ it('opens a matured Pendle holding in its account-scoped portfolio detail tab', 
   const networkId = 'evm--1';
   const openDetails = jest.spyOn(EarnNavigation, 'pushToEarnProtocolDetails');
   jest.mocked(useEarnPortfolioPositions).mockReturnValue({
+    ...emptyDiscovery,
     response: {
       positions: {
         [networkId]: EARN_PORTFOLIO_POSITIONS_FIXTURE.positions[networkId],
@@ -335,6 +343,7 @@ it.each([EEarnLabels.Stake, EEarnLabels.Buy])(
       },
     ];
     jest.mocked(useEarnPortfolioPositions).mockReturnValue({
+      ...emptyDiscovery,
       response: { positions: {}, protocolSummaries: [], errors: [] },
       hasError: false,
       readOnlyPositions: new Set(),
@@ -353,6 +362,7 @@ it.each([EEarnLabels.Stake, EEarnLabels.Buy])(
 
 it('draws the phone design behind the portfolio phase (P150, P157)', () => {
   jest.mocked(useEarnPortfolioPositions).mockReturnValue({
+    ...emptyDiscovery,
     response: { positions: {}, protocolSummaries: [], errors: [] },
     hasError: false,
     readOnlyPositions: new Set(),
@@ -384,6 +394,7 @@ it('draws the phone design behind the portfolio phase (P150, P157)', () => {
 it('keeps the phone design cards opening in place with the phase on (P151)', () => {
   const networkId = 'evm--1';
   jest.mocked(useEarnPortfolioPositions).mockReturnValue({
+    ...emptyDiscovery,
     response: {
       positions: {
         [networkId]: EARN_PORTFOLIO_POSITIONS_FIXTURE.positions[networkId],
@@ -453,6 +464,7 @@ describe("a per-stake provider's Withdraw on the apps (P252)", () => {
     mockGetProtocolDetailsV2.mockReset().mockResolvedValue({ protocol: {} });
     mockGetEarnAccount.mockReset().mockResolvedValue({ accountId: 'sol-1' });
     jest.mocked(useEarnPortfolioPositions).mockReturnValue({
+      ...emptyDiscovery,
       response: {
         positions: { [networkId]: [everstakeSol] },
         protocolSummaries: [everstakeSummary],

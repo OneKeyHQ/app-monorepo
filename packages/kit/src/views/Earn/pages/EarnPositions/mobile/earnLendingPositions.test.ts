@@ -1092,3 +1092,54 @@ describe('lendingEModeLabelOf', () => {
     expect(lendingEModeLabelOf(undefined, 'Off')).toBeUndefined();
   });
 });
+
+it('retains one reward-only card after the final withdrawal with no new balance', () => {
+  const source = {
+    provider: AAVE_CORE.provider,
+    networkId: AAVE_CORE.networkId,
+    accountAddress: '0xabc',
+    marketAddresses: [AAVE_CORE.marketAddress, '0xsecond'],
+    rewards: {
+      title: { text: 'Rewards' },
+      description: { text: '$1.23' },
+      button: {
+        type: 'rewardsDetails' as const,
+        text: { text: 'Claim' },
+        disabled: false,
+        data: {
+          rewardsDetail: {
+            claimable: [
+              {
+                items: [
+                  {
+                    id: 'merit',
+                    title: { text: '1 ARB' },
+                    token: borrowToken('ARB'),
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const entries = source.marketAddresses.map((marketAddress) => ({
+    market: { ...AAVE_CORE, marketAddress },
+    accountId: 'id',
+    accountAddress: source.accountAddress,
+    reserves: reserves({ supplied: [] }),
+  }));
+  const response = withLendingMarketPositions({
+    response: EMPTY,
+    entries,
+    getRewards: () => source,
+  });
+  const view = buildEarnPortfolioView({ response, translate });
+  expect(view.totalValue).toBe(0);
+  expect(view.protocols[0].positions).toHaveLength(1);
+  expect(lendingMarketOf(view.protocols[0].positions[0])).toMatchObject({
+    market: AAVE_CORE,
+    accountId: 'id',
+  });
+});

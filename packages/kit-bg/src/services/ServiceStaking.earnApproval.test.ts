@@ -1,3 +1,5 @@
+import axios from 'axios';
+
 import {
   ArbitrumSUSDai,
   ArbitrumUSDai,
@@ -14,6 +16,10 @@ import type {
   IStakeProtocolListItem,
 } from '@onekeyhq/shared/types/staking';
 
+import {
+  settingsAtomInitialValue,
+  settingsPersistAtom,
+} from '../states/jotai/atoms/settings';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceStaking from './ServiceStaking';
@@ -136,6 +142,79 @@ describe('Earn approval boundary', () => {
     expect(get).toHaveBeenCalledWith(
       '/earn/v1/manage-page',
       expect.objectContaining({ params: expect.objectContaining({ vault }) }),
+    );
+  });
+
+  it('reuses the catalog only for the same server and display route, never for signing', async () => {
+    const { service, page, getProtocolList } = harness();
+    const client = axios.create({ baseURL: 'https://earn.test' });
+    jest
+      .spyOn(settingsPersistAtom, 'get')
+      .mockResolvedValue(settingsAtomInitialValue);
+    jest.spyOn(service, 'getClient').mockResolvedValue(client);
+    const get = jest
+      .spyOn(client, 'get')
+      .mockResolvedValue({ data: { data: page } });
+    const offer = {
+      kind: 'protocol',
+      offerId: 'unitas',
+      logoURI: '',
+      networkId: query.networkId,
+      provider: query.provider,
+      symbol: query.symbol,
+      vault,
+      token: { address: token, decimals: 18 },
+      actions: ['deposit'],
+      actionType: 'deposit',
+      rate: { kind: 'apy', value: '9' },
+      withdrawal: [],
+      tvlFiatValue: null,
+    };
+    get.mockResolvedValueOnce({
+      data: {
+        data: {
+          currency: 'usd',
+          items: [
+            {
+              assetId: 'usdt',
+              symbol: 'USDT',
+              logoURI: '',
+              category: 'stable',
+              productType: 'flexible',
+              rateRange: { kind: 'apy', min: '9', max: '9' },
+              tvlFiatValue: null,
+              offers: [offer],
+            },
+          ],
+        },
+      },
+    });
+    await service.getEarnCatalog();
+    const form = {
+      ...query,
+      accountAddress: account,
+      fromDepositCatalog: true,
+    };
+    await expect(service.getManagePage(form)).resolves.toEqual(page);
+    expect(getProtocolList).not.toHaveBeenCalled();
+    getProtocolList.mockResolvedValue([]);
+    await expect(
+      service.getManagePage({ ...form, vault: attacker }),
+    ).rejects.toThrow('Earn protocol is unavailable');
+    await expect(
+      service.getManagePage({ ...form, symbol: 'USDC' }),
+    ).rejects.toThrow('Earn protocol is unavailable');
+    await expect(service.assertEarnApproval(approval)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+    client.defaults.baseURL = 'https://another.earn.test';
+    await expect(service.getManagePage(form)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+    client.defaults.baseURL = 'https://earn.test';
+    await service.clearAvailableAssetsCache();
+    await expect(service.getManagePage(form)).rejects.toThrow(
+      'Earn protocol is unavailable',
     );
   });
 

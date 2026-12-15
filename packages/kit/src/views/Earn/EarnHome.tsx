@@ -61,13 +61,14 @@ import {
 import { useEarnPhonePhase } from './earnPhoneRollout';
 import { EarnProviderMirror } from './EarnProviderMirror';
 import { EarnNavigation } from './earnUtils';
+import { isEarnDesktopApiEnabled } from './hooks/earnDesktopApi';
 import { useBlockRegion } from './hooks/useBlockRegion';
+import { useEarnHomePortfolio } from './hooks/useEarnHomePortfolio';
 import {
   getEarnAnalyticsLayout,
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
 } from './hooks/useEarnLayout';
-import { useEarnPortfolio } from './hooks/useEarnPortfolio';
 import { useFAQListInfo } from './hooks/useFAQListInfo';
 import {
   STAKING_TX_SETTLE_DELAY_MS,
@@ -285,7 +286,7 @@ function BasicEarnHome({
   // true whenever the Discovery top-level tab is focused — even when the
   // user is on the Browser or Market sub-tab. Also gate on showContent so
   // the per-asset portfolio fan-out only fires when Earn is actually visible.
-  const portfolioData = useEarnPortfolio({
+  const portfolioData = useEarnHomePortfolio({
     isActive: isEarnDataActive && showContent !== false,
   });
   const { refresh: refreshEarnDataRaw, isLoading: portfolioLoading } =
@@ -371,7 +372,9 @@ function BasicEarnHome({
     portfolioData.investments,
   ]);
 
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const prefetchEarnAvailableAssets = useCallback(async () => {
+    if (isEarnDesktopApiEnabled(isEarnDesktopDesign)) return;
     const types = [
       EAvailableAssetsTypeEnum.SimpleEarn,
       EAvailableAssetsTypeEnum.FixedRate,
@@ -410,7 +413,7 @@ function BasicEarnHome({
         actions.current.setLoadingState(`availableAssets-${type}`, false);
       }),
     );
-  }, [actions]);
+  }, [actions, isEarnDesktopDesign]);
 
   // The desktop home's lending supply and loans, which the portfolio refresh
   // below does not cover
@@ -478,6 +481,7 @@ function BasicEarnHome({
   // intervals batch). The shared resolver collapses it to 3.
   const sharedPendingTxsMeta = useEarnPendingTxsSharedMeta({
     extraNetworkIds: borrowNetworkIds,
+    positionNetworks: portfolioData.positionNetworks,
   });
 
   const refreshAfterPendingTxs = useCallback(
@@ -494,6 +498,8 @@ function BasicEarnHome({
   const isPendingTxsActive = showContent !== false;
   useStakingPendingTxsByInfo({
     filter: pendingTxsFilter,
+    networkIds: portfolioData.positionNetworks,
+    positionAssets: portfolioData.positionAssets,
     precomputed: sharedPendingTxsMeta,
     onRefresh: refreshAfterPendingTxs,
     onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
@@ -553,7 +559,6 @@ function BasicEarnHome({
   const hasLoggedEarnModeSwitchRef = useRef(false);
   const defaultModeRef = useRef(defaultMode);
   defaultModeRef.current = defaultMode;
-  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isPhoneHome = useEarnPhonePhase('home');
   const homeLayout = getEarnHomeLayout({
     isDesktopDesign: isEarnDesktopDesign,

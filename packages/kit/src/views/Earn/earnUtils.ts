@@ -766,6 +766,7 @@ export const EarnNavigation = {
       // The network it opens on: with allNetworks, the starting offer's
       networkId: string;
       logoURI?: string;
+      assetId?: string;
       // The offer to start on; the best rate otherwise
       offerKey?: string;
       // Initial Pay-with token key (e.g. Arbitrum USDC from Other strategy entry)
@@ -825,6 +826,16 @@ export const EarnNavigation = {
         onStakeWithdrawSuccess: params.onSuccess,
         utm: params.utm,
         earnOffers: {
+          ...(params.assetId
+            ? {
+                assetPick: {
+                  kind: 'token',
+                  symbol: params.symbol,
+                  assetId: params.assetId,
+                  networkId: params.allNetworks ? undefined : params.networkId,
+                },
+              }
+            : {}),
           offerKey: params.offerKey,
           payKey: params.payKey,
           amount: params.amount,

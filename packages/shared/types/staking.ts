@@ -1880,6 +1880,7 @@ export type IEarnTransactionTip = {
 export interface IStakeTransactionConfirmation {
   title?: IEarnText;
   tooltip?: IEarnTooltip;
+  protocolTips?: IStakeEarnDetail['protocolTips'];
   apyDetail?: IStakeEarnDetail['apyDetail'];
   effectiveApy?: string | number;
   platformBonus?: IEarnPlatformBonus;

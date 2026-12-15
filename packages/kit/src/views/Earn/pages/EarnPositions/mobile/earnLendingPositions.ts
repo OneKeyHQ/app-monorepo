@@ -359,8 +359,12 @@ function unreportedSupplies(
 export function getPortfolioEarnings24h(
   response: IEarnPortfolioPositionsResponse,
   entries: IEarnDesktopAccountMarket[],
+  readOnlyPositions?: ReadonlySet<IEarnPortfolioPosition>,
 ): string | undefined {
-  const positions = Object.values(response.positions).flat();
+  const rows = Object.values(response.positions).flat();
+  const positions = readOnlyPositions?.size
+    ? rows.filter((position) => !readOnlyPositions.has(position))
+    : rows;
   const byInvestment = new Map<string, BigNumber>();
   let total = new BigNumber(0);
   // Airdrop withdrawals are separate principal-only reads. A normal
@@ -428,7 +432,11 @@ export function withLendingMarketPositions({
   response,
   entries,
   indexedAccountId,
+  getRewards,
 }: {
+  getRewards?: (
+    market: IEarnLendingMarketRef,
+  ) => { rewards: IBorrowRewards } | undefined;
   response: IEarnPortfolioPositionsResponse;
   entries: IEarnDesktopAccountMarket[];
   /** The account the markets were read for, for the windows the rows open */
@@ -436,6 +444,8 @@ export function withLendingMarketPositions({
 }): IEarnPortfolioPositionsResponse {
   const reported = Object.values(response.positions).flat();
   const added: IEarnPortfolioPosition[] = [];
+  const represented = new Set<IBorrowRewards>();
+  const rewardOnly = new Map<IBorrowRewards, IEarnLendingMarketRef>();
   entries.forEach((entry) => {
     const { market, accountId, accountAddress, reserves, healthFactor } = entry;
     if (!reserves) {
@@ -477,9 +487,21 @@ export function withLendingMarketPositions({
                 : undefined,
             }),
           );
+    const rewards = marketRef && getRewards?.(marketRef)?.rewards;
     if (!assets.length && !debts.length) {
+      if (
+        marketRef &&
+        rewards &&
+        !entry.accountDataUnavailable &&
+        !entry.accountIdentityUnverified &&
+        !rewardOnly.has(rewards) &&
+        lendingRewardsOf(rewards, true)
+      ) {
+        rewardOnly.set(rewards, marketRef);
+      }
       return;
     }
+    if (rewards) represented.add(rewards);
     const health = debts.length ? readLoanHealth(healthFactor) : undefined;
     added.push(
       buildLendingPosition({
@@ -492,6 +514,21 @@ export function withLendingMarketPositions({
         earnings24hFiatValue: '0',
       }),
     );
+  });
+  // Rewards can outlive a closed loan. No synthetic balance or debt is needed.
+  rewardOnly.forEach((marketRef, rewards) => {
+    if (represented.has(rewards)) return;
+    const { market } = marketRef;
+    const position = buildLendingPosition({
+      market,
+      groupId: buildBorrowMarketKey(market),
+      symbol: '',
+      assets: [],
+      debts: [],
+      health: undefined,
+      earnings24hFiatValue: '0',
+    });
+    added.push(Object.assign(position, { rewardMarket: marketRef }));
   });
   if (!added.length) {
     return response;
@@ -629,6 +666,7 @@ export type IEarnLendingRewards = {
   title?: string;
   /** The button's word, the server's ("Claim") */
   buttonText?: string;
+  viewOnly?: boolean;
   rows: IEarnLendingRewardRow[];
 };
 
@@ -639,24 +677,29 @@ export type IEarnLendingRewards = {
  */
 export function lendingRewardsOf(
   borrowRewards: IBorrowRewards | null | undefined,
+  showExternal = false,
 ): IEarnLendingRewards | undefined {
-  if (!borrowRewards?.button || borrowRewards.button.disabled) {
+  if (
+    !borrowRewards?.button ||
+    (borrowRewards.button.disabled && !showExternal)
+  ) {
     return undefined;
   }
   const detail = borrowRewards.button.data?.rewardsDetail;
   const rows: IEarnLendingRewardRow[] = [];
-  (detail?.claimable ?? []).forEach((group) =>
-    group.items.forEach((item) => {
-      rows.push({
-        key: `claim:${rows.length}:${item.id}`,
-        claimId: item.id,
-        symbol: item.token.symbol,
-        logoURI: item.token.logoURI,
-        amount: item.title,
-        value: item.description,
-        isElsewhere: false,
-      });
-    }),
+  (borrowRewards.button.disabled ? [] : (detail?.claimable ?? [])).forEach(
+    (group) =>
+      group.items.forEach((item) => {
+        rows.push({
+          key: `claim:${rows.length}:${item.id}`,
+          claimId: item.id,
+          symbol: item.token.symbol,
+          logoURI: item.token.logoURI,
+          amount: item.title,
+          value: item.description,
+          isElsewhere: false,
+        });
+      }),
   );
   (detail?.unclaimable ?? []).forEach((group) =>
     group.items.forEach((item) => {
@@ -677,6 +720,8 @@ export function lendingRewardsOf(
   return {
     title: borrowRewards.title?.text || undefined,
     buttonText: borrowRewards.button.text?.text || undefined,
+    ...(showExternal &&
+      rows.every((row) => row.isElsewhere) && { viewOnly: true }),
     rows,
   };
 }

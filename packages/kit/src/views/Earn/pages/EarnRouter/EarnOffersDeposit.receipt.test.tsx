@@ -39,6 +39,8 @@ const mockOnDeposited = jest.fn<
 >();
 const mockSelectorStore = createStore();
 let mockCurrentForm: {
+  catalogProtocol?: unknown;
+  provider?: string;
   footerActionOverride?: { disabled?: boolean; allowStatusQuery?: boolean };
   utm?: { utmSource?: string };
   onDeposited?: (
@@ -102,6 +104,12 @@ const mockOffers = [
 ];
 
 let mockVisibleOffers = mockOffers;
+let mockHoldingFrame:
+  | ((typeof mockOffers)[number] & {
+      catalogOffer: { disable: boolean };
+      catalogAsset?: { assetId: string };
+    })[]
+  | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -149,6 +157,7 @@ jest.mock('@onekeyhq/components', () => {
       testID?: string;
     }) => <div data-testid={testID}>{children}</div>,
     useIsKeyboardShown: () => mockKeyboardShown,
+    useIsWebHorizontalLayout: () => !mockIsPhoneSheet,
     useMedia: () => ({ gtLg: false }),
   };
 });
@@ -289,6 +298,7 @@ jest.mock('../../hooks/useEarnAccountKey', () => ({
   useEarnAccountKey: () => '',
 }));
 jest.mock('../../utils/portfolioAccountScope', () => ({
+  earnPortfolioAccountScope: () => '',
   earnPortfolioDataScope: () => '',
 }));
 jest.mock('../EarnAssetSelect/earnAssetClassLabel', () => ({
@@ -301,8 +311,10 @@ jest.mock('../EarnAssetSelect/earnAssetSelect.utils', () => ({
   scopeAssetSelectTokens: () => [],
 }));
 jest.mock('./earnFirstFrameCache', () => ({
+  catalogFrameKey: () => 'desktop-holding',
   buildOffersFirstFrameKey: () => '',
-  readFirstFrame: () => undefined,
+  readFirstFrame: (key: string) =>
+    key === 'desktop-holding' ? mockHoldingFrame : undefined,
 }));
 jest.mock('./EarnOfferFacts', () => ({
   warmEarnOfferFacts: jest.fn(),
@@ -317,6 +329,9 @@ jest.mock('./EarnOfferFacts', () => ({
       details-{offer.key}
     </button>
   ),
+}));
+jest.mock('./useEarnOfferDeposit', () => ({
+  useEarnOfferDeposit: () => undefined,
 }));
 jest.mock('./EarnOfferOptionCard', () => ({
   EARN_OFFER_OPTION_HEIGHT: 64,
@@ -398,7 +413,13 @@ jest.mock('./warmEarnDepositFormData', () => ({
   warmEarnDepositFormData: jest.fn(),
 }));
 
+const originalDesktop = platformEnv.isDesktop;
+afterEach(() => {
+  platformEnv.isDesktop = originalDesktop;
+});
+
 beforeEach(() => {
+  mockHoldingFrame = undefined;
   mockOnDeposited.mockReset();
   mockPopStack.mockReset();
   mockPush.mockReset();
@@ -424,6 +445,201 @@ beforeEach(() => {
     0: { ...defaultActiveAccountInfo(), ready: true },
   });
   mockSelectorStore.set(activeAccountEpochAtom(), { 0: 1 });
+});
+
+it('keeps a recommended second offer and blocks an unavailable candidate even on a disabled-only network', () => {
+  platformEnv.isDesktop = true;
+  const [first, preferred] = mockOffers;
+  const base = {
+    ...first,
+    key: 'base',
+    item: { ...first.item, network: { networkId: 'evm--8453' } },
+    catalogOffer: { disable: true },
+  };
+  mockHoldingFrame = [
+    { ...first, catalogOffer: { disable: false } },
+    { ...preferred, catalogOffer: { disable: false } },
+    base,
+  ];
+  const onOfferChange = jest.fn();
+  const props = {
+    symbol: 'USDC',
+    networkId: 'evm--1',
+    offerKey: 'b',
+    onOfferChange,
+  };
+  const view = render(<EarnOffersDeposit {...props} />);
+  expect(onOfferChange.mock.calls).toEqual([['b']]);
+  expect(
+    screen.getByTestId('offer-card-base').getAttribute('data-disabled'),
+  ).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'base' }));
+  expect(onOfferChange.mock.calls).toEqual([['b']]);
+  view.rerender(
+    <EarnOffersDeposit
+      {...props}
+      assetPick={{ kind: 'token', symbol: 'USDC', networkId: 'evm--8453' }}
+    />,
+  );
+  expect(screen.queryByTestId('offer-card-b')).toBeNull();
+  expect(
+    screen.getByTestId('offer-card-base').getAttribute('data-disabled'),
+  ).toBe('true');
+  expect(onOfferChange.mock.calls).toEqual([['b']]);
+});
+
+it.each([false, true])(
+  'switches sources on resize without changing the selected vault or a running deposit (offerOnly=%s)',
+  (offerOnly) => {
+    platformEnv.isDesktop = true;
+    const [, preferred] = mockOffers;
+    const desktop = {
+      ...preferred,
+      key: 'protocol:usdc-b',
+      catalogOffer: { disable: false },
+    };
+    const narrow = { ...preferred, key: 'evm--1-B-0xb' };
+    mockHoldingFrame = [desktop];
+    mockVisibleOffers = [
+      {
+        ...narrow,
+        key: 'evm--1-B-0xc',
+        item: {
+          ...narrow.item,
+          provider: { ...narrow.item.provider, vault: '0xc' },
+        },
+      },
+      narrow,
+    ];
+    const onOfferChange = jest.fn();
+    const draw = () => (
+      <EarnOffersDeposit
+        symbol="USDC"
+        networkId="evm--1"
+        offerKey={desktop.key}
+        offerOnly={offerOnly}
+        onOfferChange={onOfferChange}
+      />
+    );
+    const view = render(draw());
+    expect(mockCurrentForm.catalogProtocol).toBe(preferred.item);
+    let finish: (() => void) | undefined;
+    act(() => {
+      finish = mockBeginRunning?.();
+    });
+    mockIsPhoneSheet = true;
+    view.rerender(draw());
+    expect(onOfferChange.mock.calls).toEqual([[desktop.key]]);
+    act(() => finish?.());
+    expect(onOfferChange).toHaveBeenLastCalledWith(narrow.key);
+    expect(mockCurrentForm.catalogProtocol).toBeUndefined();
+    expect(mockCurrentForm.footerActionOverride).toBeUndefined();
+    mockIsPhoneSheet = false;
+    view.rerender(draw());
+    expect(onOfferChange.mock.calls).toEqual([
+      [desktop.key],
+      [narrow.key],
+      [desktop.key],
+    ]);
+    expect(mockCurrentForm.catalogProtocol).toBe(preferred.item);
+  },
+);
+
+it('keeps a missing product disabled after narrowing and drops its catalog read shortcut', () => {
+  platformEnv.isDesktop = true;
+  const [first, other] = mockOffers;
+  mockHoldingFrame = [{ ...first, catalogOffer: { disable: false } }];
+  mockVisibleOffers = [other];
+  const onOfferChange = jest.fn();
+  const draw = () => (
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey={first.key}
+      onOfferChange={onOfferChange}
+    />
+  );
+  const view = render(draw());
+  mockIsPhoneSheet = true;
+  view.rerender(draw());
+  expect(onOfferChange.mock.calls).toEqual([[first.key]]);
+  expect(mockCurrentForm.footerActionOverride?.disabled).toBe(true);
+  expect(mockCurrentForm.catalogProtocol).toBeUndefined();
+});
+
+it('does not reuse a holding recommendation after switching between namesakes', () => {
+  platformEnv.isDesktop = true;
+  const [first, second] = mockOffers;
+  const preferred = {
+    ...first,
+    catalogAsset: { assetId: 'native' },
+    catalogOffer: { disable: false },
+  };
+  mockHoldingFrame = [preferred];
+  const replacement = {
+    ...second,
+    catalogAsset: { assetId: 'bridged' },
+    catalogOffer: { disable: false },
+  };
+  mockVisibleOffers = [replacement];
+  const draw = (assetId: string) => (
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey={preferred.key}
+      assetPick={{ kind: 'token', symbol: 'USDC', assetId }}
+    />
+  );
+  const view = render(draw('native'));
+  expect(mockCurrentForm.provider).toBe('A');
+  view.rerender(draw('bridged'));
+  expect(screen.getByTestId('deposit-form')).toBeTruthy();
+  expect(mockCurrentForm.provider).toBe('B');
+});
+
+it('limits cached candidates to networks supported by this wallet, even before the public catalog settles', () => {
+  platformEnv.isDesktop = true;
+  mockVisibleOffers = [];
+  const [first, second] = mockOffers;
+  mockHoldingFrame = [
+    { ...first, catalogOffer: { disable: false } },
+    {
+      ...second,
+      item: { ...second.item, network: { networkId: 'sol--101' } },
+      catalogOffer: { disable: false },
+    },
+  ];
+  const draw = (networks: string[]) => (
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      offerKey={first.key}
+      routesBeside
+      networkAssets={{
+        tokens: [],
+        offersBySymbol: new Map(),
+        heldNetworkIdsBySymbol: new Map(),
+        networks: [],
+        networkById: new Map(),
+        stableSymbols: new Set<string>(),
+        catalogAccountNetworks: new Set(networks),
+        isLoaded: false,
+      }}
+    />
+  );
+  const view = render(draw([]));
+  expect(screen.queryByTestId('deposit-form')).toBeNull();
+  view.rerender(draw(['evm--1']));
+  expect(screen.getByTestId('offer-card-a')).toBeTruthy();
+  expect(screen.queryByTestId('offer-card-b')).toBeNull();
+});
+
+it('ignores a cached desktop recommendation in a wide web window', () => {
+  platformEnv.isDesktop = false;
+  mockHoldingFrame = [{ ...mockOffers[0], catalogOffer: { disable: false } }];
+  render(<EarnOffersDeposit symbol="USDC" networkId="evm--1" offerKey="a" />);
+  expect(mockCurrentForm.catalogProtocol).toBeUndefined();
+  expect(screen.getByTestId('offer-card-b')).toBeTruthy();
 });
 
 it('asks for an explicit first choice when the linked desktop offer is missing', () => {

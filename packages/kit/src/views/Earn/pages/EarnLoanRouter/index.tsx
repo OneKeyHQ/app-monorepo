@@ -126,6 +126,7 @@ import { useEarnPhonePhase } from '../../earnPhoneRollout';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
 import { EarnNavigation } from '../../earnUtils';
 import { leaveEarnWindowFor, useEarnWindowScope } from '../../earnWindowReturn';
+import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
 import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 import {
   isEarnDesktopDesignPlatform,
@@ -1238,8 +1239,18 @@ function EarnLoanRouterPage() {
         collateral: collateralScoped,
         borrow: borrowScoped,
         stableSymbols,
+        directoryRouteKey: isEarnDesktopApiEnabled(isEarnDesktopDesign)
+          ? routeKey
+          : undefined,
       }),
-    [borrowScoped, collateralScoped, markets, stableSymbols],
+    [
+      borrowScoped,
+      collateralScoped,
+      isEarnDesktopDesign,
+      markets,
+      routeKey,
+      stableSymbols,
+    ],
   );
   const {
     byRoute,

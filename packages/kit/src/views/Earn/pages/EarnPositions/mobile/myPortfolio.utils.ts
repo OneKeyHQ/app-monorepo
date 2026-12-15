@@ -150,7 +150,7 @@ function positionClaimMetadata(position: IEarnPortfolioPosition) {
 }
 
 /** The position as the normal asset the claim button reads its protocol, network and token off. */
-function toInvestmentAsset(
+export function toInvestmentAsset(
   position: IEarnPortfolioPosition,
 ): IEarnPortfolioAsset {
   const { earn } = position;
@@ -451,7 +451,12 @@ export function lendingMarketOf(
       return row.lending.market;
     }
   }
-  return undefined;
+  const source: IEarnPortfolioPosition & {
+    rewardMarket?: IEarnLendingMarketRef;
+  } = position.source;
+  return source.source.provider === EARN_LENDING_MARKET_SOURCE
+    ? source.rewardMarket
+    : undefined;
 }
 
 /**

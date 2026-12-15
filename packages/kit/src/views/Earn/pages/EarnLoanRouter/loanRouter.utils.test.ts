@@ -136,6 +136,22 @@ describe('Aave native reserve wrapped funding', () => {
     collateralSymbol: 'ETH',
     borrowSymbol: 'USDC',
   });
+  it('keeps an explicit WETH directory pair distinct from the native ETH route', () => {
+    const directoryRouteKey = `aave:evm--1:0xcore|${address}|0xusdc`;
+    const picks = {
+      markets: [source],
+      collateral: { kind: 'token' as const, symbol: 'WETH' },
+      borrow: { kind: 'token' as const, symbol: 'USDC' },
+      stableSymbols: new Set<string>(),
+    };
+    expect(buildLoanRoutesForPicks(picks)).toEqual([]);
+    expect(
+      buildLoanRoutesForPicks({ ...picks, directoryRouteKey }),
+    ).toMatchObject([
+      { key: directoryRouteKey, collateral: { reserveAddress: address } },
+    ]);
+  });
+
   const payToken = {
     key: 'weth',
     accountId: 'account',

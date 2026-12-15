@@ -53,6 +53,7 @@ import {
   leaveEarnWindowFor,
   useEarnWindowScope,
 } from '../../../Earn/earnWindowReturn';
+import { isEarnDesktopApiEnabled } from '../../../Earn/hooks/earnDesktopApi';
 import {
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
@@ -62,6 +63,7 @@ import { useEarnSelectorRevision } from '../../../Earn/hooks/useEarnSelectorRevi
 import { EarnAssetPickTrigger } from '../../../Earn/pages/EarnAssetSelect/EarnAssetPickTrigger';
 import { useDeferredAssetSelect } from '../../../Earn/pages/EarnAssetSelect/useDeferredAssetSelect';
 import { EarnDepositDone } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
+import { EarnOfferPreviewProvider } from '../../../Earn/pages/EarnRouter/EarnOfferPreview';
 import {
   EarnOfferRow,
   EarnOffersDeposit,
@@ -643,6 +645,14 @@ const ManagePositionPage = () => {
       onUnavailable: () => navigation.popStack(),
       onAbortGrow: () => setIsFormLeaving(false),
       onContinue: (receipt) => {
+        if (receipt.offer.catalogAsset) {
+          setAssetPick({
+            kind: 'token',
+            symbol,
+            assetId: receipt.offer.catalogAsset.assetId,
+            networkId: selectedProtocol.networkId,
+          });
+        }
         setOffersEntry({
           offerKey: receipt.offer.key,
           amount: receipt.amount,
@@ -836,12 +846,15 @@ const ManagePositionPage = () => {
     [navigation],
   );
 
+  const loadSwitchProtocols =
+    enableProtocolSwitch &&
+    !(isEarnDesktopApiEnabled(isEarnDesktopDesign) && offersEntry);
   const { result: protocols, isLoading: isProtocolListLoading } =
     usePromiseResult(
       async () => {
         // Protocol switching is symbol-based and can still work for HD/HW
         // accounts where only indexedAccountId is available.
-        if (!enableProtocolSwitch) {
+        if (!loadSwitchProtocols) {
           return [];
         }
 
@@ -851,7 +864,7 @@ const ManagePositionPage = () => {
           indexedAccountId,
         });
       },
-      [accountId, enableProtocolSwitch, indexedAccountId, symbol],
+      [accountId, loadSwitchProtocols, indexedAccountId, symbol],
       {
         initResult: [],
         watchLoading: true,
@@ -932,7 +945,12 @@ const ManagePositionPage = () => {
               assetPick.kind === 'token' &&
                 assetPick.contractAddress &&
                 networkId !== assetPick.networkId
-                ? { kind: 'token', symbol: assetPick.symbol, networkId }
+                ? {
+                    kind: 'token',
+                    symbol: assetPick.symbol,
+                    assetId: assetPick.assetId,
+                    networkId,
+                  }
                 : { ...assetPick, networkId },
             )
           }
@@ -1011,6 +1029,7 @@ const ManagePositionPage = () => {
         utm={utm}
       />
     );
+    body = <EarnOfferPreviewProvider>{body}</EarnOfferPreviewProvider>;
   } else if (withdrawn) {
     body = (
       <EarnWithdrawDone

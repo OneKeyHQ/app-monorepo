@@ -23,14 +23,25 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { formatTvl } from '../../../Staking/components/ProtocolDisplayShared';
 import { getProtocolAprDisplay } from '../../../Staking/components/UniversalStake';
+import { AprText } from '../../components/AprText';
+import { getCatalogMaturity } from '../../components/desktopHome/desktopCatalog';
 import {
   collectLendingOffers,
   collectNetworkOffers,
 } from '../../components/desktopHome/earnDesktopHome.utils';
+import { useDesktopCatalog } from '../../components/desktopHome/useDesktopCatalog';
 import { useEarnDesktopMarkets } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { EarnAprSuffixText } from '../../components/EarnAprSuffixText';
-import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
+import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '../../hooks/useEarnLayout';
 
+import {
+  compareCatalogOfferRates,
+  groupCatalogDeposits,
+} from './earnCatalogAssets';
 import {
   buildOffersFirstFrameKey,
   keepFirstFrame,
@@ -42,8 +53,7 @@ import type { IntlShape } from 'react-intl';
 
 const EMPTY_OFFERS: IEarnDesktopHoldOffer[] = [];
 
-// What the token earns on this network: the protocol list and the lending
-// markets' supply, the best rate first, as the home's row counted them
+// The same deposit offers as the home row, scoped to one network.
 export function useEarnRouterOffers({
   symbol,
   networkId,
@@ -53,21 +63,26 @@ export function useEarnRouterOffers({
   networkId: string;
   enabled?: boolean;
 }) {
+  const desktop = isEarnDesktopApiEnabled(useIsEarnDesktopDesign());
+  const legacyEnabled = enabled && !desktop;
+  const { rows, isLoading, failed, retry } = useDesktopCatalog({
+    enabled: desktop && enabled,
+  });
   const { activeAccount } = useActiveAccount({ num: 0 });
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
   const { result: protocols } = usePromiseResult(
     async () =>
-      enabled
+      legacyEnabled
         ? backgroundApiProxy.serviceStaking
             .getProtocolList({ symbol, accountId, networkId: accountNetworkId })
             .catch(() => [] as IStakeProtocolListItem[])
         : [],
-    [accountId, accountNetworkId, enabled, symbol],
+    [accountId, accountNetworkId, legacyEnabled, symbol],
   );
   const { offerMarkets, isLoaded: isMarketsLoaded } = useEarnDesktopMarkets({
-    enabled,
-    isActive: enabled,
+    enabled: legacyEnabled,
+    isActive: legacyEnabled,
   });
   // The offers the home row counted (or the last read), until these are in
   const firstFrameKey = buildOffersFirstFrameKey({
@@ -76,10 +91,22 @@ export function useEarnRouterOffers({
     symbol,
   });
   const isFetched = Boolean(protocols) && isMarketsLoaded;
-  const keptOffers = isFetched
-    ? undefined
-    : readFirstFrame<IEarnDesktopHoldOffer[]>(firstFrameKey);
+  const keptOffers =
+    isFetched || !legacyEnabled
+      ? undefined
+      : readFirstFrame<IEarnDesktopHoldOffer[]>(firstFrameKey);
   const fetchedOffers = useMemo(() => {
+    if (desktop) {
+      const byAsset = groupCatalogDeposits(
+        rows.filter(
+          ({ item }) => item.symbol.toLowerCase() === symbol.toLowerCase(),
+        ),
+        (id) => id === networkId,
+      );
+      return [...byAsset.values()]
+        .flatMap((group) => group.offers)
+        .toSorted(compareCatalogOfferRates);
+    }
     if (!protocols) {
       return EMPTY_OFFERS;
     }
@@ -94,16 +121,20 @@ export function useEarnRouterOffers({
           symbol.toLowerCase(),
         ) ?? [],
     });
-  }, [offerMarkets, networkId, protocols, symbol]);
+  }, [desktop, rows, offerMarkets, networkId, protocols, symbol]);
   useEffect(() => {
-    if (enabled && isFetched && fetchedOffers.length) {
+    if (legacyEnabled && isFetched && fetchedOffers.length) {
       keepFirstFrame(firstFrameKey, fetchedOffers);
     }
-  }, [enabled, fetchedOffers, firstFrameKey, isFetched]);
+  }, [legacyEnabled, fetchedOffers, firstFrameKey, isFetched]);
   const hasKeptOffers = enabled && Boolean(keptOffers?.length);
   return {
     offers: hasKeptOffers && keptOffers ? keptOffers : fetchedOffers,
-    isLoaded: isFetched || hasKeptOffers,
+    isLoaded: desktop
+      ? enabled && !isLoading && !failed
+      : isFetched || hasKeptOffers,
+    hasCatalogError: desktop && enabled && failed,
+    retryCatalog: desktop && enabled ? retry : undefined,
   };
 }
 
@@ -116,9 +147,10 @@ export const getOfferSymbol = (
   offer.kind === 'lending' ? offer.offer.symbol : offer.item.symbol || fallback;
 
 export const getOfferName = (offer: IEarnDesktopHoldOffer) =>
-  offer.kind === 'lending'
+  offer.catalogOffer?.providerName ||
+  (offer.kind === 'lending'
     ? offer.offer.marketLabel
-    : getEarnProviderDisplayName(offer.item.provider.name);
+    : getEarnProviderDisplayName(offer.item.provider.name));
 
 export const getOfferLogo = (offer: IEarnDesktopHoldOffer) =>
   offer.kind === 'lending'
@@ -137,6 +169,7 @@ export const getOfferSubtitle = (
   if (!offer.isFixedRate) {
     return offer.item.provider.vaultName;
   }
+  if (offer.catalogOffer) return getCatalogMaturity(offer.catalogOffer);
   const { daysRemaining } = offer.item.provider;
   const days = Number(daysRemaining ?? '');
   return daysRemaining && Number.isFinite(days)
@@ -164,10 +197,21 @@ export const getOfferTarget = (offer: IEarnDesktopHoldOffer) => {
     : `${name} ${vaultName}`;
 };
 
-export const getOfferTvl = (offer: IEarnDesktopHoldOffer) =>
-  offer.kind === 'lending'
+export function getOfferTvl(offer: IEarnDesktopHoldOffer, intl: IntlShape) {
+  if (offer.catalogOffer) {
+    const { tvlFiatValue } = offer.catalogOffer;
+    const currency = offer.catalogCurrency?.toUpperCase();
+    if (tvlFiatValue === null || !currency) return undefined;
+    const compact = intl.formatNumber(Number(tvlFiatValue), {
+      notation: 'compact',
+      maximumFractionDigits: 2,
+    });
+    return currency === 'USD' ? `$${compact}` : `${compact} ${currency}`;
+  }
+  return offer.kind === 'lending'
     ? offer.offer.tvlText
     : formatTvl(offer.item.provider.tvl);
+}
 
 // A mark's color, by what it is: a bonus is a success, a bridge or a swap
 // informs (a bridge that can't run warns), the rest stay neutral
@@ -234,12 +278,15 @@ export function OfferMark({
 // matched by its words
 const EARN_BONUS_TAG_KEY = 'earn_bonus';
 
-const getOfferBonusBadge = (offer: IEarnDesktopHoldOffer) =>
-  offer.kind === 'protocol'
+function getOfferBonusBadge(offer: IEarnDesktopHoldOffer) {
+  if (offer.catalogOffer?.bonusLabel)
+    return { tag: offer.catalogOffer.bonusLabel };
+  return offer.kind === 'protocol'
     ? offer.item.provider.badges?.find(
         (badge) => badge.tagKey === EARN_BONUS_TAG_KEY,
       )
     : undefined;
+}
 
 // How an offer's money comes back out, as the protocol list is to tell it
 // (backend ask: provider.withdrawal). Nothing is assumed where it is absent
@@ -263,6 +310,19 @@ const isWithdrawalKind = (
 export function readOfferWithdrawal(
   offer: IEarnDesktopHoldOffer,
 ): IEarnOfferWithdrawal | undefined {
+  if (offer.catalogOffer) {
+    const { withdrawal } = offer.catalogOffer;
+    const path =
+      withdrawal.find((entry) => entry.kind === 'queue' && entry.waitSeconds) ??
+      withdrawal.find(
+        (entry) => entry.kind === 'unbonding' && entry.waitSeconds,
+      ) ??
+      withdrawal.find((entry) => entry.kind !== 'instant') ??
+      withdrawal[0];
+    return (
+      path && { kind: path.kind, waitSeconds: path.waitSeconds || undefined }
+    );
+  }
   if (offer.kind !== 'protocol') {
     return undefined;
   }
@@ -460,6 +520,29 @@ function OfferSwitchRate({
   isOnPicked?: boolean;
 }) {
   const isLight = useThemeVariant() === 'light';
+  if (offer.catalogOffer) {
+    const { aprInfo, rate } = offer.catalogOffer;
+    if (rate?.kind === 'points') {
+      const label = aprInfo?.highlight ?? aprInfo?.normal;
+      return (
+        <SizableText size="$headingLg" color={label?.color}>
+          {label?.text ?? rate.value}
+        </SizableText>
+      );
+    }
+    if (!aprInfo && !rate)
+      return <SizableText size="$headingLg">—</SizableText>;
+    return (
+      <AprText
+        size="$headingLg"
+        asset={{
+          aprInfo,
+          aprWithoutFee: rate?.value ?? '',
+          rewardUnit: rate?.kind === 'apr' ? 'APR' : 'APY',
+        }}
+      />
+    );
+  }
   if (offer.kind === 'lending') {
     return (
       <EarnAprSuffixText
@@ -499,7 +582,7 @@ export function buildOfferRowProps(
   offer: IEarnDesktopHoldOffer,
   { intl, isOnPicked }: { intl: IntlShape; isOnPicked?: boolean },
 ) {
-  const tvl = getOfferTvl(offer);
+  const tvl = getOfferTvl(offer, intl);
   return {
     logoURI: getOfferLogo(offer),
     name: getOfferName(offer),

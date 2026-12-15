@@ -81,7 +81,7 @@ jest.mock('@onekeyhq/kit/src/views/Staking/utils/utils', () => {
     '@onekeyhq/kit/src/views/Staking/utils/utils',
   );
   return {
-    buildLocalTxStatusSyncId: jest.fn(),
+    buildLocalTxStatusSyncId: actual.buildLocalTxStatusSyncId,
     createEarnActionScopeGuard: actual.createEarnActionScopeGuard,
   };
 });
@@ -204,6 +204,35 @@ describe('useStakingPendingTxsByInfo history verification', () => {
     );
     backgroundMock.getFetchHistoryPollingIntervalsBatch.mockReset();
     backgroundMock.getFetchHistoryPollingIntervalsBatch.mockResolvedValue({});
+  });
+
+  it('derives pending tags from V2 metadata when the old asset groups are empty', async () => {
+    const pending = createPendingTx('wide');
+    const { buildLocalTxStatusSyncId } = jest.requireActual<
+      typeof import('../../Staking/utils/utils')
+    >('@onekeyhq/kit/src/views/Staking/utils/utils');
+    const asset = {
+      type: 'normal' as const,
+      symbol: 'USDC',
+      networkId: 'evm--1',
+      provider: 'morpho',
+      vault: '0xvault',
+    };
+    pending.stakingInfo.tags = [
+      buildLocalTxStatusSyncId({
+        providerName: asset.provider,
+        tokenSymbol: asset.symbol,
+        protocolVault: asset.vault,
+      }),
+    ];
+    backgroundMock.getAccountLocalHistoryPendingTxs.mockResolvedValue([
+      pending,
+    ]);
+    const positionAssets = [asset];
+    const { result } = renderHook(() =>
+      useStakingPendingTxsByInfo({ positionAssets }),
+    );
+    await waitFor(() => expect(result.current.filteredTxs).toEqual([pending]));
   });
 
   it('queries each supplied market account on its network for a non-indexed owner', async () => {

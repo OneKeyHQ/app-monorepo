@@ -212,6 +212,76 @@ it('loads a disabled position from the registered catalog and disables only depo
   expect(result.current.withdrawDisabled).toBe(false);
 });
 
+it('uses a matching catalog offer only for deposit display while loading the live account and staking config', async () => {
+  const staking = jest.mocked(backgroundApiProxy.serviceStaking);
+  staking.getProtocolList.mockClear();
+  staking.getStakingConfigs.mockClear();
+  staking.getEarnAccount.mockResolvedValue({
+    accountId: 'resolved-account',
+    accountAddress: vault,
+  } as NonNullable<Awaited<ReturnType<typeof staking.getEarnAccount>>>);
+  staking.getManagePage.mockResolvedValue({
+    deposit: { disabled: false },
+    withdraw: { disabled: false },
+  } as Awaited<ReturnType<typeof staking.getManagePage>>);
+  staking.getStakingConfigs.mockResolvedValue({ enabled: true } as NonNullable<
+    Awaited<ReturnType<typeof staking.getStakingConfigs>>
+  >);
+  const catalogProtocol = {
+    network: { networkId: params.networkId, name: 'BNB Chain', logoURI: '' },
+    symbol: params.symbol,
+    isEarning: false,
+    provider: {
+      name: params.provider,
+      vault,
+      group: EStakeProtocolGroupEnum.Available,
+      logoURI: '',
+      website: '',
+      rewardUnit: 'APY',
+      poolFee: '0',
+      totalStaked: '0',
+      totalStakedFiatValue: '0',
+      totalFiatValue: '0',
+      minStakeAmount: '0',
+      maxStakeAmount: '0',
+      buttonStake: true,
+      buttonUnstake: true,
+      alerts: [],
+    },
+  } satisfies Awaited<ReturnType<typeof staking.getProtocolList>>[number];
+  const hook = jest.mocked(usePromiseResult);
+  hook.mockReturnValue(response());
+  const { result, rerender } = renderHook(() =>
+    useManagePage({ ...params, catalogProtocol }),
+  );
+  const call = hook.mock.lastCall;
+  if (!call)
+    throw new OneKeyLocalError('Manage-page loader was not registered');
+  const fetched = await call[0]();
+  expect(staking.getProtocolList.mock.calls).toHaveLength(0);
+  expect(staking.getManagePage.mock.lastCall?.[0]).toEqual(
+    expect.objectContaining({
+      accountId: 'resolved-account',
+      accountAddress: vault,
+      fromDepositCatalog: true,
+      networkId: params.networkId,
+      vault,
+    }),
+  );
+  expect(
+    staking.getStakingConfigs.mock.calls.map(([request]) => request),
+  ).toContainEqual({
+    networkId: params.networkId,
+    provider: params.provider,
+    symbol: params.symbol,
+  });
+  hook.mockReturnValue({ ...response(), result: fetched });
+  rerender({});
+  expect(result.current.protocolInfo?.vault).toBe(vault);
+  expect(result.current.depositDisabled).toBe(false);
+  expect(result.current.withdrawDisabled).toBe(true);
+});
+
 it('does not expose another account while a new selection is loading', () => {
   jest.mocked(usePromiseResult).mockReturnValue(response());
   const { result, rerender } = renderHook(

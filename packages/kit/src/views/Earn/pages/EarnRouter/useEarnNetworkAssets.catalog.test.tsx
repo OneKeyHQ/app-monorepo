@@ -2,16 +2,39 @@
 import { renderHook } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import type { IEarnCatalogItem } from '@onekeyhq/shared/types/earn/desktopCatalog';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
+import { projectCatalog } from '../../components/desktopHome/desktopCatalog';
+
+import { getCatalogClassHint } from './earnCatalogAssets';
 import { getProtocolTokenKey } from './readEarnProtocolTokenAddresses';
 import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
-import { useEarnNetworkAssets } from './useEarnNetworkAssets';
+import {
+  matchesOfferAssetPick,
+  useEarnNetworkAssets,
+} from './useEarnNetworkAssets';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 
 let mockProtocolError = false;
+let mockWide = false;
+let mockAccountNetworks: string[] = [];
+let mockCatalogRows: ReturnType<typeof projectCatalog>[] = [];
+const mockMarkets = jest.fn();
+const mockDesktop = jest.fn();
+jest.mock('../../components/desktopHome/useDesktopCatalog', () => ({
+  useDesktopCatalog: (options: unknown) => {
+    mockDesktop(options);
+    return {
+      rows: mockCatalogRows,
+      isLoading: false,
+      failed: false,
+      retry: jest.fn(),
+    };
+  },
+}));
 let mockProtocolItems: IStakeProtocolListItem[] | undefined;
 let mockTokenAddresses: Map<string, string> | undefined;
 let mockNetworkOffers: IEarnDesktopHoldOffer[] = [];
@@ -19,7 +42,7 @@ let mockOfferMarkets: { market: { networkId: string }; reserves?: object }[] =
   [];
 
 jest.mock('@onekeyhq/components', () => ({
-  useIsWebHorizontalLayout: () => true,
+  useIsWebHorizontalLayout: () => mockWide,
   useMedia: () => ({}),
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -59,27 +82,32 @@ jest.mock('../../components/desktopHome/earnDesktopHome.utils', () => ({
     ),
 }));
 jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
-  useEarnDesktopMarkets: () => ({
-    offerMarkets: mockOfferMarkets,
-    marketList: [],
-    isLoaded: true,
-    hasListError: false,
-    hasFailedReserves: false,
-    retryList: jest.fn(),
-    retryFailedReserves: jest.fn(),
-  }),
+  useEarnDesktopMarkets: (options: unknown) => {
+    mockMarkets(options);
+    return {
+      offerMarkets: mockOfferMarkets,
+      marketList: [],
+      isLoaded: true,
+      hasListError: false,
+      hasFailedReserves: false,
+      retryList: jest.fn(),
+      retryFailedReserves: jest.fn(),
+    };
+  },
   useEarnDesktopWalletHoldings: () => ({
     hasError: false,
     refresh: jest.fn(),
     networkGroups: [],
-    accountNetworkIds: [],
+    accountNetworkIds: mockAccountNetworks,
     isLoaded: true,
   }),
 }));
 jest.mock('../EarnAssetSelect/earnAssetSelect.utils', () => ({
   getEarnAssetType: jest.fn(),
   listAssetSelectNetworks: () => [],
-  matchesAssetPickContract: jest.fn(),
+  matchesAssetPickContract: jest.requireActual<
+    typeof import('../EarnAssetSelect/earnAssetSelect.utils')
+  >('../EarnAssetSelect/earnAssetSelect.utils').matchesAssetPickContract,
 }));
 jest.mock('./earnRouter.utils', () => ({
   getEarnContractBalance: jest.fn(),
@@ -93,8 +121,19 @@ jest.mock('./resolveEarnAssetContracts', () => ({
   resolveEarnAssetContracts: jest.fn(),
 }));
 
+const originalDesktop = platformEnv.isDesktop;
+afterEach(() => {
+  platformEnv.isDesktop = originalDesktop;
+});
+
 beforeEach(() => {
   platformEnv.isNative = false;
+  mockWide = false;
+  mockAccountNetworks = [];
+  mockCatalogRows = [];
+  mockMarkets.mockClear();
+  mockDesktop.mockClear();
+  jest.mocked(resolveEarnAssetContracts).mockClear();
   mockProtocolError = false;
   mockProtocolItems = undefined;
   mockTokenAddresses = undefined;
@@ -213,4 +252,159 @@ describe('a protocol-only token on one network (TOKENS-03)', () => {
     const { result } = renderHook(() => useEarnNetworkAssets({}));
     expect(result.current.tokens.map((token) => token.addresses)).toEqual([[]]);
   });
+});
+
+const makeCatalogRow = (
+  symbol: string,
+  rate: string,
+  overrides: Partial<IEarnCatalogItem> = {},
+  disabled = false,
+) => {
+  const item: IEarnCatalogItem = {
+    assetId: symbol.toLowerCase(),
+    category: 'stable',
+    symbol,
+    logoURI: symbol,
+    productType: 'flexible',
+    rateRange: null,
+    tvlFiatValue: null,
+    offers: [
+      {
+        kind: 'protocol',
+        offerId: symbol + rate,
+        networkId: 'evm--1',
+        symbol,
+        provider: 'Unitas',
+        token: { address: '0xAa', decimals: 6 },
+        vault: symbol + rate,
+        logoURI: symbol,
+        withdrawal: [],
+        rate: { kind: 'apy', value: rate },
+        tvlFiatValue: null,
+        actionType: disabled ? undefined : 'deposit',
+        actions: disabled ? ['withdrawOnly'] : ['deposit'],
+      },
+    ],
+    ...overrides,
+  };
+  return projectCatalog(item, new Map(), 'usd');
+};
+
+it('uses catalog addresses and categories locally without requesting public markets on desktop', () => {
+  mockWide = true;
+  platformEnv.isDesktop = true;
+  mockCatalogRows = [
+    makeCatalogRow('U', '6'),
+    makeCatalogRow('U', '8', { productType: 'fixed' }),
+  ];
+  const { result } = renderHook(() => useEarnNetworkAssets({}));
+  expect(mockDesktop).toHaveBeenCalledWith({ enabled: true });
+  expect(mockMarkets).toHaveBeenCalledWith(
+    expect.objectContaining({ enabled: false, isActive: false }),
+  );
+  expect(result.current.tokens).toMatchObject([
+    {
+      symbol: 'U',
+      type: 'stable',
+      rate: 8,
+      addresses: [{ address: '0xAa', networkId: 'evm--1', rate: 8 }],
+    },
+  ]);
+  expect(result.current.isLoaded).toBe(true);
+  expect(result.current.resolveContract).toBeUndefined();
+  expect(resolveEarnAssetContracts).not.toHaveBeenCalled();
+  const offers = result.current.offersBySymbol.get('u') ?? [];
+  expect(offers.map((offer) => offer.key)).toEqual(['U8', 'U6']);
+  const pick = {
+    kind: 'token' as const,
+    symbol: 'U',
+    networkId: 'evm--1',
+    contractAddress: '0xaa',
+  };
+  expect(matchesOfferAssetPick(offers[0], pick)).toBe(true);
+  expect(
+    matchesOfferAssetPick(offers[0], { ...pick, networkId: 'evm--56' }),
+  ).toBe(false);
+  expect(
+    matchesOfferAssetPick(offers[0], {
+      ...pick,
+      contractAddress: '0xbb',
+      protocolOfferKeys: ['U8'],
+    }),
+  ).toBe(false);
+});
+
+it('shares the account network scope with cached desktop recommendations only', () => {
+  platformEnv.isDesktop = true;
+  mockWide = true;
+  mockCatalogRows = [makeCatalogRow('U', '5')];
+  mockAccountNetworks = ['evm--8453'];
+  const { result, rerender } = renderHook(() => useEarnNetworkAssets({}));
+  expect(result.current.catalogAccountNetworks).toEqual(new Set(['evm--8453']));
+  expect(result.current.offersBySymbol.size).toBe(0);
+  mockAccountNetworks = [];
+  rerender();
+  expect(result.current.catalogAccountNetworks).toEqual(new Set());
+  mockWide = false;
+  rerender();
+  expect(result.current.catalogAccountNetworks).toBeUndefined();
+});
+
+it('keeps public markets and address resolution on wide web', () => {
+  platformEnv.isDesktop = false;
+  mockWide = true;
+  const { result } = renderHook(() => useEarnNetworkAssets({}));
+  expect(mockDesktop).toHaveBeenCalledWith({ enabled: false });
+  expect(mockMarkets).toHaveBeenCalledWith(
+    expect.objectContaining({ enabled: true, isActive: true }),
+  );
+  expect(result.current.resolveContract).toBeDefined();
+  expect(result.current.catalogAccountNetworks).toBeUndefined();
+});
+
+it('ranks distinct assets in the server category by available APR or APY and caps the logos at three', () => {
+  const rows = [
+    makeCatalogRow('U', '4'),
+    makeCatalogRow('U', '8', { productType: 'fixed' }),
+    makeCatalogRow('T', '7'),
+    makeCatalogRow('A', '7.000000000000000001'),
+    makeCatalogRow('V', '6'),
+    makeCatalogRow('D', '90', {}, true),
+    makeCatalogRow('O', '99', { category: 'other' }),
+  ];
+  expect(getCatalogClassHint(rows, 'U')).toEqual({
+    assetClass: 'stable',
+    rate: 8,
+    logos: ['U', 'A', 'T'],
+  });
+  expect(getCatalogClassHint(rows, 'O')).toBeUndefined();
+  expect(getCatalogClassHint(rows.slice(0, 2), 'U')).toBeUndefined();
+});
+
+it('keeps same-symbol assets separate and excludes products lacking a deposit action', () => {
+  mockWide = true;
+  platformEnv.isDesktop = true;
+  mockCatalogRows = [
+    makeCatalogRow('ETH', '3', { assetId: 'native-eth', category: 'eth' }),
+    makeCatalogRow('ETH', '5', { assetId: 'bridged-eth', category: 'eth' }),
+    makeCatalogRow(
+      'ETH',
+      '12',
+      { assetId: 'native-eth', category: 'eth' },
+      true,
+    ),
+  ];
+  const { result } = renderHook(() => useEarnNetworkAssets({}));
+  expect(result.current.tokens.map((token) => token.assetId)).toEqual([
+    'native-eth',
+    'bridged-eth',
+  ]);
+  const offers = result.current.offersBySymbol.get('eth') ?? [];
+  expect(offers.map((offer) => offer.key)).toEqual(['ETH5', 'ETH3']);
+  const pick = { kind: 'token' as const, symbol: 'ETH', assetId: 'native-eth' };
+  expect(
+    offers
+      .filter((offer) => matchesOfferAssetPick(offer, pick))
+      .map((offer) => offer.key),
+  ).toEqual(['ETH3']);
 });

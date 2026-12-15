@@ -1,0 +1,301 @@
+import BigNumber from 'bignumber.js';
+
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
+import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
+import type {
+  IEarnCatalogItem,
+  IEarnCatalogOffer,
+  IEarnHolding,
+} from '@onekeyhq/shared/types/earn/desktopCatalog';
+import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
+import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
+
+import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
+import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
+
+import { findPositionDeposit } from './earnDesktopHome.utils';
+
+import type {
+  IEarnDesktopHoldOffer,
+  IEarnDesktopHoldRow,
+  IEarnDesktopPortfolioDeposits,
+} from './earnDesktopHome.utils';
+import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
+
+export type ICatalogNetworks = Map<string, { name: string; logoURI: string }>;
+export type IDesktopCatalogRow = {
+  currency: string;
+  item: IEarnCatalogItem;
+  asset: IEarnAvailableAsset;
+  offers: IEarnDesktopHoldOffer[];
+};
+
+export function compareCatalogValues(
+  a: string | undefined | null,
+  b: string | undefined | null,
+  descending: boolean,
+) {
+  if (typeof a !== 'string' || typeof b !== 'string')
+    return Number(typeof a !== 'string') - Number(typeof b !== 'string');
+  return (new BigNumber(a).comparedTo(b) ?? 0) * (descending ? -1 : 1);
+}
+
+export function isCatalogEntryAvailable(offer: IEarnCatalogOffer) {
+  if (offer.disable !== undefined) return !offer.disable;
+  return Boolean(
+    offer.actionType &&
+    offer.actions.includes(offer.kind === 'protocol' ? 'deposit' : 'supply'),
+  );
+}
+
+function asDesktopOffer(
+  offer: IEarnCatalogOffer,
+  asset: Pick<IEarnHolding, 'symbol' | 'logoURI' | 'assetId' | 'category'>,
+  fixed: boolean,
+  networks: ICatalogNetworks,
+  currency: string,
+): IEarnDesktopHoldOffer {
+  const { networkId, provider, token, rate, withdrawal } = offer;
+  const symbol = offer.symbol ?? token.symbol ?? asset.symbol;
+  const meta = networks.get(networkId);
+  const network = {
+    networkId,
+    name: offer.networkName || meta?.name || networkId,
+    logoURI: offer.networkLogoURI || meta?.logoURI || '',
+  };
+  const common = {
+    key: offer.offerId,
+    apr: Number(rate?.value ?? 0),
+    catalogOffer: offer,
+    catalogCurrency: currency,
+    catalogAsset: { assetId: asset.assetId, category: asset.category },
+  };
+  if (offer.kind === 'lending') {
+    const market = {
+      provider,
+      networkId,
+      marketAddress: offer.marketAddress,
+      logoURI: offer.logoURI,
+      name: offer.marketName,
+      network,
+    };
+    return {
+      ...common,
+      kind: 'lending',
+      isFixedRate: false,
+      offer: {
+        key: offer.offerId,
+        market,
+        marketLabel: offer.marketName,
+        reserveAddress: offer.reserveAddress,
+        symbol,
+        logoURI: token.logoURI ?? asset.logoURI,
+        tokenAddress: token.address,
+        apy: rate?.value ?? '',
+      },
+    };
+  }
+  const available = isCatalogEntryAvailable(offer);
+  // The legacy row renderer expects a protocol summary. Only the selected
+  // account's manage page may supply real transaction limits and fees.
+  const item: IStakeProtocolListItem = {
+    network,
+    symbol,
+    isEarning: false,
+    aprInfo: offer.aprInfo,
+    provider: {
+      name: provider,
+      logoURI: offer.logoURI,
+      vault: offer.vault,
+      vaultName: offer.vaultName,
+      category: fixed ? 'fixedRate' : 'simpleEarn',
+      group: available
+        ? EStakeProtocolGroupEnum.Available
+        : EStakeProtocolGroupEnum.WithdrawOnly,
+      aprWithoutFee: rate?.value,
+      rewardUnit: rate?.kind === 'apr' ? 'APR' : 'APY',
+      withdrawal:
+        withdrawal.find(
+          (path) => path.kind !== 'instant' && path.waitSeconds,
+        ) ?? withdrawal[0],
+      website: '',
+      poolFee: '',
+      totalStaked: '',
+      totalStakedFiatValue: '',
+      totalFiatValue: offer.tvlFiatValue ?? '',
+      minStakeAmount: '',
+      maxStakeAmount: '',
+      alerts: [],
+      buttonStake: available,
+      buttonUnstake: offer.actions.includes('redeem'),
+    },
+  };
+  return { ...common, kind: 'protocol', isFixedRate: fixed, item };
+}
+export function getCatalogMaturity(offer?: IEarnCatalogOffer) {
+  return offer?.kind === 'protocol' && offer.maturityAt
+    ? formatDate(new Date(offer.maturityAt), { hideTimeForever: true })
+    : undefined;
+}
+export function getCatalogAsset(
+  item: IEarnCatalogItem | IEarnHolding,
+): IEarnAvailableAsset {
+  const holding = 'protocols' in item;
+  const offers = holding ? item.protocols : item.offers;
+  const rate = holding ? item.apy : (item.rateRange?.max ?? '');
+  const bonus = offers.find((o) => o.bonusLabel)?.bonusLabel;
+  return {
+    name: holding ? item.symbol : item.name || item.symbol,
+    symbol: item.symbol,
+    logoURI: item.logoURI,
+    apr: rate,
+    aprWithoutFee: rate,
+    aprInfo: item.aprInfo,
+    rewardUnit: !holding && item.rateRange?.kind === 'apr' ? 'APR' : 'APY',
+    tags: [],
+    badges: bonus
+      ? [{ tagKey: 'earn_bonus', tag: bonus, badgeType: 'success' }]
+      : undefined,
+    protocols: offers.map((offer) => ({
+      networkId: offer.networkId,
+      provider: offer.provider,
+      vault: offer.kind === 'protocol' ? offer.vault : undefined,
+    })),
+  };
+}
+export function projectCatalog(
+  item: IEarnCatalogItem,
+  networks: ICatalogNetworks,
+  currency: string,
+): IDesktopCatalogRow {
+  return {
+    item,
+    currency,
+    asset: getCatalogAsset(item),
+    offers: item.offers.map((offer) =>
+      asDesktopOffer(
+        offer,
+        item,
+        item.productType === 'fixed',
+        networks,
+        currency,
+      ),
+    ),
+  };
+}
+export function projectHolding(
+  item: IEarnHolding,
+  currency: string,
+): IEarnDesktopHoldRow {
+  const networks = new Map<string, { name: string; logoURI: string }>();
+  const offers = item.protocols.map((offer) =>
+    asDesktopOffer(
+      offer,
+      item,
+      offer.productType === 'fixed',
+      networks,
+      currency,
+    ),
+  );
+  const preferred = item.protocols.find(
+    (o) => o.offerId === item.preferredOfferId,
+  );
+  if (!preferred) throw new OneKeyLocalError('Missing preferred holding offer');
+  return {
+    key: item.assetId,
+    asset: getCatalogAsset(item),
+    offers,
+    recommendation: { item, currency },
+    amount: item.balance,
+    fiatValueUsd: currency.toLowerCase() === 'usd' ? item.balanceFiatValue : '',
+    networkIds: item.networks.map((network) => network.networkId),
+    token: {
+      $key: item.assetId,
+      networkId: preferred.networkId,
+      decimals: preferred.token.decimals,
+      symbol: item.symbol,
+      name: item.symbol,
+      logoURI: item.logoURI,
+      address: preferred.token.address,
+      isNative: preferred.token.address === '',
+    },
+  };
+}
+
+export function getCatalogSupplyDeposit(
+  market: IEarnDesktopAccountMarket | undefined,
+  networkId: string,
+  reserveAddress: string,
+) {
+  if (
+    !market?.reserves ||
+    market.accountDataUnavailable ||
+    market.accountIdentityUnverified
+  )
+    return undefined;
+  const address = normalizeTaskAccountAddress(networkId, reserveAddress);
+  const supply = market.reserves.supplied?.assets?.find(
+    (asset) =>
+      normalizeTaskAccountAddress(networkId, asset.reserveAddress) === address,
+  );
+  if (!supply) return 0;
+  const value = Number(supply.suppliedAmount.fiatValue ?? Number.NaN);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+export function getCatalogDeposits(
+  item: IEarnCatalogItem,
+  deposits: IEarnDesktopPortfolioDeposits,
+  markets: IEarnDesktopAccountMarket[],
+  getReadState?: (
+    provider: string,
+    networkId: string,
+    symbol: string,
+    vault?: string,
+  ) => 'loaded' | 'pending' | 'failed',
+) {
+  const byOffer = new Map<string, number>();
+  const counted = new Set<string>();
+  let total = new BigNumber(0);
+  item.offers.forEach((offer) => {
+    const ref = offer.positionRef ?? offer;
+    const { provider, networkId } = ref;
+    let key: string;
+    let value: number | undefined;
+    if ('reserveAddress' in ref) {
+      const marketKey = buildBorrowMarketKey(ref);
+      const market = markets.find(
+        (entry) => buildBorrowMarketKey(entry.market) === marketKey,
+      );
+      value = getCatalogSupplyDeposit(market, networkId, ref.reserveAddress);
+      if (value === undefined) return;
+      const address = normalizeTaskAccountAddress(
+        networkId,
+        ref.reserveAddress,
+      );
+      key = JSON.stringify([marketKey, address]);
+    } else {
+      key = JSON.stringify([
+        provider,
+        networkId,
+        ref.symbol,
+        normalizeTaskAccountAddress(networkId, ref.vault),
+      ]);
+      const state = getReadState?.(provider, networkId, ref.symbol, ref.vault);
+      if (state && state !== 'loaded') return;
+      value = findPositionDeposit(deposits, ref) ?? 0;
+    }
+    if (!Number.isFinite(value)) return;
+    byOffer.set(offer.offerId, value);
+    if (!counted.has(key)) {
+      counted.add(key);
+      total = total.plus(value);
+    }
+  });
+  return {
+    byOffer,
+    total: total.toNumber(),
+    complete: byOffer.size === item.offers.length,
+  };
+}

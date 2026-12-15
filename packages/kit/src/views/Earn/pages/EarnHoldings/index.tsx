@@ -25,6 +25,8 @@ import {
 import { useEarnPageAvailableAssets } from '../../components/desktopHome/useEarnPageAvailableAssets';
 import { EarnListEmptyState } from '../../components/EarnListEmptyState';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
+import { isEarnDesktopApiEnabled } from '../../hooks/earnDesktopApi';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { useEarnPortfolio } from '../../hooks/useEarnPortfolio';
 
 /**
@@ -37,7 +39,11 @@ function EarnHoldingsContent() {
   const intl = useIntl();
   const tabBarHeight = useScrollContentTabBarOffset();
   const isActive = useRouteIsFocused();
-  const portfolio = useEarnPortfolio({ isActive });
+  const desktopCatalog = isEarnDesktopApiEnabled(useIsEarnDesktopDesign());
+  const portfolio = useEarnPortfolio({
+    isActive: isActive && !desktopCatalog,
+    syncOverview: !desktopCatalog,
+  });
   const investments = useContentStable(portfolio.investments);
   const {
     trendingAssets,
@@ -47,7 +53,10 @@ function EarnHoldingsContent() {
     hasMissingAssetError,
     isRetryingAssets,
     retryAssets,
-  } = useEarnPageAvailableAssets({ enabled: isActive });
+  } = useEarnPageAvailableAssets({
+    enabled: isActive && !desktopCatalog,
+    desktopCatalog,
+  });
   const {
     hold,
     wallet,
@@ -56,6 +65,7 @@ function EarnHoldingsContent() {
     retryList,
     retryFailedReserves,
   } = useEarnDesktopHoldData({
+    desktopCatalog,
     isActive,
     investments,
     trendingAssets,
@@ -66,7 +76,7 @@ function EarnHoldingsContent() {
 
   const hasHoldError = Boolean(hold.failedSymbols?.length);
   let list = <EarnDesktopHoldCardSkeleton variant="page" />;
-  if (wallet.hasError) {
+  if (!desktopCatalog && wallet.hasError) {
     list = (
       <EarnAccountMarketsError
         onRetry={wallet.refresh}
@@ -106,7 +116,9 @@ function EarnHoldingsContent() {
             hasListError ||
             hasFailedReserves ? (
               <EarnAccountMarketsError
-                details={hold.failedSymbols?.join(', ')}
+                details={
+                  desktopCatalog ? undefined : hold.failedSymbols?.join(', ')
+                }
                 onRetry={async () => {
                   await Promise.all([
                     ...(hasAssetError ? [retryAssets()] : []),
