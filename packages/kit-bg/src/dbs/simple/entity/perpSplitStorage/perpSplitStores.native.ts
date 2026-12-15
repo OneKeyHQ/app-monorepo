@@ -2,7 +2,7 @@ import { createNamespacedSnapshotCache } from '@onekeyhq/shared/src/storage/Snap
 
 import { PERP_SPLIT_STORE_CONFIGS } from './perpSplitStoreConfig';
 
-import type { IPerpSplitStoreName, IPerpSplitStores } from './perpSplitStorage';
+import type { IPerpSplitStores } from './perpSplitStorage';
 
 let stores: IPerpSplitStores | undefined;
 
@@ -12,7 +12,7 @@ let stores: IPerpSplitStores | undefined;
  * cleared on its own. The cache is imported from its native module by name
  * because the SnapshotCache barrel is the web build.
  */
-export function getPerpSplitStores(): IPerpSplitStores {
+export function getPerpSplitStores(): IPerpSplitStores | undefined {
   stores ??= {
     meta: createNamespacedSnapshotCache<unknown>(PERP_SPLIT_STORE_CONFIGS.meta),
     market: createNamespacedSnapshotCache<unknown>(
@@ -29,23 +29,3 @@ export function getPerpSplitStores(): IPerpSplitStores {
 export function preparePerpSplitStores(): Promise<void> {
   return Promise.resolve();
 }
-
-/** MMKV writes land synchronously: nothing is ever queued. */
-export function flushPerpSplitStores(
-  _store?: IPerpSplitStoreName,
-): Promise<boolean> {
-  return Promise.resolve(true);
-}
-
-export function getPerpSplitRevision() {
-  return 0;
-}
-
-export function isPerpSplitHydrationPending() {
-  return false;
-}
-
-export function discardPendingPerpSplitPrefix(
-  _store: IPerpSplitStoreName,
-  _prefix: string,
-) {}

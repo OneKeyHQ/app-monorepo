@@ -18,17 +18,7 @@ import type {
 
 export type IPerpSplitStorageFailure =
   | { stage: 'prepareTimeout'; errorName: 'Timeout' }
-  | {
-      stage: 'prepareReadFailed' | 'prepareLatePrimeFailed';
-      errorName: 'ReadFailed';
-    }
-  | {
-      stage: 'splitWriteRejected' | 'splitRemovalRejected';
-      errorName: 'CommitRejected';
-    }
-  | { stage: 'splitManifestUnconfirmed'; errorName: 'MissingRecord' }
-  | { stage: 'splitFlushFailed'; errorName: 'FlushFailed' }
-  | { stage: 'coreWriteFailed'; errorName: 'WriteFailed' };
+  | { stage: 'prepareReadFailed'; errorName: 'ReadFailed' };
 
 export class CommonScene extends BaseScene {
   /** One Perps perf census window; only written when the census is enabled locally. */
@@ -38,9 +28,9 @@ export class CommonScene extends BaseScene {
   }
 
   /**
-   * A Perps split-storage step that failed and fell back to a cache miss or
-   * the legacy record. Carries only the stage and the error class, never
-   * keys, addresses or cached content.
+   * The Perps snapshot namespaces could not be loaded and count as a cache
+   * miss. Carries only the stage and the error class, never keys, addresses
+   * or cached content.
    */
   @LogToLocal({ level: 'warn' })
   public perpSplitStorageFailed({

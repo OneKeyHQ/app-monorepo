@@ -17,15 +17,6 @@ export function createDisplaySnapshotStorage(
     const storage = createMMKV({
       id: `onekey-display-snapshot-${config.namespace}`,
     });
-    const removeKeys = (keys: readonly string[]) => {
-      let removed = true;
-      for (const key of keys) {
-        if (!storage.remove(key) && storage.contains(key)) {
-          removed = false;
-        }
-      }
-      return removed;
-    };
     return {
       read(key) {
         return storage.getString(key);
@@ -41,7 +32,7 @@ export function createDisplaySnapshotStorage(
         return result;
       },
       commit(input) {
-        if (resetUtils.isSnapshotWriteSuspended()) return false;
+        if (resetUtils.isSnapshotWriteSuspended()) return;
         if (input.expectedCommitMarker) {
           const current = storage.getString(input.expectedCommitMarker.key);
           if (current !== input.expectedCommitMarker.value) {
@@ -59,13 +50,15 @@ export function createDisplaySnapshotStorage(
         // again on the next launch. Removing first inverts that: the kill
         // leaves a manifest still listing a record that is already gone,
         // which reads as a miss.
-        if (input.removeKeys && !removeKeys(input.removeKeys)) return false;
+        input.removeKeys?.forEach((key) => storage.remove(key));
         input.entries.forEach(({ key, value }) => storage.set(key, value));
         // The marker stays last so readers never discover an incomplete
         // generation after a process kill.
         storage.set(input.commitMarker.key, input.commitMarker.value);
       },
-      remove: removeKeys,
+      remove(keys) {
+        keys.forEach((key) => storage.remove(key));
+      },
       clearNamespace() {
         storage.clearAll();
       },

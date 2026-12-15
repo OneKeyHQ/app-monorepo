@@ -59,13 +59,10 @@ function createInertSnapshotCache<T>(): ISnapshotCacheSync<T> {
     get: () => undefined,
     set: () => undefined,
     setMany: () => undefined,
-    trySetMany: () => false,
     remove: () => undefined,
-    tryRemove: () => false,
     touch: () => undefined,
     keys: () => [],
     sweep: () => undefined,
     clear: () => undefined,
-    tryClear: () => false,
   };
 }

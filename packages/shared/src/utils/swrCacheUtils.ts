@@ -939,7 +939,7 @@ function flushSnapshotStore(): Promise<boolean> {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { flushUiSnapshotStoreNow } =
       require('../storage/DisplaySnapshotStorage/webUiSnapshotStore') as typeof import('../storage/DisplaySnapshotStorage/webUiSnapshotStore');
-    return flushUiSnapshotStoreNow({ queuedOnly: true });
+    return flushUiSnapshotStoreNow();
   } catch {
     // The store may not be loaded on every surface, and this cannot tell that
     // apart from a store that failed to load — so it does not claim a commit.

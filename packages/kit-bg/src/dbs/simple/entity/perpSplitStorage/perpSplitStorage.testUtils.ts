@@ -1,4 +1,4 @@
-import { createDisplaySnapshotStorageSyncCore } from '@onekeyhq/shared/src/storage/DisplaySnapshotStorage/createDisplaySnapshotStorageCore';
+import type { IDisplaySnapshotStorageSync } from '@onekeyhq/shared/src/storage/DisplaySnapshotStorage/types';
 import { createSnapshotCacheSync } from '@onekeyhq/shared/src/storage/SnapshotCache';
 
 import { PERP_SPLIT_STORE_CONFIGS } from './perpSplitStoreConfig';
@@ -16,37 +16,29 @@ export function createFakePerpSplitStores() {
   const commits = { meta: 0, market: 0, account: 0 };
   const makeStore = (name: keyof typeof records) => {
     const map = records[name];
-    const config = PERP_SPLIT_STORE_CONFIGS[name];
-    const storage = createDisplaySnapshotStorageSyncCore(
-      {
-        namespace: config.namespace,
-        maxRecordBytes: config.maxRecordBytes ?? 256 * 1024,
-        maxReadBatchSize: 32,
+    const storage: IDisplaySnapshotStorageSync = {
+      read: (key) => map.get(key),
+      readMany: (keys) => {
+        const result = new Map<string, string>();
+        keys.forEach((key) => {
+          const value = map.get(key);
+          if (value !== undefined) result.set(key, value);
+        });
+        return result;
       },
-      () => ({
-        read: (key) => map.get(key),
-        readMany: (keys) => {
-          const result = new Map<string, string>();
-          keys.forEach((key) => {
-            const value = map.get(key);
-            if (value !== undefined) result.set(key, value);
-          });
-          return result;
-        },
-        commit: (input) => {
-          commits[name] += 1;
-          input.entries.forEach(({ key, value }) => map.set(key, value));
-          map.set(input.commitMarker.key, input.commitMarker.value);
-          input.removeKeys?.forEach((key) => map.delete(key));
-        },
-        remove: (keys) => keys.forEach((key) => map.delete(key)),
-        clearNamespace: () => map.clear(),
-        compact: () => undefined,
-      }),
-    );
+      commit: (input) => {
+        commits[name] += 1;
+        input.entries.forEach(({ key, value }) => map.set(key, value));
+        map.set(input.commitMarker.key, input.commitMarker.value);
+        input.removeKeys?.forEach((key) => map.delete(key));
+      },
+      remove: (keys) => keys.forEach((key) => map.delete(key)),
+      clearNamespace: () => map.clear(),
+      compact: () => undefined,
+    };
     return createSnapshotCacheSync<unknown>({
       storage,
-      retention: config,
+      retention: PERP_SPLIT_STORE_CONFIGS[name],
     });
   };
   const stores: IPerpSplitStores = {

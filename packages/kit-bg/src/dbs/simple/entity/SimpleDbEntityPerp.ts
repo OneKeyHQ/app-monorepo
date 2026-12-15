@@ -1,5 +1,3 @@
-import { isEqual } from 'lodash';
-
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   HYPERLIQUID_AGENT_TTL_DEFAULT,
@@ -11,15 +9,11 @@ import {
   PERPS_HL_PORTFOLIO_SNAPSHOT_MAX_ENTRIES,
   PERPS_SNAPSHOT_CACHE_MAX_ENTRIES,
 } from '@onekeyhq/shared/src/consts/perpCache';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import type { IPerpSplitStorageFailure } from '@onekeyhq/shared/src/logger/scopes/perp/scenes/common';
 import {
   isPerpsPerfCensusEnabled,
   recordPerpsCensus,
   startPerpsCensusTimer,
 } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import type { IHyperliquidPortfolioSnapshot } from '@onekeyhq/shared/types/hyperliquid/portfolio';
@@ -43,28 +37,19 @@ import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
 import {
   clearPerpSplitStores,
   hasPerpSplitFields,
-  isCurrentPerpsPortfolioSnapshot,
   isSameShallow,
-  limitPerpMarketSnapshots,
   loadPerpSplitData,
   partitionPerpData,
-  perpAccountCacheRemoval,
   persistPerpSplitDiff,
-  restorePerpSplitData,
-  selectUnconfirmedPerpLegacyData,
 } from './perpSplitStorage/perpSplitStorage';
 import {
-  discardPendingPerpSplitPrefix,
-  flushPerpSplitStores,
-  getPerpSplitRevision,
   getPerpSplitStores,
-  isPerpSplitHydrationPending,
   preparePerpSplitStores,
 } from './perpSplitStorage/perpSplitStores';
 
 import type {
-  IPerpSplitFallback,
-  IPerpSplitRemoval,
+  IPerpSplitStores,
+  IPerpSplitWrite,
 } from './perpSplitStorage/perpSplitStorage';
 import type { IPerpDynamicTab } from '../../../services/ServiceWebviewPerp';
 
@@ -229,110 +214,82 @@ export interface ISimpleDbPerpData {
   perpsDepositTokenListCache?: Record<string, IPerpsDepositTokenListCacheEntry>;
 }
 
-export { isCurrentPerpsPortfolioSnapshot } from './perpSplitStorage/perpSplitStorage';
-
-type IStoredPerpData = ISimpleDbPerpData & {
-  perpSplitFallback?: IPerpSplitFallback;
-};
-
-function mergePerpSplitRemovals(removals: (IPerpSplitRemoval | undefined)[]) {
-  const entries = new Map<string, IPerpSplitRemoval>();
-  for (const entry of removals) {
-    if (entry) {
-      entries.set(
-        `${entry.store}:${entry.key}:${entry.component ?? ''}`,
-        entry,
-      );
-    }
-  }
-  return [...entries.values()];
+// Older snapshots omit outcomes and use different spot prices.
+export function isCurrentPerpsPortfolioSnapshot(
+  snapshot: IHyperliquidPortfolioSnapshot | undefined,
+  address: string,
+): snapshot is IHyperliquidPortfolioSnapshot {
+  return (
+    typeof snapshot?.hasOutcomeBalances === 'boolean' &&
+    snapshot.address?.trim().toLowerCase() === address.trim().toLowerCase()
+  );
 }
 
-export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
+export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   entityName = 'perp';
 
   override enableCache = true;
 
   protected override readonly enableReferenceEqualityWriteSkip = true;
 
-  private readonly splitStores = getPerpSplitStores();
+  // Metadata and snapshots live in their own snapshot namespaces, see
+  // perpSplitStorage. Undefined keeps the whole entity in one record.
+  private readonly splitStores: IPerpSplitStores | undefined =
+    getPerpSplitStores();
 
-  private splitState:
-    | {
-        revision: number;
-        data: Partial<ISimpleDbPerpData>;
-        retry?: boolean;
-        marketEvictions?: ReadonlySet<string>;
-      }
-    | undefined;
+  // This runtime's copy of the split half, loaded once. Only the background
+  // runtime owns the entity, so nothing else writes these namespaces.
+  private splitData: Partial<ISimpleDbPerpData> | undefined;
 
-  private splitRetryTask: Promise<void> | undefined;
-
-  private readonly reportedStorageFailures = new Set<
-    IPerpSplitStorageFailure['stage']
-  >();
-
-  private splitRetryAfter = 0;
-
-  private restoreSplit(
-    persisted: Partial<ISimpleDbPerpData>,
-    legacy: Partial<ISimpleDbPerpData>,
-    fallback: IPerpSplitFallback | undefined,
-    marketEvictions: Set<string>,
+  private ensureSplitLoaded(
+    stores: IPerpSplitStores,
+    core: ISimpleDbPerpData | null | undefined,
   ): Partial<ISimpleDbPerpData> {
-    if (fallback || (platformEnv.isNative && hasPerpSplitFields(legacy))) {
-      return restorePerpSplitData(
-        persisted,
-        legacy,
-        fallback,
-        platformEnv.isNative ? marketEvictions : undefined,
-      );
+    if (this.splitData) {
+      return this.splitData;
     }
-    const data = { ...persisted, ...legacy };
-    if (platformEnv.isNative) {
-      limitPerpMarketSnapshots(data, marketEvictions);
+    const persisted = loadPerpSplitData<ISimpleDbPerpData>(stores);
+    // Fields still inside the SimpleDB record come from a build before the
+    // split (or from a downgrade that wrote them back), so they are newer.
+    const legacy = partitionPerpData(core).split;
+    const merged = { ...persisted, ...legacy };
+    if (hasPerpSplitFields(legacy)) {
+      this.writeSplitDiff(stores, persisted, merged);
     }
-    return data;
+    this.splitData = merged;
+    return merged;
+  }
+
+  private writeSplitDiff(
+    stores: IPerpSplitStores,
+    prev: Partial<ISimpleDbPerpData>,
+    next: Partial<ISimpleDbPerpData>,
+  ) {
+    const stopTimer = startPerpsCensusTimer('bg.perpSplit.writeMs');
+    const { writes } = persistPerpSplitDiff(stores, prev, next);
+    stopTimer();
+    if (isPerpsPerfCensusEnabled()) {
+      writes.forEach(({ store, key, value }: IPerpSplitWrite) => {
+        recordPerpsCensus(
+          `bg.perpSplit.${store}.${key.split('/')[0]}.writeChars`,
+          JSON.stringify(value)?.length ?? 0,
+        );
+      });
+    }
   }
 
   private composeWithSplit(
-    raw: IStoredPerpData | null | undefined,
+    core: ISimpleDbPerpData | null | undefined,
   ): ISimpleDbPerpData | null | undefined {
-    const { core, split: legacy } = partitionPerpData(raw);
-    const revision = getPerpSplitRevision();
-    if (this.splitState?.revision !== revision) {
-      const marketEvictions = new Set<string>();
-      const data = this.restoreSplit(
-        loadPerpSplitData<ISimpleDbPerpData>(this.splitStores),
-        legacy,
-        raw?.perpSplitFallback,
-        marketEvictions,
-      );
-      this.splitState = {
-        revision,
-        data,
-        retry: marketEvictions.size > 0,
-        marketEvictions,
-      };
+    const stores = this.splitStores;
+    if (!stores) {
+      return core;
     }
-    const split = this.splitState.data;
-    if (!raw && !hasPerpSplitFields(split)) {
-      return raw;
+    const split = this.ensureSplitLoaded(stores, core);
+    if (!core && !hasPerpSplitFields(split)) {
+      return core;
     }
-    const { perpSplitFallback, ...settings } = core ?? {};
-    return { ...settings, ...split };
-  }
-
-  private reportStorageFailure(failure: IPerpSplitStorageFailure) {
-    this.splitRetryAfter = Date.now() + 3000;
-    if (!this.reportedStorageFailures.has(failure.stage)) {
-      this.reportedStorageFailures.add(failure.stage);
-      try {
-        defaultLogger.perp.common.perpSplitStorageFailed(failure);
-      } catch {
-        // Diagnostics must not change the storage result.
-      }
-    }
+    return { ...core, ...split };
   }
 
   private _isCacheEntryFresh(updatedAt: number | undefined, maxAgeMs: number) {
@@ -394,50 +351,16 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
 
   @backgroundMethod()
   async getPerpData(): Promise<ISimpleDbPerpData> {
-    await preparePerpSplitStores();
-    let generation: number;
-    let raw: IStoredPerpData | null | undefined;
-    let config: ISimpleDbPerpData | null | undefined;
-    do {
-      generation = this.clearGeneration;
-      // The base can return a read that started before a clear. Perps must
-      // reread it before composing or migrating the split namespaces.
-      // eslint-disable-next-line no-await-in-loop
-      raw = await this.getRawData();
-      if (generation === this.clearGeneration) {
-        if (
-          this.splitState &&
-          this.splitState.revision !== getPerpSplitRevision()
-        ) {
-          // A setter may still be publishing a fallback for the partial view.
-          // Refresh from the current core after that setter leaves the mutex.
-          // eslint-disable-next-line no-await-in-loop
-          const refreshed = await this.mutex.runExclusive(async () => {
-            const latest = await this.getRawData();
-            return { raw: latest, config: this.composeWithSplit(latest) };
-          });
-          ({ raw, config } = refreshed);
-        } else {
-          config = this.composeWithSplit(raw);
-        }
-      }
-    } while (generation !== this.clearGeneration);
-    if (
-      (hasPerpSplitFields(raw) ||
-        raw?.perpSplitFallback ||
-        this.splitState?.retry) &&
-      !this.splitRetryTask &&
-      !isPerpSplitHydrationPending() &&
-      Date.now() >= this.splitRetryAfter
-    ) {
-      this.splitRetryTask = this.persistPerpData((prev) => prev ?? {}, {
-        generation,
-      })
-        .catch(() => undefined)
-        .finally(() => {
-          this.splitRetryTask = undefined;
-        });
+    if (this.splitStores) {
+      await preparePerpSplitStores();
     }
+    const core = await this.getRawData();
+    if (this.splitStores && hasPerpSplitFields(core)) {
+      // Shrink a record written before the split; the halves stay readable
+      // in the meantime because composeWithSplit prefers the split copy.
+      void this.setPerpData((prev) => prev ?? {}).catch(() => undefined);
+    }
+    const config = this.composeWithSplit(core);
     const result = config || {
       tradingUniverse: [],
     };
@@ -452,8 +375,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
   @backgroundMethod()
   async setPerpData(
     // Return undefined for "no change": the comparison then runs under the
-    // entity lock and the call ends without a split commit, so a failing
-    // migration keeps retrying only on the throttled read path.
+    // entity lock, and the stored reference is kept so nothing is written.
     setFn: (
       prevConfig: ISimpleDbPerpData | null | undefined,
     ) => ISimpleDbPerpData | undefined,
@@ -469,234 +391,40 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
           ) ?? 'unknown';
       recordPerpsCensus(`bg.simpledb.perp.caller.${caller}`);
     }
-    await this.persistPerpData(setFn);
-  }
-
-  private async persistPerpData(
-    setFn: (
-      prevConfig: ISimpleDbPerpData | null | undefined,
-    ) => ISimpleDbPerpData | undefined,
-    {
-      generation,
-      removal,
-    }: { generation?: number; removal?: IPerpSplitRemoval } = {},
-  ) {
     const stores = this.splitStores;
+    if (!stores) {
+      // Returning the stored reference lets the base skip the write.
+      await this.setRawData((raw) => setFn(raw) ?? raw ?? {});
+      return;
+    }
+    // Web builds fill the namespaces from IndexedDB first; loading the split
+    // half before that would treat every snapshot as missing.
     await preparePerpSplitStores();
-    let nextState: typeof this.splitState;
-    let commitError: OneKeyLocalError | undefined;
-    // The read, builder and split commit share the clear mutex.
-    const build = async (raw: IStoredPerpData | null | undefined) => {
-      if (generation !== undefined && generation !== this.clearGeneration) {
-        return undefined;
-      }
-      const { core: prevCore, split: legacy } = partitionPerpData(raw);
-      const { perpSplitFallback: fallback, ...settings } = prevCore ?? {};
-      const migrating = hasPerpSplitFields(legacy) || !!fallback;
-      const revision = getPerpSplitRevision();
-      const current =
-        this.splitState?.revision === revision ? this.splitState : undefined;
-      // The desired view may contain a legacy fallback or a rejected update.
-      // Read the storage baseline once, then reuse it to compose a cold view.
-      const persisted =
-        migrating || current?.retry || !current
-          ? loadPerpSplitData<ISimpleDbPerpData>(stores)
-          : current.data;
-      const marketEvictions = new Set(current?.marketEvictions);
-      const prevSplit =
-        current?.data ??
-        this.restoreSplit(persisted, legacy, fallback, marketEvictions);
-      const prevFull =
-        raw || hasPerpSplitFields(prevSplit)
-          ? { ...settings, ...prevSplit }
-          : raw;
+    // Runs under the entity mutex, so the split half moves with the record.
+    await this.setRawData((rawCore) => {
+      const prevSplit = this.ensureSplitLoaded(stores, rawCore);
+      const prevFull = this.composeWithSplit(rawCore);
       const nextFull = setFn(prevFull);
       if (nextFull === undefined) {
-        return undefined;
+        return rawCore ?? {};
       }
-      const { core, split: nextSplit } = partitionPerpData(nextFull);
-      if (platformEnv.isNative) {
-        limitPerpMarketSnapshots(nextSplit, marketEvictions);
-      }
-      const nextCore = core ?? {};
-      const pendingHydration = isPerpSplitHydrationPending();
-      if (removal?.prefix) {
-        discardPendingPerpSplitPrefix(removal.store, removal.key);
-      }
-      const stopTimer = startPerpsCensusTimer('bg.perpSplit.writeMs');
-      const result = persistPerpSplitDiff(stores, persisted, nextSplit, {
-        requireConfirmation: migrating || pendingHydration,
-        retryUnconfirmed: current?.retry,
-        previousDesired: migrating && pendingHydration ? prevSplit : undefined,
-        explicitRemoval: removal,
-        pendingRemovals: fallback?.removals,
-        deferCompositeWrites: pendingHydration,
-        allowPartialWrites: platformEnv.isNative && migrating,
-        marketEvictions,
-      });
-      stopTimer();
-      const {
-        writes,
-        removals,
-        accepted,
-        deferred,
-        failures,
-        failedRemovals,
-        committedComponentRemovals,
-        unconfirmedMarketEvictions,
-      } = result;
-      for (const stage of failures) {
-        this.reportStorageFailure(
-          stage === 'splitManifestUnconfirmed'
-            ? { stage, errorName: 'MissingRecord' }
-            : { stage, errorName: 'CommitRejected' },
-        );
-      }
-      if (isPerpsPerfCensusEnabled()) {
-        writes.forEach(({ store, key, value }) => {
-          recordPerpsCensus(
-            `bg.perpSplit.${store}.${key.split('/')[0]}.writeChars`,
-            JSON.stringify(value)?.length ?? 0,
-          );
-        });
-      }
-      const needsFlush =
-        !pendingHydration &&
-        (migrating ||
-          !!removal ||
-          removals.length > 0 ||
-          committedComponentRemovals.length > 0);
-      const flushed =
-        !needsFlush ||
-        (accepted &&
-          (await flushPerpSplitStores(migrating ? undefined : removal?.store)));
-      if (needsFlush && accepted && !flushed) {
-        this.reportStorageFailure({
-          stage: 'splitFlushFailed',
-          errorName: 'FlushFailed',
-        });
-      }
-      const confirmed =
-        accepted && flushed && revision === getPerpSplitRevision();
-      if (
-        removal &&
-        (failures.has('splitRemovalRejected') ||
-          (!pendingHydration && !confirmed))
-      ) {
-        commitError = new OneKeyLocalError(
-          'Unable to confirm Perps cache removal',
-        );
-      } else if (
-        platformEnv.isNative &&
-        !confirmed &&
-        !isEqual(prevSplit, nextSplit)
-      ) {
-        // A core-only change may succeed independently of an incidental
-        // migration failure. Reject a new snapshot that did not reach MMKV.
-        commitError = new OneKeyLocalError(
-          'Unable to persist Perps cache update',
-        );
-      }
-      nextState = {
-        revision,
-        data: nextSplit,
-        retry: !confirmed,
-        marketEvictions: unconfirmedMarketEvictions,
-      };
-
-      if (
-        confirmed &&
-        (!pendingHydration || (!migrating && !deferred && !removal))
-      ) {
-        // Only split fields changed, so keep the core reference and skip its write.
-        return raw && isSameShallow(raw, nextCore) ? raw : nextCore;
-      }
-
-      if (platformEnv.isNative || (!pendingHydration && !migrating)) {
-        // Native confirmations cover synchronous commits. Keep only the
-        // original payloads that still lack confirmation, plus tombstones.
-        const retainedLegacy = selectUnconfirmedPerpLegacyData(
-          legacy,
-          nextSplit,
-          result.unconfirmedWrites,
-          unconfirmedMarketEvictions,
-        );
-        const deleted =
-          platformEnv.isNative || flushed
-            ? failedRemovals
-            : [...failedRemovals, ...removals, ...committedComponentRemovals];
-        const retained = { ...nextCore, ...retainedLegacy };
-        if (deleted.length) {
-          const next = {
-            ...retained,
-            perpSplitFallback: {
-              complete: false,
-              removals: mergePerpSplitRemovals(deleted),
-            },
-          };
-          return raw && isEqual(raw, next) ? raw : next;
-        }
-        return raw && isEqual(raw, retained) ? raw : retained;
-      }
-
-      // Web must keep deferred composites until the IndexedDB view is merged.
-      const full = { ...nextCore, ...nextSplit };
-      if (
-        raw &&
-        !fallback &&
-        !removals.length &&
-        !removal &&
-        isSameShallow(raw, full)
-      ) {
-        return raw;
-      }
-      return {
-        ...full,
-        perpSplitFallback: {
-          complete: !pendingHydration || fallback?.complete === true,
-          removals: mergePerpSplitRemovals(
-            pendingHydration
-              ? [...(fallback?.removals ?? []), ...removals, removal]
-              : removals,
-          ),
-        },
-      };
-    };
-    try {
-      await this.setRawDataWithCommitGuard(build, undefined, () => {
-        // A rejected fallback must not make an identical account update skip its retry.
-        if (nextState) this.splitState = nextState;
-      });
-    } catch (error) {
-      if (nextState) {
-        this.reportStorageFailure({
-          stage: 'coreWriteFailed',
-          errorName: 'WriteFailed',
-        });
-      }
-      throw error;
-    }
-    if (commitError) throw commitError;
+      const next = partitionPerpData(nextFull);
+      const nextSplit = next.split;
+      this.writeSplitDiff(stores, prevSplit, nextSplit);
+      this.splitData = nextSplit;
+      const nextCore = next.core ?? {};
+      // Returning the previous reference lets the base skip the SimpleDB
+      // write when only split fields changed.
+      return rawCore && isSameShallow(rawCore, nextCore) ? rawCore : nextCore;
+    });
   }
 
-  protected override async onClearRawDataLocked(): Promise<void> {
-    this.splitState = undefined;
-    const cleared = clearPerpSplitStores(this.splitStores);
-    const durable = await flushPerpSplitStores();
-    if (!cleared) {
-      this.reportStorageFailure({
-        stage: 'splitRemovalRejected',
-        errorName: 'CommitRejected',
-      });
-    }
-    if (!durable) {
-      this.reportStorageFailure({
-        stage: 'splitFlushFailed',
-        errorName: 'FlushFailed',
-      });
-    }
-    if (!cleared || !durable) {
-      throw new OneKeyLocalError('Unable to confirm Perps cache removal');
+  protected override onClearRawDataLocked(): void {
+    if (this.splitStores) {
+      // A disposable cache: a namespace that fails to clear only leaves
+      // records that expire on their own and are wiped by an app reset.
+      clearPerpSplitStores(this.splitStores);
+      this.splitData = undefined;
     }
   }
 
@@ -788,9 +516,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
       };
       return {
         ...prev,
-        activeAssetCtxSnapshotCache: platformEnv.isNative
-          ? nextCache
-          : this._limitSnapshotCacheEntries(nextCache),
+        activeAssetCtxSnapshotCache: this._limitSnapshotCacheEntries(nextCache),
       };
     });
   }
@@ -868,9 +594,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
       });
       return {
         ...prev,
-        l2BookSnapshotCache: platformEnv.isNative
-          ? nextCache
-          : this._limitSnapshotCacheEntries(nextCache),
+        l2BookSnapshotCache: this._limitSnapshotCacheEntries(nextCache),
       };
     });
   }
@@ -1369,31 +1093,24 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
 
   @backgroundMethod()
   async clearPerpsAccountDisplayCache(accountAddress?: string) {
-    await this.clearPerpAccountCache('display', accountAddress);
-  }
-
-  private async clearPerpAccountCache(
-    kind: 'display' | 'portfolio',
-    address?: string,
-  ) {
-    const key = this._normalizePerpsAccountKey(address);
-    if (address && !key) {
-      return;
-    }
-    const field =
-      kind === 'display'
-        ? 'perpsAccountDisplayCacheByAddress'
-        : 'hyperliquidPortfolioSnapshotByAddress';
-    await this.persistPerpData(
-      (prev) => {
-        const map = key ? { ...prev?.[field] } : {};
-        if (key) {
-          delete map[key];
-        }
-        return { ...prev, [field]: map };
-      },
-      { removal: perpAccountCacheRemoval(kind, key ?? undefined) },
-    );
+    await this.setPerpData((prev): ISimpleDbPerpData => {
+      if (!accountAddress) {
+        return {
+          ...prev,
+          perpsAccountDisplayCacheByAddress: {},
+        };
+      }
+      const key = this._normalizePerpsAccountKey(accountAddress);
+      if (!key) {
+        return prev ?? ({} as ISimpleDbPerpData);
+      }
+      const map = { ...prev?.perpsAccountDisplayCacheByAddress };
+      delete map[key];
+      return {
+        ...prev,
+        perpsAccountDisplayCacheByAddress: map,
+      };
+    });
   }
 
   @backgroundMethod()
@@ -1438,7 +1155,24 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<IStoredPerpData> {
 
   @backgroundMethod()
   async clearHyperliquidPortfolioSnapshot(address?: string): Promise<void> {
-    await this.clearPerpAccountCache('portfolio', address);
+    await this.setPerpData((prev): ISimpleDbPerpData => {
+      if (!address) {
+        return {
+          ...prev,
+          hyperliquidPortfolioSnapshotByAddress: {},
+        };
+      }
+      const key = this._normalizePerpsAccountKey(address);
+      if (!key) {
+        return prev ?? ({} as ISimpleDbPerpData);
+      }
+      const map = { ...prev?.hyperliquidPortfolioSnapshotByAddress };
+      delete map[key];
+      return {
+        ...prev,
+        hyperliquidPortfolioSnapshotByAddress: map,
+      };
+    });
   }
 
   @backgroundMethod()

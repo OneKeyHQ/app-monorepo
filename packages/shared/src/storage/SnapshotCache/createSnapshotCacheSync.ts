@@ -45,12 +45,7 @@ export type ISnapshotCacheSync<T> = {
    * time and lose more races than it needs to.
    */
   setMany: (entries: readonly (readonly [string, T])[]) => void;
-  trySetMany: (
-    entries: readonly (readonly [string, T])[],
-    options?: { allowEviction?: boolean },
-  ) => boolean;
   remove: (key: string) => void;
-  tryRemove: (key: string) => boolean;
   /**
    * Marks an existing record as most recently used without rewriting its
    * payload: only the manifest timestamp moves, so the count bound evicts the
@@ -68,7 +63,6 @@ export type ISnapshotCacheSync<T> = {
   /** Drops expired and over-count entries, then compacts. For idle callers. */
   sweep: () => void;
   clear: () => void;
-  tryClear: () => boolean;
 };
 
 export function isValidSnapshotCacheKey(key: string): boolean {
@@ -77,24 +71,6 @@ export function isValidSnapshotCacheKey(key: string): boolean {
     key.length <= MAX_CACHE_KEY_LENGTH &&
     CACHE_KEY_PATTERN.test(key)
   );
-}
-
-export function parseSnapshotCacheRecord<T>(
-  raw: string | undefined,
-  maxAgeMs: number,
-  now: number,
-): ISnapshotCacheRecord<T> | undefined {
-  if (!raw) return undefined;
-  try {
-    const record = JSON.parse(raw) as ISnapshotCacheRecord<T> | null;
-    // A record can outlive its manifest entry when a write was cut short.
-    if (!record || typeof record.t !== 'number' || now - record.t >= maxAgeMs) {
-      return undefined;
-    }
-    return record;
-  } catch {
-    return undefined;
-  }
 }
 
 export function createSnapshotCacheSync<T>({
@@ -124,7 +100,7 @@ export function createSnapshotCacheSync<T>({
     entries: Array<{ key: string; value: string }>;
     removeKeys: string[];
   }) => {
-    return storage.commit({
+    storage.commit({
       entries,
       commitMarker: {
         key: SNAPSHOT_CACHE_MANIFEST_KEY,
@@ -135,69 +111,6 @@ export function createSnapshotCacheSync<T>({
     });
   };
 
-  const writeMany = (entries: readonly (readonly [string, T])[]) => {
-    const timestamp = now();
-    const updates = new Map(entries.map(([key]) => [key, timestamp]));
-    let serializedEntries: Array<{ key: string; value: string }> | undefined;
-    for (let attempt = 0; attempt < MAX_COMMIT_ATTEMPTS; attempt += 1) {
-      try {
-        const { raw, manifest } = readManifest();
-        const plan = planSnapshotCacheWriteMany({
-          manifest,
-          updates,
-          config: retention,
-          now: timestamp,
-        });
-        serializedEntries ??= entries.map(([key, data]) => ({
-          key: dataKey(key),
-          value: JSON.stringify({ d: data, t: timestamp }),
-        }));
-        return (
-          commitManifest({
-            raw,
-            manifest: plan.manifest,
-            entries: serializedEntries,
-            removeKeys: plan.removeKeys,
-          }) !== false
-        );
-      } catch {
-        // Retry against the latest marker.
-      }
-    }
-    return false;
-  };
-
-  const tryRemove = (key: string) => {
-    if (!isValidSnapshotCacheKey(key)) {
-      return false;
-    }
-    try {
-      const { raw, manifest } = readManifest();
-      const { [key]: removed, ...rest } = manifest.e;
-      if (removed === undefined) {
-        return storage.remove([dataKey(key)]) !== false;
-      }
-      return (
-        commitManifest({
-          raw,
-          manifest: { ...manifest, e: rest },
-          entries: [],
-          removeKeys: [key],
-        }) !== false
-      );
-    } catch {
-      return false;
-    }
-  };
-
-  const tryClear = () => {
-    try {
-      return storage.clearNamespace() !== false;
-    } catch {
-      return false;
-    }
-  };
-
   return {
     get(key) {
       if (!isValidSnapshotCacheKey(key)) {
@@ -205,13 +118,19 @@ export function createSnapshotCacheSync<T>({
       }
       try {
         const raw = storage.read(dataKey(key));
-        if (!raw) return undefined;
-        const record = parseSnapshotCacheRecord<T>(
-          raw,
-          retention.maxAgeMs,
-          now(),
-        );
-        return record ? { data: record.d, updatedAt: record.t } : undefined;
+        if (!raw) {
+          return undefined;
+        }
+        const record = JSON.parse(raw) as ISnapshotCacheRecord<T> | null;
+        if (!record || typeof record.t !== 'number') {
+          return undefined;
+        }
+        // A record can outlive its manifest entry when a write was cut short,
+        // so age is enforced here too rather than trusting the manifest.
+        if (now() - record.t >= retention.maxAgeMs) {
+          return undefined;
+        }
+        return { data: record.d, updatedAt: record.t };
       } catch {
         return undefined;
       }
@@ -270,19 +189,41 @@ export function createSnapshotCacheSync<T>({
 
     setMany(entries) {
       const valid = entries.filter(([key]) => isValidSnapshotCacheKey(key));
-      if (valid.length > 0) {
-        writeMany(valid);
+      if (valid.length === 0) {
+        return;
       }
-    },
-
-    trySetMany(entries, { allowEviction = false } = {}) {
-      if (
-        (!allowEviction && entries.length > retention.maxEntries) ||
-        entries.some(([key]) => !isValidSnapshotCacheKey(key))
-      ) {
-        return false;
+      const timestamp = now();
+      let serializedEntries: Array<{ key: string; value: string }> | undefined;
+      const write = (attempt: number) => {
+        const { raw, manifest } = readManifest();
+        const plan = planSnapshotCacheWriteMany({
+          manifest,
+          updates: new Map(valid.map(([key]) => [key, timestamp])),
+          config: retention,
+          now: timestamp,
+        });
+        try {
+          serializedEntries ??= valid.map(([key, data]) => ({
+            key: dataKey(key),
+            value: JSON.stringify({ d: data, t: timestamp }),
+          }));
+          commitManifest({
+            raw,
+            manifest: plan.manifest,
+            entries: serializedEntries,
+            removeKeys: plan.removeKeys,
+          });
+        } catch {
+          if (attempt < MAX_COMMIT_ATTEMPTS - 1) {
+            write(attempt + 1);
+          }
+        }
+      };
+      try {
+        write(0);
+      } catch {
+        // Persisting a snapshot must never fail the caller.
       }
-      return entries.length === 0 || writeMany(entries);
     },
 
     touch(key) {
@@ -323,9 +264,26 @@ export function createSnapshotCacheSync<T>({
     },
 
     remove(key) {
-      tryRemove(key);
+      if (!isValidSnapshotCacheKey(key)) {
+        return;
+      }
+      try {
+        const { raw, manifest } = readManifest();
+        const { [key]: removed, ...rest } = manifest.e;
+        if (removed === undefined) {
+          storage.remove([dataKey(key)]);
+          return;
+        }
+        commitManifest({
+          raw,
+          manifest: { ...manifest, e: rest },
+          entries: [],
+          removeKeys: [key],
+        });
+      } catch {
+        // Best effort.
+      }
     },
-    tryRemove,
 
     sweep() {
       try {
@@ -351,8 +309,11 @@ export function createSnapshotCacheSync<T>({
     },
 
     clear() {
-      tryClear();
+      try {
+        storage.clearNamespace();
+      } catch {
+        // Best effort.
+      }
     },
-    tryClear,
   };
 }

@@ -28,9 +28,8 @@ jest.mock('react-native-mmkv', () => ({
       },
       remove: (key: string) => {
         operations.push(`remove:${key}`);
-        return values.delete(key);
+        values.delete(key);
       },
-      contains: (key: string) => values.has(key),
       clearAll: () => values.clear(),
       trim: () => operations.push('trim'),
     };

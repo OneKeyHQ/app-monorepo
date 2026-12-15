@@ -50,48 +50,6 @@ function createFakeStorage() {
 
 const HOUR = 60 * 60 * 1000;
 
-describe('acknowledged snapshot writes', () => {
-  it('rejects a mixed invalid batch without committing valid siblings', () => {
-    const { storage } = createFakeStorage();
-    const commit = jest.spyOn(storage, 'commit');
-    const cache = createSnapshotCacheSync<string>({
-      storage,
-      retention: { maxAgeMs: HOUR, maxEntries: 2 },
-    });
-    expect(
-      cache.trySetMany([
-        ['BTC', 'btc'],
-        ['!invalid', 'eth'],
-      ]),
-    ).toBe(false);
-    expect(commit).not.toHaveBeenCalled();
-    cache.setMany([
-      ['BTC', 'btc'],
-      ['!invalid', 'eth'],
-    ]);
-    expect(cache.keys()).toEqual(['BTC']);
-  });
-
-  it('reports suppressed commits and exhausted retries even when no writes were queued', () => {
-    const { storage } = createFakeStorage();
-    const commit = jest.spyOn(storage, 'commit').mockReturnValueOnce(false);
-    const cache = createSnapshotCacheSync<string>({
-      storage,
-      retention: { maxAgeMs: HOUR, maxEntries: 2 },
-    });
-    expect(cache.trySetMany([['BTC', 'btc']])).toBe(false);
-    commit.mockImplementation(() => {
-      throw new OneKeyLocalError('commit failed');
-    });
-    expect(cache.trySetMany([['BTC', 'btc']])).toBe(false);
-    expect(commit).toHaveBeenCalledTimes(5);
-    expect(cache.keys()).toEqual([]);
-    commit.mockRestore();
-    expect(cache.trySetMany([['BTC', 'btc']])).toBe(true);
-    expect(cache.keys()).toEqual(['BTC']);
-  });
-});
-
 describe('snapshotCacheManifest', () => {
   const config = { maxEntries: 3, maxAgeMs: 24 * HOUR };
 

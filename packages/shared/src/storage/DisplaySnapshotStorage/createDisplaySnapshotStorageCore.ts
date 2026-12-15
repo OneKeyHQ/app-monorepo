@@ -127,17 +127,17 @@ export function createDisplaySnapshotStorageSyncCore(
     },
     commit(input) {
       validateDisplaySnapshotCommit(input, config);
-      return getBackend().commit(input);
+      getBackend().commit(input);
     },
     remove(keys) {
       validateDisplaySnapshotKeys(keys, {
         ...config,
         maxReadBatchSize: Number.MAX_SAFE_INTEGER,
       });
-      return getBackend().remove(keys);
+      getBackend().remove(keys);
     },
     clearNamespace() {
-      return getBackend().clearNamespace();
+      getBackend().clearNamespace();
     },
     compact() {
       getBackend().compact();

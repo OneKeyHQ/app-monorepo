@@ -113,7 +113,6 @@ jest.mock('../../IndexedDBPromised', () => ({
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {
   __resetWebUiSnapshotStoreForTests,
-  beginWebUiSnapshotHydration,
   createWebUiSnapshotSyncBackend,
   flushUiSnapshotStoreNow,
   primeWebUiSnapshotStore,
@@ -272,55 +271,6 @@ describe('webUiSnapshotStore write-behind', () => {
     expect(deleteCalls).toEqual(['range:swr-wallet-list:..swr-wallet-list;']);
   });
 
-  it('drains a scoped clear after an in-flight flush and leaves rejected writes queued', async () => {
-    openShouldFail = false;
-    releaseTransaction = () => undefined;
-    const wallet = createWebUiSnapshotSyncBackend('swr-wallet-list');
-    wallet.remove(['stale']);
-    const inFlight = flushUiSnapshotStoreNow();
-    await settle();
-    const release = releaseTransaction;
-    releaseTransaction = undefined;
-    quotaRejectsWrites = true;
-    wallet.commit({
-      entries: [{ key: 'fresh', value: 'wallet' }],
-      commitMarker: { key: 'manifest', value: 'm1' },
-    });
-    const perp = createWebUiSnapshotSyncBackend('perps-meta');
-    perp.clearNamespace();
-    const scoped = flushUiSnapshotStoreNow({ namespaces: ['perps-meta'] });
-    let acknowledged = false;
-    void scoped.then(() => {
-      acknowledged = true;
-    });
-    await settle();
-    expect(acknowledged).toBe(false);
-    release?.();
-
-    await expect(inFlight).resolves.toBe(true);
-    await expect(scoped).resolves.toBe(true);
-    expect(deleteCalls).toContain('range:perps-meta:..perps-meta;');
-    await expect(flushUiSnapshotStoreNow()).resolves.toBe(false);
-    expect(putCalls).toEqual([]);
-    quotaRejectsWrites = false;
-    await expect(flushUiSnapshotStoreNow()).resolves.toBe(true);
-    expect(putCalls.map(({ key }) => key)).toEqual([
-      'swr-wallet-list:fresh',
-      'swr-wallet-list:manifest',
-    ]);
-  });
-
-  it('reports failure if a range delete in the scoped pass aborts', async () => {
-    openShouldFail = false;
-    rangeDeleteShouldFail = true;
-    createWebUiSnapshotSyncBackend('perps-meta').clearNamespace();
-    const options = { namespaces: ['perps-meta'] };
-    await expect(flushUiSnapshotStoreNow(options)).resolves.toBe(false);
-    rangeDeleteShouldFail = false;
-    await expect(flushUiSnapshotStoreNow(options)).resolves.toBe(true);
-    expect(deleteCalls).toEqual(['range:perps-meta:..perps-meta;']);
-  });
-
   it('clears the namespace before the writes queued after it', async () => {
     openShouldFail = false;
     const backend = createWebUiSnapshotSyncBackend('swr-wallet-list');
@@ -470,34 +420,6 @@ describe('webUiSnapshotStore write-behind', () => {
     await expect(flushUiSnapshotStoreNow()).resolves.toBe(true);
     // Nothing pending is a commit too, not a failure.
     await expect(flushUiSnapshotStoreNow()).resolves.toBe(true);
-  });
-
-  it('reports a queued wallet deletion independently of deferred Perps writes', async () => {
-    openShouldFail = false;
-    keyDeleteShouldFail = true;
-    beginWebUiSnapshotHydration(
-      { namespace: 'perps-meta', maxAgeMs: 60_000, maxEntries: 8 },
-      { selectEvictions: () => [] },
-    );
-    createWebUiSnapshotSyncBackend('perps-meta').commit({
-      entries: [{ key: 'd:universe', value: 'pending' }],
-      commitMarker: { key: 'manifest', value: 'partial' },
-    });
-    const wallet = createWebUiSnapshotSyncBackend('swr-wallet-list');
-    wallet.remove(['d:wallet-1']);
-    await expect(flushUiSnapshotStoreNow({ queuedOnly: true })).resolves.toBe(
-      false,
-    );
-
-    keyDeleteShouldFail = false;
-    await expect(flushUiSnapshotStoreNow({ queuedOnly: true })).resolves.toBe(
-      true,
-    );
-    expect(operations).toContain('delete:swr-wallet-list:d:wallet-1');
-    wallet.remove(['d:wallet-2']);
-    await expect(flushUiSnapshotStoreNow()).resolves.toBe(false);
-    expect(operations).toContain('delete:swr-wallet-list:d:wallet-2');
-    expect(putCalls).toEqual([]);
   });
 
   it('reports the database that never opened', async () => {

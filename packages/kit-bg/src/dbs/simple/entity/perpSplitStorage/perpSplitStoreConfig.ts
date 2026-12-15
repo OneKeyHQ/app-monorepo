@@ -32,9 +32,8 @@ export const PERP_SPLIT_STORE_CONFIGS: Record<
   },
   account: {
     namespace: 'perps-account-snapshot',
-    // The account display cache is read for a full month after its last
-    // write. A day of headroom keeps the record past the reader's inclusive
-    // boundary and the gap between the record and section timestamps.
+    // Readers accept the account display cache for a full month; a day of
+    // headroom covers their inclusive boundary.
     maxAgeMs:
       PERPS_ACCOUNT_DISPLAY_CACHE_MAX_AGE_MS +
       timerUtils.getTimeDurationMs({ day: 1 }),

@@ -25,15 +25,15 @@ describe('Perps resync diagnostics', () => {
       .spyOn(scene, '_emitLog')
       .mockImplementation(() => undefined);
     const params = {
-      stage: 'splitRemovalRejected' as const,
-      errorName: 'CommitRejected' as const,
+      stage: 'prepareReadFailed' as const,
+      errorName: 'ReadFailed' as const,
       key: 'display/0xabc',
       error: new Error('private backend detail'),
     };
     scene.perpSplitStorageFailed(params);
     expect(emitLog).toHaveBeenCalledWith(
       'perpSplitStorageFailed',
-      [{ stage: 'splitRemovalRejected', errorName: 'CommitRejected' }],
+      [{ stage: 'prepareReadFailed', errorName: 'ReadFailed' }],
       [expect.objectContaining({ type: 'local', level: 'warn' })],
     );
   });

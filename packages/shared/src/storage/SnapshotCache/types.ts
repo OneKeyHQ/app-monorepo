@@ -1,5 +1,18 @@
 import type { ISnapshotCacheNamespace } from './snapshotCacheNamespaces';
 
+/**
+ * Contract: a snapshot namespace is a disposable cache.
+ *
+ * Any record may be missing at any time: expired, evicted by the count bound,
+ * refused for size, dropped by a write that failed or never reached disk, cleared, or wiped
+ * by an app reset. Readers treat a missing record as a cache miss and rebuild
+ * it from its source (network, live subscription, recomputation).
+ *
+ * So callers do not add durability machinery: no write confirmation, no
+ * retry of a failed write, no tombstones, no migration that must succeed.
+ * Data that cannot be rebuilt (user settings, keys, anything the user typed)
+ * does not belong in a snapshot namespace.
+ */
 export type INamespacedSnapshotCacheConfig = {
   /**
    * Native: the dedicated MMKV file this namespace gets, as
