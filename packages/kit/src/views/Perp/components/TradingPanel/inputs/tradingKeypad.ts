@@ -205,6 +205,9 @@ export function useTradingKeypadField({
       const next = applyAmountKey(before, key);
       if (next.status === 'accepted') {
         replace(next.value + after, next.value.length);
+      } else if (next.status === 'unchanged' && key === '0' && start !== end) {
+        // A leading zero stays zero, but it still replaces the selected text.
+        replace(before + after, start);
       }
     },
     onClear: () => replace('', 0),

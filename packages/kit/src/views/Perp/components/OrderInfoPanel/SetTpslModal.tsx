@@ -487,7 +487,8 @@ const SetTpslForm = memo(
         if (numericValue.isNaN()) {
           return;
         }
-        if (numericValue.gt(positionSize)) {
+        const exceedsPosition = numericValue.gt(positionSize);
+        if (exceedsPosition) {
           numericValue = positionSize;
         }
         const percentage = positionSize.gt(0)
@@ -496,7 +497,11 @@ const SetTpslForm = memo(
 
         setFormData((prev) => ({
           ...prev,
-          amount: numericValue.toFixed(),
+          // The next keypad press builds on this text, including a trailing decimal.
+          amount:
+            platformEnv.isNative && !exceedsPosition
+              ? processedValue
+              : numericValue.toFixed(),
           percentage: Math.min(100, Math.max(0, percentage)),
         }));
       },
@@ -555,7 +560,7 @@ const SetTpslForm = memo(
         const tpslAmountBN = new BigNumber(tpslAmount);
 
         if (configureAmount) {
-          if (!tpslAmount || tpslAmountBN.lte(0)) {
+          if (!tpslAmountBN.isFinite() || tpslAmountBN.lte(0)) {
             Toast.error({
               title: intl.formatMessage({
                 id: ETranslations.perp_tp_sl_error_enter,
@@ -590,7 +595,7 @@ const SetTpslForm = memo(
           tradingUiMode,
           assetId,
           expectedAccountAddress,
-          positionSize: tpslAmount,
+          positionSize: tpslAmountBN.toFixed(),
           isBuy: isLongPosition,
           tpTriggerPx: submission.tpTriggerPx,
           slTriggerPx: submission.slTriggerPx,

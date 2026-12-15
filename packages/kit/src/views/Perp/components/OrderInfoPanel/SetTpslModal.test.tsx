@@ -62,7 +62,12 @@ jest.mock('@onekeyhq/components', () => ({
   SizableText: ({ children }: PropsWithChildren) => <span>{children}</span>,
   Divider: () => null,
   Toast: { error: jest.fn() },
-  Checkbox: () => null,
+  Checkbox: ({ onChange }: { onChange: (checked: boolean) => void }) => (
+    <input
+      type="checkbox"
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  ),
   getFontSize: () => 16,
   useMedia: () => ({ gtMd: true }),
   Button: ({
@@ -152,8 +157,22 @@ jest.mock('../../PerpsProviderMirror', () => ({
 jest.mock('../TradingGuardWrapper', () => ({
   TradingGuardWrapper: mockContainer,
 }));
-jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({}));
-jest.mock('../PerpsSlider', () => ({}));
+jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
+  TradingFormInput: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (text: string) => void;
+  }) => (
+    <input
+      aria-label="Partial amount"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+jest.mock('../PerpsSlider', () => ({ PerpsSlider: () => null }));
 
 function modalAtMid(
   mid: string,
@@ -246,6 +265,31 @@ describe('position TP/SL confirmation', () => {
     } finally {
       mockActiveOwner = mockAccountAddress;
       mockRoute = originalRoute;
+    }
+  });
+
+  it('keeps fractional keypad edits until submission and caps the partial size', async () => {
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      render(modalAtMid('1830', { positionSize: '20' }));
+      fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+      fireEvent.click(screen.getByRole('checkbox'));
+      const amount = screen.getByLabelText<HTMLInputElement>('Partial amount');
+      fireEvent.change(amount, { target: { value: '21' } });
+      expect(amount.value).toBe('20');
+      fireEvent.change(amount, { target: { value: '' } });
+      for (const digit of '1.50') {
+        fireEvent.change(amount, { target: { value: amount.value + digit } });
+      }
+      expect(amount.value).toBe('1.50');
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+      await waitFor(() =>
+        expect(mockSetPositionTpsl).toHaveBeenCalledWith(
+          expect.objectContaining({ positionSize: '1.5' }),
+        ),
+      );
+    } finally {
+      native.restore();
     }
   });
 

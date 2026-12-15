@@ -344,6 +344,34 @@ describe('Perps professional order keypad', () => {
     },
   );
 
+  it('replaces the selected fraction with zero even when the prefix stays zero', () => {
+    const keypad = createTradingKeypad({ current: null });
+    const onChange = jest.fn();
+    const view = render(
+      <TradingKeypadContext.Provider value={keypad}>
+        <TradingFormInput
+          isMobile
+          testID="amount"
+          label="Amount"
+          value="0.5"
+          onChange={onChange}
+        />
+      </TradingKeypadContext.Provider>,
+    );
+    const amount = view.getByTestId('amount');
+    fireEvent(amount, 'focus', { currentTarget: { blur: jest.fn() } });
+    fireEvent(amount, 'selectionChange', {
+      nativeEvent: { selection: { start: 1, end: 1 } },
+    });
+    act(() => keypad.getField()?.onKeyPress('0'));
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent(amount, 'selectionChange', {
+      nativeEvent: { selection: { start: 1, end: 3 } },
+    });
+    act(() => keypad.getField()?.onKeyPress('0'));
+    expect(onChange).toHaveBeenCalledWith('0');
+  });
+
   it('edits the scale price at the caret and hands focus to the integer count', () => {
     const keypad = createTradingKeypad({ current: null });
     const countChanged = jest.fn();
