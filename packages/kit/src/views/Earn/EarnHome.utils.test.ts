@@ -6,12 +6,15 @@ import {
   getEarnHomeCategoryRequest,
   getEarnHomeLayout,
   getEarnHomeOffersRequest,
+  getEarnHomeSelectionRequestAt,
   getNextEarnPageBannerLoadStatus,
   parseEarnHomeFocusProtocols,
   parseEarnHomeOpenCategory,
   parseEarnHomeRequestAt,
 } from './EarnHome.utils';
 import { getEarnExpandTabRoute } from './openExtensionEarnHomeInExpandTab';
+
+import type { IEarnExpandTabTarget } from './openExtensionEarnHomeInExpandTab';
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -37,6 +40,73 @@ it('keeps an initialized Desktop Earn tab active only while still selected', () 
       keepDataActiveWhileCovered: true,
     }),
   ).toEqual({ isVisibleFocus: false, isDataActive: false });
+});
+
+describe('getEarnHomeSelectionRequestAt', () => {
+  it('uses the latest params of a plain home handoff with the original path', () => {
+    expect(
+      getEarnHomeSelectionRequestAt({
+        path: '/defi?openAt=1',
+        params: { openAt: '2' },
+      }),
+    ).toBe(2);
+  });
+
+  it.each<IEarnExpandTabTarget>([
+    { kind: 'home', mode: 'borrow' },
+    { kind: 'home', tab: 'portfolio' },
+    { kind: 'home', openCategory: 'stable' },
+    { kind: 'home', openSymbol: 'USDC' },
+    { kind: 'offers', symbol: 'USDC', networkId: 'evm--1' },
+    {
+      kind: 'vault',
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      provider: 'morpho',
+    },
+    {
+      kind: 'reserve',
+      networkId: 'evm--1',
+      symbol: 'USDC',
+      provider: 'aave',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+    },
+  ])('ignores a targeted handoff even with cleared params (%j)', (target) => {
+    const route = getEarnExpandTabRoute(target, 1);
+    expect(
+      getEarnHomeSelectionRequestAt({
+        path: `${route.path}?${new URLSearchParams(route.params)}`,
+        params: { openAt: '1' },
+      }),
+    ).toBeUndefined();
+  });
+
+  it.each([undefined, 0, -1, '1.5', 'NaN', Infinity, Number.MAX_VALUE])(
+    'ignores an invalid effective openAt (%s)',
+    (openAt) => {
+      expect(
+        getEarnHomeSelectionRequestAt({
+          path: '/defi?openAt=1',
+          params: { openAt },
+        }),
+      ).toBeUndefined();
+    },
+  );
+
+  it('ignores in-app navigation and duplicate query keys', () => {
+    const params = { openAt: '2', openCategory: 'stable' };
+    expect(
+      getEarnHomeSelectionRequestAt({ path: '/defi?openAt=1', params }),
+    ).toBeUndefined();
+    expect(getEarnHomeSelectionRequestAt({ params })).toBeUndefined();
+    expect(
+      getEarnHomeSelectionRequestAt({
+        path: '/defi?openAt=1&openAt=2',
+        params: { openAt: '2' },
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe('getEarnHomeOffersRequest', () => {
@@ -154,15 +224,17 @@ describe('getEarnHomeOffersRequest', () => {
   });
 
   it('clears every param of a handled request', () => {
-    expect(EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS).toEqual({
+    expect(EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS).toStrictEqual({
       earnSymbol: undefined,
       earnNetworkId: undefined,
       earnAllNetworks: undefined,
       earnLogoURI: undefined,
       earnOfferKey: undefined,
+      earnPayUsdc: undefined,
       earnUtmSource: undefined,
       earnUtmMedium: undefined,
       earnUtmCampaign: undefined,
+      earnGuide: undefined,
     });
     const written = offersParams({
       kind: 'offers',
@@ -171,6 +243,8 @@ describe('getEarnHomeOffersRequest', () => {
       logoURI: 'https://token.logo/usdc.png',
       allNetworks: true,
       offerKey: 'morpho:evm--1:0xvault',
+      payUsdc: true,
+      guide: true,
       utm: { utmSource: 'x', utmMedium: 'y', utmCampaign: 'z' },
     });
     const left = Object.keys(written).filter(
@@ -185,24 +259,24 @@ describe('getEarnHomeOffersRequest', () => {
   });
 
   it('handles a request once', () => {
-    const params = offersParams({
+    const target = {
       kind: 'offers',
       symbol: 'USDC',
       networkId: 'evm--1',
-    });
+    } as const;
+    const params = offersParams(target);
     const request = getEarnHomeOffersRequest(params);
     expect(request).toBeDefined();
     expect(getEarnHomeOffersRequest(params, request?.at)).toBeUndefined();
     // The next press is a new request
-    expect(
-      getEarnHomeOffersRequest(
-        offersParams(
-          { kind: 'offers', symbol: 'USDC', networkId: 'evm--1' },
-          1_733_456_799_000,
-        ),
-        request?.at,
-      ),
-    ).toEqual(expect.objectContaining({ at: 1_733_456_799_000 }));
+    const nextParams = {
+      ...params,
+      ...EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS,
+      ...offersParams(target, 1_733_456_799_000),
+    };
+    const next = getEarnHomeOffersRequest(nextParams, request?.at);
+    expect(next).toEqual(expect.objectContaining({ at: 1_733_456_799_000 }));
+    expect(getEarnHomeOffersRequest(nextParams, next?.at)).toBeUndefined();
   });
 
   it('ignores the home without a complete request', () => {
