@@ -25,6 +25,7 @@ import type { IYStackProps } from '../../primitives';
 import type { ListRenderItemInfo } from 'react-native';
 
 const EMPTY_DATA: readonly never[] = [];
+const MAINTAIN_POSITION_DISABLED = { disabled: true };
 
 function BaseSwiperFlatList<T>(
   {
@@ -339,7 +340,17 @@ function BaseSwiperFlatList<T>(
             onScrollEndDrag={onScrollEndDrag}
             onViewableItemsChanged={onViewableItemsChanged}
             viewabilityConfig={viewabilityConfig}
-            {...(isWeb ? undefined : { onLoad: onListLoad })}
+            {...(isWeb
+              ? undefined
+              : {
+                  onLoad: onListLoad,
+                  // FlashList keeps the visible content in place through the
+                  // ScrollView's maintainVisibleContentPosition. On Android its
+                  // anchor can be a recycled page cell; swiping back moves that
+                  // cell from the right to the first page and the scroll jumps
+                  // with it. A pager never inserts items, so turn it off.
+                  maintainVisibleContentPosition: MAINTAIN_POSITION_DISABLED,
+                })}
             {...(mouseDragProps as any)}
           />
           {renderPagination?.({

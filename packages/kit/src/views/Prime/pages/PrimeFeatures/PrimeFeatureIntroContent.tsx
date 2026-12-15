@@ -9,7 +9,7 @@ import {
   StyleSheet,
 } from 'react-native';
 
-import type { IVideoRef } from '@onekeyhq/components';
+import type { IVideoRef, IVideoSource } from '@onekeyhq/components';
 import {
   Badge,
   Button,
@@ -62,6 +62,7 @@ import {
   PRIME_FEATURE_INTROS,
   getPrimeFeatureIntroCtaKind,
 } from './primeFeatureIntroUtils';
+import { primeFeatureVideoCache } from './primeFeatureVideoCache';
 
 import type {
   IPrimeFeatureIntro,
@@ -159,6 +160,85 @@ function getVideoPoster(
   return undefined;
 }
 
+function getRemoteVideoUri(source: IVideoSource | undefined) {
+  if (typeof source === 'string') {
+    return source;
+  }
+  if (typeof source === 'object' && typeof source.uri === 'string') {
+    return source.uri;
+  }
+  return undefined;
+}
+
+// Resolves the source the player may load. Where the platform needs a complete
+// local copy first (iOS), this stays undefined until the download finishes, so
+// the poster keeps showing instead of a player stuck on a partial file.
+// `shouldPrepare` is true while the slide is active; each activation retries a
+// failed download.
+function usePlayableVideoSource({
+  source,
+  shouldPrepare,
+}: {
+  source: IVideoSource | undefined;
+  shouldPrepare: boolean;
+}): { source: IVideoSource | undefined; invalidate: () => void } {
+  const remoteUri = primeFeatureVideoCache.requiresDownload
+    ? getRemoteVideoUri(source)
+    : undefined;
+  const [downloadedUri, setDownloadedUri] = useState(() =>
+    remoteUri ? primeFeatureVideoCache.getDownloadedUri(remoteUri) : undefined,
+  );
+  // After a local copy fails to play, wait for the next activation before
+  // downloading it again.
+  const waitForNextActivationRef = useRef(false);
+
+  const invalidate = useCallback(() => {
+    if (!remoteUri) {
+      return;
+    }
+    waitForNextActivationRef.current = true;
+    primeFeatureVideoCache.forget(remoteUri);
+    setDownloadedUri(undefined);
+  }, [remoteUri]);
+
+  useEffect(() => {
+    if (!shouldPrepare) {
+      waitForNextActivationRef.current = false;
+      return;
+    }
+    if (!remoteUri || downloadedUri || waitForNextActivationRef.current) {
+      return;
+    }
+    let isCancelled = false;
+    primeFeatureVideoCache.download(remoteUri).then(
+      (uri) => {
+        if (!isCancelled) {
+          setDownloadedUri(uri);
+        }
+      },
+      (error: unknown) => {
+        // Keep the poster; the next activation retries the download.
+        defaultLogger.app.error.log(
+          `Prime feature video download failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      },
+    );
+    return () => {
+      isCancelled = true;
+    };
+  }, [downloadedUri, remoteUri, shouldPrepare]);
+
+  if (!remoteUri) {
+    return { source, invalidate };
+  }
+  return {
+    source: downloadedUri ? { uri: downloadedUri } : undefined,
+    invalidate,
+  };
+}
+
 function PrimeFeaturePaginationButton({
   direction,
   isVisible,
@@ -218,6 +298,19 @@ const PrimeFeatureMedia = memo(
     const [shouldPlayVideo, setShouldPlayVideo] = useState(false);
     const posterOpacity = useRef(new Animated.Value(1)).current;
     const videoRef = useRef<IVideoRef>(null);
+    // Whether the mounted player has a frame to show. A player kept mounted
+    // while its slide is off screen may never have loaded (e.g. offline), so
+    // returning to the slide must not hide the poster before it is ready.
+    const isVideoReadyRef = useRef(false);
+    const {
+      source: playableVideoSource,
+      invalidate: invalidatePlayableVideoSource,
+    } = usePlayableVideoSource({
+      source:
+        feature.media.type === 'video' ? feature.media.getSource() : undefined,
+      shouldPrepare: shouldLoadVideo && isActive,
+    });
+    const shouldMountVideo = shouldLoadVideo && !!playableVideoSource;
     const videoLoopControllerRef = useRef<{
       endTimer: ReturnType<typeof setTimeout> | null;
       hasHandledEnd: boolean;
@@ -275,7 +368,12 @@ const PrimeFeatureMedia = memo(
 
       const loadActiveVideo = () => {
         setShouldLoadVideo(true);
-        if (!wasActive && videoRef.current) {
+        // Native waits for onReadyForDisplay before lifting the poster.
+        if (
+          !wasActive &&
+          videoRef.current &&
+          (!platformEnv.isNative || isVideoReadyRef.current)
+        ) {
           videoRef.current.seek(0);
           videoRef.current.resume();
           showVideo();
@@ -311,9 +409,23 @@ const PrimeFeatureMedia = memo(
       showVideo,
     ]);
 
+    useEffect(() => {
+      if (!shouldMountVideo) {
+        isVideoReadyRef.current = false;
+      }
+    }, [shouldMountVideo]);
+
     const handleVideoReadyForDisplay = useCallback(() => {
+      isVideoReadyRef.current = true;
       showVideo();
     }, [showVideo]);
+
+    const handleVideoError = useCallback(() => {
+      isVideoReadyRef.current = false;
+      resetVideoToPoster();
+      // Drop a local copy that cannot be played (e.g. purged by the OS).
+      invalidatePlayableVideoSource();
+    }, [invalidatePlayableVideoSource, resetVideoToPoster]);
 
     const handleVideoEnded = useCallback(() => {
       const controller = videoLoopControllerRef.current;
@@ -342,10 +454,10 @@ const PrimeFeatureMedia = memo(
 
       return (
         <>
-          {shouldLoadVideo ? (
+          {shouldMountVideo ? (
             <Video
               ref={videoRef}
-              source={feature.media.getSource()}
+              source={playableVideoSource}
               style={styles.featureMediaFill}
               resizeMode={EVideoResizeMode.COVER}
               repeat={false}
@@ -364,6 +476,9 @@ const PrimeFeatureMedia = memo(
                   : undefined
               }
               onEnd={handleVideoEnded}
+              onError={
+                shouldUseNativePosterOverlay ? handleVideoError : undefined
+              }
             />
           ) : null}
           {shouldUseNativePosterOverlay ? (
@@ -373,7 +488,7 @@ const PrimeFeatureMedia = memo(
               source={posterImageSource}
             />
           ) : null}
-          {!shouldUseNativePosterOverlay && !shouldLoadVideo ? (
+          {!shouldUseNativePosterOverlay && !shouldMountVideo ? (
             <RNImage
               style={styles.featureMediaFill}
               resizeMode="cover"

@@ -27299,6 +27299,8 @@
     "packages/kit/src/views/Prime/pages/PrimeFeatures/PrimeFeatureIntroContent.tsx": 16849,
     "packages/kit/src/views/Prime/pages/PrimeFeatures/index.tsx": 22156,
     "packages/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureIntroUtils.ts": 7787,
+    "packages/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureVideoCache.ios.ts": 9300,
+    "packages/kit/src/views/Prime/pages/PrimeFeatures/primeFeatureVideoCache.ts": 16544,
     "packages/kit/src/views/Prime/pages/PrimeGift/index.tsx": 15168,
     "packages/kit/src/views/Prime/pages/PrimeInfiniPayment/index.tsx": 20396,
     "packages/kit/src/views/Prime/pages/PrimeInfiniPaymentAssetSelector/index.tsx": 24558,

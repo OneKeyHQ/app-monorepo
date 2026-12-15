@@ -9,6 +9,8 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IScrollToIndexParams, ISwiperProps } from './type';
 import type { IListViewRef } from '../ListView/list';
 
+const PENDING_SCROLL_TARGET_TIMEOUT_MS = 1000;
+
 export const useSharedStyle = (props: ISwiperProps<any>) =>
   useMemo(() => {
     const { height, $md, $gtMd, $lg, $gtLg } = props;
@@ -102,10 +104,37 @@ export const useScrollEvent = ({
     }
   }, [currentIndexes, onChangeIndex]);
 
+  // A programmatic scroll sets the target index right away, but viewability
+  // reports for the pages it passes (or the page it leaves) still arrive while
+  // it animates. Without this guard a quick second tap is overridden by the
+  // previous page's late report and the index jumps back.
+  const pendingScrollTargetRef = useRef<{
+    index: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const clearPendingScrollTarget = useCallback(() => {
+    if (pendingScrollTargetRef.current) {
+      clearTimeout(pendingScrollTargetRef.current.timer);
+      pendingScrollTargetRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearPendingScrollTarget, [clearPendingScrollTarget]);
+
   const scrollToIndex = useCallback(
     (params: IScrollToIndexParams) => {
       isInitialIndexSettledRef.current = true;
       const { index: indexToScroll, animated = true } = params;
+      clearPendingScrollTarget();
+      if (animated) {
+        pendingScrollTargetRef.current = {
+          index: indexToScroll,
+          // The target may already be the reported page (no new report comes),
+          // so stop waiting once the scroll has had time to settle.
+          timer: setTimeout(() => {
+            pendingScrollTargetRef.current = null;
+          }, PENDING_SCROLL_TARGET_TIMEOUT_MS),
+        };
+      }
       const newParams = { animated, index: indexToScroll };
       const next = {
         index: indexToScroll,
@@ -135,7 +164,7 @@ export const useScrollEvent = ({
         swiperRef?.current?.scrollToIndex(newParams);
       });
     },
-    [currentIndexes.index, currentIndexes.prevIndex],
+    [clearPendingScrollTarget, currentIndexes.index, currentIndexes.prevIndex],
   );
 
   const goToNextIndex = useDebouncedCallback(() => {
@@ -223,11 +252,20 @@ export const useScrollEvent = ({
     ISwiperProps<any>['onViewableItemsChanged']
   >(
     () => (params) => {
-      const visibleItem = params.viewableItems?.find(
-        (item) => item.isViewable && typeof item.index === 'number',
-      );
+      const pendingTarget = pendingScrollTargetRef.current?.index;
+      const visibleItem =
+        typeof pendingTarget === 'number'
+          ? params.viewableItems?.find(
+              (item) => item.isViewable && item.index === pendingTarget,
+            )
+          : params.viewableItems?.find(
+              (item) => item.isViewable && typeof item.index === 'number',
+            );
       if (!visibleItem || typeof visibleItem.index !== 'number') {
         return;
+      }
+      if (typeof pendingTarget === 'number') {
+        clearPendingScrollTarget();
       }
       const nextIndex = visibleItem.index;
       if (!isInitialIndexSettledRef.current) {
@@ -247,7 +285,7 @@ export const useScrollEvent = ({
             },
       );
     },
-    [restoreInitialIndex],
+    [clearPendingScrollTarget, restoreInitialIndex],
   );
 
   const viewabilityConfig = useMemo(
@@ -260,8 +298,10 @@ export const useScrollEvent = ({
 
   const handleScrollBeginDrag = useCallback(() => {
     settleInitialIndex();
+    // A touch drag takes over from any programmatic scroll.
+    clearPendingScrollTarget();
     clearTimer();
-  }, [clearTimer, settleInitialIndex]);
+  }, [clearPendingScrollTarget, clearTimer, settleInitialIndex]);
 
   const handleScrollEnd = useCallback(() => {
     setTimeout(() => {
