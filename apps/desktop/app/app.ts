@@ -71,6 +71,7 @@ import { ElectronTranslations, i18nText, initLocale } from './i18n';
 import { createBeforeQuitHandler } from './libs/appQuitHandlers';
 import {
   applyBootFailThresholds,
+  getBootFailOtaPointer,
   resetBootFailCountOnGracefulQuit,
 } from './libs/bootFailRecovery';
 import {
@@ -114,7 +115,10 @@ import {
   setMainWindow,
   showMainWindow,
 } from './libs/mainWindowAccess';
-import { createMainWindowFactory } from './libs/mainWindowFactory';
+import {
+  createMainWindowFactory,
+  replaceFailedOtaWindow,
+} from './libs/mainWindowFactory';
 import {
   createMainWindowSenderTrustPredicate,
   createShellDocumentTrustState,
@@ -127,12 +131,14 @@ import {
   applyDesktopNetworkThrottleToWebContents,
 } from './libs/networkThrottle';
 import { openExternalUrl } from './libs/openExternalUrl';
+import { createOtaBootWatchdog } from './libs/otaBootWatchdog';
 import {
   builtInDesktopShellUrl,
   createOtaRecoveryState,
   handleOtaVerificationFailure,
   rejectOtaBundle,
   selectDesktopOta,
+  shouldRecoverOtaAssetFailure,
 } from './libs/otaStartup';
 import { createPrimeStripeRequestMonitor } from './libs/primeStripeRequestMonitor';
 import {
@@ -149,6 +155,9 @@ import {
   createDidFailLoadHandler,
   createMainRendererRecoveryState,
   createRenderProcessGoneHandler,
+  isNativeRendererFailure,
+  isOtaShellLoadFailure,
+  isOtaStartupRendererFailure,
 } from './libs/rendererRecoveryHandlers';
 import { registerShortcuts, unregisterShortcuts } from './libs/shortcuts';
 import { createSoftRestartRenderer } from './libs/softRestart';
@@ -183,6 +192,7 @@ import { setMainWindowForOAuthServer } from './service/oauthLocalServer/oauthLoc
 import { destroyTrayManager, initTrayManager } from './tray/TrayManager';
 import { destroyTrayWindow, getTrayWindow } from './tray/trayWindow';
 
+import type { IRecoveryBootSource } from './libs/bootFailRecovery';
 import type { ICpuWatchdogReason } from './libs/cpuWatchdog';
 import type { IOtaRecoveryState, IVerifiedDesktopOta } from './libs/otaStartup';
 import type { IpcMainLike } from '@onekeyfe/hwk-desktop-noble-ble';
@@ -748,7 +758,6 @@ const ratio = 16 / 9;
 const defaultSize = 1200;
 const minWidth = 1024;
 const minHeight = 800;
-const OTA_BOOT_TIMEOUT_MS = 120_000;
 let bleQuitStarted = false;
 let bleQuitReady = false;
 let appQuitStarted = false;
@@ -777,9 +786,12 @@ const { softRestartRenderer, isSoftRestarting } = createSoftRestartRenderer({
   getProcessMas: () => process.mas,
 });
 
+let mainRecoveryWindow: BrowserWindow | undefined;
 function setRecoveryAsMainWindow(recoveryWindow: BrowserWindow) {
+  mainRecoveryWindow = recoveryWindow;
   setMainWindow(recoveryWindow);
   recoveryWindow.once('closed', () => {
+    if (mainRecoveryWindow === recoveryWindow) mainRecoveryWindow = undefined;
     if (getMainWindow() === recoveryWindow) {
       setMainWindow(null);
     }
@@ -831,17 +843,15 @@ async function createMainWindowImpl(opts?: {
   } catch (error) {
     logger.warn('[OTA startup] could not read boot pointer:', error);
   }
+  const bootPointer = getBootFailOtaPointer(
+    otaStartupState,
+    currentAppVersion,
+    store.isFailedOtaBundle,
+  );
   const bootFailRecovery = applyBootFailThresholds<BrowserWindow>({
-    store: {
-      ...store,
-      getUpdateBundleData: () =>
-        otaStartupState?.compatible &&
-        otaStartupState.active?.appVersion === currentAppVersion
-          ? otaStartupState.active
-          : undefined,
-    },
+    store: { ...store, getUpdateBundleData: () => bootPointer.active },
     retainFailedOtaForFallback: true,
-    hasOtaPointer: otaStartupState?.hasActive,
+    hasOtaPointer: bootPointer.hasOtaPointer,
     logger,
     appVersion: currentAppVersion,
     bootFailCount,
@@ -1046,30 +1056,44 @@ async function createMainWindowImpl(opts?: {
         : builtInDesktopShellUrl;
   /* eslint-enable no-nested-ternary */
 
-  let otaBootSucceeded = false;
   let otaWindowRetiring = false;
-  let otaBootTimer: ReturnType<typeof setTimeout> | undefined;
-  const stopOtaBootTimer = () => {
-    clearTimeout(otaBootTimer);
-    otaBootTimer = undefined;
-  };
-  const recoverOta = (
+  let reloadingAfterNativeFailure = false;
+  const otaBoot = createOtaBootWatchdog({
+    enabled: Boolean(ota),
+    onTimeout: () => {
+      if (reloadingAfterNativeFailure) {
+        openRendererRecovery(browserWindow, {
+          reason: 'native-renderer-failure',
+        });
+      } else {
+        recoverOta('main document boot timed out');
+      }
+    },
+  });
+  function recoverOta(
     reason: string,
     assetFailure?: { error: unknown },
-  ): boolean => {
+  ): boolean {
     if (
       !ota ||
       getMainWindow() !== browserWindow ||
       desktopOta !== ota ||
       appQuitStarted ||
-      bleQuitStarted
+      bleQuitStarted ||
+      isSoftRestarting()
     ) {
       return false;
     }
     if (otaWindowRetiring) return true;
+    if (
+      assetFailure &&
+      !shouldRecoverOtaAssetFailure(assetFailure.error, otaBoot.hasSucceeded())
+    ) {
+      return false;
+    }
     otaWindowRetiring = true;
     isAppReady = false;
-    stopOtaBootTimer();
+    otaBoot.stop();
     logger.warn('[OTA startup] retiring failed bundle', {
       bundleVersion: ota.bundle.bundleVersion,
       reason,
@@ -1083,42 +1107,58 @@ async function createMainWindowImpl(opts?: {
       if (
         getMainWindow() !== browserWindow ||
         appQuitStarted ||
-        bleQuitStarted
+        bleQuitStarted ||
+        isSoftRestarting() ||
+        replacingFailedOtaWindow
       ) {
         return;
       }
-      replacingFailedOtaWindow = true;
-      isAppReady = false;
-      mainRendererRecoveryState.bootFailed = false;
-      desktopOta = undefined;
-      destroyTrayWindow();
-      browserWindow.destroy();
-      void createMainWindow({
-        isSoftRestart: true,
-        otaRecoveryCount: otaRecoveryCount + 1,
-        otaRecovery,
-      })
-        .catch((error) => {
+      void replaceFailedOtaWindow({
+        setReplacing: (replacing) => {
+          replacingFailedOtaWindow = replacing;
+        },
+        destroyWindow: () => {
+          isAppReady = false;
+          mainRendererRecoveryState.bootFailed = false;
+          destroyTrayWindow();
+          browserWindow.destroy();
+          desktopOta = undefined;
+        },
+        createReplacement: () =>
+          createMainWindow({
+            isSoftRestart: true,
+            otaRecoveryCount: otaRecoveryCount + 1,
+            otaRecovery,
+          }),
+        canExit: () =>
+          !appQuitStarted &&
+          !bleQuitStarted &&
+          !isSoftRestarting() &&
+          !(
+            mainRecoveryWindow && getSafelyMainWindow() === mainRecoveryWindow
+          ) &&
+          !(isAppReady && getSafelyMainWindow()),
+        exit: () => app.exit(0),
+        logFailure: (error) => {
           logger.error('[OTA startup] failed to recreate main window:', error);
-        })
-        .finally(() => {
-          replacingFailedOtaWindow = false;
-        });
+        },
+      });
     });
     return true;
-  };
+  }
 
-  const startOtaBootTimer = () => {
-    if (!ota || otaWindowRetiring) return;
-    stopOtaBootTimer();
-    otaBootSucceeded = false;
-    otaBootTimer = setTimeout(() => {
-      if (!otaBootSucceeded) recoverOta('main document boot timed out');
-    }, OTA_BOOT_TIMEOUT_MS);
-  };
   const walletContentsId = browserWindow.webContents.id;
+  const beginMainDocument = () => {
+    if (otaWindowRetiring || getMainWindow() !== browserWindow) return;
+    isAppReady = false;
+    deepLinks.resetWindowDocument(walletContentsId);
+    otaBoot.beginDocument();
+  };
+  const stopOtaBoot = () => otaBoot.stop();
+  app.once('before-quit', stopOtaBoot);
   browserWindow.once('closed', () => {
-    stopOtaBootTimer();
+    app.removeListener('before-quit', stopOtaBoot);
+    stopOtaBoot();
     deepLinks.retireWindow(walletContentsId, otaWindowRetiring);
   });
 
@@ -1147,6 +1187,7 @@ async function createMainWindowImpl(opts?: {
     isDevServer,
     getSafelyBrowserWindow,
     logger,
+    onMainDocumentNavigation: beginMainDocument,
   });
 
   installNativeQrScanner(
@@ -1207,8 +1248,27 @@ async function createMainWindowImpl(opts?: {
     markCpuWatchdogResponsive(pid);
   });
 
+  function openRendererRecovery(
+    crashedWindow: BrowserWindow,
+    source: IRecoveryBootSource,
+  ) {
+    if (
+      getMainWindow() !== crashedWindow ||
+      appQuitStarted ||
+      bleQuitStarted ||
+      isSoftRestarting()
+    )
+      return;
+    const recoveryWindow = createRecoveryWindow(source);
+    setRecoveryAsMainWindow(recoveryWindow);
+    deepLinks.retireWindow(walletContentsId, true);
+    crashedWindow.destroy();
+    showMainWindow();
+  }
+
   const handleRenderProcessGone = createRenderProcessGoneHandler({
     state: mainRendererRecoveryState,
+    selectedOta: ota?.bundle,
     getSafelyBrowserWindow: () =>
       getMainWindow() === browserWindow ? getSafelyBrowserWindow() : undefined,
     getAppShellUrl: () => src,
@@ -1218,23 +1278,21 @@ async function createMainWindowImpl(opts?: {
     setAppReady: (ready) => {
       isAppReady = ready;
     },
-    onReloadLimitReached: (crashedWindow) => {
-      if (getMainWindow() !== crashedWindow) return;
-      const recoveryWindow = createRecoveryWindow({
-        reason: 'renderer-crash',
-        selectedOta: ota?.bundle,
-      });
-      setRecoveryAsMainWindow(recoveryWindow);
-      crashedWindow.destroy();
-      showMainWindow();
+    onBeforeReload: (reason) => {
+      reloadingAfterNativeFailure = isNativeRendererFailure(reason);
+      beginMainDocument();
     },
+    onReloadLimitReached: openRendererRecovery,
   });
   browserWindow.webContents.on('render-process-gone', (event, details) => {
-    if (getMainWindow() !== browserWindow) return;
+    if (getMainWindow() !== browserWindow || otaWindowRetiring) return;
+    const bootSucceeded = otaBoot.hasSucceeded();
+    otaBoot.stop();
+    shellTrustState.selectedShellDocumentCommitted = false;
+    isAppReady = false;
     if (
-      !otaBootSucceeded &&
-      details.reason !== 'clean-exit' &&
-      details.reason !== 'killed' &&
+      !bootSucceeded &&
+      isOtaStartupRendererFailure(details.reason) &&
       recoverOta(`renderer gone: ${details.reason}`)
     ) {
       return;
@@ -1290,7 +1348,28 @@ async function createMainWindowImpl(opts?: {
 
   // dom-ready is fired after ipcMain:app/ready
   browserWindow.webContents.on('dom-ready', () => {
-    if (otaWindowRetiring || getMainWindow() !== browserWindow) return;
+    if (
+      otaWindowRetiring ||
+      appQuitStarted ||
+      getMainWindow() !== browserWindow
+    )
+      return;
+    const contents = browserWindow.webContents;
+    const frame = contents.mainFrame;
+    if (
+      !globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+        contents.id,
+        frame,
+        frame,
+      )
+    )
+      return;
+    reloadingAfterNativeFailure = false;
+    frame.send(
+      ipcMessageKeys.BOOT_DOCUMENT_READY,
+      otaBoot.connectDocument(),
+      Boolean(ota),
+    );
     logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
     isAppReady = true;
     deepLinks.deliver();
@@ -1506,18 +1585,28 @@ async function createMainWindowImpl(opts?: {
 
   // === Boot Recovery IPC Handlers ===
   ipcMain.removeAllListeners(ipcMessageKeys.MARK_BOOT_SUCCESS);
-  ipcMain.on(ipcMessageKeys.MARK_BOOT_SUCCESS, (event) => {
+  ipcMain.on(ipcMessageKeys.MARK_BOOT_SUCCESS, (event, documentId: unknown) => {
     if (!isTrustedMainSender(event)) {
       logger.warn('[MARK_BOOT_SUCCESS] Rejected call from non-main renderer');
       return;
     }
-    if (getMainWindow() !== browserWindow || otaWindowRetiring) return;
-    otaBootSucceeded = true;
-    stopOtaBootTimer();
+    if (!otaBoot.markSucceeded(documentId)) return;
     store.resetConsecutiveBootFailCount();
     mainRendererRecoveryState.bootFailed = false;
     logger.info('Boot success confirmed, crash counter reset');
   });
+
+  browserWindow.webContents.ipc.on(
+    ipcMessageKeys.BOOT_RESET_PROMPT_WAITING,
+    (event, documentId: unknown, waiting: unknown) => {
+      if (
+        event.sender === browserWindow.webContents &&
+        isTrustedMainSender(event)
+      ) {
+        otaBoot.setResetPromptWaiting(documentId, waiting);
+      }
+    },
+  );
 
   ipcMain.removeAllListeners(ipcMessageKeys.SET_CONSECUTIVE_BOOT_FAIL_COUNT);
   ipcMain.on(
@@ -1580,13 +1669,6 @@ async function createMainWindowImpl(opts?: {
         throw new OneKeyLocalError(
           `DESKTOP_API_CALL: disallowed method "${method}"`,
         );
-      }
-      if (ota && module === 'system' && method === 'reload') {
-        // Older renderers mark boot success just before an intentional reload.
-        // Only the replacement document can confirm it booted.
-        shellTrustState.selectedShellDocumentCommitted = false;
-        shellTrustState.trustedSameDocumentRouteUrl = undefined;
-        startOtaBootTimer();
       }
       try {
         const result: unknown = await desktopApi.callDesktopApiMethod({
@@ -2037,14 +2119,21 @@ async function createMainWindowImpl(opts?: {
     browserWindow.webContents.on(
       'did-fail-load',
       (event, errorCode, description, validatedURL, isMainFrame) => {
-        if (getMainWindow() !== browserWindow || otaWindowRetiring) return;
         if (
-          isMainFrame &&
-          errorCode !== -3 &&
-          isTrustedMainWindowUrl(src, validatedURL) &&
-          recoverOta(`shell load failed: ${errorCode}`)
-        ) {
+          getMainWindow() !== browserWindow ||
+          otaWindowRetiring ||
+          browserWindow.webContents.isCrashed()
+        )
           return;
+        if (isMainFrame && isTrustedMainWindowUrl(src, validatedURL)) {
+          if (reloadingAfterNativeFailure || (ota && errorCode === -2)) {
+            return;
+          }
+          if (
+            isOtaShellLoadFailure(errorCode) &&
+            recoverOta(`shell load failed: ${errorCode}`)
+          )
+            return;
         }
         handleDidFailLoad(
           event,
@@ -2057,7 +2146,7 @@ async function createMainWindowImpl(opts?: {
     );
   }
 
-  startOtaBootTimer();
+  beginMainDocument();
   void browserWindow.loadURL(src).catch((error) => {
     logger.warn('Main renderer loadURL rejected:', error);
   });
@@ -2280,7 +2369,7 @@ app.on('activate', async () => {
   // otherwise a dock-icon click would spawn a SECOND main window (without
   // isSoftRestart, so it would also bump the boot-fail counter). softRestart's
   // own showMainWindow() will surface the recreated window.
-  if (!getMainWindow() && !isSoftRestarting()) {
+  if (!getMainWindow() && !isSoftRestarting() && !replacingFailedOtaWindow) {
     setMainWindow(await createMainWindow());
   }
   showMainWindow();

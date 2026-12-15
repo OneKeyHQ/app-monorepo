@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import { format as formatUrl } from 'url';
 
@@ -5,18 +6,18 @@ import { app, dialog } from 'electron';
 import logger from 'electron-log/main';
 import { parse } from 'parse5';
 
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IDesktopStoreUpdateBundleData } from '@onekeyhq/shared/types/desktop';
 
 import {
   BundleVerificationError,
-  getBundleExtractDir,
   getMetadata,
   getOwnMetadataHash,
+  readBundleFilesystem,
   readVerifiedBundleFile,
   verifyBundleDirectoryStructure,
 } from '../bundle';
 
+import { getBundleCacheRoot, resolveBundleExtractDir } from './bundlePaths';
 import { PROTOCOL } from './protocol';
 import * as store from './store';
 
@@ -35,22 +36,54 @@ export const builtInDesktopShellUrl = formatUrl({
   slashes: true,
 });
 
+function findOtaExtractDir(bundle: IDesktopStoreUpdateBundleData) {
+  const extractDir = resolveBundleExtractDir(bundle);
+  return readBundleFilesystem(() => {
+    for (const dir of [getBundleCacheRoot(), extractDir]) {
+      const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+      if (!stat) return undefined;
+      if (!stat.isDirectory()) {
+        throw new BundleVerificationError(
+          'Bundle directory is invalid or a symlink',
+          'structure',
+        );
+      }
+    }
+    return extractDir;
+  });
+}
+
+function requireOtaExtractDir(bundle: IDesktopStoreUpdateBundleData) {
+  const extractDir = findOtaExtractDir(bundle);
+  if (!extractDir) {
+    throw new BundleVerificationError(
+      'Bundle directory missing: ENOENT',
+      'structure',
+    );
+  }
+  return extractDir;
+}
+
 function readOtaMetadata(
   bundle: IDesktopStoreUpdateBundleData,
   expectedBuildNumber?: string,
 ) {
-  const bundleDir = path.join(getBundleExtractDir(bundle), 'build');
+  const bundleDir = path.join(requireOtaExtractDir(bundle), 'build');
   return getMetadata({ bundleDir, ...bundle, expectedBuildNumber });
 }
 
 async function verifyOtaBundle(
   bundle: IDesktopStoreUpdateBundleData,
   expectedBuildNumber?: string,
+  extractDir = requireOtaExtractDir(bundle),
 ): Promise<IVerifiedDesktopOta> {
-  const extractDir = getBundleExtractDir(bundle);
   const bundleDirPath = path.join(extractDir, 'build');
   const indexHtmlPath = path.join(bundleDirPath, 'index.html');
-  const metadata = await readOtaMetadata(bundle, expectedBuildNumber);
+  const metadata = await getMetadata({
+    bundleDir: bundleDirPath,
+    ...bundle,
+    expectedBuildNumber,
+  });
   verifyBundleDirectoryStructure(extractDir, metadata);
   const { buffer } = readVerifiedBundleFile({
     bundleDirPath,
@@ -81,12 +114,21 @@ async function verifyOtaBundle(
         ?.value.trim()
         .replace(/[\t\n\r]/g, '');
       if (scriptUrl && !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(scriptUrl)) {
-        const scriptFile = decodeURIComponent(
-          scriptUrl.split(/[?#]/, 1)[0],
-        ).replace(/^(?:\.\/|\/)+/, '');
+        let scriptFile: string;
+        try {
+          scriptFile = decodeURIComponent(
+            scriptUrl.split(/[?#]/, 1)[0],
+          ).replace(/^(?:\.\/|\/)+/, '');
+        } catch {
+          throw new BundleVerificationError(
+            'Invalid bootstrap script URL',
+            'structure',
+          );
+        }
         if (!getOwnMetadataHash(metadata, scriptFile)) {
-          throw new OneKeyLocalError(
+          throw new BundleVerificationError(
             `Bootstrap script is unsigned: ${scriptFile}`,
+            'structure',
           );
         }
         readVerifiedBundleFile({
@@ -110,57 +152,115 @@ export function rejectOtaBundle(bundle: IDesktopStoreUpdateBundleData) {
   );
 }
 
+function signedRecordKey(bundle: IDesktopStoreUpdateBundleData) {
+  return JSON.stringify([
+    bundle.appVersion,
+    bundle.bundleVersion,
+    bundle.signature,
+  ]);
+}
+
 export function createOtaRecoveryState() {
-  return { temporarilySkipped: new Set<string>(), tamperNoticeShown: false };
+  return {
+    temporarilySkipped: new Set<string>(),
+    temporarilySkippedRecords: new Set<string>(),
+    tamperNoticeShown: false,
+  };
+}
+
+function isTransientBundleError(error: unknown): boolean {
+  return error instanceof BundleVerificationError && error.kind === 'io';
 }
 
 export type IOtaRecoveryState = ReturnType<typeof createOtaRecoveryState>;
+
+export function shouldRecoverOtaAssetFailure(
+  error: unknown,
+  documentBootSucceeded: boolean,
+): boolean {
+  return !documentBootSucceeded || !isTransientBundleError(error);
+}
+
+function noteOtaVerificationFailure(
+  bundle: IDesktopStoreUpdateBundleData,
+  error: unknown,
+  recovery: IOtaRecoveryState,
+) {
+  if (!(error instanceof BundleVerificationError)) return;
+  if (error.kind === 'io') {
+    recovery.temporarilySkippedRecords.add(signedRecordKey(bundle));
+    store.deferPendingSwitchForUnavailableBundle(bundle);
+    return;
+  }
+  if (recovery.tamperNoticeShown) return;
+  recovery.tamperNoticeShown = true;
+  setImmediate(() => {
+    void Promise.resolve()
+      .then(() =>
+        dialog.showMessageBox({
+          type: 'error',
+          message:
+            'File tampering detected, please contact customer service to update the client',
+        }),
+      )
+      .catch((dialogError) => {
+        logger.warn(
+          '[OTA startup] could not show integrity warning:',
+          dialogError,
+        );
+      });
+  });
+}
 
 export function handleOtaVerificationFailure(
   bundle: IDesktopStoreUpdateBundleData,
   error: unknown,
   recovery: IOtaRecoveryState,
-  {
-    legacyBuild,
-    verifyOtherSignature = false,
-  }: { legacyBuild?: string; verifyOtherSignature?: boolean } = {},
 ) {
-  if (error instanceof BundleVerificationError) {
-    if (error.kind === 'io') {
-      recovery.temporarilySkipped.add(bundle.bundleVersion);
-      store.deferPendingSwitchForUnavailableBundle(bundle);
-      return;
-    }
-    if (!recovery.tamperNoticeShown) {
-      recovery.tamperNoticeShown = true;
-      setImmediate(() => {
-        void Promise.resolve()
-          .then(() =>
-            dialog.showMessageBox({
-              type: 'error',
-              message:
-                'File tampering detected, please contact customer service to update the client',
-            }),
-          )
-          .catch((dialogError) => {
-            logger.warn(
-              '[OTA startup] could not show integrity warning:',
-              dialogError,
-            );
-          });
-      });
-    }
-  }
-  if (verifyOtherSignature) {
-    // Reject the pending switch while separately verifying the installed entry.
-    store.revokePendingSwitchForFailedBundle(
-      bundle.appVersion,
-      bundle.bundleVersion,
-    );
-  } else if (!legacyBuild) {
-    // An unproven legacy entry may belong to another native build.
+  noteOtaVerificationFailure(bundle, error, recovery);
+  if (isTransientBundleError(error)) {
+    // A runtime read failure applies to the shared extracted directory.
+    recovery.temporarilySkipped.add(bundle.bundleVersion);
+  } else {
     rejectOtaBundle(bundle);
   }
+}
+
+async function proveLegacyHistory(
+  history: IDesktopStoreUpdateBundleData[],
+  selected: IDesktopStoreUpdateBundleData,
+  legacyBuild: string,
+  attempted: Set<string>,
+): Promise<IDesktopStoreUpdateBundleData[] | undefined> {
+  const unproven = history.slice(-store.MAX_OTA_HISTORY).filter((entry) => {
+    const entryKey = signedRecordKey(entry);
+    if (
+      attempted.has(entryKey) ||
+      entry.appVersion !== selected.appVersion ||
+      entry.bundleVersion === selected.bundleVersion ||
+      store.isFailedOtaBundle(entry)
+    ) {
+      return false;
+    }
+    attempted.add(entryKey);
+    return true;
+  });
+  // Backfilling the native build must only carry forward entries
+  // whose signed metadata independently proves that build.
+  const proofs = await Promise.allSettled(
+    unproven.map(async (entry) => readOtaMetadata(entry, legacyBuild)),
+  );
+  if (
+    proofs.some(
+      (proof) =>
+        proof.status === 'rejected' && isTransientBundleError(proof.reason),
+    )
+  ) {
+    return undefined;
+  }
+  return unproven.filter(
+    (_entry, index) => proofs[index].status === 'fulfilled',
+  );
 }
 
 export async function selectDesktopOta({
@@ -192,32 +292,52 @@ export async function selectDesktopOta({
     if (forceBuiltin) return undefined;
 
     let pendingOta: IVerifiedDesktopOta | undefined;
+    let rejectedPendingRecord: string | undefined;
     if (!skipPending && !state.legacyBuild) {
       await store.processPreLaunchPendingTask(
-        async (bundle) => {
-          if (recovery.temporarilySkipped.has(bundle.bundleVersion)) {
+        async (bundle, allowMissingDirectory) => {
+          if (
+            recovery.temporarilySkipped.has(bundle.bundleVersion) ||
+            recovery.temporarilySkippedRecords.has(signedRecordKey(bundle))
+          ) {
             throw new BundleVerificationError(
               'Pending OTA verification deferred',
               'io',
             );
           }
-          pendingOta = await verifyOtaBundle(bundle);
+          const extractDir = allowMissingDirectory
+            ? findOtaExtractDir(bundle)
+            : undefined;
+          if (allowMissingDirectory && !extractDir) return false;
+          pendingOta = await verifyOtaBundle(bundle, undefined, extractDir);
         },
         {
           repairOnly: repairPendingOnly,
           onVerificationFailure: (bundle, error) => {
+            noteOtaVerificationFailure(bundle, error, recovery);
+            if (isTransientBundleError(error)) return;
+            rejectedPendingRecord = signedRecordKey(bundle);
             const current = store.readOtaStartupState();
-            const verifyOtherSignature =
-              Boolean(current.compatible) &&
-              [current.active, ...current.history].some(
+            const hasOtherSignature =
+              current.compatible &&
+              [
+                current.active,
+                ...current.history.slice(-store.MAX_OTA_HISTORY),
+              ].some(
                 (entry) =>
                   entry?.appVersion === bundle.appVersion &&
                   entry.bundleVersion === bundle.bundleVersion &&
                   entry.signature !== bundle.signature,
               );
-            handleOtaVerificationFailure(bundle, error, recovery, {
-              verifyOtherSignature,
-            });
+            if (hasOtherSignature) {
+              store.revokePendingSwitchForFailedBundle(
+                bundle.appVersion,
+                bundle.bundleVersion,
+                bundle.signature,
+              );
+            } else {
+              rejectOtaBundle(bundle);
+            }
           },
         },
       );
@@ -231,72 +351,102 @@ export async function selectDesktopOta({
     const { active, history, legacyBuild } = state;
     const candidates = history.slice(-store.MAX_OTA_HISTORY).toReversed();
     if (active) candidates.unshift(active);
-    const attempted = new Set<string>();
+    const records = new Map<string, IDesktopStoreUpdateBundleData>();
+    const remainingByVersion = new Map<string, number>();
     for (const candidate of candidates) {
+      const key = signedRecordKey(candidate);
       if (
         candidate.appVersion === app.getVersion() &&
-        !attempted.has(candidate.bundleVersion) &&
-        !recovery.temporarilySkipped.has(candidate.bundleVersion) &&
+        !records.has(key) &&
         !store.isFailedOtaBundle(candidate)
       ) {
-        attempted.add(candidate.bundleVersion);
-        let verified: IVerifiedDesktopOta | undefined;
+        records.set(key, candidate);
+        const version = candidate.bundleVersion;
+        remainingByVersion.set(
+          version,
+          (remainingByVersion.get(version) ?? 0) + 1,
+        );
+      }
+    }
+
+    const attempted = new Set<string>();
+    const unavailableVersions = new Set<string>();
+    let preserveSelection = false;
+    for (const [key, candidate] of records) {
+      const version = candidate.bundleVersion;
+      const remaining = (remainingByVersion.get(version) ?? 1) - 1;
+      remainingByVersion.set(version, remaining);
+      let verified: IVerifiedDesktopOta | undefined;
+      if (
+        recovery.temporarilySkipped.has(version) ||
+        recovery.temporarilySkippedRecords.has(key)
+      ) {
+        unavailableVersions.add(version);
+      } else if (key !== rejectedPendingRecord) {
+        attempted.add(key);
         try {
-          if (
-            pendingOta?.bundle.bundleVersion === candidate.bundleVersion &&
-            pendingOta.bundle.signature === candidate.signature
-          ) {
-            verified = pendingOta;
-          } else {
-            verified = await verifyOtaBundle(candidate, legacyBuild);
-          }
+          verified =
+            pendingOta && signedRecordKey(pendingOta.bundle) === key
+              ? pendingOta
+              : await verifyOtaBundle(candidate, legacyBuild);
         } catch (error) {
           logger.warn('[OTA startup] rejected candidate', {
-            bundleVersion: candidate.bundleVersion,
+            bundleVersion: version,
             error,
           });
-          handleOtaVerificationFailure(candidate, error, recovery, {
-            legacyBuild,
-          });
+          noteOtaVerificationFailure(candidate, error, recovery);
+          if (isTransientBundleError(error)) unavailableVersions.add(version);
         }
-        if (verified) {
-          if (candidate !== active || legacyBuild) {
-            try {
-              let verifiedLegacyHistory: IDesktopStoreUpdateBundleData[] = [];
-              if (legacyBuild) {
-                const remaining = history
-                  .slice(-store.MAX_OTA_HISTORY)
-                  .filter(
-                    (entry) =>
-                      entry.appVersion === app.getVersion() &&
-                      !attempted.has(entry.bundleVersion) &&
-                      !store.isFailedOtaBundle(entry),
-                  );
-                // Backfilling the native build must only carry forward entries
-                // whose signed metadata independently proves that build.
-                const proof = await Promise.allSettled(
-                  remaining.map((entry) => readOtaMetadata(entry, legacyBuild)),
-                );
-                verifiedLegacyHistory = remaining.filter(
-                  (_entry, index) => proof[index].status === 'fulfilled',
-                );
-              }
+      }
+
+      if (verified) {
+        if (!preserveSelection && (candidate !== active || legacyBuild)) {
+          try {
+            const verifiedLegacyHistory = legacyBuild
+              ? await proveLegacyHistory(
+                  history,
+                  candidate,
+                  legacyBuild,
+                  attempted,
+                )
+              : [];
+            if (verifiedLegacyHistory) {
               store.activateOtaBundle(candidate, verifiedLegacyHistory);
-            } catch (error) {
-              logger.warn(
-                '[OTA startup] could not persist verified fallback:',
-                error,
-              );
             }
+          } catch (error) {
+            logger.warn(
+              '[OTA startup] could not persist verified fallback:',
+              error,
+            );
           }
+        }
+        if (!store.isFailedOtaBundle(candidate)) {
           logger.info('[OTA startup] selected verified bundle', {
-            bundleVersion: candidate.bundleVersion,
+            bundleVersion: version,
             fromHistory: candidate !== active,
           });
           return verified;
         }
+      } else if (unavailableVersions.has(version)) {
+        preserveSelection = true;
+      } else if (!remaining && !legacyBuild) {
+        const pending = active
+          ? store.getUnexpiredPendingOtaSwitch(active.bundleVersion)
+          : undefined;
+        if (
+          pending?.appVersion === candidate.appVersion &&
+          pending.bundleVersion === version &&
+          !attempted.has(signedRecordKey(pending)) &&
+          signedRecordKey(pending) !== rejectedPendingRecord
+        ) {
+          // A deferred or skipped pending signature still represents a candidate.
+          preserveSelection = true;
+        } else {
+          rejectOtaBundle(candidate);
+        }
       }
     }
+    if (preserveSelection) return undefined;
     try {
       if (legacyBuild) store.clearIncompatibleOtaState();
       else store.clearUpdateBundleData();

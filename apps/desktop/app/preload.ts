@@ -187,7 +187,60 @@ const isWalletShell =
   globalThis.window.opener === null &&
   process.argv.includes(WALLET_SHELL_PRELOAD_ARGUMENT);
 
+let bootDocumentId: number | undefined;
+let pendingBootSuccess = false;
+let resetPromptWaiting = false;
+let hasExplicitResetPromptState = false;
+let legacyResetPromptObserver: MutationObserver | undefined;
+
+function reportResetPromptWaiting(waiting: boolean) {
+  if (resetPromptWaiting === waiting) return;
+  resetPromptWaiting = waiting;
+  if (bootDocumentId !== undefined) {
+    ipcRenderer.send(
+      ipcMessageKeys.BOOT_RESET_PROMPT_WAITING,
+      bootDocumentId,
+      waiting,
+    );
+  }
+}
+
+function watchLegacyResetPrompt() {
+  // Older signed bundles already expose these reset controls but do not send
+  // the pause signal. Stop inspecting the DOM once the renderer reports state.
+  const update = () => {
+    const choice = document.querySelector(
+      '[data-testid="interrupted-reset-cancel"]:not([disabled]):not([aria-disabled="true"]), [data-testid="interrupted-reset-retry"]',
+    );
+    reportResetPromptWaiting(Boolean(choice));
+  };
+  legacyResetPromptObserver = new MutationObserver(update);
+  legacyResetPromptObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['disabled', 'aria-disabled'],
+  });
+  update();
+}
+
 if (isWalletShell) {
+  ipcRenderer.on(
+    ipcMessageKeys.BOOT_DOCUMENT_READY,
+    (_event, id: number, isOta: boolean) => {
+      if (bootDocumentId !== undefined) return;
+      bootDocumentId = id;
+      if (resetPromptWaiting) {
+        ipcRenderer.send(ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, id, true);
+      }
+      if (pendingBootSuccess) {
+        ipcRenderer.send(ipcMessageKeys.MARK_BOOT_SUCCESS, id);
+        pendingBootSuccess = false;
+      } else if (isOta && !hasExplicitResetPromptState && document.body) {
+        watchLegacyResetPrompt();
+      }
+    },
+  );
   ipcRenderer.on(ipcMessageKeys.EVENT_OPEN_URL, (_event, data) => {
     deepLinks.receive(data);
   });
@@ -538,7 +591,21 @@ const desktopApi = {
     ipcRenderer.invoke(ipcMessageKeys.SYSTEM_GET_MEMORY_USAGE),
   appVersion: process.env.VERSION || '',
   // Boot Recovery
-  markBootSuccess: () => ipcRenderer.send(ipcMessageKeys.MARK_BOOT_SUCCESS),
+  markBootSuccess: () => {
+    if (!isWalletShell) return;
+    legacyResetPromptObserver?.disconnect();
+    if (bootDocumentId === undefined) {
+      pendingBootSuccess = true;
+    } else {
+      ipcRenderer.send(ipcMessageKeys.MARK_BOOT_SUCCESS, bootDocumentId);
+    }
+  },
+  setBootResetPromptWaiting: (waiting: boolean) => {
+    if (!isWalletShell || typeof waiting !== 'boolean') return;
+    hasExplicitResetPromptState = true;
+    legacyResetPromptObserver?.disconnect();
+    reportResetPromptWaiting(waiting);
+  },
   setConsecutiveBootFailCount: (count: number) =>
     ipcRenderer.send(ipcMessageKeys.SET_CONSECUTIVE_BOOT_FAIL_COUNT, count),
   recoveryExportLogs: () =>

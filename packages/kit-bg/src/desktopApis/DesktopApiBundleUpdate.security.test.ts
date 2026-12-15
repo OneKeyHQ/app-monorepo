@@ -17,6 +17,7 @@ import {
   getUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import type { IUpdateErrorDTO } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
+import { EDesktopStoreKeys } from '@onekeyhq/shared/types/desktop';
 import type { IDesktopStoreUpdateBundleData } from '@onekeyhq/shared/types/desktop';
 
 import DesktopApiBundleUpdate, {
@@ -33,9 +34,10 @@ const mockStore = {
   getFallbackUpdateBundleData: jest.fn<unknown, []>(),
   getDevSettingsEnabled: jest.fn(() => false),
   getSkipGPGVerification: jest.fn(() => false),
-  activateOtaBundle: jest.fn<IDesktopStoreUpdateBundleData[], [unknown]>(
-    () => [],
-  ),
+  activateOtaBundle: jest.fn<
+    IDesktopStoreUpdateBundleData[],
+    [IDesktopStoreUpdateBundleData]
+  >(() => []),
   setFallbackUpdateBundleData: jest.fn(),
 };
 const mockDownload = jest.fn(
@@ -47,6 +49,7 @@ const mockDownload = jest.fn(
 jest.mock('electron', () => ({
   app: { getPath: () => mockUserData, getVersion: () => '6.6.0' },
   dialog: {},
+  ipcMain: { on: jest.fn() },
 }));
 jest.mock('electron-log/main', () => ({
   info: jest.fn(),
@@ -58,7 +61,8 @@ jest.mock('@onekeyhq/desktop/app/libs/store', () => ({
   getFallbackUpdateBundleData: () => mockStore.getFallbackUpdateBundleData(),
   getDevSettingsEnabled: () => mockStore.getDevSettingsEnabled(),
   getSkipGPGVerification: () => mockStore.getSkipGPGVerification(),
-  activateOtaBundle: (value: unknown) => mockStore.activateOtaBundle(value),
+  activateOtaBundle: (value: IDesktopStoreUpdateBundleData) =>
+    mockStore.activateOtaBundle(value),
   setFallbackUpdateBundleData: (value: unknown) => {
     mockStore.setFallbackUpdateBundleData(value);
   },
@@ -555,31 +559,58 @@ test('replaces an inactive extraction directory before writing through a ZIP chi
   }
 });
 
-test('installs a legal bundle and prunes only a validated fallback directory', async () => {
-  prepareValidExtractedBundle('6.6.0', 'new');
-  const fallback = ['old', 'two', 'three', 'four'].map((bundleVersion) => ({
-    appVersion: '6.6.0',
-    bundleVersion,
-    signature: 'signature',
-  }));
-  fs.mkdirSync(getBundleExtractDir(fallback[0]));
-  mockStore.activateOtaBundle.mockReturnValueOnce([fallback[0]]);
-  await api.installBundle({
-    latestVersion: '6.6.0',
-    bundleVersion: 'new',
-    signature: 'signature',
-  });
-  expect(mockStore.activateOtaBundle).toHaveBeenCalledWith({
-    appVersion: '6.6.0',
-    bundleVersion: 'new',
-    signature: 'signature',
-  });
-  expect(
-    fs.existsSync(path.join(mockUserData, 'onekey-bundle', '6.6.0-old')),
-  ).toBe(false);
-  expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
-  expect(restartSpy).toHaveBeenCalledTimes(1);
-});
+test.each(['install', 'direct switch'])(
+  '%s commits a legal bundle and prunes only the validated fallback directory',
+  async (operation) => {
+    const target = {
+      appVersion: '6.6.0',
+      bundleVersion: 'new',
+      signature: 'signature',
+    };
+    prepareValidExtractedBundle(target.appVersion, target.bundleVersion);
+    const [old, ...rest] = ['old', 'two', 'three', 'four'].map(
+      (bundleVersion) => ({ ...target, bundleVersion }),
+    );
+    const active = rest[2];
+    const evicted = getBundleExtractDir(old);
+    fs.mkdirSync(evicted);
+    fs.writeFileSync(
+      path.join(mockUserData, 'OneKey-update-state.json'),
+      JSON.stringify({
+        [EDesktopStoreKeys.UpdateBundleData]: active,
+        [EDesktopStoreKeys.FallbackUpdateBundleData]: [
+          old,
+          ...rest.slice(0, 2),
+        ],
+        [EDesktopStoreKeys.NativeVersion]: target.appVersion,
+        [EDesktopStoreKeys.NativeBuildNumber]: process.env.BUILD_NUMBER ?? '',
+      }),
+    );
+    await jest.isolateModulesAsync(async () => {
+      const actual = jest.requireActual<
+        typeof import('@onekeyhq/desktop/app/libs/store')
+      >('@onekeyhq/desktop/app/libs/store');
+      expect(actual.instance.path).toBe(path.join(mockUserData, 'OneKey.json'));
+      mockStore.activateOtaBundle.mockImplementationOnce(
+        actual.activateOtaBundle,
+      );
+      if (operation === 'install') {
+        await api.installBundle({
+          latestVersion: target.appVersion,
+          bundleVersion: target.bundleVersion,
+          signature: target.signature,
+        });
+      } else {
+        await api.setCurrentUpdateBundleData(target);
+      }
+      expect(actual.getUpdateBundleData()).toEqual(target);
+    });
+    expect(mockStore.activateOtaBundle).toHaveBeenCalledWith(target);
+    expect(fs.existsSync(evicted)).toBe(false);
+    expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
+    expect(restartSpy).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('rejects a path escaping either managed root', () => {
   expect(() => resolveBundlePath(mockUserData, '../outside')).toThrow(

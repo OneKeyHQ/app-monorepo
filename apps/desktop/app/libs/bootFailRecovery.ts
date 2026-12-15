@@ -26,6 +26,7 @@ export interface IBootFailRecoveryResult<TWindow> {
 
 export type IRecoveryBootSource =
   | { reason: 'boot-threshold' }
+  | { reason: 'native-renderer-failure' }
   | {
       reason: 'renderer-crash';
       selectedOta?: Pick<
@@ -54,7 +55,32 @@ export function prepareRecoveryRetry(
       return;
     }
   }
+  // Retrying after a native renderer failure starts a fresh boot streak.
   store.resetConsecutiveBootFailCount();
+}
+
+export function getBootFailOtaPointer(
+  state:
+    | {
+        active?: IDesktopStoreUpdateBundleData;
+        compatible: boolean;
+        hasActive: boolean;
+      }
+    | undefined,
+  appVersion: string,
+  isFailedOtaBundle: (bundle: IDesktopStoreUpdateBundleData) => boolean,
+) {
+  const active = state?.active;
+  if (active && isFailedOtaBundle(active)) {
+    return { active: undefined, hasOtaPointer: false };
+  }
+  return {
+    active:
+      state?.compatible && active?.appVersion === appVersion
+        ? active
+        : undefined,
+    hasOtaPointer: state?.hasActive,
+  };
 }
 
 // Roll an OTA bundle back once it has failed to boot three times in a row, then

@@ -1,5 +1,7 @@
 import path from 'path';
 
+import { app } from 'electron';
+
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IDesktopStoreUpdateBundleData } from '@onekeyhq/shared/types/desktop';
 
@@ -28,6 +30,21 @@ export function resolveBundlePath(root: string, name: string): string {
     throw new OneKeyLocalError('Bundle path is outside its directory');
   }
   return destination;
+}
+
+export const getBundleCacheRoot = () =>
+  path.join(app.getPath('userData'), 'onekey-bundle');
+
+export function resolveBundleExtractDir({
+  appVersion,
+  bundleVersion,
+}: Pick<IDesktopStoreUpdateBundleData, 'appVersion' | 'bundleVersion'>) {
+  assertSafeBundleVersion(appVersion);
+  assertSafeBundleVersion(bundleVersion);
+  return resolveBundlePath(
+    getBundleCacheRoot(),
+    `${appVersion}-${bundleVersion}`,
+  );
 }
 
 export function parseOtaBundleData(

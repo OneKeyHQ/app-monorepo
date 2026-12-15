@@ -40,23 +40,31 @@ export function createDeepLinkHandler(deps: {
   showMainWindow: () => void;
 }) {
   const pending: {
-    data: IDesktopDeepLinkDelivery;
+    data: IDesktopOpenUrlEventData;
     windowId?: number;
+    deliveryId?: number;
   }[] = [];
   let nextId = 0;
 
   const deliver = () => {
     const window = deps.getReadyWindow();
     if (!window) return;
-    const queued = pending.filter(({ windowId }) => windowId === undefined);
+    const queued = pending.filter(({ deliveryId }) => deliveryId === undefined);
     if (!queued.length) return;
     deps.showMainWindow();
     for (const entry of queued) {
+      nextId += 1;
+      const deliveryId = nextId;
       entry.windowId = window.webContents.id;
+      entry.deliveryId = deliveryId;
       try {
-        window.webContents.send(ipcMessageKeys.EVENT_OPEN_URL, entry.data);
+        window.webContents.send(ipcMessageKeys.EVENT_OPEN_URL, {
+          ...entry.data,
+          deliveryId,
+        });
       } catch {
         entry.windowId = undefined;
+        entry.deliveryId = undefined;
         deps.logger.warn(
           '[DeepLink] Wallet window could not receive queued links',
         );
@@ -80,10 +88,8 @@ export function createDeepLinkHandler(deps: {
       }
 
       // Original argv and deep-link contents must stay out of the logs.
-      nextId += 1;
       pending.push({
         data: {
-          deliveryId: nextId,
           url,
           argv: argv ? [url] : undefined,
           isColdStartup,
@@ -96,17 +102,27 @@ export function createDeepLinkHandler(deps: {
     },
     deliver,
     acknowledge(windowId: number, deliveryId: unknown) {
+      if (typeof deliveryId !== 'number') return;
       const index = pending.findIndex(
         (entry) =>
-          entry.windowId === windowId && entry.data.deliveryId === deliveryId,
+          entry.windowId === windowId && entry.deliveryId === deliveryId,
       );
       if (index !== -1) pending.splice(index, 1);
+    },
+    resetWindowDocument(windowId: number) {
+      for (const entry of pending) {
+        if (entry.windowId === windowId) entry.deliveryId = undefined;
+      }
     },
     retireWindow(windowId: number, retry: boolean) {
       for (let i = pending.length - 1; i >= 0; i -= 1) {
         if (pending[i].windowId === windowId) {
-          if (retry) pending[i].windowId = undefined;
-          else pending.splice(i, 1);
+          if (retry) {
+            pending[i].windowId = undefined;
+            pending[i].deliveryId = undefined;
+          } else {
+            pending.splice(i, 1);
+          }
         }
       }
     },

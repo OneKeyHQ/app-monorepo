@@ -18,6 +18,7 @@ import {
   EPendingInstallTaskType,
   EUpdateFileType,
   EUpdateStrategy,
+  PLACEHOLDER_SIGNATURE,
   getUpdateFileType,
   isAutoUpdateStrategy,
   isFirstLaunchAfterUpdated,
@@ -82,7 +83,6 @@ import ServiceBase from './ServiceBase';
 import {
   APP_SHELL_PACKAGE_RECOVERY_RETRY_KEY_PREFIX,
   MAX_FULL_FLOW_RETRY,
-  PLACEHOLDER_SIGNATURE,
   clearPendingInstallTask,
   getPendingInstallTask,
   isMatchingDownloadedRelease,

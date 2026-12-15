@@ -72,6 +72,8 @@ export type IUpdateDecision =
   | 'invalidLocal'
   | 'invalidRemote';
 
+export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
+
 export enum EPendingInstallTaskType {
   jsBundleSwitch = 'jsbundle-switch',
   appInstall = 'app-install',

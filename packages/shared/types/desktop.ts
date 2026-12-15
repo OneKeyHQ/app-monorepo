@@ -136,6 +136,7 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   }>;
   appVersion: string;
   markBootSuccess: () => void;
+  setBootResetPromptWaiting?: (waiting: boolean) => void;
   setConsecutiveBootFailCount: (count: number) => void;
   recoveryExportLogs: () => Promise<{ error?: string }>;
   recoveryTryAgain: () => Promise<{

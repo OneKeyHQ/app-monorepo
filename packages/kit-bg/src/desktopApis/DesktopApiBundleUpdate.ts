@@ -1388,21 +1388,11 @@ class DesktopApiAppBundleUpdate {
       : readUnsignedMetadata(metadataFilePath, 'install');
     this.verifyAllExtractedFiles(extractDir, metadata, extractDir);
 
-    const evicted = store.activateOtaBundle({
+    store.activateOtaBundle({
       appVersion,
       bundleVersion,
       signature: signature ?? '',
     });
-    for (const bundle of evicted) {
-      try {
-        fs.rmSync(getBundleExtractDir(bundle), {
-          recursive: true,
-          force: true,
-        });
-      } catch (error) {
-        logger.warn('installBundle: could not remove old OTA directory', error);
-      }
-    }
     await this.restartAppForBundleUpdate();
   }
 

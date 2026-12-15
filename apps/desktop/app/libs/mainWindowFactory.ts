@@ -26,3 +26,25 @@ export function createMainWindowFactory(
     return promise;
   };
 }
+
+export async function replaceFailedOtaWindow(params: {
+  setReplacing: (replacing: boolean) => void;
+  destroyWindow: () => void;
+  createReplacement: () => Promise<BrowserWindow | null>;
+  canExit: () => boolean;
+  exit: () => void;
+  logFailure: (error: unknown) => void;
+}) {
+  params.setReplacing(true);
+  try {
+    params.destroyWindow();
+    const replacement = await params.createReplacement();
+    if (replacement) return;
+    params.logFailure(new Error('OTA recovery did not create a main window'));
+  } catch (error) {
+    params.logFailure(error);
+  } finally {
+    params.setReplacing(false);
+  }
+  if (params.canExit()) params.exit();
+}

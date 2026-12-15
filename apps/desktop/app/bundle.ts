@@ -10,7 +10,10 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { PUBLIC_KEY } from './constant/gpg';
 import { ElectronTranslations } from './i18n';
-import { assertSafeBundleVersion, resolveBundlePath } from './libs/bundlePaths';
+import {
+  getBundleCacheRoot,
+  resolveBundleExtractDir,
+} from './libs/bundlePaths';
 import { getDevSettingsEnabled, getSkipGPGVerification } from './libs/store';
 
 import type { IVerifiedFileCache } from './libs/verifiedFileCache';
@@ -231,7 +234,7 @@ export const verifySha256 = (filePath: string, sha256: string) => {
 };
 
 export const getBundleDirName = () => {
-  const tempDir = path.join(app.getPath('userData'), 'onekey-bundle');
+  const tempDir = getBundleCacheRoot();
   if (!fs.existsSync(tempDir)) {
     fs.mkdirSync(tempDir, { recursive: true });
   }
@@ -239,43 +242,44 @@ export const getBundleDirName = () => {
   return tempDir;
 };
 
-export const getBundleExtractDir = ({
-  appVersion,
-  bundleVersion,
-}: {
-  appVersion: string;
-  bundleVersion: string;
-}) => {
-  assertSafeBundleVersion(appVersion);
-  assertSafeBundleVersion(bundleVersion);
-  return resolveBundlePath(
-    getBundleDirName(),
-    `${appVersion}-${bundleVersion}`,
-  );
+export const getBundleExtractDir = (
+  bundle: Parameters<typeof resolveBundleExtractDir>[0],
+) => {
+  const dir = resolveBundleExtractDir(bundle);
+  getBundleDirName();
+  return dir;
 };
 
 export class BundleVerificationError extends OneKeyLocalError {
   constructor(
     message: string,
-    public readonly kind: 'io' | 'hash-mismatch',
+    public readonly kind: 'io' | 'hash-mismatch' | 'structure',
   ) {
     super(message);
   }
 }
 
 function bundleReadError(error: unknown) {
+  if (error instanceof OneKeyLocalError) return undefined;
   const code = (error as NodeJS.ErrnoException | null)?.code;
-  // Missing files, invalid paths, and symlinks are structural failures.
-  if (
-    code &&
-    !['ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP', 'ENAMETOOLONG'].includes(code)
-  ) {
-    return new BundleVerificationError(`Could not read bundle: ${code}`, 'io');
-  }
-  return undefined;
+  if (typeof code !== 'string') return undefined;
+  // Missing signed files and invalid filesystem entries cannot be retried as I/O.
+  const structural = [
+    'ENOENT',
+    'ENOTDIR',
+    'EISDIR',
+    'ELOOP',
+    'ENAMETOOLONG',
+    'ERR_INVALID_ARG_VALUE',
+  ].includes(code);
+  if (!structural && !/^E[A-Z\d]+$/.test(code)) return undefined;
+  return new BundleVerificationError(
+    `Could not read bundle: ${code}`,
+    structural ? 'structure' : 'io',
+  );
 }
 
-function readBundleFilesystem<T>(read: () => T): T {
+export function readBundleFilesystem<T>(read: () => T): T {
   try {
     return read();
   } catch (error) {
@@ -286,8 +290,9 @@ function readBundleFilesystem<T>(read: () => T): T {
 const readRegularFileBuffer = (filePath: string): Buffer => {
   const linkStat = fs.lstatSync(filePath);
   if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
-    throw new OneKeyLocalError(
+    throw new BundleVerificationError(
       `Refusing to read non-regular file: ${filePath}`,
+      'structure',
     );
   }
   const openFlags =
@@ -299,8 +304,9 @@ const readRegularFileBuffer = (filePath: string): Buffer => {
   try {
     const fdStat = fs.fstatSync(fd);
     if (!fdStat.isFile()) {
-      throw new OneKeyLocalError(
+      throw new BundleVerificationError(
         `Refusing to read non-regular file: ${filePath}`,
+        'structure',
       );
     }
     return fs.readFileSync(fd);
@@ -356,9 +362,20 @@ const getMetadataFilePath = ({
 export const parseMetadataBuffer = (
   fileBuffer: Buffer,
 ): Record<string, string> => {
-  const parsed = JSON.parse(fileBuffer.toString('utf8')) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fileBuffer.toString('utf8')) as unknown;
+  } catch {
+    throw new BundleVerificationError(
+      'Invalid metadata.json format',
+      'structure',
+    );
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new OneKeyLocalError('Invalid metadata.json format');
+    throw new BundleVerificationError(
+      'Invalid metadata.json format',
+      'structure',
+    );
   }
   const metadata: Record<string, string> = {};
   for (const [key, value] of Object.entries(
@@ -371,7 +388,10 @@ export const parseMetadataBuffer = (
       typeof value !== 'string' ||
       !value
     ) {
-      throw new OneKeyLocalError('Invalid metadata.json format');
+      throw new BundleVerificationError(
+        'Invalid metadata.json format',
+        'structure',
+      );
     }
     metadata[key] = value;
   }
@@ -417,7 +437,7 @@ const readAndVerifyMetadataBuffer = async ({
     fileBuffer = readRegularFileBuffer(metadataFilePath);
     if (fileBuffer.length === 0) {
       stampSHA256Failure('FILE_EMPTY');
-      throw new OneKeyLocalError('Invalid asc file');
+      throw new BundleVerificationError('Invalid asc file', 'structure');
     }
   } catch (error) {
     if (error instanceof OneKeyLocalError) {
@@ -585,7 +605,10 @@ export const verifyBundleDirectoryStructure = (
     fs.lstatSync(resolvedExtractDir, { throwIfNoEntry: false }),
   );
   if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-    throw new OneKeyLocalError('Bundle directory is invalid or a symlink');
+    throw new BundleVerificationError(
+      'Bundle directory is invalid or a symlink',
+      'structure',
+    );
   }
   const buildDir = path.join(resolvedExtractDir, 'build');
   const walk = (dirPath: string) => {
@@ -595,16 +618,18 @@ export const verifyBundleDirectoryStructure = (
     for (const entry of entries) {
       const fullPath = path.join(dirPath, entry.name);
       if (entry.isSymbolicLink()) {
-        throw new OneKeyLocalError(
+        throw new BundleVerificationError(
           `Symbolic link detected in bundle directory: ${entry.name}`,
+          'structure',
         );
       }
       if (entry.isDirectory()) {
         walk(fullPath);
       } else {
         if (!entry.isFile()) {
-          throw new OneKeyLocalError(
+          throw new BundleVerificationError(
             `Non-regular file detected in bundle directory: ${entry.name}`,
+            'structure',
           );
         }
         if (
@@ -620,8 +645,9 @@ export const verifyBundleDirectoryStructure = (
             relativePath === '..' ||
             !getOwnMetadataHash(metadata, relativePath)
           ) {
-            throw new OneKeyLocalError(
+            throw new BundleVerificationError(
               `Unexpected file detected in bundle directory: ${relativePath}`,
+              'structure',
             );
           }
         }
@@ -679,14 +705,27 @@ export const readVerifiedBundleFile = ({
       'checkFileHash error:',
       `${key}: ${url}, sha512 not found in metadata.json`,
     );
-    throw new OneKeyLocalError(
+    throw new BundleVerificationError(
       `File ${url}, sha512 not found in metadata.json`,
+      'structure',
     );
   }
   const cachedBuffer = verifiedCache?.get(filePath, sha512);
   if (cachedBuffer) {
     return { filePath, buffer: cachedBuffer };
   }
+  readBundleFilesystem(() => {
+    const extractDir = path.dirname(resolvedBundleDir);
+    for (let dir = path.dirname(filePath); ; dir = path.dirname(dir)) {
+      if (!fs.lstatSync(dir).isDirectory()) {
+        throw new BundleVerificationError(
+          'Bundle asset parent is not a regular directory',
+          'structure',
+        );
+      }
+      if (dir === extractDir) break;
+    }
+  });
   const buffer = readFileMatchingSha512(filePath, sha512, url);
   verifiedCache?.set(filePath, sha512, buffer);
   return { filePath, buffer };

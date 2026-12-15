@@ -15,6 +15,7 @@ import { ipcMessageKeys } from '../config';
 
 import {
   applyBootFailThresholds,
+  getBootFailOtaPointer,
   resetBootFailCountOnGracefulQuit,
 } from './bootFailRecovery';
 import { createFetchStreamIpcHandler } from './fetchStreamRelay';
@@ -177,14 +178,15 @@ function createProductionFetchStreamFixture() {
 function runProductionBootThresholds(store: IStoreModule) {
   const recoveryWindowMock = { on: jest.fn() };
   const createRecoveryWindow = jest.fn(() => recoveryWindowMock);
-  const ota = store.readOtaStartupState();
+  const pointer = getBootFailOtaPointer(
+    store.readOtaStartupState(),
+    mockAppVersion,
+    store.isFailedOtaBundle,
+  );
   const result = applyBootFailThresholds({
-    store: {
-      ...store,
-      getUpdateBundleData: () => (ota.compatible ? ota.active : undefined),
-    },
+    store: { ...store, getUpdateBundleData: () => pointer.active },
     retainFailedOtaForFallback: true,
-    hasOtaPointer: ota.hasActive,
+    hasOtaPointer: pointer.hasOtaPointer,
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
     appVersion: mockAppVersion,
     bootFailCount: store.incrementConsecutiveBootFailCount(),
@@ -231,6 +233,41 @@ function openRecovery(source: IRecoveryBootSource, isMas = false) {
     tryAgain: (ipcEvent?: IpcMainInvokeEvent) =>
       invoke(ipcMessageKeys.RECOVERY_TRY_AGAIN, ipcEvent),
     quickFix: () => invoke(ipcMessageKeys.RECOVERY_AUTO_REPAIR),
+  };
+}
+
+async function exhaustRendererReloads(reason: string, isMas: boolean) {
+  const loadURL = jest.fn();
+  const shell = { loadURL } as unknown as BrowserWindow;
+  const state = createMainRendererRecoveryState();
+  const openRendererRecovery = jest.fn(
+    (_window: BrowserWindow, source: IRecoveryBootSource) =>
+      openRecovery(source, isMas),
+  );
+  const crash = createRenderProcessGoneHandler({
+    state,
+    selectedOta: activeBundle,
+    getSafelyBrowserWindow: () => shell,
+    getAppShellUrl: () => 'file:///index.html',
+    isAppQuitStarted: () => false,
+    isBleQuitStarted: () => false,
+    isSoftRestarting: () => false,
+    setAppReady: jest.fn(),
+    onReloadLimitReached: openRendererRecovery,
+  });
+  for (let i = 0; i < 4; i += 1) {
+    crash(undefined, { reason, exitCode: 5 });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  expect(loadURL).toHaveBeenCalledTimes(3);
+  expect(openRendererRecovery).toHaveBeenCalledTimes(1);
+  const result = openRendererRecovery.mock.results[0];
+  if (result?.type !== 'return') {
+    throw new OneKeyLocalError('Renderer recovery did not open');
+  }
+  return {
+    state,
+    recovery: result.value,
   };
 }
 
@@ -493,31 +530,10 @@ describe('desktop startup with persisted state', () => {
         await expect(selectDesktopOta()).resolves.toMatchObject({
           bundle: activeBundle,
         });
-        const shell = { loadURL: jest.fn() } as unknown as BrowserWindow;
-        const state = createMainRendererRecoveryState();
-        const openCrashedRecovery = jest.fn(() =>
-          openRecovery(
-            { reason: 'renderer-crash', selectedOta: activeBundle },
-            isMas,
-          ),
+        const { recovery, state } = await exhaustRendererReloads(
+          'crashed',
+          isMas,
         );
-        const crash = createRenderProcessGoneHandler({
-          state,
-          getSafelyBrowserWindow: () => shell,
-          getAppShellUrl: () => 'file:///index.html',
-          isAppQuitStarted: () => false,
-          isBleQuitStarted: () => false,
-          isSoftRestarting: () => false,
-          setAppReady: jest.fn(),
-          onReloadLimitReached: openCrashedRecovery,
-        });
-        for (let i = 0; i < 4; i += 1) {
-          crash(undefined, { reason: 'crashed', exitCode: 5 });
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-        expect(openCrashedRecovery).toHaveBeenCalledTimes(1);
-        const recovery = openCrashedRecovery.mock.results[0]
-          ?.value as ReturnType<typeof openRecovery>;
         const result = await recovery.tryAgain();
         resetBootFailCountOnGracefulQuit({
           store,
@@ -558,6 +574,59 @@ describe('desktop startup with persisted state', () => {
       await expect(
         store.processPreLaunchPendingTask(verifyPending),
       ).resolves.toBe(false);
+    },
+  );
+
+  it.each([
+    ['launch-failed', false],
+    ['launch-failed', true],
+    ['integrity-failure', false],
+    ['integrity-failure', true],
+  ] as const)(
+    'preserves the selected OTA after two %s recovery retries (MAS: %s)',
+    async (reason, isMas) => {
+      const fallback = { ...activeBundle, bundleVersion: '3' };
+      writeProfile('OneKey-update-state', {
+        nativeVersion: activeBundle.appVersion,
+        nativeBuildNumber: '100',
+        updateBundleData: activeBundle,
+        fallbackUpdateBundleData: [fallback],
+      });
+      const retryCounts: number[] = [];
+      for (let launch = 0; launch < 2; launch += 1) {
+        jest.resetModules();
+        const { store, selectDesktopOta } = loadStartup();
+        expect(
+          runProductionBootThresholds(store).recoveryWindow,
+        ).toBeUndefined();
+        await expect(selectDesktopOta()).resolves.toMatchObject({
+          bundle: activeBundle,
+        });
+        const { recovery, state } = await exhaustRendererReloads(reason, isMas);
+        await expect(recovery.tryAgain()).resolves.toEqual(
+          isMas ? { needsManualRestart: true } : {},
+        );
+        retryCounts.push(store.getConsecutiveBootFailCount());
+        resetBootFailCountOnGracefulQuit({
+          store,
+          mainRendererBootFailed: state.bootFailed,
+        });
+        expect(recovery.app.relaunch).toHaveBeenCalledTimes(isMas ? 0 : 1);
+      }
+
+      jest.resetModules();
+      const { store, selectDesktopOta } = loadStartup();
+      const result = runProductionBootThresholds(store);
+      expect(result.recoveryWindow).toBeUndefined();
+      await expect(selectDesktopOta()).resolves.toMatchObject({
+        bundle: activeBundle,
+      });
+      expect(retryCounts).toEqual([0, 0]);
+      expect(result.bootFailCount).toBe(1);
+      expect(store.getUpdateBundleData()).toEqual(activeBundle);
+      expect(store.getFallbackUpdateBundleData()).toEqual([fallback]);
+      expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
+      expect(store.isFailedOtaBundle(fallback)).toBe(false);
     },
   );
 
@@ -738,6 +807,8 @@ describe('desktop startup with persisted state', () => {
 
     expect(run('crashed')).toBe(true);
     expect(run('clean-exit')).toBe(false);
+    expect(run('launch-failed')).toBe(false);
+    expect(run('integrity-failure')).toBe(false);
     expect(run('crashed', true)).toBe(false);
   });
 
@@ -855,6 +926,8 @@ describe('desktop startup with persisted state', () => {
       signature: 'wrong-native-build',
     };
     const recent = { ...activeBundle, bundleVersion: '3' };
+    writeOtaFixture(oldest.bundleVersion);
+    writeOtaFixture(latest.bundleVersion);
     writeProfile('OneKey-update-state', {
       nativeVersion: '6.7.0',
       updateBundleData: latest,
@@ -951,9 +1024,7 @@ describe('desktop startup with persisted state', () => {
       const { dialog } =
         jest.requireMock<ReturnType<typeof mockCreateElectron>>('electron');
       await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(dialog.showMessageBox).toHaveBeenCalledTimes(
-        failure === 'modified' ? 1 : 0,
-      );
+      expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -994,9 +1065,8 @@ describe('desktop startup with persisted state', () => {
           bundle: fallback,
         });
         expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
-        expect(store.getFallbackUpdateBundleData()).toContainEqual(
-          activeBundle,
-        );
+        expect(store.getUpdateBundleData()).toEqual(activeBundle);
+        expect(store.getFallbackUpdateBundleData()).toEqual([fallback]);
         const { dialog } =
           jest.requireMock<ReturnType<typeof mockCreateElectron>>('electron');
         expect(dialog.showMessageBox).not.toHaveBeenCalled();
@@ -1004,12 +1074,234 @@ describe('desktop startup with persisted state', () => {
         openSpy.mockRestore();
         dirSpy.mockRestore();
       }
-      store.activateOtaBundle(activeBundle);
-      await expect(selectDesktopOta()).resolves.toMatchObject({
+      jest.resetModules();
+      await expect(loadStartup().selectDesktopOta()).resolves.toMatchObject({
         bundle: activeBundle,
       });
     },
   );
+
+  it.each([false, true])(
+    'keeps the persisted active OTA when startup uses built-in (history unavailable: %s)',
+    async (withHistory) => {
+      seedUpdateState();
+      const fallback = { ...activeBundle, bundleVersion: '3' };
+      const { store, selectDesktopOta } = loadStartup();
+      if (withHistory) store.setFallbackUpdateBundleData([fallback]);
+      const bundle = require('../bundle') as typeof import('../bundle');
+      const read = jest
+        .spyOn(bundle, 'getMetadata')
+        .mockRejectedValue(
+          new bundle.BundleVerificationError('temporarily unavailable', 'io'),
+        );
+      try {
+        await expect(selectDesktopOta()).resolves.toBeUndefined();
+        expect(store.getUpdateBundleData()).toEqual(activeBundle);
+        expect(store.getFallbackUpdateBundleData()).toEqual(
+          withHistory ? [fallback] : [],
+        );
+        expect(store.getNativeBuildNumber()).toBe('100');
+        expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
+      } finally {
+        read.mockRestore();
+      }
+      jest.resetModules();
+      await expect(loadStartup().selectDesktopOta()).resolves.toMatchObject({
+        bundle: activeBundle,
+      });
+    },
+  );
+
+  it('keeps the legacy pointer and history if backfill proof is temporarily unreadable', async () => {
+    const fallback = { ...activeBundle, bundleVersion: '3' };
+    writeProfile('OneKey-update-state', {
+      nativeVersion: '6.7.0',
+      updateBundleData: activeBundle,
+      fallbackUpdateBundleData: [fallback],
+    });
+    const { store, selectDesktopOta } = loadStartup();
+    const bundle = require('../bundle') as typeof import('../bundle');
+    const read = jest
+      .spyOn(bundle, 'getMetadata')
+      .mockResolvedValueOnce(
+        JSON.parse(
+          fs.readFileSync(
+            path.join(
+              mockProfileDir,
+              'onekey-bundle',
+              '6.7.0-2',
+              'metadata.json',
+            ),
+            'utf8',
+          ),
+        ) as Record<string, string>,
+      )
+      .mockRejectedValueOnce(new bundle.BundleVerificationError('busy', 'io'));
+    try {
+      await expect(selectDesktopOta()).resolves.toMatchObject({
+        bundle: activeBundle,
+      });
+      expect(read).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bundleVersion: fallback.bundleVersion,
+          expectedBuildNumber: '100',
+        }),
+      );
+      expect(store.getUpdateBundleData()).toEqual(activeBundle);
+      expect(store.getFallbackUpdateBundleData()).toEqual([fallback]);
+      expect(store.getNativeBuildNumber()).toBe('');
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it.each([
+    ['valid', activeBundle],
+    ['all invalid', undefined],
+    ['temporarily unreadable', undefined],
+  ] as const)(
+    'tries distinct installed signatures in priority order when history is %s',
+    async (scenario, expected) => {
+      const current = { ...activeBundle, signature: 'stale-signature' };
+      const other = { ...activeBundle, bundleVersion: '3' };
+      writeProfile('OneKey-update-state', {
+        nativeVersion: '6.7.0',
+        nativeBuildNumber: '100',
+        updateBundleData: current,
+        fallbackUpdateBundleData: [other, activeBundle, current],
+      });
+      const { store, selectDesktopOta } = loadStartup();
+      const bundle = require('../bundle') as typeof import('../bundle');
+      const readMetadata = bundle.getMetadata;
+      const read = jest
+        .spyOn(bundle, 'getMetadata')
+        .mockImplementation(async (record) => {
+          if (
+            record.signature === current.signature ||
+            (record.bundleVersion === activeBundle.bundleVersion &&
+              scenario === 'all invalid')
+          )
+            throw new OneKeyLocalError('invalid fixture signature');
+          if (
+            record.bundleVersion === activeBundle.bundleVersion &&
+            scenario === 'temporarily unreadable'
+          ) {
+            throw new bundle.BundleVerificationError('busy', 'io');
+          }
+          return readMetadata(record);
+        });
+      const persist = jest.spyOn(
+        store.getStoreForKey(EDesktopStoreKeys.FailedOtaBundles),
+        'set',
+      );
+      try {
+        await expect(selectDesktopOta()).resolves.toMatchObject({
+          bundle: expected ?? other,
+        });
+        expect(
+          read.mock.calls.map(([entry]) => [
+            entry.bundleVersion,
+            entry.signature,
+          ]),
+        ).toEqual([
+          [current.bundleVersion, current.signature],
+          [activeBundle.bundleVersion, activeBundle.signature],
+          ...(expected ? [] : [[other.bundleVersion, other.signature]]),
+        ]);
+        expect(persist).toHaveBeenCalledTimes(
+          scenario === 'all invalid' ? 1 : 0,
+        );
+        expect(store.isFailedOtaBundle(activeBundle)).toBe(
+          scenario === 'all invalid',
+        );
+        expect(store.getUpdateBundleData()).toEqual(
+          scenario === 'temporarily unreadable' ? current : (expected ?? other),
+        );
+      } finally {
+        read.mockRestore();
+        persist.mockRestore();
+      }
+    },
+  );
+
+  it('does not select a version quarantined while its signature was being read', async () => {
+    seedUpdateState();
+    const { store, selectDesktopOta } = loadStartup();
+    const fallback = { ...activeBundle, bundleVersion: '3' };
+    store.setFallbackUpdateBundleData([fallback]);
+    const bundle = require('../bundle') as typeof import('../bundle');
+    const readMetadata = bundle.getMetadata;
+    const read = jest
+      .spyOn(bundle, 'getMetadata')
+      .mockImplementationOnce(async (record) => {
+        const metadata = await readMetadata(record);
+        store.recordFailedOtaBundle(
+          activeBundle.appVersion,
+          activeBundle.bundleVersion,
+        );
+        return metadata;
+      });
+    try {
+      await expect(selectDesktopOta()).resolves.toMatchObject({
+        bundle: fallback,
+      });
+      expect(store.getUpdateBundleData()).toEqual(fallback);
+      expect(store.isFailedOtaBundle(activeBundle)).toBe(true);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('leaves the built-in sentinel to the pending task engine and verifies a signed version zero', async () => {
+    seedUpdateState();
+    const builtin = {
+      ...activeBundle,
+      bundleVersion: '0',
+      signature: 'dev-no-signature',
+    };
+    seedPendingTask('6.7.0', activeBundle.bundleVersion, builtin);
+    const pendingPath = path.join(
+      mockProfileDir,
+      'mmkv-onekey-app-setting.json',
+    );
+    const pendingBefore = fs.readFileSync(pendingPath, 'utf8');
+    const { store, selectDesktopOta } = loadStartup();
+    const bundle = require('../bundle') as typeof import('../bundle');
+    const read = jest.spyOn(bundle, 'getMetadata');
+    try {
+      await expect(selectDesktopOta()).resolves.toMatchObject({
+        bundle: activeBundle,
+      });
+      expect(read).not.toHaveBeenCalledWith(
+        expect.objectContaining({ bundleVersion: '0' }),
+      );
+      expect(fs.readFileSync(pendingPath, 'utf8')).toBe(pendingBefore);
+      expect(store.revokePendingSwitchForFailedBundle('6.7.0', '0')).toBe(
+        false,
+      );
+      expect(store.isFailedOtaBundle(builtin)).toBe(false);
+      seedPendingTask('6.7.0', activeBundle.bundleVersion, {
+        ...builtin,
+        signature: '',
+      });
+      await expect(
+        store.processPreLaunchPendingTask(verifyPending),
+      ).resolves.toBe(false);
+      expect(verifyPending).not.toHaveBeenCalled();
+
+      const signedZero = { ...builtin, signature: activeBundle.signature };
+      writeOtaFixture('0');
+      seedPendingTask('6.7.0', activeBundle.bundleVersion, signedZero);
+      await expect(selectDesktopOta()).resolves.toMatchObject({
+        bundle: signedZero,
+      });
+      expect(read).toHaveBeenCalledWith(
+        expect.objectContaining({ bundleVersion: '0' }),
+      );
+    } finally {
+      read.mockRestore();
+    }
+  });
 
   it('defers a temporarily unreadable pending target without revoking it', async () => {
     seedUpdateState();
@@ -1061,6 +1353,131 @@ describe('desktop startup with persisted state', () => {
     }
   });
 
+  it.each([
+    'missing root',
+    'missing active root',
+    'missing metadata',
+    'malformed metadata',
+    'symlink',
+    'busy root',
+    'replaced task',
+    'nonzero placeholder',
+  ])(
+    'classifies a prelaunch target with %s without bypassing verification',
+    async (condition) => {
+      const target = {
+        ...activeBundle,
+        bundleVersion: '3',
+        signature:
+          condition === 'nonzero placeholder'
+            ? 'dev-no-signature'
+            : activeBundle.signature,
+      };
+      const root = path.join(mockProfileDir, 'onekey-bundle', '6.7.0-3');
+      const pendingPath = path.join(
+        mockProfileDir,
+        'mmkv-onekey-app-setting.json',
+      );
+      const readTask = () => fs.readFileSync(pendingPath, 'utf8');
+      seedUpdateState();
+      seedPendingTask('6.7.0', activeBundle.bundleVersion, target);
+      if (condition === 'missing active root') {
+        writeProfile('OneKey-update-state', {
+          nativeVersion: '6.7.0',
+          nativeBuildNumber: '100',
+          updateBundleData: target,
+          fallbackUpdateBundleData: [activeBundle],
+        });
+      }
+      if (
+        ['missing root', 'missing active root', 'symlink'].includes(condition)
+      ) {
+        fs.rmSync(root, { recursive: true });
+      }
+      if (condition === 'missing metadata') {
+        fs.unlinkSync(path.join(root, 'metadata.json'));
+      }
+      if (condition === 'malformed metadata') {
+        fs.writeFileSync(path.join(root, 'metadata.json'), '{');
+      }
+      if (condition === 'symlink') {
+        fs.symlinkSync(
+          path.join(mockProfileDir, 'onekey-bundle', '6.7.0-2'),
+          root,
+          'junction',
+        );
+      }
+      const before = readTask();
+      const { store, selectDesktopOta } = loadStartup();
+      const bundle = require('../bundle') as typeof import('../bundle');
+      const read = bundle.getMetadata;
+      const metadata = jest
+        .spyOn(bundle, 'getMetadata')
+        .mockImplementation(async (params) => {
+          if (params.signature === 'dev-no-signature') {
+            throw new OneKeyLocalError('Invalid signature fixture');
+          }
+          if (
+            params.bundleVersion === target.bundleVersion &&
+            condition === 'replaced task'
+          ) {
+            seedPendingTask('6.7.0', activeBundle.bundleVersion, {
+              ...target,
+              bundleVersion: '4',
+            });
+          }
+          return read(params);
+        });
+      const lstat = fs.lstatSync;
+      const rootStat = jest.spyOn(fs, 'lstatSync').mockImplementation(((
+        entry,
+        options,
+      ) => {
+        if (entry === root && condition === 'busy root') {
+          throw Object.assign(new Error('busy fixture'), { code: 'EBUSY' });
+        }
+        return lstat(entry, options);
+      }) as typeof fs.lstatSync);
+      try {
+        await expect(selectDesktopOta()).resolves.toMatchObject({
+          bundle: activeBundle,
+        });
+        expect(store.getUpdateBundleData()).toEqual(activeBundle);
+        const failed = [
+          'missing active root',
+          'missing metadata',
+          'malformed metadata',
+          'symlink',
+          'nonzero placeholder',
+        ].includes(condition);
+        expect(store.isFailedOtaBundle(target)).toBe(failed);
+        if (condition === 'missing root') {
+          expect(readTask()).toBe(before);
+          expect(metadata).not.toHaveBeenCalledWith(
+            expect.objectContaining({ bundleVersion: '3' }),
+          );
+        } else if (condition === 'busy root') {
+          expect(readTask()).toContain('nextRetryAt');
+        } else if (condition === 'replaced task') {
+          const profile = JSON.parse(readTask()) as {
+            onekey_pending_install_task: string;
+          };
+          expect(JSON.parse(profile.onekey_pending_install_task)).toMatchObject(
+            {
+              targetBundleVersion: '4',
+              status: 'pending',
+            },
+          );
+        } else {
+          expect(readTask()).not.toContain('onekey_pending_install_task');
+        }
+      } finally {
+        metadata.mockRestore();
+        rootStat.mockRestore();
+      }
+    },
+  );
+
   it('checks a healthy installed signature independently of a rejected pending signature', async () => {
     seedUpdateState();
     const stale = { ...activeBundle, signature: 'stale-signature' };
@@ -1094,7 +1511,118 @@ describe('desktop startup with persisted state', () => {
     }
   });
 
-  it('skips a runtime asset read failure in the replacement window and only warns on a hash mismatch', async () => {
+  it.each([false, true])(
+    'keeps an unverified alternate pending signature when skipPending is %s',
+    async (skipPending) => {
+      const pending = { ...activeBundle, signature: 'alternate-signature' };
+      const fallback = { ...activeBundle, bundleVersion: '3' };
+      seedUpdateState();
+      seedPendingTask('6.7.0', activeBundle.bundleVersion, pending);
+      const { store, selectDesktopOta } = loadStartup();
+      store.setFallbackUpdateBundleData([fallback]);
+      const bundle = require('../bundle') as typeof import('../bundle');
+      const read = bundle.getMetadata;
+      const metadata = jest
+        .spyOn(bundle, 'getMetadata')
+        .mockImplementation(async (params) => {
+          if (params.signature === pending.signature) {
+            throw new bundle.BundleVerificationError('busy fixture', 'io');
+          }
+          if (params.bundleVersion === activeBundle.bundleVersion) {
+            throw new OneKeyLocalError('Invalid signature fixture');
+          }
+          return read(params);
+        });
+      try {
+        for (let i = 0; i < 2; i += 1) {
+          await expect(
+            selectDesktopOta({ skipPending }),
+          ).resolves.toMatchObject({
+            bundle: fallback,
+          });
+          expect(store.getUpdateBundleData()).toEqual(activeBundle);
+          expect(store.getFallbackUpdateBundleData()).toEqual([fallback]);
+          expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
+        }
+        expect(
+          metadata.mock.calls.filter(
+            ([params]) => params.signature === pending.signature,
+          ),
+        ).toHaveLength(skipPending ? 0 : 1);
+        expect(
+          fs.readFileSync(
+            path.join(mockProfileDir, 'mmkv-onekey-app-setting.json'),
+            'utf8',
+          ),
+        ).toContain(skipPending ? 'alternate-signature' : 'nextRetryAt');
+      } finally {
+        metadata.mockRestore();
+      }
+    },
+  );
+
+  it.each(['EBUSY', 'EPERM'])(
+    'allows a healthy document to retry a signed asset after %s',
+    async (code) => {
+      seedUpdateState();
+      const dir = writeOtaFixture(activeBundle.bundleVersion, undefined, {
+        'lazy.js': 'console.log("lazy fixture");',
+      });
+      const { store, selectDesktopOta } = loadStartup();
+      const selected = await selectDesktopOta();
+      expect(selected?.bundle).toEqual(activeBundle);
+      const startup = require('./otaStartup') as IOtaStartupModule;
+      const bundle = require('../bundle') as typeof import('../bundle');
+      const { dialog } =
+        jest.requireMock<ReturnType<typeof mockCreateElectron>>('electron');
+      const asset = {
+        bundleDirPath: dir,
+        metadata: selected?.metadata ?? {},
+        driveLetter: '',
+        url: 'lazy.js',
+        allowIndexFallback: false,
+      };
+      const open = fs.openSync;
+      const unavailable = jest
+        .spyOn(fs, 'openSync')
+        .mockImplementation((target, ...args) => {
+          if (target === path.join(dir, asset.url)) {
+            throw Object.assign(new Error('asset busy'), { code });
+          }
+          return open(target, ...args);
+        });
+      const retireWindow = jest.fn();
+      const request = (bootSucceeded: boolean) => {
+        try {
+          return bundle.readVerifiedBundleFile(asset).buffer;
+        } catch (error) {
+          if (startup.shouldRecoverOtaAssetFailure(error, bootSucceeded))
+            retireWindow();
+          return undefined;
+        }
+      };
+      try {
+        expect(request(true)).toBeUndefined();
+        expect(retireWindow).not.toHaveBeenCalled();
+        expect(store.isFailedOtaBundle(activeBundle)).toBe(false);
+        expect(store.getUpdateBundleData()).toEqual(activeBundle);
+        expect(dialog.showMessageBox).not.toHaveBeenCalled();
+        expect(request(false)).toBeUndefined();
+        expect(retireWindow).toHaveBeenCalledTimes(1);
+      } finally {
+        unavailable.mockRestore();
+      }
+      expect(request(true)?.toString()).toBe('console.log("lazy fixture");');
+      fs.writeFileSync(path.join(dir, asset.url), 'invalid content');
+      expect(request(true)).toBeUndefined();
+      expect(retireWindow).toHaveBeenCalledTimes(2);
+      fs.rmSync(path.join(dir, asset.url));
+      expect(request(true)).toBeUndefined();
+      expect(retireWindow).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('selects a runtime fallback in memory and warns once for signed asset failures', async () => {
     seedUpdateState();
     const dir = writeOtaFixture(activeBundle.bundleVersion);
     const { store, selectDesktopOta } = loadStartup();
@@ -1125,18 +1653,24 @@ describe('desktop startup with persisted state', () => {
       url: 'main.js',
       allowIndexFallback: false,
     };
-    for (let i = 0; i < 2; i += 1) {
+    expect(store.getUpdateBundleData()).toEqual(activeBundle);
+    expect(store.getFallbackUpdateBundleData()).toEqual([fallback]);
+    for (const kind of ['hash-mismatch', 'structure']) {
+      if (kind === 'structure') fs.rmSync(path.join(dir, 'main.js'));
       try {
         bundle.readVerifiedBundleFile(asset);
         throw new OneKeyLocalError('Unexpected verified asset');
       } catch (error) {
-        expect(error).toMatchObject({ kind: 'hash-mismatch' });
+        expect(error).toMatchObject({ kind });
         startup.handleOtaVerificationFailure(activeBundle, error, recovery);
       }
     }
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
     expect(store.isFailedOtaBundle(activeBundle)).toBe(true);
+    await expect(selectDesktopOta({ recovery })).resolves.toMatchObject({
+      bundle: fallback,
+    });
     expect(store.getUpdateBundleData()).toEqual(fallback);
     expect(app.exit).not.toHaveBeenCalled();
   });
@@ -1178,6 +1712,38 @@ describe('desktop startup with persisted state', () => {
     expect(restarted.store.isFailedOtaBundle(latest)).toBe(false);
     expect(await restarted.selectDesktopOta()).toBeUndefined();
     expect(restarted.store.getFallbackUpdateBundleData()).toEqual([]);
+  });
+
+  it('opens recovery at the third built-in cold failure with a quarantined pointer locked in place', async () => {
+    seedUpdateState();
+    const dir = path.join(mockProfileDir, 'onekey-bundle', '6.7.0-2');
+    fs.rmSync(path.join(dir, 'build', 'main.js'));
+    for (let launch = 1; launch <= 3; launch += 1) {
+      jest.resetModules();
+      const { store, selectDesktopOta } = loadStartup();
+      const locked = jest
+        .spyOn(
+          store.getStoreForKey(EDesktopStoreKeys.UpdateBundleData),
+          'store',
+          'set',
+        )
+        .mockImplementation(() => {
+          throw new OneKeyLocalError('locked update-state');
+        });
+      try {
+        if (launch === 1)
+          await expect(selectDesktopOta()).resolves.toBeUndefined();
+        expect(store.isFailedOtaBundle(activeBundle)).toBe(true);
+        expect(store.getUpdateBundleData()).toEqual(activeBundle);
+        const result = runProductionBootThresholds(store);
+        expect(result.bootFailCount).toBe(launch);
+        expect(result.createRecoveryWindow).toHaveBeenCalledTimes(
+          launch === 3 ? 1 : 0,
+        );
+      } finally {
+        locked.mockRestore();
+      }
+    }
   });
 
   it.each([
@@ -1229,6 +1795,147 @@ describe('desktop startup with persisted state', () => {
       current,
     ]);
     expect(store.getUpdateBundleData()).toEqual(activeBundle);
+  });
+
+  it.each(['pending switch', 'history promotion'])(
+    'cleans an unreferenced overflow directory after %s',
+    async (operation) => {
+      const [old, middle, recent, target] = ['4', '5', '3', '6'].map(
+        (bundleVersion) => ({ ...activeBundle, bundleVersion }),
+      );
+      const evicted = path.dirname(writeOtaFixture(old.bundleVersion));
+      writeOtaFixture(middle.bundleVersion);
+      writeOtaFixture(target.bundleVersion);
+      const { store, selectDesktopOta } = loadStartup();
+      seedUpdateState();
+      if (operation === 'pending switch') {
+        store.setFallbackUpdateBundleData([old, middle, recent]);
+        seedPendingTask('6.7.0', activeBundle.bundleVersion, target);
+      } else {
+        // A broken pointer on an older profile leaves four retained records.
+        writeProfile('OneKey-update-state', {
+          nativeVersion: '6.7.0',
+          nativeBuildNumber: '100',
+          updateBundleData: { ...activeBundle, bundleVersion: 'missing' },
+          fallbackUpdateBundleData: [
+            old,
+            middle,
+            { ...old, bundleVersion: '7' },
+            target,
+            recent,
+          ],
+        });
+      }
+      expect(fs.existsSync(evicted)).toBe(true);
+      await expect(selectDesktopOta()).resolves.toMatchObject({
+        bundle: operation === 'pending switch' ? target : recent,
+      });
+      expect(fs.existsSync(evicted)).toBe(false);
+      expect(store.getFallbackUpdateBundleData()).toHaveLength(3);
+    },
+  );
+
+  it.each([
+    'duplicate',
+    'directory alias',
+    'running',
+    'pending',
+    'missing',
+    'symlink',
+    'write failure',
+    'remove failure',
+  ])('handles eviction cleanup with %s', (condition) => {
+    const [old, middle, recent, target] = ['4', '5', '3', '6'].map(
+      (bundleVersion) => ({ ...activeBundle, bundleVersion }),
+    );
+    const oldIndex = path.join(
+      writeOtaFixture(old.bundleVersion),
+      'index.html',
+    );
+    const evicted = path.dirname(path.dirname(oldIndex));
+    const outside = path.join(mockProfileDir, 'outside');
+    fs.mkdirSync(outside);
+    const sentinel = path.join(outside, 'sentinel');
+    fs.writeFileSync(sentinel, 'untouched');
+    if (condition === 'symlink' || condition === 'missing') {
+      fs.rmSync(evicted, { recursive: true });
+      if (condition === 'symlink') fs.symlinkSync(outside, evicted, 'junction');
+    }
+    const { store } = loadStartup();
+    seedUpdateState();
+    store.setFallbackUpdateBundleData([
+      old,
+      middle,
+      condition === 'duplicate' ? { ...old, signature: 'alternate' } : recent,
+    ]);
+    if (condition === 'pending') {
+      seedPendingTask('6.7.0', activeBundle.bundleVersion, old);
+    }
+    const realpath = fs.realpathSync.native;
+    const recentDir = path.dirname(writeOtaFixture(recent.bundleVersion));
+    const alias =
+      condition === 'directory alias'
+        ? jest
+            .spyOn(fs.realpathSync, 'native')
+            .mockImplementation((name, options) =>
+              realpath(name === recentDir ? evicted : name, options),
+            )
+        : undefined;
+    const previous = globalThis.$desktopMainAppFunctions;
+    if (condition === 'running') {
+      globalThis.$desktopMainAppFunctions = {
+        ...previous,
+        getBundleIndexHtmlPath: () => oldIndex,
+      };
+    }
+    const updateStore = store.getStoreForKey(
+      EDesktopStoreKeys.UpdateBundleData,
+    );
+    const locked =
+      condition === 'write failure'
+        ? jest.spyOn(updateStore, 'store', 'set').mockImplementation(() => {
+            throw new OneKeyLocalError('locked update-state');
+          })
+        : undefined;
+    const rm = fs.rmSync;
+    const remove = jest
+      .spyOn(fs, 'rmSync')
+      .mockImplementation((name, options) => {
+        if (name === evicted && condition === 'remove failure')
+          throw new OneKeyLocalError('locked directory');
+        rm(name, options);
+      });
+    const { warn } = jest.requireMock<{ warn: jest.Mock }>('electron-log/main');
+    try {
+      if (condition === 'write failure') {
+        expect(() => store.activateOtaBundle(target)).toThrow(
+          'locked update-state',
+        );
+        expect(store.getUpdateBundleData()).toEqual(activeBundle);
+      } else {
+        expect(store.activateOtaBundle(target)).toEqual([old]);
+        expect(store.getUpdateBundleData()).toEqual(target);
+      }
+      if (condition === 'remove failure') {
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('could not remove evicted bundle'),
+          expect.any(Error),
+        );
+        expect(remove).toHaveBeenCalledWith(evicted, {
+          recursive: true,
+          force: true,
+        });
+      } else {
+        expect(remove).not.toHaveBeenCalled();
+      }
+      expect(fs.existsSync(evicted)).toBe(condition !== 'missing');
+      expect(fs.readFileSync(sentinel, 'utf8')).toBe('untouched');
+    } finally {
+      alias?.mockRestore();
+      locked?.mockRestore();
+      remove.mockRestore();
+      globalThis.$desktopMainAppFunctions = previous;
+    }
   });
 
   it('revokes a pending switch for the failed OTA before clearing its boot pointer', async () => {

@@ -614,6 +614,49 @@ test.each(['EACCES', 'EPERM', 'EBUSY', 'EMFILE'])(
   },
 );
 
+test.each(['missing', 'directory', 'file symlink', 'parent symlink'])(
+  'reports a signed resource with a %s as a structural failure',
+  (replacement) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-structure-'));
+    try {
+      const bundleDirPath = path.join(root, 'build');
+      const assetDir = path.join(bundleDirPath, 'static');
+      const content = 'signed bytes';
+      const filePath = path.join(assetDir, 'script.js');
+      fs.mkdirSync(assetDir, { recursive: true });
+      fs.writeFileSync(filePath, content);
+      const params = {
+        bundleDirPath,
+        metadata: {
+          'static/script.js': crypto
+            .createHash('sha512')
+            .update(content)
+            .digest('hex'),
+        },
+        driveLetter: '',
+        url: 'static/script.js',
+      };
+      expect(readVerifiedBundleFile(params).buffer.toString()).toBe(content);
+      const alternateDir = path.join(root, 'alternate');
+      fs.mkdirSync(alternateDir);
+      fs.writeFileSync(path.join(alternateDir, 'script.js'), content);
+      fs.rmSync(filePath);
+      if (replacement === 'directory') fs.mkdirSync(filePath);
+      if (replacement === 'file symlink')
+        fs.symlinkSync(path.join(alternateDir, 'script.js'), filePath);
+      if (replacement === 'parent symlink') {
+        fs.rmdirSync(assetDir);
+        fs.symlinkSync(alternateDir, assetDir, 'junction');
+      }
+      expect(() => readVerifiedBundleFile(params)).toThrow(
+        expect.objectContaining({ kind: 'structure' }),
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test('readVerifiedBundleFile reads file once and returns the verified buffer', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-read-once-'));
   const fsOpenSpy = jest.spyOn(fs, 'openSync');

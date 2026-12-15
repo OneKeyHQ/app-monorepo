@@ -12,6 +12,7 @@ import {
   EPendingInstallTaskType,
   EUpdateFileType,
   EUpdateStrategy,
+  PLACEHOLDER_SIGNATURE,
   getUpdateFileType,
   isAutoUpdateStrategy,
   resolveUpdateDecision,
@@ -48,8 +49,6 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IDesktopFailedOtaBundles } from '@onekeyhq/shared/types/desktop';
 
 import { appUpdatePersistAtom } from '../states/jotai/atoms';
-
-export const PLACEHOLDER_SIGNATURE = 'dev-no-signature';
 
 export function isMatchingDownloadedRelease({
   event,

@@ -1,5 +1,6 @@
 /* cspell:ignore insertmacro HKCU */
 /* eslint-disable import/first */
+import { EventEmitter } from 'events';
 import fs from 'fs';
 import path from 'path';
 
@@ -29,9 +30,14 @@ import {
   createSecondInstanceHandler,
 } from './deepLinkHandler';
 import { createDeepLinkInbox } from './deepLinkInbox';
+import {
+  createShellDocumentTrustState,
+  installMainWindowShellNavigationHandlers,
+} from './mainWindowShellTrust';
 import { registerDesktopProtocolClients } from './registerDesktopProtocolClients';
 
 import type { IDesktopDeepLinkDelivery } from './deepLinkHandler';
+import type { BrowserWindow } from 'electron';
 
 describe('desktop deep link arguments', () => {
   test('builds protocol client registration args with "--" separator before "%1"', () => {
@@ -329,13 +335,19 @@ describe('desktop deep link arguments', () => {
     links.retireWindow(10, true);
 
     const second = connect(20);
-    expect(second.peek()).toEqual([unread]);
+    expect(second.peek()).toEqual([
+      { ...unread, deliveryId: expect.any(Number) },
+    ]);
+    expect(second.peek()[0].deliveryId).not.toBe(unread.deliveryId);
     first.acknowledge(unread.deliveryId);
     links.retireWindow(20, true);
 
     const third = connect(30);
-    expect(third.peek()).toEqual([unread]);
-    third.acknowledge(unread.deliveryId);
+    expect(third.peek()).toEqual([
+      { ...unread, deliveryId: expect.any(Number) },
+    ]);
+    expect(third.peek()[0].deliveryId).not.toBe(second.peek()[0].deliveryId);
+    third.acknowledge(third.peek()[0].deliveryId);
     links.retireWindow(30, true);
     const fourth = connect(40);
     expect(fourth.peek()).toEqual([]);
@@ -347,6 +359,90 @@ describe('desktop deep link arguments', () => {
     expect(fourth.peek()).toHaveLength(1);
     links.retireWindow(40, false);
     expect(connect(50).peek()).toEqual([]);
+  });
+
+  test('replays unacknowledged links in order after a main-document replacement in the same window', () => {
+    const id = 10;
+    const state = createShellDocumentTrustState();
+    const url = 'file:///opt/onekey/index.html';
+    const webContents = new EventEmitter();
+    const logger = { info: jest.fn(), error: jest.fn(), warn: jest.fn() };
+    let ready = false;
+    let inbox: ReturnType<typeof createDeepLinkInbox>;
+    const window = {
+      webContents: {
+        id,
+        send: (_channel: string, data: IDesktopDeepLinkDelivery) =>
+          inbox.receive(data),
+      },
+    };
+    const links = createDeepLinkHandler({
+      logger,
+      getReadyWindow: () =>
+        ready && state.selectedShellDocumentCommitted ? window : undefined,
+      showMainWindow: jest.fn(),
+    });
+    const startDocument = () => {
+      inbox = createDeepLinkInbox((deliveryId) =>
+        links.acknowledge(id, deliveryId),
+      );
+      webContents.emit('did-navigate', {}, url);
+      ready = true;
+      links.deliver();
+      return inbox;
+    };
+    installMainWindowShellNavigationHandlers({
+      browserWindow: { webContents } as unknown as BrowserWindow,
+      state,
+      getAppShellUrl: () => url,
+      isDevServer: false,
+      getSafelyBrowserWindow: () => undefined,
+      logger,
+      onMainDocumentNavigation: () => {
+        ready = false;
+        links.resetWindowDocument(id);
+      },
+    });
+
+    const first = startDocument();
+    links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=done');
+    links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=unread');
+    first.acknowledge(first.peek()[0].deliveryId);
+    const [unread] = first.peek();
+    const navigate = (isMainFrame: boolean, isSameDocument: boolean) =>
+      webContents.emit('did-start-navigation', {
+        url,
+        isMainFrame,
+        isSameDocument,
+      });
+    navigate(false, false);
+    navigate(true, true);
+    expect(state.selectedShellDocumentCommitted).toBe(true);
+    links.deliver();
+    expect(first.peek()).toEqual([unread]);
+
+    navigate(true, false);
+    expect(state.selectedShellDocumentCommitted).toBe(false);
+    links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=new');
+    expect(first.peek()).toEqual([unread]);
+    const second = startDocument();
+    const replayed = second.peek();
+    expect(replayed.map((entry) => entry.url)).toEqual([
+      unread.url,
+      'onekey-wallet://search/list?q=new',
+    ]);
+    expect(replayed[0].deliveryId).not.toBe(unread.deliveryId);
+
+    // A late acknowledgement from the old document must leave both links pending.
+    first.acknowledge(unread.deliveryId);
+    navigate(true, false);
+    const third = startDocument();
+    expect(third.peek().map((entry) => entry.url)).toEqual(
+      replayed.map((entry) => entry.url),
+    );
+    third.clear();
+    navigate(true, false);
+    expect(startDocument().peek()).toEqual([]);
   });
 
   test('queues the last five links in order and strips unsafe argv fields', () => {

@@ -42,6 +42,7 @@ afterEach(() => {
 
 it.each([
   ['wallet shell', true, false, null, true],
+  ['legacy wallet shell', true, false, null, true],
   ['non-wallet window', false, false, null, true],
   ['tray', true, true, null, true],
   ['popup with inherited wallet arguments', true, false, {}, true],
@@ -81,7 +82,7 @@ it.each([
       }
     }
 
-    const expectedInstallations = name === 'wallet shell' ? 1 : 0;
+    const expectedInstallations = name.endsWith('wallet shell') ? 1 : 0;
     expect(mockInstallShellSelectAll).toHaveBeenCalledTimes(
       expectedInstallations,
     );
@@ -100,7 +101,7 @@ it.each([
       ),
     );
     expect(deliveries).toHaveLength(expectedInstallations);
-    if (name !== 'wallet shell') {
+    if (!expectedInstallations) {
       expect(deepLinkExports.size).toBe(0);
       return;
     }
@@ -125,6 +126,38 @@ it.each([
         typeof clear === 'function',
       'Wallet preload is missing the deep-link IPC bridge',
     );
+    const api = mockExposeInMainWorld.mock.calls.find(
+      ([key]) => key === 'desktopApi',
+    )?.[1] as typeof globalThis.desktopApi;
+    const onDocumentReady = mockOn.mock.calls.find(
+      ([channel]) => channel === ipcMessageKeys.BOOT_DOCUMENT_READY,
+    )?.[1] as (event: unknown, id: number, isOta: boolean) => void;
+    assert.ok(api?.setBootResetPromptWaiting);
+    assert.ok(typeof onDocumentReady === 'function');
+    if (name === 'legacy wallet shell') {
+      const choice = document.createElement('button');
+      choice.setAttribute('data-testid', 'interrupted-reset-cancel');
+      document.body.append(choice);
+      onDocumentReady({}, 2, true);
+      onDocumentReady({}, 3, true);
+      choice.disabled = true;
+      await Promise.resolve();
+      choice.remove();
+    } else {
+      api.setBootResetPromptWaiting(true);
+      expect(mockSend).not.toHaveBeenCalled();
+      onDocumentReady({}, 2, true);
+      onDocumentReady({}, 3, true);
+      api.setBootResetPromptWaiting(false);
+    }
+    api.markBootSuccess();
+    expect(mockSend.mock.calls).toEqual([
+      [ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, 2, true],
+      [ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, 2, false],
+      [ipcMessageKeys.MARK_BOOT_SUCCESS, 2],
+    ]);
+    mockSend.mockClear();
+
     const link = { deliveryId: 1, url: 'onekey-wallet://test' };
     receive({}, link);
     expect(getLinks()).toEqual([link]);

@@ -41,4 +41,30 @@ describe('desktop route deep-link delivery', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(pending).toEqual([]);
   });
+
+  it('dispatches a replay only through the replacement document inbox', () => {
+    const url = 'onekey-wallet://search/list?q=unread';
+    const oldDocument = [{ deliveryId: 10, url }];
+    const newDocument = [{ deliveryId: 11, url }];
+    const oldHandler = jest.fn();
+    const newHandler = jest.fn();
+    const acknowledge = jest.fn();
+    Object.assign(globalThis, {
+      desktopApi: { addIpcEventListener: jest.fn(() => jest.fn()) },
+      ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => oldDocument,
+      ONEKEY_DESKTOP_DEEP_LINKS_ACK: () => {},
+    });
+    registerHandler(oldHandler);
+    Object.assign(globalThis, {
+      ONEKEY_DESKTOP_DEEP_LINKS_GETTER: () => newDocument.splice(0),
+      ONEKEY_DESKTOP_DEEP_LINKS_ACK: acknowledge,
+    });
+    registerHandler(newHandler);
+    registerHandler(newHandler);
+    expect(oldHandler).toHaveBeenCalledWith({ deliveryId: 10, url });
+    expect(newHandler).toHaveBeenCalledTimes(1);
+    expect(newHandler).toHaveBeenCalledWith({ deliveryId: 11, url });
+    expect(acknowledge).toHaveBeenCalledTimes(1);
+    expect(acknowledge).toHaveBeenCalledWith(11);
+  });
 });

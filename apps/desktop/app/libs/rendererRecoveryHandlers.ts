@@ -1,8 +1,11 @@
 import logger from 'electron-log/main';
 
+import type { IDesktopStoreUpdateBundleData } from '@onekeyhq/shared/types/desktop';
+
 import { isTrustedMainWindowUrl } from './desktopApiModuleAllowlist';
 import { shouldReloadAppShellAfterFailedLoad } from './rendererLoadRecovery';
 
+import type { IRecoveryBootSource } from './bootFailRecovery';
 import type { BrowserWindow } from 'electron';
 
 // When the main renderer dies, the window keeps its last frame but ignores all
@@ -28,15 +31,38 @@ export interface IRenderProcessGoneDetails {
   exitCode: number;
 }
 
+export function isNativeRendererFailure(reason: string): boolean {
+  return reason === 'launch-failed' || reason === 'integrity-failure';
+}
+
+export function isOtaStartupRendererFailure(reason: string): boolean {
+  return (
+    reason !== 'clean-exit' &&
+    reason !== 'killed' &&
+    !isNativeRendererFailure(reason)
+  );
+}
+
+export function isOtaShellLoadFailure(errorCode: number): boolean {
+  // ERR_FAILED can precede render-process-gone on a native launch failure.
+  // The asset handler and boot watchdog cover an actual failure to start.
+  return errorCode !== -2 && errorCode !== -3;
+}
+
 export function createRenderProcessGoneHandler(params: {
   state: IMainRendererRecoveryState;
+  selectedOta?: IDesktopStoreUpdateBundleData;
   getSafelyBrowserWindow: () => BrowserWindow | undefined;
   getAppShellUrl: () => string;
   isAppQuitStarted: () => boolean;
   isBleQuitStarted: () => boolean;
   isSoftRestarting: () => boolean;
   setAppReady: (ready: boolean) => void;
-  onReloadLimitReached: (browserWindow: BrowserWindow) => void;
+  onBeforeReload?: (reason: string) => void;
+  onReloadLimitReached: (
+    browserWindow: BrowserWindow,
+    source: IRecoveryBootSource,
+  ) => void;
 }): (event: unknown, details: IRenderProcessGoneDetails) => void {
   return (_event, details) => {
     if (
@@ -47,7 +73,11 @@ export function createRenderProcessGoneHandler(params: {
     ) {
       return;
     }
-    params.state.bootFailed = true;
+    // Native launch failures still consume the reload budget. Preserve any
+    // earlier crash or shell-load failure recorded for the current boot.
+    if (!isNativeRendererFailure(details.reason)) {
+      params.state.bootFailed = true;
+    }
     const now = Date.now();
     params.state.reloadTimestamps = params.state.reloadTimestamps.filter(
       (timestamp) => now - timestamp < MAIN_RENDERER_RELOAD_WINDOW_MS,
@@ -82,11 +112,24 @@ export function createRenderProcessGoneHandler(params: {
       }
       params.setAppReady(false);
       if (reloadLimitReached) {
-        params.onReloadLimitReached(safelyBrowserWindow);
+        params.onReloadLimitReached(
+          safelyBrowserWindow,
+          params.state.bootFailed
+            ? { reason: 'renderer-crash', selectedOta: params.selectedOta }
+            : { reason: 'native-renderer-failure' },
+        );
         return;
       }
       // Deep links received while the page reboots wait for dom-ready.
-      void safelyBrowserWindow.loadURL(params.getAppShellUrl());
+      params.onBeforeReload?.(details.reason);
+      void safelyBrowserWindow
+        .loadURL(params.getAppShellUrl())
+        ?.catch((error) => {
+          logger.warn(
+            '[RendererRecovery] main renderer reload rejected:',
+            error,
+          );
+        });
     });
   };
 }
