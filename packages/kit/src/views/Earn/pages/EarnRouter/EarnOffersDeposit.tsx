@@ -1216,6 +1216,8 @@ function EarnOffersDepositContent({
       ? { scope: pickScope, offer: selected }
       : undefined;
   }, [pickScope, selected]);
+  const isCatalogOfferUnavailable =
+    missingOpenOffer && !!heldOffer?.catalogOffer;
   const unavailableAction = useMemo<IManagePositionFooterAction | undefined>(
     () =>
       missingOpenOffer
@@ -1226,9 +1228,10 @@ function EarnOffersDepositContent({
             disabled: true,
             onPress: () => {},
             allowStatusQuery: true,
+            isCatalogOfferUnavailable,
           }
         : undefined,
-    [intl, missingOpenOffer],
+    [intl, isCatalogOfferUnavailable, missingOpenOffer],
   );
   const selectedSymbol = selected
     ? getOfferSymbol(selected, tokenSymbol)

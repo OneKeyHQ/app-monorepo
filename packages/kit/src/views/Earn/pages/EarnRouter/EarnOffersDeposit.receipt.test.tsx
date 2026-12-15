@@ -607,6 +607,9 @@ it.each(['vault', 'reserve', 'market'])(
     mockVisibleOffers = frame(true);
     view.rerender(draw());
     expect(mockCurrentForm.footerActionOverride?.disabled).toBe(true);
+    expect(mockCurrentForm.footerActionOverride).toMatchObject({
+      isCatalogOfferUnavailable: true,
+    });
     expect(mockCurrentForm.catalogProtocol).toBe(original);
     expect(screen.queryByTestId('offer-card-a')).toBeNull();
     mockVisibleOffers = frame(false);
@@ -875,6 +878,9 @@ it('keeps the mounted form and receipt owner when the open offer disappears, and
   expect(mockCurrentForm.footerActionOverride).toEqual(
     expect.objectContaining({ disabled: true, allowStatusQuery: true }),
   );
+  expect(mockCurrentForm.footerActionOverride).toMatchObject({
+    isCatalogOfferUnavailable: false,
+  });
   expect(onOfferChange.mock.calls).toEqual([['a']]);
   act(() => finish?.('2'));
   expect(mockOnDeposited).toHaveBeenCalledWith(

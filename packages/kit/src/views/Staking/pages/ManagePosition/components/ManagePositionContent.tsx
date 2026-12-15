@@ -99,6 +99,7 @@ export type IManagePositionFooterAction = {
   isPressOnly?: boolean;
   isSwitchWait?: boolean;
   allowStatusQuery?: boolean;
+  isCatalogOfferUnavailable?: boolean;
 };
 
 export interface IManagePositionContentProps {
