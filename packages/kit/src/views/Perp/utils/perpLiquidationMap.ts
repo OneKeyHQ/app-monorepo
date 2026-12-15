@@ -457,6 +457,11 @@ export function getPerpLiquidationMapOverrides(
       Object.assign(overrides, { [key]: value });
     }
   }
+  // The legacy price axis always rendered on the right, ignoring the saved side.
+  if (overrides.layout === 'axis') {
+    overrides.layout = 'rail';
+    overrides.side = 'right';
+  }
   return overrides;
 }
 
@@ -468,8 +473,6 @@ export function getPerpLiquidationMapSettings(
     ...PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
     ...getPerpLiquidationMapOverrides(settings),
   };
-  // A saved price-axis layout moves to the separate rail beside the labels.
-  if (resolved.layout === 'axis') resolved.layout = 'rail';
   // A width saved before the offer changed moves to the nearest one on it.
   resolved.widthPercent = PERP_LIQUIDATION_MAP_WIDTH_PERCENTS.reduce(
     (nearest, option) =>

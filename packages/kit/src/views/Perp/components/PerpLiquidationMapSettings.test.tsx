@@ -374,10 +374,10 @@ describe('usePerpLiquidationMapSettingsSections', () => {
     expect(mockSetSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('shows legacy axis settings as a rail without writing on open', () => {
+  it('keeps the legacy axis on the right until the user changes sides', () => {
     mockSettings = {
       showLiquidationMap: true,
-      liquidationMapSettings: { layout: 'axis' },
+      liquidationMapSettings: { layout: 'axis', side: 'left' },
     };
     const { ref } = renderSection();
     expect(isPressed(`${SETTINGS}-cumulative-style-area`)).toBe(true);
@@ -389,6 +389,16 @@ describe('usePerpLiquidationMapSettingsSections', () => {
       void ref.current?.confirm();
     });
     expect(mockSetSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId(`${SETTINGS}-side-left`));
+    expect(isPressed(`${SETTINGS}-side-left`)).toBe(true);
+    act(() => {
+      void ref.current?.confirm();
+    });
+    expect(mockSettings.liquidationMapSettings).toEqual({
+      layout: 'rail',
+      side: 'left',
+    });
   });
 
   it('saves nothing when the map stays off', () => {
