@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 
 import { BigNumber } from 'bignumber.js';
+// oxlint-disable-next-line no-restricted-imports -- Local derived read-only selector over active asset context atom.
 import { atom, useAtomValue } from 'jotai';
 
 import {

@@ -179,6 +179,11 @@ useEffect(() => () => {
 
 ## 6. Error Handling (Non-Obvious Cases)
 
+- For detached tasks, trace where rejection is handled. `void` alone does not catch it.
+- RPC can strip prototypes. See [isErrorByClassName](../../../../packages/shared/src/errors/utils/errorUtils.ts) for OneKey error classification.
+- For [async reads](../../../../packages/kit/src/hooks/usePromiseResult.ts), check that a failed refresh cannot display a known balance as zero.
+- For dropped reports, inspect [Sentry filters](../../../../packages/shared/src/modules3rdParty/sentry/basicOptions.ts) and [platform entry points](../../../../packages/shared/src/modules3rdParty/sentry/).
+
 ### Silent early return — user clicks, nothing happens
 ```typescript
 // Bug: no feedback when validation fails

@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
+// oxlint-disable-next-line no-restricted-imports -- Ephemeral dialog-scoped atom bound to the portal context store.
 import { type Atom, atom, useAtomValue } from 'jotai';
 import { isNaN, isNil } from 'lodash';
 import { useIntl } from 'react-intl';

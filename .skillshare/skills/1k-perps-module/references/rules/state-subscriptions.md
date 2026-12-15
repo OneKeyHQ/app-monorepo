@@ -37,7 +37,7 @@ Two queues serve different purposes: `PerKeyMutationQueue` serializes keyed crea
 
 Mobile-layout visual snapshots are scheduled separately from incoming data by `packages/kit/src/views/Perp/utils/orderBookVisualScheduler.ts`; inspect the actual layout predicate rather than assuming all native/web targets use the same cadence. Aggregation/render helpers live in `packages/kit/src/views/Perp/components/OrderBook/` (`useAggregatedBook.tsx`, `useRafCoalesced.ts`, `useTickOptions.ts`).
 
-Trace hot atom writes and consumers before adding memoization: `usePerpsMidByCoin` narrows allMids reads; live/display/disabled price sources serve different consumers. Look for broad page subscriptions, repeated row formatting/BN work, token-selector sorting on every tick, or hot-path logging. Use `$1k-performance` when the task needs deeper performance analysis; apply the runtime distinctions in [ownership map](code-map.md) before estimating bridge/heap costs.
+Trace hot atom writes through `usePerpsMidByCoin` and the [ownership map](code-map.md). Check for broad subscriptions, repeated formatting, sorting and logging on each tick.
 
 Preferences belong in existing perps atom/simpleDb settings. Recovery caches intentionally persist some market snapshots; preserve target, age and cached-status metadata. New transient persistence needs a recovery purpose rather than automatically making every websocket payload durable.
 

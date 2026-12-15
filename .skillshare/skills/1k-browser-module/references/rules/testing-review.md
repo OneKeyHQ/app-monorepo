@@ -40,7 +40,6 @@ Start from `ServiceDiscovery.test.ts`, `useSearchModalData.test.tsx`, `searchRes
 
 ## Review Risks
 
-- Import hierarchy violations: `kit-bg` must not import from `kit` UI or `components`.
 - WebView remount regressions: broad `useMemo` dependencies can recreate webviews and lose DApp state.
 - URL validation bypass: every route to arbitrary URL loading must pass validation.
 - State mutation drift: direct tab array mutation must still end through `buildWebTabs` so maps and SimpleDB stay synced.

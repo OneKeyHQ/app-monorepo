@@ -4,28 +4,18 @@ This command helps you create well-formatted commits with conventional commit me
 
 ## Usage
 
-To create a commit, just type:
-```
-/commit
-```
+Use `/1k-commit` for the approved changes. Follow the
+[repository commit workflow](../../.skillshare/skills/1k-dev-commands/references/git-workflow.md#committing-changes).
 
-Or with options:
-```
-/commit --no-verify
-```
-
-## What This Command Does
-
-1. Checks which files are staged with `git status`
-2. If 0 files are staged, automatically adds all modified and new files with `git add`
-3. Unless specified with `--no-verify`, runs pre-commit checks on staged files:
-   - `yarn lint:staged` to check lint rules (fast, only staged .ts/.tsx files)
-   - `yarn tsc:staged` to check TypeScript errors
-4. If checks fail, asks whether to proceed or fix issues first
-5. Performs a `git diff` to understand what changes are being committed
-6. Analyzes the diff to determine if multiple distinct logical changes are present
-7. If multiple distinct changes are detected, suggests breaking the commit into multiple smaller commits
-8. For each commit (or the single commit if not split), creates a commit message using conventional commit format
+1. Review the index, unstaged changes and untracked files. Preserve existing work.
+2. Stage only intended files or hunks. When unrelated changes are already
+   staged, assemble the intended index in an isolated worktree and preserve
+   the original index. Review `git diff --cached`.
+3. Run `yarn agent:check --profile commit` on the reviewed index using the shared
+   snapshot rules, including for related unstaged and untracked dependencies.
+   Review auto-fixes and validate again when the index or checked inputs change.
+4. Confirm the final index matches the passing snapshot and commit in that
+   worktree using a conventional message without attribution.
 
 ## Best Practices for Commits
 
@@ -146,21 +136,3 @@ Example of splitting commits:
 - Sixth commit: fix: resolve linting issues in new code
 - Seventh commit: test: add unit tests for new solc version features
 - Eighth commit: fix: update dependencies with security vulnerabilities
-
-## Command Options
-
-- `--no-verify`: Skip running the pre-commit checks (lint:staged, tsc:staged)
-
-## Important Notes
-
-- By default, pre-commit checks (`yarn lint:staged` and `yarn tsc:staged`) will run on staged files
-- These checks are fast:
-  - `lint:staged`: Lints only staged .ts/.tsx files using oxlint
-  - `tsc:staged`: Full project type-check using the native TypeScript 7 compiler
-- If checks fail, you'll be asked if you want to proceed with the commit anyway or fix the issues first
-- If specific files are already staged, the command will only commit those files
-- If no files are staged, it will automatically stage all modified and new files
-- The commit message will be constructed based on the changes detected
-- Before committing, the command will review the diff to identify if multiple commits would be more appropriate
-- If suggesting multiple commits, it will help you stage and commit the changes separately
-- Always reviews the commit diff to ensure the message matches the changes
