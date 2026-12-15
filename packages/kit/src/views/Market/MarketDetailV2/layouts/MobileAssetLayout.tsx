@@ -74,6 +74,7 @@ import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { usePerpsNavigation } from '../../hooks/usePerpsNavigation';
+import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
 import { MarketWatchListProviderMirrorV2 } from '../../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../../testIDs';
 import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
@@ -211,17 +212,20 @@ function getPageViewportCacheKey({
   windowHeight,
   isModalPage,
   hasFooter,
+  isAboveTabBar,
 }: {
   windowWidth: number;
   windowHeight: number;
   isModalPage: boolean;
   hasFooter: boolean;
+  isAboveTabBar: boolean;
 }) {
   return [
     windowWidth,
     windowHeight,
     isModalPage ? 'modal' : 'page',
     hasFooter ? 'footer' : 'plain',
+    isAboveTabBar ? 'tabBar' : 'noTabBar',
   ].join(':');
 }
 
@@ -653,11 +657,14 @@ export function MobileLayout({
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
+  const { isListShown, isListPageOpen } = useMarketTwoColumn();
   const pageViewportCacheKey = getPageViewportCacheKey({
     windowWidth,
     windowHeight,
     isModalPage,
     hasFooter: !disableTrade,
+    // The tab bar stays under an iPad detail beside the market home.
+    isAboveTabBar: isListShown && !isListPageOpen,
   });
   const [pageViewportHeight, setPageViewportHeight] = useState(() =>
     platformEnv.isNativeIOS

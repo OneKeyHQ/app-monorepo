@@ -772,7 +772,7 @@ function MarketDetailV2Content({
     (isFullscreen: boolean) => {
       setIsChartFullscreen(isFullscreen);
       setSplitViewDetailFullscreen(isFullscreen);
-      // On iPad landscape the list beside the detail steps aside too.
+      // On iPad the list beside the detail steps aside too.
       setTwoColumnChartFullscreen(isFullscreen);
     },
     [setSplitViewDetailFullscreen, setTwoColumnChartFullscreen],
