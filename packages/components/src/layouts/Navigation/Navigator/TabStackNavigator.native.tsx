@@ -160,7 +160,10 @@ function BasicTabSubStackNavigator({
               );
             }
             // eslint-disable-next-line react-perf/jsx-no-new-function-as-prop
-            const screenOptions = ({ navigation }: { navigation: any }) => ({
+            const screenOptions = (optionsInfo: {
+              navigation: any;
+              route: any;
+            }) => ({
               freezeOnBlur: true,
               title: translationId
                 ? intl.formatMessage({
@@ -168,11 +171,14 @@ function BasicTabSubStackNavigator({
                   })
                 : '',
               ...makeTabScreenOptions({
-                navigation,
+                navigation: optionsInfo.navigation,
                 bgColor: theme.bgApp.val,
                 titleColor: theme.text.val,
               }),
               headerShown,
+              ...(typeof options === 'function'
+                ? options(optionsInfo)
+                : options),
             });
             return (
               <Stack.Screen

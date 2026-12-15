@@ -3,7 +3,12 @@ import { act, renderHook } from '@testing-library/react-native';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
+  getMarketScreenOptions,
+  getMarketSideListWidth,
   getMarketTwoColumnLayout,
+  highlightRowOpenedByTab,
+  isSwitchingMarketColumns,
+  keepTopDetailOnly,
   marketSelectedRowKeyStore,
 } from './marketTabLayoutState';
 
@@ -13,7 +18,6 @@ const base = {
   index: 1,
   isFullscreen: false,
   isChartFullscreen: false,
-  isPushSettled: true,
 };
 
 describe('getMarketTwoColumnLayout', () => {
@@ -22,6 +26,36 @@ describe('getMarketTwoColumnLayout', () => {
       isTwoColumnDetail: true,
       showList: true,
     });
+  });
+
+  it.each([
+    ETabMarketRoutes.MarketDetailV2,
+    ETabMarketRoutes.MarketStockDetail,
+    ETabMarketRoutes.MarketNativeDetail,
+  ])(
+    'shows the list beside %s opened from another tab before the market home',
+    (detailRoute) => {
+      expect(
+        getMarketTwoColumnLayout({
+          ...base,
+          routeNames: [detailRoute],
+          index: 0,
+        }),
+      ).toEqual({ isTwoColumnDetail: true, showList: true });
+    },
+  );
+
+  it('shows the list beside a detail opened over that first detail', () => {
+    expect(
+      getMarketTwoColumnLayout({
+        ...base,
+        routeNames: [
+          ETabMarketRoutes.MarketDetailV2,
+          ETabMarketRoutes.MarketDetailV2,
+        ],
+        index: 1,
+      }).isTwoColumnDetail,
+    ).toBe(true);
   });
 
   it('keeps the market home on its own', () => {
@@ -48,14 +82,43 @@ describe('getMarketTwoColumnLayout', () => {
     ).toBe(false);
   });
 
-  it('keeps a second stacked detail full width', () => {
+  it('shows the list beside a detail opened over another detail', () => {
     expect(
       getMarketTwoColumnLayout({
         ...base,
         routeNames: [
           ETabMarketRoutes.TabMarket,
           ETabMarketRoutes.MarketDetailV2,
+          ETabMarketRoutes.MarketStockDetail,
+        ],
+        index: 2,
+      }),
+    ).toEqual({ isTwoColumnDetail: true, showList: true });
+  });
+
+  it('keeps a detail full width once a banner page sits below it', () => {
+    expect(
+      getMarketTwoColumnLayout({
+        ...base,
+        routeNames: [
+          ETabMarketRoutes.TabMarket,
           ETabMarketRoutes.MarketDetailV2,
+          ETabMarketRoutes.MarketBannerDetail,
+          ETabMarketRoutes.MarketDetailV2,
+        ],
+        index: 3,
+      }).isTwoColumnDetail,
+    ).toBe(false);
+  });
+
+  it('keeps a banner page opened from a detail full width', () => {
+    expect(
+      getMarketTwoColumnLayout({
+        ...base,
+        routeNames: [
+          ETabMarketRoutes.TabMarket,
+          ETabMarketRoutes.MarketDetailV2,
+          ETabMarketRoutes.MarketBannerDetail,
         ],
         index: 2,
       }).isTwoColumnDetail,
@@ -87,17 +150,132 @@ describe('getMarketTwoColumnLayout', () => {
     ).toBe(false);
   });
 
-  it('waits for the push from the wide table to finish', () => {
-    expect(getMarketTwoColumnLayout({ ...base, isPushSettled: false })).toEqual(
-      { isTwoColumnDetail: true, showList: false },
-    );
-  });
-
   it('uses one column outside the two-column window', () => {
     expect(getMarketTwoColumnLayout({ ...base, isTwoColumn: false })).toEqual({
       isTwoColumnDetail: false,
       showList: false,
     });
+  });
+});
+
+describe('getMarketScreenOptions', () => {
+  it('opens a detail straight into the right column', () => {
+    expect(getMarketScreenOptions({ isTwoColumn: true })).toEqual({
+      animation: 'none',
+    });
+  });
+
+  it('keeps the push animation outside the two-column window', () => {
+    expect(getMarketScreenOptions({ isTwoColumn: false })).toEqual({});
+  });
+});
+
+describe('isSwitchingMarketColumns', () => {
+  const home = {
+    key: 'home',
+    name: ETabMarketRoutes.TabMarket,
+    isTwoColumnDetail: false,
+  };
+  const detail = {
+    key: 'detail',
+    name: ETabMarketRoutes.MarketDetailV2,
+    isTwoColumnDetail: true,
+  };
+
+  it('hides the wide table that a detail is about to replace', () => {
+    expect(isSwitchingMarketColumns(home, detail)).toBe(true);
+  });
+
+  it('hides the detail that the wide table is about to replace', () => {
+    expect(isSwitchingMarketColumns(detail, home)).toBe(true);
+  });
+
+  it('swaps details in the right column without hiding it', () => {
+    expect(isSwitchingMarketColumns(detail, { ...detail, key: 'other' })).toBe(
+      false,
+    );
+  });
+
+  it('stays visible while the device rotates over the same detail', () => {
+    expect(
+      isSwitchingMarketColumns({ ...detail, isTwoColumnDetail: false }, detail),
+    ).toBe(false);
+  });
+
+  it('keeps the slide between the home and a detail in one column', () => {
+    expect(
+      isSwitchingMarketColumns(home, { ...detail, isTwoColumnDetail: false }),
+    ).toBe(false);
+  });
+
+  it('keeps the slide of a banner page opened over a detail', () => {
+    expect(
+      isSwitchingMarketColumns(detail, {
+        key: 'banner',
+        name: ETabMarketRoutes.MarketBannerDetail,
+        isTwoColumnDetail: false,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('keepTopDetailOnly', () => {
+  const home = { key: 'home', name: ETabMarketRoutes.TabMarket };
+  const apple = { key: 'apple', name: ETabMarketRoutes.MarketStockDetail };
+  const btc = { key: 'btc', name: ETabMarketRoutes.MarketDetailV2 };
+
+  it('drops the detail a newer one was opened over', () => {
+    expect(keepTopDetailOnly([home, apple, btc], 2)).toEqual([home, btc]);
+  });
+
+  it('drops every older detail when the market home was never shown', () => {
+    const eth = { key: 'eth', name: ETabMarketRoutes.MarketNativeDetail };
+    expect(keepTopDetailOnly([eth, apple, btc], 2)).toEqual([btc]);
+  });
+
+  it('leaves a single detail alone', () => {
+    expect(keepTopDetailOnly([home, apple], 1)).toBeUndefined();
+    expect(keepTopDetailOnly([apple], 0)).toBeUndefined();
+  });
+});
+
+describe('getMarketSideListWidth', () => {
+  it('gives the list half the window', () => {
+    expect(getMarketSideListWidth(1158)).toBe(579);
+    expect(getMarketSideListWidth(1376)).toBe(688);
+  });
+
+  it('rounds an odd width down', () => {
+    expect(getMarketSideListWidth(1025)).toBe(512);
+  });
+});
+
+describe('highlightRowOpenedByTab', () => {
+  afterEach(() => marketSelectedRowKeyStore.set(undefined));
+
+  const openStock = {
+    screen: ETabMarketRoutes.MarketStockDetail,
+    params: { stockId: 'AAPL' },
+  };
+
+  it('highlights the stock a search or the wide table opened', () => {
+    highlightRowOpenedByTab(openStock);
+    expect(marketSelectedRowKeyStore.get()).toBe('AAPL');
+  });
+
+  it('keeps the highlight once the navigator has used up the params', () => {
+    highlightRowOpenedByTab(openStock);
+    highlightRowOpenedByTab(undefined);
+    expect(marketSelectedRowKeyStore.get()).toBe('AAPL');
+  });
+
+  it('clears the old row when a token is opened from outside the list', () => {
+    marketSelectedRowKeyStore.set('AAPL');
+    highlightRowOpenedByTab({
+      screen: ETabMarketRoutes.MarketDetailV2,
+      params: { tokenAddress: '0xabc', network: 'eth' },
+    });
+    expect(marketSelectedRowKeyStore.get()).toBeUndefined();
   });
 });
 

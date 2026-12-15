@@ -1,19 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import {
+  CommonActions,
   NavigationContext,
   NavigationRouteContext,
+  useRoute,
 } from '@react-navigation/native';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, useWindowDimensions } from 'react-native';
 
 import { XStack, YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
+import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 
 import {
-  MARKET_SIDE_LIST_WIDTH,
+  getMarketSideListWidth,
   getMarketTwoColumnLayout,
+  highlightRowOpenedByTab,
+  isSwitchingMarketColumns,
+  keepTopDetailOnly,
   marketChartFullscreenStore,
   marketDetailFullscreenStore,
   marketSelectedRowKeyStore,
@@ -23,10 +29,11 @@ import {
   MarketTwoColumnContext,
 } from './MarketTwoColumnContext';
 
+import type { IMarketShownScreen } from './marketTabLayoutState';
+import type { NavigationProp } from '@react-navigation/core';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { ParamListBase } from '@react-navigation/routers';
 
-// The push animation normally reports its end well within this.
 // Loaded on first use so the tab router does not pull the Market home into
 // app startup; by then the wide table has already loaded the same module.
 const MarketSideList = LazyLoadPage(
@@ -39,54 +46,47 @@ const MarketSideList = LazyLoadPage(
   null,
 );
 
-const PUSH_SETTLE_FALLBACK_MS = 1000;
+// The native stack reports every screen it shows. The timeout only guards
+// against a report that never comes, so the screen cannot stay hidden.
+const SHOWN_FALLBACK_MS = 500;
+
+function useIsSwitchingMarketColumns(
+  next: IMarketShownScreen,
+  navigation: NavigationProp<ParamListBase> | undefined,
+) {
+  const [shown, setShown] = useState(next);
+  const isSwitching = isSwitchingMarketColumns(shown, next);
+  useEffect(() => {
+    if (!isSwitching) {
+      setShown(next);
+      return;
+    }
+    const showNext = () => setShown(next);
+    const unsubscribe = (
+      navigation as NativeStackNavigationProp<ParamListBase> | undefined
+    )?.addListener('transitionEnd', showNext);
+    const timer = setTimeout(showNext, SHOWN_FALLBACK_MS);
+    return () => {
+      unsubscribe?.();
+      clearTimeout(timer);
+    };
+  }, [isSwitching, navigation, next]);
+  return isSwitching;
+}
 
 // iPad landscape: a token detail opened from the market home shows the market
-// list beside it, and can take the whole width.
+// list beside it, and can take the whole width. The detail routes open there
+// without the push slide (see getMarketScreenOptions), so the list
+// shows from the first frame.
 export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,
   descriptors,
   children,
 }) => {
   const isTwoColumn = useIsInPageTwoColumn();
+  const { width: windowWidth } = useWindowDimensions();
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
-
-  // A detail pushed from the wide table keeps the whole width until the push
-  // ends; showing the list earlier squeezes the outgoing table for a frame.
-  const [lastTopKey, setLastTopKey] = useState(topRoute.key);
-  const [pushingKey, setPushingKey] = useState<string>();
-  if (lastTopKey !== topRoute.key) {
-    setLastTopKey(topRoute.key);
-    setPushingKey(
-      state.index === 1 && state.routes[0]?.key === lastTopKey
-        ? topRoute.key
-        : undefined,
-    );
-  }
-  // Rotating into landscape shows the list at once.
-  const [lastIsTwoColumn, setLastIsTwoColumn] = useState(isTwoColumn);
-  if (lastIsTwoColumn !== isTwoColumn) {
-    setLastIsTwoColumn(isTwoColumn);
-    if (isTwoColumn) setPushingKey(undefined);
-  }
-  const pushingNavigation = pushingKey
-    ? (descriptors[pushingKey]?.navigation as
-        | NativeStackNavigationProp<ParamListBase>
-        | undefined)
-    : undefined;
-  useEffect(() => {
-    if (!pushingNavigation) return;
-    const settle = () => setPushingKey(undefined);
-    const timer = setTimeout(settle, PUSH_SETTLE_FALLBACK_MS);
-    const unsubscribe = pushingNavigation.addListener('transitionEnd', (e) => {
-      if (!e.data.closing) settle();
-    });
-    return () => {
-      clearTimeout(timer);
-      unsubscribe();
-    };
-  }, [pushingNavigation]);
 
   const isFullscreen = marketDetailFullscreenStore.useIsFullscreen();
   const isChartFullscreen = marketChartFullscreenStore.useIsFullscreen();
@@ -96,22 +96,47 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     index: state.index,
     isFullscreen,
     isChartFullscreen,
-    isPushSettled: pushingKey !== topRoute.key,
   });
-  // Mounted while the detail is full screen so collapsing it is instant.
-  const mountList = isTwoColumnDetail && pushingKey !== topRoute.key;
 
   useEffect(() => {
     if (!isTwoColumnDetail) marketDetailFullscreenStore.setFullscreen(false);
   }, [isTwoColumnDetail]);
+  // A detail opened from outside the list (a search, a link) replaces the one
+  // in the right column, as tapping the list does, instead of stacking on it.
+  const topNavigation = topDescriptor?.navigation;
+  useEffect(() => {
+    if (!isTwoColumnDetail) return;
+    const routes = keepTopDetailOnly(state.routes, state.index);
+    if (!routes) return;
+    topNavigation?.dispatch({
+      ...CommonActions.reset({ ...state, routes, index: routes.length - 1 }),
+      target: state.key,
+    });
+  }, [isTwoColumnDetail, state, topNavigation]);
   // The highlighted row and the chart's full screen belong to the open
   // detail and survive rotation; both are dropped back on the wide table.
-  const isOnMarketHome = state.index === 0;
+  const isOnMarketHome = topRoute.name === ETabMarketRoutes.TabMarket;
   useEffect(() => {
     if (!isOnMarketHome) return;
     marketChartFullscreenStore.setFullscreen(false);
     marketSelectedRowKeyStore.set(undefined);
   }, [isOnMarketHome]);
+  // The list sets the row it opens itself. A detail that arrives through the
+  // tab's params replaces that choice, or the list would keep highlighting
+  // the detail shown before.
+  const tabParams = useRoute().params;
+  useEffect(() => {
+    highlightRowOpenedByTab(tabParams);
+  }, [tabParams]);
+
+  const { key: topKey, name: topName } = topRoute;
+  const isSwitchingColumns = useIsSwitchingMarketColumns(
+    useMemo(
+      () => ({ key: topKey, name: topName, isTwoColumnDetail }),
+      [isTwoColumnDetail, topKey, topName],
+    ),
+    topNavigation,
+  );
 
   const twoColumnContext = useMemo(
     () => ({
@@ -125,9 +150,11 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   return (
     <XStack flex={1}>
-      {mountList && topDescriptor ? (
+      {/* Mounted while the detail is full screen so collapsing it is
+          instant. */}
+      {isTwoColumnDetail && topDescriptor ? (
         <YStack
-          width={showList ? MARKET_SIDE_LIST_WIDTH : 0}
+          width={showList ? getMarketSideListWidth(windowWidth) : 0}
           overflow="hidden"
           borderRightWidth={showList ? StyleSheet.hairlineWidth : 0}
           borderRightColor="$borderSubdued"
@@ -143,7 +170,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
           </NavigationContext.Provider>
         </YStack>
       ) : null}
-      <YStack flex={1}>
+      <YStack flex={1} opacity={isSwitchingColumns ? 0 : 1}>
         <MarketTwoColumnContext.Provider value={twoColumnContext}>
           {children}
         </MarketTwoColumnContext.Provider>

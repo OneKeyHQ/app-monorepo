@@ -63,3 +63,49 @@ describe('marketRouters MarketBannerDetail headerShown', () => {
     expect(loadMarketBannerDetailRoute(env)?.headerShown).toBe(expected);
   });
 });
+
+// The home too: it replaces a detail opened before the home was ever shown.
+const TWO_COLUMN_ROUTES = [
+  ETabMarketRoutes.TabMarket,
+  ETabMarketRoutes.MarketDetailV2,
+  ETabMarketRoutes.MarketStockDetail,
+  ETabMarketRoutes.MarketNativeDetail,
+];
+
+function resolveScreenOptions(isTwoColumn: boolean) {
+  const resolved: Record<string, unknown> = {};
+  jest.isolateModules(() => {
+    jest.doMock('@onekeyhq/components', () => ({
+      getIsInPageTwoColumn: () => isTwoColumn,
+    }));
+    const { marketRouters } = require('./router') as typeof import('./router');
+    for (const routeName of TWO_COLUMN_ROUTES) {
+      const options = marketRouters.find(
+        (route) => route.name === routeName,
+      )?.options;
+      resolved[routeName] =
+        typeof options === 'function'
+          ? options({ route: {} as never, navigation: {} })
+          : options;
+    }
+  });
+  return resolved;
+}
+
+describe('marketRouters push animation', () => {
+  it.each(TWO_COLUMN_ROUTES)(
+    'opens %s without the push slide in the two-column window',
+    (routeName) => {
+      expect(resolveScreenOptions(true)[routeName]).toEqual({
+        animation: 'none',
+      });
+    },
+  );
+
+  it.each(TWO_COLUMN_ROUTES)(
+    'keeps the push slide for %s in one column',
+    (routeName) => {
+      expect(resolveScreenOptions(false)[routeName]).toEqual({});
+    },
+  );
+});
