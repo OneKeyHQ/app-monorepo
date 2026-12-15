@@ -62,7 +62,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         if (REFRESH.equals(intent.getAction())) {
             MarketWidgetLog.event("provider.refresh_broadcast");
             renderAll(context);
-            MarketWidgetRefreshService.schedule(context);
+            MarketWidgetRefreshService.scheduleManual(context);
         }
     }
 
@@ -160,6 +160,14 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         PendingIntent configureIntent = PendingIntent.getActivity(context, id, configure,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.market_widget_configure, configureIntent);
+        views.setViewVisibility(R.id.market_widget_refresh, configuration.privacyMasked ? View.GONE : View.VISIBLE);
+        views.setContentDescription(R.id.market_widget_refresh, textContext.getString(R.string.market_widget_refresh));
+        Intent refresh = new Intent(context, single ? MarketSingleWidgetProvider.class : MarketWatchlistWidgetProvider.class)
+            .setAction(REFRESH)
+            .setData(Uri.parse("onekey-widget-refresh://widget/" + id));
+        PendingIntent refreshIntent = PendingIntent.getBroadcast(context, id, refresh,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        views.setOnClickPendingIntent(R.id.market_widget_refresh, refreshIntent);
         int emptyText = !configuration.valid ? R.string.market_widget_configuration_error
             : configuration.privacyMasked ? R.string.market_widget_private
             : hot ? R.string.market_widget_hot_unavailable : R.string.market_widget_watchlist_empty;
@@ -213,6 +221,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             if (!single) {
                 MarketWidgetData.History history = MarketWidgetStore.history(context, asset);
                 if (history != null && System.currentTimeMillis() - history.fetchedAt > STALE_AFTER_MS) history = null;
+                if (history != null && !"stock".equals(asset.kind)) history = history.withLivePrice(quote);
                 views.setImageViewBitmap(charts[index], MarketWidgetImages.chart(history, color,
                     context.getResources().getDisplayMetrics().density));
                 views.setContentDescription(charts[index], textContext.getString("stock".equals(asset.kind)

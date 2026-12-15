@@ -200,6 +200,14 @@ function classifyNetworkCause(causeText: string) {
   return NETWORK_CAUSE_TOKENS.find(([pattern]) => pattern.test(causeText))?.[1];
 }
 
+/**
+ * The fixed token of what made a request fail, when the table has one. Never a
+ * part of the error's own text, so the request log can hold it.
+ */
+export function getNetworkCauseToken(error: unknown) {
+  return classifyNetworkCause(getCauseText(error));
+}
+
 function getErrorCode(error: unknown, causeText: string) {
   const { code, className, name } = (error ?? {}) as {
     code?: unknown;

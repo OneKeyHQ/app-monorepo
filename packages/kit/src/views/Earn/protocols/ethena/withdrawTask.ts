@@ -1,6 +1,5 @@
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import type { IStakingInfo } from '@onekeyhq/shared/types/staking';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
@@ -38,14 +37,9 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
   isExpectedCancellation,
   onSubmitted,
   waitForSwap,
-  onUnknownSwap,
-  onUnknownUnstake,
+  onLateSwapBroadcast,
   onLateUnstakeBroadcast,
   onUnstakeSend,
-  onUnstakeSendBlocked,
-  onSwapSend,
-  onSwapSendBlocked,
-  onRetryBlocked,
   onFail,
   onObserverError,
   resolveResult,
@@ -77,11 +71,6 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
       throw new OneKeyLocalError('Invalid Ethena withdrawal step');
     }
     const stage: IStage = step.id === 'swap' ? 'swap' : 'unstake';
-    let sendObserved = false;
-    // A known pre-send failure (a cancelled password or device) leaves the
-    // page open for another try; closing the page then ends the attempt with
-    // that failure rather than leaving the step unknown.
-    let safeFailure: Error | undefined;
     const confirmation = createEarnConfirmationTaskAdapter<
       typeof identity,
       ITransactionStep,
@@ -91,19 +80,21 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
     >({
       prepare: async () => prepare(stage),
       navigate: async (prepared, callbacks) => {
-        let callbackStarted = false;
-        // The page stays open after a failed send whose outcome is unknown,
-        // but this attempt has already ended: a resend would not reach the
-        // settlement or withdrawal steps and could repeat the transaction.
-        const assertAttemptOpen = () => {
-          if (callbackStarted)
-            throw new BeforeSendAbortError(
-              'Earn withdrawal outcome unknown',
-              () => {
-                onRetryBlocked?.();
-                return true;
-              },
-            );
+        // The confirmation never opened, was closed, or sent
+        let ended = false;
+        let sending = false;
+        const isStale = () =>
+          Boolean(signal?.aborted) ||
+          Boolean(isSendCurrent && !isSendCurrent());
+        // As any send's, a failed attempt leaves the page open: its Confirm
+        // sends again, and closing it ends the step
+        const attemptFailed = (error: Error) => {
+          if (ended) return;
+          if (sending) {
+            sending = false;
+            callbacks.onSendBlocked();
+          }
+          onFail?.(error);
         };
         try {
           await navigate({
@@ -111,45 +102,18 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
             stakingInfo: prepared.stakeInfo,
             isNavigationCurrent: () =>
               !signal?.aborted && (isActionCurrent?.() ?? true),
-            onBeforeSend: verifyBeforeSend
-              ? async () => {
-                  assertAttemptOpen();
-                  if (signal?.aborted || (isSendCurrent && !isSendCurrent()))
-                    throw new OneKeyLocalError('Earn withdrawal expired');
-                  await verifyBeforeSend();
-                  if (signal?.aborted || (isSendCurrent && !isSendCurrent()))
-                    throw new OneKeyLocalError('Earn withdrawal expired');
-                  if (stage === 'swap' && !sendObserved) onSwapSend();
-                  if (stage === 'unstake' && !sendObserved) onUnstakeSend?.();
-                  sendObserved = true;
-                  safeFailure = undefined;
-                  callbacks.onSendObserved();
-                }
-              : () => {
-                  assertAttemptOpen();
-                  if (signal?.aborted || (isSendCurrent && !isSendCurrent()))
-                    throw new OneKeyLocalError('Earn withdrawal expired');
-                  if (stage === 'swap' && !sendObserved) onSwapSend();
-                  if (stage === 'unstake' && !sendObserved) onUnstakeSend?.();
-                  sendObserved = true;
-                  safeFailure = undefined;
-                  callbacks.onSendObserved();
-                },
-            // Nothing went out (a password or the device turned it down):
-            // the page stays open and its Confirm carries on this attempt,
-            // which ends only when the page closes
-            onSafePreSendFail: (error) => {
-              if (callbackStarted) return;
-              if (sendObserved) {
-                sendObserved = false;
-                if (stage === 'swap') onSwapSendBlocked?.();
-                if (stage === 'unstake') onUnstakeSendBlocked?.();
-              }
-              safeFailure = error;
-              onFail?.(error);
+            onBeforeSend: async () => {
+              if (isStale()) throw callbacks.close();
+              await verifyBeforeSend?.();
+              if (isStale()) throw callbacks.close();
+              callbacks.onSendObserved();
+              sending = true;
+              if (stage === 'unstake') onUnstakeSend?.();
             },
+            onSafePreSendFail: attemptFailed,
+            onConfirmationFail: attemptFailed,
             onSuccess: (data) => {
-              callbackStarted = true;
+              ended = true;
               return callbacks.onSuccess(data);
             },
             onLateBroadcastAccepted: async (fact) => {
@@ -180,7 +144,7 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
                 networkId: identity.networkId,
                 stakeInfo: prepared.stakeInfo,
               });
-              if (stage === 'swap') onUnknownSwap(fact.txid);
+              if (stage === 'swap') onLateSwapBroadcast(fact.txid);
               if (
                 recordingResult !== 'synced' &&
                 recordingResult !== 'notTracked' &&
@@ -192,25 +156,20 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
               }
             },
             onFail: (error) => {
-              if (callbackStarted) return;
-              callbackStarted = true;
-              callbacks.onFail(error);
-            },
-            onConfirmationFail: (error) => {
-              if (callbackStarted) return;
-              callbackStarted = true;
+              if (ended) return;
+              ended = true;
               callbacks.onFail(error);
             },
             onCancel: () => {
-              if (callbackStarted) return;
-              callbackStarted = true;
-              // The step saw the send start before that failure stopped it
-              if (safeFailure) callbacks.onFail(safeFailure);
-              else callbacks.onCancel();
+              if (ended) return;
+              ended = true;
+              callbacks.onCancel();
             },
           });
         } catch (error) {
-          if (!callbackStarted) callbacks.onFail(error as Error);
+          if (ended) return;
+          ended = true;
+          callbacks.onFail(error as Error);
         }
       },
       onSuccess: async (data, prepared) => {
@@ -222,12 +181,10 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
           throw error;
         }
       },
+      // The confirmation could not be opened
       onFail: (error) => {
-        if (stage === 'swap' && sendObserved) onUnknownSwap();
-        if (stage === 'unstake' && sendObserved) onUnknownUnstake?.();
         try {
-          // The page already reported a known pre-send failure
-          if (error !== safeFailure) onFail?.(error);
+          onFail?.(error);
         } catch (callbackError) {
           rejectResult(callbackError);
           return;
@@ -235,16 +192,11 @@ export function createEthenaWithdrawAdapters<TIdentity extends IEarnTaskScope>({
         resolveResult(stage === 'unstake');
       },
       onCancel: () => {
-        if (stage === 'swap' && sendObserved) onUnknownSwap();
-        if (stage === 'unstake' && sendObserved) onUnknownUnstake?.();
         resolveResult(stage === 'unstake');
       },
       onObserverError,
       getTxid: (data) =>
         data[0]?.signedTx?.txid?.trim() || data[0]?.decodedTx?.txid?.trim(),
-      failureCertainty: (error) =>
-        error === safeFailure ? 'beforeSend' : 'unknown',
-      cancellationCertainty: () => (sendObserved ? 'unknown' : 'beforeSend'),
     });
     void confirmation.navigation.catch((error: unknown) => {
       if (isExpectedCancellation?.(error)) resolveResult(false);
@@ -278,19 +230,14 @@ type IEthenaWithdrawTaskParams<TIdentity extends IEarnTaskScope> = {
     stakeInfo?: IStakingInfo,
   ) => Promise<void>;
   waitForSwap: (txid?: string) => Promise<boolean>;
-  onUnknownSwap: (txid?: string) => void;
-  onUnknownUnstake?: () => void;
+  // The swap's hash, learnt once its confirmation had reported a failure
+  onLateSwapBroadcast: (txid: string) => void;
   onLateUnstakeBroadcast?: (
     txid: string,
     accepted: boolean,
     stakeInfo?: IStakingInfo,
   ) => boolean | void | Promise<boolean | void>;
   onUnstakeSend?: () => void;
-  onUnstakeSendBlocked?: () => void;
-  onSwapSend: () => void;
-  onSwapSendBlocked?: () => void;
-  /** Explains why a resend from a stale confirmation page closed it. */
-  onRetryBlocked?: () => void;
   onFail?: (error: Error) => void;
   onObserverError: (error: unknown) => void;
 };
@@ -308,14 +255,9 @@ export function createEthenaWithdrawFragment<TIdentity extends IEarnTaskScope>({
   isExpectedCancellation,
   onSubmitted,
   waitForSwap,
-  onUnknownSwap,
-  onUnknownUnstake,
+  onLateSwapBroadcast,
   onLateUnstakeBroadcast,
   onUnstakeSend,
-  onUnstakeSendBlocked,
-  onSwapSend,
-  onSwapSendBlocked,
-  onRetryBlocked,
   onFail,
   onObserverError,
 }: Omit<IEthenaWithdrawTaskParams<TIdentity>, 'taskId'>) {
@@ -336,14 +278,9 @@ export function createEthenaWithdrawFragment<TIdentity extends IEarnTaskScope>({
     isExpectedCancellation,
     onSubmitted,
     waitForSwap,
-    onUnknownSwap,
-    onUnknownUnstake,
+    onLateSwapBroadcast,
     onLateUnstakeBroadcast,
     onUnstakeSend,
-    onUnstakeSendBlocked,
-    onSwapSend,
-    onSwapSendBlocked,
-    onRetryBlocked,
     onFail,
     onObserverError,
     resolveResult,

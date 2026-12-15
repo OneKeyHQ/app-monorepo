@@ -16,6 +16,7 @@ import type {
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { safePushToEarnRoute } from '../Earn/earnUtils';
+import { isEarnDesktopDesignPlatform } from '../Earn/hooks/useEarnLayout';
 
 import type { IAppNavigation } from '../../hooks/useAppNavigation';
 import type { EManagePositionType } from '../Staking/pages/ManagePosition/hooks/useManagePage';
@@ -129,7 +130,10 @@ export const BorrowNavigation = {
       type: params.type,
     };
 
-    if (params.isModal) {
+    // A window's History opens over it, as its pickers and the confirmation
+    // do: pushed in the window's own stack it took the window's place and
+    // resized it (QA 072). A phone's sheet takes it as its next page
+    if (params.isModal && !isEarnDesktopDesignPlatform()) {
       navigation.push(EModalStakingRoutes.BorrowHistoryList, historyParams);
     } else {
       navigation.pushModal(EModalRoutes.StakingModal, {
@@ -160,7 +164,8 @@ export const BorrowNavigation = {
       protocolVault: params.protocolVault,
     };
 
-    if (params.isModal) {
+    // Over the window, as above (QA 072)
+    if (params.isModal && !isEarnDesktopDesignPlatform()) {
       navigation.navigate(EModalStakingRoutes.HistoryList, historyParams);
     } else {
       navigation.pushModal(EModalRoutes.StakingModal, {

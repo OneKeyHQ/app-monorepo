@@ -16,18 +16,23 @@ const networkId = identifier.refine((value) => {
   const parsed = parseNetworkId({ networkId: value });
   return Boolean(parsed.impl && parsed.chainId);
 });
+// A logo left out, or written as null, reads as none
+const logoURI = z
+  .string()
+  .nullish()
+  .transform((value) => value ?? '');
 const marketSchema = z
   .object({
     provider: identifier,
     networkId,
     marketAddress: identifier,
     name: nonBlank,
-    logoURI: z.string(),
+    logoURI,
     network: z
       .object({
         networkId,
         name: nonBlank,
-        logoURI: z.string(),
+        logoURI,
       })
       .passthrough(),
   })
@@ -35,26 +40,55 @@ const marketSchema = z
 const responseSchema = z
   .object({
     code: z.literal(0),
-    data: z.object({ markets: z.array(marketSchema) }).passthrough(),
+    data: z.object({ markets: z.array(z.unknown()) }).passthrough(),
   })
   .passthrough();
 
+/**
+ * Throws unless the response has code 0 and a markets list. A market that
+ * does not parse, or whose network names another networkId, is left out
+ * alone. A market listed twice reads once; different markets that share a
+ * market key cannot be told apart, and are left out.
+ */
 export function parseBorrowMarketsResponse(
   value: unknown,
 ): IBorrowMarketItem[] {
   const parsed = responseSchema.safeParse(value);
   if (!parsed.success)
     throw new OneKeyLocalError('Invalid borrow markets response');
-  const markets = parsed.data.data.markets;
-  const keys = new Set<string>();
+  const markets: IBorrowMarketItem[] = [];
+  for (const item of parsed.data.data.markets) {
+    const market = marketSchema.safeParse(item);
+    if (
+      market.success &&
+      market.data.networkId === market.data.network.networkId
+    ) {
+      markets.push(market.data);
+    }
+  }
+  const byKey = new Map<string, IBorrowMarketItem>();
+  const collided = new Set<string>();
   for (const market of markets) {
     const key = buildBorrowMarketKey(market);
-    if (market.networkId !== market.network.networkId || keys.has(key)) {
-      throw new OneKeyLocalError('Invalid borrow markets response');
+    const first = byKey.get(key);
+    if (!first) {
+      byKey.set(key, market);
+    } else if (
+      first.networkId !== market.networkId ||
+      first.provider.toLowerCase() !== market.provider.toLowerCase()
+    ) {
+      collided.add(key);
     }
-    keys.add(key);
   }
-  return markets;
+  return [...byKey]
+    .filter(([key]) => !collided.has(key))
+    .map(([, market]) => market);
+}
+
+type IRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is IRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function hasText(value: unknown): boolean {
@@ -65,50 +99,68 @@ function hasText(value: unknown): boolean {
   );
 }
 
-function hasPositionAmount(asset: Record<string, unknown>, key: string) {
-  const amount = asset[key] as
-    | { title?: unknown; description?: unknown }
-    | undefined;
-  return hasText(amount?.title) && hasText(amount?.description);
+// Each asset list and the amount its rows show
+const ASSET_AMOUNT_KEYS = {
+  supplied: 'suppliedAmount',
+  borrowed: 'borrowedAmount',
+  supply: 'walletBalance',
+  borrow: 'available',
+} as const;
+
+type IAssetSection = keyof typeof ASSET_AMOUNT_KEYS;
+type IAssetAmountKey = (typeof ASSET_AMOUNT_KEYS)[IAssetSection];
+
+const ASSET_SECTIONS: IAssetSection[] = [
+  'supplied',
+  'borrowed',
+  'supply',
+  'borrow',
+];
+
+function readAssets(value: IRecord, section: IAssetSection) {
+  const list = value[section];
+  return isRecord(list) && Array.isArray(list.assets) ? list.assets : undefined;
 }
 
-function hasAssetList(
-  value: unknown,
-  positionAmountKey?:
-    | 'suppliedAmount'
-    | 'borrowedAmount'
-    | 'walletBalance'
-    | 'available',
-): boolean {
-  if (!value || typeof value !== 'object') {
+function isAssetUsable(entry: unknown, amountKey: IAssetAmountKey): boolean {
+  if (!isRecord(entry)) {
     return false;
   }
-  const assets = (value as { assets?: unknown }).assets;
+  const { token } = entry;
+  const amount = entry[amountKey];
   return (
-    Array.isArray(assets) &&
-    assets.every((entry: unknown) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-        return false;
-      }
-      const asset = entry as Record<string, unknown>;
-      const token = asset.token as { symbol?: unknown } | undefined;
-      return (
-        typeof asset.reserveAddress === 'string' &&
-        token &&
-        typeof token.symbol === 'string' &&
-        (!positionAmountKey || hasPositionAmount(asset, positionAmountKey))
-      );
-    })
+    typeof entry.reserveAddress === 'string' &&
+    isRecord(token) &&
+    typeof token.symbol === 'string' &&
+    isRecord(amount) &&
+    hasText(amount.title) &&
+    hasText(amount.description)
   );
+}
+
+// The fiat line some rows read without a guard: an empty one when left out
+function withAmountDescription(
+  entry: unknown,
+  amountKey: IAssetAmountKey,
+): unknown {
+  if (!isRecord(entry)) {
+    return entry;
+  }
+  const amount = entry[amountKey];
+  if (
+    !isRecord(amount) ||
+    (amount.description !== undefined && amount.description !== null)
+  ) {
+    return entry;
+  }
+  return { ...entry, [amountKey]: { ...amount, description: { text: '' } } };
 }
 
 // A successful HTTP response can still omit the payload. Zero balances and
 // empty asset lists are valid; the sections needed to render the page are not
 // optional in the reserves contract.
-export function isBorrowReservesPayloadUsable(
-  value: unknown,
-): value is IBorrowReserveItem {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+function hasPageSections(value: unknown): value is IRecord {
+  if (!isRecord(value)) {
     return false;
   }
   const data = value as Partial<IBorrowReserveItem>;
@@ -120,9 +172,50 @@ export function isBorrowReservesPayloadUsable(
     hasText(data.supplied?.suppliedApy?.title) &&
     hasText(data.borrowed?.borrowedBalance?.title) &&
     hasText(data.borrowed?.borrowedApy?.title) &&
-    hasAssetList(data.supplied, 'suppliedAmount') &&
-    hasAssetList(data.borrowed, 'borrowedAmount') &&
-    hasAssetList(data.supply, 'walletBalance') &&
-    hasAssetList(data.borrow, 'available'),
+    ASSET_SECTIONS.every((section) => readAssets(value, section)),
   );
+}
+
+// The page's sections, every asset row usable: what parseBorrowReservesPayload
+// hands out
+export function isBorrowReservesPayloadUsable(
+  value: unknown,
+): value is IBorrowReserveItem {
+  return (
+    hasPageSections(value) &&
+    ASSET_SECTIONS.every((section) =>
+      (readAssets(value, section) ?? []).every((entry) =>
+        isAssetUsable(entry, ASSET_AMOUNT_KEYS[section]),
+      ),
+    )
+  );
+}
+
+/**
+ * GET /earn/v1/borrow/reserves' payload, or undefined without the sections
+ * the page needs. An asset row without its reserve, token symbol or amount
+ * title is left out alone; an amount without a description gets an empty one.
+ */
+export function parseBorrowReservesPayload(
+  value: unknown,
+): IBorrowReserveItem | undefined {
+  if (!hasPageSections(value)) {
+    return undefined;
+  }
+  const payload: IRecord = { ...value };
+  for (const section of ASSET_SECTIONS) {
+    const list = value[section];
+    const assets = readAssets(value, section);
+    if (!isRecord(list) || !assets) {
+      return undefined;
+    }
+    const amountKey = ASSET_AMOUNT_KEYS[section];
+    payload[section] = {
+      ...list,
+      assets: assets
+        .map((entry) => withAmountDescription(entry, amountKey))
+        .filter((entry) => isAssetUsable(entry, amountKey)),
+    };
+  }
+  return isBorrowReservesPayloadUsable(payload) ? payload : undefined;
 }

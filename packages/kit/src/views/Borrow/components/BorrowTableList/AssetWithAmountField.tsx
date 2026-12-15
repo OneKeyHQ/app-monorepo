@@ -73,7 +73,7 @@ export const AssetWithAmountField = ({
               size="$bodySm"
               color="$textSubdued"
             />
-            {balance.description ? (
+            {balance.description?.text ? (
               <SizableText
                 size="$bodySm"
                 color="$textSubdued"

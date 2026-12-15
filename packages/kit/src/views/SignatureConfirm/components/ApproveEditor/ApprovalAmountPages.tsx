@@ -7,7 +7,6 @@ import { useIntl } from 'react-intl';
 import {
   Icon,
   Input,
-  NumberSizeableText,
   Popover,
   SizableText,
   Skeleton,
@@ -26,12 +25,12 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { formatExactAmount } from '../../utils/exactAmount';
 import { CONFIRM_HAIRLINE_WIDTH } from '../ConfirmSheet/ConfirmModalSize';
 import {
   SignatureConfirmMenu,
@@ -61,12 +60,9 @@ function isIncreaseApproval(approval: IDisplayComponentApprove) {
   );
 }
 
-// Its leading zeros written out, as the page's amount and fee are.
+// In full, as an approval's leading amount is: a choice names the allowance it sets, so none is rounded or shortened.
 function formatTokenAmount(amount: string, symbol: string) {
-  return numberFormat(amount, {
-    formatter: 'balance',
-    formatterOptions: { tokenSymbol: symbol, keepLeadingZero: true },
-  });
+  return `${formatExactAmount(amount)} ${symbol}`;
 }
 
 // What was typed into a word shown in a field (before it, inside it or after it): the input less the word's unchanged
@@ -137,14 +133,9 @@ function AllowanceText({
     );
   }
   return (
-    <NumberSizeableText
-      size={size}
-      formatter="balance"
-      formatterOptions={{ tokenSymbol: symbol, keepLeadingZero: true }}
-      fontVariant={TABULAR_NUMS}
-    >
-      {amount}
-    </NumberSizeableText>
+    <SizableText size={size} fontVariant={TABULAR_NUMS}>
+      {formatTokenAmount(amount, symbol)}
+    </SizableText>
   );
 }
 

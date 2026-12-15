@@ -51,9 +51,96 @@ it('opts only background prefetch into silent request handling', async () => {
     '/utility/v1/market/asset/detail',
     expect.objectContaining({ autoHandleError: false }),
   );
-  await service.fetchMarketAssetDetail({ assetId: 'bitcoin' });
-  expect(get).toHaveBeenLastCalledWith('/utility/v1/market/asset/detail', {
-    params: { assetId: 'bitcoin', variantId: undefined, currency: 'usd' },
+  const { service: normalService, get: normalGet } = createService();
+  normalGet.mockResolvedValue({ data: { code: 0, data } });
+  await normalService.fetchMarketAssetDetail({ assetId: 'bitcoin' });
+  expect(normalGet).toHaveBeenLastCalledWith(
+    '/utility/v1/market/asset/detail',
+    {
+      params: { assetId: 'bitcoin', variantId: undefined, currency: 'usd' },
+    },
+  );
+});
+
+describe('market asset detail reuse', () => {
+  const detail = {
+    asset: { symbol: 'BTC' },
+    selectedVariant: { variantId: 'btc-native' },
+  };
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('merges concurrent lookups, reuses selectedVariant, and expires by TTL', async () => {
+    jest.useFakeTimers();
+    const { service, get } = createService();
+    let resolveFirst: (v: {
+      data: { code: number; data: typeof detail };
+    }) => void = () => {};
+    const pending = new Promise<{
+      data: { code: number; data: typeof detail };
+    }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    get
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue({ data: { code: 0, data: detail } });
+
+    const req1 = service.fetchMarketAssetDetail({ assetId: 'btc' });
+    const req2 = service.fetchMarketAssetDetail({ assetId: 'btc' });
+    resolveFirst({ data: { code: 0, data: detail } });
+    await expect(Promise.all([req1, req2])).resolves.toEqual([detail, detail]);
+
+    await expect(
+      service.fetchMarketAssetDetail({
+        assetId: 'btc',
+        variantId: 'btc-native',
+      }),
+    ).resolves.toBe(detail);
+    expect(get).toHaveBeenCalledTimes(1);
+
+    await service.fetchMarketAssetDetail({
+      assetId: 'btc',
+      variantId: 'btc-wrapped',
+    });
+    await service.fetchMarketAssetDetail({ assetId: 'btc', currency: 'eur' });
+    jest.advanceTimersByTime(3000);
+    await service.fetchMarketAssetDetail({ assetId: 'btc' });
+    expect(get).toHaveBeenCalledTimes(4);
+  });
+
+  it('never caches failed or invalid responses', async () => {
+    const { service, get } = createService();
+    get
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ data: { code: 0, data: null } })
+      .mockResolvedValueOnce({ data: { code: 0, data: null } })
+      .mockResolvedValueOnce({ data: { code: 123, data: detail } })
+      .mockResolvedValueOnce({ data: { code: 123, data: detail } });
+
+    await expect(
+      service.fetchMarketAssetDetail({ assetId: 'btc' }),
+    ).rejects.toThrow('offline');
+    await expect(
+      service.fetchMarketAssetDetail({ assetId: 'btc' }),
+    ).resolves.toBeNull();
+    await expect(
+      service.fetchMarketAssetDetail({
+        assetId: 'btc',
+        autoHandleError: false,
+      }),
+    ).rejects.toMatchObject({ autoToast: false });
+    await expect(
+      service.fetchMarketAssetDetail({ assetId: 'btc' }),
+    ).resolves.toBe(detail);
+    await expect(
+      service.fetchMarketAssetDetail({
+        assetId: 'btc',
+        autoHandleError: false,
+      }),
+    ).rejects.toMatchObject({ autoToast: false });
+    expect(get).toHaveBeenCalledTimes(5);
   });
 });
 

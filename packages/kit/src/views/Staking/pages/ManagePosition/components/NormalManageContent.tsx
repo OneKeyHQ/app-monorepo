@@ -20,7 +20,6 @@ import {
   Dialog,
   SegmentControl,
   SizableText,
-  Toast,
   XStack,
   YStack,
 } from '@onekeyhq/components';
@@ -28,7 +27,6 @@ import type { IElement } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import SlippageSettingDialog from '@onekeyhq/kit/src/components/SlippageSettingDialog';
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -574,9 +572,7 @@ export function NormalManageContent({
         networkId,
         provider,
         vault: _vault,
-        accountId: isEarnDesktopDesignPlatform()
-          ? earnAccount?.accountId || tokenInfo?.accountId || ''
-          : (tokenInfo?.accountId ?? earnAccount?.accountId ?? ''),
+        accountId: earnAccount?.accountId || tokenInfo?.accountId || '',
         indexedAccountId: tokenInfo?.indexedAccountId,
         nativeToken: tokenInfo?.nativeToken,
         balanceParsed:
@@ -1035,34 +1031,8 @@ export function NormalManageContent({
           handoff.subscription = Keyboard.addListener('keyboardDidHide', () => {
             finishHandoff();
           });
-          handoff.timeout = setTimeout(() => {
-            if (
-              !Keyboard.isVisible() &&
-              !DeviceKeyboard.Controller.isVisible()
-            ) {
-              finishHandoff();
-            } else {
-              const pending = pendingKeyboardHandoffRef.current;
-              const latest = latestTabStateRef.current;
-              cleanup();
-              if (
-                pending &&
-                navigation.isFocused() &&
-                !TextInput.State.currentlyFocusedInput() &&
-                pending.contextKey === latest.tabContextKey &&
-                pending.index !== latest.selectedTabIndex &&
-                latest.tabData[pending.index]?.title === pending.name &&
-                !(pending.index === 0 && latest.shouldDisablePrimaryTab) &&
-                !(pending.index === 1 && latest.opensOrderPicker)
-              ) {
-                Toast.error({
-                  title: intl.formatMessage({
-                    id: ETranslations.global_try_again,
-                  }),
-                });
-              }
-            }
-          }, 1500);
+          // A hide not reported in time does not hold the switch back
+          handoff.timeout = setTimeout(finishHandoff, 1500);
           pendingKeyboardHandoffRef.current = {
             index,
             name,
@@ -1083,7 +1053,6 @@ export function NormalManageContent({
       openWithdrawOptions,
       selectedTabIndex,
       tabContextKey,
-      intl,
       navigation,
     ],
   );
@@ -1121,6 +1090,10 @@ export function NormalManageContent({
     openWithdrawOptions,
   ]);
 
+  // On a page, where the deposit's amount box names what it takes (Pay with
+  // on: "Deposit", "Pay"), a title over it would say the same word twice
+  const repeatsBoxTitle =
+    Boolean(payWith) && !isInModalContext && !withdrawOnly;
   // A modal showing one side draws the controls in its header, so the line
   // they share with the tabs goes; so does a caller with a line of its own
   const liftsHeaderControls =
@@ -1223,8 +1196,6 @@ export function NormalManageContent({
       ) : null}
       <WithdrawSection
         onLegacyApprovalCleared={onIndicatorRefresh}
-        // A Recheck of an unknown withdrawal reads the position again too
-        onRefreshTokenInfo={onIndicatorRefresh}
         isLegacyApprovalBlocked={actionsBlocked}
         utm={utm}
         accountId={earnAccount?.accountId || ''}
@@ -1271,7 +1242,12 @@ export function NormalManageContent({
         headerRight
       ) : (
         <XStack jc="space-between" px="$5">
-          {visibleTabNames.length === 1 ? (
+          {/* eslint-disable-next-line no-nested-ternary */}
+          {visibleTabNames.length !== 1 ? null : repeatsBoxTitle ? (
+            // The amount box under it already says the word (12-11): the
+            // line keeps its controls alone
+            <XStack />
+          ) : (
             // One side alone (the router, or a modal opened for one action)
             // gets a title on the tab's line, in line with the amount box's
             // label, instead of a tab with nothing beside it to switch to
@@ -1288,7 +1264,8 @@ export function NormalManageContent({
             >
               {visibleTabNames[0]}
             </SizableText>
-          ) : (
+          )}
+          {visibleTabNames.length === 1 ? null : (
             <SegmentControl
               value={tabNames[selectedTabIndex] ?? visibleTabNames[0]}
               onChange={(value) => handleTabChange(String(value))}

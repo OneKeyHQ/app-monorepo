@@ -82,4 +82,7 @@ export type IEarnAssetSelectToken = {
   // What the wallet holds of it across its networks
   balance?: string;
   fiatValue?: number;
+  // The server's Earn catalog lists it: the home's Earn list has its row. A
+  // token only a lending market takes has none
+  isListed?: boolean;
 };
