@@ -239,6 +239,22 @@ const ManagePositionPage = () => {
   const [selectedTab, setSelectedTab] = useState<'deposit' | 'withdraw'>(
     resolvedParams.initialTab,
   );
+  const [directPayKey, setDirectPayKey] = useState<string | undefined>(
+    route.params.payKey,
+  );
+  useEffect(() => {
+    setDirectPayKey(route.params.payKey);
+  }, [route.params.payKey]);
+  const directPayWith = useMemo<IManagePositionPayWith>(
+    () =>
+      route.params.payKey || directPayKey
+        ? {
+            selectedKey: directPayKey,
+            onSelectedKeyChange: setDirectPayKey,
+          }
+        : PAY_WITH,
+    [directPayKey, route.params.payKey],
+  );
 
   useEffect(() => {
     if (initialProtocolKeyRef.current !== initialProtocolKey) {
@@ -891,11 +907,16 @@ const ManagePositionPage = () => {
   ]);
 
   const renderPick = useCallback(
-    (variant: 'pill' | 'header' | 'headerNetwork', lead?: string) =>
+    (
+      variant: 'pill' | 'header' | 'headerNetwork',
+      lead?: string,
+      isLeading?: boolean,
+    ) =>
       isRouter && offersEntry ? (
         <EarnAssetPickTrigger
           variant={variant}
           lead={lead}
+          isLeading={isLeading}
           pick={assetPick}
           tokens={networkAssets.tokens}
           networks={networkAssets.networks}
@@ -946,6 +967,9 @@ const ManagePositionPage = () => {
     (isColumns || isEarnDesktopDesign || isPhoneSheet) &&
     !depositDone;
   const isNarrowDesktopPick = isPickInHeader && !isColumns && !isPhoneSheet;
+  // The wide window is named for what it does at the top left, and its two
+  // picks stand over the offers they choose between (12-10)
+  const isNamedWindow = isPickInHeader && isColumns && !isPhoneSheet;
 
   let body: ReactNode;
   if (depositDone) {
@@ -1028,7 +1052,7 @@ const ManagePositionPage = () => {
           onTabChange={setSelectedTab}
           depositOnly={side === 'deposit'}
           withdrawOnly={side === 'withdraw'}
-          payWith={side === 'withdraw' ? undefined : PAY_WITH}
+          payWith={side === 'withdraw' ? undefined : directPayWith}
           stakeProtocolSwitchConfig={stakeProtocolSwitchConfig}
           onStakeWithdrawSuccess={onStakeWithdrawSuccess}
           utm={utm}
@@ -1050,7 +1074,9 @@ const ManagePositionPage = () => {
   if (depositDone) {
     title = depositDone.symbol;
   } else if (isRouter && !withdrawn) {
-    title = intl.formatMessage({ id: ETranslations.earn_title });
+    title = intl.formatMessage({
+      id: isNamedWindow ? ETranslations.earn_deposit : ETranslations.earn_title,
+    });
   } else if (isDesktopWithdraw) {
     title = intl.formatMessage({ id: ETranslations.global_withdraw });
   }
@@ -1126,6 +1152,7 @@ const ManagePositionPage = () => {
     return isPickInHeader && isColumns ? (
       <EarnHeaderOffersSide
         width={EARN_DESKTOP_OFFER_ROUTES_COLUMN_WIDTH - 20}
+        asset={isNamedWindow ? renderPick('header', undefined, false) : null}
         network={renderPick('headerNetwork')}
       >
         {controls}
@@ -1138,6 +1165,7 @@ const ManagePositionPage = () => {
     isColumns,
     isFormLeaving,
     isIconOnlyHeader,
+    isNamedWindow,
     isNarrowDesktopPick,
     isPickInHeader,
     renderPick,
@@ -1157,7 +1185,9 @@ const ManagePositionPage = () => {
           headerShown={isDoneFrame ? false : undefined}
           title={title}
           headerTitle={
-            isPickInHeader || isDesktopWithdraw ? desktopHeaderTitle : undefined
+            (isPickInHeader && !isNamedWindow) || isDesktopWithdraw
+              ? desktopHeaderTitle
+              : undefined
           }
           headerStyle={
             isPickInHeader && !isPhoneSheet ? EARN_HEADER_PICK_STYLE : undefined

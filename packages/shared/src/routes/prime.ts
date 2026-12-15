@@ -52,6 +52,7 @@ export enum EPrimeFeatures {
   ExtendedHistory = 'ExtendedHistory',
   ReceiveRiskMonitoring = 'ReceiveRiskMonitoring',
   AddressRiskCheck = 'AddressRiskCheck',
+  PrioritySupport = 'PrioritySupport',
 }
 
 // Why a free-trial entry opened the dashboard. loginDialog: the Get Prime

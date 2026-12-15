@@ -367,6 +367,15 @@ const SetTpslForm = memo(
 
     const handleCancelOrder = useCallback(
       async (order: IPerpsFrontendOrder) => {
+        const expectedSigner = hyperliquidActions.current.getOrderSigner();
+        if (!expectedSigner) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.active_trading_account_changed__msg,
+            }),
+          });
+          return;
+        }
         try {
           await ensureTradingEnabled();
           const symbolMeta =
@@ -380,6 +389,7 @@ const SetTpslForm = memo(
           if (!isPositionSessionCurrent()) return;
           await hyperliquidActions.current.cancelOrder({
             expectedAccountAddress,
+            expectedSigner,
             tradingUiMode,
             orders: [
               {
@@ -397,6 +407,7 @@ const SetTpslForm = memo(
         expectedAccountAddress,
         ensureTradingEnabled,
         hyperliquidActions,
+        intl,
         tradingUiMode,
       ],
     );

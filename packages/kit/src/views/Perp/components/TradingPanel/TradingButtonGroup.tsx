@@ -1378,7 +1378,7 @@ function SideButtonInternal({
         }
         const result = await showEnableTradingStepsDialog({
           accountStatus: latestPerpsAccountStatus,
-          onConfirm: async ({ closeDialog }) => {
+          onConfirm: async ({ closeDialog, signing }) => {
             if (shouldIgnoreResult()) {
               return stopResult;
             }
@@ -1387,6 +1387,7 @@ function SideButtonInternal({
               return stopResult;
             }
             return requestEnableTradingWithDepositFallback({
+              signing,
               beforeDeposit: () => {
                 closeDialog();
                 beforeDeposit?.();
@@ -1654,6 +1655,8 @@ function SideButtonInternal({
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
+          expectedAccountAddress:
+            submitState.perpsAccount?.accountAddress ?? undefined,
           intl,
           aggressiveLimitPriceWarning,
         });
@@ -2155,7 +2158,7 @@ function EmptySizeSideButton({
         }
         const result = await showEnableTradingStepsDialog({
           accountStatus: latestPerpsAccountStatus,
-          onConfirm: async ({ closeDialog }) => {
+          onConfirm: async ({ closeDialog, signing }) => {
             if (shouldIgnoreResult()) {
               return stopResult;
             }
@@ -2164,6 +2167,7 @@ function EmptySizeSideButton({
               return stopResult;
             }
             return requestEnableTradingWithDepositFallback({
+              signing,
               beforeDeposit: () => {
                 closeDialog();
                 beforeDeposit?.();

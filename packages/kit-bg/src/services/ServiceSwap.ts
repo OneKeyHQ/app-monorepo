@@ -224,6 +224,7 @@ import {
   markReplacedDeposit,
 } from './ServiceLiveActivity/replacementGuard';
 import { liveActivityRemoteTracking } from './ServiceLiveActivity/subscriptionTransport';
+import { assertUSDaiSwapBatch, verifyUSDaiSwap } from './ServiceSwap/usdAiSwap';
 import {
   buildPerpDepositOrderStatusRequestParams,
   buildSwapReferralBuildTxParams,
@@ -251,18 +252,31 @@ import {
 } from './utils/swapHistoryStatusUtils';
 import {
   STOCK_FUNDING_SOURCE_MIN_USD,
+  decideStockTopUpSource,
   getStockFundingTokenKey,
   getStockFundingTokenValue,
   isStockPayNetworkFunded,
+  mergeStockFundingHoldings,
+  parseStockTopUpShortfall,
   selectStockFundingToken,
   selectStockTopUpSource,
 } from './utils/swapStockFundingUtils';
 
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
+import type { IStockFundingNetworkHoldings } from './utils/swapStockFundingUtils';
 
 const SWAP_REFERRAL_LOOKUP_TIMEOUT_MS = 3000;
 const SWAP_TOKEN_SEARCH_CANCELLATION_TTL_MS = 5 * 60 * 1000;
 const SWAP_TOKEN_SEARCH_CANCELLATION_MAX_ENTRIES = 256;
+
+type IStockFundingScanAccount = Pick<
+  IAllNetworkAccountInfo,
+  'networkId' | 'accountId' | 'apiAddress'
+>;
+type IStockFundingScan = {
+  accounts: IStockFundingScanAccount[];
+  canSwapOnTargetNetwork: boolean;
+};
 
 type ISwapBuildTxContext = {
   accountId?: string;
@@ -1379,6 +1393,9 @@ export default class ServiceSwap extends ServiceBase {
               ...(signal ? { signal } : {}),
             });
           };
+          // Reads asked once per network and shared through a cache run
+          // outside the queue.
+          if (tokenListPriority === 'unqueued') return fetchTokens();
           // Share one HTTP budget across providers, preloads and search rounds.
           // Failed requests release their slot through runExclusive.
           return this.runTokenListRequest(
@@ -2587,11 +2604,18 @@ export default class ServiceSwap extends ServiceBase {
     ) {
       return undefined;
     }
-    const { tokens, stableTokenKeys } = await this.getStockFundingTokensMemo(
+    const { accounts } = await this.getStockFundingScanAccountsMemo(
       stockFunding.accountKey,
       stockFunding.indexedAccountId,
       stockFunding.otherWalletTypeAccountId,
       toToken.networkId,
+    );
+    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(
+      await this.readStockFundingHoldings({
+        accountKey: stockFunding.accountKey,
+        accounts,
+        targetNetworkId: toToken.networkId,
+      }),
     );
     return selectStockFundingToken({
       tokens,
@@ -2621,17 +2645,52 @@ export default class ServiceSwap extends ServiceBase {
       return undefined;
     }
     const targetNetworkId = toToken.networkId;
-    const { tokens, stableTokenKeys, canSwapOnTargetNetwork } =
-      await this.getStockFundingTokensMemo(
-        stockFunding.accountKey,
-        indexedAccountId,
-        otherWalletTypeAccountId,
+    const scan = this.getStockFundingScanAccountsMemo(
+      stockFunding.accountKey,
+      indexedAccountId,
+      otherWalletTypeAccountId,
+      targetNetworkId,
+    );
+    // Every network is read even when the pay network answers alone: the next
+    // ask, from this page or another, starts from what lands in the cache.
+    const holdings = scan.then(({ accounts }) =>
+      this.readStockFundingHoldings({
+        accountKey: stockFunding.accountKey,
+        accounts,
         targetNetworkId,
-      );
+      }),
+    );
+    // An early answer leaves this read with no one waiting on it.
+    void holdings.catch(() => undefined);
+    // Whichever lands first decides: an early pick is always the one the read
+    // of every network would make, so a stalled pay network read never holds
+    // back a full read that is already in.
+    const early = await Promise.race([
+      this.decideStockTopUpSourceOnPayNetwork({
+        stockFunding,
+        targetNetworkId,
+        neededUsd,
+        scan,
+      }).then(
+        (pick) => (pick?.settled ? pick.token : undefined),
+        // The read of every network below decides instead.
+        () => undefined,
+      ),
+      holdings.then(
+        () => undefined,
+        () => undefined,
+      ),
+    ]);
+    // With nothing picked, the full read below still falls back to the pay
+    // network's native token.
+    if (early) return early;
+    const [{ canSwapOnTargetNetwork }, read] = await Promise.all([
+      scan,
+      holdings,
+    ]);
+    const { tokens, stableTokenKeys } = mergeStockFundingHoldings(read);
     // Fee reserves only weigh in when the buy says how much it is short of.
-    const needed = new BigNumber(neededUsd ?? '');
-    const hasShortfall = needed.isFinite() && needed.gt(0);
-    const nativeNetworkIds = hasShortfall
+    const nativeNetworkIds = parseStockTopUpShortfall(neededUsd)
       ? Array.from(
           new Set(
             tokens
@@ -2684,6 +2743,69 @@ export default class ServiceSwap extends ServiceBase {
     }
   }
 
+  // The pick from the pay network's holdings alone. The rules make it final
+  // before the other networks answer when its native token covers the
+  // shortfall, or is worth enough when none is named (decideStockTopUpSource).
+  private async decideStockTopUpSourceOnPayNetwork({
+    stockFunding,
+    targetNetworkId,
+    neededUsd,
+    scan,
+  }: {
+    stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
+    targetNetworkId: string;
+    neededUsd?: string;
+    scan: Promise<IStockFundingScan>;
+  }) {
+    // One account lookup instead of every network's, so the pay network's
+    // holdings are asked for at once.
+    const payAccount = await this.getStockFundingNetworkAccount({
+      indexedAccountId: stockFunding.indexedAccountId,
+      otherWalletTypeAccountId: stockFunding.otherWalletTypeAccountId,
+      networkId: targetNetworkId,
+    });
+    const account: IStockFundingScanAccount = {
+      networkId: targetNetworkId,
+      accountId: payAccount.id,
+      // The address the scan of every network asks with.
+      apiAddress: payAccount.address,
+    };
+    // Asked for now, but waited on only when the pay network holds its
+    // native token. Resolves with no reserve when it cannot be read.
+    const reserve = parseStockTopUpShortfall(neededUsd)
+      ? this.fetchSwapNativeTokenConfig({ networkId: targetNetworkId })
+      : undefined;
+    const [tokens, { accounts, canSwapOnTargetNetwork }] = await Promise.all([
+      this.getStockFundingNetworkHoldingsMemo(
+        stockFunding.accountKey,
+        account,
+        'foreground',
+      ),
+      scan,
+    ]);
+    // Only the account the full read uses for the pay network counts, so an
+    // early pick is always the one the full read would make. Without its
+    // native token the pay network cannot settle the pick on its own.
+    const scanned = accounts.find((item) => item.networkId === targetNetworkId);
+    if (
+      !canSwapOnTargetNetwork ||
+      scanned?.accountId !== account.accountId ||
+      scanned.apiAddress !== account.apiAddress ||
+      !tokens.some((token) => token.isNative)
+    ) {
+      return undefined;
+    }
+    return decideStockTopUpSource({
+      tokens,
+      targetNetworkId,
+      neededUsd,
+      reserveGasByNetwork: { [targetNetworkId]: (await reserve)?.reserveGas },
+      pendingNetworkIds: accounts
+        .map((item) => item.networkId)
+        .filter((networkId) => networkId !== targetNetworkId),
+    });
+  }
+
   // The account the Pay row itself resolves for a network.
   private async getStockFundingNetworkAccount({
     indexedAccountId,
@@ -2706,18 +2828,14 @@ export default class ServiceSwap extends ServiceBase {
     });
   }
 
-  private getStockFundingTokensMemo = memoizee(
+  // The networks a stock buy can be funded from, with the account on each.
+  private getStockFundingScanAccountsMemo = memoizee(
     async (
       _accountKey: string,
       indexedAccountId: string | undefined,
       otherWalletTypeAccountId: string | undefined,
       targetNetworkId: string,
-    ): Promise<{
-      // Every native holding, and other holdings worth funding a buy from.
-      tokens: ISwapToken[];
-      stableTokenKeys?: Set<string>;
-      canSwapOnTargetNetwork: boolean;
-    }> => {
+    ): Promise<IStockFundingScan> => {
       const [swapNetworks, { networks }] = await Promise.all([
         this.getCacheSwapSupportNetworks(),
         this.backgroundApi.serviceNetwork.getAllNetworks({
@@ -2763,75 +2881,134 @@ export default class ServiceSwap extends ServiceBase {
             ),
         ),
       });
-      const results = await Promise.allSettled(
-        swapSupportAccounts
-          .filter((account) => !account.isTestnet && account.apiAddress)
-          .map(async (account) =>
-            this.fetchSwapTokens({
-              networkId: account.networkId,
-              accountId: account.accountId,
-              accountAddress: account.apiAddress,
-              accountNetworkId: account.networkId,
-              protocol: EProtocolOfExchange.SWAP,
-              onlyAccountTokens: true,
-              onlySwapTokens: true,
-              limit: 1000,
-              currency: USD_CURRENCY_ID,
-              isAllNetworkFetchAccountTokens: true,
-              isTokenListPrefetch: true,
-              tokenListPriority: 'background',
-              throwOnError: true,
-            }),
-          ),
-      );
-      const tokens = results
-        .flatMap((result) =>
-          result.status === 'fulfilled' ? result.value : [],
-        )
-        .filter(
-          (token) =>
-            new BigNumber(token.balanceParsed ?? '0').gt(0) &&
-            (token.isNative ||
-              (Boolean(token.contractAddress) &&
-                getStockFundingTokenValue(token).gte(
-                  STOCK_FUNDING_SOURCE_MIN_USD,
-                ))),
-        );
-      const addressesByNetwork = new Map<string, Set<string>>();
-      for (const token of tokens.filter((item) => !item.isNative)) {
-        const addresses = addressesByNetwork.get(token.networkId) ?? new Set();
-        addresses.add(token.contractAddress);
-        addressesByNetwork.set(token.networkId, addresses);
-      }
-      try {
-        const stableCoins = await this.checkStableCoinsList({
-          list: Array.from(addressesByNetwork, ([networkId, addresses]) => ({
-            networkId,
-            contractAddressList: Array.from(addresses),
-          })),
-        });
-        return {
-          tokens,
-          canSwapOnTargetNetwork,
-          stableTokenKeys: new Set(
-            stableCoins.flatMap((network) =>
-              network.results
-                .filter((result) => result.isStableCoin)
-                .map((result) =>
-                  getStockFundingTokenKey({
-                    networkId: network.networkId,
-                    contractAddress: result.contractAddress,
-                  }),
-                ),
-            ),
-          ),
-        };
-      } catch {
-        return { tokens, canSwapOnTargetNetwork };
-      }
+      return {
+        accounts: swapSupportAccounts.filter(
+          (account) => !account.isTestnet && account.apiAddress,
+        ),
+        canSwapOnTargetNetwork,
+      };
     },
     { max: 20, maxAge: 60_000, promise: true },
   );
+
+  // Every network's holdings, waiting for each read to answer or fail. A
+  // network whose read fails is left out.
+  private async readStockFundingHoldings({
+    accountKey,
+    accounts,
+    targetNetworkId,
+  }: {
+    accountKey: string;
+    accounts: IStockFundingScanAccount[];
+    targetNetworkId: string;
+  }): Promise<IStockFundingNetworkHoldings[]> {
+    const results = await Promise.allSettled(
+      accounts.map(async (account) => {
+        const tokens = await this.getStockFundingNetworkHoldingsMemo(
+          accountKey,
+          account,
+          account.networkId === targetNetworkId ? 'foreground' : 'background',
+        );
+        return {
+          tokens,
+          stableTokenKeys: await this.getStockFundingStableTokenKeys(
+            account.networkId,
+            tokens,
+          ),
+        };
+      }),
+    );
+    return results.flatMap((result) =>
+      result.status === 'fulfilled' ? [result.value] : [],
+    );
+  }
+
+  // What one network holds that a stock buy can be funded from, kept for a
+  // minute and shared by every entry that asks. A failed read is not kept.
+  private getStockFundingNetworkHoldingsMemo = memoizee(
+    async (
+      _accountKey: string,
+      account: IStockFundingScanAccount,
+      // Only orders the read within the shared queue on native clients.
+      priority: 'foreground' | 'background',
+    ): Promise<ISwapToken[]> => {
+      const held = await this.fetchSwapTokens({
+        networkId: account.networkId,
+        accountId: account.accountId,
+        accountAddress: account.apiAddress,
+        accountNetworkId: account.networkId,
+        protocol: EProtocolOfExchange.SWAP,
+        onlyAccountTokens: true,
+        onlySwapTokens: true,
+        limit: 1000,
+        currency: USD_CURRENCY_ID,
+        isAllNetworkFetchAccountTokens: true,
+        isTokenListPrefetch: true,
+        // Asked all at once, one per network: on desktop every network then
+        // answers in about the time of the slowest. Native clients keep the
+        // shared queue until it is measured there.
+        tokenListPriority: platformEnv.isNative ? priority : 'unqueued',
+        throwOnError: true,
+      });
+      const tokens = held.filter(
+        (token) =>
+          new BigNumber(token.balanceParsed ?? '0').gt(0) &&
+          (token.isNative ||
+            (Boolean(token.contractAddress) &&
+              getStockFundingTokenValue(token).gte(
+                STOCK_FUNDING_SOURCE_MIN_USD,
+              ))),
+      );
+      return tokens;
+    },
+    {
+      max: 200,
+      maxAge: 60_000,
+      promise: true,
+      normalizer: ([accountKey, account]) =>
+        [
+          accountKey,
+          account.networkId,
+          account.accountId,
+          account.apiAddress,
+        ].join('|'),
+    },
+  );
+
+  // Which of a network's contract holdings the backend verifies as stable
+  // coins. Undefined when it cannot say: they then go by symbol.
+  private async getStockFundingStableTokenKeys(
+    networkId: string,
+    tokens: ISwapToken[],
+  ): Promise<Set<string> | undefined> {
+    const contractAddressList = Array.from(
+      new Set(
+        tokens
+          .filter((token) => !token.isNative)
+          .map((token) => token.contractAddress),
+      ),
+    );
+    if (!contractAddressList.length) return new Set();
+    try {
+      const stableCoins = await this.checkStableCoinsList({
+        list: [{ networkId, contractAddressList }],
+      });
+      return new Set(
+        stableCoins.flatMap((network) =>
+          network.results
+            .filter((result) => result.isStableCoin)
+            .map((result) =>
+              getStockFundingTokenKey({
+                networkId: network.networkId,
+                contractAddress: result.contractAddress,
+              }),
+            ),
+        ),
+      );
+    } catch {
+      return undefined;
+    }
+  }
 
   // The networks, among those given, where the account already holds enough
   // of a stock pay token to buy with. A network whose lookup fails is named
@@ -5905,6 +6082,18 @@ export default class ServiceSwap extends ServiceBase {
   }
 
   @backgroundMethod()
+  async verifyUSDaiSwap(params: Parameters<typeof verifyUSDaiSwap>[0]) {
+    return verifyUSDaiSwap(params);
+  }
+
+  @backgroundMethod()
+  async assertUSDaiSwapBatch(
+    params: Parameters<typeof assertUSDaiSwapBatch>[0],
+  ) {
+    assertUSDaiSwapBatch(params);
+  }
+
+  @backgroundMethod()
   async assertTwapDirectTxAllowed({
     networkId,
     spender,
@@ -6118,18 +6307,6 @@ export default class ServiceSwap extends ServiceBase {
       })
     ) {
       throw new OneKeyLocalError('TWAP quote token mismatch');
-    }
-    if (this.backgroundApi.serviceApproval?.getDelegationCode) {
-      const accountCode =
-        await this.backgroundApi.serviceApproval.getDelegationCode(
-          networkId,
-          userAddress,
-        );
-      if (accountCode === '0x') {
-        throw new OneKeyLocalError(
-          'TWAP requires an ERC-1271 smart account or EIP-7702 delegated account',
-        );
-      }
     }
     const expectedTotalSellBN = new BigNumber(fromTokenAmount)
       .shiftedBy(verifiedSellToken.decimals)

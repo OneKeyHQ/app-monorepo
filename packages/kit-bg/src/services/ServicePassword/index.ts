@@ -18,7 +18,10 @@ import {
   getBgSensitiveTextEncodeKey,
   revealEntropyToMnemonic,
 } from '@onekeyhq/core/src/secret';
-import type { IPbkdf2KdfParams } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
+import {
+  type IPbkdf2KdfParams,
+  getPbkdf2KdfParamsForNonDbTx,
+} from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   backgroundClass,
   backgroundMethod,
@@ -231,6 +234,7 @@ export default class ServicePassword extends ServiceBase {
           const entropyBuff = await decryptAsync({
             password: pwd,
             data: o.entropy,
+            ...getPbkdf2KdfParamsForNonDbTx(),
           });
           const mnemonic = revealEntropyToMnemonic(entropyBuff);
           return mnemonic;

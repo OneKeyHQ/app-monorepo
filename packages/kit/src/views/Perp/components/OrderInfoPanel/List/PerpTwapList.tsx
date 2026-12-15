@@ -1708,7 +1708,9 @@ function PerpTwapList({
 
   const handleTerminate = useCallback(
     async (order: IPerpsActiveTwapOrder) => {
+      if (!currentAccountAddress) return;
       try {
+        const expectedSigner = actions.current.captureOrderSigner();
         await ensureTradingEnabled();
         const symbolMeta =
           await backgroundApiProxy.serviceHyperliquid.getSymbolMeta({
@@ -1726,6 +1728,8 @@ function PerpTwapList({
           .cancelTwapOrder({
             assetId: symbolMeta.assetId,
             twapId: order.twapId,
+            expectedAccountAddress: currentAccountAddress,
+            expectedSigner,
           })
           .catch(() => undefined);
       } catch (error) {
@@ -1739,7 +1743,7 @@ function PerpTwapList({
         });
       }
     },
-    [actions, ensureTradingEnabled, intl],
+    [actions, currentAccountAddress, ensureTradingEnabled, intl],
   );
 
   const trackerProps = useMemo(
