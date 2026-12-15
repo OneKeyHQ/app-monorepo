@@ -22,13 +22,18 @@ test "$effective_urls" = "$effective_url"$'\n.'
 test "$effective_url" = "$push_url"
 
 read_pr_head() {
-  gh pr view "$pr_number" --repo "$pr_repo" --json headRepositoryOwner,headRepository,headRefName,headRefOid --jq \
-    '[.headRepositoryOwner.login + "/" + .headRepository.name, .headRefName, .headRefOid] | join(":")'
+  gh pr view "$pr_number" --repo "$pr_repo" --json state,headRepositoryOwner,headRepository,headRefName,headRefOid --jq \
+    '[.state, .headRepositoryOwner.login + "/" + .headRepository.name, .headRefName, .headRefOid] | join(":")'
 }
 
 before=$(read_pr_head)
-test "$before" = "$head_repo:$head_branch:$previous_sha"
+if [ "$before" != "OPEN:$head_repo:$head_branch:$previous_sha" ]; then
+  printf '%s\n' 'The PR must be open and still point to the verified pre-edit head.' >&2
+  exit 1
+fi
 # Address the verified remote explicitly so Git uses its configured transport.
 git push --no-follow-tags -- "$push_remote" "$validated_sha:$ref"
-after=$(read_pr_head)
-test "$after" = "$head_repo:$head_branch:$validated_sha"
+if ! after=$(read_pr_head) || [ "$after" != "OPEN:$head_repo:$head_branch:$validated_sha" ]; then
+  printf 'Pushed %s, but could not verify it as the open PR head. Stop before replying or resolving threads.\n' "$validated_sha" >&2
+  exit 1
+fi

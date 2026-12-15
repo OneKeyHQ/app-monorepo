@@ -16,6 +16,10 @@ infer those permissions from a request to publish a branch or open a PR.
 
 ### 1. Inspect the branch
 
+Complete the [shared release tool preflight](../1k-bundle-release/SKILL.md#release-tools-shared)
+before switching branches, editing or committing. Keep the target Git worktree as
+the current directory when invoking the pinned helpers.
+
 Check `git status --short --branch`, the index, unstaged changes and untracked
 files. Preserve unrelated work and follow the snapshot rules in the
 [commit workflow](../1k-dev-commands/references/git-workflow.md#committing-changes).
@@ -58,6 +62,11 @@ hunks in an isolated worktree and leave the original index intact.
 Validate the reviewed index using `yarn agent:check --profile commit` through
 the shared commit workflow, including snapshot isolation when required.
 Stop on failure. Commit only in the worktree whose index passed verification.
+For an isolated commit, record the original feature branch as `HEAD_BRANCH`
+before isolating the index and run Steps 6–8 from the validated worktree. If it
+was removed, reopen its retained commit in a detached worktree and verify the
+full SHA before continuing.
+
 As part of validation, record the full commit SHA as `expected_sha` and verify
 its tree and parent match the validated index and base commit. If the commit
 is already present, record its full SHA before reviewing it and use that SHA
@@ -82,7 +91,7 @@ can be passed to reuse it without updating it. Any additional affected PR stops
 the push. Stop on lookup, local state, push or remote SHA verification failures.
 
 ```bash
-bash .skillshare/skills/1k-bundle-release/scripts/publish-release-branch.sh \
+bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
   "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
   "$expected_sha" "$PUSH_URL" "${EXISTING_PR_URL:-}"
 ```

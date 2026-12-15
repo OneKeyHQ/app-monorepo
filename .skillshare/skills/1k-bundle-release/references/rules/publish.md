@@ -120,7 +120,7 @@ Review the release record at `expected_sha`. Stop if publication or the remote
 SHA verification fails.
 
 ```bash
-bash .skillshare/skills/1k-bundle-release/scripts/publish-release-branch.sh \
+bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
   "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$release_branch_name" "$PUSH_REMOTE" "$PUBLISH_MODE" \
   "$expected_sha" "$PUSH_URL" &&
   gh pr create \

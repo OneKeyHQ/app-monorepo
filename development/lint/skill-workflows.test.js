@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 
 const root = path.resolve(__dirname, '../..');
+const releaseTools = '.skillshare/skills/1k-bundle-release/scripts';
 
 function read(file) {
   return fs.readFileSync(path.join(root, file), 'utf8');
@@ -54,7 +55,10 @@ exec "$WORKFLOW_NODE" "$WORKFLOW_FIXTURE/commands.cjs" "\${0##*/}" "$@"
       fs.appendFileSync(log, JSON.stringify([tool, cmd, ...args]) + '\\n');
       if (tool === 'gh' && cmd === 'pr') {
         const afterPush = previous.includes('["git","push",');
-        process.stdout.write(afterPush ? fixture.after : fixture.before);
+        if (!args.includes('state,headRepositoryOwner,headRepository,headRefName,headRefOid')) process.exit(96);
+        const response = afterPush ? fixture.after : fixture.before;
+        if (response === null) process.exit(7);
+        process.stdout.write(response);
         if (!afterPush && fixture.advancedLocalHead) {
           fs.writeFileSync(process.env.WORKFLOW_FIXTURE + '/head', fixture.advancedLocalHead);
         }
@@ -140,6 +144,19 @@ describe('repository skill workflow invariants', () => {
     expect(verification).toMatch(
       /require passing targeted tests before reporting completion/,
     );
+    const selfTesting = skill('retrospective', 'references/self-testing.md');
+    for (const guide of [verification, selfTesting]) {
+      expect(guide).toMatch(
+        /before reporting non-trivial code changes complete/i,
+      );
+      expect(guide).toMatch(/passing applicable lint and TypeScript checks/);
+      expect(guide).toMatch(/including unstaged and new files/);
+      expect(guide).toMatch(/when auto-fixes are prohibited/i);
+      expect(guide).toMatch(/read-only/i);
+      expect(guide).toMatch(/verification gap/i);
+    }
+    expect(selfTesting).toContain('For fixes, reproduce the original bug');
+    expect(selfTesting).toContain('repository gates');
   });
 
   it('keeps 1k-create-pr from merging or updating the branch', () => {
@@ -169,6 +186,11 @@ describe('repository skill workflow invariants', () => {
       'Recreate the snapshot and rerun validation whenever',
       'still match the validated snapshot',
       'git commit',
+      'from the worktree whose `HEAD`',
+      '"$RELEASE_TOOLS_DIR/publish-release-branch.sh"',
+      '"$HEAD_BRANCH"',
+      '"$expected_sha"',
+      'only after its remote SHA',
     ]);
     expect(read('.claude/commands/1k-commit.md')).toContain(
       'yarn agent:check --profile commit',
@@ -217,7 +239,7 @@ describe('repository skill workflow invariants', () => {
       'git diff "$BASE_REF"...HEAD',
       'git log --oneline "$BASE_REF"..HEAD',
       'including other base branches',
-      'scripts/publish-release-branch.sh \\',
+      '"$RELEASE_TOOLS_DIR/publish-release-branch.sh" \\',
       '"$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE"',
       '"$expected_sha" "$PUSH_URL"',
       'use `owner:branch` for a fork',
@@ -228,7 +250,7 @@ describe('repository skill workflow invariants', () => {
       'expected_sha=$(git rev-parse --verify HEAD)',
       'git merge-base --is-ancestor "$BASE_REF" "$expected_sha"',
       '`PUBLISH_MODE=push` for an unpublished or ahead branch only with authorization',
-      'scripts/publish-release-branch.sh \\',
+      '"$RELEASE_TOOLS_DIR/publish-release-branch.sh" \\',
       '"$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$current_branch" "$PUSH_REMOTE" "$PUBLISH_MODE"',
       '"$expected_sha" "$PUSH_URL"',
       'qualified as `owner:branch` for a fork',
@@ -253,7 +275,15 @@ describe('repository skill workflow invariants', () => {
     );
     const commands = {
       checkout: [fetchRelease, 'git checkout -b <branch-name> "$BASE_REF"'],
-      prepare: [fetchRelease, 'git log --oneline "HEAD..$BASE_REF"'],
+      prepare: [
+        fetchRelease,
+        'BASE_SHA=$(git rev-parse --verify "$BASE_REF^{commit}")',
+        'prepare-release-branch.sh" check "$RELEASE_BRANCH" "$BASE_SHA"',
+        '## Step 2: Write to .env.version',
+        'APPROVED_BLOB=$(git hash-object',
+        'Do NOT proceed without explicit user confirmation.',
+        'prepare-release-branch.sh" publish "$RELEASE_BRANCH"',
+      ],
       pr: [
         fetchRelease,
         'git merge-base --is-ancestor "$BASE_REF" "$expected_sha"',
@@ -299,6 +329,39 @@ describe('repository skill workflow invariants', () => {
         /\bgit (?:fetch|push).*origin\b|\bgit (?:log|diff|show|cherry|merge-base).*origin\//,
       );
     }
+    expect(skill('bundle-release', 'references/rules/prepare.md')).not.toMatch(
+      /git (?:switch|checkout|push)\b/,
+    );
+  });
+
+  it('resolves pinned helpers before switching branches or committing', () => {
+    const bundle = skill('bundle-release');
+    expectOrderedTokens(bundle, [
+      'trusted bundle-release skill installation pinned to a',
+      'independent of the target checkout',
+      'Stop if',
+      'test -r "$RELEASE_TOOLS_DIR/resolve-release-branch.sh"',
+      'test -r "$RELEASE_TOOLS_DIR/publish-release-branch.sh"',
+      'bash "$RELEASE_TOOLS_DIR/resolve-release-branch.sh"',
+    ]);
+    for (const [name, mutation] of [
+      ['checkout', 'git checkout -b'],
+      ['pr', '"$RELEASE_TOOLS_DIR/publish-release-branch.sh"'],
+      ['publish', 'git checkout -b'],
+      ['sync', 'git checkout -b'],
+    ]) {
+      const guide = skill('bundle-release', `references/rules/${name}.md`);
+      expectOrderedTokens(guide, [
+        '#release-branch-detection-shared',
+        mutation,
+      ]);
+      expect(guide).not.toContain('bash .skillshare/');
+    }
+    expectOrderedTokens(skill('create-pr'), [
+      '#release-tools-shared',
+      'git switch -c',
+      '"$RELEASE_TOOLS_DIR/publish-release-branch.sh"',
+    ]);
   });
 
   it.each([
@@ -337,7 +400,8 @@ describe('offline PR workflow verification', () => {
   const branch = 'feat/work';
   const previous = 'a'.repeat(40);
   const validated = 'b'.repeat(40);
-  const head = (repo, sha) => `${repo}:${branch}:${sha}`;
+  const head = (repo, sha, state = 'OPEN') =>
+    `${state}:${repo}:${branch}:${sha}`;
   const sshAlias = 'git@github-work:fork/app.git';
   const https = 'https://github.com/fork/app.git';
 
@@ -422,6 +486,46 @@ describe('offline PR workflow verification', () => {
       1,
       false,
     ],
+    ...['CLOSED', 'MERGED', ''].map((state) => [
+      `PR state ${state || 'missing'} with the same head`,
+      'fork',
+      sshAlias,
+      [sshAlias],
+      head(headRepo, previous, state),
+      head(headRepo, validated),
+      1,
+      false,
+    ]),
+    [
+      'PR query failed',
+      'fork',
+      sshAlias,
+      [sshAlias],
+      null,
+      head(headRepo, validated),
+      7,
+      false,
+    ],
+    [
+      'PR closed after the push',
+      'fork',
+      sshAlias,
+      [sshAlias],
+      head(headRepo, previous),
+      head(headRepo, validated, 'CLOSED'),
+      1,
+      true,
+    ],
+    [
+      'PR query failed after the push',
+      'fork',
+      sshAlias,
+      [sshAlias],
+      head(headRepo, previous),
+      null,
+      1,
+      true,
+    ],
     [
       'published SHA could not be verified',
       'fork',
@@ -464,6 +568,8 @@ describe('offline PR workflow verification', () => {
           'push',
           'pr',
         ]);
+        if (status !== 0)
+          expect(result.stderr).toContain(`Pushed ${validated}`);
       }
     },
   );
@@ -773,6 +879,15 @@ describe('commit validation scope with an isolated index fixture', () => {
     }
   }
 
+  const fixtureIdentity = {
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Snapshot Fixture',
+    GIT_AUTHOR_EMAIL: 'fixture@example.test',
+    GIT_COMMITTER_NAME: 'Snapshot Fixture',
+    GIT_COMMITTER_EMAIL: 'fixture@example.test',
+  };
+
   function createIndexFixture(directory, baseFiles) {
     const worktree = path.join(directory, 'original');
     fs.mkdirSync(worktree);
@@ -782,12 +897,7 @@ describe('commit validation scope with an isolated index fixture', () => {
         input,
         env: {
           PATH: process.env.PATH,
-          GIT_CONFIG_GLOBAL: '/dev/null',
-          GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'Snapshot Fixture',
-          GIT_AUTHOR_EMAIL: 'fixture@example.test',
-          GIT_COMMITTER_NAME: 'Snapshot Fixture',
-          GIT_COMMITTER_EMAIL: 'fixture@example.test',
+          ...fixtureIdentity,
         },
       });
     const original = (args, input) => git(worktree, args, input);
@@ -825,6 +935,251 @@ describe('commit validation scope with an isolated index fixture', () => {
     };
   }
 
+  function localReleaseFixture(directory) {
+    const tools = path.join(directory, 'pinned tool installation');
+    const bin = path.join(directory, 'offline-bin');
+    const log = path.join(directory, 'pushed');
+    fs.cpSync(path.join(root, releaseTools), tools, { recursive: true });
+    fs.mkdirSync(bin);
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      '#!/bin/sh\n[ "$1" = api ] && [ "$3" = GET ]\n',
+      { mode: 0o700 },
+    );
+    fs.writeFileSync(
+      path.join(bin, 'git'),
+      `#!/bin/bash
+test "$PWD" = "$FIXTURE_TARGET" || exit 98
+if [ "$1" = push ]; then
+  printf '%s\\n' "\${@: -1}" >> "$FIXTURE_PUSH_LOG"
+fi
+if [ -n "$FIXTURE_MOVE_HEAD" ] && [[ "$*" == 'rev-parse --verify refs/heads/release/v'*'^{commit}' ]]; then
+  /usr/bin/git "$@" && /usr/bin/git switch --quiet --detach "$FIXTURE_MOVE_HEAD"
+else
+  exec /usr/bin/git "$@"
+fi
+`,
+      { mode: 0o700 },
+    );
+    return {
+      tools,
+      pushed: () =>
+        fs.existsSync(log)
+          ? fs.readFileSync(log, 'utf8').trim().split('\n')
+          : [],
+      run(script, cwd, args, moveHead = '') {
+        const result = spawnSync(
+          '/bin/bash',
+          [path.join(tools, script), ...args],
+          {
+            cwd,
+            encoding: 'utf8',
+            env: {
+              PATH: `${bin}:/usr/bin:/bin`,
+              ...fixtureIdentity,
+              FIXTURE_TARGET: fs.realpathSync(cwd),
+              FIXTURE_PUSH_LOG: log,
+              FIXTURE_MOVE_HEAD: moveHead,
+            },
+          },
+        );
+        if (result.error) throw result.error;
+        return result;
+      },
+    };
+  }
+
+  const release = 'release/v6.12.0';
+  const envVersion = 'VERSION=6.12.0\n\n# Keep the final blank line.\n\n';
+  const buildNumber = '2026031801';
+  const preparedEnv = envVersion.replace(
+    '# Keep',
+    `BUILD_NUMBER=${buildNumber}\n# Keep`,
+  );
+
+  function preparedReleaseFixture(directory) {
+    const local = createIndexFixture(directory, {
+      'caller.ts': 'export {};\n',
+      '.env.version': envVersion,
+    });
+    const { git } = local;
+    git(['switch', '--quiet', '-c', release]);
+    const remote = path.join(directory, 'release.git');
+    git(['clone', '--quiet', '--bare', '.', remote]);
+    git(['remote', 'add', 'upstream', remote]);
+    const base = git(['rev-parse', 'HEAD']).toString().trim();
+    return { ...local, remote, base, ...localReleaseFixture(directory) };
+  }
+
+  it.each([
+    'wrong branch at the same SHA',
+    'detached HEAD',
+    'ahead',
+    'behind',
+    'diverged',
+    'dirty',
+  ])('stops prepare before editing on %s', (scenario) => {
+    temporaryDirectory('onekey-prepare-gate-', (directory) => {
+      const { git, worktree, base, run, pushed } =
+        preparedReleaseFixture(directory);
+      let fetched = base;
+      if (scenario === 'wrong branch at the same SHA')
+        git(['switch', '--quiet', '-c', 'feat/declined-switch']);
+      if (scenario === 'detached HEAD')
+        git(['switch', '--quiet', '--detach', base]);
+      if (scenario === 'dirty')
+        writeFiles(worktree, { 'untracked.txt': 'unreviewed\n' });
+      if (['ahead', 'behind', 'diverged'].includes(scenario)) {
+        git(['commit', '--quiet', '--allow-empty', '-m', 'Local change']);
+        const local = git(['rev-parse', 'HEAD']).toString().trim();
+        if (scenario === 'behind') {
+          fetched = local;
+          git(['reset', '--hard', base]);
+        } else if (scenario === 'diverged') {
+          const tree = git(['rev-parse', `${base}^{tree}`])
+            .toString()
+            .trim();
+          fetched = git([
+            'commit-tree',
+            tree,
+            '-p',
+            base,
+            '-m',
+            'Remote change',
+          ])
+            .toString()
+            .trim();
+        }
+      }
+      const originalBranch = git(['branch', '--show-current']);
+      expect(
+        run('prepare-release-branch.sh', worktree, ['check', release, fetched])
+          .status,
+      ).not.toBe(0);
+      expect(git(['branch', '--show-current'])).toEqual(originalBranch);
+      expect(fs.readFileSync(path.join(worktree, '.env.version'), 'utf8')).toBe(
+        envVersion,
+      );
+      expect(pushed()).toEqual([]);
+    });
+  });
+
+  it.each([
+    ['failed commit', 'exit 1', false, false],
+    [
+      'commit hook adds an extra file',
+      'printf changed > unexpected.txt\ngit add -- unexpected.txt',
+      false,
+      false,
+    ],
+    ['approved file also changes VERSION', '', false, false],
+    ['validated release commit', '', true, false],
+    ['HEAD moves after recording the release commit', '', true, true],
+  ])(
+    'publishes only the approved build-number commit for %s',
+    (scenario, hook, success, moveHead) => {
+      temporaryDirectory('onekey-prepare-publish-', (directory) => {
+        const { git, worktree, remote, base, run, pushed } =
+          preparedReleaseFixture(directory);
+        expect(
+          run('prepare-release-branch.sh', worktree, ['check', release, base])
+            .status,
+        ).toBe(0);
+        const content = scenario.includes('VERSION')
+          ? preparedEnv.replace('6.12.0', '6.12.1')
+          : preparedEnv;
+        writeFiles(worktree, { '.env.version': content });
+        const blob = git(['hash-object', '.env.version']).toString().trim();
+        if (hook)
+          fs.writeFileSync(
+            path.join(worktree, '.git/hooks/pre-commit'),
+            `#!/bin/sh\n${hook}\n`,
+            { mode: 0o700 },
+          );
+        const result = run(
+          'prepare-release-branch.sh',
+          worktree,
+          ['publish', release, base, buildNumber, blob, 'upstream', remote],
+          moveHead ? base : '',
+        );
+        expect(result.status === 0).toBe(success);
+        const remoteSha = git([
+          'ls-remote',
+          '--heads',
+          remote,
+          `refs/heads/${release}`,
+        ])
+          .toString()
+          .split('\t')[0];
+        if (!success) {
+          expect(pushed()).toEqual([]);
+          expect(remoteSha).toBe(base);
+          return;
+        }
+        expect(pushed()).toEqual([`${remoteSha}:refs/heads/${release}`]);
+        expect(
+          git(['show', '-s', '--format=%P', remoteSha]).toString().trim(),
+        ).toBe(base);
+        expect(git(['show', `${remoteSha}:.env.version`]).toString()).toBe(
+          preparedEnv,
+        );
+        if (moveHead)
+          expect(git(['rev-parse', 'HEAD']).toString().trim()).toBe(base);
+      });
+    },
+  );
+
+  it.each([
+    ['bundle pr', release],
+    ['bundle publish', release],
+    ['bundle sync', 'x'],
+    ['create-pr', 'x'],
+  ])(
+    'uses pinned helpers after checking out old history for %s',
+    (workflow, prBase) => {
+      temporaryDirectory('onekey-pinned-tools-', (directory) => {
+        const { base, git, pushed, remote, run, tools, worktree } =
+          preparedReleaseFixture(directory);
+        git(['switch', '--quiet', '-c', 'feat/pre-checkout']);
+        expect(
+          run('resolve-release-branch.sh', worktree, [
+            'upstream',
+            release,
+          ]).stdout.trim(),
+        ).toBe(release);
+        git(['switch', '--quiet', release]);
+        expect(fs.existsSync(path.join(worktree, releaseTools))).toBe(false);
+        expect(
+          run('resolve-release-branch.sh', worktree, [
+            'upstream',
+          ]).stdout.trim(),
+        ).toBe(release);
+        const branch = `reviewed/${workflow.replace(' ', '-')}`;
+        git(['switch', '--quiet', '-c', branch]);
+        const args = [
+          'upstream/app',
+          prBase,
+          'upstream/app',
+          branch,
+          'upstream',
+          'push',
+          base,
+          remote,
+        ];
+        expect(run('publish-release-branch.sh', worktree, args).status).toBe(0);
+        expect(pushed()).toEqual([`${base}:refs/heads/${branch}`]);
+        fs.unlinkSync(path.join(tools, 'publish-release-branch.sh'));
+        expect(
+          run('publish-release-branch.sh', worktree, args).status,
+        ).not.toBe(0);
+        expect(pushed()).toHaveLength(1);
+        expect(git(['rev-list', '--count', 'HEAD']).toString().trim()).toBe(
+          '1',
+        );
+      });
+    },
+  );
+
   function typeCheck(directory) {
     // This compilation is limited to the synthetic repository's caller and dependency.
     const result = spawnSync(
@@ -859,7 +1214,7 @@ describe('commit validation scope with an isolated index fixture', () => {
         'caller.ts': caller,
         'dependency.ts': updatedDependency,
       });
-      const release = 'release/v6.12.0';
+      const branchName = 'release/v6.12.0';
       const fork = path.join(directory, 'fork');
       const local = path.join(directory, 'local');
       const nonFork = path.join(directory, 'non-fork');
@@ -867,17 +1222,17 @@ describe('commit validation scope with an isolated index fixture', () => {
       git(['clone', '--quiet', upstream, fork]);
       gitIn(fork, ['branch', 'x']);
       git(['clone', '--quiet', fork, local]);
-      gitIn(local, ['branch', release]);
+      gitIn(local, ['branch', branchName]);
       writeFiles(upstream, { 'RELEASES.json': '[{"seq":1}]\n' });
       git(['add', '--', 'RELEASES.json']);
       git(['commit', '--quiet', '-m', 'Verified upstream release']);
-      git(['branch', release]);
+      git(['branch', branchName]);
       const releaseSha = git(['rev-parse', 'HEAD']).toString().trim();
       git(['clone', '--quiet', upstream, nonFork]);
-      gitIn(nonFork, ['branch', release, 'refs/remotes/origin/x']);
+      gitIn(nonFork, ['branch', branchName, 'refs/remotes/origin/x']);
 
       const verify = (checkout, remote, config = []) => {
-        const baseRef = `refs/remotes/${remote}/${release}`;
+        const baseRef = `refs/remotes/${remote}/${branchName}`;
         const xRef = `refs/remotes/${remote}/x`;
         const localGit = (...args) => gitIn(checkout, args).toString().trim();
         localGit(
@@ -886,11 +1241,11 @@ describe('commit validation scope with an isolated index fixture', () => {
           '--quiet',
           '--',
           remote,
-          `refs/heads/${release}:${baseRef}`,
+          `refs/heads/${branchName}:${baseRef}`,
           `refs/heads/x:${xRef}`,
         );
         expect(localGit('rev-parse', baseRef)).toBe(releaseSha);
-        expect(localGit('rev-parse', `refs/heads/${release}`)).not.toBe(
+        expect(localGit('rev-parse', `refs/heads/${branchName}`)).not.toBe(
           releaseSha,
         );
         expect(localGit('show', `${baseRef}:RELEASES.json`)).toBe(
@@ -907,10 +1262,10 @@ describe('commit validation scope with an isolated index fixture', () => {
       };
 
       const upstreamConfig = ['-c', `remote.upstream.url=${upstream}`];
-      expect(gitIn(fork, ['branch', '--list', release]).toString()).toBe('');
+      expect(gitIn(fork, ['branch', '--list', branchName]).toString()).toBe('');
       verify(local, 'upstream', upstreamConfig);
-      gitIn(fork, ['branch', release]);
-      expect(gitIn(fork, ['rev-parse', release]).toString().trim()).not.toBe(
+      gitIn(fork, ['branch', branchName]);
+      expect(gitIn(fork, ['rev-parse', branchName]).toString().trim()).not.toBe(
         releaseSha,
       );
       verify(local, 'upstream', upstreamConfig);
@@ -1081,6 +1436,12 @@ describe('commit validation scope with an isolated index fixture', () => {
 
       const validatedSnapshot = snapshot('selected-only', selectedPatch);
       expectPassingTypeCheck(validatedSnapshot);
+      const originalSha = git(['rev-parse', 'HEAD']).toString().trim();
+      const branch = git(['branch', '--show-current']).toString().trim();
+      const ref = `refs/heads/${branch}`;
+      const remote = path.join(directory, 'publish.git');
+      git(['clone', '--quiet', '--bare', '.', remote]);
+      git(['remote', 'add', 'publish', remote]);
       gitIn(validatedSnapshot, [
         'commit',
         '--quiet',
@@ -1101,6 +1462,49 @@ describe('commit validation scope with an isolated index fixture', () => {
           .toString()
           .trim(),
       ).toBe('caller.ts');
+      const expectedSha = gitIn(validatedSnapshot, ['rev-parse', 'HEAD'])
+        .toString()
+        .trim();
+      const { run, pushed } = localReleaseFixture(directory);
+      const publish = (cwd, sha) =>
+        run('publish-release-branch.sh', cwd, [
+          'upstream/app',
+          'x',
+          'fork/app',
+          branch,
+          'publish',
+          'push',
+          sha,
+          remote,
+        ]);
+      expect(publish(worktree, expectedSha).status).not.toBe(0);
+      expect(publish(validatedSnapshot, originalSha).status).not.toBe(0);
+      expect(pushed()).toHaveLength(0);
+      expect(publish(validatedSnapshot, expectedSha).status).toBe(0);
+      expect(pushed()).toEqual([`${expectedSha}:${ref}`]);
+      expect(git(['ls-remote', '--heads', remote, ref]).toString().trim()).toBe(
+        `${expectedSha}\t${ref}`,
+      );
+      expect(git(['rev-parse', 'HEAD']).toString().trim()).toBe(originalSha);
+
+      // An independent remote update cannot be overwritten by the isolated commit.
+      const tree = git(['rev-parse', 'HEAD^{tree}']).toString().trim();
+      const diverged = git([
+        'commit-tree',
+        tree,
+        '-p',
+        originalSha,
+        '-m',
+        'Remote divergence',
+      ])
+        .toString()
+        .trim();
+      gitIn(remote, ['fetch', '--quiet', worktree, diverged]);
+      gitIn(remote, ['update-ref', ref, diverged, expectedSha]);
+      expect(publish(validatedSnapshot, expectedSha).status).not.toBe(0);
+      expect(git(['ls-remote', '--heads', remote, ref]).toString().trim()).toBe(
+        `${diverged}\t${ref}`,
+      );
       expect(git(['status', '--porcelain'])).toEqual(originalStatus);
       expect(git(patchArgs)).toEqual(originalPatch);
       expect(git(['diff', '--binary'])).toEqual(originalDiff);

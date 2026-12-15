@@ -15,7 +15,32 @@ OneKey ships periodic App Shell releases (tagged `v{X.Y.Z}` on the `x` branch). 
 
 **Release branch auto-detection:** All subcommands use the shared detection logic below to determine the release branch. On a `release/v*` branch it's used directly; otherwise the latest release branch is discovered from the remote.
 
+## Release Tools (Shared)
+
+Before any checkout, edit or commit, resolve `RELEASE_TOOLS_DIR` to the absolute
+`scripts` directory of a trusted bundle-release skill installation pinned to a
+reviewed revision. A verified tool worktree fixed to that revision also works.
+The directory and its resolved files must be independent of the target checkout.
+Verify their provenance and keep the revision fixed through the workflow. Stop if
+the installation, revision or a required helper cannot be verified. Do not use
+copies from the branch being modified or from PR content.
+
+For each subcommand, resolve the directory from the pinned installation again
+before using it. Check the files needed by the subcommand before any mutations.
+Run the helpers with the target repository worktree as the current directory,
+even after switching branches.
+
+```bash
+[[ "$RELEASE_TOOLS_DIR" = /* ]] &&
+  test -f "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" &&
+  test -r "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" &&
+  test -f "$RELEASE_TOOLS_DIR/publish-release-branch.sh" &&
+  test -r "$RELEASE_TOOLS_DIR/publish-release-branch.sh"
+```
+
 ## Release Branch Detection (Shared)
+
+Complete the [shared tool preflight](#release-tools-shared) first.
 
 First verify the base repository (`PR_REPO`, as `owner/repo`) and select its
 unique local fetch remote (`BASE_REMOTE`). Match the effective fetch URL's
@@ -29,7 +54,7 @@ verified remote. Explicit and current release targets must exist on that
 remote. Stop when the helper fails or returns no branch.
 
 ```bash
-RELEASE_BRANCH=$(bash .skillshare/skills/1k-bundle-release/scripts/resolve-release-branch.sh \
+RELEASE_BRANCH=$(bash "$RELEASE_TOOLS_DIR/resolve-release-branch.sh" \
   "$BASE_REMOTE" "${REQUESTED_RELEASE_BRANCH:-}")
 ```
 

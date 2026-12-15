@@ -65,7 +65,7 @@ another open PR in `PR_REPO` would receive the commits. Updating an existing PR
 requires separate authorization. Stop if the lookup or push fails.
 
 ```bash
-bash .skillshare/skills/1k-bundle-release/scripts/publish-release-branch.sh \
+bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
   "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$current_branch" "$PUSH_REMOTE" "$PUBLISH_MODE" \
   "$expected_sha" "$PUSH_URL"
 ```

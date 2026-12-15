@@ -23,7 +23,7 @@ const path = require('node:path');
 const { DIMENSIONS, selectTriggeredRules } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
-const REVIEW_EVIDENCE_VERSION = 10;
+const REVIEW_EVIDENCE_VERSION = 12;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -100,8 +100,10 @@ const LOG_CHANNEL_RE =
   /\b(?:console\.\w+|logger\.\w+|defaultLogger\.\w+|OneKeyLog\.\w+|Sentry\.\w+|LogToServer|trackEvent)\b/i;
 const SENSITIVE_FIELD_RE =
   /\b(?:mnemonic|seed|privateKey|secret|password|pin|xpub|accessToken|refreshToken|balance|address|entropy|passphrase)\b/i;
+const NATIVE_EMPTY_CATCH_RE =
+  /(?<![\w.])catch\s*(?:\([^)]*\)|[\w.:]+)?\s*\{\s*\}/g;
 const SILENT_CATCH_RE =
-  /catch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\(\s*\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null)\s*\)/g;
+  /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\(\s*(?:\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null)|function\s*\([^)]*\)\s*\{\s*\})\s*\)/g;
 const ASYNC_ERROR_RE = /\btry\s*\{|\.catch\s*\(|\bthrow\s+new\s+Error\b/;
 const UI_THROW_RE = /\bthrow\s+new\s+(?:Error|TypeError|RangeError)\b/;
 const EXPO_WRAPPER_RE = /\bfrom\s+['"]expo-[a-z0-9-]+['"]/;
@@ -763,7 +765,12 @@ const CONTROL_PAREN_RE = /^(?:if|for|while|with|switch|catch)$/;
 const BLOCK_PREFIX_RE = /^(?:;|else|do|try|finally|catch)?$/;
 const DECLARATION_PREFIX_RE = /^(?:async|export|default|declare|abstract)$/;
 
-function createDiffLexer(isJsx, classicScript = false) {
+function createDiffLexer(
+  isJsx,
+  classicScript = false,
+  templates = null,
+  preserveColumns = false,
+) {
   const state = {
     block: null,
     quote: null,
@@ -771,8 +778,22 @@ function createDiffLexer(isJsx, classicScript = false) {
     declarationPrefix: false,
     scopes: [{ statements: true }],
     templates: [],
+    preserveColumns,
   };
-  return (text) => scanDiffLine(text, state, isJsx, classicScript);
+  let line = 0;
+  let offset = 0;
+  return (text) => {
+    line += 1;
+    const syntax = scanDiffLine(
+      text,
+      state,
+      isJsx,
+      classicScript,
+      templates && { templates, line, offset },
+    );
+    offset += text.length + 1;
+    return syntax;
+  };
 }
 
 function matchDiffToken(text, offset, previous, isJsx) {
@@ -854,7 +875,7 @@ function updateDiffScope(state, token, literal, startsLine) {
   }
 }
 
-function scanDiffLine(text, state, isJsx, classicScript) {
+function scanDiffLine(text, state, isJsx, classicScript, trace) {
   const templateBoundary = /(?:\\.|[^\\\x60$]|\$(?!\{))*(\x60|\$\{)/y;
   const quoteBoundary = {
     '"': /(?:\\.|[^"\\])*("|\\$)?/y,
@@ -869,6 +890,7 @@ function scanDiffLine(text, state, isJsx, classicScript) {
       const end = text.indexOf('*/', offset);
       hasComment = true;
       if (end === -1) break;
+      const commentStart = offset;
       offset = end + 2;
       if (state.block === 'jsx') {
         const closing = text.slice(offset).match(/^\s*\}/)?.[0];
@@ -878,6 +900,9 @@ function scanDiffLine(text, state, isJsx, classicScript) {
             state.templates.at(-1).scope = null;
         }
       }
+      if (trace || state.preserveColumns)
+        code += ' '.repeat(offset - commentStart);
+      if (state.preserveColumns) snippet += ' '.repeat(offset - commentStart);
       state.block = null;
     }
 
@@ -909,8 +934,13 @@ function scanDiffLine(text, state, isJsx, classicScript) {
       offset = templateBoundary.lastIndex;
       if (boundary[1] === '`') {
         state.templates.pop();
+        if (trace && template.start !== undefined) {
+          template.end = trace.offset + offset;
+          trace.templates.push(template);
+        }
         state.previous = 'literal';
       } else {
+        if (trace) template.hole = trace.offset + offset - 2;
         template.scope = { close: '}' };
         state.scopes.push(template.scope);
         state.previous = '';
@@ -937,14 +967,28 @@ function scanDiffLine(text, state, isJsx, classicScript) {
       if (token === '/*') {
         const jsxComment = isJsx && snippet.trim() === '{';
         state.block = jsxComment ? 'jsx' : 'plain';
-        snippet = jsxComment ? '' : `${snippet} `;
-        code = jsxComment ? '' : `${code} `;
+        if (state.preserveColumns) snippet += '  ';
+        else snippet = jsxComment ? '' : `${snippet} `;
+        if (trace || state.preserveColumns) code += '  ';
+        else code = jsxComment ? '' : `${code} `;
       } else {
         const startsLine = !code.trim();
         snippet += token;
-        if (token === '`') state.templates.push({ scope: null });
+        if (token === '`') {
+          state.templates.push({
+            scope: null,
+            ...(trace &&
+              !template && {
+                start: trace.offset + start,
+                line: trace.line,
+                holes: [],
+              }),
+          });
+        }
         if (token === "'" || token === '"') state.quote = token;
         if (token === '}' && template?.scope === state.scopes.at(-1)) {
+          if (template.holes)
+            template.holes.push([template.hole, trace.offset + offset]);
           template.scope = null;
           state.scopes.pop();
           code += ' ';
@@ -957,7 +1001,11 @@ function scanDiffLine(text, state, isJsx, classicScript) {
       }
     }
   }
-  return { only: hasComment && !code.trim(), snippet, code };
+  return {
+    only: hasComment && !code.trim(),
+    snippet: state.preserveColumns ? snippet.padEnd(text.length) : snippet,
+    code: state.preserveColumns ? code.padEnd(text.length) : code,
+  };
 }
 
 function parsePrDiff(diffText) {
@@ -1290,11 +1338,506 @@ function* inlineScriptSegments(source) {
   }
 }
 
-function* executableSegments(file, repoRoot, headSha) {
+const SCRIPT_SINK =
+  'injectedJavaScript(BeforeContentLoaded)?|injectJavaScript|executeJavaScript';
+const SCRIPT_VALUE_RE = /^([\s(]*)(#|[$\w]+)(?:\s*(\())?/;
+const SCRIPT_BINDING_RE =
+  /\b(export\s+)?const\s+([$\w]+)(?:\s*:\s*[$\w.]+)?\s*=\s*/g;
+const SCRIPT_FUNCTION_RE =
+  /\b(export\s+)?function\s+([$\w]+)\s*\(|\b(export\s+)?const\s+([$\w]+)\s*=\s*\(/g;
+
+function scriptStructure(source, file) {
+  const templates = [];
+  const scan = createDiffLexer(/\.[jt]sx$/i.test(file), false, templates);
+  const masked = source
+    .split('\n')
+    .map((line) => scan(line).code.padEnd(line.length))
+    .join('\n');
+  const parts = [];
+  let offset = 0;
+  for (const template of templates) {
+    const { start, end } = template;
+    parts.push(masked.slice(offset, start), '#'.padEnd(end - start));
+    offset = end;
+  }
+  parts.push(masked.slice(offset));
+  return { code: parts.join(''), templates, source, file };
+}
+
+function scriptDelimiters(code) {
+  const pairs = new Map();
+  const scopes = [];
+  const stack = [];
+  const closing = { '(': ')', '{': '}', '[': ']' };
+  for (const { 0: token, index } of code.matchAll(/[(){}[\]]/g)) {
+    if (Object.hasOwn(closing, token)) {
+      stack.push({ token, index });
+    } else if (closing[stack.at(-1)?.token] === token) {
+      const start = stack.pop().index;
+      pairs.set(start, index);
+      if (token === '}') scopes.push({ start, end: index });
+    }
+  }
+  return { pairs, scopes };
+}
+
+function scriptArguments(code, pairs, start, end) {
+  const args = [start];
+  const punctuation = /[,([{]/g;
+  punctuation.lastIndex = start;
+  for (
+    let match = punctuation.exec(code);
+    match && match.index < end;
+    match = punctuation.exec(code)
+  ) {
+    if (match[0] === ',') args.push(match.index + 1);
+    else punctuation.lastIndex = (pairs.get(match.index) ?? match.index) + 1;
+  }
+  return args;
+}
+
+// Trace the expression forms used at WebView call sites. Unknown expressions
+// and module specifiers do not provide evidence that a template is executed.
+function scriptDeclaration(code, pairs, match) {
+  const [, exportedFunction, functionName, exportedArrow, arrowName] = match;
+  const open = match.index + match[0].length - 1;
+  const close = pairs.get(open);
+  if (close === undefined) return null;
+  const header = code
+    .slice(close + 1)
+    .match(
+      functionName
+        ? /^\s*(?::\s*[$\w.]+\s*)?\{/
+        : /^\s*(?::\s*[$\w.]+\s*)?=>\s*/,
+    );
+  if (!header) return null;
+
+  const first = close + 1 + header[0].length;
+  const body = functionName ? first - 1 : first;
+  const block = code[body] === '{';
+  const end = pairs.get(body);
+  if (block && end === undefined) return null;
+  return {
+    index: match.index,
+    name: functionName ?? arrowName,
+    exported: Boolean(exportedFunction ?? exportedArrow),
+    open,
+    close,
+    body,
+    block,
+    end,
+  };
+}
+
+function scriptModule(structure) {
+  const { code, source } = structure;
+  const { pairs, scopes } = scriptDelimiters(code);
+  const bindings = new Map();
+  const bind = (name, index, binding) => {
+    const scope = scopes.find(({ start, end }) => start < index && index < end);
+    if (!bindings.has(name)) bindings.set(name, new Map());
+    bindings.get(name).set(scope, binding);
+  };
+  const valueAt = (name, point) => {
+    const values = bindings.get(name);
+    if (!values) return undefined;
+    const scope = scopes.find(
+      (range) => range.start < point && point < range.end && values.has(range),
+    );
+    return values.get(scope);
+  };
+
+  for (const match of code.matchAll(SCRIPT_BINDING_RE)) {
+    bind(match[2], match.index, {
+      value: match.index + match[0].length,
+      exported: Boolean(match[1]),
+    });
+  }
+  const declarations = [...code.matchAll(SCRIPT_FUNCTION_RE)]
+    .map((match) => scriptDeclaration(code, pairs, match))
+    .filter(Boolean);
+  const functionBodies = new Set([
+    ...declarations.filter(({ block }) => block).map(({ body }) => body),
+    ...[...code.matchAll(/=>\s*\{/g)].map(
+      (match) => match.index + match[0].length - 1,
+    ),
+  ]);
+  const functionScopes = scopes.filter(({ start }) =>
+    functionBodies.has(start),
+  );
+  for (const declaration of declarations) {
+    const { name, exported, open, close, body, block, end, index } =
+      declaration;
+    declaration.returns = [body];
+    bind(name, index, { declaration, exported });
+    if (block) {
+      declaration.returns = [
+        ...code
+          .slice(body + 1, end)
+          .matchAll(/(?<![\w$.])return\b[ \t]*(?=[#($\w])/g),
+      ]
+        .map((match) => body + 1 + match.index + match[0].length)
+        .filter(
+          (point) =>
+            functionScopes.find(
+              ({ start, end: stop }) => start < point && point < stop,
+            )?.start === body,
+        );
+      for (const [argument, start] of scriptArguments(
+        code,
+        pairs,
+        open + 1,
+        close,
+      ).entries()) {
+        const param = code
+          .slice(start, close)
+          .match(/^\s*([$\w]+)\s*(?:[:,=?]|$)/);
+        if (param)
+          bind(param[1], body + 1, { parameter: { declaration, argument } });
+      }
+    }
+  }
+
+  for (const match of code.matchAll(/\bimport\s+\{([^{}]+)\}\s+from\s+0/g)) {
+    const start = match.index + match[0].length - 1;
+    const specifier = source
+      .slice(start)
+      .match(/^['"](\.\.?\/[^'"\n]+)['"]/)?.[1];
+    if (specifier) {
+      for (const item of match[1].split(',')) {
+        const imported = item.match(/^\s*([$\w]+)(?:\s+as\s+([$\w]+))?\s*$/);
+        if (imported)
+          bind(imported[2] ?? imported[1], match.index, {
+            imported: imported[1],
+            specifier,
+          });
+      }
+    }
+  }
+  return { ...structure, pairs, valueAt };
+}
+
+function committedScriptConsumers(repoRoot, headSha) {
+  if (!repoRoot || !/^[a-f0-9]{40}$/.test(headSha)) return [];
+  try {
+    return execFileSync(
+      'git',
+      [
+        'grep',
+        '-l',
+        '-z',
+        '-E',
+        SCRIPT_SINK,
+        headSha,
+        '--',
+        '*.js',
+        '*.jsx',
+        '*.ts',
+        '*.tsx',
+        '*.mjs',
+        '*.cjs',
+        '*.mts',
+        '*.cts',
+      ],
+      {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    )
+      .split('\0')
+      .map((entry) => entry.slice(headSha.length + 1))
+      .filter(
+        (file) =>
+          validRelativePath(file) &&
+          !TEST_FILE_RE.test(file) &&
+          !GENERATED_DIFF_RE.test(file),
+      );
+  } catch {
+    return [];
+  }
+}
+
+function* wrapperArguments(module, { declaration, argument }) {
+  const { code, pairs, valueAt } = module;
+  for (const match of code.matchAll(/(?<![\w$.])([$\w]+)\s*\(/g)) {
+    const start = match.index + match[0].length;
+    const end = pairs.get(start - 1);
+    if (
+      match[1] === declaration.name &&
+      start - 1 !== declaration.open &&
+      end !== undefined &&
+      valueAt(match[1], match.index)?.declaration === declaration
+    ) {
+      const arg = scriptArguments(code, pairs, start, end)[argument];
+      if (arg !== undefined && arg < end) yield arg;
+    }
+  }
+}
+
+function importedScriptModule(modules, importer, specifier) {
+  const target = path.posix.normalize(
+    path.posix.join(path.posix.dirname(importer), specifier),
+  );
+  return ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx']
+    .map((suffix) => modules.get(target + suffix))
+    .find(Boolean);
+}
+
+function injectedTemplates(modules) {
+  const selected = new Map();
+  const visited = new Map();
+  const pending = [];
+  const follow = (module, offset) => {
+    if (!visited.has(module)) visited.set(module, new Set());
+    if (visited.get(module).has(offset)) return;
+    visited.get(module).add(offset);
+    pending.push([module, offset]);
+  };
+
+  const trace = (module, offset) => {
+    const { code, templates, valueAt } = module;
+    const expression = code.slice(offset);
+    const memo = expression.match(
+      /^\s*(?:React\.)?useMemo\s*\(\s*\(\s*\)\s*=>\s*(?:\{\s*return\s+)?/,
+    );
+    if (memo) {
+      follow(module, offset + memo[0].length);
+      return;
+    }
+    const value = SCRIPT_VALUE_RE.exec(expression);
+    if (!value) return;
+
+    const [, spacing, name, call] = value;
+    if (name === '#') {
+      const template = templates.find(
+        ({ start }) => start === offset + spacing.length,
+      );
+      if (template) {
+        if (!selected.has(module.file)) selected.set(module.file, new Set());
+        selected.get(module.file).add(template);
+      }
+      return;
+    }
+
+    let owner = module;
+    let binding = valueAt(name, offset);
+    if (binding?.specifier) {
+      owner = importedScriptModule(modules, module.file, binding.specifier);
+      binding = owner?.valueAt(binding.imported, -1);
+      if (!binding?.exported) return;
+    }
+    if (call && binding?.declaration) {
+      for (const next of binding.declaration.returns) follow(owner, next);
+    } else if (!call && binding?.value !== undefined) {
+      follow(owner, binding.value);
+    } else if (!call && binding?.parameter) {
+      for (const arg of wrapperArguments(module, binding.parameter))
+        follow(module, arg);
+    }
+  };
+
+  for (const module of modules.values()) {
+    for (const match of module.code.matchAll(
+      /\binjectedJavaScript(?:BeforeContentLoaded)?\s*=\s*\{|\.(?:injectJavaScript|executeJavaScript)\s*(?:\?\.)?\s*\(/g,
+    )) {
+      follow(module, match.index + match[0].length);
+    }
+  }
+  // Tracing a value can append its dependencies to this queue.
+  for (const [module, offset] of pending) trace(module, offset);
+  return selected;
+}
+
+function scriptTemplateScanner(files, repoRoot, headSha) {
+  const changed = new Map();
+  for (const file of files.filter(
+    ({ path: name, addedLines }) =>
+      JS_SOURCE_FILE_RE.test(name) && addedLines.length,
+  )) {
+    const lines = matchingHeadLines(file, repoRoot, headSha);
+    const prefix = lines ? null : diffHeadSegments(file).next().value;
+    const source =
+      lines?.join('\n') ?? (prefix?.line === 1 ? prefix.lines.join('\n') : '');
+    changed.set(file.path, { lines, source });
+  }
+  const modules = new Map();
+  if ([...changed.values()].some(({ source }) => source.includes('`'))) {
+    for (const [file, { source }] of changed) {
+      if (
+        source.includes('`') ||
+        /injectJavaScript|executeJavaScript|injectedJavaScript/.test(source)
+      ) {
+        modules.set(file, scriptModule(scriptStructure(source, file)));
+      }
+    }
+  }
+
+  // Search the pinned tree for consumers even when only an exported script changed.
+  const needsConsumers = [...modules.values()].some(
+    ({ code, templates }) =>
+      templates.length && /\bexport\s+(?:const|function)\b/.test(code),
+  );
+  if (needsConsumers) {
+    for (const file of committedScriptConsumers(repoRoot, headSha)) {
+      if (!modules.has(file)) {
+        try {
+          const source = readCommittedBlob(repoRoot, headSha, file)
+            .toString('utf8')
+            .replaceAll('\r\n', '\n');
+          modules.set(file, scriptModule(scriptStructure(source, file)));
+        } catch {
+          // Evidence is limited to available, size-bounded source blobs.
+        }
+      }
+    }
+  }
+  return { changed, selected: injectedTemplates(modules) };
+}
+
+function markInterpolatedLogs(lines, interpolations, startLine, addedLines) {
+  if (!interpolations.length) return;
+  const code = lines.map(({ code: text }) => text).join('\n');
+  const snippet = lines.map(({ snippet: text }) => text).join('\n');
+  const { pairs } = scriptDelimiters(code);
+  const calls = new RegExp(`${LOG_CHANNEL_RE.source}\\s*\\(`, 'gi');
+  let callLine = 0;
+  let previous = 0;
+  for (const match of code.matchAll(calls)) {
+    callLine += newlineCount(code.slice(previous, match.index));
+    previous = match.index;
+    const open = match.index + match[0].length - 1;
+    const close = pairs.get(open);
+    // The placeholder survives in the snippet for arguments, including quoted
+    // arguments. The lexer removes it from comments, even inside a call.
+    for (const { offset, firstLine, fieldLine } of interpolations) {
+      if (
+        close !== undefined &&
+        open < offset &&
+        offset < close &&
+        snippet[offset] === '0'
+      ) {
+        const anchor = [startLine + callLine, firstLine, fieldLine].find(
+          (line) => addedLines.has(line),
+        );
+        if (anchor !== undefined) {
+          lines[anchor - startLine].sensitiveInterpolation = true;
+          break;
+        }
+      }
+    }
+  }
+}
+
+function injectedScriptSyntax(script, gaps) {
+  const lines = script
+    .split('\n')
+    .map(createDiffLexer(false, true, null, true));
+  if (!gaps.length) return lines;
+
+  // Host expression newlines do not end a browser string or line comment.
+  // Restore them after lexing so evidence still uses the host source lines.
+  const restoreLines = (key) => {
+    const text = lines.map((syntax) => syntax[key]).join('\n');
+    const parts = [];
+    let start = 0;
+    for (const { end, newlines } of gaps) {
+      parts.push(text.slice(start, end), '\n'.repeat(newlines));
+      start = end;
+    }
+    parts.push(text.slice(start));
+    return parts.join('').split('\n');
+  };
+  const snippets = restoreLines('snippet');
+  return restoreLines('code').map((code, index) => ({
+    code,
+    snippet: snippets[index],
+    only: !code.trim() && !snippets[index].trim(),
+  }));
+}
+
+function* injectedScriptSegments(source, templates, addedLines) {
+  const unescapeTemplateText = (text) => text.replace(/\\([`$\\])/g, '$1');
+  for (const { start, end, line, holes } of templates) {
+    let cursor = start + 1;
+    let offset = 0;
+    let sourceLine = line;
+    const pieces = [];
+    const interpolations = [];
+    const gaps = [];
+    let restoredNewlines = 0;
+    for (const [from, to] of holes) {
+      const text = unescapeTemplateText(source.slice(cursor, from));
+      const expression = source.slice(from + 2, to - 1);
+      sourceLine += newlineCount(text);
+      const fieldLine = expression
+        .split('\n')
+        .map(createDiffLexer(false))
+        .findIndex(({ snippet }) => SENSITIVE_FIELD_RE.test(snippet));
+      if (fieldLine !== -1) {
+        interpolations.push({
+          offset: offset + text.length + restoredNewlines,
+          firstLine: sourceLine,
+          fieldLine: sourceLine + fieldLine,
+        });
+      }
+      pieces.push(text, '0');
+      offset += text.length + 1;
+      const newlines = newlineCount(expression);
+      if (newlines) gaps.push({ end: offset, newlines });
+      sourceLine += newlines;
+      restoredNewlines += newlines;
+      cursor = to;
+    }
+    pieces.push(unescapeTemplateText(source.slice(cursor, end - 1)));
+    const lines = injectedScriptSyntax(pieces.join(''), gaps);
+    markInterpolatedLogs(lines, interpolations, line, addedLines);
+    yield { line, lines };
+  }
+}
+
+function nativeSourceSyntax(source, nestedComments) {
+  const tokens =
+    /\/\*|\/\/[^\n]*|"""[\s\S]*?(?:"""|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?/g;
+  const commentTokens = nestedComments ? /\/\*|\*\//g : /\*\//g;
+  const blank = (text) => text.replace(/[^\n]/g, ' ');
+  let commentDepth = 0;
+  let offset = 0;
+  const snippet = [];
+  const code = [];
+  while (offset < source.length) {
+    const lexer = commentDepth ? commentTokens : tokens;
+    lexer.lastIndex = offset;
+    const match = lexer.exec(source);
+    const gap = source.slice(offset, match?.index ?? source.length);
+    snippet.push(commentDepth ? blank(gap) : gap);
+    code.push(snippet.at(-1));
+    if (!match) break;
+
+    const [token] = match;
+    const comment = commentDepth || token.startsWith('/');
+    if (token === '/*') commentDepth += 1;
+    if (token === '*/') commentDepth -= 1;
+    snippet.push(comment ? blank(token) : token);
+    code.push(comment ? blank(token) : `0${blank(token.slice(1))}`);
+    offset = lexer.lastIndex;
+  }
+  const snippets = snippet.join('').split('\n');
+  return code
+    .join('')
+    .split('\n')
+    .map((text, index) => ({
+      code: text,
+      snippet: snippets[index],
+      only: !text.trim(),
+    }));
+}
+
+function* executableSegments(file, repoRoot, headSha, scriptSource, templates) {
   if (JS_SOURCE_FILE_RE.test(file.path)) {
     if (!file.addedLines.length) return;
     // Diff hunks can start inside a template or block comment opened earlier.
-    const source = matchingHeadLines(file, repoRoot, headSha);
+    const source = scriptSource?.lines;
     if (source) {
       const scan = createDiffLexer(/\.[jt]sx$/i.test(file.path));
       yield { line: 1, lines: source.map(scan) };
@@ -1308,6 +1851,13 @@ function* executableSegments(file, repoRoot, headSha) {
         };
       }
     }
+    if (templates) {
+      yield* injectedScriptSegments(
+        scriptSource.source,
+        templates,
+        new Set(file.addedLines.map(({ line }) => line)),
+      );
+    }
   } else if (HTML_SOURCE_FILE_RE.test(file.path)) {
     const source = matchingHeadLines(file, repoRoot, headSha);
     // Without the blob, only a contiguous prefix has a known HTML parsing state.
@@ -1315,6 +1865,21 @@ function* executableSegments(file, repoRoot, headSha) {
     yield* inlineScriptSegments(
       source?.join('\n') ?? (prefix?.line === 1 ? prefix.lines.join('\n') : ''),
     );
+  } else if (NATIVE_SOURCE_FILE_RE.test(file.path) && file.addedLines.length) {
+    const source = matchingHeadLines(file, repoRoot, headSha);
+    const segments = source
+      ? [{ line: 1, lines: source }]
+      : diffHeadSegments(file);
+    for (const { line, lines } of segments) {
+      yield {
+        line,
+        lines: nativeSourceSyntax(
+          lines.join('\n'),
+          /\.(?:kt|swift)$/i.test(file.path),
+        ),
+        native: true,
+      };
+    }
   }
 }
 
@@ -1344,19 +1909,21 @@ function checkExecutableLines(
 ) {
   const addedLines = new Set(file.addedLines.map(({ line }) => line));
   const catchLines = new Set();
+  const consoleLines = new Map();
   const addedSyntax = new Map();
-  for (const { line, lines } of segments) {
+  for (const { line, lines, native = false } of segments) {
     const codeLines = lines.map((syntax, index) => {
       const currentLine = line + index;
       if (addedLines.has(currentLine)) {
         if (!addedSyntax.has(currentLine)) addedSyntax.set(currentLine, []);
         addedSyntax.get(currentLine).push(syntax);
-        if (!isScript && RAW_CONSOLE_RE.test(syntax.code)) {
-          rawConsoleHits.push({
-            file: file.path,
-            line: currentLine,
-            snippet: syntax.snippet.trim().slice(0, 120),
-          });
+        if (
+          !native &&
+          !isScript &&
+          RAW_CONSOLE_RE.test(syntax.code) &&
+          !consoleLines.has(currentLine)
+        ) {
+          consoleLines.set(currentLine, syntax.snippet.trim().slice(0, 120));
         }
       }
       return syntax.code;
@@ -1365,7 +1932,9 @@ function checkExecutableLines(
     const code = codeLines.join('\n');
     let offset = 0;
     let startLine = line;
-    for (const match of code.matchAll(SILENT_CATCH_RE)) {
+    for (const match of code.matchAll(
+      native ? NATIVE_EMPTY_CATCH_RE : SILENT_CATCH_RE,
+    )) {
       startLine += newlineCount(code.slice(offset, match.index));
       offset = match.index;
       const endLine = startLine + newlineCount(match[0]);
@@ -1376,6 +1945,11 @@ function checkExecutableLines(
         }
       }
     }
+  }
+  for (const [line, snippet] of [...consoleLines].toSorted(
+    ([a], [b]) => a - b,
+  )) {
+    rawConsoleHits.push({ file: file.path, line, snippet });
   }
   for (const line of catchLines)
     silentCatchHits.push({ file: file.path, line });
@@ -1454,6 +2028,12 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
   const fileSignals = new Map(
     FILE_SIGNAL_RULES.map(([signal]) => [signal, new Set()]),
   );
+  const headSha = prContext.headRefOid ?? prContext.headSha;
+  const { changed: scriptSources, selected } = scriptTemplateScanner(
+    productionFiles,
+    repoRoot,
+    headSha,
+  );
 
   for (const file of productionFiles) {
     const filePath = file.path;
@@ -1478,13 +2058,15 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
       deadStubFiles.push(filePath);
     }
 
-    if (isJsSource || isHtmlSource) {
+    if (isCodeSource || isHtmlSource) {
       checkExecutableLines(
         file,
         executableSegments(
           file,
           repoRoot,
-          prContext.headRefOid ?? prContext.headSha,
+          headSha,
+          scriptSources.get(filePath),
+          selected.get(filePath),
         ),
         hits,
         isScript,
@@ -1511,7 +2093,10 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
       if (
         (isCodeSource || isHtmlSource) &&
         (syntax
-          ? syntax.some(({ code, snippet }) => findSensitiveLog(code, snippet))
+          ? syntax.some(
+              ({ code, snippet, sensitiveInterpolation }) =>
+                sensitiveInterpolation || findSensitiveLog(code, snippet),
+            )
           : findSensitiveLog(text, text))
       ) {
         hits.sensitiveLogHits.push({

@@ -9,31 +9,24 @@ Prepares the release branch for bundle CI by writing `BUILD_NUMBER` to `.env.ver
 Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared)
 and retain `PR_REPO`, `BASE_REMOTE`, `BASE_REF` and `X_REF`.
 
-### 2. Working tree clean
+### 2. Pin the verified release baseline
+
+Check the pinned release tools first, including `prepare-release-branch.sh`.
+Fetch the release branch and record its full commit SHA as `BASE_SHA`.
 
 ```bash
-git status --porcelain
+test -f "$RELEASE_TOOLS_DIR/prepare-release-branch.sh" &&
+  test -r "$RELEASE_TOOLS_DIR/prepare-release-branch.sh" &&
+  git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF" &&
+  BASE_SHA=$(git rev-parse --verify "$BASE_REF^{commit}") &&
+  bash "$RELEASE_TOOLS_DIR/prepare-release-branch.sh" check "$RELEASE_BRANCH" "$BASE_SHA"
 ```
 
-Must be empty. If not, tell the user to commit or stash first.
-
-### 3. Fetch and compare the verified release
-
-```bash
-git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF"
-```
-
-Stop if the fetch fails. If the current branch is different, offer to switch
-to `RELEASE_BRANCH`. After confirmation, switch to the local release branch if
-it exists, or create it from `BASE_REF` with
-`git switch -c "$RELEASE_BRANCH" "$BASE_REF"`.
-
-```bash
-git log --oneline "HEAD..$BASE_REF"
-```
-
-If the verified release ref has new commits, warn the user and update from
-that ref before preparing the release.
+Stop if the worktree or index is dirty, HEAD is detached, the local branch name
+differs from `RELEASE_BRANCH`, or its tip differs from `BASE_SHA` in either
+direction. This command never switches branches or edits a file. If the owner
+declines switching, stop. After a separate authorized checkout or safe
+fast-forward, restart this preflight and pin the newly fetched SHA.
 
 ## Step 1: Get BUILD_NUMBER from user
 
@@ -65,13 +58,15 @@ After:
 VERSION=6.1.0
 
 BUILD_NUMBER=2026031801
-
 # Will auto add BUILD_NUMBER and BUNDLE_VERSION variable at CI job. Must give an empty line at end of this file.
 ```
 
 ## Step 3: Show diff and confirm
 
-Show the diff and target branch, then wait for user confirmation:
+Record the Git blob SHA of the edited file using
+`APPROVED_BLOB=$(git hash-object --path=.env.version -- .env.version)`.
+Show the corresponding diff and target branch, verify the blob still matches,
+then wait for user confirmation:
 
 ```
 === Prepare Bundle Release ===
@@ -89,13 +84,18 @@ Do NOT proceed without explicit user confirmation.
 
 ## Step 4: Commit and push
 
-Verify that the effective push remote `RELEASE_PUSH_REMOTE` points to the
-release repository `PR_REPO` before pushing the authorized release branch.
+Verify that the unique effective push URL `RELEASE_PUSH_URL` of
+`RELEASE_PUSH_REMOTE` points to `PR_REPO`, using the shared remote identity
+checks. After confirmation, the helper rechecks the branch, pinned baseline and
+approved file. It stages only the build number change, verifies the committed
+tree and sole parent against the approved index and baseline, and pushes the
+full verified commit SHA to the explicit release ref without force. It then
+checks that the remote ref matches. Stop on any failure and report whether a
+push occurred.
 
 ```bash
-git add .env.version
-git commit -m "chore: set BUILD_NUMBER=$BUILD_NUMBER for bundle release"
-git push -- "$RELEASE_PUSH_REMOTE" "HEAD:refs/heads/$RELEASE_BRANCH"
+bash "$RELEASE_TOOLS_DIR/prepare-release-branch.sh" publish "$RELEASE_BRANCH" \
+  "$BASE_SHA" "$BUILD_NUMBER" "$APPROVED_BLOB" "$RELEASE_PUSH_REMOTE" "$RELEASE_PUSH_URL"
 ```
 
 ## Step 5: Output

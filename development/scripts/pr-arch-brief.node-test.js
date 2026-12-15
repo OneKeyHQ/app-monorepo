@@ -323,8 +323,8 @@ test('gates JS/TS, native, and security line detectors by file type without doc/
   assert.equal(signals.rawConsoleHits.length, 2);
   assert.deepEqual(signals.sensitiveLogFiles, [tsFile, swiftFile, htmlFile]);
   assert.equal(signals.sensitiveLogHits.length, 3);
-  assert.deepEqual(signals.silentCatchFiles, [tsFile]);
-  assert.equal(signals.silentCatchHits.length, 1);
+  assert.deepEqual(signals.silentCatchFiles, [tsFile, javaFile]);
+  assert.equal(signals.silentCatchHits.length, 2);
   assert.deepEqual(signals.asyncErrorFiles, [tsFile]);
   assert.deepEqual(signals.uiThrowFiles, [tsFile]);
   assert.deepEqual(signals.expoOrThirdPartyWrapperFiles, [tsFile]);
@@ -378,14 +378,269 @@ test('checks only executable inline HTML scripts and reports their original line
   ]);
 });
 
-function commitScanFixture(t, file, source) {
+function commitScanFixture(t, file, source, consumers = {}) {
   const repoRoot = createFixtureRepo(t);
   const git = (args) =>
     execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
-  fs.writeFileSync(path.join(repoRoot, file), `${source.join('\n')}\n`);
-  git(['add', '--', file]);
+  const sources = { ...consumers, [file]: source };
+  for (const [name, lines] of Object.entries(sources)) {
+    fs.writeFileSync(path.join(repoRoot, name), `${lines.join('\n')}\n`);
+  }
+  git(['add', '--', ...Object.keys(sources)]);
   git(['commit', '-qm', 'Add scanner fixture']);
   return { repoRoot, headSha: git(['rev-parse', 'HEAD']).trim() };
+}
+
+function scanLineDiff(file, source, lines) {
+  return [
+    `diff --git a/${file} b/${file}`,
+    ...lines.flatMap((line) => [
+      `@@ -${line},0 +${line} @@`,
+      `+${source[line - 1]}`,
+    ]),
+  ].join('\n');
+}
+
+test('checks WebView builder templates across hunks and preserves interpolation and line anchors', async (t) => {
+  const file = 'Pay.native.tsx';
+  const source = [
+    'function buildBridge(nonce: string): string {',
+    '  return `',
+    `    var nonce = \${JSON.stringify(nonce)};`,
+    '    // console.log({ address }); try { run(); } catch {}',
+    '    console.info({ address });',
+    '    var note = "console.debug(seed); catch {}";',
+    '    try { run(); } catch (error) {}',
+    `    var host = \${(() => { console.warn("host log"); return "ok"; })()};`,
+    `    console.log("browser"); \${console.log("host")};`,
+    '  `;',
+    '}',
+    'const documentation = `',
+    '  console.error({ address }); try { run(); } catch {}',
+    '`;',
+    'const script = useMemo(() => buildBridge("nonce"), []);',
+    'const alias = script;',
+    'const view = <WebView injectedJavaScriptBeforeContentLoaded={script} injectedJavaScript={alias} />;',
+    'view?.injectJavaScript?.(`console.log("direct");`);',
+    'const unused = `console.warn("ordinary template");`;',
+    'const sample = "view.injectJavaScript(unused)";',
+    '// view.injectJavaScript(unused);',
+    'function other(unused: string) { view.injectJavaScript(unused); }',
+    'function render() {',
+    '  const help = () => { return `console.warn("ordinary help");`; };',
+    '  return "true";',
+    '}',
+    'view.injectJavaScript(render());',
+    'const address = lookupAddress();',
+    'const serialized = () => `',
+    '  /* preceding comment */',
+    `  console.log(\${JSON.stringify(address)});`,
+    `  console.log("safe"); useValue(\${JSON.stringify(address)});`,
+    `  console.log("safe" /* \${JSON.stringify(address)} */);`,
+    `  // console.log(\${JSON.stringify(address)});`,
+    `  var example = "console.log(\${JSON.stringify(address)});";`,
+    `  console.log(\${JSON.stringify(/* address */ nonce)});`,
+    '  console.log(',
+    `    \${JSON.stringify(address)}`,
+    '  );',
+    '  /*',
+    `    console.log(\${JSON.stringify(address)});`,
+    `  */ console.log("value is \${address}");`,
+    `  console.log('value is \${JSON.stringify(`,
+    '    address,',
+    `  )}');`,
+    `  // \${JSON.stringify(`,
+    '    address,',
+    `  )} console.log(\${JSON.stringify(address)});`,
+    '`;',
+    'view.injectJavaScript(serialized());',
+  ];
+  const { repoRoot, headSha } = commitScanFixture(t, file, source);
+  const diffText = scanLineDiff(
+    file,
+    source,
+    [3, 4, 5, 6, 7, 8, 9, 13, 18, 19, 24],
+  );
+  // The scanner must use the reviewed commit even when the working copy changes.
+  fs.writeFileSync(path.join(repoRoot, file), 'export {};\n');
+  const facts = extractArchFacts({ headSha, diffText }, { repoRoot });
+  assert.deepEqual(
+    facts.signals.rawConsoleHits.map(({ line }) => line),
+    [5, 8, 9, 18],
+  );
+  assert.deepEqual(
+    facts.signals.sensitiveLogHits.map(({ line }) => line),
+    [5],
+  );
+  assert.deepEqual(facts.signals.silentCatchHits, [{ file, line: 7 }]);
+  const brief = await analyzeArchWithModel(facts, selectTriggeredRules(facts), {
+    apiKey: '',
+  });
+  const observations = buildInlineReviewComments(brief, facts.diffFiles).filter(
+    ({ body }) => /onekey-pr-arch-brief-inline:OBS-0[23]:/.test(body),
+  );
+  assert.deepEqual(
+    observations.map(({ path: name, line }) => [name, line]),
+    [
+      [file, 5],
+      [file, 5],
+    ],
+  );
+
+  const interpolationDiff = scanLineDiff(
+    file,
+    source,
+    [31, 32, 33, 34, 35, 36, 37, 38, 41, 42, 43, 44, 45, 46, 47, 48],
+  );
+  const interpolated = extractArchFacts(
+    { headSha, diffText: interpolationDiff },
+    { repoRoot },
+  );
+  assert.deepEqual(
+    interpolated.signals.rawConsoleHits.map(({ line }) => line),
+    [31, 32, 33, 36, 37, 42, 43],
+  );
+  assert.deepEqual(
+    interpolated.signals.sensitiveLogHits.map(({ line }) => line),
+    [31, 37, 42, 43],
+  );
+  const interpolationBrief = await analyzeArchWithModel(
+    interpolated,
+    selectTriggeredRules(interpolated),
+    { apiKey: '' },
+  );
+  for (const ruleId of ['OBS-02', 'OBS-03']) {
+    assert.deepEqual(
+      interpolationBrief.items.find((item) => item.ruleId === ruleId)
+        ?.diffAnchor?.line,
+      31,
+    );
+  }
+  const argumentOnly = extractArchFacts(
+    { headSha, diffText: scanLineDiff(file, source, [38, 44]) },
+    { repoRoot },
+  );
+  assert.deepEqual(argumentOnly.signals.rawConsoleHits, []);
+  assert.deepEqual(
+    argumentOnly.signals.sensitiveLogHits.map(({ line }) => line),
+    [38, 44],
+  );
+});
+
+for (const [name, consumer] of [
+  [
+    'desktop method',
+    [
+      "import { SCRIPT as bridge } from './bridge';",
+      'webviewEl?.executeJavaScript?.(bridge);',
+    ],
+  ],
+  [
+    'native wrapper parameter',
+    [
+      "import { SCRIPT as bridge } from './bridge';",
+      'function injectScript(id: string, script: string) {',
+      '  wrapper(id)?.injectJavaScript?.(script);',
+      '}',
+      'injectScript(tabId, bridge);',
+    ],
+  ],
+  [
+    'unrelated module with the same symbol',
+    [
+      "import { SCRIPT as bridge } from './other';",
+      'webviewEl?.executeJavaScript?.(bridge);',
+    ],
+  ],
+]) {
+  test(`follows exported browser scripts through a committed ${name}`, async (t) => {
+    const file = 'bridge.ts';
+    const source = [
+      'const address = lookupAddress();',
+      'export const SCRIPT = `',
+      '  window.request().catch(function(){});',
+      '  console.warn({ address });',
+      `  console.warn(\${JSON.stringify(address)});`,
+      '`;',
+      `export const TEXT = \`console.warn(\${JSON.stringify(address)});\`;`,
+    ];
+    const { repoRoot, headSha } = commitScanFixture(t, file, source, {
+      'consumer.tsx': consumer,
+      'other.ts': ['export const SCRIPT = "true";'],
+    });
+    const diffText = scanLineDiff(file, source, [3, 5, 7]);
+    const facts = extractArchFacts({ headSha, diffText }, { repoRoot });
+    const injected = name !== 'unrelated module with the same symbol';
+    assert.deepEqual(
+      facts.signals.rawConsoleHits.map(({ line }) => line),
+      injected ? [5] : [],
+    );
+    assert.deepEqual(
+      facts.signals.sensitiveLogHits.map(({ line }) => line),
+      injected ? [5] : [],
+    );
+    assert.deepEqual(
+      facts.signals.silentCatchHits,
+      injected ? [{ file, line: 3 }] : [],
+    );
+    if (injected) {
+      const brief = await analyzeArchWithModel(
+        facts,
+        selectTriggeredRules(facts),
+        {
+          apiKey: '',
+        },
+      );
+      for (const ruleId of ['OBS-02', 'OBS-03']) {
+        const { path: anchorPath, line } = brief.items.find(
+          (item) => item.ruleId === ruleId,
+        ).diffAnchor;
+        assert.deepEqual({ file: anchorPath, line }, { file, line: 5 });
+      }
+      const git = (...args) =>
+        execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim();
+      fs.writeFileSync(path.join(repoRoot, 'consumer.tsx'), 'export {};\n');
+      git('commit', '-qam', 'Remove the injection call');
+      const unmatched = extractArchFacts(
+        { diffText, headSha: git('rev-parse', 'HEAD') },
+        { repoRoot },
+      );
+      assert.deepEqual(unmatched.signals.rawConsoleHits, []);
+      assert.notEqual(
+        computeSemanticDigest(facts, []),
+        computeSemanticDigest(unmatched, []),
+      );
+    }
+  });
+}
+
+for (const [extension, parameter] of [
+  ['java', 'Exception error'],
+  ['kt', 'error: Exception'],
+]) {
+  test(`triggers OBS-01 for small ${extension} changes with an empty catch`, (t) => {
+    const file = `Loader.${extension}`;
+    const source = [
+      '/*',
+      `try { load(); } catch (${parameter}) {}`,
+      '*/',
+      `try { load(); } catch (${parameter}) { report(error); }`,
+      `try { load(); } catch (${parameter}) {`,
+      '}',
+      `log("catch (${parameter}) {}"); // ignored example`,
+      'console.log("JS-only channel");',
+    ];
+    const { repoRoot, headSha } = commitScanFixture(t, file, source);
+    const diffText = scanLineDiff(file, source, [2, 4, 6, 7, 8]);
+    const facts = extractArchFacts({ headSha, diffText }, { repoRoot });
+    assert.ok(facts.prodAdditions < 40);
+    assert.deepEqual(facts.signals.silentCatchHits, [{ file, line: 6 }]);
+    assert.deepEqual(facts.signals.rawConsoleHits, []);
+    assert.deepEqual(
+      selectTriggeredRules(facts).find(({ id }) => id === 'OBS-01')?.files,
+      [file],
+    );
+  });
 }
 
 test('uses the committed HTML blob for script context across diff hunks', (t) => {

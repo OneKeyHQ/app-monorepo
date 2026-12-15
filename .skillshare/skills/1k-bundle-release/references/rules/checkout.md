@@ -52,3 +52,7 @@ New branch: <branch-name>
 You're now on <branch-name>, based on the latest $RELEASE_BRANCH.
 When ready, create a PR targeting $RELEASE_BRANCH.
 ```
+
+Continue to resolve release helpers from the
+[shared pinned tool installation](../../SKILL.md#release-tools-shared) after
+checkout. Older release branches can lack the helper files entirely.

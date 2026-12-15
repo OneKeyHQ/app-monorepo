@@ -171,7 +171,7 @@ to select `PUBLISH_MODE`. Set `PR_HEAD` to the verified branch, qualified as
 `owner:branch` for a fork.
 
 ```bash
-bash .skillshare/skills/1k-bundle-release/scripts/publish-release-branch.sh \
+bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
   "$PR_REPO" x "$HEAD_REPO" "$SYNC_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
   "$expected_sha" "$PUSH_URL" &&
   gh pr create \

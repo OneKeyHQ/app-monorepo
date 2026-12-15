@@ -187,6 +187,7 @@ Retain the original remote so its SSH alias or HTTPS settings apply.
 Run [the publish helper](scripts/publish-review-fix.sh) with those verified inputs.
 It rechecks the effective push URL, full branch ref and live PR head before an
 explicit non-force push, then verifies the repository, branch and SHA again.
+The PR must be `OPEN` in both queries. A missing state or failed query stops the workflow.
 The helper invokes `git push` for `VALIDATED_SHA:refs/heads/<branch>` and checks
 `headRefOid` through the PR API. Keep tracing off and keep the URL private.
 
@@ -196,7 +197,9 @@ bash .skillshare/skills/1k-monitor-pr-ci/scripts/publish-review-fix.sh \
   "$PRE_EDIT_HEAD_SHA" "$VALIDATED_SHA" "$PR_PUSH_REMOTE" "$PR_PUSH_URL"
 ```
 
-Stop on any failure and leave all threads open. Before claiming a fix, verify
+Stop on any failure and leave all threads open. If the post-push check fails,
+record the push that already occurred and stop before replies or thread resolution.
+Before claiming a fix, verify
 the relevant change is present at the verified remote SHA. On mismatch, refresh
 and re-triage. Never claim a local-only fix is published.
 
@@ -204,8 +207,9 @@ and re-triage. Never claim a local-only fix is published.
 
 For code fixes require Step 3b's verified remote commit. Include the SHA and
 actual test results. For questions, answer without implying a code change.
-Check for new feedback or an existing reply. Set `COMMENT_ID` to the root
-comment database ID from that thread on the verified PR.
+Confirm the PR is still open before replying. Check for new feedback or an
+existing reply. Set `COMMENT_ID` to the root comment database ID from that
+thread on the verified PR.
 
 ```bash
 gh api --method POST "repos/$PR_REPO/pulls/$PR_NUMBER/comments/$COMMENT_ID/replies" -f body="<approved reply>"
@@ -213,7 +217,7 @@ gh api --method POST "repos/$PR_REPO/pulls/$PR_NUMBER/comments/$COMMENT_ID/repli
 
 ### 3d. Resolve only when authorized
 
-Recheck the head and thread. Leave it open on a failed reply, new feedback,
+Recheck that the PR is open and verify the head and thread. Leave it open on a failed reply, new feedback,
 missing evidence, incomplete thread data or an unapproved product decision.
 Use the GraphQL thread ID for the specific approved thread.
 

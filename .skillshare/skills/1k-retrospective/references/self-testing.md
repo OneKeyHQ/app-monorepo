@@ -40,7 +40,9 @@ Apply the checks relevant to the change. Keep section numbers stable for case st
 
 ## 7. Lint & Type Check
 
-- [ ] Follow the [repository gates](../../../../CLAUDE.md#git-and-checks) for commits and PR readiness. Avoid auto-fixes in read-only tasks.
+- [ ] Before reporting non-trivial code changes complete, require passing applicable lint and TypeScript checks. Check the actual delivery, including unstaged and new files and their affected TypeScript projects. A staged-only check covers only changes that match its checked snapshot.
+- [ ] When auto-fixes are prohibited, use equivalent read-only lint and type checks for the same delivery. If a runner owns the checks, use its results for the same snapshot. Report any unavailable check and its verification gap.
+- [ ] Follow the [repository gates](../../../../CLAUDE.md#git-and-checks) for commits and PR readiness.
 
 ## 8. Manual Verification
 

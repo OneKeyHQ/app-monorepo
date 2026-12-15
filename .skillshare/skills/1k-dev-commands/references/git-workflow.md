@@ -80,18 +80,35 @@ index. Stop if the exact snapshot fails.
 
 Immediately before committing, confirm that `HEAD` and the staged binary diff
 still match the validated snapshot. Commit in the worktree with that index and
-record the full commit SHA. For an isolated commit, retain a local ref for the
-result before removing the worktree.
+record the full commit SHA. Verify its tree and parent against the validated
+snapshot. For an isolated commit, record the
+original intended feature branch before detaching and retain a local ref for the
+verified result before removing the worktree.
 
 ```bash
 git commit -m "feat: add user profile page"
 ```
 
 ### Pushing and Creating PR
+
+Use the [shared release tool preflight](../../1k-bundle-release/SKILL.md#release-tools-shared)
+before committing changes that will be published. Follow the
+[create-PR publication workflow](../../1k-create-pr/SKILL.md#6-push-to-remote)
+for verified remote identity, divergence, authorization and existing PR checks.
+
+For an isolated commit, run the publish helper from the worktree whose `HEAD`
+is the verified commit. If that worktree was removed, open a detached worktree
+from the retained ref and verify its full SHA. Pass the original feature branch
+as `HEAD_BRANCH` and the full validated commit as `expected_sha`.
+
 ```bash
-git push -u origin feat/my-new-feature
-# Then create PR via GitHub UI or gh CLI
+bash "$RELEASE_TOOLS_DIR/publish-release-branch.sh" \
+  "$PR_REPO" "$BASE" "$HEAD_REPO" "$HEAD_BRANCH" "$PUSH_REMOTE" "$PUBLISH_MODE" \
+  "$expected_sha" "$PUSH_URL" "${EXISTING_PR_URL:-}"
 ```
+
+Create the PR from the verified remote branch only after its remote SHA
+matches `expected_sha`. Keep the original branch tip, index and worktree intact.
 
 ### Rebasing on Latest x
 ```bash
