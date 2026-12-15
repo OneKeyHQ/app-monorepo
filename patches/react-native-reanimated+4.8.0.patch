@@ -26,13 +26,14 @@ index b035eaf..f9068fb 100644
  export function areDOMRectsEqual(r1, r2) {
    // There are 4 more fields, but checking these should suffice
 diff --git a/node_modules/react-native-reanimated/src/common/style/processors/colors.ts b/node_modules/react-native-reanimated/src/common/style/processors/colors.ts
-index 69561bb..4e0cd31 100644
+index ccc69ec..c81198c 100644
 --- a/node_modules/react-native-reanimated/src/common/style/processors/colors.ts
 +++ b/node_modules/react-native-reanimated/src/common/style/processors/colors.ts
-@@ -221,6 +221,9 @@ export function processColor(
+@@ -227,6 +227,10 @@ export function processColor(
    }
  
    if (result === null) {
++    // OneKey patch: keep invalid animated colors from crashing production.
 +    if (process.env.NODE_ENV === 'production') {
 +      return 0x00000000;
 +    }
@@ -40,13 +41,13 @@ index 69561bb..4e0cd31 100644
    }
  
 diff --git a/node_modules/react-native-reanimated/src/css/svg/native/processors/colors.ts b/node_modules/react-native-reanimated/src/css/svg/native/processors/colors.ts
-index 63495ba..6f4fd9e 100644
+index ccc1c00..57530aa 100644
 --- a/node_modules/react-native-reanimated/src/css/svg/native/processors/colors.ts
 +++ b/node_modules/react-native-reanimated/src/css/svg/native/processors/colors.ts
-@@ -31,5 +31,8 @@ export const processColorSVG: ValueProcessor<
-     return 'currentColor';
+@@ -37,4 +37,8 @@ export const processColorSVG: ValueProcessor<
    }
  
++  // OneKey patch: keep invalid animated colors from crashing production.
 +  if (process.env.NODE_ENV === 'production') {
 +    return 0x00000000;
 +  }
