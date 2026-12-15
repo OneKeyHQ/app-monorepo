@@ -315,7 +315,7 @@ describe('messageUtils', () => {
       );
     });
 
-    test('should throw if current chain id is not matched with provided in message message', async () => {
+    test('returns a network mismatch error when the signing chain differs', async () => {
       const chainId = '2';
       const from = '0x3244e191f1b4903970224322180f1fbbc415696b';
       await expect(
@@ -324,12 +324,14 @@ describe('messageUtils', () => {
             type: EMessageTypesEth.TYPED_DATA_V4,
             message: dataTyped,
             payload: [from, dataTyped],
-          } as any,
+          },
           chainId,
         ),
-      ).rejects.toThrow(
-        `Provided chainId "${mockedCurrentChainId}" must match the active chainId "${chainId}"`,
-      );
+      ).rejects.toMatchObject({
+        code: 4901,
+        message:
+          'The chain ID in the signing request does not match the active network.',
+      });
     });
 
     test('should throw if message not in typed message schema', async () => {
