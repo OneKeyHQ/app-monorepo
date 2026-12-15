@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Accordion,
-  Button,
   Dialog,
   InteractiveIcon,
   SizableText,
@@ -13,7 +12,6 @@ import {
   XStack,
   YStack,
   useClipboard,
-  useDialogInstance,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { StockTokenCorporateActionRow } from '@onekeyhq/kit/src/components/StockTokenDividend';
@@ -86,10 +84,6 @@ function TokenDetailRow({
 
 function TokenRatioDialogContent() {
   const intl = useIntl();
-  const dialog = useDialogInstance();
-  const handleClose = useCallback(() => {
-    void dialog.close();
-  }, [dialog]);
 
   return (
     <YStack gap="$4" testID={SwapTestIDs.stockTokenRatioDialog}>
@@ -151,18 +145,6 @@ function TokenRatioDialogContent() {
           </Accordion.Item>
         ))}
       </Accordion>
-      <Button
-        testID={SwapTestIDs.stockTokenRatioDialogClose}
-        w="100%"
-        size="small"
-        variant="accent"
-        borderWidth={0}
-        borderRadius="$3"
-        py="$3"
-        onPress={handleClose}
-      >
-        {intl.formatMessage({ id: ETranslations.global_got_it })}
-      </Button>
     </YStack>
   );
 }
@@ -242,9 +224,13 @@ export function SwapStockTokenDetails({
   const handleShowRatioInfo = useCallback(() => {
     Dialog.show({
       showHeader: false,
-      showFooter: false,
+      showCancelButton: false,
+      onConfirmText: intl.formatMessage({ id: ETranslations.global_got_it }),
+      confirmButtonProps: {
+        testID: SwapTestIDs.stockTokenRatioDialogClose,
+      },
       contentContainerProps: {
-        p: '$6',
+        pt: '$6',
       },
       floatingPanelProps: {
         width: 420,
@@ -252,7 +238,7 @@ export function SwapStockTokenDetails({
       },
       renderContent: <TokenRatioDialogContent />,
     });
-  }, []);
+  }, [intl]);
 
   if (!loading && (!stock || !tokenAddress)) {
     return null;
