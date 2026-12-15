@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
@@ -37,6 +39,7 @@ export default function ChainSelectorPage({
     indexedAccountId,
     accountId,
     networkValues,
+    networkValuesRequest,
     networkValueCurrency,
     groupByNetworkValue,
     recentNetworksEnabled,
@@ -44,6 +47,23 @@ export default function ChainSelectorPage({
     featuredNetwork,
   } = route.params ?? {};
   const featuredNetworkId = featuredNetwork?.networkId;
+  useEffect(() => {
+    if (!networkValuesRequest) {
+      return undefined;
+    }
+    let isMounted = true;
+    void networkValuesRequest.then((values) => {
+      if (isMounted && values) {
+        navigation.setParams({
+          networkValues: values,
+          networkValuesRequest: undefined,
+        });
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [navigation, networkValuesRequest]);
   const { result } = usePromiseResult(
     async () => {
       const resp = await backgroundApiProxy.serviceNetwork.getAllNetworks({

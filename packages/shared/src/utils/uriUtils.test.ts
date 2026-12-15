@@ -848,3 +848,59 @@ describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
     ).toBe('localhost:3000');
   });
 });
+
+describe('sanitizeUrlForRequestLog', () => {
+  const PLACEHOLDER = '<redacted-url>';
+
+  test.each([
+    // An absolute http(s) URL: origin and path.
+    ['https://rpc.example.com/v1/main', 'https://rpc.example.com/v1/main'],
+    ['https://rpc.example.com/v1?key=k#f', 'https://rpc.example.com/v1'],
+    ['https://user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https://user@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https://:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['http://user:pass@127.0.0.1:8545/v1?k=1#f', 'http://127.0.0.1:8545/v1'],
+    ['https://user:pass@[::1]:8545/v1', 'https://[::1]:8545/v1'],
+    ['https://user:p%40ss@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https://user:pass@rpc.example.com', 'https://rpc.example.com/'],
+    ['HTTPS://User:Pass@RPC.Example.com:443/V1', 'https://rpc.example.com/V1'],
+    // Spellings the URL parser reads as the same kind of URL.
+    ['  https://user:pass@rpc.example.com/v1  ', 'https://rpc.example.com/v1'],
+    ['https:/user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https:user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https:\\\\user:pass@rpc.example.com\\v1', 'https://rpc.example.com/v1'],
+    ['ht\ttps://user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    // A relative path: up to its query.
+    ['/wallet/v1/account?address=a#f', '/wallet/v1/account'],
+    ['/wallet/v1/account', '/wallet/v1/account'],
+    ['/', '/'],
+    ['', ''],
+    ['?address=a', ''],
+    ['#f', ''],
+    // Anything else: nothing of the text.
+    ['https://user:pass@[rpc.example.com/v1', PLACEHOLDER],
+    ['https://user:pa/ss@rpc.example.com/v1', PLACEHOLDER],
+    ['//user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['/\\user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['\\\\user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['/\t/user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['/\n\\user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['\t//user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['user@rpc.example.com/v1', PLACEHOLDER],
+    ['rpc.example.com/v1', PLACEHOLDER],
+    ['localhost:8545/v1?k=1', PLACEHOLDER],
+    ['ftp://user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['wss://user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['mailto:user@rpc.example.com', PLACEHOLDER],
+    // A local resource: its scheme.
+    ['data:text/plain,user:pass@rpc.example.com/v1', 'data:'],
+    ['DATA:text/plain;base64,c2VjcmV0', 'data:'],
+    ['blob:https://user:pass@rpc.example.com/0000-0000', 'blob:'],
+    ['file:///Users/name/Documents/backup.json', 'file:'],
+    ['chrome-extension://extension-id/static/a.wasm?v=1', 'chrome-extension:'],
+    ['moz-extension://extension-id/static/a.wasm', 'moz-extension:'],
+  ])('logs %j as %j', (url, logged) => {
+    expect(uriUtils.sanitizeUrlForRequestLog(url)).toBe(logged);
+  });
+});

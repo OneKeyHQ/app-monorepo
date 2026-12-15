@@ -162,6 +162,7 @@ import type {
 
 export type ITradingViewNativeChartSceneFont =
   | 'axis'
+  | 'dataPanel'
   | 'legend'
   | 'legendBadge'
   | 'priceAxis'
@@ -339,7 +340,7 @@ export interface IBuildTradingViewNativeChartSceneOptions {
   compareSeries?: readonly ITradingViewNativeCompareRenderSeries[];
   /**
    * Widths of the price scales of the symbols compared on a scale of their
-   * own: columns of the left axis, in their order from the plot outwards.
+   * own: columns right of the main axis, in their order from it outwards.
    */
   comparePriceAxisWidths?: readonly number[];
   crosshair: ITradingViewNativeChartRuntimeCrosshair;
@@ -417,10 +418,10 @@ export interface ITradingViewNativeChartScene {
   /** Legend rows of the compared symbols, for their hover actions. */
   compareLegendHitRegions?: ITradingViewNativeCompareLegendHitRegion[];
   /**
-   * The left axis of symbols compared on a price scale of their own, for a
-   * canvas of its own left of the plot.
+   * The price scales of symbols compared on a scale of their own, for a
+   * canvas of its own right of the main axis.
    */
-  leftAxisCommands?: ITradingViewNativeChartSceneCommand[];
+  compareAxisCommands?: ITradingViewNativeChartSceneCommand[];
   crosshairPointIndex: number | null;
   /** Where this chart's own crosshair points; null while it only follows. */
   crosshairPosition: ITradingViewNativeCrosshairPosition | null;
@@ -1072,18 +1073,21 @@ export function buildTradingViewNativeChartScene({
             paint: 'background',
           },
         ];
-  const watermarkRect = getTradingViewNativeWatermarkLayout({
-    canvasWidth: chartWidth,
-    isMobileLayout,
-    mainChartBottom: height - timeAxisHeight - subIndicatorPaneStackHeight,
-  });
-  if (watermarkRect) {
-    commands.push({
-      kind: 'watermark',
-      opacity: watermarkOpacity,
-      rect: watermarkRect,
+  const appendWatermark = (layout: ITradingViewNativeChartLayout | null) => {
+    'worklet';
+    const rect = getTradingViewNativeWatermarkLayout({
+      canvasWidth: chartWidth,
+      isMobileLayout,
+      mainChartBottom:
+        layout?.priceChartHeight ??
+        height - timeAxisHeight - subIndicatorPaneStackHeight,
     });
-  }
+    if (rect) {
+      rect.x += axisOverlayWidth / 2;
+      rect.y += layout?.priceChartTop ?? 0;
+      commands.push({ kind: 'watermark', opacity: watermarkOpacity, rect });
+    }
+  };
 
   const normalizedViewport = {
     ...(viewport.initialRightOffset
@@ -1108,6 +1112,7 @@ export function buildTradingViewNativeChartScene({
     visiblePointRange,
   };
   if (!points.length || chartWidth <= 0) {
+    appendWatermark(null);
     return emptyScene;
   }
 
@@ -1191,6 +1196,7 @@ export function buildTradingViewNativeChartScene({
     visiblePointRange,
     width,
   });
+  appendWatermark(layout);
   if (!layout) {
     return emptyScene;
   }
@@ -1770,19 +1776,30 @@ export function buildTradingViewNativeChartScene({
       ? getTradingViewNativeDataPanelLayout({
           crosshairX,
           maxBottom: timeAxisY,
-          measureTextWidth: measureLegendTextWidth,
+          measureTextWidth: (text) => measureTextWidth(text, 'dataPanel'),
           plotLeft: CHART_HORIZONTAL_PADDING,
           plotRight: priceAxisX,
           rows: dataPanelRows,
           top,
         })
       : null;
-  // A market detail chart shows its price row only for the candle under the
-  // crosshair. The window says the same and more, so it replaces that row
-  // wherever it fits, which does not depend on where it starts.
-  const showHeldPriceLegend =
-    marketDetailLayout &&
-    crosshairPointIndex !== null &&
+  // The none style describes the candle under the chart's own crosshair
+  // nowhere, so the price row leaves the top while one is held, as it does
+  // for the window.
+  const hidesPriceRowForNone =
+    dataPanelStyle === 'none' &&
+    candleLabels.dataPanel !== undefined &&
+    isOwnCrosshairVisible &&
+    crosshairPointIndex !== null;
+  // The window says all the price row says about its candle and more, so it
+  // replaces that row wherever it fits, which does not depend on where it
+  // starts. Without the row, the legend rows under it move up; the plot does
+  // not move. A market detail chart shows its price row only for the candle
+  // under the crosshair.
+  const showPriceLegendRow =
+    showPriceLegend &&
+    (!marketDetailLayout || crosshairPointIndex !== null) &&
+    !hidesPriceRowForNone &&
     getDataPanelLayout(0) === null;
   // The top style lists what the price row lacks after it.
   const topDataPanelItems: ITradingViewNativeLegendItem[] = [];
@@ -1820,23 +1837,22 @@ export function buildTradingViewNativeChartScene({
     // The price and indicator rows stack down from the top. Rows that would
     // run past the main chart, onto the time axis or the sub-indicator panes,
     // are left out; a short chart with many indicators shows the first ones.
-    const priceLegendLayouts =
-      showPriceLegend && (!marketDetailLayout || showHeldPriceLegend)
-        ? getTradingViewNativeChartLegendRowLayouts({
-            separateChange: marketDetailLayout,
-            items: [
-              ...(chartSettings?.options.priceChange === false
-                ? legend.priceItems.filter(
-                    (item) => item.valueColorRole !== 'trend',
-                  )
-                : legend.priceItems),
-              ...topDataPanelItems,
-            ],
-            maxX: marketDetailLayout ? width : priceAxisX,
-            measureTextWidth: measureLegendTextWidth,
-            top: PRICE_LEGEND_TOP,
-          })
-        : [];
+    const priceLegendLayouts = showPriceLegendRow
+      ? getTradingViewNativeChartLegendRowLayouts({
+          separateChange: marketDetailLayout,
+          items: [
+            ...(chartSettings?.options.priceChange === false
+              ? legend.priceItems.filter(
+                  (item) => item.valueColorRole !== 'trend',
+                )
+              : legend.priceItems),
+            ...topDataPanelItems,
+          ],
+          maxX: marketDetailLayout ? width : priceAxisX,
+          measureTextWidth: measureLegendTextWidth,
+          top: PRICE_LEGEND_TOP,
+        })
+      : [];
     appendLegendRows(priceLegendLayouts, mainChartBottom);
     let mainIndicatorLegendTop =
       PRICE_LEGEND_TOP +
@@ -2155,30 +2171,45 @@ export function buildTradingViewNativeChartScene({
     ...chartComponentCommandLayers.priceLabelCommands,
     ...currentPriceLabelCommands,
   );
-  const leftAxisWidth = comparePriceAxisWidths.reduce(
+  const compareAxisWidth = comparePriceAxisWidths.reduce(
     (total, columnWidth) => total + columnWidth,
     0,
   );
-  const leftAxisCommands: ITradingViewNativeChartSceneCommand[] = [];
-  if (leftAxisWidth > 0) {
-    leftAxisCommands.push({
+  const compareAxisCommands: ITradingViewNativeChartSceneCommand[] = [];
+  if (compareAxisWidth > 0) {
+    compareAxisCommands.push({
       ...(chartSettings ? { customPaintId: BACKGROUND_PAINT_ID } : {}),
       height,
       kind: 'rect',
       paint: 'background',
-      width: leftAxisWidth,
+      width: compareAxisWidth,
       x: 0,
       y: 0,
     });
+    if (extendTimeAxisBorderToCanvasEdge) {
+      // The lines that run to the main canvas's edge go on across the scales.
+      for (const y of [
+        ...(marketDetailLayout ? [] : [timeAxisY]),
+        ...subIndicatorLayouts.map((paneLayout) => paneLayout.top),
+      ]) {
+        compareAxisCommands.push({
+          kind: 'line',
+          paint: 'gridSolidLine',
+          x1: 0,
+          x2: compareAxisWidth,
+          y1: y,
+          y2: y,
+        });
+      }
+    }
   }
   if (compareScene) {
     appendTradingViewNativeCompareAxisCommands({
       columnWidths: comparePriceAxisWidths,
       commands,
+      compareAxisCommands,
       crosshairY: crosshairX === null ? null : crosshairY,
       layout,
-      leftAxisCommands,
-      leftAxisWidth,
       mainLabelTop: mainPriceLabelTop,
       measureTextWidth: (text) => measureTextWidth(text, 'priceAxis'),
       prepared: compareScene,
@@ -2344,7 +2375,7 @@ export function buildTradingViewNativeChartScene({
     layout,
     commands,
     compareLegendHitRegions,
-    leftAxisCommands,
+    compareAxisCommands,
     crosshairPointIndex,
     crosshairPosition:
       isOwnCrosshairVisible &&

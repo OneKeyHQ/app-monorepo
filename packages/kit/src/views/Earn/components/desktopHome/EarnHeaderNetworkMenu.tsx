@@ -10,7 +10,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { ColorTokens } from '@onekeyhq/components';
 import { NetworkAvatarBase } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -21,22 +20,17 @@ export type IEarnHeaderNetworkMenuItem = {
   id: string;
   name: string;
   logoURI: string;
-  // The pick's figure on this network, where the menu shows one (Earn's rate)
-  figure?: string;
 };
 
 const MENU_WIDTH = 264;
-const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
 // One network in the menu, a row of the selectors' network column: its
-// logo, its name, the pick's figure there, and the check on the one in use
+// logo, its name, and the check on the one in use
 function NetworkMenuRow({
   testID,
   name,
   logoURI,
   isAllNetworks,
-  figure,
-  figureColor,
   isSelected,
   onPress,
   desktopEarn,
@@ -45,8 +39,6 @@ function NetworkMenuRow({
   name: string;
   logoURI?: string;
   isAllNetworks?: boolean;
-  figure?: string;
-  figureColor?: ColorTokens;
   isSelected: boolean;
   onPress: () => void;
   desktopEarn?: boolean;
@@ -80,18 +72,8 @@ function NetworkMenuRow({
       <SizableText size="$bodyMdMedium" flex={1} minWidth={0} numberOfLines={1}>
         {name}
       </SizableText>
-      <XStack ai="center" gap={desktopEarn ? '$2' : '$2.5'} flexShrink={0}>
-        {figure ? (
-          <SizableText
-            size="$bodyMd"
-            color={figureColor ?? '$textSubdued'}
-            fontVariant={TABULAR_NUMS}
-            flexShrink={0}
-          >
-            {figure}
-          </SizableText>
-        ) : null}
-        {/* The check's place is kept, so the figures end on one line */}
+      <XStack ai="center" flexShrink={0}>
+        {/* The check's place is kept, so every name has the same room */}
         {isSelected ? (
           <Icon
             testID={`${testID}-check`}
@@ -123,8 +105,6 @@ export function EarnHeaderNetworkMenu({
   selectedId,
   selected,
   networks,
-  allFigure,
-  figureColor,
   onSelect,
   showLabel = true,
   desktopEarn = false,
@@ -141,8 +121,6 @@ export function EarnHeaderNetworkMenu({
   // The network in use where the list doesn't name it (yet)
   selected?: { name?: string; logoURI?: string };
   networks: IEarnHeaderNetworkMenuItem[];
-  allFigure?: string;
-  figureColor?: ColorTokens;
   onSelect: (networkId?: string) => void;
   showLabel?: boolean;
   desktopEarn?: boolean;
@@ -206,8 +184,6 @@ export function EarnHeaderNetworkMenu({
             testID={`${testID}-menu-all`}
             name={allNetworksName}
             isAllNetworks
-            figure={allFigure}
-            figureColor={figureColor}
             isSelected={!selectedId}
             onPress={() => pick(undefined)}
             desktopEarn={desktopEarn}
@@ -218,8 +194,6 @@ export function EarnHeaderNetworkMenu({
               testID={`${testID}-menu-${item.id}`}
               name={item.name}
               logoURI={item.logoURI}
-              figure={item.figure}
-              figureColor={figureColor}
               isSelected={item.id === selectedId}
               onPress={() => pick(item.id)}
               desktopEarn={desktopEarn}

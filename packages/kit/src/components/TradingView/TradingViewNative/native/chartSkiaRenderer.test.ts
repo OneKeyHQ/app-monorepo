@@ -418,6 +418,41 @@ describe('TradingViewNative Skia scene renderer', () => {
     expect(getTradingViewNativeSkiaPriceAxisLabelWidth('', font, 8)).toBe(0);
   });
 
+  it.each([65.6, 93])(
+    'centers the fixed-size logo within a %s point watermark rect',
+    (width) => {
+      const height = (width * 25) / 82;
+      const resources = createResources();
+      resources.watermarkSvg = {
+        __typename__: 'SVG',
+        width: () => 82,
+        height: () => 25,
+        dispose: jest.fn(),
+        [Symbol.dispose]: jest.fn(),
+      };
+      mockBuildTradingViewNativeChartScene.mockReturnValueOnce(
+        createScene({
+          commands: [
+            {
+              kind: 'watermark',
+              opacity: 0.12,
+              rect: { x: 100 - width / 2, y: 50 - height / 2, width, height },
+            },
+          ],
+        }),
+      );
+
+      createPicture(resources);
+
+      expect(mockCanvas.translate).toHaveBeenCalledWith(59, 37.5);
+      expect(mockCanvas.drawSvg).toHaveBeenCalledWith(
+        resources.watermarkSvg,
+        82,
+        25,
+      );
+    },
+  );
+
   it.each(['B', 'S'] as const)(
     'draws %s as a centered vector without font metrics or reparsing on redraw',
     (label) => {
@@ -1009,6 +1044,66 @@ describe('TradingViewNative Skia scene renderer', () => {
       );
     },
   );
+
+  it('measures and draws the summary window a size smaller than the legend, compact prices with Inter', () => {
+    mockFontGlyphsByFamily.System = '开高低收';
+    mockFontGlyphsByFamily.Inter = '₀₁₂₃₄₅₆₇₈₉';
+    const resources = createResources({
+      priceAxisTypeface: {
+        fontFamily: 'Inter',
+      } as unknown as SkTypeface,
+    });
+    const price = '0.0₆1234';
+    mockBuildTradingViewNativeChartScene.mockImplementation((options) => {
+      const { measureTextWidth } =
+        options as IBuildTradingViewNativeChartSceneOptions;
+      expect(measureTextWidth(price, 'dataPanel')).toBe(price.length * 2);
+      return createScene({
+        commands: [
+          {
+            font: 'dataPanel',
+            kind: 'text',
+            paint: 'dataPanelText',
+            text: '开',
+            x: 10,
+            y: 20,
+          },
+          {
+            font: 'dataPanel',
+            kind: 'text',
+            paint: 'dataPanelText',
+            text: price,
+            x: 40,
+            y: 20,
+          },
+        ],
+      });
+    });
+
+    createPicture(resources);
+
+    // The legend's face, which has every glyph of the labels.
+    expect(resources.fonts.dataPanel).toEqual(
+      expect.objectContaining({ fontFamily: 'System', fontSize: 10 }),
+    );
+    expect(resources.dataPanelSubscriptFont).toEqual(
+      expect.objectContaining({ fontFamily: 'Inter', fontSize: 10 }),
+    );
+    expect(mockCanvas.drawText).toHaveBeenCalledWith(
+      '开',
+      10,
+      20,
+      resources.paints.dataPanelText,
+      resources.fonts.dataPanel,
+    );
+    expect(mockCanvas.drawText).toHaveBeenCalledWith(
+      price,
+      40,
+      20,
+      resources.paints.dataPanelText,
+      resources.dataPanelSubscriptFont,
+    );
+  });
 
   it('keeps the existing legend font while the bundled typeface loads', () => {
     const resources = createResources();

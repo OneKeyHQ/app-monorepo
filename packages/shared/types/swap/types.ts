@@ -110,6 +110,9 @@ export enum ESwapQuoteKind {
 export enum ESwapQuoteSource {
   MARKET = 'Market',
   SWEEP = 'Sweep',
+  // Lowercase on purpose: the swap server tells Earn's orders apart, their
+  // fee tier included, by this exact value
+  EARN = 'earn',
 }
 
 export enum ESwapSource {
@@ -374,7 +377,9 @@ export interface IFetchTokensParams {
   isAllNetworkFetchAccountTokens?: boolean;
   throwOnError?: boolean;
   isTokenListPrefetch?: boolean;
-  tokenListPriority?: 'foreground' | 'background';
+  // 'unqueued' skips the shared token list queue. Only for reads asked once
+  // per network and account and shared through a cache.
+  tokenListPriority?: 'foreground' | 'background' | 'unqueued';
   lpToken?: boolean;
   currency?: string;
 }
@@ -684,6 +689,11 @@ export interface ISwapGasInfo {
   gasAccountQuote?: IGasAccountQuote;
   gasAccountScenarioReason?: string;
   gasAccountSkipReason?: string;
+  // Client-side mark on the later legs of a sequence whose first leg holds a
+  // Gas Account quote (OK-68612): that one quote funds the wallet for every
+  // leg, so this leg's fee is not the user's to cover although its own
+  // estimate reads `payer: 'user'` and it is broadcast without a quoteId.
+  gasAccountSequenceFunded?: boolean;
   // Raw megafuel eligibility kept for the external-wallet promo hint
   // (OK-61254). The effective sponsor state above is stripped at the estimate
   // source for external-wallet accounts — they always pay the real fee — but
@@ -938,6 +948,10 @@ export interface ISwapState {
   // (selling a stock token). Known without a quote, so the disabled label
   // shows at once instead of the quote-loading state.
   isBalanceInsufficient?: boolean;
+  // The selected account has no address on a traded network: the action
+  // button creates it ("Enable trading on {network}") before anything else.
+  createAddressAction?: ISwapCreateAddressAction;
+  isCreatingAddress?: boolean;
 }
 
 export interface ISwapApproveAllowanceResponse {
@@ -974,6 +988,8 @@ export enum ESwapAlertActionType {
 export interface ISwapAlertActionData {
   num?: number;
   key?: string;
+  // Display name of the network a CREATE_ADDRESS marker is missing an address on.
+  networkName?: string;
   wrappedToken?: ISwapTokenBase;
   account?: {
     walletId: IDBWalletId | undefined;
@@ -981,6 +997,13 @@ export interface ISwapAlertActionData {
     indexedAccountId: string | undefined;
     deriveType: IAccountDeriveTypes;
   };
+}
+export interface ISwapCreateAddressAction {
+  directionType: ESwapDirectionType;
+  key: string | undefined;
+  num: number;
+  networkName: string | undefined;
+  account: NonNullable<ISwapAlertActionData['account']>;
 }
 export interface ISwapAlertState {
   title?: string;
@@ -998,7 +1021,6 @@ export interface ISwapAlertState {
   };
   action?: {
     actionType: ESwapAlertActionType;
-    actionLabel?: string;
     actionData?: ISwapAlertActionData;
     directionType?: ESwapDirectionType;
   };

@@ -1,33 +1,22 @@
-import { useSyncExternalStore } from 'react';
-
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
-import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
-import { normalizeTaskAccountAddress } from '../../Earn/tasks/taskAddress';
+import {
+  readHeldEarnFunding,
+  releaseEarnFunding,
+  reserveEarnFunding,
+} from '../../Earn/pages/EarnRouter/earnFundingRegistry';
+import {
+  getTaskAccountAddress,
+  normalizeTaskAccountAddress,
+} from '../../Earn/tasks/taskAccount';
 
-type INavigateToTxConfirm = ReturnType<
+type INavigate = ReturnType<
   typeof useSignatureConfirm
 >['navigationToTxConfirm'];
-type INavigateParams = Parameters<INavigateToTxConfirm>[0];
 
-// A withdrawal the wallet may have sent without saying which transaction:
-// it holds the position's Withdraw until a Recheck finds it on record or the
-// user lets it go after checking History (T5)
-export type IWithdrawSendBlocked = { attemptId: string };
-
-type ISend = {
-  accountId: string;
-  networkId: string;
-  // The transactions the confirmation was about to sign; the last one is
-  // the withdrawal itself
-  uuids: readonly string[];
-};
-type IEntry = IWithdrawSendBlocked & ISend;
-
-/** One position's withdrawals: an account's provider vault on a network. */
 export function getWithdrawSendKey({
   accountId,
   networkId,
@@ -40,197 +29,137 @@ export function getWithdrawSendKey({
   vault?: string;
 }) {
   return JSON.stringify([
+    'withdraw',
     accountId,
     networkId,
     provider.toLowerCase(),
-    // As the withdrawal request names it: only these providers send a vault
     earnUtils.shouldSendEarnProtocolVault({ providerName: provider })
       ? (normalizeTaskAccountAddress(networkId, vault) ?? '')
       : '',
   ]);
 }
 
-export function createWithdrawSendRegistry() {
-  const entries = new Map<string, IEntry>();
-  const listeners = new Set<() => void>();
-  let revision = 0;
-  const notify = () => {
-    revision += 1;
-    listeners.forEach((listener) => listener());
-  };
-  const findBlocked = (key: string): IWithdrawSendBlocked | undefined => {
-    const entry = entries.get(key);
-    return entry ? { attemptId: entry.attemptId } : undefined;
-  };
-  const settle = (key: string, attemptId: string) => {
-    if (entries.get(key)?.attemptId !== attemptId) return false;
-    entries.delete(key);
-    notify();
-    return true;
-  };
-  return {
-    block: (key: string, attemptId: string, send: ISend) => {
-      entries.set(key, { attemptId, ...send });
-      notify();
-    },
-    // That attempt reported its hash after all: History has it
-    settle,
-    findBlocked,
-    // A withdrawal the chain or a node took is on record, so it no longer
-    // needs holding; anything else stays blocked
-    recheck: async (key: string) => {
-      const entry = entries.get(key);
-      const uuid = entry?.uuids[entry.uuids.length - 1];
-      if (!entry || !uuid) return false;
-      try {
-        const fact =
-          await backgroundApiProxy.serviceSend.resolveBroadcastAcceptanceFactByUuid(
-            {
-              uuid,
-              accountId: entry.accountId,
-              networkId: entry.networkId,
-            },
-          );
-        return fact.status === 'accepted' && settle(key, entry.attemptId);
-      } catch (error) {
-        // Not found is what a failed lookup says too: still blocked
-        defaultLogger.staking.page.workflowDiagnostic(
-          {
-            flow: 'withdrawal',
-            step: 'recheckWithdrawal',
-            attemptId: entry.attemptId,
-            networkId: entry.networkId,
-          },
-          error,
-        );
-        return false;
-      }
-    },
-    // The user checked History and lets the blocked withdrawal go. Only this
-    // runtime's hold is released; nothing on chain changes.
-    dismissBlocked: (key: string, blocked: IWithdrawSendBlocked) => {
-      const released = settle(key, blocked.attemptId);
-      defaultLogger.staking.page.workflowDiagnostic({
-        flow: 'withdrawal',
-        step: 'abandonWithdrawal',
-        attemptId: blocked.attemptId,
-        reason: released ? 'userDismissed' : 'claimUnchanged',
-      });
-      return released;
-    },
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getRevision: () => revision,
-  };
+// A recheck that found a broadcast must not also submit another withdrawal.
+export async function hasPendingWithdrawal(scope: string) {
+  const held = await readHeldEarnFunding(scope);
+  if (held?.status === 'submitted') await releaseEarnFunding(scope, held.txId);
+  return Boolean(held);
 }
 
-export const withdrawSendRegistry = createWithdrawSendRegistry();
-
-/** The blocked withdrawal of this position, kept current. */
-export function useWithdrawSendBlocked(
-  key: string | undefined,
-  registry: Pick<
-    ReturnType<typeof createWithdrawSendRegistry>,
-    'findBlocked' | 'subscribe' | 'getRevision'
-  > = withdrawSendRegistry,
-) {
-  useSyncExternalStore(registry.subscribe, registry.getRevision);
-  return key ? registry.findBlocked(key) : undefined;
-}
-
-const getSentTxid = (data: ISendTxOnSuccessData[]) => {
-  const transaction = data[data.length - 1];
-  return (
-    transaction?.signedTx?.txid?.trim() || transaction?.decodedTx?.txid?.trim()
-  );
-};
-
-/**
- * Reports a withdrawal confirmation whose send may have gone out without a
- * result: it passed the pre-send check and then failed or closed (a known
- * pre-broadcast failure excepted), or it succeeded without a hash. A hash
- * that arrives for it later reports it known again.
- */
 export function watchWithdrawSend(
-  navigate: INavigateToTxConfirm,
-  {
-    onUnknown,
-    onKnown,
-  }: {
-    onUnknown: (send: { uuids: readonly string[] }) => void;
-    onKnown: () => void;
-  },
-): INavigateToTxConfirm {
+  navigate: INavigate,
+  scope: string,
+  { accountId, networkId }: { accountId: string; networkId: string },
+): INavigate {
   return (params) => {
-    // A sign-only confirmation hands its signature back to the caller, which
-    // sends it itself
-    if (params.signOnly) return navigate(params);
-    const {
-      onBeforeSend,
-      onSafePreSendFail,
-      onSuccess,
-      onFail,
-      onConfirmationFail,
-      onCancel,
-      onLateBroadcastAccepted,
-    } = params;
-    // Without a pre-send check nothing tells when the send starts
-    let sendStarted = !onBeforeSend;
-    let uuids: readonly string[] = [];
-    const endUnknown = () => {
-      if (!sendStarted) return;
-      sendStarted = false;
-      onUnknown({ uuids });
+    if (params.signOnly || !params.encodedTx) return navigate(params);
+    let claim: ReturnType<typeof reserveEarnFunding>;
+    let uuid: string | undefined;
+    let uncertain = false;
+    let closed = false;
+    const log = (error: unknown) =>
+      defaultLogger.staking.page.workflowDiagnostic(
+        {
+          flow: 'withdrawal',
+          step: 'recordWithdrawal',
+          attemptId: uuid,
+          networkId,
+        },
+        error,
+      );
+    const accepted = async (txId: string) => {
+      if (!claim) return;
+      const original = claim;
+      claim = undefined;
+      try {
+        await original.markSubmitted(txId);
+        await releaseEarnFunding(scope, txId);
+      } catch (error) {
+        original.abandon();
+        log(error);
+      }
     };
-    const watched: INavigateParams = {
+    return navigate({
       ...params,
-      onSuccess: (data) => {
-        sendStarted = false;
-        if (getSentTxid(data)) onKnown();
-        else onUnknown({ uuids });
-        return onSuccess?.(data);
+      preserveBatchTxIds: true,
+      onBeforeSend: async (args) => {
+        const txs = args?.unsignedTxs;
+        if (!txs) return params.onBeforeSend?.(args);
+        const tx = txs.at(-1);
+        if (
+          closed ||
+          !tx?.uuid?.trim() ||
+          tx.approveInfo ||
+          txs.length !== 1 ||
+          (claim && tx.uuid !== uuid)
+        ) {
+          throw new OneKeyLocalError('Invalid withdrawal confirmation');
+        }
+        if (claim) {
+          // The same confirmation can retry only its original transaction.
+          await params.onBeforeSend?.(args);
+          if (closed) throw new OneKeyLocalError('Withdrawal closed');
+          return;
+        }
+        const accountAddress = await getTaskAccountAddress({
+          accountId,
+          networkId,
+        });
+        const reservation = reserveEarnFunding(scope);
+        if (!reservation)
+          throw new OneKeyLocalError('Withdrawal already pending');
+        uuid = tx.uuid;
+        try {
+          await reservation.markUnknown(undefined, undefined, {
+            uuid,
+            accountId,
+            networkId,
+            accountAddress,
+          });
+          if (closed) throw new OneKeyLocalError('Withdrawal closed');
+          await params.onBeforeSend?.(args);
+          if (closed) throw new OneKeyLocalError('Withdrawal closed');
+          claim = reservation;
+        } catch (error) {
+          await reservation.release();
+          throw error;
+        }
+      },
+      onConfirmationFail: (error) => {
+        if (claim) uncertain = true;
+        (params.onConfirmationFail ?? params.onFail)?.(error);
+      },
+      onSafePreSendFail: (error) => {
+        if (!uncertain && claim) {
+          void claim.release().catch(log);
+          claim = undefined;
+        }
+        (params.onSafePreSendFail ?? params.onFail)?.(error);
       },
       onCancel: () => {
-        endUnknown();
-        onCancel?.();
+        closed = true;
+        claim?.abandon();
+        params.onCancel?.();
       },
-    };
-    if (onBeforeSend)
-      watched.onBeforeSend = async (args) => {
-        await onBeforeSend(args);
-        if (args?.unsignedTxs)
-          uuids = args.unsignedTxs.flatMap((tx) => (tx.uuid ? [tx.uuid] : []));
-        sendStarted = true;
-      };
-    if (onSafePreSendFail)
-      watched.onSafePreSendFail = (error) => {
-        sendStarted = false;
-        onSafePreSendFail(error);
-      };
-    // Which of these exist decides where the confirmation reports a failure,
-    // so none is added
-    if (onFail)
-      watched.onFail = (error) => {
-        endUnknown();
-        onFail(error);
-      };
-    if (onConfirmationFail)
-      watched.onConfirmationFail = (error) => {
-        endUnknown();
-        onConfirmationFail(error);
-      };
-    if (onLateBroadcastAccepted)
-      watched.onLateBroadcastAccepted = async (fact) => {
-        try {
-          await onLateBroadcastAccepted(fact);
-        } finally {
-          if (fact.txid.trim()) onKnown();
-        }
-      };
-    return navigate(watched);
+      onSuccess: async (data) => {
+        const sent = data.at(-1);
+        const txid =
+          sent?.signedTx?.txid?.trim() || sent?.decodedTx?.txid?.trim();
+        if (claim && txid) await accepted(txid);
+        else claim?.abandon();
+        return params.onSuccess?.(data);
+      },
+      onLateBroadcastAccepted: async (fact) => {
+        if (
+          fact.accountId !== accountId ||
+          fact.networkId !== networkId ||
+          !fact.txid.trim() ||
+          (uuid && fact.uuid !== uuid)
+        )
+          return;
+        if (claim) await accepted(fact.txid.trim());
+        await params.onLateBroadcastAccepted?.(fact);
+      },
+    });
   };
 }

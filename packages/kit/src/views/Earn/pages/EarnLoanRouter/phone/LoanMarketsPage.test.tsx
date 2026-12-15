@@ -82,7 +82,6 @@ function publish(overrides: Partial<ILoanMarketsSheet> = {}) {
     isSettled: true,
     currency: '$',
     emptyText: '',
-    netApyLabel: 'Net APY',
     disabled: false,
     onSelect: jest.fn(),
     ...overrides,

@@ -1,5 +1,6 @@
 import { decryptStringAsync } from '@onekeyhq/core/src/secret';
 import type { IBackgroundApi } from '@onekeyhq/kit-bg/src/apis/IBackgroundApi';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   CLOUD_BACKUP_PASSWORD_SALT,
   CLOUD_BACKUP_PASSWORD_VERIFY_TEXT,
@@ -227,6 +228,7 @@ export class ICloudBackupProvider implements IOneKeyBackupProvider {
         data: CLOUD_BACKUP_PASSWORD_VERIFY_TEXT,
         dataEncoding: 'utf8',
         sharedScene: EAppCryptoSharedEncryptScene.cloudBackupV2PasswordVerify,
+        ...getPbkdf2KdfParamsForNonDbTx(),
       }),
     };
     try {
@@ -284,6 +286,7 @@ export class ICloudBackupProvider implements IOneKeyBackupProvider {
       data: content.content,
       dataEncoding: 'hex',
       resultEncoding: 'utf8',
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     if (decryptedContent !== CLOUD_BACKUP_PASSWORD_VERIFY_TEXT) {
       throw new IncorrectPassword();

@@ -21,6 +21,7 @@ import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/trading
 
 import { CHART_TYPE_ICONS } from '../utils/NativeChartControlsShared';
 
+import { TradingViewDataPanelStyleOptions } from './TradingViewDataPanelStyleOptions';
 import { TradingViewSettingsDialog } from './TradingViewSettingsDialog';
 import {
   createTradingViewChartSettingsValue,
@@ -69,9 +70,12 @@ const OPTION_TRANSLATION_IDS: Record<
   latestPrice: ETranslations.market_chart_settings__latest_price,
   futureEvents: ETranslations.market_chart_settings__show_upcoming_events,
   pastEvents: ETranslations.market_chart_settings__show_past_events,
-  clickInteraction: ETranslations.market_chart_settings__chart_interaction,
+  // A tap shows the crosshair, and with it the candle summary.
+  clickInteraction:
+    ETranslations.market_chart_settings_tap_candle_summary__title,
   crossLine: ETranslations.market_chart_settings__crosshair,
   navigationButtons: ETranslations.chart_navigation_buttons__title,
+  vibration: ETranslations.market_chart_settings_vibration__title,
 };
 
 const APPEARANCE_ITEM_TRANSLATION_IDS: Record<string, ETranslations> = {
@@ -84,13 +88,8 @@ const PRICE_COLOR_MODE_OPTIONS = ['greenUpRedDown', 'redUpGreenDown'] as const;
 const LINE_STYLE_OPTIONS = ['solid', 'dashed'] as const;
 const BACKGROUND_STYLE_OPTIONS = ['solid', 'gradient'] as const;
 const GRID_STYLE_OPTIONS = ['both', 'horizontal', 'vertical', 'none'] as const;
-const DATA_PANEL_STYLE_OPTIONS = ['window', 'top', 'none'] as const;
 const DATA_PANEL_TITLE_TRANSLATION_ID =
   ETranslations.market_chart_settings_candle_summary__title;
-const DATA_PANEL_STYLE_TRANSLATION_IDS = {
-  window: ETranslations.market_chart_settings_floating_window__title,
-  top: ETranslations.global_top,
-};
 const BACKGROUND_STYLE_TRANSLATION_IDS = {
   solid: ETranslations.market_chart_settings__solid_color,
   gradient: ETranslations.market_chart_settings__gradient,
@@ -771,7 +770,8 @@ export function TradingViewChartSettings({
   const renderLayoutSettings = () => (
     <YStack>
       {isOptionVisible('clickInteraction') ||
-      isOptionVisible('navigationButtons') ? (
+      isOptionVisible('navigationButtons') ||
+      isOptionVisible('vibration') ? (
         <SettingsGroup
           title={intl.formatMessage({
             id: ETranslations.market_chart_settings__chart_interface,
@@ -781,9 +781,6 @@ export function TradingViewChartSettings({
             <SettingsCheckboxRow
               label={intl.formatMessage({
                 id: OPTION_TRANSLATION_IDS.clickInteraction,
-              })}
-              description={intl.formatMessage({
-                id: ETranslations.chart_interaction__desc,
               })}
               testID="click-interaction"
               value={settingsValue.options.clickInteraction}
@@ -809,6 +806,17 @@ export function TradingViewChartSettings({
               }
             />
           ) : null}
+          {isOptionVisible('vibration') ? (
+            <SettingsCheckboxRow
+              label={intl.formatMessage({
+                id: OPTION_TRANSLATION_IDS.vibration,
+              })}
+              testID="vibration"
+              value={settingsValue.options.vibration}
+              disabled={submitInProgress}
+              onChange={(checked) => handleOptionChange('vibration', checked)}
+            />
+          ) : null}
         </SettingsGroup>
       ) : null}
 
@@ -816,7 +824,7 @@ export function TradingViewChartSettings({
         title={intl.formatMessage({
           id: ETranslations.market_chart_style,
         })}
-        showDivider={false}
+        showDivider={isOptionVisible('crossLine')}
       >
         <SettingsRow
           label={intl.formatMessage({
@@ -986,32 +994,27 @@ export function TradingViewChartSettings({
             </XStack>
           </SettingsCheckboxRow>
         ) : null}
-
-        {/* How the candle under the crosshair is described. */}
-        {isOptionVisible('crossLine') ? (
-          <SettingsRow
-            label={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
-          >
-            <SettingsSelect
-              testID="data-panel"
-              width={176}
-              title={intl.formatMessage({
-                id: DATA_PANEL_TITLE_TRANSLATION_ID,
-              })}
-              value={settingsValue.dataPanel}
-              options={DATA_PANEL_STYLE_OPTIONS}
-              disabled={submitInProgress || !settingsValue.options.crossLine}
-              optionTranslationIds={DATA_PANEL_STYLE_TRANSLATION_IDS}
-              onChange={(dataPanel) => {
-                updateSettingsValue((currentValue) => ({
-                  ...currentValue,
-                  dataPanel,
-                }));
-              }}
-            />
-          </SettingsRow>
-        ) : null}
       </SettingsGroup>
+
+      {/* How the candle under the crosshair is described. */}
+      {isOptionVisible('crossLine') ? (
+        <SettingsGroup
+          title={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
+          showDivider={false}
+        >
+          <TradingViewDataPanelStyleOptions
+            title={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
+            value={settingsValue.dataPanel}
+            disabled={submitInProgress || !settingsValue.options.crossLine}
+            onChange={(dataPanel) => {
+              updateSettingsValue((currentValue) => ({
+                ...currentValue,
+                dataPanel,
+              }));
+            }}
+          />
+        </SettingsGroup>
+      ) : null}
     </YStack>
   );
 

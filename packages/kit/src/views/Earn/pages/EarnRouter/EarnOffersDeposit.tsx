@@ -29,6 +29,7 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useEarnPortfolioInvestmentsAtom } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   EModalStakingRoutes,
@@ -39,6 +40,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
+import { EarnAmountBoxCarryContext } from '../../../Staking/components/StakingAmountInput';
 import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
 import {
   EarnFormCompactContext,
@@ -48,13 +50,13 @@ import {
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
 import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 import { easeModalHeightChanges } from '../../../Staking/hooks/useFitModalHeight';
-import { ExternalOwnerRetainedView } from '../../../Staking/pages/ManagePosition/components/ExternalOwnerRetainedView';
 import { LOADING_HEADER_CONTROLS } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import {
   ManagePositionContent,
   ManageSectionShell,
 } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import { EManagePositionType } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import {
   findPositionDeposit,
   sumPortfolioDeposits,
@@ -89,7 +91,7 @@ import {
   EarnFormRunningContext,
   useEarnFormRunningState,
 } from './earnFormRunning';
-import { EarnOfferFacts } from './EarnOfferFacts';
+import { EarnOfferFacts, warmEarnOfferFacts } from './EarnOfferFacts';
 import { EarnOfferOptionCard } from './EarnOfferOptionCard';
 import {
   EarnOfferCardsSkeleton,
@@ -118,6 +120,7 @@ import { warmEarnDepositFormData } from './warmEarnDepositFormData';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
 import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
+import type { IEarnAmountBoxCarry } from '../../../Staking/components/StakingAmountInput';
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import type { IHeaderRightViewProps } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import type {
@@ -197,9 +200,29 @@ function EarnOfferRoutes({
   onHoverIn: (offer: IEarnDesktopHoldOffer) => void;
 }) {
   const intl = useIntl();
+  // The card picked comes whole into view: one half under the column's edge
+  // kept its frame cut off there (QA 108). The list scrolls in a browser
+  // window alone, where the cards are elements
+  const listRef = useRef<unknown>(null);
+  const hasPickedRef = useRef(false);
+  useEffect(() => {
+    const list = listRef.current as Partial<HTMLElement> | null;
+    if (!selectedKey || !list?.querySelectorAll) return;
+    const isFirstPick = !hasPickedRef.current;
+    hasPickedRef.current = true;
+    const testID = `earn-offer-${selectedKey}`;
+    const card = Array.from(
+      list.querySelectorAll<HTMLElement>('[data-testid^="earn-offer-"]'),
+    ).find((element) => element.getAttribute('data-testid') === testID);
+    card?.scrollIntoView?.({
+      block: 'nearest',
+      behavior: isFirstPick ? 'auto' : 'smooth',
+    });
+  }, [selectedKey]);
   return (
     <YStack gap="$3">
       <YStack
+        ref={listRef as never}
         testID="earn-offer-routes"
         role="radiogroup"
         aria-label={intl.formatMessage({ id: ETranslations.global_protocol })}
@@ -913,17 +936,19 @@ function EarnOffersDepositContent({
   // token too), a swap where it's another token on the card's network
   const payRouteOf = useCallback(
     (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
-      if (
-        offer.kind === 'protocol' &&
-        earnUtils.isProtocolExecutedStake({
-          providerName: offer.item.provider.name,
-        })
-      ) {
-        return undefined;
-      }
       const place = payPlaceOf(offer);
       if (!place?.networkId) {
         return undefined;
+      }
+      if (
+        offer.kind === 'protocol' &&
+        earnUtils.isUSDaiProvider({ providerName: offer.item.provider.name })
+      ) {
+        return place.networkId === getNetworkIdsMap().arbitrum &&
+          place.networkId === getOfferNetworkId(offer) &&
+          place.symbol.toLowerCase() === 'usdc'
+          ? 'swap'
+          : undefined;
       }
       if (place.networkId !== getOfferNetworkId(offer)) {
         return 'bridge';
@@ -1064,6 +1089,21 @@ function EarnOffersDepositContent({
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
   const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
+  // The amount box as the last protocol's form left it, drawn by the next
+  // one's loading form: whole while Pay with stays on the token it shows,
+  // else with its token and balance waiting (QA 054)
+  const amountBox = useMemo<{ current?: IEarnAmountBoxCarry }>(() => ({}), []);
+  const nextPayPlace = selected ? payPlaceOf(selected) : undefined;
+  const keepsPayToken = Boolean(
+    payToken &&
+    nextPayPlace &&
+    nextPayPlace.symbol.toLowerCase() === payToken.symbol.toLowerCase() &&
+    nextPayPlace.networkId === payToken.networkId,
+  );
+  const amountBoxCarry = useMemo(
+    () => ({ box: amountBox, keepsToken: keepsPayToken }),
+    [amountBox, keepsPayToken],
+  );
   // Kept from then on, so a refresh that reorders close rates doesn't swap
   // the form while it is being filled
   useEffect(() => {
@@ -1172,12 +1212,22 @@ function EarnOffersDepositContent({
     setStartAmount(typedAmountRef.current || undefined);
     setPickedKey(offer.key);
   }, []);
-  const warmOffer = useWarmOfferForm({
+  const warmOfferForm = useWarmOfferForm({
     networkId,
     symbol: tokenSymbol,
     logoURI,
     logoOf,
   });
+  // The card under the pointer is read ahead whole: its form, and the
+  // figures and the tip of the card under it, so a pick shows nothing
+  // arriving a moment late
+  const warmOffer = useCallback(
+    (offer: IEarnDesktopHoldOffer) => {
+      warmOfferForm(offer);
+      warmEarnOfferFacts({ offer, symbol: tokenSymbol });
+    },
+    [tokenSymbol, warmOfferForm],
+  );
 
   // One token's offers end on its whole kind (D200, D212): every token of
   // it on every network, as the home's list of the kind spans them, at the
@@ -1198,7 +1248,20 @@ function EarnOffersDepositContent({
     if (!tokenKind || tokenKind === 'other') {
       return undefined;
     }
-    const kindTokens = assetTokens.filter((token) => token.type === tokenKind);
+    // Where the comparison is the home's list, the tokens that list has rows
+    // for: one only a lending market takes is not among them
+    const kindTokens = assetTokens.filter(
+      (token) =>
+        token.type === tokenKind && (comparesClassHere || token.isListed),
+    );
+    // The kind's one token is this one: its offers are the ones in view, and
+    // comparing them would lead back where the window was opened from
+    const hasOtherToken = kindTokens.some(
+      (token) => token.symbol.toLowerCase() !== tokenSymbol.toLowerCase(),
+    );
+    if (!hasOtherToken) {
+      return undefined;
+    }
     const best = Math.max(0, ...kindTokens.map((token) => token.rate ?? 0));
     return {
       assetClass: tokenKind,
@@ -1215,6 +1278,7 @@ function EarnOffersDepositContent({
     onCompareClass,
     pickedClass,
     tokenKind,
+    tokenSymbol,
   ]);
   const handleClassHint = useCallback(() => {
     if (!classHint || isRunningRef.current) {
@@ -1735,30 +1799,32 @@ function EarnOffersDepositContent({
     <EarnGuideFooterSlotContext.Provider value={guideWindow.footerSlot}>
       <EarnFormRunningContext.Provider value={beginRunning}>
         <EarnOutcomeCarryContext.Provider value={outcomeCarry}>
-          <OfferDepositForm
-            // Another network's offer starts the form over on its network
-            key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
-              selected,
-              selectedSymbol,
-            )}`}
-            offer={selected}
-            symbol={selectedSymbol}
-            networkId={getOfferNetworkId(selected) || networkId}
-            logoURI={selectedLogo}
-            logoOf={logoOf}
-            initialAmount={startAmount}
-            payWith={payWith}
-            offerSwitch={offerSwitch}
-            onAmountChange={handleAmountChange}
-            onHeaderRightChange={onHeaderRightChange}
-            onDeposited={handleDeposited}
-            footerActionOverride={
-              unavailableAction ??
-              guideWindow.footerAction ??
-              footerActionOverride
-            }
-            utm={utm}
-          />
+          <EarnAmountBoxCarryContext.Provider value={amountBoxCarry}>
+            <OfferDepositForm
+              // Another network's offer starts the form over on its network
+              key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
+                selected,
+                selectedSymbol,
+              )}`}
+              offer={selected}
+              symbol={selectedSymbol}
+              networkId={getOfferNetworkId(selected) || networkId}
+              logoURI={selectedLogo}
+              logoOf={logoOf}
+              initialAmount={startAmount}
+              payWith={payWith}
+              offerSwitch={offerSwitch}
+              onAmountChange={handleAmountChange}
+              onHeaderRightChange={onHeaderRightChange}
+              onDeposited={handleDeposited}
+              footerActionOverride={
+                unavailableAction ??
+                guideWindow.footerAction ??
+                footerActionOverride
+              }
+              utm={utm}
+            />
+          </EarnAmountBoxCarryContext.Provider>
         </EarnOutcomeCarryContext.Provider>
       </EarnFormRunningContext.Provider>
     </EarnGuideFooterSlotContext.Provider>
@@ -1871,14 +1937,16 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       onScopedPayKeyChange={(value) => updateDraft({ payKey: value }, 'payKey')}
     />
   );
-  return (
-    <ExternalOwnerRetainedView
-      scopeKey={JSON.stringify([selectedAccount.walletId, accountId])}
-      ownerToken={ready ? owner.ownerToken : undefined}
-      pending={!ready}
-      pendingContent={<Spinner />}
-    >
-      {ready ? form : <Spinner />}
-    </ExternalOwnerRetainedView>
-  );
+  if (ready) return form;
+  // The owner check failed: say so, with Retry, rather than turn for ever
+  if (owner.hasError)
+    return (
+      <EarnAccountMarketsError
+        testID="earn-deposit-owner-retry"
+        onRetry={async () => {
+          await owner.retry();
+        }}
+      />
+    );
+  return <Spinner />;
 }

@@ -161,6 +161,19 @@ export function getTradingViewNativeSkiaTextFont(
   return font;
 }
 
+// Compact prices (0.0₄12) in the legend and the summary panel take the price
+// axis face, which has the subscript digits, at the size of their text.
+function getChartSubscriptFont(
+  role: ITradingViewNativeChartSceneFont,
+  resources: ITradingViewNativeSkiaResources,
+): SkFont | null {
+  'worklet';
+
+  if (role === 'legend') return resources.legendSubscriptFont;
+  if (role === 'dataPanel') return resources.dataPanelSubscriptFont;
+  return null;
+}
+
 export function getChartTextLayout(
   text: string,
   role: ITradingViewNativeChartSceneFont,
@@ -168,8 +181,7 @@ export function getChartTextLayout(
 ) {
   'worklet';
 
-  const subscriptFont =
-    role === 'legend' ? resources.legendSubscriptFont : null;
+  const subscriptFont = getChartSubscriptFont(role, resources);
   const font = getTradingViewNativeSkiaTextFont(
     text,
     resources.fonts[role],

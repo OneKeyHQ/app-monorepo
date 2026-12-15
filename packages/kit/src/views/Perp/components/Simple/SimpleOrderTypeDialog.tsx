@@ -11,6 +11,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -21,7 +22,6 @@ import {
   applySimpleAmountKey,
   getSimpleLimitPricePreset,
 } from '../../utils/simpleTrading';
-import { PerpsNativeAmountKeypad } from '../PerpsNativeAmountKeypad';
 
 import type { IntlShape } from 'react-intl';
 import type { TextInputSelectionChangeEvent } from 'react-native';
@@ -55,6 +55,7 @@ function OrderTypeContent({
   const normalizedPrice = formatHlPrice(price, szDecimals);
   const validPrice =
     Boolean(normalizedPrice) && new BigNumber(normalizedPrice).eq(price);
+  const showPriceError = Boolean(price && !validPrice);
   const updatePrice = (next: string) => {
     if (/^\d*\.?\d*$/.test(next)) {
       setEdit((prev) => ({ ...prev, price: next }));
@@ -170,8 +171,13 @@ function OrderTypeContent({
                   },
                 })}
               />
-              {price && !validPrice ? (
-                <SizableText size="$bodySm" color="$textCritical">
+              {platformEnv.isNativeAndroid || showPriceError ? (
+                <SizableText
+                  size="$bodySm"
+                  color="$textCritical"
+                  opacity={showPriceError ? 1 : 0}
+                  aria-hidden={!showPriceError}
+                >
                   {intl.formatMessage({
                     id: ETranslations.perp_simple_invalid_limit_price__msg,
                   })}
@@ -215,15 +221,18 @@ function OrderTypeContent({
             })}
           </XStack>
           {platformEnv.isNative ? (
-            <PerpsNativeAmountKeypad
-              hideCta
-              onKeyPress={pressPriceKey}
-              onBackspaceLongPress={() => replacePrice('')}
-              ctaLabel={intl.formatMessage({
-                id: ETranslations.global_confirm,
-              })}
-              onCtaPress={confirm}
-            />
+            <YStack mt="$2">
+              <AmountKeypadKeys
+                testID="perps-limit-price-keypad"
+                hasDecimal={(
+                  edit.price.slice(0, edit.selection.start) +
+                  edit.price.slice(edit.selection.end)
+                ).includes('.')}
+                isEmpty={!edit.price}
+                onKeyPress={pressPriceKey}
+                onClear={() => replacePrice('')}
+              />
+            </YStack>
           ) : null}
         </YStack>
       ) : null}

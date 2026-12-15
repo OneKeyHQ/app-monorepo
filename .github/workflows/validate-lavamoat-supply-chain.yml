@@ -36,6 +36,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
 
@@ -46,13 +47,20 @@ jobs:
             exit 0
           fi
 
+          IS_RELEASE_PR=false
+          case "$BASE_REF" in
+            release/*|hotfix/*)
+              IS_RELEASE_PR=true
+              ;;
+          esac
+
           CHANGED_FILES=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
             # On pull_request, checkout HEAD is the synthetic merge commit (HEAD^1 is base).
             if ! CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
-              echo "::warning::Failed to compute PR diff; falling back to full 4-platform check."
+              echo "::warning::Failed to compute PR diff; falling back to supply-chain check."
               echo "run_supply_chain=true" >> "$GITHUB_OUTPUT"
-              echo "run_electron_matrix=true" >> "$GITHUB_OUTPUT"
+              echo "run_electron_matrix=$IS_RELEASE_PR" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           else
@@ -73,21 +81,21 @@ jobs:
 
           echo "run_supply_chain=true" >> "$GITHUB_OUTPUT"
 
-          # Only Electron Node/runtime layer or cross-platform policy/tooling changes
-          # need the multi-OS matrix and `install-app-deps`.
-          # Root metadata and lockfile changes can affect platform packages even
-          # when a diff changes only a checksum or an install-policy field.
+          # Keep regular PRs (e.g. targeting `x`) on a single Linux runner to avoid
+          # scarce macOS/Windows runner queuing. Full 4-platform matrix + Electron
+          # `install-app-deps` still runs on release/*/hotfix/* PRs, daily schedule,
+          # and manual workflow_dispatch.
           ELECTRON_MATRIX_REGEX='^package\.json$|^yarn\.lock$|^apps/desktop/package\.json$|^apps/desktop/app/|^apps/desktop/qr-scanner-release\.json$|^apps/desktop/electron-builder[^/]*\.config\.js$|^apps/desktop/scripts/(apply-runtime-patches|ensure-runtime-noble|audit-packaged-runtime-patches|packaged-runtime-patch-utils)\.js$|^apps/desktop/scripts/verify-qr-scanner-runtime\.cjs$|^lavamoat/supply-chain/|^development/lavamoat/|^\.yarnrc\.yml$|^\.yarn/|^patches/|^apps/desktop/patches/|^development/scripts/(postinstall|copy-injected|web-embed)\.js$|^\.github/scripts/ci-dependencies\.py$|^\.github/actions/install-dependencies/|^\.github/workflows/validate-lavamoat-supply-chain\.yml$'
           RUN_ELECTRON_MATRIX=false
-          if printf '%s\n' "$MATCHED" | grep -Eq "$ELECTRON_MATRIX_REGEX"; then
+          if [ "$IS_RELEASE_PR" = "true" ] && printf '%s\n' "$MATCHED" | grep -Eq "$ELECTRON_MATRIX_REGEX"; then
             RUN_ELECTRON_MATRIX=true
           fi
 
           echo "run_electron_matrix=$RUN_ELECTRON_MATRIX" >> "$GITHUB_OUTPUT"
           if [ "$RUN_ELECTRON_MATRIX" = "true" ]; then
-            CHECK_LABEL="full 4-platform run (with Electron install-app-deps)"
+            CHECK_LABEL="full 4-platform run (release/hotfix PR with Electron install-app-deps)"
           else
-            CHECK_LABEL="Linux-only run (renderer/shared JS changes, skipping Electron matrix)"
+            CHECK_LABEL="Linux-only PR run (4-platform matrix runs on release/*/hotfix/* PRs, daily schedule, and workflow_dispatch)"
           fi
           {
             echo "### Supply-chain check: $CHECK_LABEL"

@@ -227,8 +227,7 @@ export function createPermitStakeWorkflow<TSigned>({
         step.attemptId !== attemptId ||
         step.kind !== 'deposit' ||
         step.status.type !== 'unknown' ||
-        step.status.txid !== txid ||
-        step.status.txidConflict
+        step.status.txid !== txid
       )
         return false;
       return controller.recordFact({

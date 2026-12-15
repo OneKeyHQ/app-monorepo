@@ -87,7 +87,9 @@ jest.mock('../../../components/desktopHome/earnDesktopPressable', () => ({
   buildKeyboardPressProps: () => undefined,
 }));
 jest.mock('../EarnLendingActions', () => ({
+  LendingCollateralControl: () => null,
   LendingCollateralLine: () => null,
+  useHasLendingCollateral: () => false,
   LendingPlatformBonusAction: () => null,
   LendingRowButton: () => null,
   useLendingCardRewards: () => ({

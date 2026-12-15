@@ -5,18 +5,20 @@ const mockGetEarnAssetsList = jest.fn<Promise<unknown>, unknown[]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
 const mockBorrowCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
 const mockToastError = jest.fn<void, [unknown]>();
+const mockToastMessage = jest.fn<void, [unknown]>();
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockUseEarnFunding = jest.fn<unknown, [unknown]>();
 const mockReconcileDestination = jest.fn<Promise<unknown>, [unknown]>();
 const mockRefreshFunding = jest.fn<Promise<unknown>, [string]>();
 const mockReserveFunding = jest.fn<unknown, [unknown]>();
-const mockSendHeld = jest.fn<boolean, [string]>();
+const mockReadHeldFunding = jest.fn<Promise<unknown>, [string]>();
 const mockReadSwapBalance = jest.fn<Promise<string | undefined>, [unknown]>();
 let mockTrackFormLifetime = false;
 const mockFormMounted = jest.fn();
 const mockFormUnmounted = jest.fn();
 let mockPayHasError = false;
 let mockPayLoaded = true;
+let mockPayCanPickOther = true;
 const mockPayRefresh = jest.fn(async () => undefined);
 const mockRememberPickedPayToken = jest.fn();
 let mockPayExternal = false;
@@ -36,6 +38,7 @@ const mockSwapRender = jest.fn<
       isPaymentSelectionBlocked?: boolean;
       onOpenPayWith?: () => void;
       beforeSwap?: (amount: string) => Promise<boolean>;
+      beforeTransfer?: (amount: string) => Promise<boolean>;
       onSwapped: (result: {
         amount: string;
         balance?: string;
@@ -66,7 +69,7 @@ jest.mock(
   () => ({
     useEarnFunding: (scope: unknown) => mockUseEarnFunding(scope),
     refreshEarnFunding: (key: string) => mockRefreshFunding(key),
-    isEarnFundingSendHeld: (key: string) => mockSendHeld(key),
+    readHeldEarnFunding: (key: string) => mockReadHeldFunding(key),
   }),
 );
 jest.mock(
@@ -95,12 +98,12 @@ jest.mock(
     usePayTokens: () => ({
       tokens: mockAvailablePayTokens ?? (mockPayToken ? [mockPayToken] : []),
       heldTokens: mockPayHeldTokens,
+      canPickOtherTokens: mockPayCanPickOther,
       defaultToken: mockPayToken,
       isLoaded: mockPayLoaded,
       hasError: mockPayHasError,
       isExternalOwner: mockPayExternal,
       owner: mockPayExternal && !mockPayOwnerMissing ? mockPayOwner : undefined,
-      isNetworkEmpty: false,
       refresh: mockPayRefresh,
     }),
   }),
@@ -122,6 +125,21 @@ jest.mock(
     },
   }),
 );
+const mockUsdRender = jest.fn<
+  void,
+  [
+    IUSDaiFundingChecks & {
+      isDisabled: boolean;
+      payToken: NonNullable<typeof mockPayToken>;
+    },
+  ]
+>();
+jest.mock('../../../usdAiFunding/USDaiUsdcDepositForm', () => ({
+  USDaiUsdcDepositForm: (props: Parameters<typeof mockUsdRender>[0]) => {
+    mockUsdRender(props);
+    return null;
+  },
+}));
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnPayWithPickerData',
   () => ({
@@ -177,6 +195,8 @@ const mockBorrowHandoff = jest.fn<
         isCurrent: () => boolean;
         verifyCurrent: () => Promise<boolean>;
       };
+      inputTitle?: string;
+      actionLabel?: string;
     },
   ]
 >();
@@ -285,7 +305,10 @@ jest.mock('@onekeyhq/components', () => {
     onVisibilityStateChange: () => () => undefined,
     useDeferredPromise,
     useNetInfo: () => ({ isRawInternetReachable: true }),
-    Toast: { error: (params: unknown) => mockToastError(params) },
+    Toast: {
+      error: (params: unknown) => mockToastError(params),
+      message: (params: unknown) => mockToastMessage(params),
+    },
     Dialog: { show: jest.fn() },
     Spinner: () => <div data-testid="task-loading" />,
     YStack: ({
@@ -385,6 +408,8 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
     accountAddress,
     isDisabled,
     ownerCapability,
+    inputTitle,
+    actionLabel,
   }: {
     onConfirm?: (
       params: import('@onekeyhq/kit/src/views/Borrow/components/ManagePosition').IManagePositionConfirmParams,
@@ -401,6 +426,8 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       isCurrent: () => boolean;
       verifyCurrent: () => Promise<boolean>;
     };
+    inputTitle?: string;
+    actionLabel?: string;
   }) => {
     mockBorrowConfirm(onConfirm);
     mockBorrowHandoff({
@@ -413,6 +440,8 @@ jest.mock('@onekeyhq/kit/src/views/Borrow/components/ManagePosition', () => ({
       accountAddress,
       isDisabled,
       ownerCapability,
+      inputTitle,
+      actionLabel,
     });
     return null;
   },
@@ -598,6 +627,10 @@ import {
 } from '@testing-library/react';
 
 import {
+  ArbitrumPYUSD,
+  ArbitrumSUSDai,
+  ArbitrumUSDC,
+  ArbitrumUSDai,
   EthereumUSDT,
   EthereumWETH,
 } from '@onekeyhq/shared/src/consts/addresses';
@@ -616,10 +649,6 @@ import { EApproveType } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 import { EDecodedTxStatus } from '@onekeyhq/shared/types/tx';
 
-import {
-  getPermitStakeWorkflowKey,
-  permitStakeWorkflowRegistry,
-} from '../../../earnDepositTask/permitStakeWorkflowRegistry';
 import { depositTaskRegistry } from '../../../earnDepositTask/registry';
 import {
   createDepositTask,
@@ -630,6 +659,7 @@ import { getDepositTaskOwnerKey } from '../../../earnDepositTask/useRetainedDepo
 import { StakeSection } from './StakeSection';
 
 import type { IStakeWorkflowHandoff } from '../../../earnDepositTask/types';
+import type { IUSDaiFundingChecks } from '../../../usdAiFunding/types';
 
 const weth = {
   address: EthereumWETH,
@@ -688,12 +718,14 @@ beforeEach(() => {
   platformEnv.isNative = false;
   mockPayHasError = false;
   mockPayLoaded = true;
+  mockPayCanPickOther = true;
   mockPayExternal = false;
   mockPayOwnerMissing = false;
   mockPayToken = undefined;
   mockPayHeldTokens = [];
   mockAvailablePayTokens = undefined;
   mockSwapRender.mockReset();
+  mockUsdRender.mockReset();
   mockPayOwner.revision = '1';
   mockPayOwner.isCurrent = () => true;
   mockFormOwnerOverride = undefined;
@@ -702,8 +734,9 @@ beforeEach(() => {
   mockResolvePaySource.mockReset();
   mockUseEarnFunding.mockReset();
   mockReconcileDestination.mockReset();
-  mockSendHeld.mockReset().mockReturnValue(false);
   mockRefreshFunding.mockReset().mockResolvedValue(undefined);
+  mockReadHeldFunding.mockReset().mockResolvedValue(undefined);
+  mockToastMessage.mockReset();
   mockReserveFunding.mockReset();
   mockReadSwapBalance.mockReset().mockResolvedValue(undefined);
   mockTrackFormLifetime = false;
@@ -900,6 +933,68 @@ it.each([
 });
 
 it.each([
+  { claim: 'no claim', held: undefined, expected: true },
+  {
+    claim: 'a claim with no hash',
+    held: { status: 'unknown' },
+    expected: false,
+  },
+  {
+    claim: 'a deposit on its way',
+    held: { status: 'submitted', txId: 'deposit-tx' },
+    expected: false,
+  },
+])(
+  'reads the swap destination as the form does ($claim)',
+  async ({ held, expected }) => {
+    mockPayToken = {
+      key: 'other',
+      token: { ...weth, address: '0xother', symbol: 'OTHER', $key: 'other' },
+      accountId: 'account-1',
+      networkId: 'evm--1',
+      amount: '1',
+      fiatValueUsd: '1',
+      priceUsd: '1',
+      isDepositToken: false,
+    };
+    mockCheckAmount.mockResolvedValue({ code: 0, message: '' });
+    mockRefreshFunding.mockResolvedValue({ status: 'unknown' });
+    mockReadHeldFunding.mockResolvedValue(held);
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={{
+          ...nativeProtocol,
+          provider: 'spark',
+          earnAccount: {
+            accountId: 'account-1',
+            networkId: 'evm--1',
+            accountAddress: '0xowner',
+            account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
+          },
+        }}
+        payWith={{}}
+      />,
+    );
+    await waitFor(() =>
+      expect(mockSwapRender.mock.lastCall?.[0].beforeSwap).toBeDefined(),
+    );
+    const beforeSwap = mockSwapRender.mock.lastCall?.[0].beforeSwap;
+    expect(await beforeSwap?.('1')).toBe(expected);
+    expect(mockReadHeldFunding).toHaveBeenCalledTimes(1);
+    expect(mockToastError).not.toHaveBeenCalled();
+    expect(mockToastMessage).toHaveBeenCalledTimes(expected ? 0 : 1);
+    expect(mockCheckAmount).toHaveBeenCalledTimes(expected ? 1 : 0);
+    const beforeTransfer = mockSwapRender.mock.lastCall?.[0].beforeTransfer;
+    expect(await beforeTransfer?.('1')).toBe(true);
+    expect(mockReadHeldFunding).toHaveBeenCalledTimes(1);
+    expect(mockCheckAmount).toHaveBeenCalledTimes(expected ? 2 : 1);
+  },
+);
+
+it.each([
   { name: 'matching fixed balance', expected: true },
   { name: 'unverified balance', balanceVerified: false, expected: false },
   { name: 'invalid balance', balanceParsed: 'NaN', expected: false },
@@ -1015,7 +1110,9 @@ it.each([
 });
 
 it.each([undefined, 'USDT'])(
-  'defaults Unitas to the deposit chain and preserves an explicit cross-chain choice (preferred symbol %s)',
+  // Unitas starts where any offer does (12-10): it runs the deposit itself,
+  // and another token pays in two steps, so it keeps no default of its own
+  'starts Unitas where any offer starts and keeps an explicit pick (preferred symbol %s)',
   async (preferSymbol) => {
     const usdt: IEarnTokenInfo['token'] = {
       address: EthereumUSDT,
@@ -1075,29 +1172,41 @@ it.each([undefined, 'USDT'])(
       />
     );
     const view = render(form('unitas'));
+    // Pay with's own default, the larger holding on another network: the
+    // payment goes across first, as for any offer
     await waitFor(() =>
-      expect(screen.getByTestId('stake-form').textContent).toBe('USDT'),
+      expect(mockSwapRender).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          payNetworkId: otherChain.networkId,
+          supportsSwapFunding: false,
+        }),
+      ),
     );
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
-      networkId: deposit.networkId,
+      networkId: otherChain.networkId,
       isPicked: false,
     });
-    expect(mockSwapRender).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('stake-form')).toBeNull();
 
-    await act(async () => view.rerender(form('unitas', otherChain.key)));
+    // The token on the deposit's own network, picked: deposited directly
+    await act(async () => view.rerender(form('unitas', deposit.key)));
     expect(onTokenChange).toHaveBeenLastCalledWith({
       symbol: 'USDT',
-      networkId: otherChain.networkId,
+      networkId: deposit.networkId,
       isPicked: true,
     });
+    await waitFor(() =>
+      expect(screen.getByTestId('stake-form').textContent).toBe('USDT'),
+    );
+
+    await act(async () => view.rerender(form('unitas', otherChain.key)));
     expect(mockSwapRender).toHaveBeenLastCalledWith(
       expect.objectContaining({
         payNetworkId: otherChain.networkId,
         supportsSwapFunding: false,
       }),
     );
-    expect(screen.queryByTestId('stake-form')).toBeNull();
 
     await act(async () => view.rerender(form('spark')));
     expect(mockSwapRender).toHaveBeenLastCalledWith(
@@ -1397,7 +1506,7 @@ it('shows a wallet retry instead of an endless pay-with placeholder', async () =
   expect(screen.queryByTestId('earn-deposit-wallet-retry')).toBeNull();
 });
 
-it('keeps the existing input mounted while the external wallet owner revalidates', async () => {
+it('gives the form way to the stand-in while the external wallet owner is confirmed again', async () => {
   mockTrackFormLifetime = true;
   mockPayExternal = true;
   mockPayToken = {
@@ -1425,22 +1534,18 @@ it('keeps the existing input mounted while the external wallet owner revalidates
       false,
     ),
   );
-  const input = await screen.findByLabelText('retained amount');
-  fireEvent.change(input, { target: { value: '2' } });
-  expect((input as HTMLInputElement).value).toBe('2');
-  mockFormMounted.mockClear();
+  await screen.findByLabelText('retained amount');
   mockFormUnmounted.mockClear();
+  // Only another owner, or none known yet, gets here: a network switch keeps
+  // the owner as it is
   mockPayOwner.isCurrent = () => false;
   mockPayLoaded = false;
   view.rerender(makeView());
-  expect(mockFormUnmounted).not.toHaveBeenCalled();
+  expect(mockFormUnmounted).toHaveBeenCalled();
   mockPayOwner.isCurrent = () => true;
   mockPayLoaded = true;
   view.rerender(makeView());
-  expect(
-    ((await screen.findByLabelText('retained amount')) as HTMLInputElement)
-      .value,
-  ).toBe('2');
+  expect(await screen.findByLabelText('retained amount')).toBeTruthy();
 });
 
 it.each(['form', 'pay'] as const)(
@@ -1795,7 +1900,7 @@ it('keeps the latest A reconciliation retryable when an earlier A request finish
   });
 });
 
-describe('an unknown destination send (T5)', () => {
+describe('a destination claim', () => {
   const destinationView = () => (
     <StakeSection
       accountId="account-1"
@@ -1813,71 +1918,31 @@ describe('an unknown destination send (T5)', () => {
       payWith={{}}
     />
   );
-  it.each([
-    ['without recovery data', {}],
-    [
-      // Storage failed after the send and the app restarted (G3.10)
-      'with recovery data but no broadcast record',
-      {
-        destinationRecovery: {
-          uuid: 'deposit-uuid',
-          accountId: 'account-1',
-          networkId: 'evm--1',
-          accountAddress: '0xaaa',
-        },
-      },
-    ],
-  ])(
-    'keeps the form blocked after an inconclusive Recheck %s',
-    async (_label, recovery) => {
+  it.each([true, false])(
+    'holds an unresolved destination and refreshes only a known UUID (%s)',
+    async (recoverable) => {
       mockGetEarnAssetsList.mockResolvedValue({
         assets: [item(eth), item(weth)],
       });
+      const destinationRecovery = recoverable
+        ? { uuid: 'destination-uuid' }
+        : undefined;
       mockUseEarnFunding.mockImplementation((key: unknown) =>
-        key ? { status: 'unknown', ...recovery } : undefined,
+        key ? { status: 'unknown', destinationRecovery } : undefined,
       );
-      // The recheck finds nothing to recover: the record stays unknown
       mockReconcileDestination.mockResolvedValue('pending');
-      const view = render(destinationView());
-      const line = await screen.findByTestId('stake-destination-unknown');
-      expect(line.textContent).toContain(
-        'privacy_error_broadcast_unknown__msg',
-      );
-      expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
-      // The old out-of-sync banner without an action is gone
-      expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
-      await waitFor(() =>
-        expect(
-          screen
-            .getByTestId('stake-destination-unknown-recheck')
-            .getAttribute('data-loading'),
-        ).toBe('false'),
-      );
-      expect(screen.queryByTestId('stake-destination-unknown-dismiss')).toBe(
-        null,
-      );
-      const reconciles = mockReconcileDestination.mock.calls.length;
-      await act(async () => {
-        fireEvent.click(
-          screen.getByTestId('stake-destination-unknown-recheck'),
-        );
-      });
-      expect(mockReconcileDestination).toHaveBeenCalledTimes(reconciles + 1);
-      expect(screen.getByTestId('stake-destination-unknown')).toBeTruthy();
-      expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
-      expect(screen.queryByTestId('stake-destination-unknown-dismiss')).toBe(
-        null,
-      );
-
-      view.unmount();
       render(destinationView());
-      expect(
-        await screen.findByTestId('stake-destination-unknown'),
-      ).toBeTruthy();
-      expect(
-        screen.getByTestId('stake-destination-unknown-recheck'),
-      ).toBeTruthy();
-      expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
+      const confirm = await screen.findByTestId('confirm');
+      expect(confirm.hasAttribute('disabled')).toBe(true);
+      if (recoverable) {
+        expect(await screen.findByTestId('stake-assets-retry')).toBeTruthy();
+        await waitFor(() =>
+          expect(mockReconcileDestination).toHaveBeenCalled(),
+        );
+      } else {
+        expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
+        expect(mockReconcileDestination).not.toHaveBeenCalled();
+      }
     },
   );
 
@@ -1891,168 +1956,6 @@ describe('an unknown destination send (T5)', () => {
     mockReconcileDestination.mockResolvedValue('pending');
     render(destinationView());
     expect(await screen.findByTestId('stake-assets-retry')).toBeTruthy();
-    expect(screen.queryByTestId('stake-destination-unknown')).toBeNull();
-  });
-
-  it('does not show a send this window still holds as blocked', async () => {
-    mockGetEarnAssetsList.mockResolvedValue({
-      assets: [item(eth), item(weth)],
-    });
-    mockUseEarnFunding.mockImplementation((key: unknown) =>
-      key ? { status: 'unknown' } : undefined,
-    );
-    mockSendHeld.mockReturnValue(true);
-    render(destinationView());
-    await waitFor(() => expect(mockSendHeld).toHaveBeenCalled());
-    expect(screen.queryByTestId('stake-destination-unknown')).toBeNull();
-    expect(screen.queryByTestId('stake-assets-retry')).toBeNull();
-  });
-});
-
-describe('a permit deposit whose outcome is unknown (STK-05)', () => {
-  const permitView = (
-    accountId = 'account-1',
-    onRefreshTokenInfo?: () => void,
-  ) => (
-    <StakeSection
-      accountId={accountId}
-      networkId="evm--1"
-      tokenInfo={tokenInfo}
-      protocolInfo={{
-        ...nativeProtocol,
-        earnAccount: {
-          accountId,
-          networkId: 'evm--1',
-          accountAddress: '0xAAA',
-          account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
-        },
-      }}
-      onRefreshTokenInfo={onRefreshTokenInfo}
-    />
-  );
-  // The key the stake form reserves the vault under
-  const permitKey = getPermitStakeWorkflowKey({
-    networkId: 'evm--1',
-    accountAddress: '0xaaa',
-    provider: 'native',
-    vault: 'vault',
-  });
-  const held: Array<{ owner: string; token: symbol }> = [];
-  const reserveDeposit = (
-    status:
-      | { type: 'unknown'; txid?: string; chainConfirmed: boolean }
-      | { type: 'handedOff'; txid: string },
-    owner = 'account-1',
-  ) => {
-    let current = status;
-    const listeners = new Set<() => void>();
-    const workflow = {
-      getTask: () => ({
-        currentStepIndex: 0,
-        steps: [
-          {
-            id: 'deposit',
-            kind: 'deposit',
-            lateSubmitted: 'confirming',
-            attemptId: 'deposit-attempt',
-            status: current,
-          },
-        ],
-      }),
-      recordRecovery: () => false,
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-    } as unknown as Parameters<typeof permitStakeWorkflowRegistry.reserve>[2];
-    const token = permitStakeWorkflowRegistry.reserve(
-      permitKey,
-      owner,
-      workflow,
-    );
-    if (!token) throw new OneKeyLocalError('Missing permit reservation');
-    held.push({ owner, token });
-    return {
-      token,
-      setStatus: (next: typeof status) => {
-        current = next;
-        listeners.forEach((listener) => listener());
-      },
-    };
-  };
-  afterEach(() => {
-    held
-      .splice(0)
-      .forEach(({ owner, token }) =>
-        permitStakeWorkflowRegistry.release(permitKey, owner, token),
-      );
-  });
-
-  it('keeps an unknown permit deposit blocked after a Recheck and reopen', async () => {
-    mockGetEarnAssetsList.mockResolvedValue({
-      assets: [item(eth), item(weth)],
-    });
-    const deposit = reserveDeposit({ type: 'unknown', chainConfirmed: false });
-    const refreshPosition = jest.fn();
-    const view = render(permitView('account-1', refreshPosition));
-    const line = await screen.findByTestId('stake-permit-unknown');
-    expect(line.textContent).toContain('privacy_error_broadcast_unknown__msg');
-    expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
-    expect(screen.queryByTestId('stake-permit-unknown-dismiss')).toBeNull();
-    const recheck = screen.getByTestId('stake-permit-unknown-recheck');
-    await act(async () => {
-      fireEvent.click(recheck);
-    });
-    // Nothing can look the send up without a hash: the position is read again
-    expect(refreshPosition).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('stake-permit-unknown-dismiss')).toBeNull();
-
-    view.unmount();
-    expect(
-      permitStakeWorkflowRegistry.findBlocked(permitKey, 'account-1'),
-    ).toMatchObject({
-      token: deposit.token,
-      attemptId: 'deposit-attempt',
-    });
-    render(permitView());
-    expect(await screen.findByTestId('stake-permit-unknown')).toBeTruthy();
-    expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(true);
-  });
-
-  it('leaves the line once a late hash moves the deposit on', async () => {
-    mockGetEarnAssetsList.mockResolvedValue({
-      assets: [item(eth), item(weth)],
-    });
-    const deposit = reserveDeposit({ type: 'unknown', chainConfirmed: false });
-    render(permitView());
-    expect(await screen.findByTestId('stake-permit-unknown')).toBeTruthy();
-    act(() => {
-      deposit.setStatus({ type: 'handedOff', txid: '0xlate' });
-    });
-    expect(screen.queryByTestId('stake-permit-unknown')).toBeNull();
-  });
-
-  it.each([
-    [
-      'a deposit with one reported hash, which the form checks on chain',
-      { type: 'unknown', txid: '0xa', chainConfirmed: false } as const,
-      'account-1',
-    ],
-    [
-      "another account's deposit",
-      { type: 'unknown', chainConfirmed: false } as const,
-      'account-2',
-    ],
-  ])('shows no line for %s', async (_label, status, owner) => {
-    mockGetEarnAssetsList.mockResolvedValue({
-      assets: [item(eth), item(weth)],
-    });
-    reserveDeposit(status, owner);
-    render(permitView());
-    expect(await screen.findByTestId('confirm')).toBeTruthy();
-    expect(screen.queryByTestId('stake-permit-unknown')).toBeNull();
   });
 });
 
@@ -2252,6 +2155,56 @@ it('rechecks a landed handoff before automatic submission on native, without the
     expect(original?.()).toBe(false);
   });
 });
+
+// A lending market's own token is supplied: its box says so, in its button's
+// own word (12-10): the server's for the market where it sends one, so the
+// box and the button under it never say two things (12-11)
+it.each([
+  { serverWord: undefined, title: 'defi.supply' },
+  { serverWord: 'Lend', title: 'Lend' },
+])(
+  "titles a lending market's amount box as its button ($title)",
+  async ({ serverWord, title }) => {
+    mockPayToken = {
+      key: 'weth',
+      token: { ...weth, $key: 'weth' },
+      networkId: 'evm--1',
+      amount: '1',
+      fiatValueUsd: '1',
+      priceUsd: '1',
+      isDepositToken: true,
+    };
+    mockBorrowContext = {
+      isBorrow: true,
+      isEarn: false,
+      borrowApiParams: {
+        networkId: 'evm--1',
+        accountId: 'account-1',
+        provider: 'aave',
+        marketAddress: '0xmarket',
+        reserveAddress: '0xreserve',
+        action: 'supply',
+      },
+    };
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId="evm--1"
+        tokenInfo={tokenInfo}
+        protocolInfo={{ ...nativeProtocol, provider: 'aave' }}
+        useBorrowApi
+        borrowMarketAddress="0xmarket"
+        borrowReserveAddress="0xreserve"
+        borrowAction="supply"
+        borrowActionLabel={serverWord}
+        payWith={{}}
+      />,
+    );
+    await waitFor(() => expect(mockBorrowHandoff).toHaveBeenCalled());
+    expect(mockBorrowHandoff.mock.lastCall?.[0].inputTitle).toBe(title);
+    expect(mockBorrowHandoff.mock.lastCall?.[0].actionLabel).toBe(serverWord);
+  },
+);
 
 it('keeps the supply callback stable when only the handoff auto-submit is consumed', async () => {
   const externalAccountId = 'external--wc--test--0';
@@ -4153,6 +4106,246 @@ it.each<[string, boolean]>([
     );
     expect(mockBorrowHandoff.mock.lastCall?.[0].preserveSubmittedAmount).toBe(
       isEarnLending,
+    );
+  },
+);
+
+it('shows Pay with with no picker where only the deposit token pays', async () => {
+  mockPayCanPickOther = false;
+  mockPayToken = {
+    key: 'eth',
+    token: { ...eth, $key: 'eth' },
+    accountId: 'hd-1--0',
+    networkId: 'evm--1',
+    amount: '5',
+    fiatValueUsd: '5',
+    priceUsd: '1',
+    isDepositToken: true,
+  };
+  mockPayHeldTokens = [mockPayToken];
+  mockGetEarnAssetsList.mockResolvedValue({ assets: [item(eth), item(weth)] });
+  render(
+    <StakeSection
+      accountId="hd-1--0"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={nativeProtocol}
+      payWith={{ acrossNetworks: true }}
+    />,
+  );
+  await waitFor(() => expect(screen.getByTestId('stake-form')).toBeTruthy());
+  expect(screen.queryByText('Select token')).toBeNull();
+  expect(mockPushModal).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  'binds the USD.AI USDC route to the current payer and forwards the action lock (%s)',
+  async (locked) => {
+    const networkId = 'evm--42161';
+    const asset = {
+      networkId,
+      uniqueKey: `${networkId}--${ArbitrumUSDai}`,
+      decimals: 18,
+      isNative: false,
+      logoURI: '',
+      riskLevel: 0,
+      coingeckoId: 'usdai',
+      totalSupply: '1000',
+      address: ArbitrumUSDai,
+      symbol: 'USDai',
+      name: 'USDai',
+    };
+    mockPayToken = {
+      key: 'other',
+      token: {
+        ...weth,
+        address: ArbitrumUSDC,
+        symbol: 'USDC',
+        networkId,
+        decimals: 6,
+        $key: 'other',
+      },
+      networkId,
+      accountId: 'account-1',
+      amount: '100',
+      fiatValueUsd: '100',
+      priceUsd: '1',
+      isDepositToken: false,
+    };
+    mockPayHeldTokens = [mockPayToken];
+    mockGetEarnAssetsList.mockResolvedValue({ assets: [item(asset)] });
+    const earnAccount = {
+      accountId: 'account-1',
+      networkId,
+      accountAddress: '0xowner',
+      account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
+    };
+    render(
+      <StakeSection
+        accountId="account-1"
+        networkId={networkId}
+        tokenInfo={{ ...tokenInfo, token: asset }}
+        protocolInfo={{
+          ...nativeProtocol,
+          networkId,
+          provider: 'usdai',
+          vault: ArbitrumSUSDai,
+          symbol: 'USDai',
+          earnAccount,
+        }}
+        footerActionOverride={
+          locked
+            ? { disabled: true, text: 'Deposit', onPress: jest.fn() }
+            : undefined
+        }
+        payWith={{ selectedKey: 'usdai-usdc', onSelectedKeyChange: jest.fn() }}
+      />,
+    );
+    await waitFor(() => expect(mockUsdRender).toHaveBeenCalled());
+    const props = mockUsdRender.mock.lastCall?.[0];
+    expect(Boolean(props?.isDisabled)).toBe(locked);
+    expect(props?.beforeSwap).toEqual(expect.any(Function));
+    expect(props?.payToken).toMatchObject({
+      accountId: 'account-1',
+      networkId,
+      amount: '100',
+    });
+    if (!locked) {
+      mockReadHeldFunding.mockResolvedValueOnce({ status: 'submitted' });
+      expect(await props?.beforeSwap()).toBe(false);
+      expect(await props?.beforeSwap()).toBe(true);
+      expect(mockCheckAmount).not.toHaveBeenCalled();
+
+      const common = {
+        accountId: 'account-1',
+        networkId,
+        provider: 'usdai',
+        protocolVault: ArbitrumSUSDai,
+        symbol: 'USDai',
+        action: 'stake',
+      };
+      const mint = {
+        stakeType: 'mint',
+        inputTokenAddress: ArbitrumPYUSD,
+      } as const;
+      const stake = {
+        stakeType: 'normal',
+        inputTokenAddress: ArbitrumUSDai,
+      } as const;
+      mockCheckAmount.mockResolvedValueOnce({ code: 0, data: { alerts: [] } });
+      expect(await props?.validateStakeAmount('89.123456', mint)).toBe(true);
+      mockCheckAmount.mockResolvedValueOnce({
+        code: 0,
+        data: { alerts: [{ text: { text: 'limit' } }] },
+      });
+      expect(
+        await props?.validateStakeAmount('88.000000000000000001', stake),
+      ).toBe(false);
+      expect(mockCheckAmount).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          ...common,
+          ...mint,
+          amount: '89.123456',
+        }),
+      );
+      expect(mockCheckAmount).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          ...common,
+          ...stake,
+          amount: '88.000000000000000001',
+        }),
+      );
+      expect(mockToastError).toHaveBeenLastCalledWith({ title: 'limit' });
+    }
+  },
+);
+
+it.each([
+  ['evm--42161', '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', 'USDT'],
+  ['evm--42161', '0x1111111111111111111111111111111111111111', 'USDC'],
+  ['evm--1', ArbitrumUSDC, 'USDC'],
+])(
+  'prevents unchecked funding from %s %s (%s) for USD.AI',
+  async (source, address, symbol) => {
+    const networkId = 'evm--42161';
+    const asset = {
+      ...tokenInfo.token,
+      networkId,
+      address: ArbitrumUSDai,
+      symbol: 'USDai',
+      name: 'USDai',
+      isNative: false,
+      decimals: 18,
+    };
+    const deposit = {
+      key: 'deposit',
+      token: { ...asset, $key: 'deposit' },
+      networkId,
+      accountId: 'account-1',
+      amount: '100',
+      fiatValueUsd: '100',
+      priceUsd: '1',
+      isDepositToken: true,
+    };
+    const other = {
+      ...deposit,
+      key: 'other',
+      networkId: source,
+      token: {
+        ...deposit.token,
+        $key: 'other',
+        networkId: source,
+        address,
+        symbol,
+        decimals: 6,
+      },
+      isDepositToken: false,
+    };
+    mockPayToken = other;
+    mockPayHeldTokens = [other, deposit];
+    mockAvailablePayTokens = mockPayHeldTokens;
+    mockGetEarnAssetsList.mockResolvedValue({ assets: [item(asset)] });
+    const onSelectedKeyChange = jest.fn();
+    const form = (selectedKey?: string) => (
+      <StakeSection
+        accountId="account-1"
+        networkId={networkId}
+        tokenInfo={{ ...tokenInfo, token: asset }}
+        protocolInfo={{
+          ...nativeProtocol,
+          networkId,
+          provider: 'usdai',
+          vault: ArbitrumSUSDai,
+          symbol: 'USDai',
+        }}
+        payWith={{ acrossNetworks: true, selectedKey, onSelectedKeyChange }}
+      />
+    );
+    const view = render(form(other.key));
+    await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
+    expect(mockUsdRender).not.toHaveBeenCalled();
+    expect(mockSwapRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ supportsSwapFunding: false }),
+    );
+    act(() => mockSwapRender.mock.lastCall?.[0].onOpenPayWith?.());
+    const params = mockPushModal.mock.lastCall?.[1].params;
+    expect(params).toMatchObject({ usdAiOnly: true, acrossNetworks: false });
+    await act(async () =>
+      params?.onSelect({
+        networkId: source,
+        contractAddress: address,
+        symbol,
+        decimals: 6,
+        isNative: false,
+      }),
+    );
+    expect(onSelectedKeyChange).not.toHaveBeenCalled();
+    expect(mockRememberPickedPayToken).not.toHaveBeenCalled();
+    await act(async () => view.rerender(form()));
+    await waitFor(() =>
+      expect(screen.getByTestId('stake-form').textContent).toBe('USDai'),
     );
   },
 );

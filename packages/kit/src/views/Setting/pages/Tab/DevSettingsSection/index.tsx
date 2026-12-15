@@ -868,8 +868,7 @@ const BaseDevSettingsSection = () => {
           if (
             devSettings.enabled &&
             (devSettings.settings?.enableTestEndpoint ||
-              devSettings.settings?.usePrimeHostedCardCheckout ||
-              devSettings.settings?.useFaultyPrimeStripeJs)
+              devSettings.settings?.usePrimeHostedCardCheckout)
           ) {
             setTimeout(() => {
               void backgroundApiProxy.serviceApp.restartApp();
@@ -892,7 +891,6 @@ const BaseDevSettingsSection = () => {
     devSettings.enabled,
     devSettings.settings?.enableTestEndpoint,
     devSettings.settings?.usePrimeHostedCardCheckout,
-    devSettings.settings?.useFaultyPrimeStripeJs,
     runIdentityExit,
   ]);
 
@@ -1425,6 +1423,20 @@ const BaseDevSettingsSection = () => {
                             : '按远端 EARN_CLIENT_FEATURES 开关决定是否请求（默认）'
                         }
                         searchKeywords="earn total earned sponsor eligibility apy range withdraw ways EARN_CLIENT_FEATURES 累计收益 代付"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="GasOutline"
+                        name="disableSwapGasAccountApproveSequence"
+                        title="关闭 Swap approve + swap 的 Gas Account 批量赞助"
+                        subtitle={
+                          devSettings.settings
+                            ?.disableSwapGasAccountApproveSequence
+                            ? '已关闭：需要先授权的兑换按普通批量估费，自付网络费'
+                            : '默认开启：需要先授权的兑换会向批量估费请求 Gas Account 赞助（OK-68612）'
+                        }
+                        searchKeywords="gas account sponsor approve swap batch estimate-fee-batch 赞助 批量估费 授权"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
@@ -3131,22 +3143,6 @@ const BaseDevSettingsSection = () => {
                           testID="dev-settings-prime-hosted-card-checkout-switch"
                         />
                       </SectionFieldItem>
-                      {!platformEnv.isNative ? (
-                        <SectionFieldItem
-                          icon="CreditCardOutline"
-                          name="useFaultyPrimeStripeJs"
-                          title="切换到故障版本的 Stripe.js"
-                          subtitle="使用 #13914 修复前的旧版，真实复现失效 iframe 并验证正常 fallback；切换后自动重启。强制外链开启时仍直接跳过 Stripe.js"
-                          onValueChange={handlePrimeCardCheckoutSettingChange}
-                          searchKeywords="Prime Stripe.js faulty legacy broken fallback iframe 403 故障 旧版 加载失败 外链 回退"
-                          testID="dev-settings-prime-faulty-stripe-js"
-                        >
-                          <Switch
-                            size={ESwitchSize.small}
-                            testID="dev-settings-prime-faulty-stripe-js-switch"
-                          />
-                        </SectionFieldItem>
-                      ) : null}
                       <SectionFieldItem
                         icon="ErrorOutline"
                         name="primeFetchPackagesFault"
@@ -3406,9 +3402,9 @@ const BaseDevSettingsSection = () => {
                       </SectionFieldItem>
                       <SectionFieldItem
                         icon="LayoutTopOutline"
-                        name="newConfirmLayout"
-                        title="新版交易确认页"
-                        subtitle="按新设计显示金额、各行和 Show more（单笔交易与签名）"
+                        name="legacyConfirmLayout"
+                        title="旧版交易确认页"
+                        subtitle="切回改版前的交易与签名确认页，用于对比"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>

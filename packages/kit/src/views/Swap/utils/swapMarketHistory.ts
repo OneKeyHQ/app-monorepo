@@ -1,11 +1,15 @@
+import BigNumber from 'bignumber.js';
 import orderBy from 'lodash/orderBy';
 
 import { filterSwapHistoryPendingList } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
+  getSwapHistoryDisplayToAmount,
   isPrivateSendSwapHistoryItem,
   isStockSwapHistoryItem,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { maxRecentTokenPairs } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   IFetchLimitOrderRes,
@@ -213,4 +217,116 @@ export function buildSwapRecentTokenPairsFromHistory({
   }
 
   return recentTokenPairs;
+}
+
+// Funds heading to an account: Swap/Bridge orders whose received token and
+// recipient match a balance shown elsewhere (e.g. the Stock pay token after a
+// top-up). Canceling/canceled orders are left out: the user stopped them.
+export type ISwapIncomingFundsPhase = 'pending' | 'arrived' | 'failed';
+
+const SWAP_INCOMING_FUNDS_PHASE_BY_STATUS: Partial<
+  Record<ESwapTxHistoryStatus, ISwapIncomingFundsPhase>
+> = {
+  [ESwapTxHistoryStatus.PENDING]: 'pending',
+  [ESwapTxHistoryStatus.DEPOSIT_SUCCESS]: 'pending',
+  [ESwapTxHistoryStatus.SUCCESS]: 'arrived',
+  [ESwapTxHistoryStatus.PARTIALLY_FILLED]: 'arrived',
+  [ESwapTxHistoryStatus.FAILED]: 'failed',
+  [ESwapTxHistoryStatus.REFUNDED]: 'failed',
+  [ESwapTxHistoryStatus.EXPIRED]: 'failed',
+};
+
+export type ISwapIncomingFunds = {
+  phase: ISwapIncomingFundsPhase;
+  // Newest first.
+  orders: ISwapTxHistory[];
+  totalAmount: string;
+  // Every watched arrival not yet dismissed, shown or behind a pending or
+  // failed order, so each leaves on its own clock instead of piling up.
+  arrivedKeys: string[];
+};
+
+function getSwapIncomingFundsPhase(item: ISwapTxHistory) {
+  return SWAP_INCOMING_FUNDS_PHASE_BY_STATUS[item.status];
+}
+
+// The Swap history detail screen looks orders up by `swapInfo.orderId`.
+export function getSwapHistoryOrderKey(item: ISwapTxHistory) {
+  return item.swapInfo.orderId ?? '';
+}
+
+export function selectSwapIncomingOrders({
+  swapHistoryPendingList,
+  token,
+  receiverAddress,
+}: {
+  swapHistoryPendingList: (ISwapTxHistory | null | undefined)[];
+  token?: { networkId?: string; contractAddress?: string };
+  receiverAddress?: string;
+}): ISwapTxHistory[] {
+  if (!token?.networkId || !receiverAddress) {
+    return [];
+  }
+  return orderBy(
+    filterSwapHistoryPendingList(swapHistoryPendingList).filter(
+      (item) =>
+        Boolean(getSwapHistoryOrderKey(item)) &&
+        isSwapMarketHistoryItem(item) &&
+        equalsIgnoreCase(item.txInfo.receiver, receiverAddress) &&
+        equalTokenNoCaseSensitive({
+          token1: item.baseInfo.toToken,
+          token2: token,
+        }),
+    ),
+    (item) => item.date.created,
+    'desc',
+  );
+}
+
+// Pending wins over a failure, a failure over an arrival. Settled orders only
+// count when this surface watched them while pending (`watchedKeys`), so the
+// session's old history does not resurface; `dismissedKeys` hides the ones the
+// user has already seen.
+export function resolveSwapIncomingFunds({
+  orders,
+  watchedKeys,
+  dismissedKeys,
+}: {
+  orders: ISwapTxHistory[];
+  watchedKeys: ReadonlySet<string>;
+  dismissedKeys: ReadonlySet<string>;
+}): ISwapIncomingFunds | undefined {
+  const byPhase: Record<ISwapIncomingFundsPhase, ISwapTxHistory[]> = {
+    pending: [],
+    failed: [],
+    arrived: [],
+  };
+  for (const item of orders) {
+    const phase = getSwapIncomingFundsPhase(item);
+    const key = getSwapHistoryOrderKey(item);
+    if (
+      phase &&
+      (phase === 'pending' || (watchedKeys.has(key) && !dismissedKeys.has(key)))
+    ) {
+      byPhase[phase].push(item);
+    }
+  }
+  const phase = (['pending', 'failed', 'arrived'] as const).find(
+    (p) => byPhase[p].length > 0,
+  );
+  if (!phase) {
+    return undefined;
+  }
+  const phaseOrders = byPhase[phase];
+  return {
+    phase,
+    orders: phaseOrders,
+    totalAmount: phaseOrders
+      .reduce((sum, item) => {
+        const amount = new BigNumber(getSwapHistoryDisplayToAmount(item));
+        return amount.isFinite() ? sum.plus(amount) : sum;
+      }, new BigNumber(0))
+      .toFixed(),
+    arrivedKeys: byPhase.arrived.map(getSwapHistoryOrderKey),
+  };
 }

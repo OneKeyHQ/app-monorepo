@@ -9,6 +9,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import type { IWrappedInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { EthereumWETH } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPermitCache } from '@onekeyhq/shared/types/earn';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
@@ -89,6 +90,8 @@ const mockWaysState: {
   purpose: string;
   button?: { label: string; loading?: boolean; disabled?: boolean };
   run: jest.Mock;
+  secondary?: { key: string; label: string };
+  runWay?: (key: string) => Promise<void>;
 } = {
   visible: false,
   active: false,
@@ -111,9 +114,31 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnWaysRow', () => ({
   useEarnFeeShortReason: () => 'fee-short-reason',
   useEarnFeeShortfall: () => mockFeeShortfall,
   useEarnWays: () => mockWaysState,
+  // As the row's own does: the second button runs its way by key
+  getEarnWaysSecondaryAction: (state?: typeof mockWaysState) => {
+    const secondary = state?.secondary;
+    const runWay = state?.runWay;
+    return secondary && runWay
+      ? {
+          label: secondary.label,
+          onPress: () => {
+            void runWay(secondary.key);
+          },
+        }
+      : undefined;
+  },
 }));
 
 const mockAmountInputChange: { current?: (value: string) => void } = {};
+// The box the Earn window kept from the last protocol's form, when there is one
+const mockAmountBoxCarry: {
+  current: {
+    box: {
+      current?: { title: string; tokenSymbol?: string; balance?: string };
+    };
+    keepsToken: boolean;
+  } | null;
+} = { current: null };
 const mockEmptyGlobalError = { enabled: false };
 const mockDelayedAlertAction: {
   enabled: boolean;
@@ -159,7 +184,7 @@ const mockBuildStake = jest.fn<Promise<unknown>, [unknown]>();
 const mockPrepareWrap = jest.fn<Promise<IWrappedInfo>, [unknown]>();
 type IOrderResult =
   | { localStatus: 'saved'; remoteStatus: 'synced' }
-  | { localStatus: 'saved'; remoteStatus: 'failed' }
+  | { localStatus: 'saved'; remoteStatus: 'failed' | 'pending' }
   | { localStatus: 'failed'; remoteStatus: 'notAttempted' };
 const mockAddOrder = jest.fn<Promise<IOrderResult>, [unknown]>();
 const mockTaskAddress = jest.fn<Promise<string>, []>();
@@ -195,10 +220,13 @@ const mockGasAlert = jest.fn<
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) =>
-      mockEmptyGlobalError.enabled && id === 'global.an_error_occurred'
-        ? ''
-        : id,
+    formatMessage: ({ id }: { id: string }, values?: { short?: string }) => {
+      if (mockEmptyGlobalError.enabled && id === 'global.an_error_occurred') {
+        return '';
+      }
+      // The shortfall line names how much is missing
+      return values?.short ? `${id} ${values.short}` : id;
+    },
   }),
 }));
 jest.mock('react-native-reanimated', () => ({
@@ -234,6 +262,7 @@ jest.mock('@onekeyhq/components', () => {
     FooterActions: ({
       onConfirmText,
       confirmButtonProps,
+      cancelButton,
     }: {
       onConfirmText: string;
       confirmButtonProps: {
@@ -241,15 +270,19 @@ jest.mock('@onekeyhq/components', () => {
         disabled?: boolean;
         loading?: boolean;
       };
+      cancelButton?: ReactNode;
     }) => (
-      <button
-        type="button"
-        onClick={confirmButtonProps.onPress}
-        disabled={confirmButtonProps.disabled || confirmButtonProps.loading}
-        data-loading={confirmButtonProps.loading ? 'true' : 'false'}
-      >
-        {onConfirmText}
-      </button>
+      <>
+        {cancelButton}
+        <button
+          type="button"
+          onClick={confirmButtonProps.onPress}
+          disabled={confirmButtonProps.disabled || confirmButtonProps.loading}
+          data-loading={confirmButtonProps.loading ? 'true' : 'false'}
+        >
+          {onConfirmText}
+        </button>
+      </>
     ),
   });
   const Accordion = Object.assign(Container, {
@@ -266,6 +299,17 @@ jest.mock('@onekeyhq/components', () => {
     Page,
     Accordion,
     Popover,
+    Button: ({
+      children,
+      onPress,
+    }: {
+      children?: ReactNode;
+      onPress?: () => void;
+    }) => (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ),
     NoticeGroup: Container,
     Notice: ({
       action,
@@ -416,6 +460,13 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/earn', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
 }));
+// The in-app keypad is native only, so these renders never show it
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountKeypad: () => null,
+  AmountKeypadPanel: () => null,
+  AmountKeypadShortcut: () => null,
+  AmountRejectShake: () => null,
+}));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
   calcPercentBalance: jest.fn(),
@@ -562,18 +613,21 @@ jest.mock('../StakeProgress', () => ({
   },
 }));
 jest.mock('../StakingAmountInput', () => ({
+  useEarnAmountBoxCarry: () => mockAmountBoxCarry.current,
   StakingAmountInput: ({
     value,
     onChange,
     disabled,
+    holdsLook,
     tokenSelectorTriggerProps,
     balanceProps,
   }: {
     value: string;
     onChange: (value: string) => void;
     disabled?: boolean;
+    holdsLook?: boolean;
     tokenSelectorTriggerProps?: { disabled?: boolean; onPress?: () => void };
-    balanceProps?: { onPress?: () => void };
+    balanceProps?: { value?: string; loading?: boolean; onPress?: () => void };
   }) => {
     mockAmountInputChange.current = onChange;
     return (
@@ -581,6 +635,8 @@ jest.mock('../StakingAmountInput', () => ({
         <input
           aria-label="amount"
           disabled={disabled}
+          data-holds-look={holdsLook ? 'true' : undefined}
+          data-balance={balanceProps?.loading ? 'loading' : balanceProps?.value}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -1017,24 +1073,49 @@ describe('EtherFi USDT approval reset', () => {
         />,
       );
       await waitFor(() => expect(mockCheck).toHaveBeenCalled());
-      expect(Boolean(screen.queryByText('earn.insufficient_balance'))).toBe(
-        expected,
-      );
+      // How much is missing (12-10): 6 typed over 5 held
+      expect(
+        Boolean(screen.queryByText('defi_emode_amount_short__desc 1 USDT')),
+      ).toBe(expected);
     },
   );
 
-  it('keeps a server error visible alongside a verified balance error', async () => {
+  it("holds the server's word on an amount over the balance until it fits (12-10)", async () => {
     mockCheck.mockResolvedValue({
       code: 1,
       message: 'server validation failed',
       data: {},
     });
+    mockAllowanceState.value = '10';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '10' });
     const screen = render(
-      <UniversalStake {...props} initialAmount="6" isBalanceVerified />,
+      <UniversalStake
+        {...props}
+        initialAmount="6"
+        currentAllowance="10"
+        isBalanceVerified
+      />,
     );
-    const serverError = await screen.findByText('server validation failed');
-    expect(serverError.closest('[data-testid="alert-critical"]')).toBeTruthy();
-    expect(screen.getByText('earn.insufficient_balance')).toBeTruthy();
+    await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+    await act(async () => Promise.resolve());
+    // The line under the box says the balance is short; the server's word
+    // on the same amount would say it twice
+    expect(
+      screen.getByText('defi_emode_amount_short__desc 1 USDT'),
+    ).toBeTruthy();
+    expect(screen.queryByText('server validation failed')).toBeNull();
+    expect(screen.queryByTestId('alert-critical')).toBeNull();
+    const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+    expect(deposit.hasAttribute('disabled')).toBe(true);
+    // Within the balance, the server's word stands and still blocks
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '4' },
+    });
+    await screen.findByText('server validation failed');
+    expect(
+      screen.queryByText('defi_emode_amount_short__desc 1 USDT'),
+    ).toBeNull();
+    expect(deposit.hasAttribute('disabled')).toBe(true);
   });
 
   it('does not duplicate a matching server balance error', async () => {
@@ -1048,7 +1129,10 @@ describe('EtherFi USDT approval reset', () => {
     );
     await waitFor(() => expect(mockCheck).toHaveBeenCalled());
     await act(async () => Promise.resolve());
-    expect(screen.getAllByText('earn.insufficient_balance')).toHaveLength(1);
+    expect(
+      screen.getAllByText('defi_emode_amount_short__desc 1 USDT'),
+    ).toHaveLength(1);
+    expect(screen.queryByText('earn.insufficient_balance')).toBeNull();
     expect(screen.queryByTestId('alert-critical')).toBeNull();
   });
 
@@ -1065,9 +1149,20 @@ describe('EtherFi USDT approval reset', () => {
           isBalanceVerified
         />,
       );
-      await screen.findByText('global.an_error_occurred');
-      expect(screen.getByText('earn.insufficient_balance')).toBeTruthy();
+      await waitFor(() => expect(mockCheck).toHaveBeenCalled());
+      await act(async () => Promise.resolve());
+      // Over the balance, the shortfall line speaks for the amount
+      expect(
+        screen.getByText('defi_emode_amount_short__desc 0.5 USDT'),
+      ).toBeTruthy();
+      expect(screen.queryByText('global.an_error_occurred')).toBeNull();
       const deposit = screen.getByRole('button', { name: 'earn.deposit' });
+      expect(deposit.hasAttribute('disabled')).toBe(true);
+      // Within it, the failed check still blocks and says so
+      fireEvent.change(screen.getByLabelText('amount'), {
+        target: { value: '0.4' },
+      });
+      await screen.findByText('global.an_error_occurred');
       expect(deposit.hasAttribute('disabled')).toBe(true);
     },
   );
@@ -3383,7 +3478,7 @@ describe('EtherFi USDT approval reset', () => {
     expect(mockPermitSign).not.toHaveBeenCalled();
   });
 
-  it('does not create a second Permit deposit while the first send is unknown', async () => {
+  it('opens a new Permit deposit after the first was closed with nothing sent', async () => {
     const usdc = {
       ...token,
       address: '0xusdc',
@@ -3428,59 +3523,10 @@ describe('EtherFi USDT approval reset', () => {
     });
     await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false));
     fireEvent.click(retry);
-    await act(async () => Promise.resolve());
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockToast).toHaveBeenCalled();
-  });
-
-  it('does not bypass an unknown Permit when allowance later becomes sufficient', async () => {
-    const usdc = {
-      ...token,
-      address: '0xusdc',
-      symbol: 'USDC',
-      name: 'USD Coin',
-    };
-    mockAllowanceState.value = '0';
-    mockAllowance.mockResolvedValue({ allowanceParsed: '0' });
-    mockBuildStake.mockResolvedValue({
-      tx: { to: '0xvault', data: '0x' },
-      orderId: 'permit-order',
-    });
-    const permitProps = {
-      ...props,
-      providerName: 'morpho',
-      tokenSymbol: 'USDC',
-      approveType: EApproveType.Permit,
-      preparationPolicy: undefined,
-      tokenInfo: props.tokenInfo
-        ? { ...props.tokenInfo, token: usdc }
-        : undefined,
-      approveTarget: { ...props.approveTarget, token: usdc },
-    };
-    const screen = render(<StakeTaskHarness {...permitProps} />);
-    const input = screen.getByLabelText('amount');
-    fireEvent.change(input, { target: { value: '2' } });
-    const button = await screen.findByRole('button', {
-      name: 'earn.approve_deposit',
-    });
-    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
-    fireEvent.click(button);
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
-    await act(async () => {
-      const confirmation = mockNavigate.mock.calls[0][0];
-      await confirmation.onBeforeSend?.();
-      confirmation.onCancel?.();
-    });
-    mockAllowanceState.value = '2';
-    mockAllowance.mockResolvedValue({ allowanceParsed: '2' });
-    screen.rerender(<StakeTaskHarness {...permitProps} />);
-    fireEvent.change(input, { target: { value: '2' } });
-    const next = await screen.findByRole('button', { name: 'earn.deposit' });
-    await waitFor(() => expect(next.hasAttribute('disabled')).toBe(false));
-    fireEvent.click(next);
-    await act(async () => Promise.resolve());
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockToast).toHaveBeenCalled();
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'global.pending' }),
+    );
   });
 
   it('allows a new Permit attempt after cancellation before sending', async () => {
@@ -3527,7 +3573,7 @@ describe('EtherFi USDT approval reset', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
   });
 
-  it('checks a late Permit hash for the original owner without automatically resending', async () => {
+  it('leaves the form free when a Permit hash is reported after its confirmation was closed', async () => {
     const usdc = {
       ...token,
       address: '0xusdc',
@@ -3572,123 +3618,17 @@ describe('EtherFi USDT approval reset', () => {
         txid: 'late-permit',
       });
     });
+    // The form freed itself when the page closed; it does not take the
+    // hash back as a lock
     fireEvent.change(input, { target: { value: '2' } });
-    mockWaitStatus
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce(EOnChainHistoryTxStatus.Success);
     const retry = await screen.findByRole('button', {
       name: 'earn.approve_deposit',
     });
     await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false));
     fireEvent.click(retry);
-    await waitFor(() => expect(mockWaitStatus).toHaveBeenCalledTimes(1));
-    expect(mockWaitStatus).toHaveBeenCalledWith(
-      expect.objectContaining({
-        txid: 'late-permit',
-        expectedAccountAddress: '0xowner',
-      }),
-    );
-    await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false));
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    fireEvent.click(retry);
-    await waitFor(() => expect(mockWaitStatus).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'global.done' }),
-      ),
-    );
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(retry.hasAttribute('disabled')).toBe(false));
-    fireEvent.click(retry);
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+    expect(mockWaitStatus).not.toHaveBeenCalled();
   });
-
-  it.each([
-    { address: '0xowner', blocked: true },
-    { address: '0xother', blocked: false },
-  ])(
-    'checks an unknown Permit against the chain address for another account ID: $address',
-    async ({ address, blocked }) => {
-      const usdc = {
-        ...token,
-        address: '0xusdc',
-        symbol: 'USDC',
-        name: 'USD Coin',
-      };
-      mockAllowanceState.value = '0';
-      mockAllowance.mockResolvedValue({ allowanceParsed: '0' });
-      mockBuildStake.mockResolvedValue({
-        tx: { to: '0xvault', data: '0x' },
-        orderId: 'permit-order',
-      });
-      const base = {
-        ...props,
-        providerName: 'morpho',
-        tokenSymbol: 'USDC',
-        approveType: EApproveType.Permit,
-        preparationPolicy: undefined,
-        tokenInfo: props.tokenInfo
-          ? { ...props.tokenInfo, token: usdc }
-          : undefined,
-        approveTarget: { ...props.approveTarget, token: usdc },
-      };
-      const first = render(<StakeTaskHarness {...base} />);
-      fireEvent.change(first.getByLabelText('amount'), {
-        target: { value: '2' },
-      });
-      const firstButton = await first.findByRole('button', {
-        name: 'earn.approve_deposit',
-      });
-      await waitFor(() =>
-        expect(firstButton.hasAttribute('disabled')).toBe(false),
-      );
-      fireEvent.click(firstButton);
-      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
-      await act(async () => {
-        const confirmation = mockNavigate.mock.calls[0][0];
-        await confirmation.onBeforeSend?.();
-        confirmation.onCancel?.();
-      });
-      first.unmount();
-      mockTaskAddress.mockResolvedValue(address);
-      mockAccount.mockResolvedValue({ address });
-      const protocolInfo = props.protocolInfo;
-      if (!protocolInfo?.earnAccount)
-        throw new OneKeyLocalError('Missing protocol account fixture');
-      const next = render(
-        <StakeTaskHarness
-          {...base}
-          accountId="other-account"
-          approveTarget={{ ...base.approveTarget, accountId: 'other-account' }}
-          protocolInfo={{
-            ...protocolInfo,
-            earnAccount: {
-              ...protocolInfo.earnAccount,
-              accountId: 'other-account',
-              accountAddress: address,
-            },
-          }}
-        />,
-      );
-      fireEvent.change(next.getByLabelText('amount'), {
-        target: { value: '2' },
-      });
-      const nextButton = await next.findByRole('button', {
-        name: 'earn.approve_deposit',
-      });
-      await waitFor(() =>
-        expect(nextButton.hasAttribute('disabled')).toBe(false),
-      );
-      fireEvent.click(nextButton);
-      if (blocked) {
-        await waitFor(() => expect(mockToast).toHaveBeenCalled());
-        expect(mockNavigate).toHaveBeenCalledTimes(1);
-        expect(mockWaitStatus).not.toHaveBeenCalled();
-      } else {
-        await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
-      }
-    },
-  );
 
   it('does not reuse a Permit cache entry from a different resolved address', async () => {
     const usdc = {
@@ -3808,7 +3748,7 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it('records the Permit order but suppresses UI success when the actual address changes during recording', async () => {
+  it('records the Permit order and reports its success when an account read after the send fails', async () => {
     const usdc = {
       ...token,
       address: '0xusdc',
@@ -3847,11 +3787,11 @@ describe('EtherFi USDT approval reset', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
     await submitConfirmation(0, 'permit-deposit');
     await waitFor(() => expect(mockAddOrder).toHaveBeenCalledTimes(1));
-    mockTaskAddress.mockResolvedValue('0xother');
+    mockTaskAddress.mockRejectedValue(new Error('network down'));
     await act(async () =>
       delayedOrder.resolve({ localStatus: 'saved', remoteStatus: 'synced' }),
     );
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
+    expect(mockTaskSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('clears only the original Permit when a cancelled confirmation later reports a verified broadcast', async () => {
@@ -4217,7 +4157,7 @@ describe('EtherFi USDT approval reset', () => {
     expect(mockGasAlert).not.toHaveBeenCalled();
   });
 
-  it('does not reopen a legacy approval after a send with an unknown result', async () => {
+  it('reopens a legacy approval closed with nothing sent', async () => {
     const usdc = { ...token, symbol: 'USDC', name: 'USD Coin' };
     const screen = render(
       <StakeTaskHarness
@@ -4246,10 +4186,15 @@ describe('EtherFi USDT approval reset', () => {
       await confirmation.onBeforeSend?.();
       confirmation.onCancel?.();
     });
-    fireEvent.click(button);
-    await act(async () => Promise.resolve());
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockToast).toHaveBeenCalled();
+    const again = await screen.findByRole('button', {
+      name: 'earn.approve_deposit',
+    });
+    await waitFor(() => expect(again.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(again);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'global.pending' }),
+    );
   });
 
   it('continues a legacy approval to deposit only after allowance is observed', async () => {
@@ -4329,7 +4274,8 @@ describe('EtherFi USDT approval reset', () => {
         target: { value: '2' },
       });
       const button = await view.findByRole('button', {
-        name: allowance === '0' ? 'swap_page.approve_and_swap' : 'global.swap',
+        // A market's stake is a purchase: "Buy", and "Approve and Buy"
+        name: allowance === '0' ? 'earn_approve_and__action' : 'global.buy',
       });
       await waitFor(() => expect(mockConfirmation).toHaveBeenCalled());
       await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
@@ -6177,9 +6123,12 @@ describe('EtherFi USDT approval reset', () => {
       });
       expect(mockCheck).toHaveBeenCalledTimes(1);
       if (changed) {
-        expect(() => mockNavigate.mock.calls[0][0].onBeforeSend?.()).toThrow(
-          'privacy_error_review_expired__msg',
-        );
+        // The stale confirmation closes instead of sending
+        await expect(
+          Promise.resolve().then(() =>
+            mockNavigate.mock.calls[0][0].onBeforeSend?.(),
+          ),
+        ).rejects.toBeInstanceOf(BeforeSendAbortError);
         expect(mockNavigate).toHaveBeenCalledTimes(1);
         expect(mockBuildStake).not.toHaveBeenCalled();
         return;
@@ -6316,6 +6265,27 @@ describe('EtherFi USDT approval reset', () => {
     await screen.findByTestId('task-progress');
   });
 
+  it('leaves the steps to the button in the Earn window until the press (11-10)', async () => {
+    const overrides = directApprovalOverrides(async () => true);
+    const screen = render(
+      <EarnFormCompactContext.Provider value>
+        <StakeTaskHarness {...overrides} isInModalContext />
+      </EarnFormCompactContext.Provider>,
+    );
+    fireEvent.change(screen.getByLabelText('amount'), {
+      target: { value: '2' },
+    });
+    const approve = await screen.findByRole('button', {
+      name: 'earn.approve_deposit',
+    });
+    await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+    // The button names both steps; the path comes with the press, as the
+    // window's lending form and its bridge bring theirs
+    expect(screen.queryByTestId('legacy-stake-progress')).toBeNull();
+    fireEvent.click(approve);
+    await screen.findByTestId('task-progress');
+  });
+
   it('disables asset selection while a deposit task is active', async () => {
     const onSelectAsset = jest.fn();
     const overrides = directApprovalOverrides(async () => true);
@@ -6342,38 +6312,33 @@ describe('EtherFi USDT approval reset', () => {
     expect(onSelectAsset).toHaveBeenCalledTimes(1);
   });
 
-  it('lets the user check an approval hash that arrives after cancellation without resending', async () => {
+  it('leaves an approval closed after its send started free to be tried again', async () => {
     const { screen } = await beginDirectApproval(async () => true);
     const confirmation = mockNavigate.mock.calls[0][0];
     await act(async () => {
       await confirmation.onBeforeSend?.();
       confirmation.onCancel?.();
     });
-    const pending = await screen.findByRole('button', {
-      name: 'global.pending',
+    const approve = await screen.findByRole('button', {
+      name: 'earn.approve_deposit',
     });
-    expect(pending.hasAttribute('disabled')).toBe(true);
-    expect(mockWaitStatus).not.toHaveBeenCalled();
-
+    await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+    expect(screen.queryByRole('button', { name: 'global.pending' })).toBeNull();
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'global.pending' }),
+    );
+    // A hash reported once the form is free again does not lock it back
     await act(async () => {
       confirmation.onSuccess([{ decodedTx: { txid: 'late-approval-tx' } }]);
     });
-    const retry = await screen.findByRole('button', { name: 'global.retry' });
-    expect(retry.hasAttribute('disabled')).toBe(false);
     expect(mockWaitStatus).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-
-    mockWaitStatus.mockResolvedValue(undefined);
-    fireEvent.click(retry);
-    await waitFor(() => expect(mockWaitStatus).toHaveBeenCalledTimes(1));
-    expect(mockWaitStatus).toHaveBeenCalledWith(
-      expect.objectContaining({ txid: 'late-approval-tx' }),
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'earn.approve_deposit' }),
     );
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockBuildStake).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
   });
 
-  it('records a deposit hash arriving after cancellation without navigating the old page', async () => {
+  it('records a deposit hash that arrives after its confirmation was closed, and leaves the form free', async () => {
     mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
     mockBuildStake.mockResolvedValue({
       tx: { to: '0xvault', data: '0x' },
@@ -6388,9 +6353,7 @@ describe('EtherFi USDT approval reset', () => {
       await deposit.onBeforeSend?.();
       deposit.onCancel?.();
     });
-    expect(
-      await screen.findByRole('button', { name: 'global.pending' }),
-    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'global.pending' })).toBeNull();
     await act(async () => {
       deposit.onSuccess([
         {
@@ -6405,11 +6368,6 @@ describe('EtherFi USDT approval reset', () => {
     );
     expect(mockTaskSuccess).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledTimes(2);
-    await waitFor(() =>
-      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
-        '',
-      ),
-    );
     expect(screen.getByLabelText('amount').hasAttribute('disabled')).toBe(
       false,
     );
@@ -6463,6 +6421,43 @@ describe('EtherFi USDT approval reset', () => {
     );
   });
 
+  // QA 087, 110: the deposit went out and its order was on record; the
+  // server answered the first report with "retryable", or the report did not
+  // get through. The form ended on a "Sync error" warning in place of its
+  // completion, and Done could only say "Pending". The server is told again
+  // when the transaction settles
+  it.each(['pending', 'failed'] as const)(
+    'completes a deposit whose order is on record when its first report is %s on the server',
+    async (remoteStatus) => {
+      const onTaskRecoveryComplete = jest.fn();
+      mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
+      mockBuildStake.mockResolvedValue({
+        tx: { to: '0xvault', data: '0x' },
+        orderId: 'order-1',
+      });
+      mockAddOrder.mockResolvedValueOnce({
+        localStatus: 'saved',
+        remoteStatus,
+      });
+      const { screen } = await beginDirectApproval(async () => true, {
+        onTaskRecoveryComplete,
+      });
+      await submitConfirmation(0, 'approval-tx');
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
+      await submitConfirmation(1, 'deposit-tx');
+      await waitFor(() => expect(mockTaskSuccess).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText('amount') as HTMLInputElement).value,
+        ).toBe(''),
+      );
+      expect(screen.queryByText('global.sync_error')).toBeNull();
+      expect(mockToast).not.toHaveBeenCalledWith({ title: 'global.pending' });
+      expect(mockAddOrder).toHaveBeenCalledTimes(1);
+      expect(onTaskRecoveryComplete).not.toHaveBeenCalledWith('remoteUnknown');
+    },
+  );
+
   it('only dismisses an uncertain remote order after a final transaction status without resending', async () => {
     const onTaskRecoveryComplete = jest.fn();
     mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
@@ -6470,10 +6465,9 @@ describe('EtherFi USDT approval reset', () => {
       tx: { to: '0xvault', data: '0x' },
       orderId: 'order-1',
     });
-    mockAddOrder.mockResolvedValueOnce({
-      localStatus: 'saved',
-      remoteStatus: 'failed',
-    });
+    // The answer to the report was lost: whether the order is on record is
+    // not known
+    mockAddOrder.mockRejectedValueOnce(new Error('background response lost'));
     const { screen } = await beginDirectApproval(async () => true, {
       onTaskRecoveryComplete,
     });
@@ -6509,7 +6503,7 @@ describe('EtherFi USDT approval reset', () => {
     expect(mockNavigate).toHaveBeenCalledTimes(2);
   });
 
-  it('does not navigate or clear a completed order when the actual account changes', async () => {
+  it('reports a completed order, and keeps its form on Done while the actual account differs', async () => {
     mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
     mockBuildStake.mockResolvedValue({
       tx: { to: '0xvault', data: '0x' },
@@ -6526,7 +6520,7 @@ describe('EtherFi USDT approval reset', () => {
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
     await submitConfirmation(1, 'deposit-tx');
     const done = await screen.findByRole('button', { name: 'global.done' });
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
+    expect(mockTaskSuccess).toHaveBeenCalledTimes(1);
     fireEvent.click(done);
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith({
@@ -6551,7 +6545,7 @@ describe('EtherFi USDT approval reset', () => {
       ),
     );
     expect(mockToast).toHaveBeenCalledTimes(1);
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
+    expect(mockTaskSuccess).toHaveBeenCalledTimes(1);
   });
 
   it('keeps only order recovery after the spender changes within the same owner', async () => {
@@ -6603,114 +6597,6 @@ describe('EtherFi USDT approval reset', () => {
     expect(mockNavigate).toHaveBeenCalledTimes(2);
     expect(mockTaskSuccess).not.toHaveBeenCalled();
     expect(onTaskRecoveryComplete).toHaveBeenCalledTimes(1);
-  });
-
-  it('blocks a new deposit while an old broadcast is unknown across spender changes', async () => {
-    mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
-    mockBuildStake.mockResolvedValue({
-      tx: { to: '0xvault', data: '0x' },
-      orderId: 'order-1',
-    });
-    const { screen, overrides } = await beginDirectApproval(async () => true);
-    await submitConfirmation(0, 'approval-tx');
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
-    const deposit = mockNavigate.mock.calls[1][0];
-    await act(async () => {
-      await deposit.onBeforeSend?.();
-      deposit.onCancel?.();
-    });
-    screen.rerender(
-      <StakeTaskHarness
-        {...overrides}
-        approveTarget={{
-          ...overrides.approveTarget,
-          spenderAddress: '0x2222222222222222222222222222222222222222',
-        }}
-      />,
-    );
-    let pending = await screen.findByRole('button', { name: 'global.pending' });
-    expect(pending.hasAttribute('disabled')).toBe(true);
-    screen.rerender(<StakeTaskHarness {...overrides} />);
-    pending = await screen.findByRole('button', { name: 'global.pending' });
-    expect(pending.hasAttribute('disabled')).toBe(true);
-    expect(mockNavigate).toHaveBeenCalledTimes(2);
-    await act(async () =>
-      deposit.onSuccess([{ decodedTx: { txid: 'late-deposit-tx' } }]),
-    );
-    await waitFor(() => expect(mockAddOrder).toHaveBeenCalledTimes(1));
-    expect(mockAddOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ txId: 'late-deposit-tx' }),
-    );
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps a pending transaction when only the EVM address casing changes', async () => {
-    mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
-    mockBuildStake.mockResolvedValue({
-      tx: { to: '0xvault', data: '0x' },
-      orderId: 'order-1',
-    });
-    const { screen, overrides } = await beginDirectApproval(async () => true);
-    await submitConfirmation(0, 'approval-tx');
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
-    const deposit = mockNavigate.mock.calls[1][0];
-    await act(async () => {
-      await deposit.onBeforeSend?.();
-      deposit.onCancel?.();
-    });
-    const protocol = overrides.protocolInfo;
-    const earnAccount = protocol?.earnAccount;
-    if (!protocol || !earnAccount)
-      throw new OneKeyLocalError('Missing test account');
-    screen.rerender(
-      <StakeTaskHarness
-        {...overrides}
-        protocolInfo={{
-          ...protocol,
-          earnAccount: {
-            ...earnAccount,
-            accountAddress: earnAccount.accountAddress.toUpperCase(),
-          },
-        }}
-      />,
-    );
-    expect(
-      (
-        await screen.findByRole('button', { name: 'global.pending' })
-      ).hasAttribute('disabled'),
-    ).toBe(true);
-    expect(screen.getByLabelText('amount').hasAttribute('disabled')).toBe(true);
-    expect(mockNavigate).toHaveBeenCalledTimes(2);
-  });
-
-  it('shows an unresolved task after returning to an account with an empty amount', async () => {
-    mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
-    mockBuildStake.mockResolvedValue({
-      tx: { to: '0xvault', data: '0x' },
-      orderId: 'order-1',
-    });
-    const { screen, overrides } = await beginDirectApproval(async () => true);
-    await submitConfirmation(0, 'approval-tx');
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
-    const deposit = mockNavigate.mock.calls[1][0];
-    await act(async () => {
-      await deposit.onBeforeSend?.();
-      deposit.onCancel?.();
-    });
-    screen.rerender(<StakeTaskHarness {...overrides} accountId="other" />);
-    fireEvent.change(screen.getByLabelText('amount'), {
-      target: { value: '' },
-    });
-    screen.rerender(<StakeTaskHarness {...overrides} />);
-    expect(await screen.findByTestId('task-progress')).toBeTruthy();
-    expect(screen.getByLabelText('amount').hasAttribute('disabled')).toBe(true);
-    expect(
-      (
-        await screen.findByRole('button', { name: 'global.pending' })
-      ).hasAttribute('disabled'),
-    ).toBe(true);
-    expect(mockNavigate).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -6812,42 +6698,6 @@ describe('EtherFi USDT approval reset', () => {
       );
     },
   );
-
-  it('clears the current task after retrying a late submitted deposit record without navigating', async () => {
-    mockWaitStatus.mockResolvedValue(EOnChainHistoryTxStatus.Success);
-    mockBuildStake.mockResolvedValue({
-      tx: { to: '0xvault', data: '0x' },
-      orderId: 'order-1',
-    });
-    mockAddOrder
-      .mockResolvedValueOnce({
-        localStatus: 'failed',
-        remoteStatus: 'notAttempted',
-      })
-      .mockResolvedValue({ localStatus: 'saved', remoteStatus: 'synced' });
-    const { screen } = await beginDirectApproval(async () => true);
-    await submitConfirmation(0, 'approval-tx');
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(2));
-    const deposit = mockNavigate.mock.calls[1][0];
-    await act(async () => {
-      await deposit.onBeforeSend?.();
-      deposit.onCancel?.();
-    });
-    await act(async () =>
-      deposit.onSuccess([{ decodedTx: { txid: 'late-deposit-tx' } }]),
-    );
-    const retry = await screen.findByRole('button', { name: 'global.retry' });
-    expect(retry.hasAttribute('disabled')).toBe(false);
-    fireEvent.click(retry);
-    await waitFor(() => expect(mockAddOrder).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
-        '',
-      ),
-    );
-    expect(mockTaskSuccess).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledTimes(2);
-  });
 
   it('retries deposit validation after a confirmed approval without sending approval again', async () => {
     const receipt = deferred<EOnChainHistoryTxStatus | undefined>();
@@ -7305,7 +7155,7 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it('does not continue when the reset broadcast has no transaction id', async () => {
+  it('ends a reset reported sent with no transaction id, and leaves it to be tried again', async () => {
     const screen = await beginReset();
     await act(async () => {
       const confirmation = mockNavigate.mock.calls[0][0];
@@ -7314,10 +7164,11 @@ describe('EtherFi USDT approval reset', () => {
     });
     expect(mockWaitStatus).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledTimes(1);
-    const pending = await screen.findByRole('button', {
-      name: 'global.pending',
+    const approve = await screen.findByRole('button', {
+      name: 'earn.approve_deposit',
     });
-    expect(pending.hasAttribute('disabled')).toBe(true);
+    await waitFor(() => expect(approve.hasAttribute('disabled')).toBe(false));
+    expect(screen.queryByRole('button', { name: 'global.pending' })).toBeNull();
   });
 
   it('locks the amount during confirmation and stops when the account changes', async () => {
@@ -7386,10 +7237,19 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it('holds the button from the keystroke until the new amount is checked (STK-07)', async () => {
+  // QA 050: the button went grey under a spinner and back with every digit.
+  // It keeps its look now; what STK-07 holds is the send
+  it('sends nothing from the keystroke until the new amount is checked, the button keeping its look (STK-07)', async () => {
     mockAllowanceState.value = '5';
     mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
-    const screen = render(<StakeTaskHarness {...props} currentAllowance="5" />);
+    const onConfirmSpy = jest.fn();
+    const screen = render(
+      <StakeTaskHarness
+        {...props}
+        currentAllowance="5"
+        onConfirmSpy={onConfirmSpy}
+      />,
+    );
     const input = screen.getByLabelText('amount');
     fireEvent.change(input, { target: { value: '2' } });
     const deposit = await screen.findByRole('button', { name: 'earn.deposit' });
@@ -7399,15 +7259,48 @@ describe('EtherFi USDT approval reset', () => {
     const check = deferred<unknown>();
     mockCheck.mockReturnValueOnce(check.promise);
     fireEvent.change(input, { target: { value: '3' } });
-    // Off before the debounced check starts, and while it runs
+    // Before the debounced check starts, and while it runs: the look it had,
+    // and a press that waits
     expect(mockCheck).toHaveBeenCalledTimes(1);
-    expect(deposit.hasAttribute('disabled')).toBe(true);
+    expect(deposit.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(deposit);
+    expect(onConfirmSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
-    expect(deposit.hasAttribute('disabled')).toBe(true);
+    expect(onConfirmSpy).not.toHaveBeenCalled();
     await act(async () =>
       check.resolve({ code: 0, message: '', data: { alerts: [] } }),
     );
+    // The check passed for the amount pressed on: the press goes, once
+    await waitFor(() => expect(onConfirmSpy).toHaveBeenCalledTimes(1));
+    expect(onConfirmSpy.mock.calls[0][0].amount).toBe('3');
+  });
+
+  it('lets a waiting press go when the new amount fails its check (STK-07)', async () => {
+    mockAllowanceState.value = '5';
+    mockAllowance.mockResolvedValue({ allowanceParsed: '5' });
+    const onConfirmSpy = jest.fn();
+    const screen = render(
+      <StakeTaskHarness
+        {...props}
+        currentAllowance="5"
+        onConfirmSpy={onConfirmSpy}
+      />,
+    );
+    const input = screen.getByLabelText('amount');
+    fireEvent.change(input, { target: { value: '2' } });
+    const deposit = await screen.findByRole('button', { name: 'earn.deposit' });
     await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(false));
+
+    const check = deferred<unknown>();
+    mockCheck.mockReturnValueOnce(check.promise);
+    fireEvent.change(input, { target: { value: '3' } });
+    fireEvent.click(deposit);
+    await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
+    await act(async () =>
+      check.resolve({ code: 1, message: 'Too much', data: { alerts: [] } }),
+    );
+    await waitFor(() => expect(deposit.hasAttribute('disabled')).toBe(true));
+    expect(onConfirmSpy).not.toHaveBeenCalled();
   });
 
   it('leaves an amount unchecked, with a message, when its check cannot run (STK-07)', async () => {
@@ -7482,6 +7375,65 @@ describe('EtherFi USDT approval reset', () => {
     expect(await screen.findByTestId('estimated-fee')).toBeTruthy();
   });
 
+  // QA 054: landed from another protocol's form in the Earn window, the box
+  // dimmed and lost its chips a second time while its own asset was read
+  describe('the amount box after a switch of protocol', () => {
+    afterEach(() => {
+      mockAmountBoxCarry.current = null;
+      jest.useRealTimers();
+    });
+
+    it('looks in use, with the balance it had, for the moment its asset is read', () => {
+      jest.useFakeTimers();
+      mockAmountBoxCarry.current = {
+        box: {
+          current: { title: 'Deposit', tokenSymbol: 'USDT', balance: '5' },
+        },
+        keepsToken: true,
+      };
+      const screen = render(
+        <UniversalStake {...props} isDisabled balanceLoading />,
+      );
+      const input = () => screen.getByLabelText('amount') as HTMLInputElement;
+      expect(input().disabled).toBe(true);
+      expect(input().dataset.holdsLook).toBe('true');
+      expect(input().dataset.balance).toBe('5');
+
+      // A box still waiting after that takes its disabled look
+      act(() => {
+        jest.advanceTimersByTime(3000);
+      });
+      expect(input().disabled).toBe(true);
+      expect(input().dataset.holdsLook).toBeUndefined();
+      expect(input().dataset.balance).toBe('loading');
+    });
+
+    it('waits for its own balance when it pays with another token', () => {
+      jest.useFakeTimers();
+      mockAmountBoxCarry.current = {
+        box: {
+          current: { title: 'Deposit', tokenSymbol: 'USDC', balance: '9' },
+        },
+        keepsToken: false,
+      };
+      const screen = render(
+        <UniversalStake {...props} isDisabled balanceLoading />,
+      );
+      const input = screen.getByLabelText('amount') as HTMLInputElement;
+      expect(input.dataset.holdsLook).toBe('true');
+      expect(input.dataset.balance).toBe('loading');
+    });
+
+    it('takes its disabled look at once with no box kept: a first open', () => {
+      const screen = render(
+        <UniversalStake {...props} isDisabled balanceLoading />,
+      );
+      const input = screen.getByLabelText('amount') as HTMLInputElement;
+      expect(input.disabled).toBe(true);
+      expect(input.dataset.holdsLook).toBeUndefined();
+    });
+  });
+
   it('names the deposit on its button while the asset loads (VAULT-12)', () => {
     const screen = render(<UniversalStake {...props} isStakeAssetLoading />);
     expect(screen.getByRole('button', { name: 'earn.deposit' })).toBeTruthy();
@@ -7548,6 +7500,45 @@ describe('EtherFi USDT approval reset', () => {
         visible: false,
         active: false,
         button: undefined,
+      });
+    }
+  });
+
+  it("gives Receive the window's second button beside Buy (12-10)", () => {
+    const runWay = jest.fn(async (_key: string) => undefined);
+    mockWaysState.run.mockClear();
+    Object.assign(mockWaysState, {
+      visible: true,
+      active: true,
+      purpose: 'balance',
+      button: { label: 'Buy USDT' },
+      secondary: { key: 'receive', label: 'Receive USDT' },
+      runWay,
+    });
+    try {
+      const screen = render(
+        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Receive USDT' }));
+      expect(runWay).toHaveBeenCalledWith('receive');
+      expect(mockWaysState.run).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Buy USDT' }));
+      expect(mockWaysState.run).toHaveBeenCalledTimes(1);
+      // No second way: one button
+      mockWaysState.secondary = undefined;
+      screen.rerender(
+        <UniversalStake {...props} currentAllowance="10" isInModalContext />,
+      );
+      expect(screen.queryByRole('button', { name: 'Receive USDT' })).toBeNull();
+    } finally {
+      mockWaysState.run.mockClear();
+      Object.assign(mockWaysState, {
+        visible: false,
+        active: false,
+        purpose: 'fee',
+        button: undefined,
+        secondary: undefined,
+        runWay: undefined,
       });
     }
   });
@@ -7828,13 +7819,15 @@ describe('EtherFi USDT approval reset', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  // A wrap closed with nothing sent frees the form; one with a hash and no
+  // result yet is kept, and the next press asks about that hash
   it.each([
     ['etherfi', true],
     ['etherfi', false],
     ['native', true],
     ['native', false],
   ])(
-    'retains an uncertain %s wrap and only retries status when it has a transaction id: %s',
+    'keeps an uncertain %s wrap only when it has a transaction id, and retries its status: %s',
     async (providerName, hasTxid) => {
       const nativeToken = {
         ...token,
@@ -7937,60 +7930,77 @@ describe('EtherFi USDT approval reset', () => {
       await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
       fireEvent.click(button);
       await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+      if (!hasTxid) {
+        const wrap = await screen.findByRole('button', {
+          name: 'Limit.native_token_no_sell_wrap',
+        });
+        await waitFor(() => expect(wrap.hasAttribute('disabled')).toBe(false));
+        expect((input as HTMLInputElement).value).toBe('2');
+        expect(input.hasAttribute('disabled')).toBe(false);
+        expect(handle.dispose).toHaveBeenCalledTimes(1);
+        expect(retryStatus).not.toHaveBeenCalled();
+        return;
+      }
       const taskButton = await screen.findByRole('button', {
-        name: hasTxid ? 'global.retry' : 'global.pending',
+        name: 'global.retry',
       });
       expect((input as HTMLInputElement).value).toBe('2');
       expect(input.hasAttribute('disabled')).toBe(true);
-      expect(taskButton.hasAttribute('disabled')).toBe(!hasTxid);
-      if (hasTxid) {
-        fireEvent.click(taskButton);
-        expect(retryStatus).toHaveBeenCalledTimes(1);
-        expect(onConfirm).toHaveBeenCalledTimes(1);
-        await act(async () => {
-          task = reduceDepositTask(task, { ...event, type: 'retryStatus' });
-          task = reduceDepositTask(task, { ...event, type: 'confirmed' });
-          task = reduceDepositTask(task, { ...event, type: 'verified' });
-          const depositEvent = {
-            taskId: 'task',
-            stepId: 'deposit',
-            attemptId: 'deposit-attempt',
-          };
-          task = reduceDepositTask(task, { ...depositEvent, type: 'start' });
-          task = reduceDepositTask(task, {
-            ...depositEvent,
-            type: 'confirmationOpened',
-          });
-          task = reduceDepositTask(task, {
-            ...depositEvent,
-            type: 'sendStarted',
-          });
-          task = reduceDepositTask(task, {
-            ...depositEvent,
-            type: 'submitted',
-            txid: 'deposit-tx',
-          });
-          task = reduceDepositTask(task, { ...depositEvent, type: 'handoff' });
-          task = {
-            ...task,
-            recording: { txid: 'deposit-tx', status: 'succeeded' },
-          };
-          onConfirm.mock.calls[0][0].onDepositTaskChange?.(task);
-          await onConfirm.mock.calls[0][0].onDepositTaskSettled?.(
-            'task',
-            'deposit-tx',
-          );
+      expect(taskButton.hasAttribute('disabled')).toBe(false);
+      fireEvent.click(taskButton);
+      expect(retryStatus).toHaveBeenCalledTimes(1);
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        task = reduceDepositTask(task, { ...event, type: 'retryStatus' });
+        task = reduceDepositTask(task, { ...event, type: 'confirmed' });
+        task = reduceDepositTask(task, { ...event, type: 'verified' });
+        const depositEvent = {
+          taskId: 'task',
+          stepId: 'deposit',
+          attemptId: 'deposit-attempt',
+        };
+        task = reduceDepositTask(task, { ...depositEvent, type: 'start' });
+        task = reduceDepositTask(task, {
+          ...depositEvent,
+          type: 'confirmationOpened',
         });
-        await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
-        expect(input.hasAttribute('disabled')).toBe(false);
-        expect(handle.dispose).toHaveBeenCalledTimes(1);
-      }
+        task = reduceDepositTask(task, {
+          ...depositEvent,
+          type: 'sendStarted',
+        });
+        task = reduceDepositTask(task, {
+          ...depositEvent,
+          type: 'submitted',
+          txid: 'deposit-tx',
+        });
+        task = reduceDepositTask(task, { ...depositEvent, type: 'handoff' });
+        task = {
+          ...task,
+          recording: { txid: 'deposit-tx', status: 'succeeded' },
+        };
+        onConfirm.mock.calls[0][0].onDepositTaskChange?.(task);
+        await onConfirm.mock.calls[0][0].onDepositTaskSettled?.(
+          'task',
+          'deposit-tx',
+        );
+      });
+      await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
+      expect(input.hasAttribute('disabled')).toBe(false);
+      expect(handle.dispose).toHaveBeenCalledTimes(1);
     },
   );
 
   it.each([
     ['EtherFi submitted', 'etherfi', ['submitted'] as const, '2', 1, false],
-    ['EtherFi unknown', 'etherfi', ['unknown'] as const, '2', 1, false],
+    // Closed after its send started, with nothing sent: no toast
+    [
+      'EtherFi closed after its send started',
+      'etherfi',
+      ['closed'] as const,
+      '2',
+      0,
+      false,
+    ],
     [
       'EtherFi failed',
       'etherfi',
@@ -8009,7 +8019,14 @@ describe('EtherFi USDT approval reset', () => {
       true,
     ],
     ['Native submitted', 'native', ['submitted'] as const, '2', 1, false],
-    ['Native unknown', 'native', ['unknown'] as const, '2', 1, false],
+    [
+      'Native closed after its send started',
+      'native',
+      ['closed'] as const,
+      '2',
+      0,
+      false,
+    ],
     [
       'Native failed',
       'native',

@@ -44,6 +44,12 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import {
+  AmountKeypad,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+  AmountRejectShake,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
+import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
 } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
@@ -69,8 +75,11 @@ import {
   EarnWaysFundingValue,
   EarnWaysRow,
   buildEarnBalanceNeed,
+  ceilEarnWayAmount,
+  getEarnWaysSecondaryAction,
   resolveEarnFeeRowState,
   shouldEstimateEarnFee,
+  showsEarnFeeRow,
   useEarnFeeShortReason,
   useEarnFeeShortfall,
   useEarnWays,
@@ -157,7 +166,11 @@ import {
 } from '../../utils/utils';
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
-import { EarnFormFooter, useIsEarnActionInline } from '../EarnFormFooter';
+import {
+  EARN_FOOT_ROW_INSET,
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '../EarnFormFooter';
 import { showEarnRiskWarningDialog } from '../EarnRiskWarningDialog';
 import {
   EstimateNetworkFee,
@@ -194,6 +207,7 @@ import {
 } from '../StakeProgress';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../StakingAmountInput';
 import { StakingAmountResultLine } from '../StakingAmountResultLine';
@@ -203,6 +217,7 @@ import { formatStakingDistanceToNowStrict } from '../utils';
 
 import {
   EarnFormCompactContext,
+  EarnFormFold,
   EarnFormRow,
   EarnFormSummary,
   EarnFormSummaryPart,
@@ -211,6 +226,7 @@ import {
   buildRewardsOutcome,
   buildRowKeys,
   splitPendleRewardRows,
+  withoutPendleDateRows,
 } from './EarnFormSummary';
 import { ProtocolSwitchRow } from './ProtocolSwitchRow';
 import { hasStakingRewardsSummary } from './StakingConfirmationSummary';
@@ -234,6 +250,10 @@ import type {
   IManagePositionProtocolSwitchConfig,
 } from '../../pages/ManagePosition/components/ManagePositionContent';
 import type { FontSizeTokens } from 'tamagui';
+
+// How long a form that just took another protocol's place keeps its amount
+// box looking in use while what it still reads comes in
+const AMOUNT_BOX_SETTLE_MS = 3000;
 
 function ClosingDepositLine() {
   const [closed, setClosed] = useState(false);
@@ -1601,8 +1621,10 @@ export function UniversalStake({
     if (shouldShowPostWrapApproveStep) {
       return ETranslations.global_approve;
     }
+    // A market's stake is a purchase (Pendle's PT): "Buy", as its page and
+    // its position say, not the trade behind it (12-11)
     return stakePresentation.action === 'swap'
-      ? ETranslations.global_swap
+      ? ETranslations.global_buy
       : undefined;
   }, [stakePresentation.action, shouldShowPostWrapApproveStep]);
 
@@ -2306,6 +2328,12 @@ export function UniversalStake({
     [balance, decimals, onUserChangeAmountValue, onMax],
   );
 
+  // Bumped to shake the amount when the keypad refuses a key
+  const [amountRejectTick, setAmountRejectTick] = useState(0);
+  const handleAmountReject = useCallback(() => {
+    setAmountRejectTick((tick) => tick + 1);
+  }, []);
+
   const currentValue = useMemo<string | undefined>(() => {
     if (Number(amountValue) > 0 && Number(tokenInfo?.price) > 0) {
       const amountValueBn = new BigNumber(amountValue);
@@ -2396,6 +2424,70 @@ export function UniversalStake({
     isStakingCapFull,
     submitting,
   ]);
+
+  // The Earn window keeps what the box shows for the next protocol's loading
+  // form. Loaded, this form's box looks in use while its own asset is still
+  // read, with the balance it had if it shows the same token: it doesn't dim
+  // and lose its chips a second time (QA 054)
+  const amountBoxTitle =
+    inputTitle || intl.formatMessage({ id: ETranslations.earn_deposit });
+  const amountBoxToken = {
+    selectedTokenImageUri: tokenImageUri,
+    selectedTokenImageLoading: tokenImageLoading,
+    selectedTokenSymbol: tokenSymbol,
+    selectedNetworkImageUri: networkLogoURI,
+    ...tokenSelectorTriggerProps,
+  };
+  const amountBoxCarry = useEarnAmountBoxCarry(
+    !isStakeAssetLoading &&
+      !balanceLoading &&
+      amountBoxToken.selectedTokenSymbol
+      ? {
+          title: amountBoxTitle,
+          tokenSymbol: amountBoxToken.selectedTokenSymbol,
+          tokenImageUri: amountBoxToken.selectedTokenImageUri,
+          networkImageUri: amountBoxToken.selectedNetworkImageUri,
+          hasTokenPicker: Boolean(
+            amountBoxToken.onPress || amountBoxToken.popover?.content,
+          ),
+          fiatValue: currentValue,
+          currency: currencySymbol,
+          balance,
+        }
+      : undefined,
+  );
+  const carriedAmountBox = amountBoxCarry?.box.current;
+  // What still comes in after the form lands (its asset, the asset's
+  // approval) takes a second or so; a box still waiting after that takes its
+  // disabled look, as one that can't be used does
+  const [isAmountBoxSettling, setIsAmountBoxSettling] = useState(() =>
+    Boolean(carriedAmountBox),
+  );
+  useEffect(() => {
+    if (!isAmountBoxSettling) return undefined;
+    const timer = setTimeout(
+      () => setIsAmountBoxSettling(false),
+      AMOUNT_BOX_SETTLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isAmountBoxSettling]);
+  const holdsAmountBoxLook =
+    isAmountBoxSettling &&
+    amountInputDisabled &&
+    !isStakingCapFull &&
+    !submitting &&
+    !activeDepositTask;
+  const isOwnBalanceLoading =
+    Boolean(balanceLoading) ||
+    Boolean(isStakeAssetLoading) ||
+    (Boolean(footerActionOverride?.loading) && !offerSwitch);
+  const carriedBalance =
+    holdsAmountBoxLook &&
+    isOwnBalanceLoading &&
+    carriedAmountBox?.tokenSymbol === amountBoxToken.selectedTokenSymbol &&
+    carriedAmountBox?.networkImageUri === amountBoxToken.selectedNetworkImageUri
+      ? carriedAmountBox?.balance
+      : undefined;
 
   const approvalReady = earnUtils.isEarnApprovalReady({
     networkId,
@@ -3104,7 +3196,7 @@ export function UniversalStake({
               id:
                 interruption === 'submitted'
                   ? ETranslations.feedback_transaction_submitted
-                  : ETranslations.global_unknown,
+                  : ETranslations.global_an_error_occurred,
             }),
             message: postWrapApproveTarget?.token?.symbol
               ? `${intl.formatMessage({ id: ETranslations.global_wallet_balance })}: ${postWrapApproveTarget.token.symbol}`
@@ -4182,8 +4274,6 @@ export function UniversalStake({
                 existing.kind === 'owned' &&
                 step?.kind === 'deposit' &&
                 step.status.type === 'unknown' &&
-                step.status.txid &&
-                !step.status.txidConflict &&
                 step.attemptId
               ) {
                 const lease = permitStakeWorkflowRegistry.acquireRecovery(
@@ -4699,12 +4789,19 @@ export function UniversalStake({
       return true;
     return !['waiting', 'ready', 'preparing'].includes(step.status.type);
   });
+  // A window that keeps its form short leaves the steps to its button
+  // ("Approve and Deposit") until the press, as its lending form and its
+  // bridge do (11-10): the path says nothing the button doesn't, until a
+  // step runs
+  const hasStartedSetup =
+    approving || Boolean(showStakeProgressRef.current[amountValue]);
   const showsSetupProgress =
     !activeDepositTask &&
     isPositiveAmount &&
     (isWrapStake ||
       (useApprove &&
-        (shouldApprove || showStakeProgressRef.current[amountValue])));
+        (shouldApprove || showStakeProgressRef.current[amountValue]))) &&
+    (!isCompact || hasStartedSetup);
   const isShowStakeProgress =
     Boolean(hasVisibleTaskSetup) ||
     showsSetupProgress ||
@@ -4732,18 +4829,14 @@ export function UniversalStake({
     (depositTaskStatus?.type === 'ready' ||
       depositTaskStatus?.type === 'cancelled' ||
       depositTaskStatus?.type === 'failed' ||
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       depositTaskStatus?.type === 'confirming' ||
       depositTaskStatus?.type === 'verifying'),
   );
   const depositTaskCanQuery =
     (!isRecoveryOnly || canResumeRetainedTask) &&
     Boolean(
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       (isRecoveryOnly &&
         (depositTaskStatus?.type === 'confirming' ||
           depositTaskStatus?.type === 'verifying')),
@@ -4964,7 +5057,7 @@ export function UniversalStake({
       return intl.formatMessage({
         id:
           stakePresentation.action === 'swap'
-            ? ETranslations.global_swap
+            ? ETranslations.global_buy
             : ETranslations.earn_deposit,
       });
     }
@@ -4976,21 +5069,21 @@ export function UniversalStake({
       if (isWrapStake) {
         return intl.formatMessage({ id: ETranslations.global_approve });
       }
-      return intl.formatMessage({
-        id:
-          stakePresentation.action === 'swap'
-            ? ETranslations.swap_page_approve_and_swap
-            : ETranslations.earn_approve_deposit,
-      });
+      return stakePresentation.action === 'swap'
+        ? earnCopy.approveAnd(
+            intl.formatMessage({ id: ETranslations.global_buy }),
+          )
+        : intl.formatMessage({ id: ETranslations.earn_approve_deposit });
     }
     return intl.formatMessage({
       id:
         stakePresentation.action === 'swap'
-          ? ETranslations.global_swap
+          ? ETranslations.global_buy
           : ETranslations.earn_deposit,
     });
   }, [
     activeDepositTask,
+    earnCopy,
     depositRecordingCanFinish,
     depositRecording?.status,
     isRecoveryOnly,
@@ -5173,11 +5266,17 @@ export function UniversalStake({
   const runConfirmOnPress = useCallback(() => {
     if (!submissionLockRef.current) return confirmOnPress();
   }, [confirmOnPress]);
-  let baseConfirmLoading =
-    loadingAllowance || approving || submitting || checkAmountLoading;
+  // The spinner is for what the press started. A read the form makes on its
+  // own (the allowance, the amount's check) keeps the button from being
+  // pressed and leaves its look alone: with nothing typed the button blinked
+  // into a spinner at each such read, twice as a protocol's form came in
+  // (QA 054)
+  let baseConfirmLoading = approving || submitting;
   let baseConfirmDisabled = Boolean(
     isDisabled ||
     isDisable ||
+    loadingAllowance ||
+    checkAmountLoading ||
     (preparationPolicy && useApprove && !allowanceAvailable),
   );
   if (activeDepositTask) {
@@ -5194,7 +5293,45 @@ export function UniversalStake({
     baseConfirmLoading = quoteRefreshing;
     baseConfirmDisabled = isAmountPrecisionInvalid;
   }
+  const footerOverride =
+    isRecoveryOnly ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish ||
+    (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
+      ? undefined
+      : footerActionOverride;
+  const footerGuard =
+    isRecoveryOnly ||
+    depositTaskCanQuery ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish
+      ? undefined
+      : actionGuard;
+  // The amount on screen is fine as far as the form can tell, and what the
+  // button waits for is on its way (the amount's check, the allowance): it
+  // keeps its look through that, as the withdraw form's does (QA 050)
+  const amountToCheck = BigNumber(amountValue);
+  const isCheckingAmount = Boolean(
+    !activeDepositTask &&
+    !effectiveShowExpiredRefresh &&
+    !isDisabled &&
+    !approving &&
+    !submitting &&
+    approvalReady &&
+    !isAmountPrecisionInvalid &&
+    amountToCheck.isFinite() &&
+    amountToCheck.gt(0) &&
+    !isInsufficientBalance &&
+    !isStakingCapFull &&
+    (checkAmountLoading ||
+      isHandoffCheckPending ||
+      loadingAllowance ||
+      (!isRetainedTask &&
+        !suspendHandoffFormCheck &&
+        checkedAmount?.amount !== amountValue)),
+  );
   const guardedAction = useEarnActionGuard({
+    isChecking: isCheckingAmount,
     action: {
       text: onConfirmText,
       onPress: runConfirmOnPress,
@@ -5212,29 +5349,22 @@ export function UniversalStake({
           !depositRecordingCanFinish),
       ),
     },
-    override:
-      isRecoveryOnly ||
-      depositRecordingCanRetry ||
-      depositRecordingCanFinish ||
-      (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
-        ? undefined
-        : footerActionOverride,
-    guard:
-      isRecoveryOnly ||
-      depositTaskCanQuery ||
-      depositRecordingCanRetry ||
-      depositRecordingCanFinish
-        ? undefined
-        : actionGuard,
+    override: footerOverride,
+    guard: footerGuard,
     identity: actionIdentity,
   });
+  // The button doesn't act on a typed amount: a deposit underway (its
+  // status, retry or finish), or the page's or a guard's own action
+  const isAmountFreeAction = Boolean(
+    activeDepositTask || footerOverride || footerGuard?.action,
+  );
   // While the asset loads, the word the form shows idle
   let loadingConfirmText = wrapStakeLabel;
   if (!isWrapStake) {
     loadingConfirmText = intl.formatMessage({
       id:
         stakePresentation.action === 'swap'
-          ? ETranslations.global_swap
+          ? ETranslations.global_buy
           : ETranslations.earn_deposit,
     });
   }
@@ -5319,6 +5449,8 @@ export function UniversalStake({
   const ways = useEarnWays({
     need: canUseWays && !vaultRefusesAmount ? wayPick.need : undefined,
     purpose: wayPick.purpose,
+    // The modal's footer draws Receive beside Buy; the page's has one button
+    pairOutsideWays: Boolean(isInModalContext),
     refresh:
       wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
     isCurrent: () =>
@@ -5333,12 +5465,8 @@ export function UniversalStake({
       ? ways.button
       : undefined;
   const isFeeShort = canUseWays && feeShortfall.isFeeShort;
-  const effectiveConfirmLoading = Boolean(
-    (isStakeAssetLoading &&
-      !depositRecordingCanRetry &&
-      !depositRecordingCanFinish) ||
-    guardedAction.loading,
-  );
+  // The token's own read holds the button the same way: off, not spinning
+  const effectiveConfirmLoading = Boolean(guardedAction.loading);
   const effectiveConfirmDisabled = Boolean(
     recoveryBlocked ||
     submitting ||
@@ -5354,6 +5482,10 @@ export function UniversalStake({
     isFeeShort,
   );
   const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  // On native the modal's form types its amount on the in-app keypad
+  // (Send's keypad zone) instead of the system keyboard; a form whose
+  // button stands inline keeps the system keyboard
+  const isInAppKeypad = platformEnv.isNative && !isActionInline;
   const showsWaysRow = canUseWays && ways.visible;
   const confirmText = waysButton?.label ?? effectiveOnConfirmText;
   const confirmButtonProps: IButtonProps = waysButton
@@ -5441,7 +5573,9 @@ export function UniversalStake({
 
   const footerContent = (
     <YStack bg="$bgApp" gap="$5">
-      {isShowStakeProgress ? <Stack>{stakeProgress}</Stack> : null}
+      {isShowStakeProgress && !waysButton ? (
+        <Stack>{stakeProgress}</Stack>
+      ) : null}
       {showsWaysRow ? <EarnWaysRow ways={ways} /> : null}
       <Page.FooterActions
         p={0}
@@ -5465,7 +5599,12 @@ export function UniversalStake({
     if (usePendleSummaryLayout) {
       return (
         <PendleSummarySection
-          rewardRows={pendleRewardRows}
+          // In the window the maturity date is the strip's under the form
+          rewardRows={
+            isCompact
+              ? withoutPendleDateRows(pendleRewardRows)
+              : pendleRewardRows
+          }
           tipText={pendleTipText}
           loading={quoteLoading}
         />
@@ -5593,6 +5732,7 @@ export function UniversalStake({
     hasSummarySection,
     usePendleSummaryLayout,
     pendleRewardRows,
+    isCompact,
     pendleTipText,
     transactionConfirmation,
     quoteLoading,
@@ -5914,6 +6054,14 @@ export function UniversalStake({
     if (feeRow && !pinsFeeToFoot) formSummaryRows.push(feeRow);
   }
   const footFeeRow = pinsFeeToFoot && !isPendleLikeLayout ? feeRow : undefined;
+  // Over the window's button the row is there while it has something to show
+  const showsFootFee = showsEarnFeeRow({
+    state: feeRowState,
+    feeFiatValue: (preparationPolicy && estimateFeeResp
+      ? estimateFeeResp
+      : shownFee
+    )?.feeFiatValue,
+  });
   const formSummary = (
     <EarnFormSummary
       outcome={outcome}
@@ -5952,9 +6100,20 @@ export function UniversalStake({
     if (isAmountPrecisionInvalid) {
       amountErrorText = precisionErrorText;
     } else if (isInsufficientBalance) {
-      amountErrorText = intl.formatMessage({
-        id: ETranslations.earn_insufficient_balance,
-      });
+      // How much is missing, which says the balance is short too, rounded
+      // up as the ways' button says it
+      amountErrorText = intl.formatMessage(
+        { id: ETranslations.defi_emode_amount_short__desc },
+        {
+          short: `${numberFormat(
+            ceilEarnWayAmount(
+              new BigNumber(amountValue).minus(balance),
+              decimals,
+            ),
+            { formatter: 'balance' },
+          )} ${tokenSymbol ?? ''}`.trim(),
+        },
+      );
     } else if (isCheckAmountMessageError) {
       amountErrorText = checkAmountMessage;
     }
@@ -5992,65 +6151,107 @@ export function UniversalStake({
       amountErrorText?.trim().toLowerCase(),
   );
 
+  const amountBox = (
+    <Stack
+      position="relative"
+      opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
+    >
+      <StakingAmountInput
+        title={amountBoxTitle}
+        disabled={amountInputDisabled}
+        holdsLook={holdsAmountBoxLook}
+        hasError={
+          isAmountPrecisionInvalid ||
+          isInsufficientBalance ||
+          isCheckAmountMessageError
+        }
+        value={typedAmountValue}
+        onChange={onUserChangeAmountValue}
+        onBlur={onBlurAmountValue}
+        tokenSelectorTriggerProps={{
+          ...amountBoxToken,
+          disabled: amountInputDisabled || tokenSelectorTriggerProps?.disabled,
+          showDisabledChevron:
+            holdsAmountBoxLook ||
+            tokenSelectorTriggerProps?.showDisabledChevron,
+        }}
+        balanceProps={{
+          value: carriedBalance ?? balance,
+          onPress: onMax,
+          // During a protocol switch the on-screen balance still belongs
+          // to the previous protocol/network — show the built-in balance
+          // skeleton instead of a stale value that jumps on load. The
+          // same token's balance is the same one: it stays
+          loading: carriedBalance === undefined && isOwnBalanceLoading,
+        }}
+        inputProps={{
+          placeholder: '0',
+          autoFocus: !amountInputDisabled,
+        }}
+        valueProps={{
+          value: currentValue,
+          currency: currencySymbol,
+        }}
+        enableMaxAmount
+        usePercentageKeyboardAccessory
+        onAmountFocusChange={onAmountFocusChange}
+        onSelectPercentageStage={onSelectPercentageStage}
+        bottomContent={amountBoxBottom}
+        boxTestID={amountBoxTestID}
+        onRefreshBalance={onRefreshBalance}
+        inAppKeypad={isInAppKeypad}
+      />
+      {amountInputDisabled ? (
+        <Stack position="absolute" w="100%" h="100%" zIndex={1} />
+      ) : null}
+    </Stack>
+  );
+
+  // Send's keypad zone under the form: the quick amounts (100% is Max)
+  // until there's an amount, then the button in their place. A button that
+  // doesn't act on an amount takes the slot from the start.
+  const keypadZone = isInAppKeypad
+    ? (action: ReactNode) => (
+        <AmountKeypadPanel
+          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
+          action={action}
+          shortcuts={[25, 50, 100].map((stage) => (
+            <AmountKeypadShortcut
+              key={stage}
+              testID={`earn-amount-shortcut-${stage}`}
+              disabled={amountInputDisabled || !(Number(balance) > 0)}
+              onPress={() => onSelectPercentageStage(stage)}
+            >
+              {`${stage}%`}
+            </AmountKeypadShortcut>
+          ))}
+        >
+          <AmountKeypad
+            testID="earn-amount-keypad"
+            value={typedAmountValue ?? ''}
+            onChange={onUserChangeAmountValue}
+            maxDecimals={decimals}
+            onReject={handleAmountReject}
+            disabled={amountInputDisabled}
+            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
+              tokenSymbol ?? ''
+            }`}
+          />
+        </AmountKeypadPanel>
+      )
+    : undefined;
+
   return (
     <StakingFormWrapper>
       <Stack position="relative">
         <YStack gap="$2">
-          <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
-            <StakingAmountInput
-              title={
-                inputTitle ||
-                intl.formatMessage({ id: ETranslations.earn_deposit })
-              }
-              disabled={amountInputDisabled}
-              hasError={
-                isAmountPrecisionInvalid ||
-                isInsufficientBalance ||
-                isCheckAmountMessageError
-              }
-              value={typedAmountValue}
-              onChange={onUserChangeAmountValue}
-              onBlur={onBlurAmountValue}
-              tokenSelectorTriggerProps={{
-                selectedTokenImageUri: tokenImageUri,
-                selectedTokenImageLoading: tokenImageLoading,
-                selectedTokenSymbol: tokenSymbol,
-                selectedNetworkImageUri: networkLogoURI,
-                ...tokenSelectorTriggerProps,
-                disabled:
-                  amountInputDisabled || tokenSelectorTriggerProps?.disabled,
-              }}
-              balanceProps={{
-                value: balance,
-                onPress: onMax,
-                // During a protocol switch the on-screen balance still belongs
-                // to the previous protocol/network — show the built-in balance
-                // skeleton instead of a stale value that jumps on load.
-                loading:
-                  Boolean(balanceLoading) ||
-                  Boolean(isStakeAssetLoading) ||
-                  (Boolean(footerActionOverride?.loading) && !offerSwitch),
-              }}
-              inputProps={{
-                placeholder: '0',
-                autoFocus: !amountInputDisabled,
-              }}
-              valueProps={{
-                value: currentValue,
-                currency: currencySymbol,
-              }}
-              enableMaxAmount
-              usePercentageKeyboardAccessory
-              onAmountFocusChange={onAmountFocusChange}
-              onSelectPercentageStage={onSelectPercentageStage}
-              bottomContent={amountBoxBottom}
-              boxTestID={amountBoxTestID}
-              onRefreshBalance={onRefreshBalance}
-            />
-            {amountInputDisabled ? (
-              <Stack position="absolute" w="100%" h="100%" zIndex={1} />
-            ) : null}
-          </Stack>
+          {isInAppKeypad ? (
+            <AmountRejectShake trigger={amountRejectTick}>
+              {amountBox}
+            </AmountRejectShake>
+          ) : (
+            amountBox
+          )}
           {showInlineCheckAmountError ||
           showInlineBalanceError ||
           showInlinePrecisionError ? (
@@ -6146,6 +6347,10 @@ export function UniversalStake({
         !showInlinePrecisionError &&
         !showInlineCheckAmountError &&
         !isDuplicateBalanceCheckError &&
+        // The line under the box says the balance is short; the server's
+        // word on the same amount ("Deposit balance insufficient") would
+        // say it twice
+        !(showInlineBalanceError && !isAmountPrecisionInvalid) &&
         !(isPendleLikeLayout && showReceiveInput) ? (
           <Notice
             type="critical"
@@ -6228,6 +6433,9 @@ export function UniversalStake({
       (!protocolSwitchConfig || summaryCardHasBodyContent) ? (
         <YStack
           p="$3.5"
+          // Its rule takes its own width off the sides, so the rows inside
+          // stand on the form's line: the amount box's 14 px inset
+          px={14 - StyleSheet.hairlineWidth}
           // The larger top padding exists to breathe above the summary heading
           // (est. rewards / APY / validator). When the card only holds the
           // trade-or-buy row (trending entry), keep the padding symmetric.
@@ -6415,18 +6623,25 @@ export function UniversalStake({
       {isInModalContext ? (
         <EarnFormFooter
           isInModalContext
+          secondaryAction={
+            waysButton ? getEarnWaysSecondaryAction(ways) : undefined
+          }
           extraContent={
             footFeeRow || showsWaysRow ? (
               <YStack>
                 {footFeeRow ? (
-                  <YStack px={isActionInline ? undefined : '$5'}>
-                    {footFeeRow}
-                  </YStack>
+                  // In line with the rows over it and the words in the amount
+                  // box (their 14 px inset), as every Earn form's fee row
+                  <EarnFormFold shows={showsFootFee}>
+                    <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
+                      {footFeeRow}
+                    </YStack>
+                  </EarnFormFold>
                 ) : null}
                 {showsWaysRow ? (
                   <EarnWaysRow
                     ways={ways}
-                    pt={footFeeRow ? '$4' : undefined}
+                    pt={footFeeRow && showsFootFee ? '$4' : undefined}
                     pb={isActionInline ? '$3' : undefined}
                     px={isActionInline ? undefined : '$5'}
                   />
@@ -6434,11 +6649,13 @@ export function UniversalStake({
               </YStack>
             ) : undefined
           }
-          progress={isShowStakeProgress ? stakeProgress : null}
+          // While the ways have the button it runs a way, not these steps
+          progress={isShowStakeProgress && !waysButton ? stakeProgress : null}
           confirmText={confirmText}
           confirmButtonProps={confirmButtonProps}
+          keypadZone={keypadZone}
           keyboardStage={
-            platformEnv.isNativeIOSPhone ? null : (
+            isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
               <PercentageStageOnKeyboard
                 isAmountFocused={isAmountFocused && !amountInputDisabled}
                 onSelectPercentageStage={

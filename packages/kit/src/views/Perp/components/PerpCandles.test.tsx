@@ -36,6 +36,7 @@ import {
 } from './MarketDetail/PerpMarketWorkspacePanel';
 import { PerpCandles } from './PerpCandles';
 import { PerpChartTradeSettingsPopover } from './PerpChartTradeSettingsPopover';
+import { PerpNativeSplitPanel } from './PerpNativeCandles';
 
 let mockWorkspaceSelect: ContextType<typeof TradingViewChartModeSelectContext>;
 // What the page adds to the chart tools of the desktop controls row.
@@ -353,12 +354,28 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
 }));
 
 jest.mock('../hooks/useActiveTradeDisplay', () => ({
-  useActiveTradeDisplay: () => ({
-    baseName: mockCoin,
-    coin: mockCoin,
-    displayName: mockCoin,
-    mode: 'perp',
-  }),
+  useActiveTradeDisplay: () =>
+    // Named from the trade instrument a test sets, as the hook names it.
+    mockHeaderInstrument
+      ? jest
+          .requireActual<typeof import('../hooks/useActiveTradeDisplayUtils')>(
+            '../hooks/useActiveTradeDisplayUtils',
+          )
+          .buildActiveTradeDisplay({
+            tradeInstrument: mockHeaderInstrument,
+            perpsAsset: {
+              coin: 'BTC',
+              assetId: 0,
+              universe: undefined,
+              margin: undefined,
+            },
+          })
+      : {
+          baseName: mockCoin,
+          coin: mockCoin,
+          displayName: mockCoin,
+          mode: 'perp',
+        },
 }));
 
 jest.mock('./MarketDetail/PerpFundingChart', () => ({
@@ -823,6 +840,91 @@ describe('split view', () => {
     }
   });
 
+  describe('the name on the price label among compared symbols', () => {
+    const getSpotUniverse = (coin: string, baseName: string) => ({
+      name: coin,
+      index: Number(coin.slice(1)),
+      tokens: [1, 0] as [number, number],
+      isCanonical: false,
+      assetId: 10_000 + Number(coin.slice(1)),
+      baseName,
+      quoteName: 'USDC',
+      displayName: baseName,
+      baseSzDecimals: 2,
+    });
+    const showSpotTradeInstrument = (hasMarkets: boolean) => {
+      mockCoin = '@107';
+      mockHeaderInstrument = {
+        mode: 'spot',
+        coin: mockCoin,
+        assetId: hasMarkets ? 10_107 : undefined,
+        universe: hasMarkets ? getSpotUniverse(mockCoin, 'HYPE') : undefined,
+      };
+    };
+    const getPriceLabelName = (coin: string) =>
+      getChartProps(coin)?.compareMainSymbolLabel;
+
+    // OK-68471: a reopened spot chart was named by its index, `@107`, until
+    // the Compare dialog had been opened once, which loaded the spot markets.
+    it('is the one in the chart header, without the Compare dialog', async () => {
+      showSpotTradeInstrument(true);
+      mockMultiChartLayout = {
+        preset: '4',
+        panels: {
+          'panel-2': { source: ethSource },
+          'panel-3': { source: { ...ethSource, coin: 'xyz:NVDA' } },
+          'panel-4': { source: { ...ethSource, coin: '@143' } },
+        },
+      };
+      const loadMeta = mockGetSymbolMeta.getMockImplementation();
+      mockGetSymbolMeta.mockImplementation(async ({ coin }) => ({
+        coin,
+        assetId: 7,
+        universe: { szDecimals: 3 },
+        spotUniverse: getSpotUniverse(coin, 'ZEC'),
+      }));
+      try {
+        renderTradingViewCandles();
+
+        expect(getPriceLabelName('@107')).toBe('HYPE/USDC');
+        expect(getPriceLabelName('ETH')).toBe('ETHUSDC');
+        expect(getPriceLabelName('xyz:NVDA')).toBe('NVDAUSDC');
+        await waitFor(() => expect(getPriceLabelName('@143')).toBe('ZEC/USDC'));
+        expect(mockTokenSelector).toHaveBeenCalledWith(
+          expect.objectContaining({
+            coin: '@143',
+            display: expect.objectContaining({ label: 'ZEC/USDC' }),
+          }),
+        );
+      } finally {
+        mockGetSymbolMeta.mockImplementation(loadMeta);
+      }
+    });
+
+    it('waits for the spot markets rather than show a pair by its index', async () => {
+      showSpotTradeInstrument(false);
+      mockMultiChartLayout = {
+        preset: '2h',
+        panels: { 'panel-2': { source: { ...ethSource, coin: '@143' } } },
+      };
+      const loadMeta = mockGetSymbolMeta.getMockImplementation();
+      mockGetSymbolMeta.mockImplementation(() => new Promise<never>(() => {}));
+      try {
+        const view = renderTradingViewCandles();
+
+        // An empty name leaves the label without one.
+        expect(getPriceLabelName('@107')).toBe('');
+        expect(getPriceLabelName('@143')).toBe('');
+
+        showSpotTradeInstrument(true);
+        view.rerender(<PerpCandles />);
+        expect(getPriceLabelName('@107')).toBe('HYPE/USDC');
+      } finally {
+        mockGetSymbolMeta.mockImplementation(loadMeta);
+      }
+    });
+  });
+
   it('streams panel trades only while the page is in the foreground', async () => {
     mockRecentTradesForeground = false;
     const view = renderTradingViewCandles();
@@ -1133,6 +1235,61 @@ describe('split view', () => {
     } finally {
       nativePlatform.restore();
     }
+  });
+
+  describe('a panel of the floating window', () => {
+    function renderPanel(isInFloatingWindow: boolean) {
+      return render(
+        <PerpNativeSplitPanel
+          activeDisplay={{ label: 'BTC' }}
+          enableTradingUi={false}
+          hostProps={{ storageNamespace: 'perps' }}
+          isInFloatingWindow={isInFloatingWindow}
+          isVisible
+          panel={{
+            id: 'panel-2',
+            index: 1,
+            isMain: false,
+            isActive: false,
+            isSplit: true,
+            isSymbolSynced: false,
+            source: ethSource,
+            layoutControl: null,
+            intervalControl: null,
+            selectSource: jest.fn(),
+          }}
+        />,
+      );
+    }
+
+    function offersFloatingWindow() {
+      const trailing = mockNativeChart.mock.lastCall?.[0]
+        .nativeControlsTrailing as ReactElement<{ children?: ReactNode }>;
+      return Children.toArray(trailing.props.children).some(
+        (child) =>
+          isValidElement(child) && child.type === PerpFloatingChartButton,
+      );
+    }
+
+    // The window stays open over another page, or while the page is in the
+    // background, and its quotes must keep going there.
+    it('streams its quote while it is visible, wherever the page is', () => {
+      mockRecentTradesForeground = false;
+      renderPanel(true);
+
+      expect(mockUseLatestTrade).toHaveBeenLastCalledWith('ETH', true);
+      expect(mockStreamedTrades).toEqual(['ETH']);
+      expect(offersFloatingWindow()).toBe(false);
+    });
+
+    it('follows the page and offers the floating window on the page', () => {
+      mockRecentTradesForeground = false;
+      renderPanel(false);
+
+      expect(mockUseLatestTrade).toHaveBeenLastCalledWith('ETH', false);
+      expect(mockStreamedTrades).toEqual([]);
+      expect(offersFloatingWindow()).toBe(true);
+    });
   });
 });
 

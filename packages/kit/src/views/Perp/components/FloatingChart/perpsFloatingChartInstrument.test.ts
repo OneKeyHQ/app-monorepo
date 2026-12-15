@@ -83,6 +83,21 @@ describe('perps floating chart instrument', () => {
     expect(getPerpsFloatingChartInterval(stored).label).toBe('1H');
   });
 
+  it('keeps the interval of a window that moves to the instrument', () => {
+    mockStoredInterval = '240';
+    const interval = { label: '1D', source: '1d', sourceSeconds: 86_400 };
+    expect(
+      buildPerpsFloatingChartInstrument({
+        chartMode: 'native',
+        coin: 'ETH',
+        displayName: 'ETH',
+        badge: 'Perp',
+        isSpot: false,
+        interval,
+      }).interval,
+    ).toBe(interval);
+  });
+
   it('names the pair as the trade page does, on the chart interval', () => {
     mockStoredInterval = '240';
     expect(

@@ -72,15 +72,21 @@ function readPerpsChartInterval({ chartMode, coin, panelId }: IPerpsChartSite) {
     : readStoredTradingViewActiveInterval(namespace);
 }
 
-/** The trade instrument on the interval the Perps chart is on. */
+/**
+ * The trade instrument on the interval the Perps chart is on, or on the one
+ * an open window is on already.
+ */
 export function buildPerpsFloatingChartInstrument({
   badge,
   displayName,
+  interval,
   isSpot,
   ...site
 }: IPerpsChartSite & {
   badge: string;
   displayName: string;
+  /** Of the window that moves to the instrument and stays on its interval. */
+  interval?: IFloatingChartInterval;
   isSpot: boolean;
 }): IFloatingChartInstrument {
   const { coin } = site;
@@ -88,7 +94,8 @@ export function buildPerpsFloatingChartInstrument({
     coin,
     title: isSpot ? displayName : `${displayName}USDC`,
     badge,
-    interval: getPerpsFloatingChartInterval(readPerpsChartInterval(site)),
+    interval:
+      interval ?? getPerpsFloatingChartInterval(readPerpsChartInterval(site)),
     historyBoundary: getHyperliquidCandleHistoryBoundary(coin, 'mainnet'),
   };
 }

@@ -916,6 +916,10 @@ export interface IBroadcastTransactionParams {
   rawTxType?: 'json' | 'hex';
   tronResourceRentalInfo?: ITronResourceRentalInfo;
   gasAccountUiState?: IGasAccountUiState;
+  // The Gas Account submit this broadcast belongs to. An id rather than the
+  // abort signal itself, so the params stay serializable: the transport looks
+  // the submit's controller up and sends nothing once it was cancelled.
+  gasAccountSubmitId?: string;
   isPrivateSend?: boolean;
   useDefaultRpc?: boolean;
   reviewQuoteValidUntil?: number;
