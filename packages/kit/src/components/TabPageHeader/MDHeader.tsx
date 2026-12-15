@@ -91,10 +91,9 @@ function HomeWalletConnectionRow({
 }
 
 // Phone wallet home: search and the network end the header row as two
-// buttons of one height, 44 in Liquid Glass (a 36 box in the capsule's 4
-// inset) and 40 on a plain pill.
-const HOME_HEADER_GLASS_BOX = 36;
-const HOME_HEADER_PLAIN_HEIGHT = 40;
+// buttons of one height (HOME_HEADER_PILL_SIZE): 44 in Liquid Glass, 40 on a
+// plain pill. Either way the button is the whole pill, so every point of it
+// presses.
 
 function HomeHeaderSearchButton({
   plain,
@@ -103,31 +102,23 @@ function HomeHeaderSearchButton({
   plain: boolean;
   tabRoute: ETabRoutes;
 }) {
-  // The icon button is 38 with its border; the box keeps the capsule at 44.
-  const search = (
-    <XStack
-      w={HOME_HEADER_GLASS_BOX}
-      h={HOME_HEADER_GLASS_BOX}
-      alignItems="center"
-      justifyContent="center"
-    >
-      <LegacyUniversalSearchInput size="small" tabRoute={tabRoute} />
-    </XStack>
-  );
   if (!plain && isLiquidGlassAvailable()) {
-    return <GlassButtonCapsule circular>{search}</GlassButtonCapsule>;
+    return (
+      <GlassButtonCapsule circular flush>
+        <LegacyUniversalSearchInput
+          size="small"
+          tabRoute={tabRoute}
+          homeHeaderPill="glass"
+        />
+      </GlassButtonCapsule>
+    );
   }
   return (
-    <XStack
-      w={HOME_HEADER_PLAIN_HEIGHT}
-      h={HOME_HEADER_PLAIN_HEIGHT}
-      alignItems="center"
-      justifyContent="center"
-      bg="$bgStrong"
-      borderRadius="$full"
-    >
-      {search}
-    </XStack>
+    <LegacyUniversalSearchInput
+      size="small"
+      tabRoute={tabRoute}
+      homeHeaderPill="plain"
+    />
   );
 }
 
@@ -156,6 +147,7 @@ function HomeHeaderNetworkTrigger({ plain }: { plain: boolean }) {
       unifiedMode
       hideChevron
       hidePressStyle={glass}
+      homeHeaderPill={glass ? 'glass' : 'plain'}
     />
   ) : (
     <NetworkSelectorTriggerHome
@@ -166,6 +158,7 @@ function HomeHeaderNetworkTrigger({ plain }: { plain: boolean }) {
       unifiedMode
       hideChevron
       hidePressStyle={glass}
+      homeHeaderPill={glass ? 'glass' : 'plain'}
     />
   );
   if (glass) {
@@ -173,32 +166,13 @@ function HomeHeaderNetworkTrigger({ plain }: { plain: boolean }) {
       // One network is a circle like the search button. The chips sit 8 from
       // the capsule's ends, as from its top and bottom, so their round ends
       // stay concentric with the capsule's.
-      <GlassButtonCapsule circular={!isAllNetworks}>
-        <XStack
-          h={HOME_HEADER_GLASS_BOX}
-          minWidth={HOME_HEADER_GLASS_BOX}
-          px={isAllNetworks ? '$0.5' : undefined}
-          alignItems="center"
-          justifyContent="center"
-        >
-          {trigger}
-        </XStack>
+      <GlassButtonCapsule circular={!isAllNetworks} flush>
+        {trigger}
       </GlassButtonCapsule>
     );
   }
-  return (
-    <XStack
-      h={HOME_HEADER_PLAIN_HEIGHT}
-      minWidth={HOME_HEADER_PLAIN_HEIGHT}
-      px="$2"
-      alignItems="center"
-      justifyContent="center"
-      bg="$bgStrong"
-      borderRadius="$full"
-    >
-      {trigger}
-    </XStack>
-  );
+  // Without glass the trigger draws the pill itself, so its press fills it.
+  return trigger;
 }
 
 export function MDHeader({

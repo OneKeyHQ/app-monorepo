@@ -53,6 +53,41 @@ export const DESKTOP_HEADER_TRIGGER_PROPS: IXStackProps = {
   },
 };
 
+// Phone home header: the search and network triggers are the round pill
+// itself, so the whole pill presses. Without Liquid Glass the trigger draws
+// the 40 gray pill and its press tint; in a glass capsule it fills the 44
+// capsule edge to edge and leaves the look and the press to the glass.
+export type IHomeHeaderPill = 'plain' | 'glass';
+export const HOME_HEADER_PILL_SIZE: Record<IHomeHeaderPill, number> = {
+  plain: 40,
+  glass: 44,
+};
+const HOME_HEADER_PILL_SHAPE: IXStackProps = {
+  p: 0,
+  px: '$2',
+  m: 0,
+  justifyContent: 'center',
+  borderRadius: '$full',
+};
+export const HOME_HEADER_PILL_TRIGGER_PROPS: Record<
+  IHomeHeaderPill,
+  IXStackProps
+> = {
+  plain: {
+    ...HOME_HEADER_PILL_SHAPE,
+    h: HOME_HEADER_PILL_SIZE.plain,
+    minWidth: HOME_HEADER_PILL_SIZE.plain,
+    bg: '$bgStrong',
+    hoverStyle: { bg: '$bgStrongHover' },
+    pressStyle: { bg: '$bgStrongActive' },
+  },
+  glass: {
+    ...HOME_HEADER_PILL_SHAPE,
+    h: HOME_HEADER_PILL_SIZE.glass,
+    minWidth: HOME_HEADER_PILL_SIZE.glass,
+  },
+};
+
 // A 44 target around the 34 high medium tertiary button.
 const TERTIARY_TRIGGER_HIT_SLOP = { top: 5, bottom: 5 };
 // The chevron sits right after the name and the fill ends 2 past it, so the
@@ -186,33 +221,36 @@ export function AccountSelectorTriggerBase({
     }
 
     if (tertiaryButton) {
-      // The fill's overhang (9 left, 3 right) sits on this box, not on the
-      // button: in a box sized to its content, a button carrying those margins
-      // gets a 100% max width 12 short of itself, and its centered name slips
-      // 6 to the left.
+      // The fill's overhang (9 left, 3 right) sits on this box, which takes no
+      // max width: in a box sized to its content, a box carrying those margins
+      // and a 100% max width comes out 12 short of itself, and the centered
+      // name slips 6 to the left. The name and its badge share the row inside,
+      // whose width comes from this box.
       return (
-        <XStack alignItems="center" gap="$1.5" ml={-9} mr={-3} maxWidth="100%">
-          <Button
-            testID={AccountSelectorTestIDs.trigger}
-            variant="tertiary"
-            iconAfter={
-              isTriggerDisabled ? undefined : 'ChevronDownSmallOutline'
-            }
-            iconAfterProps={TERTIARY_TRIGGER_CHEVRON_PROPS}
-            disabled={isTriggerDisabled}
-            textEllipsis
-            alignSelf="flex-start"
-            flexShrink={1}
-            maxWidth="100%"
-            mx={0}
-            pr="$0.5"
-            hitSlop={TERTIARY_TRIGGER_HIT_SLOP}
-            onPress={handleAccountSelectorPress}
-          >
-            {displayLabel}
-          </Button>
-          {disconnectedBadge}
-        </XStack>
+        <Stack ml={-9} mr={-3}>
+          <XStack alignItems="center" gap="$1.5">
+            <Button
+              testID={AccountSelectorTestIDs.trigger}
+              variant="tertiary"
+              iconAfter={
+                isTriggerDisabled ? undefined : 'ChevronDownSmallOutline'
+              }
+              iconAfterProps={TERTIARY_TRIGGER_CHEVRON_PROPS}
+              disabled={isTriggerDisabled}
+              textEllipsis
+              alignSelf="flex-start"
+              flexShrink={1}
+              maxWidth="100%"
+              mx={0}
+              pr="$0.5"
+              hitSlop={TERTIARY_TRIGGER_HIT_SLOP}
+              onPress={handleAccountSelectorPress}
+            >
+              {displayLabel}
+            </Button>
+            {disconnectedBadge}
+          </XStack>
+        </Stack>
       );
     }
 
