@@ -8,6 +8,7 @@ import type {
 let data: typeof import('./tokenSelectorData');
 let jotaiContextStore: (typeof import('../../utils/jotaiContextStore'))['jotaiContextStore'];
 let writeContextAtomColdStartCacheValues: (typeof import('@onekeyhq/kit-bg/src/states/jotai/utils'))['writeContextAtomColdStartCacheValues'];
+let platformEnv: (typeof import('@onekeyhq/shared/src/platformEnv'))['default'];
 
 let mockSnapshotRaw: string | undefined;
 let mockEpoch = { refresh: 0, identity: 0 };
@@ -136,6 +137,7 @@ describe('shared selector data owner', () => {
       env.isWeb = false;
       env.isNative = false;
       env.isExtension = false;
+      platformEnv = env;
       data = jest.requireActual<typeof import('./tokenSelectorData')>(
         './tokenSelectorData',
       );
@@ -379,5 +381,53 @@ describe('shared selector data owner', () => {
       readPersisted()[scopedKey(canonicalScope, holdingsCacheKey)],
     ).toEqual({ [holdingsKey]: [eth] });
     expectLegacyRetired();
+  });
+
+  it('keeps the most valuable holdings where the restored list is capped', () => {
+    platformEnv.isDesktop = false;
+    platformEnv.isNative = true;
+    const dust = Array.from({ length: 200 }, (_, index) => ({
+      ...eth,
+      contractAddress: `0x${index}`,
+      fiatValue: '0.01',
+    }));
+    const tron = { ...eth, networkId: 'tron--0x2b6653dc', fiatValue: '15.64' };
+
+    const restored = data.sanitizeSwapTokenSelectorHoldingsSnapshot({
+      [holdingsKey]: [...dust, tron],
+    })[holdingsKey];
+
+    expect(restored).toHaveLength(200);
+    expect(restored).toContain(tron);
+  });
+
+  it('persists a first load only once it has finished', () => {
+    seed({});
+    const store = data.getSwapTokenSelectorStore();
+    const tron = { ...eth, networkId: 'tron--0x2b6653dc' };
+    const status = {
+      requestKey: 'request',
+      updatedAt: 1,
+      identityVersion: 0,
+      refreshVersion: 0,
+    };
+    const readHoldings = () => {
+      jest.advanceTimersByTime(3000);
+      return readPersisted()[scopedKey(canonicalScope, holdingsCacheKey)];
+    };
+
+    store.set(data.swapAllNetworkTokenListMapAtom(), { [holdingsKey]: [eth] });
+    store.set(data.swapAllNetworkTokenListStatusAtom(), {
+      [holdingsKey]: { ...status, status: 'partial', dataReady: false },
+    });
+    expect(readHoldings()).toEqual({});
+
+    store.set(data.swapAllNetworkTokenListMapAtom(), {
+      [holdingsKey]: [eth, tron],
+    });
+    store.set(data.swapAllNetworkTokenListStatusAtom(), {
+      [holdingsKey]: { ...status, status: 'success', dataReady: true },
+    });
+    expect(readHoldings()).toEqual({ [holdingsKey]: [eth, tron] });
   });
 });

@@ -531,9 +531,6 @@ const SwapTokenSelectPage = ({
     hasTokens: selectorAllNetworkTokens !== undefined,
     status: selectorAllNetworkStatus,
     identityVersion: tokenSelectorCacheEpoch.identity,
-    restoresCompleteHoldings: Boolean(
-      platformEnv.isDesktop || platformEnv.isWeb,
-    ),
   });
   const desktopSessionScopeKey = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
   const disableNetworks = useMemo(() => {
@@ -1659,9 +1656,12 @@ const SwapTokenSelectPage = ({
       ),
     [selectorAssetNetworks],
   );
-  // Right after launch the snapshot is still loading when the "more networks"
-  // page opens, so that page waits for it.
-  const waitForNetworkValues = useWaitForValue(selectorNetworkValues);
+  // Right after launch the "more networks" page opens on the last launch's
+  // values, or on none, and waits for the ones this launch is loading.
+  const networkValuesLoaded = Boolean(selectorAllNetworkStatus?.dataReady);
+  const waitForNetworkValues = useWaitForValue(
+    networkValuesLoaded ? selectorNetworkValues : undefined,
+  );
 
   const openChainSelector = useConfigurableChainSelector();
   const { bottom } = useSafeAreaInsets();
@@ -1883,13 +1883,13 @@ const SwapTokenSelectPage = ({
                 if (moreNetworkIds.length === 0) return;
                 openChainSelector({
                   networkIds: moreNetworkIds,
-                  // The holdings the desktop column sums up. Until that
-                  // snapshot is ready the page lists no asset section, and it
-                  // adds one when the snapshot arrives. The page counts a
-                  // network as holding assets above 1 unit of the display
-                  // currency, the desktop column above zero.
+                  // The holdings the desktop column sums up. Without any the
+                  // page lists no asset section, and it adds one when they
+                  // arrive. The page counts a network as holding assets above
+                  // 1 unit of the display currency, the desktop column above
+                  // zero.
                   networkValues: selectorNetworkValues,
-                  networkValuesRequest: selectorNetworkValues
+                  networkValuesRequest: networkValuesLoaded
                     ? undefined
                     : waitForNetworkValues(),
                   networkValueCurrency: settingsPersistAtom.currencyInfo.id,

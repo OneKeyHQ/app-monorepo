@@ -1,3 +1,4 @@
+import BigNumber from 'bignumber.js';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { useAtom } from 'jotai';
 
@@ -57,6 +58,18 @@ function isSwapToken(value: unknown): value is ISwapToken {
     typeof value.decimals === 'number',
   );
 }
+// Network totals are summed from the restored list, so a capped one drops the
+// least valuable rows.
+function capHoldings(tokens: ISwapToken[]) {
+  if (tokens.length <= 200) return tokens;
+  return tokens
+    .toSorted((a, b) =>
+      new BigNumber(b.fiatValue || 0).comparedTo(
+        new BigNumber(a.fiatValue || 0),
+      ),
+    )
+    .slice(0, 200);
+}
 export function sanitizeSwapTokenSelectorHoldingsSnapshot(
   value: unknown,
 ): Record<string, ISwapToken[]> {
@@ -71,7 +84,7 @@ export function sanitizeSwapTokenSelectorHoldingsSnapshot(
         desktop && !key.split('__').includes(ESwapTabSwitchType.STOCK);
       // Never persist a truncated desktop projection as complete sidebar membership.
       if (!complete || tokens.length <= 2000)
-        result[key] = complete ? tokens : tokens.slice(0, 200);
+        result[key] = complete ? tokens : capHoldings(tokens);
     }
   }
   const snapshot = Object.fromEntries(Object.entries(result).slice(-3));
@@ -223,13 +236,22 @@ export function getSwapTokenSelectorStore(): IJotaiContextStore {
     coldStartCacheKey: cacheKeys[0],
     value: sanitizeSwapTokenListSnapshot(store.get(swapTokenMapAtom())),
   });
-  const persistedHoldings = () => ({
-    coldStartScopeKey: SWAP_TOKEN_SELECTOR_SCOPE,
-    coldStartCacheKey: cacheKeys[1],
-    value: sanitizeSwapTokenSelectorHoldingsSnapshot(
-      store.get(swapAllNetworkTokenListMapAtom()),
-    ),
-  });
+  const persistedHoldings = () => {
+    const status = store.get(swapAllNetworkTokenListStatusAtom());
+    return {
+      coldStartScopeKey: SWAP_TOKEN_SELECTOR_SCOPE,
+      coldStartCacheKey: cacheKeys[1],
+      // A first load publishes network by network. Cut short, it would come
+      // back at the next launch as if it were the whole wallet.
+      value: Object.fromEntries(
+        Object.entries(
+          sanitizeSwapTokenSelectorHoldingsSnapshot(
+            store.get(swapAllNetworkTokenListMapAtom()),
+          ),
+        ).filter(([key]) => status[key]?.dataReady !== false),
+      ),
+    };
+  };
   // One RMW retires legacy disk/global/pending values and publishes the owner.
   void writeContextAtomColdStartCacheValues({
     entries: [
@@ -250,11 +272,14 @@ export function getSwapTokenSelectorStore(): IJotaiContextStore {
       entries: [persistedTokens()],
     }).catch(() => undefined);
   });
-  store.sub(swapAllNetworkTokenListMapAtom(), () => {
+  const persistHoldings = () => {
     void writeContextAtomColdStartCacheValues({
       entries: [persistedHoldings()],
     }).catch(() => undefined);
-  });
+  };
+  store.sub(swapAllNetworkTokenListMapAtom(), persistHoldings);
+  // A load sets its status after its tokens.
+  store.sub(swapAllNetworkTokenListStatusAtom(), persistHoldings);
   return store;
 }
 
