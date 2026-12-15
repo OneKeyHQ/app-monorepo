@@ -147,6 +147,8 @@ async function flushAsyncTasks() {
 
 describe('referralLandingOverlayGuard', () => {
   beforeEach(() => {
+    // The toast watches for overlays closed by hand on an interval.
+    jest.useFakeTimers();
     jest.clearAllMocks();
     mockToastCloses.splice(0);
     mockedCloseAllDialogInstances.mockResolvedValue(undefined);
@@ -169,6 +171,8 @@ describe('referralLandingOverlayGuard', () => {
   });
 
   afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -466,6 +470,120 @@ describe('referralLandingOverlayGuard', () => {
 
     expect(mockedCommonActionsReset).not.toHaveBeenCalled();
     expect(onFirstContinue).not.toHaveBeenCalled();
+  });
+
+  // OK-68819: closing the overlay by hand used to leave the toast up for an
+  // hour, with the binding waiting on its action.
+  describe('overlays closed by hand', () => {
+    function getLatestToastOnClose() {
+      const onClose = mockedToastMessage.mock.calls.at(-1)?.[0].onClose;
+      expect(onClose).toBeTruthy();
+      return onClose as () => void;
+    }
+
+    it('closes the toast and continues once the overlay is gone', async () => {
+      setRootRoutes([ERootRoutes.Main, ERootRoutes.Modal]);
+      const onContinue = jest.fn();
+
+      showReferralBlockingOverlayToast({ onContinue });
+      jest.advanceTimersByTime(3000);
+      expect(onContinue).not.toHaveBeenCalled();
+
+      setRootRoutes([ERootRoutes.Main], 0);
+      jest.advanceTimersByTime(600);
+      await flushAsyncTasks();
+
+      expect(mockToastCloses[0]).toHaveBeenCalled();
+      expect(onContinue).toHaveBeenCalledTimes(1);
+      // Nothing was left to close.
+      expect(mockedCloseAllDialogInstances).not.toHaveBeenCalled();
+      expect(mockedCommonActionsReset).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(3000);
+      await flushAsyncTasks();
+      expect(onContinue).toHaveBeenCalledTimes(1);
+    });
+
+    it('continues once the last dialog is closed', async () => {
+      let isDialogOpen = true;
+      mockedGetDialogInstances.mockReturnValue([
+        {
+          close: jest.fn(),
+          getForm: jest.fn(),
+          isExist: jest.fn(() => isDialogOpen),
+        },
+      ]);
+      const onContinue = jest.fn();
+
+      showReferralBlockingOverlayToast({ onContinue });
+      isDialogOpen = false;
+      jest.advanceTimersByTime(600);
+      await flushAsyncTasks();
+
+      expect(onContinue).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits while one overlay is replaced by another', async () => {
+      setRootRoutes([ERootRoutes.Main, ERootRoutes.Modal]);
+      const onContinue = jest.fn();
+
+      showReferralBlockingOverlayToast({ onContinue });
+      setRootRoutes([ERootRoutes.Main], 0);
+      jest.advanceTimersByTime(300);
+      setRootRoutes([ERootRoutes.Main, ERootRoutes.WebView]);
+      jest.advanceTimersByTime(3000);
+      await flushAsyncTasks();
+
+      expect(onContinue).not.toHaveBeenCalled();
+      expect(mockToastCloses[0]).not.toHaveBeenCalled();
+    });
+
+    it('stops waiting when the toast is dismissed', async () => {
+      setRootRoutes([ERootRoutes.Main, ERootRoutes.Modal]);
+      const onContinue = jest.fn();
+
+      showReferralBlockingOverlayToast({ onContinue });
+      getLatestToastOnClose()();
+      setRootRoutes([ERootRoutes.Main], 0);
+      jest.advanceTimersByTime(3000);
+      await flushAsyncTasks();
+
+      expect(onContinue).not.toHaveBeenCalled();
+    });
+
+    it('does not continue a toast replaced by a newer referral', async () => {
+      setRootRoutes([ERootRoutes.Main, ERootRoutes.Modal]);
+      const onFirstContinue = jest.fn();
+      const onSecondContinue = jest.fn();
+
+      showReferralBlockingOverlayToast({ onContinue: onFirstContinue });
+      showReferralBlockingOverlayToast({ onContinue: onSecondContinue });
+      setRootRoutes([ERootRoutes.Main], 0);
+      jest.advanceTimersByTime(600);
+      await flushAsyncTasks();
+
+      expect(onFirstContinue).not.toHaveBeenCalled();
+      expect(onSecondContinue).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the toast when the caller goes stale', async () => {
+      setRootRoutes([ERootRoutes.Main, ERootRoutes.Modal]);
+      let shouldContinue = true;
+      const onContinue = jest.fn();
+
+      showReferralBlockingOverlayToast({
+        shouldContinue: () => shouldContinue,
+        onContinue,
+      });
+      shouldContinue = false;
+      jest.advanceTimersByTime(300);
+      setRootRoutes([ERootRoutes.Main], 0);
+      jest.advanceTimersByTime(3000);
+      await flushAsyncTasks();
+
+      expect(mockToastCloses[0]).toHaveBeenCalled();
+      expect(onContinue).not.toHaveBeenCalled();
+    });
   });
 
   it('does not remove root overlays opened after the toast action starts', async () => {

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -14,12 +14,16 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { ISizableTextProps } from '@onekeyhq/components';
 import {
   getReferralShareCopy,
   showReferralShareDialog,
 } from '@onekeyhq/kit/src/views/ReferFriends/components/ReferralShare';
 import { useNavigateToYourReferred } from '@onekeyhq/kit/src/views/ReferFriends/pages/YourReferred/hooks';
-import { formatInviteUrlForDisplay } from '@onekeyhq/kit/src/views/ReferFriends/utils/inviteUrlUtils';
+import {
+  formatInviteUrlForDisplay,
+  splitInviteUrlAtCode,
+} from '@onekeyhq/kit/src/views/ReferFriends/utils/inviteUrlUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -39,6 +43,7 @@ import {
 
 import type { IInviteValueSummaryResult } from './InviteValueLine';
 import type { IInviteCardStyle } from './useInviteCardStyle';
+import type { LayoutChangeEvent } from 'react-native';
 
 const CODE_LINE_TOUCH_PROPS = platformEnv.isNative
   ? { pb: 20, mb: -20 }
@@ -49,13 +54,72 @@ const CODE_LABEL_POINTER_PROPS = platformEnv.isNative
   ? null
   : { pb: 2, mb: -2 };
 
+// Room for a letter and an ellipsis.
+const MIN_URL_HEAD_WIDTH = 16;
+
+// A code has no break points of its own; on web it wraps anywhere, as it
+// does on native.
+const CODE_WRAP_STYLE = platformEnv.isNative
+  ? undefined
+  : ({ wordBreak: 'break-all' } as const);
+
+// OK-68820: the code ends the link and is what people check, so it stays
+// whole; the domain before it truncates instead. A code wider than the whole
+// line still truncates at its end.
+function InviteUrlText({
+  displayUrl,
+  inviteCode,
+  size,
+}: {
+  displayUrl: string;
+  inviteCode: string;
+  size: ISizableTextProps['size'];
+}) {
+  const { head, tail } = splitInviteUrlAtCode(displayUrl, inviteCode);
+  // A code wider than the line squeezes the head to a sliver, where the text
+  // engine still draws a letter or two; below an ellipsis' room it is hidden.
+  const [isHeadTooNarrow, setIsHeadTooNarrow] = useState(false);
+  const handleHeadLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    setIsHeadTooNarrow(nativeEvent.layout.width < MIN_URL_HEAD_WIDTH);
+  }, []);
+  return (
+    <XStack flexShrink={1} minWidth={0}>
+      {/* Right-aligned so a truncated head leaves its spare width on the
+          left, keeping the ellipsis against the code. */}
+      <Stack
+        flexShrink={1}
+        minWidth={0}
+        overflow="hidden"
+        opacity={tail && isHeadTooNarrow ? 0 : 1}
+        onLayout={tail ? handleHeadLayout : undefined}
+      >
+        <SizableText size={size} numberOfLines={1} textAlign="right">
+          {head}
+        </SizableText>
+      </Stack>
+      {tail ? (
+        <SizableText
+          size={size}
+          numberOfLines={1}
+          flexShrink={0}
+          maxWidth="100%"
+        >
+          {tail}
+        </SizableText>
+      ) : null}
+    </XStack>
+  );
+}
+
 function InviteLinkField({
   inviteUrl,
   displayUrl,
+  inviteCode,
   trailing,
 }: {
   inviteUrl: string;
   displayUrl: string;
+  inviteCode: string;
   trailing?: ReactNode;
 }) {
   return (
@@ -78,9 +142,11 @@ function InviteLinkField({
     >
       {/* The more-links menu sits right after the link it switches, the
           actions at the far end. */}
-      <SizableText flexShrink={1} minWidth={0} numberOfLines={1} size="$bodyLg">
-        {displayUrl}
-      </SizableText>
+      <InviteUrlText
+        displayUrl={displayUrl}
+        inviteCode={inviteCode}
+        size="$bodyLg"
+      />
       <ReferralLinkDropdown inviteUrl={inviteUrl} />
       <Stack flex={1} />
       {trailing}
@@ -91,6 +157,7 @@ function InviteLinkField({
 function InviteLinkActions({
   inviteUrl,
   displayUrl,
+  inviteCode,
   copyLabel,
   copyLink,
   shareLabel,
@@ -99,6 +166,7 @@ function InviteLinkActions({
 }: {
   inviteUrl: string;
   displayUrl: string;
+  inviteCode: string;
   copyLabel: string;
   copyLink: () => void;
   shareLabel: string;
@@ -109,7 +177,11 @@ function InviteLinkActions({
   onShareCard: () => void;
 }) {
   const linkField = (
-    <InviteLinkField inviteUrl={inviteUrl} displayUrl={displayUrl} />
+    <InviteLinkField
+      inviteUrl={inviteUrl}
+      displayUrl={displayUrl}
+      inviteCode={inviteCode}
+    />
   );
   // Native pins sharing to the page footer, so the hero keeps only the link
   // field and share.
@@ -136,6 +208,7 @@ function InviteLinkActions({
     <InviteLinkField
       inviteUrl={inviteUrl}
       displayUrl={displayUrl}
+      inviteCode={inviteCode}
       trailing={
         <XStack ai="center" gap="$3">
           <IconButton
@@ -204,6 +277,7 @@ export function InviteLinkHero({
       <InviteLinkActions
         inviteUrl={inviteUrl}
         displayUrl={inviteCodeUrl}
+        inviteCode={inviteCode}
         copyLabel={intl.formatMessage({
           id: ETranslations.referral_copy_link__action,
         })}
@@ -250,7 +324,13 @@ export function InviteLinkHero({
           {...CODE_LINE_TOUCH_PROPS}
           onPress={handleCopy}
         >
-          <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
+          {/* Wraps rather than truncates: the code must read whole. */}
+          <SizableText
+            size="$bodyLgMedium"
+            flexShrink={1}
+            minWidth={0}
+            style={CODE_WRAP_STYLE}
+          >
             {inviteCode}
           </SizableText>
           <Icon
@@ -319,7 +399,13 @@ export function InviteCompactCard({
           {...PRESSABLE_SURFACE_PROPS}
           onPress={handleCopy}
         >
-          <SizableText flex={1} size="$headingXl" numberOfLines={1}>
+          {/* Wraps rather than truncates: the code must read whole. */}
+          <SizableText
+            flex={1}
+            minWidth={0}
+            size="$headingXl"
+            style={CODE_WRAP_STYLE}
+          >
             {inviteCode}
           </SizableText>
           <Button
@@ -346,9 +432,11 @@ export function InviteCompactCard({
             id: ETranslations.referral_referral_link,
           })}
         >
-          <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
-            {inviteCodeUrl}
-          </SizableText>
+          <InviteUrlText
+            displayUrl={inviteCodeUrl}
+            inviteCode={inviteCode}
+            size="$bodyMdMedium"
+          />
           <Icon name="Copy3Outline" size="$5" color="$iconSubdued" />
           {/* Last, at the row's edge, so its touch area does not cover the
               copy cue. */}
