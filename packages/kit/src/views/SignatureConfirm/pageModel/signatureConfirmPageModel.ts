@@ -665,6 +665,7 @@ export function buildSignatureConfirmPageModel(
     ? components.filter(
         (component) =>
           component.type === EParseTxComponentType.Address &&
+          component.role !== EParseTxComponentRole.Account &&
           !isSameAddress(component.address, input.accountAddress),
       ).length
     : 0;
@@ -864,9 +865,11 @@ export function buildSignatureConfirmPageModel(
         }
         break;
       case EParseTxComponentType.Address: {
+        // The row the app adds for the account says so itself; a server's is told by its address.
         const isAccount: boolean =
           !accountSeen &&
-          isSameAddress(component.address, input.accountAddress);
+          (component.role === EParseTxComponentRole.Account ||
+            isSameAddress(component.address, input.accountAddress));
         accountSeen = accountSeen || isAccount;
         const placed = placeAddress(component, input, isAccount);
         if (

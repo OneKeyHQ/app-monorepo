@@ -3,11 +3,11 @@ import path from 'path';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
+  EParseTxComponentRole,
   EParseTxComponentType,
   ETransferDirection,
 } from '@onekeyhq/shared/types/signatureConfirm';
 import type {
-  EParseTxComponentRole,
   IDisplayComponent,
   IDisplayComponentApprove,
   IDisplayComponentSimulation,
@@ -1552,6 +1552,109 @@ describe('buildSignatureConfirmPageModel', () => {
       page([account, amount('0.01'), amount('0.02'), to('ltc1qfirst')], local)
         .hero,
     ).toEqual(['−0.01 LTC', '−0.02 LTC']);
+  });
+
+  it('keeps a Lightning payment to its one payee: the account row the app adds is not a second one', () => {
+    const invoice = `lnbc10n1${'q'.repeat(270)}`;
+    const components = (accountRole?: EParseTxComponentRole) =>
+      [
+        {
+          type: EParseTxComponentType.Address,
+          role: accountRole,
+          label: 'Account address',
+          // A Lightning account is kept under a Bitcoin address, and its transaction names no signer to match it by.
+          address: 'bc1qlightningaccount',
+          tags: [],
+          showAccountName: true,
+        },
+        {
+          type: EParseTxComponentType.InternalAssets,
+          label: 'Asset',
+          name: 'SATS',
+          icon: '',
+          symbol: 'sats',
+          amount: '',
+          amountParsed: '1',
+          isNFT: false,
+          transferDirection: ETransferDirection.Out,
+        },
+        {
+          type: EParseTxComponentType.Address,
+          label: 'To',
+          address: invoice,
+          tags: [],
+          highlight: true,
+        },
+      ] as IDisplayComponent[];
+    const lightning: Partial<ISignatureConfirmPageInput> = {
+      isLocalParsed: true,
+      parseType: 'send',
+      networkId: 'lightning--0',
+      accountAddress: '',
+      origin: undefined,
+      toAddress: undefined,
+      hasTxData: false,
+    };
+    const { hero, rows } = page(
+      components(EParseTxComponentRole.Account),
+      lightning,
+    );
+    expect(hero).toEqual(['−1 sats']);
+    expect(rows).toEqual(['network', 'fee', 'from', 'recipient lnbc10…']);
+    // The row unnamed, as it was: its Bitcoin address read as who is paid.
+    expect(
+      page(components(), lightning).rows.filter((row) =>
+        row.startsWith('recipient '),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('counts only who is paid in a send to several the app read itself, whatever address its account row has', () => {
+    const amount = (amountParsed: string): IDisplayComponent => ({
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'Litecoin',
+      icon: '',
+      symbol: 'LTC',
+      amount: '',
+      amountParsed,
+      networkId: 'ltc--0',
+      isNFT: false,
+      transferDirection: ETransferDirection.Out,
+    });
+    const to = (address: string): IDisplayComponent => ({
+      type: EParseTxComponentType.Address,
+      label: 'To',
+      address,
+      tags: [],
+      highlight: true,
+    });
+    const { hero, recipients } = page(
+      [
+        {
+          type: EParseTxComponentType.Address,
+          role: EParseTxComponentRole.Account,
+          label: 'Account address',
+          address: 'MAddressTheSignerIsNot',
+          tags: [],
+        },
+        amount('0.01'),
+        amount('0.02'),
+        to('ltc1qfirst'),
+        to('ltc1qsecond'),
+      ],
+      {
+        isLocalParsed: true,
+        parseType: 'send',
+        networkId: 'ltc--0',
+        accountAddress: 'MOwnAccount',
+        origin: undefined,
+        toAddress: undefined,
+        hasTxData: false,
+      },
+    );
+    expect(hero).toEqual(['−0.03 LTC']);
+    expect(recipients).toEqual(['ltc1qf… 0.01 LTC', 'ltc1qs… 0.02 LTC']);
   });
 
   it('keeps a Bitcoin signature that commits each input to its own payout out of the bulk layout', () => {

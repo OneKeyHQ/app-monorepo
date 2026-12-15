@@ -53,6 +53,7 @@ import {
   SignatureConfirmAccountValue,
   SignatureConfirmAddressValue,
 } from './SignatureConfirmAddressZoom';
+import { SignatureConfirmCopyValue } from './SignatureConfirmCopyValue';
 import {
   SignatureConfirmRow as Row,
   SignatureConfirmLabelColumn,
@@ -68,6 +69,7 @@ import {
   NetworkValue,
   SignatureConfirmTags,
   shortenComparedAddress,
+  shortenLightningInvoice,
 } from './SignatureConfirmValues';
 
 import type {
@@ -411,6 +413,7 @@ function AddressValue({
   isNavigable?: boolean;
   size?: ISizableTextProps['size'];
 }) {
+  const intl = useIntl();
   const openExplorer = useCallback(() => {
     void openExplorerAddressUrl({
       networkId,
@@ -418,6 +421,19 @@ function AddressValue({
       openInExternal: true,
     });
   }, [address, networkId]);
+  const invoice = shortenLightningInvoice({ address, networkId });
+  if (invoice) {
+    // An invoice is too long to open large: its row shows its two ends, and a press copies the whole of it.
+    return (
+      <SignatureConfirmCopyValue
+        {...props}
+        text={address}
+        copyLabel={intl.formatMessage({ id: ETranslations.global_copy })}
+      >
+        <AddressText address={invoice} size={size} align={props.align} />
+      </SignatureConfirmCopyValue>
+    );
+  }
   return (
     <SignatureConfirmAddressValue
       {...props}

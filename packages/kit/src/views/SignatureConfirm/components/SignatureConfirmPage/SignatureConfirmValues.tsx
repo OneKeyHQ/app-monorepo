@@ -53,6 +53,33 @@ export function shortenComparedAddress(address: string) {
   return `${address.slice(0, head)}…${address.slice(-ADDRESS_TAIL)}`;
 }
 
+// A Lightning invoice runs to hundreds of characters that no one reads one by one, far more than a row or the panel
+// an address opens large in has room for. Its row shows its two ends, as many as the page showed before the redesign,
+// and is copied whole. Anything shorter (a Lightning address) reads as every address does.
+const INVOICE_HEAD = 44;
+const INVOICE_TAIL = 33;
+const INVOICE_ELLIPSIS = '...';
+
+export function shortenLightningInvoice({
+  address,
+  networkId,
+}: {
+  address: string;
+  networkId: string;
+}) {
+  if (
+    !networkUtils.isLightningNetworkByNetworkId(networkId) ||
+    address.length <= INVOICE_HEAD + INVOICE_TAIL + INVOICE_ELLIPSIS.length
+  ) {
+    return undefined;
+  }
+  return accountUtils.shortenAddress({
+    address,
+    leadingLength: INVOICE_HEAD,
+    trailingLength: INVOICE_TAIL,
+  });
+}
+
 // Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
 // "verified". Long addresses break into even lines of at most 22 characters. A row's address lines up as its value does.
 export function AddressText({

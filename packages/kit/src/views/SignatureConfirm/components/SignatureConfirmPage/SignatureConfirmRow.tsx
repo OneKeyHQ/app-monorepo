@@ -38,6 +38,8 @@ import {
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 
+import { getLaidOutWidth, readLaidOutWidth } from './laidOutWidth';
+
 import type {
   Control,
   FieldValues,
@@ -238,18 +240,28 @@ function ColumnLabel({
   const ref = useRef<TamaguiElement | null>(null);
   const keyRef = useRef({});
   const { report, remove } = column;
-  // Read before the first frame, so no value shows where it then leaves. The column is the desktop modal's alone.
+  // Read before the first frame, so no value shows where it then leaves. The column is the desktop modal's alone, and
+  // that modal is scaled as it opens and while another covers it: the label's own width is read, not its scaled rect,
+  // or the column steps a size wider or narrower and back as the modal settles.
   useLayoutEffect(() => {
     const key = keyRef.current;
     if (!platformEnv.isNative && ref.current) {
-      report(key, (ref.current as HTMLElement).getBoundingClientRect().width);
+      report(key, readLaidOutWidth(ref.current as HTMLElement));
     }
     return () => remove(key);
   }, [remove, report]);
   // A later change (the font arriving) comes as a layout.
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) =>
-      report(keyRef.current, event.nativeEvent.layout.width),
+      report(
+        keyRef.current,
+        getLaidOutWidth(
+          event,
+          platformEnv.isNative
+            ? undefined
+            : (ref.current as HTMLElement | null),
+        ),
+      ),
     [report],
   );
   return (

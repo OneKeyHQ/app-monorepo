@@ -7,6 +7,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import {
   NetworkRouteValue,
   SignatureConfirmTags,
+  shortenLightningInvoice,
 } from './SignatureConfirmValues';
 
 const mockQueryAddress = jest.fn<Promise<unknown>, [unknown]>();
@@ -207,5 +208,39 @@ describe('NetworkRouteValue', () => {
     expect(route.getAttribute('aria-label')).toBe(
       'global.from BNB Chain, global.to Ethereum',
     );
+  });
+});
+
+describe('shortenLightningInvoice', () => {
+  const invoice = `lnbc10n1${'q'.repeat(268)}kvxh`;
+
+  it('shows an invoice by its two ends, the whole of it left to be copied', () => {
+    const shown = shortenLightningInvoice({
+      address: invoice,
+      networkId: 'lightning--0',
+    });
+    expect(shown).toBe(`${invoice.slice(0, 44)}...${invoice.slice(-33)}`);
+    expect(
+      shortenLightningInvoice({ address: invoice, networkId: 'tlightning--0' }),
+    ).toBe(shown);
+  });
+
+  it('leaves what already fits a row as it is: a Lightning address, or an address on another network', () => {
+    expect(
+      shortenLightningInvoice({
+        address: 'alice@example.com',
+        networkId: 'lightning--0',
+      }),
+    ).toBeUndefined();
+    // No shorter than its two ends and the mark between them.
+    expect(
+      shortenLightningInvoice({
+        address: invoice.slice(0, 80),
+        networkId: 'lightning--0',
+      }),
+    ).toBeUndefined();
+    expect(
+      shortenLightningInvoice({ address: invoice, networkId: 'btc--0' }),
+    ).toBeUndefined();
   });
 });
