@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom } from 'jotai';
 import { AppState } from 'react-native';
 

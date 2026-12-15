@@ -19,7 +19,10 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import { ASTERISK_DROP } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnTickingTotal';
-import { EarnNavigation } from '@onekeyhq/kit/src/views/Earn/earnUtils';
+import {
+  EarnNavigation,
+  useCanOpenEarnOffersPanel,
+} from '@onekeyhq/kit/src/views/Earn/earnUtils';
 import {
   getEarnAnalyticsLayout,
   useIsEarnDesktopDesign,
@@ -152,6 +155,7 @@ export function TokenDetailsDeFiBlock({
   // Where the phone design runs, the Earn panel is pushed in the token's
   // sheet (P501); the desktop design's window opens over it
   const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const usesOffersPanel = useCanOpenEarnOffersPanel();
   const requestIdRef = useRef(generateUUID());
   const isUnmountedRef = useRef(false);
 
@@ -317,6 +321,7 @@ export function TokenDetailsDeFiBlock({
       allNetworks: !protocolFilterNetworkId,
       filterNetworkId: protocolFilterNetworkId,
       inSheet: !isEarnDesktopDesign,
+      useOffersPanel: usesOffersPanel,
     });
   }, [
     earnResult,
@@ -325,6 +330,7 @@ export function TokenDetailsDeFiBlock({
     walletType,
     isSoftwareWalletOnlyUser,
     isEarnDesktopDesign,
+    usesOffersPanel,
     navigation,
     tokenLogoURI,
     protocolFilterNetworkId,
@@ -359,10 +365,12 @@ export function TokenDetailsDeFiBlock({
     return null;
   }
 
-  const yearlyEstimate = getEarnYearlyEstimate({
-    fiatValue: balanceFiatValue,
-    apr: earnResult.maxApr,
-  });
+  const yearlyEstimate = usesOffersPanel
+    ? getEarnYearlyEstimate({
+        fiatValue: balanceFiatValue,
+        apr: earnResult.maxApr,
+      })
+    : undefined;
 
   return (
     <XStack

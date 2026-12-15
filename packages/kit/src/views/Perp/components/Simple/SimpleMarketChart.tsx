@@ -20,14 +20,17 @@ import {
 } from '@onekeyhq/components';
 import { StockPriceLineChart } from '@onekeyhq/kit/src/components/StockPriceLineChart';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
-import { TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartConstants';
-import { tradingViewNativeHyperliquidGateway } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway';
 import {
-  getTradingViewNativeSubIndicatorInstances,
-  normalizeTradingViewNativeIndicatorSettings,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/indicatorSettingsAdapter';
+  TRADING_VIEW_NATIVE_INLINE_MOBILE_PLOT_PROPS,
+  TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/chartConstants';
+import { tradingViewNativeHyperliquidGateway } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway';
+import { getTradingViewNativeVisibleSubIndicatorCount } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/indicatorSettingsAdapter';
 import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
-import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
+import type {
+  ITradingViewNativeProps,
+  ITradingViewNativeSource,
+} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import {
   TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT,
   TRADING_VIEW_NATIVE_INDICATOR_QUICK_BAR_HEIGHT,
@@ -61,6 +64,11 @@ import {
   getCurrentVisibilityState,
   onVisibilityStateChange,
 } from '@onekeyhq/shared/src/utils/appVisibility';
+import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  type IPerpsAllDexsAssetCtxsUpdate,
+  getPerpsAssetCtxFieldsFromAllDexsUpdate,
+} from '@onekeyhq/shared/src/utils/perpsAllDexsAssetCtxsSync';
 import {
   getDexIndexByAssetId,
   toCtxIndex,
@@ -70,10 +78,7 @@ import {
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SUB_DEX_LIST } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
-import type {
-  IWsAllDexsAssetCtxs,
-  IWsAllMids,
-} from '@onekeyhq/shared/types/hyperliquid/sdk';
+import type { IWsAllMids } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { usePerpsMarketDataFreshness } from '../../hooks/usePerpsMarketDataFreshness';
@@ -94,6 +99,11 @@ import type { ISimpleChartPerformance } from '../../utils/simpleChart';
 
 const BASE_CHART_HEIGHT = 392;
 
+const PRO_CHART_CONTROLS = {
+  fullscreenButton: SIMPLE_CHART_CONTROLS.fullscreenButton,
+  denseIndicators: SIMPLE_CHART_CONTROLS.denseIndicators,
+};
+
 type ISimpleMarketChartHistory = {
   coin: string;
   range: IMobileSimpleChartRange;
@@ -102,6 +112,58 @@ type ISimpleMarketChartHistory = {
   fetchedAt: number;
   error: boolean;
 };
+
+// Public history lives in the UI runtime. Live quotes and positions have their
+// own freshness and instrument checks.
+const historyCache = new LRUCache<string, ISimpleMarketChartHistory>({
+  max: 20,
+});
+const pendingHistory = new Map<string, Promise<ISimpleMarketChartHistory>>();
+
+function getFreshHistory(
+  coin: string,
+  range: IMobileSimpleChartRange,
+  local?: ISimpleMarketChartHistory,
+) {
+  const history = historyCache.get(`${coin}:${range}`) ?? local;
+  if (history?.coin !== coin || history.range !== range) return undefined;
+  const age = Date.now() - history.fetchedAt;
+  return age >= 0 && age < resolveStockSimpleChartMinRefreshMs({ range })
+    ? history
+    : undefined;
+}
+
+function fetchHistory(coin: string, range: IMobileSimpleChartRange) {
+  const key = `${coin}:${range}`;
+  const pending = pendingHistory.get(key);
+  if (pending) return pending;
+
+  const request = getSimpleChartRequest(range, Math.floor(Date.now() / 1000));
+  const promise = tradingViewNativeHyperliquidGateway
+    .fetchCandles({
+      coin,
+      environment: 'mainnet',
+      interval: request.interval,
+      timeFrom: request.timeFrom,
+      timeTo: request.timeTo,
+    })
+    .then(({ points }) => {
+      const history = {
+        coin,
+        range,
+        data: getSimpleChartPoints({ points, ...request }),
+        intervalSeconds: request.intervalSeconds,
+        fetchedAt: Date.now(),
+        error: false,
+      };
+      if (history.data.length) historyCache.set(key, history);
+      else historyCache.delete(key);
+      return history;
+    })
+    .finally(() => pendingHistory.delete(key));
+  pendingHistory.set(key, promise);
+  return promise;
+}
 
 function SimpleMarketLineChart({
   backgroundColor,
@@ -125,7 +187,8 @@ function SimpleMarketLineChart({
   ) => void;
 }) {
   const intl = useIntl();
-  const lastSuccessfulHistory = useRef<ISimpleMarketChartHistory>(undefined);
+  const [initialHistory] = useState(() => getFreshHistory(coin, range));
+  const lastSuccessfulHistory = useRef(initialHistory);
   const requestId = useRef(0);
   const forceRefresh = useRef(false);
   const refreshFailed = useRef(false);
@@ -140,43 +203,23 @@ function SimpleMarketLineChart({
     ISimpleMarketChartHistory | undefined
   >(
     async () => {
-      const cached = lastSuccessfulHistory.current;
-      const currentCache =
-        cached?.coin === coin && cached.range === range ? cached : undefined;
       const force = forceRefresh.current;
       forceRefresh.current = false;
-      if (
-        !force &&
-        !refreshFailed.current &&
-        currentCache &&
-        Date.now() - currentCache.fetchedAt <
-          resolveStockSimpleChartMinRefreshMs({ range })
-      ) {
-        return currentCache;
+      if (!force && !refreshFailed.current) {
+        const cached = getFreshHistory(
+          coin,
+          range,
+          lastSuccessfulHistory.current,
+        );
+        if (cached) {
+          lastSuccessfulHistory.current = cached;
+          return cached;
+        }
       }
       requestId.current += 1;
       const currentRequestId = requestId.current;
-      const request = getSimpleChartRequest(
-        range,
-        Math.floor(Date.now() / 1000),
-      );
       try {
-        const { points } =
-          await tradingViewNativeHyperliquidGateway.fetchCandles({
-            coin,
-            environment: 'mainnet',
-            interval: request.interval,
-            timeFrom: request.timeFrom,
-            timeTo: request.timeTo,
-          });
-        const history = {
-          coin,
-          range,
-          data: getSimpleChartPoints({ points, ...request }),
-          intervalSeconds: request.intervalSeconds,
-          fetchedAt: Date.now(),
-          error: false,
-        };
+        const history = await fetchHistory(coin, range);
         if (requestId.current === currentRequestId) {
           lastSuccessfulHistory.current = history;
           refreshFailed.current = false;
@@ -194,7 +237,7 @@ function SimpleMarketLineChart({
           coin,
           range,
           data: [],
-          intervalSeconds: request.intervalSeconds,
+          intervalSeconds: getSimpleChartRequest(range, 0).intervalSeconds,
           fetchedAt: 0,
           error: true,
         };
@@ -202,8 +245,10 @@ function SimpleMarketLineChart({
     },
     [coin, range],
     {
+      initResult: initialHistory,
       watchLoading: true,
-      // Keep the timer stable; changing it delays range switches in usePromiseResult.
+      // Each range mounts a new chart. Start its request before the next timer tick.
+      runImmediatelyOnMount: true,
       pollingInterval: STOCK_SIMPLE_CHART_POLLING_MS,
       overrideIsFocused: (isFocused) => isFocused && active,
       revalidateOnFocus: true,
@@ -225,13 +270,13 @@ function SimpleMarketLineChart({
     (current?.data?.at(-1)?.[0] ?? 0) * 1000,
   );
   useEffect(() => {
-    if (!active || !isReady) {
+    if (!active || !isReady || assetId === undefined) {
       setQuote(undefined);
       return;
     }
-    const dexIndex = assetId === undefined ? -1 : getDexIndexByAssetId(assetId);
+    const dexIndex = getDexIndexByAssetId(assetId);
     const dex = dexIndex > 0 ? SUB_DEX_LIST[dexIndex - 1]?.prefix : '';
-    const ctxIndex = assetId === undefined ? -1 : toCtxIndex(assetId, dexIndex);
+    const ctxIndex = toCtxIndex(assetId, dexIndex);
     let latestReceivedAt = latestHistoryAt;
     const onQuote = (
       event: IAppEventBusPayload[EAppEventBusNames.HyperliquidDataUpdate],
@@ -245,10 +290,11 @@ function SimpleMarketLineChart({
         event.subType === ESubscriptionType.ALL_DEXS_ASSET_CTXS &&
         ctxIndex >= 0
       ) {
-        const ctxs = (event.data as IWsAllDexsAssetCtxs).ctxs?.find(
-          ([name]) => name === dex || (!dex && name === 'perps'),
-        )?.[1];
-        price = ctxs?.[ctxIndex]?.midPx;
+        price = getPerpsAssetCtxFieldsFromAllDexsUpdate(
+          event.data as IPerpsAllDexsAssetCtxsUpdate,
+          dex ?? '',
+          ctxIndex,
+        )?.midPx;
       }
       if (!price || !Number.isFinite(Number(price)) || Number(price) <= 0)
         return;
@@ -378,13 +424,7 @@ function SimpleMarketLineChart({
   );
 }
 
-export function SimpleMarketChart({
-  coin,
-  active,
-  assetId,
-  onPerformanceChange,
-  onScrubChange,
-}: {
+type IMobileMarketChartProps = {
   coin: string;
   active: boolean;
   assetId?: number;
@@ -392,14 +432,75 @@ export function SimpleMarketChart({
   onPerformanceChange?: (
     performance: ISimpleChartPerformance | undefined,
   ) => void;
-}) {
-  const intl = useIntl();
+};
+
+export function SimpleMarketChart(props: IMobileMarketChartProps) {
+  const [fullscreen, setFullscreen] = useState(false);
   const theme = useTheme();
   const themeVariant = useThemeVariant();
+  const [{ simpleMarketChartMode }] = usePerpsCustomSettingsAtom();
+  const showCandles = simpleMarketChartMode === 'candles';
+  const [indicatorSettings] = usePerpsTradingViewIndicatorSettingsPersistAtom();
+  const subIndicatorCount = useMemo(
+    () => getTradingViewNativeVisibleSubIndicatorCount(indicatorSettings),
+    [indicatorSettings],
+  );
+  const height = showCandles
+    ? BASE_CHART_HEIGHT +
+      subIndicatorCount * TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT +
+      TRADING_VIEW_NATIVE_INDICATOR_QUICK_BAR_HEIGHT
+    : BASE_CHART_HEIGHT;
+
+  return (
+    <Stack height={height} mx="$-5" my="$-4">
+      <PerpsMobileMarketChart
+        {...props}
+        defaultBackgroundColor={
+          !fullscreen && themeVariant === 'light'
+            ? theme.bgSubdued.val
+            : undefined
+        }
+        variant="simple"
+        fullscreen={fullscreen}
+        onFullscreenChange={setFullscreen}
+        nativeChartGrowsWithSubIndicators
+      />
+    </Stack>
+  );
+}
+
+export function PerpsMobileMarketChart({
+  coin,
+  active,
+  assetId,
+  onPerformanceChange,
+  onScrubChange,
+  variant,
+  mobileToolbarExtra,
+  fullscreen,
+  onFullscreenChange,
+  nativeChartFullscreenHeader,
+  defaultBackgroundColor,
+  ...chartProps
+}: IMobileMarketChartProps & {
+  variant: 'simple' | 'pro';
+  fullscreen: boolean;
+  onFullscreenChange: (fullscreen: boolean) => void;
+} & Pick<
+    ITradingViewNativeProps,
+    | 'mobileToolbarExtra'
+    | 'defaultBackgroundColor'
+    | 'nativeChartFullscreenHeader'
+    | 'onChartSwitch'
+    | 'onInteractionChange'
+    | 'nativeChartGrowsWithSubIndicators'
+    | 'useFullscreenOverlay'
+  >) {
+  const intl = useIntl();
   const [range, setRange] = useState<IMobileSimpleChartRange>('1D');
   const [{ simpleMarketChartMode }, setSettings] = usePerpsCustomSettingsAtom();
-  const showCandles = simpleMarketChartMode === 'candles';
-  const [fullscreen, setFullscreen] = useState(false);
+  const simpleToolbar = variant === 'simple';
+  const showCandles = !simpleToolbar || simpleMarketChartMode === 'candles';
   const isAppVisible = useSyncExternalStore(
     onVisibilityStateChange,
     getCurrentVisibilityState,
@@ -410,20 +511,6 @@ export function SimpleMarketChart({
     isAppVisible &&
     !isLocked &&
     (active || (platformEnv.isNativeIOS === true && fullscreen));
-  const chartBackground =
-    !fullscreen && themeVariant === 'light' ? theme.bgSubdued.val : undefined;
-  const [indicatorSettings] = usePerpsTradingViewIndicatorSettingsPersistAtom();
-  const subIndicatorCount = useMemo(
-    () =>
-      getTradingViewNativeSubIndicatorInstances(
-        normalizeTradingViewNativeIndicatorSettings(indicatorSettings),
-      ).length,
-    [indicatorSettings],
-  );
-  const candleChartHeight =
-    BASE_CHART_HEIGHT +
-    subIndicatorCount * TRADING_VIEW_NATIVE_SUB_INDICATOR_PANE_HEIGHT +
-    TRADING_VIEW_NATIVE_INDICATOR_QUICK_BAR_HEIGHT;
   const source = useMemo<ITradingViewNativeSource>(
     () => ({ kind: 'hyperliquid', coin, environment: 'mainnet' }),
     [coin],
@@ -442,7 +529,7 @@ export function SimpleMarketChart({
           : ETranslations.dexmarket_pro,
       })}
       onPress={() => {
-        setFullscreen(false);
+        onFullscreenChange(false);
         void setSettings((previous) => ({
           ...previous,
           simpleMarketChartMode:
@@ -452,76 +539,87 @@ export function SimpleMarketChart({
     />
   );
 
-  return (
-    <Stack
-      height={showCandles ? candleChartHeight : BASE_CHART_HEIGHT}
-      mx="$-5"
-      my="$-4"
-    >
-      {showCandles ? (
-        <PerpsNativeChart
-          active={candleActive}
-          testID="perps-simple-native-chart"
-          defaultBackgroundColor={chartBackground}
-          source={source}
-          storageNamespace="perps"
-          nativeChartDisplayMode={fullscreen ? 'default' : 'marketDetail'}
-          nativeChartFullscreenHeader={
-            <TradingViewNativeTokenHeader
-              name={parseDexCoin(coin).displayName}
-              tokenImageUris={getHyperliquidTokenImageUris(coin)}
-            />
-          }
-          nativeControlsLayoutMode="mobile"
-          mobileControlsPaddingHorizontal={fullscreen ? undefined : 20}
-          mobileToolbarExtra={
-            fullscreen ? (
-              modeControl
-            ) : (
-              <XStack ml="$1.5" minHeight={32} alignItems="center">
-                {modeControl}
-              </XStack>
-            )
-          }
-          mobileControlsAppearance={
-            fullscreen ? undefined : SIMPLE_CHART_CONTROLS
-          }
-          enableNativeChartSettings
-          nativeChartSettingsInToolbar
-          showNativeIndicatorQuickBar={!fullscreen || platformEnv.isNative}
-          maxSelectableSubIndicatorCount={4}
-          prioritizePageScroll
-          isNativeChartFullscreen={fullscreen}
-          onNativeChartFullscreenChange={setFullscreen}
-        />
-      ) : null}
-      {!showCandles ? (
-        <MobileSimpleChartFrame
-          testID="perps-simple-market-chart"
-          controlsPaddingHorizontal={20}
-          segmentControlStyle={SIMPLE_CHART_SEGMENT_STYLE}
-          segmentLabelMinWidth={28}
-          height={BASE_CHART_HEIGHT}
+  if (!showCandles) {
+    return (
+      <MobileSimpleChartFrame
+        testID="perps-simple-market-chart"
+        controlsPaddingHorizontal={20}
+        segmentControlStyle={SIMPLE_CHART_SEGMENT_STYLE}
+        segmentLabelMinWidth={28}
+        height={BASE_CHART_HEIGHT}
+        range={range}
+        chartRanges={TOKEN_SIMPLE_CHART_RANGES}
+        onRangeChange={setRange}
+        modeControl={modeControl}
+      >
+        <SimpleMarketLineChart
+          backgroundColor={defaultBackgroundColor}
+          key={`${coin}:${range}`}
+          coin={coin}
+          height={Math.max(
+            0,
+            BASE_CHART_HEIGHT - TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT,
+          )}
           range={range}
-          chartRanges={TOKEN_SIMPLE_CHART_RANGES}
-          onRangeChange={setRange}
-          modeControl={modeControl}
-        >
-          <SimpleMarketLineChart
-            backgroundColor={chartBackground}
-            key={`${coin}:${range}`}
-            coin={coin}
-            height={
-              BASE_CHART_HEIGHT - TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT
-            }
-            range={range}
-            active={active}
-            assetId={assetId}
-            onPerformanceChange={onPerformanceChange}
-            onScrubChange={onScrubChange}
+          active={active}
+          assetId={assetId}
+          onPerformanceChange={onPerformanceChange}
+          onScrubChange={onScrubChange}
+        />
+      </MobileSimpleChartFrame>
+    );
+  }
+  if (simpleToolbar && assetId === undefined) {
+    return (
+      <TradingViewChartLoadingMask
+        backgroundColor={defaultBackgroundColor}
+        testID="perps-simple-chart-loading"
+      />
+    );
+  }
+  let toolbarExtra = mobileToolbarExtra;
+  if (simpleToolbar) {
+    toolbarExtra = fullscreen ? (
+      modeControl
+    ) : (
+      <XStack ml="$1.5" minHeight={32} alignItems="center">
+        {modeControl}
+      </XStack>
+    );
+  }
+  const controlsAppearance = simpleToolbar
+    ? SIMPLE_CHART_CONTROLS
+    : PRO_CHART_CONTROLS;
+  return (
+    <PerpsNativeChart
+      active={candleActive}
+      testID="perps-simple-native-chart"
+      defaultBackgroundColor={defaultBackgroundColor}
+      source={source}
+      storageNamespace="perps"
+      {...(!fullscreen && TRADING_VIEW_NATIVE_INLINE_MOBILE_PLOT_PROPS)}
+      nativeChartFullscreenHeader={
+        nativeChartFullscreenHeader ?? (
+          <TradingViewNativeTokenHeader
+            name={parseDexCoin(coin).displayName}
+            tokenImageUris={getHyperliquidTokenImageUris(coin)}
           />
-        </MobileSimpleChartFrame>
-      ) : null}
-    </Stack>
+        )
+      }
+      nativeControlsLayoutMode="mobile"
+      mobileControlsPaddingHorizontal={
+        simpleToolbar && !fullscreen ? 20 : undefined
+      }
+      mobileToolbarExtra={toolbarExtra}
+      mobileControlsAppearance={fullscreen ? undefined : controlsAppearance}
+      enableNativeChartSettings
+      nativeChartSettingsInToolbar={simpleToolbar || platformEnv.isNative}
+      showNativeIndicatorQuickBar={!fullscreen || platformEnv.isNative}
+      maxSelectableSubIndicatorCount={4}
+      prioritizePageScroll
+      isNativeChartFullscreen={fullscreen}
+      onNativeChartFullscreenChange={onFullscreenChange}
+      {...chartProps}
+    />
   );
 }

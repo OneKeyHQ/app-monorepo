@@ -1,6 +1,6 @@
 // cspell:ignore heikin Ashi
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode, Ref } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -21,6 +21,7 @@ import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/trading
 
 import { CHART_TYPE_ICONS } from '../utils/NativeChartControlsShared';
 
+import { TradingViewDataPanelStyleOptions } from './TradingViewDataPanelStyleOptions';
 import { TradingViewSettingsDialog } from './TradingViewSettingsDialog';
 import {
   createTradingViewChartSettingsValue,
@@ -69,9 +70,12 @@ const OPTION_TRANSLATION_IDS: Record<
   latestPrice: ETranslations.market_chart_settings__latest_price,
   futureEvents: ETranslations.market_chart_settings__show_upcoming_events,
   pastEvents: ETranslations.market_chart_settings__show_past_events,
-  clickInteraction: ETranslations.market_chart_settings__chart_interaction,
+  // A tap shows the crosshair, and with it the candle summary.
+  clickInteraction:
+    ETranslations.market_chart_settings_tap_candle_summary__title,
   crossLine: ETranslations.market_chart_settings__crosshair,
   navigationButtons: ETranslations.chart_navigation_buttons__title,
+  vibration: ETranslations.market_chart_settings_vibration__title,
 };
 
 const APPEARANCE_ITEM_TRANSLATION_IDS: Record<string, ETranslations> = {
@@ -84,13 +88,8 @@ const PRICE_COLOR_MODE_OPTIONS = ['greenUpRedDown', 'redUpGreenDown'] as const;
 const LINE_STYLE_OPTIONS = ['solid', 'dashed'] as const;
 const BACKGROUND_STYLE_OPTIONS = ['solid', 'gradient'] as const;
 const GRID_STYLE_OPTIONS = ['both', 'horizontal', 'vertical', 'none'] as const;
-const DATA_PANEL_STYLE_OPTIONS = ['window', 'top', 'none'] as const;
 const DATA_PANEL_TITLE_TRANSLATION_ID =
   ETranslations.market_chart_settings_candle_summary__title;
-const DATA_PANEL_STYLE_TRANSLATION_IDS = {
-  window: ETranslations.market_chart_settings_floating_window__title,
-  top: ETranslations.global_top,
-};
 const BACKGROUND_STYLE_TRANSLATION_IDS = {
   solid: ETranslations.market_chart_settings__solid_color,
   gradient: ETranslations.market_chart_settings__gradient,
@@ -204,6 +203,63 @@ function SettingsColorPair({
   );
 }
 
+/** What the dialog's confirm and reset do for a consumer's section. */
+export type ITradingViewChartSettingsExtraSectionHandle = {
+  /** Saves the section's draft. */
+  confirm: () => void | Promise<void>;
+  /** Restores the section's defaults and saves them. */
+  reset: () => void | Promise<void>;
+};
+
+export type ITradingViewChartSettingsExtraSectionProps = {
+  ref?: Ref<ITradingViewChartSettingsExtraSectionHandle>;
+  /**
+   * Whether the sidebar shows this section. The component stays mounted while
+   * another section shows, so it can keep a draft; it renders nothing then.
+   */
+  isSelected: boolean;
+  disabled: boolean;
+};
+
+/** A sidebar section the consuming chart adds after the dialog's own. */
+export type ITradingViewChartSettingsExtraSection = {
+  id: string;
+  icon: IKeyOfIcons;
+  label: string;
+  Component: ComponentType<ITradingViewChartSettingsExtraSectionProps>;
+};
+
+type IChartSettingsNavigationItem = Pick<
+  ITradingViewChartSettingsExtraSection,
+  'id' | 'icon' | 'label'
+>;
+
+function ChartSettingsExtraSectionHost({
+  section: { Component, id },
+  handles,
+  isSelected,
+  disabled,
+}: {
+  section: ITradingViewChartSettingsExtraSection;
+  handles: Map<string, ITradingViewChartSettingsExtraSectionHandle>;
+  isSelected: boolean;
+  disabled: boolean;
+}) {
+  const setHandle = useCallback(
+    (handle: ITradingViewChartSettingsExtraSectionHandle | null) => {
+      if (handle) {
+        handles.set(id, handle);
+      } else {
+        handles.delete(id);
+      }
+    },
+    [handles, id],
+  );
+  return (
+    <Component ref={setHandle} isSelected={isSelected} disabled={disabled} />
+  );
+}
+
 const CHART_TYPE_PREFERENCES = [
   'auto',
   'candlestick',
@@ -250,20 +306,18 @@ export function TradingViewChartTypeSettingsRow({
 }
 
 function ChartSettingsNavigation({
-  sections,
+  items,
   selectedSectionId,
   disabled,
   compact,
   onSelect,
 }: {
-  sections: ITradingViewChartSettingsValue['appearanceSections'];
-  selectedSectionId: ITradingViewSettingsMockAppearanceSectionId;
+  items: IChartSettingsNavigationItem[];
+  selectedSectionId: string;
   disabled: boolean;
   compact: boolean;
-  onSelect: (sectionId: ITradingViewSettingsMockAppearanceSectionId) => void;
+  onSelect: (sectionId: string) => void;
 }) {
-  const intl = useIntl();
-
   if (compact) {
     return (
       <ScrollView
@@ -278,21 +332,19 @@ function ChartSettingsNavigation({
           gap: '$1',
         }}
       >
-        {sections.map((section) => {
-          const selected = section.id === selectedSectionId;
+        {items.map((item) => {
+          const selected = item.id === selectedSectionId;
           return (
             <Button
-              key={section.id}
-              testID={`trading-view-settings-section-${section.id}`}
+              key={item.id}
+              testID={`trading-view-settings-section-${item.id}`}
               size="medium"
-              icon={section.icon}
+              icon={item.icon}
               variant={selected ? 'secondary' : 'tertiary'}
               disabled={disabled}
-              onPress={() => onSelect(section.id)}
+              onPress={() => onSelect(item.id)}
             >
-              {intl.formatMessage({
-                id: NAVIGATION_TRANSLATION_IDS[section.id],
-              })}
+              {item.label}
             </Button>
           );
         })}
@@ -302,20 +354,18 @@ function ChartSettingsNavigation({
 
   return (
     <>
-      {sections.map((section) => (
+      {items.map((item) => (
         <DesktopTabItem
-          key={section.id}
-          testID={`trading-view-settings-section-${section.id}`}
-          icon={section.icon}
-          label={intl.formatMessage({
-            id: NAVIGATION_TRANSLATION_IDS[section.id],
-          })}
-          selected={section.id === selectedSectionId}
+          key={item.id}
+          testID={`trading-view-settings-section-${item.id}`}
+          icon={item.icon}
+          label={item.label}
+          selected={item.id === selectedSectionId}
           size="medium"
           showTooltip={false}
           pointerEvents={disabled ? 'none' : 'auto'}
           opacity={disabled ? 0.5 : 1}
-          onPress={() => onSelect(section.id)}
+          onPress={() => onSelect(item.id)}
         />
       ))}
     </>
@@ -376,10 +426,22 @@ export type ITradingViewChartSettingsProps = {
   renderChartDisplayLeadingRow?: (helpers: {
     confirmDraft: () => Promise<boolean>;
   }) => ReactNode;
+  /**
+   * Groups of the consuming page, after the color preferences, such as a
+   * trading chart's display switches. They save on their own, not with the
+   * draft.
+   */
+  hostGroups?: ReactNode;
   /** Hide sections that the consuming chart does not currently implement. */
   hiddenAppearanceSectionIds?: readonly ITradingViewSettingsMockAppearanceSectionId[];
   /** Hide options that the consuming chart does not currently implement. */
   hiddenOptionIds?: readonly (keyof ITradingViewChartSettingsOptions)[];
+  /**
+   * Sidebar sections of the consuming chart, after the dialog's own. Each
+   * keeps its own draft, which the dialog's confirm and reset save. The mobile
+   * layout has no sidebar and leaves them out.
+   */
+  extraSections?: readonly ITradingViewChartSettingsExtraSection[];
 };
 
 export function TradingViewChartSettings({
@@ -397,8 +459,10 @@ export function TradingViewChartSettings({
   mobileLayout = false,
   showChartType = false,
   renderChartDisplayLeadingRow,
+  hostGroups,
   hiddenAppearanceSectionIds,
   hiddenOptionIds,
+  extraSections,
 }: ITradingViewChartSettingsProps) {
   const intl = useIntl();
   const { md } = useMedia();
@@ -413,8 +477,10 @@ export function TradingViewChartSettings({
     createDefaultValue: createTradingViewChartSettingsValue,
     onChange,
   });
-  const [selectedAppearanceSectionId, setSelectedAppearanceSectionId] =
-    useState<ITradingViewSettingsMockAppearanceSectionId>('candles');
+  const [selectedSectionId, setSelectedSectionId] = useState<string>('candles');
+  const [extraSectionHandles] = useState(
+    () => new Map<string, ITradingViewChartSettingsExtraSectionHandle>(),
+  );
   const [isCommitting, setIsCommitting] = useState(false);
   const isResettingRef = useRef(false);
   const submitInProgress = isSubmitting || isCommitting;
@@ -440,12 +506,34 @@ export function TradingViewChartSettings({
   const selectedAppearanceSection = useMemo(
     () =>
       visibleAppearanceSections.find(
-        (section) => section.id === selectedAppearanceSectionId,
+        (section) => section.id === selectedSectionId,
       ) ?? visibleAppearanceSections[0],
-    [selectedAppearanceSectionId, visibleAppearanceSections],
+    [selectedSectionId, visibleAppearanceSections],
   );
   const effectiveSelectedAppearanceSectionId =
     selectedAppearanceSection?.id ?? 'candles';
+  const selectedExtraSectionId = extraSections?.find(
+    (section) => section.id === selectedSectionId,
+  )?.id;
+  const effectiveSelectedSectionId =
+    selectedExtraSectionId ?? effectiveSelectedAppearanceSectionId;
+  const navigationItems = useMemo<IChartSettingsNavigationItem[]>(
+    () => [
+      ...visibleAppearanceSections.map((section) => ({
+        id: section.id,
+        icon: section.icon,
+        label: intl.formatMessage({
+          id: NAVIGATION_TRANSLATION_IDS[section.id],
+        }),
+      })),
+      ...(extraSections ?? []).map(({ id, icon, label }) => ({
+        id,
+        icon,
+        label,
+      })),
+    ],
+    [extraSections, intl, visibleAppearanceSections],
+  );
 
   const handleOptionChange = useCallback(
     (key: keyof ITradingViewChartSettingsOptions, checked: boolean) => {
@@ -514,9 +602,18 @@ export function TradingViewChartSettings({
     onClose?.();
   };
 
-  const persistValue = async (nextValue: ITradingViewChartSettingsValue) => {
+  const persistValue = async (
+    nextValue: ITradingViewChartSettingsValue,
+    extraSectionAction: keyof ITradingViewChartSettingsExtraSectionHandle,
+  ) => {
     try {
       await onConfirm?.(nextValue);
+      // The consuming chart's sections save with the chart settings.
+      await Promise.all(
+        [...extraSectionHandles.values()].map((handle) =>
+          Promise.resolve(handle[extraSectionAction]()),
+        ),
+      );
       return { isCurrentDraft: commitSettingsValue(nextValue) };
     } catch (error) {
       onConfirmError?.(error);
@@ -527,7 +624,7 @@ export function TradingViewChartSettings({
   const commitValue = async (nextValue: ITradingViewChartSettingsValue) => {
     setIsCommitting(true);
     try {
-      return await persistValue(nextValue);
+      return await persistValue(nextValue, 'confirm');
     } finally {
       setIsCommitting(false);
     }
@@ -542,7 +639,7 @@ export function TradingViewChartSettings({
     updateSettingsValue(() => resetValue);
     // Keep controls enabled during the short save to avoid flashing the dialog.
     try {
-      const result = await persistValue(resetValue);
+      const result = await persistValue(resetValue, 'reset');
       if (result?.isCurrentDraft && !usePageFooter) {
         await onConfirmSuccess?.();
       }
@@ -620,6 +717,8 @@ export function TradingViewChartSettings({
           />
         </SettingsRow>
       </SettingsGroup>
+
+      {hostGroups}
 
       <SettingsGroup
         title={intl.formatMessage({
@@ -762,7 +861,8 @@ export function TradingViewChartSettings({
   const renderLayoutSettings = () => (
     <YStack>
       {isOptionVisible('clickInteraction') ||
-      isOptionVisible('navigationButtons') ? (
+      isOptionVisible('navigationButtons') ||
+      isOptionVisible('vibration') ? (
         <SettingsGroup
           title={intl.formatMessage({
             id: ETranslations.market_chart_settings__chart_interface,
@@ -772,9 +872,6 @@ export function TradingViewChartSettings({
             <SettingsCheckboxRow
               label={intl.formatMessage({
                 id: OPTION_TRANSLATION_IDS.clickInteraction,
-              })}
-              description={intl.formatMessage({
-                id: ETranslations.chart_interaction__desc,
               })}
               testID="click-interaction"
               value={settingsValue.options.clickInteraction}
@@ -800,6 +897,17 @@ export function TradingViewChartSettings({
               }
             />
           ) : null}
+          {isOptionVisible('vibration') ? (
+            <SettingsCheckboxRow
+              label={intl.formatMessage({
+                id: OPTION_TRANSLATION_IDS.vibration,
+              })}
+              testID="vibration"
+              value={settingsValue.options.vibration}
+              disabled={submitInProgress}
+              onChange={(checked) => handleOptionChange('vibration', checked)}
+            />
+          ) : null}
         </SettingsGroup>
       ) : null}
 
@@ -807,7 +915,7 @@ export function TradingViewChartSettings({
         title={intl.formatMessage({
           id: ETranslations.market_chart_style,
         })}
-        showDivider={false}
+        showDivider={isOptionVisible('crossLine')}
       >
         <SettingsRow
           label={intl.formatMessage({
@@ -977,32 +1085,27 @@ export function TradingViewChartSettings({
             </XStack>
           </SettingsCheckboxRow>
         ) : null}
-
-        {/* How the candle under the crosshair is described. */}
-        {isOptionVisible('crossLine') ? (
-          <SettingsRow
-            label={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
-          >
-            <SettingsSelect
-              testID="data-panel"
-              width={176}
-              title={intl.formatMessage({
-                id: DATA_PANEL_TITLE_TRANSLATION_ID,
-              })}
-              value={settingsValue.dataPanel}
-              options={DATA_PANEL_STYLE_OPTIONS}
-              disabled={submitInProgress || !settingsValue.options.crossLine}
-              optionTranslationIds={DATA_PANEL_STYLE_TRANSLATION_IDS}
-              onChange={(dataPanel) => {
-                updateSettingsValue((currentValue) => ({
-                  ...currentValue,
-                  dataPanel,
-                }));
-              }}
-            />
-          </SettingsRow>
-        ) : null}
       </SettingsGroup>
+
+      {/* How the candle under the crosshair is described. */}
+      {isOptionVisible('crossLine') ? (
+        <SettingsGroup
+          title={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
+          showDivider={false}
+        >
+          <TradingViewDataPanelStyleOptions
+            title={intl.formatMessage({ id: DATA_PANEL_TITLE_TRANSLATION_ID })}
+            value={settingsValue.dataPanel}
+            disabled={submitInProgress || !settingsValue.options.crossLine}
+            onChange={(dataPanel) => {
+              updateSettingsValue((currentValue) => ({
+                ...currentValue,
+                dataPanel,
+              }));
+            }}
+          />
+        </SettingsGroup>
+      ) : null}
     </YStack>
   );
 
@@ -1017,12 +1120,6 @@ export function TradingViewChartSettings({
       return renderEventSettings();
     }
     return renderLayoutSettings();
-  };
-
-  const handleSectionSelect = (
-    sectionId: ITradingViewSettingsMockAppearanceSectionId,
-  ) => {
-    setSelectedAppearanceSectionId(sectionId);
   };
 
   const resetButton = (
@@ -1041,11 +1138,11 @@ export function TradingViewChartSettings({
     <XStack flex={1} minHeight={0} flexDirection={md ? 'column' : 'row'}>
       {md ? (
         <ChartSettingsNavigation
-          sections={visibleAppearanceSections}
-          selectedSectionId={effectiveSelectedAppearanceSectionId}
+          items={navigationItems}
+          selectedSectionId={effectiveSelectedSectionId}
           disabled={submitInProgress}
           compact
-          onSelect={handleSectionSelect}
+          onSelect={setSelectedSectionId}
         />
       ) : (
         <YStack
@@ -1060,11 +1157,11 @@ export function TradingViewChartSettings({
           borderRightColor="$neutral3"
         >
           <ChartSettingsNavigation
-            sections={visibleAppearanceSections}
-            selectedSectionId={effectiveSelectedAppearanceSectionId}
+            items={navigationItems}
+            selectedSectionId={effectiveSelectedSectionId}
             disabled={submitInProgress}
             compact={false}
-            onSelect={handleSectionSelect}
+            onSelect={setSelectedSectionId}
           />
         </YStack>
       )}
@@ -1077,7 +1174,16 @@ export function TradingViewChartSettings({
             pb: '$5',
           }}
         >
-          {renderSettingsContent()}
+          {selectedExtraSectionId ? null : renderSettingsContent()}
+          {extraSections?.map((section) => (
+            <ChartSettingsExtraSectionHost
+              key={section.id}
+              section={section}
+              handles={extraSectionHandles}
+              isSelected={section.id === selectedExtraSectionId}
+              disabled={submitInProgress}
+            />
+          ))}
         </ScrollView>
         {footer}
       </YStack>

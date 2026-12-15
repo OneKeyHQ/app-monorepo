@@ -439,6 +439,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
     throw new NotImplemented();
   }
 
+  // What the account holds of the token an approval sets an allowance for, read from the token's own contract on chain, in
+  // the units the allowance is written in. Chains without that read have none.
+  async getTokenApproveBalanceOnChain(params: {
+    encodedTx: IEncodedTx;
+  }): Promise<string | undefined> {
+    throw new NotImplemented();
+  }
+
   /**
    * Bulk send fetches sender balances through the search-batch endpoint, keyed
    * by address rather than by this vault's account. Only address-agnostic
@@ -638,6 +646,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     return isExecuted && onChainTx?.tx?.toLowerCase() === txid.toLowerCase()
       ? ESignedTxBroadcastStatus.Broadcast
       : ESignedTxBroadcastStatus.Unknown;
+  }
+
+  // Max recipients per OneToMany bulk send tx for this account. The vault
+  // setting is the chain-wide limit; a vault lowers it for what the signer
+  // of this account can take.
+  async getBulkSendMaxTransfersPerTx(_params: {
+    isNativeToken: boolean;
+    isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { bulkSendMaxTransfersPerTx } = await this.getVaultSettings();
+    return bulkSendMaxTransfersPerTx;
   }
 
   async buildBulkSendEncodedTxs(_params: {
@@ -1238,6 +1257,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     from: string;
     to: string;
     transfers: IDecodedTxTransferInfo[];
+    directionAccountAddress?: string;
     data?: string;
     application?: {
       name: string;
@@ -1253,6 +1273,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from,
       to,
       transfers,
+      directionAccountAddress,
       data,
       application,
       isInternalSwap,
@@ -1265,6 +1286,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       this.getAccountAddress(),
       this.getNetwork(),
     ]);
+    const effectiveDirectionAddress = directionAccountAddress ?? accountAddress;
 
     let sendNativeTokenAmountBN = new BigNumber(0);
 
@@ -1286,7 +1308,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
         buildTxActionDirection({
           from: transfer.from,
           to: transfer.to,
-          accountAddress,
+          accountAddress: effectiveDirectionAddress,
         }) === EDecodedTxDirection.OUT
       ) {
         assetTransfer.sends.push(transfer);

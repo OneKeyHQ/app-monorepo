@@ -121,8 +121,9 @@ export function HyperliquidTermsContent({
         <DelayedRender delay={renderDelay}>
           <Stack
             w="100%"
-            px={isCompact ? '$2' : '$2'}
-            py="$4"
+            px="$2"
+            pt="$4"
+            pb={isCompact ? '$0' : '$4'}
             position="relative"
           >
             <YStack w="100%" {...confirmationSlideStyle}>
@@ -188,10 +189,10 @@ export function HyperliquidTermsContent({
               </Stack>
               <YStack
                 w="100%"
-                py="$8"
+                pt="$8"
                 px={gtMd ? '$4' : '$1'}
                 justifyContent="center"
-                pb={gtMd ? '$3' : '$1'}
+                pb={isCompact ? '$0' : '$3'}
                 gap="$1"
               >
                 <Button
@@ -285,7 +286,7 @@ export async function showHyperliquidTermsDialog({
 }: IPerpsTradeAnalyticsContext = {}): Promise<boolean> {
   const activePerpsAccount = await perpsActiveAccountAtom.get();
   const isTermsAccepted =
-    await backgroundApiProxy.simpleDb.perp.getHyperliquidTermsAccepted();
+    await backgroundApiProxy.serviceHyperliquid.getHyperliquidTermsAccepted();
   if (isTermsAccepted) {
     return true;
   }
@@ -333,7 +334,7 @@ export async function showHyperliquidTermsDialog({
           onConfirm={async () => {
             trackTermsAgree();
             try {
-              await backgroundApiProxy.simpleDb.perp.setHyperliquidTermsAccepted(
+              await backgroundApiProxy.serviceHyperliquid.setHyperliquidTermsAccepted(
                 true,
               );
               didConfirm = true;
@@ -359,7 +360,7 @@ export async function showHyperliquidTermsDialog({
             px: '$3',
             pb: '$3',
           }
-        : undefined,
+        : { $md: { pb: '$3' } },
       showCancelButton: false,
       showConfirmButton: false,
       onClose: () => {

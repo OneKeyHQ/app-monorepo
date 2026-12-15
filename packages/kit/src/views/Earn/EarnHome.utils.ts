@@ -1,4 +1,5 @@
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { getEarnExpandTabRequest } from '@onekeyhq/shared/src/utils/extensionExpandTabTargets';
 import type { IEarnAssetClass } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
@@ -30,6 +31,7 @@ export type IEarnHomeOffersRequest = {
   logoURI?: string;
   // The offer the window opens on (a vault page's Deposit, VAULT-07)
   offerKey?: string;
+  payUsdc?: true;
   // The campaign link's attribution its deposit carries
   utm?: IEarnUtmParams;
   // The Earn guide opened it in the popup: the window shows its step cards
@@ -45,6 +47,7 @@ export const EARN_HOME_OFFERS_REQUEST_CLEARED_PARAMS = {
   earnAllNetworks: undefined,
   earnLogoURI: undefined,
   earnOfferKey: undefined,
+  earnPayUsdc: undefined,
   earnUtmSource: undefined,
   earnUtmMedium: undefined,
   earnUtmCampaign: undefined,
@@ -57,6 +60,32 @@ export function parseEarnHomeRequestAt(value: unknown): number | undefined {
   return typeof at === 'number' && Number.isFinite(at) && at > 0
     ? at
     : undefined;
+}
+
+export const EARN_HOME_HANDOFF_IDENTITY = '/defi?';
+
+export function getEarnHomeSelectionRequestAt({
+  path,
+  params,
+}: {
+  path?: string;
+  params?: { openAt?: unknown };
+}): number | undefined {
+  const at = parseEarnHomeRequestAt(params?.openAt);
+  if (at === undefined || !Number.isSafeInteger(at) || !path) {
+    return undefined;
+  }
+  // Consumed offers and portfolio params are cleared, but the original path
+  // still identifies them. In-app links can also set params on a plain home.
+  if (
+    getEarnExpandTabRequest(path)?.identity !== EARN_HOME_HANDOFF_IDENTITY ||
+    Object.entries(params ?? {}).some(
+      ([key, value]) => key !== 'openAt' && value !== undefined,
+    )
+  ) {
+    return undefined;
+  }
+  return at;
 }
 
 const EARN_HOME_CATEGORIES: Record<IEarnAssetClass, true> = {
@@ -129,6 +158,7 @@ export function getEarnHomeOffersRequest(
     earnAllNetworks,
     earnLogoURI,
     earnOfferKey,
+    earnPayUsdc,
     earnUtmSource,
     earnUtmMedium,
     earnUtmCampaign,
@@ -155,6 +185,7 @@ export function getEarnHomeOffersRequest(
       typeof earnLogoURI === 'string' && /^https:\/\/[^\s]+$/i.test(earnLogoURI)
         ? earnLogoURI
         : undefined,
+    ...(earnPayUsdc === '1' ? { payUsdc: true as const } : {}),
     offerKey:
       typeof earnOfferKey === 'string' && earnOfferKey
         ? earnOfferKey

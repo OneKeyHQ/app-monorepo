@@ -9,7 +9,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { ErrorBoundarySimple } from '../ErrorBoundary';
 
-import { PROFILE_AVATAR_SIZE, ProfileAvatarFrame } from './ProfileAvatarFrame';
+import { ProfileAvatarFrame, getProfileAvatarSize } from './ProfileAvatarFrame';
 
 // The real button pulls the update and unread checks; until it loads the
 // default avatar already opens the drawer.
@@ -22,7 +22,7 @@ function ProfileAvatarButtonFallback() {
       {/* The plain default avatar: the OneKey ID one pulls the sign-in
           state, which the real button loads. */}
       <Image
-        size={PROFILE_AVATAR_SIZE}
+        size={getProfileAvatarSize()}
         borderRadius="$full"
         source={avatarFallback}
       />

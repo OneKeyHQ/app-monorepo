@@ -30,7 +30,6 @@ import {
   decodedTxsInitAtom,
   defaultEffectiveFeePayer,
   defaultGasAccountUiState,
-  defaultMegafuelEligible,
   defaultPayWithTokenInfo,
   defaultSendFeeStatus,
   defaultSendSelectedFee,
@@ -44,7 +43,6 @@ import {
   gasAccountUiStateAtom,
   getGasAccountSubmitResultUnknownKey,
   isSinglePresetAtom,
-  megafuelEligibleAtom,
   nativeTokenInfoAtom,
   nativeTokenTransferAmountAtom,
   nativeTokenTransferAmountToUpdateAtom,
@@ -128,8 +126,6 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         totalFiat: string;
         totalNativeForDisplay: string;
         totalFiatForDisplay: string;
-        originalTotalNative?: string;
-        originalTotalFiat?: string;
       },
     ) => {
       set(sendSelectedFeeInfoAtom(), payload);
@@ -183,6 +179,7 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isLoading: boolean;
         info: IToken | undefined;
         price?: number;
+        priceCurrency?: string;
       },
     ) => {
       set(nativeTokenInfoAtom(), payload);
@@ -198,6 +195,7 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isInsufficientTokenBalance?: boolean;
         fillUpTokenBalance?: string;
         isSubmitting?: boolean;
+        isSubsidyLoginPending?: boolean;
         isSendNativeTokenOnly?: boolean;
         fillUpNativeBalance?: string;
         maxFeeNative?: string;
@@ -328,27 +326,6 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
     set(tokenTransferAmountAtom(), amount);
   });
 
-  updateMegafuelEligible = contextAtomMethod(
-    (
-      get,
-      set,
-      payload: {
-        sponsorable?: boolean;
-        sponsorName?: string;
-      },
-    ) => {
-      const megafuelEligible = get(megafuelEligibleAtom());
-      set(megafuelEligibleAtom(), {
-        ...megafuelEligible,
-        ...payload,
-      });
-    },
-  );
-
-  resetMegafuelEligible = contextAtomMethod((_, set) => {
-    set(megafuelEligibleAtom(), { ...defaultMegafuelEligible });
-  });
-
   updateEffectiveFeePayer = contextAtomMethod((_, set, payer: IGasPayer) => {
     set(effectiveFeePayerAtom(), payer);
   });
@@ -427,7 +404,6 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
       ...defaultTronResourceRentalInfo,
     });
     set(payWithTokenInfoAtom(), { ...defaultPayWithTokenInfo });
-    set(megafuelEligibleAtom(), { ...defaultMegafuelEligible });
     set(effectiveFeePayerAtom(), defaultEffectiveFeePayer);
     set(gasAccountUiStateAtom(), { ...defaultGasAccountUiState });
     set(gasAccountTemporarilyDisabledAtom(), false);
@@ -480,8 +456,6 @@ export function useSignatureConfirmActions() {
   const updatePayWithTokenInfo = actions.updatePayWithTokenInfo.use();
   const resetPayWithTokenInfo = actions.resetPayWithTokenInfo.use();
   const updateTokenTransferAmount = actions.updateTokenTransferAmount.use();
-  const updateMegafuelEligible = actions.updateMegafuelEligible.use();
-  const resetMegafuelEligible = actions.resetMegafuelEligible.use();
   const updateEffectiveFeePayer = actions.updateEffectiveFeePayer.use();
   const resetEffectiveFeePayer = actions.resetEffectiveFeePayer.use();
   const updateGasAccountUiState = actions.updateGasAccountUiState.use();
@@ -523,8 +497,6 @@ export function useSignatureConfirmActions() {
     updatePayWithTokenInfo,
     resetPayWithTokenInfo,
     updateTokenTransferAmount,
-    updateMegafuelEligible,
-    resetMegafuelEligible,
     updateEffectiveFeePayer,
     resetEffectiveFeePayer,
     updateGasAccountUiState,

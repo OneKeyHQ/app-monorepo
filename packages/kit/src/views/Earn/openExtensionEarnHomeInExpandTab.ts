@@ -60,6 +60,7 @@ export type IEarnExpandTabTarget =
   | {
       // A token's Earn window, opened over the home
       kind: 'offers';
+      payUsdc?: true;
       symbol: string;
       networkId: string;
       logoURI?: string;
@@ -73,6 +74,7 @@ export type IEarnExpandTabTarget =
     }
   | {
       kind: 'vault';
+      payUsdc?: true;
       networkId: string;
       symbol: string;
       provider: string;
@@ -116,6 +118,7 @@ export function getEarnExpandTabRoute(
       setParam('earnAllNetworks', target.allNetworks ? '1' : undefined);
       setParam('earnLogoURI', target.logoURI);
       setParam('earnOfferKey', target.offerKey);
+      if (target.payUsdc) setParam('earnPayUsdc', '1');
       setParam('earnUtmSource', target.utm?.utmSource);
       setParam('earnUtmMedium', target.utm?.utmMedium);
       setParam('earnUtmCampaign', target.utm?.utmCampaign);
@@ -130,6 +133,7 @@ export function getEarnExpandTabRoute(
         .map((segment) => encodeURIComponent(segment))
         .join('/')}`;
       setParam('vault', target.vault);
+      if (target.payUsdc) setParam('earnPayUsdc', '1');
       break;
     }
     case 'reserve':
@@ -157,10 +161,13 @@ export function getEarnExpandTabRoute(
   return { path, params };
 }
 
+let lastOpenAt = 0;
+
 /** Opens the target in the expand tab, then closes the popup. */
 export function openExtensionEarnInExpandTab(target: IEarnExpandTabTarget) {
+  lastOpenAt = Math.max(Date.now(), lastOpenAt + 1);
   return backgroundApiProxy.serviceApp
-    .openExtensionExpandTab(getEarnExpandTabRoute(target, Date.now()))
+    .openExtensionExpandTab(getEarnExpandTabRoute(target, lastOpenAt))
     .then(closeExtensionPopupAfterExpandTabOpen);
 }
 

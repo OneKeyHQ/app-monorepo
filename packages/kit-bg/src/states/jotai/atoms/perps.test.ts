@@ -13,6 +13,7 @@ import {
   getPerpsAccountDisplaySnapshotEntry,
   getPerpsSpotDustingNextState,
   perpsAbstractionModeAtom,
+  perpsAccountDisplayReadyAtom,
   perpsAccountLoadingInfoAtom,
   perpsActiveAccountAtom,
   perpsActiveAccountEnableTradingModeAtom,
@@ -20,6 +21,8 @@ import {
   perpsActiveAccountStatusAtom,
   perpsActiveAccountStatusInfoAtom,
   perpsActiveAccountSummaryAtom,
+  perpsActiveAssetAvailableToTradeAtom,
+  perpsActiveAssetDataAtom,
   perpsComputedAccountValueAtom,
   perpsCustomSettingsAtom,
   perpsShouldShowEnableTradingButtonAtom,
@@ -736,7 +739,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       mode,
       source: 'live',
     });
-    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+    const summary = {
       accountAddress: ADDR,
       accountValue: '900',
       totalMarginUsed: undefined,
@@ -749,7 +752,8 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
       // available below to prove the computed value never reads it.
       withdrawable: '500',
       totalUnrealizedPnl: undefined,
-    });
+    } as const;
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), summary);
     jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
       accountAddress: ADDR,
       spotTotalUsd: '1000',
@@ -758,6 +762,7 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
         { coin: 'HYPE', token: 1, total: '20', hold: '0', entryNtl: '0' },
       ],
     });
+    return summary;
   }
 
   afterEach(() => {
@@ -831,8 +836,85 @@ describe('perpsComputedAccountValueAtom withdrawable', () => {
     );
   });
 
+  it.each([
+    EHyperLiquidAbstractionMode.DISABLED,
+    EHyperLiquidAbstractionMode.DEX_ABSTRACTION,
+  ])('waits for both sides of the same %s account total', (mode) => {
+    const summary = seedAtoms(mode);
+    const perp = { ...summary, accountValue: '100', usdcWithdrawable: '88' };
+    const spot = {
+      accountAddress: summary.accountAddress,
+      spotTotalUsd: '12',
+      balances: [],
+    };
+    const expectBalance = (
+      total: string | undefined,
+      available: string | undefined,
+    ) => {
+      expect(
+        jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom()),
+      ).toMatchObject({
+        accountValue: total,
+        availableUsdc: available,
+        isLoading: total === undefined,
+      });
+    };
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), undefined);
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), spot);
+    expectBalance(undefined, undefined);
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+      ...perp,
+      accountAddress: '0xdef',
+    });
+    expectBalance(undefined, undefined);
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), perp);
+    expectBalance('112', '88');
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), undefined);
+    expectBalance(undefined, '88');
+
+    const account = jotaiDefaultStore.get(perpsActiveAccountAtom.atom());
+    jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), {
+      ...account,
+      accountAddress: '0xdef',
+    });
+    jotaiDefaultStore.set(perpsAbstractionModeAtom.atom(), {
+      accountAddress: '0xdef',
+      mode,
+      source: 'live',
+    });
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), spot);
+    expectBalance(undefined, undefined);
+    const nextPerp = {
+      ...perp,
+      accountAddress: '0xdef' as const,
+      accountValue: '70',
+      usdcWithdrawable: '55',
+    };
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), nextPerp);
+    expectBalance(undefined, '55');
+    const nextSpot = {
+      ...spot,
+      accountAddress: nextPerp.accountAddress,
+      spotTotalUsd: '4',
+    };
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), nextSpot);
+    expectBalance('74', '55');
+
+    jotaiDefaultStore.set(perpsSpotBalancesAtom.atom(), {
+      ...nextSpot,
+      spotTotalUsd: '0',
+    });
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+      ...nextPerp,
+      accountValue: '0',
+      usdcWithdrawable: '0',
+    });
+    expectBalance('0', '0');
+  });
+
   it('unified account: withdrawable = USDC available (total - hold)', () => {
     seedAtoms(EHyperLiquidAbstractionMode.UNIFIED_ACCOUNT);
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), undefined);
     expect(jotaiDefaultStore.get(perpsComputedAccountValueAtom.atom())).toEqual(
       {
         accountValue: '1000',
@@ -1034,5 +1116,86 @@ describe('perpsActiveAccountMmrAtom', () => {
       mmr: null,
       mmrPercent: null,
     });
+  });
+});
+
+describe('perpsAccountDisplayReadyAtom', () => {
+  it('keeps the same object while the ready flags are unchanged', () => {
+    jotaiDefaultStore.set(perpsActiveAccountAtom.atom(), {
+      accountAddress: '0xabc',
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+    });
+    jotaiDefaultStore.set(perpsActiveAccountStatusInfoAtom.atom(), undefined);
+    const first = jotaiDefaultStore.get(perpsAccountDisplayReadyAtom.atom());
+    // A new summary push that leaves every flag as it was.
+    jotaiDefaultStore.set(perpsActiveAccountSummaryAtom.atom(), {
+      accountAddress: '0xother',
+      accountValue: '1',
+      totalMarginUsed: undefined,
+      crossAccountValue: undefined,
+      crossMaintenanceMarginUsed: undefined,
+      isolatedMarginUsed: undefined,
+      totalNtlPos: undefined,
+      totalRawUsd: undefined,
+      withdrawable: undefined,
+      totalUnrealizedPnl: undefined,
+    });
+    expect(jotaiDefaultStore.get(perpsAccountDisplayReadyAtom.atom())).toBe(
+      first,
+    );
+
+    jotaiDefaultStore.set(perpsActiveAccountStatusInfoAtom.atom(), {
+      accountAddress: '0xabc',
+      details: {
+        activatedOk: true,
+        agentOk: true,
+        referralCodeOk: true,
+        builderFeeOk: true,
+        internalRebateBoundOk: true,
+        abstractionOk: true,
+      },
+    });
+    const next = jotaiDefaultStore.get(perpsAccountDisplayReadyAtom.atom());
+    expect(next).not.toBe(first);
+    expect(next.statusReady).toBe(true);
+  });
+});
+
+describe('perpsActiveAssetAvailableToTradeAtom', () => {
+  it('keeps the same tuple while a push only moves the mark price', () => {
+    const data = {
+      accountAddress: '0xabc',
+      coin: 'BTC',
+      assetId: 0,
+      leverage: { type: 'cross', value: 10 },
+      maxTradeSzs: ['1', '1'],
+      availableToTrade: ['15', '15'],
+      markPx: '100',
+    } as NonNullable<Awaited<ReturnType<typeof perpsActiveAssetDataAtom.get>>>;
+    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), data);
+    const first = jotaiDefaultStore.get(
+      perpsActiveAssetAvailableToTradeAtom.atom(),
+    );
+    expect(first).toEqual(['15', '15']);
+
+    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
+      ...data,
+      markPx: '101',
+      maxTradeSzs: ['0.99', '0.99'],
+      availableToTrade: ['15', '15'],
+    });
+    expect(
+      jotaiDefaultStore.get(perpsActiveAssetAvailableToTradeAtom.atom()),
+    ).toBe(first);
+
+    jotaiDefaultStore.set(perpsActiveAssetDataAtom.atom(), {
+      ...data,
+      availableToTrade: ['14', '15'],
+    });
+    expect(
+      jotaiDefaultStore.get(perpsActiveAssetAvailableToTradeAtom.atom()),
+    ).toEqual(['14', '15']);
   });
 });

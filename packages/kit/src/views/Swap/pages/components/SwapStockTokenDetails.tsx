@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Accordion,
-  Button,
   Dialog,
   InteractiveIcon,
   SizableText,
@@ -13,9 +12,10 @@ import {
   XStack,
   YStack,
   useClipboard,
-  useDialogInstance,
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import { StockTokenCorporateActionRow } from '@onekeyhq/kit/src/components/StockTokenDividend';
+import type { IStockCorporateActionToken } from '@onekeyhq/kit/src/components/StockTokenDividend/multiplierChange';
 import { openExplorerAddressUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -84,10 +84,6 @@ function TokenDetailRow({
 
 function TokenRatioDialogContent() {
   const intl = useIntl();
-  const dialog = useDialogInstance();
-  const handleClose = useCallback(() => {
-    void dialog.close();
-  }, [dialog]);
 
   return (
     <YStack gap="$4" testID={SwapTestIDs.stockTokenRatioDialog}>
@@ -149,18 +145,6 @@ function TokenRatioDialogContent() {
           </Accordion.Item>
         ))}
       </Accordion>
-      <Button
-        testID={SwapTestIDs.stockTokenRatioDialogClose}
-        w="100%"
-        size="small"
-        variant="accent"
-        borderWidth={0}
-        borderRadius="$3"
-        py="$3"
-        onPress={handleClose}
-      >
-        {intl.formatMessage({ id: ETranslations.global_got_it })}
-      </Button>
     </YStack>
   );
 }
@@ -219,11 +203,13 @@ export function SwapStockTokenDetails({
   loading,
   networkId,
   tokenDetail,
+  corporateActionToken,
 }: {
   summary?: boolean;
   loading?: boolean;
   networkId?: string;
   tokenDetail?: IMarketTokenDetail;
+  corporateActionToken?: IStockCorporateActionToken;
 }) {
   const intl = useIntl();
   const stock = tokenDetail?.stock;
@@ -238,9 +224,13 @@ export function SwapStockTokenDetails({
   const handleShowRatioInfo = useCallback(() => {
     Dialog.show({
       showHeader: false,
-      showFooter: false,
+      showCancelButton: false,
+      onConfirmText: intl.formatMessage({ id: ETranslations.global_got_it }),
+      confirmButtonProps: {
+        testID: SwapTestIDs.stockTokenRatioDialogClose,
+      },
       contentContainerProps: {
-        p: '$6',
+        pt: '$6',
       },
       floatingPanelProps: {
         width: 420,
@@ -248,7 +238,7 @@ export function SwapStockTokenDetails({
       },
       renderContent: <TokenRatioDialogContent />,
     });
-  }, []);
+  }, [intl]);
 
   if (!loading && (!stock || !tokenAddress)) {
     return null;
@@ -345,6 +335,9 @@ export function SwapStockTokenDetails({
             />
           )}
         </TokenDetailRow>
+        {!loading && corporateActionToken ? (
+          <StockTokenCorporateActionRow token={corporateActionToken} />
+        ) : null}
       </YStack>
     </YStack>
   );

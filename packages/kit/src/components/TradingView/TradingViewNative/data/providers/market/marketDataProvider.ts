@@ -33,6 +33,11 @@ const MARKET_WS_INTERVAL_SECONDS = 15 * 60;
 const MARKET_CONTRACT_HISTORY_PAGE_SIZE = 299;
 const MARKET_NATIVE_HISTORY_PAGE_SIZE = 200;
 const MARKET_HISTORY_REQUEST_CANDLE_COUNT = 2000;
+// A chart without the websocket feed reloads its latest candles on this
+// timer. A refresh tries once: one request, or one to each source while
+// neither has candles. The first candles of a sparse 1m or 5m chart also
+// load its older windows, as at opening. Same pace as the Asset provider.
+const MARKET_HISTORY_REFRESH_INTERVAL = 30_000;
 const MARKET_HISTORY_SOURCE_CACHE_MAX_SIZE = 100;
 
 // This main-runtime cache survives chart remounts and resets with the UI runtime.
@@ -105,12 +110,13 @@ export function createTradingViewNativeMarketDataProvider({
         ? fallbackHistoryProvider.hasMoreHistory(page)
         : !primaryHistoryUnavailable &&
           page.receivedPointCount >= marketHistoryPageSize,
+    historyRefreshInterval: MARKET_HISTORY_REFRESH_INTERVAL,
     isReady: canUseMarketHistory || Boolean(normalizedFallbackCoinGeckoId),
     key: getTradingViewNativeSourceKey(source),
     realtimeInterval: '15',
     supportsRealtime: source.realtime === 'websocket',
     fetchHistory: async (request) => {
-      const { interval, signal, timeFrom, timeTo } = request;
+      const { autoHandleError, interval, signal, timeFrom, timeTo } = request;
       const selectHistorySource = (historySource: 'fallback' | 'primary') => {
         selectedHistorySource ??= historySource;
       };
@@ -123,6 +129,7 @@ export function createTradingViewNativeMarketDataProvider({
         timeFrom,
         timeTo,
         autoHandleError: false,
+        autoToast: autoHandleError,
         kLineDataFallback:
           selectedHistorySource === 'primary'
             ? undefined
@@ -136,6 +143,7 @@ export function createTradingViewNativeMarketDataProvider({
                   0,
                 );
                 return fallbackHistoryProvider.fetchHistory({
+                  autoHandleError,
                   interval,
                   signal,
                   timeFrom: Math.min(

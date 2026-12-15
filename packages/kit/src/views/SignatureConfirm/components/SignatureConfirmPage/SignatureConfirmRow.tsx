@@ -44,7 +44,6 @@ import type {
   Path,
   UseControllerProps,
 } from 'react-hook-form';
-import type { LayoutChangeEvent } from 'react-native';
 
 // With a keyboard, a focused button acts as a real one does: Enter when it goes down, Space when it comes up. A key held
 // down never repeats the press, so holding Enter can't wait out a fill and confirm.
@@ -238,20 +237,22 @@ function ColumnLabel({
   const ref = useRef<TamaguiElement | null>(null);
   const keyRef = useRef({});
   const { report, remove } = column;
-  // Read before the first frame, so no value shows where it then leaves. The column is the desktop modal's alone.
+  // The label's own width, as laid out: the modal opens from 95% of its size, and a width read through that would move
+  // the column as it grows. The column is the desktop modal's alone.
+  const reportWidth = useCallback(() => {
+    const element = ref.current as HTMLElement | null;
+    if (!platformEnv.isNative && element) {
+      report(keyRef.current, element.offsetWidth);
+    }
+  }, [report]);
+  // Read before the first frame, so no value shows where it then leaves.
   useLayoutEffect(() => {
     const key = keyRef.current;
-    if (!platformEnv.isNative && ref.current) {
-      report(key, (ref.current as HTMLElement).getBoundingClientRect().width);
-    }
+    reportWidth();
     return () => remove(key);
-  }, [remove, report]);
+  }, [remove, reportWidth]);
   // A later change (the font arriving) comes as a layout.
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) =>
-      report(keyRef.current, event.nativeEvent.layout.width),
-    [report],
-  );
+  const handleLayout = useCallback(() => reportWidth(), [reportWidth]);
   return (
     <YStack minWidth={column.width} flexShrink={0} alignItems="flex-start">
       <YStack ref={ref} onLayout={handleLayout}>
@@ -260,6 +261,14 @@ function ColumnLabel({
     </YStack>
   );
 }
+
+// What a desktop row opens with lights up 4 past its words, as an address does, while the words stay where they were.
+const LIT_BOX = {
+  m: -4,
+  p: 4,
+  borderRadius: '$1.5',
+  borderCurve: 'continuous',
+} as const;
 
 // On a phone as narrow as 375, what is left beside such a label takes an address's longest line, 22 characters and ↗.
 const BESIDE_WHOLE_VALUE: ISizableTextProps = {
@@ -291,16 +300,16 @@ export function SignatureConfirmRow({
 }) {
   const isWide = useIsConfirmWide();
   const column = useContext(LabelColumnContext);
+  const hasValue = children !== null && children !== undefined;
   // At the column, the value runs on to the row's end, and a row's mark follows its value.
   const valueArea = column
     ? ({ flex: 1, minWidth: 0 } as const)
     : ({ flexShrink: 1 } as const);
   // A row that opens something and has no value of its own (Data) ends in its mark, as on the phone, rather than leaving
   // it where a value would start.
-  const pressedValueArea =
-    children === null || children === undefined
-      ? ({ flex: 1 } as const)
-      : ({ flexShrink: 1 } as const);
+  const pressedValueArea = hasValue
+    ? ({ flexShrink: 1 } as const)
+    : ({ flex: 1 } as const);
   const value = (
     <YStack
       {...(onPress ? pressedValueArea : valueArea)}
@@ -323,20 +332,36 @@ export function SignatureConfirmRow({
     ) : (
       label
     );
+  // In the desktop modal only what opens is lit, as an address on the page is: the value and its mark. A row with no value
+  // of its own (Data) is its word and mark together, lit the same way. On a phone the whole line is pressed.
+  if (onPress && isWide && !hasValue) {
+    return (
+      <XStack py="$3" alignItems="center">
+        <XStack
+          {...getSignatureConfirmPressProps(onPress)}
+          {...LIT_BOX}
+          alignItems="center"
+          gap="$0.5"
+        >
+          {labelNode}
+          <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
+        </XStack>
+      </XStack>
+    );
+  }
+  const isLinePressed = Boolean(onPress) && !isWide;
   return (
     <XStack
       py="$3"
       gap="$4"
       justifyContent={column ? 'flex-start' : 'space-between'}
       alignItems={alignTop ? 'flex-start' : 'center'}
-      {...(onPress
+      {...(isLinePressed && onPress
         ? {
             ...getSignatureConfirmPressProps(onPress),
             // Its hover reaches a little past the words.
             mx: '$-2',
             px: '$2',
-            // In the desktop modal, it keeps clear of the rows around it.
-            ...(isWide ? { my: '$1' as const, py: '$2' as const } : null),
             borderRadius: '$2',
             borderCurve: 'continuous' as const,
             // One element for a screen reader, its label and value read together; a label with controls of its own
@@ -353,8 +378,21 @@ export function SignatureConfirmRow({
         labelNode
       )}
       {onPress ? (
-        // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below.
-        <XStack ref={valueRef} {...valueArea} alignItems="flex-start" gap="$1">
+        // The mark sits by the value's first line; what is under it (a reason, a badge) runs on below. Lit, the value
+        // reaches 4 past its words, as an address's does, and stays where it was.
+        <XStack
+          ref={valueRef}
+          {...(isLinePressed
+            ? valueArea
+            : {
+                ...getSignatureConfirmPressProps(onPress),
+                ...LIT_BOX,
+                flexShrink: 1,
+                minWidth: 0,
+              })}
+          alignItems="flex-start"
+          gap="$1"
+        >
           {value}
           <Icon name={trailingIcon} size="$5" color="$iconSubdued" mr="$-1" />
         </XStack>
@@ -511,6 +549,8 @@ const FIELD_TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
 
 // The library's medium field; in the desktop modal, its small one.
 const FIELD_HEIGHT = { medium: 36, small: 28 } as const;
+// The label's line ($bodyMd), which stands level with the field's text.
+const FIELD_LABEL_LINE = 20;
 
 // A field of the confirm page (the custom fee's, the nonce): what it is at the left, its value at the right in the
 // library's own field, so it reads, takes focus and shows an error as every field in the app does. What stands in its
@@ -565,12 +605,16 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
   // An error's red is the library's own; a warning's amber is this row's.
   const edgeColor = !hasError && alert ? '$borderCaution' : undefined;
   const column = useContext(LabelColumnContext);
-  // The label stays level with the field however far the words under the field run.
+  // In the desktop modal the words about the field (the current nonce) stand at its right, level with its middle, and a
+  // field without a unit starts its digits where the page's values start; on a phone they hang under the label and the
+  // digits sit at the field's right (OK-69307).
+  const isDescriptionBeside = Boolean(column && description);
+  const isValueAtStart = Boolean(column && !unit);
+  // The label stands level with the field's text, however far the words under the field run (OK-69307).
   const labelNode = (
     <YStack
       flexShrink={1}
-      minHeight={FIELD_HEIGHT[fieldSize]}
-      justifyContent="center"
+      pt={(FIELD_HEIGHT[fieldSize] - FIELD_LABEL_LINE) / 2}
       gap="$0.5"
     >
       {labelTooltip ? (
@@ -587,7 +631,7 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
           {label}
         </SizableText>
       )}
-      {description ? (
+      {description && !isDescriptionBeside ? (
         <SizableText
           size="$bodySm"
           color="$textSubdued"
@@ -597,6 +641,46 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
         </SizableText>
       ) : null}
     </YStack>
+  );
+  const fieldNode = (
+    <Input
+      ref={(element: IInputRef | null) => {
+        inputRef.current = element;
+        field.ref(element);
+      }}
+      // On a phone, the library's medium field: 36 pt, its text at 16 (smaller, a phone's browser zooms in on it), the
+      // whole row what a finger has to hit. Under a pointer in the desktop modal, its small one.
+      size={fieldSize}
+      error={hasError}
+      aria-invalid={hasError}
+      // Its digits keep one width as they are typed, so the value doesn't shuffle against its unit.
+      fontVariant={FIELD_TABULAR_NUMS}
+      testID={testID}
+      aria-label={label}
+      value={String(field.value ?? '')}
+      placeholder={placeholder}
+      onChangeText={field.onChange}
+      onFocus={() => onFocus?.()}
+      onBlur={field.onBlur}
+      // Enter saves on the web, as in any form; a phone's keypad key only puts the keyboard away.
+      onSubmitEditing={platformEnv.isNative ? undefined : onSubmit}
+      autoFocus={autoFocus}
+      keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
+      // A number of the fee's own: nothing to fill in or correct.
+      autoComplete="off"
+      autoCorrect={false}
+      spellCheck={false}
+      // Where the page's values start, the digits start (OK-69307); otherwise they sit at the field's right, by the unit
+      // rather than a field's padding away from it.
+      textAlign={isValueAtStart ? 'left' : 'right'}
+      {...(unit ? { pr: '$1' } : null)}
+      containerProps={{
+        width,
+        // The library's field has no look for a warning of its own.
+        ...(edgeColor ? { borderColor: edgeColor } : null),
+      }}
+      addOns={unit ? [{ label: unit }] : undefined}
+    />
   );
   return (
     // A tap anywhere on the row reaches its field, the unit inside it and the words under it included. Not an element of
@@ -614,52 +698,36 @@ export function SignatureConfirmFieldRow<T extends FieldValues>({
       ) : (
         labelNode
       )}
-      <YStack gap="$1.5" width={width}>
-        <Input
-          ref={(element: IInputRef | null) => {
-            inputRef.current = element;
-            field.ref(element);
-          }}
-          // On a phone, the library's medium field: 36 pt, its text at 16 (smaller, a phone's browser zooms in on it), the
-          // whole row what a finger has to hit. Under a pointer in the desktop modal, its small one.
-          size={fieldSize}
-          error={hasError}
-          aria-invalid={hasError}
-          // Its digits keep one width as they are typed, so the value doesn't shuffle against its unit.
-          fontVariant={FIELD_TABULAR_NUMS}
-          testID={testID}
-          aria-label={label}
-          value={String(field.value ?? '')}
-          placeholder={placeholder}
-          onChangeText={field.onChange}
-          onFocus={() => onFocus?.()}
-          onBlur={field.onBlur}
-          // Enter saves on the web, as in any form; a phone's keypad key only puts the keyboard away.
-          onSubmitEditing={platformEnv.isNative ? undefined : onSubmit}
-          autoFocus={autoFocus}
-          keyboardType={isInteger ? 'number-pad' : 'decimal-pad'}
-          // A number of the fee's own: nothing to fill in or correct.
-          autoComplete="off"
-          autoCorrect={false}
-          spellCheck={false}
-          textAlign="right"
-          // The value sits by its unit rather than a field's padding away from it.
-          {...(unit ? { pr: '$1' } : null)}
-          containerProps={{
-            width,
-            // The library's field has no look for a warning of its own.
-            ...(edgeColor ? { borderColor: edgeColor } : null),
-          }}
-          addOns={unit ? [{ label: unit }] : undefined}
-        />
+      {/* The field keeps its width; what is said under it takes the rest of the row, so a warning reads in a line or two
+      rather than a word a line in the field's width (OK-69307). */}
+      <YStack
+        gap="$1.5"
+        flex={1}
+        minWidth={width}
+        alignItems={column ? 'flex-start' : 'flex-end'}
+      >
+        {isDescriptionBeside ? (
+          <XStack alignItems="center" gap="$3" maxWidth="100%">
+            {fieldNode}
+            <SizableText
+              flexShrink={1}
+              size="$bodyMd"
+              color="$textSubdued"
+              fontVariant={FIELD_TABULAR_NUMS}
+            >
+              {description}
+            </SizableText>
+          </XStack>
+        ) : (
+          fieldNode
+        )}
         {errorMessage || alert ? (
-          // Behind a mark, so it isn't told by color alone.
+          // Behind a mark, so it isn't told by color alone. A 16 mark on the words' 16 line stands level with the first.
           <XStack gap="$1" alignItems="flex-start">
             <Icon
               name="ErrorOutline"
               size="$4"
               color={errorMessage ? '$iconCritical' : '$iconCaution'}
-              mt="$0.5"
             />
             <SizableText
               flexShrink={1}

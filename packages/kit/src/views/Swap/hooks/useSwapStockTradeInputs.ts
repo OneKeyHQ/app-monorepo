@@ -80,6 +80,7 @@ import {
   runStockPayTokenDetailsRequest,
 } from './swapStockPayTokenUtils';
 import { isQuoteResultForStockTrade } from './swapStockQuoteUtils';
+import { useSwapNetworkDeriveTypeRevision } from './useSwapAccount';
 import {
   ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
@@ -187,15 +188,24 @@ function useStockInputTokenBalance({
   const accountNetworkReady = Boolean(
     !hasActiveAccount || activeAccount?.ready,
   );
-  const balanceOwnerScope = `${tokenScope}:${balanceAccountKey ?? ''}`;
+  // Key on what the lookup reads: the indexed account and the pay network's
+  // global derive type. Not the selector's current account or derive type,
+  // which a funding modal on top can switch to another chain.
+  const indexedAccountId = activeAccount?.indexedAccount?.id ?? '';
+  const lookupAccountId = indexedAccountId
+    ? undefined
+    : activeAccount?.account?.id;
+  const deriveTypeRevision = useSwapNetworkDeriveTypeRevision(tokenNetworkId);
+  const balanceAccountOwner = `${activeAccount?.wallet?.id ?? ''}|${indexedAccountId}|${
+    lookupAccountId ?? ''
+  }|${deriveTypeRevision}`;
+  const balanceOwnerScope = `${tokenScope}:${balanceAccountOwner}`;
   const shouldFetchNetworkAccount = Boolean(
     enabled && tokenNetworkId && hasActiveAccount && accountNetworkReady,
   );
   const networkAccountScope = `${
     shouldFetchNetworkAccount ? '1' : '0'
-  }:${tokenNetworkId}:${activeAccount?.indexedAccount?.id ?? ''}:${
-    activeAccount?.account?.id ?? ''
-  }`;
+  }:${tokenNetworkId}:${balanceAccountOwner}`;
   const {
     result: networkAccountState,
     isLoading: networkAccountLoading,
@@ -215,10 +225,8 @@ function useStockInputTokenBalance({
           });
         const account =
           await backgroundApiProxy.serviceAccount.getNetworkAccount({
-            accountId: activeAccount?.indexedAccount?.id
-              ? undefined
-              : activeAccount?.account?.id,
-            indexedAccountId: activeAccount?.indexedAccount?.id ?? '',
+            accountId: lookupAccountId,
+            indexedAccountId,
             networkId: tokenNetworkId,
             deriveType: defaultDeriveType ?? 'default',
           });
@@ -234,8 +242,8 @@ function useStockInputTokenBalance({
       }
     },
     [
-      activeAccount?.account?.id,
-      activeAccount?.indexedAccount?.id,
+      indexedAccountId,
+      lookupAccountId,
       networkAccountScope,
       shouldFetchNetworkAccount,
       tokenNetworkId,
@@ -1070,6 +1078,8 @@ export function useSwapStockAmountInputState({
         ? { ...amountInputToken, ...inputTokenPrice }
         : undefined,
     balanceActionsReady,
+    // The account address the shown balance belongs to.
+    balanceAccountAddress: stockInputTokenBalance.accountAddress,
     balanceRetryAvailable,
     balanceLoading: stockInputTokenBalance.loading,
     balanceRefreshing,

@@ -240,3 +240,82 @@ it('keeps available reward groups visible alongside a ledger failure', () => {
   expect(screen.getByText('global.failed')).toBeTruthy();
   expect(screen.queryByText(/_empty__title/)).toBeNull();
 });
+
+// QA 045: some protocols loaded and one read failed; with no rewards among
+// the loaded ones, Claimable and Pending were blank
+describe('a positions read that failed, where the page has no line of its own', () => {
+  const retryPositions = jest.fn(async () => {});
+
+  beforeEach(() => {
+    mockHasGroups = false;
+    mockTableLayout = true;
+    mockPhoneDesign = false;
+    retryPositions.mockClear();
+  });
+
+  it.each(['claimable', 'pending'] as const)(
+    'says so on %s with nothing to list, and retries the positions',
+    (stage) => {
+      render(
+        <RewardsTab
+          {...props}
+          stage={stage}
+          rewards={emptyRewards(stage)}
+          isPositionsUnavailable
+          onRetryPositions={retryPositions}
+        />,
+      );
+      expect(screen.getByText('global.failed')).toBeTruthy();
+      expect(screen.queryByText(/_empty__title/)).toBeNull();
+      fireEvent.click(screen.getByText('global.retry'));
+      expect(retryPositions).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('keeps quiet while the stage loads, beside rewards it can list, and for Distributed', () => {
+    const { rerender } = render(
+      <RewardsTab
+        {...props}
+        rewards={undefined}
+        isLoading
+        isPositionsUnavailable
+        onRetryPositions={retryPositions}
+      />,
+    );
+    expect(screen.queryByText('global.failed')).toBeNull();
+    mockHasGroups = true;
+    rerender(
+      <RewardsTab
+        {...props}
+        stage="pending"
+        rewards={emptyRewards('pending')}
+        isPositionsUnavailable
+        onRetryPositions={retryPositions}
+      />,
+    );
+    expect(screen.getByText('Available reward')).toBeTruthy();
+    expect(screen.queryByText('global.failed')).toBeNull();
+    mockHasGroups = false;
+    rerender(
+      <RewardsTab
+        {...props}
+        stage="distributed"
+        rewards={emptyRewards('distributed')}
+        isPositionsUnavailable
+        onRetryPositions={retryPositions}
+      />,
+    );
+    expect(screen.queryByText('global.failed')).toBeNull();
+  });
+
+  it('leaves the line to the page where the page draws its own', () => {
+    render(
+      <RewardsTab
+        {...props}
+        rewards={emptyRewards('claimable')}
+        isPositionsUnavailable
+      />,
+    );
+    expect(screen.queryByText('global.failed')).toBeNull();
+  });
+});

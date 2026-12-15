@@ -5,6 +5,8 @@ import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tra
 import {
   TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH,
   TRADING_VIEW_NATIVE_CHART_DOWN_COLOR,
+  TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
   TRADING_VIEW_NATIVE_CHART_UP_COLOR,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_GAP,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_LENGTH,
@@ -32,6 +34,8 @@ import {
   createTradingViewNativeSubIndicatorRenderSnapshot,
   createTradingViewNativeSubIndicatorRenderSnapshots,
 } from './subIndicatorRender';
+
+import type { ITradingViewNativeLiquidationMapComponent } from '../types';
 
 const POINTS: IMarketTokenKLineDataPoint[] = [
   { c: 101, h: 103, l: 98, o: 100, t: 1_700_000_000, v: 10 },
@@ -296,6 +300,126 @@ describe('TradingViewNative shared chart scene', () => {
     expect(fullPrecisionText?.split('.')[1]?.length).toBe(3);
   });
 
+  it('slides mobile candles, trade marks and indicators beneath fixed compact axis ticks', () => {
+    const points = buildLinearPoints(180).map((point, index) => ({
+      ...POINTS[index % POINTS.length],
+      t: point.t,
+    }));
+    const width = 320;
+    const priceAxisWidth = 60;
+    const axisX = width - priceAxisWidth;
+    const viewport = { offset: 140, zoomScale: 1 };
+    const { endIndex } = getTradingViewNativeVisiblePointRange({
+      chartWidth: getTradingViewNativeChartWidth(width, priceAxisWidth),
+      pointCount: points.length,
+      ...viewport,
+    });
+    points[endIndex + 2] = { ...points[endIndex + 2], h: 210, l: 50 };
+    const { pane } = createTradingViewNativeSubIndicatorRenderSnapshot({
+      config: { id: 'obv', indicator: 'OBV' },
+      points,
+    });
+    const scene = buildTradingViewNativeChartScene({
+      candleIntervalSeconds: 3600,
+      candleLabels: CANDLE_LABELS,
+      chartType: 'candlestick',
+      compactPriceLabels: true,
+      priceDecimalPlaces: 0,
+      isMobileLayout: true,
+      chartComponents: [
+        {
+          id: 'trades',
+          type: 'tradeMarks',
+          props: {
+            marks: points.map(({ t }, index) => ({
+              id: String(t),
+              time: t,
+              label: index % 2 === 0 ? 'B' : 'S',
+              text: 'Fill',
+            })),
+          },
+        },
+      ],
+      crosshair: { visible: false, x: 0, y: 0 },
+      hasVolume: true,
+      height: 360,
+      measureTextWidth: (text) => text.length * 6,
+      points,
+      priceAxisWidth,
+      subIndicatorPanes: [pane],
+      viewport,
+      watermarkOpacity: 0,
+      width,
+    });
+    const watermark = scene.commands.find(
+      (command) => command.kind === 'watermark',
+    );
+    expect(watermark).toBeDefined();
+    const priceTicks = scene.layout?.priceTicks ?? [];
+    expect(priceTicks.length).toBeGreaterThan(1);
+    if (watermark?.kind === 'watermark') {
+      expect(watermark.rect.x + watermark.rect.width / 2).toBeCloseTo(
+        width / 2,
+      );
+      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(
+        (priceTicks[0].y + priceTicks[priceTicks.length - 1].y) / 2,
+      );
+    }
+    expect(scene.autoPriceRange).toEqual({ maxPrice: 210, minPrice: 50 });
+    for (const text of ['210', '50']) {
+      expect(scene.commands).toContainEqual(
+        expect.objectContaining({ kind: 'text', font: 'legend', text }),
+      );
+    }
+    let lastSeries = -1;
+    const clips: number[] = [];
+    const underAxis = new Set<string>();
+    scene.commands.forEach((command, index) => {
+      if (command.kind === 'clip')
+        clips.push(command.rect.x + command.rect.width);
+      if (command.kind === 'restore') clips.pop();
+      if (
+        command.kind === 'tradeMarkLabel' &&
+        command.cx > axisX &&
+        command.cx < width - 7
+      ) {
+        expect(clips.at(-1)).toBe(width);
+        underAxis.add(command.label);
+        lastSeries = index;
+      }
+      if (
+        command.kind === 'rect' &&
+        (command.paint === 'up' || command.paint === 'upVolume') &&
+        command.x > axisX + priceAxisWidth / 2 &&
+        command.x < width
+      ) {
+        expect(clips.at(-1)).toBe(width);
+        underAxis.add(command.paint);
+        lastSeries = index;
+      }
+      if (
+        command.kind === 'polyline' &&
+        command.points.some((point) => point.x > axisX + priceAxisWidth / 2)
+      ) {
+        expect(clips.at(-1)).toBe(width);
+        underAxis.add('indicator');
+        lastSeries = index;
+      }
+    });
+    expect(underAxis).toEqual(
+      new Set(['up', 'upVolume', 'indicator', 'B', 'S']),
+    );
+    const ticks = scene.commands.flatMap((command, index) =>
+      command.kind === 'text' &&
+      command.font === 'priceAxis' &&
+      command.paint === 'axisText'
+        ? [index]
+        : [],
+    );
+    expect(ticks.length).toBeGreaterThan(0);
+    expect(Math.min(...ticks)).toBeGreaterThan(lastSeries);
+  });
+
   it('describes the complete chart without a Canvas or Skia dependency', () => {
     const scene = buildTradingViewNativeChartScene({
       candleIntervalSeconds: 3600,
@@ -403,7 +527,7 @@ describe('TradingViewNative shared chart scene', () => {
     ]);
   });
 
-  it('centers the watermark within the main chart excluding the price axis and sub-panes', () => {
+  it('centers the watermark on the price grid with a reserved axis and sub-pane', () => {
     const height = 360;
     const timeAxisHeight = 20;
     const width = 320;
@@ -442,9 +566,13 @@ describe('TradingViewNative shared chart scene', () => {
       kind: 'watermark',
       rect: { width: 61.952, x: 97.024 },
     });
+    const priceTicks = scene.layout?.priceTicks ?? [];
+    expect(priceTicks.length).toBeGreaterThan(1);
     if (watermark?.kind === 'watermark') {
       expect(watermark.rect.x + watermark.rect.width / 2).toBeCloseTo(128);
-      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(142);
+      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(
+        (priceTicks[0].y + priceTicks[priceTicks.length - 1].y) / 2,
+      );
     }
   });
 
@@ -625,6 +753,152 @@ describe('TradingViewNative shared chart scene', () => {
           command.customPaintId === 'chart.grid.vertical',
       ),
     ).toBe(false);
+  });
+
+  describe('with a liquidation map', () => {
+    const buildWithMap = (
+      props: Partial<ITradingViewNativeLiquidationMapComponent['props']> = {},
+      liquidationMapPointer?: { x: number; y: number } | null,
+      crosshair = { visible: false, x: 0, y: 0 },
+      lastTradedPrice?: number,
+    ) =>
+      buildTradingViewNativeChartScene({
+        candleIntervalSeconds: 3600,
+        chartComponents: [
+          {
+            id: 'map',
+            type: 'liquidationMap',
+            props: {
+              groups: [
+                {
+                  buckets: [
+                    {
+                      priceLow: 102,
+                      priceHigh: 103,
+                      side: 'short',
+                      notionalUsd: 1000,
+                    },
+                  ],
+                },
+              ],
+              longColor: '#ff0000',
+              shortColor: '#00ff00',
+              ...props,
+            },
+          },
+        ],
+        chartSettings: createTradingViewNativeChartSettings(),
+        chartType: 'candlestick',
+        crosshair,
+        hasVolume: false,
+        height: 240,
+        lastTradedPrice,
+        liquidationMapPointer,
+        measureTextWidth: (text) => text.length * 6,
+        candleLabels: CANDLE_LABELS,
+        points: POINTS,
+        viewport: { offset: 0, zoomScale: 1 },
+        watermarkOpacity: 0.16,
+        width: 320,
+      });
+    const countHorizontalGridLines = (
+      scene: ReturnType<typeof buildTradingViewNativeChartScene>,
+    ) =>
+      scene.commands.filter(
+        (command) =>
+          'customPaintId' in command &&
+          command.customPaintId === 'chart.grid.horizontal',
+      ).length;
+
+    it('hides the horizontal grid while it draws', () => {
+      expect(countHorizontalGridLines(buildWithMap())).toBe(0);
+      expect(
+        countHorizontalGridLines(buildWithMap({ groups: [] })),
+      ).toBeGreaterThan(0);
+    });
+
+    it('grows a price axis it measures by the room of a rail on the right', () => {
+      const dock = buildWithMap();
+      expect(buildWithMap({ layout: 'rail' }).priceAxisWidth).toBe(
+        dock.priceAxisWidth + 64,
+      );
+      expect(
+        buildWithMap({ layout: 'rail', side: 'left' }).priceAxisWidth,
+      ).toBe(dock.priceAxisWidth);
+    });
+
+    it('keeps presses off what a rail covers', () => {
+      const left = buildWithMap({ layout: 'rail', side: 'left' });
+      expect(left.overlayRects).toEqual([
+        {
+          height: left.layout?.priceChartHeight,
+          width: 64,
+          x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+          y: TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
+        },
+      ]);
+      // On the right it stands in the room the price axis grew by.
+      const right = buildWithMap({ layout: 'rail' });
+      expect(right.overlayRects).toEqual([
+        {
+          height: right.layout?.priceChartHeight,
+          width: 64,
+          x: 320 - 64,
+          y: TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
+        },
+      ]);
+      // Bars under the candles cover nothing.
+      expect(buildWithMap().overlayRects).toEqual([]);
+    });
+
+    it('follows the pointer given for it, over the crosshair', () => {
+      const { layout } = buildWithMap();
+      const priceAxisX = layout?.priceAxisX ?? 0;
+      const point = {
+        x: priceAxisX - 10,
+        y: getTradingViewNativePriceY(102.5, layout!),
+      };
+
+      expect(buildWithMap({}, point).liquidationMapHover).toMatchObject({
+        priceLow: 102,
+        priceHigh: 103,
+      });
+      // Without a pointer of its own the map follows the crosshair...
+      expect(
+        buildWithMap({}, undefined, { visible: true, ...point })
+          .liquidationMapHover,
+      ).toBeDefined();
+      // ...but a pointer that left wins over a crosshair still drawn.
+      expect(
+        buildWithMap({}, null, { visible: true, ...point }).liquidationMapHover,
+      ).toBeUndefined();
+    });
+
+    it('measures from the last traded price where the last point closes away from it', () => {
+      const { layout } = buildWithMap();
+      const point = {
+        x: (layout?.priceAxisX ?? 0) - 10,
+        y: getTradingViewNativePriceY(102.5, layout!),
+      };
+      const isShortFaded = (
+        scene: ReturnType<typeof buildTradingViewNativeChartScene>,
+      ) =>
+        scene.commands.some(
+          (command) =>
+            'customPaintId' in command &&
+            command.customPaintId?.endsWith(':short:faded'),
+        );
+
+      // The last point closes at 104, past the shorts at 102 to 103.
+      const byClose = buildWithMap({}, point);
+      expect(byClose.liquidationMapHover?.referencePrice).toBe(104);
+      expect(isShortFaded(byClose)).toBe(true);
+      // An averaged candle closes there while the trade is at 101: the shorts
+      // are still ahead of the price.
+      const byTrade = buildWithMap({}, point, undefined, 101);
+      expect(byTrade.liquidationMapHover?.referencePrice).toBe(101);
+      expect(isShortFaded(byTrade)).toBe(false);
+    });
   });
 
   it('renders active overlays and includes Bollinger bands in auto scale', () => {
@@ -1570,39 +1844,143 @@ describe('TradingViewNative shared chart scene', () => {
     });
   });
 
-  it('extends sub-indicator dividers to the canvas edge when time-axis border extends', () => {
-    const subIndicatorPanes =
-      createTradingViewNativeSubIndicatorRenderSnapshots({
-        configs: [{ id: 'RSI', indicator: 'RSI' }],
+  it.each(['RSI', 'VOL'] as const)(
+    'extends the %s pane and time-axis dividers to the canvas edge',
+    (indicator) => {
+      const subIndicatorPanes =
+        createTradingViewNativeSubIndicatorRenderSnapshots({
+          configs: [{ id: indicator, indicator }],
+          points: POINTS,
+        }).map(({ pane }) => pane);
+      const scene = buildTradingViewNativeChartScene({
+        candleIntervalSeconds: 3600,
+        chartType: 'candlestick',
+        crosshair: { visible: false, x: 0, y: 0 },
+        extendTimeAxisBorderToCanvasEdge: true,
+        hasVolume: false,
+        height: 360,
+        measureTextWidth: (text) => text.length * 6,
+        candleLabels: CANDLE_LABELS,
         points: POINTS,
-      }).map(({ pane }) => pane);
-    const scene = buildTradingViewNativeChartScene({
-      candleIntervalSeconds: 3600,
-      chartType: 'candlestick',
-      crosshair: { visible: false, x: 0, y: 0 },
-      extendTimeAxisBorderToCanvasEdge: true,
-      hasVolume: false,
-      height: 360,
-      measureTextWidth: (text) => text.length * 6,
-      candleLabels: CANDLE_LABELS,
-      points: POINTS,
-      subIndicatorPanes,
-      viewport: { offset: 0, zoomScale: 1 },
-      watermarkOpacity: 0.16,
-      width: 480,
-    });
-    const solidLines = scene.commands.filter(
-      (command) => command.kind === 'line' && command.paint === 'gridSolidLine',
-    );
-
-    expect(solidLines.length).toBeGreaterThanOrEqual(2);
-    for (const divider of solidLines) {
-      expect(divider).toMatchObject({
-        x1: 0,
-        x2: 480,
+        subIndicatorPanes,
+        viewport: { offset: 0, zoomScale: 1 },
+        watermarkOpacity: 0.16,
+        width: 480,
       });
-    }
-  });
+      const solidLines = scene.commands.filter(
+        (command) =>
+          command.kind === 'line' && command.paint === 'gridSolidLine',
+      );
+
+      expect(scene.layout?.timeAxisY).toBe(336);
+      expect(solidLines.length).toBeGreaterThanOrEqual(2);
+      for (const divider of solidLines) {
+        expect(divider).toMatchObject({
+          x1: 0,
+          x2: 480,
+        });
+      }
+    },
+  );
+
+  it.each([
+    [0, 1, true],
+    [0, 3, true],
+    [0, 3, false],
+    [1, 2, true],
+    [2, 3, true],
+  ] as const)(
+    'positions the time axis with %i visible panes at %ix (canvas borders: %s)',
+    (count, pixelRatio, drawTimeAxisBorders) => {
+      const points = buildLinearPoints(96);
+      const subIndicatorPanes =
+        createTradingViewNativeSubIndicatorRenderSnapshots({
+          configs: [
+            { id: 'kst', indicator: 'KST' },
+            { id: 'vol', indicator: 'VOL' },
+          ],
+          points,
+        }).map(({ pane }, index) => ({
+          ...pane,
+          isVisible: index < count,
+          preferredHeight: 60,
+        }));
+      const scene = buildTradingViewNativeChartScene({
+        candleIntervalSeconds: 3600,
+        candleLabels: CANDLE_LABELS,
+        chartType: 'candlestick',
+        crosshair: { visible: true, x: 220, y: 345 },
+        extendTimeAxisBorderToCanvasEdge: true,
+        hasVolume: false,
+        height: 360,
+        measureTextWidth: (text) => text.length * 6,
+        points,
+        subIndicatorPanes,
+        timeAxisAboveIndicators: true,
+        drawTimeAxisBorders,
+        pixelRatio,
+        timeAxisHeight: 24,
+        viewport: { offset: 0, zoomScale: 1 },
+        watermarkOpacity: 0.16,
+        width: 480,
+      });
+      const bottom = 360 - count * 60;
+      const top = bottom - 24;
+      expect(scene.layout?.timeAxisY).toBe(top);
+      const borders = scene.commands.filter(
+        (command) =>
+          command.kind === 'rect' && command.paint === 'gridSolidLine',
+      );
+      expect(borders).toEqual(
+        (drawTimeAxisBorders ? [top, bottom - 1 / pixelRatio] : []).map(
+          (y) => ({
+            kind: 'rect',
+            paint: 'gridSolidLine',
+            x: 0,
+            y,
+            width: 480,
+            height: 1 / pixelRatio,
+          }),
+        ),
+      );
+      expect(scene.commands).not.toContainEqual(
+        expect.objectContaining({
+          kind: 'line',
+          paint: 'gridSolidLine',
+          y1: bottom,
+        }),
+      );
+      for (const paint of ['axisText', 'crosshairLabelText']) {
+        const labels = scene.commands.filter(
+          (command) =>
+            command.kind === 'text' &&
+            command.font === 'axis' &&
+            command.paint === paint,
+        );
+        expect(labels.length).toBeGreaterThan(0);
+        for (const label of labels) {
+          if (label.kind === 'text') {
+            expect(label.centerInk).toBe('vertical');
+            expect(label.y).toBeCloseTo((top + bottom) / 2);
+          }
+        }
+      }
+      expect(scene.subIndicatorLegendHitRegions).toHaveLength(count);
+      scene.subIndicatorLegendHitRegions.forEach(({ rect }, index) => {
+        expect(rect.y).toBeGreaterThanOrEqual(bottom + index * 60);
+      });
+      if (count) {
+        expect(scene.commands).toContainEqual(
+          expect.objectContaining({
+            kind: 'line',
+            paint: 'crosshairLine',
+            y1: bottom,
+            y2: 360,
+          }),
+        );
+      }
+    },
+  );
 
   it('clips price extrema markers at the sub-indicator boundary', () => {
     const subIndicatorPanes =
@@ -2288,7 +2666,9 @@ describe('crosshair data panel', () => {
     const texts = scene.commands
       .slice(start)
       .flatMap((command) =>
-        command.kind === 'text' && command.font === 'legend' ? [command] : [],
+        command.kind === 'text' && command.font === 'dataPanel'
+          ? [command]
+          : [],
       );
     return background.kind === 'roundRect' ? { background, texts } : null;
   };
@@ -2308,15 +2688,34 @@ describe('crosshair data panel', () => {
     });
   };
 
-  it('describes the candle under the crosshair below the legend rows', () => {
+  const getPriceRowTexts = (scene: IScene) =>
+    scene.commands.flatMap((command) =>
+      command.kind === 'text' &&
+      command.font === 'legend' &&
+      (Object.values(CANDLE_LABELS).includes(command.text) ||
+        command.text.endsWith('%)'))
+        ? [command.text]
+        : [],
+    );
+
+  it('describes the candle under the crosshair in place of the price row', () => {
     const scene = holdCandle(1);
     const panel = getPanel(scene);
 
     expect(scene.crosshairPointIndex).toBe(1);
-    // One price legend row (2 + 15) and the gap under it; the latest candles
-    // sit at the right, so the panel takes the left corner.
+    expect(getPriceRowTexts(buildScene())).toEqual([
+      'O',
+      'H',
+      'L',
+      'C',
+      '+5 (+5.05%)',
+    ]);
+    // The window says all the price row says, so the row leaves and, with no
+    // other legend rows, the window starts at the top; the latest candles sit
+    // at the right, so it takes the left corner. Nine rows of 15.
+    expect(getPriceRowTexts(scene)).toEqual([]);
     expect(panel?.background).toEqual(
-      expect.objectContaining({ x: 8, y: 21, height: 152 }),
+      expect.objectContaining({ x: 8, y: 6, height: 141 }),
     );
     const texts = panel?.texts.map(({ text }) => text) ?? [];
     expect(texts).toEqual([
@@ -2347,6 +2746,44 @@ describe('crosshair data panel', () => {
     expect(panel?.texts.find(({ text }) => text === '99')?.paint).toBe(
       'dataPanelText',
     );
+  });
+
+  it('moves the legend rows under the price row up, and not the plot', () => {
+    const points = buildLinearPoints(30);
+    const indicatorSeries = buildTradingViewNativeIndicatorSeries({
+      activeIndicatorValues: new Set(['WMA']),
+      indicatorSettings: {},
+      points,
+    });
+    const idle = buildScene({ indicatorSeries, points });
+    const held = holdCandle(points.length - 2, { indicatorSeries, points });
+    const getTextY = (scene: IScene, text: string) => {
+      const command = scene.commands.find(
+        (candidate) => candidate.kind === 'text' && candidate.text === text,
+      );
+      return command?.kind === 'text' ? command.y : undefined;
+    };
+    const getRowRects = (scene: IScene) =>
+      scene.commands.flatMap((command) =>
+        command.kind === 'rect' && command.paint === 'legendBackground'
+          ? [command]
+          : [],
+      );
+
+    expect(getTextY(idle, 'WMA5')).toBeGreaterThan(getTextY(idle, 'O') ?? 0);
+    expect(getPriceRowTexts(held)).toEqual([]);
+    // The indicator row takes the price row's place, and the window starts
+    // under it.
+    expect(getTextY(held, 'WMA5')).toBe(getTextY(idle, 'O'));
+    const [indicatorRow] = getRowRects(held);
+    expect(getRowRects(held)).toHaveLength(1);
+    expect(getPanel(held)?.background.y).toBe(
+      indicatorRow.y +
+        indicatorRow.height +
+        TRADING_VIEW_NATIVE_DATA_PANEL_TOP_GAP,
+    );
+    // The legend lies over the plot, which keeps its place and size.
+    expect(held.layout).toEqual(idle.layout);
   });
 
   it('takes the right corner for a candle in the left half of the plot', () => {
@@ -2557,6 +2994,14 @@ describe('crosshair data panel', () => {
 
     expect(followed.crosshairPointIndex).toBe(1);
     expect(getPanel(followed)).toBeNull();
+    // The following chart's price row still describes its own candle there.
+    expect(getPriceRowTexts(followed)).toEqual([
+      'O',
+      'H',
+      'L',
+      'C',
+      '-2 (-1.98%)',
+    ]);
     // Its own crosshair brings the panel back.
     expect(
       getPanel(
@@ -2580,6 +3025,10 @@ describe('crosshair data panel', () => {
     });
     expect(emptySpace.crosshairPointIndex).toBeNull();
     expect(getPanel(emptySpace)).toBeNull();
+    // The price row stays on the latest candle there.
+    expect(getPriceRowTexts(emptySpace)).toEqual(
+      getPriceRowTexts(buildScene()),
+    );
   });
 
   it('is left out of a chart too short for it', () => {
@@ -2587,6 +3036,14 @@ describe('crosshair data panel', () => {
 
     expect(scene.crosshairPointIndex).toBe(1);
     expect(getPanel(scene)).toBeNull();
+    // The price row describes the candle instead.
+    expect(getPriceRowTexts(scene)).toEqual([
+      'O',
+      'H',
+      'L',
+      'C',
+      '-2 (-1.98%)',
+    ]);
   });
 
   describe('with the style from the chart settings', () => {
@@ -2657,32 +3114,46 @@ describe('crosshair data panel', () => {
       ).toBeNull();
     });
 
-    it('describes nothing for the none style', () => {
+    it('describes nothing for the none style, in the price row neither', () => {
       const chartSettings = settingsWith('none');
       const held = holdCandle(1, { chartSettings });
 
       expect(getPanel(held)).toBeNull();
-      expect(getLegendTexts(held)).toEqual(
-        getLegendTexts(
+      expect(getPriceRowTexts(held)).toEqual([]);
+      // Without a crosshair the row describes the latest candle, as before.
+      expect(getPriceRowTexts(buildScene({ chartSettings }))).toEqual(
+        getPriceRowTexts(buildScene()),
+      );
+      // A chart without the names of the summary keeps the row.
+      expect(
+        getPriceRowTexts(
           holdCandle(1, { candleLabels: CANDLE_LABELS, chartSettings }),
         ),
+      ).toEqual(['O', 'H', 'L', 'C', '-2 (-1.98%)']);
+    });
+
+    it('keeps the price row of a held candle in a market detail chart for the top style', () => {
+      const held = holdCandle(1, {
+        chartSettings: settingsWith('top'),
+        marketDetailLayout: true,
+      });
+
+      expect(getPanel(held)).toBeNull();
+      expect(getLegendTexts(held)).toEqual(
+        expect.arrayContaining(['O', 'H', 'L', 'C', 'Amplitude']),
       );
     });
 
-    it.each(['top', 'none'] as const)(
-      'keeps the price row of a held candle in a market detail chart (%s)',
-      (dataPanel) => {
-        const held = holdCandle(1, {
-          chartSettings: settingsWith(dataPanel),
-          marketDetailLayout: true,
-        });
-        const texts = getLegendTexts(held);
+    it('leaves the price row out of a market detail chart for the none style', () => {
+      const held = holdCandle(1, {
+        chartSettings: settingsWith('none'),
+        marketDetailLayout: true,
+      });
 
-        expect(getPanel(held)).toBeNull();
-        expect(texts).toEqual(expect.arrayContaining(['O', 'H', 'L', 'C']));
-        expect(texts.includes('Amplitude')).toBe(dataPanel === 'top');
-      },
-    );
+      expect(held.crosshairPointIndex).toBe(1);
+      expect(getPanel(held)).toBeNull();
+      expect(getPriceRowTexts(held)).toEqual([]);
+    });
   });
 
   describe('in a market detail chart', () => {

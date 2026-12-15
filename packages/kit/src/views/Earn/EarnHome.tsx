@@ -62,6 +62,7 @@ import { useEarnPhonePhase } from './earnPhoneRollout';
 import { EarnProviderMirror } from './EarnProviderMirror';
 import { EarnNavigation } from './earnUtils';
 import { useBlockRegion } from './hooks/useBlockRegion';
+import { useEarnHomeSelectionRequest } from './hooks/useEarnHomeSelectionRequest';
 import {
   getEarnAnalyticsLayout,
   isEarnDesktopDesignPlatform,
@@ -74,6 +75,7 @@ import {
   useEarnPendingTxsSharedMeta,
   useStakingPendingTxsByInfo,
 } from './hooks/useStakingPendingTxs';
+import { USD_AI_USDC_PAY_KEY } from './utils/usdAiOtherStrategy';
 
 import type { IStakePendingTx } from './hooks/useStakingPendingTxs';
 
@@ -717,6 +719,8 @@ function BasicEarnHome({
     BorrowNavigation.pushToBorrowHome(navigation);
   }, [navigation]);
 
+  const earnRequestAt = useEarnHomeSelectionRequest(route);
+
   // The desktop home has no Borrow pane or Positions tab: links that asked
   // for them (notifications, the detail page's way back) open the Loans tab
   // (demo 11-10: the market's own page is retired on web) and My portfolio.
@@ -792,6 +796,7 @@ function BasicEarnHome({
       logoURI: request.logoURI,
       allNetworks: request.allNetworks,
       offerKey: request.offerKey,
+      ...(request.payUsdc ? { payKey: USD_AI_USDC_PAY_KEY } : {}),
       utm: request.utm,
       guide: request.guide,
     });
@@ -958,6 +963,7 @@ function BasicEarnHome({
           onBorrowNetworksChange={handleBorrowNetworksChange}
           openRequest={desktopOpenRequest}
           openCategoryRequest={desktopCategoryRequest}
+          earnRequestAt={earnRequestAt}
           loansRequestAt={loansRequestAt}
         />
       </EarnPageContainer>

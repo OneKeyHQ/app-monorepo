@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import type {
   ITransferInfo,
   ITransferPayload,
@@ -64,6 +65,8 @@ export type ISignatureConfirmPageAsset =
 export type ISignatureConfirmPageTag = {
   text: string;
   tone: 'risk' | 'caution' | 'neutral';
+  // The server's mark for what the address is (a contract's), before its name as today's page shows it.
+  icon?: IKeyOfIcons;
 };
 
 export type ISignatureConfirmPageHero =
@@ -126,6 +129,8 @@ export type ISignatureConfirmPageRow =
       // The server's label; empty for an address the app adds itself.
       label: string;
       address: string;
+      // The network the address is on when it isn't the one the request is signed on: where a bridge is received.
+      networkId?: string;
       tags: ISignatureConfirmPageTag[];
       // It can be looked up in the explorer: where the server says so, and for an address the app adds itself.
       isNavigable?: boolean;
@@ -347,7 +352,11 @@ function toTags(
       } else if (tag.isRiskReason) {
         tone = 'caution';
       }
-      return { text: tag.value, tone };
+      return {
+        text: tag.value,
+        tone,
+        ...(tag.icon ? { icon: tag.icon } : null),
+      };
     });
 }
 
@@ -877,6 +886,7 @@ export function buildSignatureConfirmPageModel(
           kind: 'address' as const,
           label: component.label,
           address: component.address,
+          networkId: component.networkId,
           tags: toTags(component),
           isNavigable: component.isNavigable,
         };

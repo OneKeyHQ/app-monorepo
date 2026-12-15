@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
 
 import type { IEarnPositionTotalEarned } from '@onekeyhq/kit/src/views/Earn/hooks/usePortfolioEarnings';
@@ -28,6 +28,26 @@ jest.mock('@onekeyhq/components', () => {
     testID?: string;
   }) => <div data-testid={testID}>{children}</div>;
   return {
+    Button: ({
+      children,
+      testID,
+      disabled,
+      onPress,
+    }: {
+      children?: ReactNode;
+      testID?: string;
+      disabled?: boolean;
+      onPress?: () => void;
+    }) => (
+      <button
+        type="button"
+        data-testid={testID}
+        disabled={disabled}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ),
     Icon: () => null,
     SizableText: ({ children }: { children?: ReactNode }) => (
       <span>{children}</span>
@@ -194,4 +214,62 @@ it('leads with the Health Factor alone where a loan rides on the supply', () => 
     screen.queryByTestId('borrow-reserve-position-total-earned'),
   ).toBeNull();
   expect(screen.queryByTestId('borrow-reserve-position-24h')).toBeNull();
+});
+
+// 12-11: a holding's way out stands on its own row, as a vault page's and My
+// portfolio's do, and opens its window; none where the account holds none
+describe("the wide page's ways out", () => {
+  const borrowed = {
+    token: { symbol: 'USDC', logoURI: 'usdc.png' },
+    balance: { amount: '0.9138', fiatValue: '0.91' },
+  } as unknown as IReservePositionRow;
+  const exit = (action: 'withdraw' | 'repay', isDisabled = false) => ({
+    action,
+    isPrimary: false,
+    isDisabled,
+  });
+
+  it('puts Withdraw on what is supplied and Repay on what is borrowed', () => {
+    const onAction = jest.fn();
+    renderSection({
+      isWide: true,
+      borrowed,
+      exits: { withdraw: exit('withdraw'), repay: exit('repay') },
+      onAction,
+    });
+    fireEvent.click(screen.getByTestId('borrow-reserve-withdraw'));
+    expect(onAction).toHaveBeenLastCalledWith('withdraw');
+    fireEvent.click(screen.getByTestId('borrow-reserve-repay'));
+    expect(onAction).toHaveBeenLastCalledWith('repay');
+    expect(screen.getByTestId('borrow-reserve-withdraw').textContent).toBe(
+      'global_withdraw',
+    );
+    expect(screen.getByTestId('borrow-reserve-repay').textContent).toBe(
+      'defi_repay',
+    );
+  });
+
+  it('shows only the way out the account has, held off where the window cannot open', () => {
+    const onAction = jest.fn();
+    renderSection({
+      isWide: true,
+      exits: { withdraw: exit('withdraw', true) },
+      onAction,
+    });
+    const withdraw = screen.getByTestId<HTMLButtonElement>(
+      'borrow-reserve-withdraw',
+    );
+    expect(withdraw.disabled).toBe(true);
+    expect(screen.queryByTestId('borrow-reserve-repay')).toBeNull();
+  });
+
+  it('keeps the narrow page free of them: its foot holds the buttons', () => {
+    renderSection({
+      borrowed,
+      exits: { withdraw: exit('withdraw'), repay: exit('repay') },
+      onAction: jest.fn(),
+    });
+    expect(screen.queryByTestId('borrow-reserve-withdraw')).toBeNull();
+    expect(screen.queryByTestId('borrow-reserve-repay')).toBeNull();
+  });
 });

@@ -17,6 +17,10 @@ import {
 } from '@onekeyhq/shared/src/modules3rdParty/react-native-file-logger';
 import { recordInboundFromBackground } from '@onekeyhq/shared/src/performance/collectors/jsBlockCollector';
 import { isAccountSwitchDiagnosticsEnabled } from '@onekeyhq/shared/src/performance/enabled';
+import {
+  isPerpsPerfCensusEnabled,
+  recordPerpsCensus,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   type IAsyncStorageWriteArgs,
@@ -59,6 +63,7 @@ import {
   buildBackgroundThreadErrorResponse,
   buildBackgroundThreadRequestKey,
   buildWebEmbedBridgeResponseKey,
+  isNotificationServiceMethod,
   parseBackgroundThreadAppEventBroadcastPayload,
   parseBackgroundThreadBridgeSendPayload,
   parseBackgroundThreadCallId,
@@ -309,10 +314,12 @@ function rehydrateTransportError({
   errorMessage,
   errorInfo,
   callId,
+  isNotificationCall,
 }: {
   errorMessage: string;
   errorInfo: IBackgroundThreadResponseErrorPayload | undefined;
   callId: string;
+  isNotificationCall: boolean;
 }): IBackgroundThreadTransportError {
   let error = new Error(errorMessage) as IBackgroundThreadTransportError;
   try {
@@ -322,7 +329,9 @@ function rehydrateTransportError({
   } catch (metadataError) {
     transportLog(
       `handleResponse: failed to create transport error. callId=${callId}, error=${
-        (metadataError as Error)?.message || String(metadataError)
+        isNotificationCall
+          ? 'notification-rpc-failure'
+          : (metadataError as Error)?.message || String(metadataError)
       }`,
     );
     return error;
@@ -343,7 +352,9 @@ function rehydrateTransportError({
       } catch (metadataError) {
         transportLog(
           `handleResponse: failed to rehydrate error metadata. callId=${callId}, field=${metadataKey}, error=${
-            (metadataError as Error)?.message || String(metadataError)
+            isNotificationCall
+              ? 'notification-rpc-failure'
+              : (metadataError as Error)?.message || String(metadataError)
           }`,
         );
       }
@@ -1200,11 +1211,17 @@ function handleBackgroundThreadResponse(
   }
 
   const response = parseBackgroundThreadResponse(value);
-  transportLog(
-    `handleResponse: callId=${callId}, ok=${response?.ok}, errorName=${
-      response?.error?.name || 'none'
-    }, errorCode=${response?.error?.code ?? 'none'}`,
-  );
+  const isNotificationCall = isNotificationServiceMethod(pendingCall.method);
+  const responseLog = `handleResponse: callId=${callId}, ok=${response?.ok}`;
+  if (isNotificationCall) {
+    transportLog(responseLog);
+  } else {
+    transportLog(
+      `${responseLog}, errorName=${response?.error?.name || 'none'}, errorCode=${
+        response?.error?.code ?? 'none'
+      }`,
+    );
+  }
   if (!response) {
     switchToRemoteBroken(
       `Invalid background response payload. callId=${callId}`,
@@ -1230,16 +1247,52 @@ function handleBackgroundThreadResponse(
     errorMessage,
     errorInfo,
     callId,
+    isNotificationCall,
   });
   pendingCall.reject(error);
+}
+
+function recordPerpsAppEventCensus(
+  eventPayload: unknown,
+  value: string | number | boolean,
+  parseStartedAt: number,
+) {
+  const subType =
+    (eventPayload as { subType?: string } | undefined)?.subType ?? 'unknown';
+  recordPerpsCensus(
+    `main.parseMs.${subType}`,
+    performance.now() - parseStartedAt,
+  );
+  recordPerpsCensus(
+    `main.inboundChars.${subType}`,
+    typeof value === 'string' ? value.length : 0,
+  );
+}
+
+function recordPerpsAtomCensus(name: string, chars: number) {
+  if (!isPerpsPerfCensusEnabled()) {
+    return;
+  }
+  recordPerpsCensus(`main.atomChars.${name}`, chars);
 }
 
 function handleBackgroundThreadJotaiStateUpdate(
   value: string | number | boolean,
 ) {
+  const parseStartedAt = performance.now();
   const payload = parseBackgroundThreadJotaiStateBroadcastPayload(value);
   if (!payload) {
     return;
+  }
+  recordPerpsAtomCensus(
+    payload.name,
+    typeof value === 'string' ? value.length : 0,
+  );
+  if (isPerpsPerfCensusEnabled()) {
+    recordPerpsCensus(
+      `main.atomParseMs.${payload.name}`,
+      performance.now() - parseStartedAt,
+    );
   }
   if (isAccountSwitchDiagnosticsEnabled()) {
     recordInboundFromBackground({
@@ -1249,10 +1302,17 @@ function handleBackgroundThreadJotaiStateUpdate(
     });
   }
 
+  const applyStartedAt = performance.now();
   applyOrQueueJotaiStateBroadcast({
     name: payload.name,
     payload: payload.payload,
   });
+  if (isPerpsPerfCensusEnabled()) {
+    recordPerpsCensus(
+      `main.atomApplyMs.${payload.name}`,
+      performance.now() - applyStartedAt,
+    );
+  }
 }
 
 /**
@@ -1265,9 +1325,16 @@ function handleBackgroundThreadJotaiStateUpdate(
 function handleBackgroundThreadJotaiStateBatchUpdate(
   value: string | number | boolean,
 ) {
+  const parseStartedAt = performance.now();
   const payload = parseBackgroundThreadJotaiStateBroadcastBatchPayload(value);
   if (!payload) {
     return;
+  }
+  if (isPerpsPerfCensusEnabled()) {
+    recordPerpsCensus(
+      'main.atomParseMs.batch',
+      performance.now() - parseStartedAt,
+    );
   }
   // One slot carries the whole batch, so split its size across the atoms in
   // it rather than charging each one for the batch.
@@ -1285,11 +1352,29 @@ function handleBackgroundThreadJotaiStateBatchUpdate(
     }
   }
 
+  if (isPerpsPerfCensusEnabled()) {
+    // An even split hides which atom made a batch large, so measure each
+    // item's own payload (diagnostic-only cost).
+    for (const item of payload.items) {
+      recordPerpsAtomCensus(
+        item.name,
+        JSON.stringify(item.payload ?? null).length,
+      );
+    }
+  }
+
   for (const item of payload.items) {
+    const applyStartedAt = performance.now();
     applyOrQueueJotaiStateBroadcast({
       name: item.name,
       payload: item.payload,
     });
+    if (isPerpsPerfCensusEnabled()) {
+      recordPerpsCensus(
+        `main.atomApplyMs.${item.name}`,
+        performance.now() - applyStartedAt,
+      );
+    }
   }
 }
 
@@ -1317,9 +1402,17 @@ function drainNativeStorageContractViolationsFromSharedStore() {
 function handleBackgroundThreadAppEventUpdate(
   value: string | number | boolean,
 ) {
+  const censusEnabled = isPerpsPerfCensusEnabled();
+  const parseStartedAt = censusEnabled ? performance.now() : 0;
   const payload = parseBackgroundThreadAppEventBroadcastPayload(value);
   if (!payload) {
     return;
+  }
+  if (
+    censusEnabled &&
+    payload.eventName === EAppEventBusNames.HyperliquidDataUpdate
+  ) {
+    recordPerpsAppEventCensus(payload.payload, value, parseStartedAt);
   }
   if (isAccountSwitchDiagnosticsEnabled()) {
     recordInboundFromBackground({
@@ -1421,8 +1514,35 @@ async function handleWebEmbedBridgeRequest(
     const data = typeof value === 'string' ? JSON.parse(value) : undefined;
     await ensureMainThreadWebEmbedReady();
     const bridge = mainThreadBridgeMap.webEmbed;
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'received',
+        data,
+        snapshot: () => ({
+          bridge: mainThreadBridgeMap.webEmbed,
+          // eslint-disable-next-line no-use-before-define -- callbacks run after module initialization
+          generation: webEmbedMountGeneration,
+          // eslint-disable-next-line no-use-before-define -- callbacks run after module initialization
+          ready: webEmbedReady,
+          platform: platformEnv.isNativeIOS ? 'ios' : 'android',
+        }),
+      });
+    }
 
     if (!bridge || !isMainThreadWebEmbedReady()) {
+      if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+        const { traceMobileLockdownWebEmbedBridge } =
+          require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+        traceMobileLockdownWebEmbedBridge({
+          runtime: 'main',
+          callId,
+          stage: 'response-writing',
+        });
+      }
       sharedRPC.write(
         responseKey,
         JSON.stringify({
@@ -1430,13 +1550,86 @@ async function handleWebEmbedBridgeRequest(
           error: { message: 'webEmbed bridge not available in main thread' },
         }),
       );
+      if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+        const { traceMobileLockdownWebEmbedBridge } =
+          require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+        traceMobileLockdownWebEmbedBridge({
+          runtime: 'main',
+          callId,
+          stage: 'response-written',
+        });
+      }
       return;
     }
 
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'request-sending',
+      });
+    }
     const result = await bridge.request({ scope: '$private', data });
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'request-returned',
+        result,
+      });
+    }
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'response-writing',
+      });
+    }
     sharedRPC.write(responseKey, JSON.stringify({ ok: true, result }));
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'response-written',
+      });
+    }
   } catch (error) {
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'caught-error',
+      });
+    }
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'response-writing',
+      });
+    }
     sharedRPC.write(responseKey, serializeWebEmbedBridgeError(error));
+    if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId,
+        stage: 'response-written',
+      });
+    }
   }
 }
 
@@ -1794,6 +1987,17 @@ function syncBridgeConnection(
       webEmbedReady = false;
       webEmbedMountGeneration += 1;
       webEmbedBgFallbackEnabled = false;
+    }
+  }
+  if (process.env.ONEKEY_MOBILE_LOCKDOWN_E2E) {
+    if (params.channel === 'webEmbed') {
+      const { traceMobileLockdownWebEmbedBridge } =
+        require('../security/mobileLockdownWebEmbedReleaseCheck') as typeof import('../security/mobileLockdownWebEmbedReleaseCheck');
+      traceMobileLockdownWebEmbedBridge({
+        runtime: 'main',
+        callId: '0',
+        stage: 'bridge-change',
+      });
     }
   }
   return callRemoteRequest(

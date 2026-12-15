@@ -279,12 +279,23 @@ function buildLendingPosition({
   };
 }
 
-function estimateSuppliedEarnings24h(supplied: IEarnLendingSuppliedReserve) {
-  const value = new BigNumber(supplied.suppliedAmount.fiatValue ?? '');
-  const apy = new BigNumber(supplied.apyDetail?.apy?.replace(/%$/, '') ?? '');
+// What a balance earns, or a loan costs, in a day at its reserve's rate
+function estimateInterest24h(balance?: IBorrowBalance, rate?: string) {
+  const value = new BigNumber(balance?.fiatValue ?? '');
+  const apy = new BigNumber(rate?.replace(/%$/, '') ?? '');
   if (!value.isFinite() || !value.gt(0) || !apy.isFinite()) return undefined;
   return value.times(apy).div(100).div(365);
 }
+
+function estimateSuppliedEarnings24h(supplied: IEarnLendingSuppliedReserve) {
+  return estimateInterest24h(supplied.suppliedAmount, supplied.apyDetail?.apy);
+}
+
+// A loan the positions API reports itself comes with its own figures
+const isLoanReported = (positions: IEarnPortfolioPosition[]) =>
+  positions.some(
+    (position) => position.category === 'lending' && position.debts.length > 0,
+  );
 
 /**
  * The reported positions that are this market's own: on its network and
@@ -335,12 +346,20 @@ function unreportedSupplies(
   );
 }
 
-/** A detail's daily return is repeated on every position cut from that vault. */
+/**
+ * What the positions on the page are estimated to earn in a day: each
+ * position's own figure (a detail's daily return is repeated on every
+ * position cut from that vault, and counts once), what the lending markets'
+ * supply earns, less what their loans cost, as earnings count interest paid
+ * (the user, 11-30). A vault the server could not read fails that vault
+ * alone (its last row stays, read-only); it does not blank the estimate of
+ * the rest (QA 046). Undefined when a position states no figure or a market
+ * could not be read.
+ */
 export function getPortfolioEarnings24h(
   response: IEarnPortfolioPositionsResponse,
   entries: IEarnDesktopAccountMarket[],
 ): string | undefined {
-  if (response.errors.length) return undefined;
   const positions = Object.values(response.positions).flat();
   const byInvestment = new Map<string, BigNumber>();
   let total = new BigNumber(0);
@@ -378,13 +397,18 @@ export function getPortfolioEarnings24h(
     accountIdentityUnverified,
   } of entries) {
     if (accountDataUnavailable || accountIdentityUnverified) return undefined;
-    for (const asset of unreportedSupplies(
-      reportedInMarket(positions, market, accountAddress),
-      reserves,
-    )) {
-      const yield24h = estimateSuppliedEarnings24h(asset);
-      if (!yield24h) return undefined;
-      total = total.plus(yield24h);
+    const own = reportedInMarket(positions, market, accountAddress);
+    // A supply worth nothing, or at no stated rate, earns nothing: it does
+    // not leave the whole estimate unknown
+    for (const asset of unreportedSupplies(own, reserves)) {
+      total = total.plus(estimateSuppliedEarnings24h(asset) ?? 0);
+    }
+    if (!isLoanReported(own)) {
+      for (const loan of reserves?.borrowed?.assets ?? []) {
+        total = total.minus(
+          estimateInterest24h(loan.borrowedAmount, loan.apyDetail?.apy) ?? 0,
+        );
+      }
     }
   }
   return total.toFixed();
@@ -427,10 +451,6 @@ export function withLendingMarketPositions({
         }
       : undefined;
     const own = reportedInMarket(reported, market, accountAddress);
-    const isLoanReported = own.some(
-      (position) =>
-        position.category === 'lending' && position.debts.length > 0,
-    );
     const assets = unreportedSupplies(own, reserves).map((asset) =>
       toDeFiAsset({
         token: asset.token,
@@ -440,7 +460,7 @@ export function withLendingMarketPositions({
           : undefined,
       }),
     );
-    const debts = isLoanReported
+    const debts = isLoanReported(own)
       ? []
       : (reserves.borrowed?.assets ?? [])
           .filter(

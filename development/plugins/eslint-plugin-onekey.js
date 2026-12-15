@@ -10,6 +10,34 @@ const noUnsafeAndroidFabricFlattening = require('./onekey-android-fabric-rule');
  *   "rules": { "onekey/no-raw-error": "error" }
  */
 
+// Oxlint's no-restricted-imports handles import() but skips CommonJS calls.
+const noDirectRuntimeRequire = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      sdk: 'Load runtime values with await CoreSDKLoader().',
+      db: 'Import localDb to run the background check.',
+    },
+  },
+  create(context) {
+    return {
+      'CallExpression[callee.name="require"]'(node) {
+        const name = getStaticStringValue(node.arguments[0]);
+        if (!name) return;
+        if (
+          name !== '@onekeyfe/hd-core/package.json' &&
+          /^@onekeyfe\/hd-core(?:\/|$)/.test(name)
+        ) {
+          context.report({ node, messageId: 'sdk' });
+        } else if (/\/localDbInstance(?:\.native)?(?:\.[jt]s)?$/.test(name)) {
+          context.report({ node, messageId: 'db' });
+        }
+      },
+    };
+  },
+};
+
 const noRawError = {
   meta: {
     type: 'problem',
@@ -713,6 +741,59 @@ const noNewPersistedJotaiAtom = {
   },
 };
 
+function getMemberName(node) {
+  return node.computed
+    ? getStaticStringValue(node.property)
+    : node.property.name;
+}
+
+const noDirectAppUpdateAtomWrite = {
+  meta: {
+    type: 'problem',
+    schema: [],
+  },
+  create(context) {
+    const atomName = 'appUpdatePersistAtom';
+    const atomNames = new Set([atomName]);
+    return {
+      Program(node) {
+        for (const statement of node.body) {
+          if (statement.type === 'ImportDeclaration') {
+            for (const specifier of statement.specifiers) {
+              if (
+                specifier.type === 'ImportSpecifier' &&
+                specifier.imported.name === atomName
+              ) {
+                atomNames.add(specifier.local.name);
+              }
+            }
+          }
+        }
+      },
+      CallExpression({ callee }) {
+        if (
+          callee.type !== 'MemberExpression' ||
+          getMemberName(callee) !== 'set'
+        ) {
+          return;
+        }
+        const { object } = callee;
+        if (
+          (object.type === 'Identifier' && atomNames.has(object.name)) ||
+          (object.type === 'MemberExpression' &&
+            getMemberName(object) === atomName)
+        ) {
+          context.report({
+            node: callee,
+            message:
+              'Write appUpdatePersistAtom through ServiceAppUpdate or servicePendingInstallTask.',
+          });
+        }
+      },
+    };
+  },
+};
+
 // What a notice says is not pressed: its action is. Something pressable in its
 // content would be a second action, and in a notice that is pressed as a whole
 // it would sit inside another pressable.
@@ -814,6 +895,7 @@ const plugin = {
     'notice-content-no-press': noticeContentNoPress,
     'no-renamed-notice-import': noRenamedNoticeImport,
     'no-unsafe-android-fabric-flattening': noUnsafeAndroidFabricFlattening,
+    'no-direct-runtime-require': noDirectRuntimeRequire,
     'no-raw-error': noRawError,
     'require-testid': requireTestid,
     'no-app-locale-main-thread': noAppLocaleMainThread,
@@ -821,6 +903,7 @@ const plugin = {
     'no-deprecated-buffer-constructor': noDeprecatedBufferConstructor,
     'no-new-simple-db-entity': noNewSimpleDbEntity,
     'no-new-persisted-jotai-atom': noNewPersistedJotaiAtom,
+    'no-direct-app-update-atom-write': noDirectAppUpdateAtomWrite,
   },
 };
 

@@ -9,32 +9,16 @@ OneKey supports 40+ blockchains with pluggable chain implementations. This guide
 ### 1. Implement Chain Core Logic
 Location: `packages/core/src/chains/`
 
-Create a new directory for the chain:
-```
-packages/core/src/chains/mychain/
-├── index.ts           # Main exports
-├── types.ts           # Chain-specific types
-├── CoreChainSoftware/ # Software wallet implementation
-│   └── index.ts
-├── sdkMychain/        # SDK wrapper if needed
-│   └── index.ts
-└── @tests/            # Chain tests
-    └── index.test.ts
-```
+Use an existing implementation such as `packages/core/src/chains/evm/`
+as a reference for `index.ts`, `CoreChainSoftware.ts`, account types and tests.
 
 ### 2. Add Chain Configuration
-Location: `packages/shared/src/config/chains/`
 
-Add chain constants and configuration:
-```typescript
-export const CHAIN_MYCHAIN = {
-  id: 'mychain',
-  name: 'My Chain',
-  symbol: 'MYC',
-  decimals: 18,
-  // ... other chain config
-};
-```
+Follow the implementation constants in `packages/shared/src/engine/engineConsts.ts`.
+Trace scope registration in `packages/core/src/base/CoreChainApiHub.ts` and
+`packages/core/src/instance/coreChainApi.ts`, then check the background vault
+implementation and registration in `packages/kit-bg/src/vaults/factory.ts`
+and `packages/kit-bg/src/vaults/settings.ts`.
 
 ### 3. Update UI Components for Chain-Specific Features
 Location: `packages/kit/src/`
@@ -46,7 +30,7 @@ Add any chain-specific UI components or modifications needed for:
 - Network selection
 
 ### 4. Add Tests for Chain Functionality
-Location: `packages/core/src/chains/mychain/@tests/`
+Location: `packages/core/src/chains/mychain/*.test.ts`
 
 Write comprehensive tests:
 ```typescript
@@ -86,17 +70,6 @@ Look at existing chain implementations for guidance:
 - Solana: `packages/core/src/chains/sol/`
 
 ## Common Patterns
-
-### Chain Registry Pattern
-```typescript
-// packages/core/src/chains/index.ts
-export const chainRegistry = {
-  evm: () => import('./evm'),
-  btc: () => import('./btc'),
-  sol: () => import('./sol'),
-  mychain: () => import('./mychain'),
-};
-```
 
 ### Address Validation
 ```typescript

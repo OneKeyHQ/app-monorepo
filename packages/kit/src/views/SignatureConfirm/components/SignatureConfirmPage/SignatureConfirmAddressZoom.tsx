@@ -122,9 +122,18 @@ function ZoomContent({
   const { copyText } = useClipboard();
   const { closePopover } = usePopoverContext();
   const isSheet = platformEnv.isNative || md;
-  const buttonSize = isSheet ? 'large' : 'medium';
-  // Even halves in the desktop panel; in a sheet each takes its words' room, so neither breaks onto two lines.
-  const evenBasis = isSheet ? undefined : 0;
+  // The two share a row while each label fits on one line, and otherwise stand one under the other. The desktop panel
+  // splits the row evenly; there a label never breaks and no button is narrower than its label (`minWidth` back from
+  // the components' 0 to the browser's `auto`), which is what sends a long one to a row of its own. In a sheet each
+  // starts from its words' width (`flex` alone would start both from nothing on a phone and halve the row), so a label
+  // breaks only when even a row of its own is too narrow for it.
+  const buttonProps = {
+    flexGrow: 1,
+    flexShrink: 1,
+    ...(isSheet
+      ? { size: 'large', flexBasis: 'auto', textAlign: 'center' }
+      : { size: 'medium', flexBasis: 0, minWidth: 'auto', textEllipsis: true }),
+  } as const;
   return (
     // What it is and the address read as one block; the actions stand apart under it.
     <YStack px="$5" pt={isSheet ? '$1' : '$4'} pb="$5" gap="$5">
@@ -152,13 +161,11 @@ function ZoomContent({
         )}
         <ZoomedAddress address={address} />
       </YStack>
-      <XStack gap="$2.5">
+      <XStack gap="$2.5" flexWrap="wrap">
         <Button
           testID="address-zoom-copy"
-          flex={1}
-          flexBasis={evenBasis}
+          {...buttonProps}
           variant="primary"
-          size={buttonSize}
           onPress={() => {
             copyText(address);
             void closePopover?.();
@@ -169,9 +176,7 @@ function ZoomContent({
         {onOpenExplorer ? (
           <Button
             testID="address-zoom-explorer"
-            flex={1}
-            flexBasis={evenBasis}
-            size={buttonSize}
+            {...buttonProps}
             onPress={() => {
               onOpenExplorer();
               void closePopover?.();
@@ -285,11 +290,16 @@ export function SignatureConfirmAccountValue({
   accountId,
   networkId,
   label,
+  spendAddress,
   onOpenExplorer,
 }: {
   accountId: string;
   networkId: string;
   label: string;
+  // The address this request spends from, when it isn't the account's own (Zcash's shielded one): it is the one shown
+  // and copied, so the account's public address is never handed out for a private payment. Null while it isn't known
+  // (still read, or unavailable): the row then names the account and offers no address at all.
+  spendAddress?: string | null;
   onOpenExplorer?: (address: string) => void;
 }) {
   const intl = useIntl();
@@ -300,14 +310,23 @@ export function SignatureConfirmAccountValue({
     walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
   });
   const address =
-    account?.addressDetail?.displayAddress || account?.address || '';
+    spendAddress === null
+      ? ''
+      : spendAddress ||
+        account?.addressDetail?.displayAddress ||
+        account?.address ||
+        '';
   const name = [wallet?.name, account?.name].filter(Boolean).join(' / ');
+  // A shielded address has no page in an explorer, and isn't sent to one.
   const openExplorer = useMemo(
     () =>
-      address && onOpenExplorer && !vaultSettings?.hideBlockExplorer
+      address &&
+      !spendAddress &&
+      onOpenExplorer &&
+      !vaultSettings?.hideBlockExplorer
         ? () => onOpenExplorer(address)
         : undefined,
-    [address, onOpenExplorer, vaultSettings?.hideBlockExplorer],
+    [address, onOpenExplorer, spendAddress, vaultSettings?.hideBlockExplorer],
   );
   const zoom = useAddressZoom({
     label,

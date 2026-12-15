@@ -61,4 +61,41 @@ describe('desktop yield presentation', () => {
       }).label,
     ).toBe(title.text);
   });
+
+  // QA 081: a Pendle PT page read "Rewards (%)" over "6.00%"
+  describe('a market with a maturity', () => {
+    it("labels a bare rate as the list's Fixed Rate, not with the server's old column head", () => {
+      expect(
+        getDesktopYieldPresentation({
+          parts: undefined,
+          description: { text: '6.00%' },
+          title,
+          fixedRateLabel: 'Fixed Rate',
+        }),
+      ).toEqual({
+        label: 'Fixed Rate',
+        description: { text: '6.00%' },
+        omitPartsUnit: false,
+      });
+    });
+
+    it('keeps a unit the figure states itself', () => {
+      expect(
+        getDesktopYieldPresentation({
+          parts: undefined,
+          description: { text: '6.00% APY' },
+          title,
+          fixedRateLabel: 'Fixed Rate',
+        }).label,
+      ).toBe('APY');
+      expect(
+        getDesktopYieldPresentation({
+          parts: { base: '6.00%', unit: 'APY' },
+          description: { text: '6.00% APY' },
+          title,
+          fixedRateLabel: 'Fixed Rate',
+        }).label,
+      ).toBe('APY');
+    });
+  });
 });

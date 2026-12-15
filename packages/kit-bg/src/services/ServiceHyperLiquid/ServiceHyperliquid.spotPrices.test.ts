@@ -1,5 +1,7 @@
 /* cspell:ignore HWAVE */
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
 import type { IWsSpotStateWithAvailability } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
@@ -249,6 +251,131 @@ describe('ServiceHyperliquid spot price source', () => {
   });
 });
 
+describe('ServiceHyperliquid recent spot contexts', () => {
+  const maxAgeMs = 60_000;
+  let service: ServiceHyperliquid;
+  let setSpotMeta: jest.Mock;
+  const request = () =>
+    jest.spyOn(hyperLiquidApiClients.infoClient, 'spotMetaAndAssetCtxs');
+  const volume = () =>
+    service
+      .getRecentSpotAssetCtxsMap({ maxAgeMs })
+      .then((map) => map['@241']?.dayNtlVlm);
+  const response = (dayNtlVlm: string) =>
+    [{ tokens: [], universe: [] }, [{ ...spotCtx, dayNtlVlm }]] as never;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    setSpotMeta = jest.fn();
+    service = new ServiceHyperliquid({
+      backgroundApi: {
+        simpleDb: {
+          perp: { setSpotMeta, getPerpData: async () => ({}) },
+        },
+      },
+    });
+    jest.spyOn(service, 'refreshSpotExternalMarketCaps').mockResolvedValue({});
+    jest.spyOn(service, 'recalculateSpotTotalUsd').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  it('fetches the contexts again once none came in within the max age', async () => {
+    request().mockResolvedValue([
+      { tokens: [], universe: [] },
+      [{ ...spotCtx, dayNtlVlm: '1500' }],
+    ] as never);
+    // The snapshot the page opened with, then nothing streams them.
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+    expect(request()).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(maxAgeMs + 1);
+    await expect(volume()).resolves.toBe('1500');
+    expect(request()).toHaveBeenCalledTimes(1);
+    // Fresh again, so no second fetch.
+    await expect(volume()).resolves.toBe('1500');
+    expect(request()).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the cached contexts when the fetch fails or is slow', async () => {
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    jest.advanceTimersByTime(maxAgeMs + 1);
+
+    request().mockRejectedValueOnce(new Error('Spot metadata unavailable'));
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+
+    request().mockReturnValueOnce(new Promise(() => {}) as never);
+    const slow = volume();
+    await jest.advanceTimersByTimeAsync(3000);
+    await expect(slow).resolves.toBe(spotCtx.dayNtlVlm);
+  });
+
+  it('logs once that the lists waiting on a slow refresh used the cache', async () => {
+    const log = jest.spyOn(defaultLogger.app.error, 'log').mockImplementation();
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    await expect(volume()).resolves.toBe(spotCtx.dayNtlVlm);
+    jest.advanceTimersByTime(maxAgeMs + 1);
+
+    const answer = Promise.withResolvers<never>();
+    request().mockReturnValueOnce(answer.promise);
+    // Two lists wait on one refresh that answers after the wait.
+    const lists = Promise.all([volume(), volume()]);
+    await jest.advanceTimersByTimeAsync(3000);
+    await expect(lists).resolves.toEqual([
+      spotCtx.dayNtlVlm,
+      spotCtx.dayNtlVlm,
+    ]);
+    answer.resolve(response('1500'));
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(volume()).resolves.toBe('1500');
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      'Spot contexts refresh timed out after 3000 ms; using cached contexts (ageMs=63001, empty=false)',
+    );
+  });
+
+  it.each([
+    // As the transport's own timeout ends a request left unanswered.
+    ['request', spotCtx.dayNtlVlm],
+    // The answer's volumes are cached before the write.
+    ['storage write', '1500'],
+  ])(
+    'fetches again once a refresh stuck in its %s ends',
+    async (step, cachedVolume) => {
+      const stuck = Promise.withResolvers<void>();
+      if (step === 'request') {
+        request().mockImplementationOnce(async () => {
+          await stuck.promise;
+          throw new OneKeyLocalError('Request timed out');
+        });
+      } else {
+        request().mockResolvedValueOnce(response('1500'));
+        setSpotMeta.mockReturnValueOnce(stuck.promise);
+      }
+      await service.updateSpotAssetCtxsMap([spotCtx]);
+      // Each opening meanwhile waits on that refresh, then lists the cache.
+      for (let opening = 0; opening < 2; opening += 1) {
+        jest.advanceTimersByTime(maxAgeMs + 1);
+        const listed = volume();
+        await jest.advanceTimersByTimeAsync(3000);
+        await expect(listed).resolves.toBe(cachedVolume);
+      }
+      expect(request()).toHaveBeenCalledTimes(1);
+
+      stuck.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      request().mockResolvedValueOnce(response('2000'));
+      await expect(volume()).resolves.toBe('2000');
+      expect(request()).toHaveBeenCalledTimes(2);
+    },
+  );
+});
+
 describe('ServiceHyperliquid outcome balance completeness', () => {
   let service: ServiceHyperliquid;
   const writeSpotCache = jest.fn(async () => undefined);
@@ -402,9 +529,37 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     expect(requestSpotPrices).not.toHaveBeenCalled();
     await service.updateSpotAssetCtxsMap([{ ...spotCtx, coin: '#141' }]);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: '100',
+      accountValue: '104',
       accountHealthEquityUsd: '100',
     });
+    expect(writeSpotCache).not.toHaveBeenCalled();
+  });
+
+  it('keeps the last complete account value on a balance frame with a missing outcome mark', async () => {
+    await service.updateSpotAssetCtxsMap([
+      spotCtx,
+      { ...spotCtx, coin: '#1', markPx: '0.4' },
+    ]);
+    await receive([usdc, outcome]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '104',
+      accountHealthEquityUsd: '100',
+    });
+    expect(writeSpotCache).toHaveBeenCalledTimes(1);
+
+    await service.updateSpotAssetCtxsMap([spotCtx]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '104',
+    });
+    expect(writeSpotCache).toHaveBeenCalledTimes(1);
+
+    await receive([{ ...usdc, total: '120' }, outcome]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '104',
+      accountHealthEquityUsd: '120',
+      withdrawable: '95',
+    });
+    expect(writeSpotCache).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a newer WS frame when startup REST completes later', async () => {
@@ -509,7 +664,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     ]);
     await jest.advanceTimersByTimeAsync(1);
     await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
-      accountValue: undefined,
+      accountValue: '150',
       accountHealthEquityUsd: '154',
       withdrawable: '75',
     });
@@ -529,6 +684,14 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
       accountValue: '158',
       accountHealthEquityUsd: '156',
       withdrawable: '75',
+    });
+    // A missing outcome mark preserves the last complete total while ordinary equity updates.
+    await service.updateSpotAssetCtxsMap([
+      { ...spotCtx, coin: '@5', markPx: '30' },
+    ]);
+    await expect(perpsComputedAccountValueAtom.get()).resolves.toMatchObject({
+      accountValue: '158',
+      accountHealthEquityUsd: '160',
     });
     expect(request).not.toHaveBeenCalled();
   });
@@ -557,7 +720,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     const perp = new SimpleDbEntityPerp();
     jest.spyOn(perp, 'getPerpData').mockImplementation(async () => data);
     jest.spyOn(perp, 'setPerpData').mockImplementation(async (update) => {
-      data = update(data);
+      data = update(data) ?? data;
     });
     service = new ServiceHyperliquid({ backgroundApi: { simpleDb: { perp } } });
     mockPortfolio([usdc, outcome]);

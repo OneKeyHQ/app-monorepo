@@ -27,7 +27,7 @@ vm.runInNewContext(
           rspack: { DefinePlugin: Plugin, SwcJsMinimizerRspackPlugin: Plugin },
         };
       if (id === './plugins/RetryChunkLoadRspackPlugin')
-        return { RetryChunkLoadRspackPlugin: Plugin };
+        return { createRetryChunkLoadRspackPlugin: () => new Plugin() };
       if (id === './utils') return { getOutputFolder: () => 'chrome' };
       if (id === '../developmentConsts') return require('../developmentConsts');
       if (id === 'path') return path;

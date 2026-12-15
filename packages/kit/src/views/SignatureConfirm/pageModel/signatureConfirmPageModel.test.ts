@@ -820,6 +820,34 @@ function page(
 }
 
 describe('buildSignatureConfirmPageModel', () => {
+  it('keeps the network an address is on when it is not the one signed on (where a bridge is received)', () => {
+    const model = buildSignatureConfirmPageModel({
+      kind: 'transaction',
+      display: {
+        title: 'Bridge',
+        components: [
+          addressComponent(OTHER, {
+            label: 'Received address',
+            networkId: 'evm--10',
+          }),
+          addressComponent(CONTRACT),
+        ],
+        alerts: [],
+      },
+      parseType: 'swap',
+      networkId: 'evm--1',
+      accountAddress: OWN,
+      origin: 'https://app.example.org',
+      toAddress: CONTRACT,
+      hasTxData: true,
+    });
+    const rows = [...model.rows, ...model.more].flatMap((row) =>
+      row.kind === 'address' ? [[row.address, row.networkId]] : [],
+    );
+    expect(rows).toContainEqual([OTHER, 'evm--10']);
+    expect(rows).toContainEqual([CONTRACT, undefined]);
+  });
+
   it('has a reviewed page for every fixture', () => {
     expect(new Set(Object.keys(EXPECTED))).toEqual(
       new Set(fixtures.map((fixture) => fixture.name)),
@@ -1014,6 +1042,45 @@ describe('buildSignatureConfirmPageModel', () => {
     expect(
       page([addressComponent(OTHER, { tags })], { parseType: 'send' }).rows,
     ).toContain('recipient 0x7099… [Suspicious address?, Initial Transfer]');
+  });
+
+  it('keeps the mark the server gives a contract before its name (OK-69388)', () => {
+    const model = buildSignatureConfirmPageModel({
+      kind: 'transaction',
+      display: {
+        title: 'Swap',
+        components: [
+          addressComponent(CONTRACT, {
+            tags: [
+              {
+                value: 'Uniswap V3: Router',
+                displayType: 'default',
+                icon: 'CodeBracketsOutline',
+              },
+              { value: 'Verified', displayType: 'success' },
+            ],
+          }),
+        ],
+        alerts: [],
+      },
+      parseType: 'unknown',
+      networkId: 'evm--1',
+      accountAddress: OWN,
+      origin: 'https://app.example.org',
+      toAddress: CONTRACT,
+      hasTxData: true,
+    });
+    const tags = model.rows.flatMap((row) =>
+      row.kind === 'address' ? row.tags : [],
+    );
+    expect(tags).toEqual([
+      {
+        text: 'Uniswap V3: Router',
+        tone: 'neutral',
+        icon: 'CodeBracketsOutline',
+      },
+      { text: 'Verified', tone: 'neutral' },
+    ]);
   });
 
   it('keeps a contract flagged amber on the page too', () => {

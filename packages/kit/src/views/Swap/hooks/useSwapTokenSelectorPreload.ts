@@ -1,8 +1,12 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { useMedia } from '@onekeyhq/components';
-import { useSwapActions } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  swapStockFundingSourceLoadingAtom,
+  useSwapActions,
+  useSwapContextData,
+  useSwapStockFundingSourceLoadingAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   ESwapTabSwitchType,
   type ISwapNetwork,
@@ -16,6 +20,7 @@ import {
   getSwapTokenSelectorCacheEpoch,
   isSwapTokenSelectorAccountRemoved,
   subscribeSwapTokenSelectorCache,
+  supportsSwapFullChainLists,
 } from '../utils/swapTokenSelectorCacheUtils';
 
 import type { useSwapAddressInfo } from './useSwapAccount';
@@ -44,6 +49,10 @@ export function useSwapTokenSelectorPreload({
 }: ISwapTokenSelectorPreloadParams) {
   const { gtMd } = useMedia();
   const { swapLoadAllNetworkTokenList } = useSwapActions().current;
+  const { store } = useSwapContextData();
+  // The full-chain preload competes with a stock funding source lookup for
+  // the same balance requests, so it waits until that lookup settles.
+  const [stockFundingSourceLoading] = useSwapStockFundingSourceLoadingAtom();
   const cacheEpoch = useSyncExternalStore(
     subscribeSwapTokenSelectorCache,
     getSwapTokenSelectorCacheEpoch,
@@ -72,17 +81,18 @@ export function useSwapTokenSelectorPreload({
   const networkReadyKey = isSwapNetworkCacheReadyForBasicList(networks)
     ? buildSwapNetworkReadyKey(networks)
     : '';
-  const isPreloadPlatformSupported =
-    platformEnv.isDesktop ||
-    platformEnv.isWeb ||
-    (platformEnv.isExtension && gtMd);
+  const isPreloadPlatformSupported = supportsSwapFullChainLists(gtMd);
 
   useEffect(() => {
     if (
       !enabled ||
       !isPreloadPlatformSupported ||
       swapType === ESwapTabSwitchType.STOCK ||
-      !networkReadyKey
+      !networkReadyKey ||
+      stockFundingSourceLoading ||
+      // The lookup may have started earlier in this same commit, after this
+      // render read the atom.
+      store?.get(swapStockFundingSourceLoadingAtom())
     ) {
       return;
     }
@@ -121,6 +131,8 @@ export function useSwapTokenSelectorPreload({
     fromOtherAccountId,
     isPreloadPlatformSupported,
     networkReadyKey,
+    stockFundingSourceLoading,
+    store,
     swapLoadAllNetworkTokenList,
     swapType,
     toIndexedAccountId,

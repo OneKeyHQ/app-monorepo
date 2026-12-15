@@ -215,6 +215,7 @@ export function EarnDesktopHome({
   onRegisterBorrowRefresh,
   onBorrowNetworksChange,
   openRequest,
+  earnRequestAt,
   loansRequestAt,
   openCategoryRequest,
 }: {
@@ -237,6 +238,8 @@ export function EarnDesktopHome({
   onBorrowNetworksChange?: (networkIds: string[]) => void;
   /** A token's breadcrumb on its pages: its row opens in the Earn tab */
   openRequest?: IEarnDesktopOpenRequest;
+  /** The extension opened the plain home: select the Earn tab. */
+  earnRequestAt?: number;
   /**
    * A link that asked for the borrow side (a notification, the retired
    * market page's address): the Loans tab opens; the time tells one request
@@ -265,6 +268,7 @@ export function EarnDesktopHome({
     displayTotalFiatValue,
     displayEarnings24h,
     isActive,
+    totalEarnedEnabled: isWideDesktop || isPhoneLayout,
     onRegisterRefresh,
     onRegisterBorrowRefresh,
     onBorrowNetworksChange,
@@ -308,6 +312,7 @@ export function EarnDesktopHome({
     isBalanceLoading,
     canShowPortfolioValue,
     hasHeroReadError,
+    isHeroReadFailed,
     hideUnavailableHoldings,
     showsHoldings,
     phoneShowsHoldings,
@@ -390,6 +395,11 @@ export function EarnDesktopHome({
       setTab('earn');
     }
   }, [openRequest]);
+  useEffect(() => {
+    if (earnRequestAt !== undefined) {
+      setTab('earn');
+    }
+  }, [earnRequestAt]);
   const handleOpenHoldRow = useEarnDesktopOpenHoldRow(wallet, hold);
   const handleOpenLoanPair = useEarnDesktopOpenLoanPair();
   // The account's loans over the Loans list, each opening its market's card
@@ -516,9 +526,13 @@ export function EarnDesktopHome({
         isRetrying={isRetryingAssets || hold.isRetrying}
       />
     ) : null;
+  // A failed read of the hero's own figures says so wherever it leaves them
+  // not whole. A wallet balance that failed leaves them whole: beside a value
+  // and a refresh button, that needs no line
   const homeReadError =
-    (accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
-    (!canShowPortfolioValue || !onRefresh) ? (
+    isHeroReadFailed ||
+    ((accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
+      (!canShowPortfolioValue || !onRefresh)) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
         onRetry={async () => {
@@ -579,6 +593,7 @@ export function EarnDesktopHome({
               />
             )
           }
+          earnRequestAt={earnRequestAt}
           loansRequestAt={loansRequestAt}
           openCategoryRequest={openCategoryRequest}
         />
@@ -786,6 +801,7 @@ export function EarnDesktopHome({
                   (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
                 }
                 showWalletColumn={!hasNoWallet}
+                isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}
                 categoryRequest={categoryRequest}
               />

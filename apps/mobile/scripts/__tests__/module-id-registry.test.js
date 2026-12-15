@@ -62,6 +62,16 @@ describe('module ID registry CLI helpers', () => {
       ),
     ).toEqual(expect.any(Number));
   });
+  it('preserves the assigned IDs for both sides of the NativeList merge', () => {
+    const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
+    expect(map.get('packages/kit/src/utils/marketStockListingLines.ts')).toBe(
+      22_524,
+    );
+    expect(map.get('packages/kit/src/utils/motionTokens.ts')).toBe(22_751);
+    expect(map.get('packages/kit/src/utils/nativeListSnapshot.ts')).toBe(
+      13_852,
+    );
+  });
   it('collects eager, main, background, common, and segment modules', () => {
     const entries = collectModuleMapEntries({
       common: { 1: 'packages/common.ts' },

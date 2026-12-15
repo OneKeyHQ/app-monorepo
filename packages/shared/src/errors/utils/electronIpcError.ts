@@ -39,6 +39,9 @@ export class UnwrappedIpcError extends Error {
 
 // cspell:ignore pkexec
 
+export const DESKTOP_API_UNTRUSTED_SENDER_MESSAGE =
+  'DESKTOP_API_CALL is only allowed from the main window';
+
 /**
  * Wire prefix used by update errors that cross the Electron IPC boundary.
  * Kept in this leaf module so both the renderer-side decoder and the

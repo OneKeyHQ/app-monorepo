@@ -60,6 +60,7 @@ afterEach(() => {
   globalThis.matchMedia = initialMatchMedia;
   mockOpenExtensionExpandTab.mockReset();
   mockClosePopup.mockReset();
+  jest.restoreAllMocks();
 });
 
 describe('extension Earn handoff', () => {
@@ -285,7 +286,28 @@ describe('extension Earn handoff', () => {
     await openExtensionEarnHomeInExpandTab();
     expect(mockOpenExtensionExpandTab).toHaveBeenLastCalledWith({
       path: '/defi',
-      params: { openAt: '8' },
+      params: { openAt: '9' },
+    });
+
+    await openExtensionEarnHomeInExpandTab();
+    expect(mockOpenExtensionExpandTab).toHaveBeenLastCalledWith({
+      path: '/defi',
+      params: { openAt: '10' },
     });
   });
+});
+
+it('carries only the USDC preference from USD.AI to the expansion tab', () => {
+  const details = {
+    symbol: 'USDai',
+    networkId: 'evm--42161',
+    provider: 'usdai',
+    payUsdc: true,
+  } as const;
+  expect(
+    getEarnExpandTabRoute({ ...details, kind: 'vault' }, 10).params,
+  ).toMatchObject({ earnPayUsdc: '1' });
+  expect(
+    getEarnExpandTabRoute({ ...details, kind: 'offers' }, 10).params,
+  ).toMatchObject({ earnPayUsdc: '1' });
 });
