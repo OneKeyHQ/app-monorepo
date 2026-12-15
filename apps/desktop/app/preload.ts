@@ -117,8 +117,8 @@ export type IDesktopEventUnSubscribe = () => void;
 // --- Internal state (preload world, not accessible from renderer) ---
 
 let desktopGlobals: { sdkConnectSrc: string } | undefined;
-const deepLinks = createDeepLinkInbox((id) => {
-  ipcRenderer.send(ipcMessageKeys.ACK_DEEP_LINK_URL, id);
+const deepLinks = createDeepLinkInbox((id, kind) => {
+  ipcRenderer.send(ipcMessageKeys.ACK_DEEP_LINK_URL, id, kind);
 });
 
 ipcRenderer.on(

@@ -1388,12 +1388,17 @@ async function createMainWindowImpl(opts?: {
 
   browserWindow.webContents.ipc.on(
     ipcMessageKeys.ACK_DEEP_LINK_URL,
-    (event, deliveryId: unknown) => {
+    (event, deliveryId: unknown, kind: unknown) => {
       if (
         event.sender === browserWindow.webContents &&
         isTrustedMainSender(event)
       ) {
-        deepLinks.acknowledge(walletContentsId, deliveryId);
+        deepLinks.acknowledge(
+          walletContentsId,
+          deliveryId,
+          kind,
+          otaBoot.hasSucceeded(),
+        );
       }
     },
   );
@@ -1553,6 +1558,7 @@ async function createMainWindowImpl(opts?: {
       return;
     }
     if (!otaBoot.markSucceeded(documentId)) return;
+    deepLinks.completeLegacyHandoffs(walletContentsId);
     store.resetConsecutiveBootFailCount();
     mainRendererRecoveryState.bootFailed = false;
     logger.info('Boot success confirmed, crash counter reset');

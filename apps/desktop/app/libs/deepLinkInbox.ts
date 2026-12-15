@@ -1,7 +1,12 @@
-import type { IDesktopDeepLinkDelivery } from './deepLinkHandler';
+import type {
+  IDesktopDeepLinkAcknowledgement,
+  IDesktopDeepLinkDelivery,
+} from './deepLinkHandler';
 
 // Keep links in preload until the renderer acknowledges route completion.
-export function createDeepLinkInbox(ack: (deliveryId: number) => void) {
+export function createDeepLinkInbox(
+  ack: (deliveryId: number, kind: IDesktopDeepLinkAcknowledgement) => void,
+) {
   const pending = new Map<number, IDesktopDeepLinkDelivery>();
   const listeners = new Set<(data: IDesktopDeepLinkDelivery) => void>();
   let discardedThrough = 0;
@@ -9,8 +14,11 @@ export function createDeepLinkInbox(ack: (deliveryId: number) => void) {
     | ((data: IDesktopDeepLinkDelivery) => void)
     | undefined;
 
-  const acknowledge = (deliveryId: number) => {
-    if (pending.delete(deliveryId)) ack(deliveryId);
+  const consume = (
+    deliveryId: number,
+    kind: IDesktopDeepLinkAcknowledgement,
+  ) => {
+    if (pending.delete(deliveryId)) ack(deliveryId, kind);
   };
 
   return {
@@ -26,7 +34,7 @@ export function createDeepLinkInbox(ack: (deliveryId: number) => void) {
       } else if (listeners.size) {
         // Older OTA renderers acknowledge live deliveries at handoff.
         for (const listener of listeners) listener(data);
-        acknowledge(data.deliveryId);
+        consume(data.deliveryId, 'legacy-handoff');
       }
     },
     subscribe(listener: (data: IDesktopDeepLinkDelivery) => void) {
@@ -54,10 +62,10 @@ export function createDeepLinkInbox(ack: (deliveryId: number) => void) {
       }
     },
     peek: () => [...pending.values()],
-    acknowledge,
+    acknowledge: (deliveryId: number) => consume(deliveryId, 'completed'),
     // Older OTA renderers use CLEAR after copying the pending links.
     clear: () => {
-      for (const id of pending.keys()) acknowledge(id);
+      for (const id of pending.keys()) consume(id, 'legacy-handoff');
     },
   };
 }

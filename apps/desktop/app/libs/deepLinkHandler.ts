@@ -27,6 +27,8 @@ export type IDesktopDeepLinkDelivery = IDesktopOpenUrlEventData & {
   deliveryId: number;
 };
 
+export type IDesktopDeepLinkAcknowledgement = 'completed' | 'legacy-handoff';
+
 export function createDeepLinkHandler(deps: {
   logger: ILoggerLike;
   getReadyWindow: () =>
@@ -39,10 +41,11 @@ export function createDeepLinkHandler(deps: {
     | undefined;
   showMainWindow: () => void;
 }) {
-  const pending: {
+  let pending: {
     data: IDesktopOpenUrlEventData;
     windowId?: number;
     deliveryId?: number;
+    legacyHandoff?: boolean;
   }[] = [];
   let nextId = 0;
 
@@ -105,17 +108,42 @@ export function createDeepLinkHandler(deps: {
       pending.length = 0;
       return nextId;
     },
-    acknowledge(windowId: number, deliveryId: unknown) {
-      if (typeof deliveryId !== 'number') return;
+    acknowledge(
+      windowId: number,
+      deliveryId: unknown,
+      kind: unknown,
+      bootSucceeded: boolean,
+    ) {
+      if (
+        typeof deliveryId !== 'number' ||
+        (kind !== 'completed' && kind !== 'legacy-handoff')
+      ) {
+        return;
+      }
       const index = pending.findIndex(
         (entry) =>
           entry.windowId === windowId && entry.deliveryId === deliveryId,
       );
-      if (index !== -1) pending.splice(index, 1);
+      if (index === -1) return;
+      if (kind === 'legacy-handoff' && !bootSucceeded) {
+        // Older bundles only confirm handoff. Keep a recovery copy until
+        // this document finishes booting.
+        pending[index].legacyHandoff = true;
+      } else {
+        pending.splice(index, 1);
+      }
+    },
+    completeLegacyHandoffs(windowId: number) {
+      pending = pending.filter(
+        (entry) => entry.windowId !== windowId || !entry.legacyHandoff,
+      );
     },
     resetWindowDocument(windowId: number) {
       for (const entry of pending) {
-        if (entry.windowId === windowId) entry.deliveryId = undefined;
+        if (entry.windowId === windowId) {
+          entry.deliveryId = undefined;
+          entry.legacyHandoff = undefined;
+        }
       }
     },
     retireWindow(windowId: number, retry: boolean) {
@@ -124,6 +152,7 @@ export function createDeepLinkHandler(deps: {
           if (retry) {
             pending[i].windowId = undefined;
             pending[i].deliveryId = undefined;
+            pending[i].legacyHandoff = undefined;
           } else {
             pending.splice(i, 1);
           }

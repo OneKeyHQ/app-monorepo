@@ -1,4 +1,5 @@
 /* cspell:ignore Infini */
+import type { IDesktopDeepLinkAcknowledgement } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 import { createDeepLinkHandler } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 import { createDeepLinkInbox } from '@onekeyhq/desktop/app/libs/deepLinkInbox';
 import deepLinkBackgroundApi from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -310,7 +311,10 @@ describe('desktop route completion', () => {
           globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE,
       };
       const windowId = 1;
-      const acknowledge = jest.fn<void, [number]>();
+      const acknowledge = jest.fn<
+        void,
+        [number, IDesktopDeepLinkAcknowledgement]
+      >();
       let inbox = createDeepLinkInbox(acknowledge);
       const handler = createDeepLinkHandler({
         getReadyWindow: () => ({
@@ -322,7 +326,9 @@ describe('desktop route completion', () => {
         logger: { info: jest.fn(), warn: jest.fn() },
         showMainWindow: jest.fn(),
       });
-      acknowledge.mockImplementation((id) => handler.acknowledge(windowId, id));
+      acknowledge.mockImplementation((id, kind) =>
+        handler.acknowledge(windowId, id, kind, false),
+      );
       const registerDocument = () => {
         Object.assign(globalThis, {
           ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
@@ -339,7 +345,7 @@ describe('desktop route completion', () => {
         registerDocument();
         handler.handleDeepLinkUrl(null, url);
         await jest.advanceTimersByTimeAsync(0);
-        expect(acknowledge.mock.calls).toEqual([[1]]);
+        expect(acknowledge.mock.calls).toEqual([[1, 'completed']]);
         expect(inbox.peek()).toEqual([]);
 
         registerDocument();
@@ -350,7 +356,7 @@ describe('desktop route completion', () => {
         await jest.advanceTimersByTimeAsync(0);
         expect(inbox.peek()).toEqual([]);
         expect(pair.mock.calls).toEqual([[uri]]);
-        expect(acknowledge.mock.calls).toEqual([[1]]);
+        expect(acknowledge.mock.calls).toEqual([[1, 'completed']]);
         expect(log.mock.calls).toEqual([
           ['WalletConnect deep link pairing failed'],
         ]);

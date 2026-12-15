@@ -1,4 +1,7 @@
-import type { IDesktopOpenUrlEventData } from '@onekeyhq/desktop/app/libs/deepLinkHandler';
+import type {
+  IDesktopDeepLinkAcknowledgement,
+  IDesktopOpenUrlEventData,
+} from '@onekeyhq/desktop/app/libs/deepLinkHandler';
 import { createDeepLinkInbox } from '@onekeyhq/desktop/app/libs/deepLinkInbox';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 
@@ -30,7 +33,10 @@ describe('desktop route deep-link delivery', () => {
   });
 
   function installInbox() {
-    const acknowledge = jest.fn();
+    const acknowledge = jest.fn<
+      void,
+      [number, IDesktopDeepLinkAcknowledgement]
+    >();
     const inbox = createDeepLinkInbox(acknowledge);
     Object.assign(globalThis, {
       ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
@@ -64,7 +70,7 @@ describe('desktop route deep-link delivery', () => {
       finish();
       await routing;
       registerHandler(handle);
-      expect(acknowledge.mock.calls).toEqual([[10]]);
+      expect(acknowledge.mock.calls).toEqual([[10, 'completed']]);
       expect(handle).toHaveBeenCalledTimes(1);
       expect(inbox.peek()).toEqual([]);
     },
@@ -91,7 +97,7 @@ describe('desktop route deep-link delivery', () => {
 
     registerHandler(handle);
     await Promise.resolve();
-    expect(acknowledge.mock.calls).toEqual([[11]]);
+    expect(acknowledge.mock.calls).toEqual([[11, 'completed']]);
     expect(handle.mock.calls).toEqual([[link], [link]]);
   });
 
@@ -135,7 +141,7 @@ describe('desktop route deep-link delivery', () => {
       await jest.advanceTimersByTimeAsync(1500);
       expect(handle).toHaveBeenCalledTimes(1);
       expect(route.mock.calls).toEqual([[link]]);
-      expect(acknowledge.mock.calls).toEqual([[20]]);
+      expect(acknowledge.mock.calls).toEqual([[20, 'completed']]);
       expect(jest.getTimerCount()).toBe(0);
     });
 
@@ -159,7 +165,7 @@ describe('desktop route deep-link delivery', () => {
         registerHandler(handle);
         await Promise.resolve();
         expect(route.mock.calls).toEqual([[link]]);
-        expect(acknowledge.mock.calls).toEqual([[28]]);
+        expect(acknowledge.mock.calls).toEqual([[28, 'completed']]);
         expect(jest.getTimerCount()).toBe(0);
       },
     );
@@ -192,7 +198,7 @@ describe('desktop route deep-link delivery', () => {
         readiness.mockReturnValue(true);
         await jest.advanceTimersByTimeAsync(1500);
         expect(unavailable).not.toHaveBeenCalled();
-        expect(acknowledge).not.toHaveBeenCalledWith(21);
+        expect(acknowledge.mock.calls.map(([id]) => id)).not.toContain(21);
         expect(jest.getTimerCount()).toBe(0);
       },
     );

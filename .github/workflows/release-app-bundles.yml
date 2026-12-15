@@ -7,6 +7,10 @@ on:
         description: 'PR number to build (optional, builds from PR head ref)'
         required: false
         type: string
+      desktop_target_run_id:
+        description: 'Successful release-desktop-all run ID for the native shell targeted by a PR desktop bundle'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -479,14 +483,51 @@ jobs:
         if: always() && steps.dependencies.outcome != 'skipped'
         run: python3 .github/scripts/ci-dependencies.py cleanup
 
-  desktop-bundle:
+  resolve-desktop-target:
     needs: prepare-params
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ inputs.pr_number && needs.prepare-params.result == 'success' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      app_version: ${{ steps.target.outputs.app_version }}
+      build_number: ${{ steps.target.outputs.build_number }}
+    steps:
+      - name: Checkout protected dispatch source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify native desktop build record
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_TARGET_RUN_ID: ${{ inputs.desktop_target_run_id }}
+          FIXED_BUILD_NUMBER: ${{ needs.prepare-params.outputs.build_source == 'bundle-release' && needs.prepare-params.outputs.build_number || '' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DESKTOP_TARGET_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::A PR desktop bundle requires desktop_target_run_id from a successful release-desktop-all run.'
+            exit 1
+          fi
+          target_dir=$(mktemp -d)
+          run_path="repos/${GITHUB_REPOSITORY}/actions/runs/${DESKTOP_TARGET_RUN_ID}"
+          gh api "$run_path" > "$target_dir/run.json"
+          gh api --paginate --slurp "$run_path/artifacts?per_page=100" > "$target_dir/artifacts.json"
+          node .github/scripts/resolve-desktop-bundle-target.js "$target_dir/run.json" "$target_dir/artifacts.json"
+
+  desktop-bundle:
+    needs: [prepare-params, resolve-desktop-target]
+    if: >-
+      ${{ !cancelled() && needs.prepare-params.result == 'success' &&
+        (!inputs.pr_number || (needs.resolve-desktop-target.result == 'success' &&
+          needs.resolve-desktop-target.outputs.app_version && needs.resolve-desktop-target.outputs.build_number)) }}
     uses: ./.github/workflows/release-desktop-bundle.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
       build_source: ${{ needs.prepare-params.outputs.build_source }}
+      target_app_version: ${{ needs.resolve-desktop-target.outputs.app_version }}
+      target_build_number: ${{ needs.resolve-desktop-target.outputs.build_number }}
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}

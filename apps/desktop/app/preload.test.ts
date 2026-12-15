@@ -183,6 +183,7 @@ it.each([
     expect(mockSend).toHaveBeenCalledWith(
       ipcMessageKeys.ACK_DEEP_LINK_URL,
       link.deliveryId,
+      'completed',
     );
 
     receive({}, { ...link, deliveryId: 2 });
@@ -208,6 +209,7 @@ it.each([
     expect(mockSend).toHaveBeenLastCalledWith(
       ipcMessageKeys.ACK_DEEP_LINK_URL,
       legacyLink.deliveryId,
+      'legacy-handoff',
     );
 
     mockSend.mockClear();
@@ -225,12 +227,14 @@ it.each([
     unsubscribe();
     const oldRoute = jest.fn();
     api.addIpcEventListener(ipcMessageKeys.EVENT_OPEN_URL, oldRoute);
-    const legacyLiveLink = { ...link, deliveryId: 4 };
+    const legacyLiveLink = { ...link, deliveryId: 6 };
     receive({}, legacyLiveLink);
     expect(oldRoute).toHaveBeenCalledWith(legacyLiveLink);
+    expect(getLinks()).toEqual([]);
     expect(mockSend).toHaveBeenLastCalledWith(
       ipcMessageKeys.ACK_DEEP_LINK_URL,
       legacyLiveLink.deliveryId,
+      'legacy-handoff',
     );
   },
 );

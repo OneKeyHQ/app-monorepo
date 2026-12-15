@@ -19,6 +19,12 @@ on:
         type: string
         required: false
         default: 'daily-build'
+      target_app_version:
+        type: string
+        required: false
+      target_build_number:
+        type: string
+        required: false
       branch:
         type: string
         required: false
@@ -160,6 +166,8 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           checkout_ref: ${{ inputs.checkout_ref || '' }}
+          build_number: ${{ inputs.target_build_number || inputs.build_number }}
+          build_bundle_version: ${{ inputs.build_bundle_version }}
           env_file_name: '.env'
           sentry_project: 'desktop'
           covalent_key: ${{ secrets.COVALENT_KEY }}
@@ -185,12 +193,29 @@ jobs:
 
       - name: Override params from caller
         if: ${{ inputs.build_number }}
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
+          TARGET_APP_VERSION: ${{ inputs.target_app_version }}
+          TARGET_BUILD_NUMBER: ${{ inputs.target_build_number }}
         run: |
-          echo "BUILD_NUMBER=${{ inputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ inputs.build_bundle_version }}" >> $GITHUB_ENV
-          # Also update .env file since shared-env already wrote the old values
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ inputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ inputs.build_number }}/" .env
+          set -euo pipefail
+          if [[ ! "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ || ! "$INPUT_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo '::error::Invalid caller build parameters.'
+            exit 1
+          fi
+          build_number="$INPUT_BUILD_NUMBER"
+          if [[ -n "$TARGET_APP_VERSION" || -n "$TARGET_BUILD_NUMBER" ]]; then
+            if [[ -z "$TARGET_APP_VERSION" || "$TARGET_APP_VERSION" != "$BUILD_APP_VERSION" || ! "$TARGET_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+              echo '::error::The target desktop shell does not match the candidate app version or has no valid build number.'
+              exit 1
+            fi
+            build_number="$TARGET_BUILD_NUMBER"
+          fi
+          printf 'BUILD_NUMBER=%s\nBUILD_BUNDLE_VERSION=%s\n' "$build_number" "$INPUT_BUNDLE_VERSION" >> "$GITHUB_ENV"
+          # Keep the renderer environment aligned even with an older shared-env action.
+          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=$INPUT_BUNDLE_VERSION/" .env
+          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=$build_number/" .env
 
       - name: Resolve branch and commit
         env:
@@ -387,9 +412,7 @@ jobs:
           BUNDLE_SHA256=$(shasum -a 256 "$BUNDLE_FILE" | cut -d ' ' -f 1)
           BUNDLE_SIZE=$(stat -f%z "$BUNDLE_FILE" 2>/dev/null || stat -c%s "$BUNDLE_FILE")
           GENERATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-          APP_VERSION=$(echo ${{ env.BUILD_APP_VERSION }})
-          BUILD_NUMBER=$(echo ${{ env.BUILD_NUMBER }})
-          BUILD_BUNDLE_VERSION=$(echo ${{ env.BUILD_BUNDLE_VERSION }})
+          APP_VERSION="$BUILD_APP_VERSION"
 
           cat > electron-bundle.json.info << EOF
           {
@@ -413,9 +436,7 @@ jobs:
           METADATA_SHA256=$(shasum -a 256 "$METADATA_FILE" | cut -d ' ' -f 1)
           METADATA_SIZE=$(stat -f%z "$METADATA_FILE" 2>/dev/null || stat -c%s "$METADATA_FILE")
           GENERATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
-          APP_VERSION=$(echo ${{ env.BUILD_APP_VERSION }})
-          BUILD_NUMBER=$(echo ${{ env.BUILD_NUMBER }})
-          BUILD_BUNDLE_VERSION=$(echo ${{ env.BUILD_BUNDLE_VERSION }})
+          APP_VERSION="$BUILD_APP_VERSION"
 
           cat > electron.metadata.json.info << EOF
           {

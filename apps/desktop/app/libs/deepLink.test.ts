@@ -34,6 +34,7 @@ import {
   createShellDocumentTrustState,
   installMainWindowShellNavigationHandlers,
 } from './mainWindowShellTrust';
+import { createOtaBootWatchdog } from './otaBootWatchdog';
 import { registerDesktopProtocolClients } from './registerDesktopProtocolClients';
 
 import type { IDesktopDeepLinkDelivery } from './deepLinkHandler';
@@ -310,8 +311,8 @@ describe('desktop deep link arguments', () => {
       showMainWindow: jest.fn(),
     });
     const connect = (id: number) => {
-      const inbox = createDeepLinkInbox((deliveryId) =>
-        links.acknowledge(id, deliveryId),
+      const inbox = createDeepLinkInbox((deliveryId, kind) =>
+        links.acknowledge(id, deliveryId, kind, false),
       );
       ready = {
         webContents: {
@@ -375,6 +376,7 @@ describe('desktop deep link arguments', () => {
     });
     links.handleDeepLinkUrl(null, oldUrl);
     const firstId = receive.mock.calls[0][1].deliveryId;
+    links.acknowledge(1, firstId, 'legacy-handoff', false);
     ready = false;
     links.handleDeepLinkUrl(null, oldUrl);
     const cutoff = links.discardForAppReset();
@@ -387,7 +389,7 @@ describe('desktop deep link arguments', () => {
     links.handleDeepLinkUrl(null, newUrl);
     const newDelivery = receive.mock.calls[1][1];
     expect(newDelivery.deliveryId).toBeGreaterThan(firstId);
-    links.acknowledge(1, firstId);
+    links.acknowledge(1, firstId, 'completed', false);
     links.resetWindowDocument(1);
     links.deliver();
     expect(receive.mock.calls[2][1]).toMatchObject({ url: newUrl });
@@ -423,8 +425,8 @@ describe('desktop deep link arguments', () => {
       showMainWindow: jest.fn(),
     });
     const startDocument = () => {
-      inbox = createDeepLinkInbox((deliveryId) =>
-        links.acknowledge(id, deliveryId),
+      inbox = createDeepLinkInbox((deliveryId, kind) =>
+        links.acknowledge(id, deliveryId, kind, false),
       );
       webContents.emit('did-navigate', {}, url);
       ready = true;
@@ -488,9 +490,113 @@ describe('desktop deep link arguments', () => {
     expect(third.peek().map((entry) => entry.url)).toEqual(
       replayed.map((entry) => entry.url),
     );
-    third.clear();
+    for (const { deliveryId } of third.peek()) third.acknowledge(deliveryId);
     navigate(true, false);
     expect(startDocument().peek()).toEqual([]);
+  });
+
+  test.each(['cached', 'live'])(
+    'recovers a legacy %s handoff until the current document succeeds',
+    (mode) => {
+      const url = 'onekey-wallet://search/list?q=legacy';
+      const boot = createOtaBootWatchdog({
+        enabled: false,
+        onTimeout: jest.fn(),
+      });
+      let readyWindow: ReturnType<
+        Parameters<typeof createDeepLinkHandler>[0]['getReadyWindow']
+      >;
+      const links = createDeepLinkHandler({
+        logger: { info: jest.fn(), warn: jest.fn() },
+        getReadyWindow: () => readyWindow,
+        showMainWindow: jest.fn(),
+      });
+      const connect = (windowId: number) => {
+        boot.beginDocument();
+        const documentId = boot.connectDocument();
+        const inbox = createDeepLinkInbox((deliveryId, kind) =>
+          links.acknowledge(windowId, deliveryId, kind, boot.hasSucceeded()),
+        );
+        const received = jest.fn<void, [IDesktopDeepLinkDelivery]>();
+        readyWindow = {
+          webContents: {
+            id: windowId,
+            send: (_channel, delivery) => {
+              received(delivery);
+              inbox.receive(delivery);
+            },
+          },
+        };
+        if (mode === 'live') inbox.subscribe(jest.fn());
+        links.deliver();
+        return { documentId, inbox, received };
+      };
+
+      const first = connect(10);
+      links.handleDeepLinkUrl(null, url);
+      if (mode === 'cached') expect(first.inbox.peek()).toHaveLength(1);
+      first.inbox.clear();
+      expect(first.inbox.peek()).toEqual([]);
+      const firstId = first.received.mock.calls[0][0].deliveryId;
+
+      links.resetWindowDocument(10);
+      const second = connect(10);
+      expect(second.received).toHaveBeenCalledWith({
+        url,
+        platform: process.platform,
+        deliveryId: expect.any(Number),
+      });
+      const secondId = second.received.mock.calls[0][0].deliveryId;
+      expect(secondId).toBeGreaterThan(firstId);
+      links.acknowledge(10, firstId, 'completed', false);
+      links.acknowledge(20, secondId, 'completed', false);
+      expect(boot.markSucceeded(first.documentId)).toBe(false);
+      second.inbox.clear();
+
+      links.retireWindow(10, true);
+      const third = connect(20);
+      const thirdId = third.received.mock.calls[0][0].deliveryId;
+      expect(thirdId).toBeGreaterThan(secondId);
+      third.inbox.clear();
+      expect(boot.markSucceeded(third.documentId)).toBe(true);
+      links.completeLegacyHandoffs(20);
+      links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=stable');
+      third.inbox.clear();
+
+      // Route completion in the newer protocol is independent of boot success.
+      const route = jest.fn();
+      third.inbox.subscribeForCompletion(route);
+      links.handleDeepLinkUrl(null, 'onekey-wallet://search/list?q=routing');
+      expect(route).toHaveBeenCalledTimes(1);
+      links.retireWindow(20, true);
+      expect(connect(30).received.mock.calls.map(([data]) => data.url)).toEqual(
+        ['onekey-wallet://search/list?q=routing'],
+      );
+    },
+  );
+
+  test('retains at most the five latest legacy handoffs for recovery', () => {
+    const send = jest.fn<void, [string, IDesktopDeepLinkDelivery]>();
+    const links = createDeepLinkHandler({
+      logger: { info: jest.fn(), warn: jest.fn() },
+      getReadyWindow: () => ({ webContents: { id: 1, send } }),
+      showMainWindow: jest.fn(),
+    });
+    const urls = Array.from(
+      { length: 7 },
+      (_value, n) => `onekey-wallet://search/list?q=${n}`,
+    );
+    for (const url of urls) {
+      links.handleDeepLinkUrl(null, url);
+      const delivery = send.mock.lastCall?.[1];
+      expect(delivery?.url).toBe(url);
+      links.acknowledge(1, delivery?.deliveryId, 'legacy-handoff', false);
+    }
+    expect(send).toHaveBeenCalledTimes(7);
+    send.mockClear();
+    links.resetWindowDocument(1);
+    links.deliver();
+    expect(send.mock.calls.map(([, data]) => data.url)).toEqual(urls.slice(-5));
   });
 
   test('queues the last five links in order and strips unsafe argv fields', () => {
@@ -530,7 +636,7 @@ describe('desktop deep link arguments', () => {
     };
     inbox.receive(message);
     expect(handle).toHaveBeenCalledWith(message);
-    expect(ack).toHaveBeenCalledWith(1);
+    expect(ack).toHaveBeenCalledWith(1, 'legacy-handoff');
     expect(inbox.peek()).toEqual([]);
     unsubscribe();
     inbox.receive({ ...message, deliveryId: 2 });
