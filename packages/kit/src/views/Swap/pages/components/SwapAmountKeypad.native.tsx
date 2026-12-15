@@ -62,9 +62,10 @@ const styles = StyleSheet.create({
   },
 });
 
-// iPadOS keeps its shortcut bar up for the focused pay amount even with the
-// system keyboard swapped out (79pt on an 11-inch iPad), over the keys' last
-// row; the keys sit above it instead. Only a bar-sized height counts, and the
+// iPadOS keeps its shortcut bar up for a focused field even with the system
+// keyboard swapped out (79pt on an 11-inch iPad), over the keys' last row.
+// The pay amount turns the bar off; should one show anyway, the keys sit
+// above it instead. Only a bar-sized height counts, and the
 // reported position doesn't: on rotation iPadOS briefly reports a full
 // keyboard (which must not lift the keys) and can leave the bar's last
 // position off screen while it still shows.

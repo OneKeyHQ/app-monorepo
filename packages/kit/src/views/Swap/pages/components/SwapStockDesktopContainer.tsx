@@ -1102,8 +1102,11 @@ export function StockAmountInput({
           onFocus: handleAmountInputFocus,
           onBlur: handleAmountInputBlur,
           // The caret stays and paste still works; the system keyboard
-          // doesn't come up
-          ...(keypadApplies ? { showSoftInputOnFocus: false } : {}),
+          // doesn't come up, nor iPadOS's shortcut bar, which it reports as
+          // a keyboard the keys would have to clear
+          ...(keypadApplies
+            ? { showSoftInputOnFocus: false, disableKeyboardShortcuts: true }
+            : {}),
           testID: SwapTestIDs.fromAmountInput,
         }}
         tokenSelectorTriggerProps={{
