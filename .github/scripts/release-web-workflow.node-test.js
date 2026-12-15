@@ -963,17 +963,21 @@ test('both preview artifact consumers use only the uploaded name', (t) => {
   }
 });
 
-for (const [missing, env, diagnostic] of [
-  ['ID', { ARTIFACT_ID: '' }, /^::error::.*artifact ID is missing\./mu],
-  ['name', { ARTIFACT_NAME: '' }, /^::error::.*artifact name is missing\./mu],
+for (const { missing, env, diagnostic } of [
+  {
+    missing: 'ID',
+    env: { ARTIFACT_ID: '', ARTIFACT_NAME: `app-monorepo-test-${sha}-42` },
+    diagnostic: /^::error::.*artifact ID is missing\./mu,
+  },
+  {
+    missing: 'name',
+    env: { ARTIFACT_ID: '123', ARTIFACT_NAME: '' },
+    diagnostic: /^::error::.*artifact name is missing\./mu,
+  },
 ]) {
   test(`successful preview upload with missing ${missing} fails without exporting metadata`, (t) => {
     const publish = step(preview, 'Export preview artifact metadata');
-    const result = run(fixture(t), publish.run, {
-      ARTIFACT_ID: '123',
-      ARTIFACT_NAME: `app-monorepo-test-${sha}-42`,
-      ...env,
-    });
+    const result = run(fixture(t), publish.run, env);
     assert.equal(result.status, 1, result.log);
     assert.match(result.log, diagnostic);
     assert.equal(result.output, '');
