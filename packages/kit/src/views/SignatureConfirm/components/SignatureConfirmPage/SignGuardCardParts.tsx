@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 import { YStack } from '@onekeyhq/components';
@@ -9,6 +9,7 @@ import {
   SIGN_GUARD_CARD_PAD,
   SIGN_GUARD_CARD_RADIUS,
   SIGN_GUARD_GROW,
+  SignGuardFooterSettledContext,
   getSignGuardPlainFooter,
 } from './signGuardCard';
 import { SIGN_GUARD_FOCUS_RING } from './SignGuardWords';
@@ -70,6 +71,7 @@ const CARD_CSS = `
 @media (forced-colors: active) {
   .sg-card-glass { border: 1px solid CanvasText; }
 }
+.sg-card-glass.sg-card-unsettled { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .sg-card-findings {
   overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
   /* A line's hover reaches a little past its words, which the box would cut off at its left edge. */
@@ -115,6 +117,7 @@ export function SignGuardCardSurface({
   isWide: boolean;
   isGrowing: boolean;
 }) {
+  const isSettled = useContext(SignGuardFooterSettledContext);
   const { pad, padTop, height } = getSignGuardPlainFooter(isWide);
   const band: CSSProperties = {
     ...LAYER,
@@ -149,7 +152,9 @@ export function SignGuardCardSurface({
       />
       <div
         aria-hidden
-        className={isGrowing ? 'sg-card-glass sg-card-grow' : 'sg-card-glass'}
+        className={`sg-card-glass${isGrowing ? ' sg-card-grow' : ''}${
+          isSettled ? '' : ' sg-card-unsettled'
+        }`}
         style={surface}
       >
         {isGrowing ? (
