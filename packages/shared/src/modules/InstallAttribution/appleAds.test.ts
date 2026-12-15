@@ -212,6 +212,48 @@ describe('Apple Ads install attribution', () => {
     expect(markReportedMock).not.toHaveBeenCalled();
   });
 
+  it('settles only this session when Axios rejects the permanent HTTP 400', async () => {
+    postMock.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 400,
+        data: {
+          code: 400,
+          message: 'Invalid installation timestamp',
+          data: null,
+        },
+      },
+    });
+    await reportAppleAdsInstallAttribution(
+      'https://utility.onekey.so',
+      'inst-1',
+    );
+    await reportAppleAdsInstallAttribution(
+      'https://utility.onekey.so',
+      'inst-1',
+    );
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(getAttributionTokenMock).toHaveBeenCalledTimes(1);
+    expect(markReportedMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [503, 400],
+    [400, 503],
+  ])('keeps HTTP %i with code %i retryable', async (status, code) => {
+    const error = { isAxiosError: true, response: { status, data: { code } } };
+    postMock.mockRejectedValueOnce(error);
+    await expect(
+      reportAppleAdsInstallAttribution('https://utility.onekey.so', 'inst-1'),
+    ).rejects.toBe(error);
+    expect(markReportedMock).not.toHaveBeenCalled();
+    await reportAppleAdsInstallAttribution(
+      'https://utility.onekey.so',
+      'inst-1',
+    );
+    expect(postMock).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     undefined,
     { handled: false, delivery: 'server' },
@@ -260,10 +302,9 @@ describe('Apple Ads install attribution', () => {
     getInstallerPackageNameAsyncMock
       .mockResolvedValueOnce('unknown')
       .mockResolvedValueOnce('appStore');
-    await reportAppleAdsInstallAttribution(
-      'https://utility.onekey.so',
-      'inst-1',
-    );
+    await expect(
+      reportAppleAdsInstallAttribution('https://utility.onekey.so', 'inst-1'),
+    ).resolves.toBe('retry');
     await reportAppleAdsInstallAttribution(
       'https://utility.onekey.so',
       'inst-1',

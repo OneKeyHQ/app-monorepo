@@ -231,26 +231,15 @@ export function useWalletBoundReferralCode({
               payload: [unsignedMessage, walletInfo.address],
             };
 
-        let signedMessage: string | null;
-        signedMessage =
-          await backgroundApiProxy.serviceReferralCode.autoSignBoundReferralCodeMessageByHDWallet(
-            {
-              unsignedMessage: finalUnsignedMessage,
-              networkId: walletInfo.networkId,
-              accountId: walletInfo.accountId,
-            },
-          );
-
-        if (!signedMessage) {
-          signedMessage = await navigationToMessageConfirmAsync({
-            accountId: walletInfo.accountId,
-            networkId: walletInfo.networkId,
-            unsignedMessage: finalUnsignedMessage,
-            walletInternalSign: true,
-            sameModal: false,
-            skipBackupCheck: true,
-          });
-        }
+        // The server supplies the entire challenge, so even HD wallets need confirmation.
+        const signedMessage = await navigationToMessageConfirmAsync({
+          accountId: walletInfo.accountId,
+          networkId: walletInfo.networkId,
+          unsignedMessage: finalUnsignedMessage,
+          walletInternalSign: true,
+          sameModal: false,
+          skipBackupCheck: true,
+        });
 
         if (!signedMessage) {
           throw new OneKeyLocalError('Failed to sign message');
@@ -283,7 +272,6 @@ export function useWalletBoundReferralCode({
           await backgroundApiProxy.serviceReferralCode.setCachedInviteCode('');
           defaultLogger.referral.page.referralBindingCompleted({
             referralCode,
-            address: walletInfo.address,
             networkId: walletInfo.networkId,
             source,
           });

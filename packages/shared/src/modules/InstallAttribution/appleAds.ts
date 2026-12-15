@@ -1,4 +1,5 @@
 import { ReactNativeDeviceUtils } from '@onekeyfe/react-native-device-utils';
+import axios from 'axios';
 
 import {
   EServiceEndpointEnum,
@@ -47,7 +48,7 @@ function isRecentInstall(installedAt: number): boolean {
 export async function reportAppleAdsInstallAttribution(
   utilityEndpoint: string,
   installationId: string,
-): Promise<void> {
+): Promise<'retry' | undefined> {
   if (sessionSettled || travelModeManager.isMaskingDataSync()) {
     return;
   }
@@ -66,8 +67,9 @@ export async function reportAppleAdsInstallAttribution(
   if (installer !== 'appStore') {
     if (installer === 'testFlight' || installer === 'other') {
       sessionSettled = true;
+      return;
     }
-    return;
+    return 'retry';
   }
 
   const installedAt = Math.trunc(
@@ -96,13 +98,24 @@ export async function reportAppleAdsInstallAttribution(
     endpoint: utilityEndpoint,
     name: EServiceEndpointEnum.Utility,
   });
-  const response = await client.post<
-    IApiClientResponse<IAppleAdsAttributionResponse>
-  >(
-    APPLE_ADS_ATTRIBUTION_PATH,
-    { attributionToken, installedAt },
-    { headers: { [INSTANCE_ID_HEADER]: installationId } },
-  );
+  const response = await client
+    .post<IApiClientResponse<IAppleAdsAttributionResponse>>(
+      APPLE_ADS_ATTRIBUTION_PATH,
+      { attributionToken, installedAt },
+      { headers: { [INSTANCE_ID_HEADER]: installationId } },
+    )
+    .catch((error: unknown) => {
+      if (
+        axios.isAxiosError<IApiClientResponse<IAppleAdsAttributionResponse>>(
+          error,
+        ) &&
+        error.response?.status === 400 &&
+        error.response.data?.code === 400
+      ) {
+        return error.response;
+      }
+      throw error;
+    });
   if (response.data?.code === 400) {
     sessionSettled = true;
     return;

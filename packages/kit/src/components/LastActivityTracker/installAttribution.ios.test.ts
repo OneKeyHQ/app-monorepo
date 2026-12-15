@@ -6,7 +6,9 @@ const mockGetClient = jest.fn(async () => ({ post: mockPost }));
 const mockReportAttribution = jest.fn();
 const mockWhenInitialized = jest.fn(async () => {});
 const mockReadInviteCode = jest.fn(async (): Promise<unknown> => null);
-const mockReportAppleAdsInstallAttribution = jest.fn(async () => {});
+const mockReportAppleAdsInstallAttribution = jest.fn(
+  async (): Promise<'retry' | undefined> => undefined,
+);
 const mockCaptureInstallInviteCode = jest.fn(
   async (_params: {
     source: string;
@@ -677,17 +679,19 @@ describe('Apple Ads install attribution runtime guard', () => {
   it.each([
     { outcome: 'success', shouldReject: false, expectedAttempts: 1 },
     { outcome: 'failure', shouldReject: true, expectedAttempts: 2 },
+    { outcome: 'unknown installer', shouldReject: false, expectedAttempts: 2 },
   ])(
     'handles a startup $outcome with foreground calls already waiting',
-    async ({ shouldReject, expectedAttempts }) => {
+    async ({ outcome, shouldReject, expectedAttempts }) => {
       const endpoint = 'https://utility.onekey.so';
       const installationId = 'installation-123';
       let settleStartup: (() => void) | undefined;
       mockReportAppleAdsInstallAttribution.mockReturnValueOnce(
-        new Promise<void>((resolve, reject) => {
+        new Promise<'retry' | undefined>((resolve, reject) => {
           settleStartup = shouldReject
             ? () => reject(new Error('startup timed out'))
-            : resolve;
+            : () =>
+                resolve(outcome === 'unknown installer' ? 'retry' : undefined);
         }),
       );
 

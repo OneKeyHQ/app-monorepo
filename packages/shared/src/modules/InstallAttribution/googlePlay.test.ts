@@ -243,6 +243,31 @@ describe('Google Play install attribution', () => {
     expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
   });
 
+  it.each(['gclid', 'gbraid', 'wbraid'])(
+    'reports the full 129-character %s value',
+    async (key) => {
+      const id = `${'a'.repeat(128)}b`;
+      getInstallReferrerMock.mockResolvedValue(`${key}=${id}`);
+      await reportGooglePlayInstallAttribution();
+      expect(logAttributionMock).toHaveBeenCalledWith({ [key]: id });
+      expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
+    },
+  );
+
+  it('keeps complete IDs up to the limit and discards truncated values', () => {
+    const id = 'a'.repeat(2048 - 'gclid='.length);
+    expect(parseGooglePlayInstallReferrer(`gclid=${id}&extra=1`)).toEqual({
+      gclid: id,
+    });
+    expect(parseGooglePlayInstallReferrer(`gclid=${id}b`)).toEqual({});
+    expect(parseGooglePlayInstallReferrer(`gbraid=ok&wbraid=${id}`)).toEqual({
+      gbraid: 'ok',
+    });
+    expect(
+      parseGooglePlayInstallReferrer(`gclid%3Dok%26gbraid%3D${id}`),
+    ).toEqual({ gclid: 'ok' });
+  });
+
   it('does not mark attribution as reported when delivery fails', async () => {
     getInstallReferrerMock.mockResolvedValue(
       'utm_source=onekey.so&utm_medium=owned_web',

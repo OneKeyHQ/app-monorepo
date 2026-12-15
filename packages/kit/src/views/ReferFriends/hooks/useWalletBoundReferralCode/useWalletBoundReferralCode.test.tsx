@@ -15,7 +15,6 @@ const globalMockBag = globalThis as typeof globalThis & {
       setWalletReferralCode: jest.Mock;
       setCachedInviteCode: jest.Mock;
       getBoundReferralCodeUnsignedMessage: jest.Mock;
-      autoSignBoundReferralCodeMessageByHDWallet: jest.Mock;
       boundReferralCodeWithSignedMessage: jest.Mock;
     };
   };
@@ -89,7 +88,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
       setWalletReferralCode: jest.fn(),
       setCachedInviteCode: jest.fn(),
       getBoundReferralCodeUnsignedMessage: jest.fn(),
-      autoSignBoundReferralCodeMessageByHDWallet: jest.fn(),
       boundReferralCodeWithSignedMessage: jest.fn(),
     },
   };
@@ -138,6 +136,44 @@ describe('useWalletBoundReferralCode', () => {
     );
     globalMockBag.__referralBg?.serviceReferralCode.setWalletReferralCode.mockResolvedValue(
       undefined,
+    );
+  });
+
+  it('requires confirmation of the server message before an HD wallet binds', async () => {
+    const service = globalMockBag.__referralBg?.serviceReferralCode;
+    service?.getBoundReferralCodeUnsignedMessage.mockResolvedValue('challenge');
+    service?.boundReferralCodeWithSignedMessage.mockResolvedValue(true);
+    const { result } = renderHook(() => useWalletBoundReferralCode());
+    const walletInfo = createWalletInfo();
+    const confirm = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('cancelled'))
+      .mockResolvedValueOnce('confirmed-signature');
+    const bind = () =>
+      result.current.confirmBindReferralCode({
+        referralCode: 'ABC123',
+        walletInfo,
+        navigationToMessageConfirmAsync: confirm,
+        suppressErrorToast: true,
+      });
+
+    await expect(bind()).rejects.toThrow('cancelled');
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: walletInfo.accountId,
+        networkId: walletInfo.networkId,
+        unsignedMessage: expect.objectContaining({ message: 'challenge' }),
+      }),
+    );
+    expect(service?.boundReferralCodeWithSignedMessage).not.toHaveBeenCalled();
+
+    await bind();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(service?.boundReferralCodeWithSignedMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: walletInfo.address,
+        signature: 'confirmed-signature',
+      }),
     );
   });
 

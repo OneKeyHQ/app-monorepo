@@ -78,6 +78,23 @@ export function createInstallAttributionSource(): IInstallAttributionSource {
   };
 }
 
+function boundReferrer(raw: string): string {
+  if (raw.length <= MAX_REFERRER_LENGTH) {
+    return raw;
+  }
+  // Never treat a partial value as a complete click ID or invite code.
+  const end = raw.lastIndexOf('&', MAX_REFERRER_LENGTH);
+  const tail = raw.slice(end + 1, MAX_REFERRER_LENGTH);
+  if (!tail.includes('=')) {
+    // A bare encoded query can contain several complete inner parameters.
+    const separator = raw.lastIndexOf('%26', MAX_REFERRER_LENGTH);
+    if (separator > end) {
+      return raw.slice(0, separator);
+    }
+  }
+  return raw.slice(0, Math.max(0, end));
+}
+
 /**
  * Utility serializes the inner query and the outer Play URL independently.
  * A literal assignment delimiter identifies a direct parameter, even when
@@ -92,7 +109,7 @@ function readFromReferrer<T>({
   read: (searchParams: URLSearchParams) => T;
   merge: (direct: T, decoded: T) => T;
 }): T {
-  const boundedReferrer = rawReferrer.slice(0, MAX_REFERRER_LENGTH);
+  const boundedReferrer = boundReferrer(rawReferrer);
   const direct = read(new URLSearchParams(boundedReferrer));
   const decoded = boundedReferrer.split('&').flatMap((segment) => {
     if (segment.includes('=') || !/%3D/i.test(segment)) {
@@ -121,7 +138,12 @@ export function parseGooglePlayInstallReferrer(
           searchParams.get(referrerField),
         );
         if (fieldValue) {
-          parsed[eventField] = fieldValue.slice(0, MAX_VALUE_LENGTH);
+          parsed[eventField] =
+            eventField === 'gclid' ||
+            eventField === 'gbraid' ||
+            eventField === 'wbraid'
+              ? fieldValue
+              : fieldValue.slice(0, MAX_VALUE_LENGTH);
         }
       }
       return parsed;

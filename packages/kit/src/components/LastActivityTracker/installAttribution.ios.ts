@@ -65,7 +65,10 @@ let reportInstallAttributionTask: Promise<void> | undefined;
 let reportInstallAttributionRequested = false;
 let captureAppClipInviteCodeTask: Promise<void> | undefined;
 let reportAppleAdsAttributionTask:
-  | { attempt: Promise<void>; foregroundRetry?: Promise<void> }
+  | {
+      attempt: ReturnType<typeof reportAppleAdsInstallAttribution>;
+      foregroundRetry?: Promise<void>;
+    }
   | undefined;
 
 function getPendingRecord(value: unknown): IAppClipAttributionRecord | null {
@@ -354,13 +357,13 @@ export function reportInstallAttribution(
 function reportAppleAdsAttribution(
   utilityEndpoint: string,
   installationId: string,
-): Promise<void> {
+): ReturnType<typeof reportAppleAdsInstallAttribution> {
   if (
     !platformEnv.isNativeIOSStore ||
     !platformEnv.isNativeMainThread ||
     platformEnv.isE2E
   ) {
-    return Promise.resolve();
+    return Promise.resolve(undefined);
   }
   reportAppleAdsAttributionTask ??= {
     attempt: reportAppleAdsInstallAttribution(
@@ -373,16 +376,21 @@ function reportAppleAdsAttribution(
   return reportAppleAdsAttributionTask.attempt;
 }
 
-export function retryAppleAdsInstallAttribution(
+export async function retryAppleAdsInstallAttribution(
   utilityEndpoint: string,
   installationId: string,
 ): Promise<void> {
   const task = reportAppleAdsAttributionTask;
-  if (task) {
-    task.foregroundRetry ??= task.attempt.catch(() =>
-      reportAppleAdsAttribution(utilityEndpoint, installationId),
-    );
-    return task.foregroundRetry;
+  if (!task) {
+    await reportAppleAdsAttribution(utilityEndpoint, installationId);
+    return;
   }
-  return reportAppleAdsAttribution(utilityEndpoint, installationId);
+  task.foregroundRetry ??= task.attempt
+    .catch(() => 'retry' as const)
+    .then(async (outcome) => {
+      if (outcome === 'retry') {
+        await reportAppleAdsAttribution(utilityEndpoint, installationId);
+      }
+    });
+  return task.foregroundRetry;
 }

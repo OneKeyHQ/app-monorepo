@@ -172,13 +172,16 @@ export class PageScene extends BaseScene {
 
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public referralBindingCompleted(params: {
+  public referralBindingCompleted({
+    referralCode,
+    networkId,
+    source,
+  }: {
     referralCode: string;
-    address: string;
     networkId: string;
     source?: IReferralBindSource;
   }) {
-    return params;
+    return { referralCode, networkId, source };
   }
 
   // How often people move between the invite and Perks tabs, and whether
