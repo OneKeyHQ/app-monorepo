@@ -515,6 +515,56 @@ describe('ServiceSend.signAndSendTransaction broadcastDeadline', () => {
     expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
   });
 
+  test.each([true, false])(
+    'classifies expiry before a sponsor retry using the admission verdict (refused: %s)',
+    async (refused) => {
+      const { service, vault, backgroundApi } = makeService();
+      const broadcastRecords = {
+        getRecord: jest.fn().mockResolvedValue(undefined),
+        upsertRecord: jest.fn(),
+        deleteRecord: jest.fn(),
+      };
+      Object.assign(backgroundApi.simpleDb, { broadcastRecords });
+      let now = 1000;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      vault.isSignedTxRejectedByBroadcast.mockResolvedValue(refused);
+      vault.broadcastTransaction.mockImplementationOnce(async () => {
+        now = 2000;
+        throw Object.assign(new Error('Admission overloaded'), {
+          code: 90_212,
+          retryAfterSec: 1,
+        });
+      });
+      await expect(
+        service.signAndSendTransaction({
+          networkId,
+          accountId,
+          unsignedTx: { ...unsignedTx, uuid: 'approval' },
+          signOnly: false,
+          useDefaultRpc: true,
+          reviewQuoteValidUntil: 1500,
+          gasAccountUiState: {
+            selectedPayer: 'gasAccount',
+            gasAccountQuote: {
+              quoteId: 'quote-1',
+              maxFee: '1',
+              expiresAt: '1500',
+            },
+          },
+        }),
+      ).rejects.toMatchObject({
+        data: {
+          swapReviewQuoteExpiredBeforeBroadcast: true,
+          definitelyNotSubmitted: refused,
+        },
+      });
+      expect(vault.broadcastTransaction).toHaveBeenCalledTimes(1);
+      expect(broadcastRecords.deleteRecord).toHaveBeenCalledTimes(
+        refused ? 1 : 0,
+      );
+    },
+  );
+
   test.each(['direct', 'batch'] as const)(
     'does not trust a forged not-submitted marker on the %s send boundary',
     async (mode) => {

@@ -679,12 +679,19 @@ public final class MarketWidgetContractTest {
         org.json.JSONArray points = new org.json.JSONArray();
         for (int index = 24; index >= 0; index--) {
             points.put(new JSONObject().put("t", now - index * 3600 - 28)
-                .put("c", index % 2 == 0 ? "1.2e-5" : 0.000013));
+                .put("c", index == 0 ? 0.000005 : (index % 2 == 0 ? "1.2e-5" : 0.000013)));
         }
         MarketWidgetData.History history = MarketWidgetClient.decodeHistory(points, fetchedAt);
-        assertEquals(25, history.prices.size());
-        assertEquals(86400L, (long) history.times.get(24) - history.times.get(0));
+        assertEquals(24, history.prices.size());
+        assertEquals(23 * 3600L, (long) history.times.get(23) - history.times.get(0));
         assertNotNull(MarketWidgetData.History.cached(history.json().toString()));
+        MarketWidgetData.Quote liveQuote = new MarketWidgetData.Quote(new BigDecimal("0.000014"), null, "BTC", "Bitcoin", fetchedAt);
+        MarketWidgetData.History withLive = history.withLivePrice(liveQuote);
+        assertEquals(25, withLive.prices.size());
+        assertEquals(0, new BigDecimal("0.000014").compareTo(withLive.prices.get(24)));
+        assertEquals(now, (long) withLive.times.get(24));
+        MarketWidgetData.Quote staleQuote = new MarketWidgetData.Quote(new BigDecimal("0.000001"), null, "BTC", "Bitcoin", fetchedAt - 1800_000L);
+        assertEquals(24, history.withLivePrice(staleQuote).prices.size());
         try {
             MarketWidgetClient.decodeHistory(points, fetchedAt + 48 * 3600_000L);
             fail("Old data must not be relabeled as the last 24 hours");

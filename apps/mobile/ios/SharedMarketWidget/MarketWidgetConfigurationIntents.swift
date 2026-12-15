@@ -4,11 +4,45 @@ import WidgetKit
 
 @available(iOS 17.0, *)
 struct MarketWidgetInstanceOptions: DynamicOptionsProvider {
+  static let defaultID = "default"
+
+  static func allowsNewConfiguration(installedKinds: [String]) -> Bool {
+    let singleCount = installedKinds.filter { $0 == MarketWidgetKind.single.timelineKind }.count
+    let listCount = installedKinds.filter { $0 == MarketWidgetKind.list.timelineKind }.count
+    return singleCount > 1 || listCount > 1
+  }
+
+  static func items(installedKinds: [String]) -> [IntentItem<String>] {
+    var result = [IntentItem(defaultID, title: "global.default")]
+    if allowsNewConfiguration(installedKinds: installedKinds) {
+      result.append(IntentItem(UUID().uuidString, title: "market_widget_new_configuration__title"))
+    }
+    return result
+  }
+
+  static func items(store: MarketWidgetStore = MarketWidgetStore()) async -> [IntentItem<String>] {
+    guard store.configuration().configuration.map({ $0.privacyMasked != true }) == true else {
+      return [IntentItem(defaultID, title: "global.default")]
+    }
+    do {
+      let widgets: [WidgetInfo] = try await withCheckedThrowingContinuation { continuation in
+        WidgetCenter.shared.getCurrentConfigurations { continuation.resume(with: $0) }
+      }
+      return items(installedKinds: widgets.map(\.kind))
+    } catch {
+      MarketWidgetDiagnostics.event("instance.options_failed", error: error)
+      return [
+        IntentItem(defaultID, title: "global.default"),
+        IntentItem(UUID().uuidString, title: "market_widget_new_configuration__title"),
+      ]
+    }
+  }
+
+  func defaultResult() async -> String? { Self.defaultID }
+
   // Generate the identifier for an explicit picker choice, never for a shared default intent.
   func results() async throws -> IntentItemCollection<String> {
-    IntentItemCollection(sections: [IntentItemSection(items: [
-      IntentItem(UUID().uuidString, title: "market_widget_new_configuration__title")
-    ])])
+    IntentItemCollection(sections: [IntentItemSection(items: await Self.items())])
   }
 }
 
@@ -229,5 +263,41 @@ struct MarketLockScreenListIntent: WidgetConfigurationIntent {
     first = MarketLockScreenAssetEntity(asset: MarketWidgetAsset.defaults[0])
     second = MarketLockScreenAssetEntity(asset: MarketWidgetAsset.defaults[1])
     third = MarketLockScreenAssetEntity(asset: MarketWidgetAsset.defaults[2])
+  }
+}
+
+@available(iOS 17.0, *)
+struct MarketWidgetRefreshIntent: AppIntent {
+  static var title: LocalizedStringResource = "global.refresh"
+  static var openAppWhenRun: Bool { false }
+  static var isDiscoverable: Bool { false }
+
+  @Parameter(title: "market_widget_configuration__title")
+  var kindRawValue: String?
+  @Parameter(title: "market_widget_configuration__title")
+  var instanceID: String?
+
+  init() {}
+  init(kind: MarketWidgetKind, instanceID: String? = nil) {
+    self.kindRawValue = kind.rawValue
+    self.instanceID = instanceID
+  }
+
+  @discardableResult
+  static func performRefresh(kindRawValue: String?, instanceID: String? = nil,
+                             store: MarketWidgetStore = MarketWidgetStore(),
+                             at now: Date = Date()) -> Bool {
+    guard store.configuration().configuration?.privacyMasked != true else { return false }
+    let kind = kindRawValue.flatMap(MarketWidgetKind.init(rawValue:)) ?? .single
+    let bindingID = instanceID.flatMap(UUID.init(uuidString:))
+    // Mark only the tapped widget so timeline() clears stale App overrides exclusively for successful live rows.
+    store.markManualRefresh(kind: kind, instanceID: bindingID, at: now)
+    MarketWidgetDiagnostics.event("widget.manual_refresh", ["kind": kind.rawValue])
+    return true
+  }
+
+  func perform() async throws -> some IntentResult {
+    Self.performRefresh(kindRawValue: kindRawValue, instanceID: instanceID)
+    return .result()
   }
 }

@@ -72,7 +72,7 @@ jest.mock('../LoanRouterParts', () => ({
   formatLoanPercent: (value?: number) => `${value ?? '-'}%`,
   getLoanBlockText: ({ block }: { block: { kind: string } }) =>
     `blocked: ${block.kind}`,
-  isLoanLoss: (value?: number) => (value ?? 0) < 0,
+  isLoanGain: (value?: number) => (value ?? 0) > 0,
 }));
 jest.mock('../loanToneColors', () => ({
   useLoanToneColors: () => ({ note: 'orange' }),
@@ -100,7 +100,6 @@ function renderCard({
       item={item}
       isLoading={isLoading}
       currency="$"
-      netApyLabel="Net APY"
       disabled={disabled}
       onPress={onPress}
     />,
@@ -114,7 +113,8 @@ describe('LoanPhoneMarketCard', () => {
     const card = screen.getByTestId('earn-loan-phone-market');
     expect(card.textContent).toContain('Aave Core');
     expect(card.textContent).toContain('3.2%');
-    expect(card.textContent).toContain('Net APY');
+    // The rate alone: no label under it (12-08)
+    expect(card.textContent).toBe('Aave Core3.2%');
     expect(screen.queryByTestId('earn-loan-phone-market-reason')).toBeNull();
     fireEvent.click(card);
     expect(onPress).toHaveBeenCalledTimes(1);

@@ -132,6 +132,8 @@ export const PerpTestIDs = {
 
   // -- Mobile candle chart button --
   CandleChartButton: 'perp-candle-chart-button',
+  LiquidationMapSettings: 'perp-liquidation-map-settings',
+  LiquidationMapCard: 'perp-liquidation-map-card',
   DesktopSplitRoot: 'perp-desktop-split-root',
   DesktopChartSplit: 'perp-desktop-chart-split',
   DesktopChartBoundary: 'perp-desktop-chart-boundary',
@@ -158,6 +160,8 @@ export const PerpTestIDs = {
   FloatingChartWindow: 'perp-floating-chart-window',
   FloatingChartWindowTitle: 'perp-floating-chart-window-title',
   FloatingChartWindowChart: 'perp-floating-chart-window-chart',
+  FloatingChartWindowDepth: 'perp-floating-chart-window-depth',
+  FloatingChartWindowSplitView: 'perp-floating-chart-window-split-view',
 
   // -- Portfolio --
   PortfolioButton: 'perp-portfolio-button',

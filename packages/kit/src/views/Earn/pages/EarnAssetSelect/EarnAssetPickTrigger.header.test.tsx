@@ -114,6 +114,14 @@ jest.mock('../../components/desktopHome/earnDesktopPressable', () => ({
         }
       : undefined,
 }));
+jest.mock('../../components/desktopHome/EarnHeaderPick', () => ({
+  ...jest.requireActual<
+    typeof import('../../components/desktopHome/EarnHeaderPick')
+  >('../../components/desktopHome/EarnHeaderPick'),
+  EarnHeaderPickRow: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="earn-header-pick-row">{children}</div>
+  ),
+}));
 jest.mock('./EarnAssetLogos', () => ({ EarnAssetLogos: () => null }));
 jest.mock('./earnAssetSelectNetworkParents', () => ({
   warmSwapNetworkParents: () => undefined,
@@ -249,5 +257,28 @@ it('holds the pick still while the window runs a deposit (EARN-09)', () => {
   expect(onPress).not.toHaveBeenCalled();
   view.rerender(<EarnAssetPickTrigger {...props} variant="pill" />);
   fireEvent.click(screen.getByRole('button'));
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+it("stands in the network's row over the offers, without a row of its own (12-10)", () => {
+  const onPress = jest.fn();
+  const props = {
+    variant: 'header' as const,
+    pick,
+    tokens: [],
+    purpose: 'earn' as const,
+    onPress,
+  };
+  const view = render(<EarnAssetPickTrigger {...props} />);
+  // First in the title, its row sets it against the window's edge
+  const name = { name: 'Earn, USDC' };
+  expect(
+    screen
+      .getByTestId('earn-header-pick-row')
+      .contains(screen.getByRole('button', name)),
+  ).toBe(true);
+  view.rerender(<EarnAssetPickTrigger {...props} isLeading={false} />);
+  expect(screen.queryByTestId('earn-header-pick-row')).toBeNull();
+  fireEvent.click(screen.getByRole('button', name));
   expect(onPress).toHaveBeenCalledTimes(1);
 });

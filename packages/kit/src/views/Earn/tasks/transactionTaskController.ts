@@ -61,11 +61,12 @@ export type IEarnTransactionTaskAdapter<
       onSendBlocked: () => void;
       onSubmitted: (txid: string) => boolean;
       onLateBroadcastAccepted: (txid: string) => boolean;
-      onSendObserved: () => void;
-      onConfirmationFailed: (certainty: 'beforeSend' | 'unknown') => void;
-      onConfirmationCancelled: (certainty: 'beforeSend' | 'unknown') => void;
-      onCancelledPreActionsPending: (token: string) => void;
-      onCancelledPreActionsResolvedSafe: (token: string) => void;
+      // A send is starting; false when the step is over and nothing may go out
+      onSendObserved: () => boolean;
+      // The confirmation is over: it never opened, or the user closed it. An
+      // attempt that fails on an open confirmation is onSendBlocked instead
+      onConfirmationFailed: () => void;
+      onConfirmationCancelled: () => void;
       onConfirmationSettled?: (result: 'success' | 'failed') => void;
     },
   ) => Promise<IConfirmResult>;
@@ -142,7 +143,6 @@ export function createEarnTransactionTaskController<
   const owner = leaseOwner ?? Symbol('earn-transaction-task-controller');
   let ownedAttempt: { stepId: string; attemptId: string } | undefined;
   let detachedAttempt: { stepId: string; attemptId: string } | undefined;
-  let detachedConfirmationStarted = false;
   let running = false;
   let abortController = new AbortController();
 
@@ -189,6 +189,7 @@ export function createEarnTransactionTaskController<
       current?.status.type === 'unknown'
         ? current.status.txid
         : undefined;
+    // Another hash for a send already followed: the first one stays
     if (
       current?.id === stepId &&
       current.attemptId === attemptId &&
@@ -196,7 +197,6 @@ export function createEarnTransactionTaskController<
       normalized &&
       previous !== normalized
     ) {
-      update(stepId, attemptId, { type: 'txidConflict', txid: normalized });
       return false;
     }
     if (
@@ -251,10 +251,7 @@ export function createEarnTransactionTaskController<
       status.type === 'unknown'
         ? status.txid
         : undefined;
-    if (previous && previous !== normalized) {
-      update(stepId, attemptId, { type: 'txidConflict', txid: normalized });
-      return false;
-    }
+    if (previous && previous !== normalized) return false;
     if (status.type === 'unknown' && status.txid === normalized) return true;
     return update(stepId, attemptId, {
       type: 'lateBroadcastAccepted',
@@ -262,23 +259,36 @@ export function createEarnTransactionTaskController<
     });
   };
 
+  const getAttemptStep = (stepId: string, attemptId: string) => {
+    const task = state.getTask();
+    const current = task.steps[task.currentStepIndex];
+    return current?.id === stepId && current.attemptId === attemptId
+      ? current
+      : undefined;
+  };
+  // The confirmation is over. A send that already has its hash keeps its own
+  // outcome
+  const endOpenAttempt = (
+    stepId: string,
+    attemptId: string,
+    type: 'fail' | 'cancel',
+  ) => {
+    const status = getAttemptStep(stepId, attemptId)?.status.type;
+    if (
+      status !== 'preparing' &&
+      status !== 'awaitingUser' &&
+      status !== 'sending'
+    )
+      return;
+    update(stepId, attemptId, { type });
+  };
+
   const cancel = () => {
     abortController.abort();
     try {
       const attempt = state.owns(owner) ? ownedAttempt : detachedAttempt;
       if (attempt) {
-        const step = state
-          .getTask()
-          .steps.find((item) => item.id === attempt.stepId);
-        update(attempt.stepId, attempt.attemptId, {
-          type:
-            adapter.confirmationLifecycle === 'detached' &&
-            (detachedConfirmationStarted || attempt === detachedAttempt) &&
-            (step?.status.type === 'awaitingUser' ||
-              step?.status.type === 'sending')
-              ? 'outcomeUnknown'
-              : 'cancel',
-        });
+        update(attempt.stepId, attempt.attemptId, { type: 'cancel' });
       }
     } finally {
       state.release(owner);
@@ -422,36 +432,40 @@ export function createEarnTransactionTaskController<
             if (!update(step.id, attemptId, { type: 'confirmationOpened' }))
               return;
             if (!checkCurrent()) return;
-            detachedConfirmationStarted =
-              adapter.confirmationLifecycle === 'detached';
-            const confirmationState = { closed: false, uncertain: false };
+            const confirmationState = { closed: false };
             const attemptSignal = abortController.signal;
             const confirmation = await adapter.confirm({
               ...context,
               prepared: preparation.prepared,
               onBeforeSend: () => {
+                if (!checkCurrent()) throw new OneKeyLocalError(expiredMessage);
+                // A Confirm pressed again while a send is under way is no
+                // conflict
+                update(step.id, attemptId, { type: 'sendStarted' });
                 if (
-                  !checkCurrent() ||
-                  !update(step.id, attemptId, { type: 'sendStarted' })
-                ) {
+                  getAttemptStep(step.id, attemptId)?.status.type !== 'sending'
+                )
                   throw new OneKeyLocalError(expiredMessage);
-                }
                 if (!checkCurrent()) {
-                  if (!confirmationState.uncertain)
-                    update(step.id, attemptId, { type: 'sendBlocked' });
+                  update(step.id, attemptId, { type: 'sendBlocked' });
                   throw new OneKeyLocalError(expiredMessage);
                 }
               },
               onSendBlocked: () => {
-                if (!confirmationState.uncertain)
-                  update(step.id, attemptId, { type: 'sendBlocked' });
+                withCallbackLease(() =>
+                  update(step.id, attemptId, { type: 'sendBlocked' }),
+                );
               },
               onSubmitted: (txid) =>
                 withCallbackLease(() => {
+                  const ended = getAttemptStep(step.id, attemptId)?.status.type;
                   if (
                     confirmationState.closed ||
                     attemptSignal.aborted ||
-                    !isCurrent()
+                    !isCurrent() ||
+                    // The step ended with nothing sent, as far as it knew
+                    ended === 'cancelled' ||
+                    ended === 'failed'
                   ) {
                     return recordLateBroadcast(step.id, attemptId, txid);
                   }
@@ -461,53 +475,22 @@ export function createEarnTransactionTaskController<
                 withCallbackLease(() =>
                   recordLateBroadcast(step.id, attemptId, txid),
                 ),
-              onSendObserved: () => {
-                withCallbackLease(() =>
-                  update(step.id, attemptId, { type: 'sendStarted' }),
-                );
-              },
-              onConfirmationFailed: (certainty) => {
-                confirmationState.closed = true;
-                if (certainty === 'unknown') confirmationState.uncertain = true;
+              onSendObserved: () =>
                 withCallbackLease(() => {
-                  if (
-                    certainty === 'beforeSend' &&
-                    state.getTask().steps.find((item) => item.id === step.id)
-                      ?.status.type === 'sending'
-                  )
-                    update(step.id, attemptId, { type: 'sendBlocked' });
-                  update(step.id, attemptId, {
-                    type:
-                      certainty === 'beforeSend' ? 'fail' : 'outcomeUnknown',
-                  });
-                });
-              },
-              onConfirmationCancelled: (certainty) => {
+                  update(step.id, attemptId, { type: 'sendStarted' });
+                  const current = getAttemptStep(step.id, attemptId);
+                  return current?.status.type === 'sending';
+                }),
+              onConfirmationFailed: () => {
                 confirmationState.closed = true;
-                if (certainty === 'unknown') confirmationState.uncertain = true;
                 withCallbackLease(() =>
-                  update(step.id, attemptId, {
-                    type:
-                      certainty === 'beforeSend' ? 'cancel' : 'outcomeUnknown',
-                  }),
+                  endOpenAttempt(step.id, attemptId, 'fail'),
                 );
               },
-              onCancelledPreActionsPending: (token) => {
+              onConfirmationCancelled: () => {
                 confirmationState.closed = true;
-                confirmationState.uncertain = true;
                 withCallbackLease(() =>
-                  update(step.id, attemptId, {
-                    type: 'preActionsOutcomeUnknown',
-                    resolutionToken: token,
-                  }),
-                );
-              },
-              onCancelledPreActionsResolvedSafe: (token) => {
-                withCallbackLease(() =>
-                  update(step.id, attemptId, {
-                    type: 'preActionsResolvedSafe',
-                    resolutionToken: token,
-                  }),
+                  endOpenAttempt(step.id, attemptId, 'cancel'),
                 );
               },
             });
@@ -557,7 +540,6 @@ export function createEarnTransactionTaskController<
     } finally {
       running = false;
       ownedAttempt = undefined;
-      detachedConfirmationStarted = false;
       if (!borrowedLease) state.release(owner);
     }
   };
@@ -567,7 +549,6 @@ export function createEarnTransactionTaskController<
     const task = state.getTask();
     const step = task.steps[task.currentStepIndex];
     if (!step?.attemptId) return;
-    if (step.status.type === 'unknown' && !step.status.txid) return;
     if (
       step.status.type !== 'unknown' &&
       step.status.type !== 'confirming' &&

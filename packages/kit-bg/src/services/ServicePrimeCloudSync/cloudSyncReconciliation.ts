@@ -1127,6 +1127,7 @@ export async function runReconciliationApply({
   read,
   readWallets,
   onReceipt,
+  onTiming,
 }: {
   response: ICloudSyncCheckServerStatusResult;
   signal: AbortSignal;
@@ -1159,6 +1160,10 @@ export async function runReconciliationApply({
   onReceipt: (
     receipt: Awaited<ReturnType<typeof readReconciliationApplyProgress>>,
   ) => void | Promise<void>;
+  onTiming?: (timing: {
+    dbWriteDurationMs?: number;
+    sceneSyncDurationMs?: number;
+  }) => void;
 }) {
   const operationIsCurrent = () => isCurrent() && !signal.aborted;
   if (!isCurrent() || signal.aborted)
@@ -1195,6 +1200,7 @@ export async function runReconciliationApply({
         onWalletNameHistoryDeferred,
         tieState,
         tieOrigin: walletCheckOrigin(),
+        onTiming,
       });
   }
   if (!isCurrent() || signal.aborted)
@@ -1215,6 +1221,7 @@ export async function runReconciliationApply({
       serverPwdHash: response.pwdHash,
       isCurrent: operationIsCurrent,
       tieState,
+      onTiming,
     });
   const accountIssues = await readIssues();
   const issues =

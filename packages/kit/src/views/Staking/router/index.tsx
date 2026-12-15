@@ -162,7 +162,7 @@ const EarnTokenSelectModal = LazyLoad(
     ),
 );
 
-export const StakingModalRouter: IModalFlowNavigatorConfig<
+const stakingModalRoutes: IModalFlowNavigatorConfig<
   EModalStakingRoutes | EModalAssetDetailRoutes,
   IModalStakingParamList & IModalAssetDetailsParamList
 >[] = [
@@ -206,7 +206,7 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     name: EModalStakingRoutes.EarnLoanRouter,
     component: EarnLoanRouter,
     // The Earn window's frame: wide with the markets beside the form, the
-    // usual width for one column and the done view, 640 high either way
+    // usual width for one column and the done view, 700 high either way
     options: ({ route }) =>
       getEarnLoanModalSize(
         route.params as
@@ -218,8 +218,9 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     name: EModalStakingRoutes.EarnPayWithTokenSelect,
     component: EarnPayWithTokenSelect,
     // It covers the deposit form it opens over: it opens as a modal over a
-    // page does, and the form under it stays still (no grow, no peek)
-    stackBackdrop: 'shared',
+    // page does, the form under it still (no grow, no peek) and dimmed, as
+    // under any window over it
+    stackBackdrop: 'separate',
     // Declared on the route, as Swap's picker does: the navigator grows a
     // modal out of the one under it only when it knows the size as it
     // opens. The size goes here, as the navigator sets it over the options.
@@ -331,3 +332,13 @@ export const StakingModalRouter: IModalFlowNavigatorConfig<
     IModalStakingParamList & IModalAssetDetailsParamList
   >[]),
 ];
+
+// Every DeFi window dims under whatever opens over it: its own pickers, the
+// wallet's confirmation, Swap, Receive, the account selector. Said here once
+// for the windows, rather than by each modal that may open over one, where
+// the next one is always forgotten (QA 086: the confirmation over an Earn
+// window had no backdrop of its own)
+export const StakingModalRouter = stakingModalRoutes.map((route) => ({
+  ...route,
+  dimsWhenCovered: route.dimsWhenCovered ?? true,
+}));

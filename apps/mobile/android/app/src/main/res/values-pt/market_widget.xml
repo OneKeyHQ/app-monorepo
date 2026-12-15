@@ -33,4 +33,5 @@
     <string name="market_widget_market_closed">Fechado</string>
     <string name="market_widget_stock_chart">Gráfico</string>
     <string name="market_widget_asset">Ativo</string>
+    <string name="market_widget_refresh">Atualizar</string>
 </resources>

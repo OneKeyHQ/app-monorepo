@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useCallback, useMemo } from 'react';
 
 import { isEmpty } from 'lodash';
@@ -24,6 +25,7 @@ import type {
 import {
   EARN_FULL_WIDTH_BUTTONS,
   EARN_HALF_BUTTON,
+  EarnFormFooter,
 } from '../../../components/EarnFormFooter';
 import { EarnActionIcon } from '../../../components/ProtocolDetails/EarnActionIcon';
 import { EarnText } from '../../../components/ProtocolDetails/EarnText';
@@ -206,67 +208,51 @@ export function SpecialManageContent({
     intl,
   ]);
 
-  // Footer for modal context
-  const footerContent = useMemo(() => {
-    if (!isInModalContext) return null;
-
-    if (effectiveButtonConfig.footer) {
-      return effectiveButtonConfig.footer;
-    }
-
-    if (isSingleButton && primaryButton) {
-      return (
+  // Footer for modal context: the Earn forms' own, so the buttons stand under
+  // the form's column in a wide window as every other form's do, rather than
+  // across the offers beside it (QA 104)
+  let modalFooter: ReactNode = null;
+  if (isInModalContext && effectiveButtonConfig.footer) {
+    modalFooter = <Page.Footer>{effectiveButtonConfig.footer}</Page.Footer>;
+  } else if (isInModalContext && primaryButton) {
+    modalFooter = (
+      <EarnFormFooter
+        isInModalContext
+        confirmText={primaryButton.text}
+        confirmButtonProps={{
+          onPress: primaryButton.onPress,
+          disabled: primaryButton.disabled,
+          loading: primaryButton.loading,
+        }}
+        secondaryAction={
+          !isSingleButton && secondaryButton
+            ? {
+                label: secondaryButton.text,
+                onPress: secondaryButton.onPress,
+                disabled: secondaryButton.disabled,
+                loading: secondaryButton.loading,
+              }
+            : undefined
+        }
+      />
+    );
+  } else if (isInModalContext && !isSingleButton && secondaryButton) {
+    // Only the second way: its own button, the footer's full width
+    modalFooter = (
+      <Page.Footer>
         <Page.FooterActions
-          onConfirmText={primaryButton.text}
+          onCancelText={secondaryButton.text}
           buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-          confirmButtonProps={{
+          cancelButtonProps={{
             ...EARN_HALF_BUTTON,
-            onPress: primaryButton.onPress,
-            disabled: primaryButton.disabled,
-            loading: primaryButton.loading,
+            onPress: secondaryButton.onPress,
+            disabled: secondaryButton.disabled,
+            loading: secondaryButton.loading,
           }}
         />
-      );
-    }
-
-    if (!isSingleButton) {
-      return (
-        <Page.FooterActions
-          onCancelText={secondaryButton?.text}
-          onConfirmText={primaryButton?.text}
-          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
-          cancelButtonProps={
-            secondaryButton
-              ? {
-                  ...EARN_HALF_BUTTON,
-                  onPress: secondaryButton.onPress,
-                  disabled: secondaryButton.disabled,
-                  loading: secondaryButton.loading,
-                }
-              : undefined
-          }
-          confirmButtonProps={
-            primaryButton
-              ? {
-                  ...EARN_HALF_BUTTON,
-                  onPress: primaryButton.onPress,
-                  disabled: primaryButton.disabled,
-                  loading: primaryButton.loading,
-                }
-              : undefined
-          }
-        />
-      );
-    }
-
-    return null;
-  }, [
-    isInModalContext,
-    isSingleButton,
-    primaryButton,
-    secondaryButton,
-    effectiveButtonConfig.footer,
-  ]);
+      </Page.Footer>
+    );
+  }
 
   return (
     <>
@@ -385,7 +371,7 @@ export function SpecialManageContent({
       </YStack>
 
       {/* Footer - in modal */}
-      {footerContent ? <Page.Footer>{footerContent}</Page.Footer> : null}
+      {modalFooter}
     </>
   );
 }

@@ -58,6 +58,15 @@ export type IModalNavigationOptions = IStackNavigationOptions & {
    * `disableEnterScaleAnimation`.
    */
   stackBackdrop?: 'shared' | 'separate';
+  /**
+   * Web-only, wide windows. Whatever modal opens over this one opens as a
+   * modal over a page does and dims it, as `stackBackdrop: 'separate'` asks
+   * for itself. Said once by the window under, so a modal that may open over
+   * it (a picker, a confirmation, another feature's window) needs no flag of
+   * its own; a modal that sets its own `stackBackdrop` keeps it. Hoisted to
+   * the whole inner stack, like `disableEnterScaleAnimation`.
+   */
+  dimsWhenCovered?: boolean;
 };
 
 export type IModalNavigationEventMap = {

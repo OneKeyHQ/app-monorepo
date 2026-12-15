@@ -7,6 +7,7 @@ import {
 import {
   buildManagePageApproveInfo,
   buildManagePageRequestKey,
+  isSupplyClosedForNoneHeld,
   resolveManagePageWithdrawApprove,
   shouldBlockManagePageAction,
 } from './useManagePage.utils';
@@ -186,5 +187,56 @@ describe('manage-page receipt withdrawal approval', () => {
         loadDetail: jest.fn().mockRejectedValue(new Error('unavailable')),
       }),
     ).rejects.toThrow('unavailable');
+  });
+});
+
+describe('a supply closed while none of the token is held', () => {
+  const supplyPage = (disabled: boolean, balance?: string) =>
+    ({
+      supply: {
+        type: 'supply',
+        disabled,
+        text: { text: 'Supply' },
+        data: balance === undefined ? undefined : { balance },
+      },
+    }) as IEarnManagePageResponse;
+
+  it('reads a supply closed with none held as needing the token', () => {
+    expect(
+      isSupplyClosedForNoneHeld({
+        managePageData: supplyPage(true, '0'),
+        type: EManagePositionType.Supply,
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps one closed with some held, or naming no balance, closed', () => {
+    expect(
+      isSupplyClosedForNoneHeld({
+        managePageData: supplyPage(true, '0.5'),
+        type: EManagePositionType.Supply,
+      }),
+    ).toBe(false);
+    expect(
+      isSupplyClosedForNoneHeld({
+        managePageData: supplyPage(true),
+        type: EManagePositionType.Supply,
+      }),
+    ).toBe(false);
+  });
+
+  it('leaves an open supply and the borrow side alone', () => {
+    expect(
+      isSupplyClosedForNoneHeld({
+        managePageData: supplyPage(false, '0'),
+        type: EManagePositionType.Supply,
+      }),
+    ).toBe(false);
+    expect(
+      isSupplyClosedForNoneHeld({
+        managePageData: supplyPage(true, '0'),
+        type: EManagePositionType.Borrow,
+      }),
+    ).toBe(false);
   });
 });

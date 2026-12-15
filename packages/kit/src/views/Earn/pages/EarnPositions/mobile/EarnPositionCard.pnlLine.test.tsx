@@ -103,11 +103,15 @@ function positionOf({
   provider = 'morpho',
   totalReward,
   pnl,
+  netPnl,
+  netPnlFiatValue,
 }: {
   groupId?: string;
   provider?: string;
   totalReward?: string;
   pnl?: IEarnPortfolioPosition['earn']['pnl'];
+  netPnl?: string;
+  netPnlFiatValue?: string;
 }) {
   return {
     networkId: 'evm--8453',
@@ -124,6 +128,10 @@ function positionOf({
               },
             }
           : {}),
+        ...(netPnl === undefined ? {} : { netPnl: { text: netPnl } }),
+        ...(netPnlFiatValue === undefined
+          ? {}
+          : { netPnlFiatValue: { text: netPnlFiatValue } }),
       },
       pnl,
     },
@@ -221,6 +229,55 @@ describe('before Total earned has an answer (state A)', () => {
       expect(screen.getByText(text).dataset.color).toBe(color);
     },
   );
+});
+
+// QA 111: a Pendle PT with no cost basis read "-- --" beside its value
+describe("the server's own PnL texts", () => {
+  it('shows nothing for its dashes, where it has no figure', () => {
+    const { container } = render(
+      <PositionPnlLine
+        position={positionOf({
+          provider: 'pendle',
+          netPnl: '--',
+          netPnlFiatValue: '--',
+        })}
+      />,
+    );
+    expect(container.textContent).toBe('');
+  });
+
+  it('keeps the one that says something', () => {
+    const { container } = render(
+      <PositionPnlLine
+        position={positionOf({
+          provider: 'pendle',
+          netPnl: '(+0.86%)',
+          netPnlFiatValue: '--',
+        })}
+      />,
+    );
+    expect(container.textContent).toBe('(+0.86%)');
+  });
+
+  it('shows both when both are figures', () => {
+    const { container } = render(
+      <PositionPnlLine
+        position={positionOf({
+          provider: 'pendle',
+          netPnl: '(+0.86%)',
+          netPnlFiatValue: '+$0.01',
+        })}
+      />,
+    );
+    expect(container.textContent).toBe('+$0.01(+0.86%)');
+  });
+
+  it("shows no Total earned line for the server's dashes", () => {
+    const { container } = render(
+      <PositionPnlLine position={positionOf({ totalReward: '--' })} />,
+    );
+    expect(container.textContent).toBe('');
+  });
 });
 
 describe('once My portfolio has the answer (state B)', () => {
