@@ -163,6 +163,15 @@ describe('useSwapTokenContractLookup', () => {
     ]);
   });
 
+  it('reports nothing when the selector closed while the lookup ran', async () => {
+    const pending = holdLookups();
+    const { result, unmount } = renderLookup(contract);
+    await settle(() => void result.current.lookUp(aptos));
+    unmount();
+    await settle(() => pending[0].reject(new OneKeyLocalError('failed')));
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
   it('goes back to the suggestion when the answer belongs to another owner', async () => {
     const pending = holdLookups();
     const { result } = renderLookup(contract, () => Promise.resolve(false));

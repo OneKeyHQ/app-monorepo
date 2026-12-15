@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -118,6 +118,14 @@ export function useSwapTokenContractLookup({
   }
   const byNetworkId =
     lookups.key === lookupKey ? lookups.byNetworkId : NO_LOOKUPS;
+  // A selector closed while a lookup runs has no place for its answer, and
+  // the toast of its failure would show on the screen after it.
+  useEffect(
+    () => () => {
+      requestsRef.current.idByNetworkId = {};
+    },
+    [],
+  );
 
   const lookUp = useCallback(
     async (networkId: string) => {
