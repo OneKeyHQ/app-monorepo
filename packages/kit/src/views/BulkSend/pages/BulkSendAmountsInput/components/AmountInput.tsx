@@ -27,6 +27,7 @@ import {
   type IAmountInputError,
 } from '@onekeyhq/shared/types/bulkSend';
 
+import { useBulkSendAmountKeypadField } from '../../../components/BulkSendAmountKeypad/bulkSendAmountKeypadStore';
 import { BulkSendTestIDs } from '../../../testIDs';
 import {
   filterNumericInput,
@@ -158,6 +159,13 @@ export function SpecifiedAmountInput() {
   }, [amountInputValues.specifiedAmount, tokenDetails?.price]);
   const hasSpecifiedAmountError =
     !isMaxMode && !!amountInputErrors.specifiedAmount;
+  const amountKeypadField = useBulkSendAmountKeypadField({
+    id: 'specified',
+    value: amountInputValues.specifiedAmount,
+    onChange: handleChange,
+    maxDecimals: tokenInfo.decimals,
+    disabled: isMaxMode,
+  });
 
   return (
     <YStack gap="$1.5" w="100%">
@@ -176,6 +184,7 @@ export function SpecifiedAmountInput() {
           loading: isLoading,
           autoFocus: !isInPreviewMode && !isMaxMode,
           readonly: isMaxMode,
+          ...amountKeypadField,
         }}
         valueProps={{
           value: isMaxMode ? '-' : fiatValue,
@@ -409,6 +418,18 @@ export function RangeAmountInput() {
     error: hasError,
   });
 
+  const minKeypadField = useBulkSendAmountKeypadField({
+    id: 'range-min',
+    value: localMin,
+    onChange: handleMinChange,
+    maxDecimals: tokenInfo.decimals,
+  });
+  const maxKeypadField = useBulkSendAmountKeypadField({
+    id: 'range-max',
+    value: localMax,
+    onChange: handleMaxChange,
+    maxDecimals: tokenInfo.decimals,
+  });
   return (
     <YStack gap="$1.5" w="100%">
       <XStack gap="$2" alignItems="center" w="100%">
@@ -422,6 +443,7 @@ export function RangeAmountInput() {
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
             <Input
               testID={BulkSendTestIDs.rangeMinInput}
+              {...minKeypadField}
               flex={1}
               value={localMin}
               onChangeText={handleMinChange}
@@ -472,6 +494,7 @@ export function RangeAmountInput() {
           <XStack alignItems="center" px="$3.5" pt="$2.5" pb="$1">
             <Input
               testID={BulkSendTestIDs.rangeMaxInput}
+              {...maxKeypadField}
               flex={1}
               value={localMax}
               onChangeText={handleMaxChange}
