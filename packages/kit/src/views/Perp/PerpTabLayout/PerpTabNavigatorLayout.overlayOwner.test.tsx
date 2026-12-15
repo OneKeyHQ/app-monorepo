@@ -83,14 +83,25 @@ jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     InPagePaneContext: React.createContext(undefined),
-    XStack: Box,
     YStack: Box,
     useIsInPageTwoColumn: () => mockIsTwoColumn,
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useScrollContentTabBarOffset: () => 0,
   };
 });
-jest.mock('react-native', () => ({ StyleSheet: { hairlineWidth: 1 } }));
+jest.mock('react-native', () => ({
+  StyleSheet: { hairlineWidth: 1, create: (styles: object) => styles },
+  useWindowDimensions: () => ({ width: 1200, height: 800 }),
+}));
+jest.mock('react-native-reanimated', () => ({
+  __esModule: true,
+  default: {
+    View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  },
+}));
+jest.mock('../../../components/InPageTwoColumn/useColumnPush', () => ({
+  useColumnPush: () => ({ isRightWide: false }),
+}));
 // The chart page renders a <Page>, which brings in a page-overlay owner.
 jest.mock('../pages/MobilePerpMarketRoute', () => ({
   MobilePerpMarketRoute: () => {

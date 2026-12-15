@@ -13,6 +13,7 @@ import { YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
+import { useColumnPush } from '../../../components/InPageTwoColumn/useColumnPush';
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 
 import {
@@ -29,7 +30,6 @@ import {
   MarketSideListContext,
   MarketTwoColumnContext,
 } from './MarketTwoColumnContext';
-import { useListPush } from './useListPush';
 
 import type { IMarketShownScreen } from './marketTabLayoutState';
 import type { NavigationProp } from '@react-navigation/core';
@@ -145,11 +145,15 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   );
 
   const listWidth = getMarketSideListWidth(windowWidth);
-  const { isDetailWide, pushStyle, handleDetailLayout } = useListPush({
-    isTwoColumnDetail,
+  const {
+    isRightWide: isDetailWide,
+    pushStyle,
+    handleRightLayout,
+  } = useColumnPush({
+    isTwoColumn: isTwoColumnDetail,
     isFullscreen,
     isChartFullscreen,
-    listWidth,
+    leftWidth: listWidth,
     windowWidth,
   });
   const twoColumnContext = useMemo(
@@ -197,7 +201,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
           width={detailWidth}
           flexShrink={0}
           opacity={isSwitchingColumns ? 0 : 1}
-          onLayout={handleDetailLayout}
+          onLayout={handleRightLayout}
         >
           <MarketTwoColumnContext.Provider value={twoColumnContext}>
             {children}

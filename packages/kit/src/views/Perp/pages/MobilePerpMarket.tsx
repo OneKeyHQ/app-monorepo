@@ -439,6 +439,7 @@ function MobilePerpCandlesStatic({
 
 function MobilePerpMarket({
   inPageHeaderGeometry,
+  columnWidth,
 }: IMobilePerpMarketPageProps) {
   const route = useAppRoute<
     IModalPerpParamList,
@@ -470,6 +471,7 @@ function MobilePerpMarket({
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
   >({});
   const effectivePageWidth = useMemo(() => {
+    if (columnWidth) return columnWidth;
     if (containerWidth > 0) {
       return containerWidth;
     }
@@ -477,7 +479,7 @@ function MobilePerpMarket({
       return pageWidth;
     }
     return Dimensions.get('window').width;
-  }, [containerWidth, pageWidth]);
+  }, [columnWidth, containerWidth, pageWidth]);
   const initialPagerContentOffsetRef = useRef({
     x: effectivePageWidth * MOBILE_PERP_MARKET_TAB_INDEX_MAP[initialTab],
     y: 0,

@@ -1,93 +1,81 @@
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
-import { getPerpTwoColumnLayout } from './perpTabLayoutState';
+import {
+  getPerpTwoColumnLayout,
+  isPerpTabBarHidden,
+} from './perpTabLayoutState';
 
 const base = {
   isTwoColumn: true,
   hasVisitedTab: true,
-  isTabFocused: true,
   topRouteName: ETabRoutes.Perp as string,
-  isFullscreen: false,
 };
 
 describe('getPerpTwoColumnLayout', () => {
   it('does not mount the chart before the tab is first opened', () => {
-    expect(
-      getPerpTwoColumnLayout({ ...base, hasVisitedTab: false }).mountChart,
-    ).toBe(false);
-  });
-
-  it('shows the chart beside the Perps home', () => {
-    expect(getPerpTwoColumnLayout(base)).toEqual({
-      mountChart: true,
-      showChart: true,
-      showLeft: true,
-      hideTabBar: false,
+    expect(getPerpTwoColumnLayout({ ...base, hasVisitedTab: false })).toEqual({
+      mountChart: false,
+      showChart: false,
     });
   });
 
-  it('shows the chart beside the simple market page', () => {
+  it.each([ETabRoutes.Perp, EModalPerpRoutes.MobilePerpSimpleMarket])(
+    'shows the chart beside %s',
+    (topRouteName) => {
+      expect(getPerpTwoColumnLayout({ ...base, topRouteName })).toEqual({
+        mountChart: true,
+        showChart: true,
+      });
+    },
+  );
+
+  it('keeps the chart mounted but hidden over other pages', () => {
     expect(
       getPerpTwoColumnLayout({
         ...base,
-        topRouteName: EModalPerpRoutes.MobilePerpSimpleMarket,
-      }).showChart,
-    ).toBe(true);
+        topRouteName: EModalPerpRoutes.MobilePortfolioPage,
+      }),
+    ).toEqual({ mountChart: true, showChart: false });
   });
 
-  it('keeps the chart mounted but hidden over other pages', () => {
-    const layout = getPerpTwoColumnLayout({
-      ...base,
-      topRouteName: EModalPerpRoutes.MobilePortfolioPage,
+  it('is a single column outside the two-column window', () => {
+    expect(getPerpTwoColumnLayout({ ...base, isTwoColumn: false })).toEqual({
+      mountChart: false,
+      showChart: false,
     });
-    expect(layout.showChart).toBe(false);
-    expect(layout.mountChart).toBe(true);
-    expect(layout.showLeft).toBe(true);
+  });
+});
+
+describe('isPerpTabBarHidden', () => {
+  const page = {
+    isTabFocused: true,
+    topRouteName: ETabRoutes.Perp as string,
+    isChartWide: false,
+  };
+
+  it('keeps the tab bar under the Perps home and its chart', () => {
+    expect(isPerpTabBarHidden(page)).toBe(false);
   });
 
-  it('hides the left column and the tab bar in fullscreen', () => {
-    expect(getPerpTwoColumnLayout({ ...base, isFullscreen: true })).toEqual({
-      mountChart: true,
-      showChart: true,
-      showLeft: false,
-      hideTabBar: true,
-    });
+  it('hides the tab bar while the chart has the window', () => {
+    expect(isPerpTabBarHidden({ ...page, isChartWide: true })).toBe(true);
   });
 
   it.each([
     EModalPerpRoutes.MobilePerpSimpleMarket,
     EModalPerpRoutes.MobilePerpSimpleOrder,
-  ])('clears the tab bar off the buttons of %s, also in portrait', (name) => {
-    const page = { ...base, topRouteName: name };
-    expect(getPerpTwoColumnLayout(page).hideTabBar).toBe(true);
-    expect(
-      getPerpTwoColumnLayout({ ...page, isTwoColumn: false }).hideTabBar,
-    ).toBe(true);
-    expect(
-      getPerpTwoColumnLayout({ ...page, isTabFocused: false }).hideTabBar,
-    ).toBe(false);
+  ])('clears the tab bar off the buttons of %s', (topRouteName) => {
+    expect(isPerpTabBarHidden({ ...page, topRouteName })).toBe(true);
   });
 
-  it('keeps the tab bar when fullscreen but another tab is focused', () => {
+  it('leaves the tab bar alone while another tab is focused', () => {
     expect(
-      getPerpTwoColumnLayout({
-        ...base,
-        isFullscreen: true,
+      isPerpTabBarHidden({
         isTabFocused: false,
-      }).hideTabBar,
+        topRouteName: EModalPerpRoutes.MobilePerpSimpleOrder,
+        isChartWide: true,
+      }),
     ).toBe(false);
-  });
-
-  it('is a single column outside the two-column window', () => {
-    const layout = getPerpTwoColumnLayout({
-      ...base,
-      isTwoColumn: false,
-      isFullscreen: true,
-    });
-    expect(layout.mountChart).toBe(false);
-    expect(layout.showChart).toBe(false);
-    expect(layout.showLeft).toBe(true);
-    expect(layout.hideTabBar).toBe(false);
   });
 });

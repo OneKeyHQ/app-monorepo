@@ -24,31 +24,31 @@ const ROUTES_WITHOUT_TAB_BAR = new Set<string>([
 export function getPerpTwoColumnLayout({
   isTwoColumn,
   hasVisitedTab,
-  isTabFocused,
   topRouteName,
-  isFullscreen,
 }: {
   isTwoColumn: boolean;
   hasVisitedTab: boolean;
-  isTabFocused: boolean;
   topRouteName: string;
-  isFullscreen: boolean;
-}): {
-  mountChart: boolean;
-  showChart: boolean;
-  showLeft: boolean;
-  hideTabBar: boolean;
-} {
+}): { mountChart: boolean; showChart: boolean } {
   // The Perps tab is rendered at launch; its chart only loads once the user
   // has opened the tab.
   const mountChart = isTwoColumn && hasVisitedTab;
-  const showChart = mountChart && ROUTES_BESIDE_CHART.has(topRouteName);
-  const fullscreen = showChart && isFullscreen;
   return {
     mountChart,
-    showChart,
-    showLeft: !fullscreen,
-    hideTabBar:
-      isTabFocused && (fullscreen || ROUTES_WITHOUT_TAB_BAR.has(topRouteName)),
+    showChart: mountChart && ROUTES_BESIDE_CHART.has(topRouteName),
   };
+}
+
+export function isPerpTabBarHidden({
+  isTabFocused,
+  topRouteName,
+  isChartWide,
+}: {
+  isTabFocused: boolean;
+  topRouteName: string;
+  isChartWide: boolean;
+}): boolean {
+  return (
+    isTabFocused && (isChartWide || ROUTES_WITHOUT_TAB_BAR.has(topRouteName))
+  );
 }

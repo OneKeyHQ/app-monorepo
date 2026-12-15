@@ -5,9 +5,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { MobilePerpMarketRoute } from './MobilePerpMarketRoute';
 
+import type { IMobilePerpMarketPageProps } from './MobilePerpMarketRoute';
+
 const mockPop = jest.fn();
-let resolveDetail: (module: { default: ComponentType }) => void;
-const mockPendingDetail = new Promise<{ default: ComponentType }>((resolve) => {
+type IDetailModule = { default: ComponentType<IMobilePerpMarketPageProps> };
+let resolveDetail: (module: IDetailModule) => void;
+const mockPendingDetail = new Promise<IDetailModule>((resolve) => {
   resolveDetail = resolve;
 });
 
@@ -62,9 +65,23 @@ it('keeps the same working back button as the lazy route body loads', async () =
   expect(screen.getByText('Loading')).toBeTruthy();
   const back = screen.getByRole('button', { name: 'Back' });
   fireEvent.click(back);
-  resolveDetail({ default: () => <div>Market detail</div> });
+  resolveDetail({
+    default: ({ columnWidth }) => (
+      <div>
+        <div>Market detail</div>
+        {columnWidth ? <div>{`${columnWidth} wide`}</div> : null}
+      </div>
+    ),
+  });
   await screen.findByText('Market detail');
   expect(screen.getByRole('button', { name: 'Back' })).toBe(back);
   fireEvent.click(back);
   expect(mockPop).toHaveBeenCalledTimes(2);
+});
+
+it('tells the page how wide its column is', async () => {
+  const { rerender } = render(<MobilePerpMarketRoute columnWidth={600} />);
+  await screen.findByText('600 wide');
+  rerender(<MobilePerpMarketRoute columnWidth={1200} />);
+  expect(screen.getByText('1200 wide')).toBeTruthy();
 });

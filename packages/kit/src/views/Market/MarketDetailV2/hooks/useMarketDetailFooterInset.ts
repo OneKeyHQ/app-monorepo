@@ -1,11 +1,9 @@
-import { useRef } from 'react';
-
 import {
   usePageFooterSafeAreaBottom,
   usePageFooterTabBarHeight,
   useSafeAreaInsets,
-  useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
+import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 
 import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
 
@@ -13,16 +11,10 @@ import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext
 const TAB_BAR_GAP = 12;
 
 // On iPad the tab bar stays under a detail that sits beside the market list,
-// and is hidden while the detail is full screen. The bar only starts to slide,
-// and reports its height again, after the columns have changed. Its last height
-// lets the page take its final size with them instead of once more on the way.
+// and is hidden while the detail is full screen.
 export function useMarketDetailTabBarSpace() {
   const { isListShown } = useMarketTwoColumn();
-  const { bottom } = useSafeAreaInsets();
-  const measuredHeight = useScrollContentTabBarOffset();
-  const lastHeightRef = useRef(0);
-  if (measuredHeight) lastHeightRef.current = measuredHeight;
-  return isListShown ? lastHeightRef.current || bottom : 0;
+  return useInPageTabBarSpace(isListShown);
 }
 
 // The footer's placeholder can render before a one-column detail has hidden

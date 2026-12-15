@@ -13,15 +13,15 @@ import type { LayoutChangeEvent } from 'react-native';
 import type { FrameInfo } from 'react-native-reanimated';
 
 const PUSH_DURATION_MS = 400;
-// Starts slowly: the first frames are when the detail takes its new width.
+// Starts slowly: the first frames are when the right column widens.
 const PUSH_EASING = Easing.bezierFn(0.4, 0, 0.2, 1);
-// Laying out the detail and redrawing its chart can hold up a few frames. The
-// columns then wait and go on from where they were: a clock-driven animation
-// would skip that stretch and appear to snap open.
+// Laying out the right column and redrawing its chart can hold up a few
+// frames. The columns then wait and go on from where they were: a clock-driven
+// animation would skip that stretch and appear to snap open.
 const MAX_FRAME_MS = 20;
-// The share of the list still off the window when the detail takes its half
-// width again: late enough for no gap to show on its right, early enough for
-// its right-hand buttons to come in with the movement.
+// The share of the left column still off the window when the right one takes
+// its half width again: late enough for no gap to show on its right, early
+// enough for its right-hand buttons to come in with the movement.
 const SETTLING_AT = 0.1;
 
 type IPushTarget = 0 | 1;
@@ -32,34 +32,36 @@ type IPushMotion = {
   elapsed: number;
 };
 
-// The detail's full screen button pushes the list off the window and lets it
-// back in by moving both columns together. Only the offset changes per frame.
-// The detail is laid out once, before it moves in or as it settles: resizing
-// it on the way would lay out the page and redraw its chart on every frame.
-export function useListPush({
-  isTwoColumnDetail,
+// The right column's full screen button pushes the left one off the window and
+// lets it back in by moving both together. Only the offset changes per frame.
+// The right column is laid out once, before it moves in or as it settles:
+// resizing it on the way would lay out its page and redraw its chart on every
+// frame.
+export function useColumnPush({
+  isTwoColumn,
   isFullscreen,
-  isChartFullscreen,
-  listWidth,
+  isChartFullscreen = false,
+  leftWidth,
   windowWidth,
 }: {
-  isTwoColumnDetail: boolean;
+  isTwoColumn: boolean;
   isFullscreen: boolean;
-  isChartFullscreen: boolean;
-  listWidth: number;
+  // The chart's own full screen covers the window, so nothing slides under it.
+  isChartFullscreen?: boolean;
+  leftWidth: number;
   windowWidth: number;
 }) {
-  // 0: the list is beside the detail. 1: it is off the window.
+  // 0: the left column is beside the right one. 1: it is off the window.
   const pushed = useSharedValue(0);
   const motion = useSharedValue<IPushMotion | undefined>(undefined);
   const motionIdRef = useRef(0);
   const targetRef = useRef<IPushTarget>(0);
-  const detailWidthRef = useRef(0);
+  const rightWidthRef = useRef(0);
   const wasChartFullscreenRef = useRef(isChartFullscreen);
   const setFrameActiveRef = useRef<(isActive: boolean) => void>(undefined);
   const [isHeldWide, setIsHeldWide] = useState(false);
   const isReducedMotion = useReducedMotion();
-  const isListHidden = isFullscreen || isChartFullscreen;
+  const isLeftHidden = isFullscreen || isChartFullscreen;
 
   // Both reports come from the UI thread and may arrive after the columns
   // were sent the other way.
@@ -116,53 +118,51 @@ export function useListPush({
   );
 
   useLayoutEffect(() => {
-    // The chart's own full screen covers the window, so nothing slides under
-    // it.
     const isAnimated =
-      isTwoColumnDetail &&
+      isTwoColumn &&
       !isReducedMotion &&
       wasChartFullscreenRef.current === isChartFullscreen;
     wasChartFullscreenRef.current = isChartFullscreen;
-    if (!isTwoColumnDetail || !isListHidden) {
+    if (!isTwoColumn || !isLeftHidden) {
       const isSlidingBack = isAnimated && targetRef.current === 1;
       moveTo(0, isAnimated);
       if (!isSlidingBack) setIsHeldWide(false);
       return;
     }
     if (isFullscreen) setIsHeldWide(true);
-    // Otherwise the push starts from handleDetailLayout.
-    if (!isAnimated || detailWidthRef.current >= windowWidth) {
+    // Otherwise the push starts from handleRightLayout.
+    if (!isAnimated || rightWidthRef.current >= windowWidth) {
       moveTo(1, isAnimated);
     }
   }, [
     isChartFullscreen,
     isFullscreen,
-    isListHidden,
+    isLeftHidden,
     isReducedMotion,
-    isTwoColumnDetail,
+    isTwoColumn,
     moveTo,
     windowWidth,
   ]);
 
-  const handleDetailLayout = useCallback(
+  const handleRightLayout = useCallback(
     ({ nativeEvent }: LayoutChangeEvent) => {
       const { width } = nativeEvent.layout;
-      detailWidthRef.current = width;
-      if (isTwoColumnDetail && isListHidden && width >= windowWidth) {
+      rightWidthRef.current = width;
+      if (isTwoColumn && isLeftHidden && width >= windowWidth) {
         moveTo(1, true);
       }
     },
-    [isListHidden, isTwoColumnDetail, moveTo, windowWidth],
+    [isLeftHidden, isTwoColumn, moveTo, windowWidth],
   );
 
   const pushStyle = useAnimatedStyle(
-    () => ({ transform: [{ translateX: -pushed.value * listWidth }] }),
-    [listWidth],
+    () => ({ transform: [{ translateX: -pushed.value * leftWidth }] }),
+    [leftWidth],
   );
 
   return {
-    isDetailWide: isListHidden || isHeldWide,
+    isRightWide: isLeftHidden || isHeldWide,
     pushStyle,
-    handleDetailLayout,
+    handleRightLayout,
   };
 }
