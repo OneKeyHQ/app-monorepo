@@ -85,4 +85,21 @@ describe('Perps split storage on web/desktop/extension', () => {
       )?.data.coin,
     ).toBe('@107');
   });
+
+  it('removes cleared records from IndexedDB before a restart', async () => {
+    const storage = createMemoryStorage(null);
+    const { entity: first, flush } = createSession(storage);
+    await first.setTradingUniverse({
+      universes: [[{ name: 'BTC' } as never]],
+      marginTablesMapList: [],
+    });
+    expect(await flush()).toBe(true);
+
+    await first.clearRawData();
+    // Restart at once: nothing queued behind the store's debounce survives.
+    __resetWebUiSnapshotStoreForTests();
+    const { entity: second } = createSession(storage);
+
+    expect((await second.getPerpData()).tradingUniverses).toBeUndefined();
+  });
 });

@@ -12,6 +12,9 @@ import type { ISnapshotCacheNamespace } from './snapshotCacheNamespaces';
  * retry of a failed write, no tombstones, no migration that must succeed.
  * Data that cannot be rebuilt (user settings, keys, anything the user typed)
  * does not belong in a snapshot namespace.
+ *
+ * The exception is a clear the user asked for (Clear cache, app reset): it
+ * must remove what it covers, also across a restart.
  */
 export type INamespacedSnapshotCacheConfig = {
   /**

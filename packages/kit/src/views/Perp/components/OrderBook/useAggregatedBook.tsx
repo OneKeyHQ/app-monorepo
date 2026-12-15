@@ -6,7 +6,7 @@ import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { startPerpsCensusTimer } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import {
   formatLocalizedNumberString,
-  numberFormat,
+  numberFormatUncached,
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IBookLevel } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
@@ -21,8 +21,13 @@ import type {
 } from './types';
 
 const MARKET_CAP_UNIT_SUFFIX = /(K|M|B|T)$/;
+const MARKET_CAP_FORMAT = { formatter: 'marketCap' } as const;
 
-const formatOrderBookValue = (
+// Runs on every cache miss of the book's own format cache (sizes and running
+// totals change each frame), so it skips `numberFormat`'s argument cache and
+// uses plain numbers for the range checks. Book sizes carry at most 8
+// significant digits, which a double holds exactly.
+export const formatOrderBookValue = (
   value: string,
   variant: IOrderBookVariant,
 ): string => {
@@ -30,18 +35,18 @@ const formatOrderBookValue = (
     return '0';
   }
   if (variant === 'mobileVertical') {
-    const valueBN = new BigNumber(value);
-    if (valueBN.isNaN()) {
+    const numeric = Number(value);
+    if (Number.isNaN(numeric)) {
       return value;
     }
-    if (valueBN.isZero()) {
+    if (numeric === 0) {
       return '0';
     }
-    if (valueBN.abs().lt(0.01)) {
+    if (Math.abs(numeric) < 0.01) {
       return value;
     }
   }
-  const formatted = numberFormat(value, { formatter: 'marketCap' });
+  const formatted = numberFormatUncached(value, MARKET_CAP_FORMAT);
   if (
     typeof formatted === 'string' &&
     (variant === 'mobileVertical' || MARKET_CAP_UNIT_SUFFIX.test(formatted))

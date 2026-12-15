@@ -1,5 +1,6 @@
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
+  flushUiSnapshotStoreNow,
   primeWebUiSnapshotStore,
   readWebUiSnapshotEntriesFromIdb,
 } from '@onekeyhq/shared/src/storage/DisplaySnapshotStorage/webUiSnapshotStore';
@@ -77,4 +78,28 @@ export function preparePerpSplitStores(): Promise<void> {
     }
   })();
   return preparePromise;
+}
+
+// A user-requested clear queues range deletes behind the store's debounce.
+// Flush them now so a restart right after the clear cannot read the records
+// back; a database that does not answer in time keeps them queued.
+const CLEAR_FLUSH_TIMEOUT_MS = 3000;
+
+export async function flushPerpSplitStoresAfterClear(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flushed = await Promise.race([
+    flushUiSnapshotStoreNow().catch(() => false),
+    new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), CLEAR_FLUSH_TIMEOUT_MS);
+    }),
+  ]);
+  if (timer) {
+    clearTimeout(timer);
+  }
+  if (!flushed) {
+    defaultLogger.perp.common.perpSplitStorageFailed({
+      stage: 'clearFlushFailed',
+      errorName: 'FlushFailed',
+    });
+  }
 }

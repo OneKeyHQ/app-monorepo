@@ -43,6 +43,7 @@ import {
   persistPerpSplitDiff,
 } from './perpSplitStorage/perpSplitStorage';
 import {
+  flushPerpSplitStoresAfterClear,
   getPerpSplitStores,
   preparePerpSplitStores,
 } from './perpSplitStorage/perpSplitStores';
@@ -241,23 +242,16 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   // runtime owns the entity, so nothing else writes these namespaces.
   private splitData: Partial<ISimpleDbPerpData> | undefined;
 
+  // Bumped by every clear, so a read that started before it is redone.
+  private clearGeneration = 0;
+
+  // Reads never write: moving legacy fields out happens only in setPerpData,
+  // under the entity lock, so a read racing a clear cannot restore data.
   private ensureSplitLoaded(
     stores: IPerpSplitStores,
-    core: ISimpleDbPerpData | null | undefined,
   ): Partial<ISimpleDbPerpData> {
-    if (this.splitData) {
-      return this.splitData;
-    }
-    const persisted = loadPerpSplitData<ISimpleDbPerpData>(stores);
-    // Fields still inside the SimpleDB record come from a build before the
-    // split (or from a downgrade that wrote them back), so they are newer.
-    const legacy = partitionPerpData(core).split;
-    const merged = { ...persisted, ...legacy };
-    if (hasPerpSplitFields(legacy)) {
-      this.writeSplitDiff(stores, persisted, merged);
-    }
-    this.splitData = merged;
-    return merged;
+    this.splitData ??= loadPerpSplitData<ISimpleDbPerpData>(stores);
+    return this.splitData;
   }
 
   private writeSplitDiff(
@@ -285,11 +279,13 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     if (!stores) {
       return core;
     }
-    const split = this.ensureSplitLoaded(stores, core);
+    const split = this.ensureSplitLoaded(stores);
     if (!core && !hasPerpSplitFields(split)) {
       return core;
     }
-    return { ...core, ...split };
+    // Fields still inside the SimpleDB record come from a build before the
+    // split (or from a downgrade that wrote them back), so they are newer.
+    return { ...split, ...core };
   }
 
   private _isCacheEntryFresh(updatedAt: number | undefined, maxAgeMs: number) {
@@ -354,7 +350,13 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     if (this.splitStores) {
       await preparePerpSplitStores();
     }
-    const core = await this.getRawData();
+    let generation: number;
+    let core: ISimpleDbPerpData | null | undefined;
+    do {
+      generation = this.clearGeneration;
+      // eslint-disable-next-line no-await-in-loop
+      core = await this.getRawData();
+    } while (generation !== this.clearGeneration);
     if (this.splitStores && hasPerpSplitFields(core)) {
       // Shrink a record written before the split; the halves stay readable
       // in the meantime because composeWithSplit prefers the split copy.
@@ -402,7 +404,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     await preparePerpSplitStores();
     // Runs under the entity mutex, so the split half moves with the record.
     await this.setRawData((rawCore) => {
-      const prevSplit = this.ensureSplitLoaded(stores, rawCore);
+      const prevSplit = this.ensureSplitLoaded(stores);
       const prevFull = this.composeWithSplit(rawCore);
       const nextFull = setFn(prevFull);
       if (nextFull === undefined) {
@@ -419,12 +421,20 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     });
   }
 
+  @backgroundMethod()
+  override async clearRawData(): Promise<void> {
+    await super.clearRawData();
+    if (this.splitStores) {
+      // Outside the entity lock: a slow database must not hold up writes.
+      await flushPerpSplitStoresAfterClear();
+    }
+  }
+
   protected override onClearRawDataLocked(): void {
     if (this.splitStores) {
-      // A disposable cache: a namespace that fails to clear only leaves
-      // records that expire on their own and are wiped by an app reset.
       clearPerpSplitStores(this.splitStores);
       this.splitData = undefined;
+      this.clearGeneration += 1;
     }
   }
 

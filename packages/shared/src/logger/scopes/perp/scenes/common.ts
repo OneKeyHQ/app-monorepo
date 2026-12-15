@@ -18,7 +18,8 @@ import type {
 
 export type IPerpSplitStorageFailure =
   | { stage: 'prepareTimeout'; errorName: 'Timeout' }
-  | { stage: 'prepareReadFailed'; errorName: 'ReadFailed' };
+  | { stage: 'prepareReadFailed'; errorName: 'ReadFailed' }
+  | { stage: 'clearFlushFailed'; errorName: 'FlushFailed' };
 
 export class CommonScene extends BaseScene {
   /** One Perps perf census window; only written when the census is enabled locally. */
@@ -28,9 +29,9 @@ export class CommonScene extends BaseScene {
   }
 
   /**
-   * The Perps snapshot namespaces could not be loaded and count as a cache
-   * miss. Carries only the stage and the error class, never keys, addresses
-   * or cached content.
+   * The Perps snapshot namespaces could not be loaded (a cache miss) or a
+   * user-requested clear could not be flushed yet. Carries only the stage and
+   * the error class, never keys, addresses or cached content.
    */
   @LogToLocal({ level: 'warn' })
   public perpSplitStorageFailed({

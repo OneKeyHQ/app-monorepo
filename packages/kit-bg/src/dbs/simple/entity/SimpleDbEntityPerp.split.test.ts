@@ -11,6 +11,7 @@ let mockStores: IPerpSplitStores | undefined;
 jest.mock('./perpSplitStorage/perpSplitStores', () => ({
   getPerpSplitStores: () => mockStores,
   preparePerpSplitStores: () => Promise.resolve(),
+  flushPerpSplitStoresAfterClear: () => Promise.resolve(),
 }));
 
 type IMemoryStorage = ReturnType<typeof createMemoryStorage>;
@@ -134,6 +135,42 @@ describe('SimpleDbEntityPerp split storage', () => {
         maxAgeMs: 60_000,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('does not move legacy fields back while a clear runs during a read', async () => {
+    const legacyRecord = JSON.stringify({
+      updatedAt: 1,
+      data: {
+        tradingUniverses: [[{ name: 'OLD' }]],
+        l2BookSnapshotCache: { 'BTC::': { updatedAt: 1 } },
+      },
+    });
+    const storage = createMemoryStorage(legacyRecord);
+    const entity = createEntity(storage);
+    let releaseRead: () => void = () => {};
+    const readStarted = new Promise<void>((resolve) => {
+      storage.getItem.mockImplementationOnce(async () => {
+        resolve();
+        await new Promise<void>((release) => {
+          releaseRead = release;
+        });
+        return legacyRecord;
+      });
+    });
+
+    const reading = entity.getPerpData();
+    await readStarted;
+    const clearing = entity.clearRawData();
+    await flushMicrotasks();
+    releaseRead();
+    const [data] = await Promise.all([reading, clearing]);
+    await flushMicrotasks();
+
+    expect(data.tradingUniverses).toBeUndefined();
+    expect(mockStores?.meta.keys()).toEqual([]);
+    expect(mockStores?.market.keys()).toEqual([]);
+    const restarted = await createEntity(storage).getPerpData();
+    expect(restarted.tradingUniverses).toBeUndefined();
   });
 
   it('never moves user settings into the disposable snapshot namespaces', () => {
