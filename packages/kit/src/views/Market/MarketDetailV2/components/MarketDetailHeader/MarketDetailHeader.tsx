@@ -308,6 +308,8 @@ export function MarketDetailHeader({
   // Custom bar items resist native compression, so constrain long identities
   // before UIKit lays out the left and right item groups.
   const isTitleInLeftItem = isFoldableIPhone();
+  let nativeHeaderButtonsWidth = showFavoriteButton ? 100 : 44;
+  if (canFullscreen) nativeHeaderButtonsWidth = showFavoriteButton ? 112 : 72;
   const nativeHeaderTitleMaxWidth = isTitleInLeftItem
     ? FOLDABLE_IPHONE_TITLE_ITEM_WIDTH
     : Math.max(
@@ -317,8 +319,7 @@ export function MarketDetailHeader({
           (inPageHeaderGeometry?.right ?? safeAreaRight) -
           40 -
           44 -
-          (showFavoriteButton ? 100 : 44) -
-          (canFullscreen ? 44 : 0) -
+          nativeHeaderButtonsWidth -
           // A column has no room to spare beyond the bar's own spacing.
           (columnWidth ? 12 : 32),
       );
@@ -517,51 +518,54 @@ export function MarketDetailHeader({
     void onStarPress();
   }, [onStarPress]);
 
-  const buildNativeHeaderRightItems = useCallback(
-    () => [
-      ...(canFullscreen
-        ? [
-            glassBarItem(
-              <HeaderIconButton
-                testID="market-detail-pane-fullscreen"
-                icon={fullscreenIcon}
-                accessibilityLabel={fullscreenLabel}
-                onPress={toggleDetailFullscreen}
-              />,
-            ),
-          ]
-        : []),
-      ...(showFavoriteButton
-        ? [
-            glassBarItem(
-              <HeaderIconButton
-                icon={starChecked ? 'StarSolid' : 'StarOutline'}
-                iconProps={starChecked ? { color: '$iconActive' } : undefined}
-                onPress={handleStarNative}
-              />,
-            ),
-          ]
-        : []),
-      glassBarItem(
-        <HeaderIconButton
-          icon="ShareOutline"
-          onPress={handleShareNative}
-          disabled={!canShare}
-        />,
-      ),
-    ],
-    [
-      canFullscreen,
-      fullscreenIcon,
-      fullscreenLabel,
-      toggleDetailFullscreen,
-      showFavoriteButton,
-      starChecked,
-      handleStarNative,
-      handleShareNative,
-      canShare,
-    ],
-  );
+  const buildNativeHeaderRightItems = useCallback(() => {
+    const favoriteButton = showFavoriteButton ? (
+      <HeaderIconButton
+        icon={starChecked ? 'StarSolid' : 'StarOutline'}
+        iconProps={starChecked ? { color: '$iconActive' } : undefined}
+        onPress={handleStarNative}
+      />
+    ) : null;
+    const shareButton = (
+      <HeaderIconButton
+        icon="ShareOutline"
+        onPress={handleShareNative}
+        disabled={!canShare}
+      />
+    );
+    if (canFullscreen) {
+      // Side by side in one item: the bar's gaps between separate items would
+      // leave the name of a half-width page hardly any room.
+      return [
+        glassBarItem(
+          <XStack alignItems="center">
+            <HeaderIconButton
+              testID="market-detail-pane-fullscreen"
+              icon={fullscreenIcon}
+              accessibilityLabel={fullscreenLabel}
+              onPress={toggleDetailFullscreen}
+            />
+            {favoriteButton}
+            {shareButton}
+          </XStack>,
+        ),
+      ];
+    }
+    return [
+      ...(favoriteButton ? [glassBarItem(favoriteButton)] : []),
+      glassBarItem(shareButton),
+    ];
+  }, [
+    canFullscreen,
+    fullscreenIcon,
+    fullscreenLabel,
+    toggleDetailFullscreen,
+    showFavoriteButton,
+    starChecked,
+    handleStarNative,
+    handleShareNative,
+    canShare,
+  ]);
 
   // Drive the back button through useMarketDetailBackNavigation so the
   // detail-specific routing (Search → Discovery, single-route stacks

@@ -565,11 +565,40 @@ describe('Market detail global navigation', () => {
   });
 
   it.each([
-    // 378 - margins(40) - back(44) - full screen, star and share(144) -
-    // gaps(12); the 756pt window would have given 496.
-    { isListShown: true, titleWidth: '138' },
-    // Full screen: 756 - margins(40) - back(44) - buttons(144) - gaps(32).
-    { isListShown: false, titleWidth: '496' },
+    { where: 'an iPad column', context: uprightBesideList, itemCount: 1 },
+    { where: 'a page without columns', context: undefined, itemCount: 2 },
+  ])('gives the bar $itemCount button item(s) on $where', (testCase) => {
+    const { context, itemCount } = testCase;
+    mockWidth = 756;
+    mockHeight = 1158;
+    jest.replaceProperty(platformEnv, 'isWeb', false);
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    jest.replaceProperty(platformEnv, 'isNativeIOS26Plus', true);
+    jest.replaceProperty(platformEnv, 'isNativeIOSPad', true);
+
+    render(
+      context ? (
+        <MarketTwoColumnContext.Provider value={context}>
+          <MarketDetailHeader />
+        </MarketTwoColumnContext.Provider>
+      ) : (
+        <MarketDetailHeader />
+      ),
+    );
+
+    const headerProps = mockPageHeader.mock.calls.at(-1)?.[0];
+    expect(headerProps?.unstable_headerRightItems?.()).toHaveLength(itemCount);
+    ['StarOutline', 'ShareOutline'].forEach((icon) =>
+      expect(screen.getByRole('button', { name: icon })).toBeTruthy(),
+    );
+  });
+
+  it.each([
+    // 378 - margins(40) - back(44) - full screen, star and share(112) -
+    // gaps(12); the 756pt window would have given 528.
+    { isListShown: true, titleWidth: '170' },
+    // Full screen: 756 - margins(40) - back(44) - buttons(112) - gaps(32).
+    { isListShown: false, titleWidth: '528' },
   ])(
     'sizes the iPad title to its column when isListShown=$isListShown',
     ({ isListShown, titleWidth }) => {
