@@ -47,7 +47,6 @@ import {
   useFeeCustomSaveAtom,
   useGasAccountUiStateAtom,
   useIsGasAccountSubmitResultUnknown,
-  useMegafuelEligibleAtom,
   useNativeTokenInfoAtom,
   useNativeTokenTransferAmountToUpdateAtom,
   usePayWithTokenInfoAtom,
@@ -384,7 +383,6 @@ function TxConfirmActions(props: IProps) {
   const [feeCustomSave] = useFeeCustomSaveAtom();
   const [effectiveFeePayer] = useEffectiveFeePayerAtom();
   const [gasAccountUiState] = useGasAccountUiStateAtom();
-  const [megafuelEligible] = useMegafuelEligibleAtom();
   const [unsignedTxs] = useUnsignedTxsAtom();
   const gasAccountSubmitResultUnknown = useIsGasAccountSubmitResultUnknown(
     unsignedTxs[0]?.uuid,
@@ -454,13 +452,10 @@ function TxConfirmActions(props: IProps) {
 
   const toAddress = transferPayload?.originalRecipient;
   const unsignedTx = unsignedTxs[0];
-  const isMegafuelSponsored =
-    effectiveFeePayer === 'megafuel' || megafuelEligible.sponsorable;
-  const isGasAccountSponsored =
+  const isFeeSponsored =
     effectiveFeePayer === 'gasAccount' &&
     gasAccountUiState.selectedPayer === 'gasAccount' &&
     !!gasAccountUiState.gasAccountQuote?.quoteId;
-  const isFeeSponsored = isMegafuelSponsored || isGasAccountSponsored;
   const gasAccountAnalyticsContext = useGasAccountAnalyticsContext({
     networkId,
     gasAccountScenario,

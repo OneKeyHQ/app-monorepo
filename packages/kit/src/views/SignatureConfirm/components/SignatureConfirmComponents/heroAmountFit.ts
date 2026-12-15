@@ -2,27 +2,55 @@ import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import type { ITokenProps } from '@onekeyhq/kit/src/components/Token';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import type { FontSizeTokens } from 'tamagui';
+import type { FontSizeTokens, SizeTokens } from 'tamagui';
 
 // The new page's amounts step down together until each fits on one line: one amount 40, 32, 28; several 28, 24, 20. Past
 // the last step the symbol takes its own line, so a number is never cut. History's amount takes the single steps (S8.1).
+// An amount that can be edited has its pencil about six tenths of its size (24, 20, 18; 18, 16, 16), so the pencil
+// reads as the amount's at every size rather than shrinking beside a large one.
 export const HERO_AMOUNT_STEPS: Record<
   'single' | 'several',
   {
     size: FontSizeTokens;
     lineHeight: number;
     tokenSize: NonNullable<ITokenProps['size']>;
+    editIconSize: SizeTokens;
   }[]
 > = {
   single: [
-    { size: '$heading5xl', lineHeight: 48, tokenSize: 'xl' },
-    { size: '$heading4xl', lineHeight: 40, tokenSize: 'lg' },
-    { size: '$heading3xl', lineHeight: 36, tokenSize: 'lg' },
+    {
+      size: '$heading5xl',
+      lineHeight: 48,
+      tokenSize: 'xl',
+      editIconSize: '$6',
+    },
+    {
+      size: '$heading4xl',
+      lineHeight: 40,
+      tokenSize: 'lg',
+      editIconSize: '$5',
+    },
+    {
+      size: '$heading3xl',
+      lineHeight: 36,
+      tokenSize: 'lg',
+      editIconSize: '$4.5',
+    },
   ],
   several: [
-    { size: '$heading3xl', lineHeight: 36, tokenSize: 'lg' },
-    { size: '$heading2xl', lineHeight: 32, tokenSize: 'lg' },
-    { size: '$headingXl', lineHeight: 28, tokenSize: 'lg' },
+    {
+      size: '$heading3xl',
+      lineHeight: 36,
+      tokenSize: 'lg',
+      editIconSize: '$4.5',
+    },
+    {
+      size: '$heading2xl',
+      lineHeight: 32,
+      tokenSize: 'lg',
+      editIconSize: '$4',
+    },
+    { size: '$headingXl', lineHeight: 28, tokenSize: 'lg', editIconSize: '$4' },
   ],
 };
 export const HERO_AMOUNT_LAST_STEP = 2;

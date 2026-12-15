@@ -13,6 +13,7 @@ export const SignatureConfirmTestIDs = {
   // -- MessageConfirm page --
   MessageConfirmPage: 'sig-confirm-msg-page',
   MessageConfirmBody: 'sig-confirm-msg-body',
+  MessageConfirmMessage: 'sig-confirm-msg-message',
 
   // -- MessageConfirm actions --
   MessageConfirmFooter: 'sig-confirm-msg-footer',

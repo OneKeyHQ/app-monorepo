@@ -174,13 +174,13 @@
             "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
           },
           {
-            "group": ["@onekeyfe/hd-core"],
-            "message": "using `const {} = await CoreSDKLoader()` instead",
+            "group": ["@onekeyfe/hd-core", "@onekeyfe/hd-core/**"],
+            "message": "Load runtime values with await CoreSDKLoader().",
             "allowTypeImports": true
           },
           {
             "group": ["**/localDbInstance", "**/localDbInstance.native"],
-            "message": "import localDbInstance directly is not allowed, use localDb instead"
+            "message": "Import localDb to run the background check."
           },
           {
             "group": ["@onekeyhq/desktop/app/i18n"],
@@ -530,10 +530,20 @@
     // Prevent Android Fabric view-flattening reparent crashes (REACT-NATIVE-3RP).
     "onekey/no-unsafe-android-fabric-flattening": "error"
   },
-  // Package-specific rules (migrated from ESLint overrides)
+  // Each override replaces the full no-restricted-imports list.
+  // The package import fixtures in eslint.node-test.js check shared restrictions.
   "overrides": [
     {
-      // packages/components - cannot import from kit or kit-bg + react_perf rules
+      "files": ["packages/**/*", "apps/**/*"],
+      "rules": { "onekey/no-direct-runtime-require": "error" }
+    },
+    {
+      // Standalone CLI SDK adapter loads the CommonJS entry point.
+      "files": ["apps/cli/src/commands/device/hardware-sdk.ts"],
+      "rules": { "onekey/no-direct-runtime-require": "off" }
+    },
+    {
+      // packages/components - cannot import from kit, kit-bg, or core + react_perf rules
       "files": [
         "packages/components/src/**/*.ts",
         "packages/components/src/**/*.tsx"
@@ -551,13 +561,49 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
+                "group": ["@onekeyfe/hd-core", "@onekeyfe/hd-core/**"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
+                "group": ["@onekeyhq/desktop/app/i18n"],
+                "message": "import ETranslations from \"@onekeyhq/shared/src/locale\" instead"
+              },
+              {
+                "group": ["**/v4localDbInstance.native"],
+                "message": "import v4localDbInstance.native directly is not allowed, use v4localDbInstance instead"
+              },
+              {
+                "group": [
+                  "**/v4ToV5Migration",
+                  "v4ToV5Migration/**",
+                  "**/v4ToV5Migration/**"
+                ],
+                "message": "import **/v4ToV5Migration/** not allowed"
+              },
+              {
+                "group": ["**/v4localDBStoreNames.native"],
+                "message": "import v4localDBStoreNames instead"
+              },
+              {
+                "group": ["jotai"],
+                "importNames": ["useAtom", "useSetAtom", "atom"],
+                "message": "Direct import of useAtom/useSetAtom from jotai is not allowed. Use contextAtom or globalAtom instead."
+              },
+              {
                 "group": [
                   "@onekeyhq/kit",
                   "@onekeyhq/kit/**",
                   "@onekeyhq/kit-bg",
-                  "@onekeyhq/kit-bg/**"
+                  "@onekeyhq/kit-bg/**",
+                  "@onekeyhq/core",
+                  "@onekeyhq/core/**"
                 ],
-                "message": "packages/components must not import from @onekeyhq/kit or @onekeyhq/kit-bg (including import type) to prevent cross-layer TS type cycles."
+                "message": "packages/components must not import from @onekeyhq/kit, @onekeyhq/kit-bg, or @onekeyhq/core (including import type) to prevent cross-layer TS type cycles."
               }
             ]
           }
@@ -590,11 +636,50 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
+                "group": ["@onekeyfe/hd-core", "@onekeyfe/hd-core/**"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
+                "group": ["@onekeyhq/desktop/app/i18n"],
+                "message": "import ETranslations from \"@onekeyhq/shared/src/locale\" instead"
+              },
+              {
+                "group": ["**/v4localDbInstance.native"],
+                "message": "import v4localDbInstance.native directly is not allowed, use v4localDbInstance instead"
+              },
+              {
+                "group": [
+                  "**/v4ToV5Migration",
+                  "v4ToV5Migration/**",
+                  "**/v4ToV5Migration/**"
+                ],
+                "message": "import **/v4ToV5Migration/** not allowed"
+              },
+              {
+                "group": ["**/v4localDBStoreNames.native"],
+                "message": "import v4localDBStoreNames instead"
+              },
+              {
+                "group": ["jotai"],
+                "importNames": ["useAtom", "useSetAtom", "atom"],
+                "message": "Direct import of useAtom/useSetAtom from jotai is not allowed. Use contextAtom or globalAtom instead."
+              },
+              {
                 "group": ["@onekeyhq/kit", "@onekeyhq/kit/**"],
                 "message": "packages/shared must not import from @onekeyhq/kit (including import type) to prevent cross-layer TS type cycles."
               },
               {
-                "group": ["@onekeyhq/kit-bg", "@onekeyhq/components"],
+                "group": [
+                  "@onekeyhq/kit-bg",
+                  "@onekeyhq/kit-bg/**",
+                  "@onekeyhq/components",
+                  "@onekeyhq/components/**"
+                ],
                 "message": "Please avoid using @onekeyhq/kit-bg and @onekeyhq/components in this folder",
                 "allowTypeImports": true
               },
@@ -624,6 +709,40 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
+                "group": ["@onekeyfe/hd-core", "@onekeyfe/hd-core/**"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
+                "group": ["@onekeyhq/desktop/app/i18n"],
+                "message": "import ETranslations from \"@onekeyhq/shared/src/locale\" instead"
+              },
+              {
+                "group": ["**/v4localDbInstance.native"],
+                "message": "import v4localDbInstance.native directly is not allowed, use v4localDbInstance instead"
+              },
+              {
+                "group": [
+                  "**/v4ToV5Migration",
+                  "v4ToV5Migration/**",
+                  "**/v4ToV5Migration/**"
+                ],
+                "message": "import **/v4ToV5Migration/** not allowed"
+              },
+              {
+                "group": ["**/v4localDBStoreNames.native"],
+                "message": "import v4localDBStoreNames instead"
+              },
+              {
+                "group": ["jotai"],
+                "importNames": ["useAtom", "useSetAtom", "atom"],
+                "message": "Direct import of useAtom/useSetAtom from jotai is not allowed. Use contextAtom or globalAtom instead."
+              },
+              {
                 "group": ["tamagui"],
                 "message": "Please avoid using tamagui in this folder",
                 "allowTypeImports": true
@@ -633,7 +752,7 @@
                 "message": "packages/kit-bg must not import from @onekeyhq/kit (including import type) to prevent cross-layer TS type cycles."
               },
               {
-                "group": ["@onekeyhq/components"],
+                "group": ["@onekeyhq/components", "@onekeyhq/components/**"],
                 "message": "Please avoid using @onekeyhq/components in this folder",
                 "allowTypeImports": true
               }
@@ -656,6 +775,40 @@
                   "@react-native-async-storage/async-storage/**"
                 ],
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
+              },
+              {
+                "group": ["@onekeyfe/hd-core", "@onekeyfe/hd-core/**"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
+                "group": ["@onekeyhq/desktop/app/i18n"],
+                "message": "import ETranslations from \"@onekeyhq/shared/src/locale\" instead"
+              },
+              {
+                "group": ["**/v4localDbInstance.native"],
+                "message": "import v4localDbInstance.native directly is not allowed, use v4localDbInstance instead"
+              },
+              {
+                "group": [
+                  "**/v4ToV5Migration",
+                  "v4ToV5Migration/**",
+                  "**/v4ToV5Migration/**"
+                ],
+                "message": "import **/v4ToV5Migration/** not allowed"
+              },
+              {
+                "group": ["**/v4localDBStoreNames.native"],
+                "message": "import v4localDBStoreNames instead"
+              },
+              {
+                "group": ["jotai"],
+                "importNames": ["useAtom", "useSetAtom", "atom"],
+                "message": "Direct import of useAtom/useSetAtom from jotai is not allowed. Use contextAtom or globalAtom instead."
               },
               {
                 "group": ["tamagui"],
@@ -704,6 +857,40 @@
                 "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
               },
               {
+                "group": ["@onekeyfe/hd-core", "@onekeyfe/hd-core/**"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
+                "group": ["@onekeyhq/desktop/app/i18n"],
+                "message": "import ETranslations from \"@onekeyhq/shared/src/locale\" instead"
+              },
+              {
+                "group": ["**/v4localDbInstance.native"],
+                "message": "import v4localDbInstance.native directly is not allowed, use v4localDbInstance instead"
+              },
+              {
+                "group": [
+                  "**/v4ToV5Migration",
+                  "v4ToV5Migration/**",
+                  "**/v4ToV5Migration/**"
+                ],
+                "message": "import **/v4ToV5Migration/** not allowed"
+              },
+              {
+                "group": ["**/v4localDBStoreNames.native"],
+                "message": "import v4localDBStoreNames instead"
+              },
+              {
+                "group": ["jotai"],
+                "importNames": ["useAtom", "useSetAtom", "atom"],
+                "message": "Direct import of useAtom/useSetAtom from jotai is not allowed. Use contextAtom or globalAtom instead."
+              },
+              {
                 "group": [
                   "@onekeyhq/kit",
                   "@onekeyhq/kit/**",
@@ -713,7 +900,80 @@
                 "message": "packages/core must not import from @onekeyhq/kit or @onekeyhq/components (including import type) to prevent cross-layer TS type cycles."
               },
               {
-                "group": ["tamagui", "@onekeyhq/kit-bg"],
+                "group": ["tamagui", "@onekeyhq/kit-bg", "@onekeyhq/kit-bg/**"],
+                "message": "Please avoid using tamagui and @onekeyhq/kit-bg in this folder",
+                "allowTypeImports": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // Legacy native AES-CBC compatibility bridge in aes256.ts dynamically imports webembedApiProxy
+      "files": ["packages/core/src/secret/encryptors/aes256.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@react-native-async-storage/async-storage",
+                  "@react-native-async-storage/async-storage/**"
+                ],
+                "message": "Use the repository appStorage adapter; native AsyncStorage is migration-only and bg-owned."
+              },
+              {
+                "group": ["@onekeyfe/hd-core", "@onekeyfe/hd-core/**"],
+                "message": "Load runtime values with await CoreSDKLoader().",
+                "allowTypeImports": true
+              },
+              {
+                "group": ["**/localDbInstance", "**/localDbInstance.native"],
+                "message": "Import localDb to run the background check."
+              },
+              {
+                "group": ["@onekeyhq/desktop/app/i18n"],
+                "message": "import ETranslations from \"@onekeyhq/shared/src/locale\" instead"
+              },
+              {
+                "group": ["**/v4localDbInstance.native"],
+                "message": "import v4localDbInstance.native directly is not allowed, use v4localDbInstance instead"
+              },
+              {
+                "group": [
+                  "**/v4ToV5Migration",
+                  "v4ToV5Migration/**",
+                  "**/v4ToV5Migration/**"
+                ],
+                "message": "import **/v4ToV5Migration/** not allowed"
+              },
+              {
+                "group": ["**/v4localDBStoreNames.native"],
+                "message": "import v4localDBStoreNames instead"
+              },
+              {
+                "group": ["jotai"],
+                "importNames": ["useAtom", "useSetAtom", "atom"],
+                "message": "Direct import of useAtom/useSetAtom from jotai is not allowed. Use contextAtom or globalAtom instead."
+              },
+              {
+                "group": [
+                  "@onekeyhq/kit",
+                  "@onekeyhq/kit/**",
+                  "@onekeyhq/components",
+                  "@onekeyhq/components/**"
+                ],
+                "message": "packages/core must not import from @onekeyhq/kit or @onekeyhq/components (including import type) to prevent cross-layer TS type cycles."
+              },
+              {
+                "group": [
+                  "tamagui",
+                  "@onekeyhq/kit-bg",
+                  "@onekeyhq/kit-bg/**",
+                  "!@onekeyhq/kit-bg/src/webembeds/instance/webembedApiProxy"
+                ],
                 "message": "Please avoid using tamagui and @onekeyhq/kit-bg in this folder",
                 "allowTypeImports": true
               }

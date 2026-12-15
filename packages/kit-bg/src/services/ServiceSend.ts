@@ -29,6 +29,7 @@ import {
   InfiniReplacementUnavailableError,
   InvoiceExpiredError,
   JsonRPCResponseError,
+  NotImplemented,
   OneKeyInternalError,
   OneKeyLocalError,
   PendingQueueTooLong,
@@ -1366,6 +1367,36 @@ class ServiceSend extends ServiceBase {
       unsignedTx: cloneDeep(unsignedTx),
       ...rest,
     });
+  }
+
+  // What the signer holds of the token an approval is for, read on chain: an approval's Wallet balance choice. Nothing when
+  // it can't be read that way, and the choice is left out.
+  @backgroundMethod()
+  public async getTokenApproveBalanceOnChain(params: {
+    accountId: string;
+    networkId: string;
+    unsignedTx: IUnsignedTxPro;
+  }): Promise<string | undefined> {
+    const { networkId, accountId, unsignedTx } = params;
+    if (!unsignedTx.encodedTx) {
+      return undefined;
+    }
+    try {
+      const vault = await vaultFactory.getVault({ networkId, accountId });
+      return await vault.getTokenApproveBalanceOnChain({
+        encodedTx: unsignedTx.encodedTx,
+      });
+    } catch (error) {
+      // A chain without the read has nothing to report. A failed read is logged with a reason of our own, never the
+      // node's words, which can carry the account's address.
+      if (!(error instanceof NotImplemented)) {
+        defaultLogger.transaction.send.tokenApproveBalanceReadFailed({
+          network: networkId,
+          reason: 'rpcReadFailed',
+        });
+      }
+      return undefined;
+    }
   }
 
   @backgroundMethod()

@@ -1,6 +1,6 @@
 ---
 name: 1k-i18n
-description: OneKey i18n workflow for module copy, full-language translation create/update, bilingual previews and confirmed writes to OneKeyHQ/onekey-i18n, then pull and verification. Never edit generated translations.
+description: OneKey i18n copy, full-locale translations, OneKeyHQ/onekey-i18n PR/pull. Never edit generated locales.
 allowed-tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
@@ -14,6 +14,7 @@ writes and verification. The model selects scope, judges reuse, writes copy and 
 ## Rules
 
 - Never manually edit generated locale JSON, `translations.ts` or `localeJsonMap.ts`.
+- Check [getDefaultLocale](../../../packages/shared/src/locale/getDefaultLocale.ts) for platform locale fallbacks.
 - Before writing or reviewing English source copy, read
   `.skillshare/skills/ui-copy/SKILL.md` and follow its rules.
 - Runtime translations come from bundled locale JSON (`localeLoaders.ts`). Deleting

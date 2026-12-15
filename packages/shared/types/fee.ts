@@ -67,7 +67,6 @@ export type IGasEIP1559 = {
 };
 
 export type IGasLegacy = {
-  originalGasPrice?: string;
   gasPrice: string;
   gasLimit: string;
   gasLimitForDisplay?: string;
@@ -122,6 +121,8 @@ export type IFeeDot = {
 };
 
 export type IFeeSui = {
+  proposalBudgetPayer?: 'signer' | 'other';
+  proposalSignerIsSender?: boolean;
   budget: string;
   gasPrice: string;
   computationCost?: string;
@@ -234,7 +235,7 @@ export type IEstimateGasParams = {
   scenario?: IGasAccountApiScenario;
 };
 
-export type IGasPayer = 'user' | 'megafuel' | 'gasAccount';
+export type IGasPayer = 'user' | 'gasAccount';
 
 export type IGasAccountQuote = {
   quoteId: string;
@@ -360,10 +361,6 @@ export type IEstimateGasResp = {
   feeNeoN3?: IFeeNeoN3[];
   feeStarknet?: IFeeStarknet[];
 
-  megafuelEligible?: {
-    sponsorable: boolean;
-    sponsorName: string;
-  };
   payer?: IGasPayer;
   gasAccountEligible?: boolean;
   gasAccountQuote?: IGasAccountQuote;

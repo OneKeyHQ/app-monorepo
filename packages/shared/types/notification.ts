@@ -120,7 +120,14 @@ export type INotificationClickParams = {
   notificationId: string | undefined;
   params: INotificationShowParams | undefined;
   eventSource?: 'coldStartByNotification' | 'notificationClick';
+  nativeSource?: 'expo' | 'jpush';
   webEvent?: Event;
+};
+
+export type IPendingNotificationClick = {
+  deliveryId: string;
+  notificationId: string;
+  message: INotificationPushMessageInfo | undefined;
 };
 
 export interface IPushProviderEventPayload {
@@ -196,7 +203,12 @@ export type INotificationPushSettings = {
   priceAlertsEnabled?: boolean;
   perpsEnabled?: boolean;
   announcementEnabled?: boolean;
+  // Derived by the server as marketUpdates || campaigns.
   dailyUpdateEnabled?: boolean;
+  referralEnabled?: boolean;
+  serviceNotificationEnabled?: boolean;
+  marketUpdatesEnabled?: boolean;
+  campaignsEnabled?: boolean;
   maxAccount?: number;
   supportedNetworks?: {
     networkId: string;
@@ -204,6 +216,22 @@ export type INotificationPushSettings = {
     chainId: string;
   }[];
 };
+export type INotificationPushToggleKey =
+  | 'pushEnabled'
+  | 'accountActivityPushEnabled'
+  | 'priceAlertsEnabled'
+  | 'perpsEnabled'
+  | 'announcementEnabled'
+  | 'dailyUpdateEnabled'
+  | 'referralEnabled'
+  | 'serviceNotificationEnabled'
+  | 'marketUpdatesEnabled'
+  | 'campaignsEnabled';
+// /notification/v1/config/update with `partialUpdate: true`: only the
+// switches that changed.
+export type INotificationPushSettingsPatch = Partial<
+  Record<Exclude<INotificationPushToggleKey, 'dailyUpdateEnabled'>, boolean>
+>;
 export type INotificationPushTopic =
   | {
       once?: boolean;

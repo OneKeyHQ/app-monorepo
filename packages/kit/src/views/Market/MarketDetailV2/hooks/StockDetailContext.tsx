@@ -9,6 +9,8 @@ import {
 } from 'react';
 import type { PropsWithChildren } from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
+
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -45,7 +47,68 @@ import {
 
 import { useStockPriceSourceState } from './stockPriceSourceState';
 
+import type { IStockSimpleChartSelection } from '../components/StockSimpleChart/stockSimpleChartData';
+
 export { isStockTokenVariantTradable } from '../utils/stockTokenVariant';
+
+export type IStockChartSelectionRef = {
+  current?: IStockSimpleChartSelection;
+};
+
+type ITabNavigationState = {
+  type?: string;
+  index?: number;
+  key?: string;
+  routes?: Array<{
+    key?: string;
+    state?: { key?: string };
+  }>;
+};
+
+type ITabAwareNavigation = {
+  getParent?: () => ITabAwareNavigation | undefined;
+  getState?: () => ITabNavigationState | undefined;
+  addListener?: (event: 'state', listener: () => void) => () => void;
+};
+
+function findTabNavigator(
+  navigation: ITabAwareNavigation | undefined,
+): { tabNavigation: ITabAwareNavigation; childStateKey?: string } | undefined {
+  let child: ITabAwareNavigation | undefined = navigation;
+  let parent = navigation?.getParent?.();
+  while (parent) {
+    if (parent.getState?.()?.type === 'tab') {
+      return {
+        tabNavigation: parent,
+        childStateKey: child?.getState?.()?.key,
+      };
+    }
+    child = parent;
+    parent = parent.getParent?.();
+  }
+  return undefined;
+}
+
+function getActiveTabKey(state: ITabNavigationState | undefined) {
+  if (typeof state?.index !== 'number') {
+    return undefined;
+  }
+  return state.routes?.[state.index]?.key;
+}
+
+type IStockDetailEntry = {
+  stockId?: string;
+  enteredAt: number;
+  chartSelectionRef: IStockChartSelectionRef;
+};
+
+function createStockDetailEntry(stockId?: string): IStockDetailEntry {
+  return {
+    stockId,
+    enteredAt: Date.now(),
+    chartSelectionRef: {},
+  };
+}
 
 type IStockDetailContextValue = {
   stockId?: string;
@@ -54,6 +117,7 @@ type IStockDetailContextValue = {
   stockPreview?: IMarketStockDetailPreview;
   stockDetail?: IMarketStockPublicDetail | null;
   stockEnteredAt?: number;
+  stockChartSelectionRef?: IStockChartSelectionRef;
   stockQuoteFetchedAt?: number;
   isStockDetailReady: boolean;
   isStockDetailLoading: boolean;
@@ -161,14 +225,58 @@ export function StockDetailProvider({
   preserveInitialToken?: boolean;
 }>) {
   const normalizedStockId = stockId?.trim().toUpperCase() || undefined;
+  const navigation = useContext(NavigationContext) as
+    | ITabAwareNavigation
+    | undefined;
   // Quote loading can start before the price source is ready to mount the chart.
-  const [stockEntry, setStockEntry] = useState(() => ({
-    stockId: normalizedStockId,
-    enteredAt: Date.now(),
-  }));
-  if (stockEntry.stockId !== normalizedStockId) {
-    setStockEntry({ stockId: normalizedStockId, enteredAt: Date.now() });
+  const [storedStockEntry, setStockEntry] = useState<IStockDetailEntry>(() =>
+    createStockDetailEntry(normalizedStockId),
+  );
+  const stockEntry =
+    storedStockEntry.stockId === normalizedStockId
+      ? storedStockEntry
+      : createStockDetailEntry(normalizedStockId);
+  if (stockEntry !== storedStockEntry) {
+    setStockEntry(stockEntry);
   }
+  // Tab switches retain the Market stack without unmounting this provider, so
+  // returning from another tab starts a fresh chart entry while modals and
+  // in-page Simple <-> Pro switches keep the current one.
+  useEffect(() => {
+    if (!normalizedStockId) {
+      return;
+    }
+    const tabMatch = findTabNavigator(navigation);
+    const tabNavigation = tabMatch?.tabNavigation;
+    if (!tabNavigation?.addListener || !tabNavigation.getState) {
+      return;
+    }
+    const initialState = tabNavigation.getState();
+    const ownerTabKey =
+      (tabMatch?.childStateKey
+        ? initialState?.routes?.find(
+            (route) => route.state?.key === tabMatch.childStateKey,
+          )?.key
+        : undefined) ?? getActiveTabKey(initialState);
+    if (!ownerTabKey) {
+      return;
+    }
+    let leftOwnerTab = getActiveTabKey(initialState) !== ownerTabKey;
+    return tabNavigation.addListener('state', () => {
+      const activeTabKey = getActiveTabKey(tabNavigation.getState?.());
+      if (!activeTabKey) {
+        return;
+      }
+      if (activeTabKey !== ownerTabKey) {
+        leftOwnerTab = true;
+        return;
+      }
+      if (leftOwnerTab) {
+        leftOwnerTab = false;
+        setStockEntry(createStockDetailEntry(normalizedStockId));
+      }
+    });
+  }, [navigation, normalizedStockId]);
   const stockPreview =
     initialStockPreview?.stockId.trim().toUpperCase() === normalizedStockId
       ? initialStockPreview
@@ -616,6 +724,9 @@ export function StockDetailProvider({
       stockPreview,
       stockDetail: currentStockDetail,
       stockEnteredAt: stockEntry.enteredAt,
+      stockChartSelectionRef: normalizedStockId
+        ? stockEntry.chartSelectionRef
+        : undefined,
       stockQuoteFetchedAt,
       isStockDetailReady,
       isStockDetailLoading: Boolean(normalizedStockId && isStockDetailLoading),
@@ -672,6 +783,7 @@ export function StockDetailProvider({
       retryTokenVariants,
       selectedTokenId,
       selectedTokenVariant,
+      stockEntry.chartSelectionRef,
       stockEntry.enteredAt,
       stockPreview,
       stockQuoteFetchedAt,

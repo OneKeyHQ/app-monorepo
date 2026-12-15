@@ -1,20 +1,16 @@
 # Checkout Workflow
 
-Creates a development branch from the latest release branch. Reads VERSION from `.env.version` to determine the release branch automatically.
+Creates a development branch from the verified release branch. Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared).
 
 ## Pre-flight Checks
 
 ### 1. Detect release branch
 
-Use the **Release Branch Detection** logic from SKILL.md:
-
-1. If already on a `release/v*` branch → use it directly
-2. Otherwise → find the latest `release/v*` from remote (excluding `mock` branches)
-3. Confirm with the user before proceeding
+Verify `BASE_REMOTE` and pass it to the shared detection and confirmation rules above.
 
 If no release branch is found, stop:
 
-> "No release branch found on origin. Has the App Shell been released and the branch created?"
+> "No release branch found on the verified base remote. Has the App Shell been released and the branch created?"
 
 ### 2. Working tree is clean
 
@@ -25,14 +21,6 @@ git status --porcelain
 If not empty, stop:
 
 > "You have uncommitted changes. Please commit or stash them before switching branches."
-
-### 3. Verify release branch exists on remote
-
-The detection logic already fetches from origin and validates the branch exists. If the branch was detected from remote listing, this is inherently verified. If the user specified a branch manually, confirm it exists:
-
-```bash
-git ls-remote --heads origin "$RELEASE_BRANCH"
-```
 
 ## Step 1: Get branch name
 
@@ -45,20 +33,26 @@ If no argument, ask:
 ## Step 2: Fetch the latest remote release branch and checkout
 
 ```bash
-git fetch origin "$RELEASE_BRANCH"
-git checkout -b <branch-name> "origin/$RELEASE_BRANCH"
+BASE_REF="refs/remotes/$BASE_REMOTE/$RELEASE_BRANCH"
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF" &&
+  git checkout -b <branch-name> "$BASE_REF"
 ```
 
-This does not branch from a local `release/*` branch. It fetches the latest remote tip first and then creates the new branch directly from `origin/$RELEASE_BRANCH`, so the new branch always starts from the latest fetched release branch.
+Start the feature branch from the freshly fetched release tip. Stop if the
+fetch fails.
 
 ## Step 3: Output
 
 ```
 === Branch Created ===
 
-Base: origin/$RELEASE_BRANCH (latest)
+Base: $BASE_REMOTE/$RELEASE_BRANCH (latest)
 New branch: <branch-name>
 
 You're now on <branch-name>, based on the latest $RELEASE_BRANCH.
 When ready, create a PR targeting $RELEASE_BRANCH.
 ```
+
+Continue to resolve release helpers from the
+[shared pinned tool installation](../../SKILL.md#release-tools-shared) after
+checkout. Older release branches can lack the helper files entirely.
