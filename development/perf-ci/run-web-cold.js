@@ -548,7 +548,11 @@ async function waitForMarketListReady(cdp, timeoutMs) {
       );
     },
     { timeout: timeoutMs },
-  ).catch(() => {});
+  ).catch((err) => {
+    console.warn(
+      `[perf:web:cold] marketList wait finished without match: ${err?.message || err}`,
+    );
+  });
 
   return evaluateViaCdp(cdp, () => {
     const perfGlobal = globalThis;
@@ -724,7 +728,11 @@ async function runOne({
         globalThis.__onekeyColdStartMetrics?.firstText !== null &&
         globalThis.__onekeyColdStartMetrics?.firstText !== undefined,
       { timeout: navigationTimeoutMs },
-    ).catch(() => {});
+    ).catch((err) => {
+      console.warn(
+        `[perf:web:cold] ${scenario.name} firstText wait finished without match: ${err?.message || err}`,
+      );
+    });
 
     const [businessReady] = await Promise.all([
       waitForBusinessReady({

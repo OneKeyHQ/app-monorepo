@@ -57,13 +57,13 @@
     "defi": {
       "resourceCount": 222,
       "scriptCount": 171,
-      "jsDecodedBytes": 17668506,
+      "jsDecodedBytes": 18140365,
       "longTaskTotalMs": 2800
     },
     "referFriends": {
       "resourceCount": 200,
       "scriptCount": 167,
-      "jsDecodedBytes": 17511219,
+      "jsDecodedBytes": 17825792,
       "longTaskTotalMs": 2400
     }
   }

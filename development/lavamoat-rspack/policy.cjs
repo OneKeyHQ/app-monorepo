@@ -25,8 +25,10 @@ function findMonorepoRoot(startDir) {
         if (pkg && pkg.workspaces) {
           return current;
         }
-      } catch {
-        // Ignore malformed package.json while walking up.
+      } catch (err) {
+        process.stderr.write(
+          `[lavamoat-rspack] Ignoring unreadable package.json at ${pkgPath}: ${err?.message || err}\n`,
+        );
       }
     }
     const parent = path.dirname(current);
@@ -73,7 +75,10 @@ async function buildCanonicalNameMap({ rootDir, resolve }) {
         let pkgName;
         try {
           pkgName = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')).name;
-        } catch {
+        } catch (err) {
+          process.stderr.write(
+            `[lavamoat-rspack] Skipping workspace package with unreadable package.json at ${pkgJsonPath}: ${err?.message || err}\n`,
+          );
           continue;
         }
         if (!pkgName) continue;
