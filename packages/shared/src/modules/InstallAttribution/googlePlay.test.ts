@@ -315,6 +315,39 @@ describe('Google Play install attribution', () => {
     ).toEqual({ gclid: 'ok' });
   });
 
+  it.each([2047, 2046])(
+    'reports a complete Google Ads source when an escape at offset %i is cut off',
+    async (offset) => {
+      const referrer = `${'gad_source=1&utm_source%3Dpartner%26extra%3D'.padEnd(
+        offset,
+        'x',
+      )}%2520`;
+      getInstallReferrerMock.mockResolvedValue(referrer);
+
+      await reportGooglePlayInstallAttribution(undefined, 'install-1');
+
+      expect(logAttributionMock).toHaveBeenCalledTimes(1);
+      expect(logAttributionMock).toHaveBeenCalledWith({
+        gadSource: '1',
+        utmSource: 'partner',
+      });
+      expect(markReportedMock).toHaveBeenCalledWith('install_attr_v1', '1');
+    },
+  );
+
+  it('keeps direct campaign precedence and ignores a truncated encoded click ID', () => {
+    const referrer = `${'gad_source=1&utm_source=direct&utm_source%3Dencoded%26utm_medium%3Dcpc%26gclid%3D'.padEnd(
+      2047,
+      'x',
+    )}%2520`;
+
+    expect(parseGooglePlayInstallReferrer(referrer)).toEqual({
+      gadSource: '1',
+      utmSource: 'direct',
+      utmMedium: 'cpc',
+    });
+  });
+
   it('preserves the original invite and campaign truncation independently of ad IDs', () => {
     const atLimit = (tail: string) => 'x'.repeat(2048 - tail.length) + tail;
     expect(

@@ -184,9 +184,11 @@ export function parseGooglePlayInstallReferrer(
   // segments. Keep the existing bounds for campaign fields.
   const bounded = rawReferrer.slice(0, MAX_REFERRER_LENGTH);
   return {
-    ...readCampaignFields(
-      bounded === complete ? decoded : decodeAdSegments(bounded),
-    ),
+    // A split percent escape can make the bounded tail undecodable.
+    ...readCampaignFields(decoded),
+    ...(bounded === complete
+      ? {}
+      : readCampaignFields(decodeAdSegments(bounded))),
     ...readCampaignFields(
       bounded === complete ? direct : new URLSearchParams(bounded),
     ),
