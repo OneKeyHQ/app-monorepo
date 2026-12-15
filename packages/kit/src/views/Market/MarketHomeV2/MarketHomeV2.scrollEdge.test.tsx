@@ -10,7 +10,7 @@ import type { IMarketSpotCategory } from '@onekeyhq/shared/types/marketV2';
 
 import { useMarketHomeViewAnalytics } from '../hooks/useMarketEnterAnalytics';
 
-import { MarketHomeV2, MarketTabLayoutHome } from './MarketHomeV2';
+import { MarketHomeV2 } from './MarketHomeV2';
 
 let mockBannerLoading = true;
 let mockCategoryLoading = false;
@@ -258,10 +258,10 @@ it.each([false, true])(
 
 it('counts a home view on iPad only while the list is the page itself', () => {
   mockBannerLoading = false;
-  const { rerender } = render(<MarketTabLayoutHome />);
+  const { rerender } = render(<MarketHomeV2 isInTabLayout />);
   expect(useMarketHomeViewAnalytics).toHaveBeenLastCalledWith(true);
   mockRouteName = ETabMarketRoutes.MarketDetailV2;
-  rerender(<MarketTabLayoutHome />);
+  rerender(<MarketHomeV2 isInTabLayout />);
   expect(useMarketHomeViewAnalytics).toHaveBeenLastCalledWith(false);
 });
 

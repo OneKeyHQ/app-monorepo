@@ -20,7 +20,10 @@ import {
   getIPadActionBarWidthProps,
 } from '@onekeyhq/kit/src/utils/iPadActionBarWidth';
 
-import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
+import {
+  useIsMarketDetailAboveTabBar,
+  useMarketTwoColumn,
+} from '../../MarketTabLayout/MarketTwoColumnContext';
 
 import type { IMarketDetailMotion } from '../../MarketTabLayout/MarketTwoColumnContext';
 
@@ -54,7 +57,8 @@ function TwoColumnFooter({
   motion: IMarketDetailMotion;
   children: ReactNode;
 }) {
-  const { isListShown, isListPageOpen } = useMarketTwoColumn();
+  const { isListPageOpen } = useMarketTwoColumn();
+  const isAboveTabBar = useIsMarketDetailAboveTabBar();
   const dropped = useFooterDrop(isListPageOpen);
   const { bottom } = useSafeAreaInsets();
   const bottomInset = useInPageTabBarSpace(true) + TAB_BAR_GAP;
@@ -83,10 +87,7 @@ function TwoColumnFooter({
   );
 
   return (
-    <YStack
-      testID="market-detail-footer"
-      mt={isListShown && !isListPageOpen ? 0 : -drop}
-    >
+    <YStack testID="market-detail-footer" mt={isAboveTabBar ? 0 : -drop}>
       <Animated.View testID="market-detail-footer-moved" style={[movedStyle]}>
         <YStack bg="$bgApp">
           <Divider />
@@ -142,11 +143,10 @@ function OneColumnFooter({
   );
 }
 
-// What a detail without a footer leaves free for the tab bar, which stays under
-// it beside the market home and is hidden otherwise.
-export function useMarketDetailTabBarSpace() {
-  const { isListShown, isListPageOpen } = useMarketTwoColumn();
-  return useInPageTabBarSpace(isListShown && !isListPageOpen);
+// Takes the place of the footer in a detail without one.
+export function MarketDetailTabBarSpacer() {
+  const height = useInPageTabBarSpace(useIsMarketDetailAboveTabBar());
+  return <YStack testID="market-detail-tab-bar-spacer" h={height} />;
 }
 
 export function MarketDetailFooterFrame({

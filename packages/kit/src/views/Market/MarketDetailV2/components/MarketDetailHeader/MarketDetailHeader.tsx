@@ -55,13 +55,13 @@ import {
 } from '../../../components/MarketStarV2';
 import { TokenTagsPopover } from '../../../components/TokenTagsPopover';
 import { getTokenAgeLabel } from '../../../MarketHomeV2/components/MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
+import { marketDetailFullscreenStore } from '../../../MarketTabLayout/marketTabLayoutState';
 import { useMarketTwoColumn } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import {
   buildMarketFullUrlV2,
   buildMarketStockFullUrlV2,
 } from '../../../marketUtils';
 import { EModalMarketRoutes } from '../../../router/types';
-import { buildMarketHeaderBackItem } from '../../../utils/marketHeaderBackItem';
 import { useStockDetail } from '../../hooks/StockDetailContext';
 import { useMarketDetailBackNavigation } from '../../hooks/useMarketDetailBackNavigation';
 import { useMarketDetailHeaderDisplayData } from '../../hooks/useMarketDetailDisplayData';
@@ -122,14 +122,11 @@ export function MarketDetailHeader({
   const { stockId: listingStockId, assetId: listingAssetId } = listingIdentity;
   const { handleBackPress } = useMarketDetailBackNavigation();
   const navigation = useAppNavigation();
-  const {
-    canFullscreen,
-    isListShown,
-    isFullscreen: isDetailFullscreen,
-    toggleFullscreen: toggleDetailFullscreen,
-    detailMotion,
-  } = useMarketTwoColumn();
-  // A detail beside the market list is closed there rather than gone back from.
+  const { isListShown, detailMotion } = useMarketTwoColumn();
+  // A detail beside the market list can take the whole width. It is closed
+  // there rather than gone back from.
+  const canFullscreen = Boolean(detailMotion);
+  const isDetailFullscreen = marketDetailFullscreenStore.useIsFullscreen();
   const LeaveButton = canFullscreen ? NavCloseButton : NavBackButton;
   const leaveLabel = intl.formatMessage({
     id: canFullscreen ? ETranslations.global_close : ETranslations.global_back,
@@ -552,7 +549,7 @@ export function MarketDetailHeader({
               testID="market-detail-pane-fullscreen"
               icon={fullscreenIcon}
               accessibilityLabel={fullscreenLabel}
-              onPress={toggleDetailFullscreen}
+              onPress={marketDetailFullscreenStore.toggleFullscreen}
             />
             {favoriteButton}
             {shareButton}
@@ -568,7 +565,6 @@ export function MarketDetailHeader({
     canFullscreen,
     fullscreenIcon,
     fullscreenLabel,
-    toggleDetailFullscreen,
     showFavoriteButton,
     starChecked,
     handleStarNative,
@@ -579,14 +575,21 @@ export function MarketDetailHeader({
   // Drive the back button through useMarketDetailBackNavigation so the
   // detail-specific routing (Search → Discovery, single-route stacks
   // resetting to Market home, split-view pop, SwapPro return) keeps
-  // working under iOS 26's native bar.
+  // working under iOS 26's native bar. Keep this as a native bar item so
+  // UIKit does not expose a React custom-view frame during pop transitions.
   const buildNativeHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
-      buildMarketHeaderBackItem({
+      {
+        type: 'button',
         label: leaveLabel,
-        isClose: canFullscreen,
+        accessibilityLabel: leaveLabel,
+        icon: {
+          type: 'sfSymbol',
+          name: canFullscreen ? 'xmark' : 'chevron.backward',
+        },
+        identifier: 'market-detail-back',
         onPress: handleBackPress,
-      }),
+      },
       ...(isTitleInLeftItem
         ? [
             {
@@ -790,7 +793,7 @@ export function MarketDetailHeader({
                   variant="tertiary"
                   size="large"
                   accessibilityLabel={fullscreenLabel}
-                  onPress={toggleDetailFullscreen}
+                  onPress={marketDetailFullscreenStore.toggleFullscreen}
                 />
               ) : null}
               {showFavoriteButton ? (

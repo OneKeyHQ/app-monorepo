@@ -54,22 +54,20 @@ type IProps = Parameters<typeof useScreensSlide>[0];
 const landscapeHome: IProps = {
   pageKey: undefined,
   isTwoColumn: true,
-  hasColumns: false,
-  detailWidth: COLUMN_WIDTH,
+  columnWidth: 0,
   windowWidth: WINDOW_WIDTH,
   left: mockLeft,
 };
 const landscapeDetail: IProps = {
   ...landscapeHome,
   pageKey: 'detail',
-  hasColumns: true,
+  columnWidth: COLUMN_WIDTH,
 };
 const landscapeTopic: IProps = { ...landscapeHome, pageKey: 'topic' };
 const portraitHome: IProps = {
   pageKey: undefined,
   isTwoColumn: false,
-  hasColumns: false,
-  detailWidth: 0,
+  columnWidth: 0,
   windowWidth: 800,
   left: mockLeft,
 };
@@ -230,13 +228,13 @@ describe('useScreensSlide', () => {
   it('comes back for another row tapped on the way out', () => {
     const { result, rerender, runFrame, runToEnd, getOffset } = setup({
       ...landscapeDetail,
-      rowKey: 'btc',
+      contentKey: 'btc',
     });
     const leave = jest.fn();
     act(() => result.current.closePage(leave));
     runFrame();
     // The list reuses the detail's screen, so the page stays the same.
-    rerender({ ...landscapeDetail, rowKey: 'eth' });
+    rerender({ ...landscapeDetail, contentKey: 'eth' });
     expect(result.current.isClosing).toBe(false);
     runToEnd();
     expect(leave).not.toHaveBeenCalled();

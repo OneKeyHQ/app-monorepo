@@ -25,22 +25,23 @@ const SETTLING_AT = 0.1;
 export function useColumnPush({
   isTwoColumn,
   isFullscreen,
-  isChartFullscreen = false,
+  isWindowCovered = false,
   leftWidth,
   windowWidth,
 }: {
   isTwoColumn: boolean;
   isFullscreen: boolean;
-  // The chart's own full screen covers the window, so nothing slides under it.
-  isChartFullscreen?: boolean;
+  // Something in the right column covers the window by itself, such as a chart
+  // in its own full screen, so nothing slides under it.
+  isWindowCovered?: boolean;
   leftWidth: number;
   windowWidth: number;
 }) {
   const rightWidthRef = useRef(0);
-  const wasChartFullscreenRef = useRef(isChartFullscreen);
+  const wasWindowCoveredRef = useRef(isWindowCovered);
   const [isHeldWide, setIsHeldWide] = useState(false);
   const isReducedMotion = useReducedMotion();
-  const isLeftHidden = isFullscreen || isChartFullscreen;
+  const isLeftHidden = isFullscreen || isWindowCovered;
   const pushRef = useAnimatedRef<View>();
   const getOnScreen = useCallback(() => {
     'worklet';
@@ -67,8 +68,8 @@ export function useColumnPush({
     const isAnimated =
       isTwoColumn &&
       !isReducedMotion &&
-      wasChartFullscreenRef.current === isChartFullscreen;
-    wasChartFullscreenRef.current = isChartFullscreen;
+      wasWindowCoveredRef.current === isWindowCovered;
+    wasWindowCoveredRef.current = isWindowCovered;
     if (!isTwoColumn || !isLeftHidden) {
       const isSlidingBack = isAnimated && getTarget() === 1;
       moveTo(0, isAnimated);
@@ -82,7 +83,7 @@ export function useColumnPush({
     }
   }, [
     getTarget,
-    isChartFullscreen,
+    isWindowCovered,
     isFullscreen,
     isLeftHidden,
     isReducedMotion,

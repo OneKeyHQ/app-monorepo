@@ -7,43 +7,42 @@ import {
   useReducedMotion,
 } from 'react-native-reanimated';
 
-import { useSteppedMotion } from '../../../components/InPageTwoColumn/useSteppedMotion';
+import { useSteppedMotion } from './useSteppedMotion';
 
 import type { View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 
-// The tab's screens lie over the market home. A detail slides in beside the
-// list from the right edge of the window, with the list making room for it,
-// and every page slides out again before its screen is closed. Other pages are
-// slid in by the native stack. Its slide out would end with a flash: while it
-// runs, the shadow of its empty first screen darkens the home.
+// For a tab whose screens lie over its list, which the tab's layout draws. A
+// detail slides in beside the list from the right edge of the window, with the
+// list making room for it, and every page slides out again before its screen is
+// closed. Other pages are slid in by the native stack. Its slide out would end
+// with a flash: while it runs, the shadow of its empty first screen darkens the
+// list.
 export function useScreensSlide({
   pageKey,
-  rowKey,
+  contentKey,
   isTwoColumn,
-  hasColumns,
-  detailWidth,
+  columnWidth,
   windowWidth,
   left,
 }: {
-  // The page over the home, if any.
+  // The page over the list, if any.
   pageKey: string | undefined;
-  // The list's highlighted row. The list opens another row in the same page.
-  rowKey?: string;
+  // What the page shows. The list opens another row in the same page.
+  contentKey?: string;
   isTwoColumn: boolean;
-  // The page has the right column, or lies over one that does.
-  hasColumns: boolean;
-  detailWidth: number;
+  // The width of the page beside the list. 0 when it covers the list.
+  columnWidth: number;
   windowWidth: number;
   // How far the list page beside the detail has left the window, with the
   // detail (see useListPageSlide).
   left: SharedValue<number>;
 }) {
   const hasPage = pageKey !== undefined;
+  const isBesideList = columnWidth > 0;
   const isReducedMotion = useReducedMotion();
   const [isClosing, setIsClosing] = useState(false);
   const leaveRef = useRef<(() => void) | undefined>(undefined);
-  const columnWidth = hasColumns ? detailWidth : 0;
   const listRef = useAnimatedRef<View>();
   const getOnScreen = useCallback(() => {
     'worklet';
@@ -69,18 +68,18 @@ export function useScreensSlide({
     const leave = leaveRef.current;
     leaveRef.current = undefined;
     setIsClosing(false);
-    const isSlidInByStack = hasPage && !hasColumns;
+    const isSlidInByStack = hasPage && !isBesideList;
     moveTo(hasPage ? 1 : 0, !isSlidInByStack && !isResized && !isReducedMotion);
     // Turned while sliding out: the page is still to be closed.
     if (isResized) leave?.();
   }, [
-    hasColumns,
+    contentKey,
     hasPage,
+    isBesideList,
     isReducedMotion,
     isTwoColumn,
     moveTo,
     pageKey,
-    rowKey,
   ]);
 
   const closePage = useCallback(
@@ -104,7 +103,7 @@ export function useScreensSlide({
     () => ({ width: windowWidth - shown.value * columnWidth }),
     [columnWidth, windowWidth],
   );
-  const slideWidth = hasColumns ? detailWidth : windowWidth;
+  const slideWidth = columnWidth || windowWidth;
   // Closing a detail lays the screens out across the window again, and the
   // offset may follow a few frames later. So once they are off the window,
   // they are off it by its whole width: the column's would leave the closed

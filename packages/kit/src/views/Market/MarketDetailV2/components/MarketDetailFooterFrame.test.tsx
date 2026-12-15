@@ -2,13 +2,13 @@
 import { useMemo } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import { MarketTwoColumnContext } from '../../MarketTabLayout/MarketTwoColumnContext';
 
 import {
   MarketDetailFooterFrame,
-  useMarketDetailTabBarSpace,
+  MarketDetailTabBarSpacer,
 } from './MarketDetailFooterFrame';
 
 const TAB_BAR_HEIGHT = 77;
@@ -98,6 +98,7 @@ function readProps(testID: string) {
   return JSON.parse(
     screen.getByTestId(testID).getAttribute('data-props') ?? '{}',
   ) as {
+    h?: number;
     mt?: number;
     pb?: number;
     width?: number;
@@ -106,14 +107,11 @@ function readProps(testID: string) {
 }
 
 const besideList: IContext = {
-  canFullscreen: true,
   isListShown: true,
   isListPageOpen: false,
-  isFullscreen: false,
-  toggleFullscreen: noop,
   setChartFullscreen: noop,
 };
-const oneColumn = { canFullscreen: false, isListShown: false };
+const oneColumn = { isListShown: false };
 
 function wrapIn(context: Partial<IContext>) {
   return function Wrapper({ children }: PropsWithChildren) {
@@ -278,10 +276,14 @@ it('gives the placeholder the place of the footer once the tab bar is hidden', (
 });
 
 it('leaves room for the tab bar under a detail without a footer', () => {
-  const read = (context: Partial<IContext>) =>
-    renderHook(() => useMarketDetailTabBarSpace(), {
+  const read = (context: Partial<IContext>) => {
+    const { unmount } = render(<MarketDetailTabBarSpacer />, {
       wrapper: wrapIn(context),
-    }).result.current;
+    });
+    const { h } = readProps('market-detail-tab-bar-spacer');
+    unmount();
+    return h;
+  };
   expect(read({})).toBe(TAB_BAR_HEIGHT);
   expect(read({ isListShown: false })).toBe(0);
   expect(read({ isListPageOpen: true })).toBe(0);

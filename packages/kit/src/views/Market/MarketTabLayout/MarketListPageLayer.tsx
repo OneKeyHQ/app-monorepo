@@ -6,9 +6,8 @@ import Animated from 'react-native-reanimated';
 
 import { Stack } from '@onekeyhq/components';
 
+import { useListPageSlide } from '../../../components/InPageTwoColumn/useListPageSlide';
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
-
-import { useListPageSlide } from './useListPageSlide';
 
 import type { IMarketListPage } from './marketTabLayoutState';
 
@@ -58,16 +57,8 @@ export function MarketListPageLayer({
         .activeOffsetX(10)
         .failOffsetY([-10, 10])
         .onStart(handleSwipeStart)
-        .onUpdate(({ translationX }) => {
-          'worklet';
-
-          handleSwipe(translationX);
-        })
-        .onEnd(({ translationX, velocityX }) => {
-          'worklet';
-
-          handleSwipeEnd(translationX, velocityX);
-        }),
+        .onUpdate(handleSwipe)
+        .onEnd(handleSwipeEnd),
     [handleSwipe, handleSwipeEnd, handleSwipeStart, isClosing, isCovered],
   );
 

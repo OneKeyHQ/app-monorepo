@@ -10,7 +10,7 @@ import {
   withTiming,
 } from 'react-native-reanimated';
 
-import { useSteppedMotion } from '../../../components/InPageTwoColumn/useSteppedMotion';
+import { useSteppedMotion } from './useSteppedMotion';
 
 import type { View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
@@ -18,10 +18,10 @@ import type { SharedValue } from 'react-native-reanimated';
 const SWIPE_RELEASE_MS = 220;
 const SWIPE_FLICK_VELOCITY = 500;
 
-// A banner page lies over the market home in the left column, or across the
-// window while no detail is open. It slides in from the right, over the home
-// only: a detail beside that slides out meanwhile, and makes room for the page.
-// It slides out before its route is removed, by its back button or a
+// For a page that a tab's layout draws over its list, in the left column or
+// across the window while no detail is open. It slides in from the right, over
+// the list only: a detail beside that slides out meanwhile, and makes room for
+// the page. It slides out before its route is removed, by its back button or a
 // swipe from its left edge, and takes the detail beside it along: the two cross
 // the window as one page. The native stack cannot do any of this: its own
 // screen for the page is empty, and lies below the detail's.
@@ -30,8 +30,7 @@ export function useListPageSlide({
   windowWidth,
   left,
   isCovered,
-  onLeaveStart,
-  onLeaveCancel,
+  onLeavingChange,
   onClose,
 }: {
   width: number;
@@ -42,21 +41,20 @@ export function useListPageSlide({
   // Another list page is in front of this one.
   isCovered: boolean;
   // The page starts to leave, maybe only for as long as a finger drags it.
-  onLeaveStart: () => void;
-  onLeaveCancel: () => void;
+  onLeavingChange: (isLeaving: boolean) => void;
   onClose: () => void;
 }) {
   const isReducedMotion = useReducedMotion();
   const [isClosing, setIsClosing] = useState(false);
   const isClosingRef = useRef(false);
-  const onLeaveStartRef = useRef(onLeaveStart);
-  onLeaveStartRef.current = onLeaveStart;
-  const onLeaveCancelRef = useRef(onLeaveCancel);
-  onLeaveCancelRef.current = onLeaveCancel;
+  const onLeavingChangeRef = useRef(onLeavingChange);
+  onLeavingChangeRef.current = onLeavingChange;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const startLeave = useCallback(() => onLeaveStartRef.current(), []);
-  const cancelLeave = useCallback(() => onLeaveCancelRef.current(), []);
+  const setLeaving = useCallback(
+    (isLeaving: boolean) => onLeavingChangeRef.current(isLeaving),
+    [],
+  );
   const finishClose = useCallback(() => onCloseRef.current(), []);
   const startClose = useCallback(() => {
     isClosingRef.current = true;
@@ -90,19 +88,19 @@ export function useListPageSlide({
 
   const closePage = useCallback(() => {
     if (isClosingRef.current) return;
-    startLeave();
+    setLeaving(true);
     startClose();
     slideOut(1, !isReducedMotion);
     if (isReducedMotion) finishClose();
-  }, [finishClose, isReducedMotion, slideOut, startClose, startLeave]);
+  }, [finishClose, isReducedMotion, setLeaving, slideOut, startClose]);
 
   const handleSwipeStart = useCallback(() => {
     'worklet';
 
-    runOnJS(startLeave)();
-  }, [startLeave]);
+    runOnJS(setLeaving)(true);
+  }, [setLeaving]);
   const handleSwipe = useCallback(
-    (translationX: number) => {
+    ({ translationX }: { translationX: number }) => {
       'worklet';
 
       left.value = Math.max(0, translationX) / windowWidth;
@@ -110,7 +108,13 @@ export function useListPageSlide({
     [left, windowWidth],
   );
   const handleSwipeEnd = useCallback(
-    (translationX: number, velocityX: number) => {
+    ({
+      translationX,
+      velocityX,
+    }: {
+      translationX: number;
+      velocityX: number;
+    }) => {
       'worklet';
 
       const isLeaving =
@@ -121,11 +125,13 @@ export function useListPageSlide({
         isLeaving ? 1 : 0,
         { duration: SWIPE_RELEASE_MS, easing: Easing.out(Easing.cubic) },
         (isFinished) => {
-          if (isFinished) runOnJS(isLeaving ? finishClose : cancelLeave)();
+          if (!isFinished) return;
+          if (isLeaving) runOnJS(finishClose)();
+          else runOnJS(setLeaving)(false);
         },
       );
     },
-    [cancelLeave, finishClose, left, startClose, width],
+    [finishClose, left, setLeaving, startClose, width],
   );
 
   const pageStyle = useAnimatedStyle(

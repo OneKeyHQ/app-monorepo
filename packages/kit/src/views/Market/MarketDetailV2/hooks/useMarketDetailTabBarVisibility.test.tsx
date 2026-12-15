@@ -92,11 +92,8 @@ it('keeps the bar while the market list is beside the detail', () => {
     <MarketTwoColumnContext.Provider
       // oxlint-disable-next-line react/jsx-no-constructed-context-values
       value={{
-        canFullscreen: true,
         isListShown,
         isListPageOpen: false,
-        isFullscreen: !isListShown,
-        toggleFullscreen: () => {},
         setChartFullscreen: () => {},
       }}
     >

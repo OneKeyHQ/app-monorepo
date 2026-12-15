@@ -11,18 +11,15 @@ export type IMarketDetailMotion = {
 };
 
 export type IMarketTwoColumnContext = {
-  // The detail sits beside the market list and can take the whole width.
-  canFullscreen: boolean;
   // The detail sits at half width beside the list. False while the detail or
   // its chart covers the window, and until the list has slid back in.
   isListShown: boolean;
   // A page opened from the market home has its place in the left column. It
   // hides the tab bar, and leaves together with the detail.
   isListPageOpen: boolean;
-  isFullscreen: boolean;
-  toggleFullscreen: () => void;
   setChartFullscreen: (value: boolean) => void;
-  // Set while the detail can go full screen: lets its footer move with it.
+  // Set for a detail beside the list, also while it is full screen: lets its
+  // footer move with the column.
   detailMotion?: IMarketDetailMotion;
   // Set while going back leads to a list page: slides the detail out, then has
   // `leave` close it.
@@ -32,17 +29,22 @@ export type IMarketTwoColumnContext = {
 const noop = () => {};
 
 export const MarketTwoColumnContext = createContext<IMarketTwoColumnContext>({
-  canFullscreen: false,
   isListShown: false,
   isListPageOpen: false,
-  isFullscreen: false,
-  toggleFullscreen: noop,
   setChartFullscreen: noop,
 });
 
 export const useMarketTwoColumn = () => useContext(MarketTwoColumnContext);
 
+// The tab bar stays under a detail beside the market home.
+export function useIsMarketDetailAboveTabBar() {
+  const { isListShown, isListPageOpen } = useMarketTwoColumn();
+  return isListShown && !isListPageOpen;
+}
+
 export type IMarketSideListContext = {
+  // The row of the detail beside the list.
+  selectedRowKey: string | undefined;
   // Opens a page over the list, and closes the detail beside it.
   openListPage: (page: IMarketListPage) => void;
 };

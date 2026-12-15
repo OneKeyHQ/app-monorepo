@@ -16,11 +16,8 @@ import type { ShareButton } from '../TokenDetailHeader/ShareButton';
 
 // An upright iPad mini, split evenly.
 const uprightBesideList = {
-  canFullscreen: true,
   isListShown: true,
   isListPageOpen: false,
-  isFullscreen: false,
-  toggleFullscreen: jest.fn(),
   setChartFullscreen: jest.fn(),
   detailMotion: {
     progress: { value: 0 } as IMarketDetailMotion['progress'],
@@ -31,8 +28,6 @@ const uprightBesideList = {
 const uprightFullscreen = {
   ...uprightBesideList,
   isListShown: false,
-  isListPageOpen: false,
-  isFullscreen: true,
 };
 
 let mockWidth = 900;

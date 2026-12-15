@@ -7,7 +7,6 @@ import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerps
 import type { NativeMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
-import { marketSelectedRowKeyStore } from '../MarketTabLayout/marketTabLayoutState';
 import { MarketSideListContext } from '../MarketTabLayout/MarketTwoColumnContext';
 
 import { BannerDetailStockNativeList } from './BannerDetailNativeList';
@@ -65,7 +64,7 @@ jest.mock('./BannerDetailListColumnHeader', () => ({
   },
 }));
 
-const sideList = { openListPage: jest.fn() };
+const sideList = { selectedRowKey: 'AAPL', openListPage: jest.fn() };
 const items = [
   { stockId: 'AAPL', priceChange24hPercent: '1' },
   { stockId: 'TSLA', priceChange24hPercent: '3' },
@@ -122,10 +121,8 @@ it('takes the header columns from the width the list ends up with', () => {
 });
 
 it('highlights the stock that is open beside the list', () => {
-  marketSelectedRowKeyStore.set('AAPL');
   setup();
   expect(
     mockList?.rows.map((row) => row.style?.container?.backgroundColor),
   ).toEqual(['active', undefined]);
-  act(() => marketSelectedRowKeyStore.set(undefined));
 });

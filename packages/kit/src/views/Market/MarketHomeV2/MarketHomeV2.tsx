@@ -555,40 +555,30 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
   );
 }
 
-function MarketHomeProviders({ children }: { children: ReactNode }) {
-  return (
-    <AccountSelectorProviderMirror
-      config={{
-        sceneName: EAccountSelectorSceneName.home,
-        sceneUrl: '',
-      }}
-      enabledNum={[0]}
-      waitForStorageReady={!platformEnv.isWeb}
-    >
-      <MarketWatchListProviderMirrorV2
-        storeName={EJotaiContextStoreNames.marketWatchListV2}
-      >
-        {children}
-      </MarketWatchListProviderMirrorV2>
-    </AccountSelectorProviderMirror>
-  );
-}
-
-function useMarketHomeRenderMarks() {
+// On iPad the Market tab's layout renders it below the tab's screens, so the
+// same list stays when a detail opens beside it.
+export function MarketHomeV2({ isInTabLayout }: { isInTabLayout?: boolean }) {
   markMarketPerf('market-home-render');
   useMarketRenderCommitProbe('MarketHomeV2');
   if (process.env.NODE_ENV !== 'production') {
     debugLandingLog('MarketHomeV2 render');
   }
-}
-
-export function MarketHomeV2() {
-  useMarketHomeRenderMarks();
   return (
     <TabletHomeContainer>
-      <MarketHomeProviders>
-        <BaseMarketHome />
-      </MarketHomeProviders>
+      <AccountSelectorProviderMirror
+        config={{
+          sceneName: EAccountSelectorSceneName.home,
+          sceneUrl: '',
+        }}
+        enabledNum={[0]}
+        waitForStorageReady={!platformEnv.isWeb}
+      >
+        <MarketWatchListProviderMirrorV2
+          storeName={EJotaiContextStoreNames.marketWatchListV2}
+        >
+          <BaseMarketHome isInTabLayout={isInTabLayout} />
+        </MarketWatchListProviderMirrorV2>
+      </AccountSelectorProviderMirror>
     </TabletHomeContainer>
   );
 }
@@ -662,16 +652,5 @@ export function MarketHomeWithProvider({
         </MarketBannerProvider>
       </MarketWatchListProviderMirrorV2>
     </AccountSelectorProviderMirror>
-  );
-}
-
-// The market home on iPad. The Market tab's layout renders it below the tab's
-// screens, so the same list stays when a detail opens beside it.
-export function MarketTabLayoutHome() {
-  useMarketHomeRenderMarks();
-  return (
-    <MarketHomeProviders>
-      <BaseMarketHome isInTabLayout />
-    </MarketHomeProviders>
   );
 }

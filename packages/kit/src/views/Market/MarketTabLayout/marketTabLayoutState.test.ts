@@ -1,5 +1,3 @@
-import { act, renderHook } from '@testing-library/react-native';
-
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
@@ -7,10 +5,8 @@ import {
   closeMarketDetail,
   closeMarketListPage,
   getMarketDetailScreenOptions,
-  getMarketSideListWidth,
-  getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
-  isLeavingMarketColumns,
+  isMarketDetailBesideList,
   isMarketListReplaced,
   isOpenOverMarketList,
   marketSelectedRowKeyStore,
@@ -19,21 +15,12 @@ import {
 
 import type { IMarketListPage } from './marketTabLayoutState';
 
-const base = {
-  isTwoColumn: true,
-  routeNames: [ETabMarketRoutes.TabMarket, ETabMarketRoutes.MarketDetailV2],
-  index: 1,
-  isFullscreen: false,
-  isChartFullscreen: false,
-};
-
-describe('getMarketTwoColumnLayout', () => {
+describe('isMarketDetailBesideList', () => {
   it.each([
     ETabMarketRoutes.MarketDetailV2,
     ETabMarketRoutes.MarketStockDetail,
     ETabMarketRoutes.MarketNativeDetail,
-  ])('shows the list beside %s', (detailRoute) => {
-    const shown = { isTwoColumnDetail: true, showList: true };
+  ])('puts the list beside %s', (detailRoute) => {
     const { TabMarket, MarketBannerDetail } = ETabMarketRoutes;
     [
       [TabMarket, detailRoute],
@@ -43,13 +30,8 @@ describe('getMarketTwoColumnLayout', () => {
       [detailRoute],
       [ETabMarketRoutes.MarketDetailV2, detailRoute],
     ].forEach((routeNames) => {
-      expect(
-        getMarketTwoColumnLayout({
-          ...base,
-          routeNames,
-          index: routeNames.length - 1,
-        }),
-      ).toEqual(shown);
+      expect(isMarketDetailBesideList(true, routeNames)).toBe(true);
+      expect(isMarketDetailBesideList(false, routeNames)).toBe(false);
     });
   });
 
@@ -67,33 +49,7 @@ describe('getMarketTwoColumnLayout', () => {
       routeNames: [ETabMarketRoutes.TabMarket, ETabMarketRoutes.MarketDetail],
     },
   ])('keeps $page on its own', ({ routeNames }) => {
-    expect(
-      getMarketTwoColumnLayout({
-        ...base,
-        routeNames,
-        index: routeNames.length - 1,
-      }),
-    ).toEqual({ isTwoColumnDetail: false, showList: false });
-  });
-
-  it('hides the list while the detail is full screen', () => {
-    expect(getMarketTwoColumnLayout({ ...base, isFullscreen: true })).toEqual({
-      isTwoColumnDetail: true,
-      showList: false,
-    });
-  });
-
-  it('hides the list while the chart is full screen', () => {
-    expect(
-      getMarketTwoColumnLayout({ ...base, isChartFullscreen: true }).showList,
-    ).toBe(false);
-  });
-
-  it('uses one column outside the two-column window', () => {
-    expect(getMarketTwoColumnLayout({ ...base, isTwoColumn: false })).toEqual({
-      isTwoColumnDetail: false,
-      showList: false,
-    });
+    expect(isMarketDetailBesideList(true, routeNames)).toBe(false);
   });
 });
 
@@ -150,37 +106,7 @@ describe('isOpenOverMarketList', () => {
     { page: 'the home itself', routes: [home], expected: false },
     { page: 'a topic page', routes: [home, banner], expected: false },
   ])('is $expected for $page', ({ routes, expected }) => {
-    expect(
-      isOpenOverMarketList(
-        routes.map(({ name }) => name),
-        routes.length - 1,
-      ),
-    ).toBe(expected);
-  });
-});
-
-describe('isLeavingMarketColumns', () => {
-  const shownHome = { ...home, isTwoColumnDetail: false };
-  const shownDetail = { ...detail, isTwoColumnDetail: true };
-
-  it.each([
-    { list: 'the home', next: shownHome },
-    { list: 'a topic page', next: { ...banner, isTwoColumnDetail: false } },
-  ])('hides the closed detail until $list has taken its place', ({ next }) => {
-    expect(isLeavingMarketColumns(shownDetail, next)).toBe(true);
-  });
-
-  it('shows a detail that slides in beside the list', () => {
-    expect(isLeavingMarketColumns(shownHome, shownDetail)).toBe(false);
-  });
-
-  it('keeps the slide of a one-column detail back to the home', () => {
-    expect(
-      isLeavingMarketColumns(
-        { ...shownDetail, isTwoColumnDetail: false },
-        shownHome,
-      ),
-    ).toBe(false);
+    expect(isOpenOverMarketList(routes.map(({ name }) => name))).toBe(expected);
   });
 });
 
@@ -282,17 +208,6 @@ describe('isMarketListReplaced', () => {
   });
 });
 
-describe('getMarketSideListWidth', () => {
-  it('gives the list half the window', () => {
-    expect(getMarketSideListWidth(1158)).toBe(579);
-    expect(getMarketSideListWidth(1376)).toBe(688);
-  });
-
-  it('rounds an odd width down', () => {
-    expect(getMarketSideListWidth(1025)).toBe(512);
-  });
-});
-
 describe('highlightRowOpenedByTab', () => {
   afterEach(() => marketSelectedRowKeyStore.set(undefined));
 
@@ -319,20 +234,5 @@ describe('highlightRowOpenedByTab', () => {
       params: { tokenAddress: '0xabc', network: 'eth' },
     });
     expect(marketSelectedRowKeyStore.get()).toBeUndefined();
-  });
-});
-
-describe('marketSelectedRowKeyStore', () => {
-  afterEach(() => {
-    act(() => marketSelectedRowKeyStore.set(undefined));
-  });
-
-  it('re-renders readers when the selected row changes', () => {
-    const { result } = renderHook(() => marketSelectedRowKeyStore.useKey());
-    expect(result.current).toBeUndefined();
-    act(() => marketSelectedRowKeyStore.set('evm--1_0xabc'));
-    expect(result.current).toBe('evm--1_0xabc');
-    act(() => marketSelectedRowKeyStore.set(undefined));
-    expect(result.current).toBeUndefined();
   });
 });

@@ -74,7 +74,7 @@ import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { usePerpsNavigation } from '../../hooks/usePerpsNavigation';
-import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
+import { useIsMarketDetailAboveTabBar } from '../../MarketTabLayout/MarketTwoColumnContext';
 import { MarketWatchListProviderMirrorV2 } from '../../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../../testIDs';
 import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
@@ -83,7 +83,7 @@ import { STOCK_MOBILE_PRICE_HEADER_HEIGHT } from '../components/InformationPanel
 import { MobileInformationTabs } from '../components/InformationTabs/layout/MobileInformationTabs';
 import {
   MarketDetailFooterFrame,
-  useMarketDetailTabBarSpace,
+  MarketDetailTabBarSpacer,
 } from '../components/MarketDetailFooterFrame';
 import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHeader/marketDetailHeaderIdentity';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
@@ -657,14 +657,12 @@ export function MobileLayout({
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
-  const { isListShown, isListPageOpen } = useMarketTwoColumn();
   const pageViewportCacheKey = getPageViewportCacheKey({
     windowWidth,
     windowHeight,
     isModalPage,
     hasFooter: !disableTrade,
-    // The tab bar stays under an iPad detail beside the market home.
-    isAboveTabBar: isListShown && !isListPageOpen,
+    isAboveTabBar: useIsMarketDetailAboveTabBar(),
   });
   const [pageViewportHeight, setPageViewportHeight] = useState(() =>
     platformEnv.isNativeIOS
@@ -1270,8 +1268,7 @@ export function MobileLayout({
 
   // Resolve the complete button group before revealing it. Chart rendering
   // remains independent, and unknown support never creates a phantom entry.
-  const tabBarSpace = useMarketDetailTabBarSpace();
-  let swapPanelFooter: ReactNode = <Stack h={tabBarSpace} />;
+  let swapPanelFooter: ReactNode = <MarketDetailTabBarSpacer />;
   if (!disableTrade) {
     swapPanelFooter =
       footerMode && !pendingMarketAsset ? (

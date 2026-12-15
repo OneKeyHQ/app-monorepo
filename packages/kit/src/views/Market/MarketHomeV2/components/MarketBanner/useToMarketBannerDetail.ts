@@ -21,7 +21,7 @@ export function useToMarketBannerDetail() {
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const isTabletMainView = useSplitMainView();
-  const sideList = useMarketSideList();
+  const openListPage = useMarketSideList()?.openListPage;
 
   const toMarketBannerDetail = useCallback(
     (item: IMarketBannerItem) => {
@@ -43,8 +43,8 @@ export function useToMarketBannerDetail() {
           screen: EModalMarketRoutes.MarketBannerDetail,
           params,
         });
-      } else if (sideList) {
-        sideList.openListPage({
+      } else if (openListPage) {
+        openListPage({
           name: ETabMarketRoutes.MarketBannerDetail,
           params,
         });
@@ -52,7 +52,7 @@ export function useToMarketBannerDetail() {
         navigation.push(ETabMarketRoutes.MarketBannerDetail, params);
       }
     },
-    [isTabletMainView, navigation, sideList],
+    [isTabletMainView, navigation, openListPage],
   );
 
   return toMarketBannerDetail;

@@ -9,12 +9,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 
-import {
-  CommonActions,
-  NavigationContext,
-  NavigationRouteContext,
-  useRoute,
-} from '@react-navigation/native';
+import { CommonActions, useRoute } from '@react-navigation/native';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 
@@ -22,7 +17,11 @@ import { YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
+import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
+import { LentNavigation } from '../../../components/InPageTwoColumn/LentNavigation';
 import { useColumnPush } from '../../../components/InPageTwoColumn/useColumnPush';
+import { useIsLeavingColumns } from '../../../components/InPageTwoColumn/useIsLeavingColumns';
+import { useScreensSlide } from '../../../components/InPageTwoColumn/useScreensSlide';
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 import { MarketListWidthContext } from '../../../components/NativePerpsMarketList/MarketListWidthContext';
 import { MarketHomeLoadingFallback } from '../MarketHomeV2/components/MarketHomeLoadingFallback';
@@ -33,10 +32,8 @@ import {
   arrangeMarketColumns,
   closeMarketDetail,
   closeMarketListPage,
-  getMarketSideListWidth,
-  getMarketTwoColumnLayout,
   highlightRowOpenedByTab,
-  isLeavingMarketColumns,
+  isMarketDetailBesideList,
   isMarketListReplaced,
   isMarketListRoute,
   isOpenOverMarketList,
@@ -49,25 +46,17 @@ import {
   MarketSideListContext,
   MarketTwoColumnContext,
 } from './MarketTwoColumnContext';
-import { useScreensSlide } from './useScreensSlide';
 
 import type {
   IMarketListPage,
   IMarketShownColumns,
-  IMarketShownScreen,
   IMarketStackRoute,
 } from './marketTabLayoutState';
-import type { NavigationProp } from '@react-navigation/core';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import type { ParamListBase } from '@react-navigation/routers';
 
 // Loaded on first use so the tab router does not pull the Market home into
 // app startup.
-const MarketHomeInTabLayout = LazyLoadPage(
-  () =>
-    import('../MarketHome').then((module) => ({
-      default: module.MarketHomeInTabLayout,
-    })),
+const MarketHome = LazyLoadPage(
+  () => import('../MarketHome'),
   undefined,
   true,
   <MarketHomeLoadingFallback />,
@@ -76,37 +65,8 @@ const MarketHomeInTabLayout = LazyLoadPage(
 const styles = StyleSheet.create({
   columns: { flex: 1 },
   list: { position: 'absolute', top: 0, bottom: 0, left: 0 },
-  listPage: { position: 'absolute', top: 0, bottom: 0, left: 0 },
   screens: { position: 'absolute', top: 0, bottom: 0 },
 });
-
-// The native stack reports every screen it shows. The timeout only guards
-// against a report that never comes, so the screen cannot stay hidden.
-const SHOWN_FALLBACK_MS = 500;
-
-function useIsLeavingMarketColumns(
-  next: IMarketShownScreen,
-  navigation: NavigationProp<ParamListBase> | undefined,
-) {
-  const [shown, setShown] = useState(next);
-  const isLeaving = isLeavingMarketColumns(shown, next);
-  useEffect(() => {
-    if (!isLeaving) {
-      setShown(next);
-      return;
-    }
-    const showNext = () => setShown(next);
-    const unsubscribe = (
-      navigation as NativeStackNavigationProp<ParamListBase> | undefined
-    )?.addListener('transitionEnd', showNext);
-    const timer = setTimeout(showNext, SHOWN_FALLBACK_MS);
-    return () => {
-      unsubscribe?.();
-      clearTimeout(timer);
-    };
-  }, [isLeaving, navigation, next]);
-  return isLeaving;
-}
 
 function useOnMarketListReplaced(
   { detailKey, listPageKey }: IMarketShownColumns,
@@ -145,13 +105,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const isFullscreen = marketDetailFullscreenStore.useIsFullscreen();
   const isChartFullscreen = marketChartFullscreenStore.useIsFullscreen();
-  const { isTwoColumnDetail, showList } = getMarketTwoColumnLayout({
-    isTwoColumn,
-    routeNames,
-    index: state.index,
-    isFullscreen,
-    isChartFullscreen,
-  });
+  const isTwoColumnDetail = isMarketDetailBesideList(isTwoColumn, routeNames);
 
   useEffect(() => {
     if (!isTwoColumnDetail) marketDetailFullscreenStore.setFullscreen(false);
@@ -200,25 +154,24 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     highlightRowOpenedByTab(tabParams);
   }, [tabParams]);
 
-  const { key: topKey, name: topName } = topRoute;
+  const topKey = topRoute.key;
+  const selectedRowKey = marketSelectedRowKeyStore.useValue();
   const sideListContext = useMemo(
     () => ({
+      selectedRowKey,
       openListPage: (page: IMarketListPage) =>
         setRoutes((routes) => openMarketListPage(routes, page)),
     }),
-    [setRoutes],
+    [selectedRowKey, setRoutes],
   );
-  const isLeavingColumns = useIsLeavingMarketColumns(
-    useMemo(
-      () => ({ key: topKey, name: topName, isTwoColumnDetail }),
-      [isTwoColumnDetail, topKey, topName],
-    ),
-    topNavigation,
-  );
+  const isLeavingColumns = useIsLeavingColumns({
+    hasDetail: isTwoColumnDetail,
+    isOnListPage,
+    navigation: topNavigation,
+  });
 
-  const listWidth = getMarketSideListWidth(windowWidth);
-  const detailWidth = isTwoColumn ? windowWidth - listWidth : 0;
-  const rowKey = marketSelectedRowKeyStore.useKey();
+  const { leftWidth: listWidth, rightWidth: detailWidth } =
+    getInPageColumnWidths(windowWidth);
   // How far the banner page in front, with the detail beside it, has left.
   const left = useSharedValue(0);
   const {
@@ -230,10 +183,9 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     screensStyle,
   } = useScreensSlide({
     pageKey: isOnListPage ? undefined : topKey,
-    rowKey,
+    contentKey: selectedRowKey,
     isTwoColumn,
-    hasColumns: isTwoColumnDetail,
-    detailWidth,
+    columnWidth: isTwoColumnDetail ? detailWidth : 0,
     windowWidth,
     left,
   });
@@ -247,7 +199,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
     },
     [closePage, topNavigation],
   );
-  const canClosePage = isOpenOverMarketList(routeNames, state.index);
+  const canClosePage = isOpenOverMarketList(routeNames);
   const {
     isRightWide: isDetailWide,
     pushRef,
@@ -257,7 +209,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   } = useColumnPush({
     isTwoColumn: isTwoColumnDetail,
     isFullscreen,
-    isChartFullscreen,
+    isWindowCovered: isChartFullscreen,
     leftWidth: listWidth,
     windowWidth,
   });
@@ -281,11 +233,8 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   }, [frontPageKey, left]);
   const twoColumnContext = useMemo(
     () => ({
-      canFullscreen: isTwoColumnDetail,
       isListShown: isTwoColumnDetail && !isDetailWide,
       isListPageOpen,
-      isFullscreen,
-      toggleFullscreen: marketDetailFullscreenStore.toggleFullscreen,
       setChartFullscreen: marketChartFullscreenStore.setFullscreen,
       detailMotion: isTwoColumnDetail
         ? {
@@ -300,7 +249,6 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
       canClosePage,
       detailWidth,
       isDetailWide,
-      isFullscreen,
       isListPageOpen,
       isTwoColumnDetail,
       leavePage,
@@ -327,7 +275,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
       descriptors[isTwoColumnDetail && isInFront ? topKey : route.key];
     return (
       <View
-        style={[styles.listPage, { width: isUncovered ? windowWidth : '100%' }]}
+        style={[styles.list, { width: isUncovered ? windowWidth : '100%' }]}
         accessibilityElementsHidden={!isInFront}
       >
         <MarketSideListContext.Provider
@@ -336,11 +284,9 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
           <MarketListWidthContext.Provider
             value={isBesideDetail && !isClosing ? listWidth : windowWidth}
           >
-            <NavigationContext.Provider value={navigation}>
-              <NavigationRouteContext.Provider value={contextRoute}>
-                {page}
-              </NavigationRouteContext.Provider>
-            </NavigationContext.Provider>
+            <LentNavigation navigation={navigation} route={contextRoute}>
+              {page}
+            </LentNavigation>
           </MarketListWidthContext.Provider>
         </MarketSideListContext.Provider>
       </View>
@@ -355,12 +301,15 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
           collapsable={false}
           style={[styles.list, listStyle]}
           pointerEvents={isClosing || isPageLeaving ? 'none' : 'auto'}
-          accessibilityElementsHidden={!showList && !isOnListPage}
+          accessibilityElementsHidden={
+            !isOnListPage &&
+            (!isTwoColumnDetail || isFullscreen || isChartFullscreen)
+          }
         >
           {renderListPage(
             state.routes[0],
             !frontRoute,
-            <MarketHomeInTabLayout />,
+            <MarketHome isInTabLayout />,
           )}
           {bannerRoutes.map((route) => (
             <Fragment key={route.key}>
@@ -373,8 +322,9 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
                   windowWidth={windowWidth}
                   left={left}
                   isCovered={route !== frontRoute}
-                  onLeaveStart={() => setLeavingPageKey(route.key)}
-                  onLeaveCancel={() => setLeavingPageKey(undefined)}
+                  onLeavingChange={(isLeaving) =>
+                    setLeavingPageKey(isLeaving ? route.key : undefined)
+                  }
                   onClose={() => {
                     hideScreens();
                     setRoutes((routes) =>

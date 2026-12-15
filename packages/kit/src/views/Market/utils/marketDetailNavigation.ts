@@ -25,9 +25,10 @@ import {
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
 import {
+  MARKET_DETAIL_V2_ROUTE_NAMES,
   MARKET_TWO_COLUMN_OPTIONS,
-  getMarketTwoColumnLayout,
   highlightRowOfDetail,
+  isMarketDetailBesideList,
 } from '../MarketTabLayout/marketTabLayoutState';
 
 import type {
@@ -136,13 +137,6 @@ export function prepareMarketDetailTabBarTransition() {
 
 const REPLACEABLE_MARKET_DETAIL_ROUTE_NAMES = new Set<string>([
   ETabMarketRoutes.MarketDetail,
-  ETabMarketRoutes.MarketDetailV2,
-  ETabMarketRoutes.MarketStockDetail,
-  ETabMarketRoutes.MarketNativeDetail,
-]);
-
-// These tab routes share the same MarketDetailV2 screen component.
-const MARKET_DETAIL_V2_ROUTE_NAMES = new Set<string>([
   ETabMarketRoutes.MarketDetailV2,
   ETabMarketRoutes.MarketStockDetail,
   ETabMarketRoutes.MarketNativeDetail,
@@ -424,14 +418,11 @@ export function dismissDiscoveryMarketDetailForTrade(
   ) {
     return 'ready';
   }
-  const { isTwoColumnDetail } = getMarketTwoColumnLayout({
-    isTwoColumn: getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
-    routeNames: routes.map(({ name }) => name ?? ''),
-    index,
-    isFullscreen: false,
-    isChartFullscreen: false,
-  });
-  if (isTwoColumnDetail) return 'ready';
+  const isBesideList = isMarketDetailBesideList(
+    getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS),
+    routes.slice(0, index + 1).map(({ name }) => name ?? ''),
+  );
+  if (isBesideList) return 'ready';
   let listIndex = index - 1;
   while (
     listIndex >= 0 &&

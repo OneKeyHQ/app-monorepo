@@ -1,11 +1,7 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 
 import { OverlayPageOwnerScope } from '@onekeyfe/react-native-native-overlay';
-import {
-  NavigationContext,
-  NavigationRouteContext,
-  useIsFocused,
-} from '@react-navigation/native';
+import { useIsFocused } from '@react-navigation/native';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -22,6 +18,8 @@ import {
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
+import { LentNavigation } from '../../../components/InPageTwoColumn/LentNavigation';
 import { useColumnPush } from '../../../components/InPageTwoColumn/useColumnPush';
 import { useInPageTabBarSpace } from '../../../components/InPageTwoColumn/useInPageTabBarSpace';
 import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
@@ -42,6 +40,9 @@ const styles = StyleSheet.create({
   columns: { flex: 1, flexDirection: 'row' },
 });
 
+// The chart lends the top screen's navigation for focus and pushes. Its own
+// header settings (it hides the stack header) do not reach the screen shown in
+// the left column.
 // Memoized so the tab bar sliding in or out, which reports its height while the
 // columns move, does not render the chart again.
 const PerpChartPage = memo(function PerpChartPage({
@@ -55,17 +56,15 @@ const PerpChartPage = memo(function PerpChartPage({
 }) {
   return (
     <InPagePaneContext.Provider value="secondary">
-      <NavigationContext.Provider value={navigation}>
-        <NavigationRouteContext.Provider value={route}>
-          {/* The chart page shares the top screen's route key; inside that
-              screen's owner scope it does not register a second page-overlay
-              owner, whose removal on unmount would stop the screen's own
-              dialogs from opening. */}
-          <OverlayPageOwnerScope ownerKey={route.key}>
-            <MobilePerpMarketRoute columnWidth={width} />
-          </OverlayPageOwnerScope>
-        </NavigationRouteContext.Provider>
-      </NavigationContext.Provider>
+      <LentNavigation navigation={navigation} route={route}>
+        {/* The chart page shares the top screen's route key; inside that
+            screen's owner scope it does not register a second page-overlay
+            owner, whose removal on unmount would stop the screen's own
+            dialogs from opening. */}
+        <OverlayPageOwnerScope ownerKey={route.key}>
+          <MobilePerpMarketRoute columnWidth={width} />
+        </OverlayPageOwnerScope>
+      </LentNavigation>
     </InPagePaneContext.Provider>
   );
 });
@@ -92,21 +91,6 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
-  const topNavigation = topDescriptor?.navigation;
-  // The chart lends the top screen's navigation for focus and pushes, but its
-  // own header settings (it hides the stack header) must not reach the screen
-  // shown in the left column.
-  const chartNavigation = useMemo(
-    () =>
-      topNavigation &&
-      new Proxy(topNavigation, {
-        get: (target, key, receiver) =>
-          key === 'setOptions'
-            ? () => {}
-            : (Reflect.get(target, key, receiver) as unknown),
-      }),
-    [topNavigation],
-  );
   const { mountChart, showChart } = getPerpTwoColumnLayout({
     isTwoColumn,
     hasVisitedTab,
@@ -114,7 +98,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   });
 
   const { width: windowWidth } = useWindowDimensions();
-  const leftWidth = Math.floor(windowWidth / 2);
+  const { leftWidth, rightWidth } = getInPageColumnWidths(windowWidth);
   const {
     isRightWide: isChartWide,
     pushRef,
@@ -127,7 +111,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     windowWidth,
   });
 
-  const chartWidth = isChartWide ? windowWidth : windowWidth - leftWidth;
+  const chartWidth = isChartWide ? windowWidth : rightWidth;
 
   const hideTabBar = isPerpTabBarHidden({
     isTabFocused,
@@ -162,7 +146,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
             {children}
           </InPagePaneContext.Provider>
         </YStack>
-        {mountChart && topDescriptor && chartNavigation ? (
+        {mountChart && topDescriptor ? (
           <YStack
             width={chartWidth}
             flexShrink={0}
@@ -173,7 +157,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
             onLayout={handleRightLayout}
           >
             <PerpChartPage
-              navigation={chartNavigation}
+              navigation={topDescriptor.navigation}
               route={topDescriptor.route}
               width={chartWidth}
             />

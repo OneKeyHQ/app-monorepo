@@ -52,7 +52,7 @@ const WINDOW_WIDTH = 1200;
 const split = {
   isTwoColumn: true,
   isFullscreen: false,
-  isChartFullscreen: false,
+  isWindowCovered: false,
   leftWidth: 600,
   windowWidth: WINDOW_WIDTH,
 };
@@ -212,7 +212,7 @@ describe('useColumnPush', () => {
 
   it('gives the chart full screen the window without moving the columns', () => {
     const { result, rerender, pushed } = setup();
-    rerender({ ...split, isChartFullscreen: true });
+    rerender({ ...split, isWindowCovered: true });
     expect(result.current.isRightWide).toBe(true);
     expect(pushed.value).toBe(1);
     rerender(split);
@@ -226,7 +226,7 @@ describe('useColumnPush', () => {
     rerender(fullscreen);
     layOutRight(WINDOW_WIDTH);
     runToEnd();
-    rerender({ ...fullscreen, isChartFullscreen: true });
+    rerender({ ...fullscreen, isWindowCovered: true });
     rerender(fullscreen);
     expect(result.current.isRightWide).toBe(true);
     expect(pushed.value).toBe(1);

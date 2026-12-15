@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from 'react';
-
 import type {
   IInPageTwoColumnOptions,
   IStackNavigationOptions,
@@ -9,7 +7,10 @@ import {
   type ITabMarketParamList,
 } from '@onekeyhq/shared/src/routes';
 
-import { createInPageFullscreenStore } from '../../../components/InPageTwoColumn/createInPageFullscreenStore';
+import {
+  createInPageFullscreenStore,
+  createInPageStore,
+} from '../../../components/InPageTwoColumn/createInPageStore';
 
 // The list and the detail are both phone pages, so an iPad held upright shows
 // them side by side like one in landscape.
@@ -17,23 +18,19 @@ export const MARKET_TWO_COLUMN_OPTIONS: IInPageTwoColumnOptions = {
   allowPhoneWideColumns: true,
 };
 
-// The list and the detail beside it split the window evenly.
-export function getMarketSideListWidth(windowWidth: number): number {
-  return Math.floor(windowWidth / 2);
-}
-
 // The left column's pages: the market home, or a banner page opened from it.
 const LIST_ROUTES = new Set<string>([
   ETabMarketRoutes.TabMarket,
   ETabMarketRoutes.MarketBannerDetail,
 ]);
-const DETAIL_ROUTES = new Set<string>([
+// The right column's: they share the MarketDetailV2 screen component.
+export const MARKET_DETAIL_V2_ROUTE_NAMES = new Set<string>([
   ETabMarketRoutes.MarketDetailV2,
   ETabMarketRoutes.MarketStockDetail,
   ETabMarketRoutes.MarketNativeDetail,
 ]);
 const isColumnRoute = (name: string) =>
-  LIST_ROUTES.has(name) || DETAIL_ROUTES.has(name);
+  LIST_ROUTES.has(name) || MARKET_DETAIL_V2_ROUTE_NAMES.has(name);
 
 export const isMarketListRoute = (name: string) => LIST_ROUTES.has(name);
 
@@ -41,31 +38,23 @@ export const isMarketListRoute = (name: string) => LIST_ROUTES.has(name);
 export const marketDetailFullscreenStore = createInPageFullscreenStore();
 // The detail's chart in its own full screen mode also needs the whole width.
 export const marketChartFullscreenStore = createInPageFullscreenStore();
+// The row of the detail on the right, highlighted in the list on the left.
+export const marketSelectedRowKeyStore = createInPageStore<string | undefined>(
+  undefined,
+);
 
-// A detail on top gets the list page it was opened from beside it, or the
-// market home when that was never shown.
-export function getMarketTwoColumnLayout({
-  isTwoColumn,
-  routeNames,
-  index,
-  isFullscreen,
-  isChartFullscreen,
-}: {
-  isTwoColumn: boolean;
-  routeNames: string[];
-  index: number;
-  isFullscreen: boolean;
-  isChartFullscreen: boolean;
-}): { isTwoColumnDetail: boolean; showList: boolean } {
-  const shown = routeNames.slice(0, index + 1);
-  const isTwoColumnDetail =
+// Whether the last of these screens is a detail in the right column. It gets
+// the list page it was opened from beside it, or the market home when that was
+// never shown.
+export function isMarketDetailBesideList(
+  isTwoColumn: boolean,
+  routeNames: string[],
+): boolean {
+  return (
     isTwoColumn &&
-    DETAIL_ROUTES.has(routeNames[index]) &&
-    shown.every(isColumnRoute);
-  return {
-    isTwoColumnDetail,
-    showList: isTwoColumnDetail && !isFullscreen && !isChartFullscreen,
-  };
+    MARKET_DETAIL_V2_ROUTE_NAMES.has(routeNames[routeNames.length - 1]) &&
+    routeNames.every(isColumnRoute)
+  );
 }
 
 // The right column holds one detail, on top of the stack. The pages of the left
@@ -151,63 +140,22 @@ export function getMarketDetailScreenOptions({
   routes: { key: string; name: string }[];
   routeKey: string;
 }): IStackNavigationOptions {
-  const { isTwoColumnDetail } = getMarketTwoColumnLayout({
-    isTwoColumn,
-    routeNames: routes.map((route) => route.name),
-    index: routes.findIndex((route) => route.key === routeKey),
-    isFullscreen: false,
-    isChartFullscreen: false,
-  });
-  return isTwoColumnDetail ? { animation: 'none' } : {};
+  const index = routes.findIndex((route) => route.key === routeKey);
+  const routeNames = routes.slice(0, index + 1).map(({ name }) => name);
+  return isMarketDetailBesideList(isTwoColumn, routeNames)
+    ? { animation: 'none' }
+    : {};
 }
 
-// Whether closing the page on top shows a list page: one is the screen below
-// it, or the market home takes its place when it was never shown.
-export function isOpenOverMarketList(
-  routeNames: string[],
-  index: number,
-): boolean {
+// Whether closing the last of these screens shows a list page: one is the
+// screen below it, or the market home takes its place when it was never shown.
+export function isOpenOverMarketList(routeNames: string[]): boolean {
+  const index = routeNames.length - 1;
   return (
     !LIST_ROUTES.has(routeNames[index]) &&
     (index === 0 || LIST_ROUTES.has(routeNames[index - 1]))
   );
 }
-
-export type IMarketShownScreen = {
-  key: string;
-  name: string;
-  isTwoColumnDetail: boolean;
-};
-
-// Whether the detail is closed but the native stack still shows it, stretched
-// over the whole width its screens have again.
-export function isLeavingMarketColumns(
-  shown: IMarketShownScreen,
-  next: IMarketShownScreen,
-): boolean {
-  return shown.isTwoColumnDetail && LIST_ROUTES.has(next.name);
-}
-
-// The row of the detail on the right, highlighted in the list on the left.
-let selectedRowKey: string | undefined;
-const selectedRowListeners = new Set<() => void>();
-const subscribeSelectedRow = (listener: () => void) => {
-  selectedRowListeners.add(listener);
-  return () => {
-    selectedRowListeners.delete(listener);
-  };
-};
-const getSelectedRowKey = () => selectedRowKey;
-
-export const marketSelectedRowKeyStore = {
-  useKey: () => useSyncExternalStore(subscribeSelectedRow, getSelectedRowKey),
-  get: getSelectedRowKey,
-  set: (key?: string) => {
-    if (key === selectedRowKey) return;
-    selectedRowKey = key;
-    selectedRowListeners.forEach((listener) => listener());
-  },
-};
 
 // For a detail that was not opened by tapping its row. Stock rows are keyed by
 // stock id, so the stock's row is highlighted; token rows are keyed per list,

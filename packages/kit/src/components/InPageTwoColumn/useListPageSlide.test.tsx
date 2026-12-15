@@ -61,8 +61,7 @@ const WIDTH = 400;
 const WINDOW_WIDTH = 800;
 
 function setup({ isCovered = false } = {}) {
-  const onLeaveStart = jest.fn();
-  const onLeaveCancel = jest.fn();
+  const onLeavingChange = jest.fn();
   const onClose = jest.fn();
   // Shared with the detail beside the page.
   const left = { value: 0 } as SharedValue<number>;
@@ -72,16 +71,14 @@ function setup({ isCovered = false } = {}) {
       windowWidth: WINDOW_WIDTH,
       left,
       isCovered,
-      onLeaveStart,
-      onLeaveCancel,
+      onLeavingChange,
       onClose,
     }),
   );
   return {
     ...hook,
     left,
-    onLeaveStart,
-    onLeaveCancel,
+    onLeavingChange,
     onClose,
     runToEnd: () =>
       act(() => {
@@ -116,14 +113,14 @@ describe('useListPageSlide', () => {
   });
 
   it('slides the page and the detail off the window before it is closed, once', () => {
-    const { result, left, onLeaveStart, onClose, runToEnd, getOffset } =
+    const { result, left, onLeavingChange, onClose, runToEnd, getOffset } =
       setup();
     runToEnd();
-    expect(onLeaveStart).not.toHaveBeenCalled();
+    expect(onLeavingChange).not.toHaveBeenCalled();
     act(() => result.current.closePage());
     act(() => result.current.closePage());
     expect(result.current.isClosing).toBe(true);
-    expect(onLeaveStart).toHaveBeenCalledTimes(1);
+    expect(onLeavingChange.mock.calls).toEqual([[true]]);
     expect(onClose).not.toHaveBeenCalled();
     runToEnd();
     expect(left.value).toBe(1);
@@ -132,14 +129,14 @@ describe('useListPageSlide', () => {
   });
 
   it('follows the finger of an edge swipe', () => {
-    const { result, left, onLeaveStart, runToEnd, getOffset } = setup();
+    const { result, left, onLeavingChange, runToEnd, getOffset } = setup();
     runToEnd();
     act(() => result.current.handleSwipeStart());
-    expect(onLeaveStart).toHaveBeenCalledTimes(1);
-    result.current.handleSwipe(100);
+    expect(onLeavingChange.mock.calls).toEqual([[true]]);
+    result.current.handleSwipe({ translationX: 100 });
     expect(getOffset()).toBe(100);
     expect(left.value).toBe(100 / WINDOW_WIDTH);
-    result.current.handleSwipe(-30);
+    result.current.handleSwipe({ translationX: -30 });
     expect(getOffset()).toBe(0);
   });
 
@@ -150,8 +147,8 @@ describe('useListPageSlide', () => {
     const { result, onClose, runToEnd, getOffset } = setup();
     runToEnd();
     act(() => result.current.handleSwipeStart());
-    result.current.handleSwipe(x);
-    act(() => result.current.handleSwipeEnd(x, velocityX));
+    result.current.handleSwipe({ translationX: x });
+    act(() => result.current.handleSwipeEnd({ translationX: x, velocityX }));
     expect(result.current.isClosing).toBe(true);
     expect(getOffset()).toBe(WINDOW_WIDTH);
     act(() => mockFinishTiming?.());
@@ -162,14 +159,14 @@ describe('useListPageSlide', () => {
     { name: 'before the middle of the page', x: 120, velocityX: 0 },
     { name: 'flicked back', x: 250, velocityX: -900 },
   ])('puts the page back when it is let go $name', ({ x, velocityX }) => {
-    const { result, onLeaveCancel, onClose, runToEnd, getOffset } = setup();
+    const { result, onLeavingChange, onClose, runToEnd, getOffset } = setup();
     runToEnd();
     act(() => result.current.handleSwipeStart());
-    result.current.handleSwipe(x);
-    act(() => result.current.handleSwipeEnd(x, velocityX));
-    expect(onLeaveCancel).not.toHaveBeenCalled();
+    result.current.handleSwipe({ translationX: x });
+    act(() => result.current.handleSwipeEnd({ translationX: x, velocityX }));
+    expect(onLeavingChange).toHaveBeenLastCalledWith(true);
     act(() => mockFinishTiming?.());
-    expect(onLeaveCancel).toHaveBeenCalledTimes(1);
+    expect(onLeavingChange).toHaveBeenLastCalledWith(false);
     expect(getOffset()).toBe(0);
     expect(result.current.isClosing).toBe(false);
     expect(onClose).not.toHaveBeenCalled();
