@@ -56,17 +56,9 @@ export function getPerpPagerStickyHeight(metrics: IPerpPagerTabBarMetrics) {
   return metrics.height + DIVIDER_HEIGHT;
 }
 
-// itemMinWidth and labelOffsetY come with OneKeyHQ/app-modules#371. Until the
-// pager-view release that includes it, the installed version ignores them and
-// keeps its 44pt items with centered labels.
-type IPerpPagerNativeTabBarStyle = CollapsiblePagerNativeTabBarStyle & {
-  itemMinWidth?: number;
-  labelOffsetY?: number;
-};
-
 export function usePerpPagerNativeTabBarStyle(
   metrics: IPerpPagerTabBarMetrics,
-): IPerpPagerNativeTabBarStyle {
+): CollapsiblePagerNativeTabBarStyle {
   const theme = useTheme();
   const bgApp = theme.bgApp.val;
   const text = theme.text.val;
