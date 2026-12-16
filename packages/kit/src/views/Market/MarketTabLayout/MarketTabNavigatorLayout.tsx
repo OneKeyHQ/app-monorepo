@@ -121,10 +121,11 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   // in the right column, as tapping the list does, instead of stacking on it.
   // A banner page opened that way closes it.
   const isToArrange =
-    isTwoColumn && arrangeMarketColumns(state.routes) !== undefined;
+    arrangeMarketColumns(state.routes, isTwoColumn) !== undefined;
   useEffect(() => {
-    if (isToArrange) setRoutes(arrangeMarketColumns);
-  }, [isToArrange, setRoutes]);
+    if (!isToArrange) return;
+    setRoutes((routes) => arrangeMarketColumns(routes, isTwoColumn));
+  }, [isToArrange, isTwoColumn, setRoutes]);
   // The highlighted row and the chart's full screen belong to the open
   // detail and survive rotation; both are dropped back on a full-width list.
   const isOnListPage = isMarketListRoute(topRoute.name);

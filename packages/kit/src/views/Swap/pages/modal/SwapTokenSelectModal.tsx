@@ -1769,9 +1769,12 @@ const SwapTokenSelectPage = ({
         title={intl.formatMessage({ id: ETranslations.token_selector_title })}
         modalContentMaxWidth={useDesktopTokenSelector ? 880 : undefined}
         modalContentMaxHeight={useDesktopTokenSelector ? 700 : undefined}
-        {...(!useDesktopTokenSelector
-          ? {
-              headerSearchBarOptions: {
+        // Always passed: the header keeps the last bar it got until told
+        // otherwise, so unfolding would show it above the desktop one
+        headerSearchBarOptions={
+          useDesktopTokenSelector
+            ? undefined
+            : {
                 placeholder: intl.formatMessage({
                   id: ETranslations.token_selector_search_placeholder,
                 }),
@@ -1793,9 +1796,8 @@ const SwapTokenSelectPage = ({
                       ],
                     }
                   : {}),
-              },
-            }
-          : {})}
+              }
+        }
       />
       <Page.Body>
         <SheetWidthClassReporter onChange={onSheetWidthClassChange} />

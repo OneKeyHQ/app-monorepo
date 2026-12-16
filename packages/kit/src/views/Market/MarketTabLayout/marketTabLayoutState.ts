@@ -64,13 +64,21 @@ export function isMarketDetailBesideList(
 
 // The right column holds one detail, on top of the stack. The pages of the left
 // column lie below it. A detail under a list page belonged to the list before
-// that one. Returns the stack in that order, or undefined when it is already.
+// that one. Another tab that leads to the market home puts a new one on top: it
+// takes the place of the old one and of all that was open over that, in one
+// column too. Returns the stack in that order, or undefined when it is already.
 export function arrangeMarketColumns<T extends { name: string }>(
   routes: T[],
+  isTwoColumn: boolean,
 ): T[] | undefined {
   if (!routes.every(({ name }) => isColumnRoute(name))) return undefined;
+  const homeIndex = routes.findLastIndex(
+    ({ name }) => name === ETabMarketRoutes.TabMarket,
+  );
   const arranged = routes.filter(
-    ({ name }, index) => LIST_ROUTES.has(name) || index === routes.length - 1,
+    ({ name }, index) =>
+      index >= homeIndex &&
+      (!isTwoColumn || LIST_ROUTES.has(name) || index === routes.length - 1),
   );
   return arranged.length === routes.length ? undefined : arranged;
 }

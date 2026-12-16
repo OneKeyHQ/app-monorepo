@@ -1,6 +1,10 @@
 import { createContext, useSyncExternalStore } from 'react';
 
-import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
+import {
+  getIsInPageTwoColumn,
+  resetAboveMainRoute,
+  rootNavigationRef,
+} from '@onekeyhq/components';
 import type { IStackNavigationOptions } from '@onekeyhq/components';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
@@ -113,6 +117,8 @@ export function openPerpPairFromModal(
 ) {
   if (getIsInPageTwoColumn()) {
     modal.popStack();
+    // The modal may have opened over another one.
+    resetAboveMainRoute();
     openPerpPairBesideList(params);
   } else {
     modal.replace(EModalPerpRoutes.MobilePerpSimpleMarket, params);

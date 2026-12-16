@@ -170,14 +170,16 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     formError,
   } = useSwapTwapQuote({ paused: reviewOpen });
 
+  const isBesidePane = !!pane && !pane.isHidden;
+  // The pane's orders have no switch for the filter, so it doesn't apply there.
   const mobileFilterTokens = useMemo(() => {
-    if (!platformEnv.isNative || !swapCurrentSymbolEnable) {
+    if (!platformEnv.isNative || isBesidePane || !swapCurrentSymbolEnable) {
       return undefined;
     }
     return [fromToken, toToken].filter(
       (token): token is ISwapToken => token !== undefined,
     );
-  }, [fromToken, swapCurrentSymbolEnable, toToken]);
+  }, [fromToken, isBesidePane, swapCurrentSymbolEnable, toToken]);
 
   const {
     orders,
@@ -493,7 +495,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     );
   }
 
-  const isBesidePane = !!pane && !pane.isHidden;
   const mobileFormControls = renderFormControls(!isBesidePane);
   const tips = hideSwapTips ? null : (
     <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />

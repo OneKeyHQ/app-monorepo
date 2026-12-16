@@ -2799,7 +2799,14 @@ const SwapMainLoad = ({
           <SwapTwoPaneForm>
             {/* The header pads itself like the page; the content scrolls
                 under it, so it hides what passes beneath. */}
-            <YStack mx={-SWAP_FOLDABLE_PAGE_PADDING} bg="$bgApp">
+            <YStack
+              mx={-SWAP_FOLDABLE_PAGE_PADDING}
+              bg="$bgApp"
+              // A tablet's pane makes room for a header this tall, which
+              // Android's is not by itself.
+              height={pane?.isEven ? SWAP_HEADER_ROW_HEIGHT : undefined}
+              justifyContent="center"
+            >
               {header}
             </YStack>
           </SwapTwoPaneForm>

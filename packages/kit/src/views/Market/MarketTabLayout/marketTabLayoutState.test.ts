@@ -119,13 +119,37 @@ describe('arrangeMarketColumns', () => {
   const btc = { key: 'btc', name: ETabMarketRoutes.MarketDetailV2 };
 
   it('drops the detail a newer one was opened over', () => {
-    expect(arrangeMarketColumns([home, apple, btc])).toEqual([home, btc]);
-    expect(arrangeMarketColumns([apple, btc])).toEqual([btc]);
+    expect(arrangeMarketColumns([home, apple, btc], true)).toEqual([home, btc]);
+    expect(arrangeMarketColumns([apple, btc], true)).toEqual([btc]);
+  });
+
+  it('keeps a detail under another one when they are shown one at a time', () => {
+    expect(arrangeMarketColumns([home, apple, btc], false)).toBeUndefined();
+  });
+
+  // Another tab that leads to the market home puts one on top of the stack.
+  it.each([
+    { stack: 'a detail', routes: [home, apple] },
+    { stack: 'a topic page', routes: [home, banner] },
+    { stack: 'the home itself', routes: [home] },
+  ])('keeps only the market home opened over $stack', ({ routes }) => {
+    const opened = { ...home, key: 'opened' };
+    [true, false].forEach((isTwoColumn) => {
+      expect(arrangeMarketColumns([...routes, opened], isTwoColumn)).toEqual([
+        opened,
+      ]);
+      expect(
+        arrangeMarketColumns([...routes, opened, btc], isTwoColumn),
+      ).toEqual([opened, btc]);
+    });
   });
 
   it('drops the detail when a link opens a topic page over it', () => {
-    expect(arrangeMarketColumns([home, btc, banner])).toEqual([home, banner]);
-    expect(arrangeMarketColumns([btc, banner])).toEqual([banner]);
+    expect(arrangeMarketColumns([home, btc, banner], true)).toEqual([
+      home,
+      banner,
+    ]);
+    expect(arrangeMarketColumns([btc, banner], true)).toEqual([banner]);
   });
 
   it.each([
@@ -134,12 +158,14 @@ describe('arrangeMarketColumns', () => {
     { stack: 'a detail over a topic page', routes: [home, banner, apple] },
     { stack: 'no detail', routes: [home, banner] },
   ])('leaves a stack with $stack alone', ({ routes }) => {
-    expect(arrangeMarketColumns(routes)).toBeUndefined();
+    expect(arrangeMarketColumns(routes, true)).toBeUndefined();
   });
 
   it('stays out of a stack with another kind of page', () => {
     const legacy = { key: 'legacy', name: ETabMarketRoutes.MarketDetail };
-    expect(arrangeMarketColumns([home, apple, btc, legacy])).toBeUndefined();
+    expect(
+      arrangeMarketColumns([home, apple, btc, legacy], true),
+    ).toBeUndefined();
   });
 });
 

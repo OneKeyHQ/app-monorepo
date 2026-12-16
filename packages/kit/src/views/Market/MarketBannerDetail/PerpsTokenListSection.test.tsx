@@ -1,10 +1,11 @@
 /** @jest-environment jsdom */
-import type { ComponentProps, ReactElement } from 'react';
+import { type ComponentProps, type ReactElement, useContext } from 'react';
 
 import { act, render } from '@testing-library/react';
 
 import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/MarketListWidthContext';
 import type { NativeMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
+import { SelectedMarketRowContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useSelectedMarketRow';
 
 import { PerpsTokenListSection } from './PerpsTokenListSection';
 
@@ -12,6 +13,7 @@ import type { BannerDetailListColumnHeader } from './BannerDetailListColumnHeade
 
 type IRow = { name: string };
 let mockNativeList: ComponentProps<typeof NativeMarketList> | undefined;
+let mockSelectedRowKey: string | undefined;
 let mockRowList:
   | { data: IRow[]; renderItem: (info: { item: IRow }) => ReactElement }
   | undefined;
@@ -90,6 +92,7 @@ jest.mock(
   () => ({
     NativeMarketList: (props: ComponentProps<typeof NativeMarketList>) => {
       mockNativeList = props;
+      mockSelectedRowKey = useContext(SelectedMarketRowContext);
       return null;
     },
     NativeMarketBadgeInfo: () => null,
@@ -109,15 +112,17 @@ jest.mock('./BannerDetailListColumnHeader', () => ({
   },
 }));
 
-function setup(width?: number) {
+function setup(width?: number, selectedRowKey?: string) {
   render(
     <MarketListWidthContext.Provider value={width}>
-      <PerpsTokenListSection
-        tokenListId="perps"
-        changeSortType="desc"
-        change24hColumnTitle="24h"
-        onChangeSortPress={jest.fn()}
-      />
+      <SelectedMarketRowContext.Provider value={selectedRowKey}>
+        <PerpsTokenListSection
+          tokenListId="perps"
+          changeSortType="desc"
+          change24hColumnTitle="24h"
+          onChangeSortPress={jest.fn()}
+        />
+      </SelectedMarketRowContext.Provider>
     </MarketListWidthContext.Provider>,
   );
 }
@@ -150,6 +155,12 @@ it('lists the contracts in native rows in the iPad tab layout', () => {
     } as never),
   );
   expect(mockOpenPerpsDex).toHaveBeenCalledWith('xyz', undefined);
+});
+
+it('never highlights a contract for the stock open beside the list', () => {
+  setup(370, 'xyz:TSLA');
+  expect(mockNativeList?.rows[0].key).toBe('xyz:TSLA');
+  expect(mockSelectedRowKey).toBeUndefined();
 });
 
 it('keeps the mobile rows everywhere else', () => {

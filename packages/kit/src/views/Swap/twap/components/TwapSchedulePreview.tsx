@@ -170,6 +170,8 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
         px={props.borderless ? '$0' : '$5'}
         pt="$1"
         pb="$3"
+        // The page around it scrolls as well
+        nestedScrollEnabled
         showsVerticalScrollIndicator={false}
       >
         <TwapSchedulePreviewList rows={rows} />

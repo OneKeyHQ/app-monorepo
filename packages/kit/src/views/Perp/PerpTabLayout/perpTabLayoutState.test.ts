@@ -18,6 +18,7 @@ const mockCalls: unknown[][] = [];
 
 jest.mock('@onekeyhq/components', () => ({
   getIsInPageTwoColumn: () => mockIsTwoColumn,
+  resetAboveMainRoute: () => mockCalls.push(['resetAboveMainRoute']),
   rootNavigationRef: {
     current: {
       navigate: (...args: unknown[]) => mockCalls.push(['navigate', ...args]),
@@ -55,9 +56,14 @@ it('opens a pair in the Perps tab, in place of the one there', () => {
   expect(mockCalls).toEqual([openedBesideList]);
 });
 
-it('closes a modal before the pair it picked opens beside the list', () => {
+// A modal can lie over another one, such as the history over the deposit form.
+it('closes every modal before the pair one picked opens beside the list', () => {
   openPerpPairFromModal(modal, { coin: 'ETH' });
-  expect(mockCalls).toEqual([['popStack'], openedBesideList]);
+  expect(mockCalls).toEqual([
+    ['popStack'],
+    ['resetAboveMainRoute'],
+    openedBesideList,
+  ]);
 });
 
 it('keeps the pair in the modal in one column', () => {

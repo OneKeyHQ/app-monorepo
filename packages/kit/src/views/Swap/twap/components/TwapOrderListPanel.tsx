@@ -474,7 +474,11 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
           onPress={() => setActiveTab('history')}
         />
       </XStack>
-      <ScrollView flex={1} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        flex={1}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+      >
         <TwapOrderList
           type={activeTab}
           orders={items}

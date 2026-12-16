@@ -6,6 +6,7 @@ import { SizableText, Stack, Table, useMedia } from '@onekeyhq/components';
 import { useTabBarHeight } from '@onekeyhq/components/src/layouts/Page/hooks';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { buildPerpsMarketRow } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketNativeListRows';
+import { SelectedMarketRowContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useSelectedMarketRow';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EPerpPageEnterSource } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
@@ -130,16 +131,20 @@ export function PerpsTokenListSection({
   );
 
   if (isMobileList) {
+    // A contract opens in the Perps tab, never beside this list. Its row key
+    // can be the same as that of a stock that is open here.
     return (
-      <BannerDetailMobileList
-        kind={PERPS_LIST}
-        items={tokens}
-        isLoading={isListLoading}
-        changeSortType={changeSortType}
-        change24hColumnTitle={change24hColumnTitle}
-        onChangeSortPress={onChangeSortPress}
-        onItemPress={handleItemPress}
-      />
+      <SelectedMarketRowContext.Provider value={undefined}>
+        <BannerDetailMobileList
+          kind={PERPS_LIST}
+          items={tokens}
+          isLoading={isListLoading}
+          changeSortType={changeSortType}
+          change24hColumnTitle={change24hColumnTitle}
+          onChangeSortPress={onChangeSortPress}
+          onItemPress={handleItemPress}
+        />
+      </SelectedMarketRowContext.Provider>
     );
   }
 

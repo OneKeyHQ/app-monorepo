@@ -18,6 +18,7 @@ import {
   useSwapLimitOrdersLoadingAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
@@ -207,6 +208,7 @@ const LimitOrderList = ({
   ) : (
     <SectionList
       flex={1}
+      nestedScrollEnabled={platformEnv.isNativeAndroid}
       borderRadius="$3"
       estimatedItemSize="$20"
       sections={sectionData}
