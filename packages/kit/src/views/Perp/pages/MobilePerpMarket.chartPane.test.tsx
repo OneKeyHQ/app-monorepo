@@ -38,7 +38,9 @@ jest.mock('@onekeyhq/components', () => {
   );
   return {
     Button: Box,
-    GlassButtonCapsule: Box,
+    GlassButtonCapsule: ({ children }: PropsWithChildren) => (
+      <div data-testid="glass">{children}</div>
+    ),
     Icon: () => null,
     IconButton: Press,
     NavBackButton: ({ onPress }: { onPress?: () => void }) => (
@@ -143,6 +145,15 @@ describe('the chart column of the iPad Perps tab', () => {
 
     rerender(<MobilePerpMarket columnWidth={WINDOW_WIDTH / 2} />);
     expect(queryByTestId('nav-header-back')).toBeNull();
+  });
+
+  it('has the buttons of a native header', () => {
+    const { getByTestId } = render(
+      <MobilePerpMarket columnWidth={WINDOW_WIDTH} />,
+    );
+    for (const button of ['nav-header-back', 'perp-chart-pane-fullscreen']) {
+      expect(getByTestId(button).closest('[data-testid="glass"]')).toBeTruthy();
+    }
   });
 
   it('has no back button beside the form', () => {

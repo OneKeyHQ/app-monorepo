@@ -725,22 +725,26 @@ function MobilePerpMarket({
     );
     if (!isChartPane) return favoriteButton;
     return (
-      <XStack alignItems="center" gap="$2">
-        <IconButton
-          testID="perp-chart-pane-fullscreen"
-          icon={
-            isChartFullscreen ? 'CornersCollapseCustom' : 'CornersExpandCustom'
-          }
-          variant="tertiary"
-          size="small"
-          iconProps={{ color: '$iconSubdued', size: '$5' }}
-          accessibilityLabel={intl.formatMessage({
-            id: ETranslations.menu_toggle_full_screen,
-          })}
-          onPress={perpChartFullscreenStore.toggleFullscreen}
-        />
-        {favoriteButton}
-      </XStack>
+      <GlassButtonCapsule>
+        <XStack alignItems="center" h="$9" px="$1" gap="$2">
+          <IconButton
+            testID="perp-chart-pane-fullscreen"
+            icon={
+              isChartFullscreen
+                ? 'CornersCollapseCustom'
+                : 'CornersExpandCustom'
+            }
+            variant="tertiary"
+            size="small"
+            iconProps={{ color: '$iconSubdued', size: '$5' }}
+            accessibilityLabel={intl.formatMessage({
+              id: ETranslations.menu_toggle_full_screen,
+            })}
+            onPress={perpChartFullscreenStore.toggleFullscreen}
+          />
+          {favoriteButton}
+        </XStack>
+      </GlassButtonCapsule>
     );
   }, [activeTradeInstrument.coin, intl, isChartFullscreen, isChartPane, mode]);
 
@@ -800,20 +804,26 @@ function MobilePerpMarket({
       isSplitDetailActive ? (
         <XStack
           px="$4"
-          pt={safeAreaTop + 8}
-          pb="$2"
+          // The chart column's glass buttons are as tall as the bar that the
+          // portrait page draws, so it takes the same insets.
+          pt={isChartPane ? safeAreaTop : safeAreaTop + 8}
+          pb={isChartPane ? 10 : '$2'}
           alignItems="center"
           justifyContent="space-between"
           bg="$bgApp"
         >
           <XStack alignItems="center" gap="$3">
             {isChartPaneWide ? (
-              <NavBackButton
-                accessibilityLabel={intl.formatMessage({
-                  id: ETranslations.global_back,
-                })}
-                onPress={() => perpChartFullscreenStore.setFullscreen(false)}
-              />
+              <GlassButtonCapsule circular>
+                <NavBackButton
+                  borderWidth={0}
+                  hitSlop={4}
+                  accessibilityLabel={intl.formatMessage({
+                    id: ETranslations.global_back,
+                  })}
+                  onPress={() => perpChartFullscreenStore.setFullscreen(false)}
+                />
+              </GlassButtonCapsule>
             ) : null}
             {renderHeaderTitle()}
           </XStack>
@@ -822,6 +832,7 @@ function MobilePerpMarket({
       ) : null,
     [
       intl,
+      isChartPane,
       isChartPaneWide,
       isSplitDetailActive,
       renderHeaderTitle,
