@@ -58,6 +58,7 @@ import {
   isPerpsMobileLayoutTraceRectChanged,
   tracePerpsMobileLayout,
 } from '../../../utils/mobileLayoutTrace';
+import { BatchedPerpRows } from '../../BatchedPerpRows';
 import { PerpDesktopEmptyState } from '../Components/PerpDesktopEmptyState';
 import { calcCellAlign, getColumnStyle } from '../utils';
 import {
@@ -578,6 +579,7 @@ export interface ICommonTableListViewProps<T = unknown> {
   currentListPage?: number;
   setCurrentListPage?: (page: number) => void;
   disableListScroll?: boolean;
+  inlineBatch?: { key: string | null | undefined; rowHeight: number };
   listLoading?: boolean;
   paginationToBottom?: boolean;
   listViewDebugRenderTrackerProps?: IDebugRenderTrackerProps;
@@ -591,6 +593,7 @@ export function CommonTableListView<T>({
   columns,
   data,
   disableListScroll,
+  inlineBatch,
   renderRow,
   keyExtractor,
   currentListPage,
@@ -925,9 +928,8 @@ export function CommonTableListView<T>({
     // ScrollView (PerpMobileLayout) cannot extend its virtualization window via
     // the parent scroll, so on iOS it intermittently renders only the first rows
     // with a large blank gap and becomes unscrollable until a re-measure (e.g. a
-    // tab switch). These embedded lists are short and defer scrolling to the
-    // parent, so render their rows inline (non-virtualized). Lists that own their
-    // scroll (e.g. the trades-history modal, scrollEnabled=true) keep FlashList.
+    // tab switch). Render embedded rows inline so the parent owns scrolling.
+    // Lists that own their scroll (e.g. trades history) keep FlashList.
     const renderRowsInline = Boolean(disableListScroll);
 
     let ListContent: ReactElement;
@@ -938,11 +940,22 @@ export function CommonTableListView<T>({
           ? (mobileLoadingComponent ?? <MobileCardLoadingSkeleton />)
           : emptyComponent;
       } else {
-        inlineRows = paginatedData.map((item, index) => (
+        const rows = paginatedData.map((item, index) => (
           <Fragment key={keyExtractor?.(item, index) ?? String(index)}>
             {renderRow(item, index, 'full')}
           </Fragment>
         ));
+        inlineRows =
+          platformEnv.isNative && inlineBatch ? (
+            <BatchedPerpRows
+              key={inlineBatch.key}
+              placeholderHeight={inlineBatch.rowHeight}
+            >
+              {rows}
+            </BatchedPerpRows>
+          ) : (
+            rows
+          );
       }
       ListContent = (
         <DebugRenderTracker {...listViewDebugRenderTrackerProps}>

@@ -50,6 +50,7 @@ export function useChartPriceSelection({
   onSelect,
   pointerLeaveRef,
   projectionRef,
+  rightInset = 0,
   scopeKey,
 }: {
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -59,14 +60,15 @@ export function useChartPriceSelection({
   // The chart's own pointer-leave handling.
   pointerLeaveRef: RefObject<() => void>;
   projectionRef: RefObject<IDrawingProjection | null>;
+  rightInset?: number;
   scopeKey?: string;
 }) {
   const theme = useTheme();
   const button = useRef<HTMLButtonElement>(null);
-  const selectedY = useRef<number | null>(null);
+  const selectedPoint = useRef<{ x: number; y: number } | null>(null);
   const openMenu = useRef<object | null>(null);
   const hide = useCallback(() => {
-    selectedY.current = null;
+    selectedPoint.current = null;
     if (button.current) button.current.style.display = 'none';
   }, []);
   const reset = useCallback(() => {
@@ -103,7 +105,7 @@ export function useChartPriceSelection({
       if (x < 0 || x > projection.layout.priceAxisX) return null;
       const price = getTradingViewNativePriceAtY({ ...projection.layout, y });
       return price !== null && Number.isFinite(price) && price > 0
-        ? { price, y, layout: projection.layout }
+        ? { price, x, y }
         : null;
     },
     [canvasRef, enabled, onSelect, projectionRef],
@@ -170,6 +172,21 @@ export function useChartPriceSelection({
     projectionRef,
     select,
   ]);
+  // Recheck the reserved strip on redraw, even when the pointer hasn't moved.
+  const updateControl = useCallback(() => {
+    const layout = projectionRef.current?.layout;
+    const point = selectedPoint.current;
+    const control = button.current;
+    if (!control || !point || !layout) return;
+    const right = layout.priceAxisX - rightInset;
+    if (rightInset > 0 && point.x >= right) {
+      control.style.display = 'none';
+      return;
+    }
+    control.style.display = CONTROL_DISPLAY;
+    control.style.left = `${Math.max(0, right - 24)}px`;
+    control.style.top = `${Math.max(0, point.y - 11)}px`;
+  }, [projectionRef, rightInset]);
   const onPointerMove = useCallback(
     (event: PointerEvent<HTMLCanvasElement>) => {
       if (event.pointerType !== 'mouse' || event.buttons !== 0) {
@@ -181,20 +198,11 @@ export function useChartPriceSelection({
         hide();
         return;
       }
-      selectedY.current = selection.y;
-      // Update only the floating control; pointer movement must not rerender the chart.
-      button.current.style.display = CONTROL_DISPLAY;
-      button.current.style.left = `${Math.max(0, selection.layout.priceAxisX - 24)}px`;
-      button.current.style.top = `${Math.max(0, selection.y - 11)}px`;
+      selectedPoint.current = selection;
+      updateControl();
     },
-    [getPrice, hide],
+    [getPrice, hide, updateControl],
   );
-  // The layout can change under a stationary pointer (resize, price axis width).
-  const updateControl = useCallback(() => {
-    const layout = projectionRef.current?.layout;
-    if (button.current && layout && selectedY.current !== null)
-      button.current.style.left = `${Math.max(0, layout.priceAxisX - 24)}px`;
-  }, [projectionRef]);
   const onContextMenu = useCallback(
     (event: MouseEvent<HTMLCanvasElement>) => {
       const selection = getPrice(event);
@@ -207,10 +215,10 @@ export function useChartPriceSelection({
   const onClick = useCallback(
     (event: MouseEvent<HTMLButtonElement>) => {
       const layout = projectionRef.current?.layout;
-      if (enabled && layout && selectedY.current !== null) {
+      if (enabled && layout && selectedPoint.current) {
         const price = getTradingViewNativePriceAtY({
           ...layout,
-          y: selectedY.current,
+          y: selectedPoint.current.y,
         });
         const rect = event.currentTarget.getBoundingClientRect();
         if (price !== null && Number.isFinite(price) && price > 0)

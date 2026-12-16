@@ -6,7 +6,12 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { Haptics, ImpactFeedbackStyle, Stack } from '@onekeyhq/components';
+import {
+  Haptics,
+  ImpactFeedbackStyle,
+  Stack,
+  isLiquidGlassAvailable,
+} from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { openProfileDrawer, profileDrawerProgress } from './profileDrawerStore';
@@ -28,12 +33,19 @@ const FOCUS_RING = {
 // A pointer dims the avatar it is over, as the drawer's avatar does.
 const HOVER_STYLE = platformEnv.isNative ? undefined : { opacity: 0.8 };
 
-// The phone draws a 40 avatar for the finger. The extension's pointer needs
-// less, and at 32 the avatar no longer outweighs the bare search and network
-// controls across the header.
-export const PROFILE_AVATAR_SIZE = platformEnv.isNative ? '$10' : '$8';
+// The phone's avatar matches the search and network controls across the
+// header: 44 glass capsules on iOS 26, 40 plain ones elsewhere. The
+// extension's pointer needs less, and at 32 the avatar no longer outweighs
+// the bare search and network controls there.
+export function getProfileAvatarSize(): '$8' | '$10' | '$11' {
+  if (!platformEnv.isNative) return '$8';
+  return isLiquidGlassAvailable() ? '$11' : '$10';
+}
 // The target keeps 2 around the avatar, room for the focus ring.
-const FRAME_SIZE = platformEnv.isNative ? 44 : 36;
+function getFrameSize() {
+  if (!platformEnv.isNative) return 36;
+  return isLiquidGlassAvailable() ? 48 : 44;
+}
 const DOT_SIZE = platformEnv.isNative ? 14 : 12;
 
 export function ProfileAvatarFrame({
@@ -45,6 +57,7 @@ export function ProfileAvatarFrame({
   dot?: boolean;
   children: ReactNode;
 }) {
+  const frameSize = getFrameSize();
   const pressed = useSharedValue(0);
   // Fades out as the drawer opens, handing over to the drawer's avatar;
   // a 0.97 press is felt rather than seen.
@@ -65,8 +78,8 @@ export function ProfileAvatarFrame({
         hoverStyle={HOVER_STYLE}
         bg="$transparent"
         borderWidth={0}
-        w={FRAME_SIZE}
-        h={FRAME_SIZE}
+        w={frameSize}
+        h={frameSize}
         ml="$-0.5"
         p="$0.5"
         borderRadius="$full"

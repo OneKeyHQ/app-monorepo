@@ -45,7 +45,6 @@ const ALLOWED_PR_TO_X_WORKFLOWS = new Set([
   'ci-budget-gate.yml',
   'codacy.yml',
   'codeql.yml',
-  'commit-signatures.yml',
   'lint.yml',
   'pr-arch-brief.yml',
   'pr-review-bloat-gate.yml',
