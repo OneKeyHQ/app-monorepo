@@ -66,6 +66,31 @@ function readResetMarkerId() {
   return { promise, getStage: () => stage };
 }
 
+async function waitForReceipt<T>(
+  promise: Promise<T>,
+  onTimeout: () => void,
+): Promise<T> {
+  const expired = Promise.withResolvers<never>();
+  const deadline = setTimeout(() => {
+    onTimeout();
+    expired.reject(
+      new DOMException('Deep link recovery timed out', 'TimeoutError'),
+    );
+  }, ATTEMPT_TIMEOUT_MS);
+  try {
+    return await Promise.race([promise, expired.promise]);
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+type IResetBegin = {
+  operationId: string;
+  legacy: boolean;
+  confirmed: boolean;
+  pending?: Promise<void>;
+};
+
 function isCutoff(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
@@ -74,13 +99,14 @@ export function createDeepLinkStartup(
   ipc: Pick<IpcRenderer, 'invoke' | 'send'>,
   discardThrough: (cutoff: number) => void,
 ) {
-  const connectedDocument = Promise.withResolvers<number>();
+  const documentWaiters = new Set<(id: number) => void>();
   let documentId: number | undefined;
-  let resetDocumentWaitStarted: number | undefined;
+  let waitingForResetDocument = false;
+  let documentWaitDiagnostic: 'sent' | 'failed' | undefined;
   let checked = false;
   let bootSucceeded = false;
   let resetRevision = 0;
-  let starting = 0;
+  let resetBegin: IResetBegin | undefined;
   let explicitResetLifecycle = false;
   let fallbackOperationId: string | undefined;
   let releaseOperationId: string | undefined;
@@ -91,6 +117,7 @@ export function createDeepLinkStartup(
   let requested = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const failedChecks = new Set<IDeepLinkDiagnosticCheck>();
+  const isolationPending = () => resetBegin?.confirmed === false;
 
   function getMarkerRead() {
     // A hung IndexedDB request cannot be canceled. Reuse it on retries until
@@ -148,16 +175,9 @@ export function createDeepLinkStartup(
         retry = false;
         reportOutcome('retry');
       }
-      const expired = Promise.withResolvers<never>();
-      const deadline = setTimeout(() => {
+      return waitForReceipt(promise, () => {
         failure = 'timeout';
-        expired.reject(new Error('Deep link recovery timed out'));
-      }, ATTEMPT_TIMEOUT_MS);
-      try {
-        return await Promise.race([promise, expired.promise]);
-      } finally {
-        clearTimeout(deadline);
-      }
+      });
     };
     try {
       if (await run(wait, reportOutcome)) return true;
@@ -172,7 +192,7 @@ export function createDeepLinkStartup(
     return attempt('startup', async (wait, outcome) => {
       const read = getMarkerRead();
       const operationId = await wait(read.promise, read.getStage);
-      if (read.revision !== resetRevision) return false;
+      if (read.revision !== resetRevision || isolationPending()) return false;
       if (!explicitResetLifecycle) {
         fallbackOperationId ??= operationId ?? undefined;
       }
@@ -180,6 +200,13 @@ export function createDeepLinkStartup(
         ipc.invoke(ipcMessageKeys.BOOT_DEEP_LINKS_READY, id, operationId),
         () => 'handshake',
       );
+      if (
+        id !== documentId ||
+        read.revision !== resetRevision ||
+        isolationPending()
+      ) {
+        return false;
+      }
       if (!isCutoff(cutoff)) {
         outcome('missing-receipt');
         return false;
@@ -221,6 +248,7 @@ export function createDeepLinkStartup(
           ),
           () => 'isolation-release',
         );
+        if (id !== documentId || revision !== resetRevision) return false;
         if (isCutoff(cutoff)) {
           discardThrough(cutoff);
           outcome('released');
@@ -244,20 +272,34 @@ export function createDeepLinkStartup(
     if (releaseOperationId) {
       retry = !(await release(id, releaseOperationId, false));
     }
-    if (!checked && !(await checkStartup(id))) return true;
+    if (!checked && !isolationPending() && !(await checkStartup(id))) {
+      return !isolationPending();
+    }
     if (
       bootSucceeded &&
       fallbackOperationId &&
       !releaseOperationId &&
-      !starting
+      !isolationPending()
     ) {
       retry = !(await release(id, fallbackOperationId, true));
     }
     return retry;
   }
 
+  function requestDocument() {
+    if (documentId !== undefined) return;
+    try {
+      ipc.send(ipcMessageKeys.BOOT_DOCUMENT_REQUEST);
+    } catch {
+      // The document wait remains bounded if the frame is already gone.
+    }
+  }
+
   function requestRecovery() {
-    if (documentId === undefined) return;
+    if (documentId === undefined) {
+      requestDocument();
+      return;
+    }
     if (working) {
       requested = true;
       return;
@@ -275,6 +317,79 @@ export function createDeepLinkStartup(
     });
   }
 
+  async function waitForDocument() {
+    const connection = Promise.withResolvers<number>();
+    documentWaiters.add(connection.resolve);
+    try {
+      return await waitForReceipt(connection.promise, () => {
+        if (!documentWaitDiagnostic) {
+          try {
+            ipc.send(ipcMessageKeys.BOOT_RESET_DOCUMENT_WAIT_TIMEOUT);
+            documentWaitDiagnostic = 'sent';
+          } catch {
+            documentWaitDiagnostic = 'failed';
+          }
+        }
+        requestDocument();
+      });
+    } finally {
+      documentWaiters.delete(connection.resolve);
+    }
+  }
+
+  async function isolateReset(begin: IResetBegin) {
+    const id = documentId ?? (await waitForDocument());
+    const isCurrent = () => resetBegin === begin && documentId === id;
+    const checkCurrent = () => {
+      if (!isCurrent()) {
+        throw new DOMException(
+          'Deep link isolation was superseded',
+          'InvalidStateError',
+        );
+      }
+    };
+    checkCurrent();
+    report('reset-begin', 'isolation-begin', 'requested');
+
+    let failure: IDeepLinkDiagnosticReason = 'failed';
+    let cutoff: unknown;
+    try {
+      const receipt = ipc.invoke(
+        ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+        id,
+        begin.operationId,
+        true,
+      );
+      // A response can still invalidate cached deliveries after the caller
+      // times out. Only the current attempt can apply its cutoff.
+      cutoff = await waitForReceipt(
+        receipt.then((value: unknown) => {
+          if (isCurrent() && isCutoff(value)) discardThrough(value);
+          return value;
+        }),
+        () => {
+          failure = 'timeout';
+        },
+      );
+    } catch (error) {
+      if (isCurrent()) report('reset-begin', 'isolation-begin', failure);
+      throw error;
+    }
+    checkCurrent();
+    if (!isCutoff(cutoff)) {
+      report('reset-begin', 'isolation-begin', 'missing-receipt');
+      throw new DOMException(
+        'Deep link isolation was not confirmed',
+        'InvalidStateError',
+      );
+    }
+    begin.confirmed = true;
+    explicitResetLifecycle = !begin.legacy;
+    fallbackOperationId = begin.legacy ? begin.operationId : undefined;
+    report('reset-begin', 'isolation-begin', 'isolated');
+    if (!checked) requestRecovery();
+  }
+
   return {
     connect(
       id: number,
@@ -284,73 +399,55 @@ export function createDeepLinkStartup(
       documentId = id;
       fallbackOperationId = inheritedOperationId;
       discardThrough(cutoff);
-      // Only a connected document can report diagnostics on this channel.
-      if (resetDocumentWaitStarted !== undefined) {
-        if (
-          performance.now() - resetDocumentWaitStarted >=
-          ATTEMPT_TIMEOUT_MS
-        ) {
+      if (waitingForResetDocument) {
+        if (documentWaitDiagnostic === 'failed') {
           report('reset-begin', 'document-connect', 'timeout');
         }
         report('reset-begin', 'document-connect', 'ready');
-        resetDocumentWaitStarted = undefined;
+        waitingForResetDocument = false;
+        documentWaitDiagnostic = undefined;
       }
-      connectedDocument.resolve(id);
+      for (const connect of documentWaiters) connect(id);
+      documentWaiters.clear();
       requestRecovery();
     },
     requestRecovery,
+    requestDocument,
     bootSuccess() {
       bootSucceeded = true;
       if (!working) requestRecovery();
     },
-    async beginReset(operationId: string, legacy = false) {
-      starting += 1;
-      try {
-        if (documentId === undefined) {
-          resetDocumentWaitStarted ??= performance.now();
-        }
-        const id = await connectedDocument.promise;
-        resetRevision += 1;
-        report('reset-begin', 'isolation-begin', 'requested');
-        // Observe a stuck request without starting another reset or releasing
-        // the gate. A late receipt still governs the delivery cutoff.
-        const deadline = setTimeout(() => {
-          report('reset-begin', 'isolation-begin', 'timeout');
-        }, ATTEMPT_TIMEOUT_MS);
-        let cutoff: unknown;
-        try {
-          cutoff = await ipc.invoke(
-            ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
-            id,
-            operationId,
-            true,
-          );
-        } catch (error) {
-          report('reset-begin', 'isolation-begin', 'failed');
-          throw error;
-        } finally {
-          clearTimeout(deadline);
-        }
-        if (!isCutoff(cutoff)) {
-          report('reset-begin', 'isolation-begin', 'missing-receipt');
-          throw new DOMException(
-            'Deep link isolation was not confirmed',
-            'InvalidStateError',
-          );
-        }
-        discardThrough(cutoff);
-        explicitResetLifecycle = !legacy;
-        fallbackOperationId = legacy ? operationId : undefined;
-        report('reset-begin', 'isolation-begin', 'isolated');
-      } finally {
-        starting -= 1;
+    beginReset(operationId: string, legacy = false) {
+      if (
+        resetBegin?.operationId === operationId &&
+        resetBegin.legacy === legacy &&
+        resetBegin.pending
+      ) {
+        return resetBegin.pending;
       }
+      const retryConnection =
+        documentId === undefined && waitingForResetDocument;
+      if (documentId === undefined) waitingForResetDocument = true;
+      resetRevision += 1;
+      if (releaseOperationId === operationId) releaseOperationId = undefined;
+      const begin: IResetBegin = { operationId, legacy, confirmed: false };
+      resetBegin = begin;
+      begin.pending = isolateReset(begin).finally(() => {
+        begin.pending = undefined;
+      });
+      if (retryConnection) requestDocument();
+      return begin.pending;
     },
     finishReset(operationId: string) {
+      if (
+        resetBegin &&
+        (isolationPending() || resetBegin.operationId !== operationId)
+      )
+        return;
       resetRevision += 1;
       releaseOperationId = operationId;
       requestRecovery();
     },
-    acceptsLinks: () => checked && starting === 0,
+    acceptsLinks: () => checked && !isolationPending(),
   };
 }

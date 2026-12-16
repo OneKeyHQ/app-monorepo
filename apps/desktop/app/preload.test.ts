@@ -1,10 +1,18 @@
 /** @jest-environment jsdom */
 
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 
 import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
+import { registerDeepLinkBootIpc } from './libs/deepLinkBootIpc';
+import { createDeepLinkHandler } from './libs/deepLinkHandler';
+import {
+  OTA_BOOT_TIMEOUT_MS,
+  createOtaBootWatchdog,
+} from './libs/otaBootWatchdog';
 
 import type { IDesktopDeepLinkDelivery } from './libs/deepLinkHandler';
+import type { WebContents, WebFrameMain } from 'electron';
 
 const mockOn = jest.fn<void, unknown[]>();
 const mockInvoke = jest.fn<Promise<unknown>, unknown[]>();
@@ -195,7 +203,9 @@ it.each([
       await Promise.resolve();
     } else {
       api.setBootResetPromptWaiting(true);
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(mockSend.mock.calls).toEqual([
+        [ipcMessageKeys.BOOT_DOCUMENT_REQUEST],
+      ]);
       onDocumentReady({}, 2, true);
       onDocumentReady({}, 3, true);
       api.setBootResetPromptWaiting(false);
@@ -456,14 +466,17 @@ async function mountWalletPreload(
     id: number,
     ota: boolean,
     operationId?: string,
+    cutoff?: number,
   ) => void;
   assert.ok(
     api?.retryAppResetDeepLinkStartup &&
       api.setAppResetDeepLinkIsolation &&
-      api.discardAppResetDeepLinks,
+      api.discardAppResetDeepLinks &&
+      api.setBootResetPromptWaiting,
   );
   const requests = createMarkerRequests();
-  const connectDocument = () => connect({}, 2, false, inheritedResetId);
+  const connectDocument = (ota = false) =>
+    connect({}, 2, ota, inheritedResetId);
   if (connectImmediately) connectDocument();
   return {
     requests,
@@ -471,42 +484,215 @@ async function mountWalletPreload(
     boot: api.markBootSuccess,
     retry: api.retryAppResetDeepLinkStartup,
     setIsolation: api.setAppResetDeepLinkIsolation,
+    reportPromptWaiting: api.setBootResetPromptWaiting,
+    onDocumentReady: connect,
     discardForReset: api.discardAppResetDeepLinks,
   };
 }
 
 const diagnostic = ipcMessageKeys.BOOT_DEEP_LINK_DIAGNOSTIC;
 const resetIsolation = ipcMessageKeys.BOOT_DEEP_LINKS_RESET;
+const accepted = ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED;
 
-it('reports a delayed legacy reset connection once the document is trusted', async () => {
-  const { requests, connectDocument, discardForReset, retry } =
-    await mountWalletPreload(undefined, false);
-  const beginning = discardForReset('private-marker-fixture');
-  await jest.advanceTimersByTimeAsync(30_000);
-  expect(mockInvoke).not.toHaveBeenCalled();
-  expect(mockSend).not.toHaveBeenCalled();
-
-  mockInvoke.mockResolvedValue(0);
-  connectDocument();
-  await beginning;
-  expect(mockSend.mock.calls).toEqual([
-    [diagnostic, 2, 'reset-begin', 'document-connect', 'timeout'],
-    [diagnostic, 2, 'reset-begin', 'document-connect', 'ready'],
-    [diagnostic, 2, 'reset-begin', 'isolation-begin', 'requested'],
-    [diagnostic, 2, 'reset-begin', 'isolation-begin', 'isolated'],
-  ]);
+it('defers accepting startup links when an isolation attempt supersedes the handshake', async () => {
+  const { requests, setIsolation } = await mountWalletPreload();
+  const handshake = Promise.withResolvers<number>();
+  const isolation = Promise.withResolvers<number>();
+  mockInvoke
+    .mockReturnValueOnce(handshake.promise)
+    .mockReturnValueOnce(isolation.promise)
+    .mockResolvedValueOnce(6);
+  requests.read();
+  await jest.advanceTimersByTimeAsync(0);
+  const beginning = setIsolation('reset-fixture', true);
+  handshake.resolve(0);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockSend).not.toHaveBeenCalledWith(accepted, 2);
+  await setIsolation('reset-fixture', false);
   expect(mockInvoke.mock.calls).toEqual([
-    [resetIsolation, 2, 'private-marker-fixture', true],
+    [ipcMessageKeys.BOOT_DEEP_LINKS_READY, 2, null],
+    [resetIsolation, 2, 'reset-fixture', true],
   ]);
-  requests.read();
+
+  isolation.resolve(6);
+  await beginning;
+  requests.read({ operationId: 'reset-fixture' });
   await jest.advanceTimersByTimeAsync(0);
-  retry();
-  requests.read();
-  await jest.advanceTimersByTimeAsync(0);
+  expect(mockSend.mock.calls.filter(([key]) => key === accepted)).toEqual([
+    [accepted, 2],
+  ]);
   expect(jest.getTimerCount()).toBe(0);
 });
 
-it('keeps links blocked after a reset receipt timeout and applies a late receipt once', async () => {
+it.each([false, true])(
+  'bounds a missing document connection and resumes on retry (OTA: %s)',
+  async (ota) => {
+    const { requests, connectDocument, discardForReset } =
+      await mountWalletPreload(undefined, false);
+    const beginning = discardForReset('private-marker-fixture');
+    await Promise.all([
+      expect(beginning).rejects.toMatchObject({ name: 'TimeoutError' }),
+      jest.advanceTimersByTimeAsync(180_000),
+    ]);
+    await Promise.all([
+      expect(discardForReset('private-marker-fixture')).rejects.toMatchObject({
+        name: 'TimeoutError',
+      }),
+      jest.advanceTimersByTimeAsync(10_000),
+    ]);
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockSend.mock.calls).toEqual([
+      [ipcMessageKeys.BOOT_RESET_DOCUMENT_WAIT_TIMEOUT],
+      [ipcMessageKeys.BOOT_DOCUMENT_REQUEST],
+      [ipcMessageKeys.BOOT_DOCUMENT_REQUEST],
+      [ipcMessageKeys.BOOT_DOCUMENT_REQUEST],
+    ]);
+    expect(jest.getTimerCount()).toBe(0);
+
+    mockInvoke.mockResolvedValue(0);
+    connectDocument(ota);
+    await discardForReset('private-marker-fixture');
+    expect(mockSend.mock.calls.slice(4)).toEqual([
+      [diagnostic, 2, 'reset-begin', 'document-connect', 'ready'],
+      [diagnostic, 2, 'reset-begin', 'isolation-begin', 'requested'],
+      [diagnostic, 2, 'reset-begin', 'isolation-begin', 'isolated'],
+    ]);
+    expect(mockInvoke.mock.calls).toEqual([
+      [resetIsolation, 2, 'private-marker-fixture', true],
+    ]);
+    requests.read();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockSend).toHaveBeenCalledWith(
+      ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED,
+      2,
+    );
+    expect(jest.getTimerCount()).toBe(0);
+  },
+);
+
+it.each(['timeout', 'prompt', 'startup retry', 'isolation retry'] as const)(
+  'recovers a lost OTA document notification through %s and pauses only for the reset prompt',
+  async (recoverAt) => {
+    const {
+      onDocumentReady,
+      reportPromptWaiting,
+      requests,
+      retry,
+      setIsolation,
+    } = await mountWalletPreload(undefined, false);
+    const onTimeout = jest.fn();
+    const watchdog = createOtaBootWatchdog({ enabled: true, onTimeout });
+    watchdog.beginDocument();
+    const documentId = watchdog.connectDocument();
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const ipc = Object.assign(new EventEmitter(), {
+      handle: (channel: string, handle: (...args: unknown[]) => unknown) => {
+        handlers.set(channel, handle);
+      },
+    });
+    let receiveReplay = false;
+    const frame = {
+      send: (
+        channel: string,
+        id: number,
+        ota: boolean,
+        operationId?: string,
+        cutoff?: number,
+      ) => {
+        if (receiveReplay && channel === ipcMessageKeys.BOOT_DOCUMENT_READY) {
+          queueMicrotask(() =>
+            onDocumentReady({}, id, ota, operationId, cutoff),
+          );
+        }
+      },
+    };
+    const contents = Object.assign(new EventEmitter(), { ipc });
+    const sender = { sender: contents, senderFrame: frame };
+    const deepLinks = createDeepLinkHandler({
+      getReadyWindow: () => undefined,
+      logger: { info: jest.fn(), warn: jest.fn() },
+      showMainWindow: jest.fn(),
+    });
+    const logDiagnostic = jest.fn();
+    const sendBootDocument = registerDeepLinkBootIpc({
+      contents: contents as unknown as WebContents,
+      isTrustedSender: (event) => Object.is(event, sender),
+      getDocumentId: () => documentId,
+      isOta: true,
+      setResetPromptWaiting: (id, waiting) =>
+        watchdog.setResetPromptWaiting(id, waiting),
+      isDeliveryReady: () => false,
+      setDeliveryReady: jest.fn(),
+      deepLinks,
+      logDiagnostic,
+    });
+    mockSend.mockImplementation((channel, ...args) => {
+      if (typeof channel === 'string') ipc.emit(channel, sender, ...args);
+    });
+    mockInvoke.mockImplementation(async (channel, ...args) =>
+      typeof channel === 'string'
+        ? handlers.get(channel)?.(sender, ...args)
+        : undefined,
+    );
+
+    const resetId = 'reset-fixture';
+    // Main has allocated an ID, but preload missed the initial notification.
+    sendBootDocument(frame as unknown as WebFrameMain);
+    receiveReplay = recoverAt === 'timeout';
+    await Promise.all([
+      expect(setIsolation(resetId, true)).rejects.toMatchObject({
+        name: 'TimeoutError',
+      }),
+      jest.advanceTimersByTimeAsync(10_000),
+    ]);
+    expect(logDiagnostic).toHaveBeenCalledWith('warn', {
+      check: 'reset-begin',
+      stage: 'document-connect',
+      reason: 'timeout',
+      fallback: 'delivery-blocked',
+    });
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(1);
+
+    if (recoverAt === 'prompt') receiveReplay = true;
+    reportPromptWaiting(true);
+    if (recoverAt === 'startup retry') {
+      receiveReplay = true;
+      retry();
+    }
+    if (recoverAt !== 'isolation retry') {
+      await jest.advanceTimersByTimeAsync(OTA_BOOT_TIMEOUT_MS + 1000);
+      expect(onTimeout).not.toHaveBeenCalled();
+      expect(mockInvoke).not.toHaveBeenCalled();
+    }
+    if (recoverAt === 'isolation retry') receiveReplay = true;
+    const retrying = setIsolation(resetId, true);
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(retrying).resolves.toBeUndefined();
+    expect(mockInvoke).toHaveBeenCalledWith(
+      resetIsolation,
+      documentId,
+      resetId,
+      true,
+    );
+    expect(
+      mockSend.mock.calls.filter(
+        ([channel]) => channel === ipcMessageKeys.BOOT_RESET_PROMPT_WAITING,
+      ),
+    ).toEqual([[ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, documentId, true]]);
+    requests.read({ operationId: resetId });
+    await jest.advanceTimersByTimeAsync(OTA_BOOT_TIMEOUT_MS + 1000);
+    expect(onTimeout).not.toHaveBeenCalled();
+
+    reportPromptWaiting(false);
+    await jest.advanceTimersByTimeAsync(OTA_BOOT_TIMEOUT_MS - 10_001);
+    expect(onTimeout).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('keeps links blocked after a reset receipt timeout until the same operation is confirmed', async () => {
   const { requests, setIsolation } = await mountWalletPreload();
   mockInvoke.mockResolvedValueOnce(0);
   requests.read();
@@ -524,12 +710,13 @@ it('keeps links blocked after a reset receipt timeout and applies a late receipt
   mockSend.mockClear();
   const reply = Promise.withResolvers<number>();
   mockInvoke.mockReturnValueOnce(reply.promise);
-  const settled = jest.fn();
-  const beginning = setIsolation('private-marker-fixture', true).then(settled);
-  await jest.advanceTimersByTimeAsync(60_000);
+  const beginning = setIsolation('private-marker-fixture', true);
+  await Promise.all([
+    expect(beginning).rejects.toMatchObject({ name: 'TimeoutError' }),
+    jest.advanceTimersByTimeAsync(60_000),
+  ]);
   receive({}, { ...link, deliveryId: 5 });
   expect(getLinks?.()).toEqual([]);
-  expect(settled).not.toHaveBeenCalled();
   expect(mockSend.mock.calls).toEqual([
     [diagnostic, 2, 'reset-begin', 'isolation-begin', 'requested'],
     [diagnostic, 2, 'reset-begin', 'isolation-begin', 'timeout'],
@@ -539,15 +726,19 @@ it('keeps links blocked after a reset receipt timeout and applies a late receipt
   ]);
 
   reply.resolve(4);
-  await beginning;
-  await jest.advanceTimersByTimeAsync(20_000);
-  receive({}, link);
+  await jest.advanceTimersByTimeAsync(0);
   expect(getLinks?.()).toEqual([]);
-  expect(settled).toHaveBeenCalledTimes(1);
+  mockInvoke.mockResolvedValueOnce(4);
+  await setIsolation('private-marker-fixture', true);
+  receive({}, link);
+  const fresh = { ...link, deliveryId: 6 };
+  receive({}, fresh);
+  expect(getLinks?.()).toEqual([fresh]);
   expect(mockSend.mock.calls.slice(2)).toEqual([
+    [diagnostic, 2, 'reset-begin', 'isolation-begin', 'requested'],
     [diagnostic, 2, 'reset-begin', 'isolation-begin', 'isolated'],
   ]);
-  expect(mockInvoke).toHaveBeenCalledTimes(2);
+  expect(mockInvoke).toHaveBeenCalledTimes(3);
   expect(jest.getTimerCount()).toBe(0);
 });
 
@@ -575,6 +766,14 @@ it.each(['failed', 'missing-receipt'] as const)(
       });
     }
     expect(jest.getTimerCount()).toBe(0);
+    const getLinks = mockExposeInMainWorld.mock.calls.find(
+      ([key]) => key === 'ONEKEY_DESKTOP_DEEP_LINKS_GETTER',
+    )?.[1] as typeof globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER;
+    const receive = mockOn.mock.calls.find(
+      ([key]) => key === ipcMessageKeys.EVENT_OPEN_URL,
+    )?.[1] as (event: unknown, data: IDesktopDeepLinkDelivery) => void;
+    receive({}, { url: 'onekey-wallet://fixture', deliveryId: 1 });
+    expect(getLinks?.()).toEqual([]);
     await jest.advanceTimersByTimeAsync(20_000);
     expect(mockSend.mock.calls).toEqual([
       [diagnostic, 2, 'reset-begin', 'isolation-begin', 'requested'],
@@ -583,41 +782,61 @@ it.each(['failed', 'missing-receipt'] as const)(
   },
 );
 
-it('confirms isolation even when every reset diagnostic send throws', async () => {
-  const { requests, connectDocument, setIsolation, retry } =
-    await mountWalletPreload(undefined, false);
+it('confirms isolation after reconnecting even when reset diagnostic sends throw', async () => {
+  const { requests, connectDocument, setIsolation } = await mountWalletPreload(
+    undefined,
+    false,
+  );
   mockSend.mockImplementation((channel) => {
-    if (channel === diagnostic) {
+    if (
+      channel === diagnostic ||
+      channel === ipcMessageKeys.BOOT_RESET_DOCUMENT_WAIT_TIMEOUT
+    ) {
       throw new TypeError('Log transport unavailable');
     }
   });
-  const beginning = setIsolation('reset-fixture', true);
-  await jest.advanceTimersByTimeAsync(10_000);
+  await Promise.all([
+    expect(setIsolation('reset-fixture', true)).rejects.toMatchObject({
+      name: 'TimeoutError',
+    }),
+    jest.advanceTimersByTimeAsync(10_000),
+  ]);
   mockInvoke.mockResolvedValue(0);
   connectDocument();
-  requests.read();
-  await expect(beginning).resolves.toBeUndefined();
-  await jest.advanceTimersByTimeAsync(0);
-  retry();
+  await expect(setIsolation('reset-fixture', true)).resolves.toBeUndefined();
   requests.read();
   await jest.advanceTimersByTimeAsync(0);
+  expect(mockSend).toHaveBeenCalledWith(
+    ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED,
+    2,
+  );
   expect(jest.getTimerCount()).toBe(0);
 });
 
-it('keeps the delivery gate closed while either overlapping reset receipt is pending', async () => {
+it('shares overlapping attempts and ignores a stale receipt after a retry succeeds', async () => {
   const { requests, setIsolation } = await mountWalletPreload();
   mockInvoke.mockResolvedValueOnce(0);
   requests.read();
   await jest.advanceTimersByTimeAsync(0);
-  mockSend.mockClear();
 
   const first = Promise.withResolvers<number>();
-  const second = Promise.withResolvers<number>();
-  mockInvoke
-    .mockReturnValueOnce(first.promise)
-    .mockReturnValueOnce(second.promise);
-  const firstReset = setIsolation('reset-fixture', true);
-  const secondReset = setIsolation('reset-fixture', true);
+  mockInvoke.mockReturnValueOnce(first.promise).mockResolvedValueOnce(6);
+  await Promise.all([
+    expect(
+      Promise.all([
+        setIsolation('reset-fixture', true),
+        setIsolation('reset-fixture', true),
+      ]),
+    ).rejects.toMatchObject({ name: 'TimeoutError' }),
+    jest.advanceTimersByTimeAsync(10_000),
+  ]);
+  expect(
+    mockInvoke.mock.calls.filter(([key]) => key === resetIsolation),
+  ).toHaveLength(1);
+
+  await setIsolation('reset-fixture', true);
+  first.resolve(8);
+  await jest.advanceTimersByTimeAsync(0);
   const getLinks = mockExposeInMainWorld.mock.calls.find(
     ([key]) => key === 'ONEKEY_DESKTOP_DEEP_LINKS_GETTER',
   )?.[1] as typeof globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER;
@@ -625,23 +844,11 @@ it('keeps the delivery gate closed while either overlapping reset receipt is pen
     ([key]) => key === ipcMessageKeys.EVENT_OPEN_URL,
   )?.[1] as (event: unknown, data: IDesktopDeepLinkDelivery) => void;
   const link = { url: 'onekey-wallet://fixture', deliveryId: 7 };
-
-  await jest.advanceTimersByTimeAsync(5000);
-  second.resolve(6);
-  await secondReset;
-  receive({}, link);
-  expect(getLinks?.()).toEqual([]);
-  await jest.advanceTimersByTimeAsync(15_000);
-  expect(
-    mockSend.mock.calls.filter((args) => args.at(-1) === 'timeout'),
-  ).toEqual([[diagnostic, 2, 'reset-begin', 'isolation-begin', 'timeout']]);
-  first.resolve(5);
-  await firstReset;
   receive({}, { ...link, deliveryId: 6 });
   receive({}, link);
   expect(getLinks?.()).toEqual([link]);
   expect(
-    mockInvoke.mock.calls.filter(([channel]) => channel === resetIsolation),
+    mockInvoke.mock.calls.filter(([key]) => key === resetIsolation),
   ).toHaveLength(2);
   expect(jest.getTimerCount()).toBe(0);
 });

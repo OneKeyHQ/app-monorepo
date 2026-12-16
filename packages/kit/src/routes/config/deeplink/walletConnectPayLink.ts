@@ -39,14 +39,84 @@ async function openWalletConnectPayModal(
   }
 }
 
+const pendingDesktopPayments = new Map<
+  string,
+  {
+    deliveries: Set<() => boolean>;
+    processing: Promise<boolean>;
+  }
+>();
+
+function processDesktopPayment(paymentLink: string, canOpen: () => boolean) {
+  const pending = pendingDesktopPayments.get(paymentLink);
+  if (pending) {
+    for (const isCurrent of pending.deliveries) {
+      if (!isCurrent()) pending.deliveries.delete(isCurrent);
+    }
+    if (pending.deliveries.size) {
+      pending.deliveries.add(canOpen);
+      return pending.processing;
+    }
+  }
+
+  const deliveries = new Set([canOpen]);
+  // Join before recognition and the async capability check so a duplicate
+  // delivered while locked observes the same result after unlock.
+  const processing = processPaymentCandidate(paymentLink, () =>
+    Array.from(deliveries).some((isCurrent) => isCurrent()),
+  ).finally(() => {
+    if (pendingDesktopPayments.get(paymentLink)?.processing === processing) {
+      pendingDesktopPayments.delete(paymentLink);
+    }
+  });
+  pendingDesktopPayments.set(paymentLink, { deliveries, processing });
+  return processing;
+}
+
+async function processPaymentCandidate(
+  paymentLink: string,
+  canOpen: () => boolean,
+): Promise<boolean> {
+  if (
+    !(await backgroundApiProxy.serviceWalletConnectPay.isPaymentLink({
+      uri: paymentLink,
+    }))
+  ) {
+    return false;
+  }
+  // entry decision point: without durable progress no payment can complete,
+  // so refuse explicitly. The link was recognized as a payment link, so it
+  // must still be consumed here — falling through would hand a pay URI to
+  // dapp pairing, which fails silently
+  if (!canOpen()) return true;
+  const supportsDurableProgress =
+    await backgroundApiProxy.serviceWalletConnectPay.supportsDurableProgress();
+  if (!canOpen()) return true;
+  if (!supportsDurableProgress) {
+    Toast.error({
+      // same as openWalletConnectPayModal: no React tree here, event-time
+      // eslint-disable-next-line onekey/no-app-locale-main-thread
+      title: appLocale.intl.formatMessage({
+        id: ETranslations.wc_pay_onchain_unsupported_platform__msg,
+      }),
+    });
+    return true;
+  }
+  if (platformEnv.isDesktop) {
+    await openWalletConnectPayModal(paymentLink, canOpen);
+  } else {
+    void openWalletConnectPayModal(paymentLink, canOpen).catch(() => {
+      defaultLogger.app.error.log('WalletConnect Pay deep link dialog failed');
+    });
+  }
+  return true;
+}
+
 /**
- * Routes a WalletConnect Pay link (wc:...?pay=..., an extracted ?uri=, or a
- * direct https payment link) into the payment flow. Returns undefined when
- * the strict isPaymentLink verdict rejects the candidate so the deep link
- * handler falls through to dapp pairing.
+ * Routes a WalletConnect Pay candidate. A negative recognition verdict lets
+ * the deep link handler fall through to pairing.
  *
- * Loaded on demand by the deep link handler: the pay entry (dialog store,
- * copy, toasts) must stay off the main startup graph.
+ * Loaded on demand to keep the payment dialog off the main startup graph.
  */
 export async function handleWalletConnectPayLink({
   url,
@@ -57,46 +127,12 @@ export async function handleWalletConnectPayLink({
   payLinkCandidate: string;
   isCurrentDelivery?: () => boolean;
 }): Promise<IWalletConnectPayLinkResult | undefined> {
-  if (
-    !(await backgroundApiProxy.serviceWalletConnectPay.isPaymentLink({
-      uri: payLinkCandidate,
-    }))
-  ) {
-    return undefined;
-  }
-  // entry decision point: without durable progress no payment can complete,
-  // so refuse explicitly. The link was recognized as a payment link, so it
-  // must still be consumed here — falling through would hand a pay URI to
-  // dapp pairing, which fails silently
-  const result: IWalletConnectPayLinkResult = {
-    type: 'walletConnectPay',
-    url,
-    urlExtracted: payLinkCandidate,
-  };
   const canOpen = () =>
     !platformEnv.isDesktop ||
     (!resetUtils.getIsResetting() && (isCurrentDelivery?.() ?? true));
-  if (!canOpen()) return result;
-  const supportsDurableProgress =
-    await backgroundApiProxy.serviceWalletConnectPay.supportsDurableProgress();
-  if (!canOpen()) return result;
-  if (!supportsDurableProgress) {
-    Toast.error({
-      // same as openWalletConnectPayModal: no React tree here, event-time
-      // eslint-disable-next-line onekey/no-app-locale-main-thread
-      title: appLocale.intl.formatMessage({
-        id: ETranslations.wc_pay_onchain_unsupported_platform__msg,
-      }),
-    });
-    return result;
-  }
-  const opening = openWalletConnectPayModal(payLinkCandidate, canOpen);
-  if (platformEnv.isDesktop) {
-    await opening;
-  } else {
-    void opening.catch(() => {
-      defaultLogger.app.error.log('WalletConnect Pay deep link dialog failed');
-    });
-  }
-  return result;
+  const accepted = await (platformEnv.isDesktop && isCurrentDelivery
+    ? processDesktopPayment(payLinkCandidate, canOpen)
+    : processPaymentCandidate(payLinkCandidate, canOpen));
+  if (!accepted) return undefined;
+  return { type: 'walletConnectPay', url, urlExtracted: payLinkCandidate };
 }

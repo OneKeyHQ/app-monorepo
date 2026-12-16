@@ -211,6 +211,8 @@ function reportResetPromptWaiting(waiting: boolean) {
       bootDocumentId,
       waiting,
     );
+  } else if (waiting) {
+    deepLinkStartup.requestDocument();
   }
 }
 

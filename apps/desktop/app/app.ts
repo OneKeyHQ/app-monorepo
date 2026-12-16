@@ -1322,40 +1322,6 @@ async function createMainWindowImpl(opts?: {
     });
   });
 
-  // dom-ready is fired after ipcMain:app/ready
-  browserWindow.webContents.on('dom-ready', () => {
-    if (
-      otaWindowRetiring ||
-      appQuitStarted ||
-      getMainWindow() !== browserWindow
-    )
-      return;
-    const contents = browserWindow.webContents;
-    const frame = contents.mainFrame;
-    if (
-      !globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
-        contents.id,
-        frame,
-        frame,
-      )
-    )
-      return;
-    const documentId = otaBoot.connectDocument();
-    if (documentId === undefined) return;
-    deepLinkDocumentId = documentId;
-    rendererExitReason = undefined;
-    frame.send(
-      ipcMessageKeys.BOOT_DOCUMENT_READY,
-      documentId,
-      Boolean(ota),
-      deepLinks.getResetOperationId(),
-      deepLinks.getResetCutoff(),
-    );
-    logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
-    isAppReady = true;
-    deepLinks.deliver();
-  });
-
   browserWindow.webContents.setWindowOpenHandler((details) => {
     if (isFloatingChartWindowRequest(details)) {
       return {
@@ -1422,15 +1388,46 @@ async function createMainWindowImpl(opts?: {
     },
   );
 
-  registerDeepLinkBootIpc({
+  const sendBootDocumentReady = registerDeepLinkBootIpc({
     contents: browserWindow.webContents,
     isTrustedSender: isTrustedMainSender,
-    getDocumentId: () => deepLinkDocumentId,
+    getDocumentId: () => (appQuitStarted ? undefined : deepLinkDocumentId),
+    isOta: Boolean(ota),
+    setResetPromptWaiting: (id, waiting) =>
+      otaBoot.setResetPromptWaiting(id, waiting),
     setDeliveryReady: () => deepLinkReadyWindows.add(browserWindow),
     isDeliveryReady: () =>
       isAppReady && deepLinkReadyWindows.has(browserWindow),
     deepLinks,
     logDiagnostic: logDeepLinkDiagnostic,
+  });
+
+  // dom-ready is fired after ipcMain:app/ready
+  browserWindow.webContents.on('dom-ready', () => {
+    if (
+      otaWindowRetiring ||
+      appQuitStarted ||
+      getMainWindow() !== browserWindow
+    )
+      return;
+    const contents = browserWindow.webContents;
+    const frame = contents.mainFrame;
+    if (
+      !globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
+        contents.id,
+        frame,
+        frame,
+      )
+    )
+      return;
+    const documentId = otaBoot.connectDocument();
+    if (documentId === undefined) return;
+    deepLinkDocumentId = documentId;
+    rendererExitReason = undefined;
+    sendBootDocumentReady(frame);
+    logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
+    isAppReady = true;
+    deepLinks.deliver();
   });
 
   ipcMain.removeAllListeners(ipcMessageKeys.APP_READY);
@@ -1593,18 +1590,6 @@ async function createMainWindowImpl(opts?: {
     mainRendererRecoveryState.bootFailed = false;
     logger.info('Boot success confirmed, crash counter reset');
   });
-
-  browserWindow.webContents.ipc.on(
-    ipcMessageKeys.BOOT_RESET_PROMPT_WAITING,
-    (event, documentId: unknown, waiting: unknown) => {
-      if (
-        event.sender === browserWindow.webContents &&
-        isTrustedMainSender(event)
-      ) {
-        otaBoot.setResetPromptWaiting(documentId, waiting);
-      }
-    },
-  );
 
   ipcMain.removeAllListeners(ipcMessageKeys.SET_CONSECUTIVE_BOOT_FAIL_COUNT);
   ipcMain.on(

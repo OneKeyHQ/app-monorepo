@@ -42,7 +42,9 @@ import { resetFirstLaunchState } from '@onekeyhq/shared/src/utils/freshInstallDe
 import { storeExtensionTokenPreview } from '@onekeyhq/shared/src/utils/marketTokenPreviewRoute';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
-import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import timerUtils, {
+  resolveBeforeTimeout,
+} from '@onekeyhq/shared/src/utils/timerUtils';
 import type { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IMarketTokenDetailPreview } from '@onekeyhq/shared/types/marketV2';
 import type {
@@ -98,6 +100,8 @@ import type { IAppResetMarker } from './appResetState';
 import type { ISimpleDBAppStatus } from '../dbs/simple/entity/SimpleDbEntityAppStatus';
 
 const RESET_REMOTE_DEADLINE_MS = 10_000;
+// Allow the preload's document and receipt deadlines to report first.
+const DESKTOP_RESET_ISOLATION_DEADLINE_MS = 25_000;
 const RESET_LOCAL_STAGE_DEADLINE_MS = 15_000;
 const RESET_OPTIONAL_CLEANUP_DEADLINE_MS = 1000;
 const RESET_INDEXEDDB_SWEEP_DEADLINE_MS = 5000;
@@ -1148,35 +1152,58 @@ class ServiceApp extends ServiceBase {
 
   private startupResetCheckPromise?: Promise<void>;
 
-  private async setDesktopResetDeepLinkIsolation(
-    operationId: string,
-    active: boolean,
-  ) {
-    if (platformEnv.isDesktop) {
-      await globalThis.desktopApi?.setAppResetDeepLinkIsolation?.(
-        operationId,
-        active,
-      );
+  private async confirmDesktopResetDeepLinkIsolation(operationId: string) {
+    if (!platformEnv.isDesktop) return;
+    const api = globalThis.desktopApi;
+    const receipt = api?.setAppResetDeepLinkIsolation
+      ? api.setAppResetDeepLinkIsolation(operationId, true)
+      : api?.discardAppResetDeepLinks?.(operationId);
+    const confirmed =
+      receipt &&
+      (await resolveBeforeTimeout(
+        receipt.then((value) => value === undefined),
+        DESKTOP_RESET_ISOLATION_DEADLINE_MS,
+      ));
+    if (!confirmed) {
+      throw new OneKeyLocalError('Desktop reset isolation was not confirmed');
     }
   }
 
   private releaseDesktopResetDeepLinkIsolation(operationId: string) {
+    if (!platformEnv.isDesktop) return;
     // The desktop preload retries release independently of the reset decision.
     // Older bridges can reject or fail to reply after the marker is gone.
-    void this.setDesktopResetDeepLinkIsolation(operationId, false).catch(
-      () => {},
-    );
+    void Promise.resolve()
+      .then(() =>
+        globalThis.desktopApi?.setAppResetDeepLinkIsolation?.(
+          operationId,
+          false,
+        ),
+      )
+      .catch(() => {});
   }
 
   private async runDesktopIndexedDBCleanup(
     marker: IAppResetMarker,
+    automatic = false,
   ): Promise<boolean> {
     return runWithAppResetLock(async () => {
-      if ((await readAppResetMarker())?.operationId !== marker.operationId) {
+      const current = await readAppResetMarker();
+      if (
+        current?.operationId !== marker.operationId ||
+        (automatic && current.desktopAutoCleanupAttempted)
+      ) {
         return false;
       }
       resetUtils.startResetting();
-      await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
+      await this.confirmDesktopResetDeepLinkIsolation(marker.operationId);
+      if (automatic) {
+        // Record the attempt before erasure, once isolation is confirmed.
+        await writeAppResetMarker({
+          ...current,
+          desktopAutoCleanupAttempted: true,
+        });
+      }
       const log = this.buildResetLogger(marker);
       this.walletDatabaseResetLogger ??= { log };
       this.walletDatabaseResetLogger.log = log;
@@ -1196,9 +1223,7 @@ class ServiceApp extends ServiceBase {
       );
       // Older desktop shells only provide a one-time cutoff.
       if (!globalThis.desktopApi?.setAppResetDeepLinkIsolation) {
-        await globalThis.desktopApi?.discardAppResetDeepLinks?.(
-          marker.operationId,
-        );
+        await this.confirmDesktopResetDeepLinkIsolation(marker.operationId);
       }
       await this.finishAppReset(log);
       resetUtils.endResetting();
@@ -1231,34 +1256,24 @@ class ServiceApp extends ServiceBase {
       }
       const marker = browserResetState ? undefined : await readAppResetMarker();
       if (platformEnv.isDesktop && marker?.operationId) {
-        await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
-      }
-      if (
-        platformEnv.isDesktop &&
-        marker?.desktopIndexedDBCleanup &&
-        !marker.desktopAutoCleanupAttempted
-      ) {
         resetUtils.startResetting();
         try {
-          // Persist the single-attempt flag before running cleanup so a crash
-          // or failure never causes an automatic cleanup/restart loop.
-          await runWithAppResetLock(async () => {
-            const current = await readAppResetMarker();
-            if (
-              current?.operationId === marker.operationId &&
-              !current.desktopAutoCleanupAttempted
-            ) {
-              await writeAppResetMarker({
-                ...current,
-                desktopAutoCleanupAttempted: true,
-              });
-            }
-          });
-          await this.runDesktopIndexedDBCleanup(marker);
+          if (
+            marker.desktopIndexedDBCleanup &&
+            !marker.desktopAutoCleanupAttempted
+          ) {
+            if (await this.runDesktopIndexedDBCleanup(marker, true))
+              return false;
+            pendingDecision = Boolean(await readAppResetMarker());
+            if (!pendingDecision) resetUtils.endResetting();
+          } else {
+            await this.confirmDesktopResetDeepLinkIsolation(marker.operationId);
+            pendingDecision = true;
+          }
         } catch {
+          pendingDecision = true;
           await saveAppResetSummary('reset-failed');
           this.backgroundApi.serviceLogger?.markResetFailed?.();
-          pendingDecision = true;
         }
       } else if (browserResetState?.pending ?? marker?.operationId) {
         resetUtils.startResetting();
@@ -1286,7 +1301,7 @@ class ServiceApp extends ServiceBase {
       if ((await readAppResetMarker())?.operationId !== operationId) {
         return false;
       }
-      await this.setDesktopResetDeepLinkIsolation(operationId, true);
+      await this.confirmDesktopResetDeepLinkIsolation(operationId);
       await writeAppResetMarker();
       this.resetMarker = undefined;
       if (!platformEnv.isNative) {
@@ -1391,7 +1406,7 @@ class ServiceApp extends ServiceBase {
     this.walletDatabaseResetLogger ??= { log };
     this.walletDatabaseResetLogger.log = log;
     if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
-      await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
+      await this.confirmDesktopResetDeepLinkIsolation(marker.operationId);
       await this.restartAfterAppReset(log, marker.operationId);
       return;
     }
@@ -1412,7 +1427,7 @@ class ServiceApp extends ServiceBase {
     appEventBus.emit(EAppEventBusNames.AppResetIsolating, undefined);
     broadcastAppReset('isolating');
     const auth = beginSupabaseAuthAppReset();
-    await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
+    await this.confirmDesktopResetDeepLinkIsolation(marker.operationId);
     await this.runResetStage(log, 'resetMarker', () =>
       writeAppResetMarker(marker, !platformEnv.isNative),
     );

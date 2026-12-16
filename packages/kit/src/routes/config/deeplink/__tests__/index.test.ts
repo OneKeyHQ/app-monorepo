@@ -1561,45 +1561,224 @@ describe('walletconnect pay deep links', () => {
     }
   });
 
+  function createDesktopPaymentDelivery() {
+    const originalDesktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    const saved = {
+      ONEKEY_DESKTOP_DEEP_LINKS_GETTER:
+        globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER,
+      ONEKEY_DESKTOP_DEEP_LINKS_ACK: globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK,
+      ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE:
+        globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE,
+    };
+    const acknowledge = jest.fn<
+      void,
+      [number, IDesktopDeepLinkAcknowledgement]
+    >();
+    let inbox = createDeepLinkInbox(acknowledge);
+    const links = createDeepLinkHandler({
+      getReadyWindow: () => ({
+        webContents: { id: 1, send: (_channel, data) => inbox.receive(data) },
+      }),
+      logger: { info: jest.fn(), warn: jest.fn() },
+      showMainWindow: jest.fn(),
+    });
+    acknowledge.mockImplementation((id, kind) =>
+      links.acknowledge(1, id, kind, true),
+    );
+    const registerDocument = () => {
+      Object.assign(globalThis, {
+        ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
+        ONEKEY_DESKTOP_DEEP_LINKS_ACK: inbox.acknowledge,
+        ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE: inbox.subscribeForCompletion,
+      });
+      jest
+        .mocked(registerHandler)
+        .mockImplementationOnce(registerDesktopHandler);
+      registerDeepLinking();
+    };
+    return {
+      acknowledge,
+      links,
+      registerDocument,
+      getInbox: () => inbox,
+      replaceDocument: () => {
+        inbox = createDeepLinkInbox(acknowledge);
+        registerDocument();
+        links.resetWindowDocument(1);
+      },
+      restore: () => {
+        Object.assign(globalThis, saved);
+        platformEnv.isDesktop = originalDesktop;
+      },
+    };
+  }
+
+  it.each(['same link', 'different links', 'first delivery evicted'] as const)(
+    'waits for unlock and acknowledges current desktop deliveries separately for %s',
+    async (scenario) => {
+      jest.useFakeTimers();
+      const fixture = createDesktopPaymentDelivery();
+      const { acknowledge, links, getInbox, registerDocument } = fixture;
+      const unlock = Promise.withResolvers<void>();
+      mockedWhenAppUnlocked.mockReturnValue(unlock.promise);
+      const otherPayUrl = 'wc:pay-2@2?relay-protocol=irn&symKey=def';
+      const nextUrl = scenario === 'different links' ? otherPayUrl : payUrl;
+      mockedIsPaymentLink.mockImplementation(
+        async ({ uri }: { uri: string }) =>
+          uri === payUrl || uri === otherPayUrl,
+      );
+      const dialogChanged = jest.fn();
+      const unsubscribe = subscribeWcPayDialog(dialogChanged);
+      try {
+        registerDocument();
+        links.handleDeepLinkUrl(null, payUrl);
+        links.handleDeepLinkUrl(null, nextUrl);
+        await jest.advanceTimersByTimeAsync(0);
+        const opens = scenario === 'different links' ? 2 : 1;
+        expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(opens);
+        expect(
+          getInbox()
+            .peek()
+            .map(({ deliveryId }) => deliveryId),
+        ).toEqual([1, 2]);
+        expect(acknowledge).not.toHaveBeenCalled();
+        expect(dialogChanged).not.toHaveBeenCalled();
+
+        if (scenario === 'first delivery evicted') {
+          for (let i = 0; i < 4; i += 1) {
+            links.handleDeepLinkUrl(null, `onekey-wallet://invalidated-${i}`);
+          }
+          await jest.advanceTimersByTimeAsync(0);
+          expect(
+            getInbox()
+              .peek()
+              .map(({ deliveryId }) => deliveryId),
+          ).toEqual([2]);
+          acknowledge.mockClear();
+        }
+        unlock.resolve();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(dialogChanged).toHaveBeenCalledTimes(opens);
+        expect(getWcPayDialogState()).toMatchObject({
+          isOpen: true,
+          paymentLink: nextUrl,
+        });
+        expect(acknowledge.mock.calls).toEqual(
+          scenario === 'first delivery evicted'
+            ? [[2, 'completed']]
+            : [
+                [1, 'completed'],
+                [2, 'completed'],
+              ],
+        );
+        expect(getInbox().peek()).toEqual([]);
+
+        if (scenario === 'same link') {
+          closeWcPayDialog();
+          dialogChanged.mockClear();
+          links.handleDeepLinkUrl(null, payUrl);
+          await jest.advanceTimersByTimeAsync(0);
+          expect(dialogChanged).toHaveBeenCalledTimes(1);
+          expect(acknowledge).toHaveBeenLastCalledWith(3, 'completed');
+        }
+      } finally {
+        unlock.resolve();
+        unsubscribe();
+        fixture.restore();
+      }
+    },
+  );
+
+  it('reopens a desktop payment after a shared attempt fails', async () => {
+    jest.useFakeTimers();
+    const fixture = createDesktopPaymentDelivery();
+    const { acknowledge, links, registerDocument } = fixture;
+    const unlock = Promise.withResolvers<void>();
+    const retryUnlock = Promise.withResolvers<void>();
+    mockedWhenAppUnlocked
+      .mockReturnValueOnce(unlock.promise)
+      .mockReturnValueOnce(retryUnlock.promise);
+    const dialogChanged = jest.fn();
+    const unsubscribe = subscribeWcPayDialog(dialogChanged);
+    try {
+      registerDocument();
+      links.handleDeepLinkUrl(null, payUrl);
+      links.handleDeepLinkUrl(null, payUrl);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(1);
+      unlock.reject(new OneKeyLocalError('Unlock unavailable'));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(acknowledge).not.toHaveBeenCalled();
+      expect(dialogChanged).not.toHaveBeenCalled();
+
+      fixture.replaceDocument();
+      links.deliver();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(2);
+      retryUnlock.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(dialogChanged).toHaveBeenCalledTimes(1);
+      expect(acknowledge.mock.calls).toEqual([
+        [3, 'completed'],
+        [4, 'completed'],
+      ]);
+      expect(fixture.getInbox().peek()).toEqual([]);
+    } finally {
+      unlock.resolve();
+      retryUnlock.resolve();
+      unsubscribe();
+      fixture.restore();
+    }
+  });
+
+  it('shares payment recognition and the capability check across locked desktop deliveries', async () => {
+    jest.useFakeTimers();
+    const fixture = createDesktopPaymentDelivery();
+    const { acknowledge, links, registerDocument } = fixture;
+    const unlock = Promise.withResolvers<void>();
+    const slowCapability = Promise.withResolvers<boolean>();
+    mockedWhenAppUnlocked.mockReturnValue(unlock.promise);
+    mockedSupportsDurableProgress
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(slowCapability.promise);
+    const dialogChanged = jest.fn();
+    const unsubscribe = subscribeWcPayDialog(dialogChanged);
+    try {
+      registerDocument();
+      links.handleDeepLinkUrl(null, payUrl);
+      await jest.advanceTimersByTimeAsync(0);
+      links.handleDeepLinkUrl(null, payUrl);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(acknowledge).not.toHaveBeenCalled();
+
+      unlock.resolve();
+      await jest.advanceTimersByTimeAsync(150);
+      slowCapability.resolve(true);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(dialogChanged).toHaveBeenCalledTimes(1);
+      expect(mockedIsPaymentLink).toHaveBeenCalledTimes(1);
+      expect(mockedSupportsDurableProgress).toHaveBeenCalledTimes(1);
+      expect(acknowledge.mock.calls).toEqual([
+        [1, 'completed'],
+        [2, 'completed'],
+      ]);
+      expect(fixture.getInbox().peek()).toEqual([]);
+    } finally {
+      mockedSupportsDurableProgress.mockReset().mockResolvedValue(true);
+      unlock.resolve();
+      slowCapability.resolve(true);
+      unsubscribe();
+      fixture.restore();
+    }
+  });
+
   it.each(['reset', 'eviction', 'new document'] as const)(
     'drops a locked desktop payment after %s and opens a fresh delivery of the same URL once',
     async (invalidation) => {
       jest.useFakeTimers();
-      const originalDesktop = platformEnv.isDesktop;
-      platformEnv.isDesktop = true;
-      const saved = {
-        ONEKEY_DESKTOP_DEEP_LINKS_GETTER:
-          globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER,
-        ONEKEY_DESKTOP_DEEP_LINKS_ACK: globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK,
-        ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE:
-          globalThis.ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE,
-      };
-      const acknowledge = jest.fn<
-        void,
-        [number, IDesktopDeepLinkAcknowledgement]
-      >();
-      let inbox = createDeepLinkInbox(acknowledge);
-      const links = createDeepLinkHandler({
-        getReadyWindow: () => ({
-          webContents: { id: 1, send: (_channel, data) => inbox.receive(data) },
-        }),
-        logger: { info: jest.fn(), warn: jest.fn() },
-        showMainWindow: jest.fn(),
-      });
-      acknowledge.mockImplementation((id, kind) =>
-        links.acknowledge(1, id, kind, true),
-      );
-      const registerDocument = () => {
-        Object.assign(globalThis, {
-          ONEKEY_DESKTOP_DEEP_LINKS_GETTER: inbox.peek,
-          ONEKEY_DESKTOP_DEEP_LINKS_ACK: inbox.acknowledge,
-          ONEKEY_DESKTOP_DEEP_LINKS_SUBSCRIBE: inbox.subscribeForCompletion,
-        });
-        jest
-          .mocked(registerHandler)
-          .mockImplementationOnce(registerDesktopHandler);
-        registerDeepLinking();
-      };
+      const fixture = createDesktopPaymentDelivery();
+      const { acknowledge, links, getInbox, registerDocument } = fixture;
       const oldUnlock = Promise.withResolvers<void>();
       const freshUnlock = Promise.withResolvers<void>();
       mockedWhenAppUnlocked
@@ -1615,12 +1794,16 @@ describe('walletconnect pay deep links', () => {
         links.handleDeepLinkUrl(null, payUrl);
         await jest.advanceTimersByTimeAsync(0);
         expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(1);
-        expect(inbox.peek().map(({ deliveryId }) => deliveryId)).toEqual([1]);
+        expect(
+          getInbox()
+            .peek()
+            .map(({ deliveryId }) => deliveryId),
+        ).toEqual([1]);
         expect(acknowledge).not.toHaveBeenCalled();
 
         if (invalidation === 'reset') {
           resetUtils.startResetting();
-          inbox.discardThrough(links.beginAppReset('reset-fixture') ?? 0);
+          getInbox().discardThrough(links.beginAppReset('reset-fixture') ?? 0);
           links.finishAppReset('reset-fixture');
           resetUtils.endResetting();
         } else if (invalidation === 'eviction') {
@@ -1629,23 +1812,23 @@ describe('walletconnect pay deep links', () => {
           }
           await jest.advanceTimersByTimeAsync(0);
         } else {
-          inbox = createDeepLinkInbox(acknowledge);
-          registerDocument();
-          links.resetWindowDocument(1);
+          fixture.replaceDocument();
         }
 
         if (invalidation === 'new document') links.deliver();
         else links.handleDeepLinkUrl(null, payUrl);
         await jest.advanceTimersByTimeAsync(0);
         expect(mockedWhenAppUnlocked).toHaveBeenCalledTimes(2);
-        const fresh = inbox.peek().find(({ url }) => url === payUrl);
+        const fresh = getInbox()
+          .peek()
+          .find(({ url }) => url === payUrl);
         expect(fresh?.deliveryId).toBe(invalidation === 'eviction' ? 7 : 2);
 
         oldUnlock.resolve();
         await jest.advanceTimersByTimeAsync(0);
         expect(dialogChanged).not.toHaveBeenCalled();
         expect(getWcPayDialogState().isOpen).toBe(false);
-        expect(inbox.peek()).toEqual([fresh]);
+        expect(getInbox().peek()).toEqual([fresh]);
         expect(acknowledge.mock.calls.map(([id]) => id)).not.toContain(1);
 
         freshUnlock.resolve();
@@ -1659,13 +1842,12 @@ describe('walletconnect pay deep links', () => {
           fresh?.deliveryId,
           'completed',
         );
-        expect(inbox.peek()).toEqual([]);
+        expect(getInbox().peek()).toEqual([]);
       } finally {
         oldUnlock.resolve();
         freshUnlock.resolve();
         unsubscribe();
-        Object.assign(globalThis, saved);
-        platformEnv.isDesktop = originalDesktop;
+        fixture.restore();
       }
     },
   );

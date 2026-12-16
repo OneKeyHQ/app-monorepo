@@ -4,18 +4,18 @@ const childProcess = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const { build } = require('esbuild');
 const glob = require('glob');
 
 const pkg = require('../app/package.json');
 
+const { buildMainEntries } = require('./build-main-entries');
 const {
   update: updateDesktopApiMethods,
 } = require('./generate-desktop-api-methods');
 
 async function buildDesktopMain(options) {
   await updateDesktopApiMethods();
-  return build(options);
+  return buildMainEntries(options, isProduction);
 }
 
 const isProduction = process.env.NODE_ENV === 'production';

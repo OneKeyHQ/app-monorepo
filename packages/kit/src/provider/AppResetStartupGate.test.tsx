@@ -165,6 +165,35 @@ it('pauses on a failed read and resumes when the user retries', async () => {
   expect(mockReportWaiting.mock.calls).toEqual([[true], [false]]);
 });
 
+it('offers the reset decision after isolation times out and retries cancellation', async () => {
+  const startupCheck = Promise.withResolvers<string>();
+  mockRead
+    .mockReturnValueOnce(startupCheck.promise)
+    .mockResolvedValueOnce(undefined);
+  const isolation = Promise.withResolvers<boolean>();
+  mockCancel
+    .mockRejectedValueOnce(
+      new DOMException('Isolation timed out', 'TimeoutError'),
+    )
+    .mockReturnValueOnce(isolation.promise);
+  const view = renderGate();
+  expect(view.queryByTestId('interrupted-reset-cancel')).toBeNull();
+  expect(view.queryByText('App content')).toBeNull();
+  await act(async () => startupCheck.resolve('reset-fixture'));
+  const cancel = await view.findByTestId('interrupted-reset-cancel');
+  expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  await act(async () => fireEvent.click(cancel));
+  expect(cancel).toHaveProperty('disabled', false);
+  expect(view.queryByText('App content')).toBeNull();
+  fireEvent.click(cancel);
+  expect(cancel).toHaveProperty('disabled', true);
+  expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  await act(async () => isolation.resolve(false));
+  expect(await view.findByText('App content')).toBeTruthy();
+  expect(mockCancel.mock.calls).toEqual([['reset-fixture'], ['reset-fixture']]);
+  expect(mockReportWaiting.mock.calls).toEqual([[true], [false]]);
+});
+
 it('stays paused after cleanup fails, during retry, and until the restart replaces the document', async () => {
   mockRead.mockResolvedValueOnce('reset-fixture');
   const retry = Promise.withResolvers<boolean>();

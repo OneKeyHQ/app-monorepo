@@ -10,6 +10,7 @@ import { createDeepLinkHandler } from './deepLinkHandler';
 import {
   createMainWindowSenderTrustPredicate,
   createShellDocumentTrustState,
+  installMainWindowShellNavigationHandlers,
 } from './mainWindowShellTrust';
 
 import type { ILogDeepLinkDiagnostic } from './deepLinkBootIpc';
@@ -26,15 +27,25 @@ function setup(logDiagnostic?: ILogDeepLinkDiagnostic) {
       handlers.set(channel, handler);
     },
   });
-  const senderFrame = { url: shellUrl };
+  const sendToFrame = jest.fn<void, unknown[]>();
+  const senderFrame = { url: shellUrl, send: sendToFrame };
   const send = jest.fn<void, [string, IDesktopDeepLinkDelivery]>();
-  const contents = { id: 1, ipc, mainFrame: senderFrame, send };
+  let destroyed = false;
+  const contents = Object.assign(new EventEmitter(), {
+    id: 1,
+    ipc,
+    mainFrame: senderFrame,
+    send,
+    isDestroyed: () => destroyed,
+  });
   const window = { webContents: contents };
+  let currentWindow: typeof window | undefined = window;
   const state = createShellDocumentTrustState();
   state.selectedShellDocumentCommitted = true;
   const isTrusted = createMainWindowSenderTrustPredicate({
     state,
-    getSafelyMainWindow: () => window as unknown as BrowserWindow,
+    getSafelyMainWindow: () =>
+      currentWindow as unknown as BrowserWindow | undefined,
     getSafelyBrowserWindow: () => undefined,
     getAppShellUrl: () => shellUrl,
     isDevServer: false,
@@ -42,9 +53,23 @@ function setup(logDiagnostic?: ILogDeepLinkDiagnostic) {
   const logger = {
     info: jest.fn<void, unknown[]>(),
     warn: jest.fn<void, unknown[]>(),
+    error: jest.fn<void, unknown[]>(),
   };
   let ready = false;
-  let documentId = 2;
+  let documentId: number | undefined = 2;
+  const setResetPromptWaiting = jest.fn();
+  installMainWindowShellNavigationHandlers({
+    browserWindow: window as unknown as BrowserWindow,
+    state,
+    getAppShellUrl: () => shellUrl,
+    isDevServer: false,
+    getSafelyBrowserWindow: () => undefined,
+    logger,
+    onMainDocumentNavigation: () => {
+      documentId = undefined;
+      ready = false;
+    },
+  });
   const deepLinks = createDeepLinkHandler({
     logger,
     getReadyWindow: () => (ready ? window : undefined),
@@ -53,10 +78,13 @@ function setup(logDiagnostic?: ILogDeepLinkDiagnostic) {
   registerDeepLinkBootIpc({
     contents: contents as unknown as WebContents,
     isTrustedSender: (event) =>
+      !event.sender.isDestroyed() &&
       Boolean(
         isTrusted(event.sender.id, event.senderFrame, event.sender.mainFrame),
       ),
     getDocumentId: () => documentId,
+    isOta: true,
+    setResetPromptWaiting,
     isDeliveryReady: () => ready,
     setDeliveryReady: () => {
       ready = true;
@@ -73,16 +101,36 @@ function setup(logDiagnostic?: ILogDeepLinkDiagnostic) {
     state,
     logger,
     send,
+    sendToFrame,
+    setResetPromptWaiting,
     deepLinks,
+    startNavigation: () =>
+      contents.emit('did-start-navigation', {
+        url: shellUrl,
+        isMainFrame: true,
+        isSameDocument: false,
+      }),
+    commitNavigation: () => {
+      contents.mainFrame = { url: shellUrl, send: sendToFrame };
+      contents.emit('did-navigate', {}, shellUrl);
+      return { sender: contents, senderFrame: contents.mainFrame };
+    },
+    retire: () => {
+      currentWindow = undefined;
+    },
+    destroy: () => {
+      destroyed = true;
+      contents.emit('destroyed');
+    },
     reload: () => {
-      documentId += 1;
+      documentId = (documentId ?? 0) + 1;
       ready = false;
       deepLinks.resetWindowDocument(contents.id);
     },
     invoke: (channel: string, doc: number, ...args: unknown[]) =>
       handlers.get(channel)?.(sender, doc, ...args),
-    emit: (channel: string, event: unknown, doc: unknown, ...args: unknown[]) =>
-      ipc.emit(channel, event, doc, ...args),
+    emit: (channel: string, event: unknown, ...args: unknown[]) =>
+      ipc.emit(channel, event, ...args),
   };
 }
 
@@ -91,7 +139,138 @@ const {
   BOOT_DEEP_LINKS_ACCEPTED: accept,
   BOOT_DEEP_LINKS_RESET: reset,
   BOOT_DEEP_LINK_DIAGNOSTIC: diagnostic,
+  BOOT_RESET_DOCUMENT_WAIT_TIMEOUT: documentWaitTimeout,
+  BOOT_DOCUMENT_REQUEST: requestDocument,
+  BOOT_DOCUMENT_READY: documentReady,
+  BOOT_RESET_PROMPT_WAITING: promptWaiting,
 } = ipcMessageKeys;
+
+it('replays only the assigned document to its trusted frame without changing delivery or prompt state', () => {
+  const {
+    commitNavigation,
+    deepLinks,
+    emit,
+    reload,
+    send,
+    sendToFrame,
+    sender,
+    setResetPromptWaiting,
+    startNavigation,
+  } = setup();
+  deepLinks.handleDeepLinkUrl(null, link);
+  const cutoff = deepLinks.beginAppReset('reset-fixture');
+  emit(requestDocument, { ...sender, senderFrame: { ...sender.senderFrame } });
+  emit(requestDocument, { ...sender, sender: { id: 5 } });
+  emit(requestDocument, sender, 2);
+  expect(sendToFrame).not.toHaveBeenCalled();
+
+  emit(requestDocument, sender);
+  expect(sendToFrame.mock.calls).toEqual([
+    [documentReady, 2, true, 'reset-fixture', cutoff],
+  ]);
+  expect(send).not.toHaveBeenCalled();
+  expect(setResetPromptWaiting).not.toHaveBeenCalled();
+
+  startNavigation();
+  const current = commitNavigation();
+  emit(requestDocument, current);
+  reload();
+  emit(requestDocument, sender);
+  emit(promptWaiting, sender, 1, true);
+  emit(promptWaiting, current, 2, true);
+  expect(sendToFrame).toHaveBeenCalledTimes(1);
+  expect(setResetPromptWaiting).not.toHaveBeenCalled();
+
+  emit(requestDocument, current);
+  expect(sendToFrame).toHaveBeenLastCalledWith(
+    documentReady,
+    1,
+    true,
+    'reset-fixture',
+    cutoff,
+  );
+  emit(promptWaiting, current, 1, true);
+  expect(setResetPromptWaiting.mock.calls).toEqual([[1, true]]);
+});
+
+it('logs a fixed document wait timeout once per trusted committed wallet document', () => {
+  jest.useFakeTimers();
+  try {
+    const {
+      commitNavigation,
+      deepLinks,
+      emit,
+      logger,
+      send,
+      sender,
+      state,
+      startNavigation,
+    } = setup();
+    emit(documentWaitTimeout, { ...sender, sender: { id: 5 } });
+    emit(documentWaitTimeout, { ...sender, senderFrame: { url: shellUrl } });
+    emit(documentWaitTimeout, { ...sender, senderFrame: null });
+    emit(documentWaitTimeout, sender, {
+      url: link,
+      operationId: 'private-fixture',
+    });
+    state.selectedShellDocumentCommitted = false;
+    emit(documentWaitTimeout, sender);
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    state.selectedShellDocumentCommitted = true;
+    emit(documentWaitTimeout, sender);
+    jest.advanceTimersByTime(60_000);
+    emit(documentWaitTimeout, sender);
+    startNavigation();
+    emit(documentWaitTimeout, sender);
+    const currentSender = commitNavigation();
+    emit(documentWaitTimeout, sender);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    emit(documentWaitTimeout, currentSender);
+    expect(logger.warn.mock.calls).toEqual(
+      Array<unknown[]>(2).fill([
+        '[DeepLink] Startup diagnostic',
+        {
+          check: 'reset-begin',
+          stage: 'document-connect',
+          reason: 'timeout',
+          fallback: 'delivery-blocked',
+        },
+      ]),
+    );
+    expect(deepLinks.getResetOperationId()).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it.each(['destroy', 'retire'] as const)(
+  'rejects a document wait timeout after %s',
+  (invalidate) => {
+    const fixture = setup();
+    fixture[invalidate]();
+    fixture.emit(documentWaitTimeout, fixture.sender);
+    expect(fixture.logger.warn).not.toHaveBeenCalled();
+  },
+);
+
+it('contains a synchronous document wait logging failure and bounds repeat attempts', () => {
+  const { emit, logger, sender } = setup();
+  logger.warn.mockImplementationOnce(() => {
+    throw new TypeError('Log transport unavailable');
+  });
+  expect(() => emit(documentWaitTimeout, sender)).not.toThrow();
+  emit(documentWaitTimeout, sender);
+  expect(logger.warn).toHaveBeenCalledTimes(1);
+});
+
+it('rejects the pre-connection diagnostic after the document has handshaken', () => {
+  const { emit, invoke, logger, sender } = setup();
+  expect(invoke(handshake, 2, null)).toBe(0);
+  emit(documentWaitTimeout, sender);
+  expect(logger.warn).not.toHaveBeenCalled();
+});
 
 it('returns the handshake receipt after a lost reply and delivers a queued link once after acceptance', () => {
   const { invoke, emit, sender, send, deepLinks } = setup();
@@ -318,6 +497,21 @@ it('writes a subsequent warning after rate limiting even with no intervening fil
         Array<string>(2).fill(
           '[DeepLink] Startup diagnostic {"check":"startup","stage":"handshake","reason":"missing-receipt","fallback":"delivery-blocked"}',
         ),
+      );
+      // Flush the file logger's own deferred report about the burst.
+      jest.advanceTimersByTime(1000);
+      const beforeTimeout = read();
+      emit(documentWaitTimeout, sender, {
+        url: link,
+        operationId: 'private-fixture',
+      });
+      expect(read()).toBe(beforeTimeout);
+      emit(documentWaitTimeout, sender);
+      jest.advanceTimersByTime(1000);
+      emit(documentWaitTimeout, sender);
+      const warning = read().slice(beforeTimeout.length).trim();
+      expect(warning.slice(warning.indexOf('[DeepLink]'))).toBe(
+        '[DeepLink] Startup diagnostic {"check":"reset-begin","stage":"document-connect","reason":"timeout","fallback":"delivery-blocked"}',
       );
     });
   } finally {

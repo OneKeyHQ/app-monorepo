@@ -1,7 +1,12 @@
 import { ipcMessageKeys } from '../config';
 
 import type { createDeepLinkHandler } from './deepLinkHandler';
-import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron';
+import type {
+  IpcMainEvent,
+  IpcMainInvokeEvent,
+  WebContents,
+  WebFrameMain,
+} from 'electron';
 
 const checks = [
   'startup',
@@ -65,6 +70,8 @@ export function registerDeepLinkBootIpc({
   contents,
   isTrustedSender,
   getDocumentId,
+  isOta,
+  setResetPromptWaiting,
   setDeliveryReady,
   isDeliveryReady,
   deepLinks,
@@ -73,6 +80,8 @@ export function registerDeepLinkBootIpc({
   contents: WebContents;
   isTrustedSender: (event: IpcMainEvent | IpcMainInvokeEvent) => boolean;
   getDocumentId: () => number | undefined;
+  isOta: boolean;
+  setResetPromptWaiting: (documentId: number, waiting: unknown) => void;
   setDeliveryReady: () => void;
   isDeliveryReady: () => boolean;
   deepLinks: ReturnType<typeof createDeepLinkHandler>;
@@ -80,6 +89,7 @@ export function registerDeepLinkBootIpc({
 }) {
   let prepared: { documentId: number; operationId: string | null } | undefined;
   let diagnosticDocumentId: number | undefined;
+  let documentWaitReported = false;
   const lastDiagnosticAttempts = new Map<string, number>();
   const isCurrent = (
     event: IpcMainEvent | IpcMainInvokeEvent,
@@ -89,6 +99,96 @@ export function registerDeepLinkBootIpc({
     documentId === getDocumentId() &&
     event.sender === contents &&
     isTrustedSender(event);
+
+  function sendDocumentReady(frame: WebFrameMain) {
+    const documentId = getDocumentId();
+    if (documentId === undefined) return;
+    frame.send(
+      ipcMessageKeys.BOOT_DOCUMENT_READY,
+      documentId,
+      isOta,
+      deepLinks.getResetOperationId(),
+      deepLinks.getResetCutoff(),
+    );
+  }
+
+  contents.ipc.on(
+    ipcMessageKeys.BOOT_DOCUMENT_REQUEST,
+    (event, ...args: unknown[]) => {
+      if (
+        args.length === 0 &&
+        event.sender === contents &&
+        isTrustedSender(event) &&
+        event.senderFrame
+      ) {
+        sendDocumentReady(event.senderFrame);
+      }
+    },
+  );
+  contents.ipc.on(
+    ipcMessageKeys.BOOT_RESET_PROMPT_WAITING,
+    (event, documentId: unknown, waiting: unknown) => {
+      if (isCurrent(event, documentId)) {
+        setResetPromptWaiting(documentId, waiting);
+      }
+    },
+  );
+
+  function reportDiagnostic(
+    check: IDeepLinkDiagnosticCheck,
+    stage: IDeepLinkDiagnosticStage,
+    reason: IDeepLinkDiagnosticReason,
+  ) {
+    try {
+      let fallback: Parameters<ILogDeepLinkDiagnostic>[1]['fallback'] =
+        'delivery-blocked';
+      if (deepLinks.getResetOperationId()) {
+        fallback = 'reset-isolated';
+      } else if (isDeliveryReady()) {
+        fallback = 'delivery-enabled';
+      }
+      const key = [check, stage, reason, fallback].join('/');
+      const now = performance.now();
+      const lastAttempt = lastDiagnosticAttempts.get(key);
+      if (
+        lastAttempt !== undefined &&
+        now - lastAttempt < DIAGNOSTIC_REPEAT_INTERVAL_MS
+      )
+        return;
+      const level = outcomes.some((outcome) => outcome === reason)
+        ? 'info'
+        : 'warn';
+      logDiagnostic(level, { check, stage, reason, fallback });
+      // The logger can silently drop messages. Bound repeats per document
+      // without treating a return from the logger as a write receipt.
+      lastDiagnosticAttempts.set(key, now);
+    } catch {
+      // Logging is best-effort and must not interrupt the wallet.
+    }
+  }
+
+  contents.on('did-navigate', () => {
+    documentWaitReported = false;
+    lastDiagnosticAttempts.clear();
+  });
+  // The preload can be waiting even after main has assigned a document ID.
+  // Accept only this fixed warning from the current committed wallet frame.
+  contents.ipc.on(
+    ipcMessageKeys.BOOT_RESET_DOCUMENT_WAIT_TIMEOUT,
+    (event, ...args: unknown[]) => {
+      if (
+        args.length !== 0 ||
+        documentWaitReported ||
+        (prepared && prepared.documentId === getDocumentId()) ||
+        event.sender !== contents ||
+        !isTrustedSender(event)
+      ) {
+        return;
+      }
+      documentWaitReported = true;
+      reportDiagnostic('reset-begin', 'document-connect', 'timeout');
+    },
+  );
 
   contents.ipc.handle(
     ipcMessageKeys.BOOT_DEEP_LINKS_READY,
@@ -162,32 +262,8 @@ export function registerDeepLinkBootIpc({
         diagnosticDocumentId = documentId;
         lastDiagnosticAttempts.clear();
       }
-      try {
-        let fallback: Parameters<ILogDeepLinkDiagnostic>[1]['fallback'] =
-          'delivery-blocked';
-        if (deepLinks.getResetOperationId()) {
-          fallback = 'reset-isolated';
-        } else if (isDeliveryReady()) {
-          fallback = 'delivery-enabled';
-        }
-        const key = [check, stage, reason, fallback].join('/');
-        const now = performance.now();
-        const lastAttempt = lastDiagnosticAttempts.get(key);
-        if (
-          lastAttempt !== undefined &&
-          now - lastAttempt < DIAGNOSTIC_REPEAT_INTERVAL_MS
-        )
-          return;
-        const level = outcomes.some((outcome) => outcome === reason)
-          ? 'info'
-          : 'warn';
-        logDiagnostic(level, { check, stage, reason, fallback });
-        // The logger can silently drop messages. Bound repeats per document
-        // without treating a return from the logger as a write receipt.
-        lastDiagnosticAttempts.set(key, now);
-      } catch {
-        // Logging is best-effort and must not interrupt the wallet.
-      }
+      reportDiagnostic(check, stage, reason);
     },
   );
+  return sendDocumentReady;
 }
