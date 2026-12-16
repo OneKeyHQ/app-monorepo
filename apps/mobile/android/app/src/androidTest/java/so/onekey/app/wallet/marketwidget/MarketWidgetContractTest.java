@@ -20,6 +20,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.math.BigDecimal;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -503,21 +504,38 @@ public final class MarketWidgetContractTest {
 
     @Test
     public void narrowSingleCardsKeepRoomForTheTickerAndDailyChange() {
-        // 130dp minimum card: the ticker keeps a few characters and the change keeps its room.
-        assertEquals(28f, MarketWidgetProvider.singleSymbolMaxWidth(130f, 1f), 0.01f);
+        // 130dp minimum card: with edit in the header, the ticker gets more room and the change keeps its own.
+        assertEquals(54f, MarketWidgetProvider.singleSymbolMaxWidth(130f, 1f), 0.01f);
         // At large font sizes the ticker floor grows so at least one character stays visible.
         assertEquals(32f, MarketWidgetProvider.singleSymbolMaxWidth(130f, 2f), 0.01f);
         // Typical cards keep the full 68dp ticker at the default font size.
         assertEquals(68f, MarketWidgetProvider.singleSymbolMaxWidth(180f, 1f), 0.01f);
         // Larger fonts give the change more room before the ticker reaches its cap.
-        assertTrue(MarketWidgetProvider.singleSymbolMaxWidth(180f, 1.5f)
-            < MarketWidgetProvider.singleSymbolMaxWidth(180f, 1f));
+        assertTrue(MarketWidgetProvider.singleSymbolMaxWidth(130f, 1.5f)
+            < MarketWidgetProvider.singleSymbolMaxWidth(130f, 1f));
     }
 
     @Test
     public void subCentPricesAndInvalidNumbersAreNotRoundedIntoZeroQuotes() {
         assertEquals("$0.0000000321", MarketWidgetProvider.price(new BigDecimal("0.0000000321"), Locale.US));
         assertEquals("<$0.000000000001", MarketWidgetProvider.price(new BigDecimal("1e-20"), Locale.US));
+    }
+
+    @Test
+    public void cachedQuoteTimeFollowsTheDeviceClockSetting() {
+        java.util.TimeZone zone = java.util.TimeZone.getTimeZone("Asia/Shanghai");
+        // 2027-01-15 17:11 in Shanghai.
+        Date at = new Date(1_800_004_260_000L);
+        for (Locale locale : new Locale[]{Locale.US, Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.GERMANY}) {
+            java.text.SimpleDateFormat h24 = MarketWidgetProvider.cachedTimeFormat(locale, true);
+            java.text.SimpleDateFormat h12 = MarketWidgetProvider.cachedTimeFormat(locale, false);
+            h24.setTimeZone(zone);
+            h12.setTimeZone(zone);
+            String text24 = h24.format(at);
+            String text12 = h12.format(at);
+            assertTrue(locale + " " + text24, text24.contains("17:11") && text24.contains("2027"));
+            assertTrue(locale + " " + text12, text12.contains("5:11") && !text12.contains("17:11") && text12.contains("2027"));
+        }
     }
 
     @Test

@@ -22,3 +22,19 @@ enum MarketWidgetLocalization {
     return arguments.isEmpty ? format : String(format: format, locale: locale, arguments: arguments)
   }
 }
+
+enum MarketWidgetTimeFormatting {
+  /// Whether the device clock uses 24-hour time, from the system Settings switch.
+  static var systemUses24HourClock: Bool {
+    let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+    return pattern.contains("H") || pattern.contains("k")
+  }
+
+  /// The App language's date wording with the device's 12- or 24-hour clock, like the Android widget.
+  /// A locale built from the App language alone would follow that language's default clock instead.
+  static func locale(_ base: Locale, uses24HourClock: Bool = systemUses24HourClock) -> Locale {
+    var components = Locale.Components(locale: base)
+    components.hourCycle = uses24HourClock ? .zeroToTwentyThree : .oneToTwelve
+    return Locale(components: components)
+  }
+}

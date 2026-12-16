@@ -170,9 +170,16 @@ struct MarketWidgetView: View {
   let entry: MarketWidgetEntry
   @Environment(\.colorScheme) private var colorScheme
   private var locale: Locale { Locale(identifier: entry.configuration?.locale ?? "en-US") }
+  private var timeLocale: Locale { MarketWidgetTimeFormatting.locale(locale) }
 
   private var foreground: Color { colorScheme == .dark ? Color(red: 0.90, green: 0.91, blue: 0.93) : Color(red: 0.12, green: 0.14, blue: 0.16) }
   private var secondary: Color { colorScheme == .dark ? Color(red: 0.48, green: 0.50, blue: 0.54) : Color(red: 0.48, green: 0.51, blue: 0.55) }
+  // Header chrome stays behind the quotes with design-system grays: `textDisabled` for the title,
+  // instance number and refresh time and `iconSubdued` for refresh (both neutral9: grayA9 / grayDarkA9);
+  // the edit icon is lighter still with `iconDisabled` (neutral8: grayA8 / grayDarkA8).
+  private var textDisabled: Color { colorScheme == .dark ? Color.white.opacity(0.391) : Color.black.opacity(0.447) }
+  private var iconSubdued: Color { textDisabled }
+  private var iconDisabled: Color { colorScheme == .dark ? Color.white.opacity(0.332) : Color.black.opacity(0.267) }
   private var background: LinearGradient {
     LinearGradient(colors: colorScheme == .dark
       ? [Color(red: 0.09, green: 0.105, blue: 0.14), Color(red: 0.135, green: 0.145, blue: 0.175), Color(red: 0.12, green: 0.14, blue: 0.16)]
@@ -216,11 +223,6 @@ struct MarketWidgetView: View {
         header
         if needsRetry {
           retryState
-          // Keep edit in the same corner so a failing coin can still be replaced.
-          HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            editLink(glyphSize: 12)
-          }
         } else if let row {
           HStack(alignment: .top, spacing: 0) {
             MarketWidgetTokenIcon(asset: row.quote?.asset ?? row.asset, size: 32, isPreview: entry.isGalleryPreview)
@@ -234,16 +236,11 @@ struct MarketWidgetView: View {
           .padding(.top, 17)
           Spacer(minLength: 10)
           VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-              HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
-                  .font(.system(size: 14, weight: .medium)).lineLimit(1)
-                change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
-                  .layoutPriority(1)
-              }
-              Spacer(minLength: 0)
-              // Edit sits in the refresh column, well below refresh, to avoid mistaken taps.
-              editLink(glyphSize: 12)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(row.quote?.asset.displaySymbol ?? row.asset.displaySymbol)
+                .font(.system(size: 14, weight: .medium)).lineLimit(1)
+              change(row.quote?.change24h, size: 13, isStock: row.asset.kind == .stock)
+                .layoutPriority(1)
             }
             quotePrice(row.quote?.price, size: 28, minimumScaleFactor: 0.5)
               .accessibilityLabel(localized("market_widget_usd_price__desc", arguments: [price(row.quote?.price, currency: false)]))
@@ -267,64 +264,82 @@ struct MarketWidgetView: View {
   // Brand, title and edit lead; refresh time and refresh trail, so edit sits away from refresh.
   private var listHeader: some View {
     HStack(spacing: 6) {
-      brandLogo(size: 18)
-      Text(localized("market_widget_list__title"))
-        .font(.system(size: 12, weight: .medium)).foregroundStyle(secondary)
-        .lineLimit(1).minimumScaleFactor(0.65)
-        .allowsTightening(true)
-      if let number = entry.instanceNumber {
-        Text(verbatim: "#\(number)")
-          .font(.system(size: 11, weight: .medium)).monospacedDigit()
-          .foregroundStyle(secondary)
-      }
-      editLink(glyphSize: 12)
-      Spacer(minLength: 4)
-      if let lastRefreshDate {
-        Text(lastRefreshDate, format: .dateTime.month(.defaultDigits).day().hour().minute())
-          .font(.system(size: 11, weight: .medium)).monospacedDigit()
-          .foregroundStyle(secondary)
-          .lineLimit(1).fixedSize()
-      }
-      refreshButton
-    }
-  }
-
-  // Brand leads, refresh time and refresh trail; edit lives in the change row below refresh.
-  // Like the list, the time is the last successful fetch, also after a failed refresh.
-  private var header: some View {
-    HStack(spacing: 6) {
-      brandLogo(size: 18)
-      if let number = entry.instanceNumber {
-        Text(verbatim: "#\(number)")
-          .font(.system(size: 11, weight: .medium)).monospacedDigit()
-          .foregroundStyle(secondary)
-      }
-      Spacer(minLength: 4)
-      if let date = lastRefreshDate {
-        // The small card drops the date for the timeline day's refreshes so the header fits.
-        Group {
-          if Calendar.current.isDate(date, inSameDayAs: entry.date) {
-            Text(date, format: .dateTime.hour().minute())
-          } else {
-            Text(date, format: .dateTime.month(.defaultDigits).day())
+      brandLogo(size: 16)
+      // Icons keep an 18pt tap frame around a 10pt glyph; the 2pt spacing next to them keeps the
+      // visible gap to the neighbouring text at about 6pt, like the other header items.
+      HStack(spacing: Self.headerIconSpacing) {
+        HStack(spacing: 6) {
+          Text(localized("market_widget_list__title"))
+            .font(.system(size: 11, weight: .medium)).foregroundStyle(textDisabled)
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .allowsTightening(true)
+          if let number = entry.instanceNumber {
+            Text(verbatim: "#\(number)")
+              .font(.system(size: 10)).monospacedDigit()
+              .foregroundStyle(textDisabled)
           }
         }
-        .font(.system(size: 11, weight: .medium)).monospacedDigit()
-        .foregroundStyle(secondary)
-        .lineLimit(1).minimumScaleFactor(0.8)
+        editLink(glyphSize: 10)
       }
-      refreshButton
+      Spacer(minLength: 4)
+      HStack(spacing: Self.headerIconSpacing) {
+        if let lastRefreshDate {
+          Text(lastRefreshDate, format: .dateTime.month(.defaultDigits).day().hour().minute().locale(timeLocale))
+            .font(.system(size: 10)).monospacedDigit()
+            .foregroundStyle(textDisabled)
+            .lineLimit(1).fixedSize()
+        }
+        refreshButton
+      }
     }
   }
 
-  // The App's pencil edit icon; the frame keeps a fixed tap area around the smaller glyph.
+  static let headerIconSpacing: CGFloat = 2
+
+  // Like the list, brand and edit lead and refresh time and refresh trail, so edit sits away from
+  // refresh; edit stays available after a failed refresh so a failing coin can be replaced.
+  // The time is the last successful fetch, also after a failed refresh.
+  private var header: some View {
+    HStack(spacing: 6) {
+      HStack(spacing: Self.headerIconSpacing) {
+        HStack(spacing: 6) {
+          brandLogo(size: 16)
+          if let number = entry.instanceNumber {
+            Text(verbatim: "#\(number)")
+              .font(.system(size: 10)).monospacedDigit()
+              .foregroundStyle(textDisabled)
+          }
+        }
+        editLink(glyphSize: 10)
+      }
+      Spacer(minLength: 4)
+      HStack(spacing: Self.headerIconSpacing) {
+        if let date = lastRefreshDate {
+          // The small card drops the date for the timeline day's refreshes so the header fits.
+          Group {
+            if Calendar.current.isDate(date, inSameDayAs: entry.date) {
+              Text(date, format: .dateTime.hour().minute().locale(timeLocale))
+            } else {
+              Text(date, format: .dateTime.month(.defaultDigits).day())
+            }
+          }
+          .font(.system(size: 10)).monospacedDigit()
+          .foregroundStyle(textDisabled)
+          .lineLimit(1).minimumScaleFactor(0.8)
+        }
+        refreshButton
+      }
+    }
+  }
+
+  // The App's SliderHorOutline icon for the edit entry; the frame keeps a fixed tap area around the smaller glyph.
   @ViewBuilder private func editLink(glyphSize: CGFloat) -> some View {
     if #available(iOS 17.0, *), let editorURL = entry.editorURL {
       Link(destination: editorURL) {
         Image("MarketWidgetEdit").renderingMode(.template)
           .resizable().scaledToFit().frame(width: glyphSize, height: glyphSize)
           .frame(width: 18, height: 18)
-          .foregroundStyle(secondary)
+          .foregroundStyle(iconDisabled)
       }
       .accessibilityLabel(localized("market_widget_edit__title"))
     }
@@ -368,9 +383,9 @@ struct MarketWidgetView: View {
        entry.configuration?.privacyMasked != true {
       Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single, instanceID: entry.profileID)) {
         Image(systemName: "arrow.clockwise")
-          .font(.system(size: 12, weight: .medium))
+          .font(.system(size: 10, weight: .medium))
           .frame(width: 18, height: 18)
-          .foregroundStyle(secondary)
+          .foregroundStyle(iconSubdued)
       }
       .buttonStyle(.borderless)
       .accessibilityLabel(localized("global.refresh"))
@@ -450,7 +465,7 @@ struct MarketWidgetView: View {
     if let date = row.priceDate {
       HStack(spacing: 3) {
         Image(systemName: row.cacheDate(at: entry.date) != nil ? "exclamationmark.circle" : "clock")
-        Text(date, format: .dateTime.month().day().hour().minute())
+        Text(date, format: .dateTime.month().day().hour().minute().locale(timeLocale))
       }
       .font(.system(size: size)).foregroundStyle(secondary)
       .lineLimit(1).minimumScaleFactor(0.7)

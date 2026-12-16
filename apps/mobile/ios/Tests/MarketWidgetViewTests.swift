@@ -5,6 +5,29 @@ import UIKit
 // Include the widget's en/de Localizable.strings in the test executable's bundle.
 @main
 struct MarketWidgetViewTests {
+  static func testTimeFollowsSystemClock() {
+    // 2027-01-15 16:00 in Shanghai.
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let zone = TimeZone(identifier: "Asia/Shanghai")!
+    func time(_ id: String, _ uses24: Bool, withDate: Bool = false) -> String {
+      let locale = MarketWidgetTimeFormatting.locale(Locale(identifier: id), uses24HourClock: uses24)
+      var style = withDate ? Date.FormatStyle.dateTime.month(.defaultDigits).day().hour().minute()
+        : Date.FormatStyle.dateTime.hour().minute()
+      style.timeZone = zone
+      return date.formatted(style.locale(locale))
+    }
+    for id in ["en-US", "zh-CN", "zh-TW", "ja-JP", "de"] {
+      precondition(time(id, true) == "16:00", "\(id) must use 24-hour time when the system clock does, got \(time(id, true))")
+      precondition(time(id, false) != "16:00" && time(id, false).contains("4:00"),
+        "\(id) must use 12-hour time when the system clock does, got \(time(id, false))")
+    }
+    precondition(time("en-US", false) == "4:00\u{202F}PM" || time("en-US", false) == "4:00 PM",
+      "English keeps its day period wording")
+    precondition(time("zh-TW", false) == "下午4:00", "Traditional Chinese keeps its day period wording")
+    precondition(time("en-US", true, withDate: true) == "1/15, 16:00", "The list keeps the App language's date order")
+    precondition(time("de", true, withDate: true) == "15.1., 16:00", "The list keeps the App language's date order")
+  }
+
   static func testPriceFormatting() {
     let us = Locale(identifier: "en_US")
     for (input, expected) in [
@@ -22,6 +45,7 @@ struct MarketWidgetViewTests {
   @MainActor static func main() throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     testPriceFormatting()
+    testTimeFollowsSystemClock()
     testQuoteAnnouncements(at: now)
     testSingleQuoteFailure(at: now)
     testLockScreenCachedChange(at: now)
