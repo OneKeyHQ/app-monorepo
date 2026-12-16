@@ -26,6 +26,8 @@ import {
 import { getMessageViewerText } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 import { DAppConnectionTestIDs } from '../../testIDs';
 
+import type { ISignatureConfirmMessageSigner } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
+
 type ITypedDataV1 = {
   type: string;
   name: string;
@@ -34,12 +36,10 @@ type ITypedDataV1 = {
 
 function DAppSignMessageContent({
   unsignedMessage,
-  networkId,
-  accountId,
+  signer,
 }: {
   unsignedMessage: IUnsignedMessage;
-  networkId: string;
-  accountId: string;
+  signer: ISignatureConfirmMessageSigner;
 }) {
   const intl = useIntl();
   const [showRawMessage, setShowRawMessage] = useState(false);
@@ -112,14 +112,14 @@ function DAppSignMessageContent({
 
       case EMessageTypesEth.TYPED_DATA_V3:
       case EMessageTypesEth.TYPED_DATA_V4: {
-        return getMessageViewerText(unsignedMessage, { networkId, accountId });
+        return getMessageViewerText(unsignedMessage, signer);
       }
 
       default: {
         return message;
       }
     }
-  }, [unsignedMessage, networkId, accountId]);
+  }, [unsignedMessage, signer]);
 
   const renderRawMessage = useCallback(() => {
     const { message, type } = unsignedMessage;

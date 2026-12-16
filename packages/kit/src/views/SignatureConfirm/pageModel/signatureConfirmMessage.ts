@@ -2,8 +2,11 @@ import * as ethUtils from 'ethereumjs-util';
 
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { readEip712TypeFields } from '@onekeyhq/shared/src/utils/eip712Utils';
 import { isEvmSoftwareMessageSigner } from '@onekeyhq/shared/src/utils/messageUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import {
   EMessageTypesAptos,
   EMessageTypesBtc,
@@ -33,11 +36,25 @@ export type ISignatureConfirmMessageContent =
     }
   | { kind: 'raw'; raw: string };
 
-type IMessageSigner = { networkId: string; accountId: string };
+export type ISignatureConfirmMessageSigner = {
+  networkId: string;
+  accountId: string;
+  hardwareVendor?: EHardwareVendor;
+};
+
+export function isEvmHardwareMessageSigner({
+  networkId,
+  accountId,
+}: ISignatureConfirmMessageSigner) {
+  return (
+    networkUtils.isEvmNetwork({ networkId }) &&
+    accountUtils.isHwAccount({ accountId })
+  );
+}
 
 export function getMessageViewerText(
   unsignedMessage: IUnsignedMessage,
-  signer?: IMessageSigner,
+  signer?: ISignatureConfirmMessageSigner,
 ) {
   const domain = getDomainOnlyMessage(unsignedMessage, signer);
   if (domain) {
@@ -223,14 +240,18 @@ function projectDomainValue(
 
 function getDomainOnlyMessage(
   unsignedMessage: IUnsignedMessage,
-  signer?: IMessageSigner,
+  signer?: ISignatureConfirmMessageSigner,
 ) {
   const { message, type } = unsignedMessage;
   if (
     (type !== EMessageTypesEth.TYPED_DATA_V3 &&
       type !== EMessageTypesEth.TYPED_DATA_V4) ||
     !signer ||
-    !isEvmSoftwareMessageSigner(signer)
+    !(
+      isEvmSoftwareMessageSigner(signer) ||
+      (signer.hardwareVendor === EHardwareVendor.trezor &&
+        isEvmHardwareMessageSigner(signer))
+    )
   ) {
     return undefined;
   }
@@ -431,7 +452,7 @@ function isReadableText(text: string) {
 // otherwise (an eth_sign hash always).
 export function getSignatureConfirmMessageContent(
   unsignedMessage: IUnsignedMessage,
-  signer?: IMessageSigner,
+  signer?: ISignatureConfirmMessageSigner,
 ): ISignatureConfirmMessageContent {
   const domain = getDomainOnlyMessage(unsignedMessage, signer);
   if (domain) {

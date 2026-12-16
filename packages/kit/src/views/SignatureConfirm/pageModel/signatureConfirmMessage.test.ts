@@ -1,5 +1,6 @@
 import { prepareEvmSoftwareMessageForConfirmation } from '@onekeyhq/shared/src/utils/messageUtils';
 import { buildTransactionSecurityJsonRpc } from '@onekeyhq/shared/src/utils/transactionSecurityUtils';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import {
   EMessageTypesAptos,
   EMessageTypesEth,
@@ -17,12 +18,17 @@ const SPENDER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const toHex = (text: string) =>
   `0x${Buffer.from(text, 'utf8').toString('hex')}`;
 
-describe('local EVM software confirmation', () => {
+describe('local EVM confirmation', () => {
   const networkId = 'evm--12345';
   const signers = [
     { networkId, accountId: 'hd-1--0' },
     { networkId, accountId: 'imported--0' },
   ];
+  const trezor = {
+    networkId,
+    accountId: 'hw-1--0',
+    hardwareVendor: EHardwareVendor.trezor,
+  };
   const domain = {
     verifyingContract: OWNER,
     name: 'Unsigned name',
@@ -35,7 +41,7 @@ describe('local EVM software confirmation', () => {
   it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
     'shows only declared domain fields in both layouts for %s',
     (type) => {
-      for (const signer of signers) {
+      for (const signer of [...signers, trezor]) {
         for (const message of [
           { verifyingContract: SPENDER, name: 'Decoy' },
           {},
@@ -67,35 +73,41 @@ describe('local EVM software confirmation', () => {
         message: { verifyingContract: SPENDER },
       });
       const unsigned = { type: EMessageTypesEth.TYPED_DATA_V4, message };
-      expect(getSignatureConfirmMessageContent(unsigned, signers[0])).toEqual({
-        kind: 'raw',
-        raw: message,
-      });
-      expect(getMessageViewerText(unsigned, signers[0])).toBe(message);
+      for (const signer of [signers[0], trezor]) {
+        expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual({
+          kind: 'raw',
+          raw: message,
+        });
+        expect(getMessageViewerText(unsigned, signer)).toBe(message);
+      }
     },
   );
 
-  it.each(['external--0', 'hw-1--0', 'qr-1--0'])(
-    'keeps the existing confirmation content for %s',
-    (accountId) => {
-      const unsigned = {
-        type: EMessageTypesEth.TYPED_DATA_V4,
-        message: JSON.stringify({
-          primaryType: 'EIP712Domain',
-          types,
-          domain,
-          message: { verifyingContract: SPENDER },
-        }),
-      };
-      const signer = { networkId, accountId };
-      expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual(
-        getSignatureConfirmMessageContent(unsigned),
-      );
-      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
-        verifyingContract: SPENDER,
-      });
-    },
-  );
+  it.each([
+    { networkId, accountId: 'external--0' },
+    { networkId, accountId: 'qr-1--0' },
+    { networkId, accountId: 'hw-1--0' },
+    { ...trezor, hardwareVendor: EHardwareVendor.onekey },
+    { ...trezor, hardwareVendor: EHardwareVendor.ledger },
+    { ...trezor, hardwareVendor: EHardwareVendor.keystone },
+    { ...trezor, networkId: 'btc--0' },
+  ])('keeps the existing confirmation content for %j', (signer) => {
+    const unsigned = {
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message: JSON.stringify({
+        primaryType: 'EIP712Domain',
+        types,
+        domain,
+        message: { verifyingContract: SPENDER },
+      }),
+    };
+    expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual(
+      getSignatureConfirmMessageContent(unsigned),
+    );
+    expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+      verifyingContract: SPENDER,
+    });
+  });
 
   it.each(signers)(
     'shows and scans the prepared alias for $accountId',

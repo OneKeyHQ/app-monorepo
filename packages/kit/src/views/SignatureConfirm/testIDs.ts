@@ -14,6 +14,7 @@ export const SignatureConfirmTestIDs = {
   MessageConfirmPage: 'sig-confirm-msg-page',
   MessageConfirmBody: 'sig-confirm-msg-body',
   MessageConfirmMessage: 'sig-confirm-msg-message',
+  MessageSignerRetry: 'sig-confirm-message-signer-retry',
 
   // -- MessageConfirm actions --
   MessageConfirmFooter: 'sig-confirm-msg-footer',

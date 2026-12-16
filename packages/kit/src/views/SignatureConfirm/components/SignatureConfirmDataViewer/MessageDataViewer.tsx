@@ -11,19 +11,20 @@ import { SignatureConfirmItem } from '../SignatureConfirmItem';
 
 import { DataViewer } from './DataViewer';
 
+import type { ISignatureConfirmMessageSigner } from '../../pageModel/signatureConfirmMessage';
+
 type IProps = {
   unsignedMessage: IUnsignedMessage;
-  networkId: string;
-  accountId: string;
+  signer: ISignatureConfirmMessageSigner;
 };
 
 function MessageDataViewer(props: IProps) {
-  const { unsignedMessage, networkId, accountId } = props;
+  const { unsignedMessage, signer } = props;
   const intl = useIntl();
 
   const parseMessage = useMemo(
-    () => getMessageViewerText(unsignedMessage, { networkId, accountId }),
-    [unsignedMessage, networkId, accountId],
+    () => getMessageViewerText(unsignedMessage, signer),
+    [unsignedMessage, signer],
   );
 
   return (

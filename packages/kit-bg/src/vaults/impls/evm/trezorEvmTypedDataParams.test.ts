@@ -36,22 +36,28 @@ describe('buildTrezorEvmTypedDataParams', () => {
     expect(params.messageHash).toMatch(/^[0-9a-f]{64}$/u);
   });
 
-  it('omits messageHash for domain-only typed-data', () => {
-    const domainOnlyTypedData = {
-      types: {
-        EIP712Domain: [{ name: 'name', type: 'string' }],
-        Mail: [{ name: 'contents', type: 'string' }],
-      },
-      primaryType: 'EIP712Domain',
-      domain: { name: 'Ether Mail' },
-      message: { contents: 'ignored' },
-    };
-    const params = buildTrezorEvmTypedDataParams({
-      type: EMessageTypesEth.TYPED_DATA_V4,
-      message: JSON.stringify(domainOnlyTypedData),
-    });
+  it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+    'hashes only the domain for domain-only %s',
+    (type) => {
+      const signParams = (message: Record<string, string>) =>
+        buildTrezorEvmTypedDataParams({
+          type,
+          message: JSON.stringify({
+            ...typedData,
+            primaryType: 'EIP712Domain',
+            message,
+          }),
+        });
 
-    expect(params.domainSeparatorHash).toMatch(/^[0-9a-f]{64}$/u);
-    expect(params.messageHash).toBeUndefined();
-  });
+      const params = signParams({
+        name: 'Decoy domain',
+        contents: 'ignored',
+      });
+      const empty = signParams({});
+      expect(params.domainSeparatorHash).toMatch(/^[0-9a-f]{64}$/u);
+      expect(empty.domainSeparatorHash).toBe(params.domainSeparatorHash);
+      expect(params.messageHash).toBeUndefined();
+      expect(empty.messageHash).toBeUndefined();
+    },
+  );
 });

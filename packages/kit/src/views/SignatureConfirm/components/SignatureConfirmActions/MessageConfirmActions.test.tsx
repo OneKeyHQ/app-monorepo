@@ -148,6 +148,10 @@ describe('MessageConfirmActions on the new page', () => {
       ComponentProps<typeof MessageConfirmActions>,
       'unsignedMessage' | 'originalUnsignedMessage'
     >,
+    layoutProps?: Pick<
+      ComponentProps<typeof MessageConfirmActions>,
+      'isMessageSignerBlocked' | 'isNewLayout'
+    >,
   ) => {
     mockGuard = { ...mockGuardReady, ...state };
     render(
@@ -162,14 +166,27 @@ describe('MessageConfirmActions on the new page', () => {
         securityCheckAcknowledgementKey="message-1"
         isNewLayout
         {...messageProps}
+        {...layoutProps}
       />,
     );
     const calls = mockFooterActions.mock.calls as [
-      { confirmButton?: { props: { onConfirm: () => void } } },
+      {
+        confirmButton?: {
+          props: { onConfirm: () => void; isBlocked: boolean };
+        };
+        confirmButtonProps?: { disabled: boolean };
+        onConfirm?: () => Promise<void>;
+      },
     ][];
+    const footer = calls[calls.length - 1][0];
     await act(async () => {
-      calls[calls.length - 1][0].confirmButton?.props.onConfirm();
+      if (footer.confirmButton) {
+        footer.confirmButton.props.onConfirm();
+      } else {
+        await footer.onConfirm?.();
+      }
     });
+    return footer;
   };
 
   it('signs once the check has ended with nothing to accept', async () => {
@@ -227,4 +244,20 @@ describe('MessageConfirmActions on the new page', () => {
     await confirm({ isCard: true, isTickNeeded: true });
     expect(mockSignMessage).toHaveBeenCalledTimes(1);
   });
+
+  it.each([true, false])(
+    'blocks signing while the signer lookup is unresolved (new layout: %s)',
+    async (isNewLayout) => {
+      const footer = await confirm({}, undefined, {
+        isNewLayout,
+        isMessageSignerBlocked: true,
+      });
+      expect(
+        isNewLayout
+          ? footer.confirmButton?.props.isBlocked
+          : footer.confirmButtonProps?.disabled,
+      ).toBe(true);
+      expect(mockSignMessage).not.toHaveBeenCalled();
+    },
+  );
 });

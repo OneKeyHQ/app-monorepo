@@ -69,6 +69,7 @@ type IProps = {
   isNewLayout?: boolean;
   // The message is still being read: the button waits, so nothing is signed before it is on screen.
   isPageLoading?: boolean;
+  isMessageSignerBlocked?: boolean;
   // The message is open in place of the request (S7.3): the page has no button until ‹ brings the request back.
   isInPlacePageOpen?: boolean;
   // What SignGuard said about the message, once its check has ended.
@@ -97,6 +98,7 @@ function MessageConfirmActions(props: IProps) {
     securityCheckAcknowledgementKey,
     isNewLayout,
     isPageLoading,
+    isMessageSignerBlocked,
     isInPlacePageOpen,
     signGuardVerdict,
     sourceInfo,
@@ -215,6 +217,7 @@ function MessageConfirmActions(props: IProps) {
 
   const handleSignMessage = useCallback(
     async (close?: (extra?: { flag?: string }) => void) => {
+      if (isMessageSignerBlocked) return;
       if (sourceInfo) {
         const walletId = accountUtils.getWalletIdFromAccountId({
           accountId,
@@ -328,6 +331,7 @@ function MessageConfirmActions(props: IProps) {
       }
     },
     [
+      isMessageSignerBlocked,
       sourceInfo,
       accountId,
       skipBackupCheck,
@@ -422,7 +426,11 @@ function MessageConfirmActions(props: IProps) {
           glyph={confirmGlyph}
           isInternalRequest={!sourceInfo?.origin}
           isSending={isLoading}
-          isBlocked={isWatchOnly || Boolean(props.isWalletNotBackedUp)}
+          isBlocked={
+            isWatchOnly ||
+            Boolean(props.isWalletNotBackedUp) ||
+            Boolean(isMessageSignerBlocked)
+          }
           isTicked={isTicked}
           tickTestID={SignatureConfirmTestIDs.MessageConfirmRiskCheckbox}
           onTick={setTicked}
@@ -489,7 +497,9 @@ function MessageConfirmActions(props: IProps) {
         confirmButtonProps={{
           loading: isLoading,
           disabled:
-            isSecurityCheckPending || (showTakeRiskAlert && !continueOperate),
+            isMessageSignerBlocked ||
+            isSecurityCheckPending ||
+            (showTakeRiskAlert && !continueOperate),
           variant: showTakeRiskAlert ? 'destructive' : 'primary',
         }}
       >

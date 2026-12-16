@@ -37,7 +37,10 @@ import backgroundApiProxy from '../../../background/instance/backgroundApiProxy'
 import useDappApproveAction from '../../../hooks/useDappApproveAction';
 import useDappQuery from '../../../hooks/useDappQuery';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
+import { MessageSignerLookupError } from '../../SignatureConfirm/components/MessageSignerLookupError';
 import { MessageConfirmExtraInfo } from '../../SignatureConfirm/components/SignatureConfirmExtraInfo';
+import { SignatureConfirmLoading } from '../../SignatureConfirm/components/SignatureConfirmLoading';
+import { useMessageConfirmSigner } from '../../SignatureConfirm/hooks/useMessageConfirmSigner';
 import { DAppAccountListStandAloneItem } from '../components/DAppAccountList';
 import { DAppSignMessageContent } from '../components/DAppRequestContent';
 import {
@@ -141,6 +144,23 @@ function SignMessageModal() {
       }),
     [originalUnsignedMessage, networkId, accountId],
   );
+  const signerLookup = useMessageConfirmSigner({
+    unsignedMessage,
+    networkId,
+    accountId,
+  });
+  const { signer } = signerLookup;
+  let messageContent = <SignatureConfirmLoading />;
+  if (signer) {
+    messageContent = (
+      <DAppSignMessageContent
+        unsignedMessage={unsignedMessage}
+        signer={signer}
+      />
+    );
+  } else if (signerLookup.lookupFailed) {
+    messageContent = <MessageSignerLookupError onRetry={signerLookup.retry} />;
+  }
 
   const dappApprove = useDappApproveAction({
     id: $sourceInfo?.id ?? '',
@@ -186,6 +206,7 @@ function SignMessageModal() {
 
   const handleSignMessage = useCallback(
     async (close?: (extra?: { flag?: string }) => void) => {
+      if (!signer) return;
       setIsLoading(true);
 
       try {
@@ -247,6 +268,7 @@ function SignMessageModal() {
       }
     },
     [
+      signer,
       unsignedMessage,
       originalUnsignedMessage,
       currentNetwork?.impl,
@@ -311,11 +333,7 @@ function SignMessageModal() {
             ) : (
               <DAppAccountListStandAloneItem readonly />
             )}
-            <DAppSignMessageContent
-              unsignedMessage={unsignedMessage}
-              networkId={networkId}
-              accountId={accountId}
-            />
+            {messageContent}
             <MessageConfirmExtraInfo
               accountId={accountId}
               networkId={networkId}
@@ -336,7 +354,7 @@ function SignMessageModal() {
             onCancel={() => dappApprove.reject()}
             confirmButtonProps={{
               loading: isLoading,
-              disabled: !continueOperate,
+              disabled: !signer || !continueOperate,
               testID: DAppConnectionTestIDs.SignMessageConfirmButton,
             }}
             cancelButtonProps={{
