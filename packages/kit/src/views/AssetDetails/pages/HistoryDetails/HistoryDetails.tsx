@@ -1986,9 +1986,11 @@ function HistoryDetails() {
   );
   // The history server marks which side is the account's, so an address it names is shown and copied under the
   // account's name only once the wallet's own data says it is the account's. Until then, or if it doesn't, the row
-  // names the account alone.
+  // names the account alone. Only the address the wallet holds for the account counts as its own at a glance, never
+  // one the page was opened with: a notification supplies that one.
+  const walletAccountAddress = account?.address;
   const { result: ownUtxoAddressChecked } = usePromiseResult(async () => {
-    if (!ownUtxoAddressRead || ownUtxoAddressRead === accountAddress) {
+    if (!ownUtxoAddressRead || ownUtxoAddressRead === walletAccountAddress) {
       return ownUtxoAddressRead;
     }
     const owned =
@@ -1998,10 +2000,10 @@ function HistoryDetails() {
         address: ownUtxoAddressRead,
       });
     return owned ? ownUtxoAddressRead : null;
-  }, [ownUtxoAddressRead, accountAddress, accountId, networkId]);
+  }, [ownUtxoAddressRead, walletAccountAddress, accountId, networkId]);
   const ownUtxoAddress =
     ownUtxoAddressRead &&
-    ownUtxoAddressRead !== accountAddress &&
+    ownUtxoAddressRead !== walletAccountAddress &&
     ownUtxoAddressChecked !== ownUtxoAddressRead
       ? null
       : ownUtxoAddressRead;
