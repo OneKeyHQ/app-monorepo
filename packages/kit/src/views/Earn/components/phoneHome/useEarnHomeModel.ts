@@ -266,25 +266,31 @@ export function useEarnHomeModel({
     isPortfolioSettled &&
     portfolioData.principalRead !== 'pending' &&
     (accountMarkets.hasPositionSnapshot || accountMarkets.hasError);
+  // The wide catalog drops unavailable vaults from its detail rows. Those
+  // rows alone cannot establish account totals or a verified empty account.
   const hasPartialPrincipal = Boolean(
-    portfolioData.hasRetainedPrincipal || portfolioData.hasIncompletePrincipal,
+    desktopCatalog &&
+    (portfolioData.hasRetainedPrincipal ||
+      portfolioData.hasIncompletePrincipal),
   );
-  // Only ordinary positions and lending contribute to the daily estimate.
-  // A partial estimate stays on the desktop home, outside My Portfolio's cache.
   const canPublishEarnings =
+    !portfolioData.hasUnavailableEarnings &&
     !hasPartialPrincipal &&
+    (!portfolioData.hasRetainedPrincipal ||
+      visibleInvestments.length > 0 ||
+      valuedSupply > 0 ||
+      valuedDebt.gt(0)) &&
     isPortfolioSettled &&
     (portfolioData.principalRead === 'complete' ||
-      portfolioData.principalRead === 'airdropIncomplete') &&
+      (!desktopCatalog &&
+        portfolioData.principalRead === 'airdropIncomplete')) &&
     accountMarkets.hasPositionSnapshot &&
     !accountMarkets.hasError;
-  const earnings24h =
-    !portfolioData.hasUnavailableEarnings &&
-    (canPublishEarnings || (desktopCatalog && positionsSettled))
-      ? new BigNumber(displayEarnings24h ?? 0)
-          .plus(visibleLending.interest24h)
-          .toFixed()
-      : undefined;
+  const earnings24h = canPublishEarnings
+    ? new BigNumber(displayEarnings24h ?? 0)
+        .plus(visibleLending.interest24h)
+        .toFixed()
+    : undefined;
   const portfolioDeposits = useMemo(
     () => sumPortfolioDeposits(investments),
     [investments],
@@ -321,7 +327,9 @@ export function useEarnHomeModel({
     );
   });
   const hasPositions =
-    (!desktopCatalog && !!portfolioData.hasRetainedPrincipal) ||
+    (desktopCatalog
+      ? !!portfolioData.hasUnpricedPrincipal
+      : !!portfolioData.hasRetainedPrincipal) ||
     airdropPrincipal.hasPrincipal ||
     positionLending.lendingTotal > 0 ||
     investments.some(
@@ -347,6 +355,8 @@ export function useEarnHomeModel({
   const hasUnavailableTotal =
     hasUnpricedLending ||
     airdropPrincipal.hasMissingPrice ||
+    portfolioData.hasRetainedPrincipal ||
+    portfolioData.hasIncompletePrincipal ||
     portfolioData.hasUnpricedPrincipal ||
     hasPrincipalError ||
     accountMarkets.hasError;
@@ -375,9 +385,8 @@ export function useEarnHomeModel({
   const isEmptyPortfolio =
     hasCurrentDesktopOwner &&
     !hasPositions &&
-    (desktopCatalog || !portfolioData.hasIncompletePrincipal) &&
+    !portfolioData.hasIncompletePrincipal &&
     (hasNoWallet ||
-      (desktopCatalog && positionsSettled) ||
       (isPortfolioSettled &&
         isPrincipalVerified &&
         accountMarkets.hasPositionSnapshot &&
@@ -490,12 +499,11 @@ export function useEarnHomeModel({
       hasPricedPrincipal &&
       (isPrincipalVerified || hasPrincipalError));
   const hasHeroReadError = accountMarkets.hasError || hasPrincipalError;
-  // Phone layouts keep their existing error treatment.
   const isHeroReadFailed =
     hasHeroReadError &&
     hasCurrentDesktopOwner &&
     positionsSettled &&
-    earnings24h === undefined;
+    (desktopCatalog || earnings24h === undefined);
 
   return {
     refreshGeneration,

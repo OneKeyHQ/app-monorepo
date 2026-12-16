@@ -88,8 +88,16 @@ jest.mock('../PortfolioTabContent', () => ({
     children,
 }));
 jest.mock('./EarnAccountMarketsError', () => ({
-  EarnAccountMarketsError: ({ testID }: { testID: string }) => (
-    <div data-testid={testID} />
+  EarnAccountMarketsError: ({
+    testID,
+    onRetry,
+  }: {
+    testID: string;
+    onRetry: () => void;
+  }) => (
+    <button type="button" data-testid={testID} onClick={onRetry}>
+      Retry
+    </button>
   ),
 }));
 jest.mock('./EarnDesktopBorrowTab', () => ({
@@ -111,6 +119,8 @@ jest.mock('./EarnDesktopHero', () => ({
       data-empty={props.isEmptyPortfolio}
       data-positions={props.hasPositions}
       data-loading={props.isLoading}
+      data-error={props.hasReadError}
+      data-priced={props.hasPricedPrincipal}
       data-unpriced={props.hasUnpricedPosition}
       data-protocols={props.shares.top.map((item) => item.key).join(',')}
     />
@@ -242,11 +252,12 @@ beforeEach(() => {
   mockMarkets.mockReturnValue(markets());
 });
 
-it('uses the remaining positions for income and allocation when one vault fails, then restores the full read', () => {
+it('keeps loaded positions but withholds incomplete totals until retry succeeds', () => {
   const good = position('native', '37');
   const stale = position('unitas', '70');
   const partial: typeof portfolioData = {
     ...portfolioData,
+    retryFailedPositions: jest.fn(),
     investments: [stale, good],
     availableInvestments: [good],
     isSettled: true,
@@ -256,13 +267,17 @@ it('uses the remaining positions for income and allocation when one vault fails,
   const hero = screen.getByTestId('hero');
   expect(hero.dataset).toMatchObject({
     value: '37',
-    income: '0.12',
+    priced: 'false',
+    error: 'true',
     positions: 'true',
     empty: 'false',
     protocols: 'native',
   });
-  expect(screen.queryByTestId('earn-home-data-retry')).toBeNull();
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
   expect(publishHomeNetWorth).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('earn-home-data-retry'));
+  expect(partial.retryFailedPositions).toHaveBeenCalledTimes(1);
   view.rerender(
     <Home
       data={{
@@ -279,12 +294,13 @@ it('uses the remaining positions for income and allocation when one vault fails,
     income: '0.24',
     protocols: 'unitas,native',
   });
+  expect(screen.queryByTestId('earn-home-data-retry')).toBeNull();
   expect(publishHomeNetWorth).toHaveBeenCalledWith(
     expect.objectContaining({ value: '107', earnings24h: '0.24' }),
   );
 });
 
-it('waits for the first read, then uses the empty home when only a failed cached vault remains', () => {
+it('waits for the first read, then avoids an empty home when only a failed cached vault remains', () => {
   const view = render(<Home />);
   const hero = screen.getByTestId('hero');
   expect(hero.dataset).toMatchObject({ loading: 'true', empty: 'false' });
@@ -308,12 +324,13 @@ it('waits for the first read, then uses the empty home when only a failed cached
   expect(hero.dataset).toMatchObject({
     loading: 'false',
     positions: 'false',
-    empty: 'true',
+    empty: 'false',
+    error: 'true',
     value: '0',
-    income: '0',
-    unpriced: 'false',
+    unpriced: 'true',
   });
-  expect(screen.queryByTestId('earn-home-data-retry')).toBeNull();
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
   expect(publishHomeNetWorth).not.toHaveBeenCalled();
 });
 
@@ -330,6 +347,8 @@ it('counts only verified loans when markets also fail and ignores the last cache
   const hero = screen.getByTestId('hero');
   expect(hero.dataset).toMatchObject({
     value: '-3',
+    priced: 'false',
+    error: 'true',
     positions: 'true',
     empty: 'false',
   });
@@ -338,10 +357,12 @@ it('counts only verified loans when markets also fail and ignores the last cache
   expect(hero.dataset).toMatchObject({
     value: '0',
     positions: 'false',
-    empty: 'true',
+    empty: 'false',
+    error: 'true',
     loading: 'false',
   });
-  expect(screen.queryByTestId('earn-home-data-retry')).toBeNull();
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
   expect(publishHomeNetWorth).not.toHaveBeenCalled();
 });
 
@@ -360,7 +381,8 @@ it('shows available wide positions without publishing partial totals or inventin
   const hero = screen.getByTestId('hero');
   expect(hero.dataset).toMatchObject({
     value: '37',
-    income: '0.12',
+    priced: 'false',
+    error: 'true',
     protocols: 'native',
     empty: 'false',
   });
@@ -378,10 +400,59 @@ it('shows available wide positions without publishing partial totals or inventin
   view.rerender(<Home data={{ ...partial, investments: [] }} />);
   expect(hero.dataset).toMatchObject({
     positions: 'false',
-    empty: 'true',
+    empty: 'false',
+    error: 'true',
     value: '0',
-    income: '0',
   });
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+});
+
+it('does not count an unpriced pending withdrawal as an empty account', () => {
+  const complete: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'complete',
+  };
+  const view = render(
+    <Home data={{ ...complete, hasUnpricedPrincipal: true }} />,
+  );
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    empty: 'false',
+    positions: 'true',
+    unpriced: 'true',
+    priced: 'false',
+  });
+  view.rerender(<Home data={complete} />);
+  expect(hero.dataset).toMatchObject({
+    empty: 'true',
+    positions: 'false',
+    unpriced: 'false',
+  });
+});
+
+it('withholds net worth on missing debt even with fully priced vaults', () => {
+  mockMarkets.mockReturnValue(markets([loan('100', true)]));
+  render(
+    <Home
+      data={{
+        ...portfolioData,
+        isSettled: true,
+        principalRead: 'complete',
+        investments: [position('native', '37')],
+      }}
+      value="37"
+      income="1"
+    />,
+  );
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    error: 'true',
+    priced: 'false',
+    empty: 'false',
+  });
+  expect(hero.dataset.income).toBeUndefined();
+  expect(screen.getByTestId('earn-home-data-retry')).toBeTruthy();
   expect(publishHomeNetWorth).not.toHaveBeenCalled();
 });
 

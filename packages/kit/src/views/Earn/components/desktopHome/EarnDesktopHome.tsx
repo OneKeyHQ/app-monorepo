@@ -534,6 +534,26 @@ export function EarnDesktopHome({
         isRetrying={isRetryingAssets || hold.isRetrying}
       />
     ) : null;
+  // A failed read of the hero's own figures says so wherever it leaves them
+  // not whole. A wallet balance that failed leaves them whole: beside a value
+  // and a refresh button, that needs no line
+  const homeReadError =
+    isHeroReadFailed ||
+    ((accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
+      (!canShowPortfolioValue || !onRefresh)) ? (
+      <EarnAccountMarketsError
+        testID="earn-home-data-retry"
+        onRetry={async () => {
+          await Promise.all([
+            ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
+            ...(wallet.hasError ? [wallet.refresh()] : []),
+            ...(hasPrincipalError
+              ? [(portfolioData.retryFailedPositions ?? refresh)()]
+              : []),
+          ]);
+        }}
+      />
+    ) : null;
   // A phone-wide screen gets the phone's arrangement of the same data
   if (!isWideDesktop) {
     const stackedBanner = hasBannerContent ? (
@@ -589,23 +609,6 @@ export function EarnDesktopHome({
         />
       );
     }
-    const homeReadError =
-      isHeroReadFailed ||
-      ((accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
-        (!canShowPortfolioValue || !onRefresh)) ? (
-        <EarnAccountMarketsError
-          testID="earn-home-data-retry"
-          onRetry={async () => {
-            await Promise.all([
-              ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
-              ...(wallet.hasError ? [wallet.refresh()] : []),
-              ...(hasPrincipalError
-                ? [(portfolioData.retryFailedPositions ?? refresh)()]
-                : []),
-            ]);
-          }}
-        />
-      ) : null;
     const phoneHero = (
       <EarnDesktopHero
         totalFiatValue={totalFiatValue}
@@ -672,19 +675,19 @@ export function EarnDesktopHome({
   const desktopHero = (
     <EarnDesktopHero
       totalFiatValue={totalFiatValue}
-      hasUnpricedPosition={hasUnavailableTotal && !isEmptyPortfolio}
+      hasUnpricedPosition={hasUnavailableTotal}
       isValueUpdating={isValueUpdating}
-      hasPricedPrincipal={hasPricedPrincipal}
+      // Missing debt can turn a subtotal into an overstatement of net worth.
+      hasPricedPrincipal={hasPricedPrincipal && !hasHeroReadError}
       earnings24h={earnings24h}
-      totalEarned={
-        isEmptyPortfolio && hasHeroReadError ? undefined : totalEarned
-      }
+      totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}
       shares={shares}
       isLoading={isBalanceLoading}
       isRefreshing={isRefreshing}
       hasPositions={hasPositions}
       isEmptyPortfolio={isEmptyPortfolio}
+      hasReadError={hasHeroReadError}
       minHeight={hasBanner ? BANNER_MIN_HEIGHT : undefined}
       onOpenPortfolio={onOpenPortfolio}
       onRefresh={onRefresh}
@@ -755,6 +758,7 @@ export function EarnDesktopHome({
                 />
               </YStack>
             ) : null}
+            {homeReadError}
             {assetError}
 
             <EarnDesktopTiles
