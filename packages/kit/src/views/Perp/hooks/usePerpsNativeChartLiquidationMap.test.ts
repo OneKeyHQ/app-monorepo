@@ -294,6 +294,57 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expectMapAround(result, 57_000);
   });
 
+  // No price reaches the map while it is not offered, and the chart does not
+  // repeat its price when it is offered again.
+  it.each([
+    {
+      away: 'its developer setting went off',
+      leave: () => {
+        mockIsMapDevSettingOn = false;
+        return BTC;
+      },
+      back: () => {
+        mockIsMapDevSettingOn = true;
+        return BTC;
+      },
+    },
+    {
+      away: 'the chart showed a spot market',
+      leave: () => SPOT,
+      back: () => BTC,
+    },
+  ])(
+    'starts over with the next price when offered again after $away',
+    ({ leave, back }) => {
+      const { result, rerender } = renderMap(BTC);
+      const tradedPriceRange = () =>
+        findMap(result.current.chartComponents)?.props.tradedPriceRange;
+      reportPrice(result, 60_000);
+      reportPrice(result, 59_400);
+      expect(tradedPriceRange()).toEqual({ high: 60_000, low: 59_400 });
+
+      // Back within the snapshot: measured from the next price only.
+      rerender(leave());
+      expect(result.current.onPriceUpdate).toBeUndefined();
+      rerender(back());
+      expect(result.current.chartComponents).toEqual([]);
+      reportPrice(result, 63_000);
+      expectMapAround(result, 63_000);
+      reportPrice(result, 63_100);
+      expect(tradedPriceRange()).toEqual({ high: 63_100, low: 63_000 });
+
+      // Back after the next snapshot was due.
+      rerender(leave());
+      act(() => {
+        jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
+      });
+      rerender(back());
+      expect(result.current.chartComponents).toEqual([]);
+      reportPrice(result, 66_000);
+      expectMapAround(result, 66_000);
+    },
+  );
+
   it('hands the hovered range to the card', () => {
     const { result } = renderMap(BTC);
     const setHover = jest.fn();

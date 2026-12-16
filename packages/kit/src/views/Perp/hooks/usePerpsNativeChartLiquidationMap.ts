@@ -171,6 +171,16 @@ export function usePerpsNativeChartLiquidationMap(
     coin: string;
     price: number;
   }>();
+  // No price reaches the map while it is not offered (see `onPriceUpdate`
+  // below), and the chart does not repeat its price once it is offered again.
+  // A price kept from before would anchor the next snapshot where the market
+  // no longer is, so the map starts over with the next price, as on mount.
+  useEffect(() => {
+    if (isOffered) return;
+    latestPriceRef.current = undefined;
+    setMockSource(undefined);
+    setTradedPriceRange(undefined);
+  }, [isOffered]);
 
   const refreshSnapshot = useCallback(() => {
     const snapshot = getMockPerpLiquidationMapSnapshot(Date.now());
