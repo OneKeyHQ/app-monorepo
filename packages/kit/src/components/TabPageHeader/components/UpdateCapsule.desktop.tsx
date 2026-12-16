@@ -26,10 +26,13 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useDownloadPackage } from '@onekeyhq/kit/src/components/AppUpdate';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/settings';
 import {
   EAppUpdateStatus,
   EUpdateFileType,
+  EUpdateStrategy,
   getAppUpdateProgressScope,
   getUpdateFileType,
 } from '@onekeyhq/shared/src/appUpdate';
@@ -55,6 +58,7 @@ import {
   hasBlockingUpdateOverlay,
   registerUpdateDetailsHost,
 } from '../../AppUpdate/updateDetailsHost';
+import { useDesktopForceUpdateHandoff } from '../../AppUpdate/useDesktopUpdateHandoff';
 import { HEADER_WIDE_MEDIA_KEY } from '../headerLayout';
 
 import { UpdateVerifyReceipt } from './UpdateVerifyReceipt';
@@ -183,6 +187,13 @@ export function UpdateCapsule({
   const intl = useIntl();
   const anchorId = useId();
   const isRouteFocused = useRouteIsFocused();
+  const navigation = useAppNavigation();
+  const onForceUpdate = useDesktopForceUpdateHandoff(navigation.pushFullModal);
+  const [{ enableAutoDownloadAppUpdate }] = useSettingsPersistAtom();
+  const needsManualDownload =
+    data.status === EAppUpdateStatus.notify &&
+    (data.updateStrategy === EUpdateStrategy.manual ||
+      enableAutoDownloadAppUpdate === false);
   const reducedMotion = useReducedMotion();
   const wide = useMedia()[HEADER_WIDE_MEDIA_KEY];
   const [open, setOpen] = useState(false);
@@ -273,7 +284,7 @@ export function UpdateCapsule({
 
   useEffect(() => {
     if (detailsOnly) return;
-    return registerUpdateDetailsHost((target) => {
+    return registerUpdateDetailsHost((target, shouldOpen) => {
       if (
         target.latestVersion !== data.latestVersion ||
         target.jsBundleVersion !== data.jsBundleVersion ||
@@ -290,22 +301,31 @@ export function UpdateCapsule({
         return true;
       }
       if (hasBlockingUpdateOverlay()) return false;
-      const button = document
-        .getElementById(anchorId)
-        ?.querySelector<HTMLButtonElement>(
-          '[data-testid="header-update-details"]',
-        );
-      if (!button || button.disabled || button.inert) return false;
+      const selector = shouldOpen
+        ? '[data-testid="header-update-details"]'
+        : '[data-testid="header-update-details"], [data-testid="header-update-button"]';
+      const anchor = document.getElementById(anchorId);
+      const button = anchor?.matches(selector)
+        ? anchor
+        : anchor?.querySelector<HTMLButtonElement>(selector);
+      if (
+        !(button instanceof HTMLButtonElement) ||
+        button.disabled ||
+        button.inert
+      )
+        return false;
       const rect = button.getBoundingClientRect();
       const topButton = document
         .elementFromPoint(
           rect.left + rect.width / 2,
           rect.top + rect.height / 2,
         )
-        ?.closest('[data-testid="header-update-details"]');
+        ?.closest(selector);
       if (topButton !== button) return false;
-      button.focus();
-      setOpen(true);
+      if (shouldOpen) {
+        button.focus();
+        setOpen(true);
+      }
       return true;
     });
   }, [
@@ -435,16 +455,16 @@ export function UpdateCapsule({
           break;
         case EAppUpdateStatus.verifyASCFailed:
           if (isInvalidVerifyAscArtifact) {
-            await downloadPackage({ userInitiated: true });
+            await downloadPackage({ userInitiated: true, onForceUpdate });
           } else {
             await verifyASC();
           }
           break;
         case EAppUpdateStatus.notify:
-          await downloadPackage();
+          await downloadPackage({ onForceUpdate });
           break;
         default:
-          await downloadPackage({ userInitiated: true });
+          await downloadPackage({ userInitiated: true, onForceUpdate });
           break;
       }
     } finally {
@@ -455,6 +475,7 @@ export function UpdateCapsule({
     data.updateError?.code,
     downloadASC,
     downloadPackage,
+    onForceUpdate,
     verifyASC,
   ]);
 
@@ -610,6 +631,18 @@ export function UpdateCapsule({
             id: ETranslations.app_update_installs_on_quit__desc,
           })}
         </SizableText>
+      ) : null}
+      {detailsOnly && needsManualDownload ? (
+        <Button
+          testID="update-details-download"
+          size="small"
+          variant="accent"
+          alignSelf="flex-start"
+          loading={starting}
+          onPress={() => void startDownload()}
+        >
+          {intl.formatMessage({ id: ETranslations.global_update })}
+        </Button>
       ) : null}
       {detailsOnly && isReady ? (
         <Button

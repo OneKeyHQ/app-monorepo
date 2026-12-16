@@ -6,6 +6,7 @@ import {
   EUpdateStrategy,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
@@ -22,23 +23,27 @@ import {
 import { registerUpdateDetailsHost } from './updateDetailsHost';
 
 const mockMessage = jest.fn();
-const mockDialogInstances: Array<{
-  close: () => Promise<void>;
+const mockLog = jest.fn<void, [string]>();
+type IMockDialogInstance = {
+  close: () => void | Promise<void>;
   isExist: () => boolean;
-}> = [];
-const mockDialog = jest.fn((props: { onClose?: () => void }) => {
-  let open = true;
-  const instance = {
-    close: async () => {
-      if (!open) return;
-      open = false;
-      props.onClose?.();
-    },
-    isExist: () => open,
-  };
-  mockDialogInstances.push(instance);
-  return instance;
-});
+};
+const mockDialogInstances: IMockDialogInstance[] = [];
+const mockDialog = jest.fn(
+  (props: { onClose?: () => void }): IMockDialogInstance => {
+    let open = true;
+    const instance = {
+      close: async () => {
+        if (!open) return;
+        open = false;
+        props.onClose?.();
+      },
+      isExist: () => open,
+    };
+    mockDialogInstances.push(instance);
+    return instance;
+  },
+);
 
 let mockLocked = false;
 let mockEntries: Array<{
@@ -64,6 +69,12 @@ const mockInfo: IAppUpdateInfo = {
   status: EAppUpdateStatus.downloadPackage,
   updateStrategy: EUpdateStrategy.manual,
 };
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    update: { app: { log: (message: string) => mockLog(message) } },
+  },
+}));
 
 jest.mock('@onekeyhq/components', () => ({
   Dialog: {
@@ -135,7 +146,7 @@ test('opens the visible capsule host without showing fallback dialog', async () 
       formatMessage: mockFormatMessage,
     });
     expect(opened).toBe(true);
-    expect(host).toHaveBeenCalledWith(mockInfo);
+    expect(host).toHaveBeenCalledWith(mockInfo, true);
     expect(mockDialog).not.toHaveBeenCalled();
     expect(isDesktopUpdateDetailsOpen()).toBe(false);
   } finally {
@@ -151,7 +162,7 @@ test('falls back to UpdateMenuDetails dialog when no visible capsule host claims
       formatMessage: mockFormatMessage,
     });
     expect(opened).toBe(true);
-    expect(host).toHaveBeenCalledWith(mockInfo);
+    expect(host).toHaveBeenCalledWith(mockInfo, true);
     expect(mockDialog).toHaveBeenCalledTimes(1);
     expect(mockDialog).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -328,4 +339,86 @@ test('falls back to dialog if modal overlay stays open (e.g. Settings) with wait
     unregister();
     jest.useRealTimers();
   }
+});
+
+test('owns details from Dialog.show until its own close even before mount', async () => {
+  let finishClose = () => {};
+  let oldOnClose: (() => void) | undefined;
+  mockDialog.mockImplementationOnce(({ onClose }) => {
+    oldOnClose = onClose;
+    return {
+      isExist: () => false,
+      close: () =>
+        new Promise<void>((resolve) => {
+          finishClose = () => {
+            onClose?.();
+            resolve();
+          };
+        }),
+    };
+  });
+  const options = { formatMessage: mockFormatMessage };
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(true);
+  expect(isDesktopUpdateDetailsOpen()).toBe(true);
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(
+    false,
+  );
+  const closing = closeDesktopUpdateDetails();
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(
+    false,
+  );
+  expect(mockDialog).toHaveBeenCalledTimes(1);
+  finishClose();
+  await closing;
+
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(true);
+  oldOnClose?.();
+  expect(isDesktopUpdateDetailsOpen()).toBe(true);
+  expect(mockDialog).toHaveBeenCalledTimes(2);
+});
+
+test('releases the details owner when the dialog closes synchronously', async () => {
+  mockDialog.mockImplementationOnce(({ onClose }) => ({
+    isExist: () => true,
+    close: () => onClose?.(),
+  }));
+  const options = { formatMessage: mockFormatMessage };
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(true);
+  await expect(closeDesktopUpdateDetails()).resolves.toBeUndefined();
+  expect(isDesktopUpdateDetailsOpen()).toBe(false);
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(true);
+});
+
+test('a visible host can keep progress in the background without opening its popover', async () => {
+  const host = jest.fn(() => true);
+  const unregister = registerUpdateDetailsHost(host);
+  try {
+    await expect(
+      openDesktopUpdateDetails(mockInfo, {
+        formatMessage: mockFormatMessage,
+        source: 'download',
+        onlyIfHostUnavailable: true,
+      }),
+    ).resolves.toBe(true);
+    expect(host).toHaveBeenCalledWith(mockInfo, false);
+    expect(mockDialog).not.toHaveBeenCalled();
+  } finally {
+    unregister();
+  }
+});
+
+test('a dialog creation failure logs its stage and leaves the next request free to open', async () => {
+  mockDialog.mockImplementationOnce(() => {
+    throw new OneKeyLocalError('private details');
+  });
+  const options = { formatMessage: mockFormatMessage, source: 'menu' } as const;
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(
+    false,
+  );
+  expect(mockLog).toHaveBeenCalledWith(
+    expect.stringContaining('result=dialog-create-failed'),
+  );
+  expect(mockLog.mock.calls.flat().join(' ')).not.toContain('private details');
+  expect(isDesktopUpdateDetailsOpen()).toBe(false);
+  await expect(openDesktopUpdateDetails(mockInfo, options)).resolves.toBe(true);
 });

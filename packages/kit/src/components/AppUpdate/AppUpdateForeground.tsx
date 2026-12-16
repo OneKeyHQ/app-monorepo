@@ -46,10 +46,9 @@ import { buildSoftwareUpdateParams } from './updateAnalytics';
 // applied via a pending install task on restart instead of a "ready" dialog.
 import { showUpdateDialogUI } from './updateDialogs';
 import {
-  canShowDesktopPackageDetails,
-  isAppUpdateStarted,
   isAutoUpdateStrategy,
   isForceUpdateStrategy,
+  shouldOpenStartedDesktopUpdateDetails,
 } from './updateStrategy';
 import {
   runWithInstallPackageLock,
@@ -237,10 +236,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
         if (
           !params?.isForceUpdate &&
-          canShowDesktopPackageDetails(currentAppUpdateInfo) &&
-          isAppUpdateStarted(currentAppUpdateInfo.status)
+          shouldOpenStartedDesktopUpdateDetails(currentAppUpdateInfo)
         ) {
-          void openDesktopUpdateDetails(currentAppUpdateInfo, {
+          await openDesktopUpdateDetails(currentAppUpdateInfo, {
+            source: 'foreground',
             formatMessage: (descriptor) => intl.formatMessage(descriptor),
             waitForOverlayExit: true,
           });
@@ -345,10 +344,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   isForceUpdateStrategy(updateInfo.updateStrategy);
                 if (
                   !isForce &&
-                  canShowDesktopPackageDetails(updateInfo) &&
-                  isAppUpdateStarted(updateInfo.status)
+                  shouldOpenStartedDesktopUpdateDetails(updateInfo)
                 ) {
-                  void openDesktopUpdateDetails(updateInfo, {
+                  await openDesktopUpdateDetails(updateInfo, {
+                    source: 'foreground',
                     formatMessage: (descriptor) =>
                       intl.formatMessage(descriptor),
                     waitForOverlayExit: true,

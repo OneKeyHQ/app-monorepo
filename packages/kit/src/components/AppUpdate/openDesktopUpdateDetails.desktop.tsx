@@ -2,12 +2,7 @@ import { Suspense, lazy, useEffect } from 'react';
 
 import { overlayStore } from '@onekeyfe/react-native-native-overlay';
 
-import {
-  Dialog,
-  Spinner,
-  Toast,
-  getDialogInstances,
-} from '@onekeyhq/components';
+import { Dialog, Spinner, Toast } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
   appIsLocked,
@@ -19,7 +14,9 @@ import {
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
+import { registerDesktopUpdateDialogEscape } from './desktopUpdateDialogEscape.desktop';
 import {
   hasBlockingUpdateOverlay,
   tryOpenUpdateDetails,
@@ -41,15 +38,14 @@ const LazyDetails = lazy(async () => {
 function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
   const { data, onViewReleaseInfo } = useAppUpdateInfo();
   const [isLocked] = useAppIsLockedAtom();
+  const shouldClose =
+    isLocked ||
+    data.status === EAppUpdateStatus.done ||
+    data.updateStrategy === EUpdateStrategy.force;
   useEffect(() => {
-    if (
-      isLocked ||
-      data.status === EAppUpdateStatus.done ||
-      data.updateStrategy === EUpdateStrategy.force
-    ) {
-      void close();
-    }
-  }, [close, data.status, data.updateStrategy, isLocked]);
+    if (shouldClose) void close();
+  }, [close, shouldClose]);
+  if (shouldClose) return null;
   return (
     <Suspense fallback={<Spinner />}>
       <LazyDetails
@@ -64,91 +60,18 @@ function UpdateMenuDetails({ close }: { close: () => Promise<void> }) {
   );
 }
 
-let activeDialog: IDialogInstance | undefined;
+let activeDialog: { close: () => Promise<void> } | undefined;
 let opening = false;
-let suppressEscapeKeyUp = false;
-let escapeKeyDownListener: ((event: KeyboardEvent) => void) | undefined;
-let escapeKeyUpListener: ((event: KeyboardEvent) => void) | undefined;
-let blurListener: (() => void) | undefined;
 
-function detachKeyDown() {
-  if (escapeKeyDownListener) {
-    globalThis.removeEventListener('keydown', escapeKeyDownListener, true);
-    escapeKeyDownListener = undefined;
-  }
-}
-
-function detachKeyUpAndBlur() {
-  suppressEscapeKeyUp = false;
-  if (escapeKeyUpListener) {
-    globalThis.removeEventListener('keyup', escapeKeyUpListener, true);
-    escapeKeyUpListener = undefined;
-  }
-  if (blurListener) {
-    globalThis.removeEventListener('blur', blurListener);
-    blurListener = undefined;
-  }
-}
-
-function attachEscapeListeners() {
-  detachKeyDown();
-  detachKeyUpAndBlur();
-
-  const onBlur = () => {
-    if (!activeDialog) {
-      detachKeyUpAndBlur();
-    } else {
-      suppressEscapeKeyUp = false;
-    }
-  };
-
-  const onEscapeKeyUp = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || !suppressEscapeKeyUp) return;
-    suppressEscapeKeyUp = false;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!activeDialog) {
-      detachKeyUpAndBlur();
-    }
-  };
-
-  const onEscapeKeyDown = (event: KeyboardEvent) => {
-    const current = activeDialog;
-    if (
-      event.key !== 'Escape' ||
-      event.isComposing ||
-      event.keyCode === 229 ||
-      !current ||
-      hasBlockingUpdateOverlay(true) ||
-      getDialogInstances()
-        .filter((instance) => instance.isExist())
-        .at(-1) !== current
-    ) {
-      return;
-    }
-    suppressEscapeKeyUp = true;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    void current.close();
-  };
-
-  escapeKeyDownListener = onEscapeKeyDown;
-  escapeKeyUpListener = onEscapeKeyUp;
-  blurListener = onBlur;
-  globalThis.addEventListener('keydown', onEscapeKeyDown, true);
-  globalThis.addEventListener('keyup', onEscapeKeyUp, true);
-  globalThis.addEventListener('blur', onBlur);
-}
-
-function waitForBlockingOverlayToClear(): Promise<void> {
+function waitForBlockingOverlayToClear(): Promise<boolean> {
   if (!hasBlockingUpdateOverlay(false)) {
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
   return new Promise((resolve) => {
     let settled = false;
     let unsubscribe: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = () => {
+    const finish = (cleared: boolean) => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) {
@@ -156,13 +79,13 @@ function waitForBlockingOverlayToClear(): Promise<void> {
         timer = undefined;
       }
       unsubscribe?.();
-      resolve();
+      resolve(cleared);
     };
-    timer = setTimeout(finish, OVERLAY_EXIT_WAIT_MS);
+    timer = setTimeout(() => finish(false), OVERLAY_EXIT_WAIT_MS);
     if (typeof overlayStore.subscribe === 'function') {
       unsubscribe = overlayStore.subscribe(() => {
         if (!hasBlockingUpdateOverlay(false)) {
-          finish();
+          finish(true);
         }
       });
     }
@@ -170,107 +93,146 @@ function waitForBlockingOverlayToClear(): Promise<void> {
 }
 
 export function isDesktopUpdateDetailsOpen(): boolean {
-  if (activeDialog && !activeDialog.isExist()) {
-    activeDialog = undefined;
-    detachKeyDown();
-    if (!suppressEscapeKeyUp) {
-      detachKeyUpAndBlur();
-    }
-  }
-  return Boolean(activeDialog);
+  return Boolean(activeDialog || opening);
 }
 
 export async function closeDesktopUpdateDetails(): Promise<void> {
-  const current = activeDialog;
-  if (current) {
-    await current.close();
-  }
+  await activeDialog?.close();
 }
 
 export async function openDesktopUpdateDetails(
   target: IAppUpdateInfo,
   options: IOpenDesktopUpdateDetailsOptions,
 ): Promise<boolean> {
-  if (opening || isDesktopUpdateDetailsOpen() || options.isLocked) {
+  const log = (result: string) => {
+    defaultLogger.update.app.log(
+      `desktopUpdateDetails source=${options.source ?? 'unknown'} status=${target.status} result=${result}`,
+    );
+  };
+  if (isDesktopUpdateDetailsOpen() || options.isLocked) {
+    log(options.isLocked ? 'locked' : 'already-open');
     return false;
   }
+
   opening = true;
+  let stage = 'lock-check';
   const previousFocus =
-    typeof document !== 'undefined' ? document.activeElement : null;
+    typeof document === 'undefined' ? null : document.activeElement;
+  const offerToHost = () => {
+    stage = 'host';
+    return tryOpenUpdateDetails(target, !options.onlyIfHostUnavailable);
+  };
+  const blocked = () => {
+    stage = 'overlay';
+    if (!hasBlockingUpdateOverlay(true)) return false;
+    log('protected-overlay');
+    Toast.message({
+      title: options.formatMessage({
+        id: ETranslations.app_update_finish_first__msg,
+      }),
+    });
+    return true;
+  };
   try {
     if (await appIsLocked.get()) {
+      log('locked');
       return false;
     }
-    if (hasBlockingUpdateOverlay(true)) {
-      Toast.message({
-        title: options.formatMessage({
-          id: ETranslations.app_update_finish_first__msg,
-        }),
-      });
-      return false;
-    }
-    if (tryOpenUpdateDetails(target)) {
+    if (blocked()) return false;
+    if (offerToHost()) {
+      log(options.onlyIfHostUnavailable ? 'host-available' : 'host-opened');
       return true;
     }
     if (options.waitForOverlayExit && hasBlockingUpdateOverlay(false)) {
-      await waitForBlockingOverlayToClear();
-      if (activeDialog || (await appIsLocked.get())) {
+      stage = 'overlay-wait';
+      log(
+        (await waitForBlockingOverlayToClear())
+          ? 'overlay-cleared'
+          : 'overlay-timeout',
+      );
+      stage = 'lock-check';
+      if (await appIsLocked.get()) {
+        log('locked');
         return false;
       }
-      if (hasBlockingUpdateOverlay(true)) {
-        Toast.message({
-          title: options.formatMessage({
-            id: ETranslations.app_update_finish_first__msg,
-          }),
-        });
-        return false;
-      }
-      if (tryOpenUpdateDetails(target)) {
+      if (blocked()) return false;
+      if (offerToHost()) {
+        log(options.onlyIfHostUnavailable ? 'host-available' : 'host-opened');
         return true;
       }
     }
 
-    const close = async () => {
-      await activeDialog?.close();
-    };
-    attachEscapeListeners();
-    activeDialog = Dialog.show({
-      testID: 'desktop-update-details-dialog',
-      title: options.formatMessage({
-        id: ETranslations.app_update_details__title,
-      }),
-      showFooter: false,
-      dismissOnOverlayPress: true,
-      renderContent: <UpdateMenuDetails close={close} />,
-      onClose: () => {
-        activeDialog = undefined;
-        detachKeyDown();
-        if (!suppressEscapeKeyUp) {
-          detachKeyUpAndBlur();
+    stage = 'dialog-create';
+    let instance: IDialogInstance | undefined;
+    let removeEscape: (() => void) | undefined;
+    let closing: Promise<void> | undefined;
+    const owner = {
+      close: async () => {
+        if (activeDialog !== owner || !instance) return;
+        try {
+          closing ??= Promise.resolve(instance.close());
+          await closing;
+        } catch {
+          closing = undefined;
+          log('dialog-close-failed');
         }
-        requestAnimationFrame(() => {
-          if (
-            !activeDialog &&
-            !hasBlockingUpdateOverlay(true) &&
-            previousFocus instanceof HTMLElement &&
-            previousFocus.isConnected &&
-            !previousFocus.closest('[inert]')
-          ) {
-            previousFocus.focus();
-          }
-        });
       },
-    });
+    };
+    activeDialog = owner;
+    const onClose = () => {
+      if (activeDialog !== owner) return;
+      activeDialog = undefined;
+      removeEscape?.();
+      requestAnimationFrame(() => {
+        if (
+          !activeDialog &&
+          !opening &&
+          !hasBlockingUpdateOverlay(true) &&
+          previousFocus instanceof HTMLElement &&
+          previousFocus.isConnected &&
+          !previousFocus.closest('[inert]')
+        ) {
+          previousFocus.focus();
+        }
+      });
+    };
+    try {
+      instance = Dialog.show({
+        testID: 'desktop-update-details-dialog',
+        title: options.formatMessage({
+          id: ETranslations.app_update_details__title,
+        }),
+        showFooter: false,
+        dismissOnOverlayPress: true,
+        renderContent: <UpdateMenuDetails close={owner.close} />,
+        onClose,
+      });
+      if (activeDialog === owner) {
+        removeEscape = registerDesktopUpdateDialogEscape(instance, (isTop) => {
+          void (async () => {
+            try {
+              if (!(await appIsLocked.get()) && isTop()) await owner.close();
+            } catch {
+              log('escape-lock-check-failed');
+            }
+          })();
+        });
+      }
+    } catch (error) {
+      if (activeDialog === owner) activeDialog = undefined;
+      removeEscape?.();
+      throw error;
+    }
+    log('fallback-dialog');
     return true;
+  } catch {
+    log(`${stage}-failed`);
+    return false;
   } finally {
     opening = false;
   }
 }
 
 export async function __resetDesktopUpdateDetailsForTests(): Promise<void> {
-  opening = false;
   await closeDesktopUpdateDetails();
-  activeDialog = undefined;
-  detachKeyDown();
-  detachKeyUpAndBlur();
 }

@@ -748,7 +748,8 @@ export const useDownloadPackage = () => {
   const downloadPackage = useCallback(
     async (options?: {
       userInitiated?: boolean;
-      onForceUpdate?: (version: string) => void;
+      onForceUpdate?: (version: string) => void | Promise<void>;
+      onDownloadStarted?: (target: IAppUpdateInfo) => Promise<void>;
     }) => {
       return withDownloadMutex(async () => {
         let params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
@@ -776,7 +777,7 @@ export const useDownloadPackage = () => {
             );
           if (checkResult && !checkResult.allowed) {
             if (checkResult.forceUpdateVersion) {
-              options?.onForceUpdate?.(checkResult.forceUpdateVersion);
+              await options?.onForceUpdate?.(checkResult.forceUpdateVersion);
             }
             return;
           }
@@ -821,6 +822,12 @@ export const useDownloadPackage = () => {
             );
           if (canStart === false) {
             return;
+          }
+          if (options?.onDownloadStarted) {
+            await options.onDownloadStarted({
+              ...params,
+              status: EAppUpdateStatus.downloadPackage,
+            });
           }
           const { latestVersion, jsBundleVersion, jsBundle, downloadUrl } =
             params;

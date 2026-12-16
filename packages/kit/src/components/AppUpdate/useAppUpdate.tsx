@@ -25,9 +25,9 @@ import { useAppUpdateForegroundEffects } from './AppUpdateForeground';
 import { openDesktopUpdateDetails } from './openDesktopUpdateDetails';
 import {
   canShowDesktopPackageDetails,
-  isAppUpdateStarted,
   isAutoUpdateStrategy,
   isForceUpdateStrategy,
+  shouldOpenStartedDesktopUpdateDetails,
 } from './updateStrategy';
 import { useDownloadPackage } from './useDownloadPackage';
 
@@ -91,10 +91,13 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         const effectiveStatus = params?.status ?? currentAppUpdateInfo.status;
         if (
           !params?.isForceUpdate &&
-          canShowDesktopPackageDetails(currentAppUpdateInfo) &&
-          isAppUpdateStarted(effectiveStatus)
+          shouldOpenStartedDesktopUpdateDetails(
+            currentAppUpdateInfo,
+            effectiveStatus,
+          )
         ) {
-          void openDesktopUpdateDetails(currentAppUpdateInfo, {
+          await openDesktopUpdateDetails(currentAppUpdateInfo, {
+            source: 'preview',
             formatMessage: (descriptor) => intl.formatMessage(descriptor),
             waitForOverlayExit: true,
           });
@@ -138,6 +141,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         canShowDesktopPackageDetails(target)
       ) {
         void openDesktopUpdateDetails(target, {
+          source: 'download-verify',
           formatMessage: (descriptor) => intl.formatMessage(descriptor),
         });
         return;

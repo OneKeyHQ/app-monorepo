@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { UpdatePreviewActionButton } from '.';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import {
   EAppUpdateStatus,
@@ -11,12 +11,14 @@ import {
   EUpdateStrategy,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
-import { EAppUpdateRoutes } from '@onekeyhq/shared/src/routes/appUpdate';
+import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 
 const mockPush = jest.fn();
+const mockPushFullModal = jest.fn();
+const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
 const mockPopStack = jest.fn();
 const mockDownloadPackage = jest.fn();
-const mockDownloadASC = jest.fn();
+const mockDownloadASC = jest.fn(async () => {});
 const mockOpenUrlExternal = jest.fn<void, unknown[]>();
 const mockOpenDesktopUpdateDetails = jest
   .fn<Promise<boolean>, unknown[]>()
@@ -47,6 +49,7 @@ jest.mock('@onekeyhq/components', () => {
     onConfirmText?: string;
   }) => <button onClick={onConfirm}>{onConfirmText}</button>;
   return {
+    acquireDeferredGuideBlocker: () => jest.fn(),
     Page,
     YStack: ({ children }: { children: ReactNode }) => <>{children}</>,
   };
@@ -73,6 +76,7 @@ jest.mock('@onekeyhq/shared/src/appUpdate', () => {
 
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
+    update: { app: { log: jest.fn() } },
     app: { appUpdate: { changelogUpdateClicked: jest.fn() } },
   },
 }));
@@ -85,10 +89,15 @@ jest.mock('@onekeyhq/kit/src/views/Intercom/client', () => ({
   showIntercom: jest.fn(),
 }));
 
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: { serviceAppUpdate: { getUpdateInfo: () => mockGetUpdateInfo() } },
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({
     push: mockPush,
+    pushFullModal: mockPushFullModal,
     popStack: mockPopStack,
   }),
 }));
@@ -110,6 +119,7 @@ jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => {
 jest.mock(
   '@onekeyhq/kit/src/components/AppUpdate/openDesktopUpdateDetails',
   () => ({
+    closeDesktopUpdateDetails: async () => {},
     openDesktopUpdateDetails: (...args: unknown[]) =>
       mockOpenDesktopUpdateDetails(...args),
   }),
@@ -117,6 +127,8 @@ jest.mock(
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockDownloadPackage.mockReset();
+  mockGetUpdateInfo.mockReset();
   mockDesktop = true;
   mockFileType = EUpdateFileType.appShell;
   mockUpdateData = {
@@ -129,54 +141,147 @@ beforeEach(() => {
 });
 
 describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', () => {
-  it('desktop + capsule-managed + notify starts download and pops modal stack without pushing DownloadVerify', () => {
+  it('desktop + capsule-managed + notify starts download and pops modal stack without pushing DownloadVerify', async () => {
     render(
       <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
     );
-    fireEvent.click(screen.getByRole('button'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
 
-    expect(mockDownloadPackage).toHaveBeenCalledWith();
+    expect(mockDownloadPackage).toHaveBeenCalledWith(
+      expect.objectContaining({ onForceUpdate: expect.any(Function) }),
+    );
     expect(mockPopStack).toHaveBeenCalledTimes(1);
     expect(mockPush).not.toHaveBeenCalled();
     expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
   });
 
-  it('desktop + capsule-managed + downloadASCFailed calls downloadASC and pops stack', () => {
+  it('desktop + capsule-managed + downloadASCFailed calls downloadASC and pops stack', async () => {
     mockUpdateData.status = EAppUpdateStatus.downloadASCFailed;
     render(
       <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
     );
-    fireEvent.click(screen.getByRole('button'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
 
     expect(mockDownloadASC).toHaveBeenCalledTimes(1);
     expect(mockPopStack).toHaveBeenCalledTimes(1);
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('desktop + capsule-managed + failed calls userInitiated downloadPackage and pops stack', () => {
+  it('desktop + capsule-managed + failed calls userInitiated downloadPackage and pops stack', async () => {
     mockUpdateData.status = EAppUpdateStatus.failed;
     render(
       <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
     );
-    fireEvent.click(screen.getByRole('button'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
 
-    expect(mockDownloadPackage).toHaveBeenCalledWith({ userInitiated: true });
+    expect(mockDownloadPackage).toHaveBeenCalledWith(
+      expect.objectContaining({ userInitiated: true }),
+    );
     expect(mockPopStack).toHaveBeenCalledTimes(1);
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('desktop + capsule-managed + ready pops stack and opens desktop details', () => {
+  it('desktop + capsule-managed + ready pops stack and opens desktop details', async () => {
     mockUpdateData.status = EAppUpdateStatus.ready;
     render(
       <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
     );
-    fireEvent.click(screen.getByRole('button'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
 
     expect(mockDownloadPackage).not.toHaveBeenCalled();
     expect(mockPopStack).toHaveBeenCalledTimes(1);
     expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledWith(
       mockUpdateData,
       expect.objectContaining({ waitForOverlayExit: true }),
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it.each([EAppUpdateStatus.notify, EAppUpdateStatus.failed])(
+    'hands off %s to a locked preview when preflight publishes a force update',
+    async (status) => {
+      mockUpdateData.status = status;
+      mockGetUpdateInfo.mockResolvedValueOnce({
+        ...mockUpdateData,
+        latestVersion: '7.0.0',
+        updateStrategy: EUpdateStrategy.force,
+      });
+      mockDownloadPackage.mockImplementationOnce(
+        async ({
+          onForceUpdate,
+        }: {
+          onForceUpdate: (version: string) => Promise<void>;
+        }) => {
+          expect(mockPopStack).toHaveBeenCalledTimes(1);
+          await onForceUpdate('7.0.0');
+        },
+      );
+      render(
+        <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+      );
+      await act(async () => {
+        const cta = screen.getByRole('button');
+        fireEvent.click(cta);
+        fireEvent.click(cta);
+      });
+      expect(mockDownloadPackage).toHaveBeenCalledTimes(1);
+      expect(mockDownloadPackage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userInitiated: status === EAppUpdateStatus.notify ? undefined : true,
+        }),
+      );
+      expect(mockPushFullModal).toHaveBeenCalledTimes(1);
+      expect(mockPushFullModal).toHaveBeenCalledWith(
+        EModalRoutes.AppUpdateModal,
+        {
+          screen: EAppUpdateRoutes.UpdatePreview,
+          params: {
+            latestVersion: '7.0.0',
+            isForceUpdate: true,
+            autoClose: true,
+          },
+        },
+      );
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requests progress from settings after the accepted download begins', async () => {
+    const started = {
+      ...mockUpdateData,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    mockDownloadPackage.mockImplementationOnce(
+      async ({
+        onDownloadStarted,
+      }: {
+        onDownloadStarted: (data: IAppUpdateInfo) => Promise<void>;
+      }) => {
+        expect(mockPopStack).toHaveBeenCalledTimes(1);
+        await onDownloadStarted(started);
+      },
+    );
+    render(
+      <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
+    expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledWith(
+      started,
+      expect.objectContaining({
+        onlyIfHostUnavailable: true,
+        waitForOverlayExit: true,
+      }),
     );
     expect(mockPush).not.toHaveBeenCalled();
   });

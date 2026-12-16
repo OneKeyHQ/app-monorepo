@@ -9,7 +9,7 @@ import {
   useAppUpdateInfo,
   useDownloadPackage,
 } from '@onekeyhq/kit/src/components/AppUpdate';
-import { openDesktopUpdateDetails } from '@onekeyhq/kit/src/components/AppUpdate/openDesktopUpdateDetails';
+import { useDesktopUpdateHandoff } from '@onekeyhq/kit/src/components/AppUpdate/useDesktopUpdateHandoff';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import {
@@ -38,7 +38,12 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
 
   const navigation = useAppNavigation();
 
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const downloadActions = useDownloadPackage();
+  const { downloadPackage, downloadASC } = downloadActions;
+  const handoffDesktopUpdate = useDesktopUpdateHandoff(
+    navigation.pushFullModal,
+    downloadActions,
+  );
 
   const updateFileType = getUpdateFileType({
     latestVersion: appUpdateInfo.data?.latestVersion,
@@ -67,6 +72,17 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
         appUpdateInfo.data.downloadUrl ||
         appUpdateInfo.data.jsBundle?.downloadUrl
       ) {
+        if (
+          !isForceUpdate &&
+          canShowDesktopPackageDetails(appUpdateInfo.data)
+        ) {
+          void handoffDesktopUpdate(
+            appUpdateInfo.data,
+            navigation.popStack,
+            (descriptor) => intl.formatMessage(descriptor),
+          );
+          return;
+        }
         const currentStatus = appUpdateInfo.data.status;
         if (currentStatus === EAppUpdateStatus.notify) {
           void downloadPackage();
@@ -84,19 +100,6 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
         ) {
           void downloadPackage({ userInitiated: true });
         }
-        if (
-          !isForceUpdate &&
-          canShowDesktopPackageDetails(appUpdateInfo.data)
-        ) {
-          navigation.popStack();
-          if (currentStatus === EAppUpdateStatus.ready) {
-            void openDesktopUpdateDetails(appUpdateInfo.data, {
-              formatMessage: (descriptor) => intl.formatMessage(descriptor),
-              waitForOverlayExit: true,
-            });
-          }
-          return;
-        }
         navigation.push(EAppUpdateRoutes.DownloadVerify, {
           isForceUpdate,
         });
@@ -106,6 +109,7 @@ export const UpdatePreviewActionButton: IUpdatePreviewActionButton = ({
     appUpdateInfo.data,
     downloadASC,
     downloadPackage,
+    handoffDesktopUpdate,
     intl,
     isForceUpdate,
     navigation,

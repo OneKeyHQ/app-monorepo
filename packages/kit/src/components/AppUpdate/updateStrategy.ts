@@ -106,6 +106,11 @@ export const canShowDesktopPackageDetails = (
 export const isAppUpdateStarted = (status: EAppUpdateStatus): boolean =>
   status !== EAppUpdateStatus.notify && status !== EAppUpdateStatus.done;
 
+export const shouldOpenStartedDesktopUpdateDetails = (
+  info: IAppUpdateInfo,
+  status = info.status,
+): boolean => canShowDesktopPackageDetails(info) && isAppUpdateStarted(status);
+
 /**
  * Desktop surfaces dedicated header controls for hot updates and
  * capsule-managed app-shell updates, so the in-toolbox indicators (the Action

@@ -416,6 +416,7 @@ import {
 import { sidePanelUiState } from '@onekeyhq/shared/src/utils/sidePanelUtils';
 
 import { DownloadGaveUpError } from './updateRetry';
+import { shouldOpenStartedDesktopUpdateDetails } from './updateStrategy';
 import {
   canShowDesktopPackageDetails,
   computeDownloadRetryDelayMs,
@@ -1118,6 +1119,7 @@ describe('useDownloadPackage', () => {
 
     test('reads getDownloadEvent before downloadPackage and aborts when downloadPackage returns false', async () => {
       const callOrder: string[] = [];
+      const onDownloadStarted = jest.fn();
       svc.getUpdateInfo.mockResolvedValue({
         latestVersion: '2.0.0',
         downloadUrl: 'https://example.com/app.zip',
@@ -1135,12 +1137,48 @@ describe('useDownloadPackage', () => {
       const { result } = renderHook(() => useDownloadPackage());
 
       await act(async () => {
-        await result.current.downloadPackage();
+        await result.current.downloadPackage({ onDownloadStarted });
       });
 
+      expect(onDownloadStarted).not.toHaveBeenCalled();
       expect(callOrder).toEqual(['getDownloadEvent', 'downloadPackage']);
       expect(appUpd.downloadPackage).not.toHaveBeenCalled();
       expect(bundleUpd.downloadBundle).not.toHaveBeenCalled();
+    });
+
+    test('hands off progress with the accepted snapshot only after the download state transition', async () => {
+      mockPlatformEnv.isDesktop = true;
+      setAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.notify,
+        downloadUrl: 'https://example.com/stale.dmg',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      const acceptedUrl = 'https://example.com/current.dmg';
+      svc.verifyDesktopAppShellBeforeDownload.mockResolvedValueOnce({
+        allowed: true,
+        updateInfo: { ...mockAtomHolder.value, downloadUrl: acceptedUrl },
+      });
+      svc.downloadPackage.mockResolvedValueOnce(true);
+      const onDownloadStarted = jest.fn(async () => {
+        expect(svc.downloadPackage).toHaveBeenCalledWith(
+          expect.objectContaining({ downloadUrl: acceptedUrl }),
+        );
+        expect(appUpd.downloadPackage).not.toHaveBeenCalled();
+      });
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.downloadPackage({ onDownloadStarted });
+      });
+      expect(onDownloadStarted).toHaveBeenCalledTimes(1);
+      expect(onDownloadStarted).toHaveBeenCalledWith(
+        expect.objectContaining({
+          latestVersion: '2.0.0',
+          downloadUrl: acceptedUrl,
+          status: EAppUpdateStatus.downloadPackage,
+        }),
+      );
+      expect(appUpd.downloadPackage).toHaveBeenCalledTimes(1);
     });
 
     test('native file-not-found error during verifyPackage recovers instead of wedging in verifyPackageFailed', async () => {
@@ -3693,6 +3731,43 @@ describe('useAppUpdateInfo useEffect', () => {
         downloadUrl: 'https://cdn.onekey.so/OneKey-6.9.0.dmg',
       };
 
+      test.each([true, false])(
+        'holds deferred guides while the desktop details handoff is pending (unmount=%s)',
+        async (unmountDuringHandoff) => {
+          mockPlatformEnv.isDesktop = true;
+          setAtom({ ...desktopPackage, status: EAppUpdateStatus.ready });
+          svc.fetchAppUpdateInfo.mockResolvedValue(mockAtomHolder.value);
+          let finishDetails: (opened: boolean) => void = () => {};
+          mockOpenDesktopUpdateDetails.mockImplementationOnce(
+            () =>
+              new Promise<boolean>((resolve) => {
+                finishDetails = resolve;
+              }),
+          );
+          const hooks = requireFreshHooks();
+          const { unmount } = renderHook(() =>
+            hooks.useAppUpdateInfo(false, true),
+          );
+          await act(async () => jest.runAllTimersAsync());
+          expect(mockGuideBlockers.size).toBe(0);
+
+          const dialogArgs = mockDialogShow.mock.calls[0][0];
+          await act(async () => {
+            dialogArgs.onConfirm();
+            await jest.advanceTimersByTimeAsync(120);
+          });
+          expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledTimes(1);
+          expect(mockGuideBlockers.size).toBe(1);
+          if (unmountDuringHandoff) {
+            unmount();
+            expect(mockGuideBlockers.size).toBe(0);
+          }
+          await act(async () => finishDetails(false));
+          expect(mockGuideBlockers.size).toBe(0);
+          expect(nav.pushModal).not.toHaveBeenCalled();
+        },
+      );
+
       test('desktop + capsule-managed + ready → opens desktop details instead of DownloadVerify', async () => {
         mockPlatformEnv.isDesktop = true;
         setAtom({ ...desktopPackage, status: EAppUpdateStatus.ready });
@@ -5368,5 +5443,50 @@ describe('install-time self-healing & cold-start self-check recovery', () => {
     });
 
     expect(mockDialogShow).not.toHaveBeenCalled();
+  });
+});
+
+describe('shouldOpenStartedDesktopUpdateDetails', () => {
+  test.each([
+    [EAppUpdateStatus.notify, false],
+    [EAppUpdateStatus.done, false],
+    [EAppUpdateStatus.downloadPackage, true],
+    [EAppUpdateStatus.downloadPackageFailed, true],
+    [EAppUpdateStatus.updateIncomplete, true],
+    [EAppUpdateStatus.ready, true],
+    [EAppUpdateStatus.manualInstall, false],
+  ])('combines desktop package eligibility with %s', (status, expected) => {
+    mockPlatformEnv.isDesktop = true;
+    setAtom({
+      status,
+      latestVersion: '99.0.0',
+      jsBundleVersion: '',
+      downloadUrl: 'https://example.com/package',
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    expect(shouldOpenStartedDesktopUpdateDetails(mockAtomHolder.value)).toBe(
+      expected,
+    );
+  });
+
+  test('uses the caller status for started routing while preserving current target eligibility', () => {
+    mockPlatformEnv.isDesktop = true;
+    setAtom({
+      status: EAppUpdateStatus.notify,
+      latestVersion: '99.0.0',
+      jsBundleVersion: '',
+      downloadUrl: 'https://example.com/package',
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    const info = mockAtomHolder.value;
+    expect(
+      shouldOpenStartedDesktopUpdateDetails(info, EAppUpdateStatus.ready),
+    ).toBe(true);
+    expect(
+      shouldOpenStartedDesktopUpdateDetails(
+        { ...info, updateStrategy: EUpdateStrategy.force },
+        EAppUpdateStatus.ready,
+      ),
+    ).toBe(false);
   });
 });

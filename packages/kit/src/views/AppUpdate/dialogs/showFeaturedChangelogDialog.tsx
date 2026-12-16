@@ -51,11 +51,11 @@ import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificatio
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { openDesktopUpdateDetails } from '../../../components/AppUpdate/openDesktopUpdateDetails';
 import {
   canShowDesktopPackageDetails,
   isForceUpdateStrategy,
 } from '../../../components/AppUpdate/updateStrategy';
+import { useDesktopUpdateHandoff } from '../../../components/AppUpdate/useDesktopUpdateHandoff';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
@@ -143,7 +143,12 @@ function useFeaturedCta({
   const navigation = useAppNavigation();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const downloadActions = useDownloadPackage();
+  const { downloadPackage, downloadASC } = downloadActions;
+  const handoffDesktopUpdate = useDesktopUpdateHandoff(
+    navigation.pushFullModal,
+    downloadActions,
+  );
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -220,6 +225,12 @@ function useFeaturedCta({
         return;
       }
       if (downloadUrl || jsBundle?.downloadUrl) {
+        if (!isLocked && canShowDesktopPackageDetails(appUpdateInfo)) {
+          await handoffDesktopUpdate(appUpdateInfo, closeDialog, (descriptor) =>
+            intl.formatMessage(descriptor),
+          );
+          return;
+        }
         if (status === EAppUpdateStatus.notify) {
           void downloadPackage();
         } else if (status === EAppUpdateStatus.downloadASCFailed) {
@@ -236,16 +247,6 @@ function useFeaturedCta({
           ].includes(status)
         ) {
           void downloadPackage({ userInitiated: true });
-        }
-        if (!isLocked && canShowDesktopPackageDetails(appUpdateInfo)) {
-          await closeDialog();
-          if (status === EAppUpdateStatus.ready) {
-            void openDesktopUpdateDetails(appUpdateInfo, {
-              formatMessage: (descriptor) => intl.formatMessage(descriptor),
-              waitForOverlayExit: true,
-            });
-          }
-          return;
         }
         const release = acquireDeferredGuideBlocker();
         try {
@@ -285,6 +286,7 @@ function useFeaturedCta({
     status,
     downloadASC,
     downloadPackage,
+    handoffDesktopUpdate,
     navigation,
     closeDialog,
     activeFeature,

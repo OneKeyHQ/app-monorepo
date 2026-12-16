@@ -4,6 +4,8 @@ import type { ETranslations } from '@onekeyhq/shared/src/locale';
 export type IOpenDesktopUpdateDetailsOptions = {
   formatMessage: (descriptor: { id: ETranslations }) => string;
   isLocked?: boolean;
+  source?: 'menu' | 'preview' | 'foreground' | 'download-verify' | 'download';
+  onlyIfHostUnavailable?: boolean;
   /**
    * When triggered from a confirmation dialog's `onConfirm`, the closing dialog
    * may still sit in `overlayStore` for one tick. Waiting briefly lets the

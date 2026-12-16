@@ -15,12 +15,12 @@ import {
   getUpdateFileType,
 } from '@onekeyhq/shared/src/appUpdate';
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 import backgroundApiProxy from '../../background/instance/backgroundApiProxy';
 
+import { registerDesktopUpdateDialogEscape } from './desktopUpdateDialogEscape.desktop';
 import {
   closeDesktopUpdateDetails,
   isDesktopUpdateDetailsOpen,
@@ -29,7 +29,7 @@ import {
 import { hasBlockingUpdateOverlay } from './updateDetailsHost';
 import {
   canShowDesktopPackageDetails,
-  isAppUpdateStarted,
+  shouldOpenStartedDesktopUpdateDetails,
 } from './updateStrategy';
 import { isAutoUpdateStrategy, useAppUpdateInfo } from './useAppUpdate';
 
@@ -78,13 +78,42 @@ export function useDesktopUpdateMenu() {
       await openDesktopUpdateDetails(target, {
         formatMessage: (descriptor) => intl.formatMessage(descriptor),
         isLocked: lockedRef.current,
+        source: 'menu',
       });
     },
     [canPresent, intl],
   );
 
+  const showConfirmation = useCallback(
+    (props: Parameters<typeof Dialog.confirm>[0]) => {
+      const escape: { release?: () => void } = {};
+      const instance = Dialog.confirm({
+        ...props,
+        onClose: () => {
+          if (dialog.current === instance) dialog.current = undefined;
+          escape.release?.();
+        },
+      });
+      dialog.current = instance;
+      escape.release = registerDesktopUpdateDialogEscape(instance, () => {
+        if (!lockedRef.current) {
+          void (async () => {
+            try {
+              await instance.close();
+            } catch {
+              defaultLogger.update.app.log(
+                'desktopUpdateMenu dialog-close-failed',
+              );
+            }
+          })();
+        }
+      });
+    },
+    [],
+  );
+
   const showLatestVersion = useCallback(() => {
-    dialog.current = Dialog.confirm({
+    showConfirmation({
       title: intl.formatMessage({
         id: ETranslations.update_app_update_latest_version,
       }),
@@ -94,11 +123,8 @@ export function useDesktopUpdateMenu() {
         id: ETranslations.update_app_up_to_date,
       }),
       onConfirmText: intl.formatMessage({ id: ETranslations.global_ok }),
-      onClose: () => {
-        dialog.current = undefined;
-      },
     });
-  }, [intl]);
+  }, [intl, showConfirmation]);
 
   const handlePackageUpdate = useCallback(
     async (response: IAppUpdateInfo) => {
@@ -151,7 +177,7 @@ export function useDesktopUpdateMenu() {
   );
 
   const showCheckRetry = useCallback(() => {
-    dialog.current = Dialog.confirm({
+    showConfirmation({
       title: intl.formatMessage({ id: ETranslations.global_update_failed }),
       description: intl.formatMessage({
         id: ETranslations.global_network_error_help_text,
@@ -161,22 +187,15 @@ export function useDesktopUpdateMenu() {
         await close();
         await checkAgain.current();
       },
-      onClose: () => {
-        dialog.current = undefined;
-      },
     });
-  }, [intl]);
+  }, [intl, showConfirmation]);
 
   const handleCheckError = useCallback(async () => {
     if ((await appIsLocked.get()) || !canPresent()) return;
     const local = await backgroundApiProxy.serviceAppUpdate
       .getUpdateInfo()
       .catch(() => undefined);
-    if (
-      local &&
-      isAppUpdateStarted(local.status) &&
-      canShowDesktopPackageDetails(local, true)
-    ) {
+    if (local && shouldOpenStartedDesktopUpdateDetails(local)) {
       if ((await appIsLocked.get()) || !canPresent()) return;
       await openDetails(local);
       Toast.error({
@@ -204,13 +223,16 @@ export function useDesktopUpdateMenu() {
     });
     defaultLogger.update.app.log('checkForUpdates');
     try {
-      const { isNeedUpdate, response } = await checkForUpdates();
+      const result = await checkForUpdates().catch(() => undefined);
+      if (!result?.response) {
+        defaultLogger.update.app.log('desktopUpdateMenu check-failed');
+        await handleCheckError();
+        return;
+      }
       if ((await appIsLocked.get()) || !canPresent()) return;
-      if (!response)
-        throw new OneKeyLocalError('Update check returned no result');
-      await handleCheckResult(isNeedUpdate, response);
+      await handleCheckResult(result.isNeedUpdate, result.response);
     } catch {
-      await handleCheckError();
+      defaultLogger.update.app.log('desktopUpdateMenu presentation-failed');
     } finally {
       loading?.close();
       checking.current = false;
