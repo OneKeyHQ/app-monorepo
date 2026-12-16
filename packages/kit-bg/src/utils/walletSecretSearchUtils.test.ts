@@ -7,6 +7,7 @@ import { tonValidateMnemonicFn } from '@onekeyhq/core/src/secret/ton-mnemonic';
 import {
   isTonRecoveryPhraseWords,
   isWalletSecretSearchInput,
+  walletSecretLabelReaderForTest,
 } from './walletSecretSearchUtils';
 
 // Counts the hashing of the TON check; the function itself is the real one.
@@ -394,6 +395,12 @@ describe('isWalletSecretSearchInput', () => {
     ['0x key after a numbered hyphenated label', `key-1-${HEX_KEY_0X}`],
     ['WIF key after a hyphenated label', `btc-wif-${WIF_COMPRESSED}`],
     ['key and a colon', `${HEX_KEY_0X}:`],
+    ['key after a label of 100 letters', `${'a'.repeat(100)}:${HEX_KEY}`],
+    [
+      'key after a long hyphenated label',
+      `${'field-'.repeat(20)}key-${HEX_KEY_0X}`,
+    ],
+    ['key after labels with a double colon between', `a-::key:${HEX_KEY}`],
     [
       'key after an address and a colon',
       `0x63ac73816EeB38514DaE6c46008baf55f1c59C9e:${HEX_KEY_0X}`,
@@ -726,8 +733,9 @@ describe('isWalletSecretSearchInput', () => {
   });
 
   // Every label form and separator around every key format, and around public
-  // values. The key and phrase matrices were also run on 79bcfef896,
-  // 0ec5f3d811 and f5bb61dc27: everything those withheld is still withheld.
+  // values. The key, label length and phrase matrices were also run on
+  // 79bcfef896, 0ec5f3d811, f5bb61dc27 and 7e7fe5824b: everything those
+  // withheld is still withheld.
   describe('label and separator matrix', () => {
     const LABELS = [
       '',
@@ -746,6 +754,9 @@ describe('isWalletSecretSearchInput', () => {
       'a.b_c-d:e',
       '"privateKey"',
       "'key'",
+      // Long labels, read in one go.
+      'a'.repeat(100),
+      `${'field-'.repeat(20)}key`,
       // Invisible characters inside a label.
       'private\u200bKey',
       'PRIVATE\u00ad_KEY',
@@ -790,12 +801,19 @@ describe('isWalletSecretSearchInput', () => {
     const inMatrix = (
       value: string,
       separators: [string, string][] = SEPARATORS,
+      labels: string[] = LABELS,
     ) =>
-      LABELS.flatMap((label) =>
+      labels.flatMap((label) =>
         separators.map(([open, close]) => `${label}${open}${value}${close}`),
       );
+    // Two 32-hex values joined by a link character: with no space they are
+    // ids in a link and stay searchable, with a space they are read as a key
+    // in halves, whatever they are.
+    const ID_A = 'a1'.repeat(16);
+    const ID_B = 'b2'.repeat(16);
+    const LINK_JOINS = ['/', '#', '&', '=', '?', '@'];
 
-    it.each([
+    const KEYS: [string, string][] = [
       ['a hex', HEX_KEY],
       ['a 0x hex', HEX_KEY_0X],
       ['a 0X hex', `0X${HEX_KEY}`],
@@ -817,10 +835,47 @@ describe('isWalletSecretSearchInput', () => {
       ['an AIP-80 secp256k1', AIP80_SECP256K1_KEY],
       ['a Nostr', NOSTR_KEY],
       ['a Sui', SUI_KEY],
-    ])('withholds %s key after every label and separator', (_, key) => {
+      ...LINK_JOINS.flatMap((join): [string, string][] =>
+        [` ${join} `, ` ${join}`, `${join} `].map((spaced) => [
+          `a hex in halves with "${spaced}"`,
+          `${ID_A}${spaced}${ID_B}`,
+        ]),
+      ),
+    ];
+    it.each(KEYS)(
+      'withholds %s key after every label and separator',
+      (_, key) => {
+        expect(
+          inMatrix(key, [...SEPARATORS, ...KEY_ONLY_SEPARATORS]).filter(
+            (input) => !isWalletSecretSearchInput(input),
+          ),
+        ).toEqual([]);
+      },
+    );
+
+    // Labels of 1 to 1,000 characters: letters, hyphenated words, and a
+    // digit before words. A digit alone and a colon is not read as a label
+    // (`0:…` is a TON raw address), as before.
+    const sized = (pattern: string, length: number) =>
+      pattern
+        .repeat(Math.ceil(length / pattern.length))
+        .slice(0, length)
+        .replace(/-$/, 'k');
+    const LENGTH_LABELS = [1, 63, 64, 65, 128, 1000].flatMap((length) => [
+      sized('privateKey', length),
+      sized('private-key-', length),
+      sized('1-private-key-', length),
+    ]);
+    it.each(KEYS)('withholds %s key after labels of every length', (_, key) => {
       expect(
-        inMatrix(key, [...SEPARATORS, ...KEY_ONLY_SEPARATORS]).filter(
-          (input) => !isWalletSecretSearchInput(input),
+        inMatrix(
+          key,
+          [...SEPARATORS, ...KEY_ONLY_SEPARATORS],
+          LENGTH_LABELS,
+        ).filter(
+          (input) =>
+            !/^1[:\uff1a][0-9A-Za-z]/.test(input) &&
+            !isWalletSecretSearchInput(input),
         ),
       ).toEqual([]);
     });
@@ -877,6 +932,10 @@ describe('isWalletSecretSearchInput', () => {
       ['a NEAR public key', `ed25519:${base58OfBytes(32, 0xff)}`],
       ['a Stellar account id', `G${'A'.repeat(55)}`],
       ['a Tron address', 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'],
+      ...LINK_JOINS.map((join): [string, string] => [
+        `two ids joined by "${join}"`,
+        `${ID_A}${join}${ID_B}`,
+      ]),
     ])('searches %s after every label and separator', (_, value) => {
       expect(
         inMatrix(value).filter((input) => isWalletSecretSearchInput(input)),
@@ -886,7 +945,7 @@ describe('isWalletSecretSearchInput', () => {
 
   // Public values that stay searchable, kept against the rules that read
   // labels, hex in groups and invisible characters. Also run on 79bcfef896,
-  // 0ec5f3d811 and f5bb61dc27.
+  // 0ec5f3d811, f5bb61dc27 and 7e7fe5824b.
   describe('public values', () => {
     const TX_HASH = `0x${'9f'.repeat(32)}`;
     const SIGNATURE = base58OfBytes(64, 0x11);
@@ -980,6 +1039,134 @@ describe('isWalletSecretSearchInput', () => {
       ['a UUID', '123e4567-e89b-12d3-a456-426614174000'],
     ])('searches %s', (_, input) => {
       expect(isWalletSecretSearchInput(input)).toBe(false);
+    });
+
+    // The ids above sit in links; a key in halves is typed with spaces.
+    it.each([
+      [
+        'a key in halves with a slash',
+        `private key: ${groupsOf(HEX_KEY, 32).join(' / ')}`,
+      ],
+      ['a key in halves with an ampersand', groupsOf(HEX_KEY, 32).join(' & ')],
+      [
+        'a key in halves with an equals sign',
+        groupsOf(HEX_KEY_0X.slice(2), 32).join(' = '),
+      ],
+      [
+        'a key in halves with a slash after it',
+        groupsOf(HEX_KEY, 32).join('/ '),
+      ],
+    ])('withholds %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(true);
+    });
+  });
+
+  // The label reader against a simple one that reads each label from the
+  // start again. That one is quadratic on a long run of words, so the inputs
+  // are short: labels, hyphens, colons, separators, keys and public values in
+  // a seeded random order.
+  describe('label reader', () => {
+    const { hasKeyAfterLabels, isPrivateKey } = walletSecretLabelReaderForTest;
+    const REFERENCE_LABEL =
+      /^(?:(?:[A-Za-z][\w.-]*|0x[0-9a-f]+)?:(?!:)|[A-Za-z0-9][\w.]*-)/i;
+    const referenceHasKeyAfterLabels = (
+      piece: string,
+      isKey: (text: string) => boolean,
+    ) => {
+      let rest = piece.replace(/[:-]+$/, '');
+      for (;;) {
+        rest = rest.replace(/^[:-]+/, '');
+        if (isKey(rest)) {
+          return true;
+        }
+        const label = REFERENCE_LABEL.exec(rest);
+        if (label === null) {
+          return false;
+        }
+        rest = rest.slice(label[0].length);
+      }
+    };
+
+    const WORDS =
+      'a key privateKey PRIVATE_KEY key1 wallet.0 x 0x 0xab 0X1f 1 0 12 ed25519 ton'
+        .split(' ')
+        .concat('');
+    const JOINS = '- -- : :: ::: -: :- . _ = /'.split(' ').concat(' ', '');
+    const VALUES = [
+      HEX_KEY,
+      HEX_KEY_0X,
+      WIF_COMPRESSED,
+      XRP_KEY,
+      AIP80_ED25519_KEY,
+      SUI_KEY,
+      NOSTR_KEY,
+      STELLAR_SEED,
+      '0x63ac73816EeB38514DaE6c46008baf55f1c59C9e',
+      `0:${HEX_KEY}`,
+      `-1:${HEX_KEY}`,
+      '0x2::sui::SUI',
+      'fe80::1',
+      NOSTR_PUBLIC_KEY,
+    ];
+    // mulberry32
+    const randomFrom = (seed: number) => {
+      let state = seed;
+      return () => {
+        state = (state + 0x6d_2b_79_f5) | 0;
+        let value = Math.imul(state ^ (state >>> 15), 1 | state);
+        value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+        return ((value ^ (value >>> 14)) >>> 0) / 2 ** 32;
+      };
+    };
+    const random = randomFrom(20_261_216);
+    const pick = (list: string[]) => list[Math.floor(random() * list.length)];
+    const times = (most: number, part: () => string) =>
+      Array.from({ length: Math.floor(random() * (most + 1)) }, part).join('');
+    // Up to six labels, a key or a public value, and what may follow it.
+    const INPUTS = Array.from(
+      { length: 4000 },
+      () =>
+        `${times(6, () => `${pick(WORDS)}${pick(JOINS)}`)}${pick(VALUES)}${times(
+          2,
+          () => pick([...JOINS, ...WORDS]),
+        )}`,
+    );
+    // Any yes-or-no check on the text after the labels, so the two readers
+    // are compared on every step, not only where a key is.
+    const hashCheck = (seed: number) => (text: string) => {
+      let hash = seed;
+      for (let index = 0; index < text.length; index += 1) {
+        hash = Math.imul(hash ^ text.charCodeAt(index), 16_777_619);
+      }
+      return (hash >>> 0) % 5 === 0;
+    };
+
+    it.each([
+      [
+        'the key check',
+        (text: string) =>
+          isPrivateKey(text, { hex64: false, xrpKeyForm: false }),
+      ],
+      [
+        'the key check with 32-byte hex allowed',
+        (text: string) => isPrivateKey(text, { hex64: true, xrpKeyForm: true }),
+      ],
+      ['a hash of the text', hashCheck(1)],
+      ['another hash of the text', hashCheck(2)],
+    ])('reads what the simple reader reads, with %s', (_, isKey) => {
+      const results = INPUTS.map((input) => [
+        hasKeyAfterLabels(input, isKey),
+        referenceHasKeyAfterLabels(input, isKey),
+      ]);
+      expect(
+        INPUTS.filter(
+          (_input, index) => results[index][0] !== results[index][1],
+        ).slice(0, 5),
+      ).toEqual([]);
+      // Each answer comes up a hundred times or more.
+      const found = results.filter(([result]) => result).length;
+      expect(found).toBeGreaterThanOrEqual(100);
+      expect(INPUTS.length - found).toBeGreaterThanOrEqual(100);
     });
   });
 

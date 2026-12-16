@@ -176,36 +176,62 @@ function isLink(text: string): boolean {
   }
 }
 
-// The label before a key: a word and a hyphen (`private-key-`, `key-1-`), a
-// word that starts with a letter and a colon (`privateKey:`), an 0x address
-// and a colon (`0x…:` and its key), or nothing before a colon, which is what
-// is left of a quoted label ("privateKey":0x…). A colon after anything else,
-// or a double one, is part of a public value: a TON raw address (0:…, -1:…),
-// a Sui or Aptos type (0x…::module::NAME). A label is short, so a long word is
-// not read again from each hyphen.
-const LABEL_BEFORE_KEY =
-  /^(?:(?:[A-Za-z][\w.-]{0,63}|0x[0-9a-f]{1,64})?:(?!:)|[A-Za-z0-9][\w.]{0,63}-)/i;
+// A label and a colon before a key: a word that starts with a letter
+// (`privateKey:`, `key-1:`), an 0x address (`0x…:` and its key), or nothing,
+// which is what is left of a quoted label ("privateKey":0x…). A colon after
+// anything else, or a double one, is part of a public value: a TON raw address
+// (0:…, -1:…), a Sui or Aptos type (0x…::module::NAME).
+const LABEL_BEFORE_COLON = /^(?:[A-Za-z][\w.-]*|0x[0-9a-f]+)?:(?!:)/i;
+// A word and a hyphen before a key (`private-key-`, `key-1-`).
+const LABEL_BEFORE_HYPHEN = /^[A-Za-z0-9][\w.]*-/;
 
 // `KEY:value` is read after the label, and after each label of several in a
 // row (`wallet:privateKey:…`). A colon or hyphen at either end of a key is not
 // part of it (`0x…:`).
+function hasKeyAfterLabels(
+  piece: string,
+  isKey: (text: string) => boolean,
+): boolean {
+  let rest = piece.replace(/[:-]+$/, '');
+  // A word is read up to the end of its run of word characters, hyphens and
+  // dots. The words after its hyphens end at the same place, so once one that
+  // starts with a letter has no label colon there, none of them is read for
+  // one again until a colon is passed, and a long run is read once.
+  let colonMayEndLabel = true;
+  for (;;) {
+    const lead = /^[:-]+/.exec(rest);
+    if (lead !== null) {
+      colonMayEndLabel ||= lead[0].includes(':');
+      rest = rest.slice(lead[0].length);
+    }
+    if (isKey(rest)) {
+      return true;
+    }
+    const colonLabel: RegExpExecArray | null = colonMayEndLabel
+      ? LABEL_BEFORE_COLON.exec(rest)
+      : null;
+    const label = colonLabel ?? LABEL_BEFORE_HYPHEN.exec(rest);
+    if (label === null) {
+      return false;
+    }
+    colonMayEndLabel =
+      colonLabel !== null || (colonMayEndLabel && !/^[A-Za-z]/.test(rest));
+    rest = rest.slice(label[0].length);
+  }
+}
+
 function isPrivateKeyAfterLabels(
   piece: string,
   allowed: IAllowedKeyForms,
 ): boolean {
-  let rest = piece.replace(/[:-]+$/, '');
-  for (;;) {
-    rest = rest.replace(/^[:-]+/, '');
-    if (isPrivateKey(rest, allowed)) {
-      return true;
-    }
-    const label = LABEL_BEFORE_KEY.exec(rest);
-    if (label === null) {
-      return false;
-    }
-    rest = rest.slice(label[0].length);
-  }
+  return hasKeyAfterLabels(piece, (text) => isPrivateKey(text, allowed));
 }
+
+// For the tests, which compare the label reader with a simpler one.
+export const walletSecretLabelReaderForTest = {
+  hasKeyAfterLabels,
+  isPrivateKey,
+};
 
 const SPLITS_FURTHER = /[.?#@!$&*+=%_~/]/;
 
@@ -237,8 +263,9 @@ function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
 // `0x00, 0x01, …`, or in two halves on two lines. A run of groups of one length
 // (2 to 32 hex) is read as one string, so words and numbers that happen to be
 // hex do not join up, and a longer value printed in bytes (a public key) is not
-// read in pieces. Link characters end a run: a link holds ids side by side (a
-// Notion page and block) that are no key.
+// read in pieces. Link characters with no space around them end a run: a link
+// holds ids side by side (a Notion page and block) that are no key. With a
+// space they separate groups like any other character (`<half> / <half>`).
 const HEX_GROUP_SEPARATORS = /[^0-9a-z/]+/i;
 const HEX_GROUP = /^[0-9a-f]{2,32}$/i;
 function containsGroupedHexKey(
@@ -248,7 +275,9 @@ function containsGroupedHexKey(
   let run = '';
   let groupLength = 0;
   const groups = text
-    .replace(/[/?#&=@]+/g, ' / ')
+    .replace(/[^0-9a-z]+/gi, (separator) =>
+      /[/?#&=@]/.test(separator) && !/\s/.test(separator) ? ' / ' : ' ',
+    )
     .split(HEX_GROUP_SEPARATORS)
     .map((group) => group.replace(/^0x/i, ''));
   return [...groups, ''].some((group) => {
