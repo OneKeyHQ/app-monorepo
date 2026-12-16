@@ -419,6 +419,33 @@ describe('isWalletSecretSearchInput', () => {
       `private-key-${HEX_KEY}:memo`,
     ],
     ['AIP-80 key and a word after a colon', `${AIP80_ED25519_KEY}:memo`],
+    // Words joined after a key by a hyphen and then a colon.
+    ['key, a word after a hyphen and a colon', `${HEX_KEY}-wallet:backup`],
+    [
+      '0x key, a word after a hyphen and a colon',
+      `${HEX_KEY_0X}-wallet:backup`,
+    ],
+    [
+      'WIF key, a word after a hyphen and a colon',
+      `${WIF_COMPRESSED}-wallet:backup`,
+    ],
+    [
+      'key after a label, a word after a hyphen and a colon',
+      `key: ${HEX_KEY}-wallet:backup`,
+    ],
+    ['key, a letter after a hyphen and a colon', `${HEX_KEY}-a:b`],
+    ['key, a digit after a hyphen and a colon', `${HEX_KEY}-1:2`],
+    ['key, a word after a hyphen and two colons', `${HEX_KEY}-wallet:backup:x`],
+    ['key between hyphenated words', `a-${HEX_KEY}-wallet:backup`],
+    ['WIF key, two words after hyphens and a colon', `${WIF_COMPRESSED}-a-b:c`],
+    [
+      'AIP-80 key, a word after a hyphen and a colon',
+      `${AIP80_ED25519_KEY}-wallet:backup`,
+    ],
+    [
+      'AIP-80 key after a hyphenated label, a word after a hyphen and a colon',
+      `private-key-${AIP80_ED25519_KEY}-wallet:memo`,
+    ],
     // A key first in a path, or after an empty segment.
     ['key and a slash', `${HEX_KEY}/`],
     ['key after a slash', `/${HEX_KEY_0X}`],
@@ -776,8 +803,8 @@ describe('isWalletSecretSearchInput', () => {
 
   // Every label form and separator around every key format, and around public
   // values. The key, label length and phrase matrices were also run on
-  // 79bcfef896, 0ec5f3d811, f5bb61dc27, 7e7fe5824b and 93314ebc61: everything
-  // those withheld is still withheld.
+  // 79bcfef896, 0ec5f3d811, f5bb61dc27, 7e7fe5824b, 93314ebc61, f375871e85 and
+  // de2c6e0543: everything those withheld is still withheld.
   describe('label and separator matrix', () => {
     const LABELS = [
       '',
@@ -842,6 +869,7 @@ describe('isWalletSecretSearchInput', () => {
       // A word joined to the end of a key, and a slash before or after it.
       [':', ':memo'],
       ['=', '-wallet'],
+      ['-', '-wallet:backup'],
       [': ', '/'],
       [' /', ''],
     ];
@@ -998,7 +1026,7 @@ describe('isWalletSecretSearchInput', () => {
 
   // Public values that stay searchable, kept against the rules that read
   // labels, hex in groups and invisible characters. Also run on 79bcfef896,
-  // 0ec5f3d811, f5bb61dc27, 7e7fe5824b and 93314ebc61.
+  // 0ec5f3d811, f5bb61dc27, 7e7fe5824b, 93314ebc61, f375871e85 and de2c6e0543.
   describe('public values', () => {
     const TX_HASH = `0x${'9f'.repeat(32)}`;
     const SIGNATURE = base58OfBytes(64, 0x11);
@@ -1148,8 +1176,13 @@ describe('isWalletSecretSearchInput', () => {
         if (label === null) {
           return false;
         }
+        // The body of a colon label is read again by its hyphens.
         const body = label[0].slice(0, -1);
-        if (isKey(body) || isKey(body.slice(body.lastIndexOf('-') + 1))) {
+        if (
+          label[0].endsWith(':')
+            ? referenceHasKeyAfterLabels(body, isKey)
+            : isKey(body)
+        ) {
           return true;
         }
         rest = rest.slice(label[0].length);
@@ -1275,6 +1308,14 @@ describe('isWalletSecretSearchInput', () => {
       ['Sui private key', SUI_KEY],
       ['Dash WIF key', DASH_WIF_COMPRESSED],
       ['WIF key in a descriptor', `pkh(${WIF_COMPRESSED})`],
+      [
+        'AIP-80 key after a hyphenated label, a word after a colon',
+        `private-key-${AIP80_ED25519_KEY}:memo`,
+      ],
+      [
+        'WIF key, a word after a hyphen and a colon',
+        `${WIF_COMPRESSED}-wallet:backup`,
+      ],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
     });
