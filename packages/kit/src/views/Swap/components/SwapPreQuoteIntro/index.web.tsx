@@ -8,14 +8,16 @@ import { IntroCard } from './introParts.web';
 import { SwapFlowIntro } from './SwapFlowIntro.web';
 import { TwapChartIntro } from './TwapChartIntro.web';
 
-import type { ITwapPreQuoteIntroProps } from './types';
+import type { IPreQuoteIntroProps, ITwapPreQuoteIntroProps } from './types';
 
 // The Swap & Bridge provider panel before there is a quote; the panel draws
 // the frame around it, the one the form has.
-export const SwapPreQuoteIntro = memo(function SwapPreQuoteIntro() {
+export const SwapPreQuoteIntro = memo(function SwapPreQuoteIntro(
+  props: IPreQuoteIntroProps,
+) {
   return (
     <IntroCard>
-      <SwapFlowIntro />
+      <SwapFlowIntro {...props} />
     </IntroCard>
   );
 });

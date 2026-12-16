@@ -177,6 +177,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     return bn.isFinite() && bn.gt(0);
   }, [fromAmount]);
 
+  const amountEnteredRef = useRef(false);
+  if (hasPositiveAmount) {
+    amountEnteredRef.current = true;
+  }
   const prevFromAmountRef = useRef(fromAmount);
   useEffect(() => {
     if (fromAmount !== prevFromAmountRef.current) {
@@ -388,6 +392,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       // TWAP, as the Swap & Bridge tab does with its provider panel.
       rightColumnContent = (
         <TwapPreQuoteIntro
+          autoPlay={!amountEnteredRef.current}
           intervalSeconds={intervalSeconds}
           numberOfParts={numberOfParts}
           priceProtectionPercent={priceProtectionPercent}

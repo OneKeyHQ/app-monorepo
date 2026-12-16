@@ -15,7 +15,6 @@ import { useIntl } from 'react-intl';
 
 import { SizableText, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import { getSwapTwapTotalDurationSeconds } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 
 import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
@@ -1178,12 +1177,14 @@ function ChartStage({
 }
 
 export function TwapChartIntro({
+  autoPlay: playsFirst,
   intervalSeconds,
   numberOfParts,
   priceProtectionPercent,
 }: ITwapPreQuoteIntroProps) {
   const intl = useIntl();
   const colors = useStageColors();
+  const [pointedPart, setPointedPart] = useState<number | undefined>();
   const {
     autoPlay,
     replay,
@@ -1195,13 +1196,15 @@ export function TwapChartIntro({
     settledStep,
     collapsed,
     toggleCollapsed,
-  } = useIntroRuns(ESpotlightTour.swapTwapIntroDemo);
+  } = useIntroRuns({
+    autoPlay: playsFirst,
+    held: pointedPart !== undefined,
+  });
   // Inside the panel's 1px border, so the panel is as tall as the Swap one.
   const { middleRef, cardProps } = useCollapseLayout(
     collapsed,
     INTRO_MIN_HEIGHT - 2,
   );
-  const [pointedPart, setPointedPart] = useState<number | undefined>();
   const settledPart = useSettledValue(pointedPart, 90);
   // A part pointed at while the demo plays counts once the run has ended.
   const hoveredPart = playing || collapsed ? undefined : settledPart;

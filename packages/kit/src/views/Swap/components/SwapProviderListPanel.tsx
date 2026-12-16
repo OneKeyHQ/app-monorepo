@@ -808,6 +808,10 @@ const SwapProviderListPanel = ({
 
   // Before a quote the desktop card explains Swap, in the list's frame.
   const showIntro = !shouldShowContent && !compact;
+  const quoteShownRef = useRef(false);
+  if (shouldShowContent) {
+    quoteShownRef.current = true;
+  }
   const frameWebStyle = showIntro
     ? INTRO_FRAME_WEB_STYLE
     : LIST_FRAME_WEB_STYLE;
@@ -884,7 +888,9 @@ const SwapProviderListPanel = ({
           {renderInitialState()}
         </Stack>
       ) : null}
-      {showIntro ? <SwapPreQuoteIntro /> : null}
+      {showIntro ? (
+        <SwapPreQuoteIntro autoPlay={!quoteShownRef.current} />
+      ) : null}
 
       {/* ScrollView only shown when content is available */}
       {shouldShowContent ? (

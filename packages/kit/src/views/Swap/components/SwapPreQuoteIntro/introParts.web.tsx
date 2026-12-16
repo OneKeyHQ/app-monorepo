@@ -34,9 +34,10 @@ import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
-import { useSpotlight } from '@onekeyhq/kit/src/components/Spotlight';
+import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import type { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
+import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
 import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 
@@ -131,33 +132,84 @@ function toggleIntroExpanded() {
   }
 }
 
-// The demo's runs and the steps under it. The first run plays by itself the
-// first time the demo shows, and never again by itself: after that, a page
-// switch or a reload opens it on its last moment. The replay button plays it
-// again from its start. A run always plays through: until it ends, the stage
-// does not answer the pointer, so the demo calls its stage hover off while
-// `playing`. The steps may stop a run; when the pointer leaves them, a
-// stopped run starts again from its start, while after a run has ended the
-// demo goes back to its last moment.
+// How long the demo stays on its last moment, untouched, before it plays
+// again by itself.
+export const REPEAT_AFTER_MS = 12_000;
+// What counts as using the page. Focus moves are in it, so typing, pressing
+// and coming back to the window all start the wait over.
+const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'focus', 'blur'] as const;
+
+// Calls onIdle once the page has been left alone for a while. Waits only
+// while the window has the focus.
+function useIdleCall(enabled: boolean, onIdle: () => void) {
+  useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const restart = () => {
+      clearTimeout(timer);
+      timer = document.hasFocus()
+        ? setTimeout(onIdle, REPEAT_AFTER_MS)
+        : undefined;
+    };
+    restart();
+    ACTIVITY_EVENTS.forEach((name) =>
+      globalThis.addEventListener(name, restart, true),
+    );
+    return () => {
+      clearTimeout(timer);
+      ACTIVITY_EVENTS.forEach((name) =>
+        globalThis.removeEventListener(name, restart, true),
+      );
+    };
+  }, [enabled, onIdle]);
+}
+
+// Calls onReturn when the user comes back to the Swap page from another one.
+// A dialog over the page is no such return.
+function useReturnToSwap(onReturn: () => void) {
+  const away = useRef(false);
+  useListenTabFocusState(ETabRoutes.Swap, (isFocus) => {
+    if (isFocus && away.current) {
+      onReturn();
+    }
+    away.current = !isFocus;
+  });
+}
+
+// The demo's runs and the steps under it. The demo plays by itself when the
+// user comes to the card: as it opens (`autoPlay`), and on each return from
+// another page. Then it rests on its last moment, and plays again whenever
+// the page is left alone for REPEAT_AFTER_MS. It does not start under a
+// dialog, in a window without the focus, or while the pointer holds it at a
+// moment (`held`, or a step). With reduced motion it never plays. The replay
+// button plays it at once.
+//
+// A run always plays through: until it ends, the stage does not answer the
+// pointer, so the demo calls its stage hover off while `playing`. The steps
+// may stop a run; when the pointer leaves them, a stopped run starts again
+// from its start, while after a run has ended the demo goes back to its last
+// moment.
 //
 // Collapsed, the card shows its demo alone: the demo goes on from where it
 // is, does not answer the pointer, and has no replay. Its caption, the notes
 // on the stage and the cells' details fold or fade away (useCollapseLayout).
 // The card starts collapsed, and then opens as the user last left it. A card
 // that is not collapsible is always the whole card.
-export function useIntroRuns(
-  tour: ESpotlightTour,
-  { collapsible = true }: { collapsible?: boolean } = {},
-) {
+export function useIntroRuns({
+  autoPlay: playsFirst,
+  collapsible = true,
+  held = false,
+}: {
+  autoPlay: boolean;
+  collapsible?: boolean;
+  held?: boolean;
+}) {
   const reduced = usePrefersReducedMotion();
-  const { isFirstVisit, tourVisited } = useSpotlight(tour);
-  // Read as the card mounts, so marking the demo seen leaves its run be.
-  const [autoPlay] = useState(isFirstVisit);
-  useEffect(() => {
-    if (autoPlay) {
-      void tourVisited();
-    }
-  }, [autoPlay, tourVisited]);
+  const inFront = useRouteIsFocused();
+  // Read as the card mounts; later runs go through `replay`.
+  const [autoPlay] = useState(playsFirst);
   const [replay, setReplay] = useState(0);
   // The last run that played to its end, as the stage loop reports it. A
   // first run that does not play counts as ended.
@@ -185,6 +237,14 @@ export function useIntroRuns(
     [collapsed, playAgain, playing],
   );
   const settledStep = useSettledValue(hoveredStep, 100, replayOnLeave);
+  useReturnToSwap(playAgain);
+  useIdleCall(
+    inFront &&
+      !reduced &&
+      !playing &&
+      (collapsed || (!held && hoveredStep === undefined)),
+    playAgain,
+  );
   // Collapsing lets go of the step: the cells stop answering the pointer, so
   // no leave would come once it moves away, e.g. after a toggle from the
   // keyboard while the pointer rests on a step.

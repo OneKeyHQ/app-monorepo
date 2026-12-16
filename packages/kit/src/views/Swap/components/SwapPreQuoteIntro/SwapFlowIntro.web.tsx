@@ -14,7 +14,6 @@ import { useIntl } from 'react-intl';
 
 import { YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 
 import {
   FeatureMark,
@@ -46,6 +45,7 @@ import {
 } from './introStage.web';
 
 import type { IStageClock, IStageColors } from './introStage.web';
+import type { IPreQuoteIntroProps } from './types';
 
 // The stage fills what the card leaves it, and is never shorter than this.
 const STAGE_MIN_H = 132;
@@ -774,7 +774,7 @@ function FlowStage({
   );
 }
 
-export function SwapFlowIntro() {
+export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
   const intl = useIntl();
   // Always the whole card: it is as tall as the form beside it.
   const {
@@ -785,9 +785,7 @@ export function SwapFlowIntro() {
     hoveredStep: hoveredFeature,
     setHoveredStep: setHoveredFeature,
     settledStep: settledFeature,
-  } = useIntroRuns(ESpotlightTour.swapProviderIntroDemo, {
-    collapsible: false,
-  });
+  } = useIntroRuns({ autoPlay: playsFirst, collapsible: false });
   const [phase, setPhase] = useState<number>(ESwapDemoPhase.Before);
   const features = useSwapFeatures();
 

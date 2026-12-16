@@ -4,12 +4,6 @@ import {
   swapDemoTimeline,
 } from './SwapFlowIntro.web';
 
-// The spotlight module loads the background API and, through it, wagmi's ESM
-// build, which jest does not transform.
-jest.mock('@onekeyhq/kit/src/components/Spotlight', () => ({
-  useSpotlight: () => ({ isFirstVisit: false, tourVisited: jest.fn() }),
-}));
-
 describe('the Swap demo', () => {
   const tl = swapDemoTimeline();
 
