@@ -244,7 +244,7 @@ describe('twapDisplayUtils', () => {
       getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.PENDING, true).badgeType,
     ).toBe('warning');
 
-    const fallbackState = resolveTwapEffectiveOrderState({
+    const order: ISwapTwapLocalOrder = {
       id: 'order-2',
       networkId: 'evm--1',
       userAddress: '0x1111111111111111111111111111111111111111',
@@ -258,9 +258,23 @@ describe('twapDisplayUtils', () => {
       numberOfParts: 6,
       timeBetweenParts: 3600,
       priceProtectionPercent: 5,
-    });
+    };
+    const fallbackState = resolveTwapEffectiveOrderState(order);
     expect(fallbackState.parts).toHaveLength(6);
     expect(fallbackState.partSellAmount).toBe('20000000000');
+
+    const cancelling = { ...order, cancelTxId: '0x04' };
+    expect(resolveTwapEffectiveOrderState(cancelling).status).toBe(
+      ESwapTwapOrderStatus.OPEN,
+    );
+    const cancelled = {
+      ...fallbackState,
+      active: false,
+      status: ESwapTwapOrderStatus.CANCELLED,
+    };
+    expect(
+      resolveTwapEffectiveOrderState({ ...cancelling, lastState: cancelled }),
+    ).toEqual(cancelled);
   });
 
   it('formats next part countdown in minutes and hours', () => {

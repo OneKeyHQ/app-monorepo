@@ -313,16 +313,14 @@ export function useHistoryFilteredList(
           isLoadingMore={loadingMore}
         />
       );
-    // Load more where older pages can still hold matches; nothing under a
-    // server answer that is whole; otherwise the list's own ending, which
-    // says only recent activity is shown.
+    // Load more where older pages can still hold matches; otherwise the
+    // list's own ending, the way to the block explorer, as without a filter
+    // (OK-69403).
     let ListFooterComponent: ReactElement | null | undefined;
     if (active && onLoadMore && filtered.length > 0) {
       ListFooterComponent = (
         <HistoryFilterLoadMore onPress={onLoadMore} isLoading={loadingMore} />
       );
-    } else if (active && fromServer && !serverHasMore) {
-      ListFooterComponent = null;
     } else if (active && serverLoading && filtered.length > 0) {
       // The full answer is still on its way: not the list's ending yet.
       ListFooterComponent = <HistoryFilterLoading compact />;

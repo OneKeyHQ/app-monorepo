@@ -6,6 +6,7 @@ import { render, within } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { setHistoryNativeSymbol } from '@onekeyhq/shared/src/utils/historyUtils';
 import {
   buildLocalWalletHistoryAddressGate,
   gateLocalWalletHistoryDetail,
@@ -773,6 +774,16 @@ it.each(['evm--1', 'evm--169'])(
     expect(result.getByText('0.007').getAttribute('data-unit')).toBe('ETH');
   },
 );
+
+// OK-69449: opened from the list, which has read the native asset, the fee shows before the detail's own lookup answers.
+it('shows the fee on open with the native asset the history list read', () => {
+  mockHistory = history('evm--56', '1');
+  mockHistory.decodedTx.totalFeeInNative = '0.007';
+  mockNativeSymbol = undefined;
+  setHistoryNativeSymbol('evm--56', 'BNB');
+  const result = render(<HistoryDetails />);
+  expect(result.getByText('0.007').getAttribute('data-unit')).toBe('BNB');
+});
 
 it('waits for the native asset on an unknown network', () => {
   mockHistory = history('evm--12345678', '1');

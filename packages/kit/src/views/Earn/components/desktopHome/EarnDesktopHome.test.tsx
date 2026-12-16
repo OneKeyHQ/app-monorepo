@@ -120,7 +120,13 @@ jest.mock('./earnDesktopPressable', () => ({
   buildKeyboardPressProps: jest.fn(),
 }));
 jest.mock('./EarnDesktopRewardPills', () => ({}));
-jest.mock('./EarnDesktopTiles', () => ({ EarnDesktopTiles: () => null }));
+jest.mock('./EarnDesktopTiles', () => ({
+  EarnDesktopTiles: ({ onOpenLoans }: { onOpenLoans: () => void }) => (
+    <button type="button" onClick={onOpenLoans}>
+      Loans tile
+    </button>
+  ),
+}));
 jest.mock('./EarnDesktopYourLoans', () => ({
   useEarnDesktopYourLoansProps: jest.fn(),
 }));
@@ -339,6 +345,46 @@ it('counts only verified loans when markets also fail and ignores the last cache
   expect(publishHomeNetWorth).not.toHaveBeenCalled();
 });
 
+it('shows available wide positions without publishing partial totals or inventing missing earnings', () => {
+  const partial: typeof portfolioData = {
+    ...portfolioData,
+    isSettled: true,
+    principalRead: 'complete',
+    investments: [position('native', '37')],
+    reportedPositions: [],
+    positionClaims: [],
+    hasRetainedPrincipal: true,
+    hasIncompletePrincipal: true,
+  };
+  const view = render(<Home data={partial} value="37" income="0.12" />);
+  const hero = screen.getByTestId('hero');
+  expect(hero.dataset).toMatchObject({
+    value: '37',
+    income: '0.12',
+    protocols: 'native',
+    empty: 'false',
+  });
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+
+  view.rerender(
+    <Home
+      data={{ ...partial, hasUnavailableEarnings: true }}
+      value="37"
+      income="0"
+    />,
+  );
+  expect(hero.dataset.income).toBeUndefined();
+
+  view.rerender(<Home data={{ ...partial, investments: [] }} />);
+  expect(hero.dataset).toMatchObject({
+    positions: 'false',
+    empty: 'true',
+    value: '0',
+    income: '0',
+  });
+  expect(publishHomeNetWorth).not.toHaveBeenCalled();
+});
+
 it('selects Earn for each new home request and preserves manual selection on replay', () => {
   const view = render(<Home openAt={1} />);
   const earn = screen.getByTestId('earn-desktop-tab-earn');
@@ -374,7 +420,11 @@ it('selects Earn for each new home request and preserves manual selection on rep
 
   view.rerender(<Home openAt={3} />);
   expect(earn.getAttribute('aria-selected')).toBe('true');
-  view.rerender(<Home openAt={3} loansRequestAt={4} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Loans tile' }));
+  expect(loans.getAttribute('aria-selected')).toBe('true');
+  view.rerender(<Home openAt={4} />);
+  expect(earn.getAttribute('aria-selected')).toBe('true');
+  view.rerender(<Home openAt={4} loansRequestAt={5} />);
   expect(loans.getAttribute('aria-selected')).toBe('true');
   expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
     'flex',

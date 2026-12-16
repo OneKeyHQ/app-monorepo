@@ -4199,6 +4199,52 @@ it('passes the external form owner capability into the supply transaction', asyn
   expect(params?.isActionCurrent?.()).toBe(false);
 });
 
+it('blocks direct supply while the selected catalog offer is unavailable and restores it on recovery', () => {
+  mockBorrowContext = {
+    isBorrow: true,
+    isEarn: false,
+    borrowApiParams: {
+      networkId: 'evm--1',
+      accountId: 'account-1',
+      provider: 'aave',
+      marketAddress: '0xmarket',
+      reserveAddress: '0xreserve',
+      action: 'supply',
+    },
+  };
+  const draw = (unavailable: boolean) => (
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={{ ...nativeProtocol, provider: 'aave' }}
+      useBorrowApi
+      borrowMarketAddress="0xmarket"
+      borrowReserveAddress="0xreserve"
+      borrowAction="supply"
+      footerActionOverride={
+        unavailable
+          ? {
+              text: 'Unavailable',
+              onPress: jest.fn(),
+              disabled: true,
+              allowStatusQuery: true,
+              isCatalogOfferUnavailable: true,
+            }
+          : undefined
+      }
+    />
+  );
+  const view = render(draw(false));
+  expect(mockBorrowConfirm.mock.lastCall?.[0]).toEqual(expect.any(Function));
+  view.rerender(draw(true));
+  expect(mockBorrowHandoff.mock.lastCall?.[0].isDisabled).toBe(true);
+  expect(mockBorrowConfirm.mock.lastCall?.[0]).toBeUndefined();
+  view.rerender(draw(false));
+  expect(mockBorrowHandoff.mock.lastCall?.[0].isDisabled).toBeFalsy();
+  expect(mockBorrowConfirm.mock.lastCall?.[0]).toEqual(expect.any(Function));
+});
+
 // A loan's one-action window keeps the amount while the wallet is open:
 // closed without signing, the supply form is as it was
 it.each<[string, boolean]>([

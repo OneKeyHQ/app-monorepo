@@ -336,6 +336,11 @@ const StakeSectionContent = ({
     borrowApiCtx.isBorrow &&
     (borrowApiCtx.borrowApiParams.action === 'supply' ||
       borrowApiCtx.borrowApiParams.action === 'borrow');
+  // Direct supply renders Borrow's own footer. Keep the receipt mounted, but
+  // remove the submit handler too in case a pending amount check completes.
+  const catalogSupplyBlocked =
+    borrowAction === 'supply' &&
+    footerActionOverride?.isCatalogOfferUnavailable;
   const borrowDelegationApproveTarget = useMemo(() => {
     if (
       !borrowApiCtx.isBorrow ||
@@ -1853,6 +1858,7 @@ const StakeSectionContent = ({
       : undefined;
 
   const handleStake = useUniversalStake({
+    fromDepositCatalog: protocolInfo?.fromDepositCatalog,
     accountId,
     networkId,
     scopeKey: [
@@ -3001,7 +3007,7 @@ const StakeSectionContent = ({
       tokenImageUri={tokenInfo?.token.logoURI || fallbackTokenImageUri}
       tokenSymbol={tokenInfo?.token.symbol}
       price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
-      onConfirm={onBorrowConfirm}
+      onConfirm={catalogSupplyBlocked ? undefined : onBorrowConfirm}
       approveType={
         borrowApiCtx.borrowApiParams.action === 'supply'
           ? EApproveType.Legacy
@@ -3016,6 +3022,7 @@ const StakeSectionContent = ({
       tokenInfo={tokenInfo}
       isDisabled={
         isDisabled ||
+        catalogSupplyBlocked ||
         unsupportedAaveNativeReserve ||
         isRecoveryBlocked ||
         (isExternalForm &&

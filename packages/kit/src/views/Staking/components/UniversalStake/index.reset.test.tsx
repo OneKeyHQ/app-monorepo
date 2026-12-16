@@ -880,6 +880,7 @@ function ConcurrentStakeHarness({ onSuspended }: { onSuspended: () => void }) {
 }
 
 const defaultIsNative = platformEnv.isNative;
+const defaultIsDesktop = platformEnv.isDesktop;
 
 describe('EtherFi USDT approval reset', () => {
   const reservations = new Map<string, symbol>();
@@ -891,6 +892,7 @@ describe('EtherFi USDT approval reset', () => {
   const reservePermit = permitStakeWorkflowRegistry.reserve;
   beforeEach(() => {
     jest.resetAllMocks();
+    platformEnv.isDesktop = true;
     mockEarnLayout.wide = true;
     mockEmptyGlobalError.enabled = false;
     mockDelayedAlertAction.enabled = false;
@@ -989,6 +991,7 @@ describe('EtherFi USDT approval reset', () => {
 
   afterEach(() => {
     platformEnv.isNative = defaultIsNative;
+    platformEnv.isDesktop = defaultIsDesktop;
     jest.restoreAllMocks();
     reservations.forEach((reservationToken, key) =>
       depositTaskRegistry.release(key, reservationToken),
@@ -2060,6 +2063,7 @@ describe('EtherFi USDT approval reset', () => {
   });
 
   it('ignores a pending quote if late decimals invalidate the same numeric amount', async () => {
+    mockAllowanceState.value = '5';
     const quote = deferred<unknown>();
     const onQuoteReset = jest.fn();
     mockConfirmation.mockReturnValueOnce(quote.promise);
@@ -2088,6 +2092,7 @@ describe('EtherFi USDT approval reset', () => {
   });
 
   it('ignores a pending periodic quote after late decimals invalidate the amount', async () => {
+    mockAllowanceState.value = '5';
     mockRealQuoteRefresh.enabled = true;
     try {
       const quote = deferred<unknown>();
@@ -4287,7 +4292,11 @@ describe('EtherFi USDT approval reset', () => {
         // A market's stake is a purchase: "Buy", and "Approve and Buy"
         name: allowance === '0' ? 'earn_approve_and__action' : 'global.buy',
       });
-      await waitFor(() => expect(mockConfirmation).toHaveBeenCalled());
+      if (allowance === '0') {
+        expect(mockConfirmation).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() => expect(mockConfirmation).toHaveBeenCalled());
+      }
       await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
       fireEvent.click(button);
       return view;
@@ -4991,29 +5000,108 @@ describe('EtherFi USDT approval reset', () => {
     }
   });
 
-  it('refreshes the Pendle preview when approval becomes unnecessary', async () => {
-    jest.useFakeTimers();
+  it.each([EApproveType.Legacy, EApproveType.Permit])(
+    'waits for %s approval before requesting or showing a desktop preview',
+    async (approveType) => {
+      jest.useFakeTimers();
+      try {
+        const deposit = {
+          ...props,
+          providerName: 'unitas',
+          preparationPolicy: undefined,
+          approveType,
+        };
+        mockAllowanceState.value = '0';
+        const view = render(<UniversalStake {...deposit} />);
+        fireEvent.change(view.getByLabelText('amount'), {
+          target: { value: '2' },
+        });
+        await act(async () => jest.advanceTimersByTimeAsync(351));
+        expect(mockConfirmation).not.toHaveBeenCalled();
+        expect(mockPendleLayout).toHaveBeenLastCalledWith(
+          expect.objectContaining({ hideYieldPreview: true }),
+        );
+        mockAllowanceState.value = '3';
+        view.rerender(<UniversalStake {...deposit} />);
+        await act(async () => jest.advanceTimersByTimeAsync(351));
+        expect(mockConfirmation).toHaveBeenCalledTimes(1);
+        expect(mockConfirmation).toHaveBeenCalledWith(
+          expect.objectContaining({ action: 'stake', amount: '2' }),
+        );
+        expect(mockPendleLayout).toHaveBeenLastCalledWith(
+          expect.objectContaining({ hideYieldPreview: false }),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('drops a late stake quote and skips periodic refresh after entering approval', async () => {
+    mockAllowanceState.value = '5';
+    mockRealQuoteRefresh.enabled = true;
     try {
-      const pendleProps = {
+      const quote = deferred<unknown>();
+      const onQuoteReset = jest.fn();
+      mockConfirmation.mockReturnValueOnce(quote.promise);
+      const common = {
         ...props,
         providerName: 'pendle',
         preparationPolicy: undefined,
+        onQuoteReset,
       };
-      mockAllowanceState.value = '0';
-      const screen = render(<UniversalStake {...pendleProps} />);
-      fireEvent.change(screen.getByLabelText('amount'), {
+      const view = render(<StakeTaskHarness {...common} refreshKey={1} />);
+      fireEvent.change(view.getByLabelText('amount'), {
         target: { value: '2' },
       });
-      await act(async () => jest.advanceTimersByTimeAsync(351));
+      await waitFor(() => expect(mockConfirmation).toHaveBeenCalledTimes(1));
+      mockAllowanceState.value = '0';
+      view.rerender(<StakeTaskHarness {...common} refreshKey={2} />);
+      await act(async () => quote.resolve({}));
       expect(mockConfirmation).toHaveBeenCalledTimes(1);
-      mockAllowanceState.value = '3';
-      screen.rerender(<UniversalStake {...pendleProps} />);
-      await act(async () => jest.advanceTimersByTimeAsync(351));
-      expect(mockConfirmation).toHaveBeenCalledTimes(2);
+      expect(onQuoteReset).not.toHaveBeenCalled();
+      expect(mockPendleLayout).toHaveBeenLastCalledWith(
+        expect.objectContaining({ hideYieldPreview: true }),
+      );
     } finally {
-      jest.useRealTimers();
+      mockRealQuoteRefresh.enabled = false;
     }
   });
+
+  it.each([
+    { desktop: true, wide: true, native: false },
+    { desktop: true, wide: false, native: false },
+    { desktop: false, wide: true, native: false },
+    { desktop: false, wide: true, native: true },
+  ])(
+    'refreshes the Pendle preview when approval becomes unnecessary (desktop=$desktop wide=$wide native=$native)',
+    async ({ desktop, wide, native }) => {
+      mockEarnLayout.wide = wide;
+      platformEnv.isDesktop = desktop;
+      platformEnv.isNative = native;
+      jest.useFakeTimers();
+      try {
+        const pendleProps = {
+          ...props,
+          providerName: 'pendle',
+          preparationPolicy: undefined,
+        };
+        mockAllowanceState.value = '0';
+        const screen = render(<UniversalStake {...pendleProps} />);
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '2' },
+        });
+        await act(async () => jest.advanceTimersByTimeAsync(351));
+        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 0 : 1);
+        mockAllowanceState.value = '3';
+        screen.rerender(<UniversalStake {...pendleProps} />);
+        await act(async () => jest.advanceTimersByTimeAsync(351));
+        expect(mockConfirmation).toHaveBeenCalledTimes(!native && wide ? 1 : 2);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it.each([false, true])(
     'only suppresses a rejected submission if its scope changed: %s',

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
@@ -7,6 +7,7 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { hasPositiveBorrowBalance } from '../../../Borrow/components/borrowBalance.utils';
+import { filterHomeLendingSupplies } from '../../pages/EarnPositions/mobile/earnLendingPositions';
 import {
   buildProtocolShares,
   collectTileRows,
@@ -37,12 +38,12 @@ const hadHoldRowsByAccount = new Map<string, boolean>();
 
 export type IEarnHomeModelParams = {
   portfolioData: IUseEarnPortfolioReturn;
-  /** Desktop renders only the positions that answered, even after a failed refresh. */
-  isDesktopHome?: boolean;
   displayTotalFiatValue?: string;
   displayEarnings24h?: string;
   /** The page is on screen: the reads run and poll only while it is */
   isActive: boolean;
+  /** Wide desktop uses the catalog and shows only positions that loaded. */
+  desktopCatalog?: boolean;
   /** Whether Total earned is enabled for the active layout */
   totalEarnedEnabled?: boolean;
   /** The page's refresh (pull or a settled Earn transaction) asks this too */
@@ -61,10 +62,10 @@ export type IEarnHomeModelParams = {
  */
 export function useEarnHomeModel({
   portfolioData,
-  isDesktopHome = false,
   displayTotalFiatValue,
   displayEarnings24h,
   isActive,
+  desktopCatalog = false,
   totalEarnedEnabled = true,
   onRegisterRefresh,
   onRegisterBorrowRefresh,
@@ -78,9 +79,10 @@ export function useEarnHomeModel({
     hasAssetError,
     hasMissingAssetError,
     isRetryingAssets,
+    catalogRows,
     tableStates,
     retryAssets,
-  } = useEarnPageAvailableAssets({ enabled: isActive });
+  } = useEarnPageAvailableAssets({ enabled: isActive, desktopCatalog });
   const {
     availableInvestments,
     isSettled: isPortfolioSettled,
@@ -88,7 +90,7 @@ export function useEarnHomeModel({
   } = portfolioData;
   // The full list can retain a failed vault's previous balances and rewards.
   const showAvailableInvestments =
-    isDesktopHome && availableInvestments !== undefined;
+    desktopCatalog && availableInvestments !== undefined;
   const investments = useContentStable(
     showAvailableInvestments ? availableInvestments : portfolioData.investments,
   );
@@ -120,6 +122,7 @@ export function useEarnHomeModel({
     lendingOffers,
     hold,
   } = useEarnDesktopHoldData({
+    desktopCatalog,
     isActive,
     investments,
     trendingAssets,
@@ -129,11 +132,15 @@ export function useEarnHomeModel({
 
   const refreshAccountMarkets = accountMarkets.refresh;
   const refreshWallet = wallet.refresh;
+  const refreshHold = hold.retry;
+  const [refreshGeneration, setRefreshGeneration] = useState(0);
   useEffect(() => {
     // A settled transaction moves the wallet's balances as well as the
     // lending positions
     const handler = async () => {
+      if (desktopCatalog) setRefreshGeneration((n) => n + 1);
       await Promise.all([
+        ...(desktopCatalog ? [retryAssets(), refreshHold()] : []),
         refreshAccountMarkets(),
         refreshWallet(),
         refreshTotalEarned(),
@@ -148,6 +155,9 @@ export function useEarnHomeModel({
   }, [
     onRegisterBorrowRefresh,
     onRegisterRefresh,
+    desktopCatalog,
+    refreshHold,
+    retryAssets,
     refreshAccountMarkets,
     refreshTotalEarned,
     refreshWallet,
@@ -178,7 +188,7 @@ export function useEarnHomeModel({
   const useVerifiedMarketEntries =
     !accountMarkets.hasPositionSnapshot || accountMarkets.hasError;
   const currentMarkets = useMemo(() => {
-    if (isDesktopHome && hasListError) return [];
+    if (desktopCatalog && hasListError) return [];
     return useVerifiedMarketEntries
       ? accountMarkets.entries.filter(
           (entry) =>
@@ -188,30 +198,37 @@ export function useEarnHomeModel({
   }, [
     accountMarkets.entries,
     useVerifiedMarketEntries,
-    isDesktopHome,
+    desktopCatalog,
     hasListError,
   ]);
-  const visibleLending = useMemo(
-    () =>
-      currentMarkets === accountMarkets.entries &&
+  const { reportedPositions } = portfolioData;
+  const visibleLending = useMemo(() => {
+    if (reportedPositions) {
+      return deriveLendingSupply({
+        entries: filterHomeLendingSupplies(reportedPositions, currentMarkets),
+        investments: [],
+      });
+    }
+    return currentMarkets === accountMarkets.entries &&
       visibleInvestments === investments
-        ? lending
-        : deriveLendingSupply({
-            entries: currentMarkets,
-            investments: visibleInvestments,
-          }),
-    [
-      currentMarkets,
-      accountMarkets.entries,
-      visibleInvestments,
-      investments,
-      lending,
-    ],
-  );
+      ? lending
+      : deriveLendingSupply({
+          entries: currentMarkets,
+          investments: visibleInvestments,
+        });
+  }, [
+    reportedPositions,
+    currentMarkets,
+    accountMarkets.entries,
+    visibleInvestments,
+    investments,
+    lending,
+  ]);
   const valuedSupply = visibleLending.lendingTotal;
-  const currentLoans = useVerifiedMarketEntries
-    ? currentMarkets
-    : accountMarkets.loans;
+  const currentLoans =
+    currentMarkets !== accountMarkets.entries
+      ? currentMarkets
+      : accountMarkets.loans;
   const valuedDebt = useMemo(
     () => sumBorrowedFiat(currentLoans),
     [currentLoans],
@@ -249,16 +266,21 @@ export function useEarnHomeModel({
     isPortfolioSettled &&
     portfolioData.principalRead !== 'pending' &&
     (accountMarkets.hasPositionSnapshot || accountMarkets.hasError);
+  const hasPartialPrincipal = Boolean(
+    portfolioData.hasRetainedPrincipal || portfolioData.hasIncompletePrincipal,
+  );
   // Only ordinary positions and lending contribute to the daily estimate.
   // A partial estimate stays on the desktop home, outside My Portfolio's cache.
   const canPublishEarnings =
+    !hasPartialPrincipal &&
     isPortfolioSettled &&
     (portfolioData.principalRead === 'complete' ||
       portfolioData.principalRead === 'airdropIncomplete') &&
     accountMarkets.hasPositionSnapshot &&
     !accountMarkets.hasError;
   const earnings24h =
-    canPublishEarnings || (isDesktopHome && positionsSettled)
+    !portfolioData.hasUnavailableEarnings &&
+    (canPublishEarnings || (desktopCatalog && positionsSettled))
       ? new BigNumber(displayEarnings24h ?? 0)
           .plus(visibleLending.interest24h)
           .toFixed()
@@ -270,15 +292,16 @@ export function useEarnHomeModel({
   // The rewards ready to claim now, the largest first
   const claimableRewards = useMemo(
     () =>
+      portfolioData.positionClaims ??
       collectTileRows(investments).rewards.rows.filter(
         (row) => !row.isPending && row.action,
       ),
-    [investments],
+    [investments, portfolioData.positionClaims],
   );
-  const positionMarkets = isDesktopHome
+  const positionMarkets = desktopCatalog
     ? currentMarkets
     : accountMarkets.entries;
-  const positionLending = isDesktopHome ? visibleLending : lending;
+  const positionLending = desktopCatalog ? visibleLending : lending;
   const hasUnpricedLending = positionMarkets.some(({ market, reserves }) => {
     const marketKey = buildBorrowMarketKey(market);
     return (
@@ -298,6 +321,7 @@ export function useEarnHomeModel({
     );
   });
   const hasPositions =
+    (!desktopCatalog && !!portfolioData.hasRetainedPrincipal) ||
     airdropPrincipal.hasPrincipal ||
     positionLending.lendingTotal > 0 ||
     investments.some(
@@ -314,8 +338,10 @@ export function useEarnHomeModel({
           hasPositiveBorrowBalance(asset.borrowedAmount),
         ),
     );
-  const isPrincipalVerified = portfolioData.principalRead === 'complete';
+  const isPrincipalVerified =
+    portfolioData.principalRead === 'complete' && !hasPartialPrincipal;
   const hasPrincipalError =
+    hasPartialPrincipal ||
     portfolioData.principalRead === 'failed' ||
     portfolioData.principalRead === 'airdropIncomplete';
   const hasUnavailableTotal =
@@ -349,8 +375,9 @@ export function useEarnHomeModel({
   const isEmptyPortfolio =
     hasCurrentDesktopOwner &&
     !hasPositions &&
+    (desktopCatalog || !portfolioData.hasIncompletePrincipal) &&
     (hasNoWallet ||
-      (isDesktopHome && positionsSettled) ||
+      (desktopCatalog && positionsSettled) ||
       (isPortfolioSettled &&
         isPrincipalVerified &&
         accountMarkets.hasPositionSnapshot &&
@@ -365,7 +392,10 @@ export function useEarnHomeModel({
     (!isPortfolioSettled ||
       !isPrincipalVerified ||
       !accountMarkets.isLoaded ||
-      (!hasPositions && !hasMissingAssetError && !hold.isLoaded));
+      (!desktopCatalog &&
+        !hasPositions &&
+        !hasMissingAssetError &&
+        !hold.isLoaded));
   // Publishing wallet net worth still waits for the current account-market
   // read.
   const isHeroDisplayLoading =
@@ -374,13 +404,14 @@ export function useEarnHomeModel({
     (!isPortfolioSettled ||
       !isPrincipalVerified ||
       !accountMarkets.hasPositionSnapshot ||
-      (!hasPositions &&
+      (!desktopCatalog &&
+        !hasPositions &&
         !isEmptyPortfolio &&
         !hasMissingAssetError &&
         !hold.isLoaded));
   const isBalanceLoading =
     !hasCurrentDesktopOwner ||
-    (isDesktopHome && !arePositionsSettled) ||
+    (desktopCatalog && !arePositionsSettled) ||
     (isHeroDisplayLoading && !hasPrincipalError && !accountMarkets.hasError);
 
   // What the tiles slot shows: the holdings section (loading or loaded) or,
@@ -392,6 +423,7 @@ export function useEarnHomeModel({
     ((!hasNoWallet && !hold.isLoaded) || hold.rows.length > 0);
   // My portfolio's total shows this figure, once it is whole
   const netWorthAccountKey = getHomeNetWorthAccountKey({
+    desktopReads: desktopCatalog,
     accountId: activeAccount.account?.id,
     indexedAccountId:
       activeAccount.account?.indexedAccountId ||
@@ -466,6 +498,7 @@ export function useEarnHomeModel({
     earnings24h === undefined;
 
   return {
+    refreshGeneration,
     // The Earn lists
     trendingAssets,
     fixedRateAssets,
@@ -474,6 +507,7 @@ export function useEarnHomeModel({
     hasAssetError,
     hasMissingAssetError,
     isRetryingAssets,
+    catalogRows,
     tableStates,
     retryAssets,
     // The account
@@ -497,8 +531,11 @@ export function useEarnHomeModel({
     earnings24h,
     portfolioDeposits,
     claimableRewards,
+    positionReadState: portfolioData.positionReadState,
     rewardsReadOnly:
-      portfolioData.principalRead === 'failed' && !showAvailableInvestments,
+      !portfolioData.positionClaims &&
+      portfolioData.principalRead === 'failed' &&
+      !showAvailableInvestments,
     hasPositions,
     isPrincipalVerified,
     hasPrincipalError,

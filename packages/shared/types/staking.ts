@@ -214,6 +214,7 @@ export type IEarnUtmParams = {
 };
 
 export type IStakeBaseParams = IEarnUtmParams & {
+  fromDepositCatalog?: boolean;
   accountId: string;
   networkId: string;
   amount: string;
@@ -590,6 +591,7 @@ export interface IEarnText {
 }
 
 export type IProtocolInfo = {
+  fromDepositCatalog?: boolean;
   allowanceRefreshVersion?: number;
   stakeTag: string;
   // account with Earn
@@ -1002,6 +1004,7 @@ export interface IEarnRewardTokenSummary {
 
 export interface IEarnRewardClaimItem {
   id: string;
+  fiatValue?: string;
   title: IEarnText;
   description?: IEarnText;
   token: IEarnRewardTokenSummary;
@@ -1880,6 +1883,7 @@ export type IEarnTransactionTip = {
 export interface IStakeTransactionConfirmation {
   title?: IEarnText;
   tooltip?: IEarnTooltip;
+  protocolTips?: IStakeEarnDetail['protocolTips'];
   apyDetail?: IStakeEarnDetail['apyDetail'];
   effectiveApy?: string | number;
   platformBonus?: IEarnPlatformBonus;
