@@ -47,7 +47,7 @@ import {
   runFade,
   useStageColors,
   useStageLoop,
-  useStageWidth,
+  useStageSize,
   writeAt,
   writeAttr,
   writeOpacity,
@@ -741,7 +741,7 @@ function ChartStage({
   const colors = useStageColors();
   const reduced = usePrefersReducedMotion();
   const uid = useSvgId();
-  const { host, setHost, width } = useStageWidth();
+  const { host, setHost, width } = useStageSize();
   const count = Math.max(1, Math.min(numberOfParts, MAX_DEMO_PARTS));
   const layout = useMemo(
     () => (width > 0 ? layoutChart(width, count) : undefined),

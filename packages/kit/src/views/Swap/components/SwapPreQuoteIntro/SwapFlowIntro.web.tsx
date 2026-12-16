@@ -1,37 +1,36 @@
-// The Swap & Bridge pre-quote card: the swap fades in and asks six sources
-// at once, its links drawing out to all of them together, and six quotes come
-// back. Two fail a check and drop out, the other four close up, and the best
-// one, the second, earns a medal and links through to the result, which shows
-// only once the link lands. The bars carry no amounts: they show how quotes
-// are compared, not what a quote will be.
-import { useCallback, useMemo, useState } from 'react';
+// The Swap & Bridge pre-quote card. Its demo follows one swap through the
+// three features in the cells under it, in their order:
+// - High Liquidity: the swap asks every source at once, and all the links and
+//   the quotes that come back light up together.
+// - Smart Routing: the best quote, the second one, stays lit while the others
+//   turn gray.
+// - MEV Shield: the route goes on from it to a shield, and only past the
+//   shield to the check that ends the swap.
+// The cell of the feature the demo is at lights up with it. The bars carry no
+// amounts: they show how quotes are compared, not what a quote will be.
+import { useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Icon, XStack, YStack } from '@onekeyhq/components';
-import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import { YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 
 import {
-  CollapsibleCaption,
-  FadeSwapText,
+  FeatureMark,
   FeaturesOrSteps,
-  INTRO_MIN_HEIGHT,
-  IntroHeader,
   ReplayButton,
-  useCollapseLayout,
   useIntroRuns,
   usePrefersReducedMotion,
-  useSettledValue,
   useSwapFeatures,
-  useSwapIntroSteps,
 } from './introParts.web';
 import {
   DISSOLVE_MS,
+  IntroTitle,
   PanelRect,
   StageCorner,
   blend,
+  clamp01,
   easeInOutCubic,
   easeOutCubic,
   fmt,
@@ -40,67 +39,73 @@ import {
   swell,
   useStageColors,
   useStageLoop,
-  useStageWidth,
+  useStageSize,
   writeAttr,
   writeOpacity,
   writeStyle,
 } from './introStage.web';
 
-import type { ICaption, IStageClock, IStageColors } from './introStage.web';
+import type { IStageClock, IStageColors } from './introStage.web';
 
-const STAGE_H = 140;
-const NODE_R = 20;
-const ROW_GAP = 22;
-const BAR_H = 6;
-// The six quotes first stand this far apart, before two drop out and the
-// rest close up into their rows.
-const SLOT_GAP = 20;
+// The stage fills what the card leaves it, and is never shorter than this.
+const STAGE_MIN_H = 132;
+const NODE_R = 22;
+const BAR_H = 8;
+// How far the glow around a lit bar reaches.
+const HALO = 4;
+// As large as the circle of the MEV Shield cell, which it repeats.
+const SHIELD_SIZE = 28;
+const CHECK_SCALE = 0.85;
 
-const INTRO_MS = 700;
 // The swap fades in on its own once a replay's still of the old moment has
 // faded out, so it comes in on an empty panel rather than dipping and coming
 // back in place.
 const SOURCE_IN_START_MS = DISSOLVE_MS;
 const SOURCE_IN_MS = 360;
-// The swap asks every source at once: all its links draw out together. A
-// moment after they land, all the quotes come back and their bars grow.
+// High Liquidity: all the links draw out together, all the quotes come back,
+// and everything stays lit for a moment.
 const ASK_MS = 500;
 const ANSWER_DELAY_MS = 150;
 const ARRIVE_MS = 200;
-const GROW_MS = 700;
-// The quotes that fail a check dim, then drop out, and the rest close up.
-const DIM_MS = 240;
-const DROP_MS = 220;
-const CLOSE_MS = 380;
-const ROUTE_MS = 480;
-// The best quote's medal, and the space around it.
-const MEDAL_SIZE = 16;
-const MEDAL_GAP = 4;
+const GROW_MS = 600;
+const LIQUIDITY_HOLD_MS = 1400;
+// A light runs along every link at once, this many times.
+const BEATS = 2;
+const BEAT_GAP_MS = 1300;
+const SPARK_MS = 800;
+const RIPPLE_MS = 900;
+// Smart Routing: the best quote is picked, and stays alone for a moment.
+const PICK_MS = 420;
+const ROUTING_HOLD_MS = 1300;
+// MEV Shield: the route reaches the shield, rests there, and goes on.
+const TO_SHIELD_MS = 320;
+const SHIELD_IN_MS = 280;
+const SHIELD_HOLD_MS = 1100;
+const TO_RESULT_MS = 380;
+const CHECK_MS = 320;
 // The demo rests this long after the route lands, once everything has
-// settled.
-const REST_AFTER_MS = 600;
+// settled, the last ripple included.
+const REST_AFTER_MS = RIPPLE_MS;
 
-// Relative output of the four quotes that pass; the second one is the best.
-const SAMPLE_QUOTES = [0.86, 1, 0.78, 0.93];
+// Relative output of the quotes; the second one is the best.
+const QUOTES = [0.86, 1, 0.78, 0.93];
 const BEST = 1;
 
-interface IAskedQuote {
-  // Relative output.
-  value: number;
-  // Its place in SAMPLE_QUOTES, for the ones that pass.
-  pass?: number;
-}
+// How lit the links and the bars are while all of them are.
+const GLOW = 0.5;
+const GLOW_BEAT = 0.5;
+// How far the other quotes step back once the best is picked.
+const STEP_BACK = 0.45;
 
-// The quotes that come back, top to bottom; the two with no place in
-// SAMPLE_QUOTES fail a check.
-const QUOTES: IAskedQuote[] = [
-  { value: SAMPLE_QUOTES[0], pass: 0 },
-  { value: 0.62 },
-  { value: SAMPLE_QUOTES[1], pass: 1 },
-  { value: SAMPLE_QUOTES[2], pass: 2 },
-  { value: 0.7 },
-  { value: SAMPLE_QUOTES[3], pass: 3 },
-];
+// The moments of the demo, as the stage reports them. The first three are the
+// places of their features in the cells.
+export enum ESwapDemoPhase {
+  Before = -1,
+  Liquidity = 0,
+  Routing = 1,
+  Shield = 2,
+  Done = 3,
+}
 
 const SWAP_ARROWS_PATH =
   'M-9 -4.5 H8 M4 -8.5 L8 -4.5 L4 -0.5 M9 4.5 H-8 M-4 0.5 L-8 4.5 L-4 8.5';
@@ -119,106 +124,141 @@ function linkPath(from: IPoint, to: IPoint) {
   )} ${fmt(to.y)} ${fmt(to.x)} ${fmt(to.y)}`;
 }
 
-function layoutStage(width: number) {
-  const mid = STAGE_H / 2;
+function layoutStage(width: number, height: number) {
+  const mid = height / 2;
   const source = { x: 22 + NODE_R, y: mid };
   const result = { x: width - 22 - NODE_R, y: mid };
-  const rows = SAMPLE_QUOTES.map(
-    (_, index) => mid + (index - (SAMPLE_QUOTES.length - 1) / 2) * ROW_GAP,
+  // The rows spread out with the stage, up to a point.
+  const rowGap = Math.min(38, Math.max(22, (height - 64) / QUOTES.length));
+  const rows = QUOTES.map(
+    (_, index) => mid + (index - (QUOTES.length - 1) / 2) * rowGap,
   );
-  const slots = QUOTES.map(
-    (_, index) => mid + (index - (QUOTES.length - 1) / 2) * SLOT_GAP,
-  );
-  const barMax = Math.min(120, (result.x - source.x) * 0.38);
-  const center = (source.x + result.x) / 2;
-  const dotX = center - barMax / 2 - 8;
-  const barX = dotX + 8;
-  const bars = SAMPLE_QUOTES.map((value) => barMax * value);
-  // The link from the swap to a quote at this height.
+  // Links, quotes and route share the room between the two nodes.
   const linkFrom = { x: source.x + NODE_R + 3, y: mid };
-  const linkTo = (y: number) => linkPath(linkFrom, { x: dotX - 6, y });
-  // The best has its medal right after its bar; the route leaves past it.
-  const routeStart = (index: number) => ({
-    x: barX + bars[index] + (index === BEST ? MEDAL_SIZE + MEDAL_GAP * 2 : 6),
-    y: rows[index],
-  });
   const routeEnd = { x: result.x - NODE_R - 3, y: mid };
+  const span = routeEnd.x - linkFrom.x;
+  const dotX = linkFrom.x + span * 0.27;
+  const barX = dotX + 9;
+  const barMax = span * 0.34;
+  const routeStart = { x: barX + barMax * QUOTES[BEST] + 6, y: rows[BEST] };
+  // The shield sits level with the best quote, halfway to the result.
+  const shield = { x: (routeStart.x + routeEnd.x) / 2, y: rows[BEST] };
+  const shieldReach = SHIELD_SIZE / 2 + 3;
   return {
     width,
+    height,
     source,
     result,
     rows,
-    slots,
-    barMax,
     dotX,
     barX,
-    bars,
-    linkTo,
-    routeStart,
-    routeEnd,
+    bars: QUOTES.map((value) => barMax * value),
+    links: rows.map((y) => linkPath(linkFrom, { x: dotX - 6, y })),
+    shield,
+    toShield: linkPath(routeStart, {
+      x: shield.x - shieldReach,
+      y: shield.y,
+    }),
+    toResult: linkPath({ x: shield.x + shieldReach, y: shield.y }, routeEnd),
   };
 }
 
 type IStageLayout = ReturnType<typeof layoutStage>;
 
-function stageTimeline() {
-  const ask = INTRO_MS + 100;
+export function swapDemoTimeline() {
+  const ask = SOURCE_IN_START_MS + SOURCE_IN_MS + 100;
   const back = ask + ASK_MS + ANSWER_DELAY_MS;
-  // When every bar has grown; the check starts a moment later.
-  const compared = back + GROW_MS;
-  const dim = compared + 150;
-  const drop = dim + DIM_MS + 260;
-  const close = drop + DROP_MS - 60;
-  const pick = close + CLOSE_MS + 200;
-  const done = pick + 120 + ROUTE_MS;
+  const pick = back + GROW_MS + LIQUIDITY_HOLD_MS;
+  const guard = pick + ROUTING_HOLD_MS;
+  const shieldIn = guard + TO_SHIELD_MS - 60;
+  const finish = shieldIn + SHIELD_HOLD_MS;
+  const done = finish + TO_RESULT_MS;
   return {
     ask,
     back,
-    compared,
-    dim,
-    drop,
-    close,
     pick,
+    guard,
+    shieldIn,
+    finish,
     done,
     rest: done + REST_AFTER_MS,
   };
 }
 
-type IStageTimeline = ReturnType<typeof stageTimeline>;
+type IStageTimeline = ReturnType<typeof swapDemoTimeline>;
+
+export function swapDemoPhase(t: number, tl: IStageTimeline): ESwapDemoPhase {
+  if (t < tl.ask) {
+    return ESwapDemoPhase.Before;
+  }
+  if (t < tl.pick) {
+    return ESwapDemoPhase.Liquidity;
+  }
+  if (t < tl.guard) {
+    return ESwapDemoPhase.Routing;
+  }
+  return t < tl.done ? ESwapDemoPhase.Shield : ESwapDemoPhase.Done;
+}
+
+// Where the demo rests while the pointer is on a feature's cell: the last
+// moment of the feature, with all of it shown.
+function featureMoment(feature: number | undefined, tl: IStageTimeline) {
+  switch (feature) {
+    case ESwapDemoPhase.Liquidity:
+      return tl.pick - 1;
+    case ESwapDemoPhase.Routing:
+      return tl.guard - 1;
+    case ESwapDemoPhase.Shield:
+      return tl.finish - 1;
+    default:
+      return undefined;
+  }
+}
 
 interface IStageNodes {
   content: SVGGElement | null;
   source: SVGGElement | null;
-  focus: SVGCircleElement | null;
-  result: SVGGElement | null;
-  route: SVGPathElement | null;
-  // One link, dot and bar per quote in QUOTES.
+  sourceLit: SVGCircleElement | null;
+  ripples: Array<SVGCircleElement | null>;
+  // One of each per quote.
   links: Array<SVGPathElement | null>;
-  dots: Array<SVGCircleElement | null>;
-  bars: Array<SVGRectElement | null>;
-  // One of each per quote that passes, in SAMPLE_QUOTES order.
   linkLit: Array<SVGPathElement | null>;
+  sparks: Array<SVGPathElement | null>;
+  dots: Array<SVGCircleElement | null>;
+  dotLit: Array<SVGCircleElement | null>;
+  bars: Array<SVGRectElement | null>;
   barLit: Array<SVGRectElement | null>;
-  barHover: Array<SVGRectElement | null>;
-  medal: HTMLDivElement | null;
-  medalLit: HTMLDivElement | null;
+  halos: Array<SVGRectElement | null>;
+  toShield: SVGPathElement | null;
+  shield: HTMLDivElement | null;
+  shieldRipple: SVGCircleElement | null;
+  toResult: SVGPathElement | null;
+  result: SVGGElement | null;
+  resultRipple: SVGCircleElement | null;
+  check: SVGPathElement | null;
 }
 
 function createStageNodes(): IStageNodes {
   return {
     content: null,
     source: null,
-    focus: null,
-    result: null,
-    route: null,
+    sourceLit: null,
+    ripples: [],
     links: [],
-    dots: [],
-    bars: [],
     linkLit: [],
+    sparks: [],
+    dots: [],
+    dotLit: [],
+    bars: [],
     barLit: [],
-    barHover: [],
-    medal: null,
-    medalLit: null,
+    halos: [],
+    toShield: null,
+    shield: null,
+    shieldRipple: null,
+    toResult: null,
+    result: null,
+    resultRipple: null,
+    check: null,
   };
 }
 
@@ -228,150 +268,180 @@ interface IStageScene {
   timeline: IStageTimeline;
 }
 
+// A ring that leaves a node's edge and fades as it spreads.
+function drawRipple(
+  ring: SVGCircleElement | null | undefined,
+  radius: number,
+  t: number,
+  start: number,
+) {
+  const p = progress(t, start, RIPPLE_MS);
+  writeAttr(ring, 'r', fmt(radius + 14 * easeOutCubic(p)));
+  writeOpacity(ring, p > 0 ? 0.5 * (1 - p) : 0);
+}
+
+// Draws a path out from its start. A positive offset hides it from its end.
+function drawOut(path: SVGPathElement | null | undefined, amount: number) {
+  writeAttr(path, 'stroke-dashoffset', fmt(1 - amount));
+  writeOpacity(path, amount > 0 ? 1 : 0);
+}
+
+// A node that pops in: it grows to its size and a little over it, and back.
+function popScale(t: number, start: number, landed: number) {
+  return (
+    blend(0.6, 1, easeOutCubic(landed)) +
+    0.16 * swell(progress(t, start, SHIELD_IN_MS * 2))
+  );
+}
+
+const SPARK_LENGTH = 0.28;
+
 function drawStage(scene: IStageScene, clock: IStageClock): number {
   const { nodes, layout, timeline: tl } = scene;
-  const { t, amounts } = clock;
+  const { t } = clock;
   writeOpacity(nodes.content, runFade(t));
-  // The swap comes in first, before it asks.
+
+  // The swap comes in, and swells a little as it asks.
   writeOpacity(
     nodes.source,
     easeInOutCubic(progress(t, SOURCE_IN_START_MS, SOURCE_IN_MS)),
   );
-  writeOpacity(nodes.focus, amounts.focus ?? 0);
+  writeAttr(
+    nodes.source,
+    'transform',
+    `translate(${fmt(layout.source.x)} ${fmt(layout.source.y)}) scale(${fmt(
+      1 + 0.16 * swell(progress(t, tl.ask - 120, 520)),
+    )})`,
+  );
+  nodes.ripples.forEach((ring, beat) =>
+    drawRipple(ring, NODE_R, t, tl.ask + beat * BEAT_GAP_MS),
+  );
 
-  // The swap asks every source at once, and all the quotes come back
-  // together.
+  // It asks every source at once: the links draw out together and the quotes
+  // come back together, all of them lit, and lit a little more on each beat.
   const asked = easeInOutCubic(progress(t, tl.ask, ASK_MS));
   const arrived = progress(t, tl.back, ARRIVE_MS);
   const grown = easeOutCubic(progress(t, tl.back, GROW_MS));
-  // Then the ones that fail a check dim and drop out, and the rest close up
-  // into their rows.
-  const failed =
-    (1 - 0.7 * easeInOutCubic(progress(t, tl.dim, DIM_MS))) *
-    (1 - progress(t, tl.drop, DROP_MS));
-  const closed = easeInOutCubic(progress(t, tl.close, CLOSE_MS));
-  const picked = progress(t, tl.pick, 300);
+  let beat = 0;
+  for (let index = 0; index < BEATS; index += 1) {
+    beat += swell(progress(t, tl.ask + index * BEAT_GAP_MS, BEAT_GAP_MS));
+  }
+  const glow = clamp01(GLOW + GLOW_BEAT * beat);
+  // Then the best is picked, and the others turn gray and step back.
+  const picked = easeInOutCubic(progress(t, tl.pick, PICK_MS));
+  writeOpacity(nodes.sourceLit, glow * asked * (1 - picked));
 
-  QUOTES.forEach((quote, index) => {
-    let y = layout.slots[index];
-    if (quote.pass !== undefined) {
-      y = blend(y, layout.rows[quote.pass], closed);
-    }
-    const kept = quote.pass === undefined ? failed : 1;
-    // Its link draws out from the swap, then goes wherever the quote goes.
-    // A positive offset draws the dash from the start.
-    const link = layout.linkTo(y);
-    writeAttr(nodes.links[index], 'd', link);
+  QUOTES.forEach((_, index) => {
+    const best = index === BEST;
+    const lit = best ? blend(glow, 1, picked) : glow * (1 - picked);
+    const kept = best ? 1 : 1 - STEP_BACK * picked;
     writeAttr(nodes.links[index], 'stroke-dashoffset', fmt(1 - asked));
     writeOpacity(nodes.links[index], kept);
-    const shown = arrived * kept;
-    const barY = fmt(y - BAR_H / 2);
-    const width = fmt(Math.max(0.01, layout.barMax * quote.value * grown));
-    writeAttr(nodes.dots[index], 'cy', fmt(y));
-    writeOpacity(nodes.dots[index], shown);
-    writeAttr(nodes.bars[index], 'y', barY);
-    writeAttr(nodes.bars[index], 'width', width);
-    if (quote.pass === undefined) {
-      writeOpacity(nodes.bars[index], shown);
-      return;
-    }
-    const pass = quote.pass;
-    const chosen = amounts[`chosen${pass}`] ?? 0;
-    const hovered = amounts[`hover${pass}`] ?? 0;
-    // The others step back once one is picked, unless pointed at.
-    writeOpacity(
-      nodes.bars[index],
-      shown * (1 - 0.45 * picked * (1 - chosen) * (1 - hovered)),
+    writeAttr(nodes.linkLit[index], 'stroke-dashoffset', fmt(1 - asked));
+    writeOpacity(nodes.linkLit[index], lit);
+
+    // A light runs along every link on each beat, and along the best one
+    // again as it is picked.
+    const starts = Array.from(
+      { length: BEATS },
+      (_unused, n) => tl.ask + n * BEAT_GAP_MS,
     );
-    writeAttr(nodes.linkLit[pass], 'd', link);
-    writeOpacity(nodes.linkLit[pass], picked * chosen);
-    writeAttr(nodes.barLit[pass], 'y', barY);
-    writeAttr(nodes.barLit[pass], 'width', width);
-    writeOpacity(nodes.barLit[pass], picked * chosen);
-    writeAttr(nodes.barHover[pass], 'y', barY);
-    writeAttr(nodes.barHover[pass], 'width', width);
-    writeOpacity(nodes.barHover[pass], hovered * (1 - picked * chosen));
+    if (best) {
+      starts.push(tl.pick);
+    }
+    const run = starts
+      .map((start) => progress(t, start, SPARK_MS))
+      .find((p) => p > 0 && p < 1);
+    writeAttr(
+      nodes.sparks[index],
+      'stroke-dashoffset',
+      fmt(SPARK_LENGTH - (1 + SPARK_LENGTH) * (run ?? 0)),
+    );
+    writeOpacity(
+      nodes.sparks[index],
+      run === undefined ? 0 : Math.sin(Math.PI * run),
+    );
+
+    const width = Math.max(0.01, layout.bars[index] * grown);
+    writeOpacity(nodes.dots[index], arrived * kept);
+    writeOpacity(nodes.dotLit[index], arrived * lit);
+    writeAttr(nodes.bars[index], 'width', fmt(width));
+    writeOpacity(nodes.bars[index], arrived * kept);
+    writeAttr(nodes.barLit[index], 'width', fmt(width));
+    writeOpacity(nodes.barLit[index], arrived * lit);
+    // The glow around the bars lasts while all are lit; the best one's swells
+    // once more as it is picked.
+    writeAttr(nodes.halos[index], 'width', fmt(width + HALO * 2));
+    writeOpacity(
+      nodes.halos[index],
+      arrived *
+        0.2 *
+        (glow * (1 - picked) +
+          (best ? 2 * swell(progress(t, tl.pick, PICK_MS * 2)) : 0)),
+    );
   });
-  // The best keeps its medal; it is green while it is the chosen one.
-  const best = layout.routeStart(BEST);
-  const medalIn = progress(t, tl.pick, 260);
-  const medalScale = medalIn * (1 + 0.3 * swell(progress(t, tl.pick, 460)));
+
+  // The route leaves the best quote for the shield, which pops in as it
+  // lands.
+  drawOut(nodes.toShield, easeInOutCubic(progress(t, tl.guard, TO_SHIELD_MS)));
+  const shielded = progress(t, tl.shieldIn, SHIELD_IN_MS);
   writeStyle(
-    nodes.medal,
+    nodes.shield,
     'transform',
-    `translate(${fmt(best.x - MEDAL_GAP - MEDAL_SIZE)}px, ${fmt(
-      best.y - MEDAL_SIZE / 2,
-    )}px) scale(${fmt(medalScale)})`,
+    `translate(${fmt(layout.shield.x - SHIELD_SIZE / 2)}px, ${fmt(
+      layout.shield.y - SHIELD_SIZE / 2,
+    )}px) scale(${fmt(popScale(t, tl.shieldIn, shielded))})`,
   );
   // It sits over the SVG, so it fades along with the drawing.
-  writeOpacity(nodes.medal, medalIn * runFade(t));
-  writeOpacity(nodes.medalLit, amounts[`chosen${BEST}`] ?? 0);
-  // The route leaves whichever bar is chosen and slides when that changes.
-  const from = {
-    x: amounts.routeX ?? best.x,
-    y: amounts.routeY ?? best.y,
-  };
-  writeAttr(nodes.route, 'd', linkPath(from, layout.routeEnd));
-  const routed = easeInOutCubic(progress(t, tl.pick + 120, ROUTE_MS));
-  writeAttr(nodes.route, 'stroke-dashoffset', fmt(1 - routed));
-  writeOpacity(nodes.route, routed > 0 ? 1 : 0);
-  // The result's check shows only once the route lands, with a small pop.
+  writeOpacity(nodes.shield, shielded * runFade(t));
+  drawRipple(nodes.shieldRipple, SHIELD_SIZE / 2, t, tl.shieldIn + 60);
+
+  // Past the shield it goes on to the result, and the check draws itself.
+  drawOut(nodes.toResult, easeInOutCubic(progress(t, tl.finish, TO_RESULT_MS)));
   const landed = progress(t, tl.done - 80, 240);
   writeAttr(
     nodes.result,
     'transform',
-    `scale(${fmt(
-      blend(0.6, 1, easeOutCubic(landed)) +
-        0.12 * swell(progress(t, tl.done - 80, 520)),
-    )})`,
+    `scale(${fmt(popScale(t, tl.done - 80, landed))})`,
   );
   writeOpacity(nodes.result, landed);
+  drawOut(nodes.check, easeOutCubic(progress(t, tl.done + 40, CHECK_MS)));
+  drawRipple(nodes.resultRipple, NODE_R, t, tl.done - 40);
 
-  if (t < INTRO_MS) {
-    return 0;
-  }
-  return t < tl.pick ? 1 : 2;
+  return swapDemoPhase(t, tl);
 }
 
-// The source: a round node with a glyph, and a focus ring that marks it while
-// its step is pointed at. The frame loop fades it in, so it starts hidden.
+// The source: a round node with a glyph, whose edge lights up while it asks.
+// The frame loop places it and fades it in, so it starts hidden.
 function SourceNode({
-  x,
-  y,
-  glyph,
-  glyphScale,
   colors,
   nodeRef,
-  focusRef,
+  litRef,
 }: {
-  x: number;
-  y: number;
-  glyph: string;
-  glyphScale: number;
   colors: IStageColors;
   nodeRef: (el: SVGGElement | null) => void;
-  focusRef: (el: SVGCircleElement | null) => void;
+  litRef: (el: SVGCircleElement | null) => void;
 }) {
   return (
-    <g ref={nodeRef} transform={`translate(${x} ${y})`} opacity={0}>
-      <circle
-        ref={focusRef}
-        r={NODE_R + 6}
-        fill="none"
-        strokeWidth={2}
-        opacity={0}
-        style={{ stroke: colors.success }}
-      />
+    <g ref={nodeRef} opacity={0}>
       <circle
         r={NODE_R}
         strokeWidth={1}
         style={{ fill: colors.bg, stroke: colors.line }}
       />
-      <path
-        d={glyph}
-        transform={`scale(${glyphScale})`}
+      <circle
+        ref={litRef}
+        r={NODE_R}
         fill="none"
-        strokeWidth={2 / glyphScale}
+        strokeWidth={2}
+        opacity={0}
+        style={{ stroke: colors.success }}
+      />
+      <path
+        d={SWAP_ARROWS_PATH}
+        transform="scale(0.9)"
+        fill="none"
+        strokeWidth={2 / 0.9}
         strokeLinecap="round"
         strokeLinejoin="round"
         style={{ stroke: colors.iconSubdued }}
@@ -381,30 +451,35 @@ function SourceNode({
 }
 
 // The result: a green check, hidden until the route lands; the frame loop
-// pops it in.
+// pops it in and draws the check.
 function ResultNode({
   x,
   y,
   colors,
   popRef,
+  checkRef,
 }: {
   x: number;
   y: number;
   colors: IStageColors;
   popRef: (el: SVGGElement | null) => void;
+  checkRef: (el: SVGPathElement | null) => void;
 }) {
-  const glyphScale = 0.8;
   return (
     <g transform={`translate(${x} ${y})`}>
       <g ref={popRef} opacity={0}>
         <circle r={NODE_R} style={{ fill: colors.success }} />
         <path
+          ref={checkRef}
           d={CHECK_PATH}
-          transform={`scale(${glyphScale})`}
+          transform={`scale(${CHECK_SCALE})`}
+          pathLength={1}
+          strokeDasharray="1 2"
           fill="none"
-          strokeWidth={2 / glyphScale}
+          strokeWidth={2 / CHECK_SCALE}
           strokeLinecap="round"
           strokeLinejoin="round"
+          opacity={0}
           style={{ stroke: colors.onSuccess }}
         />
       </g>
@@ -412,111 +487,69 @@ function ResultNode({
   );
 }
 
-// The best quote's medal, laid over the stage; the frame loop places it. The
-// lit copy turns it green.
-function MedalMark({
+// The MEV Shield cell's mark on the route, laid over the stage; the frame
+// loop places it.
+function ShieldMark({
   markRef,
-  litRef,
 }: {
   markRef: (el: HTMLDivElement | null) => void;
-  litRef: (el: HTMLDivElement | null) => void;
 }) {
   return (
     <div
       ref={markRef}
+      aria-hidden
       style={{
         position: 'absolute',
         left: 0,
         top: 0,
-        width: MEDAL_SIZE,
-        height: MEDAL_SIZE,
+        width: SHIELD_SIZE,
+        height: SHIELD_SIZE,
         opacity: 0,
         pointerEvents: 'none',
       }}
     >
-      <Icon name="MedalWinSolid" size="$4" color="$iconSubdued" />
-      <div ref={litRef} style={{ position: 'absolute', inset: 0, opacity: 0 }}>
-        <Icon name="MedalWinSolid" size="$4" color="$iconSuccess" />
-      </div>
+      <FeatureMark icon="Shield2CheckSolid" />
     </div>
   );
 }
 
 function FlowStage({
   autoPlay,
-  pinnedStep,
-  hoveredQuote,
-  selected,
-  onHoverQuote,
-  onSelectQuote,
+  pinnedFeature,
   onPhase,
   onRunEnd,
   replay,
   onReplay,
-  collapsed,
 }: {
   autoPlay: boolean;
-  pinnedStep: number | undefined;
-  hoveredQuote: number | undefined;
-  selected: number | undefined;
-  onHoverQuote: (index: number | undefined) => void;
-  // Left out while the demo plays, so a click does not change its story.
-  onSelectQuote: ((index: number) => void) | undefined;
+  pinnedFeature: number | undefined;
   onPhase: (phase: number) => void;
   onRunEnd: (run: number) => void;
   replay: number;
   onReplay: () => void;
-  collapsed: boolean;
 }) {
   const colors = useStageColors();
   const reduced = usePrefersReducedMotion();
-  const { host, setHost, width } = useStageWidth();
+  const { host, setHost, width, height } = useStageSize();
   const layout = useMemo(
-    () => (width > 0 ? layoutStage(width) : undefined),
-    [width],
+    () => (width > 0 && height > 0 ? layoutStage(width, height) : undefined),
+    [width, height],
   );
-  const timeline = useMemo(() => stageTimeline(), []);
+  const timeline = useMemo(() => swapDemoTimeline(), []);
   const [nodes] = useState(createStageNodes);
-  const chosen = selected ?? BEST;
-
-  let pinTarget: number | undefined;
-  if (hoveredQuote !== undefined) {
-    pinTarget = timeline.rest;
-  } else if (pinnedStep === 0) {
-    // The swap has come in, before it asks.
-    pinTarget = SOURCE_IN_START_MS + SOURCE_IN_MS;
-  } else if (pinnedStep === 1) {
-    // Every quote is back, before the check.
-    pinTarget = timeline.compared;
-  } else if (pinnedStep === 2) {
-    pinTarget = timeline.rest;
-  }
-
-  const goals: Record<string, number> = {
-    focus: pinnedStep === 0 ? 1 : 0,
-  };
-  SAMPLE_QUOTES.forEach((_, index) => {
-    goals[`chosen${index}`] = index === chosen ? 1 : 0;
-    goals[`hover${index}`] = index === hoveredQuote ? 1 : 0;
-  });
-  if (layout) {
-    const from = layout.routeStart(chosen);
-    goals.routeX = from.x;
-    goals.routeY = from.y;
-  }
 
   useStageLoop<IStageScene>(
     {
       scene: layout ? { nodes, layout, timeline } : undefined,
       autoPlay,
       host,
-      pinTarget,
+      pinTarget: featureMoment(pinnedFeature, timeline),
       restT: timeline.rest,
       reduced,
       replay,
       onPhase,
       onRunEnd,
-      goals,
+      goals: {},
     },
     drawStage,
   );
@@ -524,90 +557,123 @@ function FlowStage({
   return (
     <div
       ref={setHost}
-      onMouseLeave={() => onHoverQuote(undefined)}
-      style={{ position: 'relative', width: '100%', height: STAGE_H }}
+      data-testid="swap-intro-flow-stage"
+      style={{
+        position: 'relative',
+        width: '100%',
+        flex: '1 1 auto',
+        minHeight: STAGE_MIN_H,
+      }}
     >
       {layout ? (
+        // Out of the flow, so the drawing never holds the stage at the height
+        // it was drawn for.
         <svg
           width={layout.width}
-          height={STAGE_H}
-          viewBox={`0 0 ${layout.width} ${STAGE_H}`}
-          style={{ display: 'block' }}
+          height={layout.height}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          style={{ display: 'block', position: 'absolute', left: 0, top: 0 }}
           aria-hidden
         >
-          <PanelRect width={layout.width} height={STAGE_H} colors={colors} />
+          <PanelRect
+            width={layout.width}
+            height={layout.height}
+            colors={colors}
+          />
           <g
             ref={(el) => {
               nodes.content = el;
             }}
             opacity={0}
           >
-            {QUOTES.map((_, index) => (
-              <path
-                key={`link-${index}`}
-                ref={(el) => {
-                  nodes.links[index] = el;
-                }}
-                pathLength={1}
-                strokeDasharray="1 2"
-                fill="none"
-                strokeWidth={1.5}
-                opacity={0}
-                style={{ stroke: colors.line }}
-              />
+            {layout.links.map((link, index) => (
+              <g key={`link-${index}`} fill="none">
+                <path
+                  ref={(el) => {
+                    nodes.links[index] = el;
+                  }}
+                  d={link}
+                  pathLength={1}
+                  strokeDasharray="1 2"
+                  strokeWidth={1.5}
+                  opacity={0}
+                  style={{ stroke: colors.line }}
+                />
+                <path
+                  ref={(el) => {
+                    nodes.linkLit[index] = el;
+                  }}
+                  d={link}
+                  pathLength={1}
+                  strokeDasharray="1 2"
+                  strokeWidth={2}
+                  opacity={0}
+                  style={{ stroke: colors.success }}
+                />
+                <path
+                  ref={(el) => {
+                    nodes.sparks[index] = el;
+                  }}
+                  d={link}
+                  pathLength={1}
+                  strokeDasharray={`${SPARK_LENGTH} 2`}
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  opacity={0}
+                  style={{ stroke: colors.success }}
+                />
+              </g>
             ))}
-            {SAMPLE_QUOTES.map((_, pass) => (
-              <path
-                key={`link-lit-${pass}`}
-                ref={(el) => {
-                  nodes.linkLit[pass] = el;
-                }}
-                fill="none"
-                strokeWidth={2}
-                opacity={0}
-                style={{ stroke: colors.success }}
-              />
-            ))}
-            {QUOTES.map((_, index) => (
+            {layout.rows.map((y, index) => (
               <g key={`quote-${index}`}>
+                <rect
+                  ref={(el) => {
+                    nodes.halos[index] = el;
+                  }}
+                  x={layout.barX - HALO}
+                  y={y - BAR_H / 2 - HALO}
+                  height={BAR_H + HALO * 2}
+                  rx={BAR_H / 2 + HALO}
+                  opacity={0}
+                  style={{ fill: colors.success }}
+                />
                 <circle
                   ref={(el) => {
                     nodes.dots[index] = el;
                   }}
                   cx={layout.dotX}
+                  cy={y}
                   r={3}
                   opacity={0}
                   style={{ fill: colors.lineStrong }}
+                />
+                <circle
+                  ref={(el) => {
+                    nodes.dotLit[index] = el;
+                  }}
+                  cx={layout.dotX}
+                  cy={y}
+                  r={3}
+                  opacity={0}
+                  style={{ fill: colors.success }}
                 />
                 <rect
                   ref={(el) => {
                     nodes.bars[index] = el;
                   }}
                   x={layout.barX}
+                  y={y - BAR_H / 2}
                   height={BAR_H}
                   rx={BAR_H / 2}
                   opacity={0}
                   style={{ fill: colors.line }}
                 />
-              </g>
-            ))}
-            {SAMPLE_QUOTES.map((_, pass) => (
-              <g key={`pass-${pass}`}>
                 <rect
                   ref={(el) => {
-                    nodes.barHover[pass] = el;
+                    nodes.barLit[index] = el;
                   }}
                   x={layout.barX}
-                  height={BAR_H}
-                  rx={BAR_H / 2}
-                  opacity={0}
-                  style={{ fill: colors.lineStrong }}
-                />
-                <rect
-                  ref={(el) => {
-                    nodes.barLit[pass] = el;
-                  }}
-                  x={layout.barX}
+                  y={y - BAR_H / 2}
                   height={BAR_H}
                   rx={BAR_H / 2}
                   opacity={0}
@@ -615,29 +681,69 @@ function FlowStage({
                 />
               </g>
             ))}
-            <path
+            {[layout.toShield, layout.toResult].map((path, index) => (
+              <path
+                key={`route-${index}`}
+                ref={(el) => {
+                  if (index === 0) {
+                    nodes.toShield = el;
+                  } else {
+                    nodes.toResult = el;
+                  }
+                }}
+                d={path}
+                pathLength={1}
+                strokeDasharray="1 2"
+                fill="none"
+                strokeWidth={2}
+                strokeLinecap="round"
+                opacity={0}
+                style={{ stroke: colors.success }}
+              />
+            ))}
+            {Array.from({ length: BEATS }, (_, index) => (
+              <circle
+                key={`ripple-${index}`}
+                ref={(el) => {
+                  nodes.ripples[index] = el;
+                }}
+                cx={layout.source.x}
+                cy={layout.source.y}
+                fill="none"
+                strokeWidth={1.5}
+                opacity={0}
+                style={{ stroke: colors.success }}
+              />
+            ))}
+            <circle
               ref={(el) => {
-                nodes.route = el;
+                nodes.shieldRipple = el;
               }}
-              pathLength={1}
-              strokeDasharray="1 2"
+              cx={layout.shield.x}
+              cy={layout.shield.y}
               fill="none"
-              strokeWidth={2}
-              strokeLinecap="round"
+              strokeWidth={1.5}
+              opacity={0}
+              style={{ stroke: colors.success }}
+            />
+            <circle
+              ref={(el) => {
+                nodes.resultRipple = el;
+              }}
+              cx={layout.result.x}
+              cy={layout.result.y}
+              fill="none"
+              strokeWidth={1.5}
               opacity={0}
               style={{ stroke: colors.success }}
             />
             <SourceNode
-              x={layout.source.x}
-              y={layout.source.y}
-              glyph={SWAP_ARROWS_PATH}
-              glyphScale={0.85}
               colors={colors}
               nodeRef={(el) => {
                 nodes.source = el;
               }}
-              focusRef={(el) => {
-                nodes.focus = el;
+              litRef={(el) => {
+                nodes.sourceLit = el;
               }}
             />
             <ResultNode
@@ -647,174 +753,47 @@ function FlowStage({
               popRef={(el) => {
                 nodes.result = el;
               }}
+              checkRef={(el) => {
+                nodes.check = el;
+              }}
             />
           </g>
-          {layout.rows.map((y, index) => (
-            <rect
-              key={`band-${index}`}
-              data-testid={`swap-intro-flow-quote-${index}`}
-              x={layout.dotX - 12}
-              y={y - ROW_GAP / 2}
-              width={layout.barMax + 44}
-              height={ROW_GAP}
-              fill="transparent"
-              style={onSelectQuote ? { cursor: 'pointer' } : undefined}
-              onMouseEnter={() => onHoverQuote(index)}
-              onMouseLeave={() => onHoverQuote(undefined)}
-              onClick={onSelectQuote ? () => onSelectQuote(index) : undefined}
-            />
-          ))}
         </svg>
       ) : null}
       {layout ? (
-        <MedalMark
+        <ShieldMark
           markRef={(el) => {
-            nodes.medal = el;
-          }}
-          litRef={(el) => {
-            nodes.medalLit = el;
+            nodes.shield = el;
           }}
         />
       ) : null}
       <StageCorner side="right">
-        {reduced ? null : (
-          <ReplayButton onPress={onReplay} hidden={collapsed} />
-        )}
+        {reduced ? null : <ReplayButton onPress={onReplay} />}
       </StageCorner>
     </div>
   );
 }
 
-// The three captions under the nodes; the one the flow is at is lit.
-function FlowLabels({
-  labels,
-  active,
-}: {
-  labels: [ICaption, ICaption, ICaption];
-  active: number;
-}) {
-  const aligns = ['left', 'center', 'right'] as const;
-  return (
-    <XStack gap="$2">
-      {labels.map((label, index) => (
-        <YStack
-          key={aligns[index]}
-          flex={index === 1 ? 1.6 : 1.2}
-          flexBasis={0}
-          gap="$0.5"
-          opacity={active === index ? 1 : 0.4}
-          transition={['smooth', { duration: 420 }]}
-          animateOnly={ANIMATE_ONLY_OPACITY}
-        >
-          <FadeSwapText
-            size="$headingSm"
-            align={aligns[index]}
-            text={label.title}
-          />
-          <FadeSwapText
-            size="$bodySm"
-            color="$textSubdued"
-            align={aligns[index]}
-            text={label.desc}
-          />
-        </YStack>
-      ))}
-    </XStack>
-  );
-}
-
-// What the last caption says about the quote pointed at or picked.
-function useQuotePickCaption({
-  hoveredQuote,
-  selected,
-}: {
-  hoveredQuote: number | undefined;
-  selected: number | undefined;
-}): ICaption | undefined {
-  const intl = useIntl();
-  const chosen = selected ?? BEST;
-  if (hoveredQuote !== undefined) {
-    return {
-      title: intl.formatMessage({
-        id:
-          hoveredQuote === BEST
-            ? ETranslations.swap_provider_intro_best_quote__title
-            : ETranslations.swap_provider_intro_other_quote__title,
-      }),
-      desc: intl.formatMessage({
-        id:
-          hoveredQuote === chosen
-            ? ETranslations.swap_provider_intro_picked_quote__desc
-            : ETranslations.swap_provider_intro_switch_quote__desc,
-      }),
-    };
-  }
-  if (selected !== undefined && selected !== BEST) {
-    return {
-      title: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_your_pick__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_best_marked__desc,
-      }),
-    };
-  }
-  return undefined;
-}
-
 export function SwapFlowIntro() {
   const intl = useIntl();
+  // Always the whole card: it is as tall as the form beside it.
   const {
     autoPlay,
     replay,
     playAgain,
     onRunEnd,
-    playing,
-    hoveredStep,
-    setHoveredStep,
-    settledStep,
-    collapsed,
-    toggleCollapsed,
-  } = useIntroRuns(ESpotlightTour.swapProviderIntroDemo);
-  // Inside the provider panel's 1px border, so the panel is as tall as with
-  // quotes.
-  const { middleRef, cardProps } = useCollapseLayout(
-    collapsed,
-    INTRO_MIN_HEIGHT - 2,
-  );
-  const [pointedQuote, setPointedQuote] = useState<number | undefined>();
-  const settledQuote = useSettledValue(pointedQuote, 90);
-  // A quote pointed at while the demo plays counts once the run has ended.
-  const hoveredQuote = playing || collapsed ? undefined : settledQuote;
-  // A quote picked after a run counts for that run only: a replay starts from
-  // the best quote again.
-  const [pick, setPick] = useState<{ run: number; quote: number }>();
-  const selected = pick?.run === replay ? pick.quote : undefined;
-  const selectQuote = useCallback(
-    (quote: number) => setPick({ run: replay, quote }),
-    [replay],
-  );
-  const [phase, setPhase] = useState(0);
-  const steps = useSwapIntroSteps();
+    hoveredStep: hoveredFeature,
+    setHoveredStep: setHoveredFeature,
+    settledStep: settledFeature,
+  } = useIntroRuns(ESpotlightTour.swapProviderIntroDemo, {
+    collapsible: false,
+  });
+  const [phase, setPhase] = useState<number>(ESwapDemoPhase.Before);
   const features = useSwapFeatures();
-  const pickCaption = useQuotePickCaption({ hoveredQuote, selected });
-
-  let active = phase;
-  if (hoveredQuote !== undefined) {
-    active = 2;
-  } else if (settledStep !== undefined) {
-    active = settledStep;
-  }
 
   return (
-    <YStack
-      flex={1}
-      p="$6"
-      gap="$5"
-      {...cardProps}
-      testID="swap-provider-intro"
-    >
-      <IntroHeader
+    <YStack flex={1} p="$6" gap="$5" testID="swap-provider-intro">
+      <IntroTitle
         lines={[
           intl.formatMessage({
             id: ETranslations.swap_provider_panel_title_line1,
@@ -823,64 +802,22 @@ export function SwapFlowIntro() {
             id: ETranslations.swap_provider_panel_title_line2,
           }),
         ]}
-        collapsed={collapsed}
-        onToggleCollapsed={toggleCollapsed}
       />
-      <YStack ref={middleRef} flex={1} justifyContent="center">
-        <FlowStage
-          autoPlay={autoPlay}
-          pinnedStep={settledStep}
-          hoveredQuote={hoveredQuote}
-          selected={selected}
-          onHoverQuote={setPointedQuote}
-          onSelectQuote={playing || collapsed ? undefined : selectQuote}
-          onPhase={setPhase}
-          onRunEnd={onRunEnd}
-          replay={replay}
-          onReplay={playAgain}
-          collapsed={collapsed}
-        />
-        <CollapsibleCaption collapsed={collapsed}>
-          <FlowLabels
-            active={active}
-            labels={[
-              {
-                title: intl.formatMessage({
-                  id: ETranslations.swap_provider_intro_your_swap__title,
-                }),
-                desc: intl.formatMessage({
-                  id: ETranslations.swap_provider_intro_your_swap__desc,
-                }),
-              },
-              {
-                title: intl.formatMessage({
-                  id: ETranslations.swap_provider_intro_compare__title,
-                }),
-                desc: `${intl.formatMessage({
-                  id: ETranslations.swap_provider_panel_badge_dexs,
-                })} · ${intl.formatMessage({
-                  id: ETranslations.swap_provider_panel_badge_chains,
-                })}`,
-              },
-              pickCaption ?? {
-                title: intl.formatMessage({
-                  id: ETranslations.swap_provider_intro_best_quote__title,
-                }),
-                desc: intl.formatMessage({
-                  id: ETranslations.swap_provider_intro_best_quote__desc,
-                }),
-              },
-            ]}
-          />
-        </CollapsibleCaption>
-      </YStack>
+      <FlowStage
+        autoPlay={autoPlay}
+        pinnedFeature={settledFeature}
+        onPhase={setPhase}
+        onRunEnd={onRunEnd}
+        replay={replay}
+        onReplay={playAgain}
+      />
       <FeaturesOrSteps
         features={features}
-        steps={steps}
-        hoveredStep={hoveredStep}
-        settledStep={settledStep}
-        onHoverStep={setHoveredStep}
-        collapsed={collapsed}
+        activeFeature={hoveredFeature ?? phase}
+        hoveredStep={hoveredFeature}
+        settledStep={settledFeature}
+        onHoverStep={setHoveredFeature}
+        collapsed={false}
       />
     </YStack>
   );

@@ -124,21 +124,25 @@ export function useStageColors() {
 
 export type IStageColors = ReturnType<typeof useStageColors>;
 
-export function useStageWidth() {
+export function useStageSize() {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
+  const [height, setHeight] = useState(0);
   useEffect(() => {
     if (!host) {
       return undefined;
     }
-    const update = () =>
-      setWidth(Math.round(host.getBoundingClientRect().width));
+    const update = () => {
+      const rect = host.getBoundingClientRect();
+      setWidth(Math.round(rect.width));
+      setHeight(Math.round(rect.height));
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(host);
     return () => observer.disconnect();
   }, [host]);
-  return { host, setHost, width };
+  return { host, setHost, width, height };
 }
 
 // ---------------------------------------------------------------------------

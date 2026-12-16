@@ -84,9 +84,9 @@ export function useSettledValue<T>(
   return settled;
 }
 
-// Whether the user left the card expanded. The Swap and the TWAP card share
-// it, and it outlasts page switches and reloads. Desktop reads sync storage
-// over blocking IPC, so it is read once per JS runtime and kept here.
+// Whether the user left the TWAP card expanded. It outlasts page switches and
+// reloads. Desktop reads sync storage over blocking IPC, so it is read once
+// per JS runtime and kept here.
 let introExpanded: boolean | undefined;
 const introExpandedListeners = new Set<() => void>();
 
@@ -143,8 +143,12 @@ function toggleIntroExpanded() {
 // Collapsed, the card shows its demo alone: the demo goes on from where it
 // is, does not answer the pointer, and has no replay. Its caption, the notes
 // on the stage and the cells' details fold or fade away (useCollapseLayout).
-// The card starts collapsed, and then opens as the user last left it.
-export function useIntroRuns(tour: ESpotlightTour) {
+// The card starts collapsed, and then opens as the user last left it. A card
+// that is not collapsible is always the whole card.
+export function useIntroRuns(
+  tour: ESpotlightTour,
+  { collapsible = true }: { collapsible?: boolean } = {},
+) {
   const reduced = usePrefersReducedMotion();
   const { isFirstVisit, tourVisited } = useSpotlight(tour);
   // Read as the card mounts, so marking the demo seen leaves its run be.
@@ -163,10 +167,11 @@ export function useIntroRuns(tour: ESpotlightTour) {
     () => setReplay((previous) => previous + 1),
     [],
   );
-  const collapsed = !useSyncExternalStore(
+  const expanded = useSyncExternalStore(
     subscribeIntroExpanded,
     readIntroExpanded,
   );
+  const collapsed = collapsible && !expanded;
   const [hoveredStep, setHoveredStep] = useState<number | undefined>();
   // In the same update that lets the step go, so the stage goes straight
   // to the start instead of first going on from the step's moment. Not while
@@ -667,10 +672,6 @@ function focusFormField(testID: string) {
 
 const AMOUNT_TEST_ID = 'swap-from-amount-input';
 const AMOUNT_FIELDS: IFormField[] = [{ testID: AMOUNT_TEST_ID, minWidth: 300 }];
-const PAIR_FIELDS: IFormField[] = [
-  { testID: 'swap-from-token-selector' },
-  { testID: 'swap-to-token-selector' },
-];
 const TWAP_PACE_FIELDS: IFormField[] = [
   { testID: 'swap-twap-parts-input', minWidth: 120, parent: true },
 ];
@@ -737,39 +738,6 @@ export function useTwapIntroSteps({
   ];
 }
 
-export function useSwapIntroSteps(): IIntroStep[] {
-  const intl = useIntl();
-  return [
-    {
-      title: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_step_pair__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_step_pair__desc,
-      }),
-      fields: PAIR_FIELDS,
-    },
-    {
-      title: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_step_amount__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_step_amount__desc,
-      }),
-      fields: AMOUNT_FIELDS,
-      focusTestID: AMOUNT_TEST_ID,
-    },
-    {
-      title: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_step_quote__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_provider_intro_step_quote__desc,
-      }),
-    },
-  ];
-}
-
 export interface IIntroFeature {
   icon: IKeyOfIcons;
   title: string;
@@ -809,16 +777,17 @@ export function useTwapFeatures(): IIntroFeature[] {
   ];
 }
 
+// In the order the Swap demo tells them.
 export function useSwapFeatures(): IIntroFeature[] {
   const intl = useIntl();
   return [
     {
-      icon: 'Shield2CheckSolid',
+      icon: 'HandCoinsSolid',
       title: intl.formatMessage({
-        id: ETranslations.swap_provider_panel_feature_mev,
+        id: ETranslations.swap_provider_panel_feature_liquidity,
       }),
       desc: intl.formatMessage({
-        id: ETranslations.swap_provider_panel_feature_mev_desc,
+        id: ETranslations.swap_provider_panel_feature_liquidity_desc,
       }),
     },
     {
@@ -831,12 +800,12 @@ export function useSwapFeatures(): IIntroFeature[] {
       }),
     },
     {
-      icon: 'HandCoinsSolid',
+      icon: 'Shield2CheckSolid',
       title: intl.formatMessage({
-        id: ETranslations.swap_provider_panel_feature_liquidity,
+        id: ETranslations.swap_provider_panel_feature_mev,
       }),
       desc: intl.formatMessage({
-        id: ETranslations.swap_provider_panel_feature_liquidity_desc,
+        id: ETranslations.swap_provider_panel_feature_mev_desc,
       }),
     },
   ];
@@ -920,7 +889,7 @@ export function ReplayButton({
   );
 }
 
-// The card's title, with the toggle across from its first line that
+// A collapsible card's title, with the toggle across from its first line that
 // collapses the card to its demo and expands it again. Its icon shows what a
 // press does: arrows in to collapse, arrows out to expand. It is as faint as
 // the replay button.
@@ -1022,6 +991,7 @@ function StepNumber({ index, active }: { index: number; active: boolean }) {
 // content switches in place at once, with no fade. Inside the card's frame
 // they take the light fill the form's fields have, as the stage does.
 // Collapsed, the cells keep the features' titles alone, a size up.
+// A card with no steps keeps the features, and lights the one its demo is at.
 
 // One of a cell's two contents. Both sit in the same grid area, so the
 // taller one sets the cell's height whichever shows.
@@ -1089,7 +1059,15 @@ function CellContent({
   );
 }
 
-function FeatureLead({ icon }: { icon: IKeyOfIcons }) {
+// A feature's icon on its circle, which turns solid while the demo is at the
+// feature.
+export function FeatureMark({
+  icon,
+  active = false,
+}: {
+  icon: IKeyOfIcons;
+  active?: boolean;
+}) {
   return (
     <Stack
       width="$7"
@@ -1099,7 +1077,15 @@ function FeatureLead({ icon }: { icon: IKeyOfIcons }) {
       justifyContent="center"
       bg="$bgSuccess"
     >
-      <Icon name={icon} size="$4" color="$iconSuccess" />
+      <FadeFill color="$bgSuccessStrong" shown={active} borderRadius="$full" />
+      {/* Positioned, so the icon paints over the fill. */}
+      <Stack position="relative">
+        <Icon
+          name={icon}
+          size="$4"
+          color={active ? '$iconOnColor' : '$iconSuccess'}
+        />
+      </Stack>
     </Stack>
   );
 }
@@ -1138,13 +1124,17 @@ function StepLead({
 export function FeaturesOrSteps({
   features,
   steps,
+  activeFeature,
   hoveredStep,
   settledStep,
   onHoverStep,
   collapsed,
 }: {
   features: IIntroFeature[];
-  steps: IIntroStep[];
+  // Left out when the cells always show the features.
+  steps?: IIntroStep[];
+  // The feature the demo is at, lit while the features show.
+  activeFeature?: number;
   hoveredStep: number | undefined;
   // The step the pointer rests on. Its form fields light up, so sweeping
   // across the row does not flash a ring on each field it passes.
@@ -1154,17 +1144,19 @@ export function FeaturesOrSteps({
   collapsed: boolean;
 }) {
   const cardHovered = useContext(IntroCardHoverContext);
-  const showSteps = cardHovered && !collapsed;
+  const showSteps = !!steps && cardHovered && !collapsed;
   useFormFieldSpotlight(
     showSteps && settledStep !== undefined
-      ? steps[settledStep]?.fields
+      ? steps?.[settledStep]?.fields
       : undefined,
   );
   return (
     <XStack gap="$2">
       {features.map((feature, index) => {
-        const step = steps[index];
-        const active = showSteps && hoveredStep === index;
+        const step = steps?.[index];
+        const active = showSteps
+          ? hoveredStep === index
+          : activeFeature === index;
         const focusTestID = showSteps ? step?.focusTestID : undefined;
         const onPress = focusTestID
           ? () => focusFormField(focusTestID)
@@ -1185,20 +1177,33 @@ export function FeaturesOrSteps({
             onMouseLeave={collapsed ? undefined : () => onHoverStep(undefined)}
             onPress={onPress}
           >
-            {/* The step's tint, while the step is active. */}
+            {/* The tint, while the step or the feature is active. */}
             <FadeFill
               color="$bgSuccessSubdued"
               shown={active}
               borderRadius="$4"
             />
-            {/* Positioned, so the content paints over the fills. */}
-            <div style={{ display: 'grid', position: 'relative' }}>
+            {/* Positioned, so the content paints over the fills. Its column is
+                the cell's width, so a long title is cut short there instead
+                of running into the next cell. */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr)',
+                position: 'relative',
+              }}
+            >
               <CellLayer
                 visible={!showSteps}
                 testID={`swap-intro-feature-${index}`}
               >
                 <CellContent
-                  lead={<FeatureLead icon={feature.icon} />}
+                  lead={
+                    <FeatureMark
+                      icon={feature.icon}
+                      active={!showSteps && active}
+                    />
+                  }
                   title={feature.title}
                   desc={feature.desc}
                   collapsed={collapsed}

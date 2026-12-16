@@ -150,6 +150,24 @@ describe('useIntroRuns', () => {
     expect(result.current.playing).toBe(true);
   });
 
+  it('always shows the whole card when it is not collapsible', () => {
+    jest.useFakeTimers();
+    mockSyncStore.set(EXPANDED_KEY, false);
+    const { result } = renderHook(() =>
+      useIntroRuns(ESpotlightTour.swapProviderIntroDemo, {
+        collapsible: false,
+      }),
+    );
+    expect(result.current.collapsed).toBe(false);
+
+    // Its cells answer the pointer, whatever the TWAP card was left as.
+    act(() => result.current.setHoveredStep(1));
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(result.current.settledStep).toBe(1);
+  });
+
   it('reads the storage once, since desktop reads it over blocking IPC', () => {
     renderHook(() => useIntroRuns(TOUR)).unmount();
     renderHook(() => useIntroRuns(TOUR));

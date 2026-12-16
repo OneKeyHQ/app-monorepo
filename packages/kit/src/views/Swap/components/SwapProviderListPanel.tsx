@@ -61,6 +61,7 @@ import { getSwapRawInputAmount } from '../utils/swapAmountUtils';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  SWAP_PANEL_ALL_ROWS_WEB_STYLE,
 } from '../utils/swapDesktopCardShadow';
 import {
   getSwapQuoteLimitError,
@@ -90,8 +91,21 @@ const SWAP_PROVIDER_PANEL_COMPACT_PROPS = {
   backgroundColor: '$bgApp',
 } as const;
 
-// The intro sets its own height, so the frame neither holds nor caps it.
-const INTRO_FRAME_WEB_STYLE = { maxHeight: 'none' } as const;
+// The desktop columns are a grid; the compact panel shows on native only,
+// outside it. The intro takes the form card's row, so the
+// two are as tall as each other, and nothing caps it there; the list runs
+// past the form through all the rows.
+const INTRO_FRAME_WEB_STYLE = {
+  ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  gridRow: '1',
+  maxHeight: 'none',
+} as const;
+const LIST_FRAME_WEB_STYLE = {
+  ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  ...SWAP_PANEL_ALL_ROWS_WEB_STYLE,
+  // Limit max height to viewport height minus some spacing
+  maxHeight: 'calc(100vh - 200px)',
+} as const;
 
 // Animated wrapper for each provider item
 const AnimatedProviderItem = memo(
@@ -794,6 +808,9 @@ const SwapProviderListPanel = ({
 
   // Before a quote the desktop card explains Swap, in the list's frame.
   const showIntro = !shouldShowContent && !compact;
+  const frameWebStyle = showIntro
+    ? INTRO_FRAME_WEB_STYLE
+    : LIST_FRAME_WEB_STYLE;
 
   return (
     <YStack
@@ -803,12 +820,7 @@ const SwapProviderListPanel = ({
       borderWidth={1}
       borderColor="$borderSubdued"
       elevationAndroid="$1"
-      $platform-web={{
-        ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
-        // Limit max height to viewport height minus some spacing
-        maxHeight: 'calc(100vh - 200px)',
-        ...(showIntro ? INTRO_FRAME_WEB_STYLE : undefined),
-      }}
+      $platform-web={compact ? undefined : frameWebStyle}
       style={compact ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
       {...(compact ? SWAP_PROVIDER_PANEL_COMPACT_PROPS : undefined)}
     >
