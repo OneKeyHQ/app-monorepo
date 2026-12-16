@@ -372,6 +372,10 @@ describe('ServiceDiscovery dApp search', () => {
       TEST_MNEMONIC.split(' ').join('\u200B'),
     ],
     ['private key', TEST_HEX_KEY],
+    [
+      'private key after a long field name and a colon',
+      `${'walletprivatekeyfield'.repeat(5)}:${TEST_HEX_KEY}`,
+    ],
     ['Filecoin exported BLS key', TEST_FILECOIN_BLS_KEY],
   ])('does not send a %s', async (_, keyword) => {
     const getClient = jest.fn();
