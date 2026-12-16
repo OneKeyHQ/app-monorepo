@@ -473,8 +473,3 @@ export function IntroTitle({ lines }: { lines: string[] }) {
     </YStack>
   );
 }
-
-export interface ICaption {
-  title: string;
-  desc: string;
-}

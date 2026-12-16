@@ -1,13 +1,19 @@
-// The TWAP pre-quote card: a made-up price line over time. The order shows
-// first as an order card, whose amount bar cuts mark into equal parts. The
-// parts drop out of the card to their slots along the bottom, and the card
-// goes. Then the time axis and the legend come in, and a cursor runs along
-// the line at an even pace. Shortly before the cursor gets to each part's
-// moment, the part leaves its slot, which stays behind in a lighter gray,
-// and waits on the price line as a gray dot. It turns green when the cursor
-// reaches it: it has filled at the price of its moment, and the average of
-// the filled parts settles. The chart has no price axis: it shows how the
-// order runs, not what price it will get.
+// The TWAP pre-quote card. Its demo runs one order over a made-up price line
+// and follows it through the three features in the cells under it, in their
+// order:
+// - Smaller parts: the order shows first as an order card, whose amount bar
+//   cuts mark into equal parts. The parts drop out of the card to their slots
+//   along the bottom, and the card goes.
+// - Pace: the time axis comes in, and a cursor runs along the line at an even
+//   pace. Shortly before it gets to a part's moment, the part leaves its slot
+//   and waits on the line as a gray dot, which turns green when the cursor
+//   reaches it: it has filled at the price of its moment.
+// - Price protection: the limit comes in as a line, the price climbs over it,
+//   and the last part, which waits there, is skipped instead of filled.
+// Then the limit goes, and the demo ends on the average price of the parts
+// that filled. The cell of the feature the demo is at lights up with it. The
+// chart has no price axis: it shows how the order runs, not what price it
+// will get.
 import { useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -15,26 +21,18 @@ import { useIntl } from 'react-intl';
 
 import { SizableText, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { getSwapTwapTotalDurationSeconds } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 
 import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
 
 import {
-  CollapsibleCaption,
-  FadeSwapText,
-  FeaturesOrSteps,
-  INTRO_MIN_HEIGHT,
-  IntroHeader,
+  FeatureCells,
   ReplayButton,
-  StageNotes,
-  useCollapseLayout,
   useIntroRuns,
   usePrefersReducedMotion,
-  useSettledValue,
   useTwapFeatures,
-  useTwapIntroSteps,
 } from './introParts.web';
 import {
+  IntroTitle,
   PanelRect,
   StageCorner,
   blend,
@@ -44,41 +42,46 @@ import {
   fmt,
   progress,
   runFade,
+  swell,
   useStageColors,
   useStageLoop,
   useStageSize,
   writeAt,
   writeAttr,
   writeOpacity,
-  writeStyle,
 } from './introStage.web';
 
-import type { ICaption, IStageClock } from './introStage.web';
-import type { ITwapPreQuoteIntroProps } from './types';
+import type { IStageClock } from './introStage.web';
+import type { IPreQuoteIntroProps, ITwapOrderShape } from './types';
 
-// More parts than this are drawn as this many; the copy keeps the real count.
+// The card's least height, inside the panel's 1px border.
+const CARD_MIN_H = 478;
+
+// The demo needs a part that fills and one that is skipped. More parts than
+// the most are drawn as that many.
+const MIN_DEMO_PARTS = 2;
 const MAX_DEMO_PARTS = 8;
 
 const PAD_X = 20;
-const STAGE_H = 176;
-const MID_Y = 86;
-const AMP = 28;
-const AXIS_Y = 132;
-const BAR_Y = 140;
+// The stage fills what the card leaves it, and is never shorter than this.
+const STAGE_MIN_H = 176;
+// Measured up from the stage's bottom edge.
+const TICK_UP = 18;
+const BAR_UP = 36;
+const AXIS_UP = 44;
 const BAR_H = 6;
-const BAR_MID = BAR_Y + BAR_H / 2;
-const TICK_Y = 158;
+// The dearest price sits this far from the top, clear of the replay button
+// with its note, and the cheapest this far above the axis.
+const PRICE_TOP = 54;
+const PRICE_BOTTOM_UP = 18;
 // The order: a card above the line the parts will stand on, a title and two
 // rows of a label and a value over its amount bar.
 const CARD_W = 104;
 const CARD_H = 76;
 const CARD_R = 10;
 const CARD_PAD = 12;
-const CARD_TOP = 34;
-const CARD_TEXT_TOP = CARD_TOP + CARD_PAD;
 const AMOUNT_W = CARD_W - CARD_PAD * 2;
 const AMOUNT_H = 10;
-const AMOUNT_MID = CARD_TOP + CARD_H - CARD_PAD - AMOUNT_H / 2;
 // The title, then two rows of a label on the left and a value on the right,
 // from the top of the card's text.
 const CARD_LINE_H = 6;
@@ -106,37 +109,52 @@ const OPEN_HOLD_MS = 120;
 const DROP_MS = 700;
 const CARD_OUT_MS = 360;
 
-// Once the parts have settled, the time axis and the legend fade in, then
-// the cursor, and the run starts.
+// Once the parts have settled, the time axis fades in, then the cursor, and
+// the run starts.
 const FRAME_DELAY_MS = 120;
 const FRAME_IN_MS = 300;
 const CURSOR_IN_MS = 200;
-const SEG_MS = 760;
-// Each part takes this long to fly from its slot up to the price line, then
-// waits there this long for the cursor, and turns green over FILL_MS once the
-// cursor reaches it. The next part lifts off only after that, so a moment
-// just after a fill shows the next part still in its slot: SEG_MS must stay
-// above FLIGHT_MS + WAIT_MS + FILL_MS + 20.
+// The parts that fill share this time, as far as each part's own time allows.
+const PACE_MS = 3000;
+const PART_MIN_MS = 420;
+const PART_MAX_MS = 1100;
+// Each part flies from its slot up to the price line, then waits there for the
+// cursor, and turns green once the cursor reaches it.
 const FLIGHT_MS = 420;
 const WAIT_MS = 100;
 const FILL_MS = 180;
 const DOT_R = 5;
-// The demo rests this long after the last part, once the cursor has gone and
-// the average has settled.
-const REST_AFTER_MS = 800;
+// Price protection: the cursor rests while the limit draws across the chart,
+// then goes on to the last part, where it rests again as the part is skipped.
+const LIMIT_IN_MS = 480;
+const LIMIT_HOLD_MS = 260;
+const CLIMB_MS = 640;
+const SKIP_IN_MS = 260;
+const SKIP_HOLD_MS = 1600;
+// The end: the cursor leaves, the limit goes, and the average draws across.
+const LEAVE_MS = 320;
+const AVERAGE_DELAY_MS = 180;
+const AVERAGE_IN_MS = 640;
+// The demo rests this long after that, once everything has settled.
+const REST_AFTER_MS = 500;
 
-// A made-up market price, 0 where it starts; up is pricier.
-const MARKET = [0, 0.32, -0.12, 0.5, 1, 0.42, -0.38, -0.62, -0.12, 0.22];
-// Two parts read MARKET where the second part is the cheaper one, so price
-// protection would skip the part filled now. They read the same market from
-// its other end, where the second part is the dearer one.
-const MARKET_TWO_PARTS = MARKET.toReversed();
+// A made-up market price, 0 where it starts; up is pricier. The parts that
+// fill run through WAVE, which stays well under LIMIT, and the price then
+// climbs over it at the last part.
+const WAVE = [0, 0.32, -0.1, 0.24, 0.42, 0.05, -0.4, -0.62, -0.25, 0.22];
+const PRICE_HIGH = 1;
+const PRICE_LOW = -0.62;
+const PRICE_END = 0.92;
+const LIMIT = 0.68;
 
-// The made-up market for this many parts. From two parts up, the part price
-// protection skips comes after the first, and the protection line sits above
-// the first part's price.
-function demoMarket(count: number) {
-  return count === 2 ? MARKET_TWO_PARTS : MARKET;
+// The moments of the demo, as the stage reports them. The first three after
+// Before are the places of their features in the cells.
+export enum ETwapDemoPhase {
+  Before = -1,
+  Split = 0,
+  Pace = 1,
+  Protection = 2,
+  Done = 3,
 }
 
 // A smooth curve through evenly spaced values, read at u in [0, 1].
@@ -193,114 +211,169 @@ function useSvgId() {
   return useId().replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-export function layoutChart(width: number, count: number) {
+// The price at the edges and the middle of every part's share of the time.
+function demoMarket(count: number) {
+  const filling = (count - 1) * 2;
+  return [
+    ...Array.from({ length: filling + 1 }, (_, i) =>
+      smoothAt(WAVE, i / filling),
+    ),
+    PRICE_HIGH,
+    PRICE_END,
+  ];
+}
+
+export function layoutChart(width: number, height: number, count: number) {
   const x0 = PAD_X;
   const x1 = width - PAD_X;
   const step = (x1 - x0) / count;
+  const axisY = height - AXIS_UP;
+  const barY = height - BAR_UP;
   const market = demoMarket(count);
-  const priceY = (x: number) =>
-    MID_Y - smoothAt(market, (x - x0) / (x1 - x0)) * AMP;
+  const yOf = (price: number) =>
+    blend(
+      axisY - PRICE_BOTTOM_UP,
+      PRICE_TOP,
+      (price - PRICE_LOW) / (PRICE_HIGH - PRICE_LOW),
+    );
+  const priceY = (x: number) => yOf(smoothAt(market, (x - x0) / (x1 - x0)));
   const parts = Array.from({ length: count }, (_, i) => {
     const x = x0 + step * (i + 0.5);
     return { x, y: priceY(x) };
   });
-  const samples = 64;
+  const samples = 96;
   const curve = Array.from({ length: samples + 1 }, (_, i) => {
     const x = x0 + ((x1 - x0) * i) / samples;
     return `${i === 0 ? 'M' : 'L'} ${fmt(x)} ${fmt(priceY(x))}`;
   }).join(' ');
-  // The dearest part crosses the protection line, drawn halfway between it
-  // and the next dearest.
-  const byPrice = parts
-    .map((part, index) => ({ index, y: part.y }))
-    .toSorted((a, b) => a.y - b.y);
-  const skipIndex = byPrice[0].index;
-  const thresholdY =
-    byPrice.length > 1
-      ? (byPrice[0].y + byPrice[1].y) / 2
-      : byPrice[0].y + AMP * 0.3;
-  const barW = step - Math.min(6, step * 0.12);
+  const skipIndex = count - 1;
+  const filled = parts.slice(0, skipIndex);
+  const cardTop = Math.round((axisY - CARD_H) / 2) + 6;
   return {
     width,
+    height,
     x0,
     x1,
-    step,
+    center: (x0 + x1) / 2,
+    axisY,
+    barY,
+    barMid: barY + BAR_H / 2,
+    tickY: height - TICK_UP,
+    cardTop,
+    amountMid: cardTop + CARD_H - CARD_PAD - AMOUNT_H / 2,
     parts,
     curve,
     priceY,
+    // The last part, whose price is over the limit.
     skipIndex,
-    thresholdY,
-    barW,
+    limitY: yOf(LIMIT),
+    // Where the last part's share of the time starts.
+    climbX: x0 + step * skipIndex,
+    averageY: filled.reduce((sum, part) => sum + part.y, 0) / filled.length,
+    barW: step - Math.min(6, step * 0.12),
   };
 }
 
 type IChartLayout = ReturnType<typeof layoutChart>;
 
-function chartTimeline(count: number) {
+export function twapDemoTimeline(count: number) {
   // The cut before part `index`, from the second part on, comes in.
   const cutStart = (index: number) =>
     CUT_START_MS + (index - 1) * CUT_STAGGER_MS;
   // Then the cuts open, and then the parts drop out to their slots.
-  const openStart = cutStart(Math.max(1, count - 1)) + CUT_IN_MS + CUT_HOLD_MS;
+  const openStart = cutStart(count - 1) + CUT_IN_MS + CUT_HOLD_MS;
   const dropStart = openStart + OPEN_MS + OPEN_HOLD_MS;
   // When a part shows in its slot; its time label comes in then.
   const inSlot = (index: number) => dropStart + DROP_MS * 0.6 + index * 30;
-  // When the parts have settled in their slots.
-  const split = dropStart + DROP_MS;
-  const frameIn = split + FRAME_DELAY_MS;
+  const frameIn = dropStart + DROP_MS + FRAME_DELAY_MS;
   const runStart = frameIn + FRAME_IN_MS + CURSOR_IN_MS;
-  const hit = (index: number) => runStart + (index + 0.5) * SEG_MS;
+  const last = count - 1;
+  const partMs = Math.min(PART_MAX_MS, Math.max(PART_MIN_MS, PACE_MS / last));
+  // The limit comes in where the last part's share of the time starts.
+  const guard = runStart + last * partMs;
+  const climb = guard + LIMIT_IN_MS + LIMIT_HOLD_MS;
+  const skip = climb + CLIMB_MS;
+  // When the cursor reaches a part.
+  const hit = (index: number) =>
+    index === last ? skip : runStart + (index + 0.5) * partMs;
   const lift = (index: number) => hit(index) - WAIT_MS - FLIGHT_MS;
-  // Just after a part has turned green, before the next one lifts off.
-  const afterFill = (index: number) => hit(index) + FILL_MS + 20;
-  const done = runStart + count * SEG_MS;
+  const finish = skip + SKIP_HOLD_MS;
+  const averageIn = finish + AVERAGE_DELAY_MS;
   return {
     cutStart,
     openStart,
     dropStart,
     inSlot,
-    split,
     frameIn,
     runStart,
+    guard,
+    climb,
+    skip,
     hit,
     lift,
-    afterFill,
-    done,
-    rest: done + REST_AFTER_MS,
+    finish,
+    averageIn,
+    rest: averageIn + AVERAGE_IN_MS + REST_AFTER_MS,
   };
 }
 
-type IChartTimeline = ReturnType<typeof chartTimeline>;
+type IChartTimeline = ReturnType<typeof twapDemoTimeline>;
+
+export function twapDemoPhase(t: number, tl: IChartTimeline): ETwapDemoPhase {
+  if (t < CARD_START_MS) {
+    return ETwapDemoPhase.Before;
+  }
+  if (t < tl.frameIn) {
+    return ETwapDemoPhase.Split;
+  }
+  if (t < tl.guard) {
+    return ETwapDemoPhase.Pace;
+  }
+  return t < tl.finish ? ETwapDemoPhase.Protection : ETwapDemoPhase.Done;
+}
+
+// Where the demo rests while the pointer is on a feature's cell: the last
+// moment of the feature, with all of it shown.
+function featureMoment(feature: number | undefined, tl: IChartTimeline) {
+  switch (feature) {
+    case ETwapDemoPhase.Split:
+      return tl.frameIn - 1;
+    case ETwapDemoPhase.Pace:
+      return tl.guard - 1;
+    case ETwapDemoPhase.Protection:
+      return tl.finish - 1;
+    default:
+      return undefined;
+  }
+}
 
 interface IChartNodes {
   content: SVGGElement | null;
   axis: SVGLineElement | null;
-  legend: HTMLDivElement | null;
   reveal: SVGRectElement | null;
   cursor: SVGGElement | null;
   cursorDot: SVGCircleElement | null;
   average: SVGLineElement | null;
   averageNote: HTMLDivElement | null;
-  threshold: SVGLineElement | null;
-  thresholdNote: HTMLDivElement | null;
+  limit: SVGLineElement | null;
+  limitNote: HTMLDivElement | null;
   bracket: SVGPathElement | null;
   bracketNote: HTMLDivElement | null;
-  barsFocus: SVGRectElement | null;
-  guide: SVGLineElement | null;
   // Each part on its way up from its slot, and then its gray dot on the line.
   partDots: Array<SVGRectElement | null>;
   // The green over each dot once its part has filled.
   partFills: Array<SVGCircleElement | null>;
-  pointSkip: Array<SVGCircleElement | null>;
+  // The skipped part's dot, slot and note.
+  skipDot: SVGCircleElement | null;
+  skipSlot: SVGRectElement | null;
+  skipNote: HTMLDivElement | null;
   // Holds barsBase and barsMass, so the order fades in as one shape.
   bars: SVGGElement | null;
   // Every slot, in the lighter gray.
   barsBase: SVGPathElement | null;
   // The amount still in its slots, over them.
   barsMass: SVGPathElement | null;
-  barSkip: Array<SVGRectElement | null>;
   ticks: Array<HTMLDivElement | null>;
-  skipNote: HTMLDivElement | null;
   // The order card around its amount bar, and the cut across the bar before
   // each part after the first.
   card: SVGGElement | null;
@@ -311,27 +384,24 @@ function createChartNodes(): IChartNodes {
   return {
     content: null,
     axis: null,
-    legend: null,
     reveal: null,
     cursor: null,
     cursorDot: null,
     average: null,
     averageNote: null,
-    threshold: null,
-    thresholdNote: null,
+    limit: null,
+    limitNote: null,
     bracket: null,
     bracketNote: null,
-    barsFocus: null,
-    guide: null,
     partDots: [],
     partFills: [],
-    pointSkip: [],
+    skipDot: null,
+    skipSlot: null,
+    skipNote: null,
     bars: null,
     barsBase: null,
     barsMass: null,
-    barSkip: [],
     ticks: [],
-    skipNote: null,
     card: null,
     cuts: [],
   };
@@ -342,8 +412,6 @@ interface IChartScene {
   layout: IChartLayout;
   timeline: IChartTimeline;
   count: number;
-  hoveredPart: number | undefined;
-  reduced: boolean;
 }
 
 // With many parts only the first two and the last are labelled.
@@ -357,8 +425,7 @@ const tickShownFor = (count: number) => (index: number) =>
 // grays are translucent and would darken wherever two shapes overlapped.
 function drawOrder(scene: IChartScene, t: number) {
   const { nodes, layout, timeline: tl, count } = scene;
-  const { x0, x1, parts } = layout;
-  const center = (x0 + x1) / 2;
+  const { parts, center, amountMid, barMid } = layout;
   const shown = easeInOutCubic(progress(t, CARD_START_MS, CARD_IN_MS));
   const cutW = AMOUNT_W / count;
   const amountLeft = center - AMOUNT_W / 2;
@@ -377,7 +444,7 @@ function drawOrder(scene: IChartScene, t: number) {
     // The amount bar, whole until the cuts open.
     barsPath = roundedRectPath(
       amountLeft,
-      AMOUNT_MID - AMOUNT_H / 2,
+      amountMid - AMOUNT_H / 2,
       AMOUNT_W,
       AMOUNT_H,
       AMOUNT_H / 2,
@@ -392,7 +459,7 @@ function drawOrder(scene: IChartScene, t: number) {
       );
       const width = blend(cutW, layout.barW, across);
       const height = blend(AMOUNT_H, BAR_H, down);
-      const mid = blend(AMOUNT_MID, BAR_MID, down);
+      const mid = blend(amountMid, barMid, down);
       // The bar's two ends stay round; the cuts round off as they open.
       const end = height / 2;
       const cut = end * Math.max(0.4 * opened, across);
@@ -436,10 +503,35 @@ function drawOrder(scene: IChartScene, t: number) {
   });
 }
 
+// Where the cursor is: at an even pace through the parts that fill, then at
+// rest while the limit comes in, up to the last part, and off to the end.
+function cursorAt(t: number, layout: IChartLayout, tl: IChartTimeline) {
+  const lastX = layout.parts[layout.skipIndex].x;
+  if (t < tl.climb) {
+    return blend(
+      layout.x0,
+      layout.climbX,
+      progress(t, tl.runStart, tl.guard - tl.runStart),
+    );
+  }
+  if (t < tl.finish) {
+    return blend(
+      layout.climbX,
+      lastX,
+      easeInOutCubic(progress(t, tl.climb, CLIMB_MS)),
+    );
+  }
+  return blend(
+    lastX,
+    layout.x1,
+    easeOutCubic(progress(t, tl.finish, LEAVE_MS)),
+  );
+}
+
 function drawChart(scene: IChartScene, clock: IStageClock): number {
   const { nodes, layout, timeline: tl, count } = scene;
   const { t, amounts } = clock;
-  const { x0, x1, parts } = layout;
+  const { x0, x1, parts, barMid, skipIndex } = layout;
   const tickShown = tickShownFor(count);
   writeOpacity(nodes.content, runFade(t));
 
@@ -451,43 +543,35 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
     );
   }
 
-  // The time axis and the legend stay out of the split and come in after it.
-  const framed = progress(t, tl.frameIn, FRAME_IN_MS);
-  writeOpacity(nodes.axis, framed);
-  // The legend sits over the SVG, so it fades along with the drawing.
-  writeOpacity(nodes.legend, framed * runFade(t));
+  // The time axis stays out of the split and comes in after it.
+  writeOpacity(nodes.axis, progress(t, tl.frameIn, FRAME_IN_MS));
 
-  // Time runs left to right at an even pace; the price is only known up to
-  // now, so the line draws behind the cursor.
-  const cursorX = blend(
-    x0,
-    x1,
-    progress(t, tl.runStart, tl.done - tl.runStart),
-  );
+  // Time runs left to right; the price is only known up to now, so the line
+  // draws behind the cursor.
+  const cursorX = cursorAt(t, layout, tl);
   writeAttr(nodes.reveal, 'width', fmt(Math.max(0, cursorX - x0)));
   writeAt(nodes.cursor, cursorX, 0);
   writeOpacity(
     nodes.cursor,
     progress(t, tl.runStart - CURSOR_IN_MS, CURSOR_IN_MS) *
-      (1 - progress(t, tl.done, 300)),
+      (1 - progress(t, tl.finish, LEAVE_MS)),
   );
   writeAttr(nodes.cursorDot, 'cy', fmt(layout.priceY(cursorX)));
 
-  const skip = amounts.skip ?? 0;
-  let weightSum = 0;
-  let weighted = 0;
+  // The average draws across from the left, and each dot that counts in it
+  // swells as it passes.
+  const averaged = easeInOutCubic(progress(t, tl.averageIn, AVERAGE_IN_MS));
+  const skipped = progress(t, tl.skip, SKIP_IN_MS);
   for (let i = 0; i < count; i += 1) {
-    const skipped = i === layout.skipIndex ? skip : 0;
     // The part leaves its slot, draws in to a dot on the way up, and lands
     // on the line a moment before the cursor gets there. A ring in the
     // panel's color grows around it as it goes. It waits there in gray, and
     // turns green when the cursor reaches it.
-    const gone = t >= tl.lift(i);
     const flight = progress(t, tl.lift(i), FLIGHT_MS);
     const dotted = easeInOutCubic(clamp01(flight / 0.6));
     const width = blend(layout.barW, DOT_R * 2, dotted);
     const height = blend(BAR_H, DOT_R * 2, dotted);
-    const cy = blend(BAR_MID, parts[i].y, easeOutCubic(flight));
+    const cy = blend(barMid, parts[i].y, easeOutCubic(flight));
     const partDot = nodes.partDots[i];
     writeAttr(partDot, 'x', fmt(parts[i].x - width / 2));
     writeAttr(partDot, 'y', fmt(cy - height / 2));
@@ -495,59 +579,55 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
     writeAttr(partDot, 'height', fmt(height));
     writeAttr(partDot, 'rx', fmt(height / 2));
     writeAttr(partDot, 'stroke-width', fmt(2 * dotted));
-    writeOpacity(partDot, gone ? 1 - skipped : 0);
-    // The gray gives way as the green comes in, so a filled dot is the same
-    // green as the legend's: both are translucent.
-    const filled = progress(t, tl.hit(i), FILL_MS);
-    writeAttr(partDot, 'fill-opacity', fmt(1 - filled));
-    writeOpacity(nodes.partFills[i], filled * (1 - skipped));
-    const landed = t >= tl.hit(i) ? 1 : 0;
-    writeOpacity(nodes.pointSkip[i], landed * skipped);
-    writeOpacity(nodes.barSkip[i], skipped);
-    const weight = filled * (1 - skipped);
-    weightSum += weight;
-    weighted += weight * parts[i].y;
+    writeOpacity(partDot, t >= tl.lift(i) ? 1 : 0);
+    // The gray gives way as the green comes in: both are translucent.
+    const landed = i === skipIndex ? skipped : progress(t, tl.hit(i), FILL_MS);
+    writeAttr(partDot, 'fill-opacity', fmt(1 - landed));
+    if (i !== skipIndex) {
+      const passed = tl.averageIn + AVERAGE_IN_MS * 0.8 * (i / count);
+      writeOpacity(nodes.partFills[i], landed);
+      writeAttr(
+        nodes.partFills[i],
+        'r',
+        fmt(DOT_R + 2.5 * swell(progress(t, passed, 420))),
+      );
+    }
   }
 
-  // The average of what has filled, eased so it settles rather than jumps.
-  // With reduced motion it moves straight there, as the clock does.
-  const target = weightSum > 0 ? weighted / weightSum : parts[0].y;
-  const previous = amounts.averageY ?? target;
-  const averageY = scene.reduced
-    ? target
-    : previous + (target - previous) * 0.16;
-  amounts.averageY = averageY;
-  const averageIn = progress(t, tl.hit(0), 300);
-  writeAttr(nodes.average, 'y1', fmt(averageY));
-  writeAttr(nodes.average, 'y2', fmt(averageY));
-  writeOpacity(nodes.average, averageIn);
-  writeStyle(nodes.averageNote, 'top', `${fmt(averageY - 10)}px`);
-  writeOpacity(nodes.averageNote, averageIn);
+  // The limit draws across from the left, and goes once the part it stopped
+  // has been shown.
+  const limited = easeInOutCubic(progress(t, tl.guard, LIMIT_IN_MS));
+  const released = 1 - progress(t, tl.finish, LEAVE_MS);
+  writeAttr(nodes.limit, 'x2', fmt(blend(x0, x1, limited)));
+  writeOpacity(nodes.limit, limited > 0 ? released : 0);
+  writeOpacity(nodes.limitNote, progress(t, tl.guard + 120, 300) * released);
 
-  writeOpacity(nodes.threshold, skip);
-  writeOpacity(nodes.thresholdNote, skip);
-  writeOpacity(nodes.skipNote, skip);
+  // The part over it turns into an empty dot, as its slot does: it has not
+  // traded.
+  writeOpacity(nodes.skipDot, skipped);
+  writeAttr(
+    nodes.skipDot,
+    'r',
+    fmt(DOT_R - 0.5 + 4 * swell(progress(t, tl.skip, SKIP_IN_MS * 2))),
+  );
+  writeOpacity(nodes.skipSlot, skipped);
+  writeOpacity(nodes.skipNote, skipped);
+
+  writeAttr(nodes.average, 'x2', fmt(blend(x0, x1, averaged)));
+  writeOpacity(nodes.average, averaged > 0 ? 1 : 0);
+  writeOpacity(
+    nodes.averageNote,
+    progress(t, tl.averageIn + AVERAGE_IN_MS * 0.6, 260),
+  );
+
   writeOpacity(nodes.bracket, amounts.bracket ?? 0);
   writeOpacity(nodes.bracketNote, amounts.bracket ?? 0);
-  writeOpacity(nodes.barsFocus, amounts.focus ?? 0);
-
-  const hovered = scene.hoveredPart;
-  writeOpacity(nodes.guide, amounts.hover ?? 0);
-  if (hovered !== undefined && hovered < count) {
-    writeAttr(nodes.guide, 'x1', fmt(parts[hovered].x));
-    writeAttr(nodes.guide, 'x2', fmt(parts[hovered].x));
-  }
-
-  if (t < tl.runStart) {
-    return 0;
-  }
-  return t < tl.done ? 1 : 2;
+  return twapDemoPhase(t, tl);
 }
 
-// A small label over the stage. With a ref the frame loop fades it, so it
-// starts hidden. Like the chart under it, it is kept from screen readers,
-// which only fading would not do: the caption under the stage says what the
-// moment shows.
+// A small label over the stage. The frame loop fades it, so it starts
+// hidden. Like the chart under it, it is kept from screen readers,
+// which only fading would not do: the cells under the stage say what it shows.
 function StageNote({
   noteRef,
   x,
@@ -555,7 +635,7 @@ function StageNote({
   align = 'center',
   children,
 }: {
-  noteRef?: (el: HTMLDivElement | null) => void;
+  noteRef: (el: HTMLDivElement | null) => void;
   x: number;
   y: number;
   align?: 'left' | 'center' | 'right';
@@ -577,7 +657,7 @@ function StageNote({
         top: y,
         width: 'max-content',
         transform: `translate(${shift}, -50%)`,
-        opacity: noteRef ? 0 : 1,
+        opacity: 0,
         pointerEvents: 'none',
         whiteSpace: 'nowrap',
       }}
@@ -587,11 +667,8 @@ function StageNote({
   );
 }
 
-type INoteTone = 'subdued' | 'default' | 'success' | 'caution';
-
 const NOTE_COLORS = {
   subdued: '$textSubdued',
-  default: '$text',
   success: '$textSuccess',
   caution: '$textCaution',
 } as const;
@@ -601,7 +678,7 @@ function NoteText({
   tone = 'subdued',
 }: {
   children: ReactNode;
-  tone?: INoteTone;
+  tone?: keyof typeof NOTE_COLORS;
 }) {
   return (
     <SizableText size="$bodyXsMedium" color={NOTE_COLORS[tone]}>
@@ -610,199 +687,122 @@ function NoteText({
   );
 }
 
-function LegendItem({
-  mark,
-  color,
-  children,
-}: {
-  mark: 'dot' | 'line';
-  color: string;
-  children: ReactNode;
-}) {
-  return (
-    // Kept from screen readers, as the chart marks it names are.
-    <div aria-hidden style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-      <svg width={14} height={10} aria-hidden>
-        {mark === 'dot' ? (
-          <circle cx={7} cy={5} r={3.5} style={{ fill: color }} />
-        ) : (
-          <line
-            x1={1}
-            x2={13}
-            y1={5}
-            y2={5}
-            strokeWidth={2}
-            strokeLinecap="round"
-            style={{ stroke: color }}
-          />
-        )}
-      </svg>
-      <NoteText>{children}</NoteText>
-    </div>
-  );
+interface IStageTexts {
+  interval: string;
+  skip: string;
+  average: string;
+  limit: string;
+  tick: (index: number) => string;
 }
 
-// One caption under the chart: what the moment shows, and a detail.
-function ChartCaption({ caption }: { caption: ICaption }) {
-  return (
-    <YStack gap="$0.5">
-      <FadeSwapText size="$headingSm" text={caption.title} />
-      <FadeSwapText size="$bodySm" color="$textSubdued" text={caption.desc} />
-    </YStack>
-  );
-}
-
-function usePartTexts(intervalSeconds: number) {
+function useStageTexts({
+  intervalSeconds,
+  priceProtectionPercent,
+}: ITwapOrderShape): IStageTexts {
   const intl = useIntl();
   return useMemo(
     () => ({
-      title: (index: number) =>
-        intl.formatMessage(
-          { id: ETranslations.swap_twap_part_number__title },
-          { number: index + 1 },
-        ),
-      when: (index: number) =>
-        index === 0
-          ? intl.formatMessage({
-              id: ETranslations.swap_twap_right_after_setup__desc,
-            })
-          : `+${formatTwapDuration(intl, intervalSeconds * index)}`,
+      interval: `${intl.formatMessage({
+        id: ETranslations.swap_twap_every__title,
+      })} ${formatTwapDuration(intl, intervalSeconds)}`,
+      skip: intl.formatMessage({ id: ETranslations.label_skipped }),
+      average: intl.formatMessage({
+        id: ETranslations.swap_twap_avg_price__title,
+      }),
+      limit: intl.formatMessage(
+        { id: ETranslations.swap_twap_intro_threshold__desc },
+        { percent: priceProtectionPercent },
+      ),
       tick: (index: number) =>
         index === 0
           ? intl.formatMessage({ id: ETranslations.swap_twap_intro_now__title })
           : `+${formatTwapDuration(intl, intervalSeconds * index)}`,
     }),
-    [intl, intervalSeconds],
-  );
-}
-
-interface IStageTexts {
-  interval: string;
-  skip: string;
-  average: string;
-  threshold: string;
-  tick: (index: number) => string;
-}
-
-function useStageTexts(
-  intervalSeconds: number,
-  priceProtectionPercent: number,
-): IStageTexts {
-  const intl = useIntl();
-  const partTexts = usePartTexts(intervalSeconds);
-  const intervalText = formatTwapDuration(intl, intervalSeconds);
-  return useMemo(
-    () => ({
-      interval: `${intl.formatMessage({
-        id: ETranslations.swap_twap_every__title,
-      })} ${intervalText}`,
-      skip: intl.formatMessage({ id: ETranslations.label_skipped }),
-      average: intl.formatMessage({
-        id: ETranslations.swap_twap_avg_price__title,
-      }),
-      threshold: intl.formatMessage(
-        { id: ETranslations.swap_twap_intro_threshold__desc },
-        { percent: priceProtectionPercent },
-      ),
-      tick: partTexts.tick,
-    }),
-    [intl, intervalText, partTexts, priceProtectionPercent],
+    [intl, intervalSeconds, priceProtectionPercent],
   );
 }
 
 function ChartStage({
   autoPlay,
   numberOfParts,
-  pinnedStep,
-  hoveredPart,
-  onHoverPart,
+  pinnedFeature,
   onPhase,
   onRunEnd,
   replay,
   onReplay,
-  collapsed,
   texts,
-  legend,
 }: {
   autoPlay: boolean;
   numberOfParts: number;
-  pinnedStep: number | undefined;
-  hoveredPart: number | undefined;
-  onHoverPart: (index: number | undefined) => void;
+  pinnedFeature: number | undefined;
   onPhase: (phase: number) => void;
   onRunEnd: (run: number) => void;
   replay: number;
   onReplay: () => void;
-  collapsed: boolean;
   texts: IStageTexts;
-  legend: ReactNode;
 }) {
   const colors = useStageColors();
   const reduced = usePrefersReducedMotion();
   const uid = useSvgId();
-  const { host, setHost, width } = useStageSize();
-  const count = Math.max(1, Math.min(numberOfParts, MAX_DEMO_PARTS));
-  const layout = useMemo(
-    () => (width > 0 ? layoutChart(width, count) : undefined),
-    [width, count],
+  const { host, setHost, width, height } = useStageSize();
+  const count = Math.max(
+    MIN_DEMO_PARTS,
+    Math.min(numberOfParts, MAX_DEMO_PARTS),
   );
-  const timeline = useMemo(() => chartTimeline(count), [count]);
+  const layout = useMemo(
+    () =>
+      width > 0 && height > 0 ? layoutChart(width, height, count) : undefined,
+    [width, height, count],
+  );
+  const timeline = useMemo(() => twapDemoTimeline(count), [count]);
   const [nodes] = useState(createChartNodes);
-
-  let pinTarget: number | undefined;
-  if (hoveredPart !== undefined && hoveredPart < count) {
-    pinTarget = timeline.afterFill(hoveredPart);
-  } else if (pinnedStep === 0) {
-    // The parts just split, before the chart comes in.
-    pinTarget = timeline.frameIn;
-  } else if (pinnedStep === 1) {
-    pinTarget = timeline.afterFill(Math.min(1, count - 1));
-  } else if (pinnedStep === 2) {
-    pinTarget = timeline.rest;
-  }
 
   useStageLoop<IChartScene>(
     {
-      scene: layout
-        ? { nodes, layout, timeline, count, hoveredPart, reduced }
-        : undefined,
+      scene: layout ? { nodes, layout, timeline, count } : undefined,
       autoPlay,
       host,
-      pinTarget,
+      pinTarget: featureMoment(pinnedFeature, timeline),
       restT: timeline.rest,
       reduced,
       replay,
       onPhase,
       onRunEnd,
-      goals: {
-        focus: pinnedStep === 0 ? 1 : 0,
-        bracket: pinnedStep === 1 && count > 1 ? 1 : 0,
-        skip: pinnedStep === 2 && count > 1 ? 1 : 0,
-        hover: hoveredPart === undefined ? 0 : 1,
-      },
+      // The time between two parts, while the pointer is on the pace.
+      goals: { bracket: pinnedFeature === ETwapDemoPhase.Pace ? 1 : 0 },
     },
     drawChart,
   );
 
-  const guideTop = MID_Y - AMP - 14;
-  const center = layout ? (layout.x0 + layout.x1) / 2 : 0;
   const cutW = AMOUNT_W / count;
+  const skipPart = layout?.parts[layout.skipIndex];
 
   return (
     <div
       ref={setHost}
-      onMouseLeave={() => onHoverPart(undefined)}
-      style={{ position: 'relative', width: '100%', height: STAGE_H }}
+      data-testid="swap-intro-chart-stage"
+      style={{
+        position: 'relative',
+        width: '100%',
+        flex: '1 1 auto',
+        minHeight: STAGE_MIN_H,
+      }}
     >
-      {layout ? (
+      {layout && skipPart ? (
+        // Out of the flow, so the drawing never holds the stage at the height
+        // it was drawn for.
         <svg
           width={layout.width}
-          height={STAGE_H}
-          viewBox={`0 0 ${layout.width} ${STAGE_H}`}
-          style={{ display: 'block' }}
+          height={layout.height}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          style={{ display: 'block', position: 'absolute', left: 0, top: 0 }}
           aria-hidden
         >
-          <PanelRect width={layout.width} height={STAGE_H} colors={colors} />
+          <PanelRect
+            width={layout.width}
+            height={layout.height}
+            colors={colors}
+          />
           <defs>
             <clipPath id={`${uid}-reveal`}>
               <rect
@@ -811,7 +811,7 @@ function ChartStage({
                 }}
                 x={layout.x0}
                 y={0}
-                height={STAGE_H}
+                height={layout.height}
               />
             </clipPath>
           </defs>
@@ -827,34 +827,23 @@ function ChartStage({
               }}
               x1={layout.x0}
               x2={layout.x1}
-              y1={AXIS_Y}
-              y2={AXIS_Y}
+              y1={layout.axisY}
+              y2={layout.axisY}
               strokeWidth={1}
               opacity={0}
               style={{ stroke: colors.line }}
             />
             <line
               ref={(el) => {
-                nodes.threshold = el;
+                nodes.limit = el;
               }}
               x1={layout.x0}
-              x2={layout.x1}
-              y1={layout.thresholdY}
-              y2={layout.thresholdY}
+              y1={layout.limitY}
+              y2={layout.limitY}
               strokeWidth={1.5}
               strokeDasharray="5 4"
               opacity={0}
               style={{ stroke: colors.caution }}
-            />
-            <line
-              ref={(el) => {
-                nodes.guide = el;
-              }}
-              y1={guideTop}
-              y2={AXIS_Y}
-              strokeWidth={1}
-              opacity={0}
-              style={{ stroke: colors.lineStrong }}
             />
             <path
               d={layout.curve}
@@ -870,7 +859,8 @@ function ChartStage({
                 nodes.average = el;
               }}
               x1={layout.x0}
-              x2={layout.x1}
+              y1={layout.averageY}
+              y2={layout.averageY}
               strokeWidth={2}
               strokeDasharray="4 4"
               strokeLinecap="round"
@@ -886,8 +876,8 @@ function ChartStage({
               <line
                 x1={0}
                 x2={0}
-                y1={guideTop}
-                y2={AXIS_Y}
+                y1={PRICE_TOP - 10}
+                y2={layout.axisY}
                 strokeWidth={1}
                 strokeDasharray="2 3"
                 style={{ stroke: colors.lineStrong }}
@@ -929,8 +919,8 @@ function ChartStage({
               opacity={0}
             >
               <rect
-                x={center - CARD_W / 2 + 0.75}
-                y={CARD_TOP + 0.75}
+                x={layout.center - CARD_W / 2 + 0.75}
+                y={layout.cardTop + 0.75}
                 width={CARD_W - 1.5}
                 height={CARD_H - 1.5}
                 rx={CARD_R}
@@ -943,10 +933,10 @@ function ChartStage({
                   key={`${line.side}-${line.top}`}
                   x={
                     line.side === 'left'
-                      ? center - CARD_W / 2 + CARD_PAD
-                      : center + CARD_W / 2 - CARD_PAD - line.width
+                      ? layout.center - CARD_W / 2 + CARD_PAD
+                      : layout.center + CARD_W / 2 - CARD_PAD - line.width
                   }
-                  y={CARD_TEXT_TOP + line.top}
+                  y={layout.cardTop + CARD_PAD + line.top}
                   width={line.width}
                   height={CARD_LINE_H}
                   rx={CARD_LINE_H / 2}
@@ -957,9 +947,9 @@ function ChartStage({
               ))}
             </g>
             {layout.parts.slice(1).map((_, index) => {
-              const x = center - AMOUNT_W / 2 + cutW * (index + 1);
-              const top = AMOUNT_MID - AMOUNT_H / 2;
-              const bottom = AMOUNT_MID + AMOUNT_H / 2;
+              const x = layout.center - AMOUNT_W / 2 + cutW * (index + 1);
+              const top = layout.amountMid - AMOUNT_H / 2;
+              const bottom = layout.amountMid + AMOUNT_H / 2;
               return (
                 <g
                   key={`cut-${index}`}
@@ -997,22 +987,22 @@ function ChartStage({
                 </g>
               );
             })}
+            <rect
+              ref={(el) => {
+                nodes.skipSlot = el;
+              }}
+              x={skipPart.x - layout.barW / 2 + 0.75}
+              y={layout.barY + 0.75}
+              width={layout.barW - 1.5}
+              height={BAR_H - 1.5}
+              rx={(BAR_H - 1.5) / 2}
+              strokeWidth={1.5}
+              strokeDasharray="3 2"
+              opacity={0}
+              style={{ fill: colors.panel, stroke: colors.caution }}
+            />
             {layout.parts.map((part, index) => (
               <g key={index}>
-                <rect
-                  ref={(el) => {
-                    nodes.barSkip[index] = el;
-                  }}
-                  x={part.x - layout.barW / 2 + 0.75}
-                  y={BAR_Y + 0.75}
-                  width={layout.barW - 1.5}
-                  height={BAR_H - 1.5}
-                  rx={(BAR_H - 1.5) / 2}
-                  strokeWidth={1.5}
-                  strokeDasharray="3 2"
-                  opacity={0}
-                  style={{ fill: colors.panel, stroke: colors.caution }}
-                />
                 <rect
                   ref={(el) => {
                     nodes.partDots[index] = el;
@@ -1020,157 +1010,105 @@ function ChartStage({
                   opacity={0}
                   style={{ fill: colors.lineStrong, stroke: colors.panel }}
                 />
-                <circle
-                  ref={(el) => {
-                    nodes.partFills[index] = el;
-                  }}
-                  cx={part.x}
-                  cy={part.y}
-                  r={DOT_R}
-                  strokeWidth={2}
-                  opacity={0}
-                  style={{ fill: colors.success, stroke: colors.panel }}
-                />
-                <circle
-                  ref={(el) => {
-                    nodes.pointSkip[index] = el;
-                  }}
-                  cx={part.x}
-                  cy={part.y}
-                  r={DOT_R - 0.5}
-                  strokeWidth={1.5}
-                  strokeDasharray="2 2"
-                  opacity={0}
-                  style={{ fill: colors.panel, stroke: colors.caution }}
-                />
+                {index === layout.skipIndex ? (
+                  <circle
+                    ref={(el) => {
+                      nodes.skipDot = el;
+                    }}
+                    cx={part.x}
+                    cy={part.y}
+                    strokeWidth={1.5}
+                    strokeDasharray="2 2"
+                    opacity={0}
+                    style={{ fill: colors.panel, stroke: colors.caution }}
+                  />
+                ) : (
+                  <circle
+                    ref={(el) => {
+                      nodes.partFills[index] = el;
+                    }}
+                    cx={part.x}
+                    cy={part.y}
+                    strokeWidth={2}
+                    opacity={0}
+                    style={{ fill: colors.success, stroke: colors.panel }}
+                  />
+                )}
               </g>
             ))}
-            <rect
+            <path
               ref={(el) => {
-                nodes.barsFocus = el;
+                nodes.bracket = el;
               }}
-              x={layout.parts[0].x - layout.barW / 2 - 5}
-              y={BAR_Y - 5}
-              width={
-                layout.parts[count - 1].x - layout.parts[0].x + layout.barW + 10
-              }
-              height={BAR_H + 10}
-              rx={8}
+              d={`M ${fmt(layout.parts[0].x)} ${layout.axisY - 5} V ${
+                layout.axisY
+              } H ${fmt(layout.parts[1].x)} V ${layout.axisY - 5}`}
               fill="none"
-              strokeWidth={1.5}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
               opacity={0}
               style={{ stroke: colors.success }}
             />
-            {count > 1 ? (
-              <path
-                ref={(el) => {
-                  nodes.bracket = el;
-                }}
-                d={`M ${fmt(layout.parts[0].x)} ${AXIS_Y - 5} V ${AXIS_Y} H ${fmt(
-                  layout.parts[1].x,
-                )} V ${AXIS_Y - 5}`}
-                fill="none"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                opacity={0}
-                style={{ stroke: colors.success }}
-              />
-            ) : null}
           </g>
-          {layout.parts.map((part, index) => (
-            <rect
-              key={`band-${index}`}
-              data-testid={`swap-intro-chart-part-${index}`}
-              x={part.x - layout.step / 2}
-              y={guideTop - 2}
-              width={layout.step}
-              height={BAR_Y + BAR_H - guideTop + 2}
-              fill="transparent"
-              onMouseEnter={() => onHoverPart(index)}
-              onMouseLeave={() => onHoverPart(undefined)}
-            />
-          ))}
         </svg>
       ) : null}
-      {/* Collapsed, the notes and the legend fade away and leave the
-          drawing alone. */}
-      <StageNotes collapsed={collapsed}>
-        {layout ? (
-          <>
-            {layout.parts.map((part, index) => (
-              <StageNote
-                key={`tick-${index}`}
-                noteRef={(el) => {
-                  nodes.ticks[index] = el;
-                }}
-                x={part.x}
-                y={TICK_Y}
-              >
-                <NoteText tone={hoveredPart === index ? 'default' : 'subdued'}>
-                  {texts.tick(index)}
-                </NoteText>
-              </StageNote>
-            ))}
+      {layout && skipPart ? (
+        <>
+          {layout.parts.map((part, index) => (
             <StageNote
+              key={`tick-${index}`}
               noteRef={(el) => {
-                nodes.averageNote = el;
+                nodes.ticks[index] = el;
               }}
-              x={layout.x1}
-              y={0}
-              align="right"
+              x={part.x}
+              y={layout.tickY}
             >
-              <NoteText tone="success">{texts.average}</NoteText>
+              <NoteText>{texts.tick(index)}</NoteText>
             </StageNote>
-            <StageNote
-              noteRef={(el) => {
-                nodes.thresholdNote = el;
-              }}
-              x={layout.x0 + 2}
-              y={layout.thresholdY - 10}
-              align="left"
-            >
-              <NoteText tone="caution">{texts.threshold}</NoteText>
-            </StageNote>
-            <StageNote
-              noteRef={(el) => {
-                nodes.skipNote = el;
-              }}
-              x={layout.parts[layout.skipIndex].x}
-              y={layout.parts[layout.skipIndex].y - 15}
-            >
-              <NoteText tone="caution">{texts.skip}</NoteText>
-            </StageNote>
-            {count > 1 ? (
-              <StageNote
-                noteRef={(el) => {
-                  nodes.bracketNote = el;
-                }}
-                x={(layout.parts[0].x + layout.parts[1].x) / 2}
-                y={AXIS_Y - 12}
-              >
-                <NoteText tone="success">{texts.interval}</NoteText>
-              </StageNote>
-            ) : null}
-          </>
-        ) : null}
-        {/* The legend's first mark starts where the chart does, and the row
-          lines up with the replay button across the top. */}
-        <StageCorner
-          side="left"
-          top={13}
-          inset={PAD_X - 1}
-          cornerRef={(el) => {
-            nodes.legend = el;
-          }}
-        >
-          {legend}
-        </StageCorner>
-      </StageNotes>
+          ))}
+          <StageNote
+            noteRef={(el) => {
+              nodes.averageNote = el;
+            }}
+            x={layout.x1}
+            y={layout.averageY - 10}
+            align="right"
+          >
+            <NoteText tone="success">{texts.average}</NoteText>
+          </StageNote>
+          <StageNote
+            noteRef={(el) => {
+              nodes.limitNote = el;
+            }}
+            x={layout.x0 + 2}
+            y={layout.limitY - 10}
+            align="left"
+          >
+            <NoteText tone="caution">{texts.limit}</NoteText>
+          </StageNote>
+          <StageNote
+            noteRef={(el) => {
+              nodes.skipNote = el;
+            }}
+            x={skipPart.x}
+            y={skipPart.y - 15}
+          >
+            <NoteText tone="caution">{texts.skip}</NoteText>
+          </StageNote>
+          <StageNote
+            noteRef={(el) => {
+              nodes.bracketNote = el;
+            }}
+            x={(layout.parts[0].x + layout.parts[1].x) / 2}
+            y={layout.axisY - 12}
+          >
+            <NoteText tone="success">{texts.interval}</NoteText>
+          </StageNote>
+        </>
+      ) : null}
       <StageCorner side="right">
-        {reduced ? null : (
-          <ReplayButton onPress={onReplay} hidden={collapsed} />
-        )}
+        {reduced ? null : <ReplayButton onPress={onReplay} />}
       </StageCorner>
     </div>
   );
@@ -1178,141 +1116,31 @@ function ChartStage({
 
 export function TwapChartIntro({
   autoPlay: playsFirst,
-  intervalSeconds,
-  numberOfParts,
-  priceProtectionPercent,
-}: ITwapPreQuoteIntroProps) {
+  ...order
+}: IPreQuoteIntroProps & ITwapOrderShape) {
   const intl = useIntl();
-  const colors = useStageColors();
-  const [pointedPart, setPointedPart] = useState<number | undefined>();
   const {
     autoPlay,
     replay,
     playAgain,
     onRunEnd,
-    playing,
-    hoveredStep,
-    setHoveredStep,
-    settledStep,
-    collapsed,
-    toggleCollapsed,
-  } = useIntroRuns({
-    autoPlay: playsFirst,
-    held: pointedPart !== undefined,
-  });
-  // Inside the panel's 1px border, so the panel is as tall as the Swap one.
-  const { middleRef, cardProps } = useCollapseLayout(
-    collapsed,
-    INTRO_MIN_HEIGHT - 2,
-  );
-  const settledPart = useSettledValue(pointedPart, 90);
-  // A part pointed at while the demo plays counts once the run has ended.
-  const hoveredPart = playing || collapsed ? undefined : settledPart;
-  const [phase, setPhase] = useState(0);
-  const steps = useTwapIntroSteps({
-    intervalSeconds,
-    numberOfParts,
-    priceProtectionPercent,
-  });
+    hoveredFeature,
+    setHoveredFeature,
+    settledFeature,
+  } = useIntroRuns(playsFirst);
+  const [phase, setPhase] = useState<number>(ETwapDemoPhase.Before);
   const features = useTwapFeatures();
-  const partTexts = usePartTexts(intervalSeconds);
-  const texts = useStageTexts(intervalSeconds, priceProtectionPercent);
-  const intervalText = formatTwapDuration(intl, intervalSeconds);
-  // The same total as the form's schedule line and the review.
-  const totalText = formatTwapDuration(
-    intl,
-    getSwapTwapTotalDurationSeconds({ numberOfParts, intervalSeconds }),
-  );
-  const count = Math.max(1, Math.min(numberOfParts, MAX_DEMO_PARTS));
-
-  const partPrices = useMemo(
-    () =>
-      Array.from({ length: count }, (_, i) =>
-        smoothAt(demoMarket(count), (i + 0.5) / count),
-      ),
-    [count],
-  );
-
-  const paceTitle = intl.formatMessage(
-    { id: ETranslations.swap_twap_intro_pace__title },
-    { interval: intervalText },
-  );
-  let caption: ICaption = {
-    title: intl.formatMessage({
-      id: ETranslations.swap_twap_intro_big_order__title,
-    }),
-    desc: intl.formatMessage(
-      { id: ETranslations.swap_twap_intro_split_parts__desc },
-      { count: numberOfParts },
-    ),
-  };
-  if (hoveredPart !== undefined && hoveredPart < count) {
-    // A hovered part takes the chart back to just after it filled, where the
-    // average line is that of the parts filled so far. The caption reads the
-    // part against that same line.
-    const filled = partPrices.slice(0, hoveredPart + 1);
-    const averageSoFar =
-      filled.reduce((sum, value) => sum + value, 0) / filled.length;
-    const diff = partPrices[hoveredPart] - averageSoFar;
-    let descId = ETranslations.swap_twap_intro_part_near_avg__desc;
-    if (diff > 0.12) {
-      descId = ETranslations.swap_twap_intro_part_above_avg__desc;
-    } else if (diff < -0.12) {
-      descId = ETranslations.swap_twap_intro_part_below_avg__desc;
-    }
-    caption = {
-      title: `${partTexts.title(hoveredPart)} · ${partTexts.when(hoveredPart)}`,
-      desc: intl.formatMessage({ id: descId }),
-    };
-  } else if (settledStep === 0) {
-    caption = {
-      title: intl.formatMessage(
-        { id: ETranslations.swap_twap_intro_total_split__title },
-        { count: numberOfParts },
-      ),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_equal_parts__desc,
-      }),
-    };
-  } else if (settledStep === 1) {
-    caption = {
-      title: paceTitle,
-      desc: intl.formatMessage(
-        { id: ETranslations.swap_twap_intro_done_in__desc },
-        { duration: totalText },
-      ),
-    };
-  } else if (settledStep === 2) {
-    caption = {
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_price_protection__title,
-      }),
-      desc: intl.formatMessage(
-        { id: ETranslations.swap_twap_intro_skip_rule__desc },
-        { percent: priceProtectionPercent },
-      ),
-    };
-  } else if (phase === 1) {
-    caption = {
-      title: paceTitle,
-      desc: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_market_each__desc,
-      }),
-    };
-  } else if (phase === 2) {
-    caption = {
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_spread_fills__title,
-      }),
-      desc: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_even_out__desc,
-      }),
-    };
-  }
+  const texts = useStageTexts(order);
 
   return (
-    <YStack flex={1} p="$6" gap="$5" {...cardProps} testID="swap-twap-intro">
-      <IntroHeader
+    <YStack
+      flex={1}
+      minHeight={CARD_MIN_H}
+      p="$6"
+      gap="$5"
+      testID="swap-twap-intro"
+    >
+      <IntroTitle
         lines={[
           intl.formatMessage({
             id: ETranslations.swap_twap_intro_headline1__title,
@@ -1321,48 +1149,21 @@ export function TwapChartIntro({
             id: ETranslations.swap_twap_intro_headline2__title,
           }),
         ]}
-        collapsed={collapsed}
-        onToggleCollapsed={toggleCollapsed}
       />
-      <YStack ref={middleRef} flex={1} justifyContent="center">
-        <ChartStage
-          autoPlay={autoPlay}
-          numberOfParts={numberOfParts}
-          pinnedStep={settledStep}
-          hoveredPart={hoveredPart}
-          onHoverPart={setPointedPart}
-          onPhase={setPhase}
-          onRunEnd={onRunEnd}
-          replay={replay}
-          onReplay={playAgain}
-          collapsed={collapsed}
-          texts={texts}
-          legend={
-            <>
-              <LegendItem mark="line" color={colors.lineStrong}>
-                {intl.formatMessage({
-                  id: ETranslations.swap_twap_intro_market_price__title,
-                })}
-              </LegendItem>
-              <LegendItem mark="dot" color={colors.success}>
-                {intl.formatMessage({
-                  id: ETranslations.swap_twap_intro_each_part__title,
-                })}
-              </LegendItem>
-            </>
-          }
-        />
-        <CollapsibleCaption collapsed={collapsed}>
-          <ChartCaption caption={caption} />
-        </CollapsibleCaption>
-      </YStack>
-      <FeaturesOrSteps
+      <ChartStage
+        autoPlay={autoPlay}
+        numberOfParts={order.numberOfParts}
+        pinnedFeature={settledFeature}
+        onPhase={setPhase}
+        onRunEnd={onRunEnd}
+        replay={replay}
+        onReplay={playAgain}
+        texts={texts}
+      />
+      <FeatureCells
         features={features}
-        steps={steps}
-        hoveredStep={hoveredStep}
-        settledStep={settledStep}
-        onHoverStep={setHoveredStep}
-        collapsed={collapsed}
+        activeFeature={hoveredFeature ?? phase}
+        onHoverFeature={setHoveredFeature}
       />
     </YStack>
   );

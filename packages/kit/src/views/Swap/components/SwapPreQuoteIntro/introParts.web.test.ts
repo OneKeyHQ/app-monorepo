@@ -2,13 +2,7 @@
 
 import { act, renderHook } from '@testing-library/react';
 
-import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
-
-import {
-  REPEAT_AFTER_MS,
-  forgetIntroExpandedForTest,
-  useIntroRuns,
-} from './introParts.web';
+import { REPEAT_AFTER_MS, useIntroRuns } from './introParts.web';
 
 // Where the user is: on the Swap page or another one, and under a dialog or
 // not.
@@ -25,26 +19,8 @@ jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
   },
 }));
 
-const mockSyncStore = new Map<string, boolean>();
-const mockGetBoolean = jest.fn((key: string) => mockSyncStore.get(key));
-
-jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
-  __esModule: true,
-  default: {
-    syncStorage: {
-      getBoolean: (key: string) => mockGetBoolean(key),
-      set: (key: string, value: boolean) => {
-        mockSyncStore.set(key, value);
-      },
-    },
-  },
-}));
-
-const EXPANDED_KEY = EAppSyncStorageKeys.onekey_swap_pre_quote_intro_expanded;
-
-const renderRuns = (
-  initialProps: Parameters<typeof useIntroRuns>[0] = { autoPlay: true },
-) => renderHook((props) => useIntroRuns(props), { initialProps });
+const renderRuns = (playsFirst = true) =>
+  renderHook(() => useIntroRuns(playsFirst));
 type IRuns = ReturnType<typeof renderRuns>['result'];
 
 const endRun = (result: IRuns) =>
@@ -66,9 +42,6 @@ describe('useIntroRuns', () => {
     mockInFront = true;
     mockTabListener = undefined;
     hasFocus = jest.spyOn(document, 'hasFocus').mockReturnValue(true);
-    mockSyncStore.clear();
-    mockGetBoolean.mockClear();
-    forgetIntroExpandedForTest();
   });
 
   afterEach(() => {
@@ -85,7 +58,7 @@ describe('useIntroRuns', () => {
   });
 
   it('opens on the last moment after a quote, and plays once left alone', () => {
-    const { result } = renderRuns({ autoPlay: false });
+    const { result } = renderRuns(false);
     expect(result.current.playing).toBe(false);
 
     wait(REPEAT_AFTER_MS - 1);
@@ -109,7 +82,7 @@ describe('useIntroRuns', () => {
   });
 
   it('starts the wait over while the user is busy on the page', () => {
-    const { result } = renderRuns({ autoPlay: false });
+    const { result } = renderRuns(false);
 
     ['pointerdown', 'keydown'].forEach((name) => {
       wait(REPEAT_AFTER_MS - 1);
@@ -124,7 +97,7 @@ describe('useIntroRuns', () => {
   });
 
   it('waits only while the window has the focus', () => {
-    const { result } = renderRuns({ autoPlay: false });
+    const { result } = renderRuns(false);
 
     hasFocus.mockReturnValue(false);
     act(() => {
@@ -142,25 +115,20 @@ describe('useIntroRuns', () => {
   });
 
   it('does not start under a dialog, or while the pointer holds the demo', () => {
-    mockSyncStore.set(EXPANDED_KEY, true);
-    const { result, rerender } = renderRuns({ autoPlay: false });
+    const { result, rerender } = renderRuns(false);
 
     mockInFront = false;
-    rerender({ autoPlay: false });
+    rerender();
     wait(REPEAT_AFTER_MS * 2);
     expect(result.current.playing).toBe(false);
 
     mockInFront = true;
-    rerender({ autoPlay: false, held: true });
+    rerender();
+    act(() => result.current.setHoveredFeature(1));
     wait(REPEAT_AFTER_MS * 2);
     expect(result.current.playing).toBe(false);
 
-    rerender({ autoPlay: false });
-    act(() => result.current.setHoveredStep(1));
-    wait(REPEAT_AFTER_MS * 2);
-    expect(result.current.playing).toBe(false);
-
-    act(() => result.current.setHoveredStep(undefined));
+    act(() => result.current.setHoveredFeature(undefined));
     wait(REPEAT_AFTER_MS);
     expect(result.current.playing).toBe(true);
   });
@@ -180,7 +148,7 @@ describe('useIntroRuns', () => {
   });
 
   it('plays at once on replay', () => {
-    const { result } = renderRuns({ autoPlay: false });
+    const { result } = renderRuns(false);
 
     act(() => result.current.playAgain());
     expect(result.current.playing).toBe(true);
@@ -188,84 +156,25 @@ describe('useIntroRuns', () => {
     expect(result.current.playing).toBe(false);
   });
 
-  it('starts collapsed when the card was never expanded', () => {
+  it('starts a run over when the pointer leaves a feature that stopped it', () => {
     const { result } = renderRuns();
 
-    expect(result.current.collapsed).toBe(true);
-  });
-
-  it('opens expanded when the card was left expanded, as after a reload', () => {
-    mockSyncStore.set(EXPANDED_KEY, true);
-    const { result } = renderRuns();
-
-    expect(result.current.collapsed).toBe(false);
-  });
-
-  it('remembers a toggle on both cards and across a page switch', () => {
-    const swap = renderRuns();
-    const twap = renderRuns();
-
-    act(() => swap.result.current.toggleCollapsed());
-    expect(swap.result.current.collapsed).toBe(false);
-    expect(twap.result.current.collapsed).toBe(false);
-    expect(mockSyncStore.get(EXPANDED_KEY)).toBe(true);
-
-    // The page switch: the card goes away, and another one comes.
-    swap.unmount();
-    twap.unmount();
-    const next = renderRuns();
-    expect(next.result.current.collapsed).toBe(false);
-
-    act(() => next.result.current.toggleCollapsed());
-    expect(next.result.current.collapsed).toBe(true);
-    expect(mockSyncStore.get(EXPANDED_KEY)).toBe(false);
-  });
-
-  it('lets go of the step when the card collapses, without a replay', () => {
-    mockSyncStore.set(EXPANDED_KEY, true);
-    const { result } = renderRuns();
-
-    // The pointer rests on a step while the first run plays.
-    act(() => result.current.setHoveredStep(1));
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-    expect(result.current.settledStep).toBe(1);
-
-    // Collapsed from the keyboard with the pointer still on the step. The
-    // cells stop answering the pointer, so moving away sends no leave.
-    act(() => result.current.toggleCollapsed());
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-
-    // Expanded again with the pointer elsewhere: no step holds the demo.
-    act(() => result.current.toggleCollapsed());
-    expect(result.current.collapsed).toBe(false);
-    expect(result.current.hoveredStep).toBeUndefined();
-    expect(result.current.settledStep).toBeUndefined();
-    // Collapsed, the demo went on from where it was rather than replaying.
+    act(() => result.current.setHoveredFeature(1));
+    wait(100);
+    expect(result.current.settledFeature).toBe(1);
     expect(result.current.replay).toBe(0);
-    expect(result.current.playing).toBe(true);
-  });
 
-  it('always shows the whole card when it is not collapsible', () => {
-    mockSyncStore.set(EXPANDED_KEY, false);
-    const { result } = renderRuns({ autoPlay: true, collapsible: false });
-    expect(result.current.collapsed).toBe(false);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(100);
+    expect(result.current.settledFeature).toBeUndefined();
+    expect(result.current.replay).toBe(1);
 
-    // Its cells answer the pointer, whatever the TWAP card was left as.
-    act(() => result.current.setHoveredStep(1));
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-    expect(result.current.settledStep).toBe(1);
-  });
-
-  it('reads the storage once, since desktop reads it over blocking IPC', () => {
-    renderRuns().unmount();
-    renderRuns();
-
-    expect(mockGetBoolean).toHaveBeenCalledTimes(1);
+    // After a run has ended, the demo goes back to its last moment instead.
+    endRun(result);
+    act(() => result.current.setHoveredFeature(1));
+    wait(100);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(100);
+    expect(result.current.replay).toBe(1);
   });
 });

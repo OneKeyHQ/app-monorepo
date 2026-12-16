@@ -4,15 +4,18 @@ export interface IPreQuoteIntroProps {
   autoPlay: boolean;
 }
 
-export interface ISwapPreQuoteIntroProps extends IPreQuoteIntroProps {
-  // The quotes are coming in: the card gives way to them, and calls onLeft
-  // once it is out of sight.
-  leaving: boolean;
-  onLeft: () => void;
-}
-
-export interface ITwapPreQuoteIntroProps extends IPreQuoteIntroProps {
+// The order the TWAP form is set to.
+export interface ITwapOrderShape {
   intervalSeconds: number;
   numberOfParts: number;
   priceProtectionPercent: number;
 }
+
+export interface ISwapPreQuoteIntroProps {
+  // Off once there is a quote to show. The card then gives way to what takes
+  // its place, and comes back the same way.
+  shown: boolean;
+}
+
+export interface ITwapPreQuoteIntroProps
+  extends ISwapPreQuoteIntroProps, ITwapOrderShape {}

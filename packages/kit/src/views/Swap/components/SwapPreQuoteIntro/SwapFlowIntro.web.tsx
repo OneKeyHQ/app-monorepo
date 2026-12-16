@@ -16,8 +16,8 @@ import { YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import {
+  FeatureCells,
   FeatureMark,
-  FeaturesOrSteps,
   ReplayButton,
   useIntroRuns,
   usePrefersReducedMotion,
@@ -776,16 +776,15 @@ function FlowStage({
 
 export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
   const intl = useIntl();
-  // Always the whole card: it is as tall as the form beside it.
   const {
     autoPlay,
     replay,
     playAgain,
     onRunEnd,
-    hoveredStep: hoveredFeature,
-    setHoveredStep: setHoveredFeature,
-    settledStep: settledFeature,
-  } = useIntroRuns({ autoPlay: playsFirst, collapsible: false });
+    hoveredFeature,
+    setHoveredFeature,
+    settledFeature,
+  } = useIntroRuns(playsFirst);
   const [phase, setPhase] = useState<number>(ESwapDemoPhase.Before);
   const features = useSwapFeatures();
 
@@ -809,13 +808,10 @@ export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
         replay={replay}
         onReplay={playAgain}
       />
-      <FeaturesOrSteps
+      <FeatureCells
         features={features}
         activeFeature={hoveredFeature ?? phase}
-        hoveredStep={hoveredFeature}
-        settledStep={settledFeature}
-        onHoverStep={setHoveredFeature}
-        collapsed={false}
+        onHoverFeature={setHoveredFeature}
       />
     </YStack>
   );

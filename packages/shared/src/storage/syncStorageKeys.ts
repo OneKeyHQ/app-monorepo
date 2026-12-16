@@ -39,8 +39,6 @@ export enum EAppSyncStorageKeys {
   onekey_onramper_pay_zone_height = 'onekey_onramper_pay_zone_height',
   // Desktop Earn home guide (demo): each account's step progress
   onekey_earn_desktop_guide_v1 = 'onekey_earn_desktop_guide_v1',
-  // Whether the TWAP pre-quote intro card was left expanded.
-  onekey_swap_pre_quote_intro_expanded = 'onekey_swap_pre_quote_intro_expanded',
 }
 
 // Dev setting keys stored in the separate 'onekey-app-dev-setting' MMKV instance,

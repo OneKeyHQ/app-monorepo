@@ -177,10 +177,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     return bn.isFinite() && bn.gt(0);
   }, [fromAmount]);
 
-  const amountEnteredRef = useRef(false);
-  if (hasPositiveAmount) {
-    amountEnteredRef.current = true;
-  }
   const prevFromAmountRef = useRef(fromAmount);
   useEffect(() => {
     if (fromAmount !== prevFromAmountRef.current) {
@@ -365,20 +361,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
 
     let rightColumnContent: ReactNode;
-    if (showRightSchedule) {
-      rightColumnContent = (
-        <TwapSchedulePreviewCard
-          fromToken={fromToken}
-          toToken={toToken}
-          fromAmount={fromAmount}
-          toAmount={displayToAmount}
-          instantRate={quote?.instantRate}
-          quote={quote}
-          numberOfParts={numberOfParts}
-          intervalSeconds={intervalSeconds}
-        />
-      );
-    } else if (showRightOrders) {
+    if (showRightOrders) {
       rightColumnContent = (
         <TwapDesktopOrderPanel
           openOrders={openOrders}
@@ -388,15 +371,30 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         />
       );
     } else {
-      // Before a quote, with no orders to list, the right column explains
-      // TWAP, as the Swap & Bridge tab does with its provider panel.
+      // Before an amount, with no orders to list, the right column explains
+      // TWAP, as the Swap & Bridge tab does with its provider panel. The
+      // schedule then pushes the intro out, which lies over it meanwhile.
       rightColumnContent = (
-        <TwapPreQuoteIntro
-          autoPlay={!amountEnteredRef.current}
-          intervalSeconds={intervalSeconds}
-          numberOfParts={numberOfParts}
-          priceProtectionPercent={priceProtectionPercent}
-        />
+        <YStack position="relative">
+          {showRightSchedule ? (
+            <TwapSchedulePreviewCard
+              fromToken={fromToken}
+              toToken={toToken}
+              fromAmount={fromAmount}
+              toAmount={displayToAmount}
+              instantRate={quote?.instantRate}
+              quote={quote}
+              numberOfParts={numberOfParts}
+              intervalSeconds={intervalSeconds}
+            />
+          ) : null}
+          <TwapPreQuoteIntro
+            shown={!showRightSchedule}
+            intervalSeconds={intervalSeconds}
+            numberOfParts={numberOfParts}
+            priceProtectionPercent={priceProtectionPercent}
+          />
+        </YStack>
       );
     }
 

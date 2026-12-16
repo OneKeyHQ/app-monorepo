@@ -1,12 +1,4 @@
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { AnimatePresence, MotiView } from 'moti';
@@ -816,17 +808,6 @@ const SwapProviderListPanel = ({
 
   // Before a quote the desktop card explains Swap, in the list's frame.
   const showIntro = !shouldShowContent && !compact;
-  const quoteShownRef = useRef(false);
-  if (shouldShowContent) {
-    quoteShownRef.current = true;
-  }
-  // The intro stays a moment longer while the quotes push it out.
-  const [introLeft, setIntroLeft] = useState(!showIntro);
-  if (showIntro && introLeft) {
-    setIntroLeft(false);
-  }
-  const handleIntroLeft = useCallback(() => setIntroLeft(true), []);
-  const introLeaving = !showIntro && !introLeft;
   const frameWebStyle = showIntro
     ? INTRO_FRAME_WEB_STYLE
     : LIST_FRAME_WEB_STYLE;
@@ -834,8 +815,6 @@ const SwapProviderListPanel = ({
   return (
     <YStack
       position="relative"
-      // Cuts the two off at the frame while one pushes the other out.
-      overflow={introLeaving ? 'hidden' : undefined}
       minHeight={showIntro ? undefined : 480}
       maxHeight={820}
       borderRadius="$6"
@@ -922,13 +901,7 @@ const SwapProviderListPanel = ({
       ) : null}
 
       {/* Last, so it lies over the quotes while they push it out. */}
-      {showIntro || introLeaving ? (
-        <SwapPreQuoteIntro
-          autoPlay={!quoteShownRef.current}
-          leaving={introLeaving}
-          onLeft={handleIntroLeft}
-        />
-      ) : null}
+      {compact ? null : <SwapPreQuoteIntro shown={showIntro} />}
     </YStack>
   );
 };
