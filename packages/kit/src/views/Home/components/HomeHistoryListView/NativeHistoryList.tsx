@@ -97,6 +97,10 @@ type IHistoryNetworkData = {
 // come back after each filter change (OK-69450). Keep what was read for the life of the app, for the first frame of
 // the next mount; each mount still reads it again.
 const historyNetworkDataCache = new Map<string, IHistoryNetworkData>();
+// When each kept entry's read started: reads of one network can land out of order (a pull to refresh while a
+// mount's read is still out), and one that started earlier never replaces one that started later.
+const historyNetworkDataReadStarts = new Map<string, number>();
+let historyNetworkDataReadCount = 0;
 
 function readCachedHistoryNetworkData(networkRequestIdentity: string) {
   const { targets } = JSON.parse(networkRequestIdentity) as {
@@ -353,6 +357,8 @@ export function NativeHistoryList(
         targets
           .filter(([key]) => !revalidated.has(key))
           .map(([key, target]) => async () => {
+            historyNetworkDataReadCount += 1;
+            const readStart = historyNetworkDataReadCount;
             const [vault, token] = await Promise.all([
               backgroundApiProxy.serviceNetwork.getVaultSettings({
                 networkId: target.networkId,
@@ -364,6 +370,9 @@ export function NativeHistoryList(
               return;
             }
             revalidated.add(key);
+            if ((historyNetworkDataReadStarts.get(key) ?? 0) > readStart)
+              return;
+            historyNetworkDataReadStarts.set(key, readStart);
             cache.set(key, { vault, token });
             setHistoryNativeSymbol(target.networkId, token.symbol);
           }),

@@ -570,6 +570,31 @@ it('draws the cached fee for rows that arrive after an empty first frame', async
   expect(fee?.primary).toBe('fee FIL');
 });
 
+// Two reads of one network can land out of order (a pull to refresh while the mount's read is still out): the
+// read that started later keeps its symbol.
+it('keeps the newer native token when an older read lands last', async () => {
+  let resolveFirst: (token: { symbol: string }) => void = () => {};
+  mockGetNativeToken.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+  );
+  render(<NativeHistoryList {...feeTableProps('revalidate-race')} />);
+  await act(async () => {});
+
+  mockGetNativeToken.mockResolvedValueOnce({ symbol: 'EDIT' });
+  await act(async () => {
+    mockNativeListProps.onRefresh?.();
+  });
+  expect(feePrimary()).toBe('fee EDIT');
+
+  await act(async () => {
+    resolveFirst({ symbol: 'FIL' });
+  });
+  expect(feePrimary()).toBe('fee EDIT');
+});
+
 // A lookup that came back without the token is not kept: the next mount asks again.
 it('asks again for a native token that came back empty', async () => {
   const props = feeTableProps('revalidate-empty');
