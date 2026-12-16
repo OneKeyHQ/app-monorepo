@@ -2,35 +2,26 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
-import {
-  Animated,
-  PanResponder,
-  Image as RNImage,
-  StyleSheet,
-} from 'react-native';
+import { PanResponder, StyleSheet } from 'react-native';
 
-import type { IVideoRef } from '@onekeyhq/components';
 import {
   Badge,
   Button,
+  ControlledPager,
   Dialog,
-  EVideoResizeMode,
   Icon,
   IconButton,
   LinearGradient,
   Page,
   SizableText,
   Stack,
-  Swiper,
   Theme,
   Toast,
-  Video,
   XStack,
   YStack,
   getTokenValue,
   useMedia,
 } from '@onekeyhq/components';
-import { isImageSourceArray } from '@onekeyhq/components/src/primitives/Image/utils';
 import { fs } from '@onekeyhq/components/src/utils/scale';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
@@ -62,6 +53,7 @@ import {
   PRIME_FEATURE_INTROS,
   getPrimeFeatureIntroCtaKind,
 } from './primeFeatureIntroUtils';
+import { PrimeFeatureVideo } from './PrimeFeatureVideo';
 
 import type {
   IPrimeFeatureIntro,
@@ -78,19 +70,6 @@ type IPrimeFeatureIntroContentProps = {
   mode?: 'content' | 'page' | 'dialog';
 };
 
-const styles = StyleSheet.create({
-  featureMediaFill: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    width: '100%',
-    height: '100%',
-    transform: [{ scale: 1.01 }],
-  },
-});
-
 const MEDIA_HEIGHT = 400;
 const MEDIA_ASPECT_RATIO = 16 / 10;
 const DETAIL_ROW_MAX_WIDTH = 320;
@@ -105,9 +84,6 @@ const ICON_DETAIL_ICON_SIZE = 24;
 const PAGINATION_BUTTON_VERTICAL_OFFSET = 24;
 const DIALOG_FOOTER_BOTTOM_PADDING = 20;
 const MOBILE_DIALOG_VIDEO_LOAD_DELAY_MS = 300;
-const VIDEO_END_PAUSE_MS = 1000;
-const VIDEO_POSTER_FADE_DURATION_MS = 220;
-const ANDROID_VIDEO_ACTIVATE_DELAY_MS = 120;
 const DIALOG_CONTENT_SWIPE_THRESHOLD = 32;
 const primeFeatureOverlayButtonIconProps = { color: '$whiteA10' } as const;
 const primeFeatureOverlayButtonHoverStyle = { bg: '$whiteA4' } as const;
@@ -140,23 +116,6 @@ function getPosterImageSource(
     return { uri: posterSource };
   }
   return posterSource;
-}
-
-function getVideoPoster(
-  posterSource: IPrimeFeatureIntroPosterSource,
-): string | undefined {
-  if (typeof posterSource === 'string') {
-    return posterSource;
-  }
-  if (
-    !platformEnv.isNative &&
-    !isImageSourceArray(posterSource) &&
-    typeof posterSource !== 'number' &&
-    typeof posterSource.uri === 'string'
-  ) {
-    return posterSource.uri;
-  }
-  return undefined;
 }
 
 function PrimeFeaturePaginationButton({
@@ -212,175 +171,14 @@ const PrimeFeatureMedia = memo(
     canLoadVideo?: boolean;
   }) => {
     const intl = useIntl();
-    const [shouldLoadVideo, setShouldLoadVideo] = useState(
-      canLoadVideo && isActive,
-    );
-    const [shouldPlayVideo, setShouldPlayVideo] = useState(false);
-    const posterOpacity = useRef(new Animated.Value(1)).current;
-    const videoRef = useRef<IVideoRef>(null);
-    const videoLoopControllerRef = useRef<{
-      endTimer: ReturnType<typeof setTimeout> | null;
-      hasHandledEnd: boolean;
-      isActive: boolean;
-    }>({
-      endTimer: null,
-      hasHandledEnd: false,
-      isActive,
-    });
-
-    const clearVideoEndTimer = useCallback(() => {
-      const controller = videoLoopControllerRef.current;
-      if (controller.endTimer) {
-        clearTimeout(controller.endTimer);
-        controller.endTimer = null;
-      }
-    }, []);
-
-    const resetVideoToPoster = useCallback(() => {
-      posterOpacity.stopAnimation();
-      posterOpacity.setValue(1);
-      setShouldPlayVideo(false);
-    }, [posterOpacity]);
-
-    const showVideo = useCallback(() => {
-      if (!videoLoopControllerRef.current.isActive) {
-        return;
-      }
-
-      setShouldPlayVideo(true);
-      posterOpacity.stopAnimation();
-      if (platformEnv.isNativeAndroid) {
-        posterOpacity.setValue(0);
-        return;
-      }
-      Animated.timing(posterOpacity, {
-        toValue: 0,
-        duration: VIDEO_POSTER_FADE_DURATION_MS,
-        useNativeDriver: true,
-      }).start();
-    }, [posterOpacity]);
-
-    useEffect(() => {
-      if (feature.media.type !== 'video') {
-        return;
-      }
-
-      let loadVideoTimer: ReturnType<typeof setTimeout> | undefined;
-      const controller = videoLoopControllerRef.current;
-      const wasActive = controller.isActive;
-      controller.isActive = isActive;
-      clearVideoEndTimer();
-      resetVideoToPoster();
-      controller.hasHandledEnd = false;
-
-      const loadActiveVideo = () => {
-        setShouldLoadVideo(true);
-        if (!wasActive && videoRef.current) {
-          videoRef.current.seek(0);
-          videoRef.current.resume();
-          showVideo();
-        }
-      };
-
-      if (isActive && canLoadVideo) {
-        if (platformEnv.isNativeAndroid && !wasActive) {
-          setShouldLoadVideo(false);
-          loadVideoTimer = setTimeout(
-            loadActiveVideo,
-            ANDROID_VIDEO_ACTIVATE_DELAY_MS,
-          );
-        } else {
-          loadActiveVideo();
-        }
-      } else if (!canLoadVideo || platformEnv.isNativeAndroid) {
-        setShouldLoadVideo(false);
-      }
-
-      return () => {
-        if (loadVideoTimer) {
-          clearTimeout(loadVideoTimer);
-        }
-        clearVideoEndTimer();
-      };
-    }, [
-      canLoadVideo,
-      clearVideoEndTimer,
-      feature.media.type,
-      isActive,
-      resetVideoToPoster,
-      showVideo,
-    ]);
-
-    const handleVideoReadyForDisplay = useCallback(() => {
-      showVideo();
-    }, [showVideo]);
-
-    const handleVideoEnded = useCallback(() => {
-      const controller = videoLoopControllerRef.current;
-      if (!controller.isActive || controller.hasHandledEnd) {
-        return;
-      }
-
-      controller.hasHandledEnd = true;
-      clearVideoEndTimer();
-      controller.endTimer = setTimeout(() => {
-        controller.endTimer = null;
-        if (!controller.isActive) {
-          return;
-        }
-
-        videoRef.current?.seek(0);
-        videoRef.current?.resume();
-        controller.hasHandledEnd = false;
-      }, VIDEO_END_PAUSE_MS);
-    }, [clearVideoEndTimer]);
 
     if (feature.media.type === 'video') {
-      const posterSource = feature.media.getPosterSource();
-      const posterImageSource = getPosterImageSource(posterSource);
-      const shouldUseNativePosterOverlay = platformEnv.isNative;
-
       return (
-        <>
-          {shouldLoadVideo ? (
-            <Video
-              ref={videoRef}
-              source={feature.media.getSource()}
-              style={styles.featureMediaFill}
-              resizeMode={EVideoResizeMode.COVER}
-              repeat={false}
-              muted
-              paused={
-                !isActive || (shouldUseNativePosterOverlay && !shouldPlayVideo)
-              }
-              poster={
-                shouldUseNativePosterOverlay
-                  ? undefined
-                  : getVideoPoster(posterSource)
-              }
-              onReadyForDisplay={
-                shouldUseNativePosterOverlay
-                  ? handleVideoReadyForDisplay
-                  : undefined
-              }
-              onEnd={handleVideoEnded}
-            />
-          ) : null}
-          {shouldUseNativePosterOverlay ? (
-            <Animated.Image
-              style={[styles.featureMediaFill, { opacity: posterOpacity }]}
-              resizeMode="cover"
-              source={posterImageSource}
-            />
-          ) : null}
-          {!shouldUseNativePosterOverlay && !shouldLoadVideo ? (
-            <RNImage
-              style={styles.featureMediaFill}
-              resizeMode="cover"
-              source={posterImageSource}
-            />
-          ) : null}
-        </>
+        <PrimeFeatureVideo
+          source={feature.media.getSource()}
+          posterSource={getPosterImageSource(feature.media.getPosterSource())}
+          isActive={isActive && canLoadVideo}
+        />
       );
     }
 
@@ -510,8 +308,18 @@ export function PrimeFeatureIntroContent({
     () => getInitialIndex({ features, selectedFeature }),
     [features, selectedFeature],
   );
+  // The only page index. ControlledPager follows it and reports swipes.
   const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const goToFeatureIndexRef = useRef<((index: number) => void) | null>(null);
+  // Step from the latest index, so quick repeated presses never act on a
+  // stale page.
+  const stepFeatureIndex = useCallback(
+    (step: 1 | -1) => {
+      setActiveIndex((index) =>
+        Math.max(0, Math.min(features.length - 1, index + step)),
+      );
+    },
+    [features.length],
+  );
   const loggedUpsellFeatureIdsRef = useRef(new Set<EPrimeFeatures>());
   const featureActionSubmittingRef = useRef(false);
   const usePageFooter = mode === 'page';
@@ -829,9 +637,9 @@ export function PrimeFeatureIntroContent({
   ]);
 
   const renderMedia = useCallback(
-    ({ item }: { item: IPrimeFeatureIntro }) => (
+    ({ item, isActive }: { item: IPrimeFeatureIntro; isActive: boolean }) => (
       <Stack
-        h={mediaHeight}
+        h="100%"
         w="100%"
         position="relative"
         alignItems="center"
@@ -840,56 +648,30 @@ export function PrimeFeatureIntroContent({
         bg="$bgApp"
       >
         <PrimeFeatureMedia
-          key={item.id}
           feature={item}
-          isActive={item.id === activeFeature?.id}
+          isActive={isActive}
           canLoadVideo={canLoadVideo}
         />
       </Stack>
     ),
-    [activeFeature?.id, canLoadVideo, mediaHeight],
+    [canLoadVideo],
+  );
+  const featureKeyExtractor = useCallback(
+    (item: IPrimeFeatureIntro) => item.id,
+    [],
   );
 
   const showOverlayPaginationButton =
     features.length > 1 &&
     !platformEnv.isNative &&
     (gtMd || shouldShowExtensionPagination);
-  const renderPagination = useCallback(
-    ({
-      currentIndex,
-      goToNextIndex,
-      gotToPrevIndex,
-      goToIndex,
-    }: {
-      currentIndex: number;
-      goToNextIndex: () => void;
-      gotToPrevIndex: () => void;
-      goToIndex: (index: number) => void;
-    }) => {
-      goToFeatureIndexRef.current = goToIndex;
-      return showOverlayPaginationButton ? (
-        <Stack
-          position="absolute"
-          top={PAGINATION_BUTTON_VERTICAL_OFFSET}
-          bottom={-PAGINATION_BUTTON_VERTICAL_OFFSET}
-          left={0}
-          right={0}
-          pointerEvents="box-none"
-        >
-          <PrimeFeaturePaginationButton
-            isVisible={currentIndex !== 0}
-            direction="previous"
-            onPress={gotToPrevIndex}
-          />
-          <PrimeFeaturePaginationButton
-            isVisible={currentIndex !== features.length - 1}
-            direction="next"
-            onPress={goToNextIndex}
-          />
-        </Stack>
-      ) : null;
-    },
-    [features.length, showOverlayPaginationButton],
+  const goToPreviousFeature = useCallback(
+    () => stepFeatureIndex(-1),
+    [stepFeatureIndex],
+  );
+  const goToNextFeature = useCallback(
+    () => stepFeatureIndex(1),
+    [stepFeatureIndex],
   );
 
   const dialogContentSwipeResponder = useMemo(
@@ -902,15 +684,10 @@ export function PrimeFeatureIntroContent({
           if (Math.abs(gestureState.dx) < DIALOG_CONTENT_SWIPE_THRESHOLD) {
             return;
           }
-          const nextIndex =
-            gestureState.dx < 0 ? activeIndex + 1 : activeIndex - 1;
-          if (nextIndex < 0 || nextIndex >= features.length) {
-            return;
-          }
-          goToFeatureIndexRef.current?.(nextIndex);
+          stepFeatureIndex(gestureState.dx < 0 ? 1 : -1);
         },
       }),
-    [activeIndex, features.length],
+    [stepFeatureIndex],
   );
 
   let contentHeight: number | string | undefined;
@@ -970,10 +747,7 @@ export function PrimeFeatureIntroContent({
   ]);
 
   const handleIndicatorPress = (index: number) => {
-    if (index === activeIndex) {
-      return;
-    }
-    goToFeatureIndexRef.current?.(index);
+    setActiveIndex(index);
   };
 
   const footerIndicators =
@@ -1189,26 +963,35 @@ export function PrimeFeatureIntroContent({
           bg="$bgApp"
         >
           <Stack position="absolute" top={0} bottom={0} left={-1} right={-1}>
-            <Swiper
-              // Swiper caches item geometry; keep it in sync with extension resizing.
-              key={
-                platformEnv.isExtension
-                  ? `${extensionMediaWidth}-${mediaHeight}`
-                  : undefined
-              }
-              height={mediaHeight}
-              // Avoid scroll anchoring to virtual spacers when the panel resizes.
-              {...(platformEnv.isExtension
-                ? { windowSize: features.length * 2 + 1 }
-                : undefined)}
-              index={activeIndex}
+            <ControlledPager
+              testID="prime-feature-intro-pager"
               data={features}
-              keyExtractor={(item: IPrimeFeatureIntro) => item.id}
-              onChangeIndex={({ index }) => setActiveIndex(index)}
+              index={activeIndex}
+              onIndexChange={setActiveIndex}
+              keyExtractor={featureKeyExtractor}
               renderItem={renderMedia}
-              renderPagination={renderPagination}
-              overflow="hidden"
             />
+            {showOverlayPaginationButton ? (
+              <Stack
+                position="absolute"
+                top={PAGINATION_BUTTON_VERTICAL_OFFSET}
+                bottom={-PAGINATION_BUTTON_VERTICAL_OFFSET}
+                left={0}
+                right={0}
+                pointerEvents="box-none"
+              >
+                <PrimeFeaturePaginationButton
+                  isVisible={activeIndex !== 0}
+                  direction="previous"
+                  onPress={goToPreviousFeature}
+                />
+                <PrimeFeaturePaginationButton
+                  isVisible={activeIndex !== features.length - 1}
+                  direction="next"
+                  onPress={goToNextFeature}
+                />
+              </Stack>
+            ) : null}
           </Stack>
         </Stack>
 
