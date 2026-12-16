@@ -3253,7 +3253,7 @@ PODS:
     - ReactNativeDependencies
     - ReactNativeNativeLogger
     - Yoga
-  - ReactNativeJpush (6.9.0-8):
+  - ReactNativeJpush (6.9.0-11):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -4935,7 +4935,7 @@ SPEC CHECKSUMS:
   ReactNativeFs: 1ea825ad068d8547e7024d51a4c4f7195a5fe927
   ReactNativeGetRandomValues: 64cae8d2bf5b22434dda0cc0535b3f4efb2e1fe0
   ReactNativeImageCropPicker: c19625928ade094e984f8b1de48be2f5ea38a8f4
-  ReactNativeJpush: f9b43d4d6f0e9ac966670ee28c25279393ae74bb
+  ReactNativeJpush: 0aade8136addb7e405a72e4ef1135aa4e4de9692
   ReactNativeLiteCard: db50dfb5eb8e71e4591d45b368557751278b46bf
   ReactNativeNativeLogger: 49120c9f6c86e699c5e5b40d3b6623f1b479ec75
   ReactNativeNetworkThrottle: 485ec5a3d2eaf300d9bc295a2cf1b5672d7e0bbc

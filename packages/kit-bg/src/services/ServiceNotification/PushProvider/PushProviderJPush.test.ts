@@ -13,6 +13,7 @@ import { PushProviderJPush } from './PushProviderJPush';
 
 jest.mock('jpush-react-native', () => ({
   __esModule: true,
+  JCore: { setCountryCode: jest.fn(), supportsCountryCodeReset: jest.fn() },
   default: {
     init: jest.fn(),
     getRegistrationID: jest.fn(
@@ -36,12 +37,92 @@ jest.mock('@onekeyhq/shared/src/modules/LaunchOptionsManager', () => ({
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     notification: {
-      jpush: { consoleLog: jest.fn(), logRegisterRidToLocal: jest.fn() },
+      jpush: {
+        consoleLog: jest.fn(),
+        consoleError: jest.fn(),
+        logRegisterRidToLocal: jest.fn(),
+      },
     },
   },
 }));
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.clearAllMocks();
+  jest.restoreAllMocks();
+});
+
+describe('JPush login country override', () => {
+  const fetchJPushCountryCodeOverride = jest.fn();
+  const {
+    JCore: { supportsCountryCodeReset, setCountryCode },
+    default: { init },
+  } = jest.requireMock<{
+    JCore: { supportsCountryCodeReset: jest.Mock; setCountryCode: jest.Mock };
+    default: { init: jest.Mock };
+  }>('jpush-react-native');
+
+  function start() {
+    return new PushProviderJPush({
+      eventEmitter: new NotificationEventEmitter(),
+      backgroundApi: {
+        serviceSetting: { fetchJPushCountryCodeOverride },
+      } as never,
+      instanceId: 'fixture-instance',
+    });
+  }
+
+  beforeEach(() => {
+    jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    supportsCountryCodeReset.mockReturnValue(true);
+  });
+
+  it.each([
+    [' SG ', 'sg'],
+    ['', ''],
+    [undefined, ''],
+  ])(
+    'applies %p for the next login without delaying init',
+    async (value, code) => {
+      fetchJPushCountryCodeOverride.mockResolvedValueOnce(value);
+      start();
+      expect(init).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      expect(setCountryCode).toHaveBeenCalledWith({ code });
+    },
+  );
+
+  it.each(['USA', '12', 42])(
+    'ignores malformed configuration %p',
+    async (value) => {
+      fetchJPushCountryCodeOverride.mockResolvedValueOnce(value);
+      start();
+      await Promise.resolve();
+      expect(setCountryCode).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the native override when the request fails', async () => {
+    fetchJPushCountryCodeOverride.mockRejectedValueOnce(new Error('offline'));
+    start();
+    await Promise.resolve();
+    expect(setCountryCode).not.toHaveBeenCalled();
+    expect(init).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])(
+    'skips the setting with Android=%s and reset support=%s',
+    (android, supported) => {
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', android);
+      supportsCountryCodeReset.mockReturnValue(supported);
+      start();
+      expect(fetchJPushCountryCodeOverride).not.toHaveBeenCalled();
+      expect(init).toHaveBeenCalledTimes(1);
+    },
+  );
+});
 
 it('logs remote, local and custom arrivals without contents and preserves dispatch', async () => {
   jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
