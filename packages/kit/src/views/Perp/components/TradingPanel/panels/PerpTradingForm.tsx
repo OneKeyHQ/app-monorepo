@@ -3130,6 +3130,12 @@ function PerpTradingForm({
             onChange={handleManualSizeChange}
             sizeInputMode={tradingComputed.sizeInputMode}
             sliderPercent={tradingComputed.sizePercent}
+            onSliderPercentChange={
+              isMobile && platformEnv.isNative && !isSpot
+                ? handleSliderPercentChange
+                : undefined
+            }
+            sliderDisabled={sliderDisabled}
             onRequestManualMode={switchToManual}
             isMobile={isMobile}
             allowMarginInput={!isSpot}
