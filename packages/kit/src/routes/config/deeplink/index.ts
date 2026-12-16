@@ -71,11 +71,6 @@ import {
   parseReferralLandingUrl,
 } from './referralLandingLink';
 
-type IDeepLinkUrlParsedResult = {
-  type: 'walletConnect';
-  url: string;
-  urlExtracted: string;
-};
 type IProcessDeepLinkParams = {
   url: string;
   parsedUrl: Linking.ParsedURL;
@@ -679,8 +674,10 @@ function isTerminalWalletConnectPairingError(error: unknown, uri: string) {
 async function processDeepLinkWalletConnect({
   url,
   parsedUrl,
-}: IProcessDeepLinkParams) {
+  isCurrentDelivery,
+}: IProcessDeepLinkParams & { isCurrentDelivery?: () => boolean }) {
   try {
+    if (isCurrentDelivery && !isCurrentDelivery()) return;
     const { hostname, path, queryParams, scheme } = parsedUrl;
 
     let wcUri = '';
@@ -762,12 +759,14 @@ async function processDeepLinkWalletConnect({
       const payResult = await handleWalletConnectPayLink({
         url,
         payLinkCandidate,
+        isCurrentDelivery,
       });
       if (payResult) {
         return payResult;
       }
     }
 
+    if (isCurrentDelivery && !isCurrentDelivery()) return;
     if (
       wcUri &&
       wcUri.toLowerCase().startsWith(`${WALLET_CONNECT_DEEP_LINK_NAME}:`)
@@ -778,6 +777,7 @@ async function processDeepLinkWalletConnect({
         await import('../../../components/WalletConnect/connectWalletConnectToDapp').catch(
           () => undefined,
         );
+      if (isCurrentDelivery && !isCurrentDelivery()) return;
       try {
         if (helper) {
           await helper.connectWalletConnectToDapp(wcUri);
@@ -811,7 +811,8 @@ const processDeepLinkUrl = memoizee(
   async (
     url: string | undefined,
     deferNavigation: boolean,
-  ): Promise<IDeepLinkUrlParsedResult | undefined> => {
+    hasDeliveryGuard: boolean,
+  ): Promise<Linking.ParsedURL | undefined> => {
     // handle deepLink URL
     if (
       !url ||
@@ -864,6 +865,9 @@ const processDeepLinkUrl = memoizee(
       }
       const consumed = await processDeepLinkUrlAccount(params);
       if (platformEnv.isDesktop && consumed) return;
+      // Share URL routing work, but do not cache a WalletConnect action tied
+      // to the lifetime of a particular desktop delivery.
+      if (hasDeliveryGuard) return parsedUrl;
       await processDeepLinkWalletConnect(params);
     } catch (error) {
       if (platformEnv.isDesktop) throw error;
@@ -1010,7 +1014,10 @@ export function isSupportedColdStartDeepLinkUrl(url: string): boolean {
   return false;
 }
 
-async function processDeepLinkDelivery(data: IDesktopOpenUrlEventData) {
+async function processDeepLinkDelivery(
+  data: IDesktopOpenUrlEventData,
+  isCurrentDelivery?: () => boolean,
+) {
   // Prefer the validated `data.url` from the main process; only fall back to
   // `data.argv` if `data.url` is absent, and deduplicate to avoid double execution.
   const candidates = data.url ? [data.url] : (data.argv ?? []);
@@ -1054,12 +1061,16 @@ async function processDeepLinkDelivery(data: IDesktopOpenUrlEventData) {
         return;
       }
     }
-    await processDeepLinkUrl(
+    const parsedUrl = await processDeepLinkUrl(
       url,
       !!platformEnv.isDesktop &&
         'deliveryId' in data &&
         typeof data.deliveryId === 'number',
+      Boolean(isCurrentDelivery),
     );
+    if (parsedUrl && isCurrentDelivery) {
+      await processDeepLinkWalletConnect({ url, parsedUrl, isCurrentDelivery });
+    }
   });
   await Promise.all(processing);
 }

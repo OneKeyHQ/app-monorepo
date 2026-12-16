@@ -14,6 +14,8 @@ import {
   flushDesktopDedupState,
 } from '@onekeyhq/shared/src/logger/desktopDedupState';
 
+import type { ILogDeepLinkDiagnostic } from './libs/deepLinkBootIpc';
+
 // ---------------------------------------------------------------------------
 // File transport configuration
 // ---------------------------------------------------------------------------
@@ -193,6 +195,17 @@ function sanitizeAndTruncateData(data: any[]): string[] {
 
 const MAX_PENDING_REPEAT_PREFIX = 100;
 let pendingRepeatPrefix: string[] = [];
+let diagnosticSequence = 0;
+const diagnosticSequences = new WeakMap<object, number>();
+
+export const logDeepLinkDiagnostic: ILogDeepLinkDiagnostic = (
+  level,
+  details,
+) => {
+  diagnosticSequence += 1;
+  diagnosticSequences.set(details, diagnosticSequence);
+  logger[level]('[DeepLink] Startup diagnostic', details);
+};
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
 logger.hooks.push((message: any, _transFn: any, transName?: string) => {
@@ -205,6 +218,11 @@ logger.hooks.push((message: any, _transFn: any, transName?: string) => {
   const level: string = message?.level ?? 'info';
   // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
   const rawData: any[] = message?.data ?? [];
+  const details: unknown = rawData[1];
+  const diagnostic =
+    typeof details === 'object' && details !== null
+      ? diagnosticSequences.get(details)
+      : undefined;
   const dataStr = rawData
     .map((d: any) => {
       if (typeof d === 'string') return d;
@@ -215,7 +233,12 @@ logger.hooks.push((message: any, _transFn: any, transName?: string) => {
       }
     })
     .join(' ');
-  const key = `[${level}] ${dataStr}`;
+  // These entries are throttled per document before passing through the
+  // logger. Keep the sequence in the dedup key only, even if a write is dropped.
+  const key =
+    diagnostic === undefined
+      ? `[${level}] ${dataStr}`
+      : `deep-link-diagnostic/${diagnostic}`;
 
   const { shouldSkip, repeatPrefix } = consumeDesktopDedupMessage(key, level);
   if (shouldSkip) {

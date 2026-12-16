@@ -3,6 +3,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
@@ -19,9 +20,13 @@ export type IWalletConnectPayLinkResult = {
 // drained at desktop cold start — before the dialog container has mounted —
 // is not lost: the container reads the current state on mount. No
 // navigation-retry loop needed anymore.
-async function openWalletConnectPayModal(paymentLink: string) {
+async function openWalletConnectPayModal(
+  paymentLink: string,
+  canOpen: () => boolean,
+) {
   // The payment's deadline keeps ticking while the app is locked.
   await whenAppUnlocked();
+  if (!canOpen()) return;
   const { opened } = openWcPayDialog({ paymentLink });
   if (!opened) {
     // An in-flight payment is non-dismissible.
@@ -46,9 +51,11 @@ async function openWalletConnectPayModal(paymentLink: string) {
 export async function handleWalletConnectPayLink({
   url,
   payLinkCandidate,
+  isCurrentDelivery,
 }: {
   url: string;
   payLinkCandidate: string;
+  isCurrentDelivery?: () => boolean;
 }): Promise<IWalletConnectPayLinkResult | undefined> {
   if (
     !(await backgroundApiProxy.serviceWalletConnectPay.isPaymentLink({
@@ -61,9 +68,19 @@ export async function handleWalletConnectPayLink({
   // so refuse explicitly. The link was recognized as a payment link, so it
   // must still be consumed here — falling through would hand a pay URI to
   // dapp pairing, which fails silently
-  if (
-    !(await backgroundApiProxy.serviceWalletConnectPay.supportsDurableProgress())
-  ) {
+  const result: IWalletConnectPayLinkResult = {
+    type: 'walletConnectPay',
+    url,
+    urlExtracted: payLinkCandidate,
+  };
+  const canOpen = () =>
+    !platformEnv.isDesktop ||
+    (!resetUtils.getIsResetting() && (isCurrentDelivery?.() ?? true));
+  if (!canOpen()) return result;
+  const supportsDurableProgress =
+    await backgroundApiProxy.serviceWalletConnectPay.supportsDurableProgress();
+  if (!canOpen()) return result;
+  if (!supportsDurableProgress) {
     Toast.error({
       // same as openWalletConnectPayModal: no React tree here, event-time
       // eslint-disable-next-line onekey/no-app-locale-main-thread
@@ -71,9 +88,9 @@ export async function handleWalletConnectPayLink({
         id: ETranslations.wc_pay_onchain_unsupported_platform__msg,
       }),
     });
-    return { type: 'walletConnectPay', url, urlExtracted: payLinkCandidate };
+    return result;
   }
-  const opening = openWalletConnectPayModal(payLinkCandidate);
+  const opening = openWalletConnectPayModal(payLinkCandidate, canOpen);
   if (platformEnv.isDesktop) {
     await opening;
   } else {
@@ -81,5 +98,5 @@ export async function handleWalletConnectPayLink({
       defaultLogger.app.error.log('WalletConnect Pay deep link dialog failed');
     });
   }
-  return { type: 'walletConnectPay', url, urlExtracted: payLinkCandidate };
+  return result;
 }

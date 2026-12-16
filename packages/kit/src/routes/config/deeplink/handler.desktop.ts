@@ -42,10 +42,12 @@ export const registerHandler: IRegisterHandler = (handleDeepLinkUrl) => {
       if (processing.has(deliveryId)) return;
       processing.add(deliveryId);
     }
-    const isCurrent = () =>
+    const isCurrentDocument = () =>
       documentActive &&
       peek === globalThis.ONEKEY_DESKTOP_DEEP_LINKS_GETTER &&
-      acknowledge === globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK &&
+      acknowledge === globalThis.ONEKEY_DESKTOP_DEEP_LINKS_ACK;
+    const isCurrent = () =>
+      isCurrentDocument() &&
       (typeof deliveryId !== 'number' ||
         !acknowledge ||
         !peek ||
@@ -66,7 +68,11 @@ export const registerHandler: IRegisterHandler = (handleDeepLinkUrl) => {
       }
       try {
         if (resume) await resume(isCurrent);
-        else await currentHandler(data);
+        else
+          await currentHandler(
+            data,
+            subscribe && acknowledge ? isCurrent : isCurrentDocument,
+          );
         complete();
       } catch (error) {
         if (!(error instanceof DeepLinkNavigationUnavailable)) {

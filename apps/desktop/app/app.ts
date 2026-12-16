@@ -172,7 +172,7 @@ import {
 import { shouldGrantMainWindowDevicePermission } from './libs/webUsbDeviceSelection';
 import { createWillAttachWebviewHandler } from './libs/webviewAttachGuard';
 // Logger initialization (file rotation, sanitization, rate limiting)
-import './logger';
+import { logDeepLinkDiagnostic } from './logger';
 import initProcess from './process';
 import { setMainWindowForHttpServer } from './process/HttpServer';
 import { createWindowsBlePairingOptions } from './process/windowsBlePairing';
@@ -1430,7 +1430,7 @@ async function createMainWindowImpl(opts?: {
     isDeliveryReady: () =>
       isAppReady && deepLinkReadyWindows.has(browserWindow),
     deepLinks,
-    logger,
+    logDiagnostic: logDeepLinkDiagnostic,
   });
 
   ipcMain.removeAllListeners(ipcMessageKeys.APP_READY);

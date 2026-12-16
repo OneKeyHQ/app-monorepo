@@ -76,6 +76,7 @@ export function createDeepLinkStartup(
 ) {
   const connectedDocument = Promise.withResolvers<number>();
   let documentId: number | undefined;
+  let resetDocumentWaitStarted: number | undefined;
   let checked = false;
   let bootSucceeded = false;
   let resetRevision = 0;
@@ -283,6 +284,17 @@ export function createDeepLinkStartup(
       documentId = id;
       fallbackOperationId = inheritedOperationId;
       discardThrough(cutoff);
+      // Only a connected document can report diagnostics on this channel.
+      if (resetDocumentWaitStarted !== undefined) {
+        if (
+          performance.now() - resetDocumentWaitStarted >=
+          ATTEMPT_TIMEOUT_MS
+        ) {
+          report('reset-begin', 'document-connect', 'timeout');
+        }
+        report('reset-begin', 'document-connect', 'ready');
+        resetDocumentWaitStarted = undefined;
+      }
       connectedDocument.resolve(id);
       requestRecovery();
     },
@@ -294,15 +306,33 @@ export function createDeepLinkStartup(
     async beginReset(operationId: string, legacy = false) {
       starting += 1;
       try {
+        if (documentId === undefined) {
+          resetDocumentWaitStarted ??= performance.now();
+        }
         const id = await connectedDocument.promise;
         resetRevision += 1;
-        const cutoff: unknown = await ipc.invoke(
-          ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
-          id,
-          operationId,
-          true,
-        );
+        report('reset-begin', 'isolation-begin', 'requested');
+        // Observe a stuck request without starting another reset or releasing
+        // the gate. A late receipt still governs the delivery cutoff.
+        const deadline = setTimeout(() => {
+          report('reset-begin', 'isolation-begin', 'timeout');
+        }, ATTEMPT_TIMEOUT_MS);
+        let cutoff: unknown;
+        try {
+          cutoff = await ipc.invoke(
+            ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+            id,
+            operationId,
+            true,
+          );
+        } catch (error) {
+          report('reset-begin', 'isolation-begin', 'failed');
+          throw error;
+        } finally {
+          clearTimeout(deadline);
+        }
         if (!isCutoff(cutoff)) {
+          report('reset-begin', 'isolation-begin', 'missing-receipt');
           throw new DOMException(
             'Deep link isolation was not confirmed',
             'InvalidStateError',
@@ -311,6 +341,7 @@ export function createDeepLinkStartup(
         discardThrough(cutoff);
         explicitResetLifecycle = !legacy;
         fallbackOperationId = legacy ? operationId : undefined;
+        report('reset-begin', 'isolation-begin', 'isolated');
       } finally {
         starting -= 1;
       }

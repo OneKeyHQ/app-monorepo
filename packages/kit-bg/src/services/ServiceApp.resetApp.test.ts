@@ -2873,8 +2873,14 @@ describe('ServiceApp privacy database reset ordering', () => {
         IAppResetMarker | undefined
       >();
       const pendingRelease = Promise.withResolvers<void>();
+      const isolationStarted = Promise.withResolvers<void>();
+      const isolationReceipt = Promise.withResolvers<void>();
       const isolate = jest.fn(async (_operationId: string, active: boolean) => {
-        if (active) return;
+        if (active) {
+          isolationStarted.resolve();
+          await isolationReceipt.promise;
+          return;
+        }
         releaseStarted.resolve(await readAppResetMarker());
         if (release === 'rejects') {
           throw new OneKeyLocalError('Release unavailable');
@@ -2887,9 +2893,20 @@ describe('ServiceApp privacy database reset ordering', () => {
       };
       try {
         const startup = service.waitForAppResetDecision();
-        await expect(service.getInterruptedAppResetId()).resolves.toBe(
-          'cancel-reset',
-        );
+        const startupSettled = jest.fn();
+        const markerVisible = jest.fn((id: string | undefined) => id);
+        const checkedStartup = startup.then(startupSettled);
+        const interrupted = service
+          .getInterruptedAppResetId()
+          .then(markerVisible);
+        await isolationStarted.promise;
+        await expect(readAppResetMarker()).resolves.toMatchObject({
+          operationId: 'cancel-reset',
+        });
+        expect(startupSettled).not.toHaveBeenCalled();
+        expect(markerVisible).not.toHaveBeenCalled();
+        isolationReceipt.resolve();
+        await expect(interrupted).resolves.toBe('cancel-reset');
         await expect(service.cancelInterruptedAppReset('stale')).resolves.toBe(
           false,
         );
@@ -2898,6 +2915,7 @@ describe('ServiceApp privacy database reset ordering', () => {
           service.cancelInterruptedAppReset('cancel-reset'),
         ).resolves.toBe(true);
         await expect(startup).resolves.toBe(true);
+        await checkedStartup;
         await expect(releaseStarted.promise).resolves.toBeUndefined();
         expect(isolate).toHaveBeenLastCalledWith('cancel-reset', false);
         expect(restart).toHaveBeenCalledTimes(1);
@@ -2913,6 +2931,7 @@ describe('ServiceApp privacy database reset ordering', () => {
         ).resolves.toBe(false);
         await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
       } finally {
+        isolationReceipt.resolve();
         pendingRelease.resolve();
         globalThis.desktopApi = previousDesktopApi;
       }

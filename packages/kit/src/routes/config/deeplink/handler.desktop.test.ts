@@ -63,7 +63,7 @@ describe('desktop route deep-link delivery', () => {
       registerHandler(handle);
 
       expect(handle).toHaveBeenCalledTimes(1);
-      expect(handle).toHaveBeenCalledWith(link);
+      expect(handle).toHaveBeenCalledWith(link, expect.any(Function));
       expect(inbox.peek()).toEqual([link]);
       expect(acknowledge).not.toHaveBeenCalled();
 
@@ -98,7 +98,10 @@ describe('desktop route deep-link delivery', () => {
     registerHandler(handle);
     await Promise.resolve();
     expect(acknowledge.mock.calls).toEqual([[11, 'completed']]);
-    expect(handle.mock.calls).toEqual([[link], [link]]);
+    expect(handle.mock.calls).toEqual([
+      [link, expect.any(Function)],
+      [link, expect.any(Function)],
+    ]);
   });
 
   describe('navigation retries', () => {
@@ -140,7 +143,7 @@ describe('desktop route deep-link delivery', () => {
       readiness.mockReturnValue(true);
       await jest.advanceTimersByTimeAsync(1500);
       expect(handle).toHaveBeenCalledTimes(1);
-      expect(route.mock.calls).toEqual([[link]]);
+      expect(route.mock.calls).toEqual([[link, expect.any(Function)]]);
       expect(acknowledge.mock.calls).toEqual([[20, 'completed']]);
       expect(jest.getTimerCount()).toBe(0);
     });
@@ -164,7 +167,7 @@ describe('desktop route deep-link delivery', () => {
         readiness.mockReturnValue(true);
         registerHandler(handle);
         await Promise.resolve();
-        expect(route.mock.calls).toEqual([[link]]);
+        expect(route.mock.calls).toEqual([[link, expect.any(Function)]]);
         expect(acknowledge.mock.calls).toEqual([[28, 'completed']]);
         expect(jest.getTimerCount()).toBe(0);
       },
@@ -263,6 +266,9 @@ describe('desktop route deep-link delivery', () => {
     listener(live);
     await Promise.resolve();
     expect(clear).toHaveBeenCalledTimes(1);
-    expect(handle.mock.calls).toEqual([[cached], [live]]);
+    expect(handle.mock.calls).toEqual([
+      [cached, expect.any(Function)],
+      [live, expect.any(Function)],
+    ]);
   });
 });

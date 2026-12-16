@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 import { ipcMessageKeys } from '../config';
 
@@ -9,13 +12,14 @@ import {
   createShellDocumentTrustState,
 } from './mainWindowShellTrust';
 
+import type { ILogDeepLinkDiagnostic } from './deepLinkBootIpc';
 import type { IDesktopDeepLinkDelivery } from './deepLinkHandler';
 import type { BrowserWindow, WebContents } from 'electron';
 
 const shellUrl = 'file:///opt/onekey/index.html';
 const link = 'onekey-wallet://test';
 
-function setup() {
+function setup(logDiagnostic?: ILogDeepLinkDiagnostic) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const ipc = Object.assign(new EventEmitter(), {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
@@ -35,7 +39,10 @@ function setup() {
     getAppShellUrl: () => shellUrl,
     isDevServer: false,
   });
-  const logger = { info: jest.fn(), warn: jest.fn() };
+  const logger = {
+    info: jest.fn<void, unknown[]>(),
+    warn: jest.fn<void, unknown[]>(),
+  };
   let ready = false;
   let documentId = 2;
   const deepLinks = createDeepLinkHandler({
@@ -55,7 +62,10 @@ function setup() {
       ready = true;
     },
     deepLinks,
-    logger,
+    logDiagnostic:
+      logDiagnostic ??
+      ((level, details) =>
+        logger[level]('[DeepLink] Startup diagnostic', details)),
   });
   const sender = { sender: contents, senderFrame };
   return {
@@ -71,7 +81,7 @@ function setup() {
     },
     invoke: (channel: string, doc: number, ...args: unknown[]) =>
       handlers.get(channel)?.(sender, doc, ...args),
-    emit: (channel: string, event: unknown, doc: number, ...args: unknown[]) =>
+    emit: (channel: string, event: unknown, doc: unknown, ...args: unknown[]) =>
       ipc.emit(channel, event, doc, ...args),
   };
 }
@@ -162,12 +172,29 @@ it('logs only fixed diagnostic values from the current trusted document and limi
   emit(diagnostic, sender, 2, extra, 'marker-open', 'failed');
   emit(diagnostic, sender, 2, 'startup', extra, 'failed');
   emit(diagnostic, sender, 2, 'startup', 'marker-open', extra);
+  emit(
+    diagnostic,
+    sender,
+    undefined,
+    'reset-begin',
+    'document-connect',
+    'timeout',
+  );
   expect(logger.warn).not.toHaveBeenCalled();
 
   emit(diagnostic, sender, 2, ...failure, extra);
   emit(diagnostic, sender, 2, ...failure);
   expect(invoke(handshake, 2, 'reset-fixture')).toBe(0);
   emit(accept, sender, 2);
+  emit(
+    diagnostic,
+    sender,
+    2,
+    'reset-begin',
+    'isolation-begin',
+    'timeout',
+    extra,
+  );
   emit(
     diagnostic,
     sender,
@@ -181,17 +208,28 @@ it('logs only fixed diagnostic values from the current trusted document and limi
   reload();
   emit(diagnostic, sender, 2, ...failure);
   emit(diagnostic, sender, 3, ...failure);
-  expect(logger.warn.mock.calls).toEqual(
-    [2, 3].map(() => [
+  const failureLog = [
+    '[DeepLink] Startup diagnostic',
+    {
+      check: 'startup',
+      stage: 'marker-read',
+      reason: 'failed',
+      fallback: 'delivery-blocked',
+    },
+  ];
+  expect(logger.warn.mock.calls).toEqual([
+    failureLog,
+    [
       '[DeepLink] Startup diagnostic',
       {
-        check: 'startup',
-        stage: 'marker-read',
-        reason: 'failed',
-        fallback: 'delivery-blocked',
+        check: 'reset-begin',
+        stage: 'isolation-begin',
+        reason: 'timeout',
+        fallback: 'reset-isolated',
       },
-    ]),
-  );
+    ],
+    failureLog,
+  ]);
   expect(logger.info.mock.calls).toEqual([
     [
       '[DeepLink] Startup diagnostic',
@@ -214,7 +252,7 @@ it('logs only fixed diagnostic values from the current trusted document and limi
   ]);
 });
 
-it('contains logging failures inside the diagnostic listener', () => {
+it('contains a synchronous logging failure and allows the next report', () => {
   const { emit, sender, logger } = setup();
   logger.warn.mockImplementationOnce(() => {
     throw new TypeError('Log transport unavailable');
@@ -222,5 +260,68 @@ it('contains logging failures inside the diagnostic listener', () => {
   expect(() =>
     emit(diagnostic, sender, 2, 'startup', 'marker-read', 'failed'),
   ).not.toThrow();
-  expect(logger.warn).toHaveBeenCalledTimes(1);
+  emit(diagnostic, sender, 2, 'startup', 'marker-read', 'failed');
+  emit(diagnostic, sender, 2, 'startup', 'marker-read', 'failed');
+  expect(logger.warn).toHaveBeenCalledTimes(2);
+});
+
+jest.mock('electron-log/main', () => {
+  const logger =
+    jest.requireActual<typeof import('electron-log/node')>('electron-log/node');
+  logger.transports.console.level = false;
+  logger.transports.console.writeFn = jest.fn();
+  return Object.assign(logger, { initialize: jest.fn() });
+});
+
+it('writes a subsequent warning after rate limiting even with no intervening file log', () => {
+  jest.useFakeTimers();
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'onekey-deep-link-log-'));
+  const logPath = path.join(dir, 'app-latest.log');
+  try {
+    jest.isolateModules(() => {
+      const logger =
+        jest.requireMock<typeof import('electron-log/main')>(
+          'electron-log/main',
+        );
+      logger.transports.file.resolvePathFn = () => logPath;
+      const { logDeepLinkDiagnostic } =
+        jest.requireActual<typeof import('../logger')>('../logger');
+      const { emit, sender, reload } = setup(logDeepLinkDiagnostic);
+      const report = (documentId: number) =>
+        emit(
+          diagnostic,
+          sender,
+          documentId,
+          'startup',
+          'handshake',
+          'missing-receipt',
+          'private-fixture',
+        );
+      const read = () => fs.readFileSync(logPath, 'utf8');
+      for (let i = 0; i < 2000; i += 1) logger.warn('Burst fixture', i);
+      const before = read();
+      report(2);
+      expect(read()).toBe(before);
+
+      jest.advanceTimersByTime(1000);
+      report(2);
+      report(2);
+      reload();
+      report(3);
+      expect(
+        read()
+          .slice(before.length)
+          .trim()
+          .split('\n')
+          .map((line) => line.slice(line.indexOf('[DeepLink]'))),
+      ).toEqual(
+        Array<string>(2).fill(
+          '[DeepLink] Startup diagnostic {"check":"startup","stage":"handshake","reason":"missing-receipt","fallback":"delivery-blocked"}',
+        ),
+      );
+    });
+  } finally {
+    jest.useRealTimers();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

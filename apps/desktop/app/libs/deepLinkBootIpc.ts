@@ -3,13 +3,20 @@ import { ipcMessageKeys } from '../config';
 import type { createDeepLinkHandler } from './deepLinkHandler';
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron';
 
-const checks = ['startup', 'legacy-recheck', 'reset-release'] as const;
+const checks = [
+  'startup',
+  'legacy-recheck',
+  'reset-release',
+  'reset-begin',
+] as const;
 const stages = [
   'marker-open',
   'marker-read',
   'marker-validation',
   'handshake',
   'isolation-release',
+  'document-connect',
+  'isolation-begin',
 ] as const;
 const reasons = [
   'failed',
@@ -20,12 +27,35 @@ const reasons = [
   'marker-present',
   'released',
   'superseded',
+  'requested',
+  'isolated',
 ] as const;
-const outcomes = ['ready', 'marker-present', 'released', 'superseded'];
+const outcomes = [
+  'ready',
+  'marker-present',
+  'released',
+  'superseded',
+  'requested',
+  'isolated',
+];
+const DIAGNOSTIC_REPEAT_INTERVAL_MS = 1000;
 
 export type IDeepLinkDiagnosticCheck = (typeof checks)[number];
 export type IDeepLinkDiagnosticStage = (typeof stages)[number];
 export type IDeepLinkDiagnosticReason = (typeof reasons)[number];
+export type ILogDeepLinkDiagnostic = (
+  level: 'info' | 'warn',
+  details: {
+    check: IDeepLinkDiagnosticCheck;
+    stage: IDeepLinkDiagnosticStage;
+    reason: IDeepLinkDiagnosticReason;
+    fallback: 'delivery-blocked' | 'delivery-enabled' | 'reset-isolated';
+  },
+) => void;
+
+function isAllowed<T>(values: readonly T[], value: unknown): value is T {
+  return values.some((allowed) => allowed === value);
+}
 
 function isOperationId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
@@ -38,7 +68,7 @@ export function registerDeepLinkBootIpc({
   setDeliveryReady,
   isDeliveryReady,
   deepLinks,
-  logger,
+  logDiagnostic,
 }: {
   contents: WebContents;
   isTrustedSender: (event: IpcMainEvent | IpcMainInvokeEvent) => boolean;
@@ -46,14 +76,11 @@ export function registerDeepLinkBootIpc({
   setDeliveryReady: () => void;
   isDeliveryReady: () => boolean;
   deepLinks: ReturnType<typeof createDeepLinkHandler>;
-  logger: {
-    info: (...args: unknown[]) => void;
-    warn: (...args: unknown[]) => void;
-  };
+  logDiagnostic: ILogDeepLinkDiagnostic;
 }) {
   let prepared: { documentId: number; operationId: string | null } | undefined;
   let diagnosticDocumentId: number | undefined;
-  const diagnostics = new Set<string>();
+  const lastDiagnosticAttempts = new Map<string, number>();
   const isCurrent = (
     event: IpcMainEvent | IpcMainInvokeEvent,
     documentId: unknown,
@@ -125,35 +152,39 @@ export function registerDeepLinkBootIpc({
     ) => {
       if (
         !isCurrent(event, documentId) ||
-        !checks.some((allowed) => allowed === check) ||
-        !stages.some((allowed) => allowed === stage) ||
-        !reasons.some((allowed) => allowed === reason)
+        !isAllowed(checks, check) ||
+        !isAllowed(stages, stage) ||
+        !isAllowed(reasons, reason)
       ) {
         return;
       }
       if (diagnosticDocumentId !== documentId) {
         diagnosticDocumentId = documentId;
-        diagnostics.clear();
+        lastDiagnosticAttempts.clear();
       }
       try {
-        let fallback = 'delivery-blocked';
+        let fallback: Parameters<ILogDeepLinkDiagnostic>[1]['fallback'] =
+          'delivery-blocked';
         if (deepLinks.getResetOperationId()) {
           fallback = 'reset-isolated';
         } else if (isDeliveryReady()) {
           fallback = 'delivery-enabled';
         }
         const key = [check, stage, reason, fallback].join('/');
-        if (diagnostics.has(key)) return;
-        diagnostics.add(key);
-        const log = outcomes.some((outcome) => outcome === reason)
-          ? logger.info
-          : logger.warn;
-        log.call(logger, '[DeepLink] Startup diagnostic', {
-          check,
-          stage,
-          reason,
-          fallback,
-        });
+        const now = performance.now();
+        const lastAttempt = lastDiagnosticAttempts.get(key);
+        if (
+          lastAttempt !== undefined &&
+          now - lastAttempt < DIAGNOSTIC_REPEAT_INTERVAL_MS
+        )
+          return;
+        const level = outcomes.some((outcome) => outcome === reason)
+          ? 'info'
+          : 'warn';
+        logDiagnostic(level, { check, stage, reason, fallback });
+        // The logger can silently drop messages. Bound repeats per document
+        // without treating a return from the logger as a write receipt.
+        lastDiagnosticAttempts.set(key, now);
       } catch {
         // Logging is best-effort and must not interrupt the wallet.
       }
