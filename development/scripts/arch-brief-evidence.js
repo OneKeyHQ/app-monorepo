@@ -1608,7 +1608,7 @@ function missingSourcePatch(file, patch, meta) {
 
 const JIRA_KEY_RE = /\bOK-\d+\b/gi;
 const SYNC_OR_RELEASE_TITLE_RE =
-  /^\s*(?:revert(?:\([^)]+\))?:|(?:chore|fix|ci)(?:\([^)]+\))?:\s*(?:sync\s+release\/|back[- ]?merge\b|release\s*#\d+|upgrade\s+app[- ]modules\b|bump\b))/i;
+  /^\s*(?:revert(?:(?:\([^)]+\))?:|\s+")|(?:chore|fix|ci)(?:\([^)]+\))?:\s*(?:sync\s+release\/|back[- ]?merge\b|release\s*#\d+|upgrade\s+app[- ]modules\b|bump\b))/i;
 const SHARED_VIEW_DOMAINS = new Set([
   'Components',
   'Common',
@@ -1623,32 +1623,32 @@ function extractPrPuritySignals({ title = '', changedFiles = [] } = {}) {
     (titleStr.match(JIRA_KEY_RE) || []).map((key) => key.toUpperCase()),
   );
   const isSyncOrReleasePr = SYNC_OR_RELEASE_TITLE_RE.test(titleStr);
-  const featureDomainSet = new Set();
   const domainFiles = new Map();
 
   for (const rawFile of changedFiles || []) {
     const file = normalizePath(rawFile);
     if (file && !TEST_FILE_RE.test(file)) {
-      let domain = null;
-      const viewMatch = file.match(/^packages\/kit\/src\/views\/([^/]+)\//);
-      if (viewMatch && !SHARED_VIEW_DOMAINS.has(viewMatch[1])) {
-        domain = `view:${viewMatch[1]}`;
-      } else {
-        const svcMatch = file.match(
-          /^packages\/kit-bg\/src\/services\/(Service[A-Z][A-Za-z0-9]+)/,
-        );
-        if (svcMatch) {
-          domain = `service:${svcMatch[1]}`;
-        }
-      }
-      if (domain) {
-        featureDomainSet.add(domain);
-        if (!domainFiles.has(domain)) domainFiles.set(domain, file);
+      // Count product areas once across layers. Shared account/network
+      // services alone are not evidence of a separate feature.
+      const view = file.match(/^packages\/kit\/src\/views\/([^/]+)\//)?.[1];
+      const service = file.match(
+        /^packages\/kit-bg\/src\/services\/Service(Swap|Market(?:V2|WS)?|Staking|WebviewPerp|Discovery)(?=[./])/,
+      )?.[1];
+      const domain = (view || service)
+        ?.replace(/^(?:WebviewPerp|PerpTrade)$/, 'Perp')
+        .replace(/^Market(?:V2|WS)$/, 'Market')
+        .replace(/^Staking$/, 'Earn');
+      if (
+        domain &&
+        !SHARED_VIEW_DOMAINS.has(domain) &&
+        !domainFiles.has(domain)
+      ) {
+        domainFiles.set(domain, file);
       }
     }
   }
 
-  const featureDomains = [...featureDomainSet].toSorted();
+  const featureDomains = [...domainFiles.keys()].toSorted();
   const sampleFiles = [...domainFiles.values()].slice(0, 10);
   return {
     jiraKeys,

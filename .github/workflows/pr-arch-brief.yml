@@ -101,7 +101,7 @@ jobs:
 
             OWNER="${REPO%%/*}"
             NAME="${REPO#*/}"
-            BRIEF_DIR="$BRIEF_DIR" OWNER="$OWNER" NAME="$NAME" PR_NUMBER="$PR_NUMBER" ISSUE_COMMENTS_OK="$ISSUE_COMMENTS_OK" node -e '
+            BRIEF_DIR="$BRIEF_DIR" OWNER="$OWNER" NAME="$NAME" PR_NUMBER="$PR_NUMBER" ISSUE_COMMENTS_OK="$ISSUE_COMMENTS_OK" node - <<'NODE' && PRIOR_ARGS=(--prior-context-file "$BRIEF_DIR/prior-context.json")
               const { execFileSync } = require("node:child_process");
               const fs = require("node:fs");
               const path = require("node:path");
@@ -200,10 +200,11 @@ jobs:
                 totalReviewThreads: reviewThreads.length,
                 commitCount,
                 waivers: parseWaivers(issueComments),
+                stickyVerifications: mod.parseStickyVerifications?.(issueComments, process.env.EVENT_HEAD_SHA) || [],
                 reviewThreads,
               };
               fs.writeFileSync(path.join(dir, "prior-context.json"), JSON.stringify(priorContext), "utf8");
-            ' && PRIOR_ARGS=(--prior-context-file "$BRIEF_DIR/prior-context.json")
+          NODE
           fi
           OPENAI_API_REVIEW_VERIFY_KEY="$API_KEY" node "$BRIEF_DIR/pr-arch-brief.js" \
             --github-repo "$REPO" \
@@ -217,9 +218,7 @@ jobs:
           IS_STALE=$(node -p 'String(Boolean(JSON.parse(require("node:fs").readFileSync("/tmp/pr-arch-brief.json", "utf8")).stale))')
           if [ "$IS_STALE" = "true" ]; then
             echo "Skipping stale workflow run; PR head changed since event dispatch."
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "should_post=false" >> "$GITHUB_OUTPUT"
-            echo "has_existing=false" >> "$GITHUB_OUTPUT"
+            printf '%s\n' available=false should_post=false has_existing=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
           SHOULD_POST=$(node -p '
@@ -227,11 +226,10 @@ jobs:
             const hasFail = (b.items || []).some((item) => item.status === "FAIL");
             const hasAttention = (b.items || []).some((item) => item.status !== "PASS");
             const nonTrivial = b.summary?.overallRisk !== "LOW" || b.mode === "full_llm" || b.mode === "partial_llm" || (b.stats?.additions || 0) + (b.stats?.deletions || 0) >= 250;
-            String(Boolean(hasFail || b.hasAnchoredPrivacyLead || (hasAttention && nonTrivial)));
+            const bundled = b.gateSignals?.openDecisions?.some((item) => item.ruleId === "SCOPE-06");
+            String(Boolean(hasFail || bundled || b.hasAnchoredPrivacyLead || (hasAttention && nonTrivial)));
           ')
-          echo "available=true" >> "$GITHUB_OUTPUT"
-          echo "should_post=$SHOULD_POST" >> "$GITHUB_OUTPUT"
-          echo "has_existing=$HAS_EXISTING" >> "$GITHUB_OUTPUT"
+          printf '%s\n' available=true "should_post=$SHOULD_POST" "has_existing=$HAS_EXISTING" >> "$GITHUB_OUTPUT"
           if [ "$IS_SAME_REPO" != "true" ]; then
             BRIEF_STATUS='已检查，结果仅在 Actions 可见。'
           elif [ "$SHOULD_POST" = "true" ] || [ "$HAS_EXISTING" = "true" ]; then

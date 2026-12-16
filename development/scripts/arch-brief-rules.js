@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Declarative OneKey PR Architecture Checkup rules (6 dimensions, 24 atomic rules).
+ * Declarative OneKey PR Architecture Checkup rules.
  *
  * Each rule declares deterministic activation predicates over Layer A facts,
  * sharp OneKey-specific check questions for Layer B (`gpt-6.2-sol`), and

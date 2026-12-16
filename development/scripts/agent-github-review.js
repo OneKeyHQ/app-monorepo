@@ -14,6 +14,7 @@ function commentFields() {
                 login
               }
               authorAssociation
+              originalCommit { oid }
               createdAt`;
 }
 

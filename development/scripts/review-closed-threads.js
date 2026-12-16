@@ -47,7 +47,56 @@ function describeThread(thread, prAuthor) {
   };
 }
 
-function collectClosedThreadContext(repository, prNumber) {
+function runGh(args) {
+  return execFileSync('gh', args, {
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  });
+}
+
+function reviewHistory(threads, repository, head, gh) {
+  // Multiple bots or comments reviewing the same revision count as one wave.
+  const prior = threads
+    .map((t) => threadComments(t)[0])
+    .filter(
+      (root) =>
+        root?.author?.__typename === 'Bot' &&
+        root.originalCommit?.oid &&
+        root.originalCommit.oid !== head,
+    )
+    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const revisions = new Set(prior.map((root) => root.originalCommit.oid));
+  const reviewWave = revisions.size + 1;
+  if (reviewWave < 3) return { reviewWave };
+  const previous = prior[0].originalCommit.oid;
+  try {
+    const { status, files } = JSON.parse(
+      gh(['api', `repos/${repository}/compare/${previous}...${head}`]),
+    );
+    // GitHub caps compare results at 300 files. Diverged histories and
+    // partial comparisons cannot prove that a finding predates the push.
+    if (
+      status === 'ahead' &&
+      Array.isArray(files) &&
+      files.length < 300 &&
+      files.every((f) => f.filename)
+    ) {
+      return {
+        reviewWave,
+        latestPushFiles: files.flatMap((f) =>
+          [f.filename, f.previous_filename].filter(Boolean),
+        ),
+      };
+    }
+  } catch {
+    process.stderr.write(
+      'Review comparison unavailable. Skipping wave decay.\n',
+    );
+  }
+  return { reviewWave };
+}
+
+function collectClosedThreadContext(repository, prNumber, gh = runGh) {
   if (
     !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
     !Number.isSafeInteger(prNumber) ||
@@ -55,8 +104,6 @@ function collectClosedThreadContext(repository, prNumber) {
   ) {
     throw new Error('Expected --github-repo OWNER/REPO and --pr NUMBER.');
   }
-  const gh = (args) =>
-    execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
   const pr = String(prNumber);
   const view = (fields) =>
     JSON.parse(gh(['pr', 'view', pr, '--repo', repository, '--json', fields]));
@@ -78,6 +125,8 @@ function collectClosedThreadContext(repository, prNumber) {
     throw new Error(threads.error);
   }
   const diffText = gh(['pr', 'diff', pr, '--repo', repository]);
+  const nodes = getThreads(threads.data);
+  const history = reviewHistory(nodes, repository, metadata.headRefOid, gh);
   const current = view('baseRefOid,headRefOid');
   if (
     current.headRefOid !== metadata.headRefOid ||
@@ -89,8 +138,9 @@ function collectClosedThreadContext(repository, prNumber) {
   }
   return {
     ...metadata,
+    ...history,
     diffText,
-    existingThreads: getThreads(threads.data).map((thread) =>
+    existingThreads: nodes.map((thread) =>
       describeThread(thread, metadata.author?.login),
     ),
   };

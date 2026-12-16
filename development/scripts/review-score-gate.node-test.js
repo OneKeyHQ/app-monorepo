@@ -7,7 +7,10 @@ const os = require('node:os');
 const test = require('node:test');
 const path = require('path');
 
-const { describeThread } = require('./review-closed-threads');
+const {
+  describeThread,
+  collectClosedThreadContext,
+} = require('./review-closed-threads');
 const {
   parseConfidence,
   parseReviewDraftSafely,
@@ -1653,123 +1656,143 @@ test('hardens stale-SHA publish guard, LEFT-without-anchor safety, pre-existing 
   }
 });
 
-test('wave 3+ decay suppresses non-regression edge-case/nitpick chasing while preserving P0, high-risk P1, and new regressions', () => {
-  const diff = [
-    'diff --git a/packages/kit/src/views/Swap/quote.ts b/packages/kit/src/views/Swap/quote.ts',
-    '--- a/packages/kit/src/views/Swap/quote.ts',
-    '+++ b/packages/kit/src/views/Swap/quote.ts',
-    '@@ -1,3 +1,8 @@',
-    ' export function runQuote(x: number) {',
-    '+  const a = x + 1;',
-    '+  const b = a * 2;',
-    '+  const c = b - 1;',
-    '+  return c;',
-    ' }',
-  ].join('\n');
-
-  const result = evaluateReview(
-    {
-      prNumber: 16_010,
-      headSha: 'sha_16010',
-      characterization: {
-        type: 'cross_platform_migration',
-        summary: 'Swap quote migration',
-        focusAreas: ['swap', 'cross_platform'],
+test('collect-context counts distinct bot heads and protects fresh or evidenced findings', () => {
+  const file = 'packages/kit/src/views/Swap/quote.ts';
+  const sha = (n) => String(n).repeat(40);
+  const metadata = {
+    number: 16_010,
+    title: 'feat: cross-platform quote',
+    headRefOid: sha(3),
+    baseRefOid: sha(0),
+    files: [file],
+  };
+  const roots = [1, 1, 2, 3, 4].map((n) => ({
+    comments: {
+      nodes: [
+        {
+          author: { __typename: n === 4 ? 'User' : 'Bot' },
+          originalCommit: { oid: sha(n) },
+          createdAt: `2026-12-0${n}T00:00:00Z`,
+        },
+      ],
+    },
+  }));
+  const comparison = {
+    status: 'ahead',
+    files: [{ filename: 'other.ts', previous_filename: 'old.ts' }],
+  };
+  const gh = (args) => {
+    if (args[1] === 'view') return JSON.stringify(metadata);
+    if (args[1] === 'diff')
+      return [
+        `diff --git a/${file} b/${file}`,
+        `--- a/${file}`,
+        `+++ b/${file}`,
+        '@@ -0,0 +1 @@',
+        '+quote();',
+      ].join('\n');
+    if (args[1] === 'graphql') {
+      assert.match(args.join(' '), /originalCommit/);
+      return JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: { nodes: roots, pageInfo: { hasNextPage: false } },
+            },
+          },
+        },
+      });
+    }
+    assert.equal(args[1], `repos/org/repo/compare/${sha(2)}...${sha(3)}`);
+    return JSON.stringify(comparison);
+  };
+  const context = collectClosedThreadContext('org/repo', metadata.number, gh);
+  assert.equal(context.reviewWave, 3);
+  assert.deepEqual(context.latestPushFiles, ['other.ts', 'old.ts']);
+  comparison.status = 'diverged';
+  assert.equal(
+    collectClosedThreadContext('org/repo', metadata.number, gh).latestPushFiles,
+    undefined,
+  );
+  comparison.status = 'ahead';
+  comparison.files = Array.from({ length: 300 }, () => ({
+    filename: 'file.ts',
+  }));
+  assert.equal(
+    collectClosedThreadContext('org/repo', metadata.number, gh).latestPushFiles,
+    undefined,
+  );
+  const score = (
+    finding = {},
+    override = {},
+    type = 'cross_platform_migration',
+  ) =>
+    evaluateReview(
+      {
+        prNumber: metadata.number,
+        headSha: metadata.headRefOid,
+        characterization: {
+          type,
+          summary: 'Quote migration',
+          focusAreas: ['reuse'],
+        },
+        findings: [
+          {
+            file,
+            line: 1,
+            title: 'Duplicate quote formatting helper',
+            problem: 'Repeated formatting.',
+            severity: 'P1',
+            confidence: 'high',
+            category: 'code_duplication',
+            ...finding,
+          },
+        ],
       },
-      findings: [
-        {
-          severity: 'P1',
-          confidence: 'high',
-          category: 'code_duplication',
-          file: 'packages/kit/src/views/Swap/quote.ts',
-          line: 2,
-          title: 'Defensive guard for hypothetical NaN input',
-          problem: 'Duplicate helper could be shared across quotes.',
-          evidence: {
-            inDiff: true,
-            executionPath: 'runQuote(NaN) duplicates formatting helper',
-          },
-        },
-        {
-          severity: 'P1',
-          confidence: 'high',
-          category: 'code_duplication',
-          file: 'packages/kit/src/views/Swap/quote.ts',
-          line: 3,
-          isNewRegressionInLatestPush: true,
-          title: 'New push dropped error return on quote timeout',
-          problem: 'Latest fix commit duplicated divergent timeout helper.',
-          evidence: {
-            inDiff: true,
-            executionPath: 'runQuote() diverges on timeout fallback',
-          },
-        },
-        {
-          severity: 'P1',
-          confidence: 'high',
-          category: 'security',
-          file: 'packages/kit/src/views/Swap/quote.ts',
-          line: 4,
-          title: 'Unsigned quote calldata bypasses verification',
-          problem: 'Calldata signature check is skipped.',
-          evidence: {
-            inDiff: true,
-            executionPath: 'runQuote() forwards unverified calldata',
-          },
-        },
-        {
-          severity: 'P0',
-          confidence: 'high',
-          category: 'error_handling',
-          file: 'packages/kit/src/views/Swap/quote.ts',
-          line: 5,
-          title: 'Unhandled throw wipes pending swap order state',
-          problem: 'Fatal exception loses committed swap state.',
-          evidence: {
-            inDiff: true,
-            executionPath: 'runQuote() throws after debit',
-          },
-        },
-      ],
-    },
-    {
-      number: 16_010,
-      headRefOid: 'sha_16010',
-      reviewWave: 3,
-      title: 'feat: cross-platform swap quote calculation',
-      files: [
-        'packages/kit/src/views/Swap/quote.ts',
-        'packages/kit/src/views/Swap/quote.native.ts',
-      ],
-      diffText: diff,
-    },
-    { mode: 'soft' },
-  );
-
-  const nitpick = [
-    ...result.published,
-    ...result.summaryOnly,
-    ...result.dropped,
-  ].find((f) => f.title.includes('hypothetical NaN'));
-  assert.equal(nitpick.scoreBreakdown.reviewWave, 3);
-  assert.equal(nitpick.scoreBreakdown.waveDecayApplied, true);
-  assert.notEqual(
-    nitpick.decision,
+      { ...context, ...override },
+      { repoRoot: REPO_ROOT },
+    ).allScored[0];
+  assert.equal(score().scoreBreakdown.waveDecayApplied, true);
+  for (const override of [
+    { reviewWave: 2 },
+    { latestPushFiles: null },
+    { latestPushFiles: [null] },
+    { latestPushFiles: [file] },
+  ]) {
+    assert.equal(score({}, override).scoreBreakdown.waveDecayApplied, false);
+  }
+  for (const finding of [
+    { severity: 'P0' },
+    { category: 'security' },
+    { anchorFile: 'old.ts' },
+    { isNewRegressionInLatestPush: true },
+    { category: 'error_handling' },
+    { category: 'a11y_or_motion' },
+    { evidence: { executionPath: 'runQuote() formats twice' } },
+  ]) {
+    assert.equal(score(finding).scoreBreakdown.waveDecayApplied, false);
+  }
+  assert.equal(
+    score({ evidence: { executionPath: 'runQuote() formats twice' } }).decision,
     'PUBLISH',
-    'Wave 3+ non-regression error_handling nitpick must not be published inline',
   );
-
-  const publishedTitles = result.published.map((f) => f.title);
-  assert.ok(
-    publishedTitles.some((t) => t.includes('New push dropped error return')),
-    'New regression introduced in latest push must remain exempt from wave decay',
+  const failure = score(
+    {
+      category: 'error_handling',
+      evidence: {
+        executionPath: 'quote() rejects after the request times out',
+        codeReferences: ['development/scripts/review-score-gate.js'],
+      },
+    },
+    { title: 'fix: handle quote timeout' },
+    'targeted_bugfix',
   );
-  assert.ok(
-    publishedTitles.some((t) => t.includes('Unsigned quote calldata')),
-    'High-risk security P1 must remain exempt from wave decay',
+  assert.equal(failure.signalScore, 70);
+  assert.equal(failure.decision, 'PUBLISH');
+  const reply = score(
+    { existingThreadId: 'open' },
+    { existingThreads: [{ id: 'open', path: file, isResolved: false }] },
   );
-  assert.ok(
-    publishedTitles.some((t) => t.includes('Unhandled throw wipes')),
-    'P0 finding must remain exempt from wave decay',
-  );
+  assert.equal(reply.scoreBreakdown.waveDecayApplied, false);
+  assert.equal(reply.publishAction, 'REPLY_THREAD');
 });

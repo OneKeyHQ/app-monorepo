@@ -24,6 +24,7 @@ const {
   extractArchFacts,
   parseArchBriefComment,
   parseAuthorizedWaivers,
+  parseStickyVerifications,
   parsePrDiff,
   renderArchBriefComment,
   shouldRunLlm,
@@ -3506,164 +3507,131 @@ test('marks priorContextIncomplete in health when CLI receives unreadable prior-
   ]);
 });
 
-test('enforces inlinePolicy for calibrated noisy rules (sticky_only vs OBS-04 fail_only)', () => {
-  const diffText = [
-    'diff --git a/package.json b/package.json',
-    '--- a/package.json',
-    '+++ b/package.json',
-    '@@ -1,2 +1,3 @@',
-    ' {',
-    '+  "name": "demo"',
-    ' }',
-    'diff --git a/apps/desktop/src-electron/window.ts b/apps/desktop/src-electron/window.ts',
-    '--- a/apps/desktop/src-electron/window.ts',
-    '+++ b/apps/desktop/src-electron/window.ts',
-    '@@ -1,1 +1,2 @@',
-    ' export const ok = true;',
-    '+export const ipcOpen = true;',
-  ].join('\n');
-  const facts = extractArchFacts({
-    number: 16_001,
-    headRefOid: 'h_inline_policy',
-    title: 'fix: update desktop ipc and package metadata',
-    files: ['package.json', 'apps/desktop/src-electron/window.ts'],
-    diffText,
-  });
-
-  const brief = {
-    ledger: [],
-    items: [
-      {
-        ruleId: 'BUILD-01',
-        status: 'FAIL',
-        severity: 'P1',
-        owner: 'finder',
-        title: '线上打包、构建速度与包体积',
-        files: ['package.json'],
-        finding: 'Bundler check.',
-        changeEvidence: 'Added package.json field.',
-        directive: 'Verify bundler.',
-        diffAnchor: {
-          path: 'package.json',
-          line: 2,
-          side: 'RIGHT',
-          quote: '"name": "demo"',
-        },
-      },
-      {
-        ruleId: 'BUILD-02',
-        status: 'NEEDS_VERIFY',
-        severity: 'P1',
-        owner: 'finder',
-        title: '依赖供应链与原生隐私 API 声明',
-        files: ['package.json'],
-        finding: 'Check lockfile.',
-        questionForFinder: 'Verify dependency.',
-        diffAnchor: {
-          path: 'package.json',
-          line: 2,
-          side: 'RIGHT',
-          quote: '"name": "demo"',
-        },
-      },
-      {
-        ruleId: 'XPLAT-02',
-        status: 'FAIL',
-        severity: 'P1',
-        owner: 'architect',
-        title: '容器与独立入口隔离',
-        files: ['apps/desktop/src-electron/window.ts'],
-        finding: 'Desktop window container.',
-        changeEvidence: 'Touched window.ts.',
-        directive: 'Check container.',
-        diffAnchor: {
-          path: 'apps/desktop/src-electron/window.ts',
-          line: 2,
-          side: 'RIGHT',
-          quote: 'export const ipcOpen = true;',
-        },
-      },
-      {
-        ruleId: 'OBS-04',
-        status: 'NEEDS_VERIFY',
-        severity: 'P0',
-        owner: 'finder',
-        title: '安全边界、IPC、CSP 与远程动态 JS',
-        files: ['apps/desktop/src-electron/window.ts'],
-        finding: 'Speculative IPC check.',
-        questionForFinder: 'Confirm IPC allowlist.',
-        diffAnchor: {
-          path: 'apps/desktop/src-electron/window.ts',
-          line: 2,
-          side: 'RIGHT',
-          quote: 'export const ipcOpen = true;',
-        },
-      },
-      {
-        ruleId: 'OBS-04',
-        status: 'FAIL',
-        severity: 'P0',
-        owner: 'finder',
-        title: '安全边界、IPC、CSP 与远程动态 JS',
-        files: ['apps/desktop/src-electron/window.ts'],
-        finding: 'Confirmed unguarded IPC exposure.',
-        changeEvidence: 'head exports ipcOpen without origin validation.',
-        directive: 'Restrict IPC channel to trusted preload.',
-        diffAnchor: {
-          path: 'apps/desktop/src-electron/window.ts',
-          line: 2,
-          side: 'RIGHT',
-          quote: 'export const ipcOpen = true;',
-        },
-      },
-    ],
+test('sticky policies suppress even anchored leads and preserve evidenced OBS-04 failures', () => {
+  const file = 'apps/desktop/src-electron/window.ts';
+  const quote = 'export const ipcOpen = true;';
+  const diff = parsePrDiff(
+    [`diff --git a/${file} b/${file}`, '@@ -0,0 +1 @@', `+${quote}`].join('\n'),
+  );
+  const item = {
+    files: [file],
+    finding: 'Review the added entry.',
+    changeEvidence: quote,
+    directive: 'Restrict access.',
+    questionForFinder: 'Verify the entry.',
+    diffAnchor: { path: file, line: 1, side: 'RIGHT', quote },
   };
-
-  const comments = buildInlineReviewComments(brief, facts.diffFiles);
+  const items = [
+    'BUILD-01',
+    'BUILD-02',
+    'XPLAT-02',
+    'SCOPE-05',
+    'SCOPE-06',
+    'OBS-04',
+  ].flatMap((ruleId) =>
+    ['FAIL', 'NEEDS_VERIFY'].map((status) => ({ ...item, ruleId, status })),
+  );
+  const comments = buildInlineReviewComments({ items }, diff);
   assert.equal(comments.length, 1);
-  assert.match(
-    comments[0].body,
-    /onekey-pr-arch-brief-inline:OBS-04:FAIL/,
-    'Only verified OBS-04 FAIL should post inline; sticky_only rules and speculative OBS-04 NEEDS_VERIFY stay in sticky table',
+  assert.match(comments[0].body, /onekey-pr-arch-brief-inline:OBS-04:FAIL/);
+});
+
+test('SCOPE-06 groups domains, ignores duplicate keys and exempts syncs', () => {
+  const files = ['Perp', 'Swap', 'Earn', 'Market'].map(
+    (view) => `packages/kit/src/views/${view}/page.tsx`,
+  );
+  const detect = (title, paths = files) =>
+    selectTriggeredRules(extractArchFacts({ title, files: paths })).find(
+      (r) => r.id === 'SCOPE-06',
+    );
+  assert.equal(detect('fix: independent changes').inlinePolicy, 'sticky_only');
+  assert.ok(detect('fix: OK-1 OK-2', files.slice(0, 2)));
+  assert.equal(detect('fix: OK-1 ok-1', files.slice(0, 2)), undefined);
+  assert.equal(
+    detect('chore: sync release/v6.8.0 round 4 to x (OK-1 OK-2 OK-3)'),
+    undefined,
   );
 });
 
-test('SCOPE-06 detects bundled multi-Jira/multi-domain PRs, stays sticky_only, and skips release sync PRs', () => {
-  const bundledFacts = extractArchFacts({
-    number: 16_002,
-    headRefOid: 'h_scope06_a',
-    title:
-      'fix: Perps order, Swap route, and Earn card (OK-69001, OK-69002, OK-69003)',
-    files: [
-      'packages/kit/src/views/Perp/OrderForm.tsx',
-      'packages/kit/src/views/Swap/SwapPanel.tsx',
-      'packages/kit/src/views/Earn/EarnCard.tsx',
-    ],
-    diffText: '',
-  });
-  const bundledRules = selectTriggeredRules(bundledFacts);
-  const scope06 = bundledRules.find((r) => r.id === 'SCOPE-06');
-  assert.ok(scope06, 'Expected SCOPE-06 to trigger on 3-ticket bundled PR');
-  assert.equal(scope06.inlinePolicy, 'sticky_only');
-  assert.ok(scope06.reasons.includes('bundled_jira_tickets_3'));
+test('SCOPE-06 groups UI and related services and exempts GitHub reverts', () => {
+  const files = [
+    'packages/kit/src/views/Swap/a.ts',
+    ...['Swap', 'AccountSelector', 'AccountProfile'].map(
+      (name) => `packages/kit-bg/src/services/Service${name}.ts`,
+    ),
+  ];
+  const matches = (title) =>
+    selectTriggeredRules(extractArchFacts({ files, title })).some(
+      (rule) => rule.id === 'SCOPE-06',
+    );
+  assert.equal(matches('feat: swap'), false);
+  assert.equal(matches('Revert "feat: swap (OK-1 OK-2 OK-3)"'), false);
+  assert.equal(matches('feat: swap (OK-1 OK-2 OK-3)'), true);
+});
 
-  const syncFacts = extractArchFacts({
-    number: 16_003,
-    headRefOid: 'h_scope06_b',
-    title:
-      'chore: sync release/v6.8.0 round 4 to x (OK-69001, OK-69002, OK-69003)',
-    files: [
-      'packages/kit/src/views/Perp/OrderForm.tsx',
-      'packages/kit/src/views/Swap/SwapPanel.tsx',
-      'packages/kit/src/views/Earn/EarnCard.tsx',
-      'packages/kit/src/views/Market/MarketHome.tsx',
-    ],
+test('small multi-ticket changes reach the sticky brief on first review', async () => {
+  const facts = extractArchFacts({
+    title: 'fix: labels (OK-1 OK-2 OK-3)',
+    files: ['packages/kit/src/views/Swap/label.ts'],
     diffText: '',
   });
-  const syncRules = selectTriggeredRules(syncFacts);
+  const brief = await analyzeArchWithModel(facts, selectTriggeredRules(facts), {
+    apiKey: '',
+  });
+  assert.equal(brief.summary.overallRisk, 'LOW');
+  const workflow = fs.readFileSync(
+    path.join(__dirname, '../../.github/workflows/pr-arch-brief.yml'),
+    'utf8',
+  );
+  const predicate = workflow.match(/SHOULD_POST=\$\(node -p '([\s\S]+?)'\)/)[1];
+  const shouldPost = (b) =>
+    vm.runInNewContext(predicate, {
+      require: () => ({ readFileSync: () => JSON.stringify(b) }),
+    });
+  assert.equal(shouldPost(brief), 'true');
   assert.equal(
-    syncRules.some((r) => r.id === 'SCOPE-06'),
-    false,
-    'Release sync PRs must not trigger SCOPE-06 bundling warning',
+    shouldPost({ ...brief, gateSignals: { openDecisions: [] }, items: [] }),
+    'false',
+  );
+});
+
+test('sticky verification is specific to the current head, trusted reviewer, finding and status', () => {
+  const head = '1234567890abcdef'.repeat(2);
+  const item = {
+    ruleId: 'OBS-04',
+    status: 'NEEDS_VERIFY',
+    files: ['a.ts'],
+    severity: 'P1',
+    finding: 'Review origin',
+  };
+  const member = {
+    user: { login: 'owner', type: 'User' },
+    author_association: 'MEMBER',
+    body: 'Verify 1234567890ab OBS-04:a.ts 排除 origin is checked',
+  };
+  const state = (comments, entry = item, sha = head) =>
+    buildFindingLedger([entry], {
+      priorContext: {
+        stickyVerifications: parseStickyVerifications(comments, sha),
+      },
+    })[0].state;
+  assert.equal(state([member]), 'ACKNOWLEDGED');
+  assert.equal(state([member], item, 'abc'), 'OPEN');
+  assert.equal(state([member], { ...item, files: ['b.ts'] }), 'OPEN');
+  assert.equal(state([member], { ...item, status: 'FAIL' }), 'OPEN');
+  assert.equal(state([{ ...member, author_association: 'NONE' }]), 'OPEN');
+  assert.equal(
+    state([{ ...member, user: { login: 'bot', type: 'Bot' } }]),
+    'OPEN',
+  );
+  assert.equal(
+    state([
+      member,
+      {
+        ...member,
+        body: 'Verify 1234567890ab OBS-04:a.ts 仍待验证 need evidence',
+      },
+    ]),
+    'OPEN',
   );
 });

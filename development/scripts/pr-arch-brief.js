@@ -6,7 +6,7 @@
  *
  * Layer A (deterministic, $0): extracts objective diff facts, platform parity,
  * storage/logging/import signals, and activates only relevant rules from the
- * 24-rule OneKey checkup catalog (`arch-brief-rules.js`).
+ * OneKey checkup catalog (`arch-brief-rules.js`).
  *
  * Layer B (optional, `gpt-6.2-sol` with fallback model support): performs read-only
  * repository-grounded architectural inspection over the activated rules, maintains
@@ -30,6 +30,7 @@ const {
   createRepoTools,
 } = require('./arch-brief-evidence');
 const {
+  ARCH_BRIEF_RULES,
   DIMENSIONS,
   TEST_FILE_RE,
   isClientRuntimeFile,
@@ -245,6 +246,33 @@ function parseAuthorizedWaivers(issueComments) {
   return [...byRuleId.values()];
 }
 
+// Only explicit, single-command issue comments can settle a sticky lead.
+// Bind to the reviewed revision so a later push cannot inherit a dismissal.
+function parseStickyVerifications(comments, headSha) {
+  const latest = new Map();
+  for (const comment of comments || []) {
+    const match = String(comment?.body || '')
+      .trim()
+      .match(
+        /^Verify ([a-f0-9]{12}) ([A-Z]+-\d{2}:.+?) ((?:排除|证实|仍待验证) \S.*)$/,
+      );
+    if (
+      match &&
+      match[1] === headSha?.slice(0, 12) &&
+      comment.user?.type === 'User' &&
+      comment.user.login &&
+      AUTHORIZED_WAIVER_ASSOCIATIONS.has(comment.author_association)
+    ) {
+      latest.set(match[2], {
+        findingKey: match[2],
+        author: comment.user.login,
+        body: match[3],
+      });
+    }
+  }
+  return [...latest.values()];
+}
+
 function detectPrStage(priorContext, cache) {
   const totalThreads = Number(priorContext?.totalReviewThreads || 0);
   const commitCount = Number(priorContext?.commitCount || 0);
@@ -441,10 +469,21 @@ function buildFindingLedger(
       let resolutionNote = null;
       let resolvedBy = null;
 
-      const settlement =
-        item.status === 'NEEDS_VERIFY' && matchedThread
-          ? findAuthorizedVerificationSettlement(matchedThread)
-          : null;
+      const stickyReply =
+        getRuleInlinePolicy(item.ruleId) !== 'inline' &&
+        priorContext?.stickyVerifications?.find(
+          (entry) => entry.findingKey === findingKey,
+        );
+      let settlement = null;
+      if (item.status === 'NEEDS_VERIFY') {
+        if (stickyReply) {
+          // An explicit pending verdict overrides a legacy inline conclusion.
+          if (isConclusiveVerificationReply(stickyReply.body))
+            settlement = stickyReply;
+        } else if (matchedThread) {
+          settlement = findAuthorizedVerificationSettlement(matchedThread);
+        }
+      }
 
       if (waiver) {
         state = 'WAIVED';
@@ -2043,7 +2082,7 @@ function renderArchBriefComment(brief) {
   );
   const isItemSettled = (item) => {
     const state = ledgerByKey.get(buildFindingKey(item.ruleId, item))?.state;
-    return state === 'WAIVED';
+    return state === 'WAIVED' || state === 'ACKNOWLEDGED';
   };
   const fixerItems = brief.items.filter(
     (item) => item.status === 'FAIL' && !isItemSettled(item),
@@ -2065,7 +2104,7 @@ function renderArchBriefComment(brief) {
   lines.push(
     `- **一句话意图**: ${escapeCell(brief.summary.oneLineIntent)}`,
     `- **根因判定**: \`${brief.summary.rootCauseAssessment}\` · **整体风险**: **${brief.summary.overallRisk}** · **Head**: ${headShort} · **模式**: ${modeLabel}`,
-    `- **改动画像**: **${brief.stats.changedFiles}** 文件（\`+${brief.stats.additions}/-${brief.stats.deletions}\`）· 包范围：${brief.stats.packages.map((pkg) => `\`${pkg}\``).join(' ')} · 命中规则 **${brief.stats.triggeredRuleCount} / 24** 条`,
+    `- **改动画像**: **${brief.stats.changedFiles}** 文件（\`+${brief.stats.additions}/-${brief.stats.deletions}\`）· 包范围：${brief.stats.packages.map((pkg) => `\`${pkg}\``).join(' ')} · 命中规则 **${brief.stats.triggeredRuleCount} / ${ARCH_BRIEF_RULES.length}** 条`,
     `- **分流汇总**: ❌ Fixer 必改 **${fixerItems.length}** · 🔍 Finder 深挖 **${finderItems.length}** · ⚖️ Architect 拍板 **${architectItems.length}** · ✅ 通过 **${passedItems.length}**`,
     '',
   );
@@ -2101,11 +2140,23 @@ function renderArchBriefComment(brief) {
 
   if (finderItems.length > 0) {
     lines.push('#### 🔍 Finder 定向侦察线索（`owner: finder`）', '');
+    if (
+      finderItems.some((item) => getRuleInlinePolicy(item.ruleId) !== 'inline')
+    ) {
+      lines.push(
+        '仓库成员可单独发一条 PR 评论，按表中 Verify 格式写明结论和依据，再重跑当前提交的架构简报。',
+        '',
+      );
+    }
     lines.push('| Rule | 级别 | 涉及文件 | 风险点 | Finder 核查问题 |');
     lines.push('|---|---|---|---|---|');
     for (const item of finderItems) {
+      const command =
+        getRuleInlinePolicy(item.ruleId) !== 'inline'
+          ? ` · \`Verify ${brief.headSha?.slice(0, 12)} ${escapeInlineCode(buildFindingKey(item.ruleId, item))} <证实/排除/仍待验证> <依据>\``
+          : '';
       lines.push(
-        `| \`${item.ruleId}\` | **${item.severity}** | ${renderFiles(item.files)} | ${escapeCell(item.finding)} | ${escapeCell(item.questionForFinder || item.verifyHint)} |`,
+        `| \`${item.ruleId}\` | **${item.severity}** | ${renderFiles(item.files)} | ${escapeCell(item.finding)} | ${escapeCell(item.questionForFinder || item.verifyHint)}${command} |`,
       );
     }
     lines.push('');
@@ -2479,6 +2530,7 @@ module.exports = {
   buildFindingKey,
   parseInlineRuleId,
   parseAuthorizedWaivers,
+  parseStickyVerifications,
   detectPrStage,
   buildHealth,
   buildFindingLedger,

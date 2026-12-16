@@ -5,11 +5,13 @@ Deterministic PR characterization verification, quantitative signal scoring, and
 ## CLI Usage
 
 ```bash
+node development/scripts/review-score-gate.js collect-context \
+  --github-repo OneKeyHQ/app-monorepo --pr <N> --out-json /tmp/pr-<N>-context.json
+
 node development/scripts/review-score-gate.js evaluate \
   --input /tmp/pr-<N>-review-draft.json \
   --context /tmp/pr-<N>-context.json \
   --mode soft \
-  --diff /tmp/pr-<N>.diff \
   --repo . \
   --out-json /tmp/pr-<N>-review-validated.json \
   --out-md /tmp/pr-<N>-score-appendix.md
@@ -48,15 +50,18 @@ Collected independently (compatible with `gh pr view --json number,title,body,he
 - `title`, `body`: PR title and description
 - `labels`: `string[]` or `Array<{ name: string }>`
 - `files`: `string[]` or `Array<{ path: string }>`
-- `existingAutoThreadCount`, `reviewRound`, `existingThreads` (`Array<{ id, isResolved, path, title?, body? }>`)
-  - Note: `gh pr view --json ...` does not return `existingThreads`. Before relying on `REPLY_THREAD` routing, merge open review threads from `gh api graphql` (`pullRequest.reviewThreads` with `id`, `isResolved`, `path`, and first comment `body`) into `--context`.
+- `existingThreads` includes paginated review threads and eligible human decisions. Use `existingThreadId` on an open issue to reply in place.
+- `reviewWave` counts distinct prior commits with bot-authored root comments plus the current revision. Repeated reviews on the same SHA count once. Legacy contexts can supply `reviewRound`.
+- From wave 3, `latestPushFiles` includes both sides of renames since the most recently reviewed prior revision. Missing, divergent or truncated comparisons and metadata-only contexts disable decay.
+- On wave 3+, only P1 duplication, edge-case, style or UI polish findings on unchanged files without execution or reproduction evidence lose 25 points and half their alignment weight. Open thread updates and findings with new evidence retain their original scores.
 
 ### `--input` (`review-draft.json`)
 
 Produced by the reviewer:
 
 - `characterization`: `{ type: "revert" | "deps_or_ci" | "cross_platform_migration" | "core_feature" | "targeted_bugfix" | "general", summary: string, focusAreas: string[] }`
-- `findings`: array of `{ severity: "P0"|"P1"|"P2", confidence: "🔵 High"|"🟠 Medium"|"⚪ Low" (or "high"|"medium"|"low"), category, file, line, side?: "RIGHT"|"LEFT", anchorFile?, anchorLine?, isPreExisting?, existingThreadId?, title, problem, impact?, suggestedFix?, autoFix?, evidence: { inDiff?, side?: "RIGHT"|"LEFT", executionPath?, reproduction?, existingReuseTargets?, codeReferences? } }`
+- `findings`: array of `{ severity: "P0"|"P1"|"P2", confidence: "🔵 High"|"🟠 Medium"|"⚪ Low" (or "high"|"medium"|"low"), category, file, line, side?: "RIGHT"|"LEFT", anchorFile?, anchorLine?, isPreExisting?, isNewRegressionInLatestPush?: boolean, existingThreadId?, title, problem, impact?, suggestedFix?, autoFix?, evidence: { inDiff?, side?: "RIGHT"|"LEFT", executionPath?, reproduction?, existingReuseTargets?, codeReferences? } }`
+- Set `isNewRegressionInLatestPush` to true when a recent change caused the problem, including indirect regressions in unchanged files. Cite the changed call path or reproduction. The gate also exempts files and anchors in the comparison independently of this flag.
 - Valid `category` values: `security`, `funds_loss`, `crash`, `build_registry`, `cross_platform_divergence`, `half_migration`, `code_duplication`, `concurrency_race`, `data_corruption`, `runtime_boundary`, `memory_leak`, `error_handling`, `performance`, `edge_case`, `a11y_or_motion`, `ui_polish`, `style_nit`.
 
 ## Scoring Model & Publishing Rules

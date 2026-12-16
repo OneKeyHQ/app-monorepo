@@ -39,15 +39,12 @@ const RECLASSIFY_EXEMPT_CATEGORIES = new Set([
   'runtime_boundary',
 ]);
 
-// Categories subject to wave 3+ anti-nitpick decay when not a P0 or a newly introduced regression.
+// Only consider low-signal findings on unchanged files.
 const WAVE_DECAY_CATEGORIES = new Set([
   'edge_case',
-  'performance',
-  'error_handling',
   'code_duplication',
   'ui_polish',
   'style_nit',
-  'a11y_or_motion',
 ]);
 
 const BASE_IMPACT = {
@@ -796,6 +793,7 @@ function scoreFinding(finding, options = {}) {
     hasDiff = false,
     repoRoot = null,
     existingThreads = [],
+    latestPushFiles,
     mode = 'soft',
   } = options;
 
@@ -1014,8 +1012,15 @@ function scoreFinding(finding, options = {}) {
   let waveDecayApplied = false;
   if (
     reviewWave >= 3 &&
-    severity !== 'P0' &&
+    severity === 'P1' &&
+    !hasConcreteProof &&
+    !finding.newEvidence &&
     !finding.isNewRegressionInLatestPush &&
+    latestPushFiles instanceof Set &&
+    file &&
+    anchorFile &&
+    !latestPushFiles.has(file) &&
+    !latestPushFiles.has(anchorFile) &&
     WAVE_DECAY_CATEGORIES.has(effectiveCategory) &&
     !duplicateOfThreadId
   ) {
@@ -1274,6 +1279,11 @@ function evaluateReview(draft, prContext = {}, options = {}) {
     }
   }
 
+  const latestPushFiles =
+    Array.isArray(safeContext.latestPushFiles) &&
+    safeContext.latestPushFiles.every((name) => normalizePath(name))
+      ? new Set(safeContext.latestPushFiles.map(normalizePath))
+      : null;
   const scored = validFindings.map((f) =>
     scoreFinding(f, {
       effectiveType: characterizationCheck.effectiveType,
@@ -1283,6 +1293,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
       deletedFiles,
       hasDiff,
       repoRoot: options.repoRoot || null,
+      latestPushFiles,
       existingThreads: Array.isArray(safeContext.existingThreads)
         ? safeContext.existingThreads
         : [],
