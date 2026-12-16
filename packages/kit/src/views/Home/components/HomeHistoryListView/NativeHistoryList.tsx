@@ -114,6 +114,26 @@ function readCachedHistoryNetworkData(networkRequestIdentity: string) {
   );
 }
 
+// The names an address goes by (address book, wallet accounts), kept the same way for the next mount's first frame:
+// after a filter change its rows showed bare addresses until the names were read again (OK-69560). Each mount still
+// reads them; a wallet, account or address-book change drops them.
+const historyAddressLabelCache = new Map<string, string | undefined>();
+// Bumped when the names are dropped, so a read that started before keeps its name out of the cache.
+let historyAddressLabelGeneration = 0;
+
+function readCachedHistoryAddressLabels(addressRequestIdentity: string) {
+  const { targets } = JSON.parse(addressRequestIdentity) as {
+    targets: [string, unknown][];
+  };
+  return Object.fromEntries(
+    targets.flatMap(([key]) =>
+      historyAddressLabelCache.has(key)
+        ? [[key, historyAddressLabelCache.get(key)] as const]
+        : [],
+    ),
+  );
+}
+
 type IPendingActions = {
   actions: FooterAction[];
   onAction: (event: RowActionEvent) => void;
@@ -551,12 +571,13 @@ export function NativeHistoryList(
     targets: addressTargets.toSorted(([a], [b]) => a.localeCompare(b)),
   });
   const addressCacheRef = useRef(new Map<string, string | undefined>());
-  const { result: localLabels, run: refreshLabels } =
+  const { result: readLabels, run: refreshLabels } =
     usePromiseResult(async () => {
       const { targets } = JSON.parse(addressRequestIdentity) as {
         targets: [string, { networkId: string; address: string }][];
       };
       const cache = addressCacheRef.current;
+      const generation = historyAddressLabelGeneration;
       await promiseAllSettledEnhanced(
         targets
           .filter(([key]) => !cache.has(key))
@@ -568,15 +589,28 @@ export function NativeHistoryList(
                 enableWalletName: true,
                 skipValidateAddress: true,
               });
-            cache.set(key, result.addressBookName || result.walletAccountName);
+            const label = result.addressBookName || result.walletAccountName;
+            cache.set(key, label);
+            if (generation === historyAddressLabelGeneration)
+              historyAddressLabelCache.set(key, label);
           }),
         { concurrency: 4, continueOnError: true },
       );
       return Object.fromEntries(targets.map(([key]) => [key, cache.get(key)]));
     }, [addressRequestIdentity]);
+  // This mount's reads win once they are in, also where a name was dropped.
+  const localLabels = useMemo(
+    () => ({
+      ...readCachedHistoryAddressLabels(addressRequestIdentity),
+      ...readLabels,
+    }),
+    [addressRequestIdentity, readLabels],
+  );
   useEffect(() => {
     const update = async () => {
       addressCacheRef.current = new Map();
+      historyAddressLabelCache.clear();
+      historyAddressLabelGeneration += 1;
       await backgroundApiProxy.serviceAccount.clearAccountNameFromAddressCache();
       await refreshLabels({ alwaysSetState: true });
     };

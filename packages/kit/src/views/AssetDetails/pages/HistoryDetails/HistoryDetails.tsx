@@ -100,6 +100,7 @@ import {
   convertHistoryTxFiatCurrency,
   getHistoryNativeSymbol,
   getHistoryTxDetailInfo,
+  getUtxoHistoryOwnAddress,
   hasIndexedTokenTransfers,
   setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
@@ -1971,6 +1972,18 @@ function HistoryDetails() {
   const isReceived =
     heroDirections.length > 0 &&
     heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
+  // A UTXO account's own row names the address this transaction used, not the account's current receive address
+  // (OK-69498). Privacy chains name their sides by their own endpoints.
+  const ownUtxoAddress = useMemo(
+    () =>
+      vaultSettings?.isUtxo && !vaultSettings.localWallet && historyTx
+        ? getUtxoHistoryOwnAddress({
+            decodedTx: historyTx.decodedTx,
+            isReceived,
+          })
+        : undefined,
+    [historyTx, isReceived, vaultSettings?.isUtxo, vaultSettings?.localWallet],
+  );
   const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
       <AddressInfo
@@ -2545,6 +2558,7 @@ function HistoryDetails() {
         ownLabel={intl.formatMessage({
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}
+        ownAddress={ownUtxoAddress}
         txid={txid}
         notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={

@@ -35,16 +35,23 @@ let mockRowModel: {
   row: { key: string; type: string; description?: string };
 };
 const mockBuildHistoryActivityRow = jest.fn(
-  (_params: { hideValue: boolean; tableLayout?: boolean }) => mockRowModel,
+  (_params: { hideValue: boolean; tableLayout?: boolean; isUTXO?: boolean }) =>
+    mockRowModel,
 );
 const mockGetVaultSettings = jest.fn<
-  Promise<{ hideFeeInfoInHistoryList: boolean }>,
+  Promise<{ hideFeeInfoInHistoryList: boolean; isUtxo?: boolean }>,
   unknown[]
 >();
 const mockGetNativeToken = jest.fn<
   Promise<{ symbol: string } | null>,
   unknown[]
 >();
+const mockQueryAddress = jest.fn<
+  Promise<{ addressBookName?: string; walletAccountName?: string }>,
+  unknown[]
+>();
+let mockAddressKey = 'test-address';
+const mockEventHandlers = new Map<string, Set<() => unknown>>();
 
 jest.mock('@onekeyfe/react-native-native-list', () => ({
   NativeList: ({
@@ -111,7 +118,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceToken: {
       getNativeToken: (...args: unknown[]) => mockGetNativeToken(...args),
     },
-    serviceAccountProfile: { queryAddress: async () => ({}) },
+    serviceAccountProfile: {
+      queryAddress: (...args: unknown[]) => mockQueryAddress(...args),
+    },
+    serviceAccount: { clearAccountNameFromAddressCache: async () => {} },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
@@ -166,8 +176,21 @@ jest.mock('@onekeyhq/kit/src/hooks/useReplaceTx', () => ({
   useReplaceTx: () => ({ canReplaceTx: mockCanReplaceTx, canCancelTx: true }),
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
-  EAppEventBusNames: {},
-  appEventBus: { on() {}, off() {} },
+  EAppEventBusNames: {
+    WalletUpdate: 'WalletUpdate',
+    AccountUpdate: 'AccountUpdate',
+    AddressBookUpdate: 'AddressBookUpdate',
+  },
+  appEventBus: {
+    on(name: string, handler: () => unknown) {
+      const handlers = mockEventHandlers.get(name) ?? new Set();
+      handlers.add(handler);
+      mockEventHandlers.set(name, handlers);
+    },
+    off(name: string, handler: () => unknown) {
+      mockEventHandlers.get(name)?.delete(handler);
+    },
+  },
 }));
 jest.mock('@onekeyhq/shared/src/utils/dateUtils', () => ({
   formatDate: () => 'Date',
@@ -184,7 +207,7 @@ jest.mock('@onekeyhq/shared/src/walletConnect/constant', () => ({
   TX_RISKY_LEVEL_SPAM: 3,
 }));
 jest.mock('@onekeyhq/shared/src/utils/historyUtils', () => ({
-  buildAddressMapInfoKey: () => 'test-address',
+  buildAddressMapInfoKey: () => mockAddressKey,
   getFilteredHistoryBySearchKey: ({
     history,
   }: {
@@ -237,6 +260,8 @@ beforeEach(() => {
   mockBuildHistoryActivityRow.mockClear();
   mockGetVaultSettings.mockResolvedValue({ hideFeeInfoInHistoryList: false });
   mockGetNativeToken.mockReset().mockResolvedValue({ symbol: 'FIL' });
+  mockQueryAddress.mockReset().mockResolvedValue({});
+  mockAddressKey = 'test-address';
 });
 
 const history = {
@@ -502,6 +527,118 @@ it('keeps the fee visible when the list remounts for a filter change', async () 
     />,
   );
   expect(fee()?.hidden).toBe(false);
+});
+
+// OK-69560: a Bitcoin row read as a two-sided transfer (both legs, no fee) until the vault settings came back, on
+// every filter change. The remount draws it as a UTXO transfer from its first frame.
+it('draws UTXO rows as UTXO from the first frame of a filter remount', async () => {
+  mockGetVaultSettings.mockResolvedValue({
+    hideFeeInfoInHistoryList: false,
+    isUtxo: true,
+  });
+  const props = {
+    ...baseProps,
+    data: [
+      {
+        ...history,
+        decodedTx: { ...history.decodedTx, accountId: 'utxo-remount' },
+      },
+    ],
+    tableLayout: true,
+  } as IHomeHistoryListViewProps;
+  const first = render(<NativeHistoryList {...props} />);
+  await act(async () => {});
+  expect(mockBuildHistoryActivityRow.mock.lastCall?.[0].isUTXO).toBe(true);
+  first.unmount();
+
+  mockBuildHistoryActivityRow.mockClear();
+  mockGetVaultSettings.mockImplementation(() => new Promise(() => {}));
+  mockGetNativeToken.mockImplementation(() => new Promise(() => {}));
+  render(
+    <NativeHistoryList
+      {...props}
+      key="filtered"
+      frozenTopIdentityKey="test-owner|filter:token"
+    />,
+  );
+  expect(mockBuildHistoryActivityRow.mock.calls[0]?.[0].isUTXO).toBe(true);
+});
+
+// OK-69560: after a filter change the rows showed bare addresses until the names were read again.
+describe('address names across a filter remount', () => {
+  const description = () =>
+    (
+      mockSnapshot.rows.find((row) => row.type === 'activity') as {
+        description?: string;
+      }
+    ).description;
+  const remount = () =>
+    render(
+      <NativeHistoryList
+        {...baseProps}
+        key="filtered"
+        frozenTopIdentityKey="test-owner|filter:receive"
+      />,
+    );
+  beforeEach(() => {
+    mockRowModel = {
+      address: 'bc1q-payee',
+      descriptionPrefix: '18:49 • ',
+      row: {
+        key: 'test-tx',
+        type: 'activity',
+        description: '18:49 • bc1q…payee',
+      },
+    };
+    mockQueryAddress.mockResolvedValue({ addressBookName: 'Payee' });
+  });
+
+  it('draws the names an earlier mount read on the first frame', async () => {
+    mockAddressKey = 'label-remount';
+    const first = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    expect(description()).toBe('18:49 • Payee');
+    first.unmount();
+
+    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+    remount();
+    expect(description()).toBe('18:49 • Payee');
+  });
+
+  it('reads the names again on a new mount', async () => {
+    mockAddressKey = 'label-revalidate';
+    const first = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    first.unmount();
+
+    mockQueryAddress.mockResolvedValue({ addressBookName: 'Renamed' });
+    remount();
+    expect(description()).toBe('18:49 • Payee');
+    await act(async () => {});
+    expect(description()).toBe('18:49 • Renamed');
+  });
+
+  it('drops the kept names when the address book changes', async () => {
+    mockAddressKey = 'label-dropped';
+    const first = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    expect(description()).toBe('18:49 • Payee');
+
+    mockQueryAddress.mockResolvedValue({});
+    await act(async () => {
+      await Promise.all(
+        [...(mockEventHandlers.get('AddressBookUpdate') ?? [])].map((handler) =>
+          handler(),
+        ),
+      );
+    });
+    expect(description()).toBe('18:49 • bc1q…payee');
+    first.unmount();
+
+    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+    remount();
+    expect(description()).toBe('18:49 • bc1q…payee');
+  });
 });
 
 function feeTableProps(accountId: string) {
