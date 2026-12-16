@@ -787,6 +787,72 @@ describe('address names across a filter remount', () => {
     });
   });
 
+  // Copilot review on #15268: a newer read that finds no name, landing first, still outranks an older one with a name.
+  it('keeps no name when a newer read finds none before an older one lands', async () => {
+    mockAddressKey = 'label-newer-empty';
+    const resolvers: ((value: { addressBookName?: string }) => void)[] = [];
+    mockQueryAddress.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const older = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    const newer = render(
+      <NativeHistoryList
+        {...baseProps}
+        frozenTopIdentityKey="test-owner|filter:send"
+      />,
+    );
+    await act(async () => {});
+    expect(resolvers).toHaveLength(2);
+    await act(async () => {
+      resolvers[1]({});
+    });
+    await act(async () => {
+      resolvers[0]({ addressBookName: 'Old name' });
+    });
+    older.unmount();
+    newer.unmount();
+
+    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+    remount();
+    expect(description()).toBe('18:49 • bc1q…payee');
+  });
+
+  it('keeps the newer name when two reads land in order', async () => {
+    mockAddressKey = 'label-in-order';
+    const resolvers: ((value: { addressBookName?: string }) => void)[] = [];
+    mockQueryAddress.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const older = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    const newer = render(
+      <NativeHistoryList
+        {...baseProps}
+        frozenTopIdentityKey="test-owner|filter:send"
+      />,
+    );
+    await act(async () => {});
+    await act(async () => {
+      resolvers[0]({ addressBookName: 'Old name' });
+    });
+    await act(async () => {
+      resolvers[1]({ addressBookName: 'New name' });
+    });
+    older.unmount();
+    newer.unmount();
+
+    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+    remount();
+    expect(description()).toBe('18:49 • New name');
+  });
+
   it('forgets a name the address book no longer has', async () => {
     mockAddressKey = 'label-removed';
     const first = render(<NativeHistoryList {...baseProps} />);
