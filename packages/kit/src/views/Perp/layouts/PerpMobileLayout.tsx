@@ -43,13 +43,21 @@ import {
   PerpMobileChartPanel,
 } from '../components/PerpMobileChartPanel';
 import { PerpMobileNetworkAlert } from '../components/PerpMobileNetworkAlert';
-import { PerpMobileTabBarItem } from '../components/PerpMobileTabBarItem';
+import {
+  PERP_MOBILE_TAB_INDICATOR_HEIGHT,
+  PerpMobileTabBarItem,
+} from '../components/PerpMobileTabBarItem';
 import {
   PerpMobileTopChartContent,
   PerpMobileTopChartProvider,
   PerpMobileTopChartTicker,
 } from '../components/PerpMobileTopChartProvider';
 import { PerpOrderBook } from '../components/PerpOrderBook';
+import {
+  type IPagerIndexDecimal,
+  PerpPagerTabIndicator,
+  usePerpPagerTabLayouts,
+} from '../components/PerpPagerTabIndicator';
 import { PerpsRecallBanner } from '../components/PerpsRecallBanner';
 import { PerpTips } from '../components/PerpTips';
 import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
@@ -100,11 +108,15 @@ export const TabBarItem = memo(
     isFocused,
     onPress,
     tabCount,
+    hidesIndicator,
+    onLayout,
   }: {
     name: ETabName;
     isFocused: boolean;
     onPress: (name: ETabName) => void;
     tabCount?: string;
+    hidesIndicator?: boolean;
+    onLayout?: (event: LayoutChangeEvent) => void;
   }) => {
     const intl = useIntl();
     const tabTitle = intl.formatMessage({
@@ -121,6 +133,8 @@ export const TabBarItem = memo(
           label={displayTitle}
           isFocused={isFocused}
           onPress={() => onPress(name)}
+          hidesIndicator={hidesIndicator}
+          onLayout={onLayout}
         />
       </DebugRenderTracker>
     );
@@ -133,11 +147,15 @@ const MobileHoldingsTabBarItem = memo(
     onPress,
     balances,
     hasPerpsUsdc,
+    hidesIndicator,
+    onLayout,
   }: {
     isFocused: boolean;
     onPress: (name: ETabName) => void;
     balances: ISpotHoldingRawBalance[];
     hasPerpsUsdc: boolean;
+    hidesIndicator?: boolean;
+    onLayout?: (event: LayoutChangeEvent) => void;
   }) => {
     const holdingsCount = useVisibleSpotHoldingsCount({
       balances,
@@ -150,6 +168,8 @@ const MobileHoldingsTabBarItem = memo(
         isFocused={isFocused}
         onPress={onPress}
         tabCount={holdingsCount > 0 ? `(${holdingsCount})` : ''}
+        hidesIndicator={hidesIndicator}
+        onLayout={onLayout}
       />
     );
   },
@@ -166,12 +186,19 @@ export const PerpMobileInfoTabBar = memo(
     onTabChange,
     onViewTradesHistory,
     onTraceLayout,
+    indexDecimal,
   }: {
     activeTab: IPerpMobileInfoTab;
     onTabChange: (tab: IPerpMobileInfoTab) => void;
     onViewTradesHistory: () => void;
     onTraceLayout?: (name: string, event: LayoutChangeEvent) => void;
+    // The pager's swipe position; the underline follows it when given.
+    indexDecimal?: IPagerIndexDecimal;
   }) => {
+    const { layouts: tabLayouts, getOnLayout } = usePerpPagerTabLayouts(
+      PERP_MOBILE_INFO_TABS.length,
+    );
+    const slidesIndicator = indexDecimal !== undefined;
     const handleTabPress = useCallback(
       (name: ETabName) => onTabChange(getMobileInfoPanelTab(name)),
       [onTabChange],
@@ -283,25 +310,38 @@ export const PerpMobileInfoTabBar = memo(
         pl="$4"
         onLayout={(event) => onTraceLayout?.('positionsTabBar', event)}
       >
-        <XStack gap="$5">
+        <XStack gap="$5" position="relative">
           <TabBarItem
             name={ETabName.Positions}
             isFocused={activeTab === ETabName.Positions}
             onPress={handleTabPress}
             tabCount={positionsTabCount}
+            hidesIndicator={slidesIndicator}
+            onLayout={slidesIndicator ? getOnLayout(0) : undefined}
           />
           <TabBarItem
             name={ETabName.OpenOrders}
             isFocused={activeTab === ETabName.OpenOrders}
             onPress={handleTabPress}
             tabCount={openOrdersTabCount}
+            hidesIndicator={slidesIndicator}
+            onLayout={slidesIndicator ? getOnLayout(1) : undefined}
           />
           <MobileHoldingsTabBarItem
             isFocused={activeTab === ETabName.Balances}
             onPress={handleTabPress}
             balances={displayBalances}
             hasPerpsUsdc={hasPerpsUsdc}
+            hidesIndicator={slidesIndicator}
+            onLayout={slidesIndicator ? getOnLayout(2) : undefined}
           />
+          {indexDecimal && tabLayouts ? (
+            <PerpPagerTabIndicator
+              indexDecimal={indexDecimal}
+              layouts={tabLayouts}
+              height={PERP_MOBILE_TAB_INDICATOR_HEIGHT}
+            />
+          ) : null}
         </XStack>
         <IconButton
           testID="perp-icon-btn"

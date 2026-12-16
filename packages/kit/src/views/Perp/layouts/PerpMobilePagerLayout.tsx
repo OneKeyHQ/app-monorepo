@@ -114,7 +114,10 @@ const PerpMobilePagerPage = memo(
       style={{ flex: 1 }}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
+      // No flexGrow: the shared header scrolls inside this page, so a grown
+      // container would center an empty state far below the tab bar instead
+      // of right under it as in the scroll layout.
+      contentContainerStyle={{ paddingBottom: bottomInset }}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
       }
@@ -215,12 +218,13 @@ export function PerpMobilePagerLayout() {
   );
 
   const renderTabBar = useCallback(
-    ({ onTabPress }: IAppPagerTabBarProps) => (
+    ({ onTabPress, indexDecimal }: IAppPagerTabBarProps) => (
       <PerpsCensusProfiler id="tabBar">
         <PerpMobileInfoTabBar
           activeTab={activeTab}
           onTabChange={(tab) => onTabPress(tab)}
           onViewTradesHistory={handleViewTradesHistory}
+          indexDecimal={indexDecimal}
         />
       </PerpsCensusProfiler>
     ),

@@ -26,6 +26,7 @@ import {
   SizableText,
   XStack,
   YStack,
+  getTokenValue,
   useIsSplitDetailActive,
   usePageWidth,
   useSafeAreaInsets,
@@ -66,6 +67,11 @@ import { PerpMarketIntroContent } from '../components/MarketDetail/PerpMarketInt
 import { PerpCandles } from '../components/PerpCandles';
 import PerpMarketFooter from '../components/PerpMarketFooter';
 import { PerpOrderBook } from '../components/PerpOrderBook';
+import {
+  type IPagerIndexDecimal,
+  PerpPagerTabIndicator,
+  usePerpPagerTabLayouts,
+} from '../components/PerpPagerTabIndicator';
 import { PerpRecentTrades } from '../components/PerpRecentTrades';
 import { MobilePerpMarketHeader } from '../components/TickerBar/MobilePerpMarketHeader';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
@@ -139,6 +145,8 @@ function MobilePerpMarketTabBarItem({
   isFocused,
   onChange,
   isFirst,
+  hidesIndicator,
+  onLayout,
 }: {
   tab: {
     key: IMobilePerpMarketTab;
@@ -148,6 +156,9 @@ function MobilePerpMarketTabBarItem({
   isFocused: boolean;
   onChange: (tab: IMobilePerpMarketTab) => void;
   isFirst: boolean;
+  // The pager draws one sliding underline for the whole row instead.
+  hidesIndicator?: boolean;
+  onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const intl = useIntl();
 
@@ -157,9 +168,10 @@ function MobilePerpMarketTabBarItem({
       pb="$2"
       ml={isFirst ? '$5' : '$4'}
       mr="$2"
-      borderBottomWidth={isFocused ? '$0.5' : '$0'}
-      borderBottomColor="$borderActive"
+      borderBottomWidth={isFocused || hidesIndicator ? '$0.5' : '$0'}
+      borderBottomColor={hidesIndicator ? 'transparent' : '$borderActive'}
       onPress={() => onChange(tab.key)}
+      onLayout={onLayout}
       cursor="pointer"
     >
       <SizableText
@@ -181,11 +193,18 @@ function MobilePerpMarketTabBar({
   items,
   activeTab,
   onChange,
+  indexDecimal,
 }: {
   items: typeof MOBILE_PERP_MARKET_TAB_ITEMS;
   activeTab: IMobilePerpMarketTab;
   onChange: (tab: IMobilePerpMarketTab) => void;
+  // The pager's swipe position; the underline follows it when given.
+  indexDecimal?: IPagerIndexDecimal;
 }) {
+  const { layouts: tabLayouts, getOnLayout } = usePerpPagerTabLayouts(
+    items.length,
+  );
+  const slidesIndicator = indexDecimal !== undefined;
   return (
     // Opaque: in the native pager the pages scroll underneath the tab bar.
     <XStack
@@ -200,7 +219,7 @@ function MobilePerpMarketTabBar({
         width="100%"
         contentContainerStyle={{ minWidth: '100%' }}
       >
-        <XStack minWidth="100%">
+        <XStack minWidth="100%" position="relative">
           {items.map((tab, index) => (
             <MobilePerpMarketTabBarItem
               key={tab.key}
@@ -208,8 +227,17 @@ function MobilePerpMarketTabBar({
               isFocused={activeTab === tab.key}
               onChange={onChange}
               isFirst={index === 0}
+              hidesIndicator={slidesIndicator}
+              onLayout={slidesIndicator ? getOnLayout(index) : undefined}
             />
           ))}
+          {indexDecimal && tabLayouts ? (
+            <PerpPagerTabIndicator
+              indexDecimal={indexDecimal}
+              layouts={tabLayouts}
+              height={getTokenValue('$0.5', 'size')}
+            />
+          ) : null}
         </XStack>
       </ScrollView>
     </XStack>
@@ -942,11 +970,12 @@ function MobilePerpMarket({
     ? activeTab
     : 'orderbook';
   const renderPagerTabBar = useCallback(
-    ({ onTabPress }: IAppPagerTabBarProps) => (
+    ({ onTabPress, indexDecimal }: IAppPagerTabBarProps) => (
       <MobilePerpMarketTabBar
         items={mobileMarketTabItems}
         activeTab={activeTab}
         onChange={(tab) => onTabPress(tab)}
+        indexDecimal={indexDecimal}
       />
     ),
     [activeTab, mobileMarketTabItems],
