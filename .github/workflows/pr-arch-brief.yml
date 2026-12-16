@@ -9,18 +9,23 @@ on:
       - synchronize
       - ready_for_review
       - reopened
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-arch-brief-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: pr-arch-brief-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name == 'pull_request' && 'analysis' || 'refresh' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:
     name: 架构简报检查
     if: >-
+      github.event_name == 'pull_request' &&
       github.event.pull_request.base.ref == 'x' &&
       github.actor != 'github-actions[bot]' &&
       !github.event.pull_request.draft
@@ -243,7 +248,7 @@ jobs:
           cat /tmp/pr-arch-brief.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload architecture brief artifact
-        if: steps.brief.outputs.available == 'true' && (steps.brief.outputs.should_post == 'true' || steps.brief.outputs.has_existing == 'true')
+        if: steps.brief.outputs.available == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@v4
         with:
           name: pr-arch-brief-report
@@ -252,21 +257,53 @@ jobs:
             /tmp/pr-arch-brief.md
           retention-days: 1
 
-  # Design intent (CI performance):
-  # Skip booting the write-permission `report` VM (and avoiding a second queue wait)
-  # when the PR is below the posting threshold and has no existing sticky brief comment.
   report:
     name: 架构简报发布
     needs: analyze
     if: >-
-      needs.analyze.outputs.available == 'true' &&
-      (needs.analyze.outputs.should_post == 'true' || needs.analyze.outputs.has_existing == 'true') &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      !cancelled() && (
+        (github.event_name == 'pull_request' &&
+         needs.analyze.outputs.available == 'true' &&
+         github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name != 'pull_request' &&
+         (github.event.issue.pull_request || github.event.pull_request) &&
+         github.event.comment.user.type == 'User' &&
+         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+         (contains(github.event.comment.body, 'Approve ') ||
+          contains(github.event.comment.body, 'Waive ') ||
+          contains(github.event.comment.body, '结论') ||
+          contains(github.event.comment.body, 'Conclusion') ||
+          contains(github.event.comment.body, 'Verdict') ||
+          contains(github.event.changes.body.from, 'Approve ') ||
+          contains(github.event.changes.body.from, 'Waive ') ||
+          contains(github.event.changes.body.from, '结论') ||
+          contains(github.event.changes.body.from, 'Conclusion') ||
+          contains(github.event.changes.body.from, 'Verdict')))
+      )
     runs-on: ubuntu-latest
+    # Serialize writers without allowing comment events to cancel model analysis.
+    concurrency:
+      group: pr-arch-brief-writer-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
     permissions:
+      contents: read
       pull-requests: write
+      checks: write
     steps:
+      - name: Checkout trusted x branch (never PR code)
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/x
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            development/scripts/pr-arch-brief.js
+            development/scripts/arch-brief-rules.js
+            development/scripts/arch-brief-evidence.js
+          sparse-checkout-cone-mode: false
+
       - name: Download architecture brief artifact
+        if: github.event_name == 'pull_request'
         uses: actions/download-artifact@v4
         with:
           name: pr-arch-brief-report
@@ -278,54 +315,105 @@ jobs:
           SHOULD_POST: ${{ needs.analyze.outputs.should_post }}
         with:
           script: |
-            const fs = require('fs');
+            const fs = require('node:fs');
+            const path = require('node:path');
             const marker = '<!-- onekey-pr-arch-brief -->';
-            const pullRequest = context.payload.pull_request;
-            const prNumber = pullRequest.number;
+            const refresh = context.eventName !== 'pull_request';
+            const prNumber = context.payload.pull_request?.number || context.payload.issue?.number;
             const { owner, repo } = context.repo;
             const pull = { owner, repo, pull_number: prNumber };
+            const repoName = `${owner}/${repo}`;
+            const { data: livePr } = await github.rest.pulls.get(pull);
+            if (livePr.state !== 'open' || livePr.draft || livePr.base.ref !== 'x' ||
+                livePr.head.repo?.full_name !== repoName) return;
 
-            const brief = JSON.parse(
-              fs.readFileSync('/tmp/pr-arch-brief.json', 'utf8'),
-            );
-            const body = fs.readFileSync('/tmp/pr-arch-brief.md', 'utf8').trim();
-
+            const briefModule = require(path.join(process.env.GITHUB_WORKSPACE, 'development/scripts/pr-arch-brief.js'));
+            const canRefresh = typeof briefModule.refreshArchBriefLedger === 'function';
             const comments = await github.paginate(
               github.rest.issues.listComments,
-              {
-                owner,
-                repo,
-                issue_number: prNumber,
-                per_page: 100,
-              },
+              { owner, repo, issue_number: prNumber, per_page: 100 },
             );
             const existing = comments.find(
-              (c) =>
-                c.user?.login === 'github-actions[bot]' &&
+              (c) => c.user?.login === 'github-actions[bot]' &&
+                c.user.type === 'Bot' &&
                 (c.body || '').trimStart().startsWith(marker),
             );
 
-            // Avoid posting noise on trivial low-risk PRs unless updating an existing brief.
-            if (process.env.SHOULD_POST !== 'true' && !existing) {
-              core.info('PR is below architecture brief posting threshold and has no existing sticky comment; skipping.');
-              await core.summary.addRaw('**本次无需留言。**', true).write();
-              return;
-            }
-
+            let brief;
+            let body;
+            let reviewComments;
             const isCurrent = async () => {
-              if (brief.stale || !brief.headSha || brief.headSha !== pullRequest.head.sha) {
-                return false;
-              }
               const { data: currentPr } = await github.rest.pulls.get(pull);
               return currentPr.state === 'open' && !currentPr.draft &&
-                currentPr.head.sha === brief.headSha;
+                currentPr.base.ref === 'x' && currentPr.head.repo?.full_name === repoName &&
+                currentPr.head.sha === livePr.head.sha && currentPr.base.sha === livePr.base.sha;
             };
-            if (!(await isCurrent())) {
-              core.info('Skipping architecture brief publication because the PR changed or the run is stale.');
-              await core.summary.addRaw('**本次跳过发布，PR 状态或提交已变化。**', true).write();
-              return;
+            const listReviewComments = () => github.paginate(
+              github.rest.pulls.listReviewComments,
+              { ...pull, per_page: 100 },
+            );
+            if (refresh) {
+              const actor = context.payload.comment;
+              if (actor?.user?.type !== 'User' ||
+                  !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(actor.author_association) ||
+                  !canRefresh || !existing) return;
+              brief = briefModule.parseArchBriefComment(existing.body);
+              // Do not recompute against an earlier head or a pre-rollout comment.
+              if (!brief || brief.gateEnabled !== true || brief.prNumber !== prNumber ||
+                  brief.headSha !== livePr.head.sha || brief.baseSha !== livePr.base.sha) return;
+              reviewComments = await listReviewComments();
+              brief = briefModule.refreshArchBriefLedger(brief, comments, reviewComments);
+              body = briefModule.renderArchBriefComment(brief);
+            } else {
+              brief = JSON.parse(fs.readFileSync('/tmp/pr-arch-brief.json', 'utf8'));
+              if (brief.stale || brief.headSha !== livePr.head.sha ||
+                  brief.headSha !== context.payload.pull_request.head.sha ||
+                  brief.baseSha !== livePr.base.sha) return;
+              body = fs.readFileSync('/tmp/pr-arch-brief.md', 'utf8').trim();
+              brief.gateEnabled = process.env.SHOULD_POST === 'true';
+              if (canRefresh && (brief.gateEnabled || existing)) {
+                reviewComments = await listReviewComments();
+                brief = briefModule.refreshArchBriefLedger(brief, comments, reviewComments);
+                const summaryBrief = { ...brief };
+                delete summaryBrief.inlineComments;
+                delete summaryBrief.hasAnchoredPrivacyLead;
+                body = briefModule.renderArchBriefComment(summaryBrief);
+              }
             }
 
+            const publishGate = async () => {
+              // Use the PR head SHA, not the default/merge SHA of the workflow event.
+              if (!(await isCurrent())) return;
+              const ids = brief.gateEnabled
+                ? [...new Set((brief.ledger || []).filter(e => e.state === 'OPEN').map(e => e.ruleId))].sort()
+                : [];
+              const name = 'arch-brief-gate';
+              const external_id = `pr-arch-brief:${prNumber}:${livePr.head.sha}`;
+              const output = {
+                title: ids.length ? '架构简报仍有待销账项' : '无待销账项',
+                summary: ids.length
+                  ? ids.map(id => `- \`Approve ${id}\` 或 \`Waive ${id}: <说明原因>\`（回复到 PR 主评论区）`).join('\n')
+                  : '本次检查无需阻塞合并。',
+              };
+              const { data: result } = await github.rest.checks.listForRef({
+                owner, repo, ref: livePr.head.sha, check_name: name, per_page: 100,
+              });
+              const check = result.check_runs.find(run => run.external_id === external_id && run.app?.slug === 'github-actions');
+              if (!(await isCurrent())) return;
+              const outcome = { status: 'completed', conclusion: ids.length ? 'failure' : 'success', output };
+              if (check) {
+                await github.rest.checks.update({ owner, repo, check_run_id: check.id, ...outcome });
+              } else {
+                await github.rest.checks.create({ owner, repo, name, head_sha: livePr.head.sha, external_id, ...outcome });
+              }
+            };
+
+            // Keep small PRs quiet, but still emit the successful required check.
+            if (!brief.gateEnabled && !existing) {
+              await publishGate();
+              return;
+            }
+            if (!(await isCurrent())) return;
             let summary = existing;
             if (summary) {
               await github.rest.issues.updateComment({
@@ -345,12 +433,10 @@ jobs:
             }
             await core.summary.addRaw(`**简报汇总已发布。** [查看 PR 评论](${summary.html_url})`, true).write();
 
-            if (!brief.inlineComments?.length) return;
+            await publishGate();
+            if (refresh || !brief.gateEnabled || !brief.inlineComments?.length) return;
 
-            const reviewComments = await github.paginate(
-              github.rest.pulls.listReviewComments,
-              { ...pull, per_page: 100 },
-            );
+            reviewComments ||= await listReviewComments();
             const inlineMarkerRe = /^\s*<!--\s*onekey-pr-arch-brief-inline:([A-Z]+-\d{2}):([A-Z_]+)\s*-->/;
             const logicalKey = (comment) => {
               const match = String(comment.body || '').match(inlineMarkerRe);
@@ -369,7 +455,12 @@ jobs:
               Boolean(comment.path),
             ).map(logicalKey));
             const seenInBatch = new Set();
+            const settled = new Set((brief.ledger || [])
+              .filter(entry => entry.state === 'WAIVED' || entry.state === 'ACKNOWLEDGED')
+              .map(entry => entry.findingKey));
             const pending = brief.inlineComments.filter((comment) => {
+              const findingKey = comment.body.match(/^<!-- onekey-pr-arch-brief-key:(.+) -->$/m)?.[1];
+              if (settled.has(findingKey)) return false;
               const k = logicalKey(comment);
               if (posted.has(k) || seenInBatch.has(k)) return false;
               seenInBatch.add(k);
@@ -378,23 +469,36 @@ jobs:
             if (!pending.length || !(await isCurrent())) return;
 
             const review = { ...pull, commit_id: brief.headSha };
-            try {
-              await github.rest.pulls.createReview({
-                ...review,
-                event: 'COMMENT',
-                body: `[OneKey PR 架构体检简报](${summary.html_url})`,
-                comments: pending,
-              });
-            } catch (error) {
-              if (error.status !== 422) throw error;
-              // If GitHub rejects one anchor, still try publishing the remaining findings.
-              for (const comment of pending) {
-                if (!(await isCurrent())) return;
-                try {
-                  await github.rest.pulls.createReviewComment({ ...review, ...comment });
-                } catch (commentError) {
-                  if (commentError.status !== 422) throw commentError;
-                  core.warning(`GitHub rejected the inline comment at ${comment.path}:${comment.line}; the finding is in the summary.`);
+            const fileComments = pending.filter(comment => comment.subject_type === 'file');
+            const lineComments = pending.filter(comment => comment.subject_type !== 'file');
+            if (lineComments.length) {
+              try {
+                await github.rest.pulls.createReview({
+                  ...review,
+                  event: 'COMMENT',
+                  body: `[OneKey PR 架构体检简报](${summary.html_url})`,
+                  comments: lineComments,
+                });
+              } catch (error) {
+                if (error.status !== 422) throw error;
+                // GitHub may reject a line anchor in an otherwise valid batch.
+                for (const comment of lineComments) {
+                  if (!(await isCurrent())) return;
+                  try {
+                    await github.rest.pulls.createReviewComment({ ...review, ...comment });
+                  } catch (commentError) {
+                    if (commentError.status !== 422) throw commentError;
+                    fileComments.push({ path: comment.path, body: comment.body, subject_type: 'file' });
+                  }
                 }
+              }
+            }
+            for (const comment of fileComments) {
+              if (!(await isCurrent())) return;
+              try {
+                await github.rest.pulls.createReviewComment({ ...review, ...comment });
+              } catch (error) {
+                if (error.status !== 422) throw error;
+                core.warning(`GitHub rejected the file comment at ${comment.path}; the finding remains in the summary and gate.`);
               }
             }
