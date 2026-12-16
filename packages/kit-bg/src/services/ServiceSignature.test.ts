@@ -79,6 +79,14 @@ describe('signature history storage', () => {
     ['typed V3', { method: EMessageTypesEth.TYPED_DATA_V3 }],
     ['typed V4', { method: EMessageTypesEth.TYPED_DATA_V4 }],
     [
+      'V4 forwarded by an external wallet',
+      {
+        method: EMessageTypesEth.TYPED_DATA_V4,
+        signedPayload: ' { "message": { "value": 9007199254740993 } }\n',
+      },
+      'original request',
+    ],
+    [
       'normalized V4',
       {
         method: EMessageTypesEth.TYPED_DATA_V4,

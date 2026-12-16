@@ -13,15 +13,17 @@ import { DataViewer } from './DataViewer';
 
 type IProps = {
   unsignedMessage: IUnsignedMessage;
+  networkId: string;
+  accountId: string;
 };
 
 function MessageDataViewer(props: IProps) {
-  const { unsignedMessage } = props;
+  const { unsignedMessage, networkId, accountId } = props;
   const intl = useIntl();
 
   const parseMessage = useMemo(
-    () => getMessageViewerText(unsignedMessage),
-    [unsignedMessage],
+    () => getMessageViewerText(unsignedMessage, { networkId, accountId }),
+    [unsignedMessage, networkId, accountId],
   );
 
   return (

@@ -23,6 +23,7 @@ import {
 } from '@onekeyhq/shared/src/signMessage';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
+  prepareEvmSoftwareMessageForConfirmation,
   validateSignMessageData,
   validateTypedSignMessageDataV1,
   validateTypedSignMessageDataV3V4,
@@ -119,7 +120,7 @@ function SignMessageModal() {
   const [isLoading, setIsLoading] = useState(false);
   const {
     $sourceInfo,
-    unsignedMessage,
+    unsignedMessage: originalUnsignedMessage,
     accountId,
     networkId,
     walletInternalSign,
@@ -130,6 +131,16 @@ function SignMessageModal() {
     indexedAccountId: string;
     walletInternalSign?: boolean;
   }>();
+
+  const unsignedMessage = useMemo(
+    () =>
+      prepareEvmSoftwareMessageForConfirmation({
+        unsignedMessage: originalUnsignedMessage,
+        networkId,
+        accountId,
+      }),
+    [originalUnsignedMessage, networkId, accountId],
+  );
 
   const dappApprove = useDappApproveAction({
     id: $sourceInfo?.id ?? '',
@@ -210,7 +221,10 @@ function SignMessageModal() {
       try {
         const { signature: result, history } =
           await backgroundApiProxy.serviceSend.signMessageWithHistory({
-            unsignedMessage,
+            unsignedMessage: originalUnsignedMessage,
+            ...(unsignedMessage !== originalUnsignedMessage && {
+              confirmedMessage: unsignedMessage.message,
+            }),
             networkId,
             accountId,
           });
@@ -234,6 +248,7 @@ function SignMessageModal() {
     },
     [
       unsignedMessage,
+      originalUnsignedMessage,
       currentNetwork?.impl,
       networkId,
       dappApprove,
@@ -296,7 +311,11 @@ function SignMessageModal() {
             ) : (
               <DAppAccountListStandAloneItem readonly />
             )}
-            <DAppSignMessageContent unsignedMessage={unsignedMessage} />
+            <DAppSignMessageContent
+              unsignedMessage={unsignedMessage}
+              networkId={networkId}
+              accountId={accountId}
+            />
             <MessageConfirmExtraInfo
               accountId={accountId}
               networkId={networkId}

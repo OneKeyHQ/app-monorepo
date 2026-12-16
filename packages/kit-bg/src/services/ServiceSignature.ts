@@ -528,7 +528,7 @@ class ServiceSignature extends ServiceBase {
       address,
       title,
       message,
-      contentType: getContentType(message),
+      contentType: getContentType(signingContext?.signedPayload ?? message),
       signingContext,
     });
   }

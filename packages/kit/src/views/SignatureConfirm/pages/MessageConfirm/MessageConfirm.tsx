@@ -26,6 +26,7 @@ import type {
   IModalSignatureConfirmParamList,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { prepareEvmSoftwareMessageForConfirmation } from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { buildTransactionSecurityJsonRpc } from '@onekeyhq/shared/src/utils/transactionSecurityUtils';
@@ -166,7 +167,7 @@ function MessageConfirm() {
     accountId,
     networkId,
     sourceInfo,
-    unsignedMessage,
+    unsignedMessage: originalUnsignedMessage,
     walletInternalSign,
     skipBackupCheck,
     swapInfo,
@@ -174,6 +175,16 @@ function MessageConfirm() {
     onFail,
     onCancel,
   } = route.params;
+
+  const unsignedMessage = useMemo(
+    () =>
+      prepareEvmSoftwareMessageForConfirmation({
+        unsignedMessage: originalUnsignedMessage,
+        networkId,
+        accountId,
+      }),
+    [originalUnsignedMessage, networkId, accountId],
+  );
 
   const dappApprove = useDappApproveAction({
     id: sourceInfo?.id ?? '',
@@ -291,8 +302,12 @@ function MessageConfirm() {
       !skipBackupCheck,
   });
   const messageContent = useMemo(
-    () => getSignatureConfirmMessageContent(unsignedMessage),
-    [unsignedMessage],
+    () =>
+      getSignatureConfirmMessageContent(unsignedMessage, {
+        networkId,
+        accountId,
+      }),
+    [unsignedMessage, networkId, accountId],
   );
   const typedData = useMemo(() => {
     const isTypedData = [
@@ -607,7 +622,11 @@ function MessageConfirm() {
               networkId={networkId}
               displayComponents={parsedMessage?.components ?? []}
             />
-            <MessageDataViewer unsignedMessage={unsignedMessage} />
+            <MessageDataViewer
+              unsignedMessage={unsignedMessage}
+              accountId={accountId}
+              networkId={networkId}
+            />
           </>
         )}
         {isRead ? (
@@ -743,6 +762,11 @@ function MessageConfirm() {
               accountId={accountId}
               networkId={networkId}
               unsignedMessage={unsignedMessage}
+              originalUnsignedMessage={
+                unsignedMessage !== originalUnsignedMessage
+                  ? originalUnsignedMessage
+                  : undefined
+              }
               securityCheckConfirmation={securityCheckModel.confirmation}
               securityCheckAcknowledgementKey={
                 securityCheckModel.acknowledgementKey

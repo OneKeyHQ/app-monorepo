@@ -75,7 +75,10 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import bulkSendUtils from '@onekeyhq/shared/src/utils/bulkSendUtils';
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
 import { assertNoHardwareCloudSyncSigningRequest } from '@onekeyhq/shared/src/utils/hardwareCloudSyncGuards';
-import { getValidUnsignedMessage } from '@onekeyhq/shared/src/utils/messageUtils';
+import {
+  getValidUnsignedMessage,
+  prepareEvmSoftwareMessageForConfirmation,
+} from '@onekeyhq/shared/src/utils/messageUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
@@ -121,6 +124,7 @@ import type {
   ISendTxOnSuccessData,
 } from '@onekeyhq/shared/types/tx';
 
+import evmConnectorUtils from '../connectors/chains/evm/evmConnectorUtils';
 import { vaultFactory } from '../vaults/factory';
 import {
   isLocalWalletNetwork,
@@ -4147,22 +4151,43 @@ class ServiceSend extends ServiceBase {
   @backgroundMethod()
   @toastIfError()
   async signMessageWithHistory(
-    params: ISendSignMessageParams & { unsignedMessage: IUnsignedMessage },
+    params: ISendSignMessageParams & {
+      unsignedMessage: IUnsignedMessage;
+      confirmedMessage?: string;
+    },
   ) {
-    const { unsignedMessage, networkId } = params;
+    const { unsignedMessage, networkId, accountId, confirmedMessage } = params;
+    const isEvm = networkUtils.isEvmNetwork({ networkId });
+    const isExternalEvm =
+      isEvm && accountUtils.isExternalAccount({ accountId });
     // Snapshot the request before cleanup, including when main and bg share a heap.
     const original: unknown = unsignedMessage.message;
     const message =
       typeof original === 'string' ? original : JSON.stringify(original);
+    let signingMessage = isExternalEvm
+      ? cloneDeep(unsignedMessage)
+      : { ...unsignedMessage, message: clone(unsignedMessage.message) };
+    if (confirmedMessage !== undefined) {
+      // Verify the narrowly scoped transformation again across the main/bg boundary.
+      const prepared = prepareEvmSoftwareMessageForConfirmation({
+        unsignedMessage: signingMessage,
+        networkId,
+        accountId,
+      });
+      if (
+        prepared === signingMessage ||
+        prepared.message !== confirmedMessage
+      ) {
+        throw new OneKeyLocalError(
+          'Confirmed signing message does not match the request',
+        );
+      }
+      signingMessage = prepared;
+    }
     const { signature, signedPayload } = await this.signMessageInternal(
-      {
-        ...params,
-        unsignedMessage: {
-          ...unsignedMessage,
-          message: clone(unsignedMessage.message),
-        },
-      },
-      networkUtils.isEvmNetwork({ networkId }) ? message : undefined,
+      { ...params, unsignedMessage: signingMessage },
+      isEvm ? message : undefined,
+      confirmedMessage !== undefined,
     );
     const signingContext: ISignedMessageContext = {
       method: unsignedMessage.type,
@@ -4179,6 +4204,7 @@ class ServiceSend extends ServiceBase {
       useNonBlockingKdf,
     }: ISendSignMessageParams,
     originalMessage?: string,
+    hasPreparedMessage = false,
   ) {
     assertAccountCanSign(accountId);
     if (
@@ -4192,7 +4218,7 @@ class ServiceSend extends ServiceBase {
       accountId,
     });
     let validUnsignedMessage = unsignedMessage;
-    if (unsignedMessage) {
+    if (unsignedMessage && !hasPreparedMessage) {
       // TODO fix message format and params in vault
       validUnsignedMessage = getValidUnsignedMessage(unsignedMessage);
     }
@@ -4217,6 +4243,24 @@ class ServiceSend extends ServiceBase {
         kdfParams,
       });
     const effectiveMessage = validUnsignedMessage.message;
+    const isExternalEvmHistory =
+      originalMessage !== undefined &&
+      accountUtils.isExternalAccount({ accountId });
+    let externalHistoryPayload: string | undefined;
+    if (isExternalEvmHistory) {
+      const { messageData } = evmConnectorUtils.parseSignMessageParams({
+        params: { messages: [validUnsignedMessage] },
+      });
+      if (typeof messageData === 'string') {
+        externalHistoryPayload = messageData;
+      } else if (messageData && typeof messageData === 'object') {
+        try {
+          externalHistoryPayload = JSON.stringify(messageData);
+        } catch {
+          // History is optional if the connector's input cannot be represented as JSON.
+        }
+      }
+    }
     const signature =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
@@ -4236,6 +4280,15 @@ class ServiceSend extends ServiceBase {
         },
       );
 
+    if (isExternalEvmHistory) {
+      return {
+        signature,
+        signedPayload:
+          externalHistoryPayload !== originalMessage
+            ? externalHistoryPayload
+            : undefined,
+      };
+    }
     if (originalMessage === undefined || typeof effectiveMessage !== 'string') {
       return { signature, signedPayload: undefined };
     }

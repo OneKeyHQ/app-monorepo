@@ -1,3 +1,4 @@
+import { addHexPrefix, isValidAddress } from '@ethereumjs/util';
 import { cloneDeep, isNil } from 'lodash';
 
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
@@ -38,7 +39,15 @@ function parseSendTransactionParams({
   };
 }
 
-function parseSignMessageParams({ params }: { params: ISignMessageParams }) {
+function isSigningAddress(value: unknown) {
+  return typeof value === 'string' && isValidAddress(addHexPrefix(value));
+}
+
+function parseSignMessageParams({
+  params,
+}: {
+  params: Pick<ISignMessageParams, 'messages'>;
+}) {
   const firstMessageInfo = params.messages[0];
 
   let method:
@@ -67,9 +76,24 @@ function parseSignMessageParams({ params }: { params: ISignMessageParams }) {
       `KeyringExternal signMessage ERROR: method not support, ${firstMessageInfo.type}`,
     );
   }
+  let messageData: unknown;
+  if (Array.isArray(callParams)) {
+    const [first, second] = callParams as unknown[];
+    if (method === 'personal_sign') {
+      messageData = first;
+    } else if (method === 'eth_sign') {
+      messageData = second;
+    } else if (isSigningAddress(first)) {
+      messageData = second;
+    } else if (isSigningAddress(second)) {
+      // The legacy typed-data RPC accepts data first and can select V4.
+      messageData = first;
+    }
+  }
   return {
     method,
     callParams,
+    messageData,
   };
 }
 

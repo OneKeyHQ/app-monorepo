@@ -1,4 +1,5 @@
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
+import { readEip712TypeFields } from '@onekeyhq/shared/src/utils/eip712Utils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
@@ -29,7 +30,7 @@ export type ISignTextNode =
     };
 
 export type ISignTextDetail =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; raw?: string }
   | {
       kind: 'json';
       primaryType?: string;
@@ -177,14 +178,16 @@ function readDeclarations(types: Map<string, Node>) {
   const declarations: ITypeDeclarations = new Map();
   for (const [typeName, declaration] of types) {
     if (declaration.type !== 'array') return undefined;
-    const fields = new Map<string, string>();
-    for (const node of declaration.children ?? []) {
-      const field = objectFields(node);
-      const name = stringValue(field?.get('name'));
-      const type = stringValue(field?.get('type'));
-      if (!name || !type || fields.has(name)) return undefined;
-      fields.set(name, type);
-    }
+    const fields = readEip712TypeFields(
+      declaration.children?.map((node) => {
+        const field = objectFields(node);
+        return {
+          name: stringValue(field?.get('name')),
+          type: stringValue(field?.get('type')),
+        };
+      }) ?? [],
+    );
+    if (!fields) return undefined;
     declarations.set(typeName, fields);
   }
   return declarations;
@@ -370,7 +373,11 @@ export function isEvmTypedDataRecord(item: ISignedMessage): boolean {
 
 export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
   const raw = item.message;
+  const source = item.signingContext?.signedPayload ?? raw;
   const fallback = { kind: 'text', text: raw } as const;
+  if (item.contentType === 'text' && source !== raw) {
+    return { kind: 'text', text: source, raw };
+  }
   if (
     item.contentType !== 'json' ||
     (item.network?.impl === IMPL_EVM && !item.signingContext?.method)
@@ -378,7 +385,6 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
     return fallback;
   }
   try {
-    const source = item.signingContext?.signedPayload ?? raw;
     if (!scanSignedJson(source, DETAIL_SCAN_LIMITS)) return fallback;
     const root = parseSignedJson(source);
     if (!root || !isContainer(root)) return fallback;

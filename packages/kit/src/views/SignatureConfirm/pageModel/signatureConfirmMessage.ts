@@ -1,6 +1,9 @@
 import * as ethUtils from 'ethereumjs-util';
 
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { readEip712TypeFields } from '@onekeyhq/shared/src/utils/eip712Utils';
+import { isEvmSoftwareMessageSigner } from '@onekeyhq/shared/src/utils/messageUtils';
 import {
   EMessageTypesAptos,
   EMessageTypesBtc,
@@ -30,7 +33,18 @@ export type ISignatureConfirmMessageContent =
     }
   | { kind: 'raw'; raw: string };
 
-export function getMessageViewerText(unsignedMessage: IUnsignedMessage) {
+type IMessageSigner = { networkId: string; accountId: string };
+
+export function getMessageViewerText(
+  unsignedMessage: IUnsignedMessage,
+  signer?: IMessageSigner,
+) {
+  const domain = getDomainOnlyMessage(unsignedMessage, signer);
+  if (domain) {
+    return domain.kind === 'raw'
+      ? domain.raw
+      : JSON.stringify(domain.data, null, 2);
+  }
   const { message, type, payload } = unsignedMessage;
 
   switch (type) {
@@ -135,7 +149,11 @@ export function getMessagePageText(unsignedMessage: IUnsignedMessage) {
     type === EMessageTypesEth.TYPED_DATA_V4
   ) {
     try {
-      return JSON.stringify(JSON.parse(message), null, 2);
+      return JSON.stringify(
+        typeof message === 'string' ? JSON.parse(message) : message,
+        null,
+        2,
+      );
     } catch {
       return message;
     }
@@ -173,6 +191,86 @@ function toFieldLabels(names: string[]) {
 type ITypedDataTypes = Record<string, { name: string; type: string }[]>;
 
 const ARRAY_SUFFIX = /\[\d*\]$/;
+
+function projectDomainValue(
+  value: unknown,
+  type: string,
+  schema: ITypedDataTypes,
+): unknown {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value) && ARRAY_SUFFIX.test(type)) {
+    const itemType = type.replace(ARRAY_SUFFIX, '');
+    return value.map((item: unknown) =>
+      projectDomainValue(item, itemType, schema),
+    );
+  }
+  if (!Object.hasOwn(schema, type)) return value;
+
+  const fields = readEip712TypeFields(schema[type]);
+  if (!fields || typeof value !== 'object' || Array.isArray(value)) {
+    throw new OneKeyLocalError('Invalid EIP-712 domain declaration');
+  }
+  const data = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Array.from(fields)
+      .filter(([name]) => Object.hasOwn(data, name))
+      .map(([name, fieldType]) => [
+        name,
+        projectDomainValue(data[name], fieldType, schema),
+      ]),
+  );
+}
+
+function getDomainOnlyMessage(
+  unsignedMessage: IUnsignedMessage,
+  signer?: IMessageSigner,
+) {
+  const { message, type } = unsignedMessage;
+  if (
+    (type !== EMessageTypesEth.TYPED_DATA_V3 &&
+      type !== EMessageTypesEth.TYPED_DATA_V4) ||
+    !signer ||
+    !isEvmSoftwareMessageSigner(signer)
+  ) {
+    return undefined;
+  }
+  let data: {
+    primaryType?: unknown;
+    types?: ITypedDataTypes;
+    domain?: Record<string, unknown>;
+  } | null;
+  try {
+    data = typeof message === 'string' ? JSON.parse(message) : message;
+  } catch {
+    return undefined;
+  }
+  if (data?.primaryType !== 'EIP712Domain') return undefined;
+
+  const fallback = {
+    kind: 'raw',
+    raw: typeof message === 'string' ? message : JSON.stringify(message),
+  } as const;
+  const { types, domain } = data;
+  if (
+    !types ||
+    !Object.hasOwn(types, 'EIP712Domain') ||
+    !domain ||
+    typeof domain !== 'object' ||
+    Array.isArray(domain)
+  ) {
+    return fallback;
+  }
+  try {
+    const projected = projectDomainValue(domain, 'EIP712Domain', types);
+    return {
+      kind: 'domain',
+      data: projected as Record<string, unknown>,
+      types,
+    } as const;
+  } catch {
+    return fallback;
+  }
+}
 
 // A struct's fields as EIP-712 signs them: only those its type declares, in that order. What a site adds beside them
 // isn't signed, so it isn't shown here; the message itself, under Show more, keeps everything.
@@ -333,7 +431,18 @@ function isReadableText(text: string) {
 // otherwise (an eth_sign hash always).
 export function getSignatureConfirmMessageContent(
   unsignedMessage: IUnsignedMessage,
+  signer?: IMessageSigner,
 ): ISignatureConfirmMessageContent {
+  const domain = getDomainOnlyMessage(unsignedMessage, signer);
+  if (domain) {
+    if (domain.kind === 'raw') return domain;
+    return {
+      kind: 'typedData',
+      title: 'EIP712Domain',
+      app: typeof domain.data.name === 'string' ? domain.data.name : undefined,
+      fields: toTypedFields(domain.data, 'EIP712Domain', domain.types),
+    };
+  }
   if (TYPED_DATA_TYPES.has(unsignedMessage.type)) {
     const typedData = getTypedDataContent(unsignedMessage);
     if (typedData) {

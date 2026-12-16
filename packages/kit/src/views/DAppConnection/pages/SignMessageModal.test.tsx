@@ -63,6 +63,11 @@ jest.mock('../../../hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({ result: { name: 'Ethereum', impl: 'evm' } }),
 }));
 jest.mock('@onekeyhq/shared/src/utils/messageUtils', () => ({
+  prepareEvmSoftwareMessageForConfirmation: ({
+    unsignedMessage,
+  }: {
+    unsignedMessage: typeof mockRequest.unsignedMessage;
+  }) => unsignedMessage,
   validateTypedSignMessageDataV3V4: jest.fn(),
 }));
 jest.mock(

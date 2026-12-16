@@ -60,6 +60,7 @@ type IProps = {
   accountId: string;
   networkId: string;
   unsignedMessage: IUnsignedMessage;
+  originalUnsignedMessage?: IUnsignedMessage;
   // A site's message from a wallet that isn't backed up waits for the backup (S5.2).
   isWalletNotBackedUp?: boolean;
   securityCheckConfirmation: ISecurityCheckConfirmation;
@@ -91,6 +92,7 @@ function MessageConfirmActions(props: IProps) {
     accountId,
     networkId,
     unsignedMessage,
+    originalUnsignedMessage,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
     isNewLayout,
@@ -260,7 +262,10 @@ function MessageConfirmActions(props: IProps) {
       try {
         const { signature: result, history } =
           await backgroundApiProxy.serviceSend.signMessageWithHistory({
-            unsignedMessage,
+            unsignedMessage: originalUnsignedMessage ?? unsignedMessage,
+            ...(originalUnsignedMessage && {
+              confirmedMessage: unsignedMessage.message,
+            }),
             networkId,
             accountId,
           });
@@ -327,6 +332,7 @@ function MessageConfirmActions(props: IProps) {
       accountId,
       skipBackupCheck,
       unsignedMessage,
+      originalUnsignedMessage,
       network?.impl,
       networkId,
       onFail,

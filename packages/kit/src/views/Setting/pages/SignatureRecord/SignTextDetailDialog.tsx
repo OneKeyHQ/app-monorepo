@@ -292,17 +292,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
   );
 
   let content: ReactNode;
-  if (detail.kind === 'text') {
-    content = (
-      <SizableText size="$bodyLg" selectable>
-        {detail.text}
-      </SizableText>
-    );
-  } else if (view === 'overview') {
-    content = (
-      <Overview nodes={detail.overview} primaryType={detail.primaryType} />
-    );
-  } else {
+  if (view === 'raw' && detail.raw !== undefined) {
     content = (
       <SizableText
         style={MONO_STYLE}
@@ -315,6 +305,16 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
         {detail.raw}
       </SizableText>
     );
+  } else if (detail.kind === 'text') {
+    content = (
+      <SizableText size="$bodyLg" selectable>
+        {detail.text}
+      </SizableText>
+    );
+  } else {
+    content = (
+      <Overview nodes={detail.overview} primaryType={detail.primaryType} />
+    );
   }
 
   return (
@@ -322,7 +322,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
       <Summary item={item} />
       <YStack gap="$3">
         <XStack alignItems="center" justifyContent="space-between" gap="$3">
-          {detail.kind === 'json' ? (
+          {detail.raw !== undefined ? (
             <SegmentControl
               value={view}
               options={options}

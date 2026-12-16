@@ -1,9 +1,10 @@
 /** @jest-environment jsdom */
 
-import type { PropsWithChildren } from 'react';
+import type { ComponentProps, PropsWithChildren } from 'react';
 
 import { act, cleanup, render } from '@testing-library/react';
 
+import { validateTypedSignMessageDataV3V4 } from '@onekeyhq/shared/src/utils/messageUtils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import MessageConfirmActions from './MessageConfirmActions';
@@ -141,7 +142,13 @@ describe('MessageConfirmActions on the new page', () => {
   });
   afterEach(cleanup);
 
-  const confirm = async (state: Partial<typeof mockGuardReady>) => {
+  const confirm = async (
+    state: Partial<typeof mockGuardReady>,
+    messageProps?: Pick<
+      ComponentProps<typeof MessageConfirmActions>,
+      'unsignedMessage' | 'originalUnsignedMessage'
+    >,
+  ) => {
     mockGuard = { ...mockGuardReady, ...state };
     render(
       <MessageConfirmActions
@@ -154,6 +161,7 @@ describe('MessageConfirmActions on the new page', () => {
         securityCheckConfirmation="none"
         securityCheckAcknowledgementKey="message-1"
         isNewLayout
+        {...messageProps}
       />,
     );
     const calls = mockFooterActions.mock.calls as [
@@ -174,6 +182,35 @@ describe('MessageConfirmActions on the new page', () => {
         signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
       }),
     );
+  });
+
+  it('validates the displayed typed data and submits it with the original request', async () => {
+    const type = EMessageTypesEth.TYPED_DATA_V4;
+    const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const original = '{"message":{"value1":"5","proof":null}}';
+    const confirmed = '{"message":{"value":"5","value1":"5","proof":null}}';
+    const unsignedMessage = {
+      type,
+      message: confirmed,
+      payload: [address, confirmed],
+    };
+    const originalUnsignedMessage = {
+      type,
+      message: original,
+      payload: [address, original],
+    };
+    await confirm({}, { unsignedMessage, originalUnsignedMessage });
+    expect(validateTypedSignMessageDataV3V4).toHaveBeenCalledWith(
+      unsignedMessage,
+      '1',
+      'evm',
+    );
+    expect(mockSignMessage).toHaveBeenCalledWith({
+      unsignedMessage: originalUnsignedMessage,
+      confirmedMessage: confirmed,
+      networkId: 'evm--1',
+      accountId: 'hd-1--0',
+    });
   });
 
   it.each([

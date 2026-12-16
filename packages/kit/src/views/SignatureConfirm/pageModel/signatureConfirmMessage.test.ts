@@ -1,3 +1,5 @@
+import { prepareEvmSoftwareMessageForConfirmation } from '@onekeyhq/shared/src/utils/messageUtils';
+import { buildTransactionSecurityJsonRpc } from '@onekeyhq/shared/src/utils/transactionSecurityUtils';
 import {
   EMessageTypesAptos,
   EMessageTypesEth,
@@ -5,6 +7,7 @@ import {
 
 import {
   getMessagePageText,
+  getMessageViewerText,
   getSignatureConfirmMessageContent,
 } from './signatureConfirmMessage';
 
@@ -13,6 +16,141 @@ const SPENDER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 
 const toHex = (text: string) =>
   `0x${Buffer.from(text, 'utf8').toString('hex')}`;
+
+describe('local EVM software confirmation', () => {
+  const networkId = 'evm--12345';
+  const signers = [
+    { networkId, accountId: 'hd-1--0' },
+    { networkId, accountId: 'imported--0' },
+  ];
+  const domain = {
+    verifyingContract: OWNER,
+    name: 'Unsigned name',
+    extra: SPENDER,
+  };
+  const types = {
+    EIP712Domain: [{ name: 'verifyingContract', type: 'address' }],
+  };
+
+  it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+    'shows only declared domain fields in both layouts for %s',
+    (type) => {
+      for (const signer of signers) {
+        for (const message of [
+          { verifyingContract: SPENDER, name: 'Decoy' },
+          {},
+        ]) {
+          const data = { primaryType: 'EIP712Domain', types, domain, message };
+          const unsigned = { type, message: JSON.stringify(data) };
+          expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual({
+            kind: 'typedData',
+            title: 'EIP712Domain',
+            app: undefined,
+            fields: [{ label: 'VerifyingContract', value: OWNER }],
+          });
+          expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+            verifyingContract: OWNER,
+          });
+          expect(JSON.parse(getMessagePageText(unsigned))).toEqual(data);
+        }
+      }
+    },
+  );
+
+  it.each([{}, { EIP712Domain: [{ name: 'verifyingContract' }] }])(
+    'shows the full request when the domain declaration cannot be read',
+    (invalidTypes) => {
+      const message = JSON.stringify({
+        primaryType: 'EIP712Domain',
+        types: invalidTypes,
+        domain,
+        message: { verifyingContract: SPENDER },
+      });
+      const unsigned = { type: EMessageTypesEth.TYPED_DATA_V4, message };
+      expect(getSignatureConfirmMessageContent(unsigned, signers[0])).toEqual({
+        kind: 'raw',
+        raw: message,
+      });
+      expect(getMessageViewerText(unsigned, signers[0])).toBe(message);
+    },
+  );
+
+  it.each(['external--0', 'hw-1--0', 'qr-1--0'])(
+    'keeps the existing confirmation content for %s',
+    (accountId) => {
+      const unsigned = {
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message: JSON.stringify({
+          primaryType: 'EIP712Domain',
+          types,
+          domain,
+          message: { verifyingContract: SPENDER },
+        }),
+      };
+      const signer = { networkId, accountId };
+      expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual(
+        getSignatureConfirmMessageContent(unsigned),
+      );
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+        verifyingContract: SPENDER,
+      });
+    },
+  );
+
+  it.each(signers)(
+    'shows and scans the prepared alias for $accountId',
+    (signer) => {
+      const data = {
+        primaryType: 'Claim',
+        types: {
+          EIP712Domain: [],
+          Claim: [
+            { name: 'value', type: 'uint256' },
+            { name: 'proof', type: 'Proof' },
+          ],
+          Proof: [],
+        },
+        domain: {},
+        message: { value1: '9007199254740993', proof: null },
+      };
+      const message = JSON.stringify(data);
+      const unsigned = {
+        type: EMessageTypesEth.TYPED_DATA_V4,
+        message,
+        payload: [OWNER, message],
+      };
+      const effective = prepareEvmSoftwareMessageForConfirmation({
+        ...signer,
+        unsignedMessage: unsigned,
+      });
+      expect(
+        getSignatureConfirmMessageContent(effective, signer),
+      ).toMatchObject({
+        fields: [
+          { label: 'Value', value: '9007199254740993' },
+          { label: 'Proof', fields: [] },
+        ],
+      });
+      expect(JSON.parse(getMessageViewerText(effective, signer))).toMatchObject(
+        {
+          value: '9007199254740993',
+        },
+      );
+      expect(
+        buildTransactionSecurityJsonRpc({
+          jsonRpcRequest: {
+            method: 'eth_signTypedData_v4',
+            params: unsigned.payload,
+          },
+          unsignedMessage: effective,
+        }),
+      ).toEqual({
+        method: 'eth_signTypedData_v4',
+        params: [OWNER, effective.message],
+      });
+    },
+  );
+});
 
 describe('getSignatureConfirmMessageContent', () => {
   it('reads a personal_sign message sent as hex as its text', () => {

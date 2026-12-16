@@ -262,6 +262,38 @@ it('shows the hashed V4 number after null-struct fallback and copies the origina
   expect(mockCopyText).toHaveBeenLastCalledWith(source);
 });
 
+it.each([
+  [EMessageTypesEth.TYPED_DATA_V3, 'json', '9007199254740993'],
+  [EMessageTypesEth.TYPED_DATA_V4, 'json', '9007199254740993'],
+  [EMessageTypesEth.PERSONAL_SIGN, 'text', '0x68656c6c6f'],
+] as const)(
+  'shows the forwarded %s data and retains the original request',
+  (method, contentType, displayValue) => {
+    mockShow.mockClear();
+    const message = 'original request';
+    const signedPayload =
+      contentType === 'json'
+        ? `{"types":{"EIP712Domain":[],"Claim":[{"name":"value","type":"uint256"}]},"primaryType":"Claim","domain":{},"message":{"value":${displayValue}}}`
+        : displayValue;
+    showSignTextDetailDialog({
+      title: 'example.com',
+      networkId: 'evm--1',
+      address: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      createdAt: 1_700_000_000_000,
+      contentType,
+      message,
+      network: { impl: 'evm' },
+      signingContext: { method, signedPayload },
+    } as ISignedMessage);
+    render(mockShow.mock.calls[0][0].renderContent);
+    expect(screen.getByText(displayValue)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw Data' }));
+    expect(screen.getByText(message)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
+    expect(mockCopyText).toHaveBeenLastCalledWith(message);
+  },
+);
+
 it('keeps legacy EVM addresses in the original text and only copies the account or whole request', () => {
   mockShow.mockClear();
   const recipient = '0x1234567890abcdef1234567890abcdef12345678';

@@ -23,6 +23,7 @@ import {
   EMessageTypesSolana,
 } from '@onekeyhq/shared/types/message';
 
+import { getMessageViewerText } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 import { DAppConnectionTestIDs } from '../../testIDs';
 
 type ITypedDataV1 = {
@@ -33,8 +34,12 @@ type ITypedDataV1 = {
 
 function DAppSignMessageContent({
   unsignedMessage,
+  networkId,
+  accountId,
 }: {
   unsignedMessage: IUnsignedMessage;
+  networkId: string;
+  accountId: string;
 }) {
   const intl = useIntl();
   const [showRawMessage, setShowRawMessage] = useState(false);
@@ -107,27 +112,14 @@ function DAppSignMessageContent({
 
       case EMessageTypesEth.TYPED_DATA_V3:
       case EMessageTypesEth.TYPED_DATA_V4: {
-        try {
-          let messageObject = JSON.parse(message);
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-          messageObject = messageObject?.message ?? messageObject;
-          return JSON.stringify(
-            typeof messageObject === 'string'
-              ? (JSON.parse(messageObject) ?? {})
-              : messageObject,
-            null,
-            2,
-          );
-        } catch {
-          return message;
-        }
+        return getMessageViewerText(unsignedMessage, { networkId, accountId });
       }
 
       default: {
         return message;
       }
     }
-  }, [unsignedMessage]);
+  }, [unsignedMessage, networkId, accountId]);
 
   const renderRawMessage = useCallback(() => {
     const { message, type } = unsignedMessage;

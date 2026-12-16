@@ -6,16 +6,24 @@ import {
   buildHardwareCloudSyncMessage,
 } from '@onekeyhq/shared/src/consts/hardwareCloudSyncConsts';
 import {
+  prepareEvmSoftwareMessageForConfirmation,
+  validateTypedSignMessageDataV3V4,
+} from '@onekeyhq/shared/src/utils/messageUtils';
+import {
   EMessageTypesBtc,
   EMessageTypesEth,
 } from '@onekeyhq/shared/types/message';
 
+import { ExternalControllerEvm } from '../connectors/chains/evm/ExternalControllerEvm';
+import { ExternalConnectorWalletConnect } from '../connectors/chains/walletconnect/ExternalConnectorWalletConnect';
+import { EDBAccountType } from '../dbs/local/consts';
 import { KeyringSoftwareBase } from '../vaults/base/KeyringSoftwareBase';
 import { vaultFactory } from '../vaults/factory';
 import { KeyringHardwareKeystone } from '../vaults/impls/evm/KeyringHardwareKeystone';
 
 import ServiceSend from './ServiceSend';
 
+import type { IDBExternalAccount } from '../dbs/local/types';
 import type { ISignMessageParams } from '../vaults/types';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
@@ -35,6 +43,10 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => {
   return { defaultLogger: logger };
 });
 jest.mock('./ServiceBase', () => ({ __esModule: true, default: class {} }));
+jest.mock('../dbs/local/localDb', () => ({}));
+jest.mock('../connectors/chains/evm/EvmConnectorManager', () => ({}));
+jest.mock('../connectors/chains/evm/ExternalConnectorEvmEIP6963', () => ({}));
+jest.mock('../connectors/chains/evm/ExternalConnectorEvmInjected', () => ({}));
 jest.mock('../vaults/factory', () => ({
   vaultFactory: { getVault: jest.fn() },
 }));
@@ -175,6 +187,7 @@ describe('signMessageWithHistory', () => {
   const networkId = 'evm--1';
   const accountId = "hd-1--m/44'/60'/0'/0/0";
   const type = EMessageTypesEth.TYPED_DATA_V4;
+  const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   function useSoftwareSigner(
     signMessage: ReturnType<typeof createHarness>['signMessage'],
     core: CoreChainHd | CoreChainImported,
@@ -216,8 +229,55 @@ describe('signMessageWithHistory', () => {
 
   describe.each([
     ['HD', CoreChainHd, accountId],
-    ['imported', CoreChainImported, 'imported-1--0'],
+    ['imported', CoreChainImported, 'imported--0'],
   ] as const)('%s software signer', (_name, Core, signerAccountId) => {
+    it('hashes the alias prepared and validated before confirmation', async () => {
+      const { service, signMessage } = createHarness();
+      const signDigest = useSoftwareSigner(signMessage, new Core());
+      const message = typedSource('{"value1":"5","exact":"7","proof":null}');
+      const unsignedMessage = { type, message, payload: [address, message] };
+      const request = {
+        accountId: signerAccountId,
+        networkId,
+        unsignedMessage,
+      };
+      const effective = prepareEvmSoftwareMessageForConfirmation(request);
+      expect(effective).not.toBe(unsignedMessage);
+      expect(effective.message).toContain('"value":"5"');
+      await expect(
+        validateTypedSignMessageDataV3V4(
+          { type, message: effective.message, payload: effective.payload },
+          '1',
+        ),
+      ).resolves.toBeUndefined();
+      const confirmedRequest = {
+        ...request,
+        confirmedMessage: effective.message,
+      };
+      const result = await service.signMessageWithHistory(
+        JSON.parse(JSON.stringify(confirmedRequest)) as typeof confirmedRequest,
+      );
+      expect(signDigest).toHaveBeenCalledWith(
+        Buffer.from(
+          hashMessage({
+            messageType: type,
+            message: typedSource(
+              '{"value1":"5","value":"5","exact":"7","proof":null}',
+            ),
+          }).slice(2),
+          'hex',
+        ),
+      );
+      expect(signMessage.mock.calls[0][0].messages[0].message).toBe(
+        effective.message,
+      );
+      expect(result.history).toEqual({
+        message,
+        signingContext: { method: type, signedPayload: effective.message },
+      });
+      expect(unsignedMessage.payload).toEqual([address, message]);
+    });
+
     it.each([
       ' { "message": { "value1": 9007199254740993 } }\n',
       ' { "message": { "value1": "5", "value": "7" } }\n',
@@ -294,6 +354,263 @@ describe('signMessageWithHistory', () => {
     expect(signMessage.mock.calls[0][0].messages[0].message).toBe(message);
     expect(signDigest).not.toHaveBeenCalled();
   });
+
+  it('rejects a different confirmed payload before prompting for credentials', async () => {
+    const { service, prompt } = createHarness();
+    const message = typedSource('{"value1":"5","exact":"7","proof":null}');
+    await expect(
+      service.signMessageWithHistory({
+        accountId,
+        networkId,
+        unsignedMessage: { type, message, payload: [address, message] },
+        confirmedMessage: message.replace('"5"', '"6"'),
+      }),
+    ).rejects.toThrow('Confirmed signing message does not match the request');
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'normal cleanup',
+      type,
+      accountId,
+      typedSource('{"value1":"5","proof":{}}'),
+    ],
+    ['no alias', type, accountId, typedSource('{"proof":null}')],
+    [
+      'explicit value',
+      type,
+      accountId,
+      typedSource('{"value":"7","value1":"5","proof":null}'),
+    ],
+    [
+      'undeclared value',
+      type,
+      accountId,
+      typedSource('{"value1":"5","proof":null}').replace(
+        '"name":"value"',
+        '"name":"other"',
+      ),
+    ],
+    [
+      'domain only',
+      type,
+      accountId,
+      typedSource('{"value1":"5","proof":null}').replace(
+        '"primaryType":"Claim"',
+        '"primaryType":"EIP712Domain"',
+      ),
+    ],
+    [
+      'personal sign',
+      EMessageTypesEth.PERSONAL_SIGN,
+      accountId,
+      typedSource('{"value1":"5","proof":null}'),
+    ],
+    [
+      'external',
+      type,
+      'external--0',
+      typedSource('{"value1":"5","proof":null}'),
+    ],
+    ['hardware', type, 'hw-1--0', typedSource('{"value1":"5","proof":null}')],
+  ] as const)(
+    'retains the original request for %s',
+    (_label, method, signer, message) => {
+      const unsignedMessage = {
+        type: method,
+        message,
+        payload: [address, message],
+      };
+      expect(
+        prepareEvmSoftwareMessageForConfirmation({
+          unsignedMessage,
+          accountId: signer,
+          networkId,
+        }),
+      ).toBe(unsignedMessage);
+    },
+  );
+
+  it('retains V3 rejection of a null custom struct even with a confirmed alias', async () => {
+    const { service, signMessage } = createHarness();
+    const signDigest = useSoftwareSigner(signMessage, new CoreChainHd());
+    const message = typedSource('{"value1":"5","exact":"7","proof":null}');
+    // V3 cannot encode a null struct with declared members.
+    const source = message.replace(
+      '"Proof":[]',
+      '"Proof":[{"name":"id","type":"uint256"}]',
+    );
+    const unsignedMessage = {
+      type: EMessageTypesEth.TYPED_DATA_V3,
+      message: source,
+      payload: [address, source],
+    };
+    const request = { accountId, networkId, unsignedMessage };
+    const prepared = prepareEvmSoftwareMessageForConfirmation(request);
+    expect(prepared.message).toContain('"value":"5"');
+    await expect(
+      service.signMessageWithHistory({
+        ...request,
+        confirmedMessage: prepared.message,
+      }),
+    ).rejects.toThrow();
+    expect(signDigest).not.toHaveBeenCalled();
+  });
+
+  describe.each(['direct', 'WalletConnect'] as const)(
+    '%s external signer',
+    (transport) => {
+      const wcChain = 'eip155:1';
+      const account: IDBExternalAccount = {
+        id: 'external--0',
+        name: 'External test account',
+        type: EDBAccountType.VARIANT,
+        path: '',
+        coinType: '60',
+        impl: 'evm',
+        pub: '',
+        address,
+        addresses: { [networkId]: address },
+        connectionInfoRaw: undefined,
+        connectedAddresses: { [networkId]: address },
+        selectedAddress: {},
+      };
+
+      function connectExternal(
+        signMessage: ReturnType<typeof createHarness>['signMessage'],
+      ) {
+        const controller = Object.create(
+          ExternalControllerEvm.prototype,
+        ) as ExternalControllerEvm;
+        const request = jest.fn(async (_call: unknown) => 'external-signature');
+        const connector = Object.create(
+          ExternalConnectorWalletConnect.prototype,
+          { getProvider: { value: async () => ({ request }) } },
+        ) as ExternalConnectorWalletConnect;
+        Object.assign(controller, { getWcChain: async () => wcChain });
+        signMessage.mockImplementation((params) => {
+          const signingRequest = { params, networkId, account, connector };
+          return transport === 'direct'
+            ? controller.signMessage(signingRequest)
+            : controller.signMessageByWalletConnect(signingRequest);
+        });
+        return request;
+      }
+
+      it.each([
+        [EMessageTypesEth.TYPED_DATA_V3, 'eth_signTypedData_v3', '{}', false],
+        [EMessageTypesEth.TYPED_DATA_V4, 'eth_signTypedData_v4', 'null', true],
+      ] as const)(
+        'captures the exact forwarded %s string',
+        async (method, rpcMethod, proof, reverse) => {
+          const { service, signMessage } = createHarness();
+          const request = connectExternal(signMessage);
+          const signedPayload = typedSource(
+            `{"value":9007199254740993,"exact":"7","proof":${proof},"extra":1}`,
+          );
+          const message = signedPayload.replace(
+            '9007199254740993',
+            '9007199254740992',
+          );
+          const payload = reverse
+            ? [signedPayload, address, 'metadata']
+            : [address, signedPayload, 'metadata'];
+          const expectedCall = { method: rpcMethod, params: [...payload] };
+          const signing = service.signMessageWithHistory({
+            accountId: 'external--0',
+            networkId,
+            unsignedMessage: { type: method, message, payload },
+          });
+          payload[reverse ? 0 : 1] = 'changed while signing';
+          const result = await signing;
+          expect(request).toHaveBeenCalledWith(
+            transport === 'direct'
+              ? expectedCall
+              : {
+                  args: expectedCall,
+                  wcChain,
+                  account,
+                },
+          );
+          expect(result.history).toEqual({
+            message,
+            signingContext: { method, signedPayload },
+          });
+        },
+      );
+
+      it.each([
+        [
+          EMessageTypesEth.TYPED_DATA_V4,
+          { ...typedMessage, message: { value: '9', proof: {} } },
+        ],
+        [
+          EMessageTypesEth.TYPED_DATA_V1,
+          [{ name: 'Message', type: 'string', value: 'hello' }],
+        ],
+        [EMessageTypesEth.PERSONAL_SIGN, '0x68656c6c6f'],
+        [EMessageTypesEth.ETH_SIGN, '0xabcdef'],
+      ] as const)(
+        'uses only the %s data argument for history',
+        async (method, data) => {
+          const { service, signMessage } = createHarness();
+          connectExternal(signMessage);
+          const message = typedSource('{"value":"7","proof":{}}');
+          const payload =
+            method === EMessageTypesEth.TYPED_DATA_V1 ||
+            method === EMessageTypesEth.PERSONAL_SIGN
+              ? [data, address, 'metadata']
+              : [address, data, 'metadata'];
+          const before = JSON.stringify(payload);
+          const result = await service.signMessageWithHistory({
+            accountId: 'external--0',
+            networkId,
+            unsignedMessage: { type: method, message, payload },
+          });
+          expect(result.history).toEqual({
+            message,
+            signingContext: {
+              method,
+              signedPayload:
+                typeof data === 'string' ? data : JSON.stringify(data),
+            },
+          });
+          expect(JSON.stringify(payload)).toBe(before);
+        },
+      );
+
+      it('returns no history after the forwarded signature fails', async () => {
+        const { service, signMessage } = createHarness();
+        const request = connectExternal(signMessage);
+        request.mockRejectedValueOnce(new Error('external signer rejected'));
+        const message = typedSource('{"value":9007199254740993,"proof":{}}');
+        await expect(
+          service.signMessageWithHistory({
+            accountId: 'external--0',
+            networkId,
+            unsignedMessage: { type, message, payload: [address, message] },
+          }),
+        ).rejects.toThrow('external signer rejected');
+        expect(request).toHaveBeenCalledTimes(1);
+      });
+
+      it('keeps identical raw and forwarded data without a second payload', async () => {
+        const { service, signMessage } = createHarness();
+        connectExternal(signMessage);
+        const message = typedSource('{"value":9007199254740993,"proof":{}}');
+        const result = await service.signMessageWithHistory({
+          accountId: 'external--0',
+          networkId,
+          unsignedMessage: { type, message, payload: [address, message] },
+        });
+        expect(result.history).toEqual({
+          message,
+          signingContext: { method: type },
+        });
+      });
+    },
+  );
 
   it('preserves a valid V4 null-struct fallback without rewriting the payload', async () => {
     const { service, signMessage } = createHarness();

@@ -2,6 +2,7 @@ import { addHexPrefix, isHexString, isValidAddress } from '@ethereumjs/util';
 import BigNumber from 'bignumber.js';
 import { TYPED_MESSAGE_SCHEMA, typedSignatureHash } from 'eth-sig-util';
 import { validate } from 'jsonschema';
+import { isEqual } from 'lodash';
 
 import type {
   IUnsignedMessage,
@@ -12,6 +13,25 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { IMPL_CFX } from '../engine/engineConsts';
 import { OneKeyError } from '../errors';
 import { OneKeyLocalError } from '../errors/errors/localError';
+
+import accountUtils from './accountUtils';
+import { readEip712TypeFields } from './eip712Utils';
+import networkUtils from './networkUtils';
+import { stableStringify } from './stringUtils';
+
+export function isEvmSoftwareMessageSigner({
+  networkId,
+  accountId,
+}: {
+  networkId: string;
+  accountId: string;
+}) {
+  return (
+    networkUtils.isEvmNetwork({ networkId }) &&
+    (accountUtils.isHdAccount({ accountId }) ||
+      accountUtils.isImportedAccount({ accountId }))
+  );
+}
 
 /**
  * Fixes a personal sign message by ensuring it has a valid hex prefix.
@@ -140,40 +160,98 @@ export function sanitizeMessage(
   return sanitizedStruct;
 }
 
-export function getValidUnsignedMessage(unsignedMessage: IUnsignedMessage) {
+function trySanitizeEip712Message(message: string) {
   try {
-    const { type, message } = unsignedMessage;
+    const data: {
+      types: Record<string, { name: string; type: string }[]>;
+      primaryType: string;
+      message: Record<string, unknown>;
+    } = typeof message === 'object' ? message : JSON.parse(message);
+    return JSON.stringify({
+      ...data,
+      message: sanitizeMessage(data.message, data.primaryType, data.types),
+    });
+  } catch {
+    return undefined;
+  }
+}
 
-    if (
-      type === EMessageTypesEth.TYPED_DATA_V3 ||
-      type === EMessageTypesEth.TYPED_DATA_V4
-    ) {
-      let messageObject: {
-        domain: { chainId: string };
-        types: {
-          EIP712Domain: { name: string; type: string }[];
-          [key: string]: { name: string; type: string }[];
-        };
-        primaryType: string;
-        message: { [key: string]: any };
-      };
+export function getValidUnsignedMessage(unsignedMessage: IUnsignedMessage) {
+  const { type, message } = unsignedMessage;
+  if (
+    type === EMessageTypesEth.TYPED_DATA_V3 ||
+    type === EMessageTypesEth.TYPED_DATA_V4
+  ) {
+    const sanitized = trySanitizeEip712Message(message);
+    if (sanitized !== undefined) unsignedMessage.message = sanitized;
+  }
+  return unsignedMessage;
+}
 
-      if (typeof message === 'object') {
-        messageObject = message;
-      } else {
-        messageObject = JSON.parse(message);
-      }
-
-      const sanitizedMessage = sanitizeMessage(
-        messageObject.message,
-        messageObject.primaryType,
-        messageObject.types,
-      );
-      messageObject.message = sanitizedMessage;
-      unsignedMessage.message = JSON.stringify(messageObject);
-    }
-
+// OK-18748: preserve the legacy alias only where cleanup would have passed it
+// through. Prepare it before consent, with the same data for RPC validation.
+export function prepareEvmSoftwareMessageForConfirmation({
+  unsignedMessage,
+  networkId,
+  accountId,
+}: {
+  unsignedMessage: IUnsignedMessage;
+  networkId: string;
+  accountId: string;
+}): IUnsignedMessage {
+  if (
+    (unsignedMessage.type !== EMessageTypesEth.TYPED_DATA_V3 &&
+      unsignedMessage.type !== EMessageTypesEth.TYPED_DATA_V4) ||
+    !isEvmSoftwareMessageSigner({ networkId, accountId })
+  ) {
     return unsignedMessage;
+  }
+  const { message, payload } = unsignedMessage;
+  if (
+    typeof message !== 'string' ||
+    !Array.isArray(payload) ||
+    payload[1] !== message
+  ) {
+    return unsignedMessage;
+  }
+
+  try {
+    const typedData = JSON.parse(message) as {
+      primaryType?: string;
+      types?: Record<string, unknown>;
+      message?: Record<string, unknown>;
+    };
+    const { primaryType, types, message: body } = typedData;
+    if (
+      typeof primaryType !== 'string' ||
+      primaryType === 'EIP712Domain' ||
+      !types ||
+      !Object.hasOwn(types, primaryType) ||
+      !readEip712TypeFields(types[primaryType])?.has('value') ||
+      !body ||
+      Array.isArray(body) ||
+      !Object.hasOwn(body, 'value1') ||
+      Object.hasOwn(body, 'value') ||
+      trySanitizeEip712Message(message) !== undefined
+    ) {
+      return unsignedMessage;
+    }
+    const effectiveData = {
+      ...typedData,
+      message: { ...body, value: body.value1 },
+    };
+    const effectiveMessage = stableStringify(effectiveData);
+    // Reject serialization that changes any other parsed value.
+    if (!isEqual(JSON.parse(effectiveMessage), effectiveData)) {
+      return unsignedMessage;
+    }
+    const effectivePayload: unknown[] = [...payload];
+    effectivePayload[1] = effectiveMessage;
+    return {
+      ...unsignedMessage,
+      message: effectiveMessage,
+      payload: effectivePayload,
+    };
   } catch {
     return unsignedMessage;
   }
