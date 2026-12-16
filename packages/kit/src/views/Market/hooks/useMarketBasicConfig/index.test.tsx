@@ -12,6 +12,7 @@ jest.mock('@onekeyhq/shared/src/utils/timeZoneUtils', () => ({
 }));
 const mockRun = jest.fn(async () => undefined);
 let mockRequest: () => Promise<unknown>;
+let mockPromiseOptions: Record<string, unknown> | undefined;
 jest.mock('@onekeyhq/kit/src/hooks/useLocaleVariant', () => ({
   useLocaleVariant: () => mockLocale,
 }));
@@ -20,8 +21,13 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: { isNative: true },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
-  usePromiseResult: (request: () => Promise<unknown>) => {
+  usePromiseResult: (
+    request: () => Promise<unknown>,
+    _deps: unknown[],
+    options?: Record<string, unknown>,
+  ) => {
     mockRequest = request;
+    mockPromiseOptions = options;
     return {
       result:
         mockValidUntil === undefined && !mockHasConfig
@@ -44,6 +50,7 @@ beforeEach(() => {
   mockValidUntil = undefined;
   mockHasConfig = false;
   mockTimeZone = 'Asia/Shanghai';
+  mockPromiseOptions = undefined;
   mockRun.mockClear();
 });
 afterEach(() => jest.useRealTimers());
@@ -137,4 +144,12 @@ it('invalidates the settled request scope when the device time zone changes', as
   expect(result.current.isLoading).toBe(true);
   await act(async () => mockRequest());
   expect(result.current.isLoading).toBe(false);
+});
+
+it('throttles focus revalidation to avoid refetching on rapid tab switches', () => {
+  renderHook(() => useMarketBasicConfig());
+  expect(mockPromiseOptions).toMatchObject({
+    revalidateOnFocus: true,
+    focusRevalidateMinIntervalMs: 15_000,
+  });
 });

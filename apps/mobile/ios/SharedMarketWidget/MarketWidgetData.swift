@@ -146,6 +146,21 @@ struct MarketWidgetQuote: Codable {
   static let chartLifetime: TimeInterval = 3600
   static let appQuoteLifetime: TimeInterval = 300
   static let simpleDayBucketSeconds: TimeInterval = 300
+  /// Points drawn in a ~90pt sparkline. Denser series read as noise at widget size.
+  static let maxPlotPoints = 24
+
+  /// Zeros between the decimal point and the first significant digit, e.g. 2 for 0.003.
+  /// Prices below 1 show these plus four significant digits, matching the App's `formatPrice`.
+  static func leadingZeroDecimals(_ value: Decimal) -> Int {
+    var remaining = abs(value)
+    guard remaining > 0, remaining < 1 else { return 0 }
+    var zeros = 0
+    while remaining < Decimal(sign: .plus, exponent: -1, significand: 1) {
+      remaining *= 10
+      zeros += 1
+    }
+    return zeros
+  }
   let asset: MarketWidgetAsset
   let price: String
   let change24h: String?
@@ -168,18 +183,29 @@ struct MarketWidgetQuote: Codable {
     guard asset.kind == .stock else {
       guard let chart else { return nil }
       if chartUsesSimpleDay == true {
+        // Cap after the live quote is appended, which also trims older cached 96-point charts.
         return Self.mergingLivePrice(into: chart, livePrice: price, liveAt: fetchedAt,
           chartFetchedAt: chartFetchedAt, bucketSeconds: Self.simpleDayBucketSeconds)
+          .map { Self.cappedPlotPoints($0) }
       }
       guard chart.count >= 12, let first = chart.first, let last = chart.last,
             last.timestamp - first.timestamp >= 18 * 3600 else { return nil }
-      return chart
+      return Self.cappedPlotPoints(chart)
     }
     // The stock list feed provides ordered samples without timestamps. Use sample
     // positions only for drawing, never fabricate an intraday time range.
-    return withFreshChart().stockSparkline?.enumerated().map {
+    // App-synced stock curves can carry up to 96 samples; draw them within the same cap.
+    return withFreshChart().stockSparkline.map { Self.cappedPlotPoints($0) }?.enumerated().map {
       MarketWidgetChartPoint(timestamp: Double($0.offset), value: $0.element)
     }
+  }
+
+  /// Evenly samples at most `maxPlotPoints`, keeping both ends: the opening price used for the
+  /// day change and the latest (live) price.
+  static func cappedPlotPoints<Point>(_ points: [Point]) -> [Point] {
+    let limit = maxPlotPoints
+    guard points.count > limit else { return points }
+    return (0..<limit).map { points[$0 * (points.count - 1) / (limit - 1)] }
   }
 
   static func mergingLivePrice(

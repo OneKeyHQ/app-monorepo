@@ -302,6 +302,11 @@ export function EarnOfferOptionCard({
             </SizableText>
             {tagsView}
           </XStack>
+          {offer.catalogOffer?.disable && offer.catalogOffer.disableReason ? (
+            <SizableText size="$bodySm" color="$textSubdued">
+              {offer.catalogOffer.disableReason}
+            </SizableText>
+          ) : null}
           {caption ? (
             <SizableText
               size="$bodyMd"

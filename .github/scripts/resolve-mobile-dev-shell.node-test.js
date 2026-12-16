@@ -62,6 +62,24 @@ test('rejects pre-resolved platform or tag mismatches before querying GHCR', asy
   }
 });
 
+test('rejects a previously valid exact tag after a shell input changes', async () => {
+  const shellInputKeyAfterChange = 'b'.repeat(64);
+  const updated = {
+    ...android,
+    shellInputKey: shellInputKeyAfterChange,
+    exactTag: `mobile-dev-shell-input-v3-android-arm64-v8a-${shellInputKeyAfterChange}`,
+  };
+  await assert.rejects(
+    resolveForCI({
+      platform: 'android',
+      expectedTag: android.exactTag,
+      compatibilityJson: JSON.stringify(updated),
+      lookup: async () => assert.fail('stale input must not reach GHCR'),
+    }),
+    /does not match/u,
+  );
+});
+
 test('propagates registry errors so failures cannot be treated as misses', async () => {
   await assert.rejects(
     resolveForCI({

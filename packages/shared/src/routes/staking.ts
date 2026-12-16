@@ -174,6 +174,7 @@ export type IModalStakingParamList = {
     // wide opens the modal wide, the offers beside the form (more than one)
     earnOffers?: {
       offerKey?: string;
+      depositRoute?: string;
       amount?: string;
       offerOnly?: boolean;
       // The full router: the Earn router's fixed size, its offers listed
