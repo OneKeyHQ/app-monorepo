@@ -13,7 +13,8 @@ import { MarketTestIDs } from '../../../testIDs';
 import { MARKET_CELL_LINE_GAP, MARKET_CELL_LOGO_GAP } from '../MarketListCell';
 import { PriceChangeBadge } from '../PriceChangeBadge';
 
-import { parseMarketStockNumber } from './utils';
+import { MarketStockAlwaysOpenIcon } from './MarketStockAlwaysOpenIcon';
+import { isMarketStockAlwaysOpen, parseMarketStockNumber } from './utils';
 
 import type { IBannerDetailColumnMode } from '../../../MarketBannerDetail/BannerDetailListColumnHeader';
 
@@ -87,9 +88,14 @@ export function MobileMarketStockListItem({
           fallbackIcon="CryptoCoinOutline"
         />
         <YStack flex={1} minWidth={0} gap={MARKET_CELL_LINE_GAP}>
-          <SizableText size="$bodyLgMedium" numberOfLines={1}>
-            {lines.title}
-          </SizableText>
+          <XStack alignItems="center" gap="$1" minWidth={0}>
+            <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
+              {lines.title}
+            </SizableText>
+            {isMarketStockAlwaysOpen(item) ? (
+              <MarketStockAlwaysOpenIcon />
+            ) : null}
+          </XStack>
           {/* Compact rows show the ticker alone: the listing volume is the
               shares' own trading, not the tokenized variants traded in the
               app. Two-column rows sit under a Name / Volume header and keep

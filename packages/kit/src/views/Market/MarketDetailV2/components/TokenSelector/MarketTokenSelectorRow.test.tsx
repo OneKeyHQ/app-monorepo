@@ -21,7 +21,13 @@ jest.mock('@onekeyhq/components', () => {
 
   return {
     Badge: Object.assign(StackComponent, { Text: StackComponent }),
-    Icon: () => null,
+    Icon: ({
+      name,
+      accessibilityLabel,
+    }: {
+      name?: string;
+      accessibilityLabel?: string;
+    }) => <span data-icon-name={name} aria-label={accessibilityLabel} />,
     IconButton: () => <button aria-label="favorite" type="button" />,
     NATIVE_HIT_SLOP: {},
     NumberSizeableText: ({ children }: { children?: ReactNode }) => (
@@ -145,6 +151,36 @@ const columns = {
 };
 
 describe('MarketTokenSelectorRow', () => {
+  it.each([
+    ['shows', [{ tokenId: 'bstock', issuer: 'bstock' }], 'stock-1'],
+    ['hides', [{ tokenId: 'ondo', issuer: 'Ondo' }], 'stock-1'],
+    ['hides', [{ tokenId: 'bstock', issuer: 'bstock' }], undefined],
+  ] as const)(
+    '%s the 24/7 icon for a favorited stock listing (case %#)',
+    (expected, stockVariants, stockId) => {
+      render(
+        <MarketTokenSelectorRow
+          item={{
+            ...baseItem,
+            symbol: 'AAPL',
+            networkId: '',
+            stockId,
+            assetId: stockId ? undefined : 'apple',
+            stockVariants: [...stockVariants],
+          }}
+          columns={{ ...columns, metrics: [...columns.metrics] }}
+          onPress={jest.fn()}
+        />,
+      );
+      const icon = screen.queryByLabelText('24/7');
+      if (expected === 'shows') {
+        expect(icon?.getAttribute('data-icon-name')).toBe('Clock247Outline');
+      } else {
+        expect(icon).toBeNull();
+      }
+    },
+  );
+
   it('uses the asset identity instead of an empty token address for Top Coins', () => {
     render(
       <MarketTokenSelectorRow
