@@ -97,4 +97,20 @@ describe('getOneKeyIdLogoutDialogContent', () => {
       requiredKeylessRecoveryDescription,
     );
   });
+
+  test('switches to non-recoverable warning copy when Keyless cloud recovery is retired', () => {
+    const content = getOneKeyIdLogoutDialogContent({
+      intl,
+      plan: buildPlan({
+        type: 'keylessOnly',
+        currentProvider: EOAuthSocialLoginProvider.Google,
+      }),
+      isKeylessRetired: true,
+    });
+
+    expect(content.description).toContain('cannot be recovered');
+    expect(content.description).not.toContain(
+      requiredKeylessRecoveryDescription,
+    );
+  });
 });

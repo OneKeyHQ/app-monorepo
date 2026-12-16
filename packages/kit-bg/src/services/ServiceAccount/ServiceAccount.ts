@@ -170,7 +170,10 @@ import type {
   IPrimeTransferPublicDataWalletDetail,
 } from '@onekeyhq/shared/types/prime/primeTransferTypes';
 import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes';
-import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
+import {
+  EKeylessSunsetPhase,
+  EReasonForNeedPassword,
+} from '@onekeyhq/shared/types/setting';
 
 import { EDBAccountType } from '../../dbs/local/consts';
 import localDb from '../../dbs/local/localDb';
@@ -1795,6 +1798,19 @@ class ServiceAccount extends ServiceBase {
     networkId: string;
     keyType: ECoreApiExportedSecretKeyType;
   }): Promise<string> {
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (accountUtils.isKeylessWallet({ walletId })) {
+      const sunsetConfig =
+        await this.backgroundApi.serviceSetting?.getEffectiveKeylessSunsetConfig?.();
+      if (
+        sunsetConfig?.phase === EKeylessSunsetPhase.RecoveryOnly ||
+        sunsetConfig?.phase === EKeylessSunsetPhase.Retired
+      ) {
+        throw new OneKeyLocalError(
+          'Exporting private keys from a Keyless wallet is disabled',
+        );
+      }
+    }
     const vault = await vaultFactory.getVault({ networkId, accountId });
     const { password } =
       await this.backgroundApi.servicePassword.promptPasswordVerifyByAccount({

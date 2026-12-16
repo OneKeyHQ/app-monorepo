@@ -23,7 +23,9 @@ import type {
 } from '@onekeyhq/shared/types/token';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
+import { useKeylessWalletIsSunset } from '../components/KeylessWallet/useKeylessWallet';
 import { blockIfWalletLocalSecretEnvelopeUnavailable } from '../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
+import { showKeylessSunsetDisabledToast } from '../utils/botWalletDisabledToast';
 import { buildReceiveNetworkSecondaryTab } from '../views/Receive/components/ReceiveNetworkList';
 
 import { useAccountData } from './useAccountData';
@@ -55,6 +57,7 @@ function useReceiveToken({
   localWalletAddressForm?: 'public' | 'private';
 }) {
   const intl = useIntl();
+  const isKeylessSunset = useKeylessWalletIsSunset();
   const {
     vaultSettings,
     account: _account,
@@ -93,6 +96,13 @@ function useReceiveToken({
       // Analytics: the entry that opened the flow.
       source?: IWalletActionSource;
     }) => {
+      if (
+        isKeylessSunset &&
+        (wallet?.isKeyless || accountUtils.isKeylessWallet({ walletId }))
+      ) {
+        showKeylessSunsetDisabledToast('receive');
+        return;
+      }
       if (
         await blockIfWalletLocalSecretEnvelopeUnavailable({
           walletId,
@@ -368,6 +378,7 @@ function useReceiveToken({
       accountId,
       indexedAccountId,
       intl,
+      isKeylessSunset,
       isMultipleDerive,
       navigation,
       network?.isAllNetworks,
@@ -376,6 +387,7 @@ function useReceiveToken({
       tokens,
       vaultSettings?.isSingleToken,
       vaultSettings?.mergeDeriveAssetsEnabled,
+      wallet?.isKeyless,
       walletId,
       exchangeSource,
       localWalletAddressForm,

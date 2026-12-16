@@ -1,6 +1,7 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 export async function isAccountIdDeactivatedBotWallet({
   accountId,
@@ -11,6 +12,21 @@ export async function isAccountIdDeactivatedBotWallet({
     return false;
   }
   const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+  if (accountUtils.isKeylessWallet({ walletId })) {
+    try {
+      const sunsetConfig =
+        await backgroundApiProxy.serviceSetting?.getEffectiveKeylessSunsetConfig?.();
+      if (
+        sunsetConfig?.phase === EKeylessSunsetPhase.RecoveryOnly ||
+        sunsetConfig?.phase === EKeylessSunsetPhase.Retired
+      ) {
+        return true;
+      }
+    } catch {
+      // Fall through when sunset config is unavailable.
+    }
+    return false;
+  }
   if (!accountUtils.isBotWallet({ walletId })) {
     return false;
   }

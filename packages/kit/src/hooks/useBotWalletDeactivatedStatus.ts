@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useKeylessWalletIsSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   EAppEventBusNames,
@@ -11,6 +12,7 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 export interface IBotWalletDeactivatedStatus {
   isBotWallet: boolean;
   isBotWalletDeactivated: boolean;
+  isKeylessSunsetWallet?: boolean;
 }
 
 export function useBotWalletDeactivatedStatus({
@@ -18,21 +20,27 @@ export function useBotWalletDeactivatedStatus({
 }: {
   walletId?: string;
 }): IBotWalletDeactivatedStatus {
-  const isBotWallet = useMemo(
+  const isRealBotWallet = useMemo(
     () => accountUtils.isBotWallet({ walletId }),
     [walletId],
   );
+  const isKeylessWallet = useMemo(
+    () => accountUtils.isKeylessWallet({ walletId }),
+    [walletId],
+  );
+  const isKeylessSunset = useKeylessWalletIsSunset();
+  const isKeylessSunsetWallet = isKeylessWallet && isKeylessSunset;
 
   const { result, run } = usePromiseResult(
     async () => {
-      if (!walletId || !isBotWallet) {
+      if (!walletId || !isRealBotWallet) {
         return false;
       }
       return backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
         walletId,
       });
     },
-    [walletId, isBotWallet],
+    [walletId, isRealBotWallet],
     {
       checkIsFocused: false,
     },
@@ -43,15 +51,16 @@ export function useBotWalletDeactivatedStatus({
   // scheduleWalletUpdateForBotMetadata, so subscribing here keeps every
   // dependent UI in sync without requiring a page refresh.
   useEffect(() => {
-    if (!isBotWallet) return;
+    if (!isRealBotWallet) return;
     appEventBus.on(EAppEventBusNames.WalletUpdate, run);
     return () => {
       appEventBus.off(EAppEventBusNames.WalletUpdate, run);
     };
-  }, [isBotWallet, run]);
+  }, [isRealBotWallet, run]);
 
   return {
-    isBotWallet,
-    isBotWalletDeactivated: !!result,
+    isBotWallet: isRealBotWallet || isKeylessSunsetWallet,
+    isBotWalletDeactivated: !!result || isKeylessSunsetWallet,
+    isKeylessSunsetWallet,
   };
 }

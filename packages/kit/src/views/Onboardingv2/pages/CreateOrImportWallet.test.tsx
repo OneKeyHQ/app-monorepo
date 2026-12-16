@@ -14,6 +14,9 @@ import CreateOrImportWallet from './CreateOrImportWallet';
 const mockPromptPasswordVerify = jest.fn<Promise<void>, []>();
 const mockPush = jest.fn();
 const mockAddWalletStarted = jest.fn<void, [unknown]>();
+const mockFetchKeylessSunsetConfig = jest.fn<Promise<void>, []>();
+let mockKeylessCreationEnabled = false;
+let mockKeylessRecoveryEnabled = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -36,6 +39,9 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     servicePassword: { promptPasswordVerify: () => mockPromptPasswordVerify() },
+    serviceSetting: {
+      fetchKeylessSunsetConfig: () => mockFetchKeylessSunsetConfig(),
+    },
   },
 }));
 jest.mock('../../../components/AccountSelector', () => ({
@@ -43,7 +49,8 @@ jest.mock('../../../components/AccountSelector', () => ({
     children,
 }));
 jest.mock('../../../components/KeylessWallet/useKeylessWallet', () => ({
-  useKeylessWalletFeatureIsEnabled: () => false,
+  useKeylessWalletCreationIsEnabled: () => mockKeylessCreationEnabled,
+  useKeylessWalletRecoveryIsEnabled: () => mockKeylessRecoveryEnabled,
 }));
 jest.mock('../../../components/ListItem', () => ({
   ListItem: ({
@@ -115,6 +122,8 @@ function pressKeyTagImport() {
 describe('CreateOrImportWallet password check', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockKeylessCreationEnabled = false;
+    mockKeylessRecoveryEnabled = false;
   });
 
   it('waits for the password before navigating and ignores repeated presses', async () => {
@@ -183,5 +192,43 @@ describe('CreateOrImportWallet password check', () => {
       details: { importType: 'keyTag' },
       isSoftwareWalletOnlyUser: false,
     });
+  });
+
+  it('renders primary Keyless buttons only in active phase, legacy restore in recovery_only, and none in retired', () => {
+    mockKeylessCreationEnabled = true;
+    mockKeylessRecoveryEnabled = true;
+    const { rerender } = render(<CreateOrImportWallet />);
+    expect(
+      screen.getByTestId(
+        OnboardingTestIDs.createOrImportWalletOptionBtn('google'),
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId(
+        OnboardingTestIDs.createOrImportWalletOptionBtn('apple'),
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: 'Restore Legacy Keyless Wallet' }),
+    ).toBeNull();
+
+    mockKeylessCreationEnabled = false;
+    mockKeylessRecoveryEnabled = true;
+    rerender(<CreateOrImportWallet />);
+    expect(
+      screen.queryByTestId(
+        OnboardingTestIDs.createOrImportWalletOptionBtn('google'),
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Restore Legacy Keyless Wallet' }),
+    ).toBeTruthy();
+
+    mockKeylessCreationEnabled = false;
+    mockKeylessRecoveryEnabled = false;
+    rerender(<CreateOrImportWallet />);
+    expect(
+      screen.queryByRole('button', { name: 'Restore Legacy Keyless Wallet' }),
+    ).toBeNull();
   });
 });

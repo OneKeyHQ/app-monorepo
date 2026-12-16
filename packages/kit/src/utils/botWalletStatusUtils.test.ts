@@ -129,4 +129,30 @@ describe('botWalletStatusUtils', () => {
       }),
     ).toBe(false);
   });
+
+  it('returns sunset name badge for Keyless wallets only during sunset', () => {
+    expect(
+      getBotWalletNameBadges({
+        isBotWallet: false,
+        isBotWalletDeactivated: false,
+        isKeylessWallet: true,
+        isKeylessSunset: false,
+      }),
+    ).toEqual([]);
+
+    expect(
+      getBotWalletNameBadges({
+        isBotWallet: false,
+        isBotWalletDeactivated: false,
+        isKeylessWallet: true,
+        isKeylessSunset: true,
+      }),
+    ).toEqual([
+      {
+        key: 'sunset',
+        label: '即将下线',
+        tone: 'caution',
+      },
+    ]);
+  });
 });

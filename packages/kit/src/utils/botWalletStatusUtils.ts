@@ -1,18 +1,31 @@
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 export type IBotWalletNameBadge = {
-  key: 'deactivated';
-  label: '已停用';
+  key: 'deactivated' | 'sunset';
+  label: string;
   tone: 'subdued' | 'caution';
 };
 
 export function getBotWalletNameBadges({
   isBotWallet,
   isBotWalletDeactivated,
+  isKeylessWallet,
+  isKeylessSunset,
 }: {
   isBotWallet: boolean;
   isBotWalletDeactivated: boolean;
+  isKeylessWallet?: boolean;
+  isKeylessSunset?: boolean;
 }): IBotWalletNameBadge[] {
+  if (isKeylessWallet && isKeylessSunset) {
+    return [
+      {
+        key: 'sunset',
+        label: '即将下线',
+        tone: 'caution',
+      },
+    ];
+  }
   if (!isBotWallet || !isBotWalletDeactivated) {
     return [];
   }
