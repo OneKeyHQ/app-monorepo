@@ -21,7 +21,6 @@ import {
   Button,
   GlassButtonCapsule,
   Icon,
-  IconButton,
   NavBackButton,
   Page,
   ScrollView,
@@ -517,7 +516,6 @@ function MobilePerpMarket({
   const isSplitDetailActive = useIsSplitDetailActive();
   // The iPad landscape chart column beside the Perps form.
   const isChartPane = useInPagePane() === 'secondary';
-  const isChartFullscreen = perpChartFullscreenStore.useIsFullscreen();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   // The column's own width, not the store: it stays wide until it has slid
   // back beside the form, so the title does not move ahead of the rest.
@@ -715,38 +713,27 @@ function MobilePerpMarket({
     return () => clearTimeout(alignTimer);
   }, [activeTab, scrollToTab]);
 
-  const renderHeaderRight = useCallback(() => {
-    const favoriteButton = (
+  const renderHeaderRight = useCallback(
+    () => (
       <FavoriteButton
         coin={activeTradeInstrument.coin}
         iconSize="$5"
         isSpot={mode === 'spot'}
       />
-    );
-    if (!isChartPane) return favoriteButton;
-    return (
-      <GlassButtonCapsule>
-        <XStack alignItems="center" h="$9" px="$1" gap="$2">
-          <IconButton
-            testID="perp-chart-pane-fullscreen"
-            icon={
-              isChartFullscreen
-                ? 'CornersCollapseCustom'
-                : 'CornersExpandCustom'
-            }
-            variant="tertiary"
-            size="small"
-            iconProps={{ color: '$iconSubdued', size: '$5' }}
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.menu_toggle_full_screen,
-            })}
-            onPress={perpChartFullscreenStore.toggleFullscreen}
-          />
-          {favoriteButton}
+    ),
+    [activeTradeInstrument.coin, mode],
+  );
+  // For a header the page draws: the native bar brings its own glass.
+  const renderGlassHeaderRight = useCallback(
+    () => (
+      <GlassButtonCapsule circular>
+        <XStack w="$9" h="$9" alignItems="center" justifyContent="center">
+          {renderHeaderRight()}
         </XStack>
       </GlassButtonCapsule>
-    );
-  }, [activeTradeInstrument.coin, intl, isChartFullscreen, isChartPane, mode]);
+    ),
+    [renderHeaderRight],
+  );
 
   const buildHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
@@ -827,7 +814,7 @@ function MobilePerpMarket({
             ) : null}
             {renderHeaderTitle()}
           </XStack>
-          {renderHeaderRight()}
+          {isChartPane ? renderGlassHeaderRight() : renderHeaderRight()}
         </XStack>
       ) : null,
     [
@@ -835,6 +822,7 @@ function MobilePerpMarket({
       isChartPane,
       isChartPaneWide,
       isSplitDetailActive,
+      renderGlassHeaderRight,
       renderHeaderTitle,
       renderHeaderRight,
       safeAreaTop,
@@ -937,11 +925,7 @@ function MobilePerpMarket({
           <XStack flex={1} minWidth={0} justifyContent="center">
             {renderHeaderTitle()}
           </XStack>
-          <GlassButtonCapsule circular>
-            <XStack w="$9" h="$9" alignItems="center" justifyContent="center">
-              {renderHeaderRight()}
-            </XStack>
-          </GlassButtonCapsule>
+          {renderGlassHeaderRight()}
         </XStack>
       ) : null}
       <Page.Body p="$0" minHeight={splitDetailPageMinHeight}>

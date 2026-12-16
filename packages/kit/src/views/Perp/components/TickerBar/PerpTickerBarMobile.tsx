@@ -84,9 +84,9 @@ function PerpCandleChartButtonMobile() {
 
   const onPressCandleChart = useCallback(() => {
     // iPad landscape: the chart is already beside the form, so the button
-    // widens it to the whole window instead.
+    // widens it to the whole window instead. The chart's back button undoes it.
     if (isBesideChart) {
-      perpChartFullscreenStore.toggleFullscreen();
+      perpChartFullscreenStore.setFullscreen(true);
       return;
     }
     if (isSplitMainActive) return;

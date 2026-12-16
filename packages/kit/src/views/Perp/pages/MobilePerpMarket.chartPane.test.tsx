@@ -96,7 +96,7 @@ jest.mock('../components/PerpOrderBook', () => ({}));
 jest.mock('../components/PerpRecentTrades', () => ({}));
 jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({}));
 jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({
-  FavoriteButton: () => null,
+  FavoriteButton: () => <div data-testid="favorite" />,
 }));
 jest.mock('../hooks/useActiveTradeDisplay', () => ({
   useActiveTradeDisplay: () => ({ displayName: 'ETH', mode: 'perp' }),
@@ -151,16 +151,17 @@ describe('the chart column of the iPad Perps tab', () => {
     const { getByTestId } = render(
       <MobilePerpMarket columnWidth={WINDOW_WIDTH} />,
     );
-    for (const button of ['nav-header-back', 'perp-chart-pane-fullscreen']) {
+    for (const button of ['nav-header-back', 'favorite']) {
       expect(getByTestId(button).closest('[data-testid="glass"]')).toBeTruthy();
     }
   });
 
-  it('has no back button beside the form', () => {
-    const { queryByTestId } = render(
+  it('has only the favorite button beside the form', () => {
+    const { queryByTestId, queryAllByRole } = render(
       <MobilePerpMarket columnWidth={WINDOW_WIDTH / 2} />,
     );
-    expect(queryByTestId('perp-chart-pane-fullscreen')).not.toBeNull();
-    expect(queryByTestId('nav-header-back')).toBeNull();
+    expect(queryByTestId('favorite')).not.toBeNull();
+    // The form's chart button widens the chart.
+    expect(queryAllByRole('button')).toEqual([]);
   });
 });
