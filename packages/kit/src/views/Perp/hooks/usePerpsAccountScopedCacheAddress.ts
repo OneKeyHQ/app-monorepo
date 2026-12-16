@@ -74,12 +74,12 @@ export function usePerpsAccountScopedCacheAddress() {
   ]);
 }
 
-export function useIsPerpsAccountSelectionResolved() {
+export function usePerpsAccountSelectionState() {
   const [activeAccount] = usePerpsActiveAccountAtom();
   const [{ selectAccountLoading }] = usePerpsAccountLoadingInfoAtom();
   const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
   const selectedAccount = selectedWalletAccount.account;
-  return (
+  const isAccountSelectionResolved =
     isPerpsAccountSelectionResolved({
       selectedWalletReady: selectedWalletAccount.ready,
       selectAccountLoading,
@@ -93,6 +93,19 @@ export function useIsPerpsAccountSelectionResolved() {
       isPerpsAccountAddressMatched({
         activeAccountAddress: activeAccount.accountAddress,
         dataAccountAddress: selectedAccount.address,
-      }))
+      }));
+  const selectedId =
+    selectedWalletAccount.indexedAccount?.id ?? selectedAccount?.id;
+  const isAccountUnavailable = Boolean(
+    selectedId && activeAccount.unavailableForAccountId === selectedId,
   );
+  const isAccountSelectionPending =
+    !selectedWalletAccount.ready ||
+    selectAccountLoading ||
+    (!isAccountSelectionResolved && !isAccountUnavailable);
+  return { isAccountSelectionResolved, isAccountSelectionPending };
+}
+
+export function useIsPerpsAccountSelectionResolved() {
+  return usePerpsAccountSelectionState().isAccountSelectionResolved;
 }

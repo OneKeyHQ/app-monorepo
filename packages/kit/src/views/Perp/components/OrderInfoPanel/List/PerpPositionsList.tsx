@@ -25,7 +25,10 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { usePerpUserFundingHistory } from '../../../hooks/usePerpOrderInfoPanel';
-import { usePerpsAccountScopedCacheAddress } from '../../../hooks/usePerpsAccountScopedCacheAddress';
+import {
+  usePerpsAccountScopedCacheAddress,
+  usePerpsAccountSelectionState,
+} from '../../../hooks/usePerpsAccountScopedCacheAddress';
 import {
   getPerpsAccountScopedListData,
   isPerpsAccountAddressMatched,
@@ -86,6 +89,7 @@ function PerpPositionsList({
   >({});
   const [currentUser] = usePerpsActiveAccountAtom();
   const accountScopedAddress = usePerpsAccountScopedCacheAddress();
+  const { isAccountSelectionPending } = usePerpsAccountSelectionState();
   const [filterByCurrentToken] = usePositionFilterByCurrentTokenAtom();
   const [activeAsset] = usePerpsActiveAssetAtom();
   const [positions] = usePerpsActivePositionAtom();
@@ -108,10 +112,13 @@ function PerpPositionsList({
       }),
     [accountScopedAddress, positions.accountAddress, positions.activePositions],
   );
-  const positionsReady = isPerpsAccountScopedDataReady({
-    activeAccountAddress: accountScopedAddress,
-    dataAccountAddress: positions.accountAddress,
-  });
+  // Without a cached address, wait for selection so cold start skips the empty state.
+  const positionsReady =
+    (Boolean(accountScopedAddress) || !isAccountSelectionPending) &&
+    isPerpsAccountScopedDataReady({
+      activeAccountAddress: accountScopedAddress,
+      dataAccountAddress: positions.accountAddress,
+    });
   const positionsLength = scopedActivePositions.length;
   const positionCoinsKey = useMemo(
     () =>
