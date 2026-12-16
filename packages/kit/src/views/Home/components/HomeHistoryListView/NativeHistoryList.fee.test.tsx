@@ -618,8 +618,8 @@ describe('address names across a filter remount', () => {
     expect(description()).toBe('18:49 • Renamed');
   });
 
-  it('drops the kept names when the address book changes', async () => {
-    mockAddressKey = 'label-dropped';
+  it('forgets a name the address book no longer has', async () => {
+    mockAddressKey = 'label-removed';
     const first = render(<NativeHistoryList {...baseProps} />);
     await act(async () => {});
     expect(description()).toBe('18:49 • Payee');
