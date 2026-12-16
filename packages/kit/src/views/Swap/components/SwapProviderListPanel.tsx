@@ -1,4 +1,12 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import BigNumber from 'bignumber.js';
 import { AnimatePresence, MotiView } from 'moti';
@@ -812,12 +820,22 @@ const SwapProviderListPanel = ({
   if (shouldShowContent) {
     quoteShownRef.current = true;
   }
+  // The intro stays a moment longer while the quotes push it out.
+  const [introLeft, setIntroLeft] = useState(!showIntro);
+  if (showIntro && introLeft) {
+    setIntroLeft(false);
+  }
+  const handleIntroLeft = useCallback(() => setIntroLeft(true), []);
+  const introLeaving = !showIntro && !introLeft;
   const frameWebStyle = showIntro
     ? INTRO_FRAME_WEB_STYLE
     : LIST_FRAME_WEB_STYLE;
 
   return (
     <YStack
+      position="relative"
+      // Cuts the two off at the frame while one pushes the other out.
+      overflow={introLeaving ? 'hidden' : undefined}
       minHeight={showIntro ? undefined : 480}
       maxHeight={820}
       borderRadius="$6"
@@ -888,9 +906,6 @@ const SwapProviderListPanel = ({
           {renderInitialState()}
         </Stack>
       ) : null}
-      {showIntro ? (
-        <SwapPreQuoteIntro autoPlay={!quoteShownRef.current} />
-      ) : null}
 
       {/* ScrollView only shown when content is available */}
       {shouldShowContent ? (
@@ -904,6 +919,15 @@ const SwapProviderListPanel = ({
         >
           {contentArea}
         </ScrollView>
+      ) : null}
+
+      {/* Last, so it lies over the quotes while they push it out. */}
+      {showIntro || introLeaving ? (
+        <SwapPreQuoteIntro
+          autoPlay={!quoteShownRef.current}
+          leaving={introLeaving}
+          onLeft={handleIntroLeft}
+        />
       ) : null}
     </YStack>
   );

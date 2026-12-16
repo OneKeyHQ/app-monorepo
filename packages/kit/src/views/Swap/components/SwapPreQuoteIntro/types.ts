@@ -4,6 +4,13 @@ export interface IPreQuoteIntroProps {
   autoPlay: boolean;
 }
 
+export interface ISwapPreQuoteIntroProps extends IPreQuoteIntroProps {
+  // The quotes are coming in: the card gives way to them, and calls onLeft
+  // once it is out of sight.
+  leaving: boolean;
+  onLeft: () => void;
+}
+
 export interface ITwapPreQuoteIntroProps extends IPreQuoteIntroProps {
   intervalSeconds: number;
   numberOfParts: number;
