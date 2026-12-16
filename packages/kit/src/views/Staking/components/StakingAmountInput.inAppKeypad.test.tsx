@@ -20,14 +20,21 @@ function emitAppState(type: string) {
   mockAppStateHandlers.get(type)?.forEach((handler) => handler());
 }
 
+type IMockSelectionChange = (event: {
+  nativeEvent: { selection: { start: number; end: number } };
+}) => void;
+let mockOnSelectionChange: IMockSelectionChange | undefined;
+
 function MockAmountInput({
   inputProps,
 }: {
   inputProps: {
     onFocus?: () => void;
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
+    onSelectionChange?: IMockSelectionChange;
   };
 }) {
+  mockOnSelectionChange = inputProps.onSelectionChange;
   return (
     <input
       data-testid="amount-input"
@@ -126,7 +133,48 @@ describe('StakingAmountInput on the in-app keypad', () => {
     mockBlurTextInput.mockReset();
     mockFocusTextInput.mockReset();
     mockCurrentlyFocusedInput.mockReset().mockReturnValue(null);
+    mockOnSelectionChange = undefined;
     platformEnv.isNativeAndroid = true;
+  });
+
+  function selectAmount(start: number, end: number) {
+    act(() =>
+      mockOnSelectionChange?.({ nativeEvent: { selection: { start, end } } }),
+    );
+  }
+
+  // The keypad types at the end of the amount: a selection the field showed
+  // would be ignored (12 selected, then 3, gave 123)
+  it('keeps the caret at the end of the amount the keypad types', () => {
+    const view = renderAmount({
+      inAppKeypad: true,
+      onKeypadFocusChange: jest.fn(),
+    });
+    fireEvent.focus(view.getByTestId('amount-input'));
+    mockCurrentlyFocusedInput.mockReturnValue(mockField);
+
+    selectAmount(0, 2);
+    expect(mockSetSelection).toHaveBeenLastCalledWith(2, 2);
+    selectAmount(1, 1);
+    expect(mockSetSelection).toHaveBeenLastCalledWith(2, 2);
+    mockSetSelection.mockClear();
+    selectAmount(2, 2);
+    expect(mockSetSelection).not.toHaveBeenCalled();
+  });
+
+  it('leaves the caret alone off focus and for the system keyboard', () => {
+    mockCurrentlyFocusedInput.mockReturnValue(mockField);
+    const view = renderAmount({
+      inAppKeypad: true,
+      onKeypadFocusChange: jest.fn(),
+    });
+    // A field that isn't focused (the selection a blur leaves behind)
+    selectAmount(0, 0);
+    expect(mockSetSelection).not.toHaveBeenCalled();
+    view.unmount();
+
+    renderAmount({});
+    expect(mockOnSelectionChange).toBeUndefined();
   });
 
   it('reports the focus that raises and lowers the keypad', () => {

@@ -19,7 +19,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IElement, IInputRef } from '@onekeyhq/components';
+import type { IElement, IInputProps, IInputRef } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
@@ -319,6 +319,23 @@ export function StakingAmountInput({
   const awayFromWindowRef = useRef(false);
   const valueRef = useRef(value);
   valueRef.current = value;
+  // The in-app keypad types at the end of the amount, so the caret stays
+  // there: a selection or a caret inside the amount would show an edit the
+  // keys don't make (12 selected, then 3, gives 123)
+  const onKeypadSelectionChange = useCallback(
+    (event: Parameters<NonNullable<IInputProps['onSelectionChange']>>[0]) => {
+      if (!inputFocusedRef.current) return;
+      const { start, end } = event.nativeEvent.selection;
+      const length = String(valueRef.current ?? '').length;
+      if (start === length && end === length) return;
+      (
+        TextInput.State.currentlyFocusedInput() as {
+          setSelection?: (start: number, end: number) => void;
+        } | null
+      )?.setSelection?.(length, length);
+    },
+    [],
+  );
   useEffect(() => {
     if (!inAppKeypad || !platformEnv.isNativeAndroid) return undefined;
     let refocus: ReturnType<typeof TextInput.State.currentlyFocusedInput>;
@@ -494,7 +511,19 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
-          ...(inAppKeypad ? { showSoftInputOnFocus: false } : null),
+          ...(inAppKeypad
+            ? {
+                showSoftInputOnFocus: false,
+                onSelectionChange: (
+                  event: Parameters<
+                    NonNullable<IInputProps['onSelectionChange']>
+                  >[0],
+                ) => {
+                  inputProps?.onSelectionChange?.(event);
+                  onKeypadSelectionChange(event);
+                },
+              }
+            : null),
           inputAccessoryViewID: accessoryViewID,
           autoCorrect: false,
           spellCheck: false,
