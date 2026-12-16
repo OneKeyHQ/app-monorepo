@@ -1,5 +1,3 @@
-import { escapeRegExp } from 'lodash';
-
 import { ANALYTICS_EVENT_PATH } from '@onekeyhq/shared/src/analytics';
 import {
   SENTRY_IPC,
@@ -28,11 +26,19 @@ export const ACCOUNT_TOKEN_SEARCH_REQUEST_PATH =
 const RESTRICTED_NETWORK_LOG_ROUTES = [
   TOKEN_DETAIL_REQUEST_PATH,
   ACCOUNT_TOKEN_SEARCH_REQUEST_PATH,
-].map((route) => ({
-  route,
-  pattern: new RegExp(`${escapeRegExp(route)}(?![^/?#])`),
-}));
+];
+
+// The route ends the path or comes before `/`, `?` or `#`.
+const hasWholeRoute = (path: string, route: string) => {
+  let index = path.indexOf(route);
+  while (index !== -1) {
+    if (/^(?:[/?#]|$)/.test(path.slice(index + route.length))) {
+      return true;
+    }
+    index = path.indexOf(route, index + 1);
+  }
+  return false;
+};
 
 export const getRestrictedNetworkLogRoute = (path = '') =>
-  RESTRICTED_NETWORK_LOG_ROUTES.find(({ pattern }) => pattern.test(path))
-    ?.route;
+  RESTRICTED_NETWORK_LOG_ROUTES.find((route) => hasWholeRoute(path, route));
