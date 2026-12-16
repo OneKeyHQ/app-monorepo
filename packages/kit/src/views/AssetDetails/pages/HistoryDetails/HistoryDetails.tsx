@@ -98,8 +98,10 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryFeeDisplayValues } from '@onekeyhq/shared/src/utils/historyFeeUtils';
 import {
   convertHistoryTxFiatCurrency,
+  getHistoryNativeSymbol,
   getHistoryTxDetailInfo,
   hasIndexedTokenTransfers,
+  setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
 import {
   collectPrivacyChainOwnAddresses,
@@ -1748,11 +1750,14 @@ function HistoryDetails() {
       networkId,
       tokenInfoOnly: true,
     });
+    setHistoryNativeSymbol(networkId, token?.symbol);
     return { networkId, symbol: token?.symbol };
   }, [accountId, networkId]);
   const feeTokenSymbol =
     historyTx?.decodedTx.feeInfo?.common?.nativeSymbol ||
     (nativeFeeToken?.networkId === networkId && nativeFeeToken?.symbol) ||
+    // The list this was opened from has read it already: the fee shows on open, as in the released app (OK-69449).
+    getHistoryNativeSymbol(networkId) ||
     ([getNetworkIdsMap().eth, getNetworkIdsMap().mantapacific].includes(
       networkId,
     )

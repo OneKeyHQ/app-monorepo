@@ -95,7 +95,10 @@ import {
 } from '../../../Earn/pages/EarnRouter/useEarnNetworkAssets';
 import { earnPortfolioAccountScope } from '../../../Earn/utils/portfolioAccountScope';
 import { EarnFormLeavingContext } from '../../components/EarnFooterFade';
-import { EarnFormActionPlacementContext } from '../../components/EarnFormFooter';
+import {
+  EarnFormActionPlacementContext,
+  EarnFormPageTouchContext,
+} from '../../components/EarnFormFooter';
 import { EarnOutcomeCarryContext } from '../../components/UniversalStake/EarnFormSummary';
 import { EarnWithdrawPhoneLayout } from '../../components/UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
 import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
@@ -123,7 +126,9 @@ import type { IHeaderRightViewProps } from './components/HeaderRight';
 import type { IWithdrawSuccessInfo } from './components/WithdrawSection';
 import type { IEarnDesktopHoldOffer } from '../../../Earn/components/desktopHome/earnDesktopHome.utils';
 import type { IEarnDepositDoneInfo } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
+import type { IEarnFormPageTouchTarget } from '../../components/EarnFormFooter';
 import type { IEarnOutcome } from '../../components/UniversalStake/EarnFormSummary';
+import type { GestureResponderEvent } from 'react-native';
 
 type ISelectedProtocol = {
   networkId: string;
@@ -690,11 +695,23 @@ const ManagePositionPage = () => {
   // The page keeps its scroll at every width, switched off beside the columns
   // (each scrolls by itself, filling the window): one structure, so a window
   // resized past 1024 px keeps the card, Pay with and the amount
+  // A touch anywhere in the scroll area, the blank below a short form too, goes
+  // to the form that asked for it (the lending form, to put its raised keypad
+  // away)
+  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
+    current: undefined,
+  }));
+  const handlePageTouchStart = useCallback(
+    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
+    [pageTouchTarget],
+  );
   const pageScrollProps = useMemo(() => {
     const keyboardShouldPersistTaps = 'handled' as const;
+    const onTouchStart = handlePageTouchStart;
     if (isColumns) {
       return {
         keyboardShouldPersistTaps,
+        onTouchStart,
         scrollEnabled: false,
         contentContainerStyle: { flex: 1 },
       };
@@ -702,11 +719,12 @@ const ManagePositionPage = () => {
     if (isDoneFrame) {
       return {
         keyboardShouldPersistTaps,
+        onTouchStart,
         contentContainerStyle: { flexGrow: 1 },
       };
     }
-    return { keyboardShouldPersistTaps };
-  }, [isDoneFrame, isColumns]);
+    return { keyboardShouldPersistTaps, onTouchStart };
+  }, [isDoneFrame, isColumns, handlePageTouchStart]);
   // A modal opened wide for the offers beside the form goes back to the usual
   // width with its done view, which is one centered column
   // The guide's window comes back as it was after Done (D170)
@@ -1287,11 +1305,13 @@ const ManagePositionPage = () => {
             <EarnFormActionPlacementContext.Provider
               value={isFixedDesktopWindow ? 'fixed' : 'footer'}
             >
-              {isPhoneWithdrawBody ? (
-                <EarnWithdrawPhoneLayout>{body}</EarnWithdrawPhoneLayout>
-              ) : (
-                body
-              )}
+              <EarnFormPageTouchContext.Provider value={pageTouchTarget}>
+                {isPhoneWithdrawBody ? (
+                  <EarnWithdrawPhoneLayout>{body}</EarnWithdrawPhoneLayout>
+                ) : (
+                  body
+                )}
+              </EarnFormPageTouchContext.Provider>
             </EarnFormActionPlacementContext.Provider>
           </YStack>
         </Page.Body>
