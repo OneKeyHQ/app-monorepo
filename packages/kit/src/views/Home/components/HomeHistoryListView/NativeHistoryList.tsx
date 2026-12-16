@@ -94,7 +94,8 @@ type IHistoryNetworkData = {
 };
 // A network's vault settings and native asset don't change with the rows shown. The list remounts whenever the
 // history filter changes (its key is the filter identity), so a per-mount cache made every row's fee disappear and
-// come back after each filter change (OK-69450). Keep what was read for the life of the app.
+// come back after each filter change (OK-69450). Keep what was read for the life of the app, for the first frame of
+// the next mount; each mount still reads it again.
 const historyNetworkDataCache = new Map<string, IHistoryNetworkData>();
 
 function readCachedHistoryNetworkData(networkRequestIdentity: string) {
@@ -331,17 +332,30 @@ export function NativeHistoryList(
   const [initialNetworkData] = useState(() =>
     readCachedHistoryNetworkData(networkRequestIdentity),
   );
+  // Each mount and each pull to refresh still reads every network once, so an
+  // edited network's symbol or a lookup that came back without one comes right.
+  const revalidatedRef = useRef({
+    retry: networkMetadataRetry,
+    keys: new Set<string>(),
+  });
   const { result: networkData } = usePromiseResult(
     async () => {
       // This JSON is produced locally above; derive requests from its identity so
       // value-only row updates never restart metadata queries.
-      const { targets } = JSON.parse(networkRequestIdentity) as {
+      const { targets, retry } = JSON.parse(networkRequestIdentity) as {
         targets: [string, { networkId: string; accountId: string }][];
+        retry: number;
       };
+      if (revalidatedRef.current.retry !== retry) {
+        revalidatedRef.current = { retry, keys: new Set() };
+      }
+      const revalidated = revalidatedRef.current.keys;
       const cache = historyNetworkDataCache;
+      // Reads without a native symbol serve this render only and are tried again
+      const incomplete = new Map<string, IHistoryNetworkData>();
       await promiseAllSettledEnhanced(
         targets
-          .filter(([key]) => !cache.has(key))
+          .filter(([key]) => !revalidated.has(key))
           .map(([key, target]) => async () => {
             const [vault, token] = await Promise.all([
               backgroundApiProxy.serviceNetwork.getVaultSettings({
@@ -349,14 +363,19 @@ export function NativeHistoryList(
               }),
               backgroundApiProxy.serviceToken.getNativeToken(target),
             ]);
+            if (!token?.symbol) {
+              incomplete.set(key, { vault, token });
+              return;
+            }
+            revalidated.add(key);
             cache.set(key, { vault, token });
-            setHistoryNativeSymbol(target.networkId, token?.symbol);
+            setHistoryNativeSymbol(target.networkId, token.symbol);
           }),
         { concurrency: 4, continueOnError: true },
       );
       return Object.fromEntries(
         targets.flatMap(([key]) => {
-          const value = cache.get(key);
+          const value = cache.get(key) ?? incomplete.get(key);
           return value ? [[key, value] as const] : [];
         }),
       );

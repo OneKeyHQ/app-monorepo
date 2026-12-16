@@ -41,6 +41,10 @@ const mockGetVaultSettings = jest.fn<
   Promise<{ hideFeeInfoInHistoryList: boolean }>,
   unknown[]
 >();
+const mockGetNativeToken = jest.fn<
+  Promise<{ symbol: string } | null>,
+  unknown[]
+>();
 
 jest.mock('@onekeyfe/react-native-native-list', () => ({
   NativeList: ({
@@ -104,7 +108,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceNetwork: {
       getVaultSettings: (...args: unknown[]) => mockGetVaultSettings(...args),
     },
-    serviceToken: { getNativeToken: async () => ({ symbol: 'FIL' }) },
+    serviceToken: {
+      getNativeToken: (...args: unknown[]) => mockGetNativeToken(...args),
+    },
     serviceAccountProfile: { queryAddress: async () => ({}) },
   },
 }));
@@ -208,7 +214,10 @@ jest.mock('./historyActivityRows', () => ({
     hideValue: boolean;
     tableLayout?: boolean;
   }) => mockBuildHistoryActivityRow(params),
-  formatHistoryNumber: () => ({ text: 'fee', textSegments: [] }),
+  formatHistoryNumber: (_value: string, options?: { symbol?: string }) => ({
+    text: options?.symbol ? `fee ${options.symbol}` : 'fee',
+    textSegments: [],
+  }),
 }));
 
 beforeEach(() => {
@@ -227,6 +236,7 @@ beforeEach(() => {
   mockTriggerRefresh.mockClear();
   mockBuildHistoryActivityRow.mockClear();
   mockGetVaultSettings.mockResolvedValue({ hideFeeInfoInHistoryList: false });
+  mockGetNativeToken.mockReset().mockResolvedValue({ symbol: 'FIL' });
 });
 
 const history = {
@@ -492,6 +502,67 @@ it('keeps the fee visible when the list remounts for a filter change', async () 
     />,
   );
   expect(fee()?.hidden).toBe(false);
+});
+
+function feeTableProps(accountId: string) {
+  return {
+    ...baseProps,
+    data: [{ ...history, decodedTx: { ...history.decodedTx, accountId } }],
+    tableLayout: true,
+  } as IHomeHistoryListViewProps;
+}
+const feePrimary = () =>
+  (mockSnapshot.rows.find((row) => row.type === 'activity') as ActivityRow).fee
+    ?.primary;
+
+// The cache only draws the first frame: a custom network's edited symbol shows on the next mount.
+it('reads the native token again on a new mount, drawing the cached one first', async () => {
+  const props = feeTableProps('revalidate-remount');
+  const first = render(<NativeHistoryList {...props} />);
+  await act(async () => {});
+  expect(feePrimary()).toBe('fee FIL');
+  first.unmount();
+
+  let resolveToken: (token: { symbol: string }) => void = () => {};
+  mockGetNativeToken.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveToken = resolve;
+      }),
+  );
+  render(<NativeHistoryList {...props} key="again" />);
+  expect(feePrimary()).toBe('fee FIL');
+  await act(async () => {
+    resolveToken({ symbol: 'EDIT' });
+  });
+  expect(feePrimary()).toBe('fee EDIT');
+});
+
+it('reads the native token again on pull to refresh', async () => {
+  render(<NativeHistoryList {...feeTableProps('revalidate-refresh')} />);
+  await act(async () => {});
+  expect(feePrimary()).toBe('fee FIL');
+
+  mockGetNativeToken.mockResolvedValue({ symbol: 'EDIT' });
+  await act(async () => {
+    mockNativeListProps.onRefresh?.();
+  });
+  expect(feePrimary()).toBe('fee EDIT');
+});
+
+// A lookup that came back without the token is not kept: the next mount asks again.
+it('asks again for a native token that came back empty', async () => {
+  const props = feeTableProps('revalidate-empty');
+  mockGetNativeToken.mockResolvedValueOnce(null);
+  const first = render(<NativeHistoryList {...props} />);
+  await act(async () => {});
+  expect(feePrimary()).toBe('fee');
+  first.unmount();
+
+  render(<NativeHistoryList {...props} key="again" />);
+  await act(async () => {});
+  expect(mockGetNativeToken).toHaveBeenCalledTimes(2);
+  expect(feePrimary()).toBe('fee FIL');
 });
 
 // The address part of the description opens the address sheet. NativeList is
