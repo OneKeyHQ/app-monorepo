@@ -1,12 +1,13 @@
-// The TWAP pre-quote card: a made-up price line over time. The whole amount
-// shows first as one thick column, which spreads into one long bar and splits
-// into equal parts. Then the time axis and the legend come in, and a cursor
-// runs along the line at an even pace. Shortly before the cursor gets to each
-// part's moment, the part leaves its slot, which stays behind in a lighter
-// gray, and waits on the price line as a gray dot. It turns green when the
-// cursor reaches it: it has filled at the price of its moment, and the
-// average of the filled parts settles. The chart has no price axis: it shows
-// how the order runs, not what price it will get.
+// The TWAP pre-quote card: a made-up price line over time. The order shows
+// first as an order card, whose amount bar cuts mark into equal parts. The
+// parts drop out of the card to their slots along the bottom, and the card
+// goes. Then the time axis and the legend come in, and a cursor runs along
+// the line at an even pace. Shortly before the cursor gets to each part's
+// moment, the part leaves its slot, which stays behind in a lighter gray,
+// and waits on the price line as a gray dot. It turns green when the cursor
+// reaches it: it has filled at the price of its moment, and the average of
+// the filled parts settles. The chart has no price axis: it shows how the
+// order runs, not what price it will get.
 import { useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -21,6 +22,7 @@ import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
 import {
   FadeSwapText,
   FeaturesOrSteps,
+  IntroHeader,
   ReplayButton,
   useIntroRuns,
   usePrefersReducedMotion,
@@ -29,7 +31,6 @@ import {
   useTwapIntroSteps,
 } from './introParts.web';
 import {
-  IntroTitle,
   PanelRect,
   StageCorner,
   blend,
@@ -63,24 +64,44 @@ const BAR_Y = 140;
 const BAR_H = 6;
 const BAR_MID = BAR_Y + BAR_H / 2;
 const TICK_Y = 158;
-// The whole amount: first one thick column at the start of the window, then
-// one long bar along it, before it splits into the parts. Both stand on the
-// same line.
-const BLOCK_W = 48;
-const BLOCK_H = 72;
-const BLOCK_R = 8;
-const BUDGET_H = 10;
-const BUDGET_BOTTOM = BAR_MID + BUDGET_H / 2;
+// The order: a card above the line the parts will stand on, a title and two
+// rows of a label and a value over its amount bar.
+const CARD_W = 104;
+const CARD_H = 76;
+const CARD_R = 10;
+const CARD_PAD = 12;
+const CARD_TOP = 34;
+const CARD_TEXT_TOP = CARD_TOP + CARD_PAD;
+const AMOUNT_W = CARD_W - CARD_PAD * 2;
+const AMOUNT_H = 10;
+const AMOUNT_MID = CARD_TOP + CARD_H - CARD_PAD - AMOUNT_H / 2;
+// The title, then two rows of a label on the left and a value on the right,
+// from the top of the card's text.
+const CARD_LINE_H = 6;
+const CARD_LINES = [
+  { side: 'left', top: 0, width: 40, strong: true },
+  { side: 'left', top: 12, width: 22, strong: false },
+  { side: 'right', top: 12, width: 30, strong: false },
+  { side: 'left', top: 24, width: 28, strong: false },
+  { side: 'right', top: 24, width: 18, strong: false },
+] as const;
 
-// The column rises, holds, spreads into the bar, holds, then the bar splits
-// part by part.
-const BLOCK_START_MS = 150;
-const BLOCK_IN_MS = 420;
-const SPREAD_START_MS = 820;
-const SPREAD_MS = 560;
-const SPLIT_START_MS = 1650;
-const SPLIT_MS = 460;
-const SPLIT_STAGGER_MS = 60;
+// The card fades in, then cuts come in one by one across its amount bar, one
+// before each part after the first, with a tick above and below. After a
+// beat a gap opens at each cut, then the parts drop out together, so none
+// passes another on the way to its slot. The card goes as they land.
+const CARD_START_MS = 150;
+const CARD_IN_MS = 420;
+const CUT_START_MS = 620;
+const CUT_STAGGER_MS = 70;
+const CUT_IN_MS = 200;
+const CUT_HOLD_MS = 160;
+const CUT_GAP = 3;
+const OPEN_MS = 280;
+const OPEN_HOLD_MS = 120;
+const DROP_MS = 700;
+const CARD_OUT_MS = 360;
+
 // Once the parts have settled, the time axis and the legend fade in, then
 // the cursor, and the run starts.
 const FRAME_DELAY_MS = 120;
@@ -212,10 +233,16 @@ export function layoutChart(width: number, count: number) {
 type IChartLayout = ReturnType<typeof layoutChart>;
 
 function chartTimeline(count: number) {
-  const splitStart = (index: number) =>
-    SPLIT_START_MS + index * SPLIT_STAGGER_MS;
-  // When the last part has split off.
-  const split = splitStart(count - 1) + SPLIT_MS;
+  // The cut before part `index`, from the second part on, comes in.
+  const cutStart = (index: number) =>
+    CUT_START_MS + (index - 1) * CUT_STAGGER_MS;
+  // Then the cuts open, and then the parts drop out to their slots.
+  const openStart = cutStart(Math.max(1, count - 1)) + CUT_IN_MS + CUT_HOLD_MS;
+  const dropStart = openStart + OPEN_MS + OPEN_HOLD_MS;
+  // When a part shows in its slot; its time label comes in then.
+  const inSlot = (index: number) => dropStart + DROP_MS * 0.6 + index * 30;
+  // When the parts have settled in their slots.
+  const split = dropStart + DROP_MS;
   const frameIn = split + FRAME_DELAY_MS;
   const runStart = frameIn + FRAME_IN_MS + CURSOR_IN_MS;
   const hit = (index: number) => runStart + (index + 0.5) * SEG_MS;
@@ -224,7 +251,10 @@ function chartTimeline(count: number) {
   const afterFill = (index: number) => hit(index) + FILL_MS + 20;
   const done = runStart + count * SEG_MS;
   return {
-    splitStart,
+    cutStart,
+    openStart,
+    dropStart,
+    inSlot,
     split,
     frameIn,
     runStart,
@@ -258,6 +288,8 @@ interface IChartNodes {
   // The green over each dot once its part has filled.
   partFills: Array<SVGCircleElement | null>;
   pointSkip: Array<SVGCircleElement | null>;
+  // Holds barsBase and barsMass, so the order fades in as one shape.
+  bars: SVGGElement | null;
   // Every slot, in the lighter gray.
   barsBase: SVGPathElement | null;
   // The amount still in its slots, over them.
@@ -265,6 +297,10 @@ interface IChartNodes {
   barSkip: Array<SVGRectElement | null>;
   ticks: Array<HTMLDivElement | null>;
   skipNote: HTMLDivElement | null;
+  // The order card around its amount bar, and the cut across the bar before
+  // each part after the first.
+  card: SVGGElement | null;
+  cuts: Array<SVGGElement | null>;
 }
 
 function createChartNodes(): IChartNodes {
@@ -286,11 +322,14 @@ function createChartNodes(): IChartNodes {
     partDots: [],
     partFills: [],
     pointSkip: [],
+    bars: null,
     barsBase: null,
     barsMass: null,
     barSkip: [],
     ticks: [],
     skipNote: null,
+    card: null,
+    cuts: [],
   };
 }
 
@@ -307,48 +346,59 @@ interface IChartScene {
 const tickShownFor = (count: number) => (index: number) =>
   count <= 5 || index === 0 || index === 1 || index === count - 1;
 
-function drawChart(scene: IChartScene, clock: IStageClock): number {
+// The order card fades in above the parts' line, and cuts mark its amount
+// bar into the parts. A gap opens at each cut, then the parts drop out of
+// the card together, each widening and thinning into its slot's bar, and the
+// card goes. The parts are one path, so the bar shows no seams: the theme's
+// grays are translucent and would darken wherever two shapes overlapped.
+function drawOrder(scene: IChartScene, t: number) {
   const { nodes, layout, timeline: tl, count } = scene;
-  const { t, amounts } = clock;
   const { x0, x1, parts } = layout;
-  const tickShown = tickShownFor(count);
-  writeOpacity(nodes.content, runFade(t));
-
-  // The whole amount rises as one thick column at the start of the window and
-  // spreads along it into one long bar. That bar then splits: each part
-  // narrows into its time slot and gets its time label. The parts are one
-  // path, so the whole bar shows no seams: the theme's grays are translucent
-  // and would darken wherever two shapes overlapped.
+  const center = (x0 + x1) / 2;
+  const shown = easeInOutCubic(progress(t, CARD_START_MS, CARD_IN_MS));
+  const cutW = AMOUNT_W / count;
+  const amountLeft = center - AMOUNT_W / 2;
+  const opened = easeOutCubic(progress(t, tl.openStart, OPEN_MS));
+  const dropped = progress(t, tl.dropStart, DROP_MS);
+  // The parts fall a little ahead of spreading, so they clear the card
+  // before they reach for their slots.
+  const down = easeInOutCubic(progress(dropped, 0, 0.8));
+  const across = easeInOutCubic(progress(dropped, 0.1, 0.9));
+  // How far part `index` stands off its place once the cuts have opened.
+  const gapAt = (index: number) => (index - (count - 1) / 2) * CUT_GAP * opened;
   let barsPath = '';
   // The same, less the parts that have left their slots.
   let waitingPath = '';
-  if (t < tl.splitStart(0)) {
-    const risen = easeOutCubic(progress(t, BLOCK_START_MS, BLOCK_IN_MS));
-    const spread = easeInOutCubic(progress(t, SPREAD_START_MS, SPREAD_MS));
-    const height = blend(BLOCK_H, BUDGET_H, spread) * risen;
+  if (t < tl.openStart) {
+    // The amount bar, whole until the cuts open.
     barsPath = roundedRectPath(
-      x0,
-      BUDGET_BOTTOM - height,
-      blend(BLOCK_W, x1 - x0, spread),
-      height,
-      blend(BLOCK_R, BUDGET_H / 2, spread),
+      amountLeft,
+      AMOUNT_MID - AMOUNT_H / 2,
+      AMOUNT_W,
+      AMOUNT_H,
+      AMOUNT_H / 2,
     );
     waitingPath = barsPath;
   } else {
     for (let i = 0; i < count; i += 1) {
-      const split = easeInOutCubic(progress(t, tl.splitStart(i), SPLIT_MS));
-      // A hair wider than a slot while whole, so the parts join.
-      const width = blend(layout.step + 0.5, layout.barW, split);
-      const height = blend(BUDGET_H, BAR_H, split);
+      const x = blend(
+        amountLeft + cutW * (i + 0.5) + gapAt(i),
+        parts[i].x,
+        across,
+      );
+      const width = blend(cutW, layout.barW, across);
+      const height = blend(AMOUNT_H, BAR_H, down);
+      const mid = blend(AMOUNT_MID, BAR_MID, down);
       // The bar's two ends stay round; the cuts round off as they open.
-      const cut = (height / 2) * split;
+      const end = height / 2;
+      const cut = end * Math.max(0.4 * opened, across);
       const partPath = roundedRectPath(
-        parts[i].x - width / 2,
-        BAR_MID - height / 2,
+        x - width / 2,
+        mid - height / 2,
         width,
         height,
-        i === 0 ? height / 2 : cut,
-        i === count - 1 ? height / 2 : cut,
+        i === 0 ? end : cut,
+        i === count - 1 ? end : cut,
       );
       barsPath += partPath;
       if (t < tl.lift(i)) {
@@ -356,17 +406,46 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
       }
     }
   }
-  for (let i = 0; i < count; i += 1) {
-    writeOpacity(
-      nodes.ticks[i],
-      tickShown(i) ? progress(t, tl.splitStart(i) + SPLIT_MS * 0.4, 260) : 0,
-    );
-  }
+  writeOpacity(nodes.bars, shown);
   writeAttr(nodes.barsBase, 'd', barsPath);
   // The amount keeps its gray until each part leaves; a slot a part has left
   // shows the lighter gray under it. An empty path is not valid path data; a
   // lone move draws nothing.
   writeAttr(nodes.barsMass, 'd', waitingPath || 'M0 0');
+  // The card goes as its parts land.
+  writeOpacity(
+    nodes.card,
+    shown * (1 - progress(t, tl.dropStart + DROP_MS * 0.25, CARD_OUT_MS)),
+  );
+  // A cut comes in, then goes as its gap opens, moving with the gap.
+  nodes.cuts.forEach((cutNode, index) => {
+    writeOpacity(
+      cutNode,
+      progress(t, tl.cutStart(index + 1), CUT_IN_MS) *
+        (1 - progress(t, tl.openStart, 120)),
+    );
+    writeAttr(
+      cutNode,
+      'transform',
+      `translate(${fmt((gapAt(index) + gapAt(index + 1)) / 2)} 0)`,
+    );
+  });
+}
+
+function drawChart(scene: IChartScene, clock: IStageClock): number {
+  const { nodes, layout, timeline: tl, count } = scene;
+  const { t, amounts } = clock;
+  const { x0, x1, parts } = layout;
+  const tickShown = tickShownFor(count);
+  writeOpacity(nodes.content, runFade(t));
+
+  drawOrder(scene, t);
+  for (let i = 0; i < count; i += 1) {
+    writeOpacity(
+      nodes.ticks[i],
+      tickShown(i) ? progress(t, tl.inSlot(i), 260) : 0,
+    );
+  }
 
   // The time axis and the legend stay out of the split and come in after it.
   const framed = progress(t, tl.frameIn, FRAME_IN_MS);
@@ -425,6 +504,7 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
     weightSum += weight;
     weighted += weight * parts[i].y;
   }
+
   // The average of what has filled, eased so it settles rather than jumps.
   // With reduced motion it moves straight there, as the clock does.
   const target = weightSum > 0 ? weighted / weightSum : parts[0].y;
@@ -635,6 +715,7 @@ function ChartStage({
   onRunEnd,
   replay,
   onReplay,
+  collapsed,
   texts,
   legend,
 }: {
@@ -646,6 +727,7 @@ function ChartStage({
   onRunEnd: (run: number) => void;
   replay: number;
   onReplay: () => void;
+  collapsed: boolean;
   texts: IStageTexts;
   legend: ReactNode;
 }) {
@@ -696,6 +778,8 @@ function ChartStage({
   );
 
   const guideTop = MID_Y - AMP - 14;
+  const center = layout ? (layout.x0 + layout.x1) / 2 : 0;
+  const cutW = AMOUNT_W / count;
 
   return (
     <div
@@ -810,18 +894,102 @@ function ChartStage({
                 style={{ fill: colors.text }}
               />
             </g>
-            <path
+            <g
               ref={(el) => {
-                nodes.barsBase = el;
+                nodes.bars = el;
               }}
-              style={{ fill: colors.line }}
-            />
-            <path
+              opacity={0}
+            >
+              <path
+                ref={(el) => {
+                  nodes.barsBase = el;
+                }}
+                style={{ fill: colors.line }}
+              />
+              <path
+                ref={(el) => {
+                  nodes.barsMass = el;
+                }}
+                style={{ fill: colors.lineStrong }}
+              />
+            </g>
+            {/* The order card around its amount bar, which the bars draw,
+                and the cuts across the bar. */}
+            <g
               ref={(el) => {
-                nodes.barsMass = el;
+                nodes.card = el;
               }}
-              style={{ fill: colors.lineStrong }}
-            />
+              opacity={0}
+            >
+              <rect
+                x={center - CARD_W / 2 + 0.75}
+                y={CARD_TOP + 0.75}
+                width={CARD_W - 1.5}
+                height={CARD_H - 1.5}
+                rx={CARD_R}
+                fill="none"
+                strokeWidth={1.5}
+                style={{ stroke: colors.line }}
+              />
+              {CARD_LINES.map((line) => (
+                <rect
+                  key={`${line.side}-${line.top}`}
+                  x={
+                    line.side === 'left'
+                      ? center - CARD_W / 2 + CARD_PAD
+                      : center + CARD_W / 2 - CARD_PAD - line.width
+                  }
+                  y={CARD_TEXT_TOP + line.top}
+                  width={line.width}
+                  height={CARD_LINE_H}
+                  rx={CARD_LINE_H / 2}
+                  style={{
+                    fill: line.strong ? colors.lineStrong : colors.line,
+                  }}
+                />
+              ))}
+            </g>
+            {layout.parts.slice(1).map((_, index) => {
+              const x = center - AMOUNT_W / 2 + cutW * (index + 1);
+              const top = AMOUNT_MID - AMOUNT_H / 2;
+              const bottom = AMOUNT_MID + AMOUNT_H / 2;
+              return (
+                <g
+                  key={`cut-${index}`}
+                  ref={(el) => {
+                    nodes.cuts[index] = el;
+                  }}
+                  opacity={0}
+                >
+                  <line
+                    x1={x}
+                    x2={x}
+                    y1={top - 7}
+                    y2={top - 3}
+                    strokeWidth={1.5}
+                    strokeLinecap="round"
+                    style={{ stroke: colors.lineStrong }}
+                  />
+                  <line
+                    x1={x}
+                    x2={x}
+                    y1={bottom + 3}
+                    y2={bottom + 7}
+                    strokeWidth={1.5}
+                    strokeLinecap="round"
+                    style={{ stroke: colors.lineStrong }}
+                  />
+                  <line
+                    x1={x}
+                    x2={x}
+                    y1={top - 1}
+                    y2={bottom + 1}
+                    strokeWidth={2}
+                    style={{ stroke: colors.panel }}
+                  />
+                </g>
+              );
+            })}
             {layout.parts.map((part, index) => (
               <g key={index}>
                 <rect
@@ -989,7 +1157,7 @@ function ChartStage({
         {legend}
       </StageCorner>
       <StageCorner side="right">
-        {reduced ? null : <ReplayButton onPress={onReplay} />}
+        {reduced || collapsed ? null : <ReplayButton onPress={onReplay} />}
       </StageCorner>
     </div>
   );
@@ -999,7 +1167,10 @@ export function TwapChartIntro({
   intervalSeconds,
   numberOfParts,
   priceProtectionPercent,
-}: ITwapPreQuoteIntroProps) {
+  onCollapsedChange,
+}: ITwapPreQuoteIntroProps & {
+  onCollapsedChange?: (collapsed: boolean) => void;
+}) {
   const intl = useIntl();
   const colors = useStageColors();
   const {
@@ -1010,11 +1181,13 @@ export function TwapChartIntro({
     hoveredStep,
     setHoveredStep,
     settledStep,
-  } = useIntroRuns();
+    collapsed,
+    toggleCollapsed,
+  } = useIntroRuns(onCollapsedChange);
   const [pointedPart, setPointedPart] = useState<number | undefined>();
   const settledPart = useSettledValue(pointedPart, 90);
   // A part pointed at while the demo plays counts once the run has ended.
-  const hoveredPart = playing ? undefined : settledPart;
+  const hoveredPart = playing || collapsed ? undefined : settledPart;
   const [phase, setPhase] = useState(0);
   const steps = useTwapIntroSteps({
     intervalSeconds,
@@ -1119,7 +1292,7 @@ export function TwapChartIntro({
 
   return (
     <YStack flex={1} p="$7" gap="$5" testID="swap-twap-intro">
-      <IntroTitle
+      <IntroHeader
         lines={[
           intl.formatMessage({
             id: ETranslations.swap_twap_intro_headline1__title,
@@ -1128,6 +1301,8 @@ export function TwapChartIntro({
             id: ETranslations.swap_twap_intro_headline2__title,
           }),
         ]}
+        collapsed={collapsed}
+        onToggleCollapsed={toggleCollapsed}
       />
       <YStack flex={1} justifyContent="center" gap="$3">
         <ChartStage
@@ -1139,6 +1314,7 @@ export function TwapChartIntro({
           onRunEnd={onRunEnd}
           replay={replay}
           onReplay={playAgain}
+          collapsed={collapsed}
           texts={texts}
           legend={
             <>
@@ -1155,7 +1331,7 @@ export function TwapChartIntro({
             </>
           }
         />
-        <ChartCaption caption={caption} />
+        {collapsed ? null : <ChartCaption caption={caption} />}
       </YStack>
       <FeaturesOrSteps
         features={features}
@@ -1163,6 +1339,7 @@ export function TwapChartIntro({
         hoveredStep={hoveredStep}
         settledStep={settledStep}
         onHoverStep={setHoveredStep}
+        collapsed={collapsed}
       />
     </YStack>
   );

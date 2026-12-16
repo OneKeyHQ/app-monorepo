@@ -1,9 +1,9 @@
-// The Swap & Bridge pre-quote card: the swap asks six sources at once, its
-// links drawing out to all of them together, and six quotes come back. Two
-// fail a check and drop out, the other four close up, and the best one, the
-// second, earns a medal and links through to the result, which shows only
-// once the link lands. The bars carry no amounts: they show how quotes are
-// compared, not what a quote will be.
+// The Swap & Bridge pre-quote card: the swap fades in and asks six sources
+// at once, its links drawing out to all of them together, and six quotes come
+// back. Two fail a check and drop out, the other four close up, and the best
+// one, the second, earns a medal and links through to the result, which shows
+// only once the link lands. The bars carry no amounts: they show how quotes
+// are compared, not what a quote will be.
 import { useCallback, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -15,6 +15,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   FadeSwapText,
   FeaturesOrSteps,
+  IntroHeader,
   ReplayButton,
   useIntroRuns,
   usePrefersReducedMotion,
@@ -23,7 +24,7 @@ import {
   useSwapIntroSteps,
 } from './introParts.web';
 import {
-  IntroTitle,
+  DISSOLVE_MS,
   PanelRect,
   StageCorner,
   blend,
@@ -52,6 +53,11 @@ const BAR_H = 6;
 const SLOT_GAP = 20;
 
 const INTRO_MS = 700;
+// The swap fades in on its own once a replay's still of the old moment has
+// faded out, so it comes in on an empty panel rather than dipping and coming
+// back in place.
+const SOURCE_IN_START_MS = DISSOLVE_MS;
+const SOURCE_IN_MS = 360;
 // The swap asks every source at once: all its links draw out together. A
 // moment after they land, all the quotes come back and their bars grow.
 const ASK_MS = 500;
@@ -178,6 +184,7 @@ type IStageTimeline = ReturnType<typeof stageTimeline>;
 
 interface IStageNodes {
   content: SVGGElement | null;
+  source: SVGGElement | null;
   focus: SVGCircleElement | null;
   result: SVGGElement | null;
   route: SVGPathElement | null;
@@ -196,6 +203,7 @@ interface IStageNodes {
 function createStageNodes(): IStageNodes {
   return {
     content: null,
+    source: null,
     focus: null,
     result: null,
     route: null,
@@ -220,6 +228,11 @@ function drawStage(scene: IStageScene, clock: IStageClock): number {
   const { nodes, layout, timeline: tl } = scene;
   const { t, amounts } = clock;
   writeOpacity(nodes.content, runFade(t));
+  // The swap comes in first, before it asks.
+  writeOpacity(
+    nodes.source,
+    easeInOutCubic(progress(t, SOURCE_IN_START_MS, SOURCE_IN_MS)),
+  );
   writeOpacity(nodes.focus, amounts.focus ?? 0);
 
   // The swap asks every source at once, and all the quotes come back
@@ -317,13 +330,14 @@ function drawStage(scene: IStageScene, clock: IStageClock): number {
 }
 
 // The source: a round node with a glyph, and a focus ring that marks it while
-// its step is pointed at.
+// its step is pointed at. The frame loop fades it in, so it starts hidden.
 function SourceNode({
   x,
   y,
   glyph,
   glyphScale,
   colors,
+  nodeRef,
   focusRef,
 }: {
   x: number;
@@ -331,10 +345,11 @@ function SourceNode({
   glyph: string;
   glyphScale: number;
   colors: IStageColors;
+  nodeRef: (el: SVGGElement | null) => void;
   focusRef: (el: SVGCircleElement | null) => void;
 }) {
   return (
-    <g transform={`translate(${x} ${y})`}>
+    <g ref={nodeRef} transform={`translate(${x} ${y})`} opacity={0}>
       <circle
         ref={focusRef}
         r={NODE_R + 6}
@@ -433,6 +448,7 @@ function FlowStage({
   onRunEnd,
   replay,
   onReplay,
+  collapsed,
 }: {
   pinnedStep: number | undefined;
   hoveredQuote: number | undefined;
@@ -444,6 +460,7 @@ function FlowStage({
   onRunEnd: (run: number) => void;
   replay: number;
   onReplay: () => void;
+  collapsed: boolean;
 }) {
   const colors = useStageColors();
   const reduced = usePrefersReducedMotion();
@@ -460,7 +477,8 @@ function FlowStage({
   if (hoveredQuote !== undefined) {
     pinTarget = timeline.rest;
   } else if (pinnedStep === 0) {
-    pinTarget = INTRO_MS * 0.6;
+    // The swap has come in, before it asks.
+    pinTarget = SOURCE_IN_START_MS + SOURCE_IN_MS;
   } else if (pinnedStep === 1) {
     // Every quote is back, before the check.
     pinTarget = timeline.compared;
@@ -608,6 +626,9 @@ function FlowStage({
               glyph={SWAP_ARROWS_PATH}
               glyphScale={0.85}
               colors={colors}
+              nodeRef={(el) => {
+                nodes.source = el;
+              }}
               focusRef={(el) => {
                 nodes.focus = el;
               }}
@@ -649,7 +670,7 @@ function FlowStage({
         />
       ) : null}
       <StageCorner side="right">
-        {reduced ? null : <ReplayButton onPress={onReplay} />}
+        {reduced || collapsed ? null : <ReplayButton onPress={onReplay} />}
       </StageCorner>
     </div>
   );
@@ -732,7 +753,11 @@ function useQuotePickCaption({
   return undefined;
 }
 
-export function SwapFlowIntro() {
+export function SwapFlowIntro({
+  onCollapsedChange,
+}: {
+  onCollapsedChange?: (collapsed: boolean) => void;
+}) {
   const intl = useIntl();
   const {
     replay,
@@ -742,11 +767,13 @@ export function SwapFlowIntro() {
     hoveredStep,
     setHoveredStep,
     settledStep,
-  } = useIntroRuns();
+    collapsed,
+    toggleCollapsed,
+  } = useIntroRuns(onCollapsedChange);
   const [pointedQuote, setPointedQuote] = useState<number | undefined>();
   const settledQuote = useSettledValue(pointedQuote, 90);
   // A quote pointed at while the demo plays counts once the run has ended.
-  const hoveredQuote = playing ? undefined : settledQuote;
+  const hoveredQuote = playing || collapsed ? undefined : settledQuote;
   // A quote picked after a run counts for that run only: a replay starts from
   // the best quote again.
   const [pick, setPick] = useState<{ run: number; quote: number }>();
@@ -769,7 +796,7 @@ export function SwapFlowIntro() {
 
   return (
     <YStack flex={1} p="$7" gap="$5" testID="swap-provider-intro">
-      <IntroTitle
+      <IntroHeader
         lines={[
           intl.formatMessage({
             id: ETranslations.swap_provider_panel_title_line1,
@@ -778,6 +805,8 @@ export function SwapFlowIntro() {
             id: ETranslations.swap_provider_panel_title_line2,
           }),
         ]}
+        collapsed={collapsed}
+        onToggleCollapsed={toggleCollapsed}
       />
       <YStack flex={1} justifyContent="center" gap="$3">
         <FlowStage
@@ -785,43 +814,46 @@ export function SwapFlowIntro() {
           hoveredQuote={hoveredQuote}
           selected={selected}
           onHoverQuote={setPointedQuote}
-          onSelectQuote={playing ? undefined : selectQuote}
+          onSelectQuote={playing || collapsed ? undefined : selectQuote}
           onPhase={setPhase}
           onRunEnd={onRunEnd}
           replay={replay}
           onReplay={playAgain}
+          collapsed={collapsed}
         />
-        <FlowLabels
-          active={active}
-          labels={[
-            {
-              title: intl.formatMessage({
-                id: ETranslations.swap_provider_intro_your_swap__title,
-              }),
-              desc: intl.formatMessage({
-                id: ETranslations.swap_provider_intro_your_swap__desc,
-              }),
-            },
-            {
-              title: intl.formatMessage({
-                id: ETranslations.swap_provider_intro_compare__title,
-              }),
-              desc: `${intl.formatMessage({
-                id: ETranslations.swap_provider_panel_badge_dexs,
-              })} · ${intl.formatMessage({
-                id: ETranslations.swap_provider_panel_badge_chains,
-              })}`,
-            },
-            pickCaption ?? {
-              title: intl.formatMessage({
-                id: ETranslations.swap_provider_intro_best_quote__title,
-              }),
-              desc: intl.formatMessage({
-                id: ETranslations.swap_provider_intro_best_quote__desc,
-              }),
-            },
-          ]}
-        />
+        {collapsed ? null : (
+          <FlowLabels
+            active={active}
+            labels={[
+              {
+                title: intl.formatMessage({
+                  id: ETranslations.swap_provider_intro_your_swap__title,
+                }),
+                desc: intl.formatMessage({
+                  id: ETranslations.swap_provider_intro_your_swap__desc,
+                }),
+              },
+              {
+                title: intl.formatMessage({
+                  id: ETranslations.swap_provider_intro_compare__title,
+                }),
+                desc: `${intl.formatMessage({
+                  id: ETranslations.swap_provider_panel_badge_dexs,
+                })} · ${intl.formatMessage({
+                  id: ETranslations.swap_provider_panel_badge_chains,
+                })}`,
+              },
+              pickCaption ?? {
+                title: intl.formatMessage({
+                  id: ETranslations.swap_provider_intro_best_quote__title,
+                }),
+                desc: intl.formatMessage({
+                  id: ETranslations.swap_provider_intro_best_quote__desc,
+                }),
+              },
+            ]}
+          />
+        )}
       </YStack>
       <FeaturesOrSteps
         features={features}
@@ -829,6 +861,7 @@ export function SwapFlowIntro() {
         hoveredStep={hoveredStep}
         settledStep={settledStep}
         onHoverStep={setHoveredStep}
+        collapsed={collapsed}
       />
     </YStack>
   );

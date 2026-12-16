@@ -1,11 +1,12 @@
-// Parts shared by the pre-quote intro cards: the card's hover state, the
-// feature and step cells, the replay control, fading text, and the ring
-// that points at a field of the form on the left.
+// Parts shared by the pre-quote intro cards: the card's hover state and
+// header, the feature and step cells, the replay control, fading text, and
+// the ring that points at a field of the form on the left.
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
 } from 'react';
@@ -13,7 +14,15 @@ import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Icon, SizableText, Stack, XStack, YStack } from '@onekeyhq/components';
+import {
+  Icon,
+  IconButton,
+  SizableText,
+  Stack,
+  XStack,
+  YStack,
+  useThemeName,
+} from '@onekeyhq/components';
 import type {
   ColorTokens,
   IKeyOfIcons,
@@ -27,6 +36,8 @@ import { useCardEdgeProps } from '@onekeyhq/kit/src/hooks/useCardSurface';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
+
+import { IntroTitle } from './introStage.web';
 
 // The web animation driver writes animateOnly keys into the CSS `transition`
 // property as they are, so color keys must be CSS property names.
@@ -73,7 +84,12 @@ export function useSettledValue<T>(
 // calls its stage hover off while `playing`. The steps may stop a run; when
 // the pointer leaves them, a stopped run starts again from its start, while
 // after a run has ended the demo goes back to its last moment.
-export function useIntroRuns() {
+//
+// Collapsed, the card shows its demo alone: the demo goes on from where it
+// is, does not answer the pointer, has no replay, and its captions go. The
+// panel around the card hears of it, to drop its minimum height so the card
+// shrinks to what it shows.
+export function useIntroRuns(onCollapsedChange?: (collapsed: boolean) => void) {
   const reduced = usePrefersReducedMotion();
   const [replay, setReplay] = useState(0);
   // The last run that played to its end, as the stage loop reports it.
@@ -83,6 +99,17 @@ export function useIntroRuns() {
     () => setReplay((previous) => previous + 1),
     [],
   );
+  const [collapsed, setCollapsed] = useState(false);
+  const toggleCollapsed = useCallback(
+    () => setCollapsed((previous) => !previous),
+    [],
+  );
+  // Before paint, so the panel shrinks in the frame the captions go. A card
+  // that goes leaves its panel expanded, ready for when it comes back.
+  useLayoutEffect(() => {
+    onCollapsedChange?.(collapsed);
+    return () => onCollapsedChange?.(false);
+  }, [collapsed, onCollapsedChange]);
   const [hoveredStep, setHoveredStep] = useState<number | undefined>();
   // In the same update that lets the step go, so the stage goes straight
   // to the start instead of first going on from the step's moment.
@@ -100,9 +127,11 @@ export function useIntroRuns() {
     playAgain,
     onRunEnd: setEndedRun,
     playing,
-    hoveredStep,
+    hoveredStep: collapsed ? undefined : hoveredStep,
     setHoveredStep,
-    settledStep,
+    settledStep: collapsed ? undefined : settledStep,
+    collapsed,
+    toggleCollapsed,
   };
 }
 
@@ -608,13 +637,21 @@ export function IntroCard({ children }: { children: ReactNode }) {
   );
 }
 
-// A ring for keyboard focus only. The button firms up with it, as under the
-// pointer, so the ring is not faded along with the button.
-const REPLAY_FOCUS_RING = {
-  opacity: 1,
-  outlineColor: '$focusRing',
-  outlineStyle: 'solid',
-  outlineWidth: 2,
+// A control kept faint so it does not compete with the card. It firms up
+// under the pointer, and with its ring for keyboard focus, so the ring is not
+// faded along with it.
+const FAINT_CONTROL = {
+  opacity: 0.45,
+  hoverStyle: { opacity: 1, bg: '$bgHover' },
+  pressStyle: { opacity: 1, bg: '$bgActive' },
+  focusVisibleStyle: {
+    opacity: 1,
+    outlineColor: '$focusRing',
+    outlineStyle: 'solid',
+    outlineWidth: 2,
+  },
+  transition: 'quick',
+  animateOnly: ANIMATE_BG_OPACITY,
 } as const;
 
 // Plays the demo again from its start. Kept faint so it does not compete
@@ -633,17 +670,54 @@ export function ReplayButton({ onPress }: { onPress: () => void }) {
       p="$1"
       borderRadius="$full"
       cursor="pointer"
-      opacity={0.45}
-      hoverStyle={{ opacity: 1, bg: '$bgHover' }}
-      pressStyle={{ opacity: 1, bg: '$bgActive' }}
-      focusVisibleStyle={REPLAY_FOCUS_RING}
-      transition="quick"
-      animateOnly={ANIMATE_BG_OPACITY}
+      {...FAINT_CONTROL}
       onPress={onPress}
       testID="swap-intro-replay"
     >
       <Icon name="RefreshCcwOutline" size="$4" color="$iconSubdued" />
     </Stack>
+  );
+}
+
+// The card's title, with the toggle across from its first line that
+// collapses the card to its demo and expands it again. Its icon shows what a
+// press does: arrows in to collapse, arrows out to expand. It is as faint as
+// the replay button.
+export function IntroHeader({
+  lines,
+  collapsed,
+  onToggleCollapsed,
+}: {
+  lines: string[];
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+}) {
+  const intl = useIntl();
+  const label = intl.formatMessage({
+    id: collapsed ? ETranslations.global_expand : ETranslations.global_collapse,
+  });
+  return (
+    <XStack justifyContent="space-between" alignItems="flex-start" gap="$3">
+      <IntroTitle lines={lines} />
+      {/* As tall as the title's first line, so the toggle centers on it. */}
+      <XStack h="$8" flexShrink={0} alignItems="center">
+        <IconButton
+          variant="tertiary"
+          size="small"
+          icon={
+            collapsed
+              ? 'ArrowExpandDiagonalOutline'
+              : 'ArrowCollapseDiagonalOutline'
+          }
+          title={label}
+          aria-label={label}
+          hotKey
+          {...FAINT_CONTROL}
+          onPress={onToggleCollapsed}
+          testID="swap-intro-collapse"
+        />
+      </XStack>
+    </XStack>
   );
 }
 
@@ -674,25 +748,17 @@ function StepNumber({ index, active }: { index: number; active: boolean }) {
 
 // The row under the demo: three cells that show the product features, or the
 // steps while the pointer is over the card. The cells stay put and their
-// content fades in place, each cell a beat after the one before it. The old
-// content goes fast and leaves no trace; the new one comes a little slower.
-// Both start together, so a cell is never empty and the row never blinks.
-// The card has a fill of its own, so cells take the page color to stand out
-// from it.
-const CELL_OUT = '150ms linear';
-const CELL_IN = '300ms cubic-bezier(0.2, 0, 0, 1)';
-const CELL_STAGGER_MS = 45;
+// content switches in place at once, with no fade. The card has a fill of its
+// own, so cells take the page color to stand out from it.
 
 // One of a cell's two contents. Both sit in the same grid area, so the
 // taller one sets the cell's height whichever shows.
 function CellLayer({
   visible,
-  delayMs,
   testID,
   children,
 }: {
   visible: boolean;
-  delayMs: number;
   testID: string;
   children: ReactNode;
 }) {
@@ -703,7 +769,6 @@ function CellLayer({
       style={{
         gridArea: '1 / 1',
         opacity: visible ? 1 : 0,
-        transition: `opacity ${visible ? CELL_IN : CELL_OUT} ${delayMs}ms`,
         pointerEvents: 'none',
       }}
     >
@@ -784,12 +849,21 @@ function StepLead({
   );
 }
 
+// The app's card edge (useCardEdgeProps) at half strength, for the cells
+// while the card is collapsed.
+const COLLAPSED_CELL_EDGE = {
+  light:
+    '0 0 0 1px rgba(0, 0, 0, 0.03), 0 1px 3px rgba(0, 0, 0, 0.025), 0 4px 10px -4px rgba(0, 0, 0, 0.03)',
+  dark: '0 0 0 1px rgba(255, 255, 255, 0.045)',
+} as const;
+
 export function FeaturesOrSteps({
   features,
   steps,
   hoveredStep,
   settledStep,
   onHoverStep,
+  collapsed,
 }: {
   features: IIntroFeature[];
   steps: IIntroStep[];
@@ -798,15 +872,30 @@ export function FeaturesOrSteps({
   // across the row does not flash a ring on each field it passes.
   settledStep: number | undefined;
   onHoverStep: (index: number | undefined) => void;
+  // Shows the features only and does not answer the pointer.
+  collapsed: boolean;
 }) {
-  const showSteps = useContext(IntroCardHoverContext);
+  const cardHovered = useContext(IntroCardHoverContext);
+  const showSteps = cardHovered && !collapsed;
   useFormFieldSpotlight(
     showSteps && settledStep !== undefined
       ? steps[settledStep]?.fields
       : undefined,
   );
   // A faint shadow stands in for the edge, as on the app's other cards.
+  // Collapsed, the cells step back behind the demo with half of it.
   const edgeProps = useCardEdgeProps();
+  const themeName = useThemeName();
+  const cellEdgeProps = collapsed
+    ? {
+        style: {
+          boxShadow:
+            COLLAPSED_CELL_EDGE[
+              themeName.startsWith('dark') ? 'dark' : 'light'
+            ],
+        },
+      }
+    : edgeProps;
   return (
     <XStack gap="$2">
       {features.map((feature, index) => {
@@ -816,7 +905,6 @@ export function FeaturesOrSteps({
         const onPress = focusTestID
           ? () => focusFormField(focusTestID)
           : undefined;
-        const delayMs = index * CELL_STAGGER_MS;
         return (
           <YStack
             key={index}
@@ -825,20 +913,19 @@ export function FeaturesOrSteps({
             flexBasis={0}
             p="$2.5"
             borderRadius="$4"
-            {...edgeProps}
+            {...cellEdgeProps}
             bg={active ? '$bgSuccessSubdued' : '$bgApp'}
             pressStyle={onPress ? { bg: '$bgSuccess' } : undefined}
             transition="fast"
             animateOnly={ANIMATE_BG}
             cursor={onPress ? 'pointer' : 'default'}
-            onMouseEnter={() => onHoverStep(index)}
-            onMouseLeave={() => onHoverStep(undefined)}
+            onMouseEnter={collapsed ? undefined : () => onHoverStep(index)}
+            onMouseLeave={collapsed ? undefined : () => onHoverStep(undefined)}
             onPress={onPress}
           >
             <div style={{ display: 'grid' }}>
               <CellLayer
                 visible={!showSteps}
-                delayMs={delayMs}
                 testID={`swap-intro-feature-${index}`}
               >
                 <CellContent
@@ -850,7 +937,6 @@ export function FeaturesOrSteps({
               {step ? (
                 <CellLayer
                   visible={showSteps}
-                  delayMs={delayMs}
                   testID={`swap-intro-step-${index}`}
                 >
                   <CellContent

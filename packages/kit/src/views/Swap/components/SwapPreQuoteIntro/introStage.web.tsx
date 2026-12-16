@@ -7,7 +7,8 @@ import type { ReactNode } from 'react';
 import { SizableText, YStack, useTheme } from '@onekeyhq/components';
 
 const JUMP_MS = 1600;
-const DISSOLVE_MS = 300;
+// How long a still of the old moment takes to fade out over the stage.
+export const DISSOLVE_MS = 300;
 const STILL_ATTR = 'data-stage-still';
 
 export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
