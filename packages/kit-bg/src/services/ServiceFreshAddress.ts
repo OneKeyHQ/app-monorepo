@@ -752,6 +752,54 @@ class ServiceFreshAddress extends ServiceBase {
     return { total, items };
   }
 
+  // Whether an address is the account's by the wallet's own data: its stored address, or a receive or change address
+  // that re-derives from the account's xpub at the path kept for it. What a history server marks as the account's is
+  // not enough on its own: the history details show and copy that address under the account's name.
+  @backgroundMethod()
+  async isBtcAccountAddress({
+    accountId,
+    networkId,
+    address,
+  }: {
+    accountId: string;
+    networkId: string;
+    address: string;
+  }): Promise<boolean> {
+    if (!address) return false;
+    const context = await this.resolveBtcAddressContext({
+      accountId,
+      networkId,
+    });
+    if (!context) return false;
+    const { dbAccount, freshAddresses } = context;
+    if (address === dbAccount.address) return true;
+    const kept = [
+      freshAddresses?.fresh?.used,
+      freshAddresses?.fresh?.unused,
+      freshAddresses?.change?.used,
+      freshAddresses?.change?.unused,
+    ]
+      .flatMap((items) => items ?? [])
+      .find(
+        (item) =>
+          !!item.path && (item.address === address || item.name === address),
+      );
+    if (!kept) return false;
+    try {
+      const vault = (await vaultFactory.getVault({
+        networkId,
+        accountId,
+      })) as VaultBtc;
+      const derived = await vault.deriveAddressesByPaths({
+        dbAccount,
+        paths: [kept.path],
+      });
+      return derived[kept.path] === address;
+    } catch {
+      return false;
+    }
+  }
+
   @backgroundMethod()
   async getAccountNameFromFreshAddress({
     address,

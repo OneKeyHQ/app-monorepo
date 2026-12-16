@@ -1974,7 +1974,7 @@ function HistoryDetails() {
     heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
   // A UTXO account's own row names the address this transaction used, not the account's current receive address
   // (OK-69498). Privacy chains name their sides by their own endpoints.
-  const ownUtxoAddress = useMemo(
+  const ownUtxoAddressRead = useMemo(
     () =>
       vaultSettings?.isUtxo && !vaultSettings.localWallet && historyTx
         ? getUtxoHistoryOwnAddress({
@@ -1984,6 +1984,27 @@ function HistoryDetails() {
         : undefined,
     [historyTx, isReceived, vaultSettings?.isUtxo, vaultSettings?.localWallet],
   );
+  // The history server marks which side is the account's, so an address it names is shown and copied under the
+  // account's name only once the wallet's own data says it is the account's. Until then, or if it doesn't, the row
+  // names the account alone.
+  const { result: ownUtxoAddressChecked } = usePromiseResult(async () => {
+    if (!ownUtxoAddressRead || ownUtxoAddressRead === accountAddress) {
+      return ownUtxoAddressRead;
+    }
+    const owned =
+      await backgroundApiProxy.serviceFreshAddress.isBtcAccountAddress({
+        accountId,
+        networkId,
+        address: ownUtxoAddressRead,
+      });
+    return owned ? ownUtxoAddressRead : null;
+  }, [ownUtxoAddressRead, accountAddress, accountId, networkId]);
+  const ownUtxoAddress =
+    ownUtxoAddressRead &&
+    ownUtxoAddressRead !== accountAddress &&
+    ownUtxoAddressChecked !== ownUtxoAddressRead
+      ? null
+      : ownUtxoAddressRead;
   const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
       <AddressInfo
