@@ -1,10 +1,10 @@
 // The Swap & Bridge pre-quote card. Its demo follows one swap through the
 // three features in the cells under it, in their order:
-// - High Liquidity: the swap asks every source at once, and all the links and
+// - High liquidity: the swap asks every source at once, and all the links and
 //   the quotes that come back light up together.
-// - Smart Routing: the best quote, the second one, stays lit while the others
+// - Smart routing: the best quote, the second one, stays lit while the others
 //   turn gray.
-// - MEV Shield: the route goes on from it to a shield, and only past the
+// - MEV protection: the route goes on from it to a shield, and only past the
 //   shield to the check that ends the swap.
 // The cell of the feature the demo is at lights up with it. The bars carry no
 // amounts: they show how quotes are compared, not what a quote will be.

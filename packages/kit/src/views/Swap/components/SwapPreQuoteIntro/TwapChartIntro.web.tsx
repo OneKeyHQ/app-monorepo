@@ -1,21 +1,21 @@
 // The TWAP pre-quote card. Its demo runs one order over a made-up price line
 // and follows it through the three features in the cells under it, in their
 // order:
-// - Smaller parts: the order shows first as an order card, whose amount bar
+// - Split into parts: the order shows first as an order card, whose amount bar
 //   cuts mark into equal parts. The parts drop out of the card to their slots
 //   along the bottom, and the card goes.
-// - Pace: the time axis comes in, and the line draws at an even pace, with a
-//   dot at its head for now. Shortly before it gets to a part's moment, the
-//   part leaves its slot and waits on its way as a gray dot, which turns green
-//   when the line reaches it: it has filled at the price of its moment. The
-//   average price of the parts filled so far is a line of its own, which moves
-//   with each fill.
+// - On a schedule: the time axis comes in, and the line draws at an even pace,
+//   with a dot at its head for now. Shortly before it gets to a part's moment,
+//   the part leaves its slot and waits on its way as a gray dot, which turns
+//   green when the line reaches it: it has filled at the price of its moment.
+//   The average price of the parts filled so far is a line of its own, which
+//   moves with each fill.
 // - Price protection: the limit comes in as a line, the price climbs over it,
 //   and the last part, which waits there, is crossed out instead of filled.
 //   The average stays where it is.
-// The demo ends on the whole picture, with the average brought out. The cell of the feature the demo is at lights up with it. The
-// chart has no price axis: it shows how the order runs, not what price it
-// will get.
+// The demo ends on the whole picture, with the average brought out. The cell of
+// the feature the demo is at lights up with it. The chart has no price axis: it
+// shows how the order runs, not what price it will get.
 import { useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
