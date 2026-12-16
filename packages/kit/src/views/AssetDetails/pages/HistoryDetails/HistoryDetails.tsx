@@ -1987,13 +1987,21 @@ function HistoryDetails() {
   );
   // The history server marks which side is the account's, so an address it names is shown and copied under the
   // account's name only once the wallet's own data says it is the account's. Until then, or if it doesn't, the row
-  // names the account alone. Only the address the wallet holds for the account counts as its own at a glance, never
-  // one the page was opened with: a notification supplies that one.
-  const walletAccountAddress = account?.address;
+  // names the account alone. Only the address the wallet holds for this account on this network counts as its own at
+  // a glance: never one the page was opened with (a notification supplies that one), nor data still held for an
+  // earlier account. A check answers for the account, network and address it was asked about, and no other.
+  const walletAccountAddress =
+    account?.id === accountId && network?.id === networkId
+      ? account.address
+      : undefined;
+  const ownUtxoAddressKey = [accountId, networkId, ownUtxoAddressRead].join(
+    '|',
+  );
   const { result: ownUtxoAddressChecked, run: recheckOwnUtxoAddress } =
     usePromiseResult(async () => {
-      if (!ownUtxoAddressRead || ownUtxoAddressRead === walletAccountAddress) {
-        return ownUtxoAddressRead;
+      if (!ownUtxoAddressRead) return undefined;
+      if (ownUtxoAddressRead === walletAccountAddress) {
+        return ownUtxoAddressKey;
       }
       const owned =
         await backgroundApiProxy.serviceFreshAddress.isBtcAccountAddress({
@@ -2001,8 +2009,14 @@ function HistoryDetails() {
           networkId,
           address: ownUtxoAddressRead,
         });
-      return owned ? ownUtxoAddressRead : null;
-    }, [ownUtxoAddressRead, walletAccountAddress, accountId, networkId]);
+      return owned ? ownUtxoAddressKey : undefined;
+    }, [
+      ownUtxoAddressRead,
+      ownUtxoAddressKey,
+      walletAccountAddress,
+      accountId,
+      networkId,
+    ]);
   // An address the wallet hadn't synced yet when the page opened is checked again once it has.
   useEffect(() => {
     const recheck = () => {
@@ -2016,7 +2030,7 @@ function HistoryDetails() {
   const ownUtxoAddress =
     ownUtxoAddressRead &&
     ownUtxoAddressRead !== walletAccountAddress &&
-    ownUtxoAddressChecked !== ownUtxoAddressRead
+    ownUtxoAddressChecked !== ownUtxoAddressKey
       ? null
       : ownUtxoAddressRead;
   const newLayoutCounterpartyRead = useMemo(() => {

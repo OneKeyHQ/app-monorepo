@@ -26,6 +26,9 @@ import HistoryDetails from './HistoryDetails';
 const mockWalletAddress = 'bc1q-fresh-29';
 const USED_ADDRESS = 'bc1q-spent-28';
 let mockRouteAccountAddress: string | undefined;
+let mockRouteAccountId = 'hd-1--btc';
+// What useAccountData holds: it keeps the previous account until the new one is read.
+let mockHeldAccount = { id: 'hd-1--btc', address: mockWalletAddress };
 const mockIsBtcAccountAddress = jest.fn<
   Promise<boolean>,
   [{ accountId: string; networkId: string; address: string }]
@@ -78,6 +81,8 @@ const mockHistory: IAccountHistoryTx = {
 
 beforeEach(() => {
   mockRouteAccountAddress = undefined;
+  mockRouteAccountId = 'hd-1--btc';
+  mockHeldAccount = { id: 'hd-1--btc', address: mockWalletAddress };
   mockIsBtcAccountAddress.mockReset();
 });
 
@@ -93,7 +98,7 @@ jest.mock('react-native', () => ({
 jest.mock('@react-navigation/core', () => ({
   useRoute: () => ({
     params: {
-      accountId: 'hd-1--btc',
+      accountId: mockRouteAccountId,
       networkId: 'btc--0',
       accountAddress: mockRouteAccountAddress,
       historyTx: mockHistory,
@@ -185,18 +190,19 @@ jest.mock('@onekeyhq/kit/src/utils/explorerUtils', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
   useAccountData: () => ({
-    account: { address: mockWalletAddress },
+    account: mockHeldAccount,
     network: { id: 'btc--0', impl: 'btc', symbol: 'BTC', name: 'Bitcoin' },
     vaultSettings: { isUtxo: true },
   }),
 }));
-// The ownership check runs for real; the page's other reads come back empty.
+// The ownership check runs for real; the page's other reads come back empty. The check is the read with five deps:
+// the address, its key, the wallet's own address, the account and the network.
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   const { useCallback, useEffect, useState } =
     jest.requireActual<typeof import('react')>('react');
   return {
     usePromiseResult: (request: () => Promise<unknown>, deps: unknown[]) => {
-      const isOwnershipCheck = deps[1] === mockWalletAddress;
+      const isOwnershipCheck = deps.length === 5;
       const [result, setResult] = useState<unknown>();
       const run = useCallback(async () => {
         setResult(await request());
@@ -298,6 +304,29 @@ it('shows the address the transaction used once the wallet vouches for it', asyn
 it('checks an address the page was opened with like any other', async () => {
   mockRouteAccountAddress = USED_ADDRESS;
   mockIsBtcAccountAddress.mockResolvedValue(false);
+  render(<HistoryDetails />);
+  await act(async () => {});
+  expect(usedAddressOnRow()).toBe('null');
+});
+
+// Copilot review on #15268: a details page reused for another account must not carry the last account's answer.
+it('does not carry a check over to another account', async () => {
+  mockIsBtcAccountAddress.mockResolvedValue(true);
+  const view = render(<HistoryDetails />);
+  await act(async () => {});
+  expect(usedAddressOnRow()).toBe(USED_ADDRESS);
+
+  mockIsBtcAccountAddress.mockImplementation(() => new Promise(() => {}));
+  mockRouteAccountId = 'hd-2--btc';
+  view.rerender(<HistoryDetails />);
+  await act(async () => {});
+  expect(usedAddressOnRow()).toBe('null');
+});
+
+it('does not trust account data still held for another account', async () => {
+  mockIsBtcAccountAddress.mockImplementation(() => new Promise(() => {}));
+  mockHeldAccount = { id: 'hd-1--btc', address: USED_ADDRESS };
+  mockRouteAccountId = 'hd-2--btc';
   render(<HistoryDetails />);
   await act(async () => {});
   expect(usedAddressOnRow()).toBe('null');
