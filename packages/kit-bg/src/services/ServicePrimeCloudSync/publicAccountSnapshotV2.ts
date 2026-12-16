@@ -93,6 +93,7 @@ export const PUBLIC_ACCOUNT_CHAIN_POLICIES: Record<
   alph: policy('1234', `m/44'/1234'/${index}'`, 'simple', true),
   neo: policy('888', `m/44'/888'/0'/0/${index}`, 'simple', true),
   scdo: policy('541', `m/44'/541'/${index}'/0/0`, 'simple', true),
+  dynex: policy('29538', `m/44'/29538'/0'/0'/${index}'`, 'utxo', true),
   lightning: policy('81297820149147', `m/44'/81297820149147'/${index}'/0/0`),
   tlightning: policy('81297820149140', `m/44'/81297820149140'/${index}'/0/0`),
   nostr: policy('1237', `m/44'/1237'/${index}'/0/0`),
@@ -219,7 +220,7 @@ export function normalizePublicAccountSnapshotV2(
   });
   const path = text(a.path, 128);
   const accountScope =
-    chain.type === 'utxo' ||
+    (chain.type === 'utxo' && impl !== 'dynex') ||
     (['lightning', 'tlightning'].includes(impl) && wallet.kind === 'hardware');
   if (path !== (accountScope ? expected.replace(/\/0\/0$/, '') : expected))
     return invalid();
@@ -259,14 +260,19 @@ export function normalizePublicAccountSnapshotV2(
   if (chain.type === 'variant' && account.address !== '') return invalid();
   const lightning = impl === 'lightning' || impl === 'tlightning';
   if (a.xpub !== undefined)
-    account.xpub = text(a.xpub, 512, ['nexa', 'alph', 'scdo'].includes(impl));
+    account.xpub = text(
+      a.xpub,
+      512,
+      ['nexa', 'dynex', 'alph', 'scdo'].includes(impl),
+    );
   if (a.xpubSegwit !== undefined)
     account.xpubSegwit = text(a.xpubSegwit, 512, true);
-  if (a.relPath !== undefined) account.relPath = text(a.relPath, 32);
+  if (a.relPath !== undefined)
+    account.relPath = text(a.relPath, 32, impl === 'dynex');
   if (a.addresses !== undefined) {
     account.addresses = {};
     for (const [key, address] of Object.entries(object(a.addresses))) {
-      if (chain.type === 'utxo' && impl !== 'nexa') {
+      if (chain.type === 'utxo' && !['nexa', 'dynex'].includes(impl)) {
         if (
           !/^[012]\/\d{1,10}$/.test(key) ||
           Number(key.split('/')[1]) >= 2 ** 31 ||

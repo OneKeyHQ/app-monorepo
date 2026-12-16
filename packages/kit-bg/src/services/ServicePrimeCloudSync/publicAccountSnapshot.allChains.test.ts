@@ -89,12 +89,7 @@ test('v2 wallet kinds reject coercible arrays and objects before wallet matching
 // origin/x adds privacy-chain vaults whose public snapshot formats have not
 // been validated. Keep them explicitly unsupported rather than treating their
 // private/view-key account shapes as transferable public account data.
-const UNSUPPORTED_REGISTERED_IMPLS = [
-  'dynex', // delisted; the vault stays for existing local accounts
-  'starknet',
-  'xmr',
-  'zec',
-] as const;
+const UNSUPPORTED_REGISTERED_IMPLS = ['starknet', 'xmr', 'zec'] as const;
 
 describe('public account snapshots for registered chains', () => {
   let fixtures: IPublicAccountAllChainFixture[];
@@ -122,7 +117,7 @@ describe('public account snapshots for registered chains', () => {
         ...UNSUPPORTED_REGISTERED_IMPLS,
       ].toSorted(),
     );
-    expect(fixtures).toHaveLength(31);
+    expect(fixtures).toHaveLength(32);
     expect(fixtures.map((item) => item.impl).toSorted()).toEqual(
       [...PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS].toSorted(),
     );
@@ -137,6 +132,7 @@ describe('public account snapshots for registered chains', () => {
     ).toEqual(
       expect.arrayContaining([
         'alph',
+        'dynex',
         'neo',
         'scdo',
         'lightning',
@@ -283,6 +279,11 @@ describe('public account snapshots for registered chains', () => {
         snapshot.account.addresses?.[snapshot.account.networkId],
       ).toBeTruthy();
     }
+    const dynex = build(getFixture('dynex'));
+    expect(dynex.account.relPath).toBe('');
+    expect(dynex.account.xpub).toBeUndefined();
+    expect(dynex.account.addresses).toEqual({});
+    expect(dynex.account.pub).toBe('');
     const scdo = build(getFixture('scdo'));
     expect(scdo.account.pub).toBe('');
     expect(scdo.account.addresses).toEqual({ '0/0': scdo.account.address });
@@ -454,13 +455,16 @@ describe('public account snapshots for registered chains', () => {
     ).toThrow();
   });
 
-  test.each(['alph', 'neo', 'scdo'])('%s remains hardware-only', (impl) => {
-    const snapshot = build(getFixture(impl));
-    expect(() =>
-      normalizePublicAccountSnapshot({
-        ...snapshot,
-        wallet: { ...snapshot.wallet, kind: 'hd' },
-      }),
-    ).toThrow();
-  });
+  test.each(['alph', 'dynex', 'neo', 'scdo'])(
+    '%s remains hardware-only',
+    (impl) => {
+      const snapshot = build(getFixture(impl));
+      expect(() =>
+        normalizePublicAccountSnapshot({
+          ...snapshot,
+          wallet: { ...snapshot.wallet, kind: 'hd' },
+        }),
+      ).toThrow();
+    },
+  );
 });

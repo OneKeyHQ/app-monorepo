@@ -110,6 +110,13 @@ const settings: IVaultSettings = {
       genesisHash:
         '0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f',
     },
+    'dot--bifrost-ksm': {
+      curve: 'ed25519',
+      addressPrefix: '0',
+      nativeTokenAddress: 'BNC',
+      genesisHash:
+        '0x9f28c6a68e0fc9646eff64935684f6eeeece527e37bbe1f213d22caa1d9d6bed',
+    },
     'dot--bifrost': {
       curve: 'ed25519',
       addressPrefix: '0',

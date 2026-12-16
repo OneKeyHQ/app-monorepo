@@ -334,6 +334,51 @@ async function validateAdaAccount(params: IValidationParams): Promise<boolean> {
   );
 }
 
+async function validateDynexAccount(
+  params: IValidationParams,
+): Promise<boolean> {
+  const { account, wallet } = params.snapshot;
+  if (wallet.kind !== 'hardware') return false;
+  const network = await publicNetworkInfo(account.networkId, params.vault);
+  if (!params.isCurrent()) return false;
+  if (network.isTestnet) throw new PublicAccountSnapshotUnsupportedError();
+  const { cnBase58Decode, cnFastHash, encodeVarInt } =
+    await import('../../vaults/impls/dnx/utils');
+  if (!params.isCurrent()) return false;
+  const decoded = cnBase58Decode(account.address);
+  // Unlike decodeAddress(), check the complete payload and checksum before
+  // accepting the public spend/view keys embedded in a CryptoNote address.
+  const standard = encodeVarInt(185);
+  const integrated = encodeVarInt(29);
+  const subaddress = encodeVarInt(52);
+  const prefix = [standard, integrated, subaddress].find((value) =>
+    decoded.startsWith(value),
+  );
+  if (
+    !prefix ||
+    decoded.length !==
+      prefix.length + 128 + (prefix === integrated ? 16 : 0) + 8
+  )
+    return false;
+  const body = decoded.slice(0, -8);
+  const checksum = hexUtils.stripHexPrefix(cnFastHash(body)).slice(0, 8);
+  if (checksum !== decoded.slice(-8)) return false;
+  const spend = decoded.slice(prefix.length, prefix.length + 64);
+  const view = decoded.slice(prefix.length + 64, prefix.length + 128);
+  if (!validPublicKey(spend, 'ed25519') || !validPublicKey(view, 'ed25519'))
+    return false;
+  if (
+    account.xpub ||
+    account.xpubSegwit ||
+    account.relPath ||
+    Object.keys(account.addresses ?? {}).length
+  )
+    return false;
+  // Current hardware records omit both keys. A supplied key must at least
+  // agree with the embedded public spend key; it is never treated as a seed.
+  return !account.pub || account.pub.toLowerCase() === spend;
+}
+
 async function validateVariantAccount(
   params: IValidationParams,
 ): Promise<boolean> {
@@ -438,6 +483,7 @@ async function validatePublicAccountData(
   )
     return validateBtcAccount(params);
   if (account.impl === 'ada') return validateAdaAccount(params);
+  if (account.impl === 'dynex') return validateDynexAccount(params);
   if (account.type === 'variant') return validateVariantAccount(params);
 
   const networkInfo =
