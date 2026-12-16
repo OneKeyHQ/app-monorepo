@@ -256,13 +256,18 @@ function isStaleSelectionIntentError(error: unknown) {
   );
 }
 
-// saveToStorage outcomes that prove the selection is in storage. It also
-// resolves without writing, for example when a queued save finds that the
-// selection has moved on, so resolving alone proves nothing.
-const SELECTION_IN_STORAGE_OUTCOMES = new Set([
+// saveToStorage outcomes where storage has handled the selection: written
+// now, found already stored, or completed by an earlier save of the same
+// revision. These are the outcomes that mark the revision handled inside
+// saveToStorage. It also resolves without handling anything, for example when
+// a queued save finds that the selection has moved on or that storage is not
+// ready, so resolving alone proves nothing.
+const SELECTION_HANDLED_BY_STORAGE_OUTCOMES = new Set([
   EStorageSaveOutcome.NoopAlreadySaved,
   EStorageSaveOutcome.Persisted,
+  EStorageSaveOutcome.ProcessedNonpersistent,
   EStorageSaveOutcome.ReplayedSideEffects,
+  EStorageSaveOutcome.SkipCompletedRevision,
 ]);
 
 // Declares whether a raw selection write also advances updateMeta.updatedAt.
@@ -3434,11 +3439,11 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             selectedAccountUpdatedAt: get(accountSelectorUpdateMetaAtom())[num]
               ?.updatedAt,
           });
-          // The selection is in storage even if a newer request makes this
+          // Storage has the selection even if a newer request makes this
           // one resolve false right below. An older request whose write this
           // one voided relies on that.
-          if (SELECTION_IN_STORAGE_OUTCOMES.has(saveOutcome)) {
-            confirmRequest.markSaved();
+          if (SELECTION_HANDLED_BY_STORAGE_OUTCOMES.has(saveOutcome)) {
+            confirmRequest.markSettled();
           }
         }
 
@@ -3469,20 +3474,23 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             transitionId,
           });
         }
+        // A confirm settles the selection for older requests whatever its
+        // save reported: its caller goes on as confirmed.
+        confirmRequest.markSettled();
         return true;
       } catch (error) {
         // A newer selection voided this write. When that selection, or one
-        // after it, saved, resolve false like every other superseded path
-        // instead of making the caller report an error for a pick that is in
-        // storage (OK-69471). Both conditions are required. A newer request
-        // that is merely pending proves nothing: the one that voided this
-        // write can itself be superseded before it commits, and the last one
-        // can fail validation without taking the selection over, so wait for
-        // a newer save. Any other error is a real failure of the selection
-        // that is still in memory.
+        // after it, was handled by storage or confirmed, resolve false like
+        // every other superseded path instead of making the caller report an
+        // error for a pick that is settled (OK-69471). Both conditions are
+        // required. A newer request that is merely pending proves nothing:
+        // the one that voided this write can itself be superseded before it
+        // commits, and the last one can fail validation without taking the
+        // selection over, so wait for one of them to settle. Any other error
+        // is a real failure of the selection that is still in memory.
         const supersededByNewerRequest =
           isStaleSelectionIntentError(error) &&
-          (await confirmRequest.hasNewerSaved());
+          (await confirmRequest.hasNewerSettled());
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace('accountSelectResult', {
             accountKind: indexedAccount ? 'indexed' : 'others',

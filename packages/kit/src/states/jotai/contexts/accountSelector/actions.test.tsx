@@ -4962,6 +4962,96 @@ describe('useAccountSelectorActions', () => {
       });
     });
 
+    it('resolves the first press false when the second press confirms a selection the extension already has in storage', async () => {
+      // On the extension an already-stored selection is not written again:
+      // the save replays its side effects and reports that it processed the
+      // selection without persisting. The second press still confirms, so
+      // the first one has nothing left to report.
+      jest.replaceProperty(platformEnv, 'isExtension', true);
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const target = {
+        indexedAccount: { id: 'hd-1--5', walletId: 'hd-1' } as IIndexedAccount,
+        othersWalletAccount: undefined,
+        num: 0,
+      };
+
+      await act(async () => {
+        const firstPress = result.current.confirmAccountSelect(target);
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        // From here on storage already holds the selection being confirmed.
+        mockGetSelectedAccount.mockImplementation(
+          async () => store.get(selectedAccountsAtom())[0],
+        );
+        const secondPress = result.current.confirmAccountSelect(target);
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        firstSaveGate.resolve(undefined);
+        await expect(secondPress).resolves.toBe(true);
+        await expect(firstPress).resolves.toBe(false);
+      });
+
+      // The second press did not write again.
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
+    it('resolves the first press false when the second press confirms although its save was skipped', async () => {
+      // A confirm does not look at what its save reported, so a newer press
+      // can confirm on a skipped save. Its caller then closes the selector:
+      // an error from the first press would contradict that.
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: indexedAccountId,
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+
+      await act(async () => {
+        const firstPress = press('hd-1--5');
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        // The second save finds storage not ready and returns without writing.
+        store.set(accountSelectorStorageReadyAtom(), false);
+        const secondPress = press('hd-1--6');
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        firstSaveGate.resolve(undefined);
+        await expect(secondPress).resolves.toBe(true);
+        await expect(firstPress).resolves.toBe(false);
+      });
+
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+    });
+
     it('still rejects the first press when the second save is skipped as stale and the third save fails', async () => {
       // The second press voids the first save. Its own save is queued behind
       // it and, by the time it runs, a third press has moved the selection

@@ -33,19 +33,19 @@ describe('ConfirmAccountSelectRequests', () => {
   it('reports no newer save when no newer request started', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const earlier = requests.begin('home__0');
-    earlier.markSaved();
+    earlier.markSettled();
     earlier.end();
     const latest = requests.begin('home__0');
 
-    await expect(latest.hasNewerSaved()).resolves.toBe(false);
+    await expect(latest.hasNewerSettled()).resolves.toBe(false);
   });
 
   it('waits for a newer request and counts its save', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
-    const saved = first.hasNewerSaved();
-    second.markSaved();
+    const saved = first.hasNewerSettled();
+    second.markSettled();
     second.end();
 
     await expect(saved).resolves.toBe(true);
@@ -56,17 +56,17 @@ describe('ConfirmAccountSelectRequests', () => {
     // to resolve false. Its write is in storage either way.
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
-    requests.begin('home__0').markSaved();
+    requests.begin('home__0').markSettled();
 
-    await expect(first.hasNewerSaved()).resolves.toBe(true);
+    await expect(first.hasNewerSettled()).resolves.toBe(true);
   });
 
   it('counts a save by a request that started during the wait, while the one in between is still running', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     requests.begin('home__0');
-    const saved = first.hasNewerSaved();
-    requests.begin('home__0').markSaved();
+    const saved = first.hasNewerSettled();
+    requests.begin('home__0').markSettled();
 
     // The second request never ends here: the wait must not depend on it.
     await expect(
@@ -84,7 +84,7 @@ describe('ConfirmAccountSelectRequests', () => {
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
     const third = requests.begin('home__0');
-    const saved = first.hasNewerSaved();
+    const saved = first.hasNewerSettled();
     second.end();
     third.end();
 
@@ -95,13 +95,13 @@ describe('ConfirmAccountSelectRequests', () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
-    const saved = first.hasNewerSaved();
+    const saved = first.hasNewerSettled();
     const third = requests.begin('home__0');
     second.end();
     // Let the first wait observe the ended request before the third saves.
     await Promise.resolve();
     await Promise.resolve();
-    third.markSaved();
+    third.markSettled();
     third.end();
 
     await expect(saved).resolves.toBe(true);
@@ -111,9 +111,9 @@ describe('ConfirmAccountSelectRequests', () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
-    const saved = first.hasNewerSaved();
+    const saved = first.hasNewerSettled();
     const third = requests.begin('home__0');
-    third.markSaved();
+    third.markSettled();
     third.end();
     second.end();
 
@@ -123,14 +123,14 @@ describe('ConfirmAccountSelectRequests', () => {
   it('forgets saves once no request of the key is running', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const earlier = requests.begin('home__0');
-    earlier.markSaved();
+    earlier.markSettled();
     earlier.end();
     const next = requests.begin('home__0');
     const swap = requests.begin('swap__0');
-    swap.markSaved();
+    swap.markSettled();
     swap.end();
 
-    await expect(next.hasNewerSaved()).resolves.toBe(false);
+    await expect(next.hasNewerSettled()).resolves.toBe(false);
   });
 
   it('ignores saves of older requests and other keys', async () => {
@@ -138,9 +138,9 @@ describe('ConfirmAccountSelectRequests', () => {
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
     const swap = requests.begin('swap__0');
-    first.markSaved();
-    swap.markSaved();
+    first.markSettled();
+    swap.markSettled();
 
-    await expect(second.hasNewerSaved()).resolves.toBe(false);
+    await expect(second.hasNewerSettled()).resolves.toBe(false);
   });
 });
