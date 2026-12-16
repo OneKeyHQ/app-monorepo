@@ -390,10 +390,16 @@ struct MarketWidgetDataTests {
     expect(quote.price == "205.25" && quote.marketClosed == true, "A closed exchange still returns its last real quote")
     expect(quote.priceUpdatedAt != nil && quote.priceUpdatedAt! < now.addingTimeInterval(-86400),
       "The last traded price timestamp is not replaced by the fetch timestamp")
-    expect(quote.stockSparkline?.count == 96 && quote.stockSparkline?.first == 200 && quote.stockSparkline?.last == 209.59,
+    expect(quote.stockSparkline?.count == 24 && quote.stockSparkline?.first == 200 && quote.stockSparkline?.last == 209.59,
       "Stock curves are bounded while preserving their endpoints")
-    expect(quote.withFreshChart(at: now).plotPoints?.count == 96,
+    expect(quote.withFreshChart(at: now).plotPoints?.count == 24,
       "A freshly fetched weekend curve does not require eighteen hours of candles")
+    var appSynced = quote
+    appSynced.stockSparkline = (0..<96).map { 200 + Double($0) }
+    let appSyncedPoints = appSynced.withFreshChart(at: now).plotPoints
+    expect(appSyncedPoints?.count == MarketWidgetQuote.maxPlotPoints
+      && appSyncedPoints?.first?.value == 200 && appSyncedPoints?.last?.value == 295,
+      "An App-synced 96-sample stock curve is drawn within the cap with both ends")
     expect(quote.withFreshChart(at: now.addingTimeInterval(3601)).stockSparkline == nil,
       "A stock curve still expires when the client stops receiving updates")
     var wrong = payload
@@ -866,20 +872,30 @@ struct MarketWidgetDataTests {
     }
     let dayResponse = json("{\"code\":0,\"data\":{\"points\":[\(dayRows.joined(separator: ","))]}}")
     let day = try MarketWidgetService.decodeChart(dayResponse, asset: bitcoin, now: now)
-    expect(day.count == 96 && day.first?.value == 60_870.50 && day.last?.value == 61_000,
+    expect(day.count == 24 && day.first?.value == 60_870.50 && day.last?.value == 61_000,
       "Downsampling the App's 5-minute series preserves its opening price")
     let dailyQuote = MarketWidgetQuote(asset: bitcoin, price: "61222.40", change24h: "2.55402",
       fetchedAt: now, chart: day, chartFetchedAt: now, chartUsesSimpleDay: true)
     expect(dailyQuote.plotPoints?.first?.value == 60_870.50
       && dailyQuote.plotPoints?.last?.value == 61_222.40,
       "A capped five-minute response keeps the App's day series visible and pins the live price")
+    expect(dailyQuote.plotPoints?.count == MarketWidgetQuote.maxPlotPoints,
+      "Appending the live price keeps the drawn curve within the point cap")
+    let cachedRows = (0..<96).map { index in
+      MarketWidgetChartPoint(timestamp: Double(nowSeconds - (96 - index) * 300 - 300), value: index == 0 ? 60_870.50 : 61_000)
+    }
+    let cachedQuote = MarketWidgetQuote(asset: bitcoin, price: "61222.40", change24h: "2.55402",
+      fetchedAt: now, chart: cachedRows, chartFetchedAt: now, chartUsesSimpleDay: true)
+    expect(cachedQuote.plotPoints?.count == MarketWidgetQuote.maxPlotPoints
+      && cachedQuote.plotPoints?.first?.value == 60_870.50 && cachedQuote.plotPoints?.last?.value == 61_222.40,
+      "A cached 96-point curve is drawn within the cap with its opening and live prices")
     let nativeBtc = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "btc--0",
       contractAddress: "", isNative: true, symbol: "BTC", name: "Bitcoin")
     let nativeRows = (0..<199).map { "{\"t\":\(nowSeconds - 15 - (199 - $0) * 300),\"c\":\($0 == 198 ? 47_887.9 : 47_800)}" }
       + ["{\"t\":\(nowSeconds - 15),\"c\":47575.4}"]
     let nativeChart = try MarketWidgetService.decodeChart(
       json("{\"code\":0,\"data\":{\"points\":[\(nativeRows.joined(separator: ","))]}}"), asset: nativeBtc, now: now)
-    expect(nativeChart.count == 96 && nativeChart.last?.value == 47_887.9, "Decode drops open trailing buckets before downsampling")
+    expect(nativeChart.count == 24 && nativeChart.last?.value == 47_887.9, "Decode drops open trailing buckets before downsampling")
     let healed = MarketWidgetQuote(asset: nativeBtc, price: "47893", change24h: "0.05", fetchedAt: now, chart: [
       .init(timestamp: Double(nowSeconds - 615), value: 47_880),
       .init(timestamp: Double(nowSeconds - 315), value: 47_887.9),

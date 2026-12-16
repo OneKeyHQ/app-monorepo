@@ -58,12 +58,15 @@ import type { IPortfolioClaimSourceCandidate } from '../../../utils/portfolioCla
 export function sumRewardsHeaderFiat({
   ledgerRewardsFiatValue,
   positionRewardsValue,
+  borrowRewardsValue,
 }: {
   ledgerRewardsFiatValue: string | undefined;
   positionRewardsValue: number;
+  borrowRewardsValue?: string;
 }): string {
   return new BigNumber(ledgerRewardsFiatValue || '0')
     .plus(positionRewardsValue)
+    .plus(borrowRewardsValue ?? 0)
     .toFixed();
 }
 
@@ -150,7 +153,7 @@ function positionClaimMetadata(position: IEarnPortfolioPosition) {
 }
 
 /** The position as the normal asset the claim button reads its protocol, network and token off. */
-function toInvestmentAsset(
+export function toInvestmentAsset(
   position: IEarnPortfolioPosition,
 ): IEarnPortfolioAsset {
   const { earn } = position;
@@ -451,7 +454,12 @@ export function lendingMarketOf(
       return row.lending.market;
     }
   }
-  return undefined;
+  const source: IEarnPortfolioPosition & {
+    rewardMarket?: IEarnLendingMarketRef;
+  } = position.source;
+  return source.source.provider === EARN_LENDING_MARKET_SOURCE
+    ? source.rewardMarket
+    : undefined;
 }
 
 /**

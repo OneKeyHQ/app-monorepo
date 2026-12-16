@@ -170,11 +170,6 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
               </NumberSizeableText>
             </SkeletonContainer>
           </XStack>
-          <XStack flex={1} jc="flex-end" minWidth={0}>
-            <SkeletonContainer isLoading={showQuoteSkeleton}>
-              {changeBadge}
-            </SkeletonContainer>
-          </XStack>
           {bannerColumnMode === 'three' ? (
             <XStack flex={1} jc="flex-end" minWidth={0}>
               <SkeletonContainer isLoading={showQuoteSkeleton}>
@@ -196,6 +191,11 @@ const BasicMarketPerpsTokenListItem: FC<IMarketPerpsTokenListItemProps> = ({
               </SkeletonContainer>
             </XStack>
           ) : null}
+          <XStack flex={1} jc="flex-end" minWidth={0}>
+            <SkeletonContainer isLoading={showQuoteSkeleton}>
+              {changeBadge}
+            </SkeletonContainer>
+          </XStack>
         </>
       )}
     </XStack>
