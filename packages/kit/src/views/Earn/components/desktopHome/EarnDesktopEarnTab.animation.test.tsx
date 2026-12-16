@@ -157,6 +157,9 @@ jest.mock('./earnDesktopWarm', () => ({}));
 jest.mock('./useEarnDesktopSurfaces', () => ({
   useEarnDesktopSurfaces: () => ({}),
 }));
+jest.mock('./useDesktopCatalog', () => ({
+  useDesktopCatalog: () => ({ rows: [], isLoading: false, failed: false }),
+}));
 jest.mock('./useEarnPageAvailableAssets', () => ({
   useEarnStableAssetList: () => ({
     stableSymbols: new Set(['USDC']),

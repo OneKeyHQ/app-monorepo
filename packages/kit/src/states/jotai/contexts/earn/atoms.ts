@@ -120,6 +120,12 @@ export type IEarnPortfolioReadFailures = {
   scopes: string[];
 };
 
+export type IEarnPortfolioReadScope = {
+  key: string;
+  networkId: string;
+  provider: string;
+};
+
 /**
  * Phone positions page (OK-61377): the last response of every
  * (account, network, provider) scope, stored under the earn account key and
@@ -134,6 +140,8 @@ export const {
     {
       accountScope: string;
       scopes: Record<string, IEarnPortfolioPositionsResponse>;
+      /** Wide readers need every discovered scope, including outstanding ones. */
+      requestedScopes?: IEarnPortfolioReadScope[];
       failures?: IEarnPortfolioReadFailures;
     }
   >
