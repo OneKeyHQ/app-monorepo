@@ -104,6 +104,7 @@ import {
   hasIndexedTokenTransfers,
   setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainEndpointFlow,
@@ -1972,35 +1973,46 @@ function HistoryDetails() {
   const isReceived =
     heroDirections.length > 0 &&
     heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
-  // A UTXO account's own row names the address this transaction used, not the account's current receive address
-  // (OK-69498). Privacy chains name their sides by their own endpoints.
+  // A Bitcoin account's own row names the address this transaction used, not the account's current receive address
+  // (OK-69498). Only Bitcoin, where the wallet can tell its own addresses; other networks keep the account's address.
   const ownUtxoAddressRead = useMemo(
     () =>
-      vaultSettings?.isUtxo && !vaultSettings.localWallet && historyTx
+      networkUtils.isBTCNetwork(networkId) && historyTx
         ? getUtxoHistoryOwnAddress({
             decodedTx: historyTx.decodedTx,
             isReceived,
           })
         : undefined,
-    [historyTx, isReceived, vaultSettings?.isUtxo, vaultSettings?.localWallet],
+    [historyTx, isReceived, networkId],
   );
   // The history server marks which side is the account's, so an address it names is shown and copied under the
   // account's name only once the wallet's own data says it is the account's. Until then, or if it doesn't, the row
   // names the account alone. Only the address the wallet holds for the account counts as its own at a glance, never
   // one the page was opened with: a notification supplies that one.
   const walletAccountAddress = account?.address;
-  const { result: ownUtxoAddressChecked } = usePromiseResult(async () => {
-    if (!ownUtxoAddressRead || ownUtxoAddressRead === walletAccountAddress) {
-      return ownUtxoAddressRead;
-    }
-    const owned =
-      await backgroundApiProxy.serviceFreshAddress.isBtcAccountAddress({
-        accountId,
-        networkId,
-        address: ownUtxoAddressRead,
-      });
-    return owned ? ownUtxoAddressRead : null;
-  }, [ownUtxoAddressRead, walletAccountAddress, accountId, networkId]);
+  const { result: ownUtxoAddressChecked, run: recheckOwnUtxoAddress } =
+    usePromiseResult(async () => {
+      if (!ownUtxoAddressRead || ownUtxoAddressRead === walletAccountAddress) {
+        return ownUtxoAddressRead;
+      }
+      const owned =
+        await backgroundApiProxy.serviceFreshAddress.isBtcAccountAddress({
+          accountId,
+          networkId,
+          address: ownUtxoAddressRead,
+        });
+      return owned ? ownUtxoAddressRead : null;
+    }, [ownUtxoAddressRead, walletAccountAddress, accountId, networkId]);
+  // An address the wallet hadn't synced yet when the page opened is checked again once it has.
+  useEffect(() => {
+    const recheck = () => {
+      void recheckOwnUtxoAddress();
+    };
+    appEventBus.on(EAppEventBusNames.BtcFreshAddressUpdated, recheck);
+    return () => {
+      appEventBus.off(EAppEventBusNames.BtcFreshAddressUpdated, recheck);
+    };
+  }, [recheckOwnUtxoAddress]);
   const ownUtxoAddress =
     ownUtxoAddressRead &&
     ownUtxoAddressRead !== walletAccountAddress &&

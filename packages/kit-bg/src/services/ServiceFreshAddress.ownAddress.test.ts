@@ -61,12 +61,16 @@ const ACCOUNT_ID = "hd-1--m/84'/0'/0'";
 const RECEIVE_PATH = "m/84'/0'/0'/0/28";
 const CHANGE_PATH = "m/84'/0'/0'/1/3";
 const LISTED_PATH = "m/84'/0'/0'/0/5";
+const CLAIMED_PATH = "m/84'/0'/0'/0/100";
+const CUSTOM_PATH = "m/84'/0'/0'/0/7";
 
 // What the account's own xpub gives at each path.
 const DERIVED: Record<string, string> = {
   [RECEIVE_PATH]: 'bc1q-receive-28',
   [CHANGE_PATH]: 'bc1q-change-3',
   [LISTED_PATH]: 'bc1q-receive-5',
+  [CLAIMED_PATH]: 'bc1q-claimed-100',
+  [CUSTOM_PATH]: 'bc1q-receive-7',
 };
 
 function freshAddress(
@@ -83,9 +87,15 @@ function freshAddress(
 function createService() {
   const dbAccount = {
     id: ACCOUNT_ID,
+    path: "m/84'/0'/0'",
     address: 'bc1q-receive-0',
     xpub: 'zpub-account',
-  } as IDBUtxoAccount;
+    addresses: { '0/0': 'bc1q-receive-0' },
+    // A path kept with the wrong address never counts.
+    customAddresses: { '0/7': 'bc1q-not-derived' },
+    // Claimed off-gap addresses live on the account, not in the fresh lists (Copilot review on #15268).
+    findAddresses: { '0/100': 'bc1q-claimed-100' },
+  } as unknown as IDBUtxoAccount;
   return new ServiceFreshAddress({
     backgroundApi: {
       serviceAccount: { getDBAccount: jest.fn(async () => dbAccount) },
@@ -149,6 +159,14 @@ describe('ServiceFreshAddress.isBtcAccountAddress', () => {
 
   it('rejects an address listed under a path that derives to another address (review on #15268)', async () => {
     await expect(isAccountAddress('bc1q-attacker')).resolves.toBe(false);
+    await expect(isAccountAddress('bc1q-not-derived')).resolves.toBe(false);
+  });
+
+  it('accepts a claimed off-gap address that its path derives to', async () => {
+    await expect(isAccountAddress('bc1q-claimed-100')).resolves.toBe(true);
+    expect(mockDeriveAddressesByPaths.mock.calls.map(([p]) => p.paths)).toEqual(
+      [[CLAIMED_PATH]],
+    );
   });
 
   it('rejects an address the wallet does not keep, without deriving', async () => {
