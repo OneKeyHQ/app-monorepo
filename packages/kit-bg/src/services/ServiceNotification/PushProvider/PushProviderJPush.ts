@@ -36,10 +36,8 @@ export class PushProviderJPush extends PushProviderBase {
 
   private async refreshCountryCodeOverride() {
     // Older binaries accept a persistent country but ignore attempts to clear it.
-    const core: typeof JCore & { supportsCountryCodeReset?: () => boolean } =
-      JCore;
     try {
-      if (!core?.supportsCountryCodeReset?.()) {
+      if (!JCore?.supportsCountryCodeReset?.()) {
         return;
       }
       // JCore owns the saved override. Refresh for the next login without
@@ -51,7 +49,7 @@ export class PushProviderJPush extends PushProviderBase {
       }
       const code = value?.trim() ?? '';
       if (!code || /^[a-zA-Z]{2}$/.test(code)) {
-        core.setCountryCode({ code: code.toLowerCase() });
+        JCore.setCountryCode({ code: code.toLowerCase() });
       }
     } catch {
       defaultLogger.notification.jpush.consoleError(
