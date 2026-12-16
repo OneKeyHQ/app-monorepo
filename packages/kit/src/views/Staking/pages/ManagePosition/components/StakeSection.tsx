@@ -53,6 +53,7 @@ import {
   refreshEarnFunding,
   useEarnFunding,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingRegistry';
+import { createEarnRpcReader } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingTxReaders';
 import {
   readPayWithPickerAccountAddress,
   readPayWithPickerNetwork,
@@ -2400,7 +2401,7 @@ const StakeSectionContent = ({
             } else if (
               isSparkFunding &&
               !(await canFundSparkVault({
-                networkId,
+                readRpc: createEarnRpcReader(networkId),
                 vault: protocolInfo?.vault,
                 owner: destinationAccountAddress,
                 amount,

@@ -4,8 +4,8 @@ import type { IBorrowApproveTarget } from '@onekeyhq/kit/src/views/Borrow/compon
 import {
   EVM_ADDRESS,
   EVM_WORD,
-  createEarnRpcReader,
-} from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingTxReaders';
+} from '@onekeyhq/shared/src/utils/earnSwapRecovery';
+import type { IEarnRpcRead } from '@onekeyhq/shared/src/utils/earnSwapRecovery';
 import { EApproveType } from '@onekeyhq/shared/types/staking';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
@@ -38,13 +38,13 @@ export function resolveStakeInitialAllowanceTarget({
 // Spark's balance check runs before maxDeposit. Until the swap settles, the
 // vault limit must be checked for the destination owner in atomic asset units.
 export async function canFundSparkVault({
-  networkId,
+  readRpc,
   vault,
   owner,
   amount,
   decimals,
 }: {
-  networkId: string;
+  readRpc: IEarnRpcRead;
   vault?: string;
   owner?: string;
   amount: string;
@@ -67,7 +67,7 @@ export async function canFundSparkVault({
   const contract = new Interface([
     'function maxDeposit(address) view returns (uint256)',
   ]);
-  const result = await createEarnRpcReader(networkId)('eth_call', [
+  const result = await readRpc('eth_call', [
     { to: vault, data: contract.encodeFunctionData('maxDeposit', [owner]) },
     'latest',
   ]);
