@@ -11,6 +11,9 @@ module.exports = async () => {
     // https://jestjs.io/docs/configuration#maxconcurrency-number
     maxConcurrency: 1,
     maxWorkers: 1,
+    // Recycle workers after heavy suites so V8 coverage + module graphs do not
+    // accumulate indefinitely across long sharded CI runs on 16 GB runners.
+    workerIdleMemoryLimit: '1536MB',
     // @swc/jest, react-native, jest-expo, jest-expo/web,
     preset: 'jest-expo/web', // require *.web.ts, do not require *.native.ts
     coverageProvider: 'v8',
