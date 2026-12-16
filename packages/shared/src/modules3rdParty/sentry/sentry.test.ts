@@ -1260,16 +1260,121 @@ describe('buildBasicOptions', () => {
         expect(sanitizeRequestUrls(urls)).toEqual(urls);
       });
 
-      test('leaves breadcrumbs that are not requests as they are', () => {
+      test.each(['xhr', 'fetch', 'electron.net'])(
+        'drops the query of %s breadcrumbs recorded without a type',
+        (category) => {
+          const options = buildBasicOptions({ onError: jest.fn() });
+          const breadcrumb = (url: string) => ({
+            category,
+            data: { method: 'GET', url, status_code: 200 },
+          });
+
+          const result = callBeforeSend(options, {
+            breadcrumbs: [
+              breadcrumb(
+                '/utility/v2/market/search?Query=abandon%20ability#top',
+              ),
+            ],
+          });
+
+          expect(result.breadcrumbs).toEqual([
+            breadcrumb('/utility/v2/market/search'),
+          ]);
+        },
+      );
+    });
+
+    describe('web page URLs in other breadcrumbs keep only their origin and path', () => {
+      // A placeholder transaction ID: the public secp256k1 test key 1.
+      const TEST_TXID = `${'0'.repeat(63)}1`;
+      // On desktop, Discovery pages are <webview> guests, and the Electron
+      // breadcrumbs of their events carry the page URL.
+      const discoveryPageBreadcrumb = (url: string) => ({
+        type: 'ui',
+        category: 'electron',
+        message: 'renderer.dom-ready',
+        data: { id: 7, url },
+      });
+
+      test.each([
+        [
+          'a transaction ID',
+          `https://www.f2pool.com/user/tx-acc?query=${TEST_TXID}`,
+          'https://www.f2pool.com/user/tx-acc',
+        ],
+        [
+          'the text typed into the help center search',
+          `https://help.onekey.so/?q=${encodeURIComponent(TEST_MNEMONIC_12)}`,
+          'https://help.onekey.so/',
+        ],
+      ])('drops %s from a Discovery page', (_name, url, recorded) => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+
+        const result = callBeforeSend(options, {
+          breadcrumbs: [discoveryPageBreadcrumb(url)],
+        });
+
+        expect(result.breadcrumbs).toEqual([discoveryPageBreadcrumb(recorded)]);
+      });
+
+      test('drops the query of web pages in from and to', () => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+
+        const result = callBeforeSend(options, {
+          breadcrumbs: [
+            {
+              category: 'navigation',
+              data: {
+                from: 'https://app.onekey.so/swap?accountAddress=bc1qexample',
+                to: `https://www.google.com/search?q=${encodeURIComponent(
+                  TEST_MNEMONIC_12,
+                )}`,
+              },
+            },
+          ],
+        });
+
+        expect(result.breadcrumbs).toEqual([
+          {
+            category: 'navigation',
+            data: {
+              from: 'https://app.onekey.so/swap',
+              to: 'https://www.google.com/search',
+            },
+          },
+        ]);
+      });
+
+      test("leaves the app's own pages and other breadcrumbs as they are", () => {
         const options = buildBasicOptions({ onError: jest.fn() });
         const breadcrumbs = [
-          { category: 'navigation', data: { from: '/market', to: '/perps' } },
+          {
+            category: 'navigation',
+            data: { from: '/market?tab=watchlist', to: '/perps' },
+          },
+          {
+            category: 'navigation',
+            data: { from: 'Home', to: 'MarketDetail' },
+          },
+          {
+            category: 'navigation',
+            data: {
+              from: 'chrome-extension://abcdefghijklmnop/ui-expand-tab.html#/market?tab=watchlist',
+              to: 'chrome-extension://abcdefghijklmnop/ui-expand-tab.html#/perps',
+            },
+          },
           { category: 'ui.click', message: 'button' },
           {
             type: 'ui',
             category: 'electron',
             message: 'browser-window.focus',
-            data: { url: 'app://-/index.html#/market?tab=watchlist' },
+            data: { id: 1, url: 'app:///index.html#/market?tab=watchlist' },
+          },
+          {
+            type: 'ui',
+            category: 'electron',
+            message: 'renderer.dom-ready',
+            data: { id: 2, url: 'file:///opt/OneKey/index.html?render=tray' },
           },
         ];
 

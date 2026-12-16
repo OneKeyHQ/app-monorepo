@@ -206,14 +206,23 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
   };
 };
 
-// Request breadcrumbs keep the request URL. Its query can hold what the user
-// typed into a search field (a pasted recovery phrase or private key) or a
-// wallet address and xpub, and finer rules for single parameters kept missing
-// another encoding or scheme. As in the request log, the URL keeps only its
-// origin and path: never its query, fragment, user name or password.
+// Request breadcrumbs keep the request URL, and other breadcrumbs can keep the
+// address of a web page, such as a page opened in the desktop Discovery
+// browser. Its query can hold what the user typed into a search field (a
+// pasted recovery phrase or private key), a wallet address and xpub or a
+// transaction ID, and finer rules for single parameters kept missing another
+// encoding or scheme. As in the request log, such a URL keeps only its origin
+// and path: never its query, fragment, user name or password. The app's own
+// pages (app:///, file:, extension pages and relative routes) stay as they are.
 const REQUEST_BREADCRUMB_CATEGORIES = new Set(['xhr', 'fetch', 'electron.net']);
+const BREADCRUMB_URL_FIELDS = ['url', 'from', 'to'] as const;
 
-export const sanitizeRequestBreadcrumbUrl = <
+const isAbsoluteHttpUrl = (value: string) => {
+  const protocol = uriUtils.safeParseURL(value)?.protocol;
+  return protocol === 'http:' || protocol === 'https:';
+};
+
+export const sanitizeBreadcrumbUrls = <
   T extends {
     type?: string;
     category?: string;
@@ -222,18 +231,27 @@ export const sanitizeRequestBreadcrumbUrl = <
 >(
   breadcrumb: T,
 ): T => {
-  const url = breadcrumb.data?.url;
-  if (
-    typeof url !== 'string' ||
-    (breadcrumb.type !== 'http' &&
-      !REQUEST_BREADCRUMB_CATEGORIES.has(breadcrumb.category ?? ''))
-  ) {
+  const { data } = breadcrumb;
+  if (!data) {
     return breadcrumb;
   }
-  const sanitizedUrl = uriUtils.sanitizeUrlForRequestLog(url);
-  return sanitizedUrl === url
-    ? breadcrumb
-    : { ...breadcrumb, data: { ...breadcrumb.data, url: sanitizedUrl } };
+  const isRequest =
+    breadcrumb.type === 'http' ||
+    REQUEST_BREADCRUMB_CATEGORIES.has(breadcrumb.category ?? '');
+  let sanitizedData: Record<string, unknown> | undefined;
+  for (const field of BREADCRUMB_URL_FIELDS) {
+    const value = data[field];
+    if (
+      typeof value === 'string' &&
+      ((isRequest && field === 'url') || isAbsoluteHttpUrl(value))
+    ) {
+      const sanitizedValue = uriUtils.sanitizeUrlForRequestLog(value);
+      if (sanitizedValue !== value) {
+        sanitizedData = { ...(sanitizedData ?? data), [field]: sanitizedValue };
+      }
+    }
+  }
+  return sanitizedData ? { ...breadcrumb, data: sanitizedData } : breadcrumb;
 };
 
 export type ISentrySanitizationErrorHandler = (
@@ -558,7 +576,7 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
     event.breadcrumbs = event.breadcrumbs
       // Filter out duplicate error messages
       .filter((e) => e.category !== 'sentry.event' && e.level !== 'error')
-      .map(sanitizeRequestBreadcrumbUrl);
+      .map(sanitizeBreadcrumbUrls);
   }
   return event;
 };

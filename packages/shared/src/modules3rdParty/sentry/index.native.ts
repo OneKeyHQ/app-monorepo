@@ -20,8 +20,8 @@ import platformEnv from '../../platformEnv';
 
 import {
   buildBasicOptions,
+  sanitizeBreadcrumbUrls,
   sanitizeNavigationBreadcrumbsForLocalLog,
-  sanitizeRequestBreadcrumbUrl,
   sanitizeSentryEvent,
 } from './basicOptions';
 
@@ -173,7 +173,7 @@ export const initSentry = () => {
     beforeSend: nativeBeforeSend,
     // Each recorded breadcrumb is copied to the native SDK, and the crash
     // reports it sends do not pass through beforeSend.
-    beforeBreadcrumb: sanitizeRequestBreadcrumbUrl,
+    beforeBreadcrumb: sanitizeBreadcrumbUrls,
   };
   init({
     dsn: process.env.SENTRY_DSN_REACT_NATIVE || '',
