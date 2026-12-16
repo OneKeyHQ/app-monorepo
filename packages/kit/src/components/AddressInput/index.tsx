@@ -597,6 +597,7 @@ export function AddressInput(props: IAddressInputProps) {
     } else {
       const translationId = getAddressValidateTranslationId(
         queryResult.validStatus,
+        networkId,
       );
       onChange?.({
         ...nextValue,
@@ -609,7 +610,7 @@ export function AddressInput(props: IAddressInputProps) {
         },
       });
     }
-  }, [queryResult, intl, clearErrors, setError, name, onChange]);
+  }, [queryResult, intl, clearErrors, setError, name, networkId, onChange]);
 
   const handleClear = useCallback(() => {
     onChangeText({ text: '', inputType: EInputAddressChangeType.Manual });

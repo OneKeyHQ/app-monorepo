@@ -12,6 +12,10 @@ import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { parseRPCResponse } from '@onekeyhq/shared/src/request/utils';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { mergeCexSupportedInfo } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { parseTronAccountResources } from '@onekeyhq/shared/src/utils/tronResourceUtils';
@@ -567,6 +571,15 @@ class ServiceAccountProfile extends ServiceBase {
     const result: IAddressQueryResult = {
       input: rawAddress,
     };
+
+    // Stop unsupported Lightning inputs before server validation or name resolution.
+    if (
+      !skipValidateAddress &&
+      networkUtils.isLightningNetworkByNetworkId(networkId) &&
+      !getLightningInvoiceNetwork(normalizeLightningInput(address))
+    ) {
+      return { ...result, validStatus: 'invalid' };
+    }
 
     // Start the combined local/server check before address normalization so a local WASM load cannot delay the server round trip.
     const validation =
