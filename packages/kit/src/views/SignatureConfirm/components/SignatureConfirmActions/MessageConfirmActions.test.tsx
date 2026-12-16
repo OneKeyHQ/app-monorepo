@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
 
+import type { PropsWithChildren } from 'react';
+
 import { act, cleanup, render } from '@testing-library/react';
 
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
@@ -7,7 +9,17 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import MessageConfirmActions from './MessageConfirmActions';
 
 const mockFooterActions = jest.fn();
-const mockSignMessage = jest.fn(async (_params: unknown) => '0xsigned');
+const mockAddItemFromSignMessage = jest
+  .fn<Promise<void>, [unknown]>()
+  .mockResolvedValue(undefined);
+const mockResolve = jest.fn();
+const mockSignMessage = jest.fn(async (_params: unknown) => ({
+  signature: '0xsigned',
+  history: {
+    message: '0x00',
+    signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+  },
+}));
 let mockIsAccepted = false;
 // The new page's footer: nothing to wait for, nothing found.
 const mockGuardReady = {
@@ -29,11 +41,10 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => {
-  const { Fragment } = jest.requireActual<typeof import('react')>('react');
   return {
     Checkbox: () => null,
     Page: {
-      Footer: Fragment,
+      Footer: ({ children }: PropsWithChildren) => <>{children}</>,
       FooterActions: (props: unknown) => {
         mockFooterActions(props);
         return null;
@@ -48,8 +59,13 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceSend: { signMessage: (params: unknown) => mockSignMessage(params) },
-    serviceSignature: { addItemFromSignMessage: jest.fn() },
+    serviceSend: {
+      signMessageWithHistory: (params: unknown) => mockSignMessage(params),
+    },
+    serviceSignature: {
+      addItemFromSignMessage: (params: unknown) =>
+        mockAddItemFromSignMessage(params),
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
@@ -61,7 +77,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useDappApproveAction', () => ({
   __esModule: true,
-  default: () => ({ resolve: jest.fn(), reject: jest.fn() }),
+  default: () => ({ resolve: mockResolve, reject: jest.fn() }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({ result: undefined }),
@@ -151,6 +167,13 @@ describe('MessageConfirmActions on the new page', () => {
   it('signs once the check has ended with nothing to accept', async () => {
     await confirm({});
     expect(mockSignMessage).toHaveBeenCalledTimes(1);
+    expect(mockResolve).toHaveBeenCalledWith({ result: '0xsigned' });
+    expect(mockAddItemFromSignMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: '0x00',
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+      }),
+    );
   });
 
   it.each([

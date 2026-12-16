@@ -1,6 +1,14 @@
 /* cspell:ignore Infini */
 import BigNumber from 'bignumber.js';
-import { cloneDeep, isEqual, isNil, isNumber, max, uniqBy } from 'lodash';
+import {
+  clone,
+  cloneDeep,
+  isEqual,
+  isNil,
+  isNumber,
+  max,
+  uniqBy,
+} from 'lodash';
 import pLimit from 'p-limit';
 import pRetry from 'p-retry';
 
@@ -98,6 +106,7 @@ import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/p
 import type { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 import type { IParseTransactionResp } from '@onekeyhq/shared/types/signatureConfirm';
+import type { ISignedMessageContext } from '@onekeyhq/shared/types/signatureRecord';
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 import {
   EDecodedTxActionType,
@@ -144,6 +153,13 @@ import type {
 
 type IBatchSignedTx = ISignedTxPro & {
   primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction;
+};
+
+type ISendSignMessageParams = {
+  unsignedMessage?: IUnsignedMessage;
+  networkId: string;
+  accountId: string;
+  useNonBlockingKdf?: boolean;
 };
 
 // A tx that batchSignAndSendTransaction broadcast under a sentTxsTrackingId.
@@ -4109,17 +4125,47 @@ class ServiceSend extends ServiceBase {
 
   @backgroundMethod()
   @toastIfError()
-  async signMessage({
-    unsignedMessage,
-    networkId,
-    accountId,
-    useNonBlockingKdf,
-  }: {
-    unsignedMessage?: IUnsignedMessage;
-    networkId: string;
-    accountId: string;
-    useNonBlockingKdf?: boolean;
-  }) {
+  async signMessage(params: ISendSignMessageParams) {
+    return this.signMessageInternal(params);
+  }
+
+  @backgroundMethod()
+  @toastIfError()
+  async signMessageWithHistory(
+    params: ISendSignMessageParams & { unsignedMessage: IUnsignedMessage },
+  ) {
+    const { unsignedMessage, networkId } = params;
+    // Validation in the signer can rewrite the request. Keep the same original
+    // text in history whether the caller shares this JS heap or uses the bridge.
+    const original: unknown = unsignedMessage.message;
+    const message =
+      typeof original === 'string' ? original : JSON.stringify(original);
+    const signingContext: ISignedMessageContext = {
+      method: unsignedMessage.type,
+    };
+    const signature = await this.signMessageInternal(
+      {
+        ...params,
+        // Object-form typed data also has its message property replaced by cleanup.
+        unsignedMessage: {
+          ...unsignedMessage,
+          message: clone(unsignedMessage.message),
+        },
+      },
+      networkUtils.isEvmNetwork({ networkId }) ? signingContext : undefined,
+    );
+    return { signature, history: { message, signingContext } };
+  }
+
+  private async signMessageInternal(
+    {
+      unsignedMessage,
+      networkId,
+      accountId,
+      useNonBlockingKdf,
+    }: ISendSignMessageParams,
+    signingContext?: ISignedMessageContext,
+  ) {
     assertAccountCanSign(accountId);
     if (
       networkUtils.isBTCNetwork(networkId) &&
@@ -4164,6 +4210,11 @@ class ServiceSend extends ServiceBase {
             password,
             deviceParams,
             ...kdfParams,
+            ...(signingContext && {
+              onSpaceSwapMessageSigned: (message: string) => {
+                signingContext.spaceSwapSignedMessage = message;
+              },
+            }),
           });
           return _signedMessage;
         },

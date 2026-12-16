@@ -145,6 +145,7 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
       kdfBackend,
       enablePbkdf2Cache,
       addressEncoding,
+      onSpaceSwapMessageSigned,
     } = params;
     const account = await this.vault.getAccount();
 
@@ -164,6 +165,7 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
           credentials,
           ...kdfParams,
           addressEncoding,
+          onSpaceSwapMessageSigned,
         }),
       ),
     );

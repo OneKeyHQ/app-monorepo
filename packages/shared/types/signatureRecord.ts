@@ -16,12 +16,19 @@ export type IBaseCreatedAt = {
 
 export type IBaseSignedMessageContentType = 'text' | 'json';
 
+export type ISignedMessageContext = {
+  method: string;
+  // Present only when the software signer successfully signed the SpaceSwap correction.
+  spaceSwapSignedMessage?: string;
+};
+
 export type IBaseSignedMessage = {
   networkId: string;
   title: string;
   address: string;
   contentType: IBaseSignedMessageContentType;
   message: string;
+  signingContext?: ISignedMessageContext;
 };
 
 export type ICreateSignedMessageParams = IBaseSignedMessage;

@@ -208,11 +208,12 @@ function SignMessageModal() {
       }
 
       try {
-        const result = await backgroundApiProxy.serviceSend.signMessage({
-          unsignedMessage,
-          networkId,
-          accountId,
-        });
+        const { signature: result, history } =
+          await backgroundApiProxy.serviceSend.signMessageWithHistory({
+            unsignedMessage,
+            networkId,
+            accountId,
+          });
         void dappApprove.resolve({
           result,
         });
@@ -220,7 +221,7 @@ function SignMessageModal() {
           await backgroundApiProxy.serviceSignature.addItemFromSignMessage({
             networkId,
             accountId,
-            message: unsignedMessage.message,
+            ...history,
             sourceInfo: $sourceInfo,
           });
         } catch {

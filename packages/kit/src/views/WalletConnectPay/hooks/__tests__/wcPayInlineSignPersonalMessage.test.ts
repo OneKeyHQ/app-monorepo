@@ -52,7 +52,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getAccountAddressForApi: jest.fn(),
     },
     serviceSend: {
-      signMessage: jest.fn(),
+      signMessageWithHistory: jest.fn(),
     },
     serviceSignature: {
       addItemFromSignMessage: jest.fn(),
@@ -125,7 +125,13 @@ describe('wcPayInlineSignPersonalMessage', () => {
     api.serviceAccount.getAccountAddressForApi.mockResolvedValue(
       ACCOUNT_ADDRESS,
     );
-    api.serviceSend.signMessage.mockResolvedValue(SIGNATURE);
+    api.serviceSend.signMessageWithHistory.mockResolvedValue({
+      signature: SIGNATURE,
+      history: {
+        message: MESSAGE,
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+      },
+    });
     api.serviceSignature.addItemFromSignMessage.mockResolvedValue(undefined);
   });
 
@@ -137,7 +143,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
     const result = await wcPayInlineSignPersonalMessage(baseParams);
 
     expect(result).toEqual({ status: 'ok', signature: SIGNATURE });
-    expect(api.serviceSend.signMessage).toHaveBeenCalledWith({
+    expect(api.serviceSend.signMessageWithHistory).toHaveBeenCalledWith({
       networkId: NETWORK_ID,
       accountId: ACCOUNT_ID,
       unsignedMessage: {
@@ -155,6 +161,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
         networkId: NETWORK_ID,
         accountId: ACCOUNT_ID,
         message: MESSAGE,
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
         sourceInfo,
       }),
     );
@@ -166,7 +173,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
     await expect(wcPayInlineSignPersonalMessage(baseParams)).resolves.toEqual({
       status: 'abort',
     });
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
     expect(onPhase).not.toHaveBeenCalled();
   });
 
@@ -177,7 +184,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
         option: buildOption(`eip155:8453:${OTHER_ADDRESS}`),
       }),
     ).rejects.toThrow(GENERIC_ABORT_MESSAGE);
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
     expect(
       consoleErrorSpy.mock.calls
         .map((args: unknown[]) => args.map((arg) => String(arg)).join(' '))
@@ -194,7 +201,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
         accountAddress: OTHER_ADDRESS,
       }),
     ).rejects.toThrow(GENERIC_ABORT_MESSAGE);
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('refuses to sign when the signing key resolves to a third address', async () => {
@@ -203,7 +210,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
     await expect(wcPayInlineSignPersonalMessage(baseParams)).rejects.toThrow(
       GENERIC_ABORT_MESSAGE,
     );
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('falls back when the signing account cannot be resolved', async () => {
@@ -215,7 +222,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
       status: 'fallback',
       reason: 'no account',
     });
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('accepts an order and payload address that differ only in case', async () => {
@@ -226,11 +233,11 @@ describe('wcPayInlineSignPersonalMessage', () => {
         option: buildOption(`eip155:8453:${ACCOUNT_ADDRESS.toLowerCase()}`),
       }),
     ).resolves.toEqual({ status: 'ok', signature: SIGNATURE });
-    expect(api.serviceSend.signMessage).toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).toHaveBeenCalled();
   });
 
   it('turns a dismissed password prompt into a user cancellation', async () => {
-    api.serviceSend.signMessage.mockRejectedValueOnce(
+    api.serviceSend.signMessageWithHistory.mockRejectedValueOnce(
       new PasswordPromptDialogCancel(),
     );
 
@@ -240,7 +247,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
   });
 
   it('turns a hardware cancel code into a user cancellation', async () => {
-    api.serviceSend.signMessage.mockRejectedValueOnce({
+    api.serviceSend.signMessageWithHistory.mockRejectedValueOnce({
       $isHardwareError: true,
       payload: { code: HardwareErrorCode.ActionCancelled },
     });
@@ -252,7 +259,7 @@ describe('wcPayInlineSignPersonalMessage', () => {
 
   it('rethrows any other signing failure untouched', async () => {
     const boom = new Error('device exploded');
-    api.serviceSend.signMessage.mockRejectedValueOnce(boom);
+    api.serviceSend.signMessageWithHistory.mockRejectedValueOnce(boom);
 
     await expect(wcPayInlineSignPersonalMessage(baseParams)).rejects.toBe(boom);
   });
@@ -291,7 +298,13 @@ describe('wcPayInlineSignPersonalMessage display dwell', () => {
     api.serviceAccount.getAccountAddressForApi.mockResolvedValue(
       ACCOUNT_ADDRESS,
     );
-    api.serviceSend.signMessage.mockResolvedValue(SIGNATURE);
+    api.serviceSend.signMessageWithHistory.mockResolvedValue({
+      signature: SIGNATURE,
+      history: {
+        message: MESSAGE,
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+      },
+    });
     api.serviceSignature.addItemFromSignMessage.mockResolvedValue(undefined);
     timerUtils.wait.mockResolvedValue(undefined);
   });
@@ -305,7 +318,7 @@ describe('wcPayInlineSignPersonalMessage display dwell', () => {
     // dwell strictly precedes the signature request — display-before-sign
     // is this leg's whole consent contract
     expect(timerUtils.wait.mock.invocationCallOrder[0]).toBeLessThan(
-      api.serviceSend.signMessage.mock.invocationCallOrder[0],
+      api.serviceSend.signMessageWithHistory.mock.invocationCallOrder[0],
     );
   });
 
@@ -319,6 +332,6 @@ describe('wcPayInlineSignPersonalMessage display dwell', () => {
     await expect(
       wcPayInlineSignPersonalMessage(baseParams),
     ).rejects.toBeInstanceOf(WcPayUserCancelledError);
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 });

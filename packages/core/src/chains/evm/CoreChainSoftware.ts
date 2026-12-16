@@ -169,6 +169,12 @@ export default class CoreChainSoftware extends CoreChainApiBase {
     const result = ethUtil.addHexPrefix(
       Buffer.concat([sig, Buffer.from([recId + 27])]).toString('hex'),
     );
+    if (
+      typeof finalMessage === 'string' &&
+      finalMessage !== unsignedMsg.message
+    ) {
+      payload.onSpaceSwapMessageSigned?.(finalMessage);
+    }
     return result;
   }
 

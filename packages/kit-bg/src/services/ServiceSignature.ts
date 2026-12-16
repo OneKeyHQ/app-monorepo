@@ -26,6 +26,51 @@ import { ELocalDBStoreNames } from '../dbs/local/localDBStoreNames';
 
 import ServiceBase from './ServiceBase';
 
+import type { IDBSignedMessage } from '../dbs/local/types';
+
+type ISignMessageHistoryParams = Pick<
+  ICreateSignedMessageParams,
+  'networkId' | 'message' | 'signingContext'
+> & {
+  accountId: string;
+  sourceInfo?: IDappSourceInfo;
+};
+
+const SIGNED_MESSAGE_CONTEXT_VERSION = 1;
+
+function readSignedMessageContentType(
+  contentType: string,
+): Pick<ISignedMessage, 'contentType' | 'signingContext'> {
+  if (contentType === 'json' || contentType === 'text') {
+    return { contentType };
+  }
+  try {
+    const value: unknown = JSON.parse(contentType);
+    if (Array.isArray(value)) {
+      const [version, type, method, spaceSwapSignedMessage] =
+        value as unknown[];
+      if (
+        version === SIGNED_MESSAGE_CONTEXT_VERSION &&
+        (type === 'json' || type === 'text') &&
+        typeof method === 'string'
+      ) {
+        return {
+          contentType: type,
+          signingContext: {
+            method,
+            ...(typeof spaceSwapSignedMessage === 'string' && {
+              spaceSwapSignedMessage,
+            }),
+          },
+        };
+      }
+    }
+  } catch {
+    // Unrecognized records can still show and copy the original message.
+  }
+  return { contentType: 'text' };
+}
+
 @backgroundClass()
 class ServiceSignature extends ServiceBase {
   private debouncedAddConnectedSite:
@@ -38,12 +83,24 @@ class ServiceSignature extends ServiceBase {
 
   @backgroundMethod()
   public async addSignedMessage(params: ICreateSignedMessageParams) {
+    const { signingContext, ...record } = params;
     try {
-      await localDb.addSignedMessage(params);
+      // Version the existing string slot. The message column stays verbatim.
+      await localDb.addSignedMessage({
+        ...record,
+        contentType: signingContext
+          ? JSON.stringify([
+              SIGNED_MESSAGE_CONTEXT_VERSION,
+              record.contentType,
+              signingContext.method,
+              signingContext.spaceSwapSignedMessage,
+            ])
+          : record.contentType,
+      });
     } catch (e) {
       const errMsg = (e as Error).message;
       defaultLogger.signatureRecord.normal.failToCreateSignedMessage({
-        params,
+        params: record,
         error: errMsg,
       });
       console.error(errMsg);
@@ -63,15 +120,18 @@ class ServiceSignature extends ServiceBase {
       name: ELocalDBStoreNames.SignedMessage,
       ...limitOffset,
     });
-    const promises = records.map(async (item) => {
-      const network = await this.backgroundApi.serviceNetwork.getNetwork({
-        networkId: item.networkId,
-      });
-      return {
-        ...item,
-        network,
-      };
-    });
+    const promises = records.map(
+      async ({ contentType, ...item }: IDBSignedMessage) => {
+        const network = await this.backgroundApi.serviceNetwork.getNetwork({
+          networkId: item.networkId,
+        });
+        return {
+          ...item,
+          ...readSignedMessageContentType(contentType),
+          network,
+        };
+      },
+    );
     let items = await Promise.all(promises);
     if (isSearch) {
       items = items
@@ -430,13 +490,8 @@ class ServiceSignature extends ServiceBase {
     }
   }
 
-  private async addSignMessageFromDapp(data: {
-    networkId: string;
-    accountId: string;
-    message: string;
-    sourceInfo?: IDappSourceInfo;
-  }) {
-    const { sourceInfo, networkId, accountId, message } = data;
+  private async addSignMessageFromDapp(data: ISignMessageHistoryParams) {
+    const { sourceInfo, networkId, accountId, message, signingContext } = data;
     const title = sourceInfo?.origin
       ? uriUtils.getHostNameFromUrl({ url: sourceInfo?.origin })
       : 'OneKey Wallet';
@@ -459,16 +514,12 @@ class ServiceSignature extends ServiceBase {
       title,
       message,
       contentType: getContentType(message),
+      signingContext,
     });
   }
 
   @backgroundMethod()
-  async addItemFromSignMessage(data: {
-    networkId: string;
-    accountId: string;
-    message: string;
-    sourceInfo?: IDappSourceInfo;
-  }) {
+  async addItemFromSignMessage(data: ISignMessageHistoryParams) {
     try {
       await this.addSignMessageFromDapp(data);
     } catch (e) {

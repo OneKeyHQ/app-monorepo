@@ -258,11 +258,12 @@ function MessageConfirmActions(props: IProps) {
       }
 
       try {
-        const result = await backgroundApiProxy.serviceSend.signMessage({
-          unsignedMessage,
-          networkId,
-          accountId,
-        });
+        const { signature: result, history } =
+          await backgroundApiProxy.serviceSend.signMessageWithHistory({
+            unsignedMessage,
+            networkId,
+            accountId,
+          });
 
         // Bind referral code BEFORE resolving dappApprove
         // This ensures the referral binding completes before the window closes
@@ -287,7 +288,7 @@ function MessageConfirmActions(props: IProps) {
           await backgroundApiProxy.serviceSignature.addItemFromSignMessage({
             networkId,
             accountId,
-            message: unsignedMessage.message,
+            ...history,
             sourceInfo,
           });
         } catch {

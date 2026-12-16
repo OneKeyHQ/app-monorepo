@@ -172,7 +172,6 @@ import type {
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 import type {
   ICreateConnectedSiteParams,
-  ICreateSignedMessageParams,
   ICreateSignedTransactionParams,
 } from '@onekeyhq/shared/types/signatureRecord';
 
@@ -310,6 +309,7 @@ import type {
   ILocalDBRecordUpdater,
   ILocalDBTransaction,
   ILocalDBTxGetRecordByIdResult,
+  IStoredSignedMessage,
   ITrezorThpCredential,
 } from './types';
 import type { IVerifiedDeviceIdentity } from './verifiedDeviceIdentity';
@@ -16004,7 +16004,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
   // #region ---------------------------------------------- signature record
 
-  async addSignedMessage(params: ICreateSignedMessageParams) {
+  async addSignedMessage(params: IStoredSignedMessage) {
     const ctx = await this.getContext();
     await this.withTransaction(EIndexedDBBucketNames.archive, async (tx) => {
       await this.txAddRecords({

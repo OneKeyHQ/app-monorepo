@@ -1031,6 +1031,7 @@ export interface ISignMessageParams extends IPbkdf2KdfParams {
   messages: IUnsignedMessage[];
   password: string;
   deviceParams: IDeviceSharedCallParams | undefined;
+  onSpaceSwapMessageSigned?: (message: string) => void;
   chainExtraParams?: IPrepareHDOrHWAccountChainExtraParams;
 
   // addressEncoding other derive address

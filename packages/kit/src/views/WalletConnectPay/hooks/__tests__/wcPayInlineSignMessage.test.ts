@@ -35,7 +35,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getNetwork: jest.fn(),
     },
     serviceSend: {
-      signMessage: jest.fn(),
+      signMessageWithHistory: jest.fn(),
     },
     serviceSignature: {
       addItemFromSignMessage: jest.fn(),
@@ -123,7 +123,13 @@ describe('wcPayInlineSignTypedData', () => {
       impl: 'evm',
       chainId: '8453',
     });
-    api.serviceSend.signMessage.mockResolvedValue(SIGNATURE);
+    api.serviceSend.signMessageWithHistory.mockResolvedValue({
+      signature: SIGNATURE,
+      history: {
+        message: MESSAGE,
+        signingContext: { method: EMessageTypesEth.TYPED_DATA_V4 },
+      },
+    });
     api.serviceSignature.addItemFromSignMessage.mockResolvedValue(undefined);
   });
 
@@ -135,7 +141,7 @@ describe('wcPayInlineSignTypedData', () => {
     const result = await wcPayInlineSignTypedData(baseParams);
 
     expect(result).toEqual({ status: 'ok', signature: SIGNATURE });
-    expect(api.serviceSend.signMessage).toHaveBeenCalledWith({
+    expect(api.serviceSend.signMessageWithHistory).toHaveBeenCalledWith({
       networkId: NETWORK_ID,
       accountId: ACCOUNT_ID,
       unsignedMessage: {
@@ -150,6 +156,7 @@ describe('wcPayInlineSignTypedData', () => {
         networkId: NETWORK_ID,
         accountId: ACCOUNT_ID,
         message: MESSAGE,
+        signingContext: { method: EMessageTypesEth.TYPED_DATA_V4 },
         sourceInfo,
       }),
     );
@@ -164,7 +171,7 @@ describe('wcPayInlineSignTypedData', () => {
         string,
         string,
       ];
-    const [signArgs] = api.serviceSend.signMessage.mock.calls[0] as [
+    const [signArgs] = api.serviceSend.signMessageWithHistory.mock.calls[0] as [
       { unsignedMessage: IUnsignedMessageEth },
     ];
 
@@ -181,7 +188,7 @@ describe('wcPayInlineSignTypedData', () => {
     await expect(wcPayInlineSignTypedData(baseParams)).resolves.toEqual({
       status: 'abort',
     });
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
     expect(onPhase).not.toHaveBeenCalled();
   });
 
@@ -194,7 +201,7 @@ describe('wcPayInlineSignTypedData', () => {
         option: buildOption(`eip155:8453:${OTHER_ADDRESS}`),
       }),
     ).rejects.toThrow(GENERIC_ABORT_MESSAGE);
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
     // the user-facing copy is generic, so the diagnostic is what tells this
     // guard apart from the other hard aborts
     expect(
@@ -213,7 +220,7 @@ describe('wcPayInlineSignTypedData', () => {
         accountAddress: OTHER_ADDRESS,
       }),
     ).rejects.toThrow(GENERIC_ABORT_MESSAGE);
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('refuses to sign when the signing key resolves to a third address', async () => {
@@ -222,7 +229,7 @@ describe('wcPayInlineSignTypedData', () => {
     await expect(wcPayInlineSignTypedData(baseParams)).rejects.toThrow(
       GENERIC_ABORT_MESSAGE,
     );
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('falls back when the signing account cannot be resolved', async () => {
@@ -234,7 +241,7 @@ describe('wcPayInlineSignTypedData', () => {
       status: 'fallback',
       reason: 'no account',
     });
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('accepts an order and payload address that differ only in case', async () => {
@@ -245,11 +252,11 @@ describe('wcPayInlineSignTypedData', () => {
         option: buildOption(`eip155:8453:${ACCOUNT_ADDRESS.toLowerCase()}`),
       }),
     ).resolves.toEqual({ status: 'ok', signature: SIGNATURE });
-    expect(api.serviceSend.signMessage).toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).toHaveBeenCalled();
   });
 
   it('turns a dismissed password prompt into a user cancellation', async () => {
-    api.serviceSend.signMessage.mockRejectedValueOnce(
+    api.serviceSend.signMessageWithHistory.mockRejectedValueOnce(
       new PasswordPromptDialogCancel(),
     );
 
@@ -292,7 +299,7 @@ describe('wcPayInlineSignTypedData', () => {
   ])(
     'turns a hardware %s into a user cancellation',
     async (_name, message, codeProps) => {
-      api.serviceSend.signMessage.mockRejectedValueOnce(
+      api.serviceSend.signMessageWithHistory.mockRejectedValueOnce(
         Object.assign(new Error(message), {
           className: EOneKeyErrorClassNames.OneKeyHardwareError,
           ...codeProps,
@@ -310,7 +317,7 @@ describe('wcPayInlineSignTypedData', () => {
       className: EOneKeyErrorClassNames.OneKeyHardwareError,
       code: HardwareErrorCode.DeviceNotFound,
     });
-    api.serviceSend.signMessage.mockRejectedValueOnce(notFound);
+    api.serviceSend.signMessageWithHistory.mockRejectedValueOnce(notFound);
 
     await expect(wcPayInlineSignTypedData(baseParams)).rejects.toBe(notFound);
   });
@@ -319,14 +326,14 @@ describe('wcPayInlineSignTypedData', () => {
   // rejection, with no cancel class and no cancel code, is a real failure.
   it('rethrows a rejection-sounding error that carries no cancel class or code', async () => {
     const sounded = new Error('User rejected the request');
-    api.serviceSend.signMessage.mockRejectedValueOnce(sounded);
+    api.serviceSend.signMessageWithHistory.mockRejectedValueOnce(sounded);
 
     await expect(wcPayInlineSignTypedData(baseParams)).rejects.toBe(sounded);
   });
 
   it('rethrows other signing failures untouched', async () => {
     const boom = new Error('keyring exploded');
-    api.serviceSend.signMessage.mockRejectedValueOnce(boom);
+    api.serviceSend.signMessageWithHistory.mockRejectedValueOnce(boom);
 
     await expect(wcPayInlineSignTypedData(baseParams)).rejects.toBe(boom);
   });
@@ -340,7 +347,7 @@ describe('wcPayInlineSignTypedData', () => {
       status: 'fallback',
       reason: 'bad domain',
     });
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('preserves a thrown string as the fallback reason', async () => {
@@ -372,7 +379,7 @@ describe('wcPayInlineSignTypedData', () => {
       status: 'fallback',
       reason: 'unknown network',
     });
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('keeps status ok when the history write fails', async () => {
@@ -397,7 +404,7 @@ describe('wcPayInlineSignTypedData', () => {
 
     await expect(wcPayInlineSignTypedData(baseParams)).rejects.toBe(cancelled);
     expect(api.serviceAccount.checkIsWalletNotBackedUp).not.toHaveBeenCalled();
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('propagates a cancellation raised at the last pre-sign gate', async () => {
@@ -410,7 +417,7 @@ describe('wcPayInlineSignTypedData', () => {
 
     await expect(wcPayInlineSignTypedData(baseParams)).rejects.toBe(cancelled);
     expect(api.serviceAccount.checkIsWalletNotBackedUp).toHaveBeenCalled();
-    expect(api.serviceSend.signMessage).not.toHaveBeenCalled();
+    expect(api.serviceSend.signMessageWithHistory).not.toHaveBeenCalled();
   });
 
   it('checks for cancellation on entry and again after validation, before announcing the phase', async () => {

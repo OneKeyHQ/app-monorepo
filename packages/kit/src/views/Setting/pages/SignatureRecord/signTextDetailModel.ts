@@ -1,4 +1,5 @@
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
 import { applyEdits, format, parseTree, visit } from './signedJsonParser';
@@ -348,22 +349,36 @@ export function formatSignedJsonPreview(
   }
 }
 
+export function isEvmTypedDataRecord(item: ISignedMessage): boolean {
+  const method = item.signingContext?.method;
+  return (
+    item.network?.impl === IMPL_EVM &&
+    (method === EMessageTypesEth.TYPED_DATA_V3 ||
+      method === EMessageTypesEth.TYPED_DATA_V4)
+  );
+}
+
 export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
   const raw = item.message;
   const fallback = { kind: 'text', text: raw } as const;
   if (item.contentType !== 'json') return fallback;
   try {
     if (!scanSignedJson(raw, DETAIL_SCAN_LIMITS)) return fallback;
-    const root = parseSignedJson(raw);
+    const isTypedData = isEvmTypedDataRecord(item);
+    const source = isTypedData
+      ? (item.signingContext?.spaceSwapSignedMessage ?? raw)
+      : raw;
+    if (source !== raw && !scanSignedJson(source, DETAIL_SCAN_LIMITS)) {
+      return fallback;
+    }
+    const root = parseSignedJson(source);
     if (!root || !isContainer(root)) return fallback;
     const properties = objectFields(root);
     const message = properties?.get('message');
     const types = objectFields(properties?.get('types'));
     const primaryType = stringValue(properties?.get('primaryType'));
     const declarations =
-      item.network?.impl === IMPL_EVM && types
-        ? readDeclarations(types)
-        : undefined;
+      isTypedData && types ? readDeclarations(types) : undefined;
     if (
       !properties ||
       !message ||
@@ -372,11 +387,11 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
       !TYPED_DATA_NAME.test(primaryType) ||
       !declarations?.has(primaryType)
     ) {
-      return { kind: 'json', overview: toNodes(root, { source: raw }), raw };
+      return { kind: 'json', overview: toNodes(root, { source }), raw };
     }
 
     const context = {
-      source: raw,
+      source,
       declarations,
       allowances: permitAllowances(primaryType, declarations, message),
     };

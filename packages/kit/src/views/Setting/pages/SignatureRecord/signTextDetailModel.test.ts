@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
 import { parseTree } from './signedJsonParser';
@@ -48,6 +49,7 @@ const message = (overrides: Partial<ISignedMessage>): ISignedMessage =>
     contentType: 'text',
     message: 'hello',
     createdAt: 1_700_000_000_000,
+    signingContext: { method: EMessageTypesEth.TYPED_DATA_V4 },
     network: { id: 'evm--1', impl: 'evm' },
     ...overrides,
   }) as ISignedMessage;

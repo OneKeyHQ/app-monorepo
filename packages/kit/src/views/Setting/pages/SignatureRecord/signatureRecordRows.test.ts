@@ -3,6 +3,7 @@ import { validateSnapshot } from '@onekeyfe/react-native-native-list';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { ETransactionType } from '@onekeyhq/shared/types/signatureRecord';
 import type {
   IConnectedSite,
@@ -458,6 +459,7 @@ describe('buildSignedMessageRows', () => {
     message: 'hello',
     createdAt: 1_700_000_000_000,
     network,
+    signingContext: { method: EMessageTypesEth.TYPED_DATA_V4 },
     ...overrides,
   });
 
@@ -504,6 +506,33 @@ describe('buildSignedMessageRows', () => {
     const body = rows.find((row) => row.type === 'message') as MessageRow;
     expect(body.body).toHaveLength(4096);
   });
+
+  it.each([EMessageTypesEth.PERSONAL_SIGN, undefined])(
+    'keeps ordinary JSON previews free of typed-data badges (%s)',
+    (method) => {
+      const signingContext = method ? { method } : undefined;
+      const short = '{"primaryType":"Permit","amount":42}';
+      const long = `{"primaryType":"Permit","text":"${'x'.repeat(5000)}"}`;
+      expect(
+        getSignedMessagePreview(
+          message({
+            contentType: 'json',
+            message: short,
+            signingContext,
+          }),
+        ),
+      ).toEqual({ body: '{\n  "primaryType": "Permit",\n  "amount": 42\n}' });
+      expect(
+        getSignedMessagePreview(
+          message({
+            contentType: 'json',
+            message: long,
+            signingContext,
+          }),
+        ),
+      ).toEqual({ body: long.slice(0, 4096) });
+    },
+  );
 
   it('skips parsing and formatting oversized JSON throughout a filtered batch', () => {
     const source = `{"primaryType":"Permit","text":"${'x'.repeat(5000)}"}`;

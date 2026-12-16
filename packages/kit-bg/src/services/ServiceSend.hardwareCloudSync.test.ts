@@ -1,3 +1,5 @@
+import CoreChainHd from '@onekeyhq/core/src/chains/evm/CoreChainHd';
+import { hashMessage } from '@onekeyhq/core/src/chains/evm/message';
 import {
   HARDWARE_CLOUD_SYNC_PATH,
   buildHardwareCloudSyncMessage,
@@ -7,9 +9,12 @@ import {
   EMessageTypesEth,
 } from '@onekeyhq/shared/types/message';
 
+import { KeyringSoftwareBase } from '../vaults/base/KeyringSoftwareBase';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceSend from './ServiceSend';
+
+import type { ISignMessageParams } from '../vaults/types';
 
 jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
   backgroundClass: () => (target: unknown) => target,
@@ -41,7 +46,7 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 function createHarness(path = "m/44'/0'/0'") {
   const service = Object.create(ServiceSend.prototype) as ServiceSend;
   const prompt = jest.fn(async () => ({ password: 'synthetic-test-password' }));
-  const signMessage = jest.fn(async (_params: { messages: unknown[] }) => [
+  const signMessage = jest.fn(async (_params: ISignMessageParams) => [
     'synthetic-test-result',
   ]);
   const withHardwareProcessing = jest.fn(
@@ -153,5 +158,124 @@ describe('final background Cloud key signing boundary', () => {
       }),
     ).resolves.toBe('synthetic-test-result');
     expect(h.signMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('signMessageWithHistory', () => {
+  const networkId = 'evm--1';
+  const accountId = "hd-1--m/44'/60'/0'/0/0";
+  const type = EMessageTypesEth.TYPED_DATA_V4;
+  const value1 = '9007199254740993';
+
+  function typedMessage(body: {
+    value1: string;
+    value?: string;
+    proof?: null;
+  }) {
+    return {
+      types: {
+        EIP712Domain: [],
+        Claim: [
+          { name: 'value', type: 'uint256' },
+          ...(Object.hasOwn(body, 'proof')
+            ? [{ name: 'proof', type: 'Proof' }]
+            : []),
+        ],
+        Proof: [{ name: 'issuer', type: 'address' }],
+      },
+      primaryType: 'Claim',
+      domain: {},
+      message: body,
+    };
+  }
+
+  it.each([
+    [
+      'successful cleaning',
+      EMessageTypesEth.TYPED_DATA_V3,
+      { value1 },
+      {},
+      false,
+    ],
+    [
+      'V4 null struct fallback',
+      type,
+      { value1, proof: null },
+      { value1, proof: null, value: value1 },
+      true,
+    ],
+    [
+      'existing value',
+      type,
+      { value1, value: '7', proof: null },
+      { value1, value: '7', proof: null },
+      false,
+    ],
+  ] as const)(
+    'records the software signer correction only when applied (%s)',
+    async (_scenario, messageType, body, signedBody, corrected) => {
+      const { service, signMessage } = createHarness();
+      const signDigest = jest.fn(
+        async (_digest: Buffer) => [Buffer.alloc(64), 0] as [Buffer, number],
+      );
+      const core = Object.assign(new CoreChainHd(), {
+        baseGetSingleSigner: async () => ({ sign: signDigest }),
+      });
+      const keyring = Object.assign(
+        Object.create(KeyringSoftwareBase.prototype) as KeyringSoftwareBase,
+        {
+          coreApi: core,
+          vault: { getAccount: async () => ({}) },
+          baseGetCredentialsInfo: async () => ({}),
+          getCoreApiNetworkInfo: async () => ({}),
+        },
+      );
+      signMessage.mockImplementation((params) =>
+        keyring.baseSignMessage(params),
+      );
+
+      const original = typedMessage(body);
+      const message = JSON.stringify(original, null, 2);
+      const signedSource = JSON.stringify({ ...original, message: signedBody });
+      const unsignedMessage = { type: messageType, message };
+      const result = await service.signMessageWithHistory({
+        accountId,
+        networkId,
+        unsignedMessage,
+      });
+      expect(unsignedMessage.message).toBe(message);
+      expect(result.history).toEqual({
+        message,
+        signingContext: corrected
+          ? { method: messageType, spaceSwapSignedMessage: signedSource }
+          : { method: messageType },
+      });
+      expect(signDigest).toHaveBeenCalledWith(
+        Buffer.from(
+          hashMessage({ messageType, message: signedSource }).slice(2),
+          'hex',
+        ),
+      );
+      expect(result.signature).toBe(`0x${'00'.repeat(64)}1b`);
+    },
+  );
+
+  it('keeps the original object payload snapshot and records no software correction on the hardware path', async () => {
+    const { service, signMessage } = createHarness();
+    const original = typedMessage({ value1, value: '7' });
+    const message = JSON.stringify(original);
+    const result = await service.signMessageWithHistory({
+      networkId,
+      accountId: 'hw-1--0',
+      unsignedMessage: { type, message: original as unknown as string },
+    });
+    expect(result.history).toEqual({
+      message,
+      signingContext: { method: type },
+    });
+    expect(JSON.stringify(original)).toBe(message);
+    expect(signMessage.mock.calls[0][0].messages[0].message).toBe(
+      JSON.stringify({ ...original, message: { value: '7' } }),
+    );
   });
 });
