@@ -38,11 +38,9 @@ function cleanupProductionAssets(directoryPath) {
   return artifacts;
 }
 
-// `@onekeyfe/kaspa-wasm` builds `new URL("kaspa_bg.wasm.bin", import.meta.url)` in its
-// `__wbg_init`, but `__wbg_load` ignores that argument and always instantiates the base64
-// `kaspa_bg.wasm.js` copy (the `fetch(module_or_path)` branch is commented out upstream).
-// Rspack still emits the unreferenced 11.5 MiB asset, so patches/@onekeyfe+kaspa-wasm+*.patch
-// removes the dead URL. This guard fails the build if a vendor bump restores it.
+// Kaspa 1.0.2 instantiates the base64 copy in `kaspa_bg.wasm.js`.
+// The shared Rspack rule suppresses the unused URL asset for that version.
+// Keep this guard so changes to the SDK or bundling rule surface during builds.
 const DEAD_KASPA_WASM_BIN_PATTERN = /kaspa_bg\.wasm\.[0-9a-f]+\.bin$/i;
 
 function collectDeadKaspaWasmBinaries(directoryPath) {
@@ -67,8 +65,8 @@ function assertNoDeadKaspaWasmBinaries(directoryPath) {
   if (deadBinaries.length > 0) {
     throw new Error(
       `Web-embed build emitted the dead Kaspa wasm binary: ${deadBinaries.join(', ')}. ` +
-        'Nothing requests it (kaspa-wasm loads the base64 kaspa_bg.wasm.js); keep the ' +
-        'patches/@onekeyfe+kaspa-wasm+*.patch in sync with the installed version instead of shipping it.',
+        'Check how the installed kaspa-wasm version loads WASM and review the ' +
+        'asset rule in development/rspack/rspack.base.config.ts.',
     );
   }
 }
@@ -151,7 +149,9 @@ function uploadSourcemaps() {
 }
 
 function finalizeProductionAssets({ stripOnly = false } = {}) {
-  assertNoDeadKaspaWasmBinaries(buildDir);
+  if (!stripOnly) {
+    assertNoDeadKaspaWasmBinaries(buildDir);
+  }
   const uploadDelegated = process.env.SENTRY_UPLOAD_BY_CLI === 'true';
   if (uploadDelegated && !stripOnly) {
     if (process.env.WEB_EMBED_SKIP_POSTBUILD !== 'true') {
@@ -180,6 +180,9 @@ function finalizeProductionAssets({ stripOnly = false } = {}) {
     throw new Error(
       `Web-embed production artifacts still contain sourcemaps or license files: ${remainingFiles.join(', ')}`,
     );
+  }
+  if (stripOnly) {
+    assertNoDeadKaspaWasmBinaries(buildDir);
   }
   console.log(
     `Finalized web-embed production assets and removed ${removedFiles.length} sourcemap/license files.`,

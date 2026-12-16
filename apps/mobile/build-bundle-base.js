@@ -9,6 +9,10 @@ const path = require('path');
 const fs = require('fs-extra');
 
 const {
+  collectDeadKaspaWasmBinaries,
+} = require('../web-embed/scripts/finalize-production-assets');
+
+const {
   SEGMENTS_INPUT_DIR,
   getSegmentsDir,
   getManifestPath,
@@ -962,7 +966,7 @@ const runUnionBuild = ({
 };
 
 const buildWebEmbed = async () => {
-  // Skip the web-embed build if web-build/ is already populated.
+  // Skip the web-embed build if web-build/ is populated and can be reused.
   // In CI we run web-embed-build as an upstream job and let each platform
   // job download its `web-build/` as an artifact, so this skip path lets
   // both iOS and Android jobs share one Rspack run instead of duplicating
@@ -972,9 +976,14 @@ const buildWebEmbed = async () => {
     fs.existsSync(webEmbedOutputPath) &&
     fs.readdirSync(webEmbedOutputPath).length > 0
   ) {
-    log(`web embed already present at ${webEmbedOutputPath}, skipping build`);
-    finalizeWebEmbedProductionAssets();
-    return;
+    if (collectDeadKaspaWasmBinaries(webEmbedOutputPath).length === 0) {
+      log(`web embed already present at ${webEmbedOutputPath}, skipping build`);
+      finalizeWebEmbedProductionAssets();
+      return;
+    }
+    log(
+      'Rebuilding web embed because its cache contains an unused Kaspa binary',
+    );
   }
   log('build web embed');
   execSync(`yarn workspace @onekeyhq/web-embed build`, {

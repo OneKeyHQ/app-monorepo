@@ -609,7 +609,20 @@ export function createBaseConfig({
         },
         {
           test: /\.wasm\.bin$/,
-          type: 'asset/resource',
+          oneOf: [
+            {
+              // Kaspa 1.0.2 loads WASM from its embedded JS copy. The URL in
+              // its initializer would otherwise emit a second, unused binary.
+              test: /[\\/]node_modules[\\/]@onekeyfe[\\/]kaspa-wasm[\\/]kaspa_bg\.wasm\.bin$/,
+              issuer:
+                /[\\/]node_modules[\\/]@onekeyfe[\\/]kaspa-wasm[\\/]kaspa\.js$/,
+              dependency: 'url',
+              descriptionData: { version: /^1\.0\.2$/ },
+              type: 'asset/resource',
+              generator: { emit: false },
+            },
+            { type: 'asset/resource' },
+          ],
         },
         // Reanimated files need babel-loader with worklets plugin
         {
