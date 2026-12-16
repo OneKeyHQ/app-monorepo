@@ -2053,6 +2053,7 @@ const StakeSectionContent = ({
       try {
         const started = await handleStake({
           isActionCurrent: isCurrentPaymentAction,
+          useServerOrderReceipt: protocolExecutesStake && isEarnDesktopDesign,
           amount,
           approveType,
           permitSignature,
@@ -2165,9 +2166,10 @@ const StakeSectionContent = ({
               });
             }
           },
-          onSuccess: () => {
+          onSuccess: (_data, receipt) => {
             if (!(isSendCurrent?.() ?? true)) return;
             onSuccess?.({
+              serverReceiptShown: receipt?.serverReceiptShown,
               amount,
               receiptOutcome: submittedOutcome,
               symbol: token?.symbol,
@@ -2217,6 +2219,7 @@ const StakeSectionContent = ({
       trackSubmittedTransaction,
       prepareFundingContinuation,
       isEarnDesktopDesign,
+      protocolExecutesStake,
     ],
   );
 

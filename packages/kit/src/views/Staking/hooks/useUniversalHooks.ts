@@ -313,6 +313,7 @@ function createSubmittedFactReporter({
  */
 const handleServerExecutedOrder = async ({
   orderId,
+  useServerOrderReceipt = false,
   networkId,
   accountId,
   intl,
@@ -324,6 +325,7 @@ const handleServerExecutedOrder = async ({
   vault,
 }: {
   orderId: string;
+  useServerOrderReceipt?: boolean;
   networkId: string;
   accountId: string;
   intl: IntlShape;
@@ -331,7 +333,7 @@ const handleServerExecutedOrder = async ({
   vault?: string;
   isCurrent?: () => boolean;
   isResultCurrent?: () => boolean;
-  onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
+  onSuccess?: (data: ISendTxOnSuccessData[], receiptShown: boolean) => void;
   onFail?: IModalSendParamList['SendConfirm']['onFail'];
 }) => {
   const trackDetachedOrder = () => {
@@ -354,11 +356,10 @@ const handleServerExecutedOrder = async ({
     trackDetachedOrder();
     return false;
   }
-  const order = await showServerExecutedOrderDialog({
-    orderId,
-    networkId,
-    accountId,
-  });
+  const order = await showServerExecutedOrderDialog(
+    { orderId, networkId, accountId },
+    { hideOrderId: useServerOrderReceipt },
+  );
   const isResultStillCurrent = isResultCurrent ?? isCurrent;
   if (isResultStillCurrent && !isResultStillCurrent()) {
     trackDetachedOrder();
@@ -377,7 +378,9 @@ const handleServerExecutedOrder = async ({
   // even before it has a hash (the dialog can close before the first poll):
   // the form resets while the order is followed in the background (STK-04)
   if (order?.status !== 'success' && !order?.txId) trackDetachedOrder();
-  await Promise.resolve(onSuccess?.([]));
+  await Promise.resolve(
+    onSuccess?.([], useServerOrderReceipt && order?.status === 'success'),
+  );
   return true;
 };
 
@@ -573,6 +576,7 @@ export function useUniversalStake({
       inputToken,
       postWrapApproveSpenderAddress,
       stakingInfo,
+      useServerOrderReceipt,
       onSubmitted,
       onSuccess,
       onFail,
@@ -629,8 +633,12 @@ export function useUniversalStake({
       inputToken?: IToken;
       postWrapApproveSpenderAddress?: string;
       stakingInfo?: IStakingInfo;
+      useServerOrderReceipt?: boolean;
       onSubmitted?: (txid: string) => void | Promise<void>;
-      onSuccess?: IModalSendParamList['SendConfirm']['onSuccess'];
+      onSuccess?: (
+        data: ISendTxOnSuccessData[],
+        receipt?: { serverReceiptShown: true },
+      ) => void;
       onFail?: IModalSendParamList['SendConfirm']['onFail'];
       isActionCurrent?: () => boolean;
       onStepChange?: (
@@ -687,13 +695,22 @@ export function useUniversalStake({
         isOwnerCurrent: isResultOwnerCurrent,
       });
       const reportSubmitted = (txid: string) => submittedFacts.report(txid);
-      const notifyStakeSuccess = async (data: ISendTxOnSuccessData[]) => {
+      const notifyStakeSuccess = async (
+        data: ISendTxOnSuccessData[],
+        serverReceiptShown = false,
+      ) => {
         if (
           (fundingGuard && !(await submittedFacts.wait(data, true))) ||
           !isResultOwnerCurrent()
         )
           return;
-        await Promise.resolve(onSuccess?.(data));
+        if (serverReceiptShown) {
+          await Promise.resolve(
+            onSuccess?.(data, { serverReceiptShown: true }),
+          );
+        } else {
+          await Promise.resolve(onSuccess?.(data));
+        }
       };
       // OK-59196: one-time risk disclaimer gates the first earn trade on
       // this device; resolves immediately once accepted
@@ -1633,6 +1650,7 @@ export function useUniversalStake({
           if (typeof prepared.serverOrderId === 'string') {
             serverStakeResult = await handleServerExecutedOrder({
               orderId: prepared.serverOrderId,
+              useServerOrderReceipt,
               networkId,
               accountId,
               provider,
@@ -1640,9 +1658,9 @@ export function useUniversalStake({
               intl,
               isCurrent: () => isOperationCurrent(),
               isResultCurrent: () => isResultOwnerCurrent(),
-              onSuccess: async (data) => {
+              onSuccess: async (data, receiptShown) => {
                 if (isResultOwnerCurrent()) {
-                  await notifyStakeSuccess(data);
+                  await notifyStakeSuccess(data, receiptShown);
                 }
               },
               onFail,

@@ -112,6 +112,23 @@ it('copies the accepted order ID immediately and keeps its broadcast hash throug
     txId: submitted.txId,
   });
 });
+it('omits the order number from a deposit receipt and still tracks the order', async () => {
+  const first = Promise.withResolvers<IEarnServerOrderWaitResult>();
+  mockWait.mockReturnValueOnce(first.promise);
+  const closed = showServerExecutedOrderDialog(scope, { hideOrderId: true });
+  expect(screen.queryByText(/12345678\.\.\.abcdef/)).toBeNull();
+  expect(mockWait).toHaveBeenCalledWith(expect.objectContaining(scope));
+  await act(async () =>
+    first.resolve({
+      status: 'success',
+      order: { ...submitted, status: 'success' },
+    }),
+  );
+  expect(screen.getByTestId('receipt-hash').textContent).toBe(submitted.txId);
+  fireEvent.click(screen.getByText('Done'));
+  await expect(closed).resolves.toMatchObject({ status: 'success' });
+});
+
 it.each([{ orderId: 'different-order' }, { networkId: 'evm--1' }])(
   'ignores a receipt outside the requested scope (%o)',
   async (change) => {

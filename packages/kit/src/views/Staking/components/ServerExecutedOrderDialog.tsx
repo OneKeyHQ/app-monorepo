@@ -17,10 +17,12 @@ type IOrderScope = { accountId: string; networkId: string; orderId: string };
 
 function ServerExecutedOrderResult({
   scope,
+  hideOrderId,
   onOrder,
   onDone,
 }: {
   scope: IOrderScope;
+  hideOrderId?: boolean;
   onOrder: (order: IEarnServerOrderDetail) => void;
   onDone: () => void;
 }) {
@@ -102,21 +104,24 @@ function ServerExecutedOrderResult({
       allowRetry={false}
       onConfirm={onDone}
     >
-      <Button
-        testID="earn-server-order-id"
-        size="small"
-        variant="tertiary"
-        iconAfter="Copy3Outline"
-        onPress={() => copyText(scope.orderId)}
-      >
-        {`${intl.formatMessage({ id: ETranslations.Limit_order_history_order_id })} · ${truncateMiddle(scope.orderId, 8, 6)}`}
-      </Button>
+      {hideOrderId ? null : (
+        <Button
+          testID="earn-server-order-id"
+          size="small"
+          variant="tertiary"
+          iconAfter="Copy3Outline"
+          onPress={() => copyText(scope.orderId)}
+        >
+          {`${intl.formatMessage({ id: ETranslations.Limit_order_history_order_id })} · ${truncateMiddle(scope.orderId, 8, 6)}`}
+        </Button>
+      )}
     </PreSwapConfirmResult>
   );
 }
 
 export function showServerExecutedOrderDialog(
   scope: IOrderScope,
+  { hideOrderId }: { hideOrderId?: boolean } = {},
 ): Promise<IEarnServerOrderDetail | undefined> {
   return new Promise((resolve) => {
     let latestOrder: IEarnServerOrderDetail | undefined;
@@ -127,6 +132,7 @@ export function showServerExecutedOrderDialog(
       renderContent: (
         <ServerExecutedOrderResult
           scope={scope}
+          hideOrderId={hideOrderId}
           onOrder={(order) => {
             latestOrder = order;
           }}

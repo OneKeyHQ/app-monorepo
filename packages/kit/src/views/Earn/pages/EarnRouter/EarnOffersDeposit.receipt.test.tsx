@@ -50,6 +50,7 @@ let mockCurrentForm: {
       amount?: string;
       symbol?: string;
       receiptOutcome?: IEarnDepositDoneInfo['outcome'];
+      serverReceiptShown?: boolean;
     },
   ) => void;
   onAmountChange?: (amount: string) => void;
@@ -1607,6 +1608,22 @@ it('does not use a later form estimate as the desktop submitted amount outcome',
   expect(mockOnDeposited).toHaveBeenCalledWith(
     '1',
     expect.objectContaining({ amount: '1', outcome: undefined }),
+    expect.any(Function),
+  );
+});
+
+it('passes the server receipt flag through the current offer only', () => {
+  render(
+    <EarnOffersDeposit
+      symbol="USDC"
+      networkId="evm--1"
+      onDeposited={mockOnDeposited}
+    />,
+  );
+  act(() => mockCurrentForm.onDeposited?.('1', { serverReceiptShown: true }));
+  expect(mockOnDeposited).toHaveBeenCalledWith(
+    '1',
+    expect.objectContaining({ serverReceiptShown: true }),
     expect.any(Function),
   );
 });

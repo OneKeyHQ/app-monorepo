@@ -98,6 +98,7 @@ import type { IUniversalWithdrawResult } from '../../../hooks/useUniversalHooks'
 // What a withdrawal took, for whoever opened the form
 export type IWithdrawSuccessInfo = {
   amount?: string;
+  serverReceiptShown?: boolean;
   receiptOutcome?: IEarnOutcome;
   // The token, for a deposit's done view
   symbol?: string;

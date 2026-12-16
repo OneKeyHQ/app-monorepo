@@ -24,6 +24,7 @@ import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/Ea
 
 export type IEarnDepositDoneInfo = {
   amount: string;
+  serverReceiptShown?: boolean;
   symbol: string;
   // Where it went: the protocol, and its vault where it has one
   target?: string;

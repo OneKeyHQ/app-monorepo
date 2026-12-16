@@ -208,6 +208,37 @@ it.each([
   },
 );
 
+it.each([
+  { status: 'success' as const, shown: true },
+  { status: 'pending' as const, shown: false },
+  { status: 'failed' as const, shown: false },
+])(
+  'only reports a completed deposit receipt after success ($status)',
+  async ({ status, shown }) => {
+    mockShowOrder.mockResolvedValueOnce({ status });
+    mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });
+    const onSuccess = jest.fn();
+    const onFail = jest.fn();
+    const { result } = renderHook(() => useUniversalStake(account));
+    const started = await result.current({
+      ...stake,
+      useServerOrderReceipt: true,
+      onSuccess,
+      onFail,
+    });
+    expect(started).toBe(status !== 'failed');
+    if (status === 'failed') {
+      expect(onFail).toHaveBeenCalledTimes(1);
+      expect(onSuccess).not.toHaveBeenCalled();
+    } else if (shown) {
+      expect(onSuccess).toHaveBeenCalledWith([], { serverReceiptShown: true });
+    } else {
+      expect(onSuccess).toHaveBeenCalledWith([]);
+      expect(mockWaitForOrder).toHaveBeenCalledWith(expectedTracking);
+    }
+  },
+);
+
 it('keeps the normal server stake dialog and callback when the scope is current', async () => {
   mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });
   const onSuccess = jest.fn();

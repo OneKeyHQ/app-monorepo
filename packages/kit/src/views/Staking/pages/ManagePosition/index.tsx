@@ -730,7 +730,13 @@ const ManagePositionPage = () => {
   // The guide's window comes back as it was after Done (D170)
   const wasWideBeforeDoneRef = useRef(false);
   const showDepositDone = useCallback(
-    (info: IEarnDepositDoneInfo, isReceiptCurrent: () => boolean) =>
+    (info: IEarnDepositDoneInfo, isReceiptCurrent: () => boolean) => {
+      // The provider already showed the final receipt. Finish in place for
+      // the guide, or close the deposit window as its Done button would.
+      if (info.serverReceiptShown) {
+        if (!isGuideWindow && isReceiptCurrent()) navigation.pop();
+        return;
+      }
       leaveFormThen(() => {
         if (!isReceiptCurrent()) return;
         setDepositDone(info);
@@ -740,8 +746,9 @@ const ManagePositionPage = () => {
             earnOffers: { ...routeOffers, wide: false },
           });
         }
-      }),
-    [leaveFormThen, navigation, routeOffers],
+      });
+    },
+    [isGuideWindow, leaveFormThen, navigation, routeOffers],
   );
   const handleOffersDeposited = useCallback(
     (
@@ -780,6 +787,7 @@ const ManagePositionPage = () => {
       showDepositDone(
         {
           amount,
+          serverReceiptShown: info?.serverReceiptShown,
           symbol: info?.symbol || symbol,
           target: positionOffer
             ? getOfferTarget(positionOffer)

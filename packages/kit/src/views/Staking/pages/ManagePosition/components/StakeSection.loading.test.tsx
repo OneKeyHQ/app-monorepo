@@ -276,11 +276,12 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false, isWeb: true },
 }));
+let mockDesktopLayout = false;
 jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
   ...jest.requireActual<
     typeof import('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout')
   >('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout'),
-  useIsEarnDesktopDesign: () => false,
+  useIsEarnDesktopDesign: () => mockDesktopLayout,
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner',
@@ -748,6 +749,7 @@ beforeEach(() => {
   mockReserveFunding.mockReset();
   mockReadSwapBalance.mockReset().mockResolvedValue(undefined);
   mockTrackFormLifetime = false;
+  mockDesktopLayout = false;
   mockFormMounted.mockClear();
   mockFormUnmounted.mockClear();
   mockRetainedAccountAddress.mockReset().mockResolvedValue('0xowner');
@@ -3992,6 +3994,34 @@ it('keeps loaded assets when an account render is abandoned (release coverage)',
   expect(screen.getByTestId('stake-form').textContent).toBe('ETH');
   expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(false);
   expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(1);
+});
+
+it('forwards a completed Unitas order receipt to the desktop window', async () => {
+  mockDesktopLayout = true;
+  const onSuccess = jest.fn();
+  mockHandleStake.mockImplementation(async (params) => {
+    expect(params.useServerOrderReceipt).toBe(true);
+    params.onSuccess?.([], { serverReceiptShown: true });
+    return true;
+  });
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={tokenInfo}
+      protocolInfo={{ ...nativeProtocol, provider: 'unitas' }}
+      onSuccess={onSuccess}
+    />,
+  );
+  await waitFor(() => expect(mockConfirmStake).toHaveBeenCalled());
+  const onConfirm = mockConfirmStake.mock.calls.at(-1)?.[1];
+  if (!onConfirm) throw new OneKeyLocalError('Missing deposit callback');
+  await act(async () => {
+    await onConfirm({ amount: '1', taskAccountAddress: '0xowner' });
+  });
+  expect(onSuccess).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: '1', serverReceiptShown: true }),
+  );
 });
 
 it.each(['fresh', 'empty', 'missing'] as const)(
