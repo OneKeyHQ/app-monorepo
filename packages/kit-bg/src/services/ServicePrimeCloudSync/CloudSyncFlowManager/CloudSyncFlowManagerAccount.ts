@@ -54,6 +54,7 @@ import {
   buildWalletAccountsV4KeyInfo,
   buildWalletAccountsV4Record,
   buildWalletAccountsV4WalletDescriptor,
+  coalesceWalletAccountsV4Items,
   getWalletAccountsV4KeyInfoForWallet,
   isWalletAccountsV4Payload,
   isWalletAccountsV4Tombstone,
@@ -433,6 +434,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     preserveUndefinedDataTime,
     dataTimeScope,
     isDeleted,
+    targetEntryKey,
     mutate,
   }: {
     walletDesc: IWalletAccountsV4Bundle['w'];
@@ -445,10 +447,11 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     preserveUndefinedDataTime?: boolean;
     dataTimeScope?: string;
     isDeleted?: boolean;
+    targetEntryKey?: { kind: 'a' | 'ia'; key: string };
     mutate: (
       bundle: IWalletAccountsV4Bundle,
       mutationTime: number,
-    ) => IWalletAccountsV4Bundle;
+    ) => IWalletAccountsV4Bundle | undefined;
   }): Promise<IDBCloudSyncItem | undefined> {
     const { existing, bundle: existingBundle } =
       await this.readLocalWalletV4State({
@@ -467,6 +470,47 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       !isDeleted &&
       Boolean(allowHistoricalTime) &&
       typeof dataTime === 'number';
+    const isHistoricalDelete =
+      Boolean(isDeleted) &&
+      Boolean(allowHistoricalTime) &&
+      typeof dataTime === 'number';
+
+    // When deleting an account with a historical action time (`requestedAt`)
+    // and the outer wallet bundle timestamp has already been advanced by an
+    // unrelated sibling entry, compare against the target entry's own `t` and
+    // advance the outer bundle timestamp monotonically instead of dropping the
+    // deletion (OK-69412).
+    let allowAdvanceOuterForUnrelatedDelete = false;
+    if (
+      isHistoricalDelete &&
+      existingBundle &&
+      existing?.dataTime &&
+      existing.dataTime >= dataTime &&
+      targetEntryKey
+    ) {
+      const targetEntry =
+        targetEntryKey.kind === 'a'
+          ? existingBundle.a[targetEntryKey.key]
+          : existingBundle.ia?.[targetEntryKey.key];
+      const targetIsOlder = !targetEntry || targetEntry.t < dataTime;
+      const hasNewerUnrelatedEntry =
+        Object.entries(existingBundle.a).some(
+          ([k, entry]) =>
+            (targetEntryKey.kind !== 'a' || k !== targetEntryKey.key) &&
+            entry.t >= dataTime,
+        ) ||
+        Object.entries(existingBundle.ia ?? {}).some(
+          ([k, entry]) =>
+            (targetEntryKey.kind !== 'ia' || k !== targetEntryKey.key) &&
+            entry.t >= dataTime,
+        );
+      if (targetIsOlder && hasNewerUnrelatedEntry) {
+        allowAdvanceOuterForUnrelatedDelete = true;
+      }
+    }
+
+    const useMonotonicOuterTime =
+      isHistoricalNonDelete || allowAdvanceOuterForUnrelatedDelete;
     const finalDataTime =
       preserveUndefinedDataTime && dataTime === undefined
         ? undefined
@@ -478,25 +522,28 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
               existing?.dataTime ?? 0,
               existingDataTime ?? 0,
             ),
-            explicitHistoricalTime: isHistoricalNonDelete
+            explicitHistoricalTime: useMonotonicOuterTime
               ? undefined
               : dataTime,
-            allowHistoricalTime: isHistoricalNonDelete
+            allowHistoricalTime: useMonotonicOuterTime
               ? false
               : allowHistoricalTime,
           });
     if (
-      isDeleted &&
-      allowHistoricalTime &&
+      isHistoricalDelete &&
+      !allowAdvanceOuterForUnrelatedDelete &&
       ((existing?.dataTime &&
         typeof finalDataTime === 'number' &&
         finalDataTime <= existing.dataTime) ||
-        (typeof dataTime === 'number' && finalDataTime !== dataTime))
+        finalDataTime !== dataTime)
     ) {
       return undefined;
     }
     let mutationTime: number;
-    if (isHistoricalNonDelete) {
+    if (
+      (isHistoricalNonDelete || allowAdvanceOuterForUnrelatedDelete) &&
+      typeof dataTime === 'number'
+    ) {
       mutationTime = dataTime;
     } else if (typeof finalDataTime === 'number' && finalDataTime > 0) {
       mutationTime = finalDataTime;
@@ -522,6 +569,9 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     }
 
     const nextBundle = mutate(bundle, mutationTime);
+    if (!nextBundle) {
+      return undefined;
+    }
     let rawDataJson: ReturnType<
       typeof buildWalletAccountsV4Record
     >['rawDataJson'];
@@ -597,8 +647,12 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       preserveUndefinedDataTime,
       dataTimeScope,
       isDeleted,
+      targetEntryKey: { kind: 'ia', key: idxKey },
       mutate: (bundle, mutationTime) => {
         const prevIa = bundle.ia?.[idxKey];
+        if (allowHistoricalTime && prevIa && prevIa.t >= mutationTime) {
+          return undefined;
+        }
         const nextEntryTime = nextWalletAccountsV4EntryTime(
           mutationTime,
           prevIa?.t,
@@ -644,6 +698,10 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
   }): Promise<IDBCloudSyncItem | undefined> {
     const walletMatchKey = getPublicAccountWalletMatchKey(snapshot.wallet);
     const keyInfo = buildWalletAccountsV4KeyInfo(walletMatchKey);
+    const { accountKey: targetAccountKey } = snapshotToWalletAccountsV4Entry(
+      snapshot,
+      0,
+    );
 
     return this.applyWalletAccountsV4Mutation({
       walletDesc: snapshot.wallet,
@@ -656,6 +714,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       preserveUndefinedDataTime,
       dataTimeScope,
       isDeleted,
+      targetEntryKey: { kind: 'a', key: targetAccountKey },
       mutate: (bundle, mutationTime) => {
         const { accountKey, entry } = snapshotToWalletAccountsV4Entry(
           snapshot,
@@ -663,13 +722,12 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         );
         const prevEntry = bundle.a[accountKey];
         if (
-          !isDeleted &&
           allowHistoricalTime &&
+          !minEntryTime &&
           prevEntry &&
-          !isWalletAccountsV4Tombstone(prevEntry) &&
-          prevEntry.t > mutationTime
+          prevEntry.t >= mutationTime
         ) {
-          return bundle;
+          return undefined;
         }
         const nextEntryTime = Math.max(
           nextWalletAccountsV4EntryTime(mutationTime, prevEntry?.t),
@@ -1062,6 +1120,7 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
         else accountsByWalletId.set(walletId, [account]);
       }
     }
+    let builtV4: IDBCloudSyncItem[] = [];
     const activePwdHash = cloudSyncItemBuilder.getPwdHash(syncCredential);
     for (const wallet of wallets) {
       if (!isCurrent()) return [];
@@ -1081,11 +1140,21 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
             skipIfExistsForPwdHash: true,
           });
           if (v4Item) {
-            built.push(v4Item);
+            builtV4.push(v4Item);
           }
         }
       }
     }
+    if (builtV4.length > 1) {
+      builtV4 = await coalesceWalletAccountsV4Items({
+        items: builtV4,
+        syncCredential,
+        decryptSyncItem: (p) => cloudSyncItemBuilder.decryptSyncItem(p),
+        buildSyncItemFromRawDataJson: (p) =>
+          cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
+      });
+    }
+    built.push(...builtV4);
 
     // 2. Keep legacy single-record sync only for watching / imported accounts.
     const legacyAccounts = accounts.filter(

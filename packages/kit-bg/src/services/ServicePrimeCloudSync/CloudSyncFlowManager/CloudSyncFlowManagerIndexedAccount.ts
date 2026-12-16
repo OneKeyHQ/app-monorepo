@@ -89,6 +89,17 @@ export class CloudSyncFlowManagerIndexedAccount extends CloudSyncFlowManagerBase
     return [];
   }
 
+  override async _buildInitSyncDBItems(
+    _params?: Parameters<
+      CloudSyncFlowManagerBase<
+        EPrimeCloudSyncDataType.IndexedAccount,
+        IDBIndexedAccount
+      >['_buildInitSyncDBItems']
+    >[0],
+  ): Promise<IDBCloudSyncItem[]> {
+    return [];
+  }
+
   override async isSupportSync(
     target: ICloudSyncTargetIndexedAccount,
   ): Promise<boolean> {

@@ -1003,13 +1003,14 @@ it.each([
         ).toBeFalsy();
       }
       const pool = await h.other.getSyncItem({ id: v4KeyInfo.key });
+      const hasOlderBatchEntry = batch && delta > 0;
       const shouldWriteTombstone =
         !deadline &&
         !lateConflict &&
         !switchAtCommit &&
         !unsupportedCommit &&
         !newerPrefix &&
-        delta < 0 &&
+        (delta < 0 || hasOlderBatchEntry) &&
         !clockAdjustment;
       if (newerPrefix) {
         expect(pool).toEqual({
@@ -1027,17 +1028,24 @@ it.each([
       } else {
         expect(pool).toMatchObject({
           isDeleted: false,
-          dataTime: requestedAt,
           pwdHash: selectedCredential.keylessCredential?.pwdHash,
           serverUploaded: false,
         });
+        if (hasOlderBatchEntry) {
+          expect(pool.dataTime).toBeGreaterThan(initialV4DataTime);
+        } else {
+          expect(pool.dataTime).toBe(requestedAt);
+        }
         const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
           item: { ...pool },
           syncCredential: selectedCredential,
         });
         const parsed = parseWalletAccountsV4Record(decrypted.rawDataJson);
-        for (const key of accountKeys) {
-          expect(isWalletAccountsV4Tombstone(parsed.bundle.a[key])).toBe(true);
+        for (let index = 0; index < accountKeys.length; index += 1) {
+          const expectedTombstone = index === 0 ? delta < 0 : true;
+          expect(
+            isWalletAccountsV4Tombstone(parsed.bundle.a[accountKeys[index]]),
+          ).toBe(expectedTombstone);
         }
       }
       release.resolve();

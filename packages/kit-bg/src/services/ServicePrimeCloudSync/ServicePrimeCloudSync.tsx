@@ -4307,6 +4307,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     }
 
     let items: IDBCloudSyncItem[] = [];
+    const failedV4WalletMatchKeys = new Set<string>();
     if (walletsMissingV4.length) {
       const accountsResult = await db.getAllAccounts?.();
       if (!isCurrent()) return;
@@ -4359,6 +4360,8 @@ class ServicePrimeCloudSync extends ServiceBase {
           );
         if (v4Item) {
           items.push(v4Item);
+        } else if (keyInfo) {
+          failedV4WalletMatchKeys.add(keyInfo.walletMatchKey);
         }
       }
       if (items.length > 1) {
@@ -4384,11 +4387,15 @@ class ServicePrimeCloudSync extends ServiceBase {
     if (!isCurrent()) return;
 
     // Clean up retired local scattered Account / QrWallet cache rows ONLY AFTER
-    // replacement v4 baselines are durably persisted in the local pool.
-    await this.cleanupLegacyScatteredLocalPoolItems({
-      syncCredential,
-      isCurrent,
-    });
+    // replacement v4 baselines are durably persisted in the local pool. Skip
+    // cleanup when any eligible wallet failed to build a replacement v4 bundle
+    // so its legacy tombstones are preserved for a future migration retry.
+    if (!failedV4WalletMatchKeys.size) {
+      await this.cleanupLegacyScatteredLocalPoolItems({
+        syncCredential,
+        isCurrent,
+      });
+    }
   }
 
   private async cleanupLegacyScatteredLocalPoolItems({
@@ -4589,7 +4596,7 @@ class ServicePrimeCloudSync extends ServiceBase {
         syncItemKey: remoteItem.id,
         existingDataTime: floorTime,
       });
-      const rebuilt = await mergeTwoWalletAccountsV4Items({
+      const mergeResult = await mergeTwoWalletAccountsV4Items({
         localItem: existingLocal,
         remoteItem,
         syncCredential,
@@ -4598,13 +4605,22 @@ class ServicePrimeCloudSync extends ServiceBase {
           cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
         requireChange: 'fromRemote',
         mergedDataTime,
-      }).catch((error) => {
-        logHardwareCloudSyncDiagnostic('v4_pre_upload_merge_fallback', {
-          error: extractSafeCloudSyncErrorInfo(error),
-        });
-        return undefined;
       });
-      if (rebuilt) mergedById.set(remoteItem.id, rebuilt);
+      if (mergeResult.status === 'merged') {
+        mergedById.set(remoteItem.id, mergeResult.item);
+      } else if (mergeResult.status === 'failed') {
+        logHardwareCloudSyncDiagnostic('v4_incoming_merge_failed', {
+          reason: mergeResult.reason,
+          ...(mergeResult.error
+            ? { error: extractSafeCloudSyncErrorInfo(mergeResult.error) }
+            : {}),
+        });
+        // Preserve the existing local row so an unmerged remote bundle never
+        // overwrites pending local edits or tombstones.
+        if (!existingLocal.serverUploaded) {
+          mergedById.set(remoteItem.id, existingLocal);
+        }
+      }
     }
 
     if (!mergedById.size) return localItems;
@@ -4669,6 +4685,8 @@ class ServicePrimeCloudSync extends ServiceBase {
     if (!remoteByKey.size) return items;
 
     const replacedById = new Map<string, IDBCloudSyncItem>();
+    const persistedById = new Map<string, IDBCloudSyncItem>();
+    const withheldIds = new Set<string>();
     const itemsToReplay: IDBCloudSyncItem[] = [];
 
     for (const localItem of v4Candidates) {
@@ -4681,12 +4699,16 @@ class ServicePrimeCloudSync extends ServiceBase {
         syncCredential,
         serverPwdHash: remoteStatus.pwdHash || spaceId,
       }).catch((error) => {
-        logHardwareCloudSyncDiagnostic('v4_pre_upload_merge_fallback', {
+        logHardwareCloudSyncDiagnostic('v4_pre_upload_merge_withheld', {
+          reason: 'convert_remote_failed',
           error: extractSafeCloudSyncErrorInfo(error),
         });
         return undefined;
       });
-      if (!remoteLocalItem) continue;
+      if (!remoteLocalItem) {
+        withheldIds.add(localItem.id);
+        continue;
+      }
       const db = this.backgroundApi?.localDb ?? localDb;
       const latestPoolRow =
         typeof db.getSyncItemSafe === 'function'
@@ -4711,7 +4733,7 @@ class ServicePrimeCloudSync extends ServiceBase {
           remoteWire.dataTimestamp ?? 0,
         ),
       });
-      const rebuilt = await mergeTwoWalletAccountsV4Items({
+      const mergeResult = await mergeTwoWalletAccountsV4Items({
         localItem: effectiveLocalItem,
         remoteItem: remoteLocalItem,
         syncCredential,
@@ -4720,25 +4742,35 @@ class ServicePrimeCloudSync extends ServiceBase {
           cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
         requireChange: 'fromLocal',
         mergedDataTime,
-      }).catch((error) => {
-        logHardwareCloudSyncDiagnostic('v4_pre_upload_merge_fallback', {
-          error: extractSafeCloudSyncErrorInfo(error),
-        });
-        return undefined;
       });
-      if (rebuilt) {
-        replacedById.set(localItem.id, rebuilt);
-        itemsToReplay.push(rebuilt);
+      if (mergeResult.status === 'merged') {
+        replacedById.set(localItem.id, mergeResult.item);
+        persistedById.set(localItem.id, mergeResult.item);
+        itemsToReplay.push(mergeResult.item);
+      } else if (mergeResult.status === 'failed') {
+        logHardwareCloudSyncDiagnostic('v4_pre_upload_merge_withheld', {
+          reason: mergeResult.reason,
+          ...(mergeResult.error
+            ? { error: extractSafeCloudSyncErrorInfo(mergeResult.error) }
+            : {}),
+        });
+        // Withhold upload when either bundle cannot be safely merged or the
+        // merged payload exceeds writer limits so remote entries are never wiped.
+        withheldIds.add(localItem.id);
+      } else if (effectiveLocalItem !== localItem) {
+        // Remote is already a subset of the newer pool row; still upload the
+        // newer pool row instead of the stale queued item.
+        replacedById.set(localItem.id, effectiveLocalItem);
       }
     }
 
-    if (!replacedById.size) return items;
-
-    await this.writeCloudSyncPoolInBatches({
-      items: Array.from(replacedById.values()),
-      skipUploadToServer: true,
-      isCurrent,
-    });
+    if (persistedById.size) {
+      await this.writeCloudSyncPoolInBatches({
+        items: Array.from(persistedById.values()),
+        skipUploadToServer: true,
+        isCurrent,
+      });
+    }
     if (itemsToReplay.length && (!isCurrent || isCurrent())) {
       await this.syncManagers.account
         .syncToScene({
@@ -4751,7 +4783,10 @@ class ServicePrimeCloudSync extends ServiceBase {
         .catch((error) => errorUtils.autoPrintErrorIgnore(error));
     }
 
-    return items.map((item) => replacedById.get(item.id) ?? item);
+    if (!replacedById.size && !withheldIds.size) return items;
+    return items
+      .filter((item) => !withheldIds.has(item.id))
+      .map((item) => replacedById.get(item.id) ?? item);
   }
 
   private async filterDivergentPendingWalletNames({
@@ -5813,10 +5848,17 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
       // TODO remove pwdHash not matched items
       if (credential && isCurrent()) {
-        await this.backfillHardwareAccountSnapshots({
-          syncCredential: credential,
-          isCurrent,
-        });
+        await this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+          async () => {
+            if (!isCurrent()) return;
+            await this.assertSyncCredentialUnchanged(credential);
+            await this.backfillHardwareAccountSnapshots({
+              syncCredential: credential,
+              isCurrent,
+            });
+          },
+        );
+        if (!isCurrent()) return false;
         const refreshed = await this.getAllLocalSyncItems();
         localItems = pwdHash
           ? refreshed.items.filter((item) => item.pwdHash === pwdHash)

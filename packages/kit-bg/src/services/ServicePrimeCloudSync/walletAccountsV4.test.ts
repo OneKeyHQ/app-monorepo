@@ -23,6 +23,7 @@ import {
   isWalletAccountsV4EntryTimeFuturePoisoned,
   isWalletAccountsV4Payload,
   isWalletAccountsV4Tombstone,
+  mergeTwoWalletAccountsV4Items,
   mergeWalletAccountsV4Bundles,
   nextWalletAccountsV4EntryTime,
   parseWalletAccountsV4AccountKey,
@@ -441,5 +442,56 @@ describe('walletAccountsV4', () => {
     expect(
       WALLET_ACCOUNTS_V4_MAX_WRITE_COMPRESSED_B64_CHARS,
     ).toBeLessThanOrEqual(128 * 1024);
+  });
+
+  it('distinguishes failed, unchanged, and merged states in mergeTwoWalletAccountsV4Items', async () => {
+    const keyInfo = buildWalletAccountsV4KeyInfo(`hd:${TEST_XFP}:0`);
+    const makeItem = (
+      bundle: IWalletAccountsV4Bundle,
+      dataTime: number,
+    ): any => ({
+      id: keyInfo.key,
+      rawKey: keyInfo.rawKey,
+      dataType: EPrimeCloudSyncDataType.Account,
+      rawData: JSON.stringify(buildWalletAccountsV4Record(bundle).rawDataJson),
+      data: '',
+      dataTime,
+      isDeleted: false,
+      pwdHash: 'pwd',
+      localSceneUpdated: true,
+      serverUploaded: false,
+    });
+    const baseBundle: IWalletAccountsV4Bundle = {
+      v: 4,
+      w: { kind: 'hd', xfp: TEST_XFP, hidden: false },
+      a: {},
+    };
+    const readable = makeItem(baseBundle, 100);
+    const unreadable = {
+      ...readable,
+      rawData: '',
+      data: 'unreadable-cipher',
+    };
+    const failed = await mergeTwoWalletAccountsV4Items({
+      localItem: readable,
+      remoteItem: unreadable,
+      syncCredential: {} as any,
+      decryptSyncItem: jest.fn().mockRejectedValue(new Error('decrypt failed')),
+      buildSyncItemFromRawDataJson: jest.fn(),
+      requireChange: 'fromLocal',
+      mergedDataTime: 200,
+    });
+    expect(failed.status).toBe('failed');
+
+    const unchanged = await mergeTwoWalletAccountsV4Items({
+      localItem: readable,
+      remoteItem: readable,
+      syncCredential: {} as any,
+      decryptSyncItem: jest.fn(),
+      buildSyncItemFromRawDataJson: jest.fn(),
+      requireChange: 'fromLocal',
+      mergedDataTime: 200,
+    });
+    expect(unchanged).toEqual({ status: 'unchanged' });
   });
 });

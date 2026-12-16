@@ -76,6 +76,7 @@ export function buildMinimalMarketWatchListTombstone(
   return {
     chainId: item.chainId,
     contractAddress: item.contractAddress,
+    ...(item.isNative !== undefined ? { isNative: item.isNative } : {}),
     ...(item.assetId ? { assetId: item.assetId } : {}),
     ...(item.stockId ? { stockId: item.stockId } : {}),
     ...(item.perpsCoin ? { perpsCoin: item.perpsCoin } : {}),

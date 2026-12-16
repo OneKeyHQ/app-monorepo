@@ -222,6 +222,7 @@ import {
 } from '../../services/ServicePrimeCloudSync/qrWalletSyncUtils';
 import {
   coalesceWalletAccountsV4Items,
+  getWalletAccountsV4KeyInfoForWallet,
   isWalletAccountsV4SyncItem,
 } from '../../services/ServicePrimeCloudSync/walletAccountsV4';
 import {
@@ -1058,6 +1059,10 @@ export type IIndexedAccountsCreationPreparedData = {
   // indexedAccountId -> cloud sync item id (deterministic key), used to filter
   // pre-built sync items down to the accounts that survive the in-tx recheck
   syncItemIdByIndexedAccountId: Record<string, string>;
+  // Individual per-index sync item built outside the tx so a single surviving
+  // index after an in-tx concurrent recheck can still be persisted without
+  // async crypto inside the transaction or overwriting dropped siblings.
+  singleNewSyncItemByIndexedAccountId?: Record<string, IDBCloudSyncItem>;
 };
 
 type IHDWalletCreationLog = (
@@ -5196,6 +5201,22 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       });
     }
 
+    const singleNewSyncItemByIndexedAccountId: Record<
+      string,
+      IDBCloudSyncItem
+    > = {};
+    if (syncItemsInfo?.newSyncItems.length) {
+      const newTargets = targets.filter(
+        (target) => !syncItemsInfo.existingSyncItemsInfo[target.targetId],
+      );
+      if (newTargets.length === syncItemsInfo.newSyncItems.length) {
+        newTargets.forEach((target, idx) => {
+          singleNewSyncItemByIndexedAccountId[target.targetId] =
+            syncItemsInfo.newSyncItems[idx];
+        });
+      }
+    }
+
     if (
       syncItemsInfo &&
       (syncItemsInfo.newSyncItems.length > 1 ||
@@ -5224,15 +5245,18 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
     }
 
-    // Map each indexedAccountId to its deterministic cloud sync item id. The key
-    // derives only from walletXfp + index (not name), so it is stable across the
-    // name fix-up above. Used to drop sync items for accounts removed by the
-    // in-tx recheck, so a concurrent creator's sync row is never overwritten.
+    // Map each indexedAccountId to its deterministic cloud sync item id. For
+    // wallet-accounts-v4 wallets all indexes share the wallet's v4 key.
+    const v4KeyInfo = getWalletAccountsV4KeyInfoForWallet(dbWallet);
     const syncItemIdByIndexedAccountId: Record<string, string> = {};
     for (const target of targets) {
-      const keyInfo = await syncManager.buildSyncKeyInfo({ target });
-      if (keyInfo?.key) {
-        syncItemIdByIndexedAccountId[target.targetId] = keyInfo.key;
+      if (v4KeyInfo?.key) {
+        syncItemIdByIndexedAccountId[target.targetId] = v4KeyInfo.key;
+      } else {
+        const keyInfo = await syncManager.buildSyncKeyInfo({ target });
+        if (keyInfo?.key) {
+          syncItemIdByIndexedAccountId[target.targetId] = keyInfo.key;
+        }
       }
     }
 
@@ -5241,6 +5265,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       indexedAccountsToAdd,
       syncItemsInfo,
       syncItemIdByIndexedAccountId,
+      singleNewSyncItemByIndexedAccountId,
     };
   }
 
@@ -5299,9 +5324,26 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             .map((item) => syncItemIdByIndexedAccountId[item.id])
             .filter(Boolean),
         );
-        newSyncItems = newSyncItems.filter((item) =>
-          survivingSyncItemIds.has(item.id),
+        const hasV4New = newSyncItems.some((item) =>
+          isWalletAccountsV4SyncItem(item),
         );
+        if (hasV4New) {
+          // A coalesced wallet-accounts-v4 item includes mutations for dropped
+          // concurrent indexes. Use the pre-built single-index item when one
+          // index survived; otherwise omit the stale coalesced bundle inside
+          // the tx (avoiding async crypto in IndexedDB tx per OK-56267).
+          const singleSurviving =
+            indexedAccountsToAdd.length === 1
+              ? prepared.singleNewSyncItemByIndexedAccountId?.[
+                  indexedAccountsToAdd[0].id
+                ]
+              : undefined;
+          newSyncItems = singleSurviving ? [singleSurviving] : [];
+        } else {
+          newSyncItems = newSyncItems.filter((item) =>
+            survivingSyncItemIds.has(item.id),
+          );
+        }
         existingSyncItems = existingSyncItems.filter((item) =>
           survivingSyncItemIds.has(item.id),
         );
@@ -14485,11 +14527,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   private async buildIndexedAccountDeletionSyncItems(
     indexedAccounts: IDBIndexedAccount[],
     prepareCloud: boolean,
+    isCurrent: () => boolean = () => true,
   ): Promise<{
     items: IDBCloudSyncItem[];
     syncCredential: ICloudSyncCredential | undefined;
   }> {
-    if (!prepareCloud || !indexedAccounts.length) {
+    if (!prepareCloud || !indexedAccounts.length || !isCurrent()) {
       return { items: [], syncCredential: undefined };
     }
     const syncService = this.backgroundApi?.servicePrimeCloudSync;
@@ -14503,9 +14546,13 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         errorUtils.autoPrintErrorIgnore(error);
         return undefined;
       });
+    if (!isCurrent()) {
+      return { items: [], syncCredential: undefined };
+    }
     const requestedAt = this.getLocalCloudMutationTime();
     const items: IDBCloudSyncItem[] = [];
     for (const indexedAccount of indexedAccounts) {
+      if (!isCurrent()) break;
       try {
         const item = await indexedManager.buildSyncItemByDBQuery({
           dbRecord: indexedAccount,
@@ -14522,6 +14569,62 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
     }
     return { items, syncCredential };
+  }
+
+  private async prepareIndexedAccountsDeletionSyncItems({
+    walletIds,
+    indexedAccounts,
+    prepareCloud,
+  }: {
+    walletIds?: ReadonlySet<string>;
+    indexedAccounts: IDBIndexedAccount[];
+    prepareCloud: boolean;
+  }): Promise<IDBCloudSyncItem[]> {
+    if (!prepareCloud) return [];
+    let isCurrent = true;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const elapsed = new Promise<IDBCloudSyncItem[]>((resolve) => {
+      timeout = setTimeout(() => {
+        isCurrent = false;
+        resolve([]);
+      }, CLOUD_ACCOUNT_DELETE_PREPARATION_BUDGET_MS);
+    });
+    const work = async (): Promise<IDBCloudSyncItem[]> => {
+      const candidates = await this.getPublicAccountDeletionCandidates({
+        prepareCloud,
+        walletIds,
+        indexedAccountIds: new Set(indexedAccounts.map((item) => item.id)),
+      });
+      if (!isCurrent) return [];
+      const publicAccountDeletionItems =
+        await this.collectPublicAccountDeletionSyncItems(
+          candidates,
+          () => isCurrent,
+          undefined,
+          undefined,
+        );
+      if (!isCurrent) return [];
+      const {
+        items: indexedDeletionItems,
+        syncCredential: indexedDeletionCredential,
+      } = await this.buildIndexedAccountDeletionSyncItems(
+        indexedAccounts,
+        prepareCloud,
+        () => isCurrent,
+      );
+      if (!isCurrent) return [];
+      const merged = await this.coalesceV4SyncItems(
+        [...publicAccountDeletionItems, ...indexedDeletionItems],
+        indexedDeletionCredential,
+      );
+      if (!isCurrent) return [];
+      return uniqBy(merged, (item) => item.id);
+    };
+    try {
+      return await Promise.race([elapsed, work()]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private startPublicAccountDeletionSyncDebounced = debounce(
@@ -14879,28 +14982,11 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     },
     prepareCloud: boolean,
   ) {
-    const publicAccountDeletionItems =
-      await this.buildPublicAccountDeletionSyncItems(
-        await this.getPublicAccountDeletionCandidates({
-          prepareCloud,
-          indexedAccountIds: new Set(indexedAccounts.map((item) => item.id)),
-        }),
+    const mergedDeletionItems =
+      await this.prepareIndexedAccountsDeletionSyncItems({
+        indexedAccounts,
         prepareCloud,
-      );
-    const {
-      items: indexedDeletionItems,
-      syncCredential: indexedDeletionCredential,
-    } = await this.buildIndexedAccountDeletionSyncItems(
-      indexedAccounts,
-      prepareCloud,
-    );
-    const mergedDeletionItems = uniqBy(
-      await this.coalesceV4SyncItems(
-        [...publicAccountDeletionItems, ...indexedDeletionItems],
-        indexedDeletionCredential,
-      ),
-      (item) => item.id,
-    );
+      });
     const wroteCloud = await this.withPublicAccountDeletionTransaction(
       mergedDeletionItems,
       async (tx) => {
@@ -14957,29 +15043,12 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     };
     // const syncItemKey = await getSyncItemKeyFn();
 
-    const publicAccountDeletionItems =
-      await this.buildPublicAccountDeletionSyncItems(
-        await this.getPublicAccountDeletionCandidates({
-          prepareCloud,
-          walletIds: new Set([walletId]),
-          indexedAccountIds: new Set([indexedAccountId]),
-        }),
+    const mergedDeletionItems =
+      await this.prepareIndexedAccountsDeletionSyncItems({
+        walletIds: new Set([walletId]),
+        indexedAccounts: indexedAccount ? [indexedAccount] : [],
         prepareCloud,
-      );
-    const {
-      items: indexedDeletionItems,
-      syncCredential: indexedDeletionCredential,
-    } = await this.buildIndexedAccountDeletionSyncItems(
-      indexedAccount ? [indexedAccount] : [],
-      prepareCloud,
-    );
-    const mergedDeletionItems = uniqBy(
-      await this.coalesceV4SyncItems(
-        [...publicAccountDeletionItems, ...indexedDeletionItems],
-        indexedDeletionCredential,
-      ),
-      (item) => item.id,
-    );
+      });
 
     const wroteCloud = await this.withPublicAccountDeletionTransaction(
       mergedDeletionItems,

@@ -1327,4 +1327,139 @@ describe('public account snapshot Cloud scene integration', () => {
       );
     },
   );
+
+  test('allows per-entry deletion after unrelated wallet updates and blocks historical overwrite/revival', async () => {
+    const h = harness();
+    const baseTime = 1_750_000_010_000;
+    h.bg.servicePrimeCloudSync.getCloudSyncDataTime.mockImplementation(
+      async (params) => {
+        if (
+          params?.allowHistoricalTime &&
+          typeof params.explicitHistoricalTime === 'number'
+        ) {
+          return params.explicitHistoricalTime;
+        }
+        return Math.max(baseTime, (params?.existingDataTime ?? 0) + 1);
+      },
+    );
+    const accountA = publicAccountSnapshotToAccount(
+      publicAccountTestSnapshot(),
+      h.wallet.id,
+    );
+    const accountB: IDBAccount = {
+      ...accountA,
+      id: `${h.wallet.id}--m/44'/60'/0'/0/1`,
+      path: "m/44'/60'/0'/0/1",
+      pathIndex: 1,
+      indexedAccountId: `${h.wallet.id}--1`,
+      address: '0x2222222222222222222222222222222222222222',
+      name: 'Account #2',
+    };
+    const itemA = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountA.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountA,
+        wallet: h.wallet,
+      },
+      syncCredential: credential,
+      dataTime: baseTime - 5000,
+      allowHistoricalTime: true,
+    });
+    expect(itemA).toBeDefined();
+    if (!itemA) return;
+    h.pool.set(itemA.id, itemA);
+
+    // Account B advances the wallet bundle timestamp past baseTime.
+    const itemB = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountB.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountB,
+        wallet: h.wallet,
+      },
+      syncCredential: credential,
+      dataTime: baseTime,
+    });
+    expect(itemB).toBeDefined();
+    if (!itemB) return;
+    h.pool.set(itemB.id, itemB);
+
+    // Deleting account A with an action time (baseTime - 2000) newer than A
+    // (baseTime - 5000) but older than B (baseTime) must still write A's
+    // tombstone and advance outer time.
+    const deletedA = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountA.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountA,
+        wallet: h.wallet,
+      },
+      isDeleted: true,
+      allowHistoricalTime: true,
+      dataTime: baseTime - 2000,
+      syncCredential: credential,
+    });
+    expect(deletedA).toBeDefined();
+    if (!deletedA) return;
+    expect(deletedA.dataTime).toBeGreaterThan(itemB.dataTime ?? 0);
+    h.pool.set(deletedA.id, deletedA);
+
+    // Historical write older than A's tombstone must NOT revive it.
+    const staleRevival = await h.manager.buildSyncItem({
+      target: {
+        targetId: accountA.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: accountA,
+        wallet: h.wallet,
+      },
+      isDeleted: false,
+      allowHistoricalTime: true,
+      dataTime: baseTime - 4000,
+      syncCredential: credential,
+    });
+    expect(staleRevival).toBeUndefined();
+
+    // Custom indexed account name must NOT be overwritten by a historical default name.
+    const renamedIa =
+      await h.manager.buildWalletAccountsV4ItemForIndexedAccountMutation({
+        indexedAccount: {
+          id: `${h.wallet.id}--0`,
+          walletId: h.wallet.id,
+          index: 0,
+          name: 'Treasury',
+        },
+        wallet: h.wallet,
+        isDeleted: false,
+        syncCredential: credential,
+        dataTime: baseTime + 1000,
+      });
+    expect(renamedIa).toBeDefined();
+    if (!renamedIa) return;
+    h.pool.set(renamedIa.id, renamedIa);
+
+    const historicalDefaultIa =
+      await h.manager.buildWalletAccountsV4ItemForIndexedAccountMutation({
+        indexedAccount: {
+          id: `${h.wallet.id}--0`,
+          walletId: h.wallet.id,
+          index: 0,
+          name: 'Account #1',
+        },
+        wallet: h.wallet,
+        isDeleted: false,
+        syncCredential: credential,
+        dataTime: baseTime - 3000,
+        allowHistoricalTime: true,
+      });
+    expect(historicalDefaultIa).toBeUndefined();
+
+    const decrypted = await cloudSyncItemBuilder.decryptSyncItem({
+      item: renamedIa,
+      syncCredential: credential,
+    });
+    const { bundle } = parseWalletAccountsV4Record(decrypted.rawDataJson);
+    const ia0 = bundle.ia?.['0'];
+    expect(ia0 && !('d' in ia0) ? ia0.n : undefined).toBe('Treasury');
+  });
 });

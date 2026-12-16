@@ -152,12 +152,14 @@ describe('cloudSyncPayloadSanitizer', () => {
       buildMinimalMarketWatchListTombstone({
         chainId: 'evm--1',
         contractAddress: '0xabc',
+        isNative: true,
         assetId: 'coingecko-eth',
         coingeckoId: 'ethereum',
       } as any),
     ).toEqual({
       chainId: 'evm--1',
       contractAddress: '0xabc',
+      isNative: true,
       assetId: 'coingecko-eth',
     });
 

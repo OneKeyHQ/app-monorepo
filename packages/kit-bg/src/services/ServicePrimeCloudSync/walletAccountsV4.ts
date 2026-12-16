@@ -953,6 +953,11 @@ export async function readWalletAccountsV4BundleFromItem({
   }
 }
 
+export type IMergeWalletAccountsV4Result =
+  | { status: 'merged'; item: IDBCloudSyncItem }
+  | { status: 'unchanged' }
+  | { status: 'failed'; reason: string; error?: unknown };
+
 export async function mergeTwoWalletAccountsV4Items({
   localItem,
   remoteItem,
@@ -977,40 +982,48 @@ export async function mergeTwoWalletAccountsV4Items({
   }) => Promise<IDBCloudSyncItem>;
   requireChange: 'fromLocal' | 'fromRemote';
   mergedDataTime: number;
-}): Promise<IDBCloudSyncItem | undefined> {
-  const localParsed = await readWalletAccountsV4BundleFromItem({
-    item: localItem,
-    syncCredential,
-    decryptSyncItem,
-  });
-  const remoteParsed = await readWalletAccountsV4BundleFromItem({
-    item: remoteItem,
-    syncCredential,
-    decryptSyncItem,
-  });
-  if (
-    !localParsed ||
-    !remoteParsed ||
-    localParsed.keyInfo.key !== remoteParsed.keyInfo.key
-  ) {
-    return undefined;
+}): Promise<IMergeWalletAccountsV4Result> {
+  try {
+    const localParsed = await readWalletAccountsV4BundleFromItem({
+      item: localItem,
+      syncCredential,
+      decryptSyncItem,
+    });
+    const remoteParsed = await readWalletAccountsV4BundleFromItem({
+      item: remoteItem,
+      syncCredential,
+      decryptSyncItem,
+    });
+    if (
+      !localParsed ||
+      !remoteParsed ||
+      localParsed.keyInfo.key !== remoteParsed.keyInfo.key
+    ) {
+      return { status: 'failed', reason: 'unreadable_or_key_mismatch' };
+    }
+    const { merged, changedFromLocal, changedFromRemote } =
+      mergeWalletAccountsV4Bundles(localParsed.bundle, remoteParsed.bundle);
+    if (requireChange === 'fromLocal' && !changedFromLocal) {
+      return { status: 'unchanged' };
+    }
+    if (requireChange === 'fromRemote' && !changedFromRemote) {
+      return { status: 'unchanged' };
+    }
+    const { keyInfo, rawDataJson } = buildWalletAccountsV4Record(merged);
+    const rebuilt = await buildSyncItemFromRawDataJson({
+      key: keyInfo.key,
+      rawDataJson,
+      syncCredential,
+      dataTime: mergedDataTime,
+    });
+    rebuilt.localSceneUpdated = false;
+    rebuilt.serverUploaded = false;
+    rebuilt.isDeleted = false;
+    if (rebuilt.data) rebuilt.rawData = '';
+    return { status: 'merged', item: rebuilt };
+  } catch (error) {
+    return { status: 'failed', reason: 'merge_or_encode_failed', error };
   }
-  const { merged, changedFromLocal, changedFromRemote } =
-    mergeWalletAccountsV4Bundles(localParsed.bundle, remoteParsed.bundle);
-  if (requireChange === 'fromLocal' && !changedFromLocal) return undefined;
-  if (requireChange === 'fromRemote' && !changedFromRemote) return undefined;
-  const { keyInfo, rawDataJson } = buildWalletAccountsV4Record(merged);
-  const rebuilt = await buildSyncItemFromRawDataJson({
-    key: keyInfo.key,
-    rawDataJson,
-    syncCredential,
-    dataTime: mergedDataTime,
-  });
-  rebuilt.localSceneUpdated = false;
-  rebuilt.serverUploaded = false;
-  rebuilt.isDeleted = false;
-  if (rebuilt.data) rebuilt.rawData = '';
-  return rebuilt;
 }
 
 /**
