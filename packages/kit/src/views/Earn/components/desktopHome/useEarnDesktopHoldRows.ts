@@ -53,6 +53,7 @@ export type IEarnDesktopHoldOwner = {
  * a token opens; it covers every network.
  */
 export function useEarnDesktopHoldRows({
+  enabled = true,
   networkGroups,
   accountNetworkIds,
   trendingAssets,
@@ -66,6 +67,7 @@ export function useEarnDesktopHoldRows({
   hasReadError,
   owner,
 }: {
+  enabled?: boolean;
   networkGroups: IEarnDesktopWalletNetworkGroup[];
   /** The networks the wallet has an account on */
   accountNetworkIds: string[];
@@ -147,6 +149,7 @@ export function useEarnDesktopHoldRows({
     () => [
       accountId,
       accountNetworkId,
+      enabled,
       isActive,
       listsKey,
       symbols,
@@ -160,6 +163,7 @@ export function useEarnDesktopHoldRows({
     [
       accountId,
       accountNetworkId,
+      enabled,
       isActive,
       listsKey,
       symbols,
@@ -180,6 +184,7 @@ export function useEarnDesktopHoldRows({
     isLoading,
   } = usePromiseResult(
     async () => {
+      if (!enabled) return undefined;
       requestSequence.current += 1;
       const sequence = requestSequence.current;
       const scopeIsCurrent = scope.capture();
@@ -254,6 +259,7 @@ export function useEarnDesktopHoldRows({
     [
       accountId,
       accountNetworkId,
+      enabled,
       isActive,
       listsKey,
       symbols,

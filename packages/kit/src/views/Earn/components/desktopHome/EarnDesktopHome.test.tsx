@@ -63,7 +63,7 @@ jest.mock('../phoneHome/useEarnHomeModel', () => ({
   useEarnHomeModel: () => ({
     accountMarkets: {},
     wallet: {},
-    hold: {},
+    hold: { rows: [], isLoaded: true },
     hideUnavailableHoldings: true,
   }),
 }));
@@ -87,7 +87,13 @@ jest.mock('./earnDesktopPressable', () => ({
   buildKeyboardPressProps: jest.fn(),
 }));
 jest.mock('./EarnDesktopRewardPills', () => ({}));
-jest.mock('./EarnDesktopTiles', () => ({}));
+jest.mock('./EarnDesktopTiles', () => ({
+  EarnDesktopTiles: ({ onOpenLoans }: { onOpenLoans: () => void }) => (
+    <button type="button" onClick={onOpenLoans}>
+      Loans tile
+    </button>
+  ),
+}));
 jest.mock('./EarnDesktopYourLoans', () => ({
   useEarnDesktopYourLoansProps: jest.fn(),
 }));
@@ -175,7 +181,11 @@ it('selects Earn for each new home request and preserves manual selection on rep
 
   view.rerender(<Home openAt={3} />);
   expect(earn.getAttribute('aria-selected')).toBe('true');
-  view.rerender(<Home openAt={3} loansRequestAt={4} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Loans tile' }));
+  expect(loans.getAttribute('aria-selected')).toBe('true');
+  view.rerender(<Home openAt={4} />);
+  expect(earn.getAttribute('aria-selected')).toBe('true');
+  view.rerender(<Home openAt={4} loansRequestAt={5} />);
   expect(loans.getAttribute('aria-selected')).toBe('true');
   expect(screen.getByText('Loans panel').parentElement?.style.display).toBe(
     'flex',
