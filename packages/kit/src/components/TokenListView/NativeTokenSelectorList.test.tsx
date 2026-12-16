@@ -716,6 +716,56 @@ it.each([
   },
 );
 
+it('keeps the gas icon beside the main coin in a wide iPad wallet', () => {
+  const { isNative, isNativeIOS, isNativeIOSPad } = platformEnv;
+  platformEnv.isNative = true;
+  platformEnv.isNativeIOS = true;
+  platformEnv.isNativeIOSPad = true;
+  mockRowLayoutEngine = 'native';
+  try {
+    const token = {
+      ...ethToken,
+      $key: 'tron--0_native',
+      networkId: 'tron--0',
+      symbol: 'TRX',
+      name: 'Tron',
+      isNative: true,
+    };
+    const props = {
+      rows: [token],
+      networkId: token.networkId,
+      crossNetworkGroupingActive: false,
+      zeroFillMissingFiat: false,
+      showProcessingState: false,
+      isSearching: false,
+      currentNetworkName: token.name,
+      empty: <div />,
+    };
+    const { rerender } = render(
+      <NativeTokenSelectorList {...props} tableLayout />,
+    );
+    expect(mockSnapshot?.layout.kind).toBe('table');
+    expect(mockSnapshot?.rows[0]).toMatchObject({
+      type: 'dataRow',
+      columns: expect.arrayContaining([
+        expect.objectContaining({
+          text: 'TRX',
+          titleIcon: expect.objectContaining({ name: 'GasSolid' }),
+        }),
+      ]),
+      style: { container: { backgroundColor: mockTheme.background } },
+    });
+    validateInstalledSnapshot(mockSnapshot!);
+    rerender(<NativeTokenSelectorList {...props} tableLayout={false} />);
+    expect(mockSnapshot?.layout.kind).toBe('linear');
+  } finally {
+    platformEnv.isNative = isNative;
+    platformEnv.isNativeIOS = isNativeIOS;
+    platformEnv.isNativeIOSPad = isNativeIOSPad;
+    mockRowLayoutEngine = 'web';
+  }
+});
+
 it.each([
   { tableLayout: false, isNative: false, withPrice: true },
   { tableLayout: false, isNative: true, withPrice: true },
