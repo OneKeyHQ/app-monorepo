@@ -52,6 +52,7 @@ describe('module ID registry CLI helpers', () => {
     'node_modules/jsonc-parser/lib/esm/impl/format.js',
     'node_modules/jsonc-parser/lib/esm/impl/parser.js',
     'node_modules/jsonc-parser/lib/esm/impl/scanner.js',
+    'node_modules/lodash/clone.js',
   ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
     expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(
