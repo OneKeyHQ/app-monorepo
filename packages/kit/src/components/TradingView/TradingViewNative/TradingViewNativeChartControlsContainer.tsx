@@ -175,8 +175,8 @@ export const TradingViewNativeChartControlsContainer = memo(
     const mobileSettingsButton =
       layoutMode === 'mobile' && !onChartClose ? mobileSettingsControl : null;
     const hostDocument = useHostDocument();
-    // An open dialog follows the chart's sections, e.g. it drops one whose
-    // developer setting goes off in another window.
+    // An open dialog follows the chart's sections, e.g. a section whose
+    // developer setting goes off or on in another window.
     const [extraSections] = useState(() =>
       createExtraSectionsSource(chartSettingsExtraSections),
     );
@@ -189,12 +189,9 @@ export const TradingViewNativeChartControlsContainer = memo(
         showPreviousClose: enablePreviousClose,
         showNavigationButtons: enableNavigationButtons,
         ...(storageNamespace ? { storageNamespace } : {}),
-        ...(chartSettingsExtraSections
-          ? { extraSections: extraSections.source }
-          : {}),
+        extraSections: extraSections.source,
       });
     }, [
-      chartSettingsExtraSections,
       enableNavigationButtons,
       enablePreviousClose,
       extraSections,

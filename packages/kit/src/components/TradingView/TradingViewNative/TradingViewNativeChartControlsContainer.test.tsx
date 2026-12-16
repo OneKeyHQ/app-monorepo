@@ -342,6 +342,9 @@ describe('TradingViewNative chart controls', () => {
 
       expect(mockShowMarketChartSettingsDialog).toHaveBeenCalledTimes(1);
       expect(mockShowMarketChartSettingsDialog).toHaveBeenCalledWith({
+        extraSections: expect.objectContaining({
+          getSnapshot: expect.any(Function),
+        }),
         showNavigationButtons: false,
         showPreviousClose: false,
       });
@@ -427,6 +430,44 @@ describe('TradingViewNative chart controls', () => {
 
     rerender(renderControls(extraSections));
     expect(onChange).toHaveBeenCalledTimes(2);
+    expect(source.getSnapshot()).toBe(extraSections);
+  });
+
+  it('adds a section the chart starts offering while the settings dialog is open', () => {
+    const extraSections = [
+      {
+        id: 'own',
+        icon: 'AlignLeftOutline' as const,
+        label: 'Own',
+        Component: () => null,
+      },
+    ];
+    const renderControls = (sections?: typeof extraSections) => (
+      <TradingViewNativeChartControlsContainer
+        {...defaultIndicatorSettingsProps}
+        activeIndicatorValues={new Set()}
+        chartSettingsExtraSections={sections}
+        enableNativeChartSettings
+        intervalConfig={{ activeInterval: '60', intervals: [] }}
+        layoutMode="desktop"
+        onIndicatorChange={jest.fn()}
+        onIntervalChange={jest.fn()}
+      />
+    );
+    const { rerender } = render(renderControls(undefined));
+    const controlsProps = mockTradingViewChartControls.mock.calls[0][0] as {
+      onSettingsPress: () => void;
+    };
+    controlsProps.onSettingsPress();
+    const source = mockShowMarketChartSettingsDialog.mock.calls[0][0]
+      ?.extraSections as IMarketChartSettingsExtraSectionsSource;
+    expect(source.getSnapshot()).toBeUndefined();
+    const onChange = jest.fn();
+    source.subscribe(onChange);
+
+    // E.g. the section's developer setting goes on in another window.
+    rerender(renderControls(extraSections));
+    expect(onChange).toHaveBeenCalledTimes(1);
     expect(source.getSnapshot()).toBe(extraSections);
   });
 
