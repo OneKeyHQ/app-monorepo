@@ -2775,6 +2775,9 @@ const SwapMainLoad = ({
           flexWrap="wrap"
           columnGap={SWAP_TWO_PANE_GAP}
           px={SWAP_FOLDABLE_PAGE_PADDING}
+          width="100%"
+          maxWidth={pane?.maxPageWidth}
+          alignSelf="center"
           zIndex={1}
           pointerEvents="box-none"
         >

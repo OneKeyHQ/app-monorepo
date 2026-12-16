@@ -14,6 +14,9 @@ export type ISwapFormPane = {
   // The page's header sits above the form only, this tall, so the pane starts
   // at the top of the page, level with the tabs (an iPad in landscape).
   topInset: number;
+  // Widest the page's one column grows, page padding included: on an upright
+  // 13-inch iPad the amounts and the main button stay a comfortable reach apart.
+  maxPageWidth?: number;
 };
 
 export const SWAP_HEADER_ROW_HEIGHT = 56;
@@ -29,7 +32,8 @@ const IPAD_PANE = {
 };
 // Pro mode has no pane for the header to make room for.
 const IPAD_PRO_PANE = { ...IPAD_PANE, topInset: 0 };
-export const HIDDEN_PANE = { ...IPAD_PRO_PANE, isHidden: true };
+const HIDDEN_PRO_PANE = { ...IPAD_PRO_PANE, isHidden: true };
+export const HIDDEN_PANE = { ...HIDDEN_PRO_PANE, maxPageWidth: 840 };
 
 const FOLDABLE_PANE_TABS = new Set([
   ESwapTabSwitchType.SWAP,
@@ -47,8 +51,10 @@ function getSwapFormPane({
   focusSwapPro: boolean;
 }): ISwapFormPane | undefined {
   if (platformEnv.isNativeIOSPad) {
-    if (!isTwoColumnWindow) return HIDDEN_PANE;
-    return focusSwapPro ? IPAD_PRO_PANE : IPAD_PANE;
+    if (focusSwapPro) {
+      return isTwoColumnWindow ? IPAD_PRO_PANE : HIDDEN_PRO_PANE;
+    }
+    return isTwoColumnWindow ? IPAD_PANE : HIDDEN_PANE;
   }
   return FOLDABLE_PANE_TABS.has(swapTypeSwitch) ? FOLDABLE_PANE : undefined;
 }

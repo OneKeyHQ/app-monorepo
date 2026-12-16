@@ -1788,7 +1788,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     />
   );
 
-  const tips = <SwapTipsContainer pageType={pageType} />;
+  const tips = (
+    <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
+  );
   // An iPad has the ticket first, where the other trade tabs have their form, so
   // switching tabs never moves the form.
   const isTicketFirst = !!pane?.isEven;
@@ -1838,6 +1840,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
         pb="$5"
         gap="$2"
         flex={1}
+        width="100%"
+        maxWidth={pane?.maxPageWidth}
+        alignSelf="center"
       >
         {/* With the ticket first the header sits above the chart, and goes back
             above the ticket while the chart is hidden. */}

@@ -166,7 +166,12 @@ const SwapSwapMbContainer = ({
     },
     [onTokenPress],
   );
-  const tips = <SwapTipsContainer pageType={swapTipsPageType} />;
+  const tips = (
+    <SwapTipsContainer
+      pageType={swapTipsPageType}
+      maxWidth={pane?.maxPageWidth}
+    />
+  );
   const formContent = (
     <>
       {hideOrderTypeSelect ? null : <SwapOrderTypeSelect pageType={pageType} />}
@@ -235,6 +240,9 @@ const SwapSwapMbContainer = ({
         px="$5"
         gap="$5"
         flex={1}
+        width="100%"
+        maxWidth={pane?.maxPageWidth}
+        alignSelf="center"
         $gtMd={{
           flex: 'unset',
           pt: pageType === EPageType.modal ? '$2.5' : '$5',

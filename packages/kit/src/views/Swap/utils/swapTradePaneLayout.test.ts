@@ -52,11 +52,16 @@ describe('getSwapTradePaneLayout', () => {
   // Portrait keeps the same panes mounted and only hides them, so turning
   // the iPad never swaps the form's parent and remounts it.
   it.each(IPAD_TABS)(
-    'iPad portrait %s keeps the pane but hides it, and the header spans the page',
+    'iPad portrait %s keeps the pane but hides it, and caps the column on a large iPad',
     (swapTypeSwitch) => {
       expect(getLayout('iPadPortrait', swapTypeSwitch)).toEqual({
         usesPaneWrapper: true,
-        pane: { isHidden: true, isEven: true, topInset: 0 },
+        pane: {
+          isHidden: true,
+          isEven: true,
+          topInset: 0,
+          maxPageWidth: 840,
+        },
         capSinglePane: false,
       });
     },
@@ -68,6 +73,14 @@ describe('getSwapTradePaneLayout', () => {
         focusSwapPro: true,
       }).pane?.topInset,
     ).toBe(0);
+  });
+
+  it('Pro mode spans the page of an upright iPad', () => {
+    expect(
+      getLayout('iPadPortrait', ESwapTabSwitchType.LIMIT, {
+        focusSwapPro: true,
+      }).pane,
+    ).toEqual({ isHidden: true, isEven: true, topInset: 0 });
   });
 
   it.each([

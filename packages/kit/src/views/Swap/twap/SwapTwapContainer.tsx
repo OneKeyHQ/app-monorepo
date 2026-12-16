@@ -484,7 +484,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const isBesidePane = !!pane && !pane.isHidden;
   const mobileFormControls = renderFormControls(!isBesidePane);
-  const tips = hideSwapTips ? null : <SwapTipsContainer pageType={pageType} />;
+  const tips = hideSwapTips ? null : (
+    <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
+  );
 
   const page = (
     <Keyboard.AwareScrollView
@@ -506,7 +508,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         pb={platformEnv.isNative ? tabBarOffset : '$5'}
         gap="$4"
         width="100%"
-        maxWidth={pane ? undefined : 520}
+        maxWidth={pane ? pane.maxPageWidth : 520}
         alignSelf="center"
       >
         {pageType === EPageType.modal && !platformEnv.isNative ? (
