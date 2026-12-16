@@ -114,7 +114,8 @@ import {
   getTradingSideTextColor,
 } from '../../../utils/styleUtils';
 import { buildDefaultTpSlPercent } from '../../../utils/tpslSeed';
-import { PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS } from '../../PerpDialogLayout';
+import { PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS } from '../../PerpDialogLayout';
+import { PerpKeyboardAwareDialogContent } from '../../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../../PerpsSlider';
 import { PerpsAccountNumberValue } from '../components/PerpsAccountNumberValue';
 import { PerpsFirstDepositPromptCard } from '../components/PerpsFirstDepositPromptCard';
@@ -1375,6 +1376,12 @@ export function LimitOrderForm({
         referencePrice={referencePriceString}
         sizeInputMode={sizeInputMode}
         sliderPercent={sizePercent}
+        onSliderPercentChange={
+          platformEnv.isNative && !isSpot
+            ? handleSliderPercentChange
+            : undefined
+        }
+        sliderDisabled={!sliderEnabled}
         onRequestManualMode={switchToManual}
         allowMarginInput={!isSpot}
         ifOnDialog
@@ -1744,21 +1751,23 @@ export function showLimitOrderDialog({
           </Dialog.Header>
           <PerpsAccountSelectorProviderMirror>
             <PerpsProviderMirror>
-              <LimitOrderForm
-                sourcePage={{ hostKey, ownerKey }}
-                symbol={symbol}
-                seededPrice={price}
-                displayCoin={displayCoin}
-                onClose={() => {
-                  void dialogInstance.close();
-                }}
-              />
+              <PerpKeyboardAwareDialogContent>
+                <LimitOrderForm
+                  sourcePage={{ hostKey, ownerKey }}
+                  symbol={symbol}
+                  seededPrice={price}
+                  displayCoin={displayCoin}
+                  onClose={() => {
+                    void dialogInstance.close();
+                  }}
+                />
+              </PerpKeyboardAwareDialogContent>
             </PerpsProviderMirror>
           </PerpsAccountSelectorProviderMirror>
         </OverlayPageOwnerScope>
       </OverlayPageHostScope>
     ),
-    contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+    contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,
     onClose: () => {
       void dialogInstance.close();
