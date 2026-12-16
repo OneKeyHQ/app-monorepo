@@ -51,6 +51,7 @@ import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogConten
 import { PerpsSlider } from '../PerpsSlider';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
 import { PriceInput } from '../TradingPanel/inputs/PriceInput';
+import { getSizeKeypadShortcuts } from '../TradingPanel/inputs/sizeKeypadShortcuts';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 import { AggressiveLimitPriceWarning } from '../TradingPanel/modals/AggressiveLimitPriceWarning';
 
@@ -630,6 +631,13 @@ const ClosePositionForm = memo(
             formData.amount || (formData.percentage > 0 ? calculatedAmount : '')
           }
           onChange={handleAmountChange}
+          keypadShortcuts={getSizeKeypadShortcuts({
+            intl,
+            maxAmount: positionSize,
+            decimals: tokenInfo?.universe?.szDecimals,
+            onAmountChange: handleAmountChange,
+            onPercent: handlePercentageChange,
+          })}
           suffix={tokenDisplayName}
           validator={(value: string) => {
             const processedValue = value.replace(/。/g, '.');
