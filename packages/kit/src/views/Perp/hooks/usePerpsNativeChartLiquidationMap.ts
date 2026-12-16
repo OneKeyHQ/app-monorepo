@@ -234,18 +234,19 @@ export function usePerpsNativeChartLiquidationMap(
               ? current
               : {
                   coin,
-                  // A snapshot starts from its mark and from where the price
-                  // was when it arrived.
-                  high: Math.max(source.markPrice, priceBefore),
-                  low: Math.min(source.markPrice, priceBefore),
+                  // A snapshot starts from its mark.
+                  high: source.markPrice,
+                  low: source.markPrice,
                   snapshotId: source.snapshot.snapshotId,
                 };
-          if (price >= base.low && price <= base.high) return base;
-          return {
-            ...base,
-            high: Math.max(base.high, price),
-            low: Math.min(base.low, price),
-          };
+          // A price that came while the snapshot was on its way reached only
+          // `latestPriceRef`, so where the price was until now counts too,
+          // also for a snapshot kept from before the map was off.
+          const high = Math.max(base.high, priceBefore, price);
+          const low = Math.min(base.low, priceBefore, price);
+          return high === base.high && low === base.low
+            ? base
+            : { ...base, high, low };
         });
       }
       if (isWhatIfShown) {

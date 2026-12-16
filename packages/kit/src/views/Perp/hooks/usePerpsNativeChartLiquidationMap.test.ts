@@ -104,6 +104,25 @@ const SPOT: IPerpsChartInstrument = { mode: 'spot', coin: '@107' };
 const SNAPSHOT_INTERVAL_MS = 12 * 60 * 1000;
 // Two minutes into a snapshot.
 const NOW = Date.UTC(2026, 11, 1, 6, 50);
+// The ways the map stops being offered and is offered again.
+const AWAY_AND_BACK = [
+  {
+    away: 'its developer setting went off',
+    leave: () => {
+      mockIsMapDevSettingOn = false;
+      return BTC;
+    },
+    back: () => {
+      mockIsMapDevSettingOn = true;
+      return BTC;
+    },
+  },
+  {
+    away: 'the chart showed a spot market',
+    leave: () => SPOT,
+    back: () => BTC,
+  },
+];
 
 function renderMap(target?: IPerpsChartInstrument) {
   return renderHook(
@@ -296,24 +315,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
   // No price reaches the map while it is not offered, and the chart does not
   // repeat its price when it is offered again.
-  it.each([
-    {
-      away: 'its developer setting went off',
-      leave: () => {
-        mockIsMapDevSettingOn = false;
-        return BTC;
-      },
-      back: () => {
-        mockIsMapDevSettingOn = true;
-        return BTC;
-      },
-    },
-    {
-      away: 'the chart showed a spot market',
-      leave: () => SPOT,
-      back: () => BTC,
-    },
-  ])(
+  it.each(AWAY_AND_BACK)(
     'starts over with the next price when offered again after $away',
     ({ leave, back }) => {
       const { result, rerender } = renderMap(BTC);
@@ -681,6 +683,30 @@ describe('usePerpsNativeChartLiquidationMap', () => {
         findMap(result.current.chartComponents)?.props.tradedPriceRange,
       ).toEqual({ low: MARK * 0.99, high: MARK * 1.002 });
     });
+
+    it.each(AWAY_AND_BACK)(
+      'counts a price that came while its snapshot reloaded after $away',
+      ({ leave, back }) => {
+        mockLive = READY;
+        const { result, rerender } = renderMap(BTC);
+        reportPrice(result, MARK);
+        reportPrice(result, MARK * 0.99);
+
+        mockLive = { status: 'idle' };
+        rerender(leave());
+        mockLive = { status: 'loading', coin: 'BTC' };
+        rerender(back());
+        reportPrice(result, MARK * 1.01);
+        // The same snapshot, with the price back right after it arrived.
+        mockLive = { ...READY };
+        rerender(BTC);
+        reportPrice(result, MARK);
+
+        expect(
+          findMap(result.current.chartComponents)?.props.tradedPriceRange,
+        ).toEqual({ low: MARK * 0.99, high: MARK * 1.01 });
+      },
+    );
 
     it('starts the what-if line 1% above the price of the snapshot', () => {
       mockSettings = { whatIf: true };
