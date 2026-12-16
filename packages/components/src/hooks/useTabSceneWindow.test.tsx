@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import type { PropsWithChildren } from 'react';
+
 import { act, renderHook } from '@testing-library/react';
 
 import { TabSceneWindowContext, useTabSceneWindow } from './useTabSceneWindow';
