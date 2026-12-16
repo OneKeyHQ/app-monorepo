@@ -6763,7 +6763,7 @@
   "swap_twap_intro_each_part__title": "Chaque tranche",
   "swap_twap_intro_equal_parts__desc": "Toutes les tranches ont la même taille",
   "swap_twap_intro_even_out__desc": "Hausses et baisses se compensent",
-  "swap_twap_intro_feature_protection__desc": "Ignore une tranche si le taux dépasse votre limite",
+  "swap_twap_intro_feature_protection__desc": "Ignore une tranche si le taux est pire que votre limite",
   "swap_twap_intro_feature_schedule__desc": "Exécute une tranche à chaque intervalle défini",
   "swap_twap_intro_feature_schedule__title": "À intervalles",
   "swap_twap_intro_feature_split__desc": "Divise un gros swap en plusieurs tranches",
