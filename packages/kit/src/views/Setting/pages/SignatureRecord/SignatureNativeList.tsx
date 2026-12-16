@@ -176,6 +176,7 @@ function SignatureNativeListContent({
           enabled={focused && rows.length > 0}
           hasMore={hasMore}
           isLoadingMore={isLoadingMore}
+          pageFailed={pageFailures > 0}
           progressKey={rowStructure}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.3}

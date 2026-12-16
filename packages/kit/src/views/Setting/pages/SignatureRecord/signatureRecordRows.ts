@@ -18,7 +18,10 @@ import type {
 } from '@onekeyhq/shared/types/signatureRecord';
 import type { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
-import { formatSignedJsonPreview } from './signTextDetailModel';
+import {
+  formatSignedJsonPreview,
+  scanSignedJsonPrimaryType,
+} from './signTextDetailModel';
 
 import type {
   ActionRow,
@@ -576,12 +579,22 @@ export function getSignedMessagePreview(item: ISignedMessage): {
   body: string;
   primaryType?: string;
 } {
-  const preview =
-    item.contentType === 'json'
-      ? formatSignedJsonPreview(item.message, MAX_NATIVE_LIST_TEXT_LENGTH)
+  const body = truncateNativeListText(item.message);
+  if (item.contentType !== 'json') return { body };
+
+  const isEvm = item.network?.impl === IMPL_EVM;
+  if (item.message.length > MAX_NATIVE_LIST_TEXT_LENGTH) {
+    const primaryType = isEvm
+      ? scanSignedJsonPrimaryType(item.message)
       : undefined;
-  if (!preview) return { body: truncateNativeListText(item.message) };
-  return item.network?.impl === IMPL_EVM ? preview : { body: preview.body };
+    return primaryType ? { body, primaryType } : { body };
+  }
+
+  const preview = formatSignedJsonPreview(
+    item.message,
+    MAX_NATIVE_LIST_TEXT_LENGTH,
+  );
+  return isEvm && preview ? preview : { body: preview?.body ?? body };
 }
 
 export function getSignedMessageKey(item: ISignedMessage) {
@@ -608,7 +621,9 @@ export function buildSignedMessageRows(
         body: preview,
         bodyLines: 3,
         // Opens the full content; the card shows only the first lines.
-        accessibilityLabel: truncateNativeListText(item.title),
+        accessibilityLabel: preview.trim()
+          ? preview
+          : truncateNativeListText(item.title),
         style: {
           // The TextArea adds its own inset inside the 12-point block.
           horizontalPadding: CARD_PADDING * 2,

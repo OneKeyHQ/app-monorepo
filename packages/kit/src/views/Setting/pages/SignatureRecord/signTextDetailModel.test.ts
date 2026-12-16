@@ -1,9 +1,18 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
+import { parseTree } from './signedJsonParser';
 import { buildSignTextDetail } from './signTextDetailModel';
 
 import type { ISignTextNode } from './signTextDetailModel';
+
+jest.mock('./signedJsonParser', () => {
+  const parser =
+    jest.requireActual<typeof import('./signedJsonParser')>(
+      './signedJsonParser',
+    );
+  return { ...parser, parseTree: jest.fn(parser.parseTree) };
+});
 
 const UINT160_MAX = '1461501637330902918203684832716283019655932542975';
 
@@ -253,4 +262,133 @@ describe('buildSignTextDetail', () => {
       { type: 'value', key: 'id', kind: 'number', value: '9007199254740993' },
     ]);
   });
+});
+
+it.each(['sol', undefined])(
+  'treats Permit-shaped JSON on network %s as ordinary JSON',
+  (impl) => {
+    const source = JSON.stringify({
+      primaryType: 'Permit',
+      types: { Permit: permitFields },
+      message: { value: UINT256_MAX },
+    });
+    const detail = buildSignTextDetail(
+      message({
+        contentType: 'json',
+        message: source,
+        network: impl
+          ? ({ id: 'sol--101', impl } as ISignedMessage['network'])
+          : undefined,
+      }),
+    );
+    expect(detail).not.toHaveProperty('primaryType');
+    expect(detail).toMatchObject({
+      raw: source,
+      overview: expect.arrayContaining([
+        { type: 'value', key: 'primaryType', kind: 'text', value: 'Permit' },
+        {
+          type: 'group',
+          key: 'message',
+          children: [
+            { key: 'value', type: 'value', kind: 'number', value: UINT256_MAX },
+          ],
+        },
+      ]),
+    });
+  },
+);
+
+it.each(['ApproveAgent', 'ApproveBuilderFee'])(
+  'recognizes the declared Hyperliquid %s type',
+  (action) => {
+    const primaryType = `HyperliquidTransaction:${action}`;
+    const source = JSON.stringify({
+      primaryType,
+      types: { [primaryType]: [{ name: 'nonce', type: 'uint64' }] },
+      message: { nonce: 5 },
+    });
+    expect(
+      buildSignTextDetail(message({ contentType: 'json', message: source })),
+    ).toHaveProperty('primaryType', primaryType);
+  },
+);
+
+it.each([
+  ['Permit', { Permit: permitFields }],
+  [
+    'PermitSingle',
+    {
+      PermitSingle: permit2Fields('PermitDetails'),
+      PermitDetails: permitDetailsFields,
+    },
+  ],
+  [
+    'PermitBatch',
+    {
+      PermitBatch: permit2Fields('PermitDetails[]'),
+      PermitDetails: permitDetailsFields,
+    },
+  ],
+] as const)(
+  'uses exact unsigned integer semantics for %s',
+  (primaryType, types) => {
+    const erc2612 = primaryType === 'Permit';
+    const max = erc2612 ? UINT256_MAX : UINT160_MAX;
+    const hex = 'f'.repeat(erc2612 ? 64 : 40);
+    const cases = [
+      [`0x${hex}`, 'unlimited'],
+      [`0X000${hex.toUpperCase()}`, 'unlimited'],
+      [`000${max}`, 'unlimited'],
+      [`0x${hex.slice(1)}e`, 'number'],
+      [`0x1${'0'.repeat(hex.length)}`, 'number'],
+      [`+${max}`, 'text'],
+      [`${max}\n`, 'text'],
+      [`${max}e0`, 'text'],
+      ['0x', 'text'],
+    ];
+    for (const [value, kind] of cases) {
+      const allowance = { amount: value };
+      const body = erc2612
+        ? { value }
+        : { details: primaryType === 'PermitBatch' ? [allowance] : allowance };
+      const source = JSON.stringify({ primaryType, types, message: body });
+      const detail = buildSignTextDetail(
+        message({ contentType: 'json', message: source }),
+      );
+      if (detail.kind !== 'json') throw new OneKeyLocalError('expected json');
+      let node = find(detail.overview, 'message');
+      const path = erc2612 ? ['value'] : ['details', 'amount'];
+      if (primaryType === 'PermitBatch') path.splice(1, 0, '0');
+      for (const key of path) {
+        node = node?.type === 'group' ? find(node.children, key) : undefined;
+      }
+      expect(node).toMatchObject({ value, kind });
+      expect(detail.raw).toBe(source);
+    }
+  },
+);
+
+it.each([
+  ['wide', JSON.stringify(Array<number>(512).fill(0))],
+  ['deep', `${'['.repeat(17)}0${']'.repeat(17)}`],
+  ['long', JSON.stringify({ text: 'a'.repeat(65_536) })],
+])(
+  'keeps the complete %s message when the detail budget is exceeded',
+  (_name, source) => {
+    jest.mocked(parseTree).mockClear();
+    expect(
+      buildSignTextDetail(message({ contentType: 'json', message: source })),
+    ).toEqual({ kind: 'text', text: source });
+    expect(parseTree).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  JSON.stringify(Array<number>(511).fill(0)),
+  `${'['.repeat(16)}0${']'.repeat(16)}`,
+  `{"text":"${'a'.repeat(65_525)}"}`,
+])('keeps structured display at the detail budget boundary %#', (source) => {
+  expect(
+    buildSignTextDetail(message({ contentType: 'json', message: source })),
+  ).toMatchObject({ kind: 'json', raw: source });
 });

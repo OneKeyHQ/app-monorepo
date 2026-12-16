@@ -177,9 +177,10 @@ function NodeValue({
 }
 
 function NodeList({ nodes }: { nodes: ISignTextNode[] }) {
+  const visibleNodes = nodes.filter((node) => !node.undeclared);
   return (
     <YStack>
-      {nodes.map((node) =>
+      {visibleNodes.map((node) =>
         node.type === 'group' ? (
           <YStack key={node.key} pt="$2">
             <SizableText size="$bodySmMedium" color="$textSubdued" pb="$1">
@@ -228,6 +229,7 @@ function Overview({
   nodes: ISignTextNode[];
   primaryType?: string;
 }) {
+  const visibleNodes = nodes.filter((node) => !node.undeclared);
   return (
     <YStack gap="$3">
       {primaryType ? (
@@ -237,7 +239,7 @@ function Overview({
           </Badge>
         </XStack>
       ) : null}
-      {nodes.map((node, index) =>
+      {visibleNodes.map((node, index) =>
         node.type === 'group' ? (
           // Top-level sections (domain, message) read as headed blocks.
           <Fragment key={node.key}>
@@ -348,5 +350,7 @@ export function showSignTextDetailDialog(item: ISignedMessage) {
     title: item.title,
     renderContent: <SignTextDetailContent item={item} />,
     showFooter: false,
+    boundedSheetLayout: true,
+    fixedHeaderFooterHeight: 'auto',
   });
 }

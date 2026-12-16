@@ -1,6 +1,7 @@
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
-import { applyEdits, format, parseTree } from './signedJsonParser';
+import { applyEdits, format, parseTree, visit } from './signedJsonParser';
 
 import type { Node, ParseError } from 'jsonc-parser';
 
@@ -12,8 +13,19 @@ export type ISignTextValueKind =
   | 'empty';
 
 export type ISignTextNode =
-  | { type: 'value'; key: string; value: string; kind: ISignTextValueKind }
-  | { type: 'group'; key: string; children: ISignTextNode[] };
+  | {
+      type: 'value';
+      key: string;
+      value: string;
+      kind: ISignTextValueKind;
+      undeclared?: true;
+    }
+  | {
+      type: 'group';
+      key: string;
+      children: ISignTextNode[];
+      undeclared?: true;
+    };
 
 export type ISignTextDetail =
   | { kind: 'text'; text: string }
@@ -29,7 +41,18 @@ const INTEGER_PATTERN = /^\d+$/;
 const UINT160_MAX = '1461501637330902918203684832716283019655932542975';
 const UINT256_MAX =
   '115792089237316195423570985008687907853269984665640564039457584007913129639935';
+const MAX_SIGNED_JSON_LENGTH = 64 * 1024;
 const MAX_PREVIEW_TREE_DEPTH = 16;
+const DETAIL_SCAN_LIMITS = { maxDepth: 16, maxEntries: 512 };
+const TYPED_DATA_NAME = /^[A-Za-z_]\w*(?::[A-Za-z_]\w*)*$/;
+
+type ITypeDeclarations = Map<string, Map<string, string>>;
+
+type IDisplayContext = {
+  source: string;
+  declarations?: ITypeDeclarations;
+  allowances?: Map<Node, string>;
+};
 
 const ERC2612_FIELDS = [
   ['owner', 'address'],
@@ -58,6 +81,69 @@ function parseSignedJson(source: string): Node | undefined {
   return errors.length === 0 ? root : undefined;
 }
 
+// Count property names and values, including containers, before building an AST.
+function scanSignedJson(
+  source: string,
+  { maxDepth, maxEntries }: { maxDepth: number; maxEntries: number },
+): { primaryType?: string } | undefined {
+  if (source.length > MAX_SIGNED_JSON_LENGTH) return undefined;
+
+  let entries = 0;
+  let depth = 0;
+  let isPrimaryType = false;
+  let primaryType: string | undefined;
+  const stop = Symbol('invalid or oversized signed JSON');
+  const countEntry = () => {
+    entries += 1;
+    if (entries > maxEntries) throw stop;
+  };
+  const beginContainer = () => {
+    countEntry();
+    if (depth === 1 && isPrimaryType) primaryType = undefined;
+    depth += 1;
+    if (depth > maxDepth) throw stop;
+  };
+  const endContainer = () => {
+    depth -= 1;
+  };
+
+  try {
+    visit(
+      source,
+      {
+        onObjectBegin: beginContainer,
+        onArrayBegin: beginContainer,
+        onObjectEnd: endContainer,
+        onArrayEnd: endContainer,
+        onObjectProperty: (key) => {
+          countEntry();
+          if (depth === 1) isPrimaryType = key === 'primaryType';
+        },
+        onLiteralValue: (value: unknown) => {
+          countEntry();
+          if (depth === 1 && isPrimaryType) {
+            primaryType =
+              typeof value === 'string' && value ? value : undefined;
+          }
+        },
+        onError: () => {
+          throw stop;
+        },
+      },
+      { disallowComments: true },
+    );
+    return { primaryType };
+  } catch (error) {
+    if (error !== stop) throw error;
+    return undefined;
+  }
+}
+
+export function scanSignedJsonPrimaryType(source: string): string | undefined {
+  return scanSignedJson(source, { maxDepth: 32, maxEntries: 4096 })
+    ?.primaryType;
+}
+
 function isContainer(node: Node): boolean {
   return node.type === 'object' || node.type === 'array';
 }
@@ -82,32 +168,33 @@ function stringValue(node?: Node): string | undefined {
     : undefined;
 }
 
-function isTypeDeclaration(declaration: Node): boolean {
-  return (
-    declaration.type === 'array' &&
-    (declaration.children ?? []).every((node) => {
+function readDeclarations(types: Map<string, Node>) {
+  const declarations: ITypeDeclarations = new Map();
+  for (const [typeName, declaration] of types) {
+    if (declaration.type !== 'array') return undefined;
+    const fields = new Map<string, string>();
+    for (const node of declaration.children ?? []) {
       const field = objectFields(node);
-      return Boolean(
-        stringValue(field?.get('name')) && stringValue(field?.get('type')),
-      );
-    })
-  );
+      const name = stringValue(field?.get('name'));
+      const type = stringValue(field?.get('type'));
+      if (!name || !type || fields.has(name)) return undefined;
+      fields.set(name, type);
+    }
+    declarations.set(typeName, fields);
+  }
+  return declarations;
 }
 
 function matchesFields(
-  declaration: Node | undefined,
+  declaration: Map<string, string> | undefined,
   fields: ReadonlyArray<readonly [string, string]>,
 ): boolean {
   return (
-    declaration?.type === 'array' &&
-    declaration.children?.length === fields.length &&
-    fields.every(([name, type], index) => {
-      const field = objectFields(declaration.children?.[index]);
-      return (
-        stringValue(field?.get('name')) === name &&
-        stringValue(field?.get('type')) === type
-      );
-    })
+    declaration?.size === fields.length &&
+    Array.from(declaration).every(
+      ([name, type], index) =>
+        name === fields[index]?.[0] && type === fields[index]?.[1],
+    )
   );
 }
 
@@ -116,7 +203,7 @@ function matchesFields(
 // another field happens to have the same name or value.
 function permitAllowances(
   primaryType: string,
-  types: Map<string, Node>,
+  types: ITypeDeclarations,
   message: Node,
 ): Map<Node, string> {
   const allowances = new Map<Node, string>();
@@ -152,41 +239,74 @@ function permitAllowances(
   return allowances;
 }
 
+function allowanceKind(
+  text: string,
+  max: string,
+): ISignTextValueKind | undefined {
+  if (INTEGER_PATTERN.test(text)) {
+    return text.replace(/^0+/, '') === max ? 'unlimited' : 'number';
+  }
+  if (/^0x[\da-f]+$/i.test(text)) {
+    const hex = text.slice(2).replace(/^0+/, '');
+    const maxDigits = max === UINT160_MAX ? 40 : 64;
+    return hex.length === maxDigits && /^f+$/i.test(hex)
+      ? 'unlimited'
+      : 'number';
+  }
+  return undefined;
+}
+
 function toNode(
   key: string,
   node: Node,
-  source: string,
-  allowances?: Map<Node, string>,
+  context: IDisplayContext,
+  declaredType?: string,
 ): ISignTextNode {
+  const undeclared =
+    context.declarations && !declaredType
+      ? { undeclared: true as const }
+      : undefined;
   if (isContainer(node)) {
-    return { type: 'group', key, children: toNodes(node, source, allowances) };
+    return {
+      type: 'group',
+      key,
+      children: toNodes(node, context, declaredType),
+      ...undeclared,
+    };
   }
   // The parsed numeric value can already be rounded or overflowed.
   const isNumber = node.type === 'number';
   let text = '';
-  if (isNumber) text = source.slice(node.offset, node.offset + node.length);
+  if (isNumber)
+    text = context.source.slice(node.offset, node.offset + node.length);
   else if (node.type !== 'null') text = String(node.value);
+  const max = context.allowances?.get(node);
+  const kind = max ? allowanceKind(text, max) : undefined;
   return {
     type: 'value',
     key,
     value: text,
-    kind:
-      allowances?.get(node) === text ? 'unlimited' : valueKind(text, isNumber),
+    kind: kind ?? valueKind(text, isNumber),
+    ...undeclared,
   };
 }
 
 function toNodes(
   node: Node,
-  source: string,
-  allowances?: Map<Node, string>,
+  context: IDisplayContext,
+  declaredType?: string,
 ): ISignTextNode[] {
   if (node.type === 'array') {
+    const elementType = declaredType?.match(/^(.*)\[\d*\]$/)?.[1];
     return (node.children ?? []).map((item, index) =>
-      toNode(String(index), item, source, allowances),
+      toNode(String(index), item, context, elementType),
     );
   }
+  const fields = declaredType
+    ? context.declarations?.get(declaredType)
+    : undefined;
   return Array.from(objectProperties(node), ([key, value]) =>
-    toNode(key, value, source, allowances),
+    toNode(key, value, context, fields?.get(key)),
   );
 }
 
@@ -233,30 +353,37 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
   const fallback = { kind: 'text', text: raw } as const;
   if (item.contentType !== 'json') return fallback;
   try {
+    if (!scanSignedJson(raw, DETAIL_SCAN_LIMITS)) return fallback;
     const root = parseSignedJson(raw);
     if (!root || !isContainer(root)) return fallback;
     const properties = objectFields(root);
     const message = properties?.get('message');
     const types = objectFields(properties?.get('types'));
     const primaryType = stringValue(properties?.get('primaryType'));
+    const declarations =
+      item.network?.impl === IMPL_EVM && types
+        ? readDeclarations(types)
+        : undefined;
     if (
       !properties ||
       !message ||
       message.type !== 'object' ||
-      !types ||
       !primaryType ||
-      !/^[A-Za-z_]\w*$/.test(primaryType) ||
-      !types.has(primaryType) ||
-      !Array.from(types.values()).every(isTypeDeclaration)
+      !TYPED_DATA_NAME.test(primaryType) ||
+      !declarations?.has(primaryType)
     ) {
-      return { kind: 'json', overview: toNodes(root, raw), raw };
+      return { kind: 'json', overview: toNodes(root, { source: raw }), raw };
     }
 
-    const allowances = permitAllowances(primaryType, types, message);
+    const context = {
+      source: raw,
+      declarations,
+      allowances: permitAllowances(primaryType, declarations, message),
+    };
     const domain = properties.get('domain');
     const overview = [
-      ...(domain ? [toNode('domain', domain, raw)] : []),
-      toNode('message', message, raw, allowances),
+      ...(domain ? [toNode('domain', domain, context, 'EIP712Domain')] : []),
+      toNode('message', message, context, primaryType),
     ];
     for (const [key, value] of properties) {
       if (
@@ -265,7 +392,7 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
         key !== 'types' &&
         key !== 'primaryType'
       ) {
-        overview.push(toNode(key, value, raw));
+        overview.push(toNode(key, value, context));
       }
     }
     return { kind: 'json', primaryType, overview, raw };

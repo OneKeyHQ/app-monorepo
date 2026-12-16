@@ -47,6 +47,11 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/hooks/useNativeListTheme.ts',
     'packages/kit/src/utils/nativeListText.ts',
     'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
+    'node_modules/jsonc-parser/lib/esm/main.js',
+    'node_modules/jsonc-parser/lib/esm/impl/edit.js',
+    'node_modules/jsonc-parser/lib/esm/impl/format.js',
+    'node_modules/jsonc-parser/lib/esm/impl/parser.js',
+    'node_modules/jsonc-parser/lib/esm/impl/scanner.js',
   ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
     expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(

@@ -93,3 +93,73 @@ it('shows sibling business fields and exact non-allowance values in the default 
   expect(screen.getByText('nonce')).toBeTruthy();
   expect(screen.getByText('19')).toBeTruthy();
 });
+
+it('shows only declared typed fields in Overview and keeps all content in Raw Data', () => {
+  mockShow.mockClear();
+  const source = JSON.stringify({
+    primaryType: 'Envelope',
+    types: {
+      EIP712Domain: [],
+      Envelope: [{ name: 'items', type: 'Item[1][]' }],
+      Item: [{ name: 'recipient', type: 'address' }],
+    },
+    domain: { domainSpoof: 'omitted' },
+    message: {
+      items: [
+        [
+          {
+            recipient: '0x1234567890abcdef1234567890abcdef12345678',
+            nestedSpoof: 'omitted',
+          },
+        ],
+      ],
+      messageSpoof: 'omitted',
+    },
+    topLevelSpoof: 'omitted',
+  });
+  showSignTextDetailDialog({
+    title: 'example.com',
+    networkId: 'evm--1',
+    address: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    createdAt: 1_700_000_000_000,
+    contentType: 'json',
+    message: source,
+    network: { impl: 'evm' },
+  } as ISignedMessage);
+  expect(mockShow).toHaveBeenCalledWith(
+    expect.objectContaining({
+      boundedSheetLayout: true,
+      fixedHeaderFooterHeight: 'auto',
+      showFooter: false,
+    }),
+  );
+  render(mockShow.mock.calls[0][0].renderContent);
+
+  expect(screen.getByText('Envelope')).toBeTruthy();
+  expect(screen.getByText('recipient')).toBeTruthy();
+  expect(screen.getByText('0x1234…5678')).toBeTruthy();
+  expect(screen.queryByText(/Spoof/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Raw Data' }));
+  expect(screen.getByText(source, { normalizer: (text) => text })).toBeTruthy();
+  fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
+  expect(mockCopyText).toHaveBeenLastCalledWith(source);
+});
+
+it('can display and copy oversized JSON without mounting structured rows', () => {
+  mockShow.mockClear();
+  const source = JSON.stringify({ rows: Array<number>(520).fill(123) });
+  showSignTextDetailDialog({
+    title: 'example.com',
+    networkId: 'evm--1',
+    address: '0x1234567890abcdef1234567890abcdef12345678',
+    createdAt: 1_700_000_000_000,
+    contentType: 'json',
+    message: source,
+  } as ISignedMessage);
+  render(mockShow.mock.calls[0][0].renderContent);
+
+  expect(screen.queryAllByText('123')).toHaveLength(0);
+  expect(screen.getByText(source, { normalizer: (text) => text })).toBeTruthy();
+  fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
+  expect(mockCopyText).toHaveBeenLastCalledWith(source);
+});

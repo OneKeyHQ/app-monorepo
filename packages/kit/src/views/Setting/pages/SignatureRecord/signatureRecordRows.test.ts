@@ -521,10 +521,88 @@ describe('buildSignedMessageRows', () => {
     expect(bodies.every((row) => row.body === source.slice(0, 4096))).toBe(
       true,
     );
+    expect(
+      rows.filter(
+        (row) =>
+          row.type === 'identity' &&
+          row.trailing?.some(
+            (element) => element.kind === 'badge' && element.text === 'Permit',
+          ),
+      ),
+    ).toHaveLength(data.length);
     expect([...itemsByKey.values()]).toEqual(data);
     expect(itemsByKey.values().next().value?.message).toBe(source);
     expect(parseTree).not.toHaveBeenCalled();
     expect(format).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['"primaryType":"Permit","nested":{"primaryType":"Wrong"}', 'Permit'],
+    ['"nested":{"primaryType":"Wrong"},"primaryType":"Permit"', 'Permit'],
+    [String.raw`"primaryType":"Permit"`, 'Permit'],
+    ['"primaryType":"Old","primaryType":"Permit"', 'Permit'],
+    ['"primaryType":"Old","primaryType":{}', undefined],
+    ['"nested":{"primaryType":"Wrong"}', undefined],
+    ['"primaryType":"Old",', undefined],
+    [
+      `"primaryType":"Old","deep":${'['.repeat(33)}0${']'.repeat(33)}`,
+      undefined,
+    ],
+    [`"primaryType":"Old","wide":[${'0,'.repeat(4096)}0]`, undefined],
+  ])(
+    'extracts a reliable primary type from oversized EVM JSON %#',
+    (tail, expected) => {
+      const source = `{"text":"${'x'.repeat(5000)}",${tail}}`;
+      expect(
+        getSignedMessagePreview(
+          message({ contentType: 'json', message: source }),
+        ).primaryType,
+      ).toBe(expected);
+      expect(parseTree).not.toHaveBeenCalled();
+      expect(format).not.toHaveBeenCalled();
+    },
+  );
+
+  it('omits long-message badges for other networks or messages beyond the scan limit', () => {
+    const source = (length: number) =>
+      `{"primaryType":"Permit","data":"${'x'.repeat(length)}"}`;
+    expect(
+      getSignedMessagePreview(
+        message({ contentType: 'json', message: source(65_536) }),
+      ).primaryType,
+    ).toBeUndefined();
+    expect(
+      getSignedMessagePreview(
+        message({
+          contentType: 'json',
+          message: source(5000),
+          network: { ...network, impl: 'sol' },
+        }),
+      ).primaryType,
+    ).toBeUndefined();
+  });
+
+  it('uses the bounded message previews as accessible labels, with a title fallback', () => {
+    const data = [
+      message({ message: 'first message' }),
+      message({ message: 'second message' }),
+      message({ contentType: 'json', message: '{"id":12}' }),
+      message({ message: 'x'.repeat(5000) }),
+      message({ message: '   ' }),
+    ].map((item, index) => ({ ...item, createdAt: index }));
+    const { rows } = buildSignedMessageRows([{ title: 'today', data }], {
+      colors,
+      translate,
+    });
+    expect(
+      rows
+        .filter((row) => row.type === 'message')
+        .map((row) => row.accessibilityLabel),
+    ).toEqual([
+      ...data.slice(0, -1).map((item) => getSignedMessagePreview(item).body),
+      data[4].title,
+    ]);
+    assertValid(rows);
   });
 
   it('keeps UTF-16 pairs intact at the preview limit', () => {

@@ -1,1 +1,1 @@
-export { applyEdits, format, parseTree } from 'jsonc-parser';
+export { applyEdits, format, parseTree, visit } from 'jsonc-parser';

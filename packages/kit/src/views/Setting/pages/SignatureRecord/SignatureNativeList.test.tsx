@@ -251,3 +251,37 @@ it('waits for the Web page request and retries the same offset through the share
     0, 10, 10,
   ]);
 });
+
+it('retries a failed scrollable Web page once while stationary and then offers one manual retry', async () => {
+  jest.replaceProperty(platformEnv, 'isNative', false);
+  jest.replaceProperty(mockPage, 'content', { scrollHeight: 1000 });
+  const method = jest
+    .fn<ReturnType<IMethod>, Parameters<IMethod>>()
+    .mockResolvedValueOnce(records(0, 10))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new Error('still offline'))
+    .mockResolvedValueOnce(records(10, 1));
+  const { rerender } = renderList(method);
+  expect(await screen.findByText('row-9')).toBeTruthy();
+  expect(method).toHaveBeenCalledTimes(1);
+
+  jest.replaceProperty(mockPage, 'scrollTop', 740);
+  rerender(
+    <SignatureContext.Provider value={allNetworks}>
+      <List method={method} />
+    </SignatureContext.Provider>,
+  );
+
+  const retry = await screen.findByTestId('history-pagination-retry');
+  expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+  expect(screen.getByText('row-9')).toBeTruthy();
+  expect(method.mock.calls.map(([params]) => params.offset)).toEqual([
+    0, 10, 10,
+  ]);
+  fireEvent.click(retry);
+  expect(await screen.findByText('row-10')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(method.mock.calls.map(([params]) => params.offset)).toEqual([
+    0, 10, 10, 10,
+  ]);
+});
