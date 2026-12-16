@@ -6,7 +6,11 @@ import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { ETabRoutes } from '@onekeyhq/shared/src/routes';
+import {
+  EModalRoutes,
+  ERootRoutes,
+  ETabRoutes,
+} from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { isTabBarHiddenByRequest } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
@@ -21,6 +25,7 @@ let mockSlide:
   | { pageKey?: string; columnWidth: number; content?: unknown }
   | undefined;
 let mockIsClosing = false;
+let mockRootState: object | undefined;
 
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   OverlayPageOwnerScope: ({ children }: { children?: ReactNode }) => children,
@@ -53,7 +58,12 @@ jest.mock('@onekeyhq/components', () => {
     useIsInPageTwoColumn: () => mockIsTwoColumn,
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useScrollContentTabBarOffset: () => 0,
-    rootNavigationRef: { current: undefined },
+    rootNavigationRef: {
+      current: {
+        getRootState: () => mockRootState,
+        addListener: () => () => undefined,
+      },
+    },
   };
 });
 jest.mock('react-native', () => ({
@@ -113,6 +123,7 @@ jest.mock('../pages/MobilePerpMarketRoute', () => ({
 const mockNavigation = {
   dispatch: jest.fn(),
   setOptions: jest.fn(),
+  setParams: jest.fn(),
 };
 
 function renderLayout(pushedName?: string) {
@@ -147,7 +158,9 @@ beforeEach(() => {
   mockMode = 'pro';
   mockSlide = undefined;
   mockIsClosing = false;
+  mockRootState = undefined;
   mockNavigation.dispatch.mockClear();
+  mockNavigation.setParams.mockClear();
 });
 
 describe('the chart column', () => {
@@ -295,6 +308,66 @@ describe('the simple mode', () => {
     mockIsTwoColumn = true;
     setRoutes(HOME);
     expect(mockNavigation.dispatch).toHaveBeenCalledWith(OPEN_BTC);
+  });
+
+  describe('with a pair in a modal over it', () => {
+    const openModal = (tab: ETabRoutes, ...pages: ITestRoute[]) => {
+      mockRootState = {
+        routes: [
+          { name: ERootRoutes.Main, state: { routes: [{ name: tab }] } },
+          {
+            name: ERootRoutes.Modal,
+            state: {
+              routes: [
+                { name: EModalRoutes.PerpModal, state: { routes: pages } },
+              ],
+            },
+          },
+        ],
+      };
+    };
+    const open = (coin: string) => ({
+      ...OPEN_BTC,
+      params: { coin, isDefault: true },
+    });
+
+    it.each([
+      ['the pair', ETabRoutes.Perp, [pair('SOL')], 'SOL'],
+      ['the pair of an order', ETabRoutes.Perp, [pair('SOL'), ORDER], 'ETH'],
+      ['BTC for another tab', ETabRoutes.Market, [pair('SOL')], 'BTC'],
+    ])('opens %s once turned on its side', (_, tab, pages, coin) => {
+      mockIsTwoColumn = false;
+      const { setRoutes } = renderSimple(HOME);
+      openModal(tab, ...pages);
+      mockIsTwoColumn = true;
+      setRoutes(HOME);
+      expect(mockNavigation.dispatch.mock.calls).toEqual([[open(coin)]]);
+    });
+
+    it('follows another pair picked in the modal', () => {
+      openModal(ETabRoutes.Perp, pair('ETH'));
+      const { setRoutes } = renderSimple(HOME, pair('SOL'));
+      expect(mockNavigation.setParams.mock.calls).toEqual([[{ coin: 'ETH' }]]);
+      setRoutes(HOME, pair('ETH'));
+      expect(mockNavigation.setParams).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves an order beside the list alone', () => {
+      openModal(ETabRoutes.Perp, pair('SOL'));
+      renderSimple(HOME, pair('ETH'), ORDER);
+      expect(mockNavigation.setParams).not.toHaveBeenCalled();
+    });
+
+    it('opens the pair although the one before it was closed', () => {
+      const { setRoutes } = renderSimple(HOME, pair('BTC'));
+      fireEvent.click(screen.getByText('close'));
+      mockIsTwoColumn = false;
+      setRoutes(HOME);
+      openModal(ETabRoutes.Perp, pair('SOL'));
+      mockIsTwoColumn = true;
+      setRoutes(HOME);
+      expect(mockNavigation.dispatch).toHaveBeenCalledWith(open('SOL'));
+    });
   });
 
   it('gives the list the window in portrait', () => {

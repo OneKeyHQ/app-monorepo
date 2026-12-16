@@ -44,7 +44,9 @@ import { PagePerp } from '../router';
 import {
   PerpSelectedPairContext,
   PerpSimplePairContext,
+  findPerpPairRoute,
   perpChartFullscreenStore,
+  usePerpModalPairCoin,
 } from './perpTabLayoutState';
 
 import type {
@@ -54,11 +56,6 @@ import type {
 } from '@react-navigation/native';
 import type { ViewStyle } from 'react-native';
 
-// The simple mode's pages for one pair: what the market is like, then an order.
-const PAIR_ROUTES = new Set<string>([
-  EModalPerpRoutes.MobilePerpSimpleMarket,
-  EModalPerpRoutes.MobilePerpSimpleOrder,
-]);
 const DEFAULT_COIN = 'BTC';
 
 const styles = StyleSheet.create({
@@ -104,7 +101,8 @@ const PerpChartPage = memo(function PerpChartPage({
 //   the right. The home lies below the stack, whose own first screen is empty.
 //   So the home stays through every page opened beside it and through a
 //   rotation. The tab opens with a default pair. Closing the pair gives the
-//   home the window until another one is opened.
+//   home the window until another one is opened. Under a modal with a pair, the
+//   pair is the modal's.
 export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,
   descriptors,
@@ -128,6 +126,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
+  const topNavigation = topDescriptor?.navigation;
   const isOnRoot = state.index === 0;
   // The Perps tab is rendered at launch; its chart only loads once the user
   // has opened the tab. Any page pushed onto the tab takes the whole width and
@@ -156,14 +155,15 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     () => rootNavigation.dispatch(StackActions.popToTop()),
     [rootNavigation],
   );
-  const pairRoute = state.routes.findLast(({ name }) => PAIR_ROUTES.has(name));
+  const pairRoute = findPerpPairRoute(state.routes);
   const pairParams = pairRoute?.params as
     | { coin: string; isDefault?: boolean }
     | undefined;
+  const modalCoin = usePerpModalPairCoin();
   const [isPairClosed, setIsPairClosed] = useState(false);
   useEffect(() => {
-    if (pairRoute) setIsPairClosed(false);
-  }, [pairRoute]);
+    if (pairRoute || modalCoin) setIsPairClosed(false);
+  }, [modalCoin, pairRoute]);
   const isDefaultPairDue = isSimple && isTwoColumn && isOnRoot && !isPairClosed;
   useEffect(() => {
     if (!isDefaultPairDue || !hasVisitedTab) return;
@@ -171,11 +171,20 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     // would close a modal.
     rootNavigation.dispatch(
       StackActions.push(EModalPerpRoutes.MobilePerpSimpleMarket, {
-        coin: DEFAULT_COIN,
+        coin: modalCoin ?? DEFAULT_COIN,
         isDefault: true,
       }),
     );
-  }, [hasVisitedTab, isDefaultPairDue, rootNavigation]);
+  }, [hasVisitedTab, isDefaultPairDue, modalCoin, rootNavigation]);
+  const isOtherPairInModal =
+    isSimple &&
+    isTwoColumn &&
+    topRoute.name === EModalPerpRoutes.MobilePerpSimpleMarket &&
+    !!modalCoin &&
+    modalCoin !== pairParams?.coin;
+  useEffect(() => {
+    if (isOtherPairInModal) topNavigation.setParams({ coin: modalCoin });
+  }, [isOtherPairInModal, modalCoin, topNavigation]);
   // The default pair only fills the second column. A pair the user opened, or
   // an order on its way, stays over the home in a window turned upright.
   const isDefaultPairLeft =
@@ -201,7 +210,6 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
       windowWidth,
       left,
     });
-  const topNavigation = topDescriptor?.navigation;
   const pairContext = useMemo(
     () => ({
       isBesideList: isPairBesideList,

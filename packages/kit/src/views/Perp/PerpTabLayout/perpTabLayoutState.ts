@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 
 import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
 import type { IStackNavigationOptions } from '@onekeyhq/components';
@@ -9,6 +9,16 @@ import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
 type ISimpleMarketParams =
   IModalPerpParamList[EModalPerpRoutes.MobilePerpSimpleMarket];
+
+// The simple mode's pages for one pair: what the market is like, then an order.
+const PAIR_ROUTES = new Set<string>([
+  EModalPerpRoutes.MobilePerpSimpleMarket,
+  EModalPerpRoutes.MobilePerpSimpleOrder,
+]);
+
+export function findPerpPairRoute<T extends { name: string }>(routes: T[]) {
+  return routes.findLast(({ name }) => PAIR_ROUTES.has(name));
+}
 
 // Kept apart from the layout component so the form's chart button can toggle
 // it without importing the layout (which imports the chart page).
@@ -31,6 +41,40 @@ export function getPerpPairScreenOptions(): IStackNavigationOptions {
   return getIsInPageTwoColumn()
     ? { animation: 'none', gestureEnabled: false, headerBackVisible: false }
     : {};
+}
+
+type IRouteNode = {
+  name: string;
+  params?: object;
+  state?: { index?: number; routes: IRouteNode[] };
+};
+
+function getModalPairCoin() {
+  const routes: IRouteNode[] =
+    rootNavigationRef.current?.getRootState()?.routes ?? [];
+  const tabs = routes.find(({ name }) => name === ERootRoutes.Main)?.state;
+  if (tabs?.routes[tabs.index ?? 0]?.name !== ETabRoutes.Perp) return undefined;
+  const modalPages = routes
+    .filter(({ name }) => name === ERootRoutes.Modal)
+    .flatMap(({ state }) => state?.routes ?? [])
+    .flatMap(({ state }) => state?.routes ?? []);
+  const pairParams = findPerpPairRoute(modalPages)?.params as
+    | ISimpleMarketParams
+    | undefined;
+  return pairParams?.coin;
+}
+
+function subscribeToRootState(onChange: () => void) {
+  return (
+    rootNavigationRef.current?.addListener('state', onChange) ??
+    (() => undefined)
+  );
+}
+
+// The coin of the pair in a modal over the Perps tab. Pairs open in a modal in
+// portrait, and the modal stays when the window is turned on its side.
+export function usePerpModalPairCoin() {
+  return useSyncExternalStore(subscribeToRootState, getModalPairCoin);
 }
 
 // Shows a pair beside the simple mode's list, in place of the one there and of
