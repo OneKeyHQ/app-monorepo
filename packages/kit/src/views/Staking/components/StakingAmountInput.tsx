@@ -11,7 +11,7 @@ import {
 } from 'react';
 
 import BigNumber from 'bignumber.js';
-import { InputAccessoryView, TextInput } from 'react-native';
+import { AppState, InputAccessoryView, TextInput } from 'react-native';
 
 import {
   AnimatePresence,
@@ -160,6 +160,7 @@ export function StakingAmountInput({
   activeStage,
   hideStages,
   inAppKeypad,
+  onKeypadFocusChange,
   ...props
 }: IAmountInputFormItemProps & {
   title: string;
@@ -189,6 +190,9 @@ export function StakingAmountInput({
   // word, which is the keypad's 100%, while a tap on it still fills the
   // maximum (as on Swap)
   inAppKeypad?: boolean;
+  // The field took or lost the focus, on every platform: a page whose
+  // in-app keypad comes up only for the amount raises and lowers it with this
+  onKeypadFocusChange?: (focused: boolean) => void;
 }) {
   const boxRef = useRef<IElement>(null);
   useHoldAutoFocus(boxRef, Boolean(inputProps?.autoFocus) && !disabled);
@@ -297,6 +301,52 @@ export function StakingAmountInput({
   const disabledRef = useRef(disabled);
   onAmountFocusChangeRef.current = onAmountFocusChange;
   disabledRef.current = disabled;
+  const onKeypadFocusChangeRef = useRef(onKeypadFocusChange);
+  onKeypadFocusChangeRef.current = onKeypadFocusChange;
+  // A field that goes away while it holds the focus doesn't report the blur
+  useEffect(
+    () => () => {
+      if (inputFocusedRef.current) onKeypadFocusChangeRef.current?.(false);
+    },
+    [],
+  );
+  // Android shows the system keyboard for the focused field when the window
+  // regains focus (back from Home or the recent apps view), whatever
+  // showSoftInputOnFocus says: that flag only covers focus given to the field
+  // (OK-69399, as Send's amount). So a field typed on the in-app keypad lets
+  // go of the focus while the window is away and takes it back once the
+  // window has it again, as a focus given to it; the keypad stays up meanwhile
+  const awayFromWindowRef = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  useEffect(() => {
+    if (!inAppKeypad || !platformEnv.isNativeAndroid) return undefined;
+    let refocus: ReturnType<typeof TextInput.State.currentlyFocusedInput>;
+    const subscriptions = [
+      AppState.addEventListener('blur', () => {
+        const focused = TextInput.State.currentlyFocusedInput();
+        if (!inputFocusedRef.current || !focused) return;
+        awayFromWindowRef.current = true;
+        refocus = focused;
+        TextInput.State.blurTextInput(focused);
+      }),
+      AppState.addEventListener('focus', () => {
+        const field = refocus;
+        refocus = undefined;
+        if (!field) {
+          awayFromWindowRef.current = false;
+          return;
+        }
+        TextInput.State.focusTextInput(field);
+        // Focused this way the caret would come back before the amount
+        const end = String(valueRef.current ?? '').length;
+        (
+          field as { setSelection?: (start: number, end: number) => void }
+        ).setSelection?.(end, end);
+      }),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, [inAppKeypad]);
   useEffect(() => {
     if (!platformEnv.isNativeAndroid) return undefined;
     if (disabled) onAmountFocusChangeRef.current?.(inputId, false);
@@ -342,9 +392,11 @@ export function StakingAmountInput({
   const onFromInputFocus = useCallback(() => {
     didAutoFocus.current = true;
     inputFocusedRef.current = true;
+    awayFromWindowRef.current = false;
     if (platformEnv.isNativeAndroid && !disabledRef.current) {
       onAmountFocusChangeRef.current?.(inputId, true);
     }
+    onKeypadFocusChangeRef.current?.(true);
   }, [inputId]);
 
   const onFromInputBlur = useCallback(
@@ -354,6 +406,8 @@ export function StakingAmountInput({
       if (platformEnv.isNativeAndroid) {
         onAmountFocusChangeRef.current?.(inputId, false);
       }
+      // Let go only while the window is away: the keypad stays up for it
+      if (!awayFromWindowRef.current) onKeypadFocusChangeRef.current?.(false);
       onBlur?.(e as any);
     },
     [inputId, onBlur],

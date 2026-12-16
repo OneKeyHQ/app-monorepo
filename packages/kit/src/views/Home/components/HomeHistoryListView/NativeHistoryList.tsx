@@ -43,6 +43,7 @@ import {
   convertToSectionGroups,
   getFilteredHistoryBySearchKey,
   getHistoryTxDisplayStatus,
+  setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -82,6 +83,31 @@ import type { LayoutChangeEvent, ViewInstance } from 'react-native';
 // NativeList applies this inset to the rows and to its header and empty slots.
 // Web activity rows carry the same 8px as their own margin instead.
 const getHistoryListContentInset = () => (platformEnv.isNative ? 8 : 0);
+
+type IHistoryNetworkData = {
+  vault: Awaited<
+    ReturnType<typeof backgroundApiProxy.serviceNetwork.getVaultSettings>
+  >;
+  token: Awaited<
+    ReturnType<typeof backgroundApiProxy.serviceToken.getNativeToken>
+  >;
+};
+// A network's vault settings and native asset don't change with the rows shown. The list remounts whenever the
+// history filter changes (its key is the filter identity), so a per-mount cache made every row's fee disappear and
+// come back after each filter change (OK-69450). Keep what was read for the life of the app.
+const historyNetworkDataCache = new Map<string, IHistoryNetworkData>();
+
+function readCachedHistoryNetworkData(networkRequestIdentity: string) {
+  const { targets } = JSON.parse(networkRequestIdentity) as {
+    targets: [string, unknown][];
+  };
+  return Object.fromEntries(
+    targets.flatMap(([key]) => {
+      const value = historyNetworkDataCache.get(key);
+      return value ? [[key, value] as const] : [];
+    }),
+  );
+}
 
 type IPendingActions = {
   actions: FooterAction[];
@@ -301,18 +327,9 @@ export function NativeHistoryList(
     targets: networkTargets.toSorted(([a], [b]) => a.localeCompare(b)),
     retry: networkMetadataRetry,
   });
-  const networkCacheRef = useRef(
-    new Map<
-      string,
-      {
-        vault: Awaited<
-          ReturnType<typeof backgroundApiProxy.serviceNetwork.getVaultSettings>
-        >;
-        token: Awaited<
-          ReturnType<typeof backgroundApiProxy.serviceToken.getNativeToken>
-        >;
-      }
-    >(),
+  // What earlier mounts read shows on the first frame; only new networks wait.
+  const [initialNetworkData] = useState(() =>
+    readCachedHistoryNetworkData(networkRequestIdentity),
   );
   const { result: networkData } = usePromiseResult(
     async () => {
@@ -321,7 +338,7 @@ export function NativeHistoryList(
       const { targets } = JSON.parse(networkRequestIdentity) as {
         targets: [string, { networkId: string; accountId: string }][];
       };
-      const cache = networkCacheRef.current;
+      const cache = historyNetworkDataCache;
       await promiseAllSettledEnhanced(
         targets
           .filter(([key]) => !cache.has(key))
@@ -333,6 +350,7 @@ export function NativeHistoryList(
               backgroundApiProxy.serviceToken.getNativeToken(target),
             ]);
             cache.set(key, { vault, token });
+            setHistoryNativeSymbol(target.networkId, token?.symbol);
           }),
         { concurrency: 4, continueOnError: true },
       );
@@ -345,6 +363,7 @@ export function NativeHistoryList(
     },
     [networkRequestIdentity],
     {
+      initResult: initialNetworkData,
       revalidateOnReconnect: true,
     },
   );

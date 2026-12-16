@@ -87,7 +87,10 @@ import {
   useEarnNetworkAssets,
 } from '../../../Earn/pages/EarnRouter/useEarnNetworkAssets';
 import { EarnFormLeavingContext } from '../../components/EarnFooterFade';
-import { EarnFormActionPlacementContext } from '../../components/EarnFormFooter';
+import {
+  EarnFormActionPlacementContext,
+  EarnFormPageTouchContext,
+} from '../../components/EarnFormFooter';
 import { EarnOutcomeCarryContext } from '../../components/UniversalStake/EarnFormSummary';
 import { EarnWithdrawPhoneLayout } from '../../components/UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
 import { useIsEarnPhoneWithdraw } from '../../components/UniversalWithdraw/phone/useIsEarnPhoneWithdraw';
@@ -114,7 +117,9 @@ import { useWithdrawContinuation } from './useWithdrawContinuation';
 import type { IHeaderRightViewProps } from './components/HeaderRight';
 import type { IWithdrawSuccessInfo } from './components/WithdrawSection';
 import type { IEarnDepositDoneInfo } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
+import type { IEarnFormPageTouchTarget } from '../../components/EarnFormFooter';
 import type { IEarnOutcome } from '../../components/UniversalStake/EarnFormSummary';
+import type { GestureResponderEvent } from 'react-native';
 
 type ISelectedProtocol = {
   networkId: string;
@@ -1174,6 +1179,15 @@ const ManagePositionPage = () => {
   const desktopHeaderTitle = isPickInHeader
     ? renderHeaderTitle
     : renderWithdrawTitle;
+  // A touch anywhere on the body goes to the form that asked for it (the
+  // lending form, to put its raised keypad away)
+  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
+    current: undefined,
+  }));
+  const handleBodyTouchStart = useCallback(
+    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
+    [pageTouchTarget],
+  );
   return (
     // The form's footer is drawn by the page, outside the body below: it
     // reads this to fade with the form
@@ -1204,7 +1218,7 @@ const ManagePositionPage = () => {
               : undefined
           }
         />
-        <Page.Body>
+        <Page.Body onTouchStart={handleBodyTouchStart}>
           {/* What the modal fits its height to, up to its usual size; the
               full router's columns fill its fixed one */}
           <YStack
@@ -1229,11 +1243,13 @@ const ManagePositionPage = () => {
             <EarnFormActionPlacementContext.Provider
               value={isFixedDesktopWindow ? 'fixed' : 'footer'}
             >
-              {isPhoneWithdrawBody ? (
-                <EarnWithdrawPhoneLayout>{body}</EarnWithdrawPhoneLayout>
-              ) : (
-                body
-              )}
+              <EarnFormPageTouchContext.Provider value={pageTouchTarget}>
+                {isPhoneWithdrawBody ? (
+                  <EarnWithdrawPhoneLayout>{body}</EarnWithdrawPhoneLayout>
+                ) : (
+                  body
+                )}
+              </EarnFormPageTouchContext.Provider>
             </EarnFormActionPlacementContext.Provider>
           </YStack>
         </Page.Body>

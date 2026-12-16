@@ -112,8 +112,9 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: (
     request: () => Promise<unknown>,
     deps: readonly unknown[],
+    options?: { initResult?: unknown },
   ) => {
-    const [result, setResult] = React.useState<unknown>();
+    const [result, setResult] = React.useState<unknown>(options?.initResult);
     const requestRef = React.useRef(request);
     requestRef.current = request;
     const identity = JSON.stringify(deps);
@@ -184,6 +185,7 @@ jest.mock('@onekeyhq/shared/src/utils/historyUtils', () => ({
     history: IAccountHistoryTx[];
   }) => history,
   getHistoryTxDisplayStatus: () => mockStatus,
+  setHistoryNativeSymbol: () => {},
   convertToSectionGroups: jest.requireActual<
     typeof import('@onekeyhq/shared/src/utils/historyUtils')
   >('@onekeyhq/shared/src/utils/historyUtils').convertToSectionGroups,
@@ -430,6 +432,13 @@ it.each([true, false])(
     );
     const props = {
       ...baseProps,
+      // A network not read by an earlier test: what was read is kept for the life of the app.
+      data: [
+        {
+          ...history,
+          decodedTx: { ...history.decodedTx, accountId: `vault-${hidden}` },
+        },
+      ],
       showIcon: false,
       refreshEnabled: false,
       hideValue: true,
@@ -453,6 +462,37 @@ it.each([true, false])(
     expect(fee()?.hidden).toBe(hidden);
   },
 );
+
+// OK-69450: a filter change remounts the list under a new key; the fee must not disappear while it re-reads.
+it('keeps the fee visible when the list remounts for a filter change', async () => {
+  const props = {
+    ...baseProps,
+    data: [
+      {
+        ...history,
+        decodedTx: { ...history.decodedTx, accountId: 'filter-remount' },
+      },
+    ],
+    tableLayout: true,
+  } as IHomeHistoryListViewProps;
+  const fee = () =>
+    (mockSnapshot.rows.find((row) => row.type === 'activity') as ActivityRow)
+      .fee;
+  const first = render(<NativeHistoryList {...props} />);
+  await act(async () => {});
+  expect(fee()?.hidden).toBe(false);
+  first.unmount();
+
+  mockGetVaultSettings.mockImplementation(() => new Promise(() => {}));
+  render(
+    <NativeHistoryList
+      {...props}
+      key="filtered"
+      frozenTopIdentityKey="test-owner|filter:sent"
+    />,
+  );
+  expect(fee()?.hidden).toBe(false);
+});
 
 // The address part of the description opens the address sheet. NativeList is
 // told where that part starts and never reads it out of the string, so a
