@@ -181,6 +181,18 @@ struct MarketWidgetViewTests {
     let previewBody = renderImage(MarketWidgetView(entry: singlePreviewFailed), scheme: .light, size: size)
     precondition(nonPreviewBody != previewBody,
       "Non-preview retry state must still render the header refresh button and bottom edit link")
+
+    let singlePreserved = MarketWidgetEntry(
+      date: now,
+      configuration: .initial,
+      rows: [MarketWidgetRow(asset: btc, quote: quote, failed: true, preservedTransientFallback: true)],
+      isWatchlist: false,
+      selectionUnavailable: false,
+      isGalleryPreview: false
+    )
+    let preservedBody = renderImage(MarketWidgetView(entry: singlePreserved), scheme: .light, size: size)
+    precondition(preservedBody != nonPreviewBody,
+      "A single widget with a preserved transient fallback renders its price instead of retryState")
     print("PASS: retry state routes taps to widgetURL for single and list widgets")
   }
 

@@ -197,7 +197,7 @@ struct MarketWidgetView: View {
   @ViewBuilder private var content: some View {
     if entry.isWatchlist {
       VStack(alignment: .leading, spacing: 0) {
-        let needsRetry = !entry.rows.isEmpty && entry.rows.allSatisfy { $0.failed || $0.quote == nil }
+        let needsRetry = !entry.rows.isEmpty && entry.rows.allSatisfy(\.needsRetry)
         listHeader.padding(.top, 2).padding(.bottom, 6)
         if needsRetry { retryState }
         else if entry.rows.isEmpty { emptyState }
@@ -219,7 +219,7 @@ struct MarketWidgetView: View {
     } else {
       VStack(alignment: .leading, spacing: 0) {
         let row = entry.rows.first
-        let needsRetry = row.map { $0.failed || $0.quote == nil } ?? false
+        let needsRetry = row?.needsRetry ?? false
         header
         if needsRetry {
           retryState
