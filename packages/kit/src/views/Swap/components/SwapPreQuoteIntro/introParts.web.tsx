@@ -45,10 +45,11 @@ import { IntroTitle } from './introStage.web';
 
 // The web animation driver writes animateOnly keys into the CSS `transition`
 // property as they are, so color keys must be CSS property names.
-const ANIMATE_BG = ['background-color'];
+// None fades background-color: Chrome runs that transition on the
+// compositor, which can paint its start color again for a frame as it ends,
+// a flash. A fill fades through a layer's opacity instead (FadeFill).
 const ANIMATE_COLOR = ['color'];
-const ANIMATE_BG_OPACITY = ['background-color', 'opacity'];
-const ANIMATE_BG_EDGE = ['background-color', 'box-shadow'];
+const ANIMATE_EDGE = ['box-shadow'];
 
 function prefersReducedMotion() {
   if (typeof globalThis.matchMedia !== 'function') {
@@ -811,7 +812,8 @@ export function IntroCard({ children }: { children: ReactNode }) {
 
 // A control kept faint so it does not compete with the card. It firms up
 // under the pointer, and with its ring for keyboard focus, so the ring is not
-// faded along with it.
+// faded along with it. Only the opacity fades; the fill under the pointer
+// comes and goes at once, as on the app's other buttons.
 const FAINT_CONTROL = {
   opacity: 0.45,
   hoverStyle: { opacity: 1, bg: '$bgHover' },
@@ -823,7 +825,7 @@ const FAINT_CONTROL = {
     outlineWidth: 2,
   },
   transition: 'quick',
-  animateOnly: ANIMATE_BG_OPACITY,
+  animateOnly: ANIMATE_ONLY_OPACITY,
 } as const;
 
 // Plays the demo again from its start. Kept faint so it does not compete
@@ -904,6 +906,36 @@ export function IntroHeader({
   );
 }
 
+// A fill that fades in and out through its opacity, laid over its parent's
+// own fill and under content that has a position of its own.
+function FadeFill({
+  color,
+  shown,
+  borderRadius,
+}: {
+  color: ColorTokens;
+  shown: boolean;
+  borderRadius: IStackProps['borderRadius'];
+}) {
+  return (
+    <Stack
+      position="absolute"
+      top={0}
+      right={0}
+      bottom={0}
+      left={0}
+      borderRadius={borderRadius}
+      bg={color}
+      opacity={shown ? 1 : 0}
+      transition="fast"
+      animateOnly={ANIMATE_ONLY_OPACITY}
+      pointerEvents="none"
+      aria-hidden
+    />
+  );
+}
+
+// The circle fades from one fill to the other.
 function StepNumber({ index, active }: { index: number; active: boolean }) {
   return (
     <Stack
@@ -913,11 +945,11 @@ function StepNumber({ index, active }: { index: number; active: boolean }) {
       alignItems="center"
       justifyContent="center"
       flexShrink={0}
-      bg={active ? '$bgSuccessStrong' : '$bgSuccess'}
-      transition="fast"
-      animateOnly={ANIMATE_BG}
     >
+      <FadeFill color="$bgSuccess" shown={!active} borderRadius="$full" />
+      <FadeFill color="$bgSuccessStrong" shown={active} borderRadius="$full" />
       <SizableText
+        position="relative"
         size="$bodyMdMedium"
         color={active ? '$textOnColor' : '$textSuccess'}
         transition="fast"
@@ -1112,16 +1144,20 @@ export function FeaturesOrSteps({
             p="$2.5"
             borderRadius="$4"
             {...cellEdgeProps}
-            bg={active ? '$bgSuccessSubdued' : '$bgApp'}
+            // The step's tint, under the page color until the step is
+            // active.
+            bg="$bgSuccessSubdued"
             pressStyle={onPress ? { bg: '$bgSuccess' } : undefined}
             transition="fast"
-            animateOnly={ANIMATE_BG_EDGE}
+            animateOnly={ANIMATE_EDGE}
             cursor={onPress ? 'pointer' : 'default'}
             onMouseEnter={collapsed ? undefined : () => onHoverStep(index)}
             onMouseLeave={collapsed ? undefined : () => onHoverStep(undefined)}
             onPress={onPress}
           >
-            <div style={{ display: 'grid' }}>
+            <FadeFill color="$bgApp" shown={!active} borderRadius="$4" />
+            {/* Positioned, so the content paints over the fills. */}
+            <div style={{ display: 'grid', position: 'relative' }}>
               <CellLayer
                 visible={!showSteps}
                 testID={`swap-intro-feature-${index}`}
