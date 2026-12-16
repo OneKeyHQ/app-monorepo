@@ -219,10 +219,11 @@ function hasKeyAfterLabels(
       return false;
     }
     // A key with a word joined to its end (`…:memo`, `…-wallet`) reads as a
-    // label, so the label is checked too, and the part after its last hyphen
-    // (`private-key-…:memo`).
+    // label, so the label is checked too. A colon label is read again by its
+    // hyphens (`private-key-…:memo`, `…-wallet:backup`); it holds no colon, so
+    // this reads each character once more at most.
     const body = label[0].slice(0, -1);
-    if (isKey(body) || isKey(body.slice(body.lastIndexOf('-') + 1))) {
+    if (colonLabel === null ? isKey(body) : hasKeyAfterLabels(body, isKey)) {
       return true;
     }
     colonMayEndLabel =
