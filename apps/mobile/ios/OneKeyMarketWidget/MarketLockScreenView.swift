@@ -186,7 +186,7 @@ struct MarketLockScreenView: View {
     var parts = [description]
     if row.quote?.marketClosed == true { parts.append(localized("market_widget_market_closed__title")) }
     if let date = cachedDate ?? row.quote?.priceUpdatedAt {
-      parts.append(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)))
+      parts.append(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: MarketWidgetTimeFormatting.locale(locale))))
     }
     return parts.joined(separator: " ")
   }
