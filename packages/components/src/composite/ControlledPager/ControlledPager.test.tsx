@@ -20,6 +20,7 @@ const mockGesture: { current?: IMockPan } = {};
 const mockTrackX: { current?: () => number } = {};
 // When set, runOnJS calls wait here, as behind a busy JS thread.
 const mockDeferred: { current?: (() => void)[] } = {};
+const mockI18nManager = { isRTL: false };
 
 jest.mock('react-native', () => {
   const React = jest.requireActual<typeof import('react')>('react');
@@ -62,6 +63,11 @@ jest.mock('react-native', () => {
   View.displayName = 'MockView';
   return {
     View,
+    I18nManager: {
+      get isRTL() {
+        return mockI18nManager.isRTL;
+      },
+    },
     StyleSheet: { create: <T,>(styles: T) => styles },
   };
 });
@@ -198,7 +204,7 @@ describe('ControlledPager', () => {
     delete mockDeferred.current;
   });
 
-  it('opens on the initial page with its neighbours, laid out LTR', () => {
+  it('opens on the initial page with its neighbors, laid out LTR', () => {
     renderPager(6);
     expect(mountedPages()).toEqual(['page-5', 'page-6', 'page-7']);
     expect(activePage()).toBe('page-6');
@@ -268,6 +274,33 @@ describe('ControlledPager', () => {
     act(() => queued.forEach((call) => call()));
     expect(onIndexChange).not.toHaveBeenCalled();
     expect(trackX()).toBe(-8 * PAGE_WIDTH);
+  });
+
+  it('drops a swipe result after the caller went away and came back', () => {
+    const { onIndexChange, rerender } = renderPager(0);
+    mockDeferred.current = [];
+    drag(-PAGE_WIDTH * 0.6, -900);
+    rerender(8);
+    rerender(0);
+    const queued = mockDeferred.current;
+    delete mockDeferred.current;
+    act(() => queued.forEach((call) => call()));
+    expect(onIndexChange).not.toHaveBeenCalled();
+    expect(trackX()).toBeCloseTo(0);
+  });
+
+  it('keeps page content right-to-left in RTL locales', () => {
+    mockI18nManager.isRTL = true;
+    try {
+      renderPager(0);
+      expect(
+        screen
+          .getByTestId('page-0')
+          .parentElement?.getAttribute('data-direction'),
+      ).toBe('rtl');
+    } finally {
+      mockI18nManager.isRTL = false;
+    }
   });
 
   it('mounts every page a long jump slides past before it moves', () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentRef, ReactNode } from 'react';
 
-import { StyleSheet, View } from 'react-native';
+import { I18nManager, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -37,6 +37,8 @@ const styles = StyleSheet.create({
   },
   track: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   page: { position: 'absolute', top: 0, bottom: 0 },
+  // Page content keeps the app's direction inside the LTR track.
+  rtlContent: { flex: 1, direction: 'rtl' },
 });
 
 export interface IControlledPagerRenderItemInfo<T> {
@@ -81,41 +83,37 @@ export function ControlledPager<T>({
   const progress = useSharedValue(index);
   const target = useSharedValue(index);
   const dragStart = useSharedValue({ progress: index, page: index });
-  // JS mirror of `target`.
-  const targetRef = useRef(index);
-  // Pages the track covers between where it is and where it is heading.
+  // JS mirror of `target`, and how often JS moved it; a gesture echoes the
+  // count the UI thread had applied, so JS can drop overtaken results.
+  const targetRef = useRef({ page: index, writes: 0 });
+  const targetWrites = useSharedValue(0);
+  // Pages the track last reported covering (it may lag a frame behind).
   const [trackRange, setTrackRange] = useState<[number, number]>([
     index,
     index,
   ]);
-  // A long jump (0 → 8) mounts what it slides past before the track moves.
-  const [renderedIndex, setRenderedIndex] = useState(index);
-  if (renderedIndex !== index) {
-    setRenderedIndex(index);
-    setTrackRange(([start, end]) => [
-      Math.min(start, renderedIndex, index),
-      Math.max(end, renderedIndex, index),
-    ]);
-  }
   // Bumped after every swipe so the effect below also runs when the caller
   // declines one and `index` stays the same.
   const [settleCount, setSettleCount] = useState(0);
 
   useEffect(() => {
-    if (targetRef.current !== index) {
-      targetRef.current = index;
+    if (targetRef.current.page !== index) {
+      const writes = targetRef.current.writes + 1;
+      targetRef.current = { page: index, writes };
       target.value = index;
+      targetWrites.value = writes;
       progress.value = withTiming(index, PAGE_ANIMATION);
     }
-  }, [index, progress, settleCount, target]);
+  }, [index, progress, settleCount, target, targetWrites]);
 
   const handleSwipeSettled = useCallback(
-    (nextPage: number, basePage: number) => {
-      // The caller moved the index while this result was on its way.
-      if (basePage !== targetRef.current) {
+    (nextPage: number, basePage: number, writesSeen: number) => {
+      // The caller moved the index after the gesture last saw it (also there
+      // and back, 0 → 8 → 0).
+      if (writesSeen !== targetRef.current.writes) {
         return;
       }
-      targetRef.current = nextPage;
+      targetRef.current = { ...targetRef.current, page: nextPage };
       if (nextPage !== basePage) {
         onIndexChange(nextPage);
       }
@@ -158,7 +156,7 @@ export function ControlledPager<T>({
           'worklet';
 
           progress.value = getDragProgress(
-            dragStart.value.progress,
+            dragStart.value,
             event.translationX,
             pageWidth,
             count,
@@ -183,9 +181,17 @@ export function ControlledPager<T>({
               });
           target.value = nextPage;
           progress.value = withTiming(nextPage, PAGE_ANIMATION);
-          runOnJS(handleSwipeSettled)(nextPage, basePage);
+          runOnJS(handleSwipeSettled)(nextPage, basePage, targetWrites.value);
         }),
-    [count, dragStart, handleSwipeSettled, pageWidth, progress, target],
+    [
+      count,
+      dragStart,
+      handleSwipeSettled,
+      pageWidth,
+      progress,
+      target,
+      targetWrites,
+    ],
   );
 
   const trackStyle = useAnimatedStyle(() => ({
@@ -236,7 +242,7 @@ export function ControlledPager<T>({
     [trackStyle],
   );
   // Before the first layout only the selected page renders, full width.
-  const pageStyles = useMemo(
+  const pageStyles = useMemo<StyleProp<ViewStyle>[]>(
     () =>
       data.map((_, pageIndex) => [
         styles.page,
@@ -246,7 +252,8 @@ export function ControlledPager<T>({
   );
 
   return (
-    <GestureDetector gesture={panGesture}>
+    // Web: vertical touches still scroll the page or dialog around the pager.
+    <GestureDetector gesture={panGesture} touchAction="pan-y">
       <View
         ref={viewportRef}
         testID={testID}
@@ -256,10 +263,13 @@ export function ControlledPager<T>({
         <Animated.View style={trackStyles}>
           {data.map((item, pageIndex) => {
             const isActive = pageIndex === index;
+            // Everything from where the track is to the index and its
+            // neighbors, so a long jump (0 → 8) mounts what it slides past
+            // before the track moves, and a late range report cannot cut it.
             const isMounted =
               pageWidth > 0
-                ? Math.abs(pageIndex - index) <= 1 ||
-                  (pageIndex >= trackRange[0] && pageIndex <= trackRange[1])
+                ? pageIndex >= Math.min(trackRange[0], index - 1) &&
+                  pageIndex <= Math.max(trackRange[1], index + 1)
                 : isActive;
             return isMounted ? (
               <View
@@ -267,7 +277,13 @@ export function ControlledPager<T>({
                 style={pageStyles[pageIndex]}
                 aria-hidden={!isActive}
               >
-                {renderItem({ item, index: pageIndex, isActive })}
+                {I18nManager.isRTL ? (
+                  <View style={styles.rtlContent}>
+                    {renderItem({ item, index: pageIndex, isActive })}
+                  </View>
+                ) : (
+                  renderItem({ item, index: pageIndex, isActive })
+                )}
               </View>
             ) : null;
           })}

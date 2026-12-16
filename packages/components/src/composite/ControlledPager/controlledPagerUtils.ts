@@ -17,17 +17,34 @@ export function clampPageIndex(index: number, count: number): number {
   return Math.max(0, Math.min(count - 1, Math.round(index)));
 }
 
-/** Track position (in pages) while dragging, damped past either end. */
+function clampProgress(progress: number, count: number) {
+  'worklet';
+
+  return Math.max(0, Math.min(count - 1, progress));
+}
+
+/**
+ * Track position (in pages) while dragging, damped past either end. `start`
+ * is where the drag began and the page the track was heading to.
+ */
 export function getDragProgress(
-  startProgress: number,
+  start: { progress: number; page: number },
   translationX: number,
   pageWidth: number,
   count: number,
 ): number {
   'worklet';
 
-  const next = startProgress - translationX / pageWidth;
-  const edge = Math.max(0, Math.min(count - 1, next));
+  // Grabbed mid-rebound: continue from the displayed (damped) offset.
+  const startEdge = clampProgress(start.progress, count);
+  const from = startEdge + (start.progress - startEdge) / EDGE_RESISTANCE;
+  // One gesture moves one page, so travel stops at the (mounted) neighbors,
+  // or where the drag began if that is further (grabbed mid-jump).
+  const next = Math.max(
+    Math.min(from, start.page - 1),
+    Math.min(Math.max(from, start.page + 1), from - translationX / pageWidth),
+  );
+  const edge = clampProgress(next, count);
   return edge + (next - edge) * EDGE_RESISTANCE;
 }
 

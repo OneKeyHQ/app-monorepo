@@ -75,7 +75,8 @@ export function PrimeFeatureVideoPlayer({
       play();
     };
     const reveal = () => {
-      if (isComplete && !isRevealed && !video.paused) {
+      // Not while the rewind to 0 after a hidden play is still seeking.
+      if (isComplete && !isRevealed && !video.paused && !video.seeking) {
         isRevealed = true;
         callbacksRef.current.onReady();
       }

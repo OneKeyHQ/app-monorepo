@@ -44,10 +44,33 @@ describe('resolveSwipeTarget', () => {
 });
 
 describe('getDragProgress', () => {
+  const from = (progress: number, page = Math.round(progress)) => ({
+    progress,
+    page,
+  });
+
   it('follows the finger and resists past either end', () => {
-    expect(getDragProgress(5, -WIDTH / 2, WIDTH, COUNT)).toBe(5.5);
-    expect(getDragProgress(0, WIDTH, WIDTH, COUNT)).toBeCloseTo(-0.33);
-    expect(getDragProgress(11, -WIDTH, WIDTH, COUNT)).toBeCloseTo(11.33);
+    expect(getDragProgress(from(5), -WIDTH / 2, WIDTH, COUNT)).toBe(5.5);
+    expect(getDragProgress(from(0), WIDTH, WIDTH, COUNT)).toBeCloseTo(-0.33);
+    expect(getDragProgress(from(11), -WIDTH, WIDTH, COUNT)).toBeCloseTo(11.33);
+  });
+
+  it('stops at the neighbors of the page it heads to', () => {
+    expect(getDragProgress(from(5), -3 * WIDTH, WIDTH, COUNT)).toBe(6);
+    expect(getDragProgress(from(5.5, 6), 3 * WIDTH, WIDTH, COUNT)).toBe(5);
+  });
+
+  it('picks up a long jump where it was grabbed', () => {
+    // The track was at page 4 on its way from 0 to 8.
+    expect(getDragProgress(from(4, 8), -WIDTH / 4, WIDTH, COUNT)).toBe(4.25);
+    expect(getDragProgress(from(4, 8), WIDTH / 4, WIDTH, COUNT)).toBe(4);
+  });
+
+  it('continues a rebound from the displayed offset', () => {
+    // Released at -0.2 past page 0; grabbed again, 12 px further right.
+    expect(getDragProgress(from(-0.2, 0), 12, WIDTH, COUNT)).toBeCloseTo(
+      -0.2 - (12 / WIDTH) * 0.33,
+    );
   });
 });
 

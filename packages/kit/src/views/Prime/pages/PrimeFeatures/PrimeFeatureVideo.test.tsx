@@ -125,6 +125,7 @@ type IMediaState = {
   duration: number;
   buffered: [number, number][];
   paused: boolean;
+  seeking?: boolean;
   readyState: number;
   error: MediaError | null;
 };
@@ -141,6 +142,7 @@ function stubMedia(video: HTMLVideoElement, state: IMediaState) {
       configurable: true,
     },
     paused: { get: () => state.paused, configurable: true },
+    seeking: { get: () => Boolean(state.seeking), configurable: true },
     readyState: { get: () => state.readyState, configurable: true },
     error: { get: () => state.error, configurable: true },
   });
@@ -239,6 +241,10 @@ describe('PrimeFeatureVideoPlayer (web)', () => {
     fire('ended');
     expect(play).toHaveBeenCalledTimes(2);
     state.paused = false;
+    state.seeking = true; // still rewinding to the first frame
+    fire('timeupdate');
+    expect(onReady).not.toHaveBeenCalled();
+    state.seeking = false;
     fire('playing');
     expect(onReady).toHaveBeenCalledTimes(1);
   });
