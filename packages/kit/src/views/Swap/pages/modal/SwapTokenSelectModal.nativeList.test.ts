@@ -92,6 +92,10 @@ describe('Swap NativeList row adapter', () => {
         expect(padding).toBe(12);
       }
       expect(contentInset).toBe(8);
+      // Without it iOS cuts a long name off mid-letter
+      const truncate = isNativeIOS ? 'tail' : undefined;
+      expect(row?.style?.title?.truncate).toBe(truncate);
+      expect(row?.style?.subtitle?.truncate).toBe(truncate);
       const section = built.snapshot.rows.find(
         (item) => item.type === 'sectionHeader',
       );

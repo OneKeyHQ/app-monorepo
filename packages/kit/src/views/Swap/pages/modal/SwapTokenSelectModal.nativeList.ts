@@ -143,6 +143,9 @@ export function buildSwapTokenNativeListSnapshot({
   const rows: RowModel[] = [];
   const tokensByKey = new Map<string, ISwapToken>();
   const groupKeysByRowKey = new Map<string, string>();
+  // Other platforms end a long name with an ellipsis on their own; iOS cuts it
+  // off mid-letter
+  const longNameStyle = isNativeIOS ? ({ truncate: 'tail' } as const) : {};
   const rowBoxStyle = {
     // iOS uses the default leading inset and compensates the trailing
     // button's internal padding when horizontalPadding is omitted.
@@ -150,8 +153,13 @@ export function buildSwapTokenNativeListSnapshot({
     leadingGap: 12,
     trailingGap: 8,
     image: { width: 40, height: 40, shape: 'circle' },
-    title: { fontSize: 16, lineHeight: 24, fontWeight: 'medium' },
-    subtitle: { fontSize: 14, lineHeight: 20 },
+    title: {
+      fontSize: 16,
+      lineHeight: 24,
+      fontWeight: 'medium',
+      ...longNameStyle,
+    },
+    subtitle: { fontSize: 14, lineHeight: 20, ...longNameStyle },
   } as const;
   const favoriteStar = favoriteStarColor
     ? ({
