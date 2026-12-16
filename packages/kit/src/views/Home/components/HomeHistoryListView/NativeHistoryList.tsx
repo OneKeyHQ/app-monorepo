@@ -328,17 +328,13 @@ export function NativeHistoryList(
     targets: networkTargets.toSorted(([a], [b]) => a.localeCompare(b)),
     retry: networkMetadataRetry,
   });
-  // What earlier mounts read shows on the first frame; only new networks wait.
-  const [initialNetworkData] = useState(() =>
-    readCachedHistoryNetworkData(networkRequestIdentity),
-  );
   // Each mount and each pull to refresh still reads every network once, so an
   // edited network's symbol or a lookup that came back without one comes right.
   const revalidatedRef = useRef({
     retry: networkMetadataRetry,
     keys: new Set<string>(),
   });
-  const { result: networkData } = usePromiseResult(
+  const { result: readNetworkData } = usePromiseResult(
     async () => {
       // This JSON is produced locally above; derive requests from its identity so
       // value-only row updates never restart metadata queries.
@@ -381,10 +377,17 @@ export function NativeHistoryList(
       );
     },
     [networkRequestIdentity],
-    {
-      initResult: initialNetworkData,
-      revalidateOnReconnect: true,
-    },
+    { revalidateOnReconnect: true },
+  );
+  // What any mount has read draws at once, also for rows that arrive after the
+  // first frame (a filtered list often mounts empty); a read without a native
+  // symbol only fills what nothing has read yet.
+  const networkData = useMemo(
+    () => ({
+      ...readNetworkData,
+      ...readCachedHistoryNetworkData(networkRequestIdentity),
+    }),
+    [networkRequestIdentity, readNetworkData],
   );
   const localNetworkLogos = useMemo(
     () =>

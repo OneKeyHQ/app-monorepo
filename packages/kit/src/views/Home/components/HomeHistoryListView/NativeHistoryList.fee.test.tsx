@@ -550,6 +550,26 @@ it('reads the native token again on pull to refresh', async () => {
   expect(feePrimary()).toBe('fee EDIT');
 });
 
+// A filtered list often mounts empty and gets its rows later: what earlier mounts read must draw them at once.
+it('draws the cached fee for rows that arrive after an empty first frame', async () => {
+  const props = feeTableProps('revalidate-late-rows');
+  const first = render(<NativeHistoryList {...props} />);
+  await act(async () => {});
+  expect(feePrimary()).toBe('fee FIL');
+  first.unmount();
+
+  mockGetVaultSettings.mockImplementation(() => new Promise(() => {}));
+  mockGetNativeToken.mockImplementation(() => new Promise(() => {}));
+  const later = render(<NativeHistoryList {...props} data={[]} key="late" />);
+  await act(async () => {});
+  later.rerender(<NativeHistoryList {...props} key="late" />);
+  const fee = (
+    mockSnapshot.rows.find((row) => row.type === 'activity') as ActivityRow
+  ).fee;
+  expect(fee?.hidden).toBe(false);
+  expect(fee?.primary).toBe('fee FIL');
+});
+
 // A lookup that came back without the token is not kept: the next mount asks again.
 it('asks again for a native token that came back empty', async () => {
   const props = feeTableProps('revalidate-empty');
