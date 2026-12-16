@@ -171,6 +171,7 @@ import type {
 } from '@onekeyhq/shared/types/prime/primeTransferTypes';
 import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
+import type { ISignatureDeviceLookupResult } from '@onekeyhq/shared/types/signatureRecord';
 
 import { EDBAccountType } from '../../dbs/local/consts';
 import localDb from '../../dbs/local/localDb';
@@ -683,6 +684,37 @@ class ServiceAccount extends ServiceBase {
       return null;
     }
     return device;
+  }
+
+  @backgroundMethod()
+  async getMessageSignerDevice({
+    accountId,
+  }: {
+    accountId: string;
+  }): Promise<ISignatureDeviceLookupResult> {
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (!walletId) return { status: 'missing_device' };
+    try {
+      const {
+        records: [wallet],
+      } = await localDb.getRecordsByIds({
+        name: ELocalDBStoreNames.Wallet,
+        ids: [walletId],
+      });
+      const associatedDevice = wallet?.associatedDevice;
+      if (!associatedDevice) return { status: 'missing_device' };
+      const {
+        records: [device],
+      } = await localDb.getRecordsByIds({
+        name: ELocalDBStoreNames.Device,
+        ids: [associatedDevice],
+      });
+      if (!device) return { status: 'missing_device' };
+      const { vendor } = localDb.refillDeviceInfo({ device });
+      return { status: 'resolved', vendor: vendor ?? EHardwareVendor.onekey };
+    } catch {
+      return { status: 'read_failed' };
+    }
   }
 
   // TODO move to serviceHardware

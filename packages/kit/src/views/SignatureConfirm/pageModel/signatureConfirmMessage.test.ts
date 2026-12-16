@@ -83,29 +83,34 @@ describe('local EVM confirmation', () => {
     },
   );
 
-  it.each([
-    { networkId, accountId: 'external--0' },
-    { networkId, accountId: 'qr-1--0' },
-    { networkId, accountId: 'hw-1--0' },
-    { ...trezor, hardwareVendor: EHardwareVendor.onekey },
-    { ...trezor, hardwareVendor: EHardwareVendor.ledger },
-    { ...trezor, hardwareVendor: EHardwareVendor.keystone },
-    { ...trezor, networkId: 'btc--0' },
-  ])('keeps the existing confirmation content for %j', (signer) => {
-    const unsigned = {
-      type: EMessageTypesEth.TYPED_DATA_V4,
-      message: JSON.stringify({
-        primaryType: 'EIP712Domain',
-        types,
-        domain,
-        message: { verifyingContract: SPENDER },
-      }),
-    };
-    expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual(
-      getSignatureConfirmMessageContent(unsigned),
-    );
-    expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
-      verifyingContract: SPENDER,
+  describe.each([
+    EMessageTypesEth.TYPED_DATA_V3,
+    EMessageTypesEth.TYPED_DATA_V4,
+  ])('non-projecting confirmation for %s', (type) => {
+    it.each([
+      { networkId, accountId: 'external--0' },
+      { networkId, accountId: 'qr-1--0' },
+      { networkId, accountId: 'hw-1--0' },
+      { ...trezor, hardwareVendor: EHardwareVendor.onekey },
+      { ...trezor, hardwareVendor: EHardwareVendor.ledger },
+      { ...trezor, hardwareVendor: EHardwareVendor.keystone },
+      { ...trezor, networkId: 'btc--0' },
+    ])('keeps the existing confirmation content for %j', (signer) => {
+      const unsigned = {
+        type,
+        message: JSON.stringify({
+          primaryType: 'EIP712Domain',
+          types,
+          domain,
+          message: { verifyingContract: SPENDER },
+        }),
+      };
+      expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual(
+        getSignatureConfirmMessageContent(unsigned),
+      );
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+        verifyingContract: SPENDER,
+      });
     });
   });
 

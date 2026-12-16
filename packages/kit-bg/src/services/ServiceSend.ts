@@ -71,9 +71,15 @@ import {
   createSolanaTxDiagnosticContext,
   logSolanaTxDiagnostic,
 } from '@onekeyhq/shared/src/logger/solanaTxDiagnostics';
+import { parsePrimaryType } from '@onekeyhq/shared/src/signMessage';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import bulkSendUtils from '@onekeyhq/shared/src/utils/bulkSendUtils';
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  isEip712DomainMessage,
+  isEip712DomainOnlySigner,
+  isEip712TypedDataMethod,
+} from '@onekeyhq/shared/src/utils/eip712Utils';
 import { assertNoHardwareCloudSyncSigningRequest } from '@onekeyhq/shared/src/utils/hardwareCloudSyncGuards';
 import {
   getValidUnsignedMessage,
@@ -95,6 +101,7 @@ import { hasUnconfirmedPrimeInfiniPaymentWarnings } from '@onekeyhq/shared/src/u
 import { getSolanaDiagnosticError } from '@onekeyhq/shared/src/utils/solanaTxDiagnostics';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
   ISendSelectedFeeInfo,
@@ -105,7 +112,6 @@ import {
   EOnChainHistoryTxType,
   type IAccountHistoryTx,
 } from '@onekeyhq/shared/types/history';
-import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 import type { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
@@ -4184,14 +4190,16 @@ class ServiceSend extends ServiceBase {
       }
       signingMessage = prepared;
     }
-    const { signature, signedPayload } = await this.signMessageInternal(
-      { ...params, unsignedMessage: signingMessage },
-      isEvm ? message : undefined,
-      confirmedMessage !== undefined,
-    );
+    const { signature, signedPayload, typedDataScope } =
+      await this.signMessageInternal(
+        { ...params, unsignedMessage: signingMessage },
+        isEvm ? message : undefined,
+        confirmedMessage !== undefined,
+      );
     const signingContext: ISignedMessageContext = {
       method: unsignedMessage.type,
       ...(signedPayload !== undefined && { signedPayload }),
+      ...(typedDataScope && { typedDataScope }),
     };
     return { signature, history: { message, signingContext } };
   }
@@ -4262,10 +4270,11 @@ class ServiceSend extends ServiceBase {
         }
       }
     }
+    const keyring = vault.keyring;
     const signature =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
-          const [_signedMessage] = await vault.keyring.signMessage({
+          const [_signedMessage] = await keyring.signMessage({
             messages: [validUnsignedMessage],
             password,
             deviceParams,
@@ -4294,23 +4303,39 @@ class ServiceSend extends ServiceBase {
       return { signature, signedPayload: undefined };
     }
 
+    const { hd, imported, hwTrezor, hwKeystone } = vault.keyringMap;
+    const SigningKeyring = keyring.constructor;
+    // Only these EVM implementations are known to omit the message hash.
+    const hardwareVendor =
+      SigningKeyring === hwTrezor ? EHardwareVendor.trezor : undefined;
+    const signerKind =
+      SigningKeyring === hd || SigningKeyring === imported
+        ? 'software'
+        : hardwareVendor;
+    const typedDataScope =
+      isEip712DomainOnlySigner(signerKind) &&
+      isEip712DomainMessage(
+        validUnsignedMessage.type,
+        parsePrimaryType({ unsignedMessage: validUnsignedMessage }),
+      )
+        ? ('domain_only' as const)
+        : undefined;
     let historyPayload = effectiveMessage;
     if (
       effectiveMessage === originalMessage &&
-      (validUnsignedMessage.type === EMessageTypesEth.TYPED_DATA_V3 ||
-        validUnsignedMessage.type === EMessageTypesEth.TYPED_DATA_V4) &&
+      isEip712TypedDataMethod(validUnsignedMessage.type) &&
       !accountUtils.isQrAccount({ accountId }) &&
       !accountUtils.isExternalAccount({ accountId })
     ) {
-      const KeystoneKeyring = vault.keyringMap.hwKeystone;
       // Software, OneKey, Ledger and Trezor parse this JSON even when cleanup
       // falls back to the original text. Keystone signs the JSON bytes.
-      if (!KeystoneKeyring || !(vault.keyring instanceof KeystoneKeyring)) {
+      if (!hwKeystone || !(keyring instanceof hwKeystone)) {
         historyPayload = normalizeTypedDataHistoryNumbers(effectiveMessage);
       }
     }
     return {
       signature,
+      typedDataScope,
       signedPayload:
         historyPayload !== originalMessage ? historyPayload : undefined,
     };

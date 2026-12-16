@@ -1,6 +1,8 @@
 import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
-import { readEip712TypeFields } from '@onekeyhq/shared/src/utils/eip712Utils';
-import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
+import {
+  isEip712TypedDataMethod,
+  readEip712TypeFields,
+} from '@onekeyhq/shared/src/utils/eip712Utils';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
 import { applyEdits, format, parseTree, visit } from './signedJsonParser';
@@ -364,20 +366,17 @@ export function formatSignedJsonPreview(
 
 export function isEvmTypedDataRecord(item: ISignedMessage): boolean {
   const method = item.signingContext?.method;
-  return (
-    item.network?.impl === IMPL_EVM &&
-    (method === EMessageTypesEth.TYPED_DATA_V3 ||
-      method === EMessageTypesEth.TYPED_DATA_V4)
-  );
+  return item.network?.impl === IMPL_EVM && isEip712TypedDataMethod(method);
 }
 
 export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
   const raw = item.message;
   const source = item.signingContext?.signedPayload ?? raw;
-  const fallback = { kind: 'text', text: raw } as const;
-  if (item.contentType === 'text' && source !== raw) {
-    return { kind: 'text', text: source, raw };
-  }
+  const fallback = {
+    kind: 'text',
+    text: source,
+    ...(source !== raw && { raw }),
+  } as const;
   if (
     item.contentType !== 'json' ||
     (item.network?.impl === IMPL_EVM && !item.signingContext?.method)
@@ -407,6 +406,14 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
 
     const domain = properties.get('domain');
     if (primaryType === 'EIP712Domain') {
+      if (item.signingContext?.typedDataScope !== 'domain_only') {
+        return {
+          kind: 'json',
+          primaryType,
+          overview: toNodes(root, { source }),
+          raw,
+        };
+      }
       if (domain?.type !== 'object') return fallback;
       return {
         kind: 'json',

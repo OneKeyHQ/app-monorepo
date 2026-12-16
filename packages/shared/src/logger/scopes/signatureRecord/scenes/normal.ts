@@ -3,6 +3,7 @@ import type {
   IBaseConnectedSite,
   ICreateSignedMessageParams,
   ICreateSignedTransactionParams,
+  ISignatureDeviceLookupResult,
 } from '@onekeyhq/shared/types/signatureRecord';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -15,6 +16,14 @@ export type ISignedMessageDecodeFailure =
   | 'invalid_field_type';
 
 export class NormalScene extends BaseScene {
+  @LogToLocal({ level: 'info' })
+  public messageSignerLookup(
+    attempt: 'initial' | 'retry',
+    status: ISignatureDeviceLookupResult['status'] | 'request_failed',
+  ) {
+    return [attempt, status];
+  }
+
   @LogToLocal({ level: 'warn' })
   public failToDecodeSignedMessageContext(reason: ISignedMessageDecodeFailure) {
     return [reason];

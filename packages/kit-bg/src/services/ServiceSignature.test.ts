@@ -79,6 +79,21 @@ describe('signature history storage', () => {
     ['typed V3', { method: EMessageTypesEth.TYPED_DATA_V3 }],
     ['typed V4', { method: EMessageTypesEth.TYPED_DATA_V4 }],
     [
+      'domain-only V3 without a separate effective payload',
+      { method: EMessageTypesEth.TYPED_DATA_V3, typedDataScope: 'domain_only' },
+      '{"primaryType":"EIP712Domain","domain":{"name":"Domain"},"message":{"name":"Other"}}',
+    ],
+    [
+      'domain-only V4 with a separate effective payload',
+      {
+        method: EMessageTypesEth.TYPED_DATA_V4,
+        typedDataScope: 'domain_only',
+        signedPayload:
+          '{"primaryType":"EIP712Domain","domain":{"name":"Domain"},"message":{"name":"Other"}}',
+      },
+      'original request',
+    ],
+    [
       'V4 forwarded by an external wallet',
       {
         method: EMessageTypesEth.TYPED_DATA_V4,
@@ -133,12 +148,15 @@ describe('signature history storage', () => {
         expect(records[0].contentType).toBe('json');
       } else {
         expect(JSON.parse(records[0].contentType)).toEqual([
-          2,
+          'typedDataScope' in signingContext ? 3 : 2,
           'json',
           signingContext.method,
           'signedPayload' in signingContext
             ? signingContext.signedPayload
             : null,
+          ...('typedDataScope' in signingContext
+            ? [signingContext.typedDataScope]
+            : []),
         ]);
       }
 
@@ -166,6 +184,35 @@ describe('signature history storage', () => {
       expect(bridged.message).toBe(message);
       expect(bridged.signingContext).toEqual(signingContext);
       expect(log).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [EMessageTypesEth.TYPED_DATA_V4, 'unknown_scope'],
+    [EMessageTypesEth.PERSONAL_SIGN, 'domain_only'],
+    [EMessageTypesEth.TYPED_DATA_V3, { scope: 'domain_only' }],
+    [EMessageTypesEth.TYPED_DATA_V3, undefined],
+  ])(
+    'ignores an invalid scope for %s without dropping the effective payload',
+    async (method, marker) => {
+      const log = decodeLogger();
+      const message = 'original request';
+      const signedPayload =
+        '{"primaryType":"EIP712Domain","domain":{},"message":{"name":"Effective"}}';
+      await db.addSignedMessage({
+        networkId,
+        address,
+        message,
+        contentType: JSON.stringify([3, 'json', method, signedPayload, marker]),
+        title: 'example.test',
+      });
+      jest
+        .spyOn(localDb, 'getAllRecords')
+        .mockImplementation(db.getAllRecords.bind(db));
+      const [record] = await service.getSignedMessages();
+      expect(record).toMatchObject({ message, contentType: 'json' });
+      expect(record.signingContext).toEqual({ method, signedPayload });
+      expect(log.mock.calls).toEqual([['invalid_field_type']]);
     },
   );
 

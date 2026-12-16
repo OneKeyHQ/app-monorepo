@@ -433,22 +433,53 @@ it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
         },
       ],
     });
-    jest.mocked(parseTree).mockClear();
-    expect(
-      buildSignTextDetail({
-        ...item,
-        signingContext: {
-          method,
-          signedPayload: JSON.stringify({ data: 'x'.repeat(65_536) }),
-        },
-      }),
-    ).toEqual({ kind: 'text', text: raw });
-    expect(parseTree).not.toHaveBeenCalled();
   },
 );
 
-it.each([undefined, {}])(
-  'projects domain-only typed data with message %j',
+describe.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+  'effective payload fallbacks for %s',
+  (method) => {
+    it.each([
+      ['length limit', JSON.stringify({ data: 'x'.repeat(65_536) }), false],
+      ['entry limit', JSON.stringify(Array<number>(512).fill(0)), false],
+      ['depth limit', `${'['.repeat(17)}0${']'.repeat(17)}`, false],
+      ['invalid JSON', '{oops', false],
+      [
+        'invalid declaration',
+        '{"primaryType":"Claim","types":{},"message":{"value":1}}',
+        true,
+      ],
+      ['parser rejection', '{"message":{"value":1}}', true],
+      ['parser exception', '{"message":{"value":2}}', true],
+    ])(
+      'keeps the effective text and raw request after %s',
+      (kind, signedPayload, buildsTree) => {
+        const parse = jest.mocked(parseTree);
+        parse.mockClear();
+        if (kind === 'parser rejection') parse.mockReturnValueOnce(undefined);
+        if (kind === 'parser exception') {
+          parse.mockImplementationOnce(() => {
+            throw new OneKeyLocalError('synthetic parser failure');
+          });
+        }
+        const raw = 'original request';
+        expect(
+          buildSignTextDetail(
+            message({
+              contentType: 'json',
+              message: raw,
+              signingContext: { method, signedPayload },
+            }),
+          ),
+        ).toEqual({ kind: 'text', text: signedPayload, raw });
+        expect(parse).toHaveBeenCalledTimes(buildsTree ? 1 : 0);
+      },
+    );
+  },
+);
+
+it.each([undefined, {}, { name: 'Other data' }])(
+  'projects explicitly marked domain-only typed data with message %j',
   (body) => {
     const raw = JSON.stringify({
       primaryType: 'EIP712Domain',
@@ -457,7 +488,16 @@ it.each([undefined, {}])(
       message: body,
     });
     expect(
-      buildSignTextDetail(message({ contentType: 'json', message: raw })),
+      buildSignTextDetail(
+        message({
+          contentType: 'json',
+          message: raw,
+          signingContext: {
+            method: EMessageTypesEth.TYPED_DATA_V4,
+            typedDataScope: 'domain_only',
+          },
+        }),
+      ),
     ).toEqual({
       kind: 'json',
       primaryType: 'EIP712Domain',
@@ -471,6 +511,58 @@ it.each([undefined, {}])(
           ],
         },
       ],
+    });
+  },
+);
+
+it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+  'keeps all effective EIP712Domain data for %s without recorded signer semantics',
+  (method) => {
+    const raw = 'original request';
+    const signedPayload = JSON.stringify({
+      primaryType: 'EIP712Domain',
+      types: { EIP712Domain: declaration([['name', 'string']]) },
+      domain: { name: 'Effective domain' },
+      message: { name: 'Effective message' },
+    });
+    expect(
+      buildSignTextDetail(
+        message({
+          contentType: 'json',
+          message: raw,
+          signingContext: { method, signedPayload },
+        }),
+      ),
+    ).toMatchObject({
+      kind: 'json',
+      raw,
+      overview: expect.arrayContaining([
+        {
+          key: 'domain',
+          type: 'group',
+          children: [
+            {
+              key: 'name',
+              type: 'value',
+              value: 'Effective domain',
+              kind: 'text',
+            },
+          ],
+        },
+        {
+          key: 'message',
+          type: 'group',
+          children: [
+            {
+              key: 'name',
+              type: 'value',
+              value: 'Effective message',
+              kind: 'text',
+            },
+          ],
+        },
+        expect.objectContaining({ key: 'types' }),
+      ]),
     });
   },
 );

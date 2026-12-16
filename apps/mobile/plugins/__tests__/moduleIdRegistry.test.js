@@ -38,6 +38,8 @@ describe('moduleIdRegistry', () => {
     'packages/kit/src/views/AssetDetails/pages/TokenDetails/WalletTokenDividend.tsx',
     'packages/kit/src/views/Earn/hooks/useEarnHomeSelectionRequest.ts',
     'packages/kit/src/views/Setting/pages/PrivacyNetwork/PrivacyAccountRow.tsx',
+    'packages/kit/src/views/SignatureConfirm/components/MessageSignerLookupError.tsx',
+    'packages/kit/src/views/SignatureConfirm/hooks/useMessageConfirmSigner.ts',
     'packages/kit/src/views/Developer/pages/Gallery/Components/stories/PrivacyAccountManagement.tsx',
     'packages/shared/src/utils/eip712Utils.ts',
     'packages/shared/src/utils/extensionExpandTabLookup.ts',

@@ -4,8 +4,10 @@ import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import type { NormalScene } from '@onekeyhq/shared/src/logger/scopes/signatureRecord/scenes/normal';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
+import type { ISignatureDeviceLookupResult } from '@onekeyhq/shared/types/signatureRecord';
 
 import { SignatureConfirmTestIDs } from '../../SignatureConfirm/testIDs';
 import { DAppConnectionTestIDs } from '../testIDs';
@@ -16,16 +18,16 @@ type IFooterProps = {
   onConfirm: (close: () => void) => Promise<void>;
   confirmButtonProps: { disabled: boolean };
 };
-type IDeviceVendor = { vendor?: EHardwareVendor } | null;
-
 const mockFooter = jest.fn<void, [IFooterProps]>();
 const mockResolve = jest.fn();
 const mockSign = jest.fn<Promise<unknown>, [unknown]>();
 const mockSave = jest.fn<Promise<void>, [unknown]>();
 const mockGetDevice = jest.fn<
-  Promise<IDeviceVendor>,
+  Promise<ISignatureDeviceLookupResult>,
   [{ accountId: string }]
 >();
+type IMessageSignerLookupArgs = Parameters<NormalScene['messageSignerLookup']>;
+const mockMessageSignerLookup = jest.fn<void, IMessageSignerLookupArgs>();
 const softwareRequest = {
   networkId: 'evm--1',
   accountId: 'hd-1--0',
@@ -98,7 +100,7 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceAccount: {
-      getAccountDeviceSafe: (params: { accountId: string }) =>
+      getMessageSignerDevice: (params: { accountId: string }) =>
         mockGetDevice(params),
     },
     serviceNetwork: {
@@ -114,6 +116,23 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     },
   },
 }));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => {
+  const { defaultLogger } = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/logger/logger')
+  >('@onekeyhq/shared/src/logger/logger');
+  return {
+    defaultLogger: Object.create(defaultLogger, {
+      signatureRecord: {
+        value: {
+          normal: {
+            messageSignerLookup: (...args: IMessageSignerLookupArgs) =>
+              mockMessageSignerLookup(...args),
+          },
+        },
+      },
+    }),
+  };
+});
 jest.mock('../../../hooks/useDappApproveAction', () => ({
   __esModule: true,
   default: () => ({ resolve: mockResolve, reject: jest.fn() }),
@@ -203,6 +222,7 @@ it('resolves the legacy confirmation with the signature and saves the signing co
   });
   expect(mockResolve).toHaveBeenCalledWith({ result: '0xsigned' });
   expect(mockGetDevice).not.toHaveBeenCalled();
+  expect(mockMessageSignerLookup).not.toHaveBeenCalled();
   expect(mockSave).toHaveBeenCalledWith({
     accountId,
     networkId,
@@ -228,7 +248,7 @@ it('does not save history or resolve the dApp if typed-data signing fails', asyn
 
 it('waits for the device and shows the signed Trezor domain and the full request', async () => {
   mockRequest = domainOnlyRequest;
-  const device = Promise.withResolvers<IDeviceVendor>();
+  const device = Promise.withResolvers<ISignatureDeviceLookupResult>();
   mockGetDevice.mockReturnValueOnce(device.promise);
   await act(async () => {
     render(<SignMessageModal />);
@@ -242,7 +262,9 @@ it('waits for the device and shows the signed Trezor domain and the full request
   await act(async () => footer().onConfirm(jest.fn()));
   expect(mockSign).not.toHaveBeenCalled();
 
-  await act(async () => device.resolve({ vendor: EHardwareVendor.trezor }));
+  await act(async () =>
+    device.resolve({ status: 'resolved', vendor: EHardwareVendor.trezor }),
+  );
   expect(footer().confirmButtonProps.disabled).toBe(false);
   expect(readSummary()).toEqual({ name: 'Signed domain' });
   fireEvent.click(
@@ -265,14 +287,16 @@ it.each(['resolved', 'pending'])(
   'waits for the switched account when the previous lookup was %s',
   async (status) => {
     mockRequest = domainOnlyRequest;
-    const trezor = Promise.withResolvers<IDeviceVendor>();
-    const oneKey = Promise.withResolvers<IDeviceVendor>();
+    const trezor = Promise.withResolvers<ISignatureDeviceLookupResult>();
+    const oneKey = Promise.withResolvers<ISignatureDeviceLookupResult>();
     mockGetDevice
       .mockReturnValueOnce(trezor.promise)
       .mockReturnValueOnce(oneKey.promise);
     const { rerender } = render(<SignMessageModal />);
     const resolveTrezor = () =>
-      act(async () => trezor.resolve({ vendor: EHardwareVendor.trezor }));
+      act(async () =>
+        trezor.resolve({ status: 'resolved', vendor: EHardwareVendor.trezor }),
+      );
     if (status === 'resolved') {
       await resolveTrezor();
       expect(readSummary()).toEqual({ name: 'Signed domain' });
@@ -286,23 +310,29 @@ it.each(['resolved', 'pending'])(
     expect(footer().confirmButtonProps.disabled).toBe(true);
     expect(screen.queryByRole('textbox')).toBeNull();
 
-    // Older OneKey device records need not contain a vendor.
-    await act(async () => oneKey.resolve({}));
+    await act(async () =>
+      oneKey.resolve({ status: 'resolved', vendor: EHardwareVendor.onekey }),
+    );
     expect(footer().confirmButtonProps.disabled).toBe(false);
     expect(readSummary()).toEqual({ name: 'Decoy' });
   },
 );
 
-it.each(['missing device', 'lookup rejection'])(
+it.each(['missing_device', 'read_failed', 'request_failed'] as const)(
   'keeps confirmation disabled for %s and retries',
   async (failure) => {
     mockRequest = domainOnlyRequest;
-    if (failure === 'missing device') {
-      mockGetDevice.mockResolvedValueOnce(null);
+    if (failure === 'request_failed') {
+      mockGetDevice.mockRejectedValueOnce(
+        new Error('synthetic private lookup details'),
+      );
     } else {
-      mockGetDevice.mockRejectedValueOnce(new Error('Device lookup failed'));
+      mockGetDevice.mockResolvedValueOnce({ status: failure });
     }
-    mockGetDevice.mockResolvedValueOnce({ vendor: EHardwareVendor.trezor });
+    mockGetDevice.mockResolvedValueOnce({
+      status: 'resolved',
+      vendor: EHardwareVendor.trezor,
+    });
     await act(async () => {
       render(<SignMessageModal />);
     });
@@ -318,6 +348,10 @@ it.each(['missing device', 'lookup rejection'])(
       );
     });
     expect(mockGetDevice).toHaveBeenCalledTimes(2);
+    expect(mockMessageSignerLookup.mock.calls).toEqual([
+      ['initial', failure],
+      ['retry', 'resolved'],
+    ]);
     expect(footer().confirmButtonProps.disabled).toBe(false);
     expect(readSummary()).toEqual({ name: 'Signed domain' });
   },

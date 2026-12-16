@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { parsePrimaryType } from '@onekeyhq/shared/src/signMessage';
-import { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import { isEip712DomainMessage } from '@onekeyhq/shared/src/utils/eip712Utils';
 
 import { isEvmHardwareMessageSigner } from '../pageModel/signatureConfirmMessage';
 
@@ -19,27 +20,40 @@ export function useMessageConfirmSigner({
 }) {
   const needsVendor =
     isEvmHardwareMessageSigner({ networkId, accountId }) &&
-    parsePrimaryType({ unsignedMessage }) === 'EIP712Domain';
+    isEip712DomainMessage(
+      unsignedMessage.type,
+      parsePrimaryType({ unsignedMessage }),
+    );
   // Match results to this lookup, including when the account changes back.
   const lookup = useMemo(
     () => (needsVendor ? { networkId, accountId } : undefined),
     [needsVendor, networkId, accountId],
   );
-  const { result, run: retry } = usePromiseResult(
+  const retryLookup = useRef<typeof lookup>(undefined);
+  const { result, run } = usePromiseResult(
     async () => {
       if (!lookup) return undefined;
+      const attempt = retryLookup.current === lookup ? 'retry' : 'initial';
+      retryLookup.current = undefined;
       const device = await backgroundApiProxy.serviceAccount
-        .getAccountDeviceSafe({ accountId: lookup.accountId })
-        .catch(() => null);
+        .getMessageSignerDevice({ accountId: lookup.accountId })
+        .catch(() => ({ status: 'request_failed' }) as const);
+      defaultLogger.signatureRecord.normal.messageSignerLookup(
+        attempt,
+        device.status,
+      );
       return {
         lookup,
-        // Legacy OneKey device records can omit the vendor.
-        vendor: device ? (device.vendor ?? EHardwareVendor.onekey) : null,
+        vendor: device.status === 'resolved' ? device.vendor : null,
       };
     },
     [lookup],
     { checkIsFocused: false, undefinedResultIfReRun: true },
   );
+  const retry = useCallback(async () => {
+    retryLookup.current = lookup;
+    await run();
+  }, [lookup, run]);
   const vendor = result?.lookup === lookup ? result?.vendor : undefined;
   const signer = useMemo(() => {
     if (needsVendor && !vendor) return undefined;

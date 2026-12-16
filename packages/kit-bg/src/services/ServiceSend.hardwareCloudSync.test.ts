@@ -19,7 +19,14 @@ import { ExternalConnectorWalletConnect } from '../connectors/chains/walletconne
 import { EDBAccountType } from '../dbs/local/consts';
 import { KeyringSoftwareBase } from '../vaults/base/KeyringSoftwareBase';
 import { vaultFactory } from '../vaults/factory';
+import { KeyringExternal } from '../vaults/impls/evm/KeyringExternal';
+import { KeyringHardware } from '../vaults/impls/evm/KeyringHardware';
 import { KeyringHardwareKeystone } from '../vaults/impls/evm/KeyringHardwareKeystone';
+import { KeyringHardwareLedger } from '../vaults/impls/evm/KeyringHardwareLedger';
+import { KeyringHardwareTrezor } from '../vaults/impls/evm/KeyringHardwareTrezor';
+import { KeyringHd } from '../vaults/impls/evm/KeyringHd';
+import { KeyringImported } from '../vaults/impls/evm/KeyringImported';
+import { KeyringQr } from '../vaults/impls/evm/KeyringQr';
 
 import ServiceSend from './ServiceSend';
 
@@ -230,6 +237,71 @@ describe('signMessageWithHistory', () => {
   };
   const typedSource = (body: string) =>
     ` ${JSON.stringify(typedMessage).slice(0, -1)},"message":${body}}\n`;
+
+  describe.each([
+    EMessageTypesEth.TYPED_DATA_V3,
+    EMessageTypesEth.TYPED_DATA_V4,
+  ])('recorded domain scope for %s', (method) => {
+    const keyringMap = {
+      hd: KeyringHd,
+      imported: KeyringImported,
+      hwTrezor: KeyringHardwareTrezor,
+      hw: KeyringHardware,
+      hwLedger: KeyringHardwareLedger,
+      hwKeystone: KeyringHardwareKeystone,
+      qr: KeyringQr,
+      external: KeyringExternal,
+    };
+
+    it.each([
+      ['HD', KeyringHd, accountId, true],
+      ['imported', KeyringImported, 'imported--0', true],
+      ['Trezor', KeyringHardwareTrezor, 'hw-1--0', true],
+      ['OneKey', KeyringHardware, 'hw-1--0', false],
+      ['Ledger', KeyringHardwareLedger, 'hw-1--0', false],
+      ['Keystone', KeyringHardwareKeystone, 'hw-1--0', false],
+      ['QR', KeyringQr, 'qr-1--0', false],
+      ['external', KeyringExternal, 'external--0', false],
+      ['unknown', Object, 'hw-1--0', false],
+      ['unknown with an HD account ID', Object, accountId, false],
+    ] as const)(
+      'uses the actual %s signing implementation',
+      async (_name, Keyring, signerAccountId, domainOnly) => {
+        const { service, signMessage } = createHarness();
+        const vault = await vaultFactory.getVault({
+          networkId,
+          accountId: signerAccountId,
+        });
+        Object.assign(vault, {
+          keyringMap,
+          keyring: Object.assign(Object.create(Keyring.prototype) as object, {
+            signMessage,
+          }),
+        });
+        const message = JSON.stringify({
+          primaryType: 'EIP712Domain',
+          types: { EIP712Domain: [{ name: 'name', type: 'string' }] },
+          domain: { name: 'Signed domain' },
+          message: { name: 'Other message' },
+        });
+        const result = await service.signMessageWithHistory({
+          accountId: signerAccountId,
+          networkId,
+          unsignedMessage: {
+            type: method,
+            message,
+            payload: [address, message],
+          },
+        });
+        expect(result.signature).toBe('synthetic-test-result');
+        expect(result.history.message).toBe(message);
+        expect(result.history.signingContext.typedDataScope).toBe(
+          domainOnly ? 'domain_only' : undefined,
+        );
+        expect(signMessage).toHaveBeenCalledTimes(1);
+      },
+    );
+  });
 
   describe.each([
     ['HD', CoreChainHd, accountId],

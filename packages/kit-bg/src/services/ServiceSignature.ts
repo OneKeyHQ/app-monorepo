@@ -7,6 +7,7 @@ import {
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { ISignedMessageDecodeFailure } from '@onekeyhq/shared/src/logger/scopes/signatureRecord/scenes/normal';
+import { isEip712TypedDataMethod } from '@onekeyhq/shared/src/utils/eip712Utils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
@@ -38,6 +39,7 @@ type ISignMessageHistoryParams = Pick<
 };
 
 const SIGNED_MESSAGE_CONTEXT_VERSION = 2;
+const TYPED_DATA_SCOPE_CONTEXT_VERSION = 3;
 
 function signedMessageContextFallback(reason: ISignedMessageDecodeFailure) {
   defaultLogger.signatureRecord.normal.failToDecodeSignedMessageContext(reason);
@@ -60,11 +62,16 @@ function readSignedMessageContentType(
     return signedMessageContextFallback('invalid_structure');
   }
   // V1's optional fourth slot stored the effective SpaceSwap payload.
-  const [version, type, method, signedPayload] = value as unknown[];
-  if (version !== 1 && version !== SIGNED_MESSAGE_CONTEXT_VERSION) {
+  const [version, type, method, signedPayload, scope] = value as unknown[];
+  const hasScope = version === TYPED_DATA_SCOPE_CONTEXT_VERSION;
+  if (
+    version !== 1 &&
+    version !== SIGNED_MESSAGE_CONTEXT_VERSION &&
+    !hasScope
+  ) {
     return signedMessageContextFallback('unsupported_version');
   }
-  if (value.length < 3 || value.length > 4) {
+  if (value.length < 3 || value.length > (hasScope ? 5 : 4)) {
     return signedMessageContextFallback('invalid_structure');
   }
   if (
@@ -77,11 +84,21 @@ function readSignedMessageContentType(
   ) {
     return signedMessageContextFallback('invalid_field_type');
   }
+  const typedDataScope =
+    hasScope && scope === 'domain_only' && isEip712TypedDataMethod(method)
+      ? scope
+      : undefined;
+  if (hasScope && !typedDataScope) {
+    defaultLogger.signatureRecord.normal.failToDecodeSignedMessageContext(
+      'invalid_field_type',
+    );
+  }
   return {
     contentType: type,
     signingContext: {
       method,
       ...(typeof signedPayload === 'string' && { signedPayload }),
+      ...(typedDataScope && { typedDataScope }),
     },
   };
 }
@@ -105,10 +122,15 @@ class ServiceSignature extends ServiceBase {
         ...record,
         contentType: signingContext
           ? JSON.stringify([
-              SIGNED_MESSAGE_CONTEXT_VERSION,
+              signingContext.typedDataScope
+                ? TYPED_DATA_SCOPE_CONTEXT_VERSION
+                : SIGNED_MESSAGE_CONTEXT_VERSION,
               record.contentType,
               signingContext.method,
               signingContext.signedPayload,
+              ...(signingContext.typedDataScope
+                ? [signingContext.typedDataScope]
+                : []),
             ])
           : record.contentType,
       });

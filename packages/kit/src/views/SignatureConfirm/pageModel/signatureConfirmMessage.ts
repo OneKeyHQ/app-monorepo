@@ -3,10 +3,15 @@ import * as ethUtils from 'ethereumjs-util';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { readEip712TypeFields } from '@onekeyhq/shared/src/utils/eip712Utils';
+import {
+  isEip712DomainMessage,
+  isEip712DomainOnlySigner,
+  isEip712TypedDataMethod,
+  readEip712TypeFields,
+} from '@onekeyhq/shared/src/utils/eip712Utils';
 import { isEvmSoftwareMessageSigner } from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import type { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import {
   EMessageTypesAptos,
   EMessageTypesBtc,
@@ -243,18 +248,14 @@ function getDomainOnlyMessage(
   signer?: ISignatureConfirmMessageSigner,
 ) {
   const { message, type } = unsignedMessage;
-  if (
-    (type !== EMessageTypesEth.TYPED_DATA_V3 &&
-      type !== EMessageTypesEth.TYPED_DATA_V4) ||
-    !signer ||
-    !(
-      isEvmSoftwareMessageSigner(signer) ||
-      (signer.hardwareVendor === EHardwareVendor.trezor &&
-        isEvmHardwareMessageSigner(signer))
-    )
-  ) {
-    return undefined;
-  }
+  if (!isEip712TypedDataMethod(type) || !signer) return undefined;
+  const hardwareVendor = isEvmHardwareMessageSigner(signer)
+    ? signer.hardwareVendor
+    : undefined;
+  const signerKind = isEvmSoftwareMessageSigner(signer)
+    ? 'software'
+    : hardwareVendor;
+  if (!isEip712DomainOnlySigner(signerKind)) return undefined;
   let data: {
     primaryType?: unknown;
     types?: ITypedDataTypes;
@@ -265,7 +266,7 @@ function getDomainOnlyMessage(
   } catch {
     return undefined;
   }
-  if (data?.primaryType !== 'EIP712Domain') return undefined;
+  if (!data || !isEip712DomainMessage(type, data.primaryType)) return undefined;
 
   const fallback = {
     kind: 'raw',

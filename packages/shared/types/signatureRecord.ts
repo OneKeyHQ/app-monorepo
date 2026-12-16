@@ -1,6 +1,7 @@
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
 
 import type { IServerNetwork } from '.';
+import type { EHardwareVendor } from './device';
 import type { EEarnLabels } from './staking';
 
 export type IBaseToken = {
@@ -20,7 +21,13 @@ export type ISignedMessageContext = {
   method: string;
   // Effective signing payload when it differs from the original request text.
   signedPayload?: string;
+  // Set only when the signer is known to omit the message from the signature.
+  typedDataScope?: 'domain_only';
 };
+
+export type ISignatureDeviceLookupResult =
+  | { status: 'resolved'; vendor: EHardwareVendor }
+  | { status: 'missing_device' | 'read_failed' };
 
 export type IBaseSignedMessage = {
   networkId: string;
