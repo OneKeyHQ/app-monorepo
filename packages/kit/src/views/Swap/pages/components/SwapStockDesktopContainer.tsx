@@ -1797,6 +1797,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
   const ticketColumn = pane ? (
     <SwapTwoPaneForm pt={pane.topInset}>
       {pane.topInset ? tips : null}
+      {isTicketFirst && !pane.isHidden ? (
+        <SwapStockMobileHeader statusBesideTicker />
+      ) : null}
       {stockTradeTicket}
     </SwapTwoPaneForm>
   ) : null;
@@ -1844,8 +1847,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
         maxWidth={pane?.maxPageWidth}
         alignSelf="center"
       >
-        {/* With the ticket first the header sits above the chart, and goes back
-            above the ticket while the chart is hidden. */}
+        {/* With no chart in view the header spans the page, laid out like on a
+            phone. With one it heads the first column: the company is picked
+            before its issuer, or above the chart when the chart comes first. */}
         {pane?.isHidden ? (
           <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
         ) : null}
@@ -1868,7 +1872,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
               // Level with the page's tabs when it starts at the top
               pt={pane.topInset ? '$1' : '$0'}
             >
-              {pane.isHidden ? null : (
+              {isTicketFirst ? null : (
                 <SwapStockMobileHeader statusBesideTicker />
               )}
               {/* The chart takes the height the ticket leaves under the
