@@ -36,8 +36,12 @@ concurrency:
 
 env:
   YARN_ENABLE_GLOBAL_CACHE: true
-  JEST_SHARD_TOTAL: 3
   COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' || inputs.collect_coverage == true }}
+  # Jest's V8 coverage provider retains per-suite coverage in the coordinator
+  # process until shard completion; split coverage runs across 6 shards (~660
+  # suites/shard) so peak main-process heap stays ~4 GB instead of crossing the
+  # 8 GB cliff on 3 shards, while PR runs keep 3 shards without coverage.
+  JEST_SHARD_TOTAL: ${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && '6' || '3' }}
   JEST_COVERAGE_THRESHOLD_JSON: '{"statements":10,"branches":35,"functions":10}'
 
 permissions:
@@ -46,16 +50,16 @@ permissions:
 
 jobs:
   unittest:
-    name: Unit Tests (${{ matrix.shard }}/3)
+    name: Unit Tests (${{ matrix.shard }}/${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && '6' || '3' }})
     runs-on: ubuntu-24.04
-    # Allow a cold immutable install and the heaviest coverage shard to finish.
-    timeout-minutes: 45
+    # Allow a cold immutable install and the heaviest shard to finish.
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false
       matrix:
         node-version: [24.x]
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.collect_coverage == true) && '[1,2,3,4,5,6]' || '[1,2,3]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -97,13 +101,12 @@ jobs:
           BENCHMARK_WORKERS: ${{ inputs.max_workers != 'default' && inputs.max_workers || '' }}
         run: |
           mkdir -p ci-ai
-          # Coverage runs instrument 1,300+ suites per shard on a 4-vCPU / 16 GB
-          # runner; cap to two workers and a 4 GB per-process heap budget so V8
-          # coverage does not overcommit RAM or thrash workers into 30m timeouts.
+          # Keep the 8 GB heap budget for Jest's coordinator process (V8
+          # coverage aggregation), while capping coverage runs to 2 workers
+          # (each recycled via workerIdleMemoryLimit) on 4-vCPU / 16 GB runners.
           default_workers=3
           if [[ "$COLLECT_JEST_COVERAGE" == true ]]; then
             default_workers=2
-            export NODE_OPTIONS='--max_old_space_size=4096'
           fi
           test_command=(yarn test --maxWorkers="$default_workers")
           if [ -n "$BENCHMARK_WORKERS" ]; then
