@@ -12,7 +12,7 @@ import {
 } from '@react-navigation/native';
 import { act, render } from '@testing-library/react';
 
-import { ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import { PerpProColumns } from './PerpProColumns.ios';
 
@@ -96,13 +96,26 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     YStack: Box,
     useIsInPageTwoColumn: () => mockIsTwoColumn,
+    useTabSceneWindow: () => ({ width: 1200, height: 800 }),
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useScrollContentTabBarOffset: () => 0,
+    rootNavigationRef: {
+      current: {
+        addListener: () => () => undefined,
+        getRootState: () => ({
+          routes: [
+            {
+              name: ERootRoutes.Main,
+              state: { index: 0, routes: [mockRoute] },
+            },
+          ],
+        }),
+      },
+    },
   };
 });
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
-  useWindowDimensions: () => ({ width: 1200, height: 800 }),
 }));
 // The chart page renders a <Page>, which brings in a page-overlay owner.
 jest.mock('../pages/MobilePerpMarketRoute', () => ({

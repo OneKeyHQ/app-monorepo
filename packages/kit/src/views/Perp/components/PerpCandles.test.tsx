@@ -26,6 +26,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { ITradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
 
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
 import { PerpTestIDs } from '../testIDs';
 
 import { CtxPriceDisplay } from './FavoritesBar/FavoriteTokenItem';
@@ -516,6 +517,25 @@ function getPanelPrices(view: ReturnType<typeof render>) {
     return [children, color];
   });
 }
+
+it('stops live prices behind another tab', () => {
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
+  try {
+    const chart = (isInFront: boolean) => (
+      <PerpTabInFrontContext.Provider value={isInFront}>
+        <PerpCandles />
+      </PerpTabInFrontContext.Provider>
+    );
+    const view = render(chart(true));
+    expect(getChartProps('ETH')?.active).toBe(true);
+    view.rerender(chart(false));
+    expect(getChartProps('ETH')?.active).toBe(false);
+    view.rerender(chart(true));
+    expect(getChartProps('ETH')?.active).toBe(true);
+  } finally {
+    native.restore();
+  }
+});
 
 describe('chart trade settings', () => {
   it.each([

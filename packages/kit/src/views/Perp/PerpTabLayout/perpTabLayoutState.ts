@@ -44,12 +44,20 @@ type IRouteNode = {
   state?: { index?: number; routes: IRouteNode[] };
 };
 
+function getRootRoutes(): IRouteNode[] {
+  return rootNavigationRef.current?.getRootState()?.routes ?? [];
+}
+
+function getIsPerpTabInFront() {
+  const tabs = getRootRoutes().find(
+    ({ name }) => name === ERootRoutes.Main,
+  )?.state;
+  return tabs?.routes[tabs.index ?? 0]?.name === ETabRoutes.Perp;
+}
+
 function getModalPairCoin() {
-  const routes: IRouteNode[] =
-    rootNavigationRef.current?.getRootState()?.routes ?? [];
-  const tabs = routes.find(({ name }) => name === ERootRoutes.Main)?.state;
-  if (tabs?.routes[tabs.index ?? 0]?.name !== ETabRoutes.Perp) return undefined;
-  const modalPages = routes
+  if (!getIsPerpTabInFront()) return undefined;
+  const modalPages = getRootRoutes()
     .filter(({ name }) => name === ERootRoutes.Modal)
     .flatMap(({ state }) => state?.routes ?? [])
     .flatMap(({ state }) => state?.routes ?? []);
@@ -71,6 +79,16 @@ function subscribeToRootState(onChange: () => void) {
 export function usePerpModalPairCoin() {
   return useSyncExternalStore(subscribeToRootState, getModalPairCoin);
 }
+
+// True under a modal or a pushed page as well: on an iPad the tab still shows
+// around them, which useIsFocused does not tell.
+export function useIsPerpTabInFront() {
+  return useSyncExternalStore(subscribeToRootState, getIsPerpTabInFront);
+}
+
+// False in the professional mode of the iPad while another tab is in front: the
+// chart then stays as it is, without live prices, and catches up on return.
+export const PerpTabInFrontContext = createContext(true);
 
 // Shows a pair beside the simple mode's list, in place of the one there and of
 // any page opened over it. The Perps tab has to be in front: a modal closes

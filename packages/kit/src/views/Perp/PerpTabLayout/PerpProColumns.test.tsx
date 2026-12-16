@@ -3,14 +3,15 @@
 import { useContext } from 'react';
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 import { InPagePaneContext } from '@onekeyhq/components';
 
 import { PerpProColumns } from './PerpProColumns.ios';
+import { PerpTabInFrontContext } from './perpTabLayoutState';
 
 let mockIsTwoColumn = true;
-let mockIsFocused = true;
+let mockIsInFront = true;
 
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   OverlayPageOwnerScope: ({ children }: { children?: ReactNode }) => children,
@@ -20,7 +21,6 @@ jest.mock('@react-navigation/native', () => {
   return {
     NavigationContext: React.createContext(undefined),
     NavigationRouteContext: React.createContext(undefined),
-    useIsFocused: () => mockIsFocused,
     useNavigation: () => ({}),
     useRoute: () => ({ key: 'home', name: 'Perp' }),
   };
@@ -33,21 +33,31 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     YStack: Box,
     useIsInPageTwoColumn: () => mockIsTwoColumn,
+    useTabSceneWindow: () => ({ width: 1201, height: 800 }),
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useScrollContentTabBarOffset: () => 0,
   };
 });
+jest.mock('./perpTabLayoutState', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    PerpTabInFrontContext: React.createContext(true),
+    useIsPerpTabInFront: () => mockIsInFront,
+  };
+});
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
-  useWindowDimensions: () => ({ width: 1201, height: 800 }),
 }));
 function MockPane() {
   return <>{useContext(InPagePaneContext) ?? 'alone'}</>;
 }
+function MockPrice() {
+  return <>{useContext(PerpTabInFrontContext) ? 'live' : 'paused'}</>;
+}
 jest.mock('../pages/MobilePerpMarketRoute', () => ({
   MobilePerpMarketRoute: ({ columnWidth }: { columnWidth: number }) => (
     <div data-testid="chart">
-      <MockPane /> {columnWidth}
+      <MockPane /> {columnWidth} <MockPrice />
     </div>
   ),
 }));
@@ -64,15 +74,26 @@ const getColumns = () => ({
   chart: screen.queryByTestId('chart')?.textContent,
 });
 
+const waitForChart = () => act(() => jest.runAllTimers());
+
 beforeEach(() => {
+  jest.useFakeTimers();
   mockIsTwoColumn = true;
-  mockIsFocused = true;
+  mockIsInFront = true;
+});
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 describe('the professional mode of the iPad Perps tab', () => {
-  it('shows the chart beside the trade form', () => {
+  it('lays out the trade form, then builds the chart beside it', () => {
     render(columns());
-    expect(getColumns()).toEqual({ form: 'primary', chart: 'secondary 601' });
+    expect(getColumns()).toEqual({ form: 'primary', chart: undefined });
+    waitForChart();
+    expect(getColumns()).toEqual({
+      form: 'primary',
+      chart: 'secondary 601 live',
+    });
   });
 
   it('is the trade form alone in portrait', () => {
@@ -81,14 +102,38 @@ describe('the professional mode of the iPad Perps tab', () => {
     expect(getColumns()).toEqual({ form: 'alone', chart: undefined });
   });
 
-  it('loads the chart once the tab is opened and keeps it under other pages', () => {
-    mockIsFocused = false;
+  it('builds the chart once the tab is opened', () => {
+    mockIsInFront = false;
     const { rerender } = render(columns());
-    expect(getColumns().chart).toBeUndefined();
-    mockIsFocused = true;
+    waitForChart();
+    expect(getColumns()).toEqual({ form: 'primary', chart: undefined });
+    mockIsInFront = true;
     rerender(columns());
-    mockIsFocused = false;
+    waitForChart();
+    expect(getColumns().chart).toBe('secondary 601 live');
+  });
+
+  it('keeps the chart behind another tab, without live prices', () => {
+    const { rerender } = render(columns());
+    waitForChart();
+    mockIsInFront = false;
     rerender(columns());
-    expect(getColumns().chart).toBeDefined();
+    expect(getColumns().chart).toBe('secondary 601 paused');
+    mockIsInFront = true;
+    rerender(columns());
+    expect(getColumns().chart).toBe('secondary 601 live');
+  });
+
+  it('does not build the chart behind another tab after a turn', () => {
+    const { rerender } = render(columns());
+    waitForChart();
+    mockIsInFront = false;
+    mockIsTwoColumn = false;
+    rerender(columns());
+    waitForChart();
+    mockIsTwoColumn = true;
+    rerender(columns());
+    waitForChart();
+    expect(getColumns()).toEqual({ form: 'primary', chart: undefined });
   });
 });

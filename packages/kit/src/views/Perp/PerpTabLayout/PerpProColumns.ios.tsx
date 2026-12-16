@@ -2,24 +2,26 @@ import { memo, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { OverlayPageOwnerScope } from '@onekeyfe/react-native-native-overlay';
-import {
-  useIsFocused,
-  useNavigation,
-  useRoute,
-} from '@react-navigation/native';
-import { StyleSheet, useWindowDimensions } from 'react-native';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { StyleSheet } from 'react-native';
 
 import {
   InPagePaneContext,
   XStack,
   YStack,
   useIsInPageTwoColumn,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 
 import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
 import { LentNavigation } from '../../../components/InPageTwoColumn/LentNavigation';
 import { useInPageTabBarSpace } from '../../../components/InPageTwoColumn/useInPageTabBarSpace';
 import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
+
+import {
+  PerpTabInFrontContext,
+  useIsPerpTabInFront,
+} from './perpTabLayoutState';
 
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
 
@@ -52,35 +54,41 @@ const PerpChartColumn = memo(function PerpChartColumn({
 // over both.
 export function PerpProColumns({ children }: { children: ReactNode }) {
   const isTwoColumn = useIsInPageTwoColumn();
-  const isFocused = useIsFocused();
-  // The Perps tab is rendered at launch; its chart only loads once the user has
-  // opened the tab.
-  const [hasVisited, setHasVisited] = useState(false);
+  const isInFront = useIsPerpTabInFront();
+  // The chart is slow to build. The trade form takes its column first, and
+  // behind another tab, at launch or after a turn, the chart waits for the user
+  // to open this one.
+  const [hasChart, setHasChart] = useState(false);
+  const needsChart = isTwoColumn && (hasChart || isInFront);
   useEffect(() => {
-    if (isFocused) setHasVisited(true);
-  }, [isFocused]);
-  const showChart = isTwoColumn && hasVisited;
-  const { width: windowWidth } = useWindowDimensions();
+    const timer = setTimeout(() => setHasChart(needsChart));
+    return () => clearTimeout(timer);
+  }, [needsChart]);
+  const { width: windowWidth } = useTabSceneWindow();
   const { leftWidth, rightWidth } = getInPageColumnWidths(windowWidth);
   const tabBarSpace = useInPageTabBarSpace(true);
 
   return (
-    <XStack flex={1}>
-      <YStack width={showChart ? leftWidth : windowWidth} overflow="hidden">
-        <InPagePaneContext.Provider value={showChart ? 'primary' : undefined}>
-          {children}
-        </InPagePaneContext.Provider>
-      </YStack>
-      {showChart ? (
-        <YStack
-          width={rightWidth}
-          pb={tabBarSpace}
-          borderLeftWidth={StyleSheet.hairlineWidth}
-          borderLeftColor="$borderSubdued"
-        >
-          <PerpChartColumn width={rightWidth} />
+    <PerpTabInFrontContext.Provider value={isInFront}>
+      <XStack flex={1}>
+        <YStack width={isTwoColumn ? leftWidth : windowWidth} overflow="hidden">
+          <InPagePaneContext.Provider
+            value={isTwoColumn ? 'primary' : undefined}
+          >
+            {children}
+          </InPagePaneContext.Provider>
         </YStack>
-      ) : null}
-    </XStack>
+        {isTwoColumn ? (
+          <YStack
+            width={rightWidth}
+            pb={tabBarSpace}
+            borderLeftWidth={StyleSheet.hairlineWidth}
+            borderLeftColor="$borderSubdued"
+          >
+            {hasChart ? <PerpChartColumn width={rightWidth} /> : null}
+          </YStack>
+        ) : null}
+      </XStack>
+    </PerpTabInFrontContext.Provider>
   );
 }

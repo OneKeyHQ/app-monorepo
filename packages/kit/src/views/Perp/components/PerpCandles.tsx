@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 import { BackHandler } from 'react-native';
@@ -40,6 +47,7 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
 
 import {
   PerpFloatingChartButton,
@@ -57,7 +65,7 @@ import type { LayoutChangeEvent } from 'react-native';
 export function PerpCandles({
   chartMode,
   collapseChartExpandSignal,
-  isVisible = true,
+  isVisible: isVisibleInPage = true,
   onTouchScroll,
   onInteractionOverlayOpenChange,
   nativeChartGrowsWithSubIndicators,
@@ -71,6 +79,7 @@ export function PerpCandles({
   onTouchScroll?: (deltaY: number) => void;
   onInteractionOverlayOpenChange?: (isOpen: boolean) => void;
 }) {
+  const isVisible = useContext(PerpTabInFrontContext) && isVisibleInPage;
   const intl = useIntl();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [currentAccount] = usePerpsActiveAccountAtom();
